@@ -761,6 +761,29 @@ async function startServer() {
     }
   });
 
+  app.post('/api/workspace/delete', (req, res) => {
+    try {
+      const { path: relPath } = req.body as { path?: string };
+      if (!relPath || typeof relPath !== 'string') {
+        res.status(400).json({ error: 'path is required' });
+        return;
+      }
+      const abs = safeResolvePath(relPath);
+      if (abs === WORKSPACE_ROOT) {
+        res.status(400).json({ error: 'Cannot delete workspace root' });
+        return;
+      }
+      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
+        res.status(404).json({ error: `File not found: ${relPath}` });
+        return;
+      }
+      fs.unlinkSync(abs);
+      res.json({ ok: true, path: relPath, files: walkWorkspaceFiles() });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Delete failed' });
+    }
+  });
+
   app.post('/api/linux/exec', async (req, res) => {
     try {
       const { command, cwd } = req.body as { command?: string; cwd?: string };

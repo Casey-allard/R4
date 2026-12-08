@@ -1,16 +1,22 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  ArrowDown,
   ArrowUp,
   AtSign,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Circle,
   Copy,
   FileCode2,
+  FileText,
   Globe,
   Loader2,
   RefreshCw,
+  Search,
+  ShieldCheck,
   SlidersHorizontal,
   Square,
   Terminal,
@@ -18,6 +24,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { AgentTaskStep, AgentToolName } from '../engine/agentToolHarness';
 import {
   ChatMode,
   D11StepReport,
@@ -50,6 +57,13 @@ export interface LiveStreamMetrics {
   readonly modelName?: string;
 }
 
+export interface PendingToolApproval {
+  readonly id: string;
+  readonly name: AgentToolName;
+  readonly summary: string;
+  readonly args: Record<string, unknown>;
+}
+
 export interface ChatMessage {
   readonly id: string;
   readonly role: 'user' | 'assistant';
@@ -60,6 +74,8 @@ export interface ChatMessage {
   readonly proposedEdit?: ProposedCodeEdit;
   readonly stepReport?: D11StepReport;
   readonly toolCalls?: readonly StudioToolCallLog[];
+  readonly taskSteps?: readonly AgentTaskStep[];
+  readonly artifactNames?: readonly string[];
   readonly activeToolName?: string;
   readonly thoughtText?: string;
   readonly liveTokens?: readonly LiveTokenEvent[];
@@ -74,8 +90,6 @@ export interface ChatMessage {
 interface CursorChatPanelProps {
   variant?: 'center' | 'sidebar';
   messages: readonly ChatMessage[];
-  mode: ChatMode;
-  onModeChange: (mode: ChatMode) => void;
   files: readonly WorkspaceFile[];
   activeFilePath: string;
   attachedPaths: readonly string[];
@@ -103,13 +117,93 @@ interface CursorChatPanelProps {
   onDiscoverBrowserEndpoint: (urlOverride?: string) => void;
   onClearBrowserEndpoint: () => void;
   isDiscoveringEndpoint: boolean;
+  pendingApproval: PendingToolApproval | null;
+  onResolveApproval: (approved: boolean) => void;
+  onOpenArtifactByName: (name: string) => void;
+  onOpenFile: (path: string) => void;
 }
 
 const STARTER_PROMPTS = [
+  'Search workspace for Hopf and write a walkthrough artifact.',
   'Run uname -a and list files in the Linux workspace.',
-  'Read src/engine/hopf_s3_q30.ts and summarize the 4D Hopf math.',
-  'Inspect workspace files and check for any issues.',
+  'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
 ];
+
+const CODE_LANG_LABELS: Record<string, string> = {
+  ts: 'TypeScript',
+  tsx: 'TSX',
+  typescript: 'TypeScript',
+  js: 'JavaScript',
+  jsx: 'JSX',
+  javascript: 'JavaScript',
+  rs: 'Rust',
+  rust: 'Rust',
+  sh: 'Bash',
+  bash: 'Bash',
+  shell: 'Shell',
+  json: 'JSON',
+  py: 'Python',
+  python: 'Python',
+  md: 'Markdown',
+  markdown: 'Markdown',
+  css: 'CSS',
+  html: 'HTML',
+};
+
+const CODE_TOKEN_REGEX =
+  /(\/\/.*$|\/\*[\s\S]*?\*\/|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|\b(?:import|export|from|const|let|var|function|return|async|await|type|interface|readonly|class|extends|implements|new|if|else|for|while|switch|case|break|continue|try|catch|throw|typeof|keyof|as|in|of|true|false|null|undefined|pub|fn|struct|impl|enum|match|mut|use|mod)\b|\b(?:string|number|boolean|void|unknown|never|Record|Array|Promise|Int32Array|Uint16Array|Float32Array|BigInt|Map|Set)\b|\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?\b)/g;
+
+const KEYWORD_SET = new Set([
+  'import', 'export', 'from', 'const', 'let', 'var', 'function', 'return', 'async', 'await',
+  'type', 'interface', 'readonly', 'class', 'extends', 'implements', 'new', 'if', 'else',
+  'for', 'while', 'switch', 'case', 'break', 'continue', 'try', 'catch', 'throw', 'typeof',
+  'keyof', 'as', 'in', 'of', 'true', 'false', 'null', 'undefined', 'pub', 'fn', 'struct',
+  'impl', 'enum', 'match', 'mut', 'use', 'mod',
+]);
+
+const TYPE_SET = new Set([
+  'string', 'number', 'boolean', 'void', 'unknown', 'never', 'Record', 'Array', 'Promise',
+  'Int32Array', 'Uint16Array', 'Float32Array', 'BigInt', 'Map', 'Set',
+]);
+
+function highlightCodeLine(line: string): React.ReactNode[] {
+  if (!line) return [' '];
+  const out: React.ReactNode[] = [];
+  let lastIndex = 0;
+  CODE_TOKEN_REGEX.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  let key = 0;
+
+  while ((match = CODE_TOKEN_REGEX.exec(line)) !== null) {
+    if (match.index > lastIndex) {
+      out.push(line.slice(lastIndex, match.index));
+    }
+    const token = match[0];
+    let cls = 'text-[#E2E6EE]';
+    if (token.startsWith('//') || token.startsWith('/*')) {
+      cls = 'text-[#6A7387] italic';
+    } else if (token.startsWith('"') || token.startsWith("'") || token.startsWith('`')) {
+      cls = 'text-[#86EFAC]';
+    } else if (KEYWORD_SET.has(token)) {
+      cls = 'text-[#93B8FF]';
+    } else if (TYPE_SET.has(token)) {
+      cls = 'text-[#67E8F9]';
+    } else if (/^(0x|\d)/.test(token)) {
+      cls = 'text-[#FCD34D]';
+    }
+    out.push(
+      <span key={key++} className={cls}>
+        {token}
+      </span>
+    );
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < line.length) {
+    out.push(line.slice(lastIndex));
+  }
+  return out;
+}
 
 function SimpleMarkdown({ text }: { text: string }) {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
@@ -120,15 +214,24 @@ function SimpleMarkdown({ text }: { text: string }) {
       {blocks.map((block, idx) => {
         if (idx % 2 === 1) {
           const firstNewline = block.indexOf('\n');
-          const lang = firstNewline >= 0 ? block.slice(0, firstNewline).trim() : '';
-          const code = firstNewline >= 0 ? block.slice(firstNewline + 1) : block;
+          const rawLang = (firstNewline >= 0 ? block.slice(0, firstNewline).trim() : '').toLowerCase();
+          const code = (firstNewline >= 0 ? block.slice(firstNewline + 1) : block).trimEnd();
+          const codeLines = code.split('\n');
+          const displayLang = CODE_LANG_LABELS[rawLang] ?? (rawLang || 'Code');
           return (
             <div
               key={idx}
-              className="overflow-hidden rounded-lg border border-[#222734] bg-[#090B0F]"
+              data-testid="code-window"
+              className="overflow-hidden rounded-lg border border-[#222836] bg-[#090B10] shadow-sm"
             >
-              <div className="flex items-center justify-between border-b border-[#1C202B] px-3 py-1.5 text-[11px] text-[#8B92A0]">
-                <span className="font-mono">{lang || 'code'}</span>
+              <div className="flex items-center justify-between border-b border-[#1B202C] bg-[#0F121A] px-3 py-1.5 text-[11px] text-[#8B92A0]">
+                <div className="flex items-center gap-2">
+                  <FileCode2 className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                  <span className="font-mono font-medium text-[#D6DCE8]">{displayLang}</span>
+                  <span className="font-mono text-[10px] tabular-nums text-[#636C7E]">
+                    {codeLines.length} {codeLines.length === 1 ? 'line' : 'lines'}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={() => {
@@ -136,7 +239,7 @@ function SimpleMarkdown({ text }: { text: string }) {
                     setCopiedIdx(idx);
                     setTimeout(() => setCopiedIdx(null), 1500);
                   }}
-                  className="flex items-center gap-1 transition-colors hover:text-white"
+                  className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#191F2D] hover:text-white"
                 >
                   {copiedIdx === idx ? (
                     <Check className="h-3 w-3 text-[#4ADE80]" />
@@ -146,9 +249,21 @@ function SimpleMarkdown({ text }: { text: string }) {
                   <span>{copiedIdx === idx ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
-              <pre className="overflow-x-auto p-3 font-mono text-xs leading-5 text-[#E2E6EE]">
-                <code>{code.trimEnd()}</code>
-              </pre>
+              <div className="overflow-x-auto py-2.5 font-mono text-[12px] leading-[1.6]">
+                {codeLines.map((line, lineIdx) => (
+                  <div
+                    key={lineIdx}
+                    className="flex px-3 hover:bg-[#121622]/60"
+                  >
+                    <span className="mr-4 w-6 shrink-0 select-none text-right text-[10.5px] tabular-nums text-[#4E5668]">
+                      {lineIdx + 1}
+                    </span>
+                    <span className="whitespace-pre text-[#E2E6EE]">
+                      {highlightCodeLine(line)}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           );
         }
@@ -299,8 +414,6 @@ function SimpleMarkdown({ text }: { text: string }) {
 export function CursorChatPanel({
   variant = 'center',
   messages,
-  mode,
-  onModeChange,
   files,
   activeFilePath,
   attachedPaths,
@@ -328,27 +441,81 @@ export function CursorChatPanel({
   onDiscoverBrowserEndpoint,
   onClearBrowserEndpoint,
   isDiscoveringEndpoint,
+  pendingApproval,
+  onResolveApproval,
+  onOpenArtifactByName,
+  onOpenFile,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
   const [showContextPicker, setShowContextPicker] = useState(false);
   const [showModelPopover, setShowModelPopover] = useState(false);
   const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
   const [toggledThoughtIds, setToggledThoughtIds] = useState<Record<string, boolean>>({});
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [isAtBottom, setIsAtBottom] = useState(true);
+  const [historyCursor, setHistoryCursor] = useState<number>(-1);
+  const [extraHistory, setExtraHistory] = useState<string[]>([]);
+  const draftBeforeHistoryRef = useRef<string>('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const promptHistory = useMemo(() => {
+    const combined: string[] = [];
+    for (const m of messages) {
+      if (m.role === 'user' && m.content.trim()) {
+        combined.push(m.content.trim());
+      }
+    }
+    for (const h of extraHistory) {
+      if (h && combined[combined.length - 1] !== h) {
+        combined.push(h);
+      }
+    }
+    return combined;
+  }, [messages, extraHistory]);
 
   const lastMsg = messages[messages.length - 1];
   const scrollTrigger = `${messages.length}:${lastMsg?.content.length ?? 0}:${lastMsg?.thoughtText?.length ?? 0}:${lastMsg?.toolCalls?.length ?? 0}`;
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
+    const el = scrollRef.current;
+    if (el && isAtBottom) {
+      el.scrollTop = el.scrollHeight;
     }
-  }, [scrollTrigger, isGenerating]);
+  }, [scrollTrigger, isGenerating, isAtBottom]);
+
+  // Auto-grow composer textarea cleanly up to 180px
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(180, Math.max(52, ta.scrollHeight))}px`;
+  }, [input]);
+
+  const handleScrollStream = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setIsAtBottom(distanceFromBottom < 64);
+  };
+
+  const scrollToLatest = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    setIsAtBottom(true);
+  };
 
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || isGenerating) return;
+    setExtraHistory((prev) =>
+      prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-39), trimmed]
+    );
+    setHistoryCursor(-1);
+    draftBeforeHistoryRef.current = '';
+    setIsAtBottom(true);
     onSendMessage(trimmed);
     setInput('');
     setShowContextPicker(false);
@@ -359,6 +526,46 @@ export function CursorChatPanel({
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
+      return;
+    }
+
+    const ta = e.currentTarget;
+    const caret = ta.selectionStart ?? 0;
+    const hasSelection = ta.selectionStart !== ta.selectionEnd;
+
+    // Up arrow cycles backward through previous commands when on the first line
+    if (e.key === 'ArrowUp' && !hasSelection && promptHistory.length > 0) {
+      const beforeCaret = input.slice(0, caret);
+      if (!beforeCaret.includes('\n')) {
+        e.preventDefault();
+        if (historyCursor === -1) {
+          draftBeforeHistoryRef.current = input;
+          const nextIdx = promptHistory.length - 1;
+          setHistoryCursor(nextIdx);
+          setInput(promptHistory[nextIdx]);
+        } else if (historyCursor > 0) {
+          const nextIdx = historyCursor - 1;
+          setHistoryCursor(nextIdx);
+          setInput(promptHistory[nextIdx]);
+        }
+      }
+      return;
+    }
+
+    // Down arrow steps forward through command history when on the last line
+    if (e.key === 'ArrowDown' && !hasSelection && historyCursor !== -1) {
+      const afterCaret = input.slice(caret);
+      if (!afterCaret.includes('\n')) {
+        e.preventDefault();
+        if (historyCursor < promptHistory.length - 1) {
+          const nextIdx = historyCursor + 1;
+          setHistoryCursor(nextIdx);
+          setInput(promptHistory[nextIdx]);
+        } else {
+          setHistoryCursor(-1);
+          setInput(draftBeforeHistoryRef.current);
+        }
+      }
     }
   };
 
@@ -417,7 +624,8 @@ export function CursorChatPanel({
       {/* Conversation Stream */}
       <div
         ref={scrollRef}
-        className={`min-h-0 flex-1 overflow-y-auto ${
+        onScroll={handleScrollStream}
+        className={`relative min-h-0 flex-1 overflow-y-auto ${
           isCenter ? 'px-5 py-6 md:px-8' : 'px-3.5 py-4'
         }`}
       >
@@ -575,7 +783,47 @@ export function CursorChatPanel({
                         );
                       })()}
 
-                    {/* Antigravity Silent Sandbox & Tool Execution Rows */}
+                    {/* Antigravity Live Task Plan Checklist Card */}
+                    {msg.taskSteps && msg.taskSteps.length > 0 && (
+                      <div className="rounded-lg border border-[#222836] bg-[#0F131C] p-3">
+                        <div className="mb-2 flex items-center justify-between text-[11px]">
+                          <span className="font-medium text-white">Task Plan</span>
+                          <span className="font-mono tabular-nums text-[#7A8499]">
+                            {msg.taskSteps.filter((s) => s.status === 'done').length}/
+                            {msg.taskSteps.length} complete
+                          </span>
+                        </div>
+                        <div className="space-y-1.5">
+                          {msg.taskSteps.map((step, sIdx) => (
+                            <div
+                              key={`${step.title}-${sIdx}`}
+                              className="flex items-center gap-2 text-xs"
+                            >
+                              {step.status === 'done' ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
+                              ) : step.status === 'in_progress' ? (
+                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#4F8BFF]" />
+                              ) : (
+                                <Circle className="h-3.5 w-3.5 shrink-0 text-[#596275]" />
+                              )}
+                              <span
+                                className={
+                                  step.status === 'done'
+                                    ? 'text-[#9BA2B0]'
+                                    : step.status === 'in_progress'
+                                      ? 'font-medium text-white'
+                                      : 'text-[#7F889B]'
+                                }
+                              >
+                                {step.title}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Antigravity Non-Google Tool Execution Timeline */}
                     {msg.toolCalls && msg.toolCalls.length > 0 && (
                       <div className="space-y-1.5">
                         {msg.toolCalls.map((tc, tIdx) => {
@@ -584,30 +832,79 @@ export function CursorChatPanel({
                           const argPreview =
                             tc.name === 'linux_exec'
                               ? String(tc.args.command ?? '')
-                              : tc.name === 'workspace_read' || tc.name === 'workspace_write'
-                                ? String(tc.args.path ?? '')
-                                : JSON.stringify(tc.args).slice(0, 60);
+                              : tc.name === 'workspace_grep'
+                                ? String(tc.args.query ?? '')
+                                : tc.name === 'workspace_list'
+                                  ? String(tc.args.prefix ?? 'all files')
+                                  : tc.name === 'task_plan'
+                                    ? (() => {
+                                        const count = Array.isArray(tc.args.steps)
+                                          ? tc.args.steps.length
+                                          : 0;
+                                        return `${count} ${count === 1 ? 'step' : 'steps'}`;
+                                      })()
+                                    : tc.name === 'studio_view'
+                                      ? String(tc.args.view ?? '')
+                                      : tc.name === 'artifact_write'
+                                        ? String(tc.args.name ?? '')
+                                        : tc.name === 'workspace_read' ||
+                                            tc.name === 'workspace_write' ||
+                                            tc.name === 'workspace_replace' ||
+                                            tc.name === 'workspace_delete'
+                                          ? String(tc.args.path ?? '')
+                                          : tc.name === 'web_search'
+                                            ? String(tc.args.query ?? '')
+                                            : tc.name === 'github_fetch' || tc.name === 'github_clone'
+                                              ? String(tc.args.repo ?? '')
+                                              : JSON.stringify(tc.args).slice(0, 60);
                           const actionTitle =
                             tc.name === 'linux_exec'
                               ? 'Ran command'
-                              : tc.name === 'workspace_read'
-                                ? 'Read file'
-                                : tc.name === 'workspace_write'
-                                  ? 'Updated file'
-                                  : tc.name;
+                              : tc.name === 'workspace_grep'
+                                ? 'Searched workspace'
+                                : tc.name === 'workspace_list'
+                                  ? 'Listed files'
+                                  : tc.name === 'workspace_read'
+                                    ? 'Read file'
+                                    : tc.name === 'workspace_replace'
+                                      ? 'Edited file'
+                                      : tc.name === 'workspace_write'
+                                        ? 'Wrote file'
+                                        : tc.name === 'workspace_delete'
+                                          ? 'Deleted file'
+                                          : tc.name === 'task_plan'
+                                            ? 'Updated plan'
+                                            : tc.name === 'artifact_write'
+                                              ? 'Published artifact'
+                                              : tc.name === 'web_search'
+                                                ? 'Searched open web'
+                                                : tc.name === 'github_fetch'
+                                                  ? 'Inspected GitHub'
+                                                  : tc.name === 'github_clone'
+                                                    ? 'Cloned GitHub'
+                                                    : tc.name === 'studio_view'
+                                                      ? 'Switched view'
+                                                      : tc.name;
+
+                          const isFileTool =
+                            (tc.name === 'workspace_read' ||
+                              tc.name === 'workspace_write' ||
+                              tc.name === 'workspace_replace') &&
+                            typeof tc.args.path === 'string' &&
+                            tc.args.path.length > 0;
 
                           return (
                             <div
                               key={tKey}
                               className="overflow-hidden rounded-lg border border-[#202430] bg-[#10131A]"
                             >
-                              <button
-                                type="button"
-                                onClick={() => setExpandedToolKey(isOpen ? null : tKey)}
-                                aria-expanded={isOpen}
-                                className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-[#161A24]"
-                              >
-                                <span className="flex min-w-0 items-center gap-2">
+                              <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedToolKey(isOpen ? null : tKey)}
+                                  aria-expanded={isOpen}
+                                  className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:text-white"
+                                >
                                   {isOpen ? (
                                     <ChevronDown className="h-3 w-3 shrink-0 text-[#6D7483]" />
                                   ) : (
@@ -615,6 +912,10 @@ export function CursorChatPanel({
                                   )}
                                   {tc.name === 'linux_exec' ? (
                                     <Terminal className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
+                                  ) : tc.name === 'workspace_grep' ? (
+                                    <Search className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
+                                  ) : tc.name === 'artifact_write' ? (
+                                    <FileText className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
                                   ) : (
                                     <Wrench className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
                                   )}
@@ -624,19 +925,61 @@ export function CursorChatPanel({
                                   <span className="truncate font-mono text-[11px] text-[#8B92A0]">
                                     {argPreview}
                                   </span>
-                                </span>
-                                <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[#6D7483]">
-                                  {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
-                                </span>
-                              </button>
+                                </button>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  {isFileTool && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenFile(String(tc.args.path))}
+                                      className="text-[10.5px] text-[#7AA8FF] hover:underline whitespace-nowrap"
+                                    >
+                                      Open
+                                    </button>
+                                  )}
+                                  {tc.name === 'artifact_write' && typeof tc.args.name === 'string' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenArtifactByName(String(tc.args.name))}
+                                      className="text-[10.5px] text-[#4ADE80] hover:underline whitespace-nowrap"
+                                    >
+                                      View
+                                    </button>
+                                  )}
+                                  <span
+                                    className={`font-mono text-[10.5px] tabular-nums ${
+                                      tc.ok ? 'text-[#6D7483]' : 'text-[#FCA5A5]'
+                                    }`}
+                                  >
+                                    {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
+                                  </span>
+                                </div>
+                              </div>
                               {isOpen && (
-                                <pre className="max-h-40 overflow-auto border-t border-[#1C202B] bg-[#090B0F] p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#C5CBD6]">
+                                <pre className="max-h-44 overflow-auto border-t border-[#1C202B] bg-[#090B0F] p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#C5CBD6]">
                                   {tc.output}
                                 </pre>
                               )}
                             </div>
                           );
                         })}
+                      </div>
+                    )}
+
+                    {/* Published Artifact Quick-Open Cards */}
+                    {msg.artifactNames && msg.artifactNames.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {msg.artifactNames.map((artName) => (
+                          <button
+                            key={artName}
+                            type="button"
+                            onClick={() => onOpenArtifactByName(artName)}
+                            className="flex items-center gap-2 rounded-lg border border-[#243248] bg-[#101826] px-3 py-1.5 text-xs text-[#DCE4F2] transition-colors hover:border-[#4F8BFF] hover:text-white"
+                          >
+                            <FileText className="h-3.5 w-3.5 text-[#4ADE80]" />
+                            <span className="font-mono text-[11.5px]">{artName}</span>
+                            <span className="text-[11px] text-[#7AA8FF]">Open Artifact</span>
+                          </button>
+                        ))}
                       </div>
                     )}
 
@@ -676,6 +1019,31 @@ export function CursorChatPanel({
                         </button>
                       </div>
                     )}
+
+                    {/* Quiet Message Footer Actions */}
+                    {!msg.isStreaming && msg.content && !msg.isError && (
+                      <div className="flex items-center justify-between pt-1 text-[11px] text-[#6B7384]">
+                        <span className="font-mono text-[10.5px] tabular-nums">
+                          {msg.timestamp}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(msg.content).catch(() => {});
+                            setCopiedMsgId(msg.id);
+                            setTimeout(() => setCopiedMsgId(null), 1500);
+                          }}
+                          className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
+                        >
+                          {copiedMsgId === msg.id ? (
+                            <Check className="h-3 w-3 text-[#4ADE80]" />
+                          ) : (
+                            <Copy className="h-3 w-3" />
+                          )}
+                          <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -691,50 +1059,70 @@ export function CursorChatPanel({
         }`}
       >
         <div className={isCenter ? 'mx-auto w-full max-w-[740px]' : 'w-full'}>
-          {/* Attached files & quick context button */}
-          <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => {
-                setShowContextPicker((v) => !v);
-                setShowModelPopover(false);
-              }}
-              className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#848B9B] transition-colors hover:bg-[#171B26] hover:text-white"
-            >
-              <AtSign className="h-3 w-3 text-[#7AA8FF]" />
-              <span>Context</span>
-            </button>
-
-            <div className="flex items-center gap-0.5 rounded bg-[#141720] p-0.5">
-              {(['agent', 'ask'] as const).map((m) => (
+          {/* Pending Antigravity Tool Approval Prompt (Review Mode) */}
+          {pendingApproval && (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-[#3B4E73] bg-[#101829] px-3.5 py-2.5 text-xs shadow-lg">
+              <div className="flex min-w-0 items-center gap-2.5">
+                <ShieldCheck className="h-4 w-4 shrink-0 text-[#7AA8FF]" />
+                <div className="min-w-0">
+                  <div className="font-medium text-white">
+                    Allow tool <span className="font-mono text-[#93B8FF]">{pendingApproval.name}</span>?
+                  </div>
+                  <div className="truncate font-mono text-[11px] text-[#9BA5B8]">
+                    {pendingApproval.summary}
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
                 <button
-                  key={m}
                   type="button"
-                  onClick={() => onModeChange(m)}
-                  className={`rounded px-2 py-0.5 text-[11px] font-medium capitalize whitespace-nowrap transition-colors ${
-                    mode === m || (m === 'agent' && mode === 'edit')
-                      ? 'bg-[#222836] text-white'
-                      : 'text-[#848B9B] hover:text-[#D2D7E0]'
-                  }`}
+                  onClick={() => onResolveApproval(false)}
+                  className="rounded-md border border-[#2B3242] bg-[#161B26] px-2.5 py-1 text-xs font-medium text-[#C5CBD6] transition-colors hover:text-white"
                 >
-                  {m}
+                  Reject
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onResolveApproval(true)}
+                  className="rounded-md bg-[#4F8BFF] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5]"
+                >
+                  Allow
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Floating Jump-to-Latest Button when scrolled up */}
+          {!isAtBottom && messages.length > 0 && (
+            <div className="mb-2 flex justify-center">
+              <button
+                type="button"
+                onClick={scrollToLatest}
+                className="flex items-center gap-1.5 rounded-full border border-[#283044] bg-[#121622]/95 px-3 py-1 text-[11px] font-medium text-[#CFD5E2] shadow-lg backdrop-blur-md transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
+              >
+                <ArrowDown className="h-3 w-3 text-[#7AA8FF]" />
+                <span>Jump to latest</span>
+              </button>
+            </div>
+          )}
+
+          {/* Attached File Chips (only shown when files are attached) */}
+          {attachedPaths.length > 0 && (
+            <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
+              {attachedPaths.map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => onToggleAttachFile(p)}
+                  title="Remove file context"
+                  className="flex items-center gap-1 rounded border border-[#24304B] bg-[#121827] px-2 py-0.5 font-mono text-[11px] text-[#8AB4FF] transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
+                >
+                  <span>@{p.split('/').pop()}</span>
+                  <X className="h-3 w-3" />
                 </button>
               ))}
             </div>
-
-            {attachedPaths.map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => onToggleAttachFile(p)}
-                title="Remove file context"
-                className="flex items-center gap-1 font-mono text-[11px] text-[#8AB4FF] hover:text-white"
-              >
-                <span>@{p.split('/').pop()}</span>
-                <X className="h-3 w-3" />
-              </button>
-            ))}
-          </div>
+          )}
 
           {/* File Context Picker */}
           {showContextPicker && (
@@ -914,16 +1302,20 @@ export function CursorChatPanel({
             className="rounded-xl border border-[#252B39] bg-[#11141D]/95 backdrop-blur-md transition-colors focus-within:border-[#4F8BFF]"
           >
             <textarea
+              ref={textareaRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => {
+                setInput(e.target.value);
+                if (historyCursor !== -1) setHistoryCursor(-1);
+              }}
               onKeyDown={handleKeyDown}
               rows={2}
-              placeholder="Ask anything, edit workspace files, or run sandbox commands…"
+              placeholder="Ask anything, edit workspace files, or press ↑ for previous prompts…"
               aria-label="Agent chat prompt"
               className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#687082] focus:outline-none"
             />
             <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-              <div className="flex min-w-0 items-center gap-2.5">
+              <div className="flex min-w-0 items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => {
@@ -933,8 +1325,25 @@ export function CursorChatPanel({
                   aria-expanded={showModelPopover}
                   className="flex min-w-0 items-center gap-1 rounded px-2 py-1 font-mono text-[11px] text-[#C5CBD6] transition-colors hover:bg-[#1B202E] hover:text-white"
                 >
-                  <span className="max-w-[190px] truncate">{activeTargetLabel}</span>
+                  <span className="max-w-[180px] truncate">{activeTargetLabel}</span>
                   <ChevronDown className="h-3 w-3 shrink-0 text-[#7A8499]" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowContextPicker((v) => !v);
+                    setShowModelPopover(false);
+                  }}
+                  title="Attach workspace files as context"
+                  className={`flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px] whitespace-nowrap transition-colors ${
+                    showContextPicker || attachedPaths.length > 0
+                      ? 'bg-[#192235] text-[#93B8FF]'
+                      : 'text-[#848B9B] hover:bg-[#1B202E] hover:text-white'
+                  }`}
+                >
+                  <AtSign className="h-3 w-3 text-[#7AA8FF]" />
+                  <span>Context</span>
                 </button>
 
                 <button

@@ -1,11 +1,9 @@
-import { useEffect, useState } from 'react';
-import { Activity, Box, ChevronRight, Maximize2, MessageSquare, Orbit } from 'lucide-react';
-import { LiveManifoldSnapshot, LiveTokenEvent, StudioToolCallLog } from '../engine/d11Runtime';
-import { CliffordFactEntry } from '../engine/reads';
-import { OtelUorTrace } from '../engine/telemetry';
+import { useEffect, useMemo, useState } from 'react';
+import { Maximize2, MessageSquare, Orbit } from 'lucide-react';
+import { LiveManifoldSnapshot, LiveTokenEvent } from '../engine/d11Runtime';
 import { Living4DManifoldBackdrop } from './Living4DManifoldBackdrop';
 
-export type SideTelemetryTab = 'hopf' | 'blocks' | 'audit' | 'chat';
+export type SidePanelView = 'hopf' | 'chat';
 
 interface HopfSidePanelProps {
   manifold: LiveManifoldSnapshot;
@@ -16,16 +14,13 @@ interface HopfSidePanelProps {
   preserve4DFiber: boolean;
   onToggle4DFiber: () => void;
   onResetManifold: () => void;
-  traces: readonly OtelUorTrace[];
-  cliffordFacts: readonly CliffordFactEntry[];
-  recentToolCalls: readonly StudioToolCallLog[];
   activeModelLabel: string;
-  defaultTab?: SideTelemetryTab;
   showExpandHopf?: boolean;
   onExpandHopf?: () => void;
-  onOpenFullTraces: () => void;
   chatContent?: React.ReactNode;
 }
+
+const ALL_256_CELLS: readonly number[] = Array.from({ length: 256 }, (_, i) => i);
 
 export function HopfSidePanel({
   manifold,
@@ -36,41 +31,63 @@ export function HopfSidePanel({
   preserve4DFiber,
   onToggle4DFiber,
   onResetManifold,
-  traces,
-  cliffordFacts,
-  recentToolCalls,
   activeModelLabel,
-  defaultTab = 'hopf',
   showExpandHopf = false,
   onExpandHopf,
-  onOpenFullTraces,
   chatContent,
 }: HopfSidePanelProps) {
-  const [activeTab, setActiveTab] = useState<SideTelemetryTab>(defaultTab);
+  const [activeView, setActiveView] = useState<SidePanelView>('hopf');
+  const [hoveredCell, setHoveredCell] = useState<number | null>(null);
 
   useEffect(() => {
-    setActiveTab(defaultTab);
-  }, [defaultTab]);
+    if (!chatContent && activeView === 'chat') {
+      setActiveView('hopf');
+    }
+  }, [chatContent, activeView]);
 
-  const latestTrace = traces[0] ?? null;
+  // Compute primary admitted cells (CSR active set) + recent decoded token cells on the 16x16 Z/256Z board
+  const { primaryCell, admittedSet, recentSet, activeList } = useMemo(() => {
+    const admitted = new Set<number>();
+    const ordered: number[] = [];
 
-  // Build active block tiles from live token stream or recent geodesic trail
-  const activeBlocks =
-    liveTokens.length > 0
-      ? liveTokens.slice(-12).map((t, i) => ({
-          id: `${t.tokenId}-${i}`,
-          piece: t.piece.replace(/\n/g, '↵').trim() || '·',
-          shell: t.radialShell,
-          frame: t.cl06Frame,
-          phase: t.kind,
-        }))
-      : manifold.trail.slice(-12).map((pt, i) => ({
-          id: `trail-${i}`,
-          piece: (pt.piece ?? `#${i + 1}`).replace(/\n/g, '↵').trim() || `b${i}`,
-          shell: pt.shell,
-          frame: manifold.cl06Frame,
-          phase: 'decode' as const,
-        }));
+    for (const c of manifold.admittedCells) {
+      const idx = ((c % 256) + 256) % 256;
+      if (!admitted.has(idx)) {
+        admitted.add(idx);
+        ordered.push(idx);
+      }
+    }
+
+    const recent = new Set<number>();
+    for (const tok of liveTokens.slice(-16)) {
+      const parsed = Number.parseInt(tok.cellHex.replace(/^0x/i, ''), 16);
+      if (Number.isFinite(parsed)) {
+        const idx = ((parsed % 256) + 256) % 256;
+        recent.add(idx);
+      }
+    }
+
+    // Include latest decoded token cell as primary if actively streaming
+    let primary = ordered[0] ?? -1;
+    if (liveTokens.length > 0) {
+      const latest = liveTokens[liveTokens.length - 1];
+      const parsed = Number.parseInt(latest.cellHex.replace(/^0x/i, ''), 16);
+      if (Number.isFinite(parsed)) {
+        primary = ((parsed % 256) + 256) % 256;
+        admitted.add(primary);
+      }
+    }
+
+    return {
+      primaryCell: primary,
+      admittedSet: admitted,
+      recentSet: recent,
+      activeList: ordered,
+    };
+  }, [manifold.admittedCells, liveTokens]);
+
+  const openCount = Math.max(admittedSet.size, 1);
+  const scanReduction = Math.max(1, Math.round(256 / openCount));
 
   const qScale = 1 / (1 << 30);
   const qa = (manifold.s3[0] * qScale).toFixed(2);
@@ -78,73 +95,79 @@ export function HopfSidePanel({
   const qc = (manifold.s3[2] * qScale).toFixed(2);
   const qd = (manifold.s3[3] * qScale).toFixed(2);
 
-  const tabs: { id: SideTelemetryTab; label: string; icon: typeof Orbit }[] = chatContent
-    ? [
-        { id: 'hopf', label: '4D Hopf', icon: Orbit },
-        { id: 'blocks', label: 'Blocks', icon: Box },
-        { id: 'audit', label: 'Audit', icon: Activity },
-        { id: 'chat', label: 'Chat', icon: MessageSquare },
-      ]
-    : [
-        { id: 'blocks', label: 'Blocks', icon: Box },
-        { id: 'hopf', label: '4D Hopf', icon: Orbit },
-        { id: 'audit', label: 'Audit', icon: Activity },
-      ];
-
   return (
     <aside
-      aria-label="Live 4D Hopf and Telemetry Panel"
+      aria-label="Live 4D Hopf and CSR Admittance Panel"
       className="flex h-full w-full flex-col border-l border-[#1C1F28] bg-[#0D0F14] lg:w-[328px] xl:w-[356px]"
     >
-      {/* Antigravity Side-Tab Header */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#1C1F28] px-2.5">
-        <div className="flex items-center gap-0.5" role="tablist" aria-label="Telemetry views">
-          {tabs.map((tab) => {
-            const Icon = tab.icon;
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => setActiveTab(tab.id)}
-                className={`flex items-center gap-1.5 rounded px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
-                  selected
-                    ? 'bg-[#1A1F2B] text-white'
-                    : 'text-[#848B9B] hover:bg-[#141720] hover:text-[#D2D7E0]'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5 text-[#7AA8FF]" />
-                <span>{tab.label}</span>
-              </button>
-            );
-          })}
-        </div>
-
-        {showExpandHopf && onExpandHopf && (
-          <button
-            type="button"
-            onClick={onExpandHopf}
-            title="Expand 4D Hopf to full homepage"
-            aria-label="Expand 4D Hopf to full view"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#848B9B] transition-colors hover:bg-[#1A1F2B] hover:text-white"
-          >
-            <Maximize2 className="h-3.5 w-3.5" />
-          </button>
+      {/* Clean Header: No tabs on Agent view; minimal 2-tab switch only when sidebar Agent chat is available */}
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#1C1F28] px-3">
+        {chatContent ? (
+          <div className="flex items-center gap-1" role="tablist" aria-label="Side panel view">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'hopf'}
+              onClick={() => setActiveView('hopf')}
+              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                activeView === 'hopf'
+                  ? 'bg-[#1A1F2B] text-white'
+                  : 'text-[#848B9B] hover:bg-[#141720] hover:text-[#D2D7E0]'
+              }`}
+            >
+              <Orbit className="h-3.5 w-3.5 text-[#7AA8FF]" />
+              <span>4D Hopf</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'chat'}
+              onClick={() => setActiveView('chat')}
+              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+                activeView === 'chat'
+                  ? 'bg-[#1A1F2B] text-white'
+                  : 'text-[#848B9B] hover:bg-[#141720] hover:text-[#D2D7E0]'
+              }`}
+            >
+              <MessageSquare className="h-3.5 w-3.5 text-[#7AA8FF]" />
+              <span>Agent</span>
+            </button>
+          </div>
+        ) : (
+          <div className="flex items-center gap-2">
+            <Orbit className="h-3.5 w-3.5 text-[#7AA8FF]" />
+            <span className="text-xs font-medium text-white">4D Hopf · CSR</span>
+          </div>
         )}
+
+        <div className="flex items-center gap-2">
+          <span className="font-mono text-[10.5px] tabular-nums text-[#7A8499]">
+            {isStreaming ? 'Live' : `f${manifold.cl06Frame} · s${manifold.radialShell}`}
+          </span>
+          {showExpandHopf && onExpandHopf && (
+            <button
+              type="button"
+              onClick={onExpandHopf}
+              title="Expand 4D Hopf to full workspace"
+              aria-label="Expand 4D Hopf to full view"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#848B9B] transition-colors hover:bg-[#1A1F2B] hover:text-white"
+            >
+              <Maximize2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Optional Embedded Sidebar Chat Tab (active on Files / Models / Traces / API) */}
-      {activeTab === 'chat' && chatContent && (
+      {/* Sidebar Agent Chat (only when viewing Files or Traces) */}
+      {activeView === 'chat' && chatContent && (
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{chatContent}</div>
       )}
 
-      {/* Tab 1: Live 4D Hopf Viewport + Compact Active Blocks Box */}
-      {activeTab === 'hopf' && (
+      {/* Unified Live 4D Hopf + 256-Cell Sparse CSR Admittance Board */}
+      {activeView === 'hopf' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {/* Embedded Live 4D Hopf Fibration Canvas */}
-          <div className="relative h-[220px] shrink-0 overflow-hidden border-b border-[#1C1F28] bg-[#090B0F]">
+          <div className="relative h-[212px] shrink-0 overflow-hidden border-b border-[#1C1F28] bg-[#090B0F]">
             <Living4DManifoldBackdrop
               manifold={manifold}
               intensity="live"
@@ -184,7 +207,7 @@ export function HopfSidePanel({
             </div>
           </div>
 
-          {/* Coordinate Readout */}
+          {/* Quaternion & Fiber Coordinates */}
           <div className="border-b border-[#1C1F28] px-3.5 py-2.5 font-mono text-[11px] tabular-nums">
             <div className="flex items-center justify-between text-[#848B9B]">
               <span>Quaternion S³</span>
@@ -200,220 +223,98 @@ export function HopfSidePanel({
             </div>
           </div>
 
-          {/* Compact Active Blocks Box */}
-          <div className="flex-1 space-y-2.5 p-3.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-[#CFD4DF]">Active Blocks</span>
-              <span className="font-mono text-[11px] tabular-nums text-[#7A8499]">
-                {activeBlocks.length} active
+          {/* 256-Cell Sparse CSR Admittance Matrix (16×16 Integer Serving Grid) */}
+          <div className="flex flex-1 flex-col gap-3 p-3.5">
+            <div className="flex items-baseline justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium text-white">256-Cell CSR Admittance</div>
+                <div className="text-[11px] text-[#7D8596]">
+                  Z/256Z sparse integer serving · 0 Softmax
+                </div>
+              </div>
+              <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-[#60A5FA]">
+                {admittedSet.size} / 256
               </span>
             </div>
 
-            {activeBlocks.length === 0 ? (
-              <p className="text-xs text-[#6B7282]">
-                Send a message to watch token blocks light up across radial S³ shells.
-              </p>
-            ) : (
-              <div
-                data-testid="active-blocks-grid"
-                className="grid grid-cols-3 gap-1.5"
-              >
-                {activeBlocks.map((blk, idx) => {
-                  const isNewest = idx === activeBlocks.length - 1;
+            {/* 16×16 Prime-Zeta Sparse Grid — only admitted cells light up blue */}
+            <div
+              data-testid="csr-256-grid"
+              onMouseLeave={() => setHoveredCell(null)}
+              className="rounded-lg border border-[#1C212E] bg-[#0A0C11] p-2"
+            >
+              <div className="grid grid-cols-[repeat(16,minmax(0,1fr))] gap-[3px]">
+                {ALL_256_CELLS.map((cell) => {
+                  const isPrimary = cell === primaryCell;
+                  const isAdmitted = admittedSet.has(cell);
+                  const isRecent = !isAdmitted && recentSet.has(cell);
+                  const hex = `0x${cell.toString(16).padStart(2, '0')}`;
+
                   return (
                     <div
-                      key={blk.id}
-                      className={`rounded border px-2 py-1.5 font-mono transition-colors ${
-                        isNewest
-                          ? 'border-[#335185] bg-[#131C2E] text-white'
-                          : 'border-[#1C202B] bg-[#10131A] text-[#C5CBD6]'
+                      key={cell}
+                      onMouseEnter={() => setHoveredCell(cell)}
+                      title={`${hex} · ${
+                        isPrimary
+                          ? 'Primary Admitted Cell'
+                          : isAdmitted
+                            ? 'Admitted CSR Cell'
+                            : isRecent
+                              ? 'Recently Visited Cell'
+                              : 'Skipped by CSR'
+                      }`}
+                      className={`aspect-square rounded-[2px] transition-colors duration-150 ${
+                        isPrimary
+                          ? 'bg-[#60A5FA] shadow-[0_0_8px_rgba(96,165,250,0.65)]'
+                          : isAdmitted
+                            ? 'bg-[#2E6FF2]'
+                            : isRecent
+                              ? 'bg-[#1A3363]'
+                              : 'bg-[#141822]'
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Live CSR Readout & Active Hex Cells */}
+            <div className="space-y-2 font-mono text-[11px] tabular-nums">
+              <div className="flex items-center justify-between text-[#848B9B]">
+                <span>
+                  {hoveredCell !== null
+                    ? `Cell 0x${hoveredCell.toString(16).padStart(2, '0')}`
+                    : 'Scan Reduction'}
+                </span>
+                <span className="text-[#D2D7E0]">
+                  {hoveredCell !== null
+                    ? admittedSet.has(hoveredCell)
+                      ? 'Admitted (dp4a active)'
+                      : recentSet.has(hoveredCell)
+                        ? 'Recent trail cell'
+                        : 'Pruned (0 ops)'
+                    : `${scanReduction}× fewer ops · 0 floats`}
+                </span>
+              </div>
+
+              {activeList.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10.5px]">
+                  {activeList.slice(0, 8).map((c, idx) => (
+                    <span
+                      key={c}
+                      className={`rounded border px-1.5 py-0.5 ${
+                        idx === 0
+                          ? 'border-[#3B6AC9] bg-[#142341] text-[#93C5FD]'
+                          : 'border-[#1E2534] bg-[#10141D] text-[#8E9BB2]'
                       }`}
                     >
-                      <div className="truncate text-[11px] font-medium">{blk.piece}</div>
-                      <div className="mt-0.5 flex items-center justify-between text-[9.5px] tabular-nums text-[#7A8499]">
-                        <span>s{blk.shell}</span>
-                        <span>f{blk.frame}</span>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-
-            {/* Quick Audit Summary Link */}
-            {latestTrace && (
-              <div className="pt-2">
-                <button
-                  type="button"
-                  onClick={onOpenFullTraces}
-                  className="flex w-full items-center justify-between rounded-md border border-[#1C202B] bg-[#10131A] px-3 py-2 text-left text-xs transition-colors hover:border-[#2E3850] hover:bg-[#141822]"
-                >
-                  <div className="min-w-0">
-                    <div className="font-mono text-[11px] text-[#7AA8FF] truncate">
-                      {latestTrace.rootKappa}
-                    </div>
-                    <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#7A8499]">
-                      {latestTrace.totalDurationUs.toLocaleString()} µs · 0 floats · 0 Softmax
-                    </div>
-                  </div>
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6D7483]" />
-                </button>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Tab 2: Detailed Active Blocks, Sandbox Steps & Clifford Store */}
-      {activeTab === 'blocks' && (
-        <div className="flex min-h-0 flex-1 flex-col space-y-5 overflow-y-auto p-3.5">
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-white">Live Token Blocks</span>
-              <span className="font-mono text-[10.5px] tabular-nums text-[#7A8499]">
-                Cl(0,6) · S³
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-              {activeBlocks.slice(-8).map((blk, idx) => (
-                <div
-                  key={blk.id}
-                  className={`rounded border px-2.5 py-1.5 font-mono ${
-                    idx === activeBlocks.slice(-8).length - 1
-                      ? 'border-[#335185] bg-[#131C2E]'
-                      : 'border-[#1C202B] bg-[#10131A]'
-                  }`}
-                >
-                  <div className="truncate text-xs text-white">{blk.piece}</div>
-                  <div className="mt-0.5 text-[10px] tabular-nums text-[#7A8499]">
-                    shell {blk.shell} · f{blk.frame}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-white">Agent Tool Activity</span>
-              <span className="font-mono text-[10.5px] tabular-nums text-[#7A8499]">
-                {recentToolCalls.length}
-              </span>
-            </div>
-            {recentToolCalls.length === 0 ? (
-              <p className="text-xs text-[#6B7282]">
-                Linux sandbox commands and workspace edits run automatically here when invoked by the Agent.
-              </p>
-            ) : (
-              <div className="space-y-1.5">
-                {recentToolCalls.slice(0, 6).map((tc, i) => (
-                  <div
-                    key={`${tc.name}-${i}`}
-                    className="rounded border border-[#1C202B] bg-[#10131A] px-2.5 py-2 text-xs"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[11px] text-[#E2E6EE]">{tc.name}</span>
-                      <span
-                        className={`font-mono text-[10px] tabular-nums ${
-                          tc.ok ? 'text-[#4ADE80]' : 'text-[#FCA5A5]'
-                        }`}
-                      >
-                        {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#7A8499]">
-                      {String(tc.args.command ?? tc.args.path ?? JSON.stringify(tc.args))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-white">Clifford Memory Store</span>
-              <span className="font-mono text-[10.5px] tabular-nums text-[#7A8499]">
-                {cliffordFacts.length} facts
-              </span>
-            </div>
-            <div className="space-y-1">
-              {cliffordFacts.slice(0, 8).map((fact) => (
-                <div
-                  key={fact.id}
-                  className="rounded border border-[#1A1D26] bg-[#101218] px-2.5 py-1.5"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="truncate font-medium text-[#D2D7E0]">{fact.entity}</span>
-                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#7A8499]">
-                      f{fact.cl06Frame}
+                      0x{c.toString(16).padStart(2, '0')}
                     </span>
-                  </div>
-                  <div className="truncate font-mono text-[10px] text-[#6B7282]">
-                    {fact.uorAddress}
-                  </div>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Tab 3: Live OpenTelemetry + UOR Audit Spans */}
-      {activeTab === 'audit' && (
-        <div className="flex min-h-0 flex-1 flex-col space-y-3.5 overflow-y-auto p-3.5">
-          {!latestTrace ? (
-            <p className="text-xs text-[#6B7282]">
-              No spans captured yet. Send a prompt or call the API harness to inspect deterministic UOR traces.
-            </p>
-          ) : (
-            <>
-              <div className="rounded-md border border-[#1C202B] bg-[#10131A] p-3 font-mono text-[11px]">
-                <div className="text-[#7AA8FF] truncate">{latestTrace.rootKappa}</div>
-                <div className="mt-1 flex items-center justify-between text-[#848B9B] tabular-nums">
-                  <span>{latestTrace.spans.length} spans</span>
-                  <span className="text-[#4ADE80]">{latestTrace.totalDurationUs} µs</span>
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                {latestTrace.spans.map((span) => {
-                  const total = Math.max(1, latestTrace.totalDurationUs);
-                  const widthPct = Math.max(6, Math.min(100, (span.durationUs / total) * 100));
-                  return (
-                    <div
-                      key={span.spanId}
-                      className="rounded border border-[#1A1D26] bg-[#101218] px-2.5 py-2"
-                    >
-                      <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
-                        <span className="truncate text-[#DCE1EC]">{span.name}</span>
-                        <span className="shrink-0 tabular-nums text-[#7A8499]">
-                          {span.durationUs} µs
-                        </span>
-                      </div>
-                      <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-[#1C202B]">
-                        <div
-                          className="h-full rounded-full bg-[#4F8BFF]"
-                          style={{ width: `${widthPct}%` }}
-                        />
-                      </div>
-                      <div className="mt-1 truncate font-mono text-[9.5px] text-[#6B7282]">
-                        {span.uorAddress}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                onClick={onOpenFullTraces}
-                className="w-full rounded-md border border-[#242936] bg-[#121620] py-2 text-xs font-medium text-[#C5CBD6] transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
-              >
-                Open Full Traces &amp; OTLP Export
-              </button>
-            </>
-          )}
         </div>
       )}
     </aside>

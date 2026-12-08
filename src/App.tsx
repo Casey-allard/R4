@@ -3,8 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { PanelLeft, Plus } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PanelLeft, PanelRight, Plus } from 'lucide-react';
 import { INITIAL_WORKSPACE_FILES } from './data/workspaceSeed';
 import {
   ChatMode,
@@ -33,9 +33,19 @@ import { ConversionProgressEvent } from './engine/safetensorsConverter';
 import { TernaryPlaneMode } from './engine/ternaryBitPlaneKernel';
 import { ChatTurnMessage } from './engine/bpeTokenizer';
 import {
+  AgentArtifact,
+  AgentTaskStep,
   AgentToolCall,
+  AgentToolName,
+  TOOL_BY_NAME,
+  applyWorkspaceReplace,
   buildConvertedAgentSystemPrompt,
+  buildOpenAiToolSchemas,
+  getDefaultEnabledTools,
+  grepWorkspaceFiles,
+  normalizeTaskSteps,
   parseAgentToolCalls,
+  parseOpenAiToolCalls,
 } from './engine/agentToolHarness';
 import { Living4DManifoldBackdrop } from './components/Living4DManifoldBackdrop';
 import { CursorExplorer } from './components/CursorExplorer';
@@ -45,16 +55,28 @@ import {
   ChatMessage,
   CursorChatPanel,
   HarnessTarget,
+  PendingToolApproval,
 } from './components/CursorChatPanel';
 import { HopfSidePanel } from './components/HopfSidePanel';
-import { ModelsView } from './components/ModelsView';
 import { TracesView } from './components/TracesView';
-import { ApiHarnessView } from './components/ApiHarnessView';
+import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRail';
+import { ArtifactDrawer } from './components/ArtifactDrawer';
+import { CommandPalette } from './components/CommandPalette';
+import { SettingsModal, SettingsTab } from './components/SettingsModal';
 
-type CenterView = 'agent' | 'files' | 'models' | 'traces' | 'api';
+type CenterView = 'agent' | 'files' | 'traces';
 type MobilePane = 'main' | 'telemetry';
 
+interface StoredAgentSession {
+  readonly id: string;
+  readonly title: string;
+  readonly updatedAt: string;
+  readonly messages: ChatMessage[];
+}
+
 const STORAGE_MESSAGES_KEY = 'uor_r4_antigravity_messages_v5';
+const STORAGE_SESSIONS_KEY = 'uor_r4_antigravity_sessions_v1';
+const STORAGE_ARTIFACTS_KEY = 'uor_r4_antigravity_artifacts_v1';
 const LEGACY_PROVIDER_URLS_KEY = 'uor_r4_provider_base_urls_v1';
 const STORAGE_BROWSER_ENDPOINT_KEY = 'uor_r4_browser_endpoint_v2';
 const GLOBAL_SOVEREIGN_ENGINE = new SovereignUorR4Engine(GLOBAL_UOR_RUNTIME);
@@ -124,12 +146,55 @@ function loadSavedBrowserEndpoint(): BrowserEndpointState {
   return { ...EMPTY_BROWSER_ENDPOINT };
 }
 
-function loadSavedMessages(): ChatMessage[] {
+function nowTimeLabel(): string {
+  return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function createEmptySession(title = 'New Conversation'): StoredAgentSession {
+  return {
+    id: `sess-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    title,
+    updatedAt: nowTimeLabel(),
+    messages: [],
+  };
+}
+
+function loadSavedSessions(): StoredAgentSession[] {
   try {
-    const raw = window.localStorage.getItem(STORAGE_MESSAGES_KEY);
+    const raw = window.localStorage.getItem(STORAGE_SESSIONS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return parsed as StoredAgentSession[];
+      }
+    }
+    const legacy = window.localStorage.getItem(STORAGE_MESSAGES_KEY);
+    if (legacy) {
+      const msgs = JSON.parse(legacy);
+      if (Array.isArray(msgs) && msgs.length > 0) {
+        const firstUser = (msgs as ChatMessage[]).find((m) => m.role === 'user');
+        return [
+          {
+            id: 'sess-initial',
+            title: firstUser ? firstUser.content.slice(0, 34) : 'Workspace Session',
+            updatedAt: nowTimeLabel(),
+            messages: msgs as ChatMessage[],
+          },
+        ];
+      }
+    }
+  } catch {
+    // Ignore storage error
+  }
+  return [createEmptySession()];
+}
+
+function loadSavedArtifacts(): AgentArtifact[] {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_ARTIFACTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? (parsed as AgentArtifact[]) : [];
   } catch {
     return [];
   }
@@ -149,9 +214,26 @@ export default function App() {
   const [centerView, setCenterView] = useState<CenterView>('agent');
   const [mobilePane, setMobilePane] = useState<MobilePane>('main');
   const [showExplorer, setShowExplorer] = useState(true);
+  const [showAgentRail, setShowAgentRail] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+
+  const openSettings = useCallback((tab: SettingsTab = 'general') => {
+    setSettingsTab(tab);
+    setSettingsOpen(true);
+  }, []);
 
   const [chatMode, setChatMode] = useState<ChatMode>('agent');
   const [allowOnlineTools, setAllowOnlineTools] = useState<boolean>(true);
+  const [toolPolicy, setToolPolicy] = useState<'auto' | 'review'>('auto');
+  const [enabledTools, setEnabledTools] = useState<Record<AgentToolName, boolean>>(() =>
+    getDefaultEnabledTools()
+  );
+  const [pendingApproval, setPendingApproval] = useState<PendingToolApproval | null>(null);
+  const approvalResolverRef = useRef<((approved: boolean) => void) | null>(null);
+
   const [harnessTarget, setHarnessTarget] = useState<HarnessTarget>({ kind: 'local' });
   const [browserEndpoint, setBrowserEndpoint] = useState<BrowserEndpointState>(() =>
     loadSavedBrowserEndpoint()
@@ -167,7 +249,20 @@ export default function App() {
   const [useSparsemax, setUseSparsemax] = useState<boolean>(true);
   const [useSpeculativeD11, setUseSpeculativeD11] = useState<boolean>(true);
 
-  const [messages, setMessages] = useState<ChatMessage[]>(() => loadSavedMessages());
+  const initialSessionsRef = useRef<StoredAgentSession[] | null>(null);
+  if (!initialSessionsRef.current) {
+    initialSessionsRef.current = loadSavedSessions();
+  }
+  const [sessions, setSessions] = useState<StoredAgentSession[]>(() => initialSessionsRef.current!);
+  const [activeSessionId, setActiveSessionId] = useState<string>(
+    () => initialSessionsRef.current![0]?.id ?? 'sess-initial'
+  );
+  const [messages, setMessages] = useState<ChatMessage[]>(
+    () => initialSessionsRef.current![0]?.messages ?? []
+  );
+  const [artifacts, setArtifacts] = useState<AgentArtifact[]>(() => loadSavedArtifacts());
+  const [activeArtifactId, setActiveArtifactId] = useState<string | null>(null);
+
   const [isGenerating, setIsGenerating] = useState(false);
   const [recentToolCalls, setRecentToolCalls] = useState<StudioToolCallLog[]>([]);
 
@@ -423,24 +518,79 @@ export default function App() {
     useSpeculativeD11,
   ]);
 
-  // Persist compact chat history locally
+  // Global Cmd+K (Command Palette) & Cmd+, (Antigravity Settings) shortcuts
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCommandPalette((v) => !v);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  // Persist active conversation into multi-session inbox
+  useEffect(() => {
+    const compact = messages.slice(-24).map((m) => ({
+      id: m.id,
+      role: m.role,
+      content: m.content,
+      mode: m.mode,
+      engineLabel: m.engineLabel,
+      attachedPaths: m.attachedPaths,
+      toolCalls: m.toolCalls,
+      taskSteps: m.taskSteps,
+      artifactNames: m.artifactNames,
+      timestamp: m.timestamp,
+    }));
+    setSessions((prev) => {
+      const firstUser = compact.find((m) => m.role === 'user');
+      const nextTitle = firstUser ? firstUser.content.trim().slice(0, 36) : 'New Conversation';
+      const exists = prev.some((s) => s.id === activeSessionId);
+      const updated = exists
+        ? prev.map((s) =>
+            s.id === activeSessionId
+              ? { ...s, title: nextTitle, updatedAt: nowTimeLabel(), messages: compact }
+              : s
+          )
+        : [{ id: activeSessionId, title: nextTitle, updatedAt: nowTimeLabel(), messages: compact }, ...prev];
+      try {
+        window.localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(updated.slice(0, 16)));
+        window.localStorage.setItem(STORAGE_MESSAGES_KEY, JSON.stringify(compact));
+      } catch {
+        // Ignore storage quota errors
+      }
+      return updated.slice(0, 16);
+    });
+  }, [messages, activeSessionId]);
+
   useEffect(() => {
     try {
-      const compact = messages.slice(-24).map((m) => ({
-        id: m.id,
-        role: m.role,
-        content: m.content,
-        mode: m.mode,
-        engineLabel: m.engineLabel,
-        attachedPaths: m.attachedPaths,
-        toolCalls: m.toolCalls,
-        timestamp: m.timestamp,
-      }));
-      window.localStorage.setItem(STORAGE_MESSAGES_KEY, JSON.stringify(compact));
+      window.localStorage.setItem(STORAGE_ARTIFACTS_KEY, JSON.stringify(artifacts.slice(0, 20)));
     } catch {
-      // Ignore storage quota errors
+      // Ignore
     }
-  }, [messages]);
+  }, [artifacts]);
+
+  const sessionSummaries = useMemo<AgentSessionSummary[]>(
+    () =>
+      sessions.map((s) => ({
+        id: s.id,
+        title: s.title,
+        updatedAt: s.updatedAt,
+        messageCount: s.messages.length,
+      })),
+    [sessions]
+  );
+
+  const activeArtifact = useMemo(
+    () => artifacts.find((a) => a.id === activeArtifactId) ?? null,
+    [artifacts, activeArtifactId]
+  );
 
   const openFiles = useMemo(
     () =>
@@ -649,13 +799,108 @@ export default function App() {
     setConvertProgress(null);
   }, []);
 
+  const handleResolveApproval = useCallback((approved: boolean) => {
+    const resolver = approvalResolverRef.current;
+    approvalResolverRef.current = null;
+    setPendingApproval(null);
+    if (resolver) resolver(approved);
+  }, []);
+
+  const requestToolApprovalIfNeeded = useCallback(
+    async (call: AgentToolCall, skipApproval = false): Promise<boolean> => {
+      if (skipApproval || toolPolicy !== 'review') return true;
+      const def = TOOL_BY_NAME[call.name];
+      if (!def?.requiresReviewInSafeMode) return true;
+      const summary =
+        call.name === 'linux_exec'
+          ? String(call.arguments.command ?? '')
+          : call.name === 'workspace_delete'
+            ? `Delete ${String(call.arguments.path ?? '')}`
+            : call.name === 'workspace_replace'
+              ? `Edit ${String(call.arguments.path ?? '')}`
+              : call.name === 'workspace_write'
+                ? `Write ${String(call.arguments.path ?? '')}`
+                : call.name === 'github_clone'
+                  ? `Clone ${String(call.arguments.repo ?? '')}`
+                  : def.label;
+      return new Promise<boolean>((resolve) => {
+        approvalResolverRef.current = resolve;
+        setPendingApproval({
+          id: `appr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          name: call.name,
+          summary: summary || def.label,
+          args: call.arguments,
+        });
+      });
+    },
+    [toolPolicy]
+  );
+
+  const upsertArtifact = useCallback(
+    (name: string, title: string, content: string): AgentArtifact => {
+      const cleanName = name.trim().replace(/^\/+/, '') || 'artifact.md';
+      const now = nowTimeLabel();
+      let createdOrUpdated: AgentArtifact = {
+        id: `art-${cleanName.toLowerCase().replace(/[^a-z0-9._-]+/g, '-')}`,
+        name: cleanName,
+        title: title.trim() || cleanName,
+        content,
+        updatedAt: now,
+      };
+      setArtifacts((prev) => {
+        const existing = prev.find((a) => a.name.toLowerCase() === cleanName.toLowerCase());
+        if (existing) {
+          createdOrUpdated = {
+            ...existing,
+            title: title.trim() || existing.title,
+            content,
+            updatedAt: now,
+          };
+          return [createdOrUpdated, ...prev.filter((a) => a.id !== existing.id)];
+        }
+        return [createdOrUpdated, ...prev].slice(0, 20);
+      });
+      return createdOrUpdated;
+    },
+    []
+  );
+
+  const handleOpenArtifactByName = useCallback(
+    (name: string) => {
+      const target = artifacts.find((a) => a.name.toLowerCase() === name.trim().toLowerCase());
+      if (target) {
+        setActiveArtifactId(target.id);
+      }
+    },
+    [artifacts]
+  );
+
+  const handleSaveArtifactToWorkspace = useCallback(
+    (art: AgentArtifact) => {
+      const wsPath = art.name.includes('/') ? art.name : `artifacts/${art.name}`;
+      handleChangeFileContent(wsPath, art.content);
+      setActiveArtifactId(null);
+      handleSelectFile(wsPath);
+    },
+    [handleChangeFileContent, handleSelectFile]
+  );
+
   const handleStopGenerating = useCallback(() => {
     GLOBAL_CONVERTED_MODEL_CLIENT.abort();
+    if (approvalResolverRef.current) {
+      const resolve = approvalResolverRef.current;
+      approvalResolverRef.current = null;
+      setPendingApproval(null);
+      resolve(false);
+    }
     setIsGenerating(false);
     setActiveStreamPhase('done');
   }, []);
 
   const handleNewSession = useCallback(() => {
+    const fresh = createEmptySession();
+    setSessions((prev) => [fresh, ...prev].slice(0, 16));
+    setActiveSessionId(fresh.id);
     setMessages([]);
     setRecentToolCalls([]);
     setLiveBackdropTokens([]);
@@ -663,6 +908,632 @@ export default function App() {
     setCenterView('agent');
     setMobilePane('main');
   }, []);
+
+  const handleSelectSession = useCallback(
+    (sessionId: string) => {
+      const found = sessions.find((s) => s.id === sessionId);
+      if (!found) return;
+      setActiveSessionId(found.id);
+      setMessages(found.messages);
+      setLiveBackdropTokens([]);
+      setCenterView('agent');
+      setMobilePane('main');
+    },
+    [sessions]
+  );
+
+  const handleDeleteSession = useCallback(
+    (sessionId: string) => {
+      setSessions((prev) => {
+        const remaining = prev.filter((s) => s.id !== sessionId);
+        if (remaining.length === 0) {
+          const fresh = createEmptySession();
+          setActiveSessionId(fresh.id);
+          setMessages([]);
+          return [fresh];
+        }
+        if (sessionId === activeSessionId) {
+          setActiveSessionId(remaining[0].id);
+          setMessages(remaining[0].messages);
+        }
+        return remaining;
+      });
+    },
+    [activeSessionId]
+  );
+
+  const handleToggleTool = useCallback((name: AgentToolName) => {
+    setEnabledTools((prev) => ({ ...prev, [name]: !prev[name] }));
+  }, []);
+
+  const executeAgentTool = useCallback(
+    async (
+      call: AgentToolCall,
+      opts?: { currentFiles?: WorkspaceFile[]; skipApproval?: boolean }
+    ): Promise<{
+      log: StudioToolCallLog;
+      nextFiles?: WorkspaceFile[];
+      taskSteps?: AgentTaskStep[];
+      artifact?: AgentArtifact;
+      edit?: ProposedCodeEdit;
+    }> => {
+      const workingFiles = opts?.currentFiles ?? files;
+      const def = TOOL_BY_NAME[call.name];
+      const argsObj: Record<string, unknown> = call.arguments ?? {};
+
+      if (!def) {
+        return {
+          log: {
+            name: call.name,
+            args: argsObj,
+            output: `Unknown tool: ${call.name}`,
+            ok: false,
+            durationMs: 1,
+          },
+        };
+      }
+
+      if (!enabledTools[call.name] && !opts?.skipApproval) {
+        return {
+          log: {
+            name: call.name,
+            args: argsObj,
+            output: `Tool "${call.name}" is disabled in the Tools tab.`,
+            ok: false,
+            durationMs: 1,
+          },
+        };
+      }
+
+      if (def.requiresOnline && !allowOnlineTools) {
+        return {
+          log: {
+            name: call.name,
+            args: argsObj,
+            output: `Offline mode is active. Enable Web in the composer to run ${call.name}.`,
+            ok: false,
+            durationMs: 1,
+          },
+        };
+      }
+
+      const approved = await requestToolApprovalIfNeeded(call, Boolean(opts?.skipApproval));
+      if (!approved) {
+        return {
+          log: {
+            name: call.name,
+            args: argsObj,
+            output: `Rejected by user during Review approval.`,
+            ok: false,
+            durationMs: 1,
+          },
+        };
+      }
+
+      const started = performance.now();
+
+      try {
+        if (call.name === 'workspace_list') {
+          const prefix = String(call.arguments.prefix ?? '')
+            .trim()
+            .replace(/^\/+/, '');
+          const filtered = prefix
+            ? workingFiles.filter((f) => f.path.startsWith(prefix))
+            : workingFiles;
+          const out =
+            filtered.length > 0
+              ? filtered
+                  .map((f) => `${f.path} (${f.content.split('\n').length} lines)`)
+                  .join('\n')
+              : '(no matching workspace files)';
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: out,
+              ok: true,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'workspace_read') {
+          const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
+          const found = workingFiles.find((f) => f.path === targetPath);
+          if (!found) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: `File not found in workspace: ${targetPath}`,
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          const lines = found.content.split('\n');
+          const startLine = Math.max(1, Number(call.arguments.startLine ?? 1) || 1);
+          const endLine = Math.min(
+            lines.length,
+            Number(call.arguments.endLine ?? Math.min(lines.length, startLine + 119)) || lines.length
+          );
+          const numbered = lines
+            .slice(startLine - 1, endLine)
+            .map((l, idx) => `${startLine + idx}: ${l}`)
+            .join('\n');
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: `${found.path} (lines ${startLine}-${endLine} of ${lines.length}):\n${numbered}`,
+              ok: true,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'workspace_grep') {
+          const query = String(call.arguments.query ?? '').trim();
+          const caseSensitive = Boolean(call.arguments.caseSensitive);
+          const pathPrefix =
+            typeof call.arguments.pathPrefix === 'string' ? call.arguments.pathPrefix : undefined;
+          const matches = grepWorkspaceFiles(workingFiles, query, {
+            caseSensitive,
+            pathPrefix,
+            maxMatches: 30,
+          });
+          const out =
+            matches.length > 0
+              ? matches.map((m) => `${m.path}:${m.line}: ${m.preview}`).join('\n')
+              : `No matches for "${query}" across ${workingFiles.length} workspace files.`;
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: out,
+              ok: true,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'workspace_replace') {
+          const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
+          const target = String(call.arguments.target ?? '');
+          const replacement = String(call.arguments.replacement ?? '');
+          const replaceAll = Boolean(call.arguments.replaceAll);
+          const found = workingFiles.find((f) => f.path === targetPath);
+          if (!found) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: `Cannot replace: file not found (${targetPath}).`,
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          const applied = applyWorkspaceReplace(found.content, target, replacement, replaceAll);
+          if (!applied.ok) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: applied.error,
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          const nextFiles = workingFiles.map((f) =>
+            f.path === targetPath ? { ...f, content: applied.nextContent, modified: true } : f
+          );
+          handleChangeFileContent(targetPath, applied.nextContent);
+          const origLines = found.content.split('\n').length;
+          const nextLines = applied.nextContent.split('\n').length;
+          const edit: ProposedCodeEdit = {
+            filePath: targetPath,
+            summary: `Replaced ${applied.replacements} occurrence(s) in ${targetPath}`,
+            originalContent: found.content,
+            proposedContent: applied.nextContent,
+            addedLines: Math.max(0, nextLines - origLines) || applied.replacements,
+            removedLines: Math.max(0, origLines - nextLines) || applied.replacements,
+            uorAddress: manifold.uorAddress,
+          };
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: `Updated ${targetPath} (${applied.replacements} replacement${applied.replacements === 1 ? '' : 's'}).`,
+              ok: true,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+            nextFiles,
+            edit,
+          };
+        }
+
+        if (call.name === 'workspace_write') {
+          const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
+          const content = String(call.arguments.content ?? '');
+          if (!targetPath) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: 'Missing required "path" argument.',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          const existing = workingFiles.find((f) => f.path === targetPath);
+          const language: WorkspaceFile['language'] = targetPath.endsWith('.rs')
+            ? 'rust'
+            : targetPath.endsWith('.md')
+              ? 'markdown'
+              : targetPath.endsWith('.json')
+                ? 'json'
+                : 'typescript';
+          const nextFiles = existing
+            ? workingFiles.map((f) => (f.path === targetPath ? { ...f, content, modified: true } : f))
+            : [...workingFiles, { path: targetPath, language, content, modified: true }];
+          handleChangeFileContent(targetPath, content);
+          const origLines = existing ? existing.content.split('\n').length : 0;
+          const nextLines = content.split('\n').length;
+          const edit: ProposedCodeEdit = {
+            filePath: targetPath,
+            summary: existing ? `Updated ${targetPath}` : `Created ${targetPath}`,
+            originalContent: existing?.content ?? '',
+            proposedContent: content,
+            addedLines: Math.max(1, nextLines - origLines),
+            removedLines: Math.max(0, origLines - nextLines),
+            uorAddress: manifold.uorAddress,
+          };
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: `${existing ? 'Updated' : 'Created'} ${targetPath} (${content.split('\n').length} lines).`,
+              ok: true,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+            nextFiles,
+            edit,
+          };
+        }
+
+        if (call.name === 'workspace_delete') {
+          const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
+          if (!targetPath) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: 'Missing required "path" argument.',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          const existed = workingFiles.some((f) => f.path === targetPath);
+          const nextFiles = workingFiles.filter((f) => f.path !== targetPath);
+          setFiles(nextFiles);
+          setOpenPaths((prev) => prev.filter((p) => p !== targetPath));
+          if (activeFilePath === targetPath) {
+            setActiveFilePath(nextFiles[0]?.path ?? '');
+          }
+          GLOBAL_UOR_RUNTIME.indexWorkspace(nextFiles);
+          setCliffordVersion((v) => v + 1);
+          await fetch('/api/workspace/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: targetPath }),
+          }).catch(() => {});
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: existed
+                ? `Deleted ${targetPath} from sandbox workspace.`
+                : `File not present in workspace (${targetPath}).`,
+              ok: existed,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+            nextFiles,
+          };
+        }
+
+        if (call.name === 'linux_exec') {
+          const command = String(call.arguments.command ?? '').trim();
+          const cwd = typeof call.arguments.cwd === 'string' ? call.arguments.cwd : '.';
+          if (!command) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: 'Missing shell command.',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          let outText = '';
+          let ok = true;
+          try {
+            const res = await fetch('/api/linux/exec', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ command, cwd }),
+            });
+            if (res.ok) {
+              const data = (await res.json()) as {
+                stdout?: string;
+                stderr?: string;
+                exitCode?: number;
+              };
+              ok = (data.exitCode ?? 0) === 0;
+              outText = [data.stdout, data.stderr].filter(Boolean).join('\n').trim() || `(exit ${data.exitCode ?? 0})`;
+            } else {
+              throw new Error(`HTTP ${res.status}`);
+            }
+          } catch {
+            const virt = runVirtualBrowserShell(command, workingFiles);
+            ok = virt.exitCode === 0;
+            outText = [virt.stdout, virt.stderr].filter(Boolean).join('\n').trim() || `(exit ${virt.exitCode})`;
+          }
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: outText.slice(0, 2400),
+              ok,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'task_plan') {
+          const steps = normalizeTaskSteps(call.arguments.steps);
+          const summary =
+            steps.length > 0
+              ? steps.map((s) => `[${s.status}] ${s.title}`).join('\n')
+              : 'No valid checklist steps provided.';
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: summary,
+              ok: steps.length > 0,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+            taskSteps: steps,
+          };
+        }
+
+        if (call.name === 'artifact_write') {
+          const name = String(call.arguments.name ?? 'walkthrough.md').trim();
+          const title = String(call.arguments.title ?? name).trim();
+          const content = String(call.arguments.content ?? '').trim();
+          const artifact = upsertArtifact(name, title, content || `# ${title}\n`);
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: `Published artifact ${artifact.name} (${artifact.content.split('\n').length} lines).`,
+              ok: true,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+            artifact,
+          };
+        }
+
+        if (call.name === 'web_search') {
+          const query = String(call.arguments.query ?? '').trim();
+          const res = await fetch('/api/net/search', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ query }),
+          });
+          if (!res.ok) throw new Error(`Search HTTP ${res.status}`);
+          const data = (await res.json()) as {
+            ok?: boolean;
+            summary?: string;
+            sources?: Array<{ title: string; url: string; snippet: string }>;
+          };
+          const out = [
+            data.summary ?? '',
+            ...(data.sources ?? []).slice(0, 4).map((s) => `- ${s.title}: ${s.snippet} (${s.url})`),
+          ]
+            .filter(Boolean)
+            .join('\n');
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: out || 'No search results returned.',
+              ok: Boolean(data.ok),
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'github_fetch') {
+          const repo = String(call.arguments.repo ?? '').trim();
+          const res = await fetch('/api/net/github', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repo }),
+          });
+          if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+          const data = (await res.json()) as {
+            ok?: boolean;
+            description?: string;
+            stars?: number;
+            language?: string;
+            readmeExcerpt?: string;
+            error?: string;
+          };
+          const out = data.ok
+            ? `${repo} (${data.language ?? 'unknown'}, ★${data.stars ?? 0})\n${data.description ?? ''}\n${data.readmeExcerpt ?? ''}`.trim()
+            : data.error ?? 'Failed to inspect GitHub repo.';
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: out.slice(0, 2000),
+              ok: Boolean(data.ok),
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'github_clone') {
+          const repo = String(call.arguments.repo ?? '').trim();
+          const maxFiles = Number(call.arguments.maxFiles ?? 12) || 12;
+          const res = await fetch('/api/net/github-clone', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repo, maxFiles }),
+          });
+          if (!res.ok) throw new Error(`Clone HTTP ${res.status}`);
+          const data = (await res.json()) as {
+            ok?: boolean;
+            files?: Array<{ path: string; content: string }>;
+            error?: string;
+          };
+          const imported = data.files ?? [];
+          let nextFiles = [...workingFiles];
+          for (const imp of imported) {
+            const language: WorkspaceFile['language'] = imp.path.endsWith('.rs')
+              ? 'rust'
+              : imp.path.endsWith('.md')
+                ? 'markdown'
+                : imp.path.endsWith('.json')
+                  ? 'json'
+                  : 'typescript';
+            const wsFile: WorkspaceFile = {
+              path: imp.path,
+              language,
+              content: imp.content,
+              modified: false,
+            };
+            const idx = nextFiles.findIndex((f) => f.path === imp.path);
+            if (idx >= 0) nextFiles[idx] = wsFile;
+            else nextFiles.push(wsFile);
+            syncFileToLinuxWorkspace(imp.path, imp.content);
+          }
+          if (imported.length > 0) {
+            setFiles(nextFiles);
+            GLOBAL_UOR_RUNTIME.indexWorkspace(nextFiles);
+            setCliffordVersion((v) => v + 1);
+          }
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: data.ok
+                ? `Imported ${imported.length} files from ${repo}.`
+                : data.error ?? 'Failed to clone repository.',
+              ok: Boolean(data.ok),
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+            nextFiles,
+          };
+        }
+
+        if (call.name === 'studio_view') {
+          const viewRaw = String(call.arguments.view ?? '').trim();
+          const validViews: readonly CenterView[] = ['agent', 'files', 'traces'];
+          if (validViews.includes(viewRaw as CenterView)) {
+            setSettingsOpen(false);
+            setCenterView(viewRaw as CenterView);
+            setMobilePane('main');
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: `Switched studio view to "${viewRaw}".`,
+                ok: true,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          if (viewRaw === 'models' || viewRaw === 'api') {
+            setSettingsTab(viewRaw);
+            setSettingsOpen(true);
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: `Opened Settings -> ${viewRaw === 'models' ? 'Models' : 'API Harness'}.`,
+                ok: true,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: `Invalid studio view "${viewRaw}". Expected agent, files, models, traces, or api.`,
+              ok: false,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        return {
+          log: {
+            name: call.name,
+            args: argsObj,
+            output: `Unhandled tool: ${call.name}`,
+            ok: false,
+            durationMs: Math.max(1, Math.round(performance.now() - started)),
+          },
+        };
+      } catch (err) {
+        return {
+          log: {
+            name: call.name,
+            args: argsObj,
+            output: err instanceof Error ? err.message : 'Tool execution error.',
+            ok: false,
+            durationMs: Math.max(1, Math.round(performance.now() - started)),
+          },
+        };
+      }
+    },
+    [
+      activeFilePath,
+      allowOnlineTools,
+      enabledTools,
+      files,
+      handleChangeFileContent,
+      manifold.uorAddress,
+      requestToolApprovalIfNeeded,
+      syncFileToLinuxWorkspace,
+      upsertArtifact,
+    ]
+  );
+
+  const handleRunToolSample = useCallback(
+    async (name: AgentToolName) => {
+      const def = TOOL_BY_NAME[name];
+      if (!def) return;
+      const res = await executeAgentTool(
+        { name, arguments: { ...def.sampleArgs } },
+        { skipApproval: true }
+      );
+      setRecentToolCalls((prev) => [res.log, ...prev].slice(0, 16));
+      if (res.artifact) {
+        setActiveArtifactId(res.artifact.id);
+      }
+      setPulseCounter((c) => c + 1);
+    },
+    [executeAgentTool]
+  );
 
   // Unified Agent Message Handler:
   // Path 0: Direct browser-local OpenAI-compatible endpoint (zero central server)
@@ -725,7 +1596,7 @@ export default function App() {
 
       const attached = files.filter((f) => attachedPaths.includes(f.path));
 
-      // Path 0: Direct browser fetch to user's local keyless OpenAI-compatible endpoint
+      // Path 0: Direct browser fetch to user's local keyless OpenAI-compatible endpoint WITH full multi-round non-Google tool calling
       if (isBrowserEndpoint) {
         try {
           if (!browserEndpoint.baseUrl.trim()) {
@@ -736,13 +1607,19 @@ export default function App() {
             .map((f) => `File: ${f.path}\n\`\`\`\n${f.content.slice(0, 1800)}\n\`\`\``)
             .join('\n\n');
 
-          const historyPayload = [
-            {
-              role: 'system',
-              content:
-                'You are running inside the UOR-R4 Studio workspace. Give clear, concise, direct answers.' +
-                (contextSnippet ? `\n\nAttached workspace files:\n${contextSnippet}` : ''),
-            },
+          const systemContent =
+            buildConvertedAgentSystemPrompt({
+              modelId: harnessTarget.model,
+              backend: 'browser-endpoint',
+              mode: effectiveMode,
+              allowOnlineTools,
+              enabledTools,
+              activeFile: activeFile ? { path: activeFile.path, content: activeFile.content } : null,
+              filePaths: files.map((f) => f.path),
+            }) + (contextSnippet ? `\n\nAttached workspace files:\n${contextSnippet}` : '');
+
+          const endpointMessages: Array<Record<string, unknown>> = [
+            { role: 'system', content: systemContent },
             ...messages
               .filter((m) => !m.isError && m.content.trim().length > 0)
               .slice(-10)
@@ -750,28 +1627,124 @@ export default function App() {
             { role: 'user', content: text },
           ];
 
-          const res = await fetch(chatUrl, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              model: harnessTarget.model,
-              messages: historyPayload,
-              max_tokens: 1024,
-            }),
-            signal: AbortSignal.timeout(45000),
-          });
+          const openAiTools =
+            effectiveMode === 'ask'
+              ? []
+              : buildOpenAiToolSchemas(enabledTools, allowOnlineTools);
 
-          if (!res.ok) {
-            const errText = (await res.text()).slice(0, 300);
-            throw new Error(`Endpoint HTTP ${res.status}: ${errText}`);
+          let accumToolLogs: StudioToolCallLog[] = [];
+          let latestTaskSteps: AgentTaskStep[] | undefined;
+          let publishedArtifactNames: string[] = [];
+          let latestProposedEdit: ProposedCodeEdit | undefined;
+          let currentWorkingFiles = [...files];
+          let replyText = '';
+          let reasoningText = '';
+          const MAX_ROUNDS = effectiveMode === 'ask' ? 1 : 4;
+
+          for (let round = 0; round < MAX_ROUNDS; round++) {
+            const res = await fetch(chatUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                model: harnessTarget.model,
+                messages: endpointMessages,
+                ...(openAiTools.length > 0 ? { tools: openAiTools } : {}),
+                max_tokens: 1024,
+              }),
+              signal: AbortSignal.timeout(45000),
+            });
+
+            if (!res.ok) {
+              const errText = (await res.text()).slice(0, 300);
+              throw new Error(`Endpoint HTTP ${res.status}: ${errText}`);
+            }
+
+            const data = (await res.json()) as {
+              choices?: Array<{
+                message?: {
+                  content?: string | null;
+                  reasoning_content?: string;
+                  tool_calls?: unknown;
+                };
+              }>;
+            };
+
+            const msgObj = data.choices?.[0]?.message;
+            const rawContent = typeof msgObj?.content === 'string' ? msgObj.content : '';
+            if (msgObj?.reasoning_content) reasoningText = msgObj.reasoning_content;
+
+            const nativeCalls = parseOpenAiToolCalls(msgObj?.tool_calls);
+            const xmlParsed = parseAgentToolCalls(rawContent);
+            const roundCalls = nativeCalls.length > 0 ? nativeCalls : xmlParsed.calls;
+
+            if (roundCalls.length === 0 || round === MAX_ROUNDS - 1) {
+              replyText =
+                xmlParsed.cleanText ||
+                rawContent ||
+                (accumToolLogs.length > 0
+                  ? accumToolLogs.map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``).join('\n\n')
+                  : '');
+              break;
+            }
+
+            if (nativeCalls.length > 0) {
+              endpointMessages.push({
+                role: 'assistant',
+                content: rawContent || null,
+                tool_calls: msgObj?.tool_calls,
+              });
+            } else {
+              endpointMessages.push({ role: 'assistant', content: rawContent });
+            }
+
+            const xmlResponses: string[] = [];
+            for (const call of roundCalls.slice(0, 4)) {
+              setActiveStreamPhase('tool');
+              updateAssistant((msg) => ({
+                ...msg,
+                streamPhase: 'tool',
+                activeToolName: call.name,
+              }));
+              const execRes = await executeAgentTool(call, { currentFiles: currentWorkingFiles });
+              if (execRes.nextFiles) currentWorkingFiles = execRes.nextFiles;
+              accumToolLogs = [...accumToolLogs, execRes.log];
+              setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
+              if (execRes.taskSteps && execRes.taskSteps.length > 0) latestTaskSteps = execRes.taskSteps;
+              if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
+                publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
+              }
+              if (execRes.edit) latestProposedEdit = execRes.edit;
+
+              updateAssistant((msg) => ({
+                ...msg,
+                toolCalls: accumToolLogs,
+                taskSteps: latestTaskSteps,
+                artifactNames: publishedArtifactNames,
+                proposedEdit: latestProposedEdit,
+                activeToolName: undefined,
+              }));
+
+              if (nativeCalls.length > 0 && call.id) {
+                endpointMessages.push({
+                  role: 'tool',
+                  tool_call_id: call.id,
+                  content: execRes.log.output,
+                });
+              } else {
+                xmlResponses.push(
+                  `<tool_response name="${call.name}" ok="${execRes.log.ok}">\n${execRes.log.output}\n</tool_response>`
+                );
+              }
+            }
+
+            if (xmlResponses.length > 0) {
+              endpointMessages.push({
+                role: 'user',
+                content: `${xmlResponses.join('\n')}\nUse the tool results above to continue or provide a concise final answer.`,
+              });
+            }
           }
 
-          const data = (await res.json()) as {
-            choices?: Array<{ message?: { content?: string; reasoning_content?: string } }>;
-          };
-
-          const replyText = data.choices?.[0]?.message?.content ?? '';
-          const reasoningText = data.choices?.[0]?.message?.reasoning_content ?? '';
           if (!replyText) {
             throw new Error('Endpoint returned an empty completion.');
           }
@@ -786,7 +1759,7 @@ export default function App() {
           setPulseCounter((c) => c + 1);
 
           const thoughtSummary = [
-            `Direct browser request -> ${harnessTarget.model}`,
+            `Direct browser request -> ${harnessTarget.model} (${accumToolLogs.length} tool calls)`,
             `Root κ: ${traceReport.trace.rootKappa}`,
             ...(reasoningText ? ['', reasoningText] : []),
           ].join('\n');
@@ -795,10 +1768,15 @@ export default function App() {
             ...msg,
             content: replyText,
             thoughtText: thoughtSummary,
+            toolCalls: accumToolLogs,
+            taskSteps: latestTaskSteps,
+            artifactNames: publishedArtifactNames,
+            proposedEdit: latestProposedEdit,
             stepReport: traceReport,
             liveTokens: live.events.slice(-24),
             isStreaming: false,
             streamPhase: 'done',
+            activeToolName: undefined,
             streamStats: {
               elapsedMs,
               streamedTokens: live.events.length,
@@ -839,6 +1817,7 @@ export default function App() {
             backend: backendId,
             mode: effectiveMode,
             allowOnlineTools,
+            enabledTools,
             activeFile:
               wantsCodeContext && activeFile
                 ? { path: activeFile.path, content: activeFile.content }
@@ -867,254 +1846,9 @@ export default function App() {
             streamPhase: 'thinking',
           }));
 
-          const executeConvertedTool = async (
-            call: AgentToolCall
-          ): Promise<{ log: StudioToolCallLog; edit?: ProposedCodeEdit }> => {
-            const t0 = performance.now();
-            const args = call.arguments;
-            if (call.name === 'linux_exec') {
-              const command = String(args.command ?? '').trim() || 'ls -la';
-              try {
-                const res = await fetch('/api/linux/exec', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ command, cwd: '.' }),
-                });
-                if (res.ok) {
-                  const data = (await res.json()) as {
-                    stdout?: string;
-                    stderr?: string;
-                    exitCode?: number;
-                  };
-                  const out =
-                    [data.stdout?.trimEnd(), data.stderr?.trimEnd()].filter(Boolean).join('\n') ||
-                    `(exit ${data.exitCode ?? 0})`;
-                  return {
-                    log: {
-                      name: 'linux_exec',
-                      args: { command },
-                      ok: (data.exitCode ?? 0) === 0,
-                      output: out.slice(0, 1400),
-                      durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                    },
-                  };
-                }
-              } catch {
-                // Offline fallback
-              }
-              const virt = runVirtualBrowserShell(command, files);
-              const out = [virt.stdout, virt.stderr].filter(Boolean).join('\n') || '(ok)';
-              return {
-                log: {
-                  name: 'linux_exec',
-                  args: { command },
-                  ok: virt.exitCode === 0,
-                  output: out.slice(0, 1400),
-                  durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                },
-              };
-            }
-
-            if (call.name === 'web_search') {
-              const query = String(args.query ?? '').trim();
-              if (!allowOnlineTools) {
-                return {
-                  log: {
-                    name: 'web_search',
-                    args: { query },
-                    ok: false,
-                    output: 'Offline mode active. Enable Web in the composer bar to search.',
-                    durationMs: 1,
-                  },
-                };
-              }
-              try {
-                const res = await fetch('/api/net/search', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ query }),
-                });
-                if (res.ok) {
-                  const data = (await res.json()) as {
-                    ok: boolean;
-                    summary: string;
-                    sources?: { title: string; url: string; snippet: string }[];
-                  };
-                  const lines = [
-                    data.summary,
-                    ...(data.sources ?? [])
-                      .slice(0, 4)
-                      .map((s) => `- ${s.title} (${s.url}): ${s.snippet}`),
-                  ]
-                    .filter(Boolean)
-                    .join('\n');
-                  return {
-                    log: {
-                      name: 'web_search',
-                      args: { query },
-                      ok: data.ok,
-                      output: (lines || 'No results returned.').slice(0, 1400),
-                      durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                    },
-                  };
-                }
-              } catch {
-                // Offline
-              }
-              return {
-                log: {
-                  name: 'web_search',
-                  args: { query },
-                  ok: false,
-                  output: 'Network unavailable.',
-                  durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                },
-              };
-            }
-
-            if (call.name === 'github_fetch' || call.name === 'github_clone') {
-              const repo = String(args.repo ?? '').trim();
-              if (!allowOnlineTools) {
-                return {
-                  log: {
-                    name: call.name,
-                    args: { repo },
-                    ok: false,
-                    output: 'Offline mode active. Enable Web in the composer bar.',
-                    durationMs: 1,
-                  },
-                };
-              }
-              try {
-                const endpoint =
-                  call.name === 'github_clone' ? '/api/net/github-clone' : '/api/net/github';
-                const res = await fetch(endpoint, {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ repo, maxFiles: Number(args.maxFiles ?? 12) }),
-                });
-                if (res.ok) {
-                  const data = (await res.json()) as {
-                    ok: boolean;
-                    summary?: string;
-                    description?: string;
-                    downloaded?: string[];
-                    files?: WorkspaceFile[];
-                  };
-                  if (call.name === 'github_clone' && Array.isArray(data.files) && data.files.length > 0) {
-                    setFiles(data.files);
-                    GLOBAL_UOR_RUNTIME.indexWorkspace(data.files);
-                    if (data.downloaded && data.downloaded.length > 0) {
-                      const first = data.downloaded[0];
-                      setActiveFilePath(first);
-                      setOpenPaths((prev) => (prev.includes(first) ? prev : [...prev, first]));
-                    }
-                  }
-                  const out = data.summary || data.description || `Fetched ${repo}`;
-                  return {
-                    log: {
-                      name: call.name,
-                      args: { repo },
-                      ok: data.ok,
-                      output: out.slice(0, 1400),
-                      durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                    },
-                  };
-                }
-              } catch {
-                // Offline
-              }
-              return {
-                log: {
-                  name: call.name,
-                  args: { repo },
-                  ok: false,
-                  output: 'GitHub request failed.',
-                  durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                },
-              };
-            }
-
-            if (call.name === 'workspace_list') {
-              return {
-                log: {
-                  name: 'workspace_list',
-                  args: {},
-                  ok: true,
-                  output: files.map((f) => f.path).join('\n'),
-                  durationMs: 1,
-                },
-              };
-            }
-
-            if (call.name === 'workspace_read') {
-              const reqPath = String(args.path ?? '').trim();
-              const match =
-                files.find((f) => f.path === reqPath) ??
-                files.find((f) => f.path.endsWith(reqPath));
-              return {
-                log: {
-                  name: 'workspace_read',
-                  args: { path: reqPath },
-                  ok: Boolean(match),
-                  output: match
-                    ? match.content.slice(0, 1400)
-                    : `File not found: ${reqPath}`,
-                  durationMs: 1,
-                },
-              };
-            }
-
-            if (call.name === 'workspace_write') {
-              const reqPath = String(args.path ?? activeFile?.path ?? 'src/new_file.ts').trim();
-              const newContent = String(args.content ?? '');
-              const existing = files.find((f) => f.path === reqPath);
-              const origContent = existing?.content ?? '';
-              const origLines = origContent ? origContent.split('\n').length : 0;
-              const nextLines = newContent ? newContent.split('\n').length : 0;
-              const proposed: ProposedCodeEdit = {
-                filePath: reqPath,
-                originalContent: origContent,
-                proposedContent: newContent,
-                summary: `Prepared update to ${reqPath}`,
-                addedLines: Math.max(1, nextLines - origLines + 1),
-                removedLines: Math.max(0, origLines - nextLines),
-                uorAddress: manifold.uorAddress,
-              };
-              return {
-                log: {
-                  name: 'workspace_write',
-                  args: { path: reqPath },
-                  ok: true,
-                  output: `Prepared update for ${reqPath} (${nextLines} lines).`,
-                  durationMs: 1,
-                },
-                edit: proposed,
-              };
-            }
-
-            const rawView = String(args.view ?? 'agent').toLowerCase();
-            const mappedView: CenterView =
-              rawView === 'files' || rawView === 'editor'
-                ? 'files'
-                : rawView === 'models'
-                  ? 'models'
-                  : rawView === 'traces'
-                    ? 'traces'
-                    : rawView === 'api'
-                      ? 'api'
-                      : 'agent';
-            setCenterView(mappedView);
-            return {
-              log: {
-                name: 'studio_view',
-                args: { view: mappedView },
-                ok: true,
-                output: `Switched view to ${mappedView}.`,
-                durationMs: 1,
-              },
-            };
-          };
+          let latestTaskSteps: AgentTaskStep[] | undefined;
+          let publishedArtifactNames: string[] = [];
+          let currentWorkingFiles = [...files];
 
           const MAX_AGENT_ROUNDS = effectiveMode === 'ask' ? 1 : 3;
           let accumLive: LiveTokenEvent[] = [];
@@ -1232,16 +1966,21 @@ export default function App() {
             chatHistory.push({ role: 'assistant', content: rawText });
             const toolResponses: string[] = [];
 
-            for (const call of parsed.calls.slice(0, 3)) {
+            for (const call of parsed.calls.slice(0, 4)) {
               setActiveStreamPhase('tool');
               updateAssistant((msg) => ({
                 ...msg,
                 streamPhase: 'tool',
                 activeToolName: call.name,
               }));
-              const execRes = await executeConvertedTool(call);
+              const execRes = await executeAgentTool(call, { currentFiles: currentWorkingFiles });
+              if (execRes.nextFiles) currentWorkingFiles = execRes.nextFiles;
               accumToolLogs = [...accumToolLogs, execRes.log];
-              setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 12));
+              setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
+              if (execRes.taskSteps && execRes.taskSteps.length > 0) latestTaskSteps = execRes.taskSteps;
+              if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
+                publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
+              }
               if (execRes.edit) latestProposedEdit = execRes.edit;
               toolResponses.push(
                 `<tool_response name="${call.name}" ok="${execRes.log.ok}">\n${execRes.log.output}\n</tool_response>`
@@ -1249,6 +1988,8 @@ export default function App() {
               updateAssistant((msg) => ({
                 ...msg,
                 toolCalls: accumToolLogs,
+                taskSteps: latestTaskSteps,
+                artifactNames: publishedArtifactNames,
                 proposedEdit: latestProposedEdit,
                 activeToolName: undefined,
               }));
@@ -1273,6 +2014,8 @@ export default function App() {
             content: finalReplyText,
             thoughtText: `${thoughtHeader}\n${totalGeneratedTokens} tok · ${lastCachedPrefill > 0 ? `${lastCachedPrefill} cached + ` : ''}${lastComputedPrefill} prefill · ${(totalPopOps / 1e9).toFixed(2)}B popcnt · ${lastTokPerSec.toFixed(1)} tok/s (${lastBackend}${specSummary})`,
             toolCalls: accumToolLogs,
+            taskSteps: latestTaskSteps,
+            artifactNames: publishedArtifactNames,
             proposedEdit: latestProposedEdit,
             stepReport: traceReport,
             liveTokens: accumLive,
@@ -1306,12 +2049,84 @@ export default function App() {
         return;
       }
 
-      // Path 2: Built-in 4D Hopf Local Agent (silent Linux sandbox & workspace tools)
+      // Path 2: Built-in 4D Hopf Local Agent (Antigravity non-Google tool calling + silent Linux sandbox)
       try {
         let accumThought = '';
         let accumReply = '';
         let accumTools: StudioToolCallLog[] = [];
         let accumLiveTokens: LiveTokenEvent[] = [];
+        let localTaskSteps: AgentTaskStep[] | undefined;
+        let localArtifactNames: string[] = [];
+
+        // Built-in Antigravity tool orchestration for workspace grep, planning checklists, and artifact publishing
+        const wantsGrep = /\b(grep|search\s+workspace|find\s+in\s+workspace|search\s+files)\b/i.test(text);
+        const wantsArtifact = /\b(walkthrough|artifact|implementation\s+plan|write\s+a\s+plan|publish\s+plan)\b/i.test(text);
+        const wantsChecklist = /\b(checklist|task\s+plan|plan\s+an\s+optimization|step-by-step\s+plan)\b/i.test(text);
+
+        if (effectiveMode !== 'ask' && (wantsGrep || wantsArtifact || wantsChecklist)) {
+          const initialSteps: AgentTaskStep[] = [
+            ...(wantsGrep ? [{ title: 'Search workspace for matching symbols', status: 'in_progress' as const }] : []),
+            { title: 'Inspect relevant workspace modules', status: wantsGrep ? ('pending' as const) : ('in_progress' as const) },
+            ...(wantsArtifact ? [{ title: 'Publish Markdown artifact to Artifacts rail', status: 'pending' as const }] : []),
+          ];
+          const planStart = await executeAgentTool({ name: 'task_plan', arguments: { steps: initialSteps } });
+          accumTools = [...accumTools, planStart.log];
+          localTaskSteps = planStart.taskSteps;
+          setRecentToolCalls((prev) => [planStart.log, ...prev].slice(0, 16));
+          updateAssistant((msg) => ({ ...msg, toolCalls: accumTools, taskSteps: localTaskSteps }));
+
+          let grepSummary = '';
+          if (wantsGrep) {
+            const termMatch = text.match(/(?:for|matching|grep)\s+["'`]?([A-Za-z0-9_.-]{2,40})["'`]?/i);
+            const queryTerm = termMatch?.[1] ?? 'Hopf';
+            const grepRes = await executeAgentTool({
+              name: 'workspace_grep',
+              arguments: { query: queryTerm },
+            });
+            accumTools = [...accumTools, grepRes.log];
+            grepSummary = grepRes.log.output;
+            setRecentToolCalls((prev) => [grepRes.log, ...prev].slice(0, 16));
+            updateAssistant((msg) => ({ ...msg, toolCalls: accumTools }));
+          }
+
+          if (wantsArtifact) {
+            const artName = /implementation\s+plan/i.test(text)
+              ? 'implementation_plan.md'
+              : 'walkthrough.md';
+            const artTitle =
+              artName === 'implementation_plan.md'
+                ? 'Workspace Implementation Plan'
+                : 'Workspace Walkthrough';
+            const mdLines = [
+              `# ${artTitle}`,
+              '',
+              `Generated locally from UOR-R4 workspace (${files.length} files indexed on 4D Hopf S³).`,
+              '',
+              '## Workspace Summary',
+              ...files.slice(0, 6).map((f) => `- \`${f.path}\` (${f.content.split('\n').length} lines)`),
+              ...(grepSummary
+                ? ['', '## Workspace Search Matches', ...grepSummary.split('\n').slice(0, 12).map((l) => `- \`${l}\``)]
+                : []),
+            ].join('\n');
+            const artRes = await executeAgentTool({
+              name: 'artifact_write',
+              arguments: { name: artName, title: artTitle, content: mdLines },
+            });
+            accumTools = [...accumTools, artRes.log];
+            if (artRes.artifact) localArtifactNames = [artRes.artifact.name];
+            setRecentToolCalls((prev) => [artRes.log, ...prev].slice(0, 16));
+            updateAssistant((msg) => ({
+              ...msg,
+              toolCalls: accumTools,
+              artifactNames: localArtifactNames,
+            }));
+          }
+
+          const completedSteps: AgentTaskStep[] = initialSteps.map((s) => ({ ...s, status: 'done' }));
+          const planDone = await executeAgentTool({ name: 'task_plan', arguments: { steps: completedSteps } });
+          localTaskSteps = planDone.taskSteps;
+          updateAssistant((msg) => ({ ...msg, taskSteps: localTaskSteps }));
+        }
 
         const result = await GLOBAL_SOVEREIGN_ENGINE.runSovereignTurn(
           text,
@@ -1485,13 +2300,24 @@ export default function App() {
           GLOBAL_UOR_RUNTIME.indexWorkspace(merged);
         }
 
+        const seenToolKeys = new Set(
+          accumTools.map((t) => `${t.name}:${JSON.stringify(t.args)}:${t.output}`)
+        );
+        const mergedTools = [
+          ...accumTools,
+          ...result.toolCalls.filter(
+            (t) => !seenToolKeys.has(`${t.name}:${JSON.stringify(t.args)}:${t.output}`)
+          ),
+        ];
         const elapsedMs = Math.max(1, Math.round(performance.now() - turnStartMs));
         recordTraceToServer(result.stepReport.trace);
         updateAssistant((msg) => ({
           ...msg,
           content: result.reply,
           thoughtText: result.thought,
-          toolCalls: result.toolCalls,
+          toolCalls: mergedTools,
+          taskSteps: localTaskSteps,
+          artifactNames: localArtifactNames.length > 0 ? localArtifactNames : undefined,
           proposedEdit: result.proposedEdit,
           stepReport: result.stepReport,
           liveTokens: accumLiveTokens,
@@ -1535,6 +2361,8 @@ export default function App() {
       benchmarkResult?.tokensPerSec,
       chatMode,
       convertedStatus,
+      enabledTools,
+      executeAgentTool,
       files,
       harnessTarget,
       manifold.tokensPerSec,
@@ -1562,8 +2390,6 @@ export default function App() {
     <CursorChatPanel
       variant={variant}
       messages={messages}
-      mode={chatMode}
-      onModeChange={setChatMode}
       files={files}
       activeFilePath={activeFilePath}
       attachedPaths={attachedPaths}
@@ -1579,8 +2405,7 @@ export default function App() {
         setMobilePane('main');
       }}
       onOpenModels={() => {
-        setCenterView('models');
-        setMobilePane('main');
+        openSettings('models');
       }}
       convertedStatus={convertedStatus}
       convertProgress={convertProgress}
@@ -1597,15 +2422,17 @@ export default function App() {
       onDiscoverBrowserEndpoint={handleDiscoverBrowserEndpoint}
       onClearBrowserEndpoint={handleClearBrowserEndpoint}
       isDiscoveringEndpoint={isDiscoveringEndpoint}
+      pendingApproval={pendingApproval}
+      onResolveApproval={handleResolveApproval}
+      onOpenArtifactByName={handleOpenArtifactByName}
+      onOpenFile={handleSelectFile}
     />
   );
 
   const navItems = [
     { id: 'agent', label: 'Agent' },
     { id: 'files', label: 'Files' },
-    { id: 'models', label: 'Models' },
     { id: 'traces', label: 'Traces' },
-    { id: 'api', label: 'API' },
   ] as const;
 
   return (
@@ -1626,7 +2453,7 @@ export default function App() {
 
         <nav
           aria-label="Workspace views"
-          className="flex min-w-0 items-center gap-3.5 overflow-x-auto text-xs font-medium sm:gap-6 md:gap-7"
+          className="flex min-w-0 items-center gap-4 overflow-x-auto text-xs font-medium sm:gap-7"
         >
           {navItems.map((item) => (
             <button
@@ -1672,6 +2499,24 @@ export default function App() {
 
       {/* Main Antigravity Workspace Shell */}
       <main className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
+        {/* Left Antigravity Conversations + Artifacts Rail (on Agent view) */}
+        {centerView === 'agent' && showAgentRail && (
+          <div className="hidden xl:flex">
+            <AntigravityRail
+              sessions={sessionSummaries}
+              activeSessionId={activeSessionId}
+              onSelectSession={handleSelectSession}
+              onCreateSession={handleNewSession}
+              onDeleteSession={handleDeleteSession}
+              artifacts={artifacts}
+              activeArtifactId={activeArtifactId}
+              onOpenArtifact={(art) => setActiveArtifactId(art.id)}
+              onOpenCommandPalette={() => setShowCommandPalette(true)}
+              onOpenSettings={() => openSettings('general')}
+            />
+          </div>
+        )}
+
         {/* Left File Explorer (only in Files view) */}
         {centerView === 'files' && showExplorer && (
           <div className="hidden lg:flex">
@@ -1715,11 +2560,29 @@ export default function App() {
 
               {/* Subtle Top Manifold Overlay Bar */}
               <div className="relative z-10 flex shrink-0 items-center justify-between gap-4 px-5 pt-3.5 pb-1 font-mono text-[11px]">
-                <span className="truncate text-[#848D9F]">
-                  4D Hopf · S³ → S² × S¹ · Cl(0,6) f{manifold.cl06Frame} · Shell{' '}
-                  {manifold.radialShell}
-                </span>
+                <div className="flex min-w-0 items-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setShowAgentRail((v) => !v)}
+                    aria-label="Toggle workspace rail"
+                    title="Toggle Conversations & Artifacts rail"
+                    className="hidden shrink-0 items-center gap-1 text-[#7D8698] transition-colors hover:text-white xl:flex"
+                  >
+                    <PanelLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="truncate text-[#848D9F]">
+                    4D Hopf · S³ → S² × S¹ · Cl(0,6) f{manifold.cl06Frame} · Shell{' '}
+                    {manifold.radialShell}
+                  </span>
+                </div>
                 <div className="flex shrink-0 items-center gap-3.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowCommandPalette(true)}
+                    className="shrink-0 whitespace-nowrap text-[#7D8698] transition-colors hover:text-white"
+                  >
+                    ⌘K
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleToggle4DFiber()}
@@ -1737,6 +2600,17 @@ export default function App() {
                     className="shrink-0 whitespace-nowrap text-[#7A8499] transition-colors hover:text-white"
                   >
                     Reset Trail
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRightPanel((v) => !v)}
+                    aria-label="Toggle right 4D Hopf panel"
+                    title={showRightPanel ? 'Hide 4D Hopf panel' : 'Show 4D Hopf panel'}
+                    className={`hidden shrink-0 items-center gap-1 transition-colors hover:text-white lg:flex ${
+                      showRightPanel ? 'text-[#7D8698]' : 'text-[#7AA8FF]'
+                    }`}
+                  >
+                    <PanelRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
               </div>
@@ -1761,6 +2635,15 @@ export default function App() {
                 <span className="truncate font-mono text-[11px] text-[#7A8499]">
                   {activeFilePath}
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setShowRightPanel((v) => !v)}
+                  aria-label="Toggle right 4D Hopf panel"
+                  className="hidden items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white lg:flex"
+                >
+                  <span>{showRightPanel ? 'Hide Hopf' : 'Show Hopf'}</span>
+                  <PanelRight className="h-3.5 w-3.5" />
+                </button>
               </div>
               <CursorEditor
                 openFiles={openFiles}
@@ -1772,55 +2655,30 @@ export default function App() {
             </div>
           )}
 
-          {centerView === 'models' && (
-            <ModelsView
-              status={convertedStatus}
-              progress={convertProgress}
-              isConverting={isConvertingModel}
-              error={convertError}
-              useSparsemax={useSparsemax}
-              onToggleSparsemax={() => setUseSparsemax((v) => !v)}
-              useSpeculativeD11={useSpeculativeD11}
-              onToggleSpeculativeD11={() => setUseSpeculativeD11((v) => !v)}
-              onConvertPreset={handleConvertPreset}
-              onAbortConvert={handleAbortConvert}
-              onExportBinary={handleExportConvertedBinary}
-              onImportBinaryFile={handleImportConvertedBinary}
-              onClearCache={handleClearConvertedCache}
-              benchmarkResult={benchmarkResult}
-              radialReport={radialReport}
-              onRunBenchmark={handleRunBenchmark}
-            />
-          )}
-
           {centerView === 'traces' && (
-            <TracesView traces={traces} manifold={manifold} />
-          )}
-
-          {centerView === 'api' && (
-            <ApiHarnessView
-              loadedModelId={
-                convertedStatus.loaded && convertedStatus.config
-                  ? convertedStatus.config.modelId
-                  : null
-              }
-              browserEndpoint={browserEndpoint}
-              onChangeBrowserEndpointUrl={handleChangeBrowserEndpointUrl}
-              onDiscoverBrowserEndpoint={handleDiscoverBrowserEndpoint}
-              onClearBrowserEndpoint={handleClearBrowserEndpoint}
-              isDiscoveringEndpoint={isDiscoveringEndpoint}
-              harnessTarget={harnessTarget}
-              onSelectEndpointModel={(target) => {
-                setHarnessTarget(target);
-                setCenterView('agent');
-                setMobilePane('main');
-              }}
-            />
+            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0B0C10]">
+              <div className="hidden h-8 shrink-0 items-center justify-end border-b border-[#1C1F28] bg-[#0F1117] px-3 lg:flex">
+                <button
+                  type="button"
+                  onClick={() => setShowRightPanel((v) => !v)}
+                  aria-label="Toggle right 4D Hopf panel"
+                  className="flex items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white"
+                >
+                  <span>{showRightPanel ? 'Hide Hopf' : 'Show Hopf'}</span>
+                  <PanelRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <TracesView traces={traces} manifold={manifold} />
+            </div>
           )}
         </div>
 
-        {/* Persistent Right-Hand Side Telemetry Window (Live 4D Hopf + Active Blocks + Audit + Sidebar Chat) */}
-        <div className={`${mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'} lg:flex lg:w-auto`}>
+        {/* Collapsible Right-Hand Side Telemetry Window (Live 4D Hopf + 256-Cell CSR Matrix) */}
+        <div
+          className={`${
+            mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
+          } ${showRightPanel ? 'lg:flex lg:w-auto' : 'lg:hidden'}`}
+        >
           <HopfSidePanel
             manifold={manifold}
             pulseCounter={pulseCounter}
@@ -1830,24 +2688,111 @@ export default function App() {
             preserve4DFiber={preserve4DFiber}
             onToggle4DFiber={() => handleToggle4DFiber()}
             onResetManifold={handleResetManifold}
-            traces={traces}
-            cliffordFacts={cliffordFacts}
-            recentToolCalls={recentToolCalls}
             activeModelLabel={activeModelLabel}
-            defaultTab={centerView === 'agent' ? 'blocks' : 'hopf'}
             showExpandHopf={centerView !== 'agent'}
             onExpandHopf={() => {
               setCenterView('agent');
-              setMobilePane('main');
-            }}
-            onOpenFullTraces={() => {
-              setCenterView('traces');
               setMobilePane('main');
             }}
             chatContent={centerView !== 'agent' ? renderChatPanel('sidebar') : undefined}
           />
         </div>
       </main>
+
+      {/* Antigravity Global Settings Modal (General · Tools · Models · API Harness) */}
+      <SettingsModal
+        open={settingsOpen}
+        activeTab={settingsTab}
+        onChangeTab={setSettingsTab}
+        onClose={() => setSettingsOpen(false)}
+        toolPolicy={toolPolicy}
+        onChangeToolPolicy={setToolPolicy}
+        allowOnlineTools={allowOnlineTools}
+        onToggleOnlineTools={() => setAllowOnlineTools((v) => !v)}
+        preserve4DFiber={preserve4DFiber}
+        onToggle4DFiber={() => handleToggle4DFiber()}
+        showAgentRail={showAgentRail}
+        onToggleAgentRail={() => setShowAgentRail((v) => !v)}
+        showRightPanel={showRightPanel}
+        onToggleRightPanel={() => setShowRightPanel((v) => !v)}
+        sessionCount={sessions.length}
+        artifactCount={artifacts.length}
+        onClearSessions={() => {
+          const fresh = createEmptySession();
+          setSessions([fresh]);
+          setActiveSessionId(fresh.id);
+          setMessages([]);
+          setRecentToolCalls([]);
+          try {
+            window.localStorage.removeItem(STORAGE_SESSIONS_KEY);
+            window.localStorage.removeItem(STORAGE_MESSAGES_KEY);
+          } catch {
+            // Ignore
+          }
+        }}
+        onClearArtifacts={() => {
+          setArtifacts([]);
+          setActiveArtifactId(null);
+          try {
+            window.localStorage.removeItem(STORAGE_ARTIFACTS_KEY);
+          } catch {
+            // Ignore
+          }
+        }}
+        enabledTools={enabledTools}
+        onToggleTool={handleToggleTool}
+        onRunToolSample={handleRunToolSample}
+        recentToolCalls={recentToolCalls}
+        convertedStatus={convertedStatus}
+        convertProgress={convertProgress}
+        isConvertingModel={isConvertingModel}
+        convertError={convertError}
+        useSparsemax={useSparsemax}
+        onToggleSparsemax={() => setUseSparsemax((v) => !v)}
+        useSpeculativeD11={useSpeculativeD11}
+        onToggleSpeculativeD11={() => setUseSpeculativeD11((v) => !v)}
+        onConvertPreset={handleConvertPreset}
+        onAbortConvert={handleAbortConvert}
+        onExportBinary={handleExportConvertedBinary}
+        onImportBinaryFile={handleImportConvertedBinary}
+        onClearCache={handleClearConvertedCache}
+        benchmarkResult={benchmarkResult}
+        radialReport={radialReport}
+        onRunBenchmark={handleRunBenchmark}
+        browserEndpoint={browserEndpoint}
+        onChangeBrowserEndpointUrl={handleChangeBrowserEndpointUrl}
+        onDiscoverBrowserEndpoint={handleDiscoverBrowserEndpoint}
+        onClearBrowserEndpoint={handleClearBrowserEndpoint}
+        isDiscoveringEndpoint={isDiscoveringEndpoint}
+        harnessTarget={harnessTarget}
+        onSelectEndpointModel={(target) => {
+          setHarnessTarget(target);
+          setCenterView('agent');
+          setMobilePane('main');
+        }}
+      />
+
+      {/* Antigravity Artifact Drawer & Quick Command Palette (Cmd+K) */}
+      <ArtifactDrawer
+        artifact={activeArtifact}
+        onClose={() => setActiveArtifactId(null)}
+        onSaveToWorkspace={handleSaveArtifactToWorkspace}
+      />
+
+      <CommandPalette
+        open={showCommandPalette}
+        onClose={() => setShowCommandPalette(false)}
+        files={files}
+        artifacts={artifacts}
+        onNavigateView={(view) => {
+          setCenterView(view);
+          setMobilePane('main');
+        }}
+        onOpenSettings={openSettings}
+        onOpenFile={handleSelectFile}
+        onOpenArtifact={(art) => setActiveArtifactId(art.id)}
+        onRunToolSample={handleRunToolSample}
+      />
     </div>
   );
 }
