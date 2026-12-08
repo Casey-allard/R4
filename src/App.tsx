@@ -47,6 +47,14 @@ import {
   parseAgentToolCalls,
   parseOpenAiToolCalls,
 } from './engine/agentToolHarness';
+import {
+  MaxOutputTokensSetting,
+  isPrematureAckOnly,
+  loadMaxOutputTokensSetting,
+  resolveEndpointMaxTokens,
+  resolveLocalMaxNewTokens,
+  saveMaxOutputTokensSetting,
+} from './engine/chatRuntimeLogic';
 import { Living4DManifoldBackdrop } from './components/Living4DManifoldBackdrop';
 import { CursorExplorer } from './components/CursorExplorer';
 import { CursorEditor } from './components/CursorEditor';
@@ -234,7 +242,7 @@ export default function App() {
   const [pendingApproval, setPendingApproval] = useState<PendingToolApproval | null>(null);
   const approvalResolverRef = useRef<((approved: boolean) => void) | null>(null);
 
-  const [harnessTarget, setHarnessTarget] = useState<HarnessTarget>({ kind: 'local' });
+  const [harnessTarget, setHarnessTarget] = useState<HarnessTarget>({ kind: 'hopf-local' });
   const [browserEndpoint, setBrowserEndpoint] = useState<BrowserEndpointState>(() =>
     loadSavedBrowserEndpoint()
   );
@@ -248,6 +256,14 @@ export default function App() {
   const [convertError, setConvertError] = useState<string | null>(null);
   const [useSparsemax, setUseSparsemax] = useState<boolean>(true);
   const [useSpeculativeD11, setUseSpeculativeD11] = useState<boolean>(true);
+  const [maxOutputTokens, setMaxOutputTokens] = useState<MaxOutputTokensSetting>(() =>
+    loadMaxOutputTokensSetting()
+  );
+
+  const handleChangeMaxOutputTokens = useCallback((next: MaxOutputTokensSetting) => {
+    setMaxOutputTokens(next);
+    saveMaxOutputTokensSetting(next);
+  }, []);
 
   const initialSessionsRef = useRef<StoredAgentSession[] | null>(null);
   if (!initialSessionsRef.current) {
@@ -326,14 +342,18 @@ export default function App() {
 
   const handleClearBrowserEndpoint = useCallback(() => {
     setBrowserEndpoint({ ...EMPTY_BROWSER_ENDPOINT });
-    setHarnessTarget((prev) => (prev.kind === 'browser-endpoint' ? { kind: 'local' } : prev));
+    setHarnessTarget((prev) =>
+      prev.kind === 'browser-endpoint'
+        ? { kind: convertedStatus.loaded ? 'converted-local' : 'hopf-local' }
+        : prev
+    );
     try {
       window.localStorage.removeItem(STORAGE_BROWSER_ENDPOINT_KEY);
       window.localStorage.removeItem(LEGACY_PROVIDER_URLS_KEY);
     } catch {
       // Ignore
     }
-  }, []);
+  }, [convertedStatus.loaded]);
 
   const handleDiscoverBrowserEndpoint = useCallback(
     async (urlOverride?: string) => {
@@ -419,6 +439,15 @@ export default function App() {
   useEffect(() => {
     const unsubStatus = GLOBAL_CONVERTED_MODEL_CLIENT.onStatus((st) => {
       setConvertedStatus(st);
+      setHarnessTarget((prev) => {
+        if (st.loaded && prev.kind === 'hopf-local') {
+          return { kind: 'converted-local' };
+        }
+        if (!st.loaded && prev.kind === 'converted-local') {
+          return { kind: 'hopf-local' };
+        }
+        return prev;
+      });
     });
     const unsubProg = GLOBAL_CONVERTED_MODEL_CLIENT.onProgress((ev) => {
       setConvertProgress(ev);
@@ -454,7 +483,7 @@ export default function App() {
           };
           jobId = payload.jobId;
           const result = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(payload.messages, {
-            maxNewTokens: payload.maxTokens ?? 256,
+            maxNewTokens: payload.maxTokens ?? resolveLocalMaxNewTokens(maxOutputTokens, 2048),
             temperature: 0.45,
             useEpanechnikovSparsemax: useSparsemax,
             preserve4DHopfFiber: preserve4DFiber,
@@ -513,6 +542,7 @@ export default function App() {
     convertedStatus.loaded,
     convertedStatus.config,
     convertedStatus.backend,
+    maxOutputTokens,
     preserve4DFiber,
     useSparsemax,
     useSpeculativeD11,
@@ -612,7 +642,7 @@ export default function App() {
 
   const activeModelLabel = useMemo(() => {
     if (harnessTarget.kind === 'browser-endpoint') return harnessTarget.model;
-    if (convertedStatus.loaded && convertedStatus.config) {
+    if (harnessTarget.kind === 'converted-local' && convertedStatus.loaded && convertedStatus.config) {
       return convertedStatus.config.modelId.split('/').pop() ?? convertedStatus.config.modelId;
     }
     return '4D Hopf Local';
@@ -748,7 +778,7 @@ export default function App() {
     });
     try {
       await GLOBAL_CONVERTED_MODEL_CLIENT.convertAndLoadHfModel(repoId, numPlanes);
-      setHarnessTarget({ kind: 'local' });
+      setHarnessTarget({ kind: 'converted-local' });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.toLowerCase().includes('abort')) {
@@ -786,7 +816,7 @@ export default function App() {
     try {
       const buf = await file.arrayBuffer();
       await GLOBAL_CONVERTED_MODEL_CLIENT.importLocalBinary(buf);
-      setHarnessTarget({ kind: 'local' });
+      setHarnessTarget({ kind: 'converted-local' });
     } catch (err) {
       setConvertError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -796,6 +826,7 @@ export default function App() {
 
   const handleClearConvertedCache = useCallback(async () => {
     await GLOBAL_CONVERTED_MODEL_CLIENT.clearOfflineCache();
+    setHarnessTarget((prev) => (prev.kind === 'converted-local' ? { kind: 'hopf-local' } : prev));
     setConvertProgress(null);
   }, []);
 
@@ -1548,7 +1579,8 @@ export default function App() {
       const assistantMsgId = `a-${Date.now() + 1}`;
       const isBrowserEndpoint = harnessTarget.kind === 'browser-endpoint';
       const useConverted =
-        !isBrowserEndpoint && Boolean(convertedStatus.loaded && convertedStatus.config);
+        harnessTarget.kind === 'converted-local' &&
+        Boolean(convertedStatus.loaded && convertedStatus.config);
 
       const userMsg: ChatMessage = {
         id: userMsgId,
@@ -1639,19 +1671,24 @@ export default function App() {
           let currentWorkingFiles = [...files];
           let replyText = '';
           let reasoningText = '';
-          const MAX_ROUNDS = effectiveMode === 'ask' ? 1 : 4;
+          let stitchedContinuation = '';
+          let lengthContinuations = 0;
+          let nudgedShortAck = false;
+          const MAX_ROUNDS = effectiveMode === 'ask' ? 1 : 6;
+          const resolvedEndpointMaxTokens = resolveEndpointMaxTokens(maxOutputTokens);
 
           for (let round = 0; round < MAX_ROUNDS; round++) {
+            const isFinalSynthesisRound = round === MAX_ROUNDS - 1 && accumToolLogs.length > 0;
             const res = await fetch(chatUrl, {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 model: harnessTarget.model,
                 messages: endpointMessages,
-                ...(openAiTools.length > 0 ? { tools: openAiTools } : {}),
-                max_tokens: 1024,
+                ...(!isFinalSynthesisRound && openAiTools.length > 0 ? { tools: openAiTools } : {}),
+                max_tokens: resolvedEndpointMaxTokens,
               }),
-              signal: AbortSignal.timeout(45000),
+              signal: AbortSignal.timeout(90000),
             });
 
             if (!res.ok) {
@@ -1661,6 +1698,7 @@ export default function App() {
 
             const data = (await res.json()) as {
               choices?: Array<{
+                finish_reason?: string | null;
                 message?: {
                   content?: string | null;
                   reasoning_content?: string;
@@ -1669,7 +1707,9 @@ export default function App() {
               }>;
             };
 
-            const msgObj = data.choices?.[0]?.message;
+            const choice = data.choices?.[0];
+            const finishReason = choice?.finish_reason ?? null;
+            const msgObj = choice?.message;
             const rawContent = typeof msgObj?.content === 'string' ? msgObj.content : '';
             if (msgObj?.reasoning_content) reasoningText = msgObj.reasoning_content;
 
@@ -1677,12 +1717,55 @@ export default function App() {
             const xmlParsed = parseAgentToolCalls(rawContent);
             const roundCalls = nativeCalls.length > 0 ? nativeCalls : xmlParsed.calls;
 
-            if (roundCalls.length === 0 || round === MAX_ROUNDS - 1) {
+            if (roundCalls.length === 0) {
+              const candidateText = xmlParsed.cleanText || rawContent;
+
+              // If the endpoint hit max_tokens mid-response in Auto mode, seamlessly continue up to 2 times
+              if (
+                finishReason === 'length' &&
+                maxOutputTokens === 'auto' &&
+                lengthContinuations < 2 &&
+                candidateText.trim().length > 0
+              ) {
+                stitchedContinuation += candidateText;
+                lengthContinuations++;
+                endpointMessages.push({ role: 'assistant', content: candidateText });
+                endpointMessages.push({
+                  role: 'user',
+                  content:
+                    'Continue directly from where you stopped without repeating anything.',
+                });
+                updateAssistant((msg) => ({
+                  ...msg,
+                  content: stitchedContinuation,
+                  streamPhase: 'streaming',
+                }));
+                continue;
+              }
+
+              // Recover immediately if the model only emitted a brief "ok" acknowledgment without acting
+              if (
+                !nudgedShortAck &&
+                round < MAX_ROUNDS - 1 &&
+                isPrematureAckOnly(candidateText, text, accumToolLogs.length)
+              ) {
+                nudgedShortAck = true;
+                endpointMessages.push({ role: 'assistant', content: candidateText });
+                endpointMessages.push({
+                  role: 'user',
+                  content:
+                    'Please go ahead and complete the request directly (use tools if needed or provide the full answer now).',
+                });
+                continue;
+              }
+
+              const combined = (stitchedContinuation + candidateText).trim();
               replyText =
-                xmlParsed.cleanText ||
-                rawContent ||
+                combined ||
                 (accumToolLogs.length > 0
-                  ? accumToolLogs.map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``).join('\n\n')
+                  ? accumToolLogs
+                      .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
+                      .join('\n\n')
                   : '');
               break;
             }
@@ -1742,6 +1825,13 @@ export default function App() {
                 role: 'user',
                 content: `${xmlResponses.join('\n')}\nUse the tool results above to continue or provide a concise final answer.`,
               });
+            }
+
+            // If tools executed on the very last round, summarize results instead of dropping them
+            if (round === MAX_ROUNDS - 1 && !replyText) {
+              replyText = accumToolLogs
+                .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
+                .join('\n\n');
             }
           }
 
@@ -1850,7 +1940,11 @@ export default function App() {
           let publishedArtifactNames: string[] = [];
           let currentWorkingFiles = [...files];
 
-          const MAX_AGENT_ROUNDS = effectiveMode === 'ask' ? 1 : 3;
+          const MAX_AGENT_ROUNDS = effectiveMode === 'ask' ? 1 : 5;
+          const resolvedLocalMaxTokens = resolveLocalMaxNewTokens(
+            maxOutputTokens,
+            Math.min(2048, cfg.maxSeqLen)
+          );
           let accumLive: LiveTokenEvent[] = [];
           let accumToolLogs: StudioToolCallLog[] = [];
           let latestProposedEdit: ProposedCodeEdit | undefined;
@@ -1863,16 +1957,21 @@ export default function App() {
           let lastBackend = backendId;
           let totalSpecDrafted = 0;
           let totalSpecAccepted = 0;
+          let nudgedShortAck = false;
 
           for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
             let roundRaw = '';
+            let lastUiFlushAt = 0;
             const genResult = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(chatHistory, {
-              maxNewTokens: 260,
+              maxNewTokens: resolvedLocalMaxTokens,
               temperature: 0.45,
               useEpanechnikovSparsemax: useSparsemax,
               preserve4DHopfFiber: preserve4DFiber,
               useSpeculativeD11,
               onPrefill: (done, total, cachedPrefix) => {
+                const now = performance.now();
+                if (done < total && now - lastUiFlushAt < 80) return;
+                lastUiFlushAt = now;
                 const cacheNote = cachedPrefix > 0 ? ` (${cachedPrefix} KV-cached)` : '';
                 updateAssistant((msg) => ({
                   ...msg,
@@ -1897,6 +1996,13 @@ export default function App() {
                   kind: 'decode',
                 };
                 accumLive = [...accumLive, tokenEv].slice(-24);
+
+                // Coalesce React updates to ~25fps so high-speed streaming never stalls the main thread
+                const now = performance.now();
+                if (ev.step > 1 && now - lastUiFlushAt < 40) {
+                  return;
+                }
+                lastUiFlushAt = now;
 
                 setManifold((prev) => ({
                   ...prev,
@@ -1954,11 +2060,29 @@ export default function App() {
             const rawText = genResult.text || roundRaw.trim();
             const parsed = parseAgentToolCalls(rawText);
 
-            if (parsed.calls.length === 0 || round === MAX_AGENT_ROUNDS - 1) {
+            if (parsed.calls.length === 0) {
+              const candidateText = parsed.cleanText || rawText;
+              if (
+                !nudgedShortAck &&
+                genResult.stoppedReason !== 'abort' &&
+                round < MAX_AGENT_ROUNDS - 1 &&
+                isPrematureAckOnly(candidateText, text, accumToolLogs.length)
+              ) {
+                nudgedShortAck = true;
+                chatHistory.push({ role: 'assistant', content: candidateText });
+                chatHistory.push({
+                  role: 'user',
+                  content:
+                    'Please go ahead and complete the request directly (call tools if needed or give the complete answer now).',
+                });
+                continue;
+              }
               finalReplyText =
                 parsed.cleanText ||
                 (accumToolLogs.length > 0
-                  ? accumToolLogs.map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``).join('\n\n')
+                  ? accumToolLogs
+                      .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
+                      .join('\n\n')
                   : rawText || '(empty response)');
               break;
             }
@@ -1999,6 +2123,12 @@ export default function App() {
               role: 'user',
               content: `${toolResponses.join('\n')}\nUse the tool output above to give a concise, direct final answer.`,
             });
+
+            if (round === MAX_AGENT_ROUNDS - 1 && !finalReplyText) {
+              finalReplyText = accumToolLogs
+                .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
+                .join('\n\n');
+            }
           }
 
           const traceReport = GLOBAL_UOR_RUNTIME.runD11ForwardPass(finalReplyText.slice(0, 256));
@@ -2367,6 +2497,7 @@ export default function App() {
       harnessTarget,
       manifold.tokensPerSec,
       manifold.uorAddress,
+      maxOutputTokens,
       messages,
       preserve4DFiber,
       browserEndpoint.baseUrl,
@@ -2410,18 +2541,10 @@ export default function App() {
       convertedStatus={convertedStatus}
       convertProgress={convertProgress}
       isConvertingModel={isConvertingModel}
-      useSparsemax={useSparsemax}
-      onToggleSparsemax={() => setUseSparsemax((v) => !v)}
-      useSpeculativeD11={useSpeculativeD11}
-      onToggleSpeculativeD11={() => setUseSpeculativeD11((v) => !v)}
       onAbortConvert={handleAbortConvert}
       harnessTarget={harnessTarget}
       onChangeHarnessTarget={setHarnessTarget}
       browserEndpoint={browserEndpoint}
-      onChangeBrowserEndpointUrl={handleChangeBrowserEndpointUrl}
-      onDiscoverBrowserEndpoint={handleDiscoverBrowserEndpoint}
-      onClearBrowserEndpoint={handleClearBrowserEndpoint}
-      isDiscoveringEndpoint={isDiscoveringEndpoint}
       pendingApproval={pendingApproval}
       onResolveApproval={handleResolveApproval}
       onOpenArtifactByName={handleOpenArtifactByName}
@@ -2751,6 +2874,8 @@ export default function App() {
         onToggleSparsemax={() => setUseSparsemax((v) => !v)}
         useSpeculativeD11={useSpeculativeD11}
         onToggleSpeculativeD11={() => setUseSpeculativeD11((v) => !v)}
+        maxOutputTokens={maxOutputTokens}
+        onChangeMaxOutputTokens={handleChangeMaxOutputTokens}
         onConvertPreset={handleConvertPreset}
         onAbortConvert={handleAbortConvert}
         onExportBinary={handleExportConvertedBinary}

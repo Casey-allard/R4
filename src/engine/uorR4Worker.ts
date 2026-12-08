@@ -240,7 +240,7 @@ self.onmessage = async (event: MessageEvent) => {
       activeModel?.dispose();
       const ckpt = deserializeUorR4Binary(stored.binary);
       activeCheckpoint = ckpt;
-      activeModel = new ConvertedUorR4Model(ckpt, 1024, { deferWasm: true });
+      activeModel = new ConvertedUorR4Model(ckpt, 2048, { deferWasm: true });
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
       sendStatus(true);
@@ -280,7 +280,7 @@ self.onmessage = async (event: MessageEvent) => {
 
       activeModel?.dispose();
       activeCheckpoint = ckpt;
-      activeModel = new ConvertedUorR4Model(ckpt, 1024, { deferWasm: true });
+      activeModel = new ConvertedUorR4Model(ckpt, 2048, { deferWasm: true });
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
 
@@ -328,7 +328,7 @@ self.onmessage = async (event: MessageEvent) => {
       activeModel?.dispose();
       const ckpt = deserializeUorR4Binary(bytes);
       activeCheckpoint = ckpt;
-      activeModel = new ConvertedUorR4Model(ckpt, 1024, { deferWasm: true });
+      activeModel = new ConvertedUorR4Model(ckpt, 2048, { deferWasm: true });
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
 
@@ -400,7 +400,7 @@ self.onmessage = async (event: MessageEvent) => {
       }
       abortGeneration = false;
       const messages = data.messages as ChatTurnMessage[];
-      const maxNewTokens = Number(data.maxNewTokens ?? 260);
+      const maxNewTokens = Number(data.maxNewTokens ?? 1024);
       const temperature = Number(data.temperature ?? 0.45);
       const useEpanechnikovSparsemax = Boolean(data.useEpanechnikovSparsemax ?? true);
       const preserve4DHopfFiber = Boolean(data.preserve4DHopfFiber ?? true);

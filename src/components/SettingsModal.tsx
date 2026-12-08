@@ -21,6 +21,7 @@ import { TernaryPlaneMode } from '../engine/ternaryBitPlaneKernel';
 import { D11BenchmarkResult, StudioToolCallLog } from '../engine/d11Runtime';
 import { RadialComparisonReport } from '../engine/hopf';
 import { BrowserEndpointState, HarnessTarget } from './CursorChatPanel';
+import { MaxOutputTokensSetting } from '../engine/chatRuntimeLogic';
 import { ModelsView } from './ModelsView';
 import { ApiHarnessView } from './ApiHarnessView';
 
@@ -60,6 +61,8 @@ interface SettingsModalProps {
   onToggleSparsemax: () => void;
   useSpeculativeD11: boolean;
   onToggleSpeculativeD11: () => void;
+  maxOutputTokens: MaxOutputTokensSetting;
+  onChangeMaxOutputTokens: (val: MaxOutputTokensSetting) => void;
   onConvertPreset: (repoId: string, numPlanes: TernaryPlaneMode) => void;
   onAbortConvert: () => void;
   onExportBinary: () => void;
@@ -118,6 +121,8 @@ export function SettingsModal({
   onToggleSparsemax,
   useSpeculativeD11,
   onToggleSpeculativeD11,
+  maxOutputTokens,
+  onChangeMaxOutputTokens,
   onConvertPreset,
   onAbortConvert,
   onExportBinary,
@@ -566,6 +571,8 @@ export function SettingsModal({
                 onToggleSparsemax={onToggleSparsemax}
                 useSpeculativeD11={useSpeculativeD11}
                 onToggleSpeculativeD11={onToggleSpeculativeD11}
+                maxOutputTokens={maxOutputTokens}
+                onChangeMaxOutputTokens={onChangeMaxOutputTokens}
                 onConvertPreset={onConvertPreset}
                 onAbortConvert={onAbortConvert}
                 onExportBinary={onExportBinary}

@@ -175,6 +175,7 @@ export interface ConvertedGenerationResult {
   readonly speculativeDrafted?: number;
   readonly speculativeAccepted?: number;
   readonly speculativeSteps?: number;
+  readonly stoppedReason?: 'eos' | 'length' | 'loop' | 'abort';
 }
 
 interface LayerWasmHandles {
@@ -1432,7 +1433,12 @@ export class ConvertedUorR4Model {
         seen.add(tid);
       }
       for (const tid of seen) {
-        if (tid >= 0 && tid < n && !this.tokenizer.stopTokenIds.has(tid)) {
+        if (
+          tid >= 0 &&
+          tid < n &&
+          !this.tokenizer.stopTokenIds.has(tid) &&
+          !this.tokenizer.punctuationTokenIds.has(tid)
+        ) {
           const val = row[tid];
           if (val > -1e8) {
             row[tid] = val > 0 ? val / repetitionPenalty : val * repetitionPenalty;
@@ -1456,7 +1462,14 @@ export class ConvertedUorR4Model {
         if (tid >= 0 && tid < n && !this.tokenizer.stopTokenIds.has(tid)) {
           const val = row[tid];
           if (val > -1e8) {
-            row[tid] = val - Math.min(2.8, count * frequencyPenalty);
+            if (this.tokenizer.punctuationTokenIds.has(tid)) {
+              // Exempt normal punctuation from harsh penalties so '.', '!', '?' never lose to EOS
+              if (count > 12) {
+                row[tid] = val - Math.min(0.4, (count - 12) * 0.02);
+              }
+            } else {
+              row[tid] = val - Math.min(2.8, count * frequencyPenalty);
+            }
           }
         }
       }
@@ -1613,7 +1626,7 @@ export class ConvertedUorR4Model {
     messages: readonly ChatTurnMessage[],
     options: GenerationOptions = {}
   ): ConvertedGenerationResult {
-    const maxNewTokens = options.maxNewTokens ?? 260;
+    const maxNewTokens = options.maxNewTokens ?? 1024;
     const temperature = options.temperature ?? 0.45;
     const topK = options.topK ?? 40;
     const topP = options.topP ?? 0.9;
@@ -1911,11 +1924,8 @@ export class ConvertedUorR4Model {
     messages: readonly ChatTurnMessage[],
     options: GenerationOptions = {}
   ): Promise<ConvertedGenerationResult> {
-    if (!this.webgpu) {
-      return this.generateChat(messages, options);
-    }
-
-    const maxNewTokens = options.maxNewTokens ?? 260;
+    const yieldToLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const maxNewTokens = options.maxNewTokens ?? 1024;
     const temperature = options.temperature ?? 0.45;
     const topK = options.topK ?? 40;
     const topP = options.topP ?? 0.9;
@@ -1924,12 +1934,12 @@ export class ConvertedUorR4Model {
     const useSparsemax = options.useEpanechnikovSparsemax ?? true;
     const preserve4D = options.preserve4DHopfFiber ?? true;
     // Default ON for WebGPU where reading 1.58-bit weights ONCE across K+1 tokens gives a pure 3x-6x speedup!
-    const useSpeculative = options.useSpeculativeD11 ?? true;
+    const useSpeculative = options.useSpeculativeD11 ?? Boolean(this.webgpu);
     const draftLen = Math.max(1, Math.min(MAX_SPEC_BATCH - 1, options.speculativeDraftLen ?? 5));
 
     const promptText = this.tokenizer.formatChatPrompt(messages);
     let promptIds = this.tokenizer.encode(promptText);
-    const maxPrompt = Math.max(32, this.maxCacheLen - maxNewTokens - 4);
+    const maxPrompt = Math.max(32, this.maxCacheLen - Math.min(maxNewTokens, this.maxCacheLen - 64) - 4);
     if (promptIds.length > maxPrompt) {
       promptIds = promptIds.slice(promptIds.length - maxPrompt);
     }
@@ -1945,18 +1955,37 @@ export class ConvertedUorR4Model {
     const t0 = performance.now();
     let totalPopcountOps = 0;
     const prefillToCompute = promptIds.length - commonPrefix;
+    let stoppedReason: 'eos' | 'length' | 'loop' | 'abort' = 'length';
 
-    // 1. Pipelined GPU prefill (zero CPU readbacks until the final prompt token!)
+    // 1. Chunked non-freezing prefill:
+    // Periodically drain small GPU batches via syncQueue() + macrotask yield so cold
+    // shader compilation & long first-turn prefills NEVER freeze the browser compositor!
+    const prefillYieldStride = this.webgpu ? 8 : 4;
     for (let i = commonPrefix; i < promptIds.length; i++) {
-      if (options.shouldAbort?.()) break;
+      if (options.shouldAbort?.()) {
+        stoppedReason = 'abort';
+        break;
+      }
       const isLast = i === promptIds.length - 1;
-      const step = await this.forwardTokenAsync(promptIds[i], i, isLast, useSparsemax, preserve4D);
+      const doneCount = i - commonPrefix + 1;
+      const step = this.webgpu
+        ? await this.forwardTokenAsync(promptIds[i], i, isLast, useSparsemax, preserve4D)
+        : this.forwardToken(promptIds[i], i, isLast, useSparsemax, preserve4D);
       totalPopcountOps += step.popcountOps;
       this.cachedTokenIds.push(promptIds[i]);
-      options.onPrefillProgress?.(i - commonPrefix + 1, prefillToCompute, commonPrefix);
+
+      const shouldYield =
+        isLast || doneCount === 1 || doneCount % prefillYieldStride === 0;
+      if (shouldYield) {
+        if (this.webgpu && !isLast) {
+          await this.webgpu.syncQueue();
+        }
+        options.onPrefillProgress?.(doneCount, prefillToCompute, commonPrefix);
+        await yieldToLoop();
+      }
     }
 
-    // 2. Autoregressive or Speculative D11 GPU token generation with anti-repetition loop guard
+    // 2. Autoregressive or Speculative D11 token generation with anti-repetition loop guard
     const generatedIds: number[] = [];
     const recentTokens = [...promptIds];
     const genStart = performance.now();
@@ -1965,11 +1994,19 @@ export class ConvertedUorR4Model {
     let speculativeAccepted = 0;
     let speculativeSteps = 0;
 
-    if (!useSpeculative) {
+    if (stoppedReason === 'abort') {
+      // Skip decode when aborted during prefill
+    } else if (!useSpeculative) {
       for (let step = 0; step < maxNewTokens; step++) {
-        if (options.shouldAbort?.()) break;
+        if (options.shouldAbort?.()) {
+          stoppedReason = 'abort';
+          break;
+        }
         const pos = promptIds.length + step;
-        if (pos >= this.maxCacheLen) break;
+        if (pos >= this.maxCacheLen) {
+          stoppedReason = 'length';
+          break;
+        }
 
         const nextId = this.sampleNextToken(
           recentTokens,
@@ -1982,6 +2019,7 @@ export class ConvertedUorR4Model {
         );
 
         if (this.tokenizer.stopTokenIds.has(nextId)) {
+          stoppedReason = 'eos';
           break;
         }
 
@@ -1992,6 +2030,7 @@ export class ConvertedUorR4Model {
         if (loopPeriod > 0) {
           generatedIds.splice(generatedIds.length - loopPeriod * 2, loopPeriod * 2);
           decodedSoFar = this.tokenizer.decode(generatedIds, true);
+          stoppedReason = 'loop';
           break;
         }
 
@@ -1999,14 +2038,19 @@ export class ConvertedUorR4Model {
         const piece = fullDecoded.slice(decodedSoFar.length);
         decodedSoFar = fullDecoded;
 
-        const needNextLogits = step + 1 < maxNewTokens;
-        const fwd = await this.forwardTokenAsync(nextId, pos, needNextLogits, useSparsemax, preserve4D);
+        const needNextLogits = step + 1 < maxNewTokens && pos + 1 < this.maxCacheLen;
+        const fwd = this.webgpu
+          ? await this.forwardTokenAsync(nextId, pos, needNextLogits, useSparsemax, preserve4D)
+          : this.forwardToken(nextId, pos, needNextLogits, useSparsemax, preserve4D);
         totalPopcountOps += fwd.popcountOps;
         this.cachedTokenIds.push(nextId);
 
         const elapsedMs = Math.max(0.1, performance.now() - genStart);
         const tokPerSec = (generatedIds.length / elapsedMs) * 1000;
         this.emitTokenEvent(options, nextId, piece, step + 1, elapsedMs, tokPerSec, fwd);
+        if (!this.webgpu && (step & 1) === 1) {
+          await yieldToLoop();
+        }
       }
     } else {
       // Option 3: Speculative D11 (`s3 = s2 * s1`) Draft + Single-Weight-Load WebGPU K-Token Verification!
@@ -2077,6 +2121,7 @@ export class ConvertedUorR4Model {
             frequencyPenalty
           );
           if (this.tokenizer.stopTokenIds.has(nextId)) {
+            stoppedReason = 'eos';
             break;
           }
 
@@ -2088,6 +2133,7 @@ export class ConvertedUorR4Model {
           if (loopPeriod > 0) {
             generatedIds.splice(generatedIds.length - loopPeriod * 2, loopPeriod * 2);
             decodedSoFar = this.tokenizer.decode(generatedIds, true);
+            stoppedReason = 'loop';
             break;
           }
 
@@ -2099,6 +2145,7 @@ export class ConvertedUorR4Model {
           const tokPerSec = (generatedIds.length / elapsedMs) * 1000;
           this.emitTokenEvent(options, nextId, piece, generatedIds.length, elapsedMs, tokPerSec, fwd);
           anchorTok = nextId;
+          if (!this.webgpu) await yieldToLoop();
           continue;
         }
 
@@ -2144,7 +2191,13 @@ export class ConvertedUorR4Model {
           this.cachePos = anchorPos + j + 1;
 
           const tok = verify.emittedTokens[j];
-          if (this.tokenizer.stopTokenIds.has(tok) || generatedIds.length >= maxNewTokens) {
+          if (this.tokenizer.stopTokenIds.has(tok)) {
+            stoppedReason = 'eos';
+            stopped = true;
+            break;
+          }
+          if (generatedIds.length >= maxNewTokens) {
+            stoppedReason = 'length';
             stopped = true;
             break;
           }
@@ -2157,6 +2210,7 @@ export class ConvertedUorR4Model {
           if (loopPeriod > 0) {
             generatedIds.splice(generatedIds.length - loopPeriod * 2, loopPeriod * 2);
             decodedSoFar = this.tokenizer.decode(generatedIds, true);
+            stoppedReason = 'loop';
             stopped = true;
             break;
           }
@@ -2180,6 +2234,7 @@ export class ConvertedUorR4Model {
         if (stopped || nextAnchor < 0) break;
         anchorPos += verify.emittedTokens.length;
         anchorTok = nextAnchor;
+        if (!this.webgpu) await yieldToLoop();
       }
     }
 
@@ -2202,6 +2257,7 @@ export class ConvertedUorR4Model {
       speculativeDrafted,
       speculativeAccepted,
       speculativeSteps,
+      stoppedReason,
     };
   }
 }

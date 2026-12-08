@@ -3004,6 +3004,15 @@ export class WebGpuTernaryEngine {
   }
 
   /**
+   * Flush and await currently submitted GPU compute commands so long prompt prefills
+   * yield periodically to the browser's GPU compositor (preventing multi-second UI freezes).
+   */
+  async syncQueue(): Promise<void> {
+    if (this.disposed) return;
+    await this.device.queue.onSubmittedWorkDone();
+  }
+
+  /**
    * Run a full single-token forward pass across all layers on GPU in ONE `queue.submit()`.
    * When `computeLogits` is false (prompt prefill tokens), submits asynchronously with zero GPU stall!
    */

@@ -14,7 +14,6 @@ import {
   FileText,
   Globe,
   Loader2,
-  RefreshCw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -36,8 +35,11 @@ import {
 import { ConvertedModelStatus } from '../engine/convertedModelClient';
 import { ConversionProgressEvent } from '../engine/safetensorsConverter';
 
+import { buildAvailableChatModels } from '../engine/chatRuntimeLogic';
+
 export type HarnessTarget =
-  | { kind: 'local' }
+  | { kind: 'hopf-local' }
+  | { kind: 'converted-local' }
   | { kind: 'browser-endpoint'; model: string };
 
 export interface BrowserEndpointState {
@@ -105,18 +107,10 @@ interface CursorChatPanelProps {
   convertedStatus: ConvertedModelStatus;
   convertProgress: ConversionProgressEvent | null;
   isConvertingModel: boolean;
-  useSparsemax: boolean;
-  onToggleSparsemax: () => void;
-  useSpeculativeD11: boolean;
-  onToggleSpeculativeD11: () => void;
   onAbortConvert: () => void;
   harnessTarget: HarnessTarget;
   onChangeHarnessTarget: (target: HarnessTarget) => void;
   browserEndpoint: BrowserEndpointState;
-  onChangeBrowserEndpointUrl: (url: string) => void;
-  onDiscoverBrowserEndpoint: (urlOverride?: string) => void;
-  onClearBrowserEndpoint: () => void;
-  isDiscoveringEndpoint: boolean;
   pendingApproval: PendingToolApproval | null;
   onResolveApproval: (approved: boolean) => void;
   onOpenArtifactByName: (name: string) => void;
@@ -429,18 +423,10 @@ export function CursorChatPanel({
   convertedStatus,
   convertProgress,
   isConvertingModel,
-  useSparsemax,
-  onToggleSparsemax,
-  useSpeculativeD11,
-  onToggleSpeculativeD11,
   onAbortConvert,
   harnessTarget,
   onChangeHarnessTarget,
   browserEndpoint,
-  onChangeBrowserEndpointUrl,
-  onDiscoverBrowserEndpoint,
-  onClearBrowserEndpoint,
-  isDiscoveringEndpoint,
   pendingApproval,
   onResolveApproval,
   onOpenArtifactByName,
@@ -569,15 +555,28 @@ export function CursorChatPanel({
     }
   };
 
-  const localModelLabel =
-    convertedStatus.loaded && convertedStatus.config
-      ? convertedStatus.config.modelId.split('/').pop() ?? convertedStatus.config.modelId
-      : '4D Hopf Local';
+  const availableModels = useMemo(
+    () =>
+      buildAvailableChatModels({
+        convertedLoaded: Boolean(convertedStatus.loaded && convertedStatus.config),
+        convertedModelId: convertedStatus.config?.modelId ?? null,
+        convertedBackend: convertedStatus.backend ?? null,
+        endpointBaseUrl: browserEndpoint.baseUrl,
+        endpointModels: browserEndpoint.models,
+      }),
+    [convertedStatus, browserEndpoint.baseUrl, browserEndpoint.models]
+  );
 
-  const activeTargetLabel =
-    harnessTarget.kind === 'local'
-      ? localModelLabel
-      : harnessTarget.model;
+  const localModels = availableModels.filter((m) => m.group === 'local');
+  const endpointModels = availableModels.filter((m) => m.group === 'endpoint');
+
+  const activeTargetLabel = useMemo(() => {
+    if (harnessTarget.kind === 'browser-endpoint') return harnessTarget.model;
+    if (harnessTarget.kind === 'converted-local' && convertedStatus.loaded && convertedStatus.config) {
+      return convertedStatus.config.modelId.split('/').pop() ?? convertedStatus.config.modelId;
+    }
+    return '4D Hopf Local';
+  }, [harnessTarget, convertedStatus]);
 
   const isCenter = variant === 'center';
   const isEmpty = messages.length === 0;
@@ -655,11 +654,13 @@ export function CursorChatPanel({
                   What shall we build?
                 </h1>
                 <p className="text-xs leading-relaxed text-[#949CAE]">
-                  {harnessTarget.kind === 'local'
-                    ? convertedStatus.loaded && convertedStatus.config
-                      ? `${localModelLabel} running locally in your browser with silent Linux sandbox execution and live 4D Hopf tracing.`
-                      : '4D Hopf Local Agent running locally in your browser. Load Qwen2.5, upload Gemma-4 E4B, or connect a local OpenAI-compatible endpoint below.'
-                    : `Connected directly from your browser to ${activeTargetLabel} with live 4D Hopf tracing and local OpenTelemetry audit logs.`}
+                  {harnessTarget.kind === 'converted-local' &&
+                  convertedStatus.loaded &&
+                  convertedStatus.config
+                    ? `${activeTargetLabel} running locally in your browser with silent Linux sandbox execution and live 4D Hopf tracing.`
+                    : harnessTarget.kind === 'browser-endpoint'
+                      ? `Connected directly from your browser to ${activeTargetLabel} with live 4D Hopf tracing and local OpenTelemetry audit logs.`
+                      : '4D Hopf Local Agent running locally in your browser. Manage local models, output length, and endpoints in Settings.'}
                 </p>
               </div>
 
@@ -1153,126 +1154,73 @@ export function CursorChatPanel({
             </div>
           )}
 
-          {/* Model & Upstream Provider Popover (Local UOR-R4 + OpenAI + Claude) */}
+          {/* Available Models Switcher Popover (Setup lives strictly in Settings) */}
           {showModelPopover && (
-            <div className="mb-2 space-y-3 rounded-xl border border-[#252B3A] bg-[#11141D] p-3.5 text-xs shadow-2xl">
-              {/* Local Sovereign Section */}
-              <div className="space-y-1.5">
-                <div className="text-[11px] font-medium text-[#7A8499]">Local UOR-R4 Runtime</div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeHarnessTarget({ kind: 'local' });
-                    setShowModelPopover(false);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-md px-2.5 py-2 text-left transition-colors ${
-                    harnessTarget.kind === 'local'
-                      ? 'bg-[#1C2436] text-white'
-                      : 'text-[#C5CBD6] hover:bg-[#171B26]'
-                  }`}
-                >
-                  <span className="font-medium">{localModelLabel}</span>
-                  <span className="font-mono text-[10.5px] text-[#4ADE80]">
-                    {harnessTarget.kind === 'local' ? 'Active' : 'Select'}
-                  </span>
-                </button>
-
-                {convertedStatus.loaded && (
-                  <div className="flex items-center justify-between gap-2 px-1 pt-1 text-[11px] text-[#8B92A0]">
-                    <button
-                      type="button"
-                      onClick={onToggleSpeculativeD11}
-                      className="font-mono hover:text-white"
-                    >
-                      D11 Speculative: {useSpeculativeD11 ? 'On' : 'Off'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onToggleSparsemax}
-                      className="font-mono hover:text-white"
-                    >
-                      {useSparsemax ? 'Tsallis-16' : 'Softmax'}
-                    </button>
+            <div
+              data-testid="chat-model-menu"
+              className="mb-2 w-full max-w-[340px] overflow-hidden rounded-xl border border-[#252B3A] bg-[#11141D] text-xs shadow-2xl"
+            >
+              <div className="max-h-72 space-y-2.5 overflow-y-auto p-2">
+                <div className="space-y-1">
+                  <div className="px-2 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
+                    Local Models
                   </div>
-                )}
-              </div>
-
-              {/* Browser-Local Keyless OpenAI-Compatible Endpoint (Saved only in user's browser cache) */}
-              <div className="space-y-2.5 border-t border-[#1D222E] pt-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[11px] font-medium text-[#7A8499]">
-                    Local Browser Endpoint
-                  </span>
-                  <span className="font-mono text-[10px] text-[#6B7282]">
-                    {browserEndpoint.discovered
-                      ? `${browserEndpoint.models.length} models · local only`
-                      : 'Browser cache only'}
-                  </span>
+                  {localModels.map((opt) => {
+                    const isActive =
+                      opt.target.kind === harnessTarget.kind;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          onChangeHarnessTarget(opt.target);
+                          setShowModelPopover(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                          isActive
+                            ? 'bg-[#1A2438] text-white'
+                            : 'text-[#C5CBD6] hover:bg-[#171B26] hover:text-white'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium">{opt.label}</div>
+                          <div className="font-mono text-[10px] text-[#7A8499]">{opt.subtitle}</div>
+                        </div>
+                        {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />}
+                      </button>
+                    );
+                  })}
                 </div>
 
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="url"
-                    value={browserEndpoint.baseUrl}
-                    onChange={(e) => onChangeBrowserEndpointUrl(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        onDiscoverBrowserEndpoint(browserEndpoint.baseUrl);
-                      }
-                    }}
-                    placeholder="http://localhost:11434/v1"
-                    aria-label="Local OpenAI-compatible Endpoint URL"
-                    className="min-w-0 flex-1 rounded border border-[#232836] bg-[#0B0D12] px-2 py-1 font-mono text-[11px] text-[#DCE1EC] placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => onDiscoverBrowserEndpoint(browserEndpoint.baseUrl)}
-                    disabled={isDiscoveringEndpoint || !browserEndpoint.baseUrl.trim()}
-                    title="Pull available models directly from this endpoint in your browser"
-                    className="flex shrink-0 items-center gap-1 rounded border border-[#262D3D] bg-[#151924] px-2 py-1 text-[10.5px] font-medium text-[#C5CBD6] whitespace-nowrap transition-colors hover:border-[#4F8BFF]/60 hover:text-white disabled:opacity-50"
-                  >
-                    <RefreshCw className={`h-3 w-3 ${isDiscoveringEndpoint ? 'animate-spin' : ''}`} />
-                    <span>Pull</span>
-                  </button>
-                  {browserEndpoint.baseUrl.trim() && (
-                    <button
-                      type="button"
-                      onClick={onClearBrowserEndpoint}
-                      title="Clear saved local endpoint"
-                      className="rounded border border-[#262D3D] bg-[#151924] px-1.5 py-1 text-[10.5px] text-[#8B92A0] transition-colors hover:border-[#3A4766] hover:text-white"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-
-                {browserEndpoint.error && (
-                  <div className="truncate font-mono text-[10px] text-[#F59E0B]">
-                    {browserEndpoint.error}
-                  </div>
-                )}
-
-                {browserEndpoint.models.length > 0 && (
-                  <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto pt-0.5">
-                    {browserEndpoint.models.map((m) => {
-                      const isSel =
-                        harnessTarget.kind === 'browser-endpoint' && harnessTarget.model === m;
+                {endpointModels.length > 0 && (
+                  <div className="space-y-1 border-t border-[#1D222E] pt-2">
+                    <div className="px-2 text-[10.5px] font-medium text-[#7A8499]">
+                      Endpoint Models
+                    </div>
+                    {endpointModels.map((opt) => {
+                      const isActive =
+                        harnessTarget.kind === 'browser-endpoint' &&
+                        opt.target.kind === 'browser-endpoint' &&
+                        harnessTarget.model === opt.target.model;
                       return (
                         <button
-                          key={m}
+                          key={opt.id}
                           type="button"
                           onClick={() => {
-                            onChangeHarnessTarget({ kind: 'browser-endpoint', model: m });
+                            onChangeHarnessTarget(opt.target);
                             setShowModelPopover(false);
                           }}
-                          className={`rounded border px-2 py-1 font-mono text-[11px] transition-colors ${
-                            isSel
-                              ? 'border-[#4F8BFF] bg-[#1A253C] text-white'
-                              : 'border-[#232836] bg-[#141721] text-[#B4BAC6] hover:border-[#3A4766] hover:text-white'
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                            isActive
+                              ? 'bg-[#1A2438] text-white'
+                              : 'text-[#C5CBD6] hover:bg-[#171B26] hover:text-white'
                           }`}
                         >
-                          {m}
+                          <div className="min-w-0">
+                            <div className="truncate font-mono text-[11.5px]">{opt.label}</div>
+                            <div className="font-mono text-[10px] text-[#7A8499]">{opt.subtitle}</div>
+                          </div>
+                          {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />}
                         </button>
                       );
                     })}
@@ -1280,17 +1228,20 @@ export function CursorChatPanel({
                 )}
               </div>
 
-              <div className="border-t border-[#1D222E] pt-2">
+              <div className="border-t border-[#1D222E] bg-[#0D1017] p-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     setShowModelPopover(false);
                     onOpenModels();
                   }}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-md border border-[#262D3D] bg-[#151924] py-1.5 text-xs font-medium text-[#C5CBD6] transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium text-[#93B8FF] transition-colors hover:bg-[#161C2B] hover:text-white"
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5 text-[#7AA8FF]" />
-                  <span>Manage Local Models &amp; Gemma-4 Upload</span>
+                  <span className="flex items-center gap-1.5">
+                    <SlidersHorizontal className="h-3.5 w-3.5" />
+                    <span>Manage models in Settings…</span>
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 text-[#6D778B]" />
                 </button>
               </div>
             </div>

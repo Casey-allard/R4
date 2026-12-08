@@ -18,6 +18,14 @@ import {
 } from '../engine/safetensorsConverter';
 import { TernaryPlaneMode } from '../engine/ternaryBitPlaneKernel';
 
+import {
+  MAX_OUTPUT_TOKENS,
+  MAX_OUTPUT_TOKEN_PRESETS,
+  MIN_OUTPUT_TOKENS,
+  MaxOutputTokensSetting,
+  sanitizeMaxOutputTokens,
+} from '../engine/chatRuntimeLogic';
+
 interface ModelsViewProps {
   status: ConvertedModelStatus;
   progress: ConversionProgressEvent | null;
@@ -27,6 +35,8 @@ interface ModelsViewProps {
   onToggleSparsemax: () => void;
   useSpeculativeD11: boolean;
   onToggleSpeculativeD11: () => void;
+  maxOutputTokens: MaxOutputTokensSetting;
+  onChangeMaxOutputTokens: (val: MaxOutputTokensSetting) => void;
   onConvertPreset: (repoId: string, numPlanes: TernaryPlaneMode) => void;
   onAbortConvert: () => void;
   onExportBinary: () => void;
@@ -46,6 +56,8 @@ export function ModelsView({
   onToggleSparsemax,
   useSpeculativeD11,
   onToggleSpeculativeD11,
+  maxOutputTokens,
+  onChangeMaxOutputTokens,
   onConvertPreset,
   onAbortConvert,
   onExportBinary,
@@ -57,6 +69,9 @@ export function ModelsView({
 }: ModelsViewProps) {
   const [numPlanes, setNumPlanes] = useState<TernaryPlaneMode>(3);
   const [isDragging, setIsDragging] = useState(false);
+  const [customTokenInput, setCustomTokenInput] = useState<string>(
+    typeof maxOutputTokens === 'number' ? String(maxOutputTokens) : ''
+  );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -214,6 +229,84 @@ export function ModelsView({
             </div>
           </section>
         )}
+
+        {/* Response Length / Max Output Tokens */}
+        <section
+          aria-label="Response length and output token budget"
+          className="space-y-3 rounded-lg border border-[#1E2330] bg-[#0F1219] p-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-white">Max Output Tokens</h2>
+              <p className="mt-0.5 text-xs text-[#8B92A0]">
+                Control how long replies can run before stopping. <span className="text-[#CFD5E2]">Auto</span> adapts to your active model and automatically continues long endpoint replies so answers never cut off mid-sentence.
+              </p>
+            </div>
+            <span
+              data-testid="active-max-tokens-badge"
+              className="shrink-0 font-mono text-xs tabular-nums text-[#7AA8FF]"
+            >
+              {maxOutputTokens === 'auto'
+                ? 'Auto (Adaptive)'
+                : `${maxOutputTokens.toLocaleString()} tokens`}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {MAX_OUTPUT_TOKEN_PRESETS.map((preset) => {
+              const selected = maxOutputTokens === preset.value;
+              return (
+                <button
+                  key={String(preset.value)}
+                  type="button"
+                  onClick={() => {
+                    onChangeMaxOutputTokens(preset.value);
+                    setCustomTokenInput(typeof preset.value === 'number' ? String(preset.value) : '');
+                  }}
+                  className={`rounded-md border px-3 py-1.5 font-mono text-xs transition-colors ${
+                    selected
+                      ? 'border-[#4F8BFF] bg-[#18243A] text-white'
+                      : 'border-[#252B39] bg-[#131722] text-[#A2AAB9] hover:border-[#3A4661] hover:text-white'
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+
+            <div className="flex items-center gap-1.5">
+              <input
+                type="number"
+                min={MIN_OUTPUT_TOKENS}
+                max={MAX_OUTPUT_TOKENS}
+                step={128}
+                value={customTokenInput}
+                onChange={(e) => setCustomTokenInput(e.target.value)}
+                onBlur={() => {
+                  if (!customTokenInput.trim()) return;
+                  const next = sanitizeMaxOutputTokens(customTokenInput);
+                  onChangeMaxOutputTokens(next);
+                  setCustomTokenInput(typeof next === 'number' ? String(next) : '');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    if (!customTokenInput.trim()) {
+                      onChangeMaxOutputTokens('auto');
+                      return;
+                    }
+                    const next = sanitizeMaxOutputTokens(customTokenInput);
+                    onChangeMaxOutputTokens(next);
+                    setCustomTokenInput(typeof next === 'number' ? String(next) : '');
+                  }
+                }}
+                aria-label="Custom max output tokens"
+                placeholder="Custom…"
+                className="w-24 rounded-md border border-[#252B39] bg-[#0B0D12] px-2.5 py-1.5 font-mono text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+              />
+            </div>
+          </div>
+        </section>
 
         {/* Section 1: Flagship Gemma-4 E4B Checkpoint Upload */}
         <section aria-label="Flagship Gemma-4 E4B checkpoint" className="space-y-3">

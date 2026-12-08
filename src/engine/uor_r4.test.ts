@@ -716,7 +716,7 @@ test('WASM 4-row unrolled popcnt handles remainder rows (rows % 4 != 0) and CSR 
   assert.ok(Math.abs(fullLogits[7777] - csrLogits[7777]) < 1e-4);
 });
 
-test('ByteLevelBpeTokenizer registers all Qwen2.5 and SmolLM2 stop tokens (151643, 151645, 0, 2)', () => {
+test('ByteLevelBpeTokenizer registers Qwen2.5 and SmolLM2 stop tokens without colliding with Qwen2.5 "!" (0)', () => {
   const qwenTokJson: HfTokenizerJson = {
     added_tokens: [
       { id: 151643, content: '<|endoftext|>', special: true },
@@ -725,14 +725,30 @@ test('ByteLevelBpeTokenizer registers all Qwen2.5 and SmolLM2 stop tokens (15164
     ],
     model: {
       type: 'BPE',
-      vocab: { h: 1, i: 2 },
+      vocab: { '!': 0, h: 1, i: 2 },
       merges: [],
     },
   };
-  const tok = new ByteLevelBpeTokenizer(qwenTokJson);
-  assert.equal(tok.stopTokenIds.has(151643), true, 'Must stop on Qwen2.5 <|endoftext|> (151643)');
-  assert.equal(tok.stopTokenIds.has(151645), true, 'Must stop on Qwen2.5 <|im_end|> (151645)');
-  assert.equal(tok.stopTokenIds.has(0), true, 'Must stop on token 0');
+  const qwenTok = new ByteLevelBpeTokenizer(qwenTokJson);
+  assert.equal(qwenTok.stopTokenIds.has(151643), true, 'Must stop on Qwen2.5 <|endoftext|> (151643)');
+  assert.equal(qwenTok.stopTokenIds.has(151645), true, 'Must stop on Qwen2.5 <|im_end|> (151645)');
+  assert.equal(qwenTok.stopTokenIds.has(0), false, 'Must NOT stop on Qwen2.5 "!" punctuation token (0)');
+
+  const smolTokJson: HfTokenizerJson = {
+    added_tokens: [
+      { id: 0, content: '<|endoftext|>', special: true },
+      { id: 1, content: '<|im_start|>', special: true },
+      { id: 2, content: '<|im_end|>', special: true },
+    ],
+    model: {
+      type: 'BPE',
+      vocab: { '!': 33, h: 40, i: 41 },
+      merges: [],
+    },
+  };
+  const smolTok = new ByteLevelBpeTokenizer(smolTokJson);
+  assert.equal(smolTok.stopTokenIds.has(0), true, 'Must stop on SmolLM2 <|endoftext|> (0)');
+  assert.equal(smolTok.stopTokenIds.has(2), true, 'Must stop on SmolLM2 <|im_end|> (2)');
 });
 
 test('Anti-repetition n-gram loop breaker detects stuck 3x cycles while allowing natural prose', () => {

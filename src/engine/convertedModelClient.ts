@@ -218,7 +218,7 @@ export class ConvertedUorR4Client {
       {
         type: 'generate',
         messages,
-        maxNewTokens: options.maxNewTokens ?? 220,
+        maxNewTokens: options.maxNewTokens ?? 1024,
         temperature: options.temperature ?? 0.2,
         useEpanechnikovSparsemax: options.useEpanechnikovSparsemax ?? true,
         preserve4DHopfFiber: options.preserve4DHopfFiber ?? true,

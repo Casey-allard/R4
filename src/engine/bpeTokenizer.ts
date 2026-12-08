@@ -73,6 +73,7 @@ export class ByteLevelBpeTokenizer {
   readonly imStartId: number;
   readonly imEndId: number;
   readonly stopTokenIds: ReadonlySet<number>;
+  readonly punctuationTokenIds: ReadonlySet<number>;
   readonly isSentencePiece: boolean;
   readonly chatFormat: 'gemma4' | 'gemma3' | 'chatml';
   private readonly bpeCache = new Map<string, string[]>();
@@ -128,32 +129,36 @@ export class ByteLevelBpeTokenizer {
       this.mergeRanks.set(key, i);
     }
 
-    this.imStartId =
+    const foundImStart =
       this.tokenToId.get('<|im_start|>') ??
       this.tokenToId.get('<|turn>') ??
-      this.tokenToId.get('<start_of_turn>') ??
-      1;
-    this.imEndId =
+      this.tokenToId.get('<start_of_turn>');
+    const foundImEnd =
       this.tokenToId.get('<|im_end|>') ??
       this.tokenToId.get('<turn|>') ??
-      this.tokenToId.get('<end_of_turn>') ??
-      2;
-    this.eosId =
+      this.tokenToId.get('<end_of_turn>');
+    const foundEos =
       this.tokenToId.get('<turn|>') ??
       this.tokenToId.get('<eos>') ??
       this.tokenToId.get('<end_of_turn>') ??
       this.tokenToId.get('<|im_end|>') ??
       this.tokenToId.get('<|endoftext|>') ??
-      this.tokenToId.get('</s>') ??
-      2;
-    this.bosId =
+      this.tokenToId.get('</s>');
+    const foundBos =
       this.tokenToId.get('<bos>') ??
       this.tokenToId.get('<|im_start|>') ??
       this.tokenToId.get('<|begin_of_text|>') ??
-      this.tokenToId.get('<s>') ??
-      1;
+      this.tokenToId.get('<s>');
 
-    const stops = new Set<number>([0, this.imEndId, this.eosId]);
+    this.imStartId = foundImStart ?? -1;
+    this.imEndId = foundImEnd ?? -1;
+    this.eosId = foundEos ?? -1;
+    this.bosId = foundBos ?? -1;
+
+    // CRITICAL: Only register genuine named EOS/turn-end/pad special tokens.
+    // Never blindly add numeric ID 0/1/2 — in GPT-2/Qwen2.5 ByteLevel BPE,
+    // token ID 0 is '!', ID 1 is '"', and ID 2 is '#'!
+    const stops = new Set<number>();
     for (const sp of [
       '<|im_end|>',
       '<|endoftext|>',
@@ -163,11 +168,30 @@ export class ByteLevelBpeTokenizer {
       '<turn|>',
       '<eos>',
       '<end_of_turn>',
+      '<pad>',
+      '<|pad|>',
     ]) {
       const id = this.tokenToId.get(sp);
       if (id !== undefined) stops.add(id);
     }
+    if (stops.size === 0 && this.eosId >= 0) {
+      stops.add(this.eosId);
+    }
     this.stopTokenIds = stops;
+
+    // Precompute core punctuation & whitespace token IDs so repetition/frequency penalties
+    // do not suppress sentence-ending '.', '!', '?' below <|im_end|>.
+    const punct = new Set<number>();
+    const PUNCT_RE = /^[\s.,!?;:\-–—()[\]{}'"`\u2581\u0120\u010A]+$/;
+    for (let id = 0; id < this.vocabSize; id++) {
+      if (stops.has(id)) continue;
+      const tok = this.idToToken[id];
+      if (!tok || tok.length > 3 || this.specialTokens.has(tok)) continue;
+      if (PUNCT_RE.test(tok)) {
+        punct.add(id);
+      }
+    }
+    this.punctuationTokenIds = punct;
   }
 
   private bpe(token: string): string[] {
