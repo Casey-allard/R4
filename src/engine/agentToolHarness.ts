@@ -235,7 +235,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     'workspace_list({})',
     'workspace_read({"path":"..."})',
     'workspace_write({"path":"...","content":"..."})',
-    'studio_view({"view":"hopf|editor|models|traces|terminal"})',
+    'studio_view({"view":"agent|files|models|traces|api"})',
   ];
 
   const activeFileNote = opts.activeFile

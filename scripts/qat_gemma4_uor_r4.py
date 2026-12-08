@@ -414,35 +414,60 @@ def uor_tsallis16_attention(
     Exact differentiable Softmax-free Tsallis-16 attention matching WebGPU/WASM Q15 kernel:
       u = clamp(1 + (z - z_max) / 16, 0, 1)
       w = u^16 / sum(u^16)
+
+    Transformers 5.27 passes attention_mask=None to custom attention functions and expects
+    the kernel itself to enforce causal masking and per-layer sliding_window bounds.
     """
     bsz, num_heads, q_len, head_dim = query.shape
+    k_len = key.shape[-2]
     num_kv_heads = key.shape[1]
     if num_kv_heads != num_heads:
         n_rep = num_heads // num_kv_heads
-        key = key[:, :, None, :, :].expand(bsz, num_kv_heads, n_rep, key.shape[2], head_dim).reshape(
-            bsz, num_heads, key.shape[2], head_dim
+        key = key[:, :, None, :, :].expand(bsz, num_kv_heads, n_rep, k_len, head_dim).reshape(
+            bsz, num_heads, k_len, head_dim
         )
-        value = value[:, :, None, :, :].expand(bsz, num_kv_heads, n_rep, value.shape[2], head_dim).reshape(
-            bsz, num_heads, value.shape[2], head_dim
+        value = value[:, :, None, :, :].expand(bsz, num_kv_heads, n_rep, k_len, head_dim).reshape(
+            bsz, num_heads, k_len, head_dim
         )
 
     scores = torch.matmul(query, key.transpose(-1, -2)) * scaling
     if softcap is not None and softcap > 0:
         scores = softcap * torch.tanh(scores / softcap)
-    if attention_mask is not None:
-        causal_mask = attention_mask[:, :, :, : key.shape[-2]]
-        if causal_mask.dtype == torch.bool:
-            scores = scores.masked_fill(~causal_mask, torch.finfo(scores.dtype).min)
-        else:
-            scores = scores + causal_mask
 
     scores_f = scores.float()
+
+    # Always enforce causal + optional sliding-window bounds (transformers 5.27 passes attention_mask=None)
+    is_causal = bool(kwargs.get("is_causal", getattr(module, "is_causal", True)))
+    sw_raw = kwargs["sliding_window"] if "sliding_window" in kwargs else getattr(module, "sliding_window", None)
+    sliding_window = int(sw_raw) if sw_raw is not None else 0
+
+    q_pos = torch.arange(q_len, device=scores_f.device)[:, None] + (k_len - q_len)
+    k_pos = torch.arange(k_len, device=scores_f.device)[None, :]
+    if is_causal:
+        allowed = k_pos <= q_pos
+    else:
+        allowed = torch.ones((q_len, k_len), dtype=torch.bool, device=scores_f.device)
+    if sliding_window > 0:
+        allowed = allowed & ((q_pos - k_pos) < sliding_window)
+    allowed_mask = allowed[None, None, :, :]
+
+    if attention_mask is not None:
+        am = attention_mask[:, :, :, :k_len]
+        if am.dtype == torch.bool:
+            allowed_mask = allowed_mask & am
+        else:
+            scores_f = scores_f + am.float()
+            allowed_mask = allowed_mask & (am > -1e4)
+
+    # Mask disallowed entries BEFORE z_max so future/out-of-window logits never affect z_max or weights
+    scores_f = scores_f.masked_fill(~allowed_mask, -1e9)
     z_max = scores_f.amax(dim=-1, keepdim=True)
     u = (1.0 + (scores_f - z_max) * (1.0 / 16.0)).clamp(0.0, 1.0)
+    u = u.masked_fill(~allowed_mask, 0.0)
     u2 = u * u
     u4 = u2 * u2
     u8 = u4 * u4
-    w = u8 * u8
+    w = (u8 * u8).masked_fill(~allowed_mask, 0.0)
     attn_weights = (w / w.sum(dim=-1, keepdim=True).clamp(min=1e-9)).to(value.dtype)
     if dropout > 0.0 and module.training:
         attn_weights = F.dropout(attn_weights, p=dropout, training=True)
@@ -1371,6 +1396,32 @@ def run_smoke_test(out_path: str, num_planes: int = 1) -> None:
     p_full = pack_ternary_matrix_z256(text_model.embed_tokens.weight, num_planes=num_planes, chunk_rows=1024)
     p_chunk = pack_ternary_matrix_z256(text_model.embed_tokens.weight, num_planes=num_planes, chunk_rows=37)
     assert p_full["packed_bytes"] == p_chunk["packed_bytes"] and p_full["scales_bytes"] == p_chunk["scales_bytes"]
+
+    # Verify uor_tsallis16_attention has ZERO future-token leakage and exact sliding_window isolation when attention_mask=None
+    dummy_attn = nn.Module()
+    dummy_attn.training = False
+    q_t = torch.randn(1, 4, 32, 16, device=device)
+    k_t = torch.randn(1, 2, 32, 16, device=device)
+    v_t = torch.randn(1, 2, 32, 16, device=device)
+    out_full_a, _ = uor_tsallis16_attention(dummy_attn, q_t, k_t, v_t, attention_mask=None, scaling=0.25, sliding_window=None)
+    q_mut, k_mut, v_mut = q_t.clone(), k_t.clone(), v_t.clone()
+    q_mut[:, :, 16:, :] += 50.0
+    k_mut[:, :, 16:, :] += 50.0
+    v_mut[:, :, 16:, :] += 50.0
+    out_full_b, _ = uor_tsallis16_attention(dummy_attn, q_mut, k_mut, v_mut, attention_mask=None, scaling=0.25, sliding_window=None)
+    causal_leak = (out_full_a[:, :16] - out_full_b[:, :16]).abs().max().item()
+    assert causal_leak == 0.0, f"Causal future-token leak detected in uor_tsallis16_attention: {causal_leak}"
+
+    out_sw_a, _ = uor_tsallis16_attention(dummy_attn, q_t, k_t, v_t, attention_mask=None, scaling=0.25, sliding_window=8)
+    k_sw_mut, v_sw_mut = k_t.clone(), v_t.clone()
+    k_sw_mut[:, :, :4, :] += 50.0
+    v_sw_mut[:, :, :4, :] += 50.0
+    out_sw_b, _ = uor_tsallis16_attention(dummy_attn, q_t, k_sw_mut, v_sw_mut, attention_mask=None, scaling=0.25, sliding_window=8)
+    sw_leak = (out_sw_a[:, 12:] - out_sw_b[:, 12:]).abs().max().item()
+    assert sw_leak == 0.0, f"Sliding-window leak detected in uor_tsallis16_attention: {sw_leak}"
+    sw_in_window = (out_sw_a[:, :8] - out_sw_b[:, :8]).abs().max().item()
+    assert sw_in_window > 1e-3, f"Sliding-window unexpectedly ignored in-window tokens: {sw_in_window}"
+    print(f"[smoke-test] Tsallis-16 mask check PASSED (causal_leak={causal_leak}, sliding_window_leak={sw_leak}).")
 
     opt = torch.optim.AdamW([p for p in text_model.parameters() if p.requires_grad], lr=1e-3)
     for step in range(1, 6):

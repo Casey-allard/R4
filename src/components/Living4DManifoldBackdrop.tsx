@@ -12,18 +12,18 @@ interface Living4DManifoldBackdropProps {
   chatSidebarOpen?: boolean;
   explorerOpen?: boolean;
   activeModelLabel?: string;
+  embedded?: boolean;
 }
 
 /**
- * Real-Time 4D Hopf Fibration (`S³ → S² × S¹`) Hero Stage & Backdrop.
+ * Real-Time 4D Hopf Fibration (`S³ → S² × S¹`) Hero Stage & Embedded Monitor.
  *
  * Driven 1:1 by the live UOR-R4 integer/ternary model state:
  * - Orientation & fiber twist come directly from the active `UnitS3Q30` quaternion `(a,b,c,d)`
  *   and `Cl(0,6)` holonomy frame.
- * - Centers automatically inside the unobstructed canvas region when sidebars open/close.
- * - In Hero Stage mode (`4D Hopf` view), renders luminous Villarceau Hopf fibers, stacked `U(1)`
- *   shells, the real-time token-by-token S³ geodesic trail with tapered glow, and floating labels
- *   for the most recent real tokens traced along the fibration.
+ * - Supports both full-bleed viewport mode (Antigravity Agent homepage) and docked embedded
+ *   window mode (`embedded={true}`) so the live 4D Hopf stays visible while working in Files,
+ *   Models, Traces, or API views.
  */
 export function Living4DManifoldBackdrop({
   manifold,
@@ -36,6 +36,7 @@ export function Living4DManifoldBackdrop({
   chatSidebarOpen = true,
   explorerOpen = false,
   activeModelLabel = '',
+  embedded = false,
 }: Living4DManifoldBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const renderFnRef = useRef<(() => void) | null>(null);
@@ -50,6 +51,7 @@ export function Living4DManifoldBackdrop({
     chatSidebarOpen,
     explorerOpen,
     activeModelLabel,
+    embedded,
     smoothRotY: 0.4,
     smoothRotX: 0.42,
     pulseEnergy: 0.85,
@@ -65,7 +67,8 @@ export function Living4DManifoldBackdrop({
     stateRef.current.chatSidebarOpen = chatSidebarOpen;
     stateRef.current.explorerOpen = explorerOpen;
     stateRef.current.activeModelLabel = activeModelLabel;
-    stateRef.current.pulseEnergy = isStreaming ? 1.0 : heroStage ? 0.78 : 0.6;
+    stateRef.current.embedded = embedded;
+    stateRef.current.pulseEnergy = isStreaming ? 1.0 : heroStage || embedded ? 0.82 : 0.6;
     renderFnRef.current?.();
   }, [
     manifold,
@@ -78,6 +81,7 @@ export function Living4DManifoldBackdrop({
     chatSidebarOpen,
     explorerOpen,
     activeModelLabel,
+    embedded,
   ]);
 
   useEffect(() => {
@@ -91,19 +95,27 @@ export function Living4DManifoldBackdrop({
       window.matchMedia &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+    const getDimensions = () => {
+      if (stateRef.current.embedded && canvas.parentElement) {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        return { w: Math.max(120, Math.floor(rect.width)), h: Math.max(100, Math.floor(rect.height)) };
+      }
+      return { w: window.innerWidth, h: window.innerHeight };
+    };
+
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const w = window.innerWidth;
-      const h = window.innerHeight;
+      const { w, h } = getDimensions();
       if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
         canvas.width = Math.floor(w * dpr);
         canvas.height = Math.floor(h * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
+      return { w, h };
     };
 
     const render = () => {
-      resize();
+      const { w, h } = resize();
       const st = stateRef.current;
       const {
         manifold: m,
@@ -116,26 +128,25 @@ export function Living4DManifoldBackdrop({
         chatSidebarOpen: chatOpen,
         explorerOpen: expOpen,
         activeModelLabel: modelLabel,
+        embedded: isEmbedded,
       } = st;
 
-      const w = window.innerWidth;
-      const h = window.innerHeight;
       ctx.clearRect(0, 0, w, h);
 
       if (mode === 'off') return;
 
-      // Compute exact unobstructed stage rectangle so the 4D manifold sits centered in view
-      const leftInset = w >= 1024 && expOpen ? 240 : 0;
-      const rightInset = w >= 1024 && chatOpen ? 420 : 0;
-      const topInset = 44;
-      const stageW = Math.max(320, w - leftInset - rightInset);
-      const stageH = Math.max(300, h - topInset);
+      // Compute exact stage rectangle: centered inside parent when embedded, or unobstructed viewport
+      const leftInset = isEmbedded ? 0 : w >= 1024 && expOpen ? 240 : 0;
+      const rightInset = isEmbedded ? 0 : w >= 1024 && chatOpen ? 420 : 0;
+      const topInset = isEmbedded ? 0 : 48;
+      const stageW = Math.max(120, w - leftInset - rightInset);
+      const stageH = Math.max(100, h - topInset);
 
       const cx = leftInset + stageW * 0.5;
       const cy = topInset + stageH * 0.5;
-      const baseScale = Math.min(stageW, stageH) * (isHero ? 0.39 : 0.34);
+      const baseScale = Math.min(stageW, stageH) * (isEmbedded ? 0.44 : isHero ? 0.39 : 0.34);
 
-      const alphaMul = mode === 'live' ? (isHero ? 1.0 : 0.45) : 0.25;
+      const alphaMul = mode === 'live' ? (isEmbedded ? 0.96 : isHero ? 0.85 : 0.45) : 0.25;
 
       const qScale = 1 / (1 << 30);
       const qa = m.s3[0] * qScale;
@@ -346,8 +357,8 @@ export function Living4DManifoldBackdrop({
           }
         }
 
-        // Render floating real-word labels on the Hero Stage for the most recent 8 spoken tokens
-        if (isHero && mode === 'live') {
+        // Render floating real-word labels on the Hero Stage (skipped in compact embedded window)
+        if (isHero && !isEmbedded && mode === 'live') {
           const placedLabels: Array<[number, number]> = [];
           const labelStart = Math.max(0, projected.length - 10);
           ctx.font = '11.5px "JetBrains Mono", monospace';
@@ -376,9 +387,9 @@ export function Living4DManifoldBackdrop({
         }
       }
 
-      // 5. Quiet, unboxed mathematical coordinate readout at bottom-left of the unobstructed 4D stage
-      if (isHero && mode === 'live') {
-        const bottomY = h - 22;
+      // 5. Quiet, unboxed mathematical coordinate readout at bottom-left on full Hero Stage
+      if (isHero && !isEmbedded && mode === 'live') {
+        const bottomY = h - 20;
         const leftX = leftInset + 22;
         ctx.font = '11px "JetBrains Mono", monospace';
         ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
@@ -395,6 +406,12 @@ export function Living4DManifoldBackdrop({
     render();
     window.addEventListener('resize', render);
 
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && canvas.parentElement) {
+      ro = new ResizeObserver(() => render());
+      ro.observe(canvas.parentElement);
+    }
+
     const timer = prefersReduced
       ? 0
       : window.setInterval(() => {
@@ -408,6 +425,7 @@ export function Living4DManifoldBackdrop({
     return () => {
       renderFnRef.current = null;
       window.removeEventListener('resize', render);
+      ro?.disconnect();
       if (timer) window.clearInterval(timer);
     };
   }, []);
@@ -415,9 +433,13 @@ export function Living4DManifoldBackdrop({
   return (
     <canvas
       ref={canvasRef}
-      data-testid="living-4d-manifold-canvas"
+      data-testid={embedded ? 'docked-4d-hopf-canvas' : 'living-4d-manifold-canvas'}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 h-full w-full"
+      className={
+        embedded
+          ? 'pointer-events-none block h-full w-full'
+          : 'pointer-events-none fixed inset-0 z-0 h-full w-full'
+      }
     />
   );
 }

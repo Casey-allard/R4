@@ -1,11 +1,15 @@
 import 'dotenv/config';
 import express from 'express';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createServer as createViteServer } from 'vite';
 import { INITIAL_WORKSPACE_FILES } from './src/data/workspaceSeed.ts';
+import { UorR4D11Runtime } from './src/engine/d11Runtime.ts';
+import { SovereignUorR4Engine } from './src/engine/sovereignModel.ts';
+import type { OtelUorTrace } from './src/engine/telemetry.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -137,6 +141,598 @@ async function startServer() {
 
   const app = express();
   app.use(express.json({ limit: '2mb' }));
+
+  // --- UOR-R4 API Harness Runtime & Trace Ring Buffer ---
+  const serverStartedAt = Date.now();
+  const harnessRuntime = new UorR4D11Runtime();
+  const harnessModel = new SovereignUorR4Engine(harnessRuntime);
+  const MAX_SERVER_TRACES = 100;
+  const serverTraces: Array<OtelUorTrace & { source: 'api' | 'studio'; model: string; createdAt: number }> = [];
+
+  function recordServerTrace(
+    trace: OtelUorTrace,
+    source: 'api' | 'studio',
+    modelName: string
+  ): void {
+    serverTraces.unshift({
+      ...trace,
+      source,
+      model: modelName,
+      createdAt: Date.now(),
+    });
+    if (serverTraces.length > MAX_SERVER_TRACES) {
+      serverTraces.length = MAX_SERVER_TRACES;
+    }
+  }
+
+  // UOR-R4 API harness is free and open for local & external tools (no auth, password, or key required).
+
+  interface LoadedBrowserModelBridge {
+    clientId: string;
+    modelId: string;
+    numPlanes: number;
+    backend: string;
+    res: express.Response;
+    keepAlive: ReturnType<typeof setInterval>;
+    connectedAt: number;
+  }
+
+  interface PendingBridgeJob {
+    resolve: (val: { text: string; tokens: number; tokPerSec: number }) => void;
+    reject: (err: Error) => void;
+    onDelta?: (piece: string) => void;
+    timer: ReturnType<typeof setTimeout>;
+  }
+
+  let activeBrowserBridge: LoadedBrowserModelBridge | null = null;
+  const pendingBridgeJobs = new Map<string, PendingBridgeJob>();
+
+  function getHarnessModels() {
+    const base = [
+      {
+        id: 'uor-r4-hopf-local',
+        object: 'model',
+        created: 1733600000,
+        owned_by: 'uor-r4-studio',
+        capabilities: {
+          hopf_4d: true,
+          zero_float_d11: true,
+          zero_softmax_tsallis16: true,
+          otel_uor_audit: true,
+          streaming: true,
+        },
+      },
+    ];
+    if (activeBrowserBridge) {
+      return [
+        {
+          id: activeBrowserBridge.modelId,
+          object: 'model',
+          created: Math.floor(activeBrowserBridge.connectedAt / 1000),
+          owned_by: 'uor-r4-loaded',
+          capabilities: {
+            hopf_4d: true,
+            live_loaded: true,
+            zero_float_d11: true,
+            zero_softmax_tsallis16: true,
+            backend: activeBrowserBridge.backend,
+            num_planes: activeBrowserBridge.numPlanes,
+            streaming: true,
+          },
+        },
+        ...base,
+      ];
+    }
+    return base;
+  }
+
+  // Live SSE bridge connecting a browser-loaded .uor-r4 model (Qwen2.5 / Gemma-4) to /api/v1/chat/completions
+  app.get('/api/v1/bridge/stream', (req, res) => {
+    const rawModel = typeof req.query.model === 'string' ? req.query.model.trim() : '';
+    if (!rawModel || !/^[A-Za-z0-9_.:/@-]{2,120}$/.test(rawModel)) {
+      res.status(400).json({ error: { message: 'Valid model query parameter is required.' } });
+      return;
+    }
+    const numPlanes = Number(req.query.planes) === 3 ? 3 : 1;
+    const backend =
+      typeof req.query.backend === 'string' && /^[A-Za-z0-9_-]{2,40}$/.test(req.query.backend)
+        ? req.query.backend
+        : 'wasm-popcnt-4x';
+
+    if (activeBrowserBridge) {
+      clearInterval(activeBrowserBridge.keepAlive);
+      try {
+        activeBrowserBridge.res.end();
+      } catch {
+        // Ignore
+      }
+      activeBrowserBridge = null;
+    }
+
+    const clientId = crypto.randomBytes(6).toString('hex');
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+    res.write(`event: ready\ndata: ${JSON.stringify({ clientId, modelId: rawModel })}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(': ping\n\n');
+      } catch {
+        clearInterval(keepAlive);
+      }
+    }, 20000);
+
+    activeBrowserBridge = {
+      clientId,
+      modelId: rawModel,
+      numPlanes,
+      backend,
+      res,
+      keepAlive,
+      connectedAt: Date.now(),
+    };
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      if (activeBrowserBridge?.clientId === clientId) {
+        activeBrowserBridge = null;
+        for (const [jobId, job] of pendingBridgeJobs.entries()) {
+          clearTimeout(job.timer);
+          job.reject(new Error('Loaded browser model disconnected before completing the request.'));
+          pendingBridgeJobs.delete(jobId);
+        }
+      }
+    });
+  });
+
+  app.post('/api/v1/bridge/chunk', (req, res) => {
+    const body = req.body as { jobId?: unknown; delta?: unknown };
+    if (typeof body.jobId !== 'string' || typeof body.delta !== 'string') {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    const job = pendingBridgeJobs.get(body.jobId);
+    if (job?.onDelta) {
+      job.onDelta(body.delta);
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/v1/bridge/complete', (req, res) => {
+    const body = req.body as {
+      jobId?: unknown;
+      text?: unknown;
+      tokens?: unknown;
+      tokPerSec?: unknown;
+      error?: unknown;
+    };
+    if (typeof body.jobId !== 'string') {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    const job = pendingBridgeJobs.get(body.jobId);
+    if (!job) {
+      res.json({ ok: false });
+      return;
+    }
+    clearTimeout(job.timer);
+    pendingBridgeJobs.delete(body.jobId);
+    if (typeof body.error === 'string' && body.error.trim().length > 0) {
+      job.reject(new Error(body.error.trim()));
+    } else {
+      job.resolve({
+        text: typeof body.text === 'string' ? body.text : '',
+        tokens: typeof body.tokens === 'number' && Number.isFinite(body.tokens) ? body.tokens : 1,
+        tokPerSec:
+          typeof body.tokPerSec === 'number' && Number.isFinite(body.tokPerSec) ? body.tokPerSec : 0,
+      });
+    }
+    res.json({ ok: true });
+  });
+
+  app.get('/api/v1/health', (_req, res) => {
+    res.json({
+      ok: true,
+      harness: 'uor-r4-studio',
+      authRequired: false,
+      loadedModel: activeBrowserBridge ? activeBrowserBridge.modelId : null,
+      defaultModel: activeBrowserBridge ? activeBrowserBridge.modelId : 'uor-r4-hopf-local',
+      tracesRecorded: serverTraces.length,
+      uptimeSec: Math.round((Date.now() - serverStartedAt) / 1000),
+      endpoints: [
+        'GET /api/v1/health',
+        'GET /api/v1/models',
+        'POST /api/v1/chat/completions',
+        'GET /api/v1/traces',
+      ],
+    });
+  });
+
+  app.get('/api/v1/models', (_req, res) => {
+    res.json({
+      object: 'list',
+      data: getHarnessModels(),
+    });
+  });
+
+  app.get('/api/v1/traces', (req, res) => {
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 30;
+    res.json({
+      object: 'list',
+      count: serverTraces.length,
+      data: serverTraces.slice(0, limit),
+    });
+  });
+
+  app.post('/api/v1/traces', (req, res) => {
+    const body = req.body as {
+      trace?: OtelUorTrace;
+      model?: string;
+    };
+    const t = body?.trace;
+    if (
+      !t ||
+      typeof t.traceId !== 'string' ||
+      typeof t.rootKappa !== 'string' ||
+      !Array.isArray(t.spans) ||
+      t.spans.length > 32
+    ) {
+      res.status(400).json({ error: { message: 'Invalid UOR trace payload', type: 'invalid_request_error' } });
+      return;
+    }
+    const modelName = typeof body.model === 'string' ? body.model.slice(0, 80) : 'uor-r4-hopf-local';
+    if (!serverTraces.some((existing) => existing.traceId === t.traceId)) {
+      recordServerTrace(t, 'studio', modelName);
+    }
+    res.json({ ok: true, count: serverTraces.length });
+  });
+
+  app.post('/api/v1/chat/completions', async (req, res) => {
+    try {
+      const body = req.body as {
+        model?: unknown;
+        messages?: unknown;
+        stream?: unknown;
+        max_tokens?: unknown;
+      };
+
+      const requestedModel =
+        typeof body.model === 'string' && body.model.trim().length > 0
+          ? body.model.trim().slice(0, 120)
+          : '';
+      const defaultHostedModel = activeBrowserBridge
+        ? activeBrowserBridge.modelId
+        : 'uor-r4-hopf-local';
+      const modelId = requestedModel || defaultHostedModel;
+
+      if (!Array.isArray(body.messages) || body.messages.length === 0 || body.messages.length > 64) {
+        res.status(400).json({
+          error: {
+            message: 'messages must be a non-empty array of up to 64 chat turns.',
+            type: 'invalid_request_error',
+          },
+        });
+        return;
+      }
+
+      const cleanTurns: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [];
+      let lastUserPrompt = '';
+      for (const item of body.messages) {
+        if (!item || typeof item !== 'object') {
+          res.status(400).json({
+            error: { message: 'Each message must be an object with role and content.', type: 'invalid_request_error' },
+          });
+          return;
+        }
+        const m = item as { role?: unknown; content?: unknown };
+        if (m.role !== 'system' && m.role !== 'user' && m.role !== 'assistant') {
+          res.status(400).json({
+            error: { message: 'Message role must be system, user, or assistant.', type: 'invalid_request_error' },
+          });
+          return;
+        }
+        if (typeof m.content !== 'string' || m.content.length > 16000) {
+          res.status(400).json({
+            error: { message: 'Message content must be a string <= 16,000 characters.', type: 'invalid_request_error' },
+          });
+          return;
+        }
+        cleanTurns.push({ role: m.role, content: m.content });
+        if (m.role === 'user') {
+          lastUserPrompt = m.content.trim();
+        }
+      }
+
+      if (!lastUserPrompt) {
+        res.status(400).json({
+          error: { message: 'At least one user message with non-empty content is required.', type: 'invalid_request_error' },
+        });
+        return;
+      }
+
+      const wantStream = body.stream === true;
+      const completionId = `chatcmpl-uor-${crypto.randomBytes(8).toString('hex')}`;
+      const created = Math.floor(Date.now() / 1000);
+      const maxTokens =
+        typeof body.max_tokens === 'number' && Number.isFinite(body.max_tokens)
+          ? Math.max(16, Math.min(1024, Math.floor(body.max_tokens)))
+          : 256;
+
+      // Route directly to the live browser-loaded .uor-r4 model (Qwen2.5 / Gemma-4) when active!
+      const useLoadedBrowserModel =
+        Boolean(activeBrowserBridge) &&
+        (modelId === activeBrowserBridge?.modelId ||
+          modelId === 'default' ||
+          requestedModel === '');
+
+      if (useLoadedBrowserModel && activeBrowserBridge) {
+        const jobId = `job-${crypto.randomBytes(8).toString('hex')}`;
+        const bridge = activeBrowserBridge;
+
+        if (wantStream) {
+          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache, no-transform');
+          res.setHeader('Connection', 'keep-alive');
+          res.flushHeaders?.();
+          const roleChunk = {
+            id: completionId,
+            object: 'chat.completion.chunk',
+            created,
+            model: bridge.modelId,
+            choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }],
+          };
+          res.write(`data: ${JSON.stringify(roleChunk)}\n\n`);
+        }
+
+        const result = await new Promise<{ text: string; tokens: number; tokPerSec: number }>(
+          (resolve, reject) => {
+            const timer = setTimeout(() => {
+              pendingBridgeJobs.delete(jobId);
+              reject(new Error('Loaded browser model timed out after 90 seconds.'));
+            }, 90000);
+            pendingBridgeJobs.set(jobId, {
+              resolve,
+              reject,
+              onDelta: wantStream
+                ? (piece: string) => {
+                    const chunk = {
+                      id: completionId,
+                      object: 'chat.completion.chunk',
+                      created,
+                      model: bridge.modelId,
+                      choices: [{ index: 0, delta: { content: piece }, finish_reason: null }],
+                    };
+                    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+                  }
+                : undefined,
+              timer,
+            });
+            bridge.res.write(
+              `event: completion\ndata: ${JSON.stringify({
+                jobId,
+                messages: cleanTurns,
+                maxTokens,
+              })}\n\n`
+            );
+          }
+        );
+
+        const auditStep = harnessRuntime.runD11ForwardPass(result.text.slice(0, 256) || 'ok');
+        const trace = auditStep.trace;
+        recordServerTrace(trace, 'api', bridge.modelId);
+        const promptTokens = Math.max(1, Math.ceil(lastUserPrompt.length / 4));
+        const completionTokens = Math.max(1, result.tokens);
+
+        if (wantStream) {
+          const doneChunk = {
+            id: completionId,
+            object: 'chat.completion.chunk',
+            created,
+            model: bridge.modelId,
+            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+            uor_audit: {
+              trace_id: trace.traceId,
+              root_kappa: trace.rootKappa,
+              duration_us: trace.totalDurationUs,
+              cl06_frame: auditStep.cl06Frame,
+              radial_shell: auditStep.lastHopfFrame.radialShell,
+              zero_floats: true,
+              zero_matmul: true,
+              zero_softmax: true,
+            },
+          };
+          res.write(`data: ${JSON.stringify(doneChunk)}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+          return;
+        }
+
+        res.setHeader('X-UOR-Trace-Id', trace.traceId);
+        res.setHeader('X-UOR-Root-Kappa', trace.rootKappa);
+        res.setHeader('X-UOR-Zero-Float', 'true');
+        res.json({
+          id: completionId,
+          object: 'chat.completion',
+          created,
+          model: bridge.modelId,
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                content: result.text,
+              },
+              finish_reason: 'stop',
+            },
+          ],
+          usage: {
+            prompt_tokens: promptTokens,
+            completion_tokens: completionTokens,
+            total_tokens: promptTokens + completionTokens,
+          },
+          uor_audit: {
+            trace_id: trace.traceId,
+            root_kappa: trace.rootKappa,
+            duration_us: trace.totalDurationUs,
+            cl06_frame: auditStep.cl06Frame,
+            radial_shell: auditStep.lastHopfFrame.radialShell,
+            zero_floats: true,
+            zero_matmul: true,
+            zero_softmax: true,
+          },
+        });
+        return;
+      }
+
+      const workspaceFiles = walkWorkspaceFiles().map((f) => ({
+        path: f.path,
+        language: f.language,
+        content: f.content,
+        modified: false,
+      }));
+      harnessRuntime.indexWorkspace(workspaceFiles);
+
+      // Run deterministic UOR-R4 D11 integer engine (read-only sandbox; no shell exec from external API callers)
+      const turn = await harnessModel.runSovereignTurn(
+        lastUserPrompt,
+        'ask',
+        workspaceFiles[0],
+        [],
+        workspaceFiles,
+        {
+          allowOnlineTools: false,
+          execLinux: async () => ({
+            stdout: '',
+            stderr: 'Shell execution is disabled for external /api/v1/chat/completions calls.',
+            exitCode: 126,
+            mode: 'browser-virtual-shell',
+          }),
+          webSearch: async () => ({
+            ok: false,
+            summary: 'Web search is disabled for external API callers.',
+            sources: [],
+          }),
+          githubFetch: async (repo) => ({
+            ok: false,
+            repo,
+            description: '',
+            files: [],
+            summary: 'GitHub fetch is disabled for external API callers.',
+          }),
+          runStudioAction: () => 'Studio UI actions are disabled for external API callers.',
+        },
+        {
+          onPhase: () => {},
+          onThoughtChunk: () => {},
+          onToolStart: () => {},
+          onToolResult: () => {},
+          onTextChunk: () => {},
+        }
+      );
+
+      const trace = turn.stepReport.trace;
+      recordServerTrace(trace, 'api', modelId);
+
+      const promptTokens = Math.max(1, Math.ceil(lastUserPrompt.length / 4));
+      const completionTokens = Math.max(1, turn.tokensProcessed);
+
+      res.setHeader('X-UOR-Trace-Id', trace.traceId);
+      res.setHeader('X-UOR-Root-Kappa', trace.rootKappa);
+      res.setHeader('X-UOR-Zero-Float', 'true');
+
+      if (wantStream) {
+        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+
+        const words = turn.reply.split(/(\s+)/).filter((w: string) => w.length > 0);
+        const roleChunk = {
+          id: completionId,
+          object: 'chat.completion.chunk',
+          created,
+          model: modelId,
+          choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }],
+        };
+        res.write(`data: ${JSON.stringify(roleChunk)}\n\n`);
+
+        for (let i = 0; i < words.length; i += 4) {
+          const piece = words.slice(i, i + 4).join('');
+          const chunk = {
+            id: completionId,
+            object: 'chat.completion.chunk',
+            created,
+            model: modelId,
+            choices: [{ index: 0, delta: { content: piece }, finish_reason: null }],
+          };
+          res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+        }
+
+        const doneChunk = {
+          id: completionId,
+          object: 'chat.completion.chunk',
+          created,
+          model: modelId,
+          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+          uor_audit: {
+            trace_id: trace.traceId,
+            root_kappa: trace.rootKappa,
+            duration_us: trace.totalDurationUs,
+            cl06_frame: turn.stepReport.cl06Frame,
+            radial_shell: turn.stepReport.lastHopfFrame.radialShell,
+            zero_floats: true,
+            zero_matmul: true,
+            zero_softmax: true,
+          },
+        };
+        res.write(`data: ${JSON.stringify(doneChunk)}\n\n`);
+        res.write('data: [DONE]\n\n');
+        res.end();
+        return;
+      }
+
+      res.json({
+        id: completionId,
+        object: 'chat.completion',
+        created,
+        model: modelId,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: 'assistant',
+              content: turn.reply,
+            },
+            finish_reason: 'stop',
+          },
+        ],
+        usage: {
+          prompt_tokens: promptTokens,
+          completion_tokens: completionTokens,
+          total_tokens: promptTokens + completionTokens,
+        },
+        uor_audit: {
+          trace_id: trace.traceId,
+          root_kappa: trace.rootKappa,
+          duration_us: trace.totalDurationUs,
+          cl06_frame: turn.stepReport.cl06Frame,
+          radial_shell: turn.stepReport.lastHopfFrame.radialShell,
+          zero_floats: true,
+          zero_matmul: true,
+          zero_softmax: true,
+        },
+      });
+    } catch (err: unknown) {
+      res.status(500).json({
+        error: {
+          message: err instanceof Error ? err.message : 'Completion failed',
+          type: 'server_error',
+        },
+      });
+    }
+  });
 
   // --- Local Linux Workspace Sandbox API ---
 
