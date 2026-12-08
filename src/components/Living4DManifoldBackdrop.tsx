@@ -1,0 +1,423 @@
+import { useEffect, useRef } from 'react';
+import { LiveManifoldSnapshot, LiveTokenEvent } from '../engine/d11Runtime';
+
+interface Living4DManifoldBackdropProps {
+  manifold: LiveManifoldSnapshot;
+  intensity: 'live' | 'subtle' | 'off';
+  pulseCounter: number;
+  liveTokens?: readonly LiveTokenEvent[];
+  isStreaming?: boolean;
+  streamPhase?: 'thinking' | 'tool' | 'streaming' | 'done';
+  heroStage?: boolean;
+  chatSidebarOpen?: boolean;
+  explorerOpen?: boolean;
+  activeModelLabel?: string;
+}
+
+/**
+ * Real-Time 4D Hopf Fibration (`S³ → S² × S¹`) Hero Stage & Backdrop.
+ *
+ * Driven 1:1 by the live UOR-R4 integer/ternary model state:
+ * - Orientation & fiber twist come directly from the active `UnitS3Q30` quaternion `(a,b,c,d)`
+ *   and `Cl(0,6)` holonomy frame.
+ * - Centers automatically inside the unobstructed canvas region when sidebars open/close.
+ * - In Hero Stage mode (`4D Hopf` view), renders luminous Villarceau Hopf fibers, stacked `U(1)`
+ *   shells, the real-time token-by-token S³ geodesic trail with tapered glow, and floating labels
+ *   for the most recent real tokens traced along the fibration.
+ */
+export function Living4DManifoldBackdrop({
+  manifold,
+  intensity,
+  pulseCounter,
+  liveTokens = [],
+  isStreaming = false,
+  streamPhase = 'done',
+  heroStage = false,
+  chatSidebarOpen = true,
+  explorerOpen = false,
+  activeModelLabel = '',
+}: Living4DManifoldBackdropProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderFnRef = useRef<(() => void) | null>(null);
+
+  const stateRef = useRef({
+    manifold,
+    intensity,
+    liveTokens,
+    isStreaming,
+    streamPhase,
+    heroStage,
+    chatSidebarOpen,
+    explorerOpen,
+    activeModelLabel,
+    smoothRotY: 0.4,
+    smoothRotX: 0.42,
+    pulseEnergy: 0.85,
+  });
+
+  useEffect(() => {
+    stateRef.current.manifold = manifold;
+    stateRef.current.intensity = intensity;
+    stateRef.current.liveTokens = liveTokens;
+    stateRef.current.isStreaming = isStreaming;
+    stateRef.current.streamPhase = streamPhase;
+    stateRef.current.heroStage = heroStage;
+    stateRef.current.chatSidebarOpen = chatSidebarOpen;
+    stateRef.current.explorerOpen = explorerOpen;
+    stateRef.current.activeModelLabel = activeModelLabel;
+    stateRef.current.pulseEnergy = isStreaming ? 1.0 : heroStage ? 0.78 : 0.6;
+    renderFnRef.current?.();
+  }, [
+    manifold,
+    intensity,
+    pulseCounter,
+    liveTokens,
+    isStreaming,
+    streamPhase,
+    heroStage,
+    chatSidebarOpen,
+    explorerOpen,
+    activeModelLabel,
+  ]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    const resize = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+    };
+
+    const render = () => {
+      resize();
+      const st = stateRef.current;
+      const {
+        manifold: m,
+        intensity: mode,
+        pulseEnergy: pulse,
+        liveTokens: tokens,
+        isStreaming: streaming,
+        streamPhase: phase,
+        heroStage: isHero,
+        chatSidebarOpen: chatOpen,
+        explorerOpen: expOpen,
+        activeModelLabel: modelLabel,
+      } = st;
+
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      ctx.clearRect(0, 0, w, h);
+
+      if (mode === 'off') return;
+
+      // Compute exact unobstructed stage rectangle so the 4D manifold sits centered in view
+      const leftInset = w >= 1024 && expOpen ? 240 : 0;
+      const rightInset = w >= 1024 && chatOpen ? 420 : 0;
+      const topInset = 44;
+      const stageW = Math.max(320, w - leftInset - rightInset);
+      const stageH = Math.max(300, h - topInset);
+
+      const cx = leftInset + stageW * 0.5;
+      const cy = topInset + stageH * 0.5;
+      const baseScale = Math.min(stageW, stageH) * (isHero ? 0.39 : 0.34);
+
+      const alphaMul = mode === 'live' ? (isHero ? 1.0 : 0.45) : 0.25;
+
+      const qScale = 1 / (1 << 30);
+      const qa = m.s3[0] * qScale;
+      const qb = m.s3[1] * qScale;
+      const qc = m.s3[2] * qScale;
+      const qd = m.s3[3] * qScale;
+
+      // 4D camera angles driven strictly by real UnitS3Q30 quaternion + Cl(0,6) frame
+      const targetRotY =
+        Math.atan2(qc, qa) * 1.15 + (m.cl06Frame / 64) * Math.PI * 2 + m.cumulativeWindingTurns * 0.35;
+      const targetRotX =
+        0.38 + Math.atan2(qd, Math.hypot(qa, qb)) * 0.65 + (m.icosianIndex / 120) * 0.45;
+
+      st.smoothRotY += (targetRotY - st.smoothRotY) * 0.24;
+      st.smoothRotX += (targetRotX - st.smoothRotX) * 0.24;
+
+      const cosY = Math.cos(st.smoothRotY);
+      const sinY = Math.sin(st.smoothRotY);
+      const cosX = Math.cos(st.smoothRotX);
+      const sinX = Math.sin(st.smoothRotX);
+
+      // Accent palette: 4D Active = Sapphire/Cyan, Streaming Decode = Mint/Emerald, 2D Ablated = Amber
+      const activeRgb = !m.preserve4DRadialFiber
+        ? '245, 158, 11'
+        : streaming && phase === 'thinking'
+          ? '129, 140, 248'
+          : streaming
+            ? '74, 222, 128'
+            : '79, 139, 255';
+
+      const projectS3 = (
+        x1: number,
+        x2: number,
+        x3: number,
+        x4: number,
+        shellExpand: number
+      ): [number, number, number] => {
+        const denom = Math.max(0.45, 1.48 - x4);
+        const px = (x1 / denom) * shellExpand;
+        const py = (x2 / denom) * shellExpand;
+        const pz = (x3 / denom) * shellExpand;
+
+        const rx = px * cosY + pz * sinY;
+        const rz1 = -px * sinY + pz * cosY;
+        const ry = py * cosX - rz1 * sinX;
+        const rz = py * sinX + rz1 * cosX;
+
+        const persp = 2.65 / (3.45 - rz * 0.42);
+        return [cx + rx * baseScale * persp, cy + ry * baseScale * persp, rz];
+      };
+
+      ctx.save();
+
+      // 0. Subtle atmospheric center glow behind the Clifford torus in Hero Stage
+      if (isHero) {
+        const grad = ctx.createRadialGradient(cx, cy, baseScale * 0.08, cx, cy, baseScale * 1.38);
+        grad.addColorStop(0, `rgba(${activeRgb}, ${0.09 * alphaMul})`);
+        grad.addColorStop(0.55, `rgba(30, 58, 138, ${0.045 * alphaMul})`);
+        grad.addColorStop(1, 'rgba(14, 15, 19, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(leftInset, topInset, stageW, stageH);
+      }
+
+      // 1. Stacked U(1) radial shell rings (ring count = actual radialShell + 2)
+      const shellCount = m.preserve4DRadialFiber ? Math.min(6, Math.max(2, (m.radialShell % 5) + 2)) : 1;
+      for (let s = 0; s < shellCount; s++) {
+        const r = baseScale * (0.4 + s * 0.145);
+        const isCurrentShell = s === shellCount - 1;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.strokeStyle = isCurrentShell
+          ? `rgba(${activeRgb}, ${(0.24 + pulse * 0.2) * alphaMul})`
+          : `rgba(148, 163, 184, ${0.075 * alphaMul})`;
+        ctx.lineWidth = isCurrentShell ? (streaming ? 1.5 : 1.1) : 0.75;
+        ctx.stroke();
+      }
+
+      // 2. Villarceau Hopf fibers on nested Clifford tori twisted by real m.fiberPhaseRad
+      const torusLayers = m.preserve4DRadialFiber ? 3 : 1;
+      const fibersPerLayer = isHero ? 14 : 10;
+      const fiberSteps = isHero ? 44 : 32;
+
+      for (let layer = 0; layer < torusLayers; layer++) {
+        const eta = m.preserve4DRadialFiber ? 0.44 + layer * 0.3 : Math.PI / 4;
+        const cosEta = Math.cos(eta);
+        const sinEta = Math.sin(eta);
+        const shellExpand = m.preserve4DRadialFiber ? 0.72 + layer * 0.18 : 0.84;
+
+        for (let f = 0; f < fibersPerLayer; f++) {
+          const theta = (f / fibersPerLayer) * Math.PI * 2 + m.fiberPhaseRad * (layer + 1) * 0.35;
+          const isCl06Highlighted = f === m.cl06Frame % fibersPerLayer;
+          const isIcosianHighlighted = f === m.icosianIndex % fibersPerLayer;
+
+          ctx.beginPath();
+          for (let k = 0; k <= fiberSteps; k++) {
+            const psi = (k / fiberSteps) * Math.PI * 2 + m.fiberPhaseRad;
+            const x1 = cosEta * Math.cos(psi + theta);
+            const x2 = cosEta * Math.sin(psi + theta);
+            const x3 = sinEta * Math.cos(psi);
+            const x4 = m.preserve4DRadialFiber ? sinEta * Math.sin(psi) : 0;
+            const [sx, sy] = projectS3(x1, x2, x3, x4, shellExpand);
+            if (k === 0) ctx.moveTo(sx, sy);
+            else ctx.lineTo(sx, sy);
+          }
+
+          if (isCl06Highlighted) {
+            ctx.strokeStyle = `rgba(${activeRgb}, ${(0.56 + pulse * 0.26) * alphaMul})`;
+            ctx.lineWidth = streaming ? 1.9 : 1.45;
+          } else if (isIcosianHighlighted) {
+            ctx.strokeStyle = `rgba(56, 189, 248, ${(0.34 + pulse * 0.18) * alphaMul})`;
+            ctx.lineWidth = 1.2;
+          } else {
+            ctx.strokeStyle = `rgba(${activeRgb}, ${(0.11 + layer * 0.045) * alphaMul})`;
+            ctx.lineWidth = 0.8;
+          }
+          ctx.stroke();
+        }
+      }
+
+      // 3. 16-Root E8 Anchor Orbit halo + active 4-root polygon
+      const e8Radius = baseScale * 1.14;
+      const activeRootSet = new Set(m.e8Roots);
+      const rootCoords: [number, number][] = [];
+
+      for (let r = 0; r < 16; r++) {
+        const ang = (r / 16) * Math.PI * 2 - Math.PI / 2 + (m.cl06Frame / 64) * Math.PI * 0.5;
+        const rx = cx + Math.cos(ang) * e8Radius;
+        const ry = cy + Math.sin(ang) * e8Radius;
+        rootCoords.push([rx, ry]);
+
+        const isActive = activeRootSet.has(r);
+        ctx.beginPath();
+        ctx.arc(rx, ry, isActive ? 3.8 + pulse * 1.6 : 1.8, 0, Math.PI * 2);
+        ctx.fillStyle = isActive
+          ? `rgba(56, 189, 248, ${(0.78 + pulse * 0.2) * alphaMul})`
+          : `rgba(148, 163, 184, ${0.2 * alphaMul})`;
+        ctx.fill();
+      }
+
+      if (m.e8Roots.length === 4) {
+        ctx.beginPath();
+        for (let i = 0; i < 4; i++) {
+          const [rx, ry] = rootCoords[m.e8Roots[i] & 15];
+          if (i === 0) ctx.moveTo(rx, ry);
+          else ctx.lineTo(rx, ry);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = `rgba(56, 189, 248, ${(0.28 + pulse * 0.2) * alphaMul})`;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+      }
+
+      // 4. Real Live Hopf S³ Token Geodesic Trail with Tapered Glow & Real Token Word Labels
+      if (m.trail.length > 0) {
+        const projected: Array<{
+          x: number;
+          y: number;
+          z: number;
+          piece?: string;
+          shell: number;
+        }> = [];
+
+        for (let i = 0; i < m.trail.length; i++) {
+          const pt = m.trail[i];
+          const expand = m.preserve4DRadialFiber ? 0.64 + (pt.shell % 5) * 0.125 : 0.72;
+          const [sx, sy, sz] = projectS3(
+            pt.x,
+            pt.y,
+            pt.z,
+            m.preserve4DRadialFiber ? Math.sin(pt.phase) * 0.62 : 0,
+            expand
+          );
+          projected.push({ x: sx, y: sy, z: sz, piece: pt.piece, shell: pt.shell });
+        }
+
+        // Draw age-tapered luminous segments along the real token path
+        for (let i = 1; i < projected.length; i++) {
+          const ageFrac = i / projected.length;
+          const a = projected[i - 1];
+          const b = projected[i];
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.lineTo(b.x, b.y);
+          ctx.strokeStyle = `rgba(74, 222, 128, ${(0.12 + ageFrac * 0.78) * alphaMul})`;
+          ctx.lineWidth = 0.9 + ageFrac * (isHero ? 2.4 : 1.5);
+          ctx.stroke();
+        }
+
+        // Draw glowing token nodes on the last 18 points
+        const nodeStart = Math.max(0, projected.length - 18);
+        for (let i = nodeStart; i < projected.length; i++) {
+          const p = projected[i];
+          const recency = (i - nodeStart + 1) / (projected.length - nodeStart);
+          const isHead = i === projected.length - 1;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, isHead ? (streaming ? 6.5 : 5.2) : 1.8 + recency * 2.2, 0, Math.PI * 2);
+          ctx.fillStyle = isHead
+            ? `rgba(134, 239, 172, ${0.98 * alphaMul})`
+            : `rgba(74, 222, 128, ${(0.25 + recency * 0.65) * alphaMul})`;
+          ctx.fill();
+
+          if (isHead && isHero) {
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, 12 + pulse * 5, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(74, 222, 128, ${(0.25 + pulse * 0.35) * alphaMul})`;
+            ctx.lineWidth = 1.25;
+            ctx.stroke();
+          }
+        }
+
+        // Render floating real-word labels on the Hero Stage for the most recent 8 spoken tokens
+        if (isHero && mode === 'live') {
+          const placedLabels: Array<[number, number]> = [];
+          const labelStart = Math.max(0, projected.length - 10);
+          ctx.font = '11.5px "JetBrains Mono", monospace';
+          for (let i = projected.length - 1; i >= labelStart; i--) {
+            const p = projected[i];
+            const fallbackTok =
+              i === projected.length - 1 ? tokens[tokens.length - 1]?.piece : undefined;
+            const rawPiece = (p.piece ?? fallbackTok ?? '').replace(/↵/g, ' ').trim();
+            if (!rawPiece) continue;
+
+            // Skip overlapping labels so the canvas stays clean and serene
+            const tooClose = placedLabels.some(
+              ([lx, ly]) => Math.hypot(lx - p.x, ly - p.y) < 34
+            );
+            if (tooClose) continue;
+            placedLabels.push([p.x, p.y]);
+
+            const isHead = i === projected.length - 1;
+            const recency = (i - labelStart + 1) / (projected.length - labelStart);
+            ctx.fillStyle = isHead
+              ? `rgba(241, 245, 249, ${0.95 * alphaMul})`
+              : `rgba(186, 230, 253, ${(0.28 + recency * 0.52) * alphaMul})`;
+            ctx.fillText(rawPiece.slice(0, 14), p.x + 10, p.y + 4);
+            if (placedLabels.length >= 7) break;
+          }
+        }
+      }
+
+      // 5. Quiet, unboxed mathematical coordinate readout at bottom-left of the unobstructed 4D stage
+      if (isHero && mode === 'live') {
+        const bottomY = h - 22;
+        const leftX = leftInset + 22;
+        ctx.font = '11px "JetBrains Mono", monospace';
+        ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
+        const modelTag = modelLabel ? `${modelLabel}  ·  ` : '';
+        const speedTag = m.tokensPerSec > 0 ? `  ·  ${m.tokensPerSec.toLocaleString()} tok/s` : '';
+        const stateLine = `${modelTag}S³ (${qa.toFixed(2)}, ${qb.toFixed(2)}, ${qc.toFixed(2)}, ${qd.toFixed(2)})  ·  S¹ ${Math.round((m.fiberPhaseRad * 180) / Math.PI)}°  ·  shell ${m.radialShell}  ·  Cl(0,6) f${m.cl06Frame}${speedTag}`;
+        ctx.fillText(stateLine, leftX, bottomY);
+      }
+
+      ctx.restore();
+    };
+
+    renderFnRef.current = render;
+    render();
+    window.addEventListener('resize', render);
+
+    const timer = prefersReduced
+      ? 0
+      : window.setInterval(() => {
+          const st = stateRef.current;
+          if (st.pulseEnergy > 0.02 || st.isStreaming) {
+            st.pulseEnergy = Math.max(0, st.pulseEnergy - (st.isStreaming ? 0.035 : 0.08));
+            render();
+          }
+        }, 90);
+
+    return () => {
+      renderFnRef.current = null;
+      window.removeEventListener('resize', render);
+      if (timer) window.clearInterval(timer);
+    };
+  }, []);
+
+  return (
+    <canvas
+      ref={canvasRef}
+      data-testid="living-4d-manifold-canvas"
+      aria-hidden="true"
+      className="pointer-events-none fixed inset-0 z-0 h-full w-full"
+    />
+  );
+}

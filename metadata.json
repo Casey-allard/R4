@@ -1,0 +1,6 @@
+{
+  "name": "UOR-R4 Studio",
+  "description": "In-browser UOR-R4 4D Geometric Large Language Model with D11 integer serving, 4D radial-preserving Hopf fibration, softmax-free reads, and a Cursor-style IDE chat workspace.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,436 @@
+/**
+ * Dedicated Browser Web Worker for Sovereign Weight-Converted UOR-R4 Inference & Conversion.
+ *
+ * Runs:
+ *   1. HuggingFace / Local Safetensors -> Z/256Z Ternary Bit-Plane conversion off main thread
+ *   2. Chunked IndexedDB offline binary checkpoint caching (`uor-r4-converted-models-db`)
+ *   3. Live token-by-token WASM `i32.popcnt` generation with 0 UI freeze (60fps 4D canvas)
+ */
+
+import { ChatTurnMessage } from './bpeTokenizer';
+import {
+  ConvertedModelConfig,
+  ConvertedUorR4Checkpoint,
+  ConvertedUorR4Model,
+  deserializeUorR4Binary,
+  serializeUorR4Binary,
+  serializeUorR4BinaryChunks,
+} from './convertedUorR4Model';
+import {
+  ConversionProgressEvent,
+  fetchAndConvertHfModelToUorR4,
+} from './safetensorsConverter';
+import { TernaryPlaneMode } from './ternaryBitPlaneKernel';
+
+const DB_NAME = 'uor-r4-converted-models-db';
+const DB_VERSION = 1;
+const META_STORE = 'meta';
+const CHUNK_STORE = 'chunks';
+const CHUNK_SIZE = 16 * 1024 * 1024; // 16 MB IndexedDB chunks
+
+interface StoredModelMeta {
+  id: 'active';
+  modelId: string;
+  config: ConvertedModelConfig;
+  totalBytes: number;
+  chunkCount: number;
+  savedAt: string;
+}
+
+function openModelDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(META_STORE)) {
+        db.createObjectStore(META_STORE, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(CHUNK_STORE)) {
+        db.createObjectStore(CHUNK_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
+  });
+}
+
+async function saveCheckpointChunksToIndexedDb(
+  checkpoint: ConvertedUorR4Checkpoint
+): Promise<void> {
+  const db = await openModelDb();
+  try {
+    const stream = serializeUorR4BinaryChunks(checkpoint, CHUNK_SIZE);
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([META_STORE, CHUNK_STORE], 'readwrite');
+      tx.objectStore(CHUNK_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+
+    let i = 0;
+    for (const chunk of stream.iterateChunks()) {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(CHUNK_STORE, 'readwrite');
+        tx.objectStore(CHUNK_STORE).put(chunk.buffer, `chunk-${i}`);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+      i++;
+    }
+
+    const meta: StoredModelMeta = {
+      id: 'active',
+      modelId: checkpoint.config.modelId,
+      config: checkpoint.config,
+      totalBytes: stream.totalBytes,
+      chunkCount: i,
+      savedAt: new Date().toISOString(),
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(META_STORE, 'readwrite');
+      tx.objectStore(META_STORE).put(meta);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function saveBinaryToIndexedDb(
+  config: ConvertedModelConfig,
+  binary: Uint8Array
+): Promise<void> {
+  const db = await openModelDb();
+  try {
+    const chunkCount = Math.ceil(binary.byteLength / CHUNK_SIZE);
+    // Clear previous chunks first
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([META_STORE, CHUNK_STORE], 'readwrite');
+      tx.objectStore(CHUNK_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+
+    for (let i = 0; i < chunkCount; i++) {
+      const start = i * CHUNK_SIZE;
+      const end = Math.min(binary.byteLength, start + CHUNK_SIZE);
+      const slice = binary.slice(start, end);
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(CHUNK_STORE, 'readwrite');
+        tx.objectStore(CHUNK_STORE).put(slice.buffer, `chunk-${i}`);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    const meta: StoredModelMeta = {
+      id: 'active',
+      modelId: config.modelId,
+      config,
+      totalBytes: binary.byteLength,
+      chunkCount,
+      savedAt: new Date().toISOString(),
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(META_STORE, 'readwrite');
+      tx.objectStore(META_STORE).put(meta);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function loadBinaryFromIndexedDb(): Promise<{
+  meta: StoredModelMeta;
+  binary: Uint8Array;
+} | null> {
+  const db = await openModelDb();
+  try {
+    const meta = await new Promise<StoredModelMeta | undefined>((resolve, reject) => {
+      const tx = db.transaction(META_STORE, 'readonly');
+      const req = tx.objectStore(META_STORE).get('active');
+      req.onsuccess = () => resolve(req.result as StoredModelMeta | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    if (!meta || meta.chunkCount <= 0) return null;
+
+    const out = new Uint8Array(meta.totalBytes);
+    let offset = 0;
+    for (let i = 0; i < meta.chunkCount; i++) {
+      const buf = await new Promise<ArrayBuffer | undefined>((resolve, reject) => {
+        const tx = db.transaction(CHUNK_STORE, 'readonly');
+        const req = tx.objectStore(CHUNK_STORE).get(`chunk-${i}`);
+        req.onsuccess = () => resolve(req.result as ArrayBuffer | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      if (!buf) return null;
+      const u8 = new Uint8Array(buf);
+      out.set(u8, offset);
+      offset += u8.byteLength;
+    }
+
+    return { meta, binary: out };
+  } finally {
+    db.close();
+  }
+}
+
+async function clearIndexedDbModel(): Promise<void> {
+  const db = await openModelDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction([META_STORE, CHUNK_STORE], 'readwrite');
+      tx.objectStore(META_STORE).clear();
+      tx.objectStore(CHUNK_STORE).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+// Worker state
+let activeModel: ConvertedUorR4Model | null = null;
+let activeCheckpoint: ConvertedUorR4Checkpoint | null = null;
+let abortGeneration = false;
+let convertAbortController: AbortController | null = null;
+
+function post(msg: Record<string, unknown>, transfer?: Transferable[]) {
+  if (transfer && transfer.length > 0) {
+    (self as unknown as Worker).postMessage(msg, transfer);
+  } else {
+    (self as unknown as Worker).postMessage(msg);
+  }
+}
+
+function sendStatus(savedOffline: boolean) {
+  post({
+    type: 'status',
+    loaded: Boolean(activeModel),
+    config: activeModel?.config ?? null,
+    backend: activeModel?.backend ?? null,
+    savedOffline,
+  });
+}
+
+self.onmessage = async (event: MessageEvent) => {
+  const data = event.data as Record<string, unknown>;
+  const reqId = data.reqId as number | undefined;
+
+  try {
+    if (data.type === 'restore-offline') {
+      const stored = await loadBinaryFromIndexedDb();
+      if (!stored) {
+        sendStatus(false);
+        post({ type: 'response', reqId, ok: true, restored: false });
+        return;
+      }
+      post({
+        type: 'progress',
+        event: {
+          phase: 'caching',
+          message: `Restoring offline ${stored.meta.modelId} (${(stored.meta.totalBytes / 1048576).toFixed(1)} MB) & initializing WebGPU/WASM...`,
+          percent: 60,
+        } satisfies ConversionProgressEvent,
+      });
+      activeModel?.dispose();
+      const ckpt = deserializeUorR4Binary(stored.binary);
+      activeCheckpoint = ckpt;
+      activeModel = new ConvertedUorR4Model(ckpt, 1024, { deferWasm: true });
+      const hasGpu = await activeModel.initWebGpu();
+      if (!hasGpu) activeModel.initWasmFallback();
+      sendStatus(true);
+      post({
+        type: 'response',
+        reqId,
+        ok: true,
+        restored: true,
+        config: ckpt.config,
+        backend: activeModel.backend,
+      });
+      return;
+    }
+
+    if (data.type === 'convert-hf') {
+      const repoId = String(data.repoId || 'HuggingFaceTB/SmolLM2-135M-Instruct');
+      const numPlanes = (data.numPlanes === 1 ? 1 : 3) as TernaryPlaneMode;
+      convertAbortController?.abort();
+      convertAbortController = new AbortController();
+
+      const ckpt = await fetchAndConvertHfModelToUorR4(
+        repoId,
+        numPlanes,
+        (ev) => post({ type: 'progress', event: ev }),
+        convertAbortController.signal
+      );
+
+      post({
+        type: 'progress',
+        event: {
+          phase: 'caching',
+          message: `Initializing WebGPU countOneBits / WASM 4× popcnt & caching ${(ckpt.config.convertedBytes / 1048576).toFixed(1)} MB offline...`,
+          percent: 96,
+          avgSnrDb: ckpt.config.avgSnrDb,
+        } satisfies ConversionProgressEvent,
+      });
+
+      activeModel?.dispose();
+      activeCheckpoint = ckpt;
+      activeModel = new ConvertedUorR4Model(ckpt, 1024, { deferWasm: true });
+      const hasGpu = await activeModel.initWebGpu();
+      if (!hasGpu) activeModel.initWasmFallback();
+
+      let savedOffline = false;
+      try {
+        await saveCheckpointChunksToIndexedDb(ckpt);
+        savedOffline = true;
+      } catch {
+        savedOffline = false;
+      }
+
+      post({
+        type: 'progress',
+        event: {
+          phase: 'ready',
+          message: `Ready offline · ${ckpt.config.modelId} (${(ckpt.config.convertedBytes / 1048576).toFixed(1)} MB · ${activeModel.backend})`,
+          percent: 100,
+          avgSnrDb: ckpt.config.avgSnrDb,
+        } satisfies ConversionProgressEvent,
+      });
+
+      sendStatus(savedOffline);
+      post({
+        type: 'response',
+        reqId,
+        ok: true,
+        config: ckpt.config,
+        backend: activeModel.backend,
+        savedOffline,
+      });
+      return;
+    }
+
+    if (data.type === 'import-binary') {
+      const buf = data.buffer as ArrayBuffer;
+      const bytes = new Uint8Array(buf);
+      post({
+        type: 'progress',
+        event: {
+          phase: 'caching',
+          message: `Loading local .uor-r4 binary (${(bytes.byteLength / 1048576).toFixed(1)} MB) & uploading to WebGPU/WASM...`,
+          percent: 50,
+        } satisfies ConversionProgressEvent,
+      });
+      activeModel?.dispose();
+      const ckpt = deserializeUorR4Binary(bytes);
+      activeCheckpoint = ckpt;
+      activeModel = new ConvertedUorR4Model(ckpt, 1024, { deferWasm: true });
+      const hasGpu = await activeModel.initWebGpu();
+      if (!hasGpu) activeModel.initWasmFallback();
+
+      let savedOffline = false;
+      try {
+        await saveBinaryToIndexedDb(ckpt.config, bytes);
+        savedOffline = true;
+      } catch {
+        savedOffline = false;
+      }
+
+      sendStatus(savedOffline);
+      post({
+        type: 'response',
+        reqId,
+        ok: true,
+        config: ckpt.config,
+        backend: activeModel.backend,
+        savedOffline,
+      });
+      return;
+    }
+
+    if (data.type === 'export-binary') {
+      if (!activeCheckpoint) {
+        post({ type: 'response', reqId, ok: false, error: 'No converted UOR-R4 model loaded.' });
+        return;
+      }
+      const bin = serializeUorR4Binary(activeCheckpoint);
+      post(
+        {
+          type: 'response',
+          reqId,
+          ok: true,
+          filename: `${activeCheckpoint.config.modelId.replace(/[^a-zA-Z0-9._-]+/g, '_')}.uor-r4.bin`,
+          buffer: bin.buffer,
+        },
+        [bin.buffer]
+      );
+      return;
+    }
+
+    if (data.type === 'clear-offline') {
+      await clearIndexedDbModel();
+      activeModel?.dispose();
+      activeModel = null;
+      activeCheckpoint = null;
+      sendStatus(false);
+      post({ type: 'response', reqId, ok: true });
+      return;
+    }
+
+    if (data.type === 'reset-conversation') {
+      activeModel?.resetConversation();
+      post({ type: 'response', reqId, ok: true });
+      return;
+    }
+
+    if (data.type === 'abort') {
+      abortGeneration = true;
+      convertAbortController?.abort();
+      return;
+    }
+
+    if (data.type === 'generate') {
+      if (!activeModel) {
+        post({ type: 'response', reqId, ok: false, error: 'No converted UOR-R4 model loaded yet.' });
+        return;
+      }
+      abortGeneration = false;
+      const messages = data.messages as ChatTurnMessage[];
+      const maxNewTokens = Number(data.maxNewTokens ?? 260);
+      const temperature = Number(data.temperature ?? 0.45);
+      const useEpanechnikovSparsemax = Boolean(data.useEpanechnikovSparsemax ?? true);
+      const preserve4DHopfFiber = Boolean(data.preserve4DHopfFiber ?? true);
+      const useSpeculativeD11 =
+        data.useSpeculativeD11 !== undefined ? Boolean(data.useSpeculativeD11) : undefined;
+
+      const res = await activeModel.generateChatAsync(messages, {
+        maxNewTokens,
+        temperature,
+        topK: 40,
+        topP: 0.9,
+        repetitionPenalty: 1.18,
+        frequencyPenalty: 0.22,
+        useEpanechnikovSparsemax,
+        preserve4DHopfFiber,
+        useSpeculativeD11,
+        shouldAbort: () => abortGeneration,
+        onPrefillProgress: (done, total, cachedPrefix) => {
+          post({ type: 'prefill', reqId, done, total, cachedPrefix });
+        },
+        onToken: (ev) => {
+          post({ type: 'token', reqId, event: ev });
+        },
+      });
+
+      post({ type: 'response', reqId, ok: true, result: res });
+      return;
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    post({ type: 'response', reqId, ok: false, error: message });
+  }
+};

@@ -1,0 +1,233 @@
+/**
+ * Main-thread typed client for the Sovereign Converted UOR-R4 Web Worker.
+ * Handles offline IndexedDB restore, HuggingFace open-weights conversion,
+ * local `.uor-r4.bin` export/import, and live streaming general chat.
+ */
+
+import { ChatTurnMessage } from './bpeTokenizer';
+import {
+  ConvertedBackend,
+  ConvertedGenerationResult,
+  ConvertedModelConfig,
+  ConvertedTokenStreamEvent,
+} from './convertedUorR4Model';
+import { ConversionProgressEvent } from './safetensorsConverter';
+import { TernaryPlaneMode } from './ternaryBitPlaneKernel';
+
+export interface ConvertedModelStatus {
+  readonly loaded: boolean;
+  readonly config: ConvertedModelConfig | null;
+  readonly backend: ConvertedBackend | null;
+  readonly savedOffline: boolean;
+}
+
+interface PendingReq {
+  resolve: (val: Record<string, unknown>) => void;
+  reject: (err: Error) => void;
+  onToken?: (ev: ConvertedTokenStreamEvent) => void;
+  onPrefill?: (done: number, total: number, cachedPrefix: number) => void;
+}
+
+export class ConvertedUorR4Client {
+  private worker: Worker | null = null;
+  private nextReqId = 1;
+  private readonly pending = new Map<number, PendingReq>();
+  private progressListeners = new Set<(ev: ConversionProgressEvent) => void>();
+  private statusListeners = new Set<(status: ConvertedModelStatus) => void>();
+  private latestStatus: ConvertedModelStatus = {
+    loaded: false,
+    config: null,
+    backend: null,
+    savedOffline: false,
+  };
+
+  private ensureWorker(): Worker {
+    if (this.worker) return this.worker;
+    const worker = new Worker(new URL('./uorR4Worker.ts', import.meta.url), {
+      type: 'module',
+    });
+
+    worker.onmessage = (event: MessageEvent) => {
+      const msg = event.data as Record<string, unknown>;
+      if (msg.type === 'progress') {
+        const ev = msg.event as ConversionProgressEvent;
+        for (const cb of this.progressListeners) cb(ev);
+        return;
+      }
+      if (msg.type === 'status') {
+        this.latestStatus = {
+          loaded: Boolean(msg.loaded),
+          config: (msg.config as ConvertedModelConfig | null) ?? null,
+          backend: (msg.backend as ConvertedBackend | null) ?? null,
+          savedOffline: Boolean(msg.savedOffline),
+        };
+        for (const cb of this.statusListeners) cb(this.latestStatus);
+        return;
+      }
+      if (msg.type === 'prefill') {
+        const reqId = msg.reqId as number;
+        const p = this.pending.get(reqId);
+        if (p?.onPrefill) {
+          p.onPrefill(
+            Number(msg.done ?? 0),
+            Number(msg.total ?? 0),
+            Number(msg.cachedPrefix ?? 0)
+          );
+        }
+        return;
+      }
+      if (msg.type === 'token') {
+        const reqId = msg.reqId as number;
+        const p = this.pending.get(reqId);
+        if (p?.onToken) {
+          p.onToken(msg.event as ConvertedTokenStreamEvent);
+        }
+        return;
+      }
+      if (msg.type === 'response') {
+        const reqId = msg.reqId as number;
+        const p = this.pending.get(reqId);
+        if (!p) return;
+        this.pending.delete(reqId);
+        if (msg.ok) {
+          p.resolve(msg);
+        } else {
+          p.reject(new Error(String(msg.error || 'Worker request failed')));
+        }
+      }
+    };
+
+    worker.onerror = (err) => {
+      for (const [, p] of this.pending) {
+        p.reject(new Error(err.message || 'UOR-R4 worker crashed'));
+      }
+      this.pending.clear();
+    };
+
+    this.worker = worker;
+    return worker;
+  }
+
+  private sendRequest(
+    payload: Record<string, unknown>,
+    options?: {
+      transfer?: Transferable[];
+      onToken?: (ev: ConvertedTokenStreamEvent) => void;
+      onPrefill?: (done: number, total: number, cachedPrefix: number) => void;
+    }
+  ): Promise<Record<string, unknown>> {
+    const worker = this.ensureWorker();
+    const reqId = this.nextReqId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(reqId, {
+        resolve,
+        reject,
+        onToken: options?.onToken,
+        onPrefill: options?.onPrefill,
+      });
+      if (options?.transfer && options.transfer.length > 0) {
+        worker.postMessage({ ...payload, reqId }, options.transfer);
+      } else {
+        worker.postMessage({ ...payload, reqId });
+      }
+    });
+  }
+
+  onProgress(cb: (ev: ConversionProgressEvent) => void): () => void {
+    this.progressListeners.add(cb);
+    return () => this.progressListeners.delete(cb);
+  }
+
+  onStatus(cb: (status: ConvertedModelStatus) => void): () => void {
+    this.statusListeners.add(cb);
+    cb(this.latestStatus);
+    return () => this.statusListeners.delete(cb);
+  }
+
+  getStatus(): ConvertedModelStatus {
+    return this.latestStatus;
+  }
+
+  async restoreOfflineModel(): Promise<boolean> {
+    if (typeof Worker === 'undefined') return false;
+    try {
+      const res = await this.sendRequest({ type: 'restore-offline' });
+      return Boolean(res.restored);
+    } catch {
+      return false;
+    }
+  }
+
+  async convertAndLoadHfModel(
+    repoId: string,
+    numPlanes: TernaryPlaneMode = 3
+  ): Promise<ConvertedModelConfig> {
+    const res = await this.sendRequest({
+      type: 'convert-hf',
+      repoId,
+      numPlanes,
+    });
+    return res.config as ConvertedModelConfig;
+  }
+
+  async importLocalBinary(buffer: ArrayBuffer): Promise<ConvertedModelConfig> {
+    const copy = buffer.slice(0);
+    const res = await this.sendRequest(
+      { type: 'import-binary', buffer: copy },
+      { transfer: [copy] }
+    );
+    return res.config as ConvertedModelConfig;
+  }
+
+  async exportBinary(): Promise<{ filename: string; buffer: ArrayBuffer }> {
+    const res = await this.sendRequest({ type: 'export-binary' });
+    return {
+      filename: String(res.filename || 'uor-r4-model.uor-r4.bin'),
+      buffer: res.buffer as ArrayBuffer,
+    };
+  }
+
+  async clearOfflineCache(): Promise<void> {
+    await this.sendRequest({ type: 'clear-offline' });
+  }
+
+  async resetConversation(): Promise<void> {
+    if (!this.worker) return;
+    await this.sendRequest({ type: 'reset-conversation' });
+  }
+
+  abort(): void {
+    if (this.worker) {
+      this.worker.postMessage({ type: 'abort' });
+    }
+  }
+
+  async generateChat(
+    messages: readonly ChatTurnMessage[],
+    options: {
+      maxNewTokens?: number;
+      temperature?: number;
+      useEpanechnikovSparsemax?: boolean;
+      preserve4DHopfFiber?: boolean;
+      useSpeculativeD11?: boolean;
+      onPrefill?: (done: number, total: number, cachedPrefix: number) => void;
+      onToken?: (ev: ConvertedTokenStreamEvent) => void;
+    }
+  ): Promise<ConvertedGenerationResult> {
+    const res = await this.sendRequest(
+      {
+        type: 'generate',
+        messages,
+        maxNewTokens: options.maxNewTokens ?? 220,
+        temperature: options.temperature ?? 0.2,
+        useEpanechnikovSparsemax: options.useEpanechnikovSparsemax ?? true,
+        preserve4DHopfFiber: options.preserve4DHopfFiber ?? true,
+        useSpeculativeD11: options.useSpeculativeD11,
+      },
+      { onToken: options.onToken, onPrefill: options.onPrefill }
+    );
+    return res.result as ConvertedGenerationResult;
+  }
+}
+
+export const GLOBAL_CONVERTED_MODEL_CLIENT = new ConvertedUorR4Client();
