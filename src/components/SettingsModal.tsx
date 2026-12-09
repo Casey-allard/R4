@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Cpu,
+  Download,
   Globe,
   Play,
   Plug,
@@ -20,8 +21,13 @@ import { ConversionProgressEvent } from '../engine/safetensorsConverter';
 import { TernaryPlaneMode } from '../engine/ternaryBitPlaneKernel';
 import { D11BenchmarkResult, StudioToolCallLog } from '../engine/d11Runtime';
 import { RadialComparisonReport } from '../engine/hopf';
-import { BrowserEndpointState, HarnessTarget } from './CursorChatPanel';
-import { MaxOutputTokensSetting } from '../engine/chatRuntimeLogic';
+import { HarnessTarget } from './CursorChatPanel';
+import {
+  EndpointProfile,
+  GenerationSettings,
+  MaxOutputTokensSetting,
+  SYSTEM_INSTRUCTION_PRESETS,
+} from '../engine/chatRuntimeLogic';
 import { ModelsView } from './ModelsView';
 import { ApiHarnessView } from './ApiHarnessView';
 
@@ -47,6 +53,7 @@ interface SettingsModalProps {
   artifactCount: number;
   onClearSessions: () => void;
   onClearArtifacts: () => void;
+  onExportConversation: () => void;
   // Tools tab
   enabledTools: Readonly<Record<AgentToolName, boolean>>;
   onToggleTool: (name: AgentToolName) => void;
@@ -63,6 +70,8 @@ interface SettingsModalProps {
   onToggleSpeculativeD11: () => void;
   maxOutputTokens: MaxOutputTokensSetting;
   onChangeMaxOutputTokens: (val: MaxOutputTokensSetting) => void;
+  generationSettings: GenerationSettings;
+  onChangeGenerationSettings: (next: GenerationSettings) => void;
   onConvertPreset: (repoId: string, numPlanes: TernaryPlaneMode) => void;
   onAbortConvert: () => void;
   onExportBinary: () => void;
@@ -72,11 +81,12 @@ interface SettingsModalProps {
   radialReport: RadialComparisonReport;
   onRunBenchmark: (tokenCount: number) => void;
   // API Harness tab
-  browserEndpoint: BrowserEndpointState;
-  onChangeBrowserEndpointUrl: (url: string) => void;
-  onDiscoverBrowserEndpoint: (urlOverride?: string) => Promise<void>;
-  onClearBrowserEndpoint: () => void;
-  isDiscoveringEndpoint: boolean;
+  endpointProfiles: readonly EndpointProfile[];
+  onAddEndpointProfile: (name: string, baseUrl: string) => Promise<void>;
+  onRemoveEndpointProfile: (id: string) => void;
+  onDiscoverEndpointProfile: (id: string) => Promise<void>;
+  onDiscoverAllEndpoints: () => Promise<void>;
+  discoveringEndpointId: string | null;
   harnessTarget: HarnessTarget;
   onSelectEndpointModel: (target: HarnessTarget) => void;
 }
@@ -109,6 +119,7 @@ export function SettingsModal({
   artifactCount,
   onClearSessions,
   onClearArtifacts,
+  onExportConversation,
   enabledTools,
   onToggleTool,
   onRunToolSample,
@@ -123,6 +134,8 @@ export function SettingsModal({
   onToggleSpeculativeD11,
   maxOutputTokens,
   onChangeMaxOutputTokens,
+  generationSettings,
+  onChangeGenerationSettings,
   onConvertPreset,
   onAbortConvert,
   onExportBinary,
@@ -131,11 +144,12 @@ export function SettingsModal({
   benchmarkResult,
   radialReport,
   onRunBenchmark,
-  browserEndpoint,
-  onChangeBrowserEndpointUrl,
-  onDiscoverBrowserEndpoint,
-  onClearBrowserEndpoint,
-  isDiscoveringEndpoint,
+  endpointProfiles,
+  onAddEndpointProfile,
+  onRemoveEndpointProfile,
+  onDiscoverEndpointProfile,
+  onDiscoverAllEndpoints,
+  discoveringEndpointId,
   harnessTarget,
   onSelectEndpointModel,
 }: SettingsModalProps) {
@@ -395,6 +409,67 @@ export function SettingsModal({
                   </div>
                 </div>
 
+                {/* Custom System Instructions */}
+                <div data-testid="custom-instructions-section" className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">Custom System Instructions</h3>
+                      <p className="mt-0.5 text-xs text-[#848B9B]">
+                        Appended to the system prompt for local models and saved endpoints. Saved in your browser.
+                      </p>
+                    </div>
+                    {generationSettings.customInstructions.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeGenerationSettings({
+                            ...generationSettings,
+                            customInstructions: '',
+                          })
+                        }
+                        className="font-mono text-[11px] text-[#8B92A0] transition-colors hover:text-white"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5 rounded-lg border border-[#1E2330] bg-[#0F1219] p-3.5">
+                    <textarea
+                      data-testid="custom-instructions-input"
+                      rows={3}
+                      value={generationSettings.customInstructions}
+                      onChange={(e) =>
+                        onChangeGenerationSettings({
+                          ...generationSettings,
+                          customInstructions: e.target.value,
+                        })
+                      }
+                      placeholder="e.g. Always reply concisely, explain trade-offs before editing files, and prefer TypeScript strict types…"
+                      aria-label="Custom system instructions"
+                      className="w-full resize-y rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-2 text-xs leading-relaxed text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="mr-1 text-[11px] text-[#7A8499]">Presets:</span>
+                      {SYSTEM_INSTRUCTION_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeGenerationSettings({
+                              ...generationSettings,
+                              customInstructions: preset.text,
+                            })
+                          }
+                          className="rounded border border-[#242B3A] bg-[#141824] px-2 py-1 text-[11px] text-[#C5CBD6] transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
                 {/* Local Browser Data */}
                 <div className="space-y-2.5">
                   <h3 className="text-sm font-semibold text-white">Local Browser Storage</h3>
@@ -406,14 +481,24 @@ export function SettingsModal({
                           {sessionCount} saved thread{sessionCount === 1 ? '' : 's'} in localStorage
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={onClearSessions}
-                        className="flex items-center gap-1.5 rounded-md border border-[#2A2F3D] bg-[#141822] px-3 py-1.5 text-xs text-[#CFD5E2] transition-colors hover:border-[#FCA5A5]/50 hover:text-[#FCA5A5]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span>Reset Threads</span>
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={onExportConversation}
+                          className="flex items-center gap-1.5 rounded-md border border-[#2A2F3D] bg-[#141822] px-3 py-1.5 text-xs text-[#CFD5E2] transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
+                        >
+                          <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                          <span>Export .md</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onClearSessions}
+                          className="flex items-center gap-1.5 rounded-md border border-[#2A2F3D] bg-[#141822] px-3 py-1.5 text-xs text-[#CFD5E2] transition-colors hover:border-[#FCA5A5]/50 hover:text-[#FCA5A5]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Reset Threads</span>
+                        </button>
+                      </div>
                     </div>
                     <div className="flex items-center justify-between gap-4 px-4 py-3">
                       <div>
@@ -573,6 +658,8 @@ export function SettingsModal({
                 onToggleSpeculativeD11={onToggleSpeculativeD11}
                 maxOutputTokens={maxOutputTokens}
                 onChangeMaxOutputTokens={onChangeMaxOutputTokens}
+                generationSettings={generationSettings}
+                onChangeGenerationSettings={onChangeGenerationSettings}
                 onConvertPreset={onConvertPreset}
                 onAbortConvert={onAbortConvert}
                 onExportBinary={onExportBinary}
@@ -591,11 +678,12 @@ export function SettingsModal({
                     ? convertedStatus.config.modelId
                     : null
                 }
-                browserEndpoint={browserEndpoint}
-                onChangeBrowserEndpointUrl={onChangeBrowserEndpointUrl}
-                onDiscoverBrowserEndpoint={onDiscoverBrowserEndpoint}
-                onClearBrowserEndpoint={onClearBrowserEndpoint}
-                isDiscoveringEndpoint={isDiscoveringEndpoint}
+                endpointProfiles={endpointProfiles}
+                onAddEndpointProfile={onAddEndpointProfile}
+                onRemoveEndpointProfile={onRemoveEndpointProfile}
+                onDiscoverEndpointProfile={onDiscoverEndpointProfile}
+                onDiscoverAllEndpoints={onDiscoverAllEndpoints}
+                discoveringEndpointId={discoveringEndpointId}
                 harnessTarget={harnessTarget}
                 onSelectEndpointModel={(target) => {
                   onSelectEndpointModel(target);

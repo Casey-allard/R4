@@ -8,7 +8,7 @@
  * - `docs/mechanisms/tokenizer.md` (4,096-piece byte-level BPE identity `d36d3e87`)
  */
 
-import { CL06, ORBIT_ROOTS } from './algebra';
+import { CL06, ORBIT_ROOTS } from './algebra.ts';
 
 export const VOCAB_SIZE = 4096;
 export const NUM_CELLS = 256; // 16 x 16 address board

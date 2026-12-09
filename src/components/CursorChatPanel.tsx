@@ -14,6 +14,8 @@ import {
   FileText,
   Globe,
   Loader2,
+  Pencil,
+  RotateCcw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
@@ -35,12 +37,18 @@ import {
 import { ConvertedModelStatus } from '../engine/convertedModelClient';
 import { ConversionProgressEvent } from '../engine/safetensorsConverter';
 
-import { buildAvailableChatModels } from '../engine/chatRuntimeLogic';
+import {
+  applyMentionSelection,
+  buildAvailableChatModels,
+  ChatModelTarget,
+  EndpointProfile,
+  extractMentionQuery,
+  parseSlashCommand,
+  SLASH_COMMANDS,
+  SlashCommandName,
+} from '../engine/chatRuntimeLogic';
 
-export type HarnessTarget =
-  | { kind: 'hopf-local' }
-  | { kind: 'converted-local' }
-  | { kind: 'browser-endpoint'; model: string };
+export type HarnessTarget = ChatModelTarget;
 
 export interface BrowserEndpointState {
   baseUrl: string;
@@ -101,6 +109,9 @@ interface CursorChatPanelProps {
   isGenerating: boolean;
   onStopGenerating: () => void;
   onSendMessage: (text: string) => void;
+  onEditMessage: (messageId: string, newText: string) => void;
+  onRegenerateMessage: (messageId: string) => void;
+  onExecuteSlashCommand: (name: SlashCommandName, args: string) => void;
   onApplyProposedEdit: (edit: ProposedCodeEdit) => void;
   onInspectTrace: () => void;
   onOpenModels: () => void;
@@ -110,7 +121,7 @@ interface CursorChatPanelProps {
   onAbortConvert: () => void;
   harnessTarget: HarnessTarget;
   onChangeHarnessTarget: (target: HarnessTarget) => void;
-  browserEndpoint: BrowserEndpointState;
+  endpointProfiles: readonly EndpointProfile[];
   pendingApproval: PendingToolApproval | null;
   onResolveApproval: (approved: boolean) => void;
   onOpenArtifactByName: (name: string) => void;
@@ -417,6 +428,9 @@ export function CursorChatPanel({
   isGenerating,
   onStopGenerating,
   onSendMessage,
+  onEditMessage,
+  onRegenerateMessage,
+  onExecuteSlashCommand,
   onApplyProposedEdit,
   onInspectTrace,
   onOpenModels,
@@ -426,18 +440,23 @@ export function CursorChatPanel({
   onAbortConvert,
   harnessTarget,
   onChangeHarnessTarget,
-  browserEndpoint,
+  endpointProfiles,
   pendingApproval,
   onResolveApproval,
   onOpenArtifactByName,
   onOpenFile,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
+  const [cursorPos, setCursorPos] = useState(0);
   const [showContextPicker, setShowContextPicker] = useState(false);
   const [showModelPopover, setShowModelPopover] = useState(false);
   const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
   const [toggledThoughtIds, setToggledThoughtIds] = useState<Record<string, boolean>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [popupIndex, setPopupIndex] = useState(0);
+  const [dismissedAutocomplete, setDismissedAutocomplete] = useState(false);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [extraHistory, setExtraHistory] = useState<string[]>([]);
@@ -492,10 +511,86 @@ export function CursorChatPanel({
     setIsAtBottom(true);
   };
 
+  // Active inline `/` slash command suggestions
+  const slashMatches = useMemo(() => {
+    if (dismissedAutocomplete) return [];
+    const trimmed = input.trimStart();
+    if (!trimmed.startsWith('/') || trimmed.includes(' ') || trimmed.includes('\n')) return [];
+    const q = trimmed.slice(1).toLowerCase();
+    return SLASH_COMMANDS.filter((c) => c.name.startsWith(q));
+  }, [input, dismissedAutocomplete]);
+
+  // Active inline `@file` mention suggestions
+  const activeMention = useMemo(
+    () => (dismissedAutocomplete || slashMatches.length > 0 ? null : extractMentionQuery(input, cursorPos)),
+    [input, cursorPos, dismissedAutocomplete, slashMatches.length]
+  );
+
+  const mentionMatches = useMemo(() => {
+    if (!activeMention) return [];
+    const q = activeMention.query.toLowerCase();
+    return files
+      .filter((f) => {
+        const short = (f.path.split('/').pop() ?? f.path).toLowerCase();
+        return !q || short.includes(q) || f.path.toLowerCase().includes(q);
+      })
+      .slice(0, 6);
+  }, [activeMention, files]);
+
+  useEffect(() => {
+    setPopupIndex(0);
+  }, [slashMatches.length, mentionMatches.length, activeMention?.query, input]);
+
+  const selectSlashCommand = (cmd: (typeof SLASH_COMMANDS)[number]) => {
+    if (!cmd.takesArg) {
+      setInput('');
+      setDismissedAutocomplete(false);
+      onExecuteSlashCommand(cmd.name, '');
+      return;
+    }
+    const next = `${cmd.command} `;
+    setInput(next);
+    setCursorPos(next.length);
+    setDismissedAutocomplete(true);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(next.length, next.length);
+    });
+  };
+
+  const selectMentionFile = (filePath: string) => {
+    if (!activeMention) return;
+    if (!attachedPaths.includes(filePath)) {
+      onToggleAttachFile(filePath);
+    }
+    const { nextText, nextCursor } = applyMentionSelection(input, activeMention, filePath);
+    setInput(nextText);
+    setCursorPos(nextCursor);
+    setDismissedAutocomplete(false);
+    requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(nextCursor, nextCursor);
+    });
+  };
+
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || isGenerating) return;
+    const parsedSlash = parseSlashCommand(trimmed);
+    if (parsedSlash) {
+      setExtraHistory((prev) =>
+        prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-39), trimmed]
+      );
+      setHistoryCursor(-1);
+      draftBeforeHistoryRef.current = '';
+      setInput('');
+      setShowContextPicker(false);
+      setShowModelPopover(false);
+      setDismissedAutocomplete(false);
+      onExecuteSlashCommand(parsedSlash.name, parsedSlash.args);
+      return;
+    }
     setExtraHistory((prev) =>
       prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-39), trimmed]
     );
@@ -506,9 +601,59 @@ export function CursorChatPanel({
     setInput('');
     setShowContextPicker(false);
     setShowModelPopover(false);
+    setDismissedAutocomplete(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Handle keyboard navigation when inline / slash or @file popup is visible
+    if (slashMatches.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setPopupIndex((i) => (i + 1) % slashMatches.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setPopupIndex((i) => (i - 1 + slashMatches.length) % slashMatches.length);
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        const chosen = slashMatches[Math.min(popupIndex, slashMatches.length - 1)];
+        if (chosen) selectSlashCommand(chosen);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setDismissedAutocomplete(true);
+        return;
+      }
+    }
+
+    if (mentionMatches.length > 0) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        setPopupIndex((i) => (i + 1) % mentionMatches.length);
+        return;
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        setPopupIndex((i) => (i - 1 + mentionMatches.length) % mentionMatches.length);
+        return;
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+        e.preventDefault();
+        const chosen = mentionMatches[Math.min(popupIndex, mentionMatches.length - 1)];
+        if (chosen) selectMentionFile(chosen.path);
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setDismissedAutocomplete(true);
+        return;
+      }
+    }
+
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
       handleSubmit();
@@ -561,10 +706,9 @@ export function CursorChatPanel({
         convertedLoaded: Boolean(convertedStatus.loaded && convertedStatus.config),
         convertedModelId: convertedStatus.config?.modelId ?? null,
         convertedBackend: convertedStatus.backend ?? null,
-        endpointBaseUrl: browserEndpoint.baseUrl,
-        endpointModels: browserEndpoint.models,
+        endpointProfiles,
       }),
-    [convertedStatus, browserEndpoint.baseUrl, browserEndpoint.models]
+    [convertedStatus, endpointProfiles]
   );
 
   const localModels = availableModels.filter((m) => m.group === 'local');
@@ -688,14 +832,83 @@ export function CursorChatPanel({
                 }
               >
                 {msg.role === 'user' ? (
-                  <div className="rounded-xl border border-[#242A38] bg-[#141823]/92 px-4 py-3 backdrop-blur-md">
-                    <p className="text-[14px] leading-relaxed text-white">{msg.content}</p>
-                    {msg.attachedPaths && msg.attachedPaths.length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#7AA8FF]">
-                        {msg.attachedPaths.map((p) => (
-                          <span key={p}>@{p.split('/').pop()}</span>
-                        ))}
+                  <div className="group rounded-xl border border-[#242A38] bg-[#141823]/92 px-4 py-3 backdrop-blur-md">
+                    {editingMsgId === msg.id ? (
+                      <div className="space-y-2.5">
+                        <textarea
+                          value={editDraft}
+                          onChange={(e) => setEditDraft(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') {
+                              setEditingMsgId(null);
+                            } else if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              const trimmed = editDraft.trim();
+                              if (trimmed && !isGenerating) {
+                                setEditingMsgId(null);
+                                onEditMessage(msg.id, trimmed);
+                              }
+                            }
+                          }}
+                          rows={2}
+                          autoFocus
+                          aria-label="Edit prompt"
+                          className="w-full resize-none rounded-md border border-[#384664] bg-[#0C0F16] px-3 py-2 text-[13.5px] leading-relaxed text-white focus:border-[#4F8BFF] focus:outline-none"
+                        />
+                        <div className="flex items-center justify-end gap-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setEditingMsgId(null)}
+                            className="rounded-md border border-[#283042] bg-[#161B26] px-2.5 py-1 text-[#B4BAC6] transition-colors hover:text-white"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!editDraft.trim() || isGenerating}
+                            onClick={() => {
+                              const trimmed = editDraft.trim();
+                              if (!trimmed || isGenerating) return;
+                              setEditingMsgId(null);
+                              onEditMessage(msg.id, trimmed);
+                            }}
+                            className="rounded-md bg-[#4F8BFF] px-3 py-1 font-medium text-white transition-colors hover:bg-[#3B7AF5] disabled:opacity-45"
+                          >
+                            Save &amp; Run
+                          </button>
+                        </div>
                       </div>
+                    ) : (
+                      <>
+                        <div className="flex items-start justify-between gap-3">
+                          <p className="min-w-0 flex-1 whitespace-pre-wrap text-[14px] leading-relaxed text-white">
+                            {msg.content}
+                          </p>
+                          {!isGenerating && (
+                            <button
+                              type="button"
+                              data-testid="edit-user-message-btn"
+                              onClick={() => {
+                                setEditingMsgId(msg.id);
+                                setEditDraft(msg.content);
+                              }}
+                              title="Edit prompt and re-run"
+                              aria-label="Edit prompt and re-run"
+                              className="flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#7A8499] opacity-0 transition-all hover:bg-[#1E2536] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+                            >
+                              <Pencil className="h-3 w-3" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                        </div>
+                        {msg.attachedPaths && msg.attachedPaths.length > 0 && (
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#7AA8FF]">
+                            {msg.attachedPaths.map((p) => (
+                              <span key={p}>@{p.split('/').pop()}</span>
+                            ))}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 ) : (
@@ -1022,27 +1235,43 @@ export function CursorChatPanel({
                     )}
 
                     {/* Quiet Message Footer Actions */}
-                    {!msg.isStreaming && msg.content && !msg.isError && (
+                    {!msg.isStreaming && (msg.content || msg.isError) && (
                       <div className="flex items-center justify-between pt-1 text-[11px] text-[#6B7384]">
                         <span className="font-mono text-[10.5px] tabular-nums">
                           {msg.timestamp}
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            navigator.clipboard?.writeText(msg.content).catch(() => {});
-                            setCopiedMsgId(msg.id);
-                            setTimeout(() => setCopiedMsgId(null), 1500);
-                          }}
-                          className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
-                        >
-                          {copiedMsgId === msg.id ? (
-                            <Check className="h-3 w-3 text-[#4ADE80]" />
-                          ) : (
-                            <Copy className="h-3 w-3" />
+                        <div className="flex items-center gap-1">
+                          {!isGenerating && (
+                            <button
+                              type="button"
+                              data-testid="regenerate-message-btn"
+                              onClick={() => onRegenerateMessage(msg.id)}
+                              title="Regenerate response"
+                              className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>Regenerate</span>
+                            </button>
                           )}
-                          <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
-                        </button>
+                          {msg.content && !msg.isError && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                navigator.clipboard?.writeText(msg.content).catch(() => {});
+                                setCopiedMsgId(msg.id);
+                                setTimeout(() => setCopiedMsgId(null), 1500);
+                              }}
+                              className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
+                            >
+                              {copiedMsgId === msg.id ? (
+                                <Check className="h-3 w-3 text-[#4ADE80]" />
+                              ) : (
+                                <Copy className="h-3 w-3" />
+                              )}
+                              <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1154,6 +1383,71 @@ export function CursorChatPanel({
             </div>
           )}
 
+          {/* Inline `/` Slash Command Menu */}
+          {slashMatches.length > 0 && (
+            <div
+              data-testid="slash-command-menu"
+              className="mb-2 overflow-hidden rounded-xl border border-[#252B3A] bg-[#11141D] p-1.5 shadow-2xl"
+            >
+              <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
+                Slash Commands · Tab or Enter
+              </div>
+              {slashMatches.map((cmd, idx) => (
+                <button
+                  key={cmd.command}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectSlashCommand(cmd);
+                  }}
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    idx === popupIndex
+                      ? 'bg-[#1A2438] text-white'
+                      : 'text-[#C5CBD6] hover:bg-[#171B26] hover:text-white'
+                  }`}
+                >
+                  <span className="font-mono font-medium text-[#93B8FF]">{cmd.usage}</span>
+                  <span className="truncate text-[11px] text-[#848D9F]">{cmd.description}</span>
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Inline `@file` Autocomplete Menu */}
+          {mentionMatches.length > 0 && (
+            <div
+              data-testid="mention-file-menu"
+              className="mb-2 overflow-hidden rounded-xl border border-[#252B3A] bg-[#11141D] p-1.5 shadow-2xl"
+            >
+              <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
+                Attach Workspace File · Tab or Enter
+              </div>
+              {mentionMatches.map((f, idx) => (
+                <button
+                  key={f.path}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    selectMentionFile(f.path);
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11.5px] transition-colors ${
+                    idx === popupIndex
+                      ? 'bg-[#1A2438] text-white'
+                      : 'text-[#C5CBD6] hover:bg-[#171B26] hover:text-white'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2 truncate">
+                    <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#6B8FD4]" />
+                    <span className="truncate">{f.path}</span>
+                  </span>
+                  {attachedPaths.includes(f.path) && (
+                    <span className="shrink-0 text-[10px] text-[#4ADE80]">attached</span>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
+
           {/* Available Models Switcher Popover (Setup lives strictly in Settings) */}
           {showModelPopover && (
             <div
@@ -1166,8 +1460,7 @@ export function CursorChatPanel({
                     Local Models
                   </div>
                   {localModels.map((opt) => {
-                    const isActive =
-                      opt.target.kind === harnessTarget.kind;
+                    const isActive = opt.target.kind === harnessTarget.kind;
                     return (
                       <button
                         key={opt.id}
@@ -1201,7 +1494,9 @@ export function CursorChatPanel({
                       const isActive =
                         harnessTarget.kind === 'browser-endpoint' &&
                         opt.target.kind === 'browser-endpoint' &&
-                        harnessTarget.model === opt.target.model;
+                        harnessTarget.model === opt.target.model &&
+                        (!harnessTarget.endpointId ||
+                          harnessTarget.endpointId === opt.target.endpointId);
                       return (
                         <button
                           key={opt.id}
@@ -1218,7 +1513,9 @@ export function CursorChatPanel({
                         >
                           <div className="min-w-0">
                             <div className="truncate font-mono text-[11.5px]">{opt.label}</div>
-                            <div className="font-mono text-[10px] text-[#7A8499]">{opt.subtitle}</div>
+                            <div className="truncate font-mono text-[10px] text-[#7A8499]">
+                              {opt.subtitle}
+                            </div>
                           </div>
                           {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />}
                         </button>
@@ -1257,11 +1554,15 @@ export function CursorChatPanel({
               value={input}
               onChange={(e) => {
                 setInput(e.target.value);
+                setCursorPos(e.target.selectionStart ?? e.target.value.length);
+                setDismissedAutocomplete(false);
                 if (historyCursor !== -1) setHistoryCursor(-1);
               }}
+              onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? input.length)}
+              onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? input.length)}
               onKeyDown={handleKeyDown}
               rows={2}
-              placeholder="Ask anything, edit workspace files, or press ↑ for previous prompts…"
+              placeholder="Ask anything, type @file for context, / for commands, or ↑ for history…"
               aria-label="Agent chat prompt"
               className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#687082] focus:outline-none"
             />

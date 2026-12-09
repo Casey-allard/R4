@@ -1916,6 +1916,81 @@ export class ConvertedUorR4Model {
   }
 
   /**
+   * Quietly pre-warms the static system prompt into the KV cache in small yielding chunks
+   * right after a model loads. If the user starts chatting mid-prewarm, `shouldAbort`
+   * exits immediately while retaining all already-warmed prefix tokens in `cachedTokenIds`.
+   */
+  async prewarmSystemPromptAsync(
+    systemPrompt: string,
+    options: {
+      useEpanechnikovSparsemax?: boolean;
+      preserve4DHopfFiber?: boolean;
+      shouldAbort?: () => boolean;
+      onProgress?: (done: number, total: number) => void;
+    } = {}
+  ): Promise<{ prewarmedTokens: number; totalTokens: number; elapsedMs: number; aborted: boolean }> {
+    const yieldToLoop = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const useSparsemax = options.useEpanechnikovSparsemax ?? true;
+    const preserve4D = options.preserve4DHopfFiber ?? true;
+    const prefixText = this.tokenizer.formatSystemPrefix(systemPrompt);
+    const maxPrefix = Math.max(32, Math.floor(this.maxCacheLen * 0.5));
+    let prefixIds = this.tokenizer.encode(prefixText);
+    if (prefixIds.length > maxPrefix) {
+      prefixIds = prefixIds.slice(0, maxPrefix);
+    }
+
+    const commonPrefix = this.computeReusablePrefix(prefixIds, useSparsemax);
+    if (commonPrefix >= prefixIds.length) {
+      return {
+        prewarmedTokens: prefixIds.length,
+        totalTokens: prefixIds.length,
+        elapsedMs: 0,
+        aborted: false,
+      };
+    }
+
+    if (commonPrefix === 0) {
+      this.hopfStack.reset();
+      this.cl06Frame = 0;
+    }
+    this.cachedTokenIds = prefixIds.slice(0, commonPrefix);
+    this.lastUseSparsemax = useSparsemax;
+
+    const t0 = performance.now();
+    const stride = this.webgpu ? 6 : 3;
+    let aborted = false;
+
+    for (let i = commonPrefix; i < prefixIds.length; i++) {
+      if (options.shouldAbort?.()) {
+        aborted = true;
+        break;
+      }
+      if (this.webgpu) {
+        await this.forwardTokenAsync(prefixIds[i], i, false, useSparsemax, preserve4D);
+      } else {
+        this.forwardToken(prefixIds[i], i, false, useSparsemax, preserve4D);
+      }
+      this.cachedTokenIds.push(prefixIds[i]);
+
+      const doneCount = i - commonPrefix + 1;
+      if (doneCount === 1 || doneCount % stride === 0 || i === prefixIds.length - 1) {
+        if (this.webgpu) {
+          await this.webgpu.syncQueue();
+        }
+        options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
+        await yieldToLoop();
+      }
+    }
+
+    return {
+      prewarmedTokens: this.cachedTokenIds.length,
+      totalTokens: prefixIds.length,
+      elapsedMs: Math.max(0.1, performance.now() - t0),
+      aborted,
+    };
+  }
+
+  /**
    * Async streaming ChatML generation: uses native WebGPU `countOneBits()` GPU Compute +
    * Option 3 Speculative D11 (`s3 = s2 * s1`) single-weight-load K-token verification when active,
    * seamlessly falling back to 4-row unrolled WASM `i32.popcnt` + CSR LM-head shortlisting.

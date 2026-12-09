@@ -14,25 +14,25 @@
  *      Linux Shell, UOR-R4 Math/Train/Eval Tools, Optional Online Web Search & GitHub Fetch)
  */
 
-import { CL06 } from './algebra';
-import { CODEBOOK, TOKENIZER } from './codebook';
-import { HopfRadialStack, run4DKeptVs2DAblatedComparison } from './hopf';
+import { CL06 } from './algebra.ts';
+import { CODEBOOK, TOKENIZER } from './codebook.ts';
+import { HopfRadialStack, run4DKeptVs2DAblatedComparison } from './hopf.ts';
 import {
-  ChatMode,
-  D11StepReport,
-  LiveTokenEvent,
-  ProposedCodeEdit,
-  StudioToolCallLog,
+  type ChatMode,
+  type D11StepReport,
+  type LiveTokenEvent,
+  type ProposedCodeEdit,
+  type StudioToolCallLog,
   UorR4D11Runtime,
-  WorkspaceFile,
-} from './d11Runtime';
+  type WorkspaceFile,
+} from './d11Runtime.ts';
 import {
   encodeCarrierToTernaryPlane64,
-  GeometricAttentionOutput,
-  GeometricAttentionSlot,
+  type GeometricAttentionOutput,
+  type GeometricAttentionSlot,
   runAttentionRoleSwapBenchmark,
   runHolonomySparseAttention,
-} from './z256Popcount';
+} from './z256Popcount.ts';
 
 export interface SovereignCorpusShard {
   readonly id: string;

@@ -107,9 +107,11 @@ export class UorOtelTraceBuilder {
   private readonly rootSpanId: string;
   private readonly startPerfUs: number;
   private readonly spans: OtelUorSpan[] = [];
+  private readonly promptSummary: string;
   private seq = 1;
 
-  constructor(private readonly promptSummary: string, seed: number) {
+  constructor(promptSummary: string, seed: number) {
+    this.promptSummary = promptSummary;
     const lo = canonicalHex64(seed, [promptSummary, Date.now() & 0xfffffff]);
     const hi = canonicalHex64(seed ^ 0x5bd1e995, [promptSummary.length, lo]);
     this.traceId = lo + hi; // 32-hex W3C trace ID

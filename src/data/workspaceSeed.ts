@@ -3,7 +3,7 @@
  * inside the Cursor-style Studio IDE.
  */
 
-import { WorkspaceFile } from '../engine/d11Runtime';
+import type { WorkspaceFile } from '../engine/d11Runtime.ts';
 
 export const INITIAL_WORKSPACE_FILES: WorkspaceFile[] = [
   {

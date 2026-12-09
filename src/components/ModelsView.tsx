@@ -19,6 +19,8 @@ import {
 import { TernaryPlaneMode } from '../engine/ternaryBitPlaneKernel';
 
 import {
+  DEFAULT_GENERATION_SETTINGS,
+  GenerationSettings,
   MAX_OUTPUT_TOKENS,
   MAX_OUTPUT_TOKEN_PRESETS,
   MIN_OUTPUT_TOKENS,
@@ -37,6 +39,8 @@ interface ModelsViewProps {
   onToggleSpeculativeD11: () => void;
   maxOutputTokens: MaxOutputTokensSetting;
   onChangeMaxOutputTokens: (val: MaxOutputTokensSetting) => void;
+  generationSettings: GenerationSettings;
+  onChangeGenerationSettings: (next: GenerationSettings) => void;
   onConvertPreset: (repoId: string, numPlanes: TernaryPlaneMode) => void;
   onAbortConvert: () => void;
   onExportBinary: () => void;
@@ -58,6 +62,8 @@ export function ModelsView({
   onToggleSpeculativeD11,
   maxOutputTokens,
   onChangeMaxOutputTokens,
+  generationSettings,
+  onChangeGenerationSettings,
   onConvertPreset,
   onAbortConvert,
   onExportBinary,
@@ -304,6 +310,106 @@ export function ModelsView({
                 placeholder="Custom…"
                 className="w-24 rounded-md border border-[#252B39] bg-[#0B0D12] px-2.5 py-1.5 font-mono text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
               />
+            </div>
+          </div>
+        </section>
+
+        {/* Sampling Controls (Temperature & Top-P) */}
+        <section
+          data-testid="sampling-controls-section"
+          aria-label="Sampling controls"
+          className="space-y-4 rounded-lg border border-[#1E2330] bg-[#0F1219] p-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-white">Sampling Controls</h2>
+              <p className="mt-0.5 text-xs text-[#8B92A0]">
+                Tune determinism vs creativity across local <span className="font-mono text-[#CFD5E2]">.uor-r4</span> checkpoints and saved endpoint models.
+              </p>
+            </div>
+            {(generationSettings.temperature !== DEFAULT_GENERATION_SETTINGS.temperature ||
+              generationSettings.topP !== DEFAULT_GENERATION_SETTINGS.topP) && (
+              <button
+                type="button"
+                onClick={() =>
+                  onChangeGenerationSettings({
+                    ...generationSettings,
+                    temperature: DEFAULT_GENERATION_SETTINGS.temperature,
+                    topP: DEFAULT_GENERATION_SETTINGS.topP,
+                  })
+                }
+                className="font-mono text-[11px] text-[#7AA8FF] transition-colors hover:text-white"
+              >
+                Reset defaults
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="sampling-temperature" className="font-medium text-[#D2D7E0]">
+                  Temperature
+                </label>
+                <span
+                  data-testid="temperature-value"
+                  className="font-mono tabular-nums text-[#7AA8FF]"
+                >
+                  {generationSettings.temperature.toFixed(2)}
+                </span>
+              </div>
+              <input
+                id="sampling-temperature"
+                type="range"
+                min={0}
+                max={1.5}
+                step={0.05}
+                value={generationSettings.temperature}
+                onChange={(e) =>
+                  onChangeGenerationSettings({
+                    ...generationSettings,
+                    temperature: Number(e.target.value),
+                  })
+                }
+                className="w-full cursor-pointer accent-[#4F8BFF]"
+              />
+              <div className="flex justify-between text-[10.5px] text-[#6D7483]">
+                <span>0.00 Precise code</span>
+                <span>1.50 Creative</span>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <label htmlFor="sampling-top-p" className="font-medium text-[#D2D7E0]">
+                  Top-P (Nucleus)
+                </label>
+                <span
+                  data-testid="top-p-value"
+                  className="font-mono tabular-nums text-[#7AA8FF]"
+                >
+                  {generationSettings.topP.toFixed(2)}
+                </span>
+              </div>
+              <input
+                id="sampling-top-p"
+                type="range"
+                min={0.1}
+                max={1.0}
+                step={0.05}
+                value={generationSettings.topP}
+                onChange={(e) =>
+                  onChangeGenerationSettings({
+                    ...generationSettings,
+                    topP: Number(e.target.value),
+                  })
+                }
+                className="w-full cursor-pointer accent-[#4F8BFF]"
+              />
+              <div className="flex justify-between text-[10.5px] text-[#6D7483]">
+                <span>0.10 Focused</span>
+                <span>1.00 Full vocab</span>
+              </div>
             </div>
           </div>
         </section>

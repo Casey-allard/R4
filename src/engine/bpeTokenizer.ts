@@ -412,6 +412,22 @@ export class ByteLevelBpeTokenizer {
   }
 
   /**
+   * Formats ONLY the leading system turn so background KV-cache pre-warming
+   * produces the exact token prefix reused by the first real chat turn.
+   */
+  formatSystemPrefix(systemPrompt: string): string {
+    if (this.chatFormat === 'gemma4') {
+      const bos = this.tokenToId.has('<bos>') ? '<bos>' : '';
+      return `${bos}<|turn>system\n${systemPrompt}<turn|>\n`;
+    }
+    if (this.chatFormat === 'gemma3') {
+      const bos = this.tokenToId.has('<bos>') ? '<bos>' : '';
+      return `${bos}<start_of_turn>user\n${systemPrompt}<end_of_turn>\n`;
+    }
+    return `<|im_start|>system\n${systemPrompt}<|im_end|>\n`;
+  }
+
+  /**
    * Compact JSON representation for binary `.uor-r4` serialization.
    */
   toCompactJson(): HfTokenizerJson {

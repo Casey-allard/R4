@@ -1,11 +1,18 @@
 /**
- * Pure runtime helpers for UOR-R4 Studio chat model availability,
- * configurable max output tokens, and premature-acknowledgment recovery.
+ * Pure runtime helpers for UOR-R4 Studio:
+ * - Multi-endpoint profile persistence & available chat model discovery
+ * - Configurable max output tokens, temperature, top-P, and custom system instructions
+ * - Premature-acknowledgment recovery
+ * - Slash commands, inline @file mention autocomplete, and Markdown chat export
+ * - Side-by-side LCS line diff engine for undoable workspace file edits
  */
 
 export type MaxOutputTokensSetting = 'auto' | number;
 
 export const STORAGE_MAX_OUTPUT_TOKENS_KEY = 'uor-r4-max-output-tokens-v1';
+export const STORAGE_GENERATION_SETTINGS_KEY = 'uor-r4-generation-settings-v1';
+export const STORAGE_ENDPOINT_PROFILES_KEY = 'uor-r4-endpoint-profiles-v2';
+export const LEGACY_STORAGE_ENDPOINT_KEY = 'uor-r4-browser-endpoint-v1';
 
 export const MAX_OUTPUT_TOKEN_PRESETS: ReadonlyArray<{
   readonly value: MaxOutputTokensSetting;
@@ -78,6 +85,199 @@ export function resolveLocalMaxNewTokens(
   return Math.max(MIN_OUTPUT_TOKENS, Math.min(safeMaxForLocal, Math.round(setting)));
 }
 
+// --- Generation Settings (Temperature, Top-P, Custom System Instructions) ---
+
+export interface GenerationSettings {
+  readonly temperature: number;
+  readonly topP: number;
+  readonly customInstructions: string;
+}
+
+export const DEFAULT_GENERATION_SETTINGS: GenerationSettings = {
+  temperature: 0.35,
+  topP: 0.9,
+  customInstructions: '',
+};
+
+export const SYSTEM_INSTRUCTION_PRESETS: ReadonlyArray<{
+  readonly id: string;
+  readonly label: string;
+  readonly text: string;
+}> = [
+  {
+    id: 'concise-engineer',
+    label: 'Concise Engineer',
+    text: 'Be direct, technical, and concise. Prefer working code, concrete commands, and exact file paths over filler.',
+  },
+  {
+    id: 'architect',
+    label: 'Step-by-Step Architect',
+    text: 'Before editing files, outline a clear numbered plan explaining trade-offs, invariants, and verification steps.',
+  },
+  {
+    id: 'reviewer',
+    label: 'Code Reviewer',
+    text: 'Prioritize edge cases, correctness, performance bottlenecks, and security pitfalls. Cite specific line numbers and suggest minimal fixes.',
+  },
+  {
+    id: 'teacher',
+    label: 'Clear Explainer',
+    text: 'Explain concepts in plain, intuitive language with concrete examples and short summaries before diving into formulas or code.',
+  },
+];
+
+export function sanitizeGenerationSettings(raw: unknown): GenerationSettings {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_GENERATION_SETTINGS };
+  }
+  const obj = raw as Record<string, unknown>;
+  const rawTemp = typeof obj.temperature === 'number' ? obj.temperature : Number(obj.temperature);
+  const rawTopP = typeof obj.topP === 'number' ? obj.topP : Number(obj.topP);
+  const temperature = Number.isFinite(rawTemp)
+    ? Math.round(Math.max(0, Math.min(1.5, rawTemp)) * 100) / 100
+    : DEFAULT_GENERATION_SETTINGS.temperature;
+  const topP = Number.isFinite(rawTopP)
+    ? Math.round(Math.max(0.1, Math.min(1.0, rawTopP)) * 100) / 100
+    : DEFAULT_GENERATION_SETTINGS.topP;
+  const customInstructions =
+    typeof obj.customInstructions === 'string'
+      ? obj.customInstructions.slice(0, 4000)
+      : '';
+  return { temperature, topP, customInstructions };
+}
+
+export function loadGenerationSettings(): GenerationSettings {
+  if (typeof window === 'undefined') return { ...DEFAULT_GENERATION_SETTINGS };
+  try {
+    const raw = window.localStorage.getItem(STORAGE_GENERATION_SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_GENERATION_SETTINGS };
+    return sanitizeGenerationSettings(JSON.parse(raw));
+  } catch {
+    return { ...DEFAULT_GENERATION_SETTINGS };
+  }
+}
+
+export function saveGenerationSettings(settings: GenerationSettings): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      STORAGE_GENERATION_SETTINGS_KEY,
+      JSON.stringify(sanitizeGenerationSettings(settings))
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+// --- Multi-Endpoint Profiles (Keyless Local/LAN OpenAI-Compatible Nodes) ---
+
+export interface EndpointProfile {
+  readonly id: string;
+  readonly name: string;
+  readonly baseUrl: string;
+  readonly models: readonly string[];
+  readonly discovered: boolean;
+  readonly error?: string;
+}
+
+export function normalizeEndpointBaseUrl(rawUrl: string): string {
+  return rawUrl.trim().replace(/\/+$/, '');
+}
+
+export function inferEndpointName(baseUrl: string, fallbackIndex = 1): string {
+  const clean = normalizeEndpointBaseUrl(baseUrl);
+  try {
+    const u = new URL(clean);
+    if (u.port === '11434') return 'Local Ollama';
+    if (u.port === '1234') return 'LM Studio';
+    if (u.port === '8000') return 'vLLM Server';
+    if (u.port === '8080') return 'llama.cpp Server';
+    return u.host || `Endpoint ${fallbackIndex}`;
+  } catch {
+    return `Endpoint ${fallbackIndex}`;
+  }
+}
+
+export function createEndpointProfile(name: string, baseUrl: string): EndpointProfile {
+  const normalized = normalizeEndpointBaseUrl(baseUrl);
+  const label = name.trim() || inferEndpointName(normalized);
+  return {
+    id: `ep-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    name: label.slice(0, 60),
+    baseUrl: normalized,
+    models: [],
+    discovered: false,
+  };
+}
+
+export function loadEndpointProfiles(): EndpointProfile[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(STORAGE_ENDPOINT_PROFILES_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        return parsed
+          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+          .map((item, idx) => {
+            const baseUrl = normalizeEndpointBaseUrl(String(item.baseUrl ?? ''));
+            const models = Array.isArray(item.models)
+              ? item.models.filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
+              : [];
+            return {
+              id: typeof item.id === 'string' && item.id ? item.id : `ep-migrated-${idx}`,
+              name:
+                typeof item.name === 'string' && item.name.trim()
+                  ? item.name.trim().slice(0, 60)
+                  : inferEndpointName(baseUrl, idx + 1),
+              baseUrl,
+              models,
+              discovered: Boolean(item.discovered) && models.length > 0,
+            };
+          })
+          .filter((p) => p.baseUrl.length > 0);
+      }
+    }
+
+    // One-time migration from legacy single browser endpoint setting
+    const legacy = window.localStorage.getItem(LEGACY_STORAGE_ENDPOINT_KEY);
+    if (legacy) {
+      const parsed = JSON.parse(legacy) as { baseUrl?: string };
+      const cleanUrl = normalizeEndpointBaseUrl(parsed.baseUrl ?? '');
+      if (cleanUrl) {
+        return [
+          {
+            id: 'ep-legacy-1',
+            name: inferEndpointName(cleanUrl, 1),
+            baseUrl: cleanUrl,
+            models: [],
+            discovered: false,
+          },
+        ];
+      }
+    }
+  } catch {
+    // Ignore corrupt cache
+  }
+  return [];
+}
+
+export function saveEndpointProfiles(profiles: readonly EndpointProfile[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const serializable = profiles.map((p) => ({
+      id: p.id,
+      name: p.name,
+      baseUrl: normalizeEndpointBaseUrl(p.baseUrl),
+      models: p.models,
+      discovered: p.discovered,
+    }));
+    window.localStorage.setItem(STORAGE_ENDPOINT_PROFILES_KEY, JSON.stringify(serializable));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 /**
  * Detect when an agentic model stops on round 0 with only a brief non-actionable
  * acknowledgment ("ok", "okay", "sure", "got it", etc.) without invoking any tool or
@@ -137,15 +337,17 @@ export function isPrematureAckOnly(
   return ACK_PHRASES.has(normalized);
 }
 
+export type ChatModelTarget =
+  | { kind: 'hopf-local' }
+  | { kind: 'converted-local' }
+  | { kind: 'browser-endpoint'; model: string; endpointId?: string; baseUrl?: string };
+
 export interface AvailableChatModelOption {
   readonly id: string;
   readonly label: string;
   readonly subtitle: string;
   readonly group: 'local' | 'endpoint';
-  readonly target:
-    | { kind: 'hopf-local' }
-    | { kind: 'converted-local' }
-    | { kind: 'browser-endpoint'; model: string };
+  readonly target: ChatModelTarget;
 }
 
 /**
@@ -156,8 +358,9 @@ export function buildAvailableChatModels(params: {
   readonly convertedLoaded: boolean;
   readonly convertedModelId: string | null;
   readonly convertedBackend: string | null;
-  readonly endpointBaseUrl: string;
-  readonly endpointModels: readonly string[];
+  readonly endpointProfiles?: readonly EndpointProfile[];
+  readonly endpointBaseUrl?: string;
+  readonly endpointModels?: readonly string[];
 }): AvailableChatModelOption[] {
   const list: AvailableChatModelOption[] = [];
 
@@ -186,7 +389,37 @@ export function buildAvailableChatModels(params: {
     target: { kind: 'hopf-local' },
   });
 
-  if (params.endpointBaseUrl.trim() && params.endpointModels.length > 0) {
+  if (params.endpointProfiles && params.endpointProfiles.length > 0) {
+    for (const profile of params.endpointProfiles) {
+      const base = normalizeEndpointBaseUrl(profile.baseUrl);
+      if (!base || profile.models.length === 0) continue;
+      let host = base;
+      try {
+        host = new URL(base).host || base;
+      } catch {
+        host = base;
+      }
+      const subtitle = profile.name && profile.name !== host ? `${profile.name} · ${host}` : host;
+      const seenInProfile = new Set<string>();
+      for (const rawModel of profile.models) {
+        const m = rawModel.trim();
+        if (!m || seenInProfile.has(m)) continue;
+        seenInProfile.add(m);
+        list.push({
+          id: `endpoint:${profile.id}:${m}`,
+          label: m,
+          subtitle,
+          group: 'endpoint',
+          target: {
+            kind: 'browser-endpoint',
+            endpointId: profile.id,
+            baseUrl: base,
+            model: m,
+          },
+        });
+      }
+    }
+  } else if (params.endpointBaseUrl?.trim() && params.endpointModels && params.endpointModels.length > 0) {
     let hostLabel = 'Endpoint';
     try {
       hostLabel = new URL(params.endpointBaseUrl.trim()).host || 'Endpoint';
@@ -203,10 +436,295 @@ export function buildAvailableChatModels(params: {
         label: m,
         subtitle: hostLabel,
         group: 'endpoint',
-        target: { kind: 'browser-endpoint', model: m },
+        target: { kind: 'browser-endpoint', model: m, baseUrl: params.endpointBaseUrl.trim() },
       });
     }
   }
 
   return list;
+}
+
+// --- Slash Commands, Inline @file Mentions & Markdown Export ---
+
+export type SlashCommandName = 'plan' | 'run' | 'files' | 'clear' | 'export';
+
+export interface SlashCommandDef {
+  readonly command: `/${SlashCommandName}`;
+  readonly name: SlashCommandName;
+  readonly description: string;
+  readonly usage: string;
+  readonly takesArg: boolean;
+}
+
+export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
+  {
+    command: '/plan',
+    name: 'plan',
+    description: 'Create an implementation plan artifact for a task',
+    usage: '/plan <goal>',
+    takesArg: true,
+  },
+  {
+    command: '/run',
+    name: 'run',
+    description: 'Execute a Linux shell command in the sandbox workspace',
+    usage: '/run <command>',
+    takesArg: true,
+  },
+  {
+    command: '/files',
+    name: 'files',
+    description: 'List and inspect all files in the workspace',
+    usage: '/files',
+    takesArg: false,
+  },
+  {
+    command: '/export',
+    name: 'export',
+    description: 'Download the current conversation as a Markdown file',
+    usage: '/export',
+    takesArg: false,
+  },
+  {
+    command: '/clear',
+    name: 'clear',
+    description: 'Start a fresh conversation thread',
+    usage: '/clear',
+    takesArg: false,
+  },
+];
+
+export function parseSlashCommand(
+  input: string
+): { readonly name: SlashCommandName; readonly args: string } | null {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith('/')) return null;
+  const match = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
+  if (!match) return null;
+  const cmd = match[1].toLowerCase();
+  const valid = SLASH_COMMANDS.find((c) => c.name === cmd);
+  if (!valid) return null;
+  return { name: valid.name, args: (match[2] ?? '').trim() };
+}
+
+export interface MentionMatch {
+  readonly startIndex: number;
+  readonly endIndex: number;
+  readonly query: string;
+}
+
+/**
+ * Extract an active `@file` mention token immediately preceding the cursor.
+ */
+export function extractMentionQuery(text: string, cursorPos: number): MentionMatch | null {
+  const safeCursor = Math.max(0, Math.min(text.length, cursorPos));
+  const before = text.slice(0, safeCursor);
+  const match = /(^|[\s(])@([^\s@]*)$/.exec(before);
+  if (!match) return null;
+  const atIndex = safeCursor - match[2].length - 1;
+  return {
+    startIndex: atIndex,
+    endIndex: safeCursor,
+    query: match[2],
+  };
+}
+
+export function applyMentionSelection(
+  text: string,
+  mention: MentionMatch,
+  filePath: string
+): { readonly nextText: string; readonly nextCursor: number } {
+  const shortName = filePath.split('/').pop() ?? filePath;
+  const insertion = `@${shortName} `;
+  const nextText = text.slice(0, mention.startIndex) + insertion + text.slice(mention.endIndex);
+  return {
+    nextText,
+    nextCursor: mention.startIndex + insertion.length,
+  };
+}
+
+export function formatConversationAsMarkdown(
+  title: string,
+  messages: ReadonlyArray<{
+    readonly role: 'user' | 'assistant';
+    readonly content: string;
+    readonly timestamp?: string;
+    readonly engineLabel?: string;
+  }>
+): string {
+  const lines: string[] = [
+    `# ${title || 'UOR-R4 Conversation'}`,
+    '',
+    `Exported from UOR-R4 Studio · ${new Date().toISOString()}`,
+    '',
+  ];
+  for (const msg of messages) {
+    const heading =
+      msg.role === 'user'
+        ? `## User${msg.timestamp ? ` (${msg.timestamp})` : ''}`
+        : `## Assistant${msg.engineLabel ? ` · ${msg.engineLabel}` : ''}${msg.timestamp ? ` (${msg.timestamp})` : ''}`;
+    lines.push('---', '', heading, '', msg.content.trim(), '');
+  }
+  return lines.join('\n');
+}
+
+// --- Side-by-Side Line Diff Engine (LCS) ---
+
+export interface DiffRow {
+  readonly type: 'context' | 'added' | 'removed' | 'modified';
+  readonly oldLineNum: number | null;
+  readonly newLineNum: number | null;
+  readonly oldText: string;
+  readonly newText: string;
+}
+
+export interface SideBySideDiffResult {
+  readonly rows: readonly DiffRow[];
+  readonly addedCount: number;
+  readonly removedCount: number;
+}
+
+/**
+ * Compute a clean side-by-side line diff between `before` and `after`.
+ * Uses exact LCS for files up to 600 lines and falls back to prefix/suffix line alignment
+ * for larger files so diff rendering stays instant (<5 ms).
+ */
+export function computeSideBySideDiff(before: string, after: string): SideBySideDiffResult {
+  const oldLines = before === '' ? [] : before.split('\n');
+  const newLines = after === '' ? [] : after.split('\n');
+
+  // Trim shared prefix and suffix first for fast O(diff) runtime
+  let prefix = 0;
+  const minLen = Math.min(oldLines.length, newLines.length);
+  while (prefix < minLen && oldLines[prefix] === newLines[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < minLen - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const rows: DiffRow[] = [];
+  for (let i = 0; i < prefix; i++) {
+    rows.push({
+      type: 'context',
+      oldLineNum: i + 1,
+      newLineNum: i + 1,
+      oldText: oldLines[i],
+      newText: newLines[i],
+    });
+  }
+
+  const midOld = oldLines.slice(prefix, oldLines.length - suffix);
+  const midNew = newLines.slice(prefix, newLines.length - suffix);
+  let addedCount = 0;
+  let removedCount = 0;
+
+  type EditOp = { kind: 'equal' | 'del' | 'ins'; oldIdx: number; newIdx: number };
+  const ops: EditOp[] = [];
+
+  if (midOld.length * midNew.length <= 250000) {
+    const m = midOld.length;
+    const n = midNew.length;
+    const dp = new Int32Array((m + 1) * (n + 1));
+    const stride = n + 1;
+    for (let i = m - 1; i >= 0; i--) {
+      for (let j = n - 1; j >= 0; j--) {
+        if (midOld[i] === midNew[j]) {
+          dp[i * stride + j] = dp[(i + 1) * stride + (j + 1)] + 1;
+        } else {
+          const down = dp[(i + 1) * stride + j];
+          const right = dp[i * stride + (j + 1)];
+          dp[i * stride + j] = down >= right ? down : right;
+        }
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < m && j < n) {
+      if (midOld[i] === midNew[j]) {
+        ops.push({ kind: 'equal', oldIdx: prefix + i, newIdx: prefix + j });
+        i++;
+        j++;
+      } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
+        ops.push({ kind: 'del', oldIdx: prefix + i, newIdx: -1 });
+        i++;
+      } else {
+        ops.push({ kind: 'ins', oldIdx: -1, newIdx: prefix + j });
+        j++;
+      }
+    }
+    while (i < m) {
+      ops.push({ kind: 'del', oldIdx: prefix + i, newIdx: -1 });
+      i++;
+    }
+    while (j < n) {
+      ops.push({ kind: 'ins', oldIdx: -1, newIdx: prefix + j });
+      j++;
+    }
+  } else {
+    for (let i = 0; i < midOld.length; i++) {
+      ops.push({ kind: 'del', oldIdx: prefix + i, newIdx: -1 });
+    }
+    for (let j = 0; j < midNew.length; j++) {
+      ops.push({ kind: 'ins', oldIdx: -1, newIdx: prefix + j });
+    }
+  }
+
+  // Pair contiguous deletions and insertions side-by-side as 'modified' rows
+  let k = 0;
+  while (k < ops.length) {
+    const op = ops[k];
+    if (op.kind === 'equal') {
+      rows.push({
+        type: 'context',
+        oldLineNum: op.oldIdx + 1,
+        newLineNum: op.newIdx + 1,
+        oldText: oldLines[op.oldIdx],
+        newText: newLines[op.newIdx],
+      });
+      k++;
+      continue;
+    }
+
+    const dels: number[] = [];
+    const ins: number[] = [];
+    while (k < ops.length && ops[k].kind !== 'equal') {
+      if (ops[k].kind === 'del') dels.push(ops[k].oldIdx);
+      else ins.push(ops[k].newIdx);
+      k++;
+    }
+    removedCount += dels.length;
+    addedCount += ins.length;
+
+    const pairs = Math.max(dels.length, ins.length);
+    for (let p = 0; p < pairs; p++) {
+      const hasOld = p < dels.length;
+      const hasNew = p < ins.length;
+      rows.push({
+        type: hasOld && hasNew ? 'modified' : hasNew ? 'added' : 'removed',
+        oldLineNum: hasOld ? dels[p] + 1 : null,
+        newLineNum: hasNew ? ins[p] + 1 : null,
+        oldText: hasOld ? oldLines[dels[p]] : '',
+        newText: hasNew ? newLines[ins[p]] : '',
+      });
+    }
+  }
+
+  for (let s = 0; s < suffix; s++) {
+    const oldIdx = oldLines.length - suffix + s;
+    const newIdx = newLines.length - suffix + s;
+    rows.push({
+      type: 'context',
+      oldLineNum: oldIdx + 1,
+      newLineNum: newIdx + 1,
+      oldText: oldLines[oldIdx],
+      newText: newLines[newIdx],
+    });
+  }
+
+  return { rows, addedCount, removedCount };
 }

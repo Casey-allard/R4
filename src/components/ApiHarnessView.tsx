@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Loader2, Play, RefreshCw, Trash2 } from 'lucide-react';
-import { BrowserEndpointState, HarnessTarget } from './CursorChatPanel';
+import { Check, Copy, Loader2, Play, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { EndpointProfile } from '../engine/chatRuntimeLogic';
+import { HarnessTarget } from './CursorChatPanel';
 
 interface HarnessHealth {
   ok: boolean;
@@ -15,11 +16,12 @@ interface HarnessHealth {
 interface ApiHarnessViewProps {
   onTraceRecorded?: () => void;
   loadedModelId?: string | null;
-  browserEndpoint: BrowserEndpointState;
-  onChangeBrowserEndpointUrl: (url: string) => void;
-  onDiscoverBrowserEndpoint: (urlOverride?: string) => void;
-  onClearBrowserEndpoint: () => void;
-  isDiscoveringEndpoint: boolean;
+  endpointProfiles: readonly EndpointProfile[];
+  onAddEndpointProfile: (name: string, baseUrl: string) => Promise<void>;
+  onRemoveEndpointProfile: (id: string) => void;
+  onDiscoverEndpointProfile: (id: string) => Promise<void>;
+  onDiscoverAllEndpoints: () => Promise<void>;
+  discoveringEndpointId: string | null;
   harnessTarget: HarnessTarget;
   onSelectEndpointModel: (target: HarnessTarget) => void;
 }
@@ -42,20 +44,29 @@ const ENDPOINTS = [
   },
 ] as const;
 
+const QUICK_ENDPOINT_PRESETS = [
+  { name: 'Local Ollama', url: 'http://localhost:11434/v1' },
+  { name: 'LM Studio', url: 'http://localhost:1234/v1' },
+  { name: 'Local vLLM', url: 'http://localhost:8000/v1' },
+] as const;
+
 export function ApiHarnessView({
   onTraceRecorded,
   loadedModelId,
-  browserEndpoint,
-  onChangeBrowserEndpointUrl,
-  onDiscoverBrowserEndpoint,
-  onClearBrowserEndpoint,
-  isDiscoveringEndpoint,
+  endpointProfiles,
+  onAddEndpointProfile,
+  onRemoveEndpointProfile,
+  onDiscoverEndpointProfile,
+  onDiscoverAllEndpoints,
+  discoveringEndpointId,
   harnessTarget,
   onSelectEndpointModel,
 }: ApiHarnessViewProps) {
   const [health, setHealth] = useState<HarnessHealth | null>(null);
   const [snippetTab, setSnippetTab] = useState<'curl' | 'typescript' | 'python'>('curl');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [newProfileName, setNewProfileName] = useState('');
+  const [newProfileUrl, setNewProfileUrl] = useState('');
   const [testPrompt, setTestPrompt] = useState(
     'Explain how 4D radial-preserving Hopf fibration prevents state aliasing.'
   );
@@ -93,6 +104,15 @@ export function ApiHarnessView({
     navigator.clipboard?.writeText(text).catch(() => {});
     setCopiedKey(key);
     setTimeout(() => setCopiedKey(null), 1600);
+  };
+
+  const handleAddProfileSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUrl = newProfileUrl.trim();
+    if (!cleanUrl) return;
+    await onAddEndpointProfile(newProfileName.trim(), cleanUrl);
+    setNewProfileName('');
+    setNewProfileUrl('');
   };
 
   const snippets: Record<'curl' | 'typescript' | 'python', string> = {
@@ -179,6 +199,8 @@ print(resp.choices[0].message.content)`,
     }
   };
 
+  const totalDiscoveredModels = endpointProfiles.reduce((acc, p) => acc + p.models.length, 0);
+
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-[#0B0C10] px-6 py-8 md:px-10">
       <div className="mx-auto max-w-4xl space-y-10">
@@ -187,7 +209,7 @@ print(resp.choices[0].message.content)`,
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-white">API Harness</h1>
             <p className="mt-1 text-sm text-[#8B92A0]">
-              Free, zero-auth OpenAI-compatible gateway automatically hosting your loaded UOR-R4 model and canonical audit traces.
+              Free, zero-auth OpenAI-compatible gateway automatically hosting your loaded UOR-R4 model, plus saved local browser endpoints.
             </p>
           </div>
           <button
@@ -225,107 +247,193 @@ print(resp.choices[0].message.content)`,
             </div>
           </div>
           <div className="px-4 py-3.5">
-            <div className="text-xs text-[#8B92A0]">Response Audit Headers</div>
-            <div className="mt-1 font-mono text-sm font-semibold text-[#7AA8FF]">
-              X-UOR-Root-Kappa
+            <div className="text-xs text-[#8B92A0]">Saved Endpoint Models</div>
+            <div className="mt-1 font-mono text-sm font-semibold tabular-nums text-[#7AA8FF]">
+              {totalDiscoveredModels} ready
             </div>
             <div className="mt-0.5 text-[11px] text-[#6D7483]">
-              Attached to every completion &amp; SSE stream
+              {endpointProfiles.length} saved local profile{endpointProfiles.length === 1 ? '' : 's'}
             </div>
           </div>
         </div>
 
-        {/* Browser-Local Keyless Endpoint (Saved only in the user's browser cache) */}
-        <section className="space-y-3">
-          <div>
-            <h2 className="text-sm font-semibold text-white">Local Browser Endpoint (No Server)</h2>
-            <p className="mt-0.5 text-xs text-[#8B92A0]">
-              Connect directly from your browser to any keyless OpenAI-compatible endpoint (Ollama, LM Studio, vLLM, or another UOR-R4 node). Stored only in your browser cache — never sent to any server.
-            </p>
+        {/* Multi-Endpoint Profiles (Stored Strictly in Local Browser Storage) */}
+        <section data-testid="endpoint-profiles-section" className="space-y-3">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-white">Saved Endpoint Profiles</h2>
+              <p className="mt-0.5 text-xs text-[#8B92A0]">
+                Connect directly from your browser to keyless OpenAI-compatible servers (Ollama, LM Studio, vLLM, or your RTX 4090 box). Stored only in browser localStorage—reachable models appear automatically in the chat model menu.
+              </p>
+            </div>
+            {endpointProfiles.length > 1 && (
+              <button
+                type="button"
+                onClick={() => void onDiscoverAllEndpoints()}
+                disabled={discoveringEndpointId !== null}
+                className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#283144] bg-[#151A26] px-2.5 py-1.5 text-xs font-medium text-[#D2D7E0] whitespace-nowrap transition-colors hover:border-[#4F8BFF]/60 hover:text-white disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${discoveringEndpointId === 'all' ? 'animate-spin' : ''}`}
+                />
+                <span>Pull All</span>
+              </button>
+            )}
           </div>
 
-          <div className="space-y-3 rounded-lg border border-[#1E222D] bg-[#101219] p-4">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-white">OpenAI-Compatible Local URL</span>
-              <span
-                className={`font-mono text-[11px] ${
-                  browserEndpoint.discovered ? 'text-[#4ADE80]' : 'text-[#8B92A0]'
-                }`}
-              >
-                {browserEndpoint.discovered
-                  ? `${browserEndpoint.models.length} models discovered`
-                  : 'Browser localStorage only'}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
+          {/* Add New Endpoint Form */}
+          <form
+            onSubmit={handleAddProfileSubmit}
+            className="space-y-2.5 rounded-lg border border-[#1E222D] bg-[#101219] p-4"
+          >
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={newProfileName}
+                onChange={(e) => setNewProfileName(e.target.value)}
+                aria-label="Endpoint profile name"
+                placeholder="Label (e.g. RTX 4090 vLLM)"
+                className="w-full rounded-md border border-[#232836] bg-[#0B0D12] px-3 py-1.5 text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none sm:w-44"
+              />
               <input
                 type="url"
-                value={browserEndpoint.baseUrl}
-                onChange={(e) => onChangeBrowserEndpointUrl(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    onDiscoverBrowserEndpoint(browserEndpoint.baseUrl);
-                  }
-                }}
+                value={newProfileUrl}
+                onChange={(e) => setNewProfileUrl(e.target.value)}
                 aria-label="Local OpenAI-compatible Base URL"
                 placeholder="http://localhost:11434/v1"
                 className="min-w-0 flex-1 rounded-md border border-[#232836] bg-[#0B0D12] px-3 py-1.5 font-mono text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
               />
               <button
-                type="button"
-                onClick={() => onDiscoverBrowserEndpoint(browserEndpoint.baseUrl)}
-                disabled={isDiscoveringEndpoint || !browserEndpoint.baseUrl.trim()}
-                className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#283144] bg-[#151A26] px-3 py-1.5 text-xs font-medium text-[#D2D7E0] whitespace-nowrap transition-colors hover:border-[#4F8BFF]/60 hover:text-white disabled:opacity-50"
+                type="submit"
+                data-testid="add-endpoint-btn"
+                disabled={!newProfileUrl.trim() || discoveringEndpointId !== null}
+                className="flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-[#4F8BFF] px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#3B7AF5] disabled:opacity-45"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${isDiscoveringEndpoint ? 'animate-spin' : ''}`} />
-                <span>Pull Models</span>
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add &amp; Pull</span>
               </button>
-              {browserEndpoint.baseUrl.trim() && (
-                <button
-                  type="button"
-                  onClick={onClearBrowserEndpoint}
-                  className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#283144] bg-[#151A26] px-2.5 py-1.5 text-xs text-[#9BA2B0] whitespace-nowrap transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Clear</span>
-                </button>
-              )}
             </div>
 
-            {browserEndpoint.error && (
-              <div className="font-mono text-[11px] text-[#F59E0B]">{browserEndpoint.error}</div>
-            )}
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#7A8499]">
+              <span>Quick fill:</span>
+              {QUICK_ENDPOINT_PRESETS.map((preset) => (
+                <button
+                  key={preset.url}
+                  type="button"
+                  onClick={() => {
+                    setNewProfileName(preset.name);
+                    setNewProfileUrl(preset.url);
+                  }}
+                  className="font-mono text-[#93B8FF] transition-colors hover:text-white"
+                >
+                  {preset.name}
+                </button>
+              ))}
+            </div>
+          </form>
 
-            {browserEndpoint.models.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {browserEndpoint.models.map((m) => {
-                  const active =
-                    harnessTarget.kind === 'browser-endpoint' && harnessTarget.model === m;
-                  return (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => onSelectEndpointModel({ kind: 'browser-endpoint', model: m })}
-                      className={`rounded border px-2.5 py-1 font-mono text-[11px] transition-colors ${
-                        active
-                          ? 'border-[#4F8BFF] bg-[#1A253C] text-white'
-                          : 'border-[#232836] bg-[#141721] text-[#B4BAC6] hover:border-[#3A4766] hover:text-white'
-                      }`}
-                    >
-                      {m}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+          {/* Saved Profile List */}
+          {endpointProfiles.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-[#1E2330] bg-[#0D1016] px-4 py-5 text-center text-xs text-[#7A8499]">
+              No local endpoints saved yet. Add an Ollama, LM Studio, or vLLM base URL above to populate its models in chat.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {endpointProfiles.map((profile) => {
+                const isPulling =
+                  discoveringEndpointId === profile.id || discoveringEndpointId === 'all';
+                return (
+                  <div
+                    key={profile.id}
+                    data-testid="endpoint-profile-card"
+                    className="space-y-2.5 rounded-lg border border-[#1E222D] bg-[#101219] p-4"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-semibold text-white">{profile.name}</span>
+                          <span className="text-[#4B5468]">·</span>
+                          <span className="truncate font-mono text-[11px] text-[#8B92A0]">
+                            {profile.baseUrl}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] tabular-nums">
+                          {profile.discovered && profile.models.length > 0 ? (
+                            <span className="text-[#4ADE80]">
+                              {profile.models.length} model{profile.models.length === 1 ? '' : 's'} available
+                            </span>
+                          ) : (
+                            <span className="text-[#7A8499]">Not yet discovered</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void onDiscoverEndpointProfile(profile.id)}
+                          disabled={isPulling}
+                          className="flex items-center gap-1.5 rounded-md border border-[#283144] bg-[#151A26] px-2.5 py-1.5 text-xs font-medium text-[#D2D7E0] whitespace-nowrap transition-colors hover:border-[#4F8BFF]/60 hover:text-white disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3 w-3 ${isPulling ? 'animate-spin' : ''}`} />
+                          <span>Pull</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveEndpointProfile(profile.id)}
+                          aria-label={`Remove ${profile.name}`}
+                          className="flex items-center gap-1 rounded-md border border-[#283144] bg-[#151A26] px-2 py-1.5 text-xs text-[#9BA2B0] whitespace-nowrap transition-colors hover:border-[#5B262C] hover:text-[#FCA5A5]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {profile.error && (
+                      <div className="font-mono text-[11px] text-[#F59E0B]">{profile.error}</div>
+                    )}
+
+                    {profile.models.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-0.5">
+                        {profile.models.map((m) => {
+                          const active =
+                            harnessTarget.kind === 'browser-endpoint' &&
+                            harnessTarget.model === m &&
+                            (!harnessTarget.endpointId || harnessTarget.endpointId === profile.id);
+                          return (
+                            <button
+                              key={`${profile.id}:${m}`}
+                              type="button"
+                              onClick={() =>
+                                onSelectEndpointModel({
+                                  kind: 'browser-endpoint',
+                                  endpointId: profile.id,
+                                  baseUrl: profile.baseUrl,
+                                  model: m,
+                                })
+                              }
+                              className={`rounded border px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                                active
+                                  ? 'border-[#4F8BFF] bg-[#1A253C] text-white'
+                                  : 'border-[#232836] bg-[#141721] text-[#B4BAC6] hover:border-[#3A4766] hover:text-white'
+                              }`}
+                            >
+                              {m}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* Live Endpoint Directory */}
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-white">Endpoints</h2>
+          <h2 className="text-sm font-semibold text-white">Hosted Gateway Endpoints</h2>
           <div className="divide-y divide-[#1A1D26] rounded-lg border border-[#1E222D] bg-[#101219]">
             {ENDPOINTS.map((ep) => (
               <div

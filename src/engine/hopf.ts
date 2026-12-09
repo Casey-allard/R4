@@ -8,7 +8,7 @@
  * - Allows radial angles to stack and build hierarchical context on S^3 -> S^2 x S^1 without norm collapse.
  */
 
-import { Q30_SCALE } from './algebra';
+import { Q30_SCALE } from './algebra.ts';
 
 const Q30_BIG = 1n << 30n;
 const Q30_NUM = Q30_SCALE;

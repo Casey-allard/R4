@@ -8,9 +8,9 @@
  * - Unbounded Exact Addressed Clifford Object Store (honors Theorem 3.1 rank bound: zero crosstalk)
  */
 
-import { CL06, applyCl06Frame8D, orbitRootSnapN } from './algebra';
-import { CODEBOOK } from './codebook';
-import { HopfFiberPointQ30 } from './hopf';
+import { CL06, applyCl06Frame8D, orbitRootSnapN } from './algebra.ts';
+import { CODEBOOK } from './codebook.ts';
+import type { HopfFiberPointQ30 } from './hopf.ts';
 
 /**
  * Fast 32-bit SWAR popcount (pure integer bit ops).

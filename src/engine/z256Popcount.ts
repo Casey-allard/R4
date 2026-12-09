@@ -9,10 +9,10 @@
  * non-abelian holonomy transport, and integer Epanechnikov sparsemax).
  */
 
-import { CL06, Q30_SCALE } from './algebra';
-import { CODEBOOK } from './codebook';
-import { HopfFiberPointQ30 } from './hopf';
-import { integerSparsemaxQ15, popcount32, SPARSEMAX_UNIT } from './reads';
+import { CL06, Q30_SCALE } from './algebra.ts';
+import { CODEBOOK } from './codebook.ts';
+import type { HopfFiberPointQ30 } from './hopf.ts';
+import { integerSparsemaxQ15, popcount32, SPARSEMAX_UNIT } from './reads.ts';
 
 /**
  * 64-lane Ternary Bit-Plane representation over Z/256Z:

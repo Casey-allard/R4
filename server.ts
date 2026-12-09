@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { createServer as createViteServer } from 'vite';
 import { INITIAL_WORKSPACE_FILES } from './src/data/workspaceSeed.ts';
 import { UorR4D11Runtime } from './src/engine/d11Runtime.ts';
 import { SovereignUorR4Engine } from './src/engine/sovereignModel.ts';
@@ -1087,6 +1086,7 @@ async function startServer() {
   // --- Mount Vite Dev Middleware or Static Production Build ---
 
   if (!IS_PROD) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: {
         middlewareMode: true,

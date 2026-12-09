@@ -20,11 +20,11 @@
  *     real context-grounded tokens (zero canned templates).
  */
 
-import { CL06, GROUP_FRAMES, ORBIT_ROOTS, applyCl06Frame8D } from './algebra';
-import { PrimeZetaCodebook, UorTokenizer, VOCAB_SIZE } from './codebook';
-import { HopfRadialStack, UnitS3Q30, hopfFiberProjectQ30 } from './hopf';
-import { SPARSEMAX_UNIT, integerSparsemaxQ15 } from './reads';
-import { IntegerTernaryCore, TERNARY_HIDDEN, TERNARY_WIDTH } from './ternaryCore';
+import { CL06, GROUP_FRAMES, ORBIT_ROOTS, applyCl06Frame8D } from './algebra.ts';
+import { type PrimeZetaCodebook, UorTokenizer, VOCAB_SIZE } from './codebook.ts';
+import { HopfRadialStack, type UnitS3Q30, hopfFiberProjectQ30 } from './hopf.ts';
+import { SPARSEMAX_UNIT, integerSparsemaxQ15 } from './reads.ts';
+import { IntegerTernaryCore, TERNARY_HIDDEN, TERNARY_WIDTH } from './ternaryCore.ts';
 
 export const Q15_ONE = 32768;
 export const Q12_ONE = 4096;

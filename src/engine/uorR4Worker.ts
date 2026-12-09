@@ -197,6 +197,8 @@ async function clearIndexedDbModel(): Promise<void> {
 let activeModel: ConvertedUorR4Model | null = null;
 let activeCheckpoint: ConvertedUorR4Checkpoint | null = null;
 let abortGeneration = false;
+let abortPrewarm = false;
+let prewarmPromise: Promise<void> | null = null;
 let convertAbortController: AbortController | null = null;
 
 function post(msg: Record<string, unknown>, transfer?: Transferable[]) {
@@ -372,6 +374,8 @@ self.onmessage = async (event: MessageEvent) => {
     }
 
     if (data.type === 'clear-offline') {
+      abortPrewarm = true;
+      if (prewarmPromise) await prewarmPromise.catch(() => {});
       await clearIndexedDbModel();
       activeModel?.dispose();
       activeModel = null;
@@ -382,6 +386,8 @@ self.onmessage = async (event: MessageEvent) => {
     }
 
     if (data.type === 'reset-conversation') {
+      abortPrewarm = true;
+      if (prewarmPromise) await prewarmPromise.catch(() => {});
       activeModel?.resetConversation();
       post({ type: 'response', reqId, ok: true });
       return;
@@ -389,7 +395,41 @@ self.onmessage = async (event: MessageEvent) => {
 
     if (data.type === 'abort') {
       abortGeneration = true;
+      abortPrewarm = true;
       convertAbortController?.abort();
+      return;
+    }
+
+    if (data.type === 'prewarm') {
+      if (!activeModel) {
+        post({ type: 'response', reqId, ok: true, prewarmedTokens: 0, totalTokens: 0, skipped: true });
+        return;
+      }
+      abortPrewarm = true;
+      if (prewarmPromise) await prewarmPromise.catch(() => {});
+      abortPrewarm = false;
+      const systemPrompt = String(data.systemPrompt ?? '');
+      const useEpanechnikovSparsemax = Boolean(data.useEpanechnikovSparsemax ?? true);
+      const preserve4DHopfFiber = Boolean(data.preserve4DHopfFiber ?? true);
+      let summary = { prewarmedTokens: 0, totalTokens: 0, elapsedMs: 0, aborted: false };
+      const run = activeModel
+        .prewarmSystemPromptAsync(systemPrompt, {
+          useEpanechnikovSparsemax,
+          preserve4DHopfFiber,
+          shouldAbort: () => abortPrewarm,
+          onProgress: (done, total) => {
+            post({ type: 'prewarm-progress', reqId, done, total });
+          },
+        })
+        .then((res) => {
+          summary = res;
+        })
+        .finally(() => {
+          if (prewarmPromise === run) prewarmPromise = null;
+        });
+      prewarmPromise = run;
+      await run;
+      post({ type: 'response', reqId, ok: true, ...summary });
       return;
     }
 
@@ -398,10 +438,16 @@ self.onmessage = async (event: MessageEvent) => {
         post({ type: 'response', reqId, ok: false, error: 'No converted UOR-R4 model loaded yet.' });
         return;
       }
+      // Immediately pause any in-flight background pre-warm while keeping already-warmed prefix!
+      abortPrewarm = true;
+      if (prewarmPromise) {
+        await prewarmPromise.catch(() => {});
+      }
       abortGeneration = false;
       const messages = data.messages as ChatTurnMessage[];
       const maxNewTokens = Number(data.maxNewTokens ?? 1024);
-      const temperature = Number(data.temperature ?? 0.45);
+      const temperature = Number(data.temperature ?? 0.35);
+      const topP = Number(data.topP ?? 0.9);
       const useEpanechnikovSparsemax = Boolean(data.useEpanechnikovSparsemax ?? true);
       const preserve4DHopfFiber = Boolean(data.preserve4DHopfFiber ?? true);
       const useSpeculativeD11 =
@@ -411,7 +457,7 @@ self.onmessage = async (event: MessageEvent) => {
         maxNewTokens,
         temperature,
         topK: 40,
-        topP: 0.9,
+        topP,
         repetitionPenalty: 1.18,
         frequencyPenalty: 0.22,
         useEpanechnikovSparsemax,

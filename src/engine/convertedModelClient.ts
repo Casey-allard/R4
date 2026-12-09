@@ -202,11 +202,40 @@ export class ConvertedUorR4Client {
     }
   }
 
+  async prewarmSystemPrompt(
+    systemPrompt: string,
+    options?: {
+      useEpanechnikovSparsemax?: boolean;
+      preserve4DHopfFiber?: boolean;
+    }
+  ): Promise<{ prewarmedTokens: number; totalTokens: number; elapsedMs: number; aborted: boolean }> {
+    if (!this.worker || !this.latestStatus.loaded) {
+      return { prewarmedTokens: 0, totalTokens: 0, elapsedMs: 0, aborted: false };
+    }
+    try {
+      const res = await this.sendRequest({
+        type: 'prewarm',
+        systemPrompt,
+        useEpanechnikovSparsemax: options?.useEpanechnikovSparsemax ?? true,
+        preserve4DHopfFiber: options?.preserve4DHopfFiber ?? true,
+      });
+      return {
+        prewarmedTokens: Number(res.prewarmedTokens ?? 0),
+        totalTokens: Number(res.totalTokens ?? 0),
+        elapsedMs: Number(res.elapsedMs ?? 0),
+        aborted: Boolean(res.aborted),
+      };
+    } catch {
+      return { prewarmedTokens: 0, totalTokens: 0, elapsedMs: 0, aborted: true };
+    }
+  }
+
   async generateChat(
     messages: readonly ChatTurnMessage[],
     options: {
       maxNewTokens?: number;
       temperature?: number;
+      topP?: number;
       useEpanechnikovSparsemax?: boolean;
       preserve4DHopfFiber?: boolean;
       useSpeculativeD11?: boolean;
@@ -219,7 +248,8 @@ export class ConvertedUorR4Client {
         type: 'generate',
         messages,
         maxNewTokens: options.maxNewTokens ?? 1024,
-        temperature: options.temperature ?? 0.2,
+        temperature: options.temperature ?? 0.35,
+        topP: options.topP ?? 0.9,
         useEpanechnikovSparsemax: options.useEpanechnikovSparsemax ?? true,
         preserve4DHopfFiber: options.preserve4DHopfFiber ?? true,
         useSpeculativeD11: options.useSpeculativeD11,

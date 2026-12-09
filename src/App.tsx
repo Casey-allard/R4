@@ -48,18 +48,27 @@ import {
   parseOpenAiToolCalls,
 } from './engine/agentToolHarness';
 import {
+  EndpointProfile,
+  GenerationSettings,
   MaxOutputTokensSetting,
+  SlashCommandName,
+  createEndpointProfile,
+  formatConversationAsMarkdown,
   isPrematureAckOnly,
+  loadEndpointProfiles,
+  loadGenerationSettings,
   loadMaxOutputTokensSetting,
   resolveEndpointMaxTokens,
   resolveLocalMaxNewTokens,
+  saveEndpointProfiles,
+  saveGenerationSettings,
   saveMaxOutputTokensSetting,
 } from './engine/chatRuntimeLogic';
 import { Living4DManifoldBackdrop } from './components/Living4DManifoldBackdrop';
 import { CursorExplorer } from './components/CursorExplorer';
 import { CursorEditor } from './components/CursorEditor';
+import { WorkspaceTerminalDrawer } from './components/WorkspaceTerminalDrawer';
 import {
-  BrowserEndpointState,
   ChatMessage,
   CursorChatPanel,
   HarnessTarget,
@@ -88,12 +97,6 @@ const STORAGE_ARTIFACTS_KEY = 'uor_r4_antigravity_artifacts_v1';
 const LEGACY_PROVIDER_URLS_KEY = 'uor_r4_provider_base_urls_v1';
 const STORAGE_BROWSER_ENDPOINT_KEY = 'uor_r4_browser_endpoint_v2';
 const GLOBAL_SOVEREIGN_ENGINE = new SovereignUorR4Engine(GLOBAL_UOR_RUNTIME);
-
-const EMPTY_BROWSER_ENDPOINT: BrowserEndpointState = {
-  baseUrl: '',
-  models: [],
-  discovered: false,
-};
 
 function normalizeBrowserEndpointUrl(rawBase: string, suffix: '/models' | '/chat/completions'): string {
   const cleaned = rawBase.trim().replace(/\/+$/, '');
@@ -132,26 +135,37 @@ function extractEndpointModelIds(payload: unknown): string[] {
   return ids.slice(0, 48);
 }
 
-function loadSavedBrowserEndpoint(): BrowserEndpointState {
+function loadInitialEndpointProfiles(): EndpointProfile[] {
+  const existing = loadEndpointProfiles();
+  if (existing.length > 0) return existing;
   try {
     window.localStorage.removeItem(LEGACY_PROVIDER_URLS_KEY);
     const raw = window.localStorage.getItem(STORAGE_BROWSER_ENDPOINT_KEY);
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<BrowserEndpointState>;
-      const baseUrl = typeof parsed.baseUrl === 'string' ? parsed.baseUrl : '';
-      const models = Array.isArray(parsed.models)
-        ? parsed.models.filter((m): m is string => typeof m === 'string')
-        : [];
-      return {
-        baseUrl,
-        models,
-        discovered: Boolean(parsed.discovered && models.length > 0),
+      const parsed = JSON.parse(raw) as {
+        baseUrl?: string;
+        models?: unknown[];
+        discovered?: boolean;
       };
+      if (typeof parsed.baseUrl === 'string' && parsed.baseUrl.trim()) {
+        const models = Array.isArray(parsed.models)
+          ? parsed.models.filter((m): m is string => typeof m === 'string')
+          : [];
+        const migrated = createEndpointProfile('', parsed.baseUrl);
+        const profile: EndpointProfile = {
+          ...migrated,
+          models,
+          discovered: Boolean(parsed.discovered && models.length > 0),
+        };
+        saveEndpointProfiles([profile]);
+        window.localStorage.removeItem(STORAGE_BROWSER_ENDPOINT_KEY);
+        return [profile];
+      }
     }
   } catch {
     // Ignore storage error
   }
-  return { ...EMPTY_BROWSER_ENDPOINT };
+  return [];
 }
 
 function nowTimeLabel(): string {
@@ -212,6 +226,8 @@ export default function App() {
   const [files, setFiles] = useState<WorkspaceFile[]>(() =>
     INITIAL_WORKSPACE_FILES.map((f) => ({ ...f }))
   );
+  const filesRef = useRef<WorkspaceFile[]>(files);
+  filesRef.current = files;
   const [openPaths, setOpenPaths] = useState<string[]>([
     'src/engine/hopf_s3_q30.ts',
     'src/engine/d11_integer_serve.ts',
@@ -243,10 +259,14 @@ export default function App() {
   const approvalResolverRef = useRef<((approved: boolean) => void) | null>(null);
 
   const [harnessTarget, setHarnessTarget] = useState<HarnessTarget>({ kind: 'hopf-local' });
-  const [browserEndpoint, setBrowserEndpoint] = useState<BrowserEndpointState>(() =>
-    loadSavedBrowserEndpoint()
+  const [endpointProfiles, setEndpointProfiles] = useState<EndpointProfile[]>(() =>
+    loadInitialEndpointProfiles()
   );
-  const [isDiscoveringEndpoint, setIsDiscoveringEndpoint] = useState<boolean>(false);
+  const endpointProfilesRef = useRef<EndpointProfile[]>(endpointProfiles);
+  endpointProfilesRef.current = endpointProfiles;
+  const [discoveringEndpointId, setDiscoveringEndpointId] = useState<string | null>(null);
+  const [fileSnapshots, setFileSnapshots] = useState<Record<string, string[]>>({});
+  const [showTerminal, setShowTerminal] = useState<boolean>(false);
 
   const [convertedStatus, setConvertedStatus] = useState<ConvertedModelStatus>(() =>
     GLOBAL_CONVERTED_MODEL_CLIENT.getStatus()
@@ -259,10 +279,18 @@ export default function App() {
   const [maxOutputTokens, setMaxOutputTokens] = useState<MaxOutputTokensSetting>(() =>
     loadMaxOutputTokensSetting()
   );
+  const [generationSettings, setGenerationSettings] = useState<GenerationSettings>(() =>
+    loadGenerationSettings()
+  );
 
   const handleChangeMaxOutputTokens = useCallback((next: MaxOutputTokensSetting) => {
     setMaxOutputTokens(next);
     saveMaxOutputTokensSetting(next);
+  }, []);
+
+  const handleChangeGenerationSettings = useCallback((next: GenerationSettings) => {
+    setGenerationSettings(next);
+    saveGenerationSettings(next);
   }, []);
 
   const initialSessionsRef = useRef<StoredAgentSession[] | null>(null);
@@ -310,58 +338,14 @@ export default function App() {
     }).catch(() => {});
   }, []);
 
-  const persistBrowserEndpoint = useCallback((next: BrowserEndpointState) => {
-    try {
-      if (!next.baseUrl.trim() && next.models.length === 0) {
-        window.localStorage.removeItem(STORAGE_BROWSER_ENDPOINT_KEY);
-      } else {
-        window.localStorage.setItem(
-          STORAGE_BROWSER_ENDPOINT_KEY,
-          JSON.stringify({
-            baseUrl: next.baseUrl,
-            models: next.models,
-            discovered: next.discovered,
-          })
-        );
-      }
-    } catch {
-      // Ignore storage error
-    }
-  }, []);
-
-  const handleChangeBrowserEndpointUrl = useCallback(
-    (url: string) => {
-      setBrowserEndpoint((prev) => {
-        const next: BrowserEndpointState = { ...prev, baseUrl: url, error: undefined };
-        persistBrowserEndpoint(next);
-        return next;
-      });
-    },
-    [persistBrowserEndpoint]
-  );
-
-  const handleClearBrowserEndpoint = useCallback(() => {
-    setBrowserEndpoint({ ...EMPTY_BROWSER_ENDPOINT });
-    setHarnessTarget((prev) =>
-      prev.kind === 'browser-endpoint'
-        ? { kind: convertedStatus.loaded ? 'converted-local' : 'hopf-local' }
-        : prev
-    );
-    try {
-      window.localStorage.removeItem(STORAGE_BROWSER_ENDPOINT_KEY);
-      window.localStorage.removeItem(LEGACY_PROVIDER_URLS_KEY);
-    } catch {
-      // Ignore
-    }
-  }, [convertedStatus.loaded]);
-
-  const handleDiscoverBrowserEndpoint = useCallback(
-    async (urlOverride?: string) => {
-      const targetUrl = (urlOverride ?? browserEndpoint.baseUrl).trim();
-      if (!targetUrl) return;
-      setIsDiscoveringEndpoint(true);
+  const discoverEndpointProfileById = useCallback(
+    async (id: string, snapshotOverride?: readonly EndpointProfile[]) => {
+      const sourceList = snapshotOverride ?? endpointProfilesRef.current;
+      const target = sourceList.find((p) => p.id === id);
+      if (!target || !target.baseUrl.trim()) return;
+      setDiscoveringEndpointId(id);
       try {
-        const modelsUrl = normalizeBrowserEndpointUrl(targetUrl, '/models');
+        const modelsUrl = normalizeBrowserEndpointUrl(target.baseUrl, '/models');
         const res = await fetch(modelsUrl, {
           method: 'GET',
           signal: AbortSignal.timeout(10000),
@@ -374,30 +358,99 @@ export default function App() {
         if (models.length === 0) {
           throw new Error(`No models returned from ${modelsUrl}`);
         }
-        const next: BrowserEndpointState = {
-          baseUrl: targetUrl,
-          models,
-          discovered: true,
-        };
-        setBrowserEndpoint(next);
-        persistBrowserEndpoint(next);
+        setEndpointProfiles((prev) => {
+          const next = prev.map((p) =>
+            p.id === id
+              ? {
+                  ...p,
+                  models,
+                  discovered: true,
+                  lastError: undefined,
+                  lastCheckedAt: nowTimeLabel(),
+                }
+              : p
+          );
+          saveEndpointProfiles(next);
+          return next;
+        });
       } catch (err) {
         const message =
           err instanceof Error
             ? err.message
             : 'Could not reach endpoint directly from browser (check URL and CORS).';
-        setBrowserEndpoint((prev) => ({
-          ...prev,
-          baseUrl: targetUrl,
-          discovered: false,
-          error: message,
-        }));
+        setEndpointProfiles((prev) => {
+          const next = prev.map((p) =>
+            p.id === id
+              ? {
+                  ...p,
+                  discovered: false,
+                  lastError: message,
+                  lastCheckedAt: nowTimeLabel(),
+                }
+              : p
+          );
+          saveEndpointProfiles(next);
+          return next;
+        });
       } finally {
-        setIsDiscoveringEndpoint(false);
+        setDiscoveringEndpointId((curr) => (curr === id ? null : curr));
       }
     },
-    [browserEndpoint.baseUrl, persistBrowserEndpoint]
+    []
   );
+
+  const handleAddEndpointProfile = useCallback(
+    async (name: string, baseUrl: string) => {
+      const created = createEndpointProfile(name, baseUrl);
+      if (!created.baseUrl) return;
+      const existing = endpointProfilesRef.current.find((p) => p.baseUrl === created.baseUrl);
+      const targetId = existing ? existing.id : created.id;
+      const nextList = existing
+        ? endpointProfilesRef.current.map((p) =>
+            p.id === existing.id
+              ? { ...p, name: created.name || p.name, lastError: undefined }
+              : p
+          )
+        : [created, ...endpointProfilesRef.current];
+      endpointProfilesRef.current = nextList;
+      setEndpointProfiles(nextList);
+      saveEndpointProfiles(nextList);
+      await discoverEndpointProfileById(targetId, nextList);
+    },
+    [discoverEndpointProfileById]
+  );
+
+  const handleRemoveEndpointProfile = useCallback(
+    (id: string) => {
+      const removed = endpointProfilesRef.current.find((p) => p.id === id);
+      const nextList = endpointProfilesRef.current.filter((p) => p.id !== id);
+      endpointProfilesRef.current = nextList;
+      setEndpointProfiles(nextList);
+      saveEndpointProfiles(nextList);
+      if (removed) {
+        setHarnessTarget((prev) =>
+          prev.kind === 'browser-endpoint' &&
+          (prev.endpointId === id || prev.baseUrl === removed.baseUrl)
+            ? { kind: convertedStatus.loaded ? 'converted-local' : 'hopf-local' }
+            : prev
+        );
+      }
+    },
+    [convertedStatus.loaded]
+  );
+
+  const handleDiscoverAllEndpoints = useCallback(async () => {
+    const list = [...endpointProfilesRef.current];
+    if (list.length === 0) return;
+    setDiscoveringEndpointId('all');
+    try {
+      for (const profile of list) {
+        await discoverEndpointProfileById(profile.id, endpointProfilesRef.current);
+      }
+    } finally {
+      setDiscoveringEndpointId(null);
+    }
+  }, [discoverEndpointProfileById]);
 
   // Bootstrap workspace files and initial 4D Hopf state
   useEffect(() => {
@@ -484,7 +537,8 @@ export default function App() {
           jobId = payload.jobId;
           const result = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(payload.messages, {
             maxNewTokens: payload.maxTokens ?? resolveLocalMaxNewTokens(maxOutputTokens, 2048),
-            temperature: 0.45,
+            temperature: generationSettings.temperature,
+            topP: generationSettings.topP,
             useEpanechnikovSparsemax: useSparsemax,
             preserve4DHopfFiber: preserve4DFiber,
             useSpeculativeD11,
@@ -542,10 +596,53 @@ export default function App() {
     convertedStatus.loaded,
     convertedStatus.config,
     convertedStatus.backend,
+    generationSettings.temperature,
+    generationSettings.topP,
     maxOutputTokens,
     preserve4DFiber,
     useSparsemax,
     useSpeculativeD11,
+  ]);
+
+  // Quietly pre-warm the local .uor-r4 model's KV cache with the static system prompt while idle
+  useEffect(() => {
+    if (!convertedStatus.loaded || !convertedStatus.config || isGenerating) return;
+    const cfg = convertedStatus.config;
+    const backendId = convertedStatus.backend ?? 'wasm-popcnt-4x';
+    const customBlock = generationSettings.customInstructions.trim()
+      ? `\n\nCustom user instructions:\n${generationSettings.customInstructions.trim()}`
+      : '';
+    const staticSystemPrompt =
+      buildConvertedAgentSystemPrompt({
+        modelId: cfg.modelId,
+        backend: backendId,
+        mode: chatMode,
+        allowOnlineTools,
+        enabledTools,
+        activeFile: null,
+        filePaths: files.map((f) => f.path),
+      }) + customBlock;
+
+    const timer = window.setTimeout(() => {
+      GLOBAL_CONVERTED_MODEL_CLIENT.prewarmSystemPrompt(staticSystemPrompt, {
+        useEpanechnikovSparsemax: useSparsemax,
+        preserve4DHopfFiber: preserve4DFiber,
+      }).catch(() => {});
+    }, 350);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    allowOnlineTools,
+    chatMode,
+    convertedStatus.backend,
+    convertedStatus.config,
+    convertedStatus.loaded,
+    enabledTools,
+    files,
+    generationSettings.customInstructions,
+    isGenerating,
+    preserve4DFiber,
+    useSparsemax,
   ]);
 
   // Global Cmd+K (Command Palette) & Cmd+, (Antigravity Settings) shortcuts
@@ -701,11 +798,47 @@ export default function App() {
     [files, handleSelectFile, manifold.uorAddress, syncFileToLinuxWorkspace]
   );
 
+  const refreshWorkspaceFiles = useCallback(async () => {
+    try {
+      const wsRes = await fetch('/api/workspace/files');
+      if (!wsRes.ok) return;
+      const data = (await wsRes.json()) as { files?: WorkspaceFile[] };
+      if (Array.isArray(data.files) && data.files.length > 0) {
+        setFiles(data.files);
+        GLOBAL_UOR_RUNTIME.indexWorkspace(data.files);
+        setCliffordVersion((v) => v + 1);
+      }
+    } catch {
+      // Offline fallback
+    }
+  }, []);
+
   const handleChangeFileContent = useCallback(
-    (path: string, newContent: string) => {
+    (
+      path: string,
+      newContent: string,
+      opts?: { forceSnapshot?: boolean; skipSnapshot?: boolean }
+    ) => {
+      const currentExisting = filesRef.current.find((f) => f.path === path);
+      if (currentExisting && currentExisting.content !== newContent && !opts?.skipSnapshot) {
+        const priorContent = currentExisting.content;
+        setFileSnapshots((snaps) => {
+          const stack = snaps[path] ?? [];
+          if (!opts?.forceSnapshot && stack.length > 0) {
+            return snaps;
+          }
+          if (stack[stack.length - 1] === priorContent) {
+            return snaps;
+          }
+          return {
+            ...snaps,
+            [path]: [...stack.slice(-11), priorContent],
+          };
+        });
+      }
       setFiles((prev) => {
-        const exists = prev.some((f) => f.path === path);
-        const next = exists
+        const existing = prev.find((f) => f.path === path);
+        const next = existing
           ? prev.map((f) => (f.path === path ? { ...f, content: newContent, modified: true } : f))
           : [
               ...prev,
@@ -722,6 +855,7 @@ export default function App() {
                 modified: true,
               } as WorkspaceFile,
             ];
+        filesRef.current = next;
         GLOBAL_UOR_RUNTIME.indexWorkspace(next);
         return next;
       });
@@ -729,6 +863,34 @@ export default function App() {
       setCliffordVersion((v) => v + 1);
     },
     [syncFileToLinuxWorkspace]
+  );
+
+  const handleUndoFileEdit = useCallback(
+    (path: string) => {
+      const stack = fileSnapshots[path];
+      if (!stack || stack.length === 0) return;
+      const restored = stack[stack.length - 1];
+      setFileSnapshots((prev) => {
+        const current = prev[path] ?? [];
+        const remaining = current.slice(0, -1);
+        if (remaining.length === 0) {
+          const next = { ...prev };
+          delete next[path];
+          return next;
+        }
+        return { ...prev, [path]: remaining };
+      });
+      setFiles((prev) => {
+        const next = prev.map((f) =>
+          f.path === path ? { ...f, content: restored, modified: false } : f
+        );
+        GLOBAL_UOR_RUNTIME.indexWorkspace(next);
+        return next;
+      });
+      syncFileToLinuxWorkspace(path, restored);
+      setCliffordVersion((v) => v + 1);
+    },
+    [fileSnapshots, syncFileToLinuxWorkspace]
   );
 
   const handleToggleAttachFile = useCallback((path: string) => {
@@ -1160,7 +1322,7 @@ export default function App() {
           const nextFiles = workingFiles.map((f) =>
             f.path === targetPath ? { ...f, content: applied.nextContent, modified: true } : f
           );
-          handleChangeFileContent(targetPath, applied.nextContent);
+          handleChangeFileContent(targetPath, applied.nextContent, { forceSnapshot: true });
           const origLines = found.content.split('\n').length;
           const nextLines = applied.nextContent.split('\n').length;
           const edit: ProposedCodeEdit = {
@@ -1210,7 +1372,7 @@ export default function App() {
           const nextFiles = existing
             ? workingFiles.map((f) => (f.path === targetPath ? { ...f, content, modified: true } : f))
             : [...workingFiles, { path: targetPath, language, content, modified: true }];
-          handleChangeFileContent(targetPath, content);
+          handleChangeFileContent(targetPath, content, { forceSnapshot: true });
           const origLines = existing ? existing.content.split('\n').length : 0;
           const nextLines = content.split('\n').length;
           const edit: ProposedCodeEdit = {
@@ -1571,8 +1733,9 @@ export default function App() {
   // Path 1: Loaded Local .uor-r4 Model (Qwen2.5-1.5B or Gemma-4 E4B)
   // Path 2: Built-in 4D Hopf Local Agent with silent Linux sandbox & workspace tools
   const handleSendMessage = useCallback(
-    async (text: string, overrideMode?: ChatMode) => {
+    async (text: string, overrideMode?: ChatMode, historyBaseMessages?: ChatMessage[]) => {
       const effectiveMode = overrideMode ?? chatMode;
+      const priorHistory = historyBaseMessages ?? messages;
       const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       const turnStartMs = performance.now();
       const userMsgId = `u-${Date.now()}`;
@@ -1581,6 +1744,9 @@ export default function App() {
       const useConverted =
         harnessTarget.kind === 'converted-local' &&
         Boolean(convertedStatus.loaded && convertedStatus.config);
+      const customInstructionsBlock = generationSettings.customInstructions.trim()
+        ? `\n\nCustom user instructions:\n${generationSettings.customInstructions.trim()}`
+        : '';
 
       const userMsg: ChatMessage = {
         id: userMsgId,
@@ -1617,7 +1783,7 @@ export default function App() {
         timestamp: nowLabel,
       };
 
-      setMessages((prev) => [...prev, userMsg, placeholderAssistant]);
+      setMessages((prev) => [...(historyBaseMessages ?? prev), userMsg, placeholderAssistant]);
       setIsGenerating(true);
       setActiveStreamPhase('thinking');
       setLiveBackdropTokens([]);
@@ -1628,13 +1794,22 @@ export default function App() {
 
       const attached = files.filter((f) => attachedPaths.includes(f.path));
 
-      // Path 0: Direct browser fetch to user's local keyless OpenAI-compatible endpoint WITH full multi-round non-Google tool calling
+      // Path 0: Direct browser fetch to user's saved keyless OpenAI-compatible endpoint WITH full multi-round non-Google tool calling
       if (isBrowserEndpoint) {
         try {
-          if (!browserEndpoint.baseUrl.trim()) {
-            throw new Error('No local endpoint URL configured.');
+          const matchedProfile =
+            (harnessTarget.endpointId
+              ? endpointProfiles.find((p) => p.id === harnessTarget.endpointId)
+              : undefined) ??
+            (harnessTarget.baseUrl
+              ? endpointProfiles.find((p) => p.baseUrl === harnessTarget.baseUrl)
+              : undefined) ??
+            endpointProfiles.find((p) => p.models.includes(harnessTarget.model));
+          const resolvedBaseUrl = harnessTarget.baseUrl || matchedProfile?.baseUrl || '';
+          if (!resolvedBaseUrl.trim()) {
+            throw new Error('No local endpoint URL configured for this model.');
           }
-          const chatUrl = normalizeBrowserEndpointUrl(browserEndpoint.baseUrl, '/chat/completions');
+          const chatUrl = normalizeBrowserEndpointUrl(resolvedBaseUrl, '/chat/completions');
           const contextSnippet = attached
             .map((f) => `File: ${f.path}\n\`\`\`\n${f.content.slice(0, 1800)}\n\`\`\``)
             .join('\n\n');
@@ -1648,11 +1823,13 @@ export default function App() {
               enabledTools,
               activeFile: activeFile ? { path: activeFile.path, content: activeFile.content } : null,
               filePaths: files.map((f) => f.path),
-            }) + (contextSnippet ? `\n\nAttached workspace files:\n${contextSnippet}` : '');
+            }) +
+            customInstructionsBlock +
+            (contextSnippet ? `\n\nAttached workspace files:\n${contextSnippet}` : '');
 
           const endpointMessages: Array<Record<string, unknown>> = [
             { role: 'system', content: systemContent },
-            ...messages
+            ...priorHistory
               .filter((m) => !m.isError && m.content.trim().length > 0)
               .slice(-10)
               .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) })),
@@ -1687,6 +1864,8 @@ export default function App() {
                 messages: endpointMessages,
                 ...(!isFinalSynthesisRound && openAiTools.length > 0 ? { tools: openAiTools } : {}),
                 max_tokens: resolvedEndpointMaxTokens,
+                temperature: generationSettings.temperature,
+                top_p: generationSettings.topP,
               }),
               signal: AbortSignal.timeout(90000),
             });
@@ -1902,20 +2081,21 @@ export default function App() {
             effectiveMode === 'edit' ||
             attachedPaths.length > 0 ||
             /@\w|\.ts\b|\.rs\b|hopf_s3|workspace|active file|codebase|editor|refactor/i.test(text);
-          const systemPrompt = buildConvertedAgentSystemPrompt({
-            modelId: cfg.modelId,
-            backend: backendId,
-            mode: effectiveMode,
-            allowOnlineTools,
-            enabledTools,
-            activeFile:
-              wantsCodeContext && activeFile
-                ? { path: activeFile.path, content: activeFile.content }
-                : null,
-            filePaths: files.map((f) => f.path),
-          });
+          const systemPrompt =
+            buildConvertedAgentSystemPrompt({
+              modelId: cfg.modelId,
+              backend: backendId,
+              mode: effectiveMode,
+              allowOnlineTools,
+              enabledTools,
+              activeFile:
+                wantsCodeContext && activeFile
+                  ? { path: activeFile.path, content: activeFile.content }
+                  : null,
+              filePaths: files.map((f) => f.path),
+            }) + customInstructionsBlock;
 
-          const priorTurns: ChatTurnMessage[] = messages
+          const priorTurns: ChatTurnMessage[] = priorHistory
             .filter((m) => !m.isError && m.content.trim().length > 0)
             .slice(-6)
             .map((m) => ({ role: m.role, content: m.content.slice(0, 500) }));
@@ -1964,7 +2144,8 @@ export default function App() {
             let lastUiFlushAt = 0;
             const genResult = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(chatHistory, {
               maxNewTokens: resolvedLocalMaxTokens,
-              temperature: 0.45,
+              temperature: generationSettings.temperature,
+              topP: generationSettings.topP,
               useEpanechnikovSparsemax: useSparsemax,
               preserve4DHopfFiber: preserve4DFiber,
               useSpeculativeD11,
@@ -2492,15 +2673,18 @@ export default function App() {
       chatMode,
       convertedStatus,
       enabledTools,
+      endpointProfiles,
       executeAgentTool,
       files,
+      generationSettings.customInstructions,
+      generationSettings.temperature,
+      generationSettings.topP,
       harnessTarget,
       manifold.tokensPerSec,
       manifold.uorAddress,
       maxOutputTokens,
       messages,
       preserve4DFiber,
-      browserEndpoint.baseUrl,
       recordTraceToServer,
       syncFileToLinuxWorkspace,
       useSparsemax,
@@ -2508,9 +2692,101 @@ export default function App() {
     ]
   );
 
+  const handleEditMessage = useCallback(
+    (messageId: string, newText: string) => {
+      const idx = messages.findIndex((m) => m.id === messageId);
+      if (idx < 0 || isGenerating) return;
+      const prior = messages.slice(0, idx);
+      GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
+      void handleSendMessage(newText, undefined, prior);
+    },
+    [handleSendMessage, isGenerating, messages]
+  );
+
+  const handleRegenerateMessage = useCallback(
+    (messageId: string) => {
+      const idx = messages.findIndex((m) => m.id === messageId);
+      if (idx < 0 || isGenerating) return;
+      let userIdx = -1;
+      for (let i = idx - 1; i >= 0; i--) {
+        if (messages[i].role === 'user') {
+          userIdx = i;
+          break;
+        }
+      }
+      if (userIdx < 0) return;
+      const prior = messages.slice(0, userIdx);
+      const userTurn = messages[userIdx];
+      GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
+      void handleSendMessage(userTurn.content, userTurn.mode, prior);
+    },
+    [handleSendMessage, isGenerating, messages]
+  );
+
+  const handleExportConversation = useCallback(() => {
+    const activeSession = sessions.find((s) => s.id === activeSessionId);
+    const title = activeSession?.title || 'UOR-R4 Conversation';
+    const md = formatConversationAsMarkdown(
+      title,
+      messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+        timestamp: m.timestamp,
+        engineLabel: m.role === 'assistant' ? (m.engineLabel ?? activeModelLabel) : undefined,
+      }))
+    );
+    const slug = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40) || 'conversation';
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [activeModelLabel, activeSessionId, messages, sessions]);
+
+  const handleExecuteSlashCommand = useCallback(
+    (name: SlashCommandName, args: string) => {
+      if (name === 'clear') {
+        handleNewSession();
+        return;
+      }
+      if (name === 'export') {
+        handleExportConversation();
+        return;
+      }
+      if (name === 'files') {
+        void handleSendMessage(
+          args ? `List workspace files matching ${args}.` : 'List all files in the workspace.'
+        );
+        return;
+      }
+      if (name === 'plan') {
+        void handleSendMessage(
+          args
+            ? `Create an implementation plan artifact for: ${args}`
+            : 'Create an implementation plan artifact for the current workspace.'
+        );
+        return;
+      }
+      if (name === 'run') {
+        void handleSendMessage(
+          args
+            ? `Run the shell command: ${args}`
+            : 'Run uname -a and ls -la in the Linux workspace.'
+        );
+      }
+    },
+    [handleExportConversation, handleNewSession, handleSendMessage]
+  );
+
   const handleApplyProposedEdit = useCallback(
     (edit: ProposedCodeEdit) => {
-      handleChangeFileContent(edit.filePath, edit.proposedContent);
+      handleChangeFileContent(edit.filePath, edit.proposedContent, { forceSnapshot: true });
       handleSelectFile(edit.filePath);
       setPulseCounter((c) => c + 1);
     },
@@ -2530,6 +2806,9 @@ export default function App() {
       isGenerating={isGenerating}
       onStopGenerating={handleStopGenerating}
       onSendMessage={handleSendMessage}
+      onEditMessage={handleEditMessage}
+      onRegenerateMessage={handleRegenerateMessage}
+      onExecuteSlashCommand={handleExecuteSlashCommand}
       onApplyProposedEdit={handleApplyProposedEdit}
       onInspectTrace={() => {
         setCenterView('traces');
@@ -2544,7 +2823,7 @@ export default function App() {
       onAbortConvert={handleAbortConvert}
       harnessTarget={harnessTarget}
       onChangeHarnessTarget={setHarnessTarget}
-      browserEndpoint={browserEndpoint}
+      endpointProfiles={endpointProfiles}
       pendingApproval={pendingApproval}
       onResolveApproval={handleResolveApproval}
       onOpenArtifactByName={handleOpenArtifactByName}
@@ -2771,9 +3050,18 @@ export default function App() {
               <CursorEditor
                 openFiles={openFiles}
                 activeFile={activeFile}
+                previousContent={activeFile ? fileSnapshots[activeFile.path]?.at(-1) : undefined}
                 onSelectTab={handleSelectFile}
                 onCloseTab={handleCloseTab}
                 onChangeContent={handleChangeFileContent}
+                onUndoFileEdit={handleUndoFileEdit}
+                showTerminal={showTerminal}
+                onToggleTerminal={() => setShowTerminal((v) => !v)}
+              />
+              <WorkspaceTerminalDrawer
+                open={showTerminal}
+                onClose={() => setShowTerminal(false)}
+                onWorkspaceMayHaveChanged={refreshWorkspaceFiles}
               />
             </div>
           )}
@@ -2862,6 +3150,7 @@ export default function App() {
             // Ignore
           }
         }}
+        onExportConversation={handleExportConversation}
         enabledTools={enabledTools}
         onToggleTool={handleToggleTool}
         onRunToolSample={handleRunToolSample}
@@ -2876,6 +3165,8 @@ export default function App() {
         onToggleSpeculativeD11={() => setUseSpeculativeD11((v) => !v)}
         maxOutputTokens={maxOutputTokens}
         onChangeMaxOutputTokens={handleChangeMaxOutputTokens}
+        generationSettings={generationSettings}
+        onChangeGenerationSettings={handleChangeGenerationSettings}
         onConvertPreset={handleConvertPreset}
         onAbortConvert={handleAbortConvert}
         onExportBinary={handleExportConvertedBinary}
@@ -2884,11 +3175,12 @@ export default function App() {
         benchmarkResult={benchmarkResult}
         radialReport={radialReport}
         onRunBenchmark={handleRunBenchmark}
-        browserEndpoint={browserEndpoint}
-        onChangeBrowserEndpointUrl={handleChangeBrowserEndpointUrl}
-        onDiscoverBrowserEndpoint={handleDiscoverBrowserEndpoint}
-        onClearBrowserEndpoint={handleClearBrowserEndpoint}
-        isDiscoveringEndpoint={isDiscoveringEndpoint}
+        endpointProfiles={endpointProfiles}
+        onAddEndpointProfile={handleAddEndpointProfile}
+        onRemoveEndpointProfile={handleRemoveEndpointProfile}
+        onDiscoverEndpointProfile={(id) => discoverEndpointProfileById(id)}
+        onDiscoverAllEndpoints={handleDiscoverAllEndpoints}
+        discoveringEndpointId={discoveringEndpointId}
         harnessTarget={harnessTarget}
         onSelectEndpointModel={(target) => {
           setHarnessTarget(target);

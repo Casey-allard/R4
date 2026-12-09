@@ -16,43 +16,43 @@
  * Strictly enforces: 0 float ops, 0 dense MatMul ops, 0 Softmax ops on the D11 serving hot path.
  */
 
-import { CL06, applyCl06Frame8D, orbitRootSnapN } from './algebra';
+import { CL06, applyCl06Frame8D, orbitRootSnapN } from './algebra.ts';
 import {
-  AdmissionResult,
+  type AdmissionResult,
   CODEBOOK,
   TOKENIZER,
   TOKENIZER_IDENTITY,
   csrAdmitAndRank,
-} from './codebook';
+} from './codebook.ts';
 import {
   HopfRadialStack,
-  RadialStackFrame,
-  UnitS3Q30,
+  type RadialStackFrame,
+  type UnitS3Q30,
   run4DKeptVs2DAblatedComparison,
-} from './hopf';
+} from './hopf.ts';
 import {
-  CliffordFactEntry,
-  ContextSlot,
+  type CliffordFactEntry,
+  type ContextSlot,
   ExactCliffordObjectStore,
   PositionHolonomyScanner,
   runSoftmaxFreeReads,
-} from './reads';
+} from './reads.ts';
 import {
-  BvgkPair,
-  BvgkStepResult,
+  type BvgkPair,
+  type BvgkStepResult,
   IntegerTernaryCore,
   carrierToGateQuaternionQ30,
   hamiltonIcosianHardGate,
   runBvgkDiscreteStep,
-} from './ternaryCore';
+} from './ternaryCore.ts';
 import {
-  D11AutoregressiveResult,
+  type D11AutoregressiveResult,
   D85UnifiedIntegerModel,
-  D87EvaluationReport,
-  DistillationStats,
-  HeadTailMetrics,
-} from './d85Trainer';
-import { OtelUorTrace, UorOtelTraceBuilder } from './telemetry';
+  type D87EvaluationReport,
+  type DistillationStats,
+  type HeadTailMetrics,
+} from './d85Trainer.ts';
+import { type OtelUorTrace, UorOtelTraceBuilder } from './telemetry.ts';
 
 export type {
   D11AutoregressiveResult,

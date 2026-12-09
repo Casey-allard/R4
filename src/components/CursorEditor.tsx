@@ -1,24 +1,50 @@
-import { useMemo, useRef, useState } from 'react';
-import { Check, Copy, FileCode2, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, Columns2, Copy, FileCode2, RotateCcw, Terminal, X } from 'lucide-react';
 import { WorkspaceFile } from '../engine/d11Runtime';
+import { computeSideBySideDiff } from '../engine/chatRuntimeLogic';
 
 interface CursorEditorProps {
   openFiles: readonly WorkspaceFile[];
   activeFile: WorkspaceFile | null;
+  previousContent?: string;
   onSelectTab: (path: string) => void;
   onCloseTab: (path: string) => void;
   onChangeContent: (path: string, newContent: string) => void;
+  onUndoFileEdit?: (path: string) => void;
+  showTerminal: boolean;
+  onToggleTerminal: () => void;
 }
 
 export function CursorEditor({
   openFiles,
   activeFile,
+  previousContent,
   onSelectTab,
   onCloseTab,
   onChangeContent,
+  onUndoFileEdit,
+  showTerminal,
+  onToggleTerminal,
 }: CursorEditorProps) {
   const [copied, setCopied] = useState(false);
+  const [viewMode, setViewMode] = useState<'code' | 'diff'>('code');
   const gutterRef = useRef<HTMLDivElement | null>(null);
+
+  const hasDiff = Boolean(
+    activeFile && previousContent !== undefined && previousContent !== activeFile.content
+  );
+
+  // Return cleanly to code mode whenever active file has no pending diff
+  useEffect(() => {
+    if (!hasDiff && viewMode === 'diff') {
+      setViewMode('code');
+    }
+  }, [hasDiff, viewMode, activeFile?.path]);
+
+  const diffResult = useMemo(() => {
+    if (!activeFile || !hasDiff || previousContent === undefined) return null;
+    return computeSideBySideDiff(previousContent, activeFile.content);
+  }, [activeFile, hasDiff, previousContent]);
 
   const lineCount = useMemo(() => {
     if (!activeFile) return 0;
@@ -85,35 +111,152 @@ export function CursorEditor({
           })}
         </div>
 
-        {activeFile && (
-          <div className="flex shrink-0 items-center gap-3 px-3.5">
-            <span className="hidden font-mono text-[11px] text-[#6B7282] xl:inline">
-              {lineCount} lines
-            </span>
-            <button
-              type="button"
-              onClick={handleCopyFile}
-              aria-label="Copy active file contents"
-              className="flex items-center gap-1.5 rounded px-2 py-1 text-xs text-[#8B92A0] transition-colors hover:bg-[#1B1F2B] hover:text-white whitespace-nowrap"
-            >
-              {copied ? (
-                <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
+        <div className="flex shrink-0 items-center gap-2 px-3">
+          {activeFile && hasDiff && diffResult && (
+            <>
+              <button
+                type="button"
+                data-testid="toggle-diff-view"
+                onClick={() => setViewMode((m) => (m === 'diff' ? 'code' : 'diff'))}
+                className={`flex items-center gap-1.5 rounded px-2 py-1 text-xs whitespace-nowrap transition-colors ${
+                  viewMode === 'diff'
+                    ? 'bg-[#18243A] text-[#93B8FF]'
+                    : 'text-[#9BA5B8] hover:bg-[#1B1F2B] hover:text-white'
+                }`}
+              >
+                <Columns2 className="h-3.5 w-3.5" />
+                <span>{viewMode === 'diff' ? 'Code' : 'Diff'}</span>
+                <span className="font-mono text-[10.5px] tabular-nums text-[#4ADE80]">
+                  +{diffResult.addedCount}
+                </span>
+                <span className="font-mono text-[10.5px] tabular-nums text-[#FCA5A5]">
+                  -{diffResult.removedCount}
+                </span>
+              </button>
+
+              {onUndoFileEdit && (
+                <button
+                  type="button"
+                  data-testid="undo-file-edit"
+                  onClick={() => {
+                    onUndoFileEdit(activeFile.path);
+                    setViewMode('code');
+                  }}
+                  title="Revert this file to its previous snapshot"
+                  className="flex items-center gap-1 rounded px-2 py-1 text-xs text-[#F59E0B] whitespace-nowrap transition-colors hover:bg-[#231D12] hover:text-[#FCD34D]"
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>Undo</span>
+                </button>
               )}
-              <span>{copied ? 'Copied' : 'Copy'}</span>
-            </button>
-          </div>
-        )}
+            </>
+          )}
+
+          {activeFile && (
+            <>
+              <span className="hidden font-mono text-[11px] tabular-nums text-[#6B7282] xl:inline">
+                {lineCount} lines
+              </span>
+              <button
+                type="button"
+                onClick={handleCopyFile}
+                aria-label="Copy active file contents"
+                className="flex items-center gap-1.5 rounded px-2 py-1 text-xs text-[#8B92A0] transition-colors hover:bg-[#1B1F2B] hover:text-white whitespace-nowrap"
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" />
+                )}
+                <span>{copied ? 'Copied' : 'Copy'}</span>
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            data-testid="toggle-terminal-drawer"
+            onClick={onToggleTerminal}
+            aria-pressed={showTerminal}
+            title="Toggle integrated Linux terminal"
+            className={`flex items-center gap-1.5 rounded px-2 py-1 text-xs whitespace-nowrap transition-colors ${
+              showTerminal
+                ? 'bg-[#18243A] text-[#93B8FF]'
+                : 'text-[#8B92A0] hover:bg-[#1B1F2B] hover:text-white'
+            }`}
+          >
+            <Terminal className="h-3.5 w-3.5" />
+            <span>Terminal</span>
+          </button>
+        </div>
       </div>
 
-      {/* Clean Code Surface */}
+      {/* Main Code or Side-by-Side Diff Surface */}
       {!activeFile ? (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
           <p className="text-sm font-medium text-[#C5CBD6]">No file selected</p>
           <p className="mt-1 text-xs text-[#7A8499]">
             Select any workspace file on the left, or ask the Agent to create or update code.
           </p>
+        </div>
+      ) : viewMode === 'diff' && diffResult ? (
+        <div
+          data-testid="side-by-side-diff-view"
+          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0B0C10]"
+        >
+          <div className="grid shrink-0 grid-cols-2 border-b border-[#1A1E29] bg-[#0E1118] text-[11px] font-medium text-[#8B92A0]">
+            <div className="flex items-center justify-between border-r border-[#1A1E29] px-4 py-1.5">
+              <span>Before</span>
+              <span className="font-mono text-[#FCA5A5] tabular-nums">
+                -{diffResult.removedCount} lines
+              </span>
+            </div>
+            <div className="flex items-center justify-between px-4 py-1.5">
+              <span>Current ({activeFile.path})</span>
+              <span className="font-mono text-[#4ADE80] tabular-nums">
+                +{diffResult.addedCount} lines
+              </span>
+            </div>
+          </div>
+
+          <div className="min-h-0 flex-1 overflow-auto font-mono text-[12.5px] leading-6">
+            {diffResult.rows.map((row, idx) => {
+              const leftBg =
+                row.type === 'removed' || row.type === 'modified'
+                  ? 'bg-[#2A1418]/75 text-[#FECACA]'
+                  : 'text-[#B5BDCB]';
+              const rightBg =
+                row.type === 'added' || row.type === 'modified'
+                  ? 'bg-[#12261C]/75 text-[#BBF7D0]'
+                  : 'text-[#E2E6EE]';
+              return (
+                <div key={idx} className="grid grid-cols-2 border-b border-[#13161E]/60">
+                  <div className={`flex min-w-0 border-r border-[#1A1E29] ${leftBg}`}>
+                    <span className="w-10 shrink-0 select-none pr-2.5 text-right text-[11px] tabular-nums text-[#596173]">
+                      {row.oldLineNum ?? ''}
+                    </span>
+                    <span className="w-4 shrink-0 select-none text-center text-[11px] text-[#FCA5A5]">
+                      {row.type === 'removed' || row.type === 'modified' ? '-' : ''}
+                    </span>
+                    <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all pr-3">
+                      {row.oldText}
+                    </pre>
+                  </div>
+                  <div className={`flex min-w-0 ${rightBg}`}>
+                    <span className="w-10 shrink-0 select-none pr-2.5 text-right text-[11px] tabular-nums text-[#596173]">
+                      {row.newLineNum ?? ''}
+                    </span>
+                    <span className="w-4 shrink-0 select-none text-center text-[11px] text-[#4ADE80]">
+                      {row.type === 'added' || row.type === 'modified' ? '+' : ''}
+                    </span>
+                    <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all pr-3">
+                      {row.newText}
+                    </pre>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       ) : (
         <div className="relative flex min-h-0 flex-1 overflow-hidden">

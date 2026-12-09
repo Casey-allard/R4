@@ -10,12 +10,12 @@
 import {
   CL06,
   H4_ICOSIANS_Q30,
+  Q30_SCALE,
   applyCl06Frame8D,
   orbitRootSnapN,
   snapToH4IcosianIndex,
-} from './algebra';
-import { Q30_SCALE } from './algebra';
-import { mulS3Q30, normalizeS3Q30, UnitS3Q30 } from './hopf';
+} from './algebra.ts';
+import { mulS3Q30, normalizeS3Q30, type UnitS3Q30 } from './hopf.ts';
 
 export const TERNARY_WIDTH = 32;
 export const TERNARY_HIDDEN = 64;
