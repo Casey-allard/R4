@@ -57,7 +57,9 @@ import {
 import {
   ConvertedUorR4Checkpoint,
   ConvertedUorR4Model,
+  createUint8ArraySliceReader,
   deserializeUorR4Binary,
+  deserializeUorR4BinaryStream,
   detectRepeatingNgramLoop,
   epanechnikovSparsemaxAttention,
   hasRepeatingNgramLoop,
@@ -1093,7 +1095,7 @@ test('ByteLevelBpeTokenizer detects Gemma-4 SentencePiece (▁, <0xXX>, <|turn>/
   assert.ok(decoded.includes('user\n') && decoded.includes('hi world'), `Unexpected decode: ${JSON.stringify(decoded)}`);
 });
 
-test('UOR4 v3 Gemma-4 E4B (PLE, 4-norm, QK/V-norm, GeGLU, KV-sharing, dual proportional RoPE, softcapping) round-trips and runs WASM forward pass', () => {
+test('UOR4 v3 Gemma-4 E4B (PLE, 4-norm, QK/V-norm, GeGLU, KV-sharing, dual proportional RoPE, softcapping) round-trips and runs WASM forward pass', async () => {
   const dim = 32;
   const inter = 64;
   const pleDim = 32;
@@ -1263,6 +1265,19 @@ test('UOR4 v3 Gemma-4 E4B (PLE, 4-norm, QK/V-norm, GeGLU, KV-sharing, dual propo
   assert.equal(restored.layers[2].kvSourceLayer, 0);
   assert.equal(restored.layers[2].kProj, undefined);
   assert.equal(restored.layers[2].vProj, undefined);
+
+  // 1b. Verify streaming File.slice()-style deserializer matches in-memory deserializer bit-for-bit
+  const progressSeen: number[] = [];
+  const streamed = await deserializeUorR4BinaryStream(
+    createUint8ArraySliceReader(bytes),
+    (pct) => progressSeen.push(pct)
+  );
+  assert.ok(progressSeen.length >= 3, 'Streaming deserializer must emit progress milestones');
+  assert.equal(streamed.config.modelId, restored.config.modelId);
+  assert.deepEqual(streamed.embedTokens.packedBits, restored.embedTokens.packedBits);
+  assert.deepEqual(streamed.embedTokensPerLayer?.packedBits, restored.embedTokensPerLayer?.packedBits);
+  assert.deepEqual(streamed.layers[0].qProj.packedBits, restored.layers[0].qProj.packedBits);
+  assert.equal(streamed.layers[2].kvSourceLayer, 0);
 
   // 2. Execute live 2-turn Gemma-4 chat on WASM i32.popcnt + 0 Softmax Tsallis-16
   const model = new ConvertedUorR4Model(restored, 64);

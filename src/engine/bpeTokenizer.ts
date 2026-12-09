@@ -61,6 +61,21 @@ const UTF8_DECODER = new TextDecoder('utf-8', { fatal: false });
 const PRETOKENIZE_RE =
   /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
 
+// Structural reasoning-channel delimiters (Gemma-4, Qwen3, DeepSeek) kept during decode
+// so the Studio UI can cleanly route internal thought text into the collapsible Thinking panel.
+const THOUGHT_DELIMITER_TOKENS: ReadonlySet<string> = new Set([
+  '<|thought>',
+  '<thought|>',
+  '<|thought|>',
+  '<|/thought|>',
+  '<|channel>',
+  '<channel|>',
+  '<think>',
+  '</think>',
+  '<thought>',
+  '</thought>',
+]);
+
 export class ByteLevelBpeTokenizer {
   readonly vocabSize: number;
   readonly idToToken: string[];
@@ -343,7 +358,7 @@ export class ByteLevelBpeTokenizer {
       const tok = this.idToToken[id];
       if (!tok) continue;
       if (this.specialTokens.has(tok)) {
-        if (!skipSpecialTokens) {
+        if (!skipSpecialTokens || THOUGHT_DELIMITER_TOKENS.has(tok)) {
           flushBytes();
           textOut += tok;
         }

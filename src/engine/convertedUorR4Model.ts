@@ -2744,3 +2744,199 @@ export function deserializeUorR4Binary(bytes: Uint8Array): ConvertedUorR4Checkpo
     perLayerProjectionNorm: readOptF32('ple_proj_norm'),
   };
 }
+
+export interface BinarySliceReader {
+  readonly byteLength: number;
+  readSlice(offset: number, length: number): Promise<ArrayBuffer>;
+}
+
+/**
+ * Zero-copy browser File / Blob slice reader.
+ * Reads one tensor at a time via `blob.slice(offset, offset + length).arrayBuffer()`,
+ * avoiding browser >2 GiB single-ArrayBuffer limits on 2.8+ GB Gemma-4 checkpoints.
+ */
+export function createBlobSliceReader(blob: Blob): BinarySliceReader {
+  return {
+    byteLength: blob.size,
+    readSlice(offset: number, length: number): Promise<ArrayBuffer> {
+      return blob.slice(offset, offset + length).arrayBuffer();
+    },
+  };
+}
+
+export function createUint8ArraySliceReader(bytes: Uint8Array): BinarySliceReader {
+  return {
+    byteLength: bytes.byteLength,
+    async readSlice(offset: number, length: number): Promise<ArrayBuffer> {
+      return bytes.slice(offset, offset + length).buffer;
+    },
+  };
+}
+
+/**
+ * Streaming UOR4 v1/v2/v3 binary deserializer.
+ * Reads header, manifest, and each individual tensor via `BinarySliceReader` so peak RAM
+ * stays at ~1× tensor size instead of ~2× and never allocates a >2 GiB monolithic buffer.
+ */
+export async function deserializeUorR4BinaryStream(
+  reader: BinarySliceReader,
+  onProgress?: (percent: number, message: string) => void
+): Promise<ConvertedUorR4Checkpoint> {
+  if (reader.byteLength < 16) {
+    throw new Error('Invalid .uor-r4 binary file (smaller than 16-byte header)');
+  }
+
+  onProgress?.(2, 'Reading UOR4 header & manifest…');
+  const headerBuf = await reader.readSlice(0, 16);
+  const view = new DataView(headerBuf);
+  const magic = view.getUint32(0, true);
+  if (magic !== UOR4_MAGIC) {
+    throw new Error('Invalid .uor-r4 binary file (bad UOR4 magic header)');
+  }
+  const version = view.getUint32(4, true);
+  if (
+    version !== UOR4_VERSION_DENSE &&
+    version !== UOR4_VERSION_HOPF_MOE &&
+    version !== UOR4_VERSION_GEMMA4
+  ) {
+    throw new Error(`Unsupported .uor-r4 version ${version}`);
+  }
+  const manifestLen = view.getUint32(8, true);
+  const manifestPadded = view.getUint32(12, true);
+  if (16 + manifestLen > reader.byteLength) {
+    throw new Error('Truncated .uor-r4 binary file (manifest exceeds file size)');
+  }
+
+  const manifestBuf = await reader.readSlice(16, manifestLen);
+  const manifestStr = new TextDecoder().decode(new Uint8Array(manifestBuf));
+  const manifest = JSON.parse(manifestStr) as BinaryManifest;
+  const dataBase = 16 + manifestPadded;
+
+  const map = new Map<string, BinaryTensorDesc>();
+  for (const t of manifest.tensors) map.set(t.name, t);
+
+  const readTernary = async (name: string): Promise<TernaryBitPlaneMatrix> => {
+    const d = map.get(name);
+    if (!d || d.kind !== 'ternary') throw new Error(`Missing ternary tensor ${name}`);
+    const bitsBuf = await reader.readSlice(dataBase + d.bitsOffset!, d.bitsBytes!);
+    const scalesBuf = await reader.readSlice(dataBase + d.scalesOffset!, d.scalesBytes!);
+    return {
+      rows: d.rows!,
+      cols: d.cols!,
+      blocksPerRow: d.blocksPerRow!,
+      numPlanes: d.numPlanes!,
+      packedBits: new Uint32Array(bitsBuf),
+      blockScales: new Float32Array(scalesBuf),
+      snrDb: d.snrDb ?? 25,
+      zeroFraction: d.zeroFraction ?? 0.15,
+    };
+  };
+
+  const readOptTernary = async (name: string): Promise<TernaryBitPlaneMatrix | undefined> =>
+    map.has(name) ? readTernary(name) : undefined;
+
+  const readF32 = async (name: string): Promise<Float32Array> => {
+    const d = map.get(name);
+    if (!d || d.kind !== 'f32') throw new Error(`Missing f32 tensor ${name}`);
+    const f32Buf = await reader.readSlice(dataBase + d.f32Offset!, d.f32Bytes!);
+    return new Float32Array(f32Buf);
+  };
+
+  const readOptF32 = async (name: string): Promise<Float32Array | undefined> =>
+    map.has(name) ? readF32(name) : undefined;
+
+  const totalMb = (reader.byteLength / 1048576).toFixed(0);
+  const shortId = manifest.config.modelId.split('/').pop() ?? manifest.config.modelId;
+  onProgress?.(6, `Streaming ${shortId} (${totalMb} MB) embeddings…`);
+
+  const embedTokens = await readTernary('embed');
+  const lmHead = map.has('lm_head') ? await readTernary('lm_head') : null;
+  const finalNorm = await readF32('final_norm');
+  const embedTokensPerLayer = await readOptTernary('embed_ple');
+  const perLayerModelProjection = await readOptTernary('ple_model_proj');
+  const perLayerProjectionNorm = await readOptF32('ple_proj_norm');
+
+  const numLayers = manifest.config.numLayers;
+  const numExperts = manifest.config.numExperts ?? 0;
+  const layers: ConvertedLayerWeights[] = [];
+
+  for (let i = 0; i < numLayers; i++) {
+    const pct = 12 + Math.round(((i + 1) / Math.max(1, numLayers)) * 68);
+    if (i === 0 || (i + 1) % 2 === 0 || i === numLayers - 1) {
+      onProgress?.(pct, `Streaming ${shortId} layer ${i + 1}/${numLayers} (${totalMb} MB)…`);
+    }
+
+    const meta = manifest.layerMeta?.[i];
+    const isMoeLayer = map.has(`l${i}.router`) && numExperts > 0;
+    const gemmaFields = {
+      isGlobalLayer: meta?.isGlobalLayer,
+      layerHeadDim: meta?.layerHeadDim,
+      kvSourceLayer: meta?.kvSourceLayer,
+      kEqV: meta?.kEqV,
+      vNormUnscaled: meta?.vNormUnscaled,
+      layerScalar: meta?.layerScalar,
+      qNorm: await readOptF32(`l${i}.qn`),
+      kNorm: await readOptF32(`l${i}.kn`),
+      preFeedforwardNorm: await readOptF32(`l${i}.pre_ffn`),
+      postFeedforwardNorm: await readOptF32(`l${i}.post_ffn`),
+      perLayerInputGate: await readOptTernary(`l${i}.ple_gate`),
+      perLayerProjection: await readOptTernary(`l${i}.ple_proj`),
+      postPerLayerInputNorm: await readOptF32(`l${i}.ple_norm`),
+    };
+
+    if (isMoeLayer) {
+      const experts: ConvertedMoeExpert[] = [];
+      for (let e = 0; e < numExperts; e++) {
+        experts.push({
+          gateProj: await readTernary(`l${i}.e${e}.gate`),
+          upProj: await readTernary(`l${i}.e${e}.up`),
+          downProj: await readTernary(`l${i}.e${e}.down`),
+        });
+      }
+      layers.push({
+        inputNorm: await readF32(`l${i}.in_norm`),
+        postAttnNorm: await readF32(`l${i}.post_norm`),
+        qProj: await readTernary(`l${i}.q`),
+        kProj: await readOptTernary(`l${i}.k`),
+        vProj: await readOptTernary(`l${i}.v`),
+        oProj: await readTernary(`l${i}.o`),
+        qBias: await readOptF32(`l${i}.qb`),
+        kBias: await readOptF32(`l${i}.kb`),
+        vBias: await readOptF32(`l${i}.vb`),
+        routerWeight: await readF32(`l${i}.router`),
+        hopfPhaseBias: await readF32(`l${i}.hopf_bias`),
+        experts,
+        ...gemmaFields,
+      });
+    } else {
+      layers.push({
+        inputNorm: await readF32(`l${i}.in_norm`),
+        postAttnNorm: await readF32(`l${i}.post_norm`),
+        qProj: await readTernary(`l${i}.q`),
+        kProj: await readOptTernary(`l${i}.k`),
+        vProj: await readOptTernary(`l${i}.v`),
+        oProj: await readTernary(`l${i}.o`),
+        qBias: await readOptF32(`l${i}.qb`),
+        kBias: await readOptF32(`l${i}.kb`),
+        vBias: await readOptF32(`l${i}.vb`),
+        gateProj: await readTernary(`l${i}.gate`),
+        upProj: await readTernary(`l${i}.up`),
+        downProj: await readTernary(`l${i}.down`),
+        ...gemmaFields,
+      });
+    }
+  }
+
+  return {
+    config: manifest.config,
+    tokenizerJson: manifest.tokenizerJson,
+    embedTokens,
+    lmHead,
+    finalNorm,
+    layers,
+    embedTokensPerLayer,
+    perLayerModelProjection,
+    perLayerProjectionNorm,
+  };
+}
+

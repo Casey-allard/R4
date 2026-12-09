@@ -728,3 +728,158 @@ export function computeSideBySideDiff(before: string, after: string): SideBySide
 
   return { rows, addedCount, removedCount };
 }
+
+// --- Gemma-4 & Reasoning Model Thinking-Block Parser ---
+
+export interface ParsedModelThinking {
+  readonly thoughtText: string;
+  readonly answerText: string;
+  readonly isThinking: boolean;
+  readonly hasThoughtBlock: boolean;
+}
+
+interface ThoughtDelimiterSpec {
+  readonly open: string;
+  readonly close: string;
+  readonly stripLeadingThoughtWord?: boolean;
+}
+
+const THOUGHT_DELIMITERS: readonly ThoughtDelimiterSpec[] = [
+  { open: '<|channel>thought', close: '<channel|>' },
+  { open: '<|channel>', close: '<channel|>', stripLeadingThoughtWord: true },
+  { open: '<|thought|>', close: '<|/thought|>' },
+  { open: '<|thought>', close: '<thought|>' },
+  { open: '<think>', close: '</think>' },
+  { open: '<thought>', close: '</thought>' },
+];
+
+const OPEN_TAG_PREFIXES: readonly string[] = [
+  '<|channel>thought',
+  '<|thought|>',
+  '<|thought>',
+  '<think>',
+  '<thought>',
+];
+
+function trimPartialTrailingTag(text: string, candidates: readonly string[]): string {
+  const lastLt = text.lastIndexOf('<');
+  if (lastLt < 0) return text;
+  const tail = text.slice(lastLt).toLowerCase();
+  if (tail.length === 0) return text;
+  for (const tag of candidates) {
+    if (tag.startsWith(tail) && tail.length < tag.length) {
+      return text.slice(0, lastLt);
+    }
+  }
+  return text;
+}
+
+/**
+ * Separates Gemma-4 (`<|channel>thought...<channel|>`, `<|thought>...<thought|>`) and
+ * `<think>...</think>` reasoning blocks from the visible final answer.
+ * When `isStreaming` is true, partial trailing tag fragments are held back so they never
+ * flicker into the main chat bubble.
+ */
+export function splitModelThinkingOutput(
+  rawText: string,
+  isStreaming = false
+): ParsedModelThinking {
+  if (!rawText) {
+    return {
+      thoughtText: '',
+      answerText: '',
+      isThinking: false,
+      hasThoughtBlock: false,
+    };
+  }
+
+  const lower = rawText.toLowerCase();
+  const thoughts: string[] = [];
+  const answers: string[] = [];
+  let cursor = 0;
+  let isThinking = false;
+  let hasThoughtBlock = false;
+
+  while (cursor < rawText.length) {
+    let bestIdx = -1;
+    let bestSpec: ThoughtDelimiterSpec | null = null;
+
+    for (const spec of THOUGHT_DELIMITERS) {
+      const idx = lower.indexOf(spec.open, cursor);
+      if (idx >= 0 && (bestIdx < 0 || idx < bestIdx)) {
+        // For bare `<|channel>`, only treat it as a thought block if followed by `thought`
+        if (spec.stripLeadingThoughtWord) {
+          const afterOpen = lower.slice(idx + spec.open.length);
+          const trimmedAfter = afterOpen.replace(/^[\s\n]+/, '');
+          if (
+            !trimmedAfter.startsWith('thought') &&
+            !(isStreaming && 'thought'.startsWith(trimmedAfter))
+          ) {
+            continue;
+          }
+        }
+        bestIdx = idx;
+        bestSpec = spec;
+      }
+    }
+
+    if (bestIdx < 0 || !bestSpec) {
+      let rest = rawText.slice(cursor);
+      if (isStreaming) {
+        rest = trimPartialTrailingTag(rest, OPEN_TAG_PREFIXES);
+      }
+      answers.push(rest);
+      break;
+    }
+
+    if (bestIdx > cursor) {
+      answers.push(rawText.slice(cursor, bestIdx));
+    }
+
+    hasThoughtBlock = true;
+    let bodyStart = bestIdx + bestSpec.open.length;
+    if (bestSpec.stripLeadingThoughtWord) {
+      const after = rawText.slice(bodyStart);
+      const match = after.match(/^[\s\n]*thought\b[\s\n]*/i);
+      if (match) {
+        bodyStart += match[0].length;
+      } else if (isStreaming) {
+        isThinking = true;
+        break;
+      }
+    } else if (rawText[bodyStart] === '\n') {
+      bodyStart += 1;
+    }
+
+    const closeIdx = lower.indexOf(bestSpec.close, bodyStart);
+    if (closeIdx < 0) {
+      let openThought = rawText.slice(bodyStart);
+      if (isStreaming) {
+        openThought = trimPartialTrailingTag(openThought, [bestSpec.close]);
+      }
+      if (openThought.trim().length > 0) {
+        thoughts.push(openThought.trim());
+      }
+      isThinking = true;
+      break;
+    }
+
+    const block = rawText.slice(bodyStart, closeIdx).trim();
+    if (block.length > 0) {
+      thoughts.push(block);
+    }
+    cursor = closeIdx + bestSpec.close.length;
+    // Consume a single trailing newline right after closing thinking tag
+    if (rawText[cursor] === '\n') {
+      cursor += 1;
+    }
+  }
+
+  return {
+    thoughtText: thoughts.join('\n\n'),
+    answerText: answers.join('').trimStart(),
+    isThinking,
+    hasThoughtBlock,
+  };
+}
+

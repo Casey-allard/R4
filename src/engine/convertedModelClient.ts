@@ -170,6 +170,15 @@ export class ConvertedUorR4Client {
     return res.config as ConvertedModelConfig;
   }
 
+  /**
+   * Stream-import a local `.uor-r4.bin` File directly inside the worker via `File.slice()`,
+   * supporting >2 GiB checkpoints (such as 2.82 GB Gemma-4 E4B) without monolithic ArrayBuffers.
+   */
+  async importLocalFile(file: File): Promise<ConvertedModelConfig> {
+    const res = await this.sendRequest({ type: 'import-file', file });
+    return res.config as ConvertedModelConfig;
+  }
+
   async importLocalBinary(buffer: ArrayBuffer): Promise<ConvertedModelConfig> {
     const copy = buffer.slice(0);
     const res = await this.sendRequest(

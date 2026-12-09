@@ -63,6 +63,7 @@ import {
   saveEndpointProfiles,
   saveGenerationSettings,
   saveMaxOutputTokensSetting,
+  splitModelThinkingOutput,
 } from './engine/chatRuntimeLogic';
 import { Living4DManifoldBackdrop } from './components/Living4DManifoldBackdrop';
 import { CursorExplorer } from './components/CursorExplorer';
@@ -975,9 +976,13 @@ export default function App() {
   const handleImportConvertedBinary = useCallback(async (file: File) => {
     setConvertError(null);
     setIsConvertingModel(true);
+    setConvertProgress({
+      phase: 'caching',
+      message: `Opening ${file.name} (${(file.size / 1048576).toFixed(0)} MB) with streaming File.slice()…`,
+      percent: 1,
+    });
     try {
-      const buf = await file.arrayBuffer();
-      await GLOBAL_CONVERTED_MODEL_CLIENT.importLocalBinary(buf);
+      await GLOBAL_CONVERTED_MODEL_CLIENT.importLocalFile(file);
       setHarnessTarget({ kind: 'converted-local' });
     } catch (err) {
       setConvertError(err instanceof Error ? err.message : String(err));
@@ -1890,14 +1895,25 @@ export default function App() {
             const finishReason = choice?.finish_reason ?? null;
             const msgObj = choice?.message;
             const rawContent = typeof msgObj?.content === 'string' ? msgObj.content : '';
-            if (msgObj?.reasoning_content) reasoningText = msgObj.reasoning_content;
+            const endpointThoughtSplit = splitModelThinkingOutput(rawContent, false);
+            if (msgObj?.reasoning_content) {
+              reasoningText = reasoningText
+                ? `${reasoningText}\n\n${msgObj.reasoning_content}`
+                : msgObj.reasoning_content;
+            }
+            if (endpointThoughtSplit.thoughtText) {
+              reasoningText = reasoningText
+                ? `${reasoningText}\n\n${endpointThoughtSplit.thoughtText}`
+                : endpointThoughtSplit.thoughtText;
+            }
 
+            const visibleRawContent = endpointThoughtSplit.answerText;
             const nativeCalls = parseOpenAiToolCalls(msgObj?.tool_calls);
-            const xmlParsed = parseAgentToolCalls(rawContent);
+            const xmlParsed = parseAgentToolCalls(visibleRawContent);
             const roundCalls = nativeCalls.length > 0 ? nativeCalls : xmlParsed.calls;
 
             if (roundCalls.length === 0) {
-              const candidateText = xmlParsed.cleanText || rawContent;
+              const candidateText = xmlParsed.cleanText || visibleRawContent;
 
               // If the endpoint hit max_tokens mid-response in Auto mode, seamlessly continue up to 2 times
               if (
@@ -2127,6 +2143,7 @@ export default function App() {
           );
           let accumLive: LiveTokenEvent[] = [];
           let accumToolLogs: StudioToolCallLog[] = [];
+          let accumModelThoughts: string[] = [];
           let latestProposedEdit: ProposedCodeEdit | undefined;
           let finalReplyText = '';
           let totalGeneratedTokens = 0;
@@ -2211,12 +2228,32 @@ export default function App() {
                 setLiveBackdropTokens(accumLive.slice(-16));
                 setPulseCounter((c) => c + 1);
 
-                const displayText = roundRaw.replace(/<tool_call>[\s\S]*$/i, '').trim();
+                const streamThought = splitModelThinkingOutput(roundRaw, true);
+                const livePhase: 'thinking' | 'tool' | 'streaming' = streamThought.isThinking
+                  ? 'thinking'
+                  : streamThought.answerText.includes('<tool_call>')
+                    ? 'tool'
+                    : 'streaming';
+                setActiveStreamPhase(livePhase);
+
+                const displayText = streamThought.answerText
+                  .replace(/<tool_call>[\s\S]*$/i, '')
+                  .trim();
+                const liveThoughtParts = [
+                  thoughtHeader,
+                  ...accumModelThoughts,
+                  ...(streamThought.thoughtText ? [streamThought.thoughtText] : []),
+                ];
+
                 updateAssistant((msg) => ({
                   ...msg,
                   content: displayText || msg.content,
+                  thoughtText:
+                    streamThought.hasThoughtBlock || accumModelThoughts.length > 0
+                      ? liveThoughtParts.join('\n\n')
+                      : msg.thoughtText,
                   liveTokens: accumLive,
-                  streamPhase: roundRaw.includes('<tool_call>') ? 'tool' : 'streaming',
+                  streamPhase: livePhase,
                   streamStats: {
                     elapsedMs: Math.round(performance.now() - turnStartMs),
                     streamedTokens: totalGeneratedTokens + ev.step,
@@ -2239,10 +2276,15 @@ export default function App() {
             totalSpecAccepted += genResult.speculativeAccepted ?? 0;
 
             const rawText = genResult.text || roundRaw.trim();
-            const parsed = parseAgentToolCalls(rawText);
+            const roundThoughtSplit = splitModelThinkingOutput(rawText, false);
+            if (roundThoughtSplit.thoughtText) {
+              accumModelThoughts = [...accumModelThoughts, roundThoughtSplit.thoughtText];
+            }
+            const visibleAnswer = roundThoughtSplit.answerText;
+            const parsed = parseAgentToolCalls(visibleAnswer);
 
             if (parsed.calls.length === 0) {
-              const candidateText = parsed.cleanText || rawText;
+              const candidateText = parsed.cleanText || visibleAnswer;
               if (
                 !nudgedShortAck &&
                 genResult.stoppedReason !== 'abort' &&
@@ -2260,11 +2302,14 @@ export default function App() {
               }
               finalReplyText =
                 parsed.cleanText ||
+                visibleAnswer ||
                 (accumToolLogs.length > 0
                   ? accumToolLogs
                       .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
                       .join('\n\n')
-                  : rawText || '(empty response)');
+                  : roundThoughtSplit.thoughtText
+                    ? '(Stopped before closing the thinking block — expand Thinking above or raise Max Output Tokens in Settings.)'
+                    : rawText || '(empty response)');
               break;
             }
 
@@ -2320,10 +2365,16 @@ export default function App() {
               ? ` · D11 Spec ${totalSpecAccepted}/${totalSpecDrafted}`
               : '';
 
+          const statsLine = `${thoughtHeader}\n${totalGeneratedTokens} tok · ${lastCachedPrefill > 0 ? `${lastCachedPrefill} cached + ` : ''}${lastComputedPrefill} prefill · ${(totalPopOps / 1e9).toFixed(2)}B popcnt · ${lastTokPerSec.toFixed(1)} tok/s (${lastBackend}${specSummary})`;
+          const finalThoughtText =
+            accumModelThoughts.length > 0
+              ? `${statsLine}\n\n${accumModelThoughts.join('\n\n')}`
+              : statsLine;
+
           updateAssistant((msg) => ({
             ...msg,
             content: finalReplyText,
-            thoughtText: `${thoughtHeader}\n${totalGeneratedTokens} tok · ${lastCachedPrefill > 0 ? `${lastCachedPrefill} cached + ` : ''}${lastComputedPrefill} prefill · ${(totalPopOps / 1e9).toFixed(2)}B popcnt · ${lastTokPerSec.toFixed(1)} tok/s (${lastBackend}${specSummary})`,
+            thoughtText: finalThoughtText,
             toolCalls: accumToolLogs,
             taskSteps: latestTaskSteps,
             artifactNames: publishedArtifactNames,

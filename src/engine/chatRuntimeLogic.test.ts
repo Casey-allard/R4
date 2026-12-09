@@ -15,6 +15,7 @@ import {
   resolveLocalMaxNewTokens,
   sanitizeGenerationSettings,
   sanitizeMaxOutputTokens,
+  splitModelThinkingOutput,
 } from './chatRuntimeLogic';
 
 test('ByteLevelBpeTokenizer does NOT treat Qwen2.5 token 0 ("!") as a stop token', () => {
@@ -197,3 +198,69 @@ test('computeSideBySideDiff computes exact modified, added, and removed line cou
   assert.equal(diff.rows[3].type, 'added');
   assert.equal(diff.rows[3].newText, 'const d = 4;');
 });
+
+test('splitModelThinkingOutput separates Gemma-4 channel/thought and <think> blocks including streaming mid-tags', () => {
+  // Gemma-4 <|channel>thought ... <channel|>
+  const gemmaChannel = splitModelThinkingOutput(
+    '<|channel>thought\nAnswer: Paris. Final.<channel|>\nThe capital of France is **Paris**.'
+  );
+  assert.equal(gemmaChannel.hasThoughtBlock, true);
+  assert.equal(gemmaChannel.isThinking, false);
+  assert.equal(gemmaChannel.thoughtText, 'Answer: Paris. Final.');
+  assert.equal(gemmaChannel.answerText, 'The capital of France is **Paris**.');
+
+  // Gemma-4 <|thought> ... <thought|>
+  const gemmaThought = splitModelThinkingOutput(
+    '<|thought>Debate Lisbon answer.<thought|>You live in Lisbon, Portugal.'
+  );
+  assert.equal(gemmaThought.thoughtText, 'Debate Lisbon answer.');
+  assert.equal(gemmaThought.answerText, 'You live in Lisbon, Portugal.');
+
+  // DeepSeek / Qwen3 <think> ... </think>
+  const r1 = splitModelThinkingOutput('<think>Check primes > 1.</think>\nA prime is > 1.');
+  assert.equal(r1.thoughtText, 'Check primes > 1.');
+  assert.equal(r1.answerText, 'A prime is > 1.');
+
+  // Streaming mid-thought + partial close tag suppression
+  const midStream = splitModelThinkingOutput('<|channel>thought\nStep 1: check<chan', true);
+  assert.equal(midStream.isThinking, true);
+  assert.equal(midStream.thoughtText, 'Step 1: check');
+  assert.equal(midStream.answerText, '');
+
+  // Streaming partial opening tag suppression
+  const openingPartial = splitModelThinkingOutput('<|chan', true);
+  assert.equal(openingPartial.answerText, '');
+  assert.equal(openingPartial.isThinking, false);
+
+  // ByteLevelBpeTokenizer keeps Gemma-4 special thought delimiters even when skipSpecialTokens=true
+  const gemmaTok = new ByteLevelBpeTokenizer({
+    added_tokens: [
+      { id: 1, content: '<eos>', special: true },
+      { id: 2, content: '<bos>', special: true },
+      { id: 105, content: '<|turn>', special: true },
+      { id: 106, content: '<turn|>', special: true },
+      { id: 107, content: '<|channel>', special: true },
+      { id: 108, content: '<channel|>', special: true },
+    ],
+    model: {
+      vocab: {
+        '<eos>': 1,
+        '<bos>': 2,
+        '<|turn>': 105,
+        '<turn|>': 106,
+        '<|channel>': 107,
+        '<channel|>': 108,
+        thought: 10,
+        '\u2581Paris': 11,
+        '<0x0A>': 12,
+      },
+      merges: [],
+    },
+  });
+  const decoded = gemmaTok.decode([2, 107, 10, 12, 11, 108, 11, 106], true);
+  assert.equal(decoded, '<|channel>thought\n Paris<channel|> Paris');
+  const parsedFromTok = splitModelThinkingOutput(decoded);
+  assert.equal(parsedFromTok.thoughtText, 'Paris');
+  assert.equal(parsedFromTok.answerText, 'Paris');
+});
+
