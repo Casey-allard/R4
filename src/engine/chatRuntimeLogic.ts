@@ -85,6 +85,126 @@ export function resolveLocalMaxNewTokens(
   return Math.max(MIN_OUTPUT_TOKENS, Math.min(safeMaxForLocal, Math.round(setting)));
 }
 
+// --- Auto-Adaptive Thinking Budget ---
+
+export type ThinkingBudgetSetting = 'auto' | 'off' | 'fast' | 'balanced' | 'deep' | number;
+
+export const STORAGE_THINKING_BUDGET_KEY = 'uor-r4-thinking-budget-v1';
+
+export const THINKING_BUDGET_PRESETS: ReadonlyArray<{
+  readonly value: ThinkingBudgetSetting;
+  readonly label: string;
+  readonly tokensHint: string;
+}> = [
+  { value: 'auto', label: 'Auto', tokensHint: 'Adaptive' },
+  { value: 'off', label: 'Off', tokensHint: '0 tok' },
+  { value: 'fast', label: 'Fast', tokensHint: '64 tok' },
+  { value: 'balanced', label: 'Balanced', tokensHint: '192 tok' },
+  { value: 'deep', label: 'Deep', tokensHint: '384 tok' },
+];
+
+export function sanitizeThinkingBudget(raw: unknown): ThinkingBudgetSetting {
+  if (
+    raw === 'auto' ||
+    raw === 'off' ||
+    raw === 'fast' ||
+    raw === 'balanced' ||
+    raw === 'deep'
+  ) {
+    return raw;
+  }
+  if (raw === null || raw === undefined || raw === '') return 'auto';
+  const str = String(raw).trim().toLowerCase();
+  if (str === 'auto' || str === 'off' || str === 'fast' || str === 'balanced' || str === 'deep') {
+    return str;
+  }
+  const num = Number(str);
+  if (!Number.isFinite(num) || num < 0) return 'auto';
+  if (num === 0) return 'off';
+  return Math.max(32, Math.min(2048, Math.round(num)));
+}
+
+export function loadThinkingBudgetSetting(): ThinkingBudgetSetting {
+  if (typeof window === 'undefined') return 'auto';
+  try {
+    const raw = window.localStorage.getItem(STORAGE_THINKING_BUDGET_KEY);
+    if (!raw) return 'auto';
+    return sanitizeThinkingBudget(raw);
+  } catch {
+    return 'auto';
+  }
+}
+
+export function saveThinkingBudgetSetting(setting: ThinkingBudgetSetting): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_THINKING_BUDGET_KEY, String(setting));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function formatThinkingBudgetLabel(setting: ThinkingBudgetSetting): string {
+  if (setting === 'auto') return 'Auto (Adaptive)';
+  if (setting === 'off') return 'Off (Direct)';
+  if (setting === 'fast') return 'Fast (64 tokens)';
+  if (setting === 'balanced') return 'Balanced (192 tokens)';
+  if (setting === 'deep') return 'Deep (384 tokens)';
+  return `${setting} tokens`;
+}
+
+/**
+ * Compute the effective token budget for internal reasoning (`<|channel>thought` / `<think>`)
+ * on a turn. In `'auto'` mode, scales automatically with prompt complexity while capping at
+ * 45% of `maxNewTokens` so thinking never starves the visible answer.
+ */
+export function resolveAdaptiveThinkingBudget(params: {
+  readonly setting: ThinkingBudgetSetting;
+  readonly prompt: string;
+  readonly maxNewTokens: number;
+  readonly hasAttachedFiles?: boolean;
+}): number {
+  const { setting, prompt, maxNewTokens, hasAttachedFiles = false } = params;
+  const maxAllowed = Math.max(48, Math.floor(maxNewTokens * 0.45));
+
+  if (setting === 'off') return 0;
+  if (setting === 'fast') return Math.min(64, maxAllowed);
+  if (setting === 'balanced') return Math.min(192, maxAllowed);
+  if (setting === 'deep') return Math.min(384, maxAllowed);
+  if (typeof setting === 'number') {
+    return setting <= 0 ? 0 : Math.min(maxAllowed, Math.max(32, Math.round(setting)));
+  }
+
+  // 'auto': analyze prompt complexity in <0.05 ms
+  const trimmed = prompt.trim();
+  const lower = trimmed.toLowerCase();
+  if (/^(hi|hello|hey|thanks|thank you|ok|okay|ping|test)[\s!.?]*$/i.test(trimmed)) {
+    return 0;
+  }
+
+  const complexCue =
+    /```|\b(debug|refactor|architect|implement|algorithm|optimize|compare|benchmark|prove|derive|design|migrate|security|audit|race condition|memory leak|step[- ]by[- ]step|explain why|how does .* work)\b/i.test(
+      lower
+    );
+  const simpleCue =
+    trimmed.length < 75 &&
+    !hasAttachedFiles &&
+    !complexCue &&
+    /^(what is|what's|who is|define|list|give me|convert|translate|write a short|how many|when did|where is)\b/i.test(
+      lower
+    );
+
+  let target: number;
+  if (simpleCue || (trimmed.length < 48 && !hasAttachedFiles && !complexCue)) {
+    target = 96;
+  } else if (complexCue || hasAttachedFiles || trimmed.length >= 220) {
+    target = 320;
+  } else {
+    target = 192;
+  }
+  return Math.min(maxAllowed, target);
+}
+
 // --- Generation Settings (Temperature, Top-P, Custom System Instructions) ---
 
 export interface GenerationSettings {

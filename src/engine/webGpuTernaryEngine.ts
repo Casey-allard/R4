@@ -16,8 +16,19 @@ import { TernaryBitPlaneMatrix } from './ternaryBitPlaneKernel';
 // for +12 dB higher activation SNR at practically zero GPU latency cost (memory-bandwidth bound).
 const GPU_ACT_PLANES_STRIDE = 7;
 
-// Maximum tokens verified simultaneously in ONE single-weight-load GPU pass (1 anchor + up to 7 D11 draft tokens)
+// Maximum tokens verified simultaneously with logits in ONE single-weight-load GPU pass (1 anchor + up to 7 D11 draft tokens)
 export const MAX_SPEC_BATCH = 8;
+// Maximum prompt tokens prefilled simultaneously in ONE single-weight-load GPU pass (no LM head)
+export const MAX_PREFILL_BATCH = 16;
+// Compact GPU-reduced Top-K candidate count per token (512 bytes readback instead of 1+ MB full logits!)
+export const GPU_TOPK_K = 64;
+const GPU_TOPK_CHUNKS = 64;
+const GPU_TOPK_PER_CHUNK = 16;
+
+export interface GpuTopKRow {
+  readonly ids: Uint32Array;
+  readonly logits: Float32Array;
+}
 
 // Minimal local WebGPU interfaces so TypeScript compiles cleanly without @webgpu/types
 interface GpuBufferLike {
@@ -551,8 +562,8 @@ struct StepParams {
 @group(0) @binding(4) var<storage, read_write> qBuf: array<f32>;
 @group(0) @binding(5) var<storage, read_write> kBuf: array<f32>;
 @group(0) @binding(6) var<storage, read> vBuf: array<f32>;
-@group(0) @binding(7) var<storage, read_write> kCache: array<f32>;
-@group(0) @binding(8) var<storage, read_write> vCache: array<f32>;
+@group(0) @binding(7) var<storage, read_write> kCache: array<u32>;
+@group(0) @binding(8) var<storage, read_write> vCache: array<u32>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -587,12 +598,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     kBuf[off] = rk0;
     kBuf[off + halfDim] = rk1;
 
-    let kvDim = cfg.numKvHeads * headDim;
-    let cacheOff = step.pos * kvDim + off;
-    kCache[cacheOff] = rk0;
-    kCache[cacheOff + halfDim] = rk1;
-    vCache[cacheOff] = vBuf[off];
-    vCache[cacheOff + halfDim] = vBuf[off + halfDim];
+    // Core-WGSL FP16 paired KV packing: halves VRAM & doubles attention bandwidth with zero extensions
+    let cachePairOff = step.pos * totalKvPairs + kh * halfDim + i;
+    kCache[cachePairOff] = pack2x16float(vec2<f32>(rk0, rk1));
+    vCache[cachePairOff] = pack2x16float(vec2<f32>(vBuf[off], vBuf[off + halfDim]));
   }
 }
 `;
@@ -619,12 +628,12 @@ struct StepParams {
 @group(0) @binding(0) var<uniform> cfg: AttnStatic;
 @group(0) @binding(1) var<uniform> step: StepParams;
 @group(0) @binding(2) var<storage, read> qBuf: array<f32>;
-@group(0) @binding(3) var<storage, read> kCache: array<f32>;
-@group(0) @binding(4) var<storage, read> vCache: array<f32>;
+@group(0) @binding(3) var<storage, read> kCache: array<u32>;
+@group(0) @binding(4) var<storage, read> vCache: array<u32>;
 @group(0) @binding(5) var<storage, read_write> attnOut: array<f32>;
 
-var<workgroup> scores: array<f32, 1024>;
-var<workgroup> weights: array<f32, 1024>;
+// Reuse scores in-place for attention weights -> supports up to 3,072 cached tokens within 16 KB shared memory
+var<workgroup> scores: array<f32, 3072>;
 var<workgroup> reduceBuf: array<f32, 64>;
 
 @compute @workgroup_size(64)
@@ -637,22 +646,24 @@ fn main(
   let seqLen = step.seqLen;
   let win = cfg.slidingWindow;
   let startPos = select(0u, seqLen - win, win > 0u && seqLen > win);
-  let spanLen = seqLen - startPos;
+  let spanLen = min(seqLen - startPos, 3072u);
   let headDim = cfg.headDim;
-  let kvDim = cfg.numKvHeads * headDim;
+  let halfDim = headDim >> 1u;
+  let halfKvDim = cfg.numKvHeads * halfDim;
   let kvGroup = max(1u, cfg.numHeads / cfg.numKvHeads);
   let kvHead = h / kvGroup;
   let qOff = h * headDim;
-  let kvHeadOff = kvHead * headDim;
+  let kvHeadPairOff = kvHead * halfDim;
 
-  // 1. Compute Q . K scores across active window positions
+  // 1. Compute Q . K scores across active window positions (unpacking paired FP16 keys)
   var localMax: f32 = -1e30;
   var t = tid;
   while (t < spanLen) {
-    let kOff = (startPos + t) * kvDim + kvHeadOff;
+    let kPairOff = (startPos + t) * halfKvDim + kvHeadPairOff;
     var dot: f32 = 0.0;
-    for (var d: u32 = 0u; d < headDim; d = d + 1u) {
-      dot = dot + qBuf[qOff + d] * kCache[kOff + d];
+    for (var i: u32 = 0u; i < halfDim; i = i + 1u) {
+      let kp = unpack2x16float(kCache[kPairOff + i]);
+      dot = dot + qBuf[qOff + i] * kp.x + qBuf[qOff + i + halfDim] * kp.y;
     }
     let sc = dot * cfg.attnScale;
     scores[t] = sc;
@@ -695,7 +706,7 @@ fn main(
     } else {
       w = exp(d);
     }
-    weights[t] = w;
+    scores[t] = w;
     localSum = localSum + w;
     t = t + 64u;
   }
@@ -714,18 +725,23 @@ fn main(
   let sumW = reduceBuf[0];
   let invSum = select(0.0, 1.0 / sumW, sumW > 0.0);
 
-  // 3. Sparse V aggregation (skips exact zeros produced by Tsallis-16 cutoff)
-  var d = tid;
-  while (d < headDim) {
-    var acc: f32 = 0.0;
+  // 3. Sparse FP16 V aggregation (skips exact zeros produced by Tsallis-16 cutoff)
+  var i = tid;
+  while (i < halfDim) {
+    var acc0: f32 = 0.0;
+    var acc1: f32 = 0.0;
     for (var s: u32 = 0u; s < spanLen; s = s + 1u) {
-      let wt = weights[s];
+      let wt = scores[s];
       if (wt > 0.0) {
-        acc = acc + (wt * invSum) * vCache[(startPos + s) * kvDim + kvHeadOff + d];
+        let nw = wt * invSum;
+        let vp = unpack2x16float(vCache[(startPos + s) * halfKvDim + kvHeadPairOff + i]);
+        acc0 = acc0 + nw * vp.x;
+        acc1 = acc1 + nw * vp.y;
       }
     }
-    attnOut[qOff + d] = acc;
-    d = d + 64u;
+    attnOut[qOff + i] = acc0;
+    attnOut[qOff + i + halfDim] = acc1;
+    i = i + 64u;
   }
 }
 `;
@@ -1138,12 +1154,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let r = gid.x;
   if (r >= params.rows) { return; }
 
-  let B = min(step.batchSize, 8u);
+  let B = min(step.batchSize, 16u);
   let blocks = params.blocksPerRow;
   let rowBlockBase = r * blocks;
   let scaleStride = step.actScaleStride;
-  var acc: array<f32, 8>;
-  for (var k: u32 = 0u; k < 8u; k = k + 1u) {
+  var acc: array<f32, 16>;
+  for (var k: u32 = 0u; k < 16u; k = k + 1u) {
     acc[k] = 0.0;
   }
 
@@ -1483,8 +1499,8 @@ struct BatchStepParams {
 @group(0) @binding(4) var<storage, read_write> qBuf: array<f32>;
 @group(0) @binding(5) var<storage, read_write> kBuf: array<f32>;
 @group(0) @binding(6) var<storage, read> vBuf: array<f32>;
-@group(0) @binding(7) var<storage, read_write> kCache: array<f32>;
-@group(0) @binding(8) var<storage, read_write> vCache: array<f32>;
+@group(0) @binding(7) var<storage, read_write> kCache: array<u32>;
+@group(0) @binding(8) var<storage, read_write> vCache: array<u32>;
 
 @compute @workgroup_size(64)
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
@@ -1525,11 +1541,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     kBuf[off] = rk0;
     kBuf[off + halfDim] = rk1;
 
-    let cacheOff = pos * kvDim + localOff;
-    kCache[cacheOff] = rk0;
-    kCache[cacheOff + halfDim] = rk1;
-    vCache[cacheOff] = vBuf[off];
-    vCache[cacheOff + halfDim] = vBuf[off + halfDim];
+    let cachePairOff = pos * totalKvPairs + kh * halfDim + i;
+    kCache[cachePairOff] = pack2x16float(vec2<f32>(rk0, rk1));
+    vCache[cachePairOff] = pack2x16float(vec2<f32>(vBuf[off], vBuf[off + halfDim]));
   }
 }
 `;
@@ -1556,12 +1570,11 @@ struct BatchStepParams {
 @group(0) @binding(0) var<uniform> cfg: AttnStatic;
 @group(0) @binding(1) var<uniform> step: BatchStepParams;
 @group(0) @binding(2) var<storage, read> qBuf: array<f32>;
-@group(0) @binding(3) var<storage, read> kCache: array<f32>;
-@group(0) @binding(4) var<storage, read> vCache: array<f32>;
+@group(0) @binding(3) var<storage, read> kCache: array<u32>;
+@group(0) @binding(4) var<storage, read> vCache: array<u32>;
 @group(0) @binding(5) var<storage, read_write> attnOut: array<f32>;
 
-var<workgroup> scores: array<f32, 1024>;
-var<workgroup> weights: array<f32, 1024>;
+var<workgroup> scores: array<f32, 3072>;
 var<workgroup> reduceBuf: array<f32, 64>;
 
 @compute @workgroup_size(64)
@@ -1575,22 +1588,24 @@ fn main(
   let seqLen = step.startPos + tok + 1u;
   let win = cfg.slidingWindow;
   let startPos = select(0u, seqLen - win, win > 0u && seqLen > win);
-  let spanLen = seqLen - startPos;
+  let spanLen = min(seqLen - startPos, 3072u);
   let headDim = cfg.headDim;
+  let halfDim = headDim >> 1u;
   let qDim = cfg.numHeads * headDim;
-  let kvDim = cfg.numKvHeads * headDim;
+  let halfKvDim = cfg.numKvHeads * halfDim;
   let kvGroup = max(1u, cfg.numHeads / cfg.numKvHeads);
   let kvHead = h / kvGroup;
   let qOff = tok * qDim + h * headDim;
-  let kvHeadOff = kvHead * headDim;
+  let kvHeadPairOff = kvHead * halfDim;
 
   var localMax: f32 = -1e30;
   var t = tid;
   while (t < spanLen) {
-    let kOff = (startPos + t) * kvDim + kvHeadOff;
+    let kPairOff = (startPos + t) * halfKvDim + kvHeadPairOff;
     var dot: f32 = 0.0;
-    for (var d: u32 = 0u; d < headDim; d = d + 1u) {
-      dot = dot + qBuf[qOff + d] * kCache[kOff + d];
+    for (var i: u32 = 0u; i < halfDim; i = i + 1u) {
+      let kp = unpack2x16float(kCache[kPairOff + i]);
+      dot = dot + qBuf[qOff + i] * kp.x + qBuf[qOff + i + halfDim] * kp.y;
     }
     let sc = dot * cfg.attnScale;
     scores[t] = sc;
@@ -1631,7 +1646,7 @@ fn main(
     } else {
       w = exp(d);
     }
-    weights[t] = w;
+    scores[t] = w;
     localSum = localSum + w;
     t = t + 64u;
   }
@@ -1649,17 +1664,167 @@ fn main(
   let sumW = reduceBuf[0];
   let invSum = select(0.0, 1.0 / sumW, sumW > 0.0);
 
-  var d = tid;
-  while (d < headDim) {
-    var acc: f32 = 0.0;
+  var i = tid;
+  while (i < halfDim) {
+    var acc0: f32 = 0.0;
+    var acc1: f32 = 0.0;
     for (var s: u32 = 0u; s < spanLen; s = s + 1u) {
-      let wt = weights[s];
+      let wt = scores[s];
       if (wt > 0.0) {
-        acc = acc + (wt * invSum) * vCache[(startPos + s) * kvDim + kvHeadOff + d];
+        let nw = wt * invSum;
+        let vp = unpack2x16float(vCache[(startPos + s) * halfKvDim + kvHeadPairOff + i]);
+        acc0 = acc0 + nw * vp.x;
+        acc1 = acc1 + nw * vp.y;
       }
     }
-    attnOut[qOff + d] = acc;
-    d = d + 64u;
+    attnOut[qOff + i] = acc0;
+    attnOut[qOff + i + halfDim] = acc1;
+    i = i + 64u;
+  }
+}
+`;
+
+// 2-Stage GPU Top-64 Reduction (shrinks Gemma-4 262k logits readback from 1.05 MB -> 512 bytes!)
+const TOPK_STAGE1_WGSL = /* wgsl */ `
+struct TopKParams {
+  vocabSize: u32,
+  softcap: f32,
+  pad0: u32,
+  pad1: u32,
+};
+
+@group(0) @binding(0) var<uniform> params: TopKParams;
+@group(0) @binding(1) var<storage, read> logitsIn: array<f32>;
+@group(0) @binding(2) var<storage, read_write> stage1Ids: array<u32>;
+@group(0) @binding(3) var<storage, read_write> stage1Vals: array<f32>;
+
+var<workgroup> shIds: array<u32, 128>;
+var<workgroup> shVals: array<f32, 128>;
+
+@compute @workgroup_size(64)
+fn main(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>
+) {
+  let chunk = wid.x;
+  let tok = wid.y;
+  let tid = lid.x;
+  let vocab = params.vocabSize;
+  let rowBase = tok * vocab;
+  let cap = params.softcap;
+
+  var v0: f32 = -1e30;
+  var i0: u32 = 0u;
+  var v1: f32 = -1e30;
+  var i1: u32 = 0u;
+
+  var idx = chunk * 64u + tid;
+  while (idx < vocab) {
+    var val = logitsIn[rowBase + idx];
+    if (cap > 0.0) {
+      val = cap * tanh(val / cap);
+    }
+    if (val > v0) {
+      v1 = v0;
+      i1 = i0;
+      v0 = val;
+      i0 = idx;
+    } else if (val > v1) {
+      v1 = val;
+      i1 = idx;
+    }
+    idx = idx + 4096u;
+  }
+
+  shIds[tid * 2u] = i0;
+  shVals[tid * 2u] = v0;
+  shIds[tid * 2u + 1u] = i1;
+  shVals[tid * 2u + 1u] = v1;
+  workgroupBarrier();
+
+  if (tid == 0u) {
+    let outBase = (tok * 64u + chunk) * 16u;
+    for (var k: u32 = 0u; k < 16u; k = k + 1u) {
+      var bestV: f32 = -1e30;
+      var bestPos: u32 = 0u;
+      for (var j: u32 = 0u; j < 128u; j = j + 1u) {
+        let cv = shVals[j];
+        if (cv > bestV) {
+          bestV = cv;
+          bestPos = j;
+        }
+      }
+      stage1Ids[outBase + k] = shIds[bestPos];
+      stage1Vals[outBase + k] = bestV;
+      shVals[bestPos] = -1e30;
+    }
+  }
+}
+`;
+
+const TOPK_STAGE2_WGSL = /* wgsl */ `
+@group(0) @binding(0) var<storage, read> stage1Ids: array<u32>;
+@group(0) @binding(1) var<storage, read> stage1Vals: array<f32>;
+@group(0) @binding(2) var<storage, read_write> outPacked: array<u32>;
+
+var<workgroup> shIds: array<u32, 1024>;
+var<workgroup> shVals: array<f32, 1024>;
+var<workgroup> redVal: array<f32, 64>;
+var<workgroup> redPos: array<u32, 64>;
+
+@compute @workgroup_size(64)
+fn main(
+  @builtin(workgroup_id) wid: vec3<u32>,
+  @builtin(local_invocation_id) lid: vec3<u32>
+) {
+  let tok = wid.y;
+  let tid = lid.x;
+  let inBase = tok * 1024u;
+
+  var i = tid;
+  while (i < 1024u) {
+    shIds[i] = stage1Ids[inBase + i];
+    shVals[i] = stage1Vals[inBase + i];
+    i = i + 64u;
+  }
+  workgroupBarrier();
+
+  let outBase = tok * 128u;
+  for (var k: u32 = 0u; k < 64u; k = k + 1u) {
+    var localMax: f32 = -1e30;
+    var localPos: u32 = 0u;
+    var j = tid;
+    while (j < 1024u) {
+      let v = shVals[j];
+      if (v > localMax) {
+        localMax = v;
+        localPos = j;
+      }
+      j = j + 64u;
+    }
+    redVal[tid] = localMax;
+    redPos[tid] = localPos;
+    workgroupBarrier();
+
+    var stride: u32 = 32u;
+    while (stride > 0u) {
+      if (tid < stride) {
+        if (redVal[tid + stride] > redVal[tid]) {
+          redVal[tid] = redVal[tid + stride];
+          redPos[tid] = redPos[tid + stride];
+        }
+      }
+      workgroupBarrier();
+      stride = stride >> 1u;
+    }
+
+    if (tid == 0u) {
+      let bp = redPos[0];
+      outPacked[outBase + k * 2u] = shIds[bp];
+      outPacked[outBase + k * 2u + 1u] = bitcast<u32>(redVal[0]);
+      shVals[bp] = -1e30;
+    }
+    workgroupBarrier();
   }
 }
 `;
@@ -1842,6 +2007,29 @@ export class WebGpuTernaryEngine {
   private readonly finalNormBatchBg: unknown | null = null;
   private readonly lmHeadBatchBg: unknown | null = null;
 
+  // GPU-side Top-64 reduction pipelines & tiny 512B/token readback buffers
+  private readonly topKStage1Pipeline: unknown;
+  private readonly topKStage2Pipeline: unknown;
+  private readonly topKSingleStage1Bg: unknown;
+  private readonly topKSingleStage2Bg: unknown;
+  private readonly topKBatchStage1Bg: unknown | null = null;
+  private readonly topKBatchStage2Bg: unknown | null = null;
+  private readonly topKOutBuf: GpuBufferLike;
+  private readonly topKReadbackBuf: GpuBufferLike;
+
+  // Non-shared FP16 KV-cache buffers & instant GPU-to-GPU system-prompt prefix snapshots
+  private readonly kvLayerMeta: Array<{
+    kBuf: GpuBufferLike;
+    vBuf: GpuBufferLike;
+    bytesPerPos: number;
+  }> = [];
+  private kvSnapshotMeta: Array<{
+    kSnap: GpuBufferLike;
+    vSnap: GpuBufferLike;
+    capPos: number;
+  }> = [];
+  private snapshotPrefixLen = 0;
+
   private readonly stepUniformStaging = new Uint32Array(4);
   private readonly batchStepUniformStaging = new Uint32Array(4);
   private readonly hopfQuatStaging = new Float32Array([1, 0, 0, 0]);
@@ -1854,7 +2042,8 @@ export class WebGpuTernaryEngine {
   ) {
     this.device = device;
     this.config = checkpoint.config;
-    this.maxCacheLen = Math.min(maxCacheLen, 1024);
+    // Packed FP16 KV + in-place attention scores cleanly support up to 3,072 cached tokens in 16 KB workgroup RAM!
+    this.maxCacheLen = Math.min(maxCacheLen, 3072);
 
     const {
       hiddenSize,
@@ -1905,6 +2094,8 @@ export class WebGpuTernaryEngine {
     const swigluMod = device.createShaderModule({ code: SWIGLU_WGSL });
     const moeRouterMod = device.createShaderModule({ code: HOPF_MOE_ROUTER_WGSL });
     const moeMatvecMod = device.createShaderModule({ code: MOE_TERNARY_MATVEC_WGSL });
+    const topK1Mod = device.createShaderModule({ code: TOPK_STAGE1_WGSL });
+    const topK2Mod = device.createShaderModule({ code: TOPK_STAGE2_WGSL });
 
     const mkPipe = (mod: unknown) =>
       device.createComputePipeline({
@@ -1924,6 +2115,8 @@ export class WebGpuTernaryEngine {
     const swigluPipe = mkPipe(swigluMod);
     const moeRouterPipe = mkPipe(moeRouterMod);
     const moeMatvecPipe = mkPipe(moeMatvecMod);
+    const topK1Pipe = mkPipe(topK1Mod);
+    const topK2Pipe = mkPipe(topK2Mod);
 
     this.rmsNormPipeline = rmsPipe;
     this.headNormPipeline = headNormPipe;
@@ -1937,6 +2130,8 @@ export class WebGpuTernaryEngine {
     this.swigluPipeline = swigluPipe;
     this.moeRouterPipeline = moeRouterPipe;
     this.moeMatvecPipeline = moeMatvecPipe;
+    this.topKStage1Pipeline = topK1Pipe;
+    this.topKStage2Pipeline = topK2Pipe;
 
     // Helpers to allocate & track GPU buffers
     const allocStorage = (byteSize: number, extraUsage = 0): GpuBufferLike => {
@@ -2044,26 +2239,26 @@ export class WebGpuTernaryEngine {
     this.attnBatchPipeline = attnBatchPipe;
     this.swigluBatchPipeline = swigluBatchPipe;
 
-    const xBatchBuf = this.hasBatchSupport ? allocStorage(MAX_SPEC_BATCH * hiddenSize * 4) : null;
-    const xbBatchBuf = this.hasBatchSupport ? allocStorage(MAX_SPEC_BATCH * hiddenSize * 4) : null;
-    const xb2BatchBuf = this.hasBatchSupport ? allocStorage(MAX_SPEC_BATCH * hiddenSize * 4) : null;
-    const qBatchBuf = this.hasBatchSupport ? allocStorage(MAX_SPEC_BATCH * maxQDim * 4) : null;
-    const kBatchBuf = this.hasBatchSupport ? allocStorage(MAX_SPEC_BATCH * maxKvDim * 4) : null;
-    const vBatchBuf = this.hasBatchSupport ? allocStorage(MAX_SPEC_BATCH * maxKvDim * 4) : null;
-    const attnOutBatchBuf = this.hasBatchSupport ? allocStorage(MAX_SPEC_BATCH * maxQDim * 4) : null;
-    const gateBatchBuf = this.hasBatchSupport ? allocStorage(MAX_SPEC_BATCH * mlpInterSize * 4) : null;
-    const upBatchBuf = this.hasBatchSupport ? allocStorage(MAX_SPEC_BATCH * mlpInterSize * 4) : null;
+    const xBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * hiddenSize * 4) : null;
+    const xbBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * hiddenSize * 4) : null;
+    const xb2BatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * hiddenSize * 4) : null;
+    const qBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * maxQDim * 4) : null;
+    const kBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * maxKvDim * 4) : null;
+    const vBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * maxKvDim * 4) : null;
+    const attnOutBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * maxQDim * 4) : null;
+    const gateBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * mlpInterSize * 4) : null;
+    const upBatchBuf = this.hasBatchSupport ? allocStorage(MAX_PREFILL_BATCH * mlpInterSize * 4) : null;
     const pleProjBatchBuf =
-      this.hasBatchSupport && pleDim > 0 ? allocStorage(MAX_SPEC_BATCH * numLayers * pleDim * 4) : null;
+      this.hasBatchSupport && pleDim > 0 ? allocStorage(MAX_PREFILL_BATCH * numLayers * pleDim * 4) : null;
     const pleTokBatchBuf =
-      this.hasBatchSupport && pleDim > 0 ? allocStorage(MAX_SPEC_BATCH * numLayers * pleDim * 4) : null;
+      this.hasBatchSupport && pleDim > 0 ? allocStorage(MAX_PREFILL_BATCH * numLayers * pleDim * 4) : null;
     const pleGateBatchBuf =
-      this.hasBatchSupport && pleDim > 0 ? allocStorage(MAX_SPEC_BATCH * pleDim * 4) : null;
+      this.hasBatchSupport && pleDim > 0 ? allocStorage(MAX_PREFILL_BATCH * pleDim * 4) : null;
     const actPlanesBatchBuf = this.hasBatchSupport
-      ? allocStorage(MAX_SPEC_BATCH * maxBlocks * GPU_ACT_PLANES_STRIDE * 4)
+      ? allocStorage(MAX_PREFILL_BATCH * maxBlocks * GPU_ACT_PLANES_STRIDE * 4)
       : null;
     const actScalesBatchBuf = this.hasBatchSupport
-      ? allocStorage(MAX_SPEC_BATCH * maxBlocks * 4)
+      ? allocStorage(MAX_PREFILL_BATCH * maxBlocks * 4)
       : null;
     const logitsBatchBuf = this.hasBatchSupport
       ? allocStorage(MAX_SPEC_BATCH * vocabSize * 4, GPU_USAGE.COPY_SRC)
@@ -2078,6 +2273,52 @@ export class WebGpuTernaryEngine {
     const batchStepUniformBuf = this.hasBatchSupport
       ? uploadUniform(new Uint32Array([0, 1, 1, maxBlocks]))
       : null;
+
+    // Tiny GPU Top-64 reduction scratch & readback buffers (512 bytes/token = 4 KB max!)
+    const topKStage1IdsBuf = allocStorage(MAX_SPEC_BATCH * GPU_TOPK_CHUNKS * GPU_TOPK_PER_CHUNK * 4);
+    const topKStage1ValsBuf = allocStorage(MAX_SPEC_BATCH * GPU_TOPK_CHUNKS * GPU_TOPK_PER_CHUNK * 4);
+    this.topKOutBuf = allocStorage(MAX_SPEC_BATCH * GPU_TOPK_K * 8, GPU_USAGE.COPY_SRC);
+    this.topKReadbackBuf = device.createBuffer({
+      size: MAX_SPEC_BATCH * GPU_TOPK_K * 8,
+      usage: GPU_USAGE.COPY_DST | GPU_USAGE.MAP_READ,
+    });
+    this.buffers.push(this.topKReadbackBuf);
+
+    const topKSoftcap = this.config.finalLogitSoftcapping ?? (isGemma4 ? 30.0 : 0.0);
+    const topKParamsAb = new ArrayBuffer(16);
+    new Uint32Array(topKParamsAb)[0] = vocabSize;
+    new Float32Array(topKParamsAb)[1] = topKSoftcap;
+    const topKParamsBuf = uploadUniform(new Uint32Array(topKParamsAb));
+
+    this.topKSingleStage1Bg = device.createBindGroup({
+      layout: topK1Pipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: topKParamsBuf } },
+        { binding: 1, resource: { buffer: this.logitsBuf } },
+        { binding: 2, resource: { buffer: topKStage1IdsBuf } },
+        { binding: 3, resource: { buffer: topKStage1ValsBuf } },
+      ],
+    });
+    this.topKSingleStage2Bg = device.createBindGroup({
+      layout: topK2Pipe.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: { buffer: topKStage1IdsBuf } },
+        { binding: 1, resource: { buffer: topKStage1ValsBuf } },
+        { binding: 2, resource: { buffer: this.topKOutBuf } },
+      ],
+    });
+    this.topKBatchStage1Bg = logitsBatchBuf
+      ? device.createBindGroup({
+          layout: topK1Pipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: topKParamsBuf } },
+            { binding: 1, resource: { buffer: logitsBatchBuf } },
+            { binding: 2, resource: { buffer: topKStage1IdsBuf } },
+            { binding: 3, resource: { buffer: topKStage1ValsBuf } },
+          ],
+        })
+      : null;
+    this.topKBatchStage2Bg = logitsBatchBuf ? this.topKSingleStage2Bg : null;
 
     this.xBatchBuf = xBatchBuf;
     this.pleTokBatchBuf = pleTokBatchBuf;
@@ -2426,12 +2667,17 @@ export class WebGpuTernaryEngine {
       );
       const layerScalar = layer.layerScalar ?? 1.0;
 
+      // Core-WGSL FP16 packed KV buffers: half the VRAM (lKvDim / 2 u32s per pos) + COPY_SRC for instant prefix snapshots
+      const bytesPerPos = (lKvDim >> 1) * 4;
       const kCacheBuf = isKvShared
         ? kCacheBufs[layer.kvSourceLayer!]
-        : allocStorage(this.maxCacheLen * lKvDim * 4);
+        : allocStorage(this.maxCacheLen * bytesPerPos, GPU_USAGE.COPY_SRC);
       const vCacheBuf = isKvShared
         ? vCacheBufs[layer.kvSourceLayer!]
-        : allocStorage(this.maxCacheLen * lKvDim * 4);
+        : allocStorage(this.maxCacheLen * bytesPerPos, GPU_USAGE.COPY_SRC);
+      if (!isKvShared) {
+        this.kvLayerMeta.push({ kBuf: kCacheBuf, vBuf: vCacheBuf, bytesPerPos });
+      }
       kCacheBufs.push(kCacheBuf);
       vCacheBufs.push(vCacheBuf);
 
@@ -3013,6 +3259,78 @@ export class WebGpuTernaryEngine {
   }
 
   /**
+   * Snapshot the first `prefixLen` KV-cache positions of every non-shared layer in VRAM via a single
+   * GPU-to-GPU copy command (<0.2 ms) so new chats & regenerations restore the prewarmed system prompt
+   * with 0 ms prefill!
+   */
+  savePrefixSnapshot(prefixLen: number): void {
+    if (this.disposed || prefixLen <= 0 || this.kvLayerMeta.length === 0) return;
+    const safeLen = Math.min(prefixLen, this.maxCacheLen);
+
+    // Reallocate snapshot buffers only if we don't have them or need more capacity
+    if (
+      this.kvSnapshotMeta.length !== this.kvLayerMeta.length ||
+      this.kvSnapshotMeta[0].capPos < safeLen
+    ) {
+      for (const snap of this.kvSnapshotMeta) {
+        try {
+          snap.kSnap.destroy();
+          snap.vSnap.destroy();
+        } catch {
+          // ignore
+        }
+      }
+      this.kvSnapshotMeta = this.kvLayerMeta.map((meta) => {
+        const byteSize = Math.max(16, (safeLen * meta.bytesPerPos + 15) & ~15);
+        const kSnap = this.device.createBuffer({
+          size: byteSize,
+          usage: GPU_USAGE.COPY_DST | GPU_USAGE.COPY_SRC,
+        });
+        const vSnap = this.device.createBuffer({
+          size: byteSize,
+          usage: GPU_USAGE.COPY_DST | GPU_USAGE.COPY_SRC,
+        });
+        return { kSnap, vSnap, capPos: safeLen };
+      });
+    }
+
+    const encoder = this.device.createCommandEncoder();
+    for (let i = 0; i < this.kvLayerMeta.length; i++) {
+      const meta = this.kvLayerMeta[i];
+      const snap = this.kvSnapshotMeta[i];
+      const copyBytes = safeLen * meta.bytesPerPos;
+      encoder.copyBufferToBuffer(meta.kBuf, 0, snap.kSnap, 0, copyBytes);
+      encoder.copyBufferToBuffer(meta.vBuf, 0, snap.vSnap, 0, copyBytes);
+    }
+    this.device.queue.submit([encoder.finish()]);
+    this.snapshotPrefixLen = safeLen;
+  }
+
+  /**
+   * Restore the snapshotted system-prompt KV cache directly in VRAM via GPU-to-GPU copy (<0.2 ms).
+   * Returns the number of restored prefix tokens, or 0 if no snapshot exists.
+   */
+  restorePrefixSnapshot(): number {
+    if (
+      this.disposed ||
+      this.snapshotPrefixLen <= 0 ||
+      this.kvSnapshotMeta.length !== this.kvLayerMeta.length
+    ) {
+      return 0;
+    }
+    const encoder = this.device.createCommandEncoder();
+    for (let i = 0; i < this.kvLayerMeta.length; i++) {
+      const meta = this.kvLayerMeta[i];
+      const snap = this.kvSnapshotMeta[i];
+      const copyBytes = this.snapshotPrefixLen * meta.bytesPerPos;
+      encoder.copyBufferToBuffer(snap.kSnap, 0, meta.kBuf, 0, copyBytes);
+      encoder.copyBufferToBuffer(snap.vSnap, 0, meta.vBuf, 0, copyBytes);
+    }
+    this.device.queue.submit([encoder.finish()]);
+    return this.snapshotPrefixLen;
+  }
+
+  /**
    * Run a full single-token forward pass across all layers on GPU in ONE `queue.submit()`.
    * When `computeLogits` is false (prompt prefill tokens), submits asynchronously with zero GPU stall!
    */
@@ -3249,11 +3567,15 @@ export class WebGpuTernaryEngine {
       pass.setPipeline(this.matvecPipeline);
       pass.setBindGroup(0, this.lmHeadBg);
       pass.dispatchWorkgroups(this.lmHeadDispatchGroups);
+
+      if (!outLogits) {
+        // Skip copying full logits if caller didn't request them
+      }
     }
 
     pass.end();
 
-    if (computeLogits) {
+    if (computeLogits && outLogits) {
       encoder.copyBufferToBuffer(
         this.logitsBuf,
         0,
@@ -3278,11 +3600,240 @@ export class WebGpuTernaryEngine {
   }
 
   /**
-   * Parallel K-Token forward pass (`batchSize <= MAX_SPEC_BATCH = 8`):
+   * Single-token forward pass with GPU-side Top-64 reduction:
+   * Reads back ONLY 512 bytes instead of 600 KB - 1.05 MB of full vocabulary logits (~2,000x smaller!),
+   * with Gemma-4 finalLogitSoftcapping applied directly on the GPU.
+   */
+  async forwardTokenTopK(
+    embeddingVec: Float32Array,
+    pos: number,
+    useSparsemax: boolean,
+    hopfQuat?: readonly [number, number, number, number],
+    pleTokVec?: Float32Array
+  ): Promise<{ topK: GpuTopKRow; popcountOps: number }> {
+    if (this.disposed) throw new Error('WebGpuTernaryEngine has been disposed');
+
+    const safePos = Math.min(pos, this.maxCacheLen - 1);
+    this.device.queue.writeBuffer(this.xBuf, 0, embeddingVec);
+    if (pleTokVec && this.pleTokBuf) {
+      this.device.queue.writeBuffer(this.pleTokBuf, 0, pleTokVec);
+    }
+    this.stepUniformStaging[0] = safePos;
+    this.stepUniformStaging[1] = safePos + 1;
+    this.stepUniformStaging[2] = useSparsemax ? 1 : 0;
+    this.stepUniformStaging[3] = 0;
+    this.device.queue.writeBuffer(this.stepUniformBuf, 0, this.stepUniformStaging);
+    if (hopfQuat) {
+      this.hopfQuatStaging[0] = hopfQuat[0];
+      this.hopfQuatStaging[1] = hopfQuat[1];
+      this.hopfQuatStaging[2] = hopfQuat[2];
+      this.hopfQuatStaging[3] = hopfQuat[3];
+      this.device.queue.writeBuffer(this.hopfQuatBuf, 0, this.hopfQuatStaging);
+    }
+
+    const encoder = this.device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    const qHiddenGroups = Math.ceil(this.hiddenBlocks / 64);
+    const qInterGroups = Math.ceil(this.interBlocks / 64);
+    const qPleGroups = Math.max(1, Math.ceil(this.pleBlocks / 64));
+    const pleActGroups = Math.max(1, Math.ceil(this.pleDim / 64));
+
+    if (this.pleModelProjBg && this.pleCombineBg && pleTokVec) {
+      pass.setPipeline(this.quantizePipeline);
+      pass.setBindGroup(0, this.quantXBg);
+      pass.dispatchWorkgroups(qHiddenGroups);
+
+      pass.setPipeline(this.matvecPipeline);
+      pass.setBindGroup(0, this.pleModelProjBg);
+      pass.dispatchWorkgroups(Math.ceil(this.pleModelProjRows / 64));
+
+      pass.setPipeline(this.pleCombinePipeline);
+      pass.setBindGroup(0, this.pleCombineBg);
+      pass.dispatchWorkgroups(this.layers.length);
+    }
+
+    for (let l = 0; l < this.layers.length; l++) {
+      const layer = this.layers[l];
+      pass.setPipeline(this.rmsNormPipeline);
+      pass.setBindGroup(0, layer.inNormBg);
+      pass.dispatchWorkgroups(1);
+
+      pass.setPipeline(this.quantizePipeline);
+      pass.setBindGroup(0, this.quantHiddenBg);
+      pass.dispatchWorkgroups(qHiddenGroups);
+
+      pass.setPipeline(this.matvecPipeline);
+      pass.setBindGroup(0, layer.qBg);
+      pass.dispatchWorkgroups(Math.ceil(layer.qRows / 64));
+      if (!layer.isKvShared && layer.kBg && layer.vBg) {
+        pass.setBindGroup(0, layer.kBg);
+        pass.dispatchWorkgroups(Math.ceil(layer.kRows / 64));
+        pass.setBindGroup(0, layer.vBg);
+        pass.dispatchWorkgroups(Math.ceil(layer.vRows / 64));
+      }
+
+      if (layer.qNormBg || layer.kNormBg || layer.vNormBg) {
+        pass.setPipeline(this.headNormPipeline);
+        if (layer.qNormBg) {
+          pass.setBindGroup(0, layer.qNormBg);
+          pass.dispatchWorkgroups(this.config.numAttentionHeads);
+        }
+        if (layer.kNormBg) {
+          pass.setBindGroup(0, layer.kNormBg);
+          pass.dispatchWorkgroups(this.config.numKeyValueHeads);
+        }
+        if (layer.vNormBg) {
+          pass.setBindGroup(0, layer.vNormBg);
+          pass.dispatchWorkgroups(this.config.numKeyValueHeads);
+        }
+      }
+
+      pass.setPipeline(this.ropeKvPipeline);
+      pass.setBindGroup(0, layer.ropeKvBg);
+      pass.dispatchWorkgroups(layer.ropeDispatchGroups);
+
+      pass.setPipeline(this.attnPipeline);
+      pass.setBindGroup(0, layer.attnBg);
+      pass.dispatchWorkgroups(this.config.numAttentionHeads);
+
+      pass.setPipeline(this.quantizePipeline);
+      pass.setBindGroup(0, layer.quantAttnOutBg);
+      pass.dispatchWorkgroups(layer.quantAttnOutGroups);
+
+      pass.setPipeline(this.matvecPipeline);
+      pass.setBindGroup(0, layer.oBg);
+      pass.dispatchWorkgroups(Math.ceil(layer.oRows / 64));
+
+      if (layer.postAttnResBg) {
+        pass.setPipeline(this.residualNormAddPipeline);
+        pass.setBindGroup(0, layer.postAttnResBg);
+        pass.dispatchWorkgroups(1);
+      }
+
+      pass.setPipeline(this.rmsNormPipeline);
+      pass.setBindGroup(0, layer.postNormBg);
+      pass.dispatchWorkgroups(1);
+
+      pass.setPipeline(this.quantizePipeline);
+      pass.setBindGroup(0, this.quantHiddenBg);
+      pass.dispatchWorkgroups(qHiddenGroups);
+
+      if (layer.isMoe && layer.moeRouterBg && layer.moeGateBgs && layer.moeUpBgs && layer.moeDownBgs) {
+        pass.setPipeline(this.moeRouterPipeline);
+        pass.setBindGroup(0, layer.moeRouterBg);
+        pass.dispatchWorkgroups(1);
+        const topK = layer.moeTopK ?? 2;
+        for (let slot = 0; slot < topK; slot++) {
+          pass.setPipeline(this.moeMatvecPipeline);
+          pass.setBindGroup(0, layer.moeGateBgs[slot]);
+          pass.dispatchWorkgroups(Math.ceil(layer.gateRows / 64));
+          pass.setBindGroup(0, layer.moeUpBgs[slot]);
+          pass.dispatchWorkgroups(Math.ceil(layer.upRows / 64));
+          pass.setPipeline(this.swigluPipeline);
+          pass.setBindGroup(0, this.swigluBg);
+          pass.dispatchWorkgroups(this.swigluDispatchGroups);
+          pass.setPipeline(this.quantizePipeline);
+          pass.setBindGroup(0, this.quantInterBg);
+          pass.dispatchWorkgroups(qInterGroups);
+          pass.setPipeline(this.moeMatvecPipeline);
+          pass.setBindGroup(0, layer.moeDownBgs[slot]);
+          pass.dispatchWorkgroups(Math.ceil(layer.downRows / 64));
+        }
+      } else {
+        pass.setPipeline(this.matvecPipeline);
+        pass.setBindGroup(0, layer.gateBg!);
+        pass.dispatchWorkgroups(Math.ceil(layer.gateRows / 64));
+        pass.setBindGroup(0, layer.upBg!);
+        pass.dispatchWorkgroups(Math.ceil(layer.upRows / 64));
+        pass.setPipeline(this.swigluPipeline);
+        pass.setBindGroup(0, this.swigluBg);
+        pass.dispatchWorkgroups(this.swigluDispatchGroups);
+        pass.setPipeline(this.quantizePipeline);
+        pass.setBindGroup(0, this.quantInterBg);
+        pass.dispatchWorkgroups(qInterGroups);
+        pass.setPipeline(this.matvecPipeline);
+        pass.setBindGroup(0, layer.downBg!);
+        pass.dispatchWorkgroups(Math.ceil(layer.downRows / 64));
+      }
+
+      if (layer.postFfnResBg) {
+        pass.setPipeline(this.residualNormAddPipeline);
+        pass.setBindGroup(0, layer.postFfnResBg);
+        pass.dispatchWorkgroups(1);
+      }
+
+      if (layer.pleGateBg && layer.pleGateActBg && layer.pleProjBg && layer.postPleResBg && this.quantPleBg) {
+        pass.setPipeline(this.quantizePipeline);
+        pass.setBindGroup(0, this.quantXBg);
+        pass.dispatchWorkgroups(qHiddenGroups);
+        pass.setPipeline(this.matvecPipeline);
+        pass.setBindGroup(0, layer.pleGateBg);
+        pass.dispatchWorkgroups(Math.ceil(layer.pleGateRows / 64));
+        pass.setPipeline(this.pleGatePipeline);
+        pass.setBindGroup(0, layer.pleGateActBg);
+        pass.dispatchWorkgroups(pleActGroups);
+        pass.setPipeline(this.quantizePipeline);
+        pass.setBindGroup(0, this.quantPleBg);
+        pass.dispatchWorkgroups(qPleGroups);
+        pass.setPipeline(this.matvecPipeline);
+        pass.setBindGroup(0, layer.pleProjBg);
+        pass.dispatchWorkgroups(Math.ceil(layer.pleProjRows / 64));
+        pass.setPipeline(this.residualNormAddPipeline);
+        pass.setBindGroup(0, layer.postPleResBg);
+        pass.dispatchWorkgroups(1);
+      }
+    }
+
+    // Final RMSNorm + LM Head + 2-stage GPU Top-64 reduction
+    pass.setPipeline(this.rmsNormPipeline);
+    pass.setBindGroup(0, this.finalNormBg);
+    pass.dispatchWorkgroups(1);
+
+    pass.setPipeline(this.quantizePipeline);
+    pass.setBindGroup(0, this.quantHiddenBg);
+    pass.dispatchWorkgroups(qHiddenGroups);
+
+    pass.setPipeline(this.matvecPipeline);
+    pass.setBindGroup(0, this.lmHeadBg);
+    pass.dispatchWorkgroups(this.lmHeadDispatchGroups);
+
+    pass.setPipeline(this.topKStage1Pipeline);
+    pass.setBindGroup(0, this.topKSingleStage1Bg);
+    pass.dispatchWorkgroups(GPU_TOPK_CHUNKS, 1);
+
+    pass.setPipeline(this.topKStage2Pipeline);
+    pass.setBindGroup(0, this.topKSingleStage2Bg);
+    pass.dispatchWorkgroups(1, 1);
+
+    pass.end();
+
+    const copyBytes = GPU_TOPK_K * 8;
+    encoder.copyBufferToBuffer(this.topKOutBuf, 0, this.topKReadbackBuf, 0, copyBytes);
+    this.device.queue.submit([encoder.finish()]);
+
+    await this.topKReadbackBuf.mapAsync(GPU_MAP_READ, 0, copyBytes);
+    const mappedAb = this.topKReadbackBuf.getMappedRange(0, copyBytes);
+    const u32View = new Uint32Array(mappedAb);
+    const f32View = new Float32Array(mappedAb);
+    const ids = new Uint32Array(GPU_TOPK_K);
+    const logits = new Float32Array(GPU_TOPK_K);
+    for (let k = 0; k < GPU_TOPK_K; k++) {
+      ids[k] = u32View[k * 2];
+      logits[k] = f32View[k * 2 + 1];
+    }
+    this.topKReadbackBuf.unmap();
+
+    return {
+      topK: { ids, logits },
+      popcountOps: this.perTokenPopcountOps + this.lmHeadPopcountOps,
+    };
+  }
+
+  /**
+   * Parallel K-Token forward pass (`batchSize <= MAX_PREFILL_BATCH = 16` when `computeLogits=false`,
+   * or `batchSize <= MAX_SPEC_BATCH = 8` when returning logits / Top-64):
    * Reads every 1.58-bit weight block ONCE from VRAM across all `batchSize` tokens simultaneously
-   * in ONE `queue.submit()`, writing causal KV-cache entries at `[startPos .. startPos + batchSize - 1]`.
-   * When `computeLogits` is false (prompt prefill & system-prompt prewarm), skips the LM head and
-   * GPU->CPU readback completely for 6x-8x faster prefill.
+   * in ONE `queue.submit()`, writing causal FP16 KV-cache entries at `[startPos .. startPos + batchSize - 1]`.
    */
   async forwardBatch(
     embeddingsBatch: Float32Array,
@@ -3292,13 +3843,23 @@ export class WebGpuTernaryEngine {
     outLogitsBatch?: Float32Array,
     pleTokBatch?: Float32Array,
     hopfQuatsBatch?: readonly (readonly [number, number, number, number])[],
-    computeLogits = true
+    computeLogits = true,
+    outTopKRows?: GpuTopKRow[]
   ): Promise<number> {
     if (this.disposed) throw new Error('WebGpuTernaryEngine has been disposed');
-    const B = Math.max(1, Math.min(batchSize, MAX_SPEC_BATCH));
+    const wantTopK = computeLogits && Boolean(outTopKRows);
+    const wantFullLogits = computeLogits && Boolean(outLogitsBatch) && !wantTopK;
+    const wantAnyLogits = wantTopK || wantFullLogits;
+    if (wantTopK && outTopKRows) {
+      // CRITICAL: always reset output array before pushing fresh GPU Top-K rows
+      // so callers can never read stale or pre-filled zero-ID rows at index 0.
+      outTopKRows.length = 0;
+    }
+    const maxB = wantAnyLogits ? MAX_SPEC_BATCH : MAX_PREFILL_BATCH;
+    const B = Math.max(1, Math.min(batchSize, maxB));
     const hiddenSize = this.config.hiddenSize;
     const vocabSize = this.config.vocabSize;
-    const wantLogits = computeLogits && Boolean(outLogitsBatch);
+    const wantLogits = wantFullLogits;
 
     // Fallback to sequential GPU calls for single-token or MoE layers
     if (
@@ -3324,23 +3885,35 @@ export class WebGpuTernaryEngine {
       const pleRowLen = this.layers.length * this.pleDim;
       for (let k = 0; k < B; k++) {
         const embSlice = embeddingsBatch.subarray(k * hiddenSize, (k + 1) * hiddenSize);
-        const outSlice =
-          wantLogits && outLogitsBatch
-            ? outLogitsBatch.subarray(k * vocabSize, (k + 1) * vocabSize)
-            : undefined;
         const pleSlice =
           pleTokBatch && pleRowLen > 0
             ? pleTokBatch.subarray(k * pleRowLen, (k + 1) * pleRowLen)
             : undefined;
-        totalOps += await this.forwardToken(
-          embSlice,
-          startPos + k,
-          wantLogits,
-          useSparsemax,
-          outSlice,
-          hopfQuatsBatch?.[k],
-          pleSlice
-        );
+        if (wantTopK && outTopKRows) {
+          const res = await this.forwardTokenTopK(
+            embSlice,
+            startPos + k,
+            useSparsemax,
+            hopfQuatsBatch?.[k],
+            pleSlice
+          );
+          outTopKRows.push(res.topK);
+          totalOps += res.popcountOps;
+        } else {
+          const outSlice =
+            wantLogits && outLogitsBatch
+              ? outLogitsBatch.subarray(k * vocabSize, (k + 1) * vocabSize)
+              : undefined;
+          totalOps += await this.forwardToken(
+            embSlice,
+            startPos + k,
+            wantLogits,
+            useSparsemax,
+            outSlice,
+            hopfQuatsBatch?.[k],
+            pleSlice
+          );
+        }
       }
       return totalOps;
     }
@@ -3536,6 +4109,53 @@ export class WebGpuTernaryEngine {
       }
     }
 
+    if (wantTopK && outTopKRows && this.topKBatchStage1Bg && this.topKBatchStage2Bg) {
+      // Single-weight-load Batched LM Head + 2-Stage GPU Top-64 Reduction (only B * 512 bytes readback!)
+      pass.setPipeline(this.rmsNormBatchPipeline);
+      pass.setBindGroup(0, this.finalNormBatchBg);
+      pass.dispatchWorkgroups(1, B);
+
+      pass.setPipeline(this.quantizeBatchPipeline);
+      pass.setBindGroup(0, this.quantHiddenBatchBg);
+      pass.dispatchWorkgroups(qHiddenGroups, B);
+
+      pass.setPipeline(this.matvecBatchPipeline);
+      pass.setBindGroup(0, this.lmHeadBatchBg);
+      pass.dispatchWorkgroups(this.lmHeadDispatchGroups);
+
+      pass.setPipeline(this.topKStage1Pipeline);
+      pass.setBindGroup(0, this.topKBatchStage1Bg);
+      pass.dispatchWorkgroups(GPU_TOPK_CHUNKS, B);
+
+      pass.setPipeline(this.topKStage2Pipeline);
+      pass.setBindGroup(0, this.topKBatchStage2Bg);
+      pass.dispatchWorkgroups(1, B);
+
+      pass.end();
+
+      const copyBytes = B * GPU_TOPK_K * 8;
+      encoder.copyBufferToBuffer(this.topKOutBuf, 0, this.topKReadbackBuf, 0, copyBytes);
+      this.device.queue.submit([encoder.finish()]);
+
+      await this.topKReadbackBuf.mapAsync(GPU_MAP_READ, 0, copyBytes);
+      const mappedAb = this.topKReadbackBuf.getMappedRange(0, copyBytes);
+      const u32View = new Uint32Array(mappedAb);
+      const f32View = new Float32Array(mappedAb);
+      for (let tok = 0; tok < B; tok++) {
+        const ids = new Uint32Array(GPU_TOPK_K);
+        const logits = new Float32Array(GPU_TOPK_K);
+        const base = tok * GPU_TOPK_K * 2;
+        for (let k = 0; k < GPU_TOPK_K; k++) {
+          ids[k] = u32View[base + k * 2];
+          logits[k] = f32View[base + k * 2 + 1];
+        }
+        outTopKRows.push({ ids, logits });
+      }
+      this.topKReadbackBuf.unmap();
+
+      return B * (this.perTokenPopcountOps + this.lmHeadPopcountOps);
+    }
+
     if (wantLogits && outLogitsBatch) {
       // Final RMSNorm + Quantize + Single-Weight-Load Batched LM Head across all B tokens!
       pass.setPipeline(this.rmsNormBatchPipeline);
@@ -3573,6 +4193,15 @@ export class WebGpuTernaryEngine {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    for (const snap of this.kvSnapshotMeta) {
+      try {
+        snap.kSnap.destroy();
+        snap.vSnap.destroy();
+      } catch {
+        // ignore
+      }
+    }
+    this.kvSnapshotMeta = [];
     for (const buf of this.buffers) {
       try {
         buf.destroy();

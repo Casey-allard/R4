@@ -8,6 +8,8 @@
  *   3. Local OpenAI-compatible browser endpoints (Ollama, LM Studio, vLLM, UOR-R4 nodes)
  */
 
+import type { McpToolDefinition } from './pluginMarketplace';
+
 export type AgentToolName =
   | 'workspace_list'
   | 'workspace_read'
@@ -56,9 +58,11 @@ export interface AgentArtifact {
   readonly updatedAt: string;
 }
 
+export type DynamicAgentToolName = AgentToolName | `mcp__${string}`;
+
 export interface AgentToolCall {
   readonly id?: string;
-  readonly name: AgentToolName;
+  readonly name: DynamicAgentToolName;
   readonly arguments: Record<string, unknown>;
 }
 
@@ -386,25 +390,37 @@ export function getDefaultEnabledTools(): Record<AgentToolName, boolean> {
  */
 export function buildOpenAiToolSchemas(
   enabledTools: Readonly<Record<AgentToolName, boolean>>,
-  allowOnlineTools: boolean
+  allowOnlineTools: boolean,
+  extraMcpTools: readonly McpToolDefinition[] = []
 ): Array<{
   type: 'function';
   function: {
-    name: AgentToolName;
+    name: DynamicAgentToolName;
     description: string;
-    parameters: AgentToolDefinition['parameters'];
+    parameters: Record<string, unknown>;
   };
 }> {
-  return AGENT_TOOL_REGISTRY.filter(
+  const builtIn = AGENT_TOOL_REGISTRY.filter(
     (def) => enabledTools[def.name] && (!def.requiresOnline || allowOnlineTools)
   ).map((def) => ({
-    type: 'function',
+    type: 'function' as const,
     function: {
-      name: def.name,
+      name: def.name as DynamicAgentToolName,
       description: def.description,
-      parameters: def.parameters,
+      parameters: def.parameters as Record<string, unknown>,
     },
   }));
+
+  const mcpSchemas = extraMcpTools.map((tool) => ({
+    type: 'function' as const,
+    function: {
+      name: tool.qualifiedName as DynamicAgentToolName,
+      description: `[MCP: ${tool.serverName}] ${tool.description}`,
+      parameters: tool.inputSchema,
+    },
+  }));
+
+  return [...builtIn, ...mcpSchemas];
 }
 
 /**
@@ -569,7 +585,14 @@ function parseArgsRecord(rawArgs: unknown): Record<string, unknown> {
   return {};
 }
 
-function tryParseToolObject(raw: string): AgentToolCall | null {
+function isAllowedToolName(name: string, extraNames?: ReadonlySet<string>): boolean {
+  return VALID_TOOL_NAMES.has(name) || Boolean(extraNames?.has(name));
+}
+
+function tryParseToolObject(
+  raw: string,
+  extraNames?: ReadonlySet<string>
+): AgentToolCall | null {
   const repaired = repairToolCallJson(raw);
   const candidates = [
     raw.trim(),
@@ -598,7 +621,7 @@ function tryParseToolObject(raw: string): AgentToolCall | null {
                   ? nestedFn.name
                   : '';
       const name = rawName.trim();
-      if (!VALID_TOOL_NAMES.has(name)) continue;
+      if (!isAllowedToolName(name, extraNames)) continue;
       const rawArgs =
         nestedFn?.arguments ??
         nestedFn?.args ??
@@ -606,7 +629,7 @@ function tryParseToolObject(raw: string): AgentToolCall | null {
         parsed.args ??
         parsed.parameters ??
         {};
-      return { name: name as AgentToolName, arguments: parseArgsRecord(rawArgs) };
+      return { name: name as DynamicAgentToolName, arguments: parseArgsRecord(rawArgs) };
     } catch {
       // Try next repair candidate
     }
@@ -664,8 +687,12 @@ function parseDirectCallArguments(toolName: AgentToolName, rawArgBody: string): 
 /**
  * Parse native OpenAI `message.tool_calls` array into normalized `AgentToolCall[]`.
  */
-export function parseOpenAiToolCalls(rawToolCalls: unknown): AgentToolCall[] {
+export function parseOpenAiToolCalls(
+  rawToolCalls: unknown,
+  extraToolNames?: readonly string[]
+): AgentToolCall[] {
   if (!Array.isArray(rawToolCalls)) return [];
+  const extraSet = extraToolNames?.length ? new Set(extraToolNames) : undefined;
   const calls: AgentToolCall[] = [];
   for (const item of rawToolCalls) {
     if (!item || typeof item !== 'object') continue;
@@ -674,10 +701,10 @@ export function parseOpenAiToolCalls(rawToolCalls: unknown): AgentToolCall[] {
       function?: { name?: unknown; arguments?: unknown };
     };
     const name = typeof obj.function?.name === 'string' ? obj.function.name.trim() : '';
-    if (!VALID_TOOL_NAMES.has(name)) continue;
+    if (!isAllowedToolName(name, extraSet)) continue;
     calls.push({
       id: typeof obj.id === 'string' ? obj.id : undefined,
-      name: name as AgentToolName,
+      name: name as DynamicAgentToolName,
       arguments: parseArgsRecord(obj.function?.arguments),
     });
   }
@@ -689,13 +716,17 @@ export function parseOpenAiToolCalls(rawToolCalls: unknown): AgentToolCall[] {
  * `<tool_call>{...}` tags, DeepSeek/Gemma native syntax, fenced `tool_call`/`json` blocks,
  * and direct `workspace_read(...)` function-call syntax) from raw model output.
  */
-export function parseAgentToolCalls(text: string): ParsedAgentOutput {
+export function parseAgentToolCalls(
+  text: string,
+  extraToolNames?: readonly string[]
+): ParsedAgentOutput {
+  const extraSet = extraToolNames?.length ? new Set(extraToolNames) : undefined;
   const calls: AgentToolCall[] = [];
   let cleaned = text;
 
   const xmlRegex = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi;
   cleaned = cleaned.replace(xmlRegex, (fullMatch, inner: string) => {
-    const parsed = tryParseToolObject(inner);
+    const parsed = tryParseToolObject(inner, extraSet);
     if (parsed) {
       calls.push(parsed);
       return '';
@@ -709,11 +740,11 @@ export function parseAgentToolCalls(text: string): ParsedAgentOutput {
     /<[｜|]tool[▁_]call[▁_]begin[｜|]>\s*(?:function\s*<[｜|]tool[▁_]sep[｜|]>)?\s*([a-zA-Z0-9_]+)\s*(?:```(?:json)?\s*)?(\{[\s\S]*?\})\s*(?:```)?\s*<[｜|]tool[▁_]call[▁_]end[｜|]>/gi;
   cleaned = cleaned.replace(dsRegex, (fullMatch, nameRaw: string, argsRaw: string) => {
     const name = nameRaw.trim();
-    if (!VALID_TOOL_NAMES.has(name)) return fullMatch;
+    if (!isAllowedToolName(name, extraSet)) return fullMatch;
     try {
       const parsedArgs = JSON.parse(repairToolCallJson(argsRaw));
       calls.push({
-        name: name as AgentToolName,
+        name: name as DynamicAgentToolName,
         arguments:
           parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)
             ? (parsedArgs as Record<string, unknown>)
@@ -730,11 +761,11 @@ export function parseAgentToolCalls(text: string): ParsedAgentOutput {
   const gemmaRegex = /(?:<\|)?call:([a-zA-Z0-9_]+)\s*(\{[\s\S]*?\})(?:\|>)?/g;
   cleaned = cleaned.replace(gemmaRegex, (fullMatch, nameRaw: string, argsRaw: string) => {
     const name = nameRaw.trim();
-    if (!VALID_TOOL_NAMES.has(name)) return fullMatch;
+    if (!isAllowedToolName(name, extraSet)) return fullMatch;
     try {
       const parsedArgs = JSON.parse(repairToolCallJson(argsRaw));
       calls.push({
-        name: name as AgentToolName,
+        name: name as DynamicAgentToolName,
         arguments:
           parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)
             ? (parsedArgs as Record<string, unknown>)
@@ -749,7 +780,7 @@ export function parseAgentToolCalls(text: string): ParsedAgentOutput {
   if (cleaned.includes('<tool_call>')) {
     const unclosedRegex = /<tool_call>\s*(\{[\s\S]*)$/i;
     cleaned = cleaned.replace(unclosedRegex, (fullMatch, inner: string) => {
-      const parsed = tryParseToolObject(inner);
+      const parsed = tryParseToolObject(inner, extraSet);
       if (parsed) {
         calls.push(parsed);
         return '';
@@ -761,7 +792,7 @@ export function parseAgentToolCalls(text: string): ParsedAgentOutput {
   if (calls.length === 0) {
     const fenceRegex = /```(?:tool_call|json)?\s*\n?(\{[\s\S]*?\})\s*\n?```/gi;
     cleaned = cleaned.replace(fenceRegex, (fullMatch, inner: string) => {
-      const parsed = tryParseToolObject(inner);
+      const parsed = tryParseToolObject(inner, extraSet);
       if (parsed) {
         calls.push(parsed);
         return '';
@@ -772,15 +803,18 @@ export function parseAgentToolCalls(text: string): ParsedAgentOutput {
 
   // 4. Direct Python/JS call syntax emitted by small models (e.g., workspace_read(path="..."), linux_exec("ls"))
   if (calls.length === 0) {
-    const toolAlt = Array.from(VALID_TOOL_NAMES).join('|');
+    const allNames = extraSet
+      ? [...Array.from(VALID_TOOL_NAMES), ...Array.from(extraSet)]
+      : Array.from(VALID_TOOL_NAMES);
+    const toolAlt = allNames.join('|');
     const directCallRegex = new RegExp(
       `(?:\`\`\`(?:python|js|ts|tool_call)?\\s*\\n?)?\\b(${toolAlt})\\(([^\\n()]{0,360})\\)(?:\\s*\\n?\`\`\`)?`,
       'g'
     );
     cleaned = cleaned.replace(directCallRegex, (fullMatch, nameRaw: string, argBody: string) => {
-      const name = nameRaw.trim() as AgentToolName;
-      if (!VALID_TOOL_NAMES.has(name)) return fullMatch;
-      const args = parseDirectCallArguments(name, argBody);
+      const name = nameRaw.trim() as DynamicAgentToolName;
+      if (!isAllowedToolName(name, extraSet)) return fullMatch;
+      const args = parseDirectCallArguments(name as AgentToolName, argBody);
       // Require at least one argument for tools that need a required parameter (avoid matching prose docs)
       const needsArg =
         name === 'workspace_read' ||
@@ -934,6 +968,7 @@ export interface AgentSystemPromptOptions {
   readonly mode: 'agent' | 'ask' | 'edit';
   readonly allowOnlineTools: boolean;
   readonly enabledTools?: Readonly<Record<AgentToolName, boolean>>;
+  readonly mcpTools?: readonly McpToolDefinition[];
   readonly activeFile?: { readonly path: string; readonly content: string } | null;
   readonly filePaths?: readonly string[];
   readonly activeGithubRepo?: string | null;
@@ -995,6 +1030,11 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     if (enabled.github_clone) toolNames.push('github_clone({repo})');
   }
   if (enabled.studio_view) toolNames.push('studio_view({view})');
+  if (opts.mcpTools && opts.mcpTools.length > 0) {
+    for (const mt of opts.mcpTools.slice(0, 12)) {
+      toolNames.push(`${mt.qualifiedName}({...})`);
+    }
+  }
 
   const activeFileNote = opts.activeFile
     ? `Open file (${opts.activeFile.path}):\n${opts.activeFile.content.slice(0, 480)}`

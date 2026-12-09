@@ -620,6 +620,12 @@ self.onmessage = async (event: MessageEvent) => {
       return;
     }
 
+    if (data.type === 'warm-draft') {
+      const entries = activeModel ? activeModel.seedDraftWorkspaceText(String(data.text ?? '')) : 0;
+      post({ type: 'response', reqId, ok: true, entries });
+      return;
+    }
+
     if (data.type === 'generate') {
       if (!activeModel) {
         post({ type: 'response', reqId, ok: false, error: 'No converted UOR-R4 model loaded yet.' });
@@ -639,6 +645,13 @@ self.onmessage = async (event: MessageEvent) => {
       const preserve4DHopfFiber = Boolean(data.preserve4DHopfFiber ?? true);
       const useSpeculativeD11 =
         data.useSpeculativeD11 !== undefined ? Boolean(data.useSpeculativeD11) : undefined;
+      const thinkingBudget =
+        typeof data.thinkingBudget === 'number' && Number.isFinite(data.thinkingBudget)
+          ? data.thinkingBudget
+          : null;
+      const allowedToolNames = Array.isArray(data.allowedToolNames)
+        ? (data.allowedToolNames as string[])
+        : undefined;
 
       const res = await activeModel.generateChatAsync(messages, {
         maxNewTokens,
@@ -650,6 +663,8 @@ self.onmessage = async (event: MessageEvent) => {
         useEpanechnikovSparsemax,
         preserve4DHopfFiber,
         useSpeculativeD11,
+        thinkingBudget,
+        allowedToolNames,
         shouldAbort: () => abortGeneration,
         onPrefillProgress: (done, total, cachedPrefix) => {
           post({ type: 'prefill', reqId, done, total, cachedPrefix });

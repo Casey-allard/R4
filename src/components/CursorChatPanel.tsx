@@ -28,7 +28,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { AgentTaskStep, AgentToolName } from '../engine/agentToolHarness';
+import { AgentTaskStep, DynamicAgentToolName } from '../engine/agentToolHarness';
 import {
   ChatMode,
   D11StepReport,
@@ -72,7 +72,7 @@ export interface LiveStreamMetrics {
 
 export interface PendingToolApproval {
   readonly id: string;
-  readonly name: AgentToolName;
+  readonly name: DynamicAgentToolName;
   readonly summary: string;
   readonly args: Record<string, unknown>;
 }

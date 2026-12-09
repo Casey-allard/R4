@@ -1,7 +1,27 @@
-import { useEffect, useState } from 'react';
-import { Check, Copy, RefreshCw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Download,
+  Pause,
+  Play,
+  RefreshCw,
+  RotateCcw,
+  ZoomIn,
+  ZoomOut,
+} from 'lucide-react';
 import { LiveManifoldSnapshot } from '../engine/d11Runtime';
-import { OtelUorSpan, OtelUorTrace, exportTraceToOtlpJson } from '../engine/telemetry';
+import { TOKEN_PHASE_META } from '../engine/hopfProjection';
+import {
+  exportTraceToOtlpJson,
+  OtelUorSpan,
+  OtelUorTrace,
+  TokenAuditRecord,
+  TokenPhase,
+} from '../engine/telemetry';
+import { InteractiveHopfCanvas } from './InteractiveHopfCanvas';
 
 interface ServerTraceEntry extends OtelUorTrace {
   source?: 'api' | 'studio';
@@ -11,12 +31,67 @@ interface ServerTraceEntry extends OtelUorTrace {
 interface TracesViewProps {
   traces: readonly OtelUorTrace[];
   manifold: LiveManifoldSnapshot;
+  preserve4DFiber?: boolean;
+  onToggle4DFiber?: () => void;
+  initialTraceId?: string | null;
+  initialTokenIndex?: number | null;
 }
 
-export function TracesView({ traces, manifold }: TracesViewProps) {
+const PHASE_FILTER_OPTIONS: readonly (TokenPhase | 'all')[] = [
+  'all',
+  'ingest',
+  'thought',
+  'tool',
+  'answer',
+];
+
+function formatDuration(us: number): string {
+  if (us >= 1_000_000) return `${(us / 1_000_000).toFixed(2)} s`;
+  if (us >= 1_000) return `${(us / 1_000).toFixed(1)} ms`;
+  return `${Math.round(us)} µs`;
+}
+
+function formatTokenChip(piece: string): string {
+  if (piece === '\n') return '↵';
+  if (piece === ' ') return '␣';
+  return piece.replace(/\n/g, '↵');
+}
+
+function stageBarColor(stage: OtelUorSpan['stage']): string {
+  switch (stage) {
+    case 'ingest':
+      return 'bg-[#38BDF8]';
+    case 'thought':
+      return 'bg-[#818CF8]';
+    case 'tool':
+      return 'bg-[#F59E0B]';
+    case 'answer':
+      return 'bg-[#34D399]';
+    case 'hopf_4d':
+      return 'bg-[#38BDF8]';
+    default:
+      return 'bg-[#4F8BFF]';
+  }
+}
+
+export function TracesView({
+  traces,
+  manifold,
+  preserve4DFiber = true,
+  onToggle4DFiber,
+  initialTraceId = null,
+  initialTokenIndex = null,
+}: TracesViewProps) {
   const [apiTraces, setApiTraces] = useState<ServerTraceEntry[]>([]);
-  const [selectedTraceId, setSelectedTraceId] = useState<string | null>(null);
+  const [selectedTraceId, setSelectedTraceId] = useState<string | null>(initialTraceId);
   const [selectedSpanId, setSelectedSpanId] = useState<string | null>(null);
+  const [selectedTokenIndex, setSelectedTokenIndex] = useState<number | null>(initialTokenIndex);
+  const [phaseFilter, setPhaseFilter] = useState<TokenPhase | 'all'>('all');
+  const [bottomTab, setBottomTab] = useState<'tokens' | 'spans'>('tokens');
+  const [cameraZoom, setCameraZoom] = useState<number>(1.0);
+  const [resetCamSignal, setResetCamSignal] = useState<number>(0);
+  const [isReplaying, setIsReplaying] = useState<boolean>(false);
+  const [replayIndex, setReplayIndex] = useState<number | null>(null);
   const [copiedOtlp, setCopiedOtlp] = useState(false);
 
   const refreshServerTraces = () => {
@@ -34,30 +109,134 @@ export function TracesView({ traces, manifold }: TracesViewProps) {
     refreshServerTraces();
   }, [traces.length]);
 
-  // Merge Studio traces + Server API traces without duplicates
-  const mergedTraces: ServerTraceEntry[] = [];
-  const seen = new Set<string>();
-  for (const t of apiTraces) {
-    if (!seen.has(t.traceId)) {
-      seen.add(t.traceId);
-      mergedTraces.push(t);
+  // Honor external jump requests from the Side Hopf Panel ("Inspect in Traces")
+  useEffect(() => {
+    if (initialTraceId) {
+      setSelectedTraceId(initialTraceId);
     }
-  }
-  for (const t of traces) {
-    if (!seen.has(t.traceId)) {
-      seen.add(t.traceId);
-      mergedTraces.push({ ...t, source: 'studio' });
+    if (initialTokenIndex !== null && initialTokenIndex !== undefined) {
+      setSelectedTokenIndex(initialTokenIndex);
+      setReplayIndex(null);
+      setIsReplaying(false);
     }
-  }
+  }, [initialTraceId, initialTokenIndex]);
+
+  // Merge Studio traces (prioritized first so newest full-turn traces appear at top) + Server API traces
+  const mergedTraces: ServerTraceEntry[] = useMemo(() => {
+    const out: ServerTraceEntry[] = [];
+    const seen = new Set<string>();
+    for (const t of traces) {
+      if (!seen.has(t.traceId)) {
+        seen.add(t.traceId);
+        out.push({ ...t, source: 'studio' });
+      }
+    }
+    for (const t of apiTraces) {
+      if (!seen.has(t.traceId)) {
+        seen.add(t.traceId);
+        out.push(t);
+      }
+    }
+    return out;
+  }, [traces, apiTraces]);
 
   const activeTrace: ServerTraceEntry | null =
     mergedTraces.find((t) => t.traceId === selectedTraceId) ?? mergedTraces[0] ?? null;
 
-  const activeSpan: OtelUorSpan | null =
-    activeTrace?.spans.find((s) => s.spanId === selectedSpanId) ??
-    activeTrace?.spans[1] ??
-    activeTrace?.spans[0] ??
-    null;
+  const traceTokens: readonly TokenAuditRecord[] = activeTrace?.tokens ?? [];
+
+  // Default selected token when switching traces
+  const activeToken: TokenAuditRecord | null = useMemo(() => {
+    if (traceTokens.length === 0) return null;
+    if (selectedTokenIndex !== null) {
+      const exact = traceTokens.find((t) => t.index === selectedTokenIndex);
+      if (exact) return exact;
+    }
+    // Prefer first answer or thought token if present, else last token
+    const firstAnswer = traceTokens.find((t) => t.phase === 'answer');
+    return firstAnswer ?? traceTokens[traceTokens.length - 1];
+  }, [traceTokens, selectedTokenIndex]);
+
+  const activeSpan: OtelUorSpan | null = useMemo(() => {
+    if (!activeTrace) return null;
+    if (selectedSpanId) {
+      const explicit = activeTrace.spans.find((s) => s.spanId === selectedSpanId);
+      if (explicit) return explicit;
+    }
+    if (activeToken) {
+      const tokenSpan = activeTrace.spans.find((s) => s.spanId === activeToken.spanId);
+      if (tokenSpan) return tokenSpan;
+    }
+    return activeTrace.spans[1] ?? activeTrace.spans[0] ?? null;
+  }, [activeTrace, selectedSpanId, activeToken]);
+
+  // Phase breakdown & audit KPIs for active trace
+  const auditStats = useMemo(() => {
+    const counts: Record<TokenPhase, number> = {
+      ingest: 0,
+      thought: 0,
+      tool: 0,
+      answer: 0,
+    };
+    let probSum = 0;
+    let entSum = 0;
+    let genCount = 0;
+    for (const t of traceTokens) {
+      counts[t.phase]++;
+      if (t.phase !== 'ingest') {
+        probSum += t.prob;
+        entSum += t.entropyBits;
+        genCount++;
+      }
+    }
+    const meanProb = genCount > 0 ? probSum / genCount : traceTokens.length > 0 ? 1 : 0;
+    const meanEntropy = genCount > 0 ? entSum / genCount : 0;
+    return { counts, meanProb, meanEntropy };
+  }, [traceTokens]);
+
+  // Filtered token list for clickable ribbon
+  const filteredRibbonTokens = useMemo(() => {
+    if (phaseFilter === 'all') return traceTokens;
+    return traceTokens.filter((t) => t.phase === phaseFilter);
+  }, [traceTokens, phaseFilter]);
+
+  // Trajectory replay timer
+  useEffect(() => {
+    if (!isReplaying || traceTokens.length === 0) return;
+    const maxIdx = traceTokens[traceTokens.length - 1].index;
+    const timer = window.setInterval(() => {
+      setReplayIndex((prev) => {
+        const next = prev === null ? 0 : prev + 1;
+        if (next >= maxIdx) {
+          setIsReplaying(false);
+          setSelectedTokenIndex(maxIdx);
+          return maxIdx;
+        }
+        setSelectedTokenIndex(next);
+        return next;
+      });
+    }, 180);
+    return () => window.clearInterval(timer);
+  }, [isReplaying, traceTokens]);
+
+  const handleSelectToken = (tok: TokenAuditRecord) => {
+    setIsReplaying(false);
+    setSelectedTokenIndex(tok.index);
+    setSelectedSpanId(tok.spanId);
+  };
+
+  const handleStepToken = (delta: number) => {
+    if (traceTokens.length === 0) return;
+    const curPos = activeToken
+      ? traceTokens.findIndex((t) => t.index === activeToken.index)
+      : 0;
+    const nextPos = Math.max(0, Math.min(traceTokens.length - 1, curPos + delta));
+    const nextTok = traceTokens[nextPos];
+    if (nextTok) {
+      handleSelectToken(nextTok);
+      if (replayIndex !== null) setReplayIndex(nextTok.index);
+    }
+  };
 
   const handleCopyOtlp = () => {
     if (!activeTrace) return;
@@ -66,17 +245,39 @@ export function TracesView({ traces, manifold }: TracesViewProps) {
     setTimeout(() => setCopiedOtlp(false), 1800);
   };
 
+  const handleDownloadOtlp = () => {
+    if (!activeTrace) return;
+    const json = exportTraceToOtlpJson(activeTrace);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `uor-otel-trace-${activeTrace.traceId.slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const formatUnitQ = (v: number) => (Math.abs(v) > 2 ? v / 1073741824 : v).toFixed(2);
+
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-[#0B0C10] px-6 py-8 md:px-10">
-      <div className="mx-auto max-w-5xl space-y-6">
+    <div
+      data-testid="traces-explorer-view"
+      className="min-h-0 flex-1 overflow-y-auto bg-[#0B0C10] px-5 py-6 md:px-8"
+    >
+      <div className="mx-auto max-w-[1440px] space-y-5">
         {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1C1F28] pb-5">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1C1F28] pb-4">
           <div>
-            <h1 className="text-xl font-semibold tracking-tight text-white">
-              Traces &amp; UOR Audit
+            <h1 className="text-lg font-semibold tracking-tight text-white">
+              4D Hopf Trace Explorer &amp; OTel Audit
             </h1>
-            <p className="mt-1 text-sm text-[#8B92A0]">
-              Canonical content-addressed traces across Studio chats, OpenAI/Claude proxy runs, and <span className="font-mono text-[#C5CBD6]">/api/v1</span> calls.
+            <p className="mt-1 text-xs text-[#8B92A0]">
+              Token-by-token geometric audit across{' '}
+              <span className="font-mono text-[#38BDF8]">Ingest</span> →{' '}
+              <span className="font-mono text-[#818CF8]">Thought</span> →{' '}
+              <span className="font-mono text-[#F59E0B]">Tool</span> →{' '}
+              <span className="font-mono text-[#34D399]">Answer</span> with OpenTelemetry spans &amp;
+              canonical UOR addressing.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -84,86 +285,121 @@ export function TracesView({ traces, manifold }: TracesViewProps) {
               type="button"
               onClick={refreshServerTraces}
               aria-label="Refresh traces"
-              className="flex items-center gap-1.5 rounded-md border border-[#242834] bg-[#12151D] px-3 py-1.5 text-xs font-medium text-[#C5CBD6] transition-colors hover:border-[#3A4358] hover:text-white whitespace-nowrap"
+              className="flex items-center gap-1.5 rounded border border-[#242834] bg-[#12151D] px-2.5 py-1.5 text-xs font-medium text-[#C5CBD6] transition-colors hover:border-[#3A4358] hover:text-white whitespace-nowrap"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Refresh</span>
             </button>
             {activeTrace && (
-              <button
-                type="button"
-                onClick={handleCopyOtlp}
-                className="flex items-center gap-1.5 rounded-md border border-[#242834] bg-[#12151D] px-3 py-1.5 text-xs font-medium text-[#D2D7E0] transition-colors hover:border-[#4F8BFF]/60 hover:text-white whitespace-nowrap"
-              >
-                {copiedOtlp ? (
-                  <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5 text-[#7AA8FF]" />
-                )}
-                <span>{copiedOtlp ? 'Copied OTLP JSON' : 'Copy OTLP JSON'}</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  data-testid="traces-copy-otlp"
+                  onClick={handleCopyOtlp}
+                  className="flex items-center gap-1.5 rounded border border-[#242834] bg-[#12151D] px-2.5 py-1.5 text-xs font-medium text-[#D2D7E0] transition-colors hover:border-[#4F8BFF]/60 hover:text-white whitespace-nowrap"
+                >
+                  {copiedOtlp ? (
+                    <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                  )}
+                  <span>{copiedOtlp ? 'Copied OTLP' : 'Copy OTLP JSON'}</span>
+                </button>
+                <button
+                  type="button"
+                  data-testid="traces-download-otlp"
+                  onClick={handleDownloadOtlp}
+                  className="flex items-center gap-1.5 rounded border border-[#242834] bg-[#12151D] px-2.5 py-1.5 text-xs font-medium text-[#D2D7E0] transition-colors hover:border-[#4F8BFF]/60 hover:text-white whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                  <span>Export .json</span>
+                </button>
+              </>
             )}
           </div>
         </div>
 
-        {/* Top Audit Strip */}
+        {/* 4-Column Audit KPI Strip */}
         <div className="grid grid-cols-2 divide-y divide-[#1C1F28] rounded-lg border border-[#1E222D] bg-[#101219] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
           <div className="px-4 py-3">
-            <div className="text-xs text-[#8B92A0]">Recorded Traces</div>
+            <div className="text-[11px] text-[#8B92A0]">Recorded Traces</div>
             <div className="mt-1 font-mono text-base font-semibold tabular-nums text-white">
               {mergedTraces.length}
             </div>
-            <div className="mt-0.5 font-mono text-[11px] text-[#7A8499]">
-              {activeTrace ? `${activeTrace.spans.length} spans in active` : 'Waiting for run'}
+            <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#7A8499]">
+              {activeTrace
+                ? `${activeTrace.spans.length} OTel spans · ${activeTrace.modelId ?? activeTrace.model ?? 'UOR-R4'}`
+                : 'Waiting for turn'}
             </div>
           </div>
+
           <div className="px-4 py-3">
-            <div className="text-xs text-[#8B92A0]">4D Hopf State</div>
+            <div className="text-[11px] text-[#8B92A0]">Audited Turn Tokens</div>
             <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#7AA8FF]">
-              f{manifold.cl06Frame} · Shell {manifold.radialShell}
+              {traceTokens.length}
             </div>
-            <div className="mt-0.5 font-mono text-[11px] text-[#7A8499]">
-              Icosian #{manifold.icosianIndex} · {manifold.preserve4DRadialFiber ? '4D Kept' : '2D Ablated'}
+            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#7A8499]">
+              <span className="text-[#38BDF8]">{auditStats.counts.ingest} in</span> ·{' '}
+              <span className="text-[#818CF8]">{auditStats.counts.thought} thk</span> ·{' '}
+              <span className="text-[#F59E0B]">{auditStats.counts.tool} tool</span> ·{' '}
+              <span className="text-[#34D399]">{auditStats.counts.answer} ans</span>
             </div>
           </div>
+
           <div className="px-4 py-3">
-            <div className="text-xs text-[#8B92A0]">Active Trace Latency</div>
+            <div className="text-[11px] text-[#8B92A0]">Selection Confidence &amp; Spec</div>
             <div className="mt-1 font-mono text-base font-semibold tabular-nums text-white">
-              {activeTrace ? `${activeTrace.totalDurationUs.toLocaleString()} µs` : '—'}
+              {traceTokens.length > 0 ? `${Math.round(auditStats.meanProb * 100)}%` : '—'}
+              {traceTokens.length > 0 && (
+                <span className="ml-2 text-xs font-normal text-[#8B92A0]">
+                  H {auditStats.meanEntropy.toFixed(2)}b
+                </span>
+              )}
             </div>
-            <div className="mt-0.5 font-mono text-[11px] text-[#7A8499]">
-              {manifold.tokensPerSec > 0
-                ? `${manifold.tokensPerSec.toLocaleString()} tok/s D11 kernel`
-                : 'Integer serving ready'}
+            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#7A8499]">
+              {activeTrace?.speculativeStats && activeTrace.speculativeStats.drafted > 0
+                ? `D11 Spec ${activeTrace.speculativeStats.accepted}/${activeTrace.speculativeStats.drafted} (${Math.round(
+                    (activeTrace.speculativeStats.accepted / activeTrace.speculativeStats.drafted) *
+                      100
+                  )}%)`
+                : activeTrace?.backend ?? 'Direct integer sampling'}
             </div>
           </div>
+
           <div className="px-4 py-3">
-            <div className="text-xs text-[#8B92A0]">Lawful Invariants</div>
-            <div className="mt-1 font-mono text-base font-semibold text-[#4ADE80]">
-              Verified
+            <div className="text-[11px] text-[#8B92A0]">Trace Latency &amp; Invariants</div>
+            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#4ADE80]">
+              {activeTrace ? formatDuration(activeTrace.totalDurationUs) : 'Ready'}
             </div>
-            <div className="mt-0.5 font-mono text-[11px] text-[#7A8499]">
+            <div className="mt-0.5 font-mono text-[10.5px] text-[#7A8499]">
               0 floats · 0 MatMul · 0 Softmax
             </div>
           </div>
         </div>
 
-        {/* Trace Waterfall & Span Inspector */}
+        {/* Main Asymmetric Interactive Explorer */}
         {!activeTrace ? (
           <div className="rounded-lg border border-[#1E222D] bg-[#101219] p-10 text-center">
             <p className="text-sm font-medium text-[#D2D7E0]">No inference traces yet</p>
             <p className="mt-1 text-xs text-[#8B92A0]">
-              Send a message in Agent or run a request in API to inspect canonical UOR addresses and OpenTelemetry spans.
+              Send a message in Agent to inspect interactive 4D Hopf token trajectories, Top-K
+              selection probabilities, and OpenTelemetry spans.
             </p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Trace History List */}
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Column 1: Recent Traces Selector */}
             <div className="space-y-2 lg:col-span-3">
-              <div className="text-xs font-medium text-[#8B92A0]">Recent Traces</div>
-              <div className="max-h-[420px] space-y-1 overflow-y-auto rounded-lg border border-[#1E222D] bg-[#101219] p-1.5">
-                {mergedTraces.slice(0, 24).map((t) => {
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[#8B92A0]">Turn Traces</span>
+                <span className="font-mono text-[10.5px] tabular-nums text-[#677084]">
+                  {mergedTraces.length} total
+                </span>
+              </div>
+              <div className="max-h-[680px] space-y-1 overflow-y-auto rounded-lg border border-[#1E222D] bg-[#101219] p-1.5">
+                {mergedTraces.slice(0, 30).map((t) => {
                   const isSel = t.traceId === activeTrace.traceId;
+                  const tokCount = t.tokens?.length ?? 0;
                   return (
                     <button
                       key={t.traceId}
@@ -171,21 +407,25 @@ export function TracesView({ traces, manifold }: TracesViewProps) {
                       onClick={() => {
                         setSelectedTraceId(t.traceId);
                         setSelectedSpanId(null);
+                        setSelectedTokenIndex(null);
+                        setReplayIndex(null);
+                        setIsReplaying(false);
                       }}
                       className={`w-full rounded px-2.5 py-2 text-left transition-colors ${
                         isSel
-                          ? 'bg-[#1C2333] text-white'
-                          : 'text-[#B4BAC6] hover:bg-[#161A24] hover:text-white'
+                          ? 'border border-[#2B3750] bg-[#182030] text-white'
+                          : 'border border-transparent text-[#B4BAC6] hover:bg-[#151923] hover:text-white'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 font-mono text-[11px]">
-                        <span className="truncate">{t.traceId.slice(0, 10)}</span>
-                        <span className="shrink-0 tabular-nums text-[#7A8499]">
-                          {t.totalDurationUs} µs
-                        </span>
+                      <div className="truncate text-xs font-medium text-[#E5E9F0]">
+                        {t.promptSummary || t.traceId.slice(0, 12)}
                       </div>
-                      <div className="mt-0.5 truncate font-mono text-[10px] text-[#7A8499]">
-                        {t.source === 'api' ? 'API' : 'Studio'} · {t.rootKappa}
+                      <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-[#7A8499]">
+                        <span className="truncate">
+                          {tokCount > 0 ? `${tokCount} tok` : `${t.spans.length} spans`} ·{' '}
+                          {t.backend ?? (t.source === 'api' ? 'API' : 'Studio')}
+                        </span>
+                        <span className="shrink-0">{formatDuration(t.totalDurationUs)}</span>
                       </div>
                     </button>
                   );
@@ -193,89 +433,532 @@ export function TracesView({ traces, manifold }: TracesViewProps) {
               </div>
             </div>
 
-            {/* Span Waterfall */}
-            <div className="space-y-2 lg:col-span-5">
-              <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#8B92A0]">Span Timeline</span>
-                <span className="font-mono text-[11px] text-[#7A8499]">
-                  {activeTrace.rootKappa}
-                </span>
-              </div>
-              <div className="divide-y divide-[#1A1D26] rounded-lg border border-[#1E222D] bg-[#101219] p-2">
-                {activeTrace.spans.map((span) => {
-                  const isSel = activeSpan?.spanId === span.spanId;
-                  const total = Math.max(1, activeTrace.totalDurationUs);
-                  const leftPct = Math.min(90, (span.startOffsetUs / total) * 100);
-                  const widthPct = Math.max(
-                    4,
-                    Math.min(100 - leftPct, (span.durationUs / total) * 100)
-                  );
-                  return (
-                    <button
-                      key={span.spanId}
-                      type="button"
-                      onClick={() => setSelectedSpanId(span.spanId)}
-                      className={`grid w-full grid-cols-12 items-center gap-2 rounded px-2.5 py-2 text-left transition-colors ${
-                        isSel
-                          ? 'bg-[#1D2434] text-white'
-                          : 'text-[#C5CBD6] hover:bg-[#161A23]'
-                      }`}
-                    >
-                      <span
-                        className={`col-span-6 truncate font-mono text-[11px] ${
-                          span.parentSpanId ? 'pl-2.5' : 'font-semibold text-[#7AA8FF]'
+            {/* Column 2: Large Interactive 4D Hopf Manifold + Token Ribbon / OTel Span Waterfall */}
+            <div className="space-y-4 lg:col-span-5">
+              {/* Interactive 4D Hopf Explorer Viewport */}
+              <div className="overflow-hidden rounded-lg border border-[#1E222D] bg-[#080A0F]">
+                {/* Top Filter & Camera Toolbar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1A1E29] bg-[#0E1118] px-3 py-2">
+                  <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter Hopf tokens by phase">
+                    {PHASE_FILTER_OPTIONS.map((phase) => {
+                      const active = phaseFilter === phase;
+                      const count =
+                        phase === 'all' ? traceTokens.length : auditStats.counts[phase];
+                      const label =
+                        phase === 'all' ? 'All' : TOKEN_PHASE_META[phase].shortLabel;
+                      return (
+                        <button
+                          key={phase}
+                          type="button"
+                          data-testid={`hopf-phase-filter-${phase}`}
+                          onClick={() => setPhaseFilter(phase)}
+                          className={`rounded px-2 py-0.5 font-mono text-[10.5px] transition-colors whitespace-nowrap ${
+                            active
+                              ? 'bg-[#1D2638] text-white'
+                              : 'text-[#848B9B] hover:bg-[#151923] hover:text-[#D2D7E0]'
+                          }`}
+                        >
+                          {phase !== 'all' && (
+                            <span
+                              className="mr-1 inline-block h-1.5 w-1.5 rounded-full align-middle"
+                              style={{ backgroundColor: TOKEN_PHASE_META[phase].hex }}
+                            />
+                          )}
+                          <span>{label}</span>
+                          <span className="ml-1 tabular-nums text-[#6B7487]">{count}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center gap-1 font-mono text-[10.5px]">
+                    {onToggle4DFiber && (
+                      <button
+                        type="button"
+                        onClick={onToggle4DFiber}
+                        className={`rounded border px-2 py-0.5 transition-colors whitespace-nowrap ${
+                          preserve4DFiber
+                            ? 'border-[#263656] bg-[#121D32] text-[#7AA8FF]'
+                            : 'border-[#4D3B18] bg-[#211A0E] text-[#F59E0B]'
                         }`}
                       >
-                        {span.name}
-                      </span>
-                      <div className="col-span-4 h-1.5 overflow-hidden rounded-full bg-[#1E222D]">
-                        <div
-                          className={`h-full rounded-full ${
-                            span.stage === 'hopf_4d' ? 'bg-[#38BDF8]' : 'bg-[#4F8BFF]'
-                          }`}
-                          style={{ marginLeft: `${leftPct}%`, width: `${widthPct}%` }}
-                        />
-                      </div>
-                      <span className="col-span-2 text-right font-mono text-[11px] tabular-nums text-[#8B92A0]">
-                        {span.durationUs} µs
-                      </span>
+                        {preserve4DFiber ? '4D Kept' : '2D Ablated'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setCameraZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
+                      title="Zoom out"
+                      aria-label="Zoom out Hopf diagram"
+                      className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                    >
+                      <ZoomOut className="h-3.5 w-3.5" />
                     </button>
-                  );
-                })}
+                    <button
+                      type="button"
+                      onClick={() => setCameraZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
+                      title="Zoom in"
+                      aria-label="Zoom in Hopf diagram"
+                      className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                    >
+                      <ZoomIn className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCameraZoom(1.0);
+                        setResetCamSignal((n) => n + 1);
+                      }}
+                      title="Reset camera"
+                      aria-label="Reset Hopf camera"
+                      className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Large Interactive Canvas */}
+                <div className="relative h-[380px] w-full">
+                  <InteractiveHopfCanvas
+                    variant="explorer"
+                    manifold={manifold}
+                    tokens={traceTokens}
+                    preserve4DFiber={preserve4DFiber}
+                    selectedTokenIndex={activeToken?.index ?? null}
+                    onSelectToken={handleSelectToken}
+                    phaseFilter={phaseFilter}
+                    visibleUpToIndex={replayIndex ?? undefined}
+                    autoRotate={!isReplaying}
+                    cameraZoom={cameraZoom}
+                    resetCameraSignal={resetCamSignal}
+                  />
+                  <div className="pointer-events-none absolute left-3 top-2.5 font-mono text-[10px] text-[#7D879B]">
+                    Drag to orbit S³ · Scroll to zoom · Click any node to audit token selection
+                  </div>
+                </div>
+
+                {/* Bottom Timeline Replay & Scrubber */}
+                {traceTokens.length > 0 && (
+                  <div className="flex items-center gap-2.5 border-t border-[#1A1E29] bg-[#0E1118] px-3 py-2 font-mono text-[11px]">
+                    <button
+                      type="button"
+                      data-testid="hopf-replay-toggle"
+                      onClick={() => {
+                        if (isReplaying) {
+                          setIsReplaying(false);
+                        } else {
+                          const maxIdx = traceTokens[traceTokens.length - 1].index;
+                          if (replayIndex === null || replayIndex >= maxIdx) {
+                            setReplayIndex(0);
+                            setSelectedTokenIndex(0);
+                          }
+                          setIsReplaying(true);
+                        }
+                      }}
+                      className="flex h-6 items-center gap-1 rounded border border-[#242B3A] bg-[#141925] px-2 text-[#D2D7E0] hover:border-[#4F8BFF]/60 hover:text-white whitespace-nowrap"
+                    >
+                      {isReplaying ? (
+                        <Pause className="h-3 w-3 text-[#F59E0B]" />
+                      ) : (
+                        <Play className="h-3 w-3 text-[#7AA8FF]" />
+                      )}
+                      <span>{isReplaying ? 'Pause' : 'Replay'}</span>
+                    </button>
+
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        type="button"
+                        onClick={() => handleStepToken(-1)}
+                        aria-label="Previous token"
+                        className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                      >
+                        <ChevronLeft className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleStepToken(1)}
+                        aria-label="Next token"
+                        className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                      >
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <input
+                      type="range"
+                      aria-label="Scrub token trajectory timeline"
+                      data-testid="hopf-timeline-scrubber"
+                      min={0}
+                      max={Math.max(0, traceTokens.length - 1)}
+                      value={
+                        replayIndex !== null
+                          ? Math.min(traceTokens.length - 1, replayIndex)
+                          : activeToken
+                            ? Math.max(
+                                0,
+                                traceTokens.findIndex((t) => t.index === activeToken.index)
+                              )
+                            : traceTokens.length - 1
+                      }
+                      onChange={(e) => {
+                        const pos = Number(e.target.value);
+                        const tok = traceTokens[pos];
+                        if (tok) {
+                          setIsReplaying(false);
+                          setReplayIndex(pos === traceTokens.length - 1 ? null : tok.index);
+                          handleSelectToken(tok);
+                        }
+                      }}
+                      className="h-1 flex-1 cursor-pointer accent-[#4F8BFF]"
+                    />
+
+                    <span className="shrink-0 tabular-nums text-[#8B92A0]">
+                      #{activeToken?.index ?? 0} / {traceTokens.length - 1}
+                    </span>
+                  </div>
+                )}
+              </div>
+
+              {/* Bottom Switchable Panel: Token-by-Token Ribbon | OTel Span Waterfall */}
+              <div className="overflow-hidden rounded-lg border border-[#1E222D] bg-[#101219]">
+                <div className="flex items-center justify-between border-b border-[#1C1F28] px-3 py-2">
+                  <div className="flex items-center gap-1" role="tablist" aria-label="Trace detail view">
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={bottomTab === 'tokens'}
+                      data-testid="traces-tab-tokens"
+                      onClick={() => setBottomTab('tokens')}
+                      className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                        bottomTab === 'tokens'
+                          ? 'bg-[#1C2333] text-white'
+                          : 'text-[#848B9B] hover:bg-[#151923] hover:text-[#D2D7E0]'
+                      }`}
+                    >
+                      Token Stream ({filteredRibbonTokens.length})
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={bottomTab === 'spans'}
+                      data-testid="traces-tab-spans"
+                      onClick={() => setBottomTab('spans')}
+                      className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                        bottomTab === 'spans'
+                          ? 'bg-[#1C2333] text-white'
+                          : 'text-[#848B9B] hover:bg-[#151923] hover:text-[#D2D7E0]'
+                      }`}
+                    >
+                      OTel Span Waterfall ({activeTrace.spans.length})
+                    </button>
+                  </div>
+                  <span className="truncate font-mono text-[10.5px] text-[#7A8499]">
+                    {activeTrace.rootKappa}
+                  </span>
+                </div>
+
+                {bottomTab === 'tokens' ? (
+                  <div
+                    data-testid="traces-token-ribbon"
+                    className="max-h-[245px] overflow-y-auto p-3"
+                  >
+                    {filteredRibbonTokens.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-[#7A8499]">
+                        No tokens in this phase for the selected trace.
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {filteredRibbonTokens.map((tok) => {
+                          const isSel = activeToken?.index === tok.index;
+                          const meta = TOKEN_PHASE_META[tok.phase];
+                          return (
+                            <button
+                              key={`${tok.spanId}-${tok.index}`}
+                              type="button"
+                              data-testid={`trace-token-chip-${tok.index}`}
+                              onClick={() => handleSelectToken(tok)}
+                              className={`group flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px] transition-colors ${
+                                isSel
+                                  ? 'border-white bg-[#1E293B] text-white'
+                                  : 'border-[#1E2432] bg-[#0B0E14] text-[#D2D7E0] hover:border-[#3A4660] hover:bg-[#141925]'
+                              }`}
+                              style={{
+                                borderLeftWidth: '3px',
+                                borderLeftColor: meta.hex,
+                              }}
+                            >
+                              <span className="text-[9.5px] tabular-nums text-[#6E788C]">
+                                {tok.index}
+                              </span>
+                              <span className="max-w-[120px] truncate">
+                                {formatTokenChip(tok.piece)}
+                              </span>
+                              <span className="text-[9.5px] tabular-nums text-[#8B95A8]">
+                                {Math.round(tok.prob * 100)}%
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="max-h-[245px] divide-y divide-[#1A1D26] overflow-y-auto p-2">
+                    {activeTrace.spans.map((span) => {
+                      const isSel = activeSpan?.spanId === span.spanId;
+                      const total = Math.max(1, activeTrace.totalDurationUs);
+                      const leftPct = Math.min(90, (span.startOffsetUs / total) * 100);
+                      const widthPct = Math.max(
+                        4,
+                        Math.min(100 - leftPct, (span.durationUs / total) * 100)
+                      );
+                      return (
+                        <button
+                          key={span.spanId}
+                          type="button"
+                          onClick={() => {
+                            setSelectedSpanId(span.spanId);
+                            // Also focus first token belonging to this span if present
+                            const firstTok = traceTokens.find((t) => t.spanId === span.spanId);
+                            if (firstTok) setSelectedTokenIndex(firstTok.index);
+                          }}
+                          className={`grid w-full grid-cols-12 items-center gap-2 rounded px-2.5 py-2 text-left transition-colors ${
+                            isSel
+                              ? 'bg-[#1D2434] text-white'
+                              : 'text-[#C5CBD6] hover:bg-[#161A23]'
+                          }`}
+                        >
+                          <span
+                            className={`col-span-6 truncate font-mono text-[11px] ${
+                              span.parentSpanId ? 'pl-2.5' : 'font-semibold text-[#7AA8FF]'
+                            }`}
+                          >
+                            {span.name}
+                          </span>
+                          <div className="col-span-4 h-1.5 overflow-hidden rounded-full bg-[#1E222D]">
+                            <div
+                              className={`h-full rounded-full ${stageBarColor(span.stage)}`}
+                              style={{ marginLeft: `${leftPct}%`, width: `${widthPct}%` }}
+                            />
+                          </div>
+                          <span className="col-span-2 text-right font-mono text-[11px] tabular-nums text-[#8B92A0]">
+                            {formatDuration(span.durationUs)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Canonical UOR Span Inspector */}
-            <div className="space-y-2 lg:col-span-4">
-              <div className="text-xs font-medium text-[#8B92A0]">Canonical UOR Payload</div>
+            {/* Column 3: Token Decision Audit + Context Provenance + OTel Span Inspector */}
+            <div className="space-y-4 lg:col-span-4">
+              {/* Selected Token Decision Card */}
+              {activeToken && (
+                <div
+                  data-testid="traces-token-inspector"
+                  className="space-y-3 rounded-lg border border-[#1E222D] bg-[#101219] p-4"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 font-mono text-[11px]">
+                        <span
+                          className="font-semibold"
+                          style={{ color: TOKEN_PHASE_META[activeToken.phase].hex }}
+                        >
+                          {TOKEN_PHASE_META[activeToken.phase].label}
+                        </span>
+                        <span className="tabular-nums text-[#7A8499]">
+                          Step #{activeToken.index} · id {activeToken.tokenId}
+                        </span>
+                      </div>
+                      <div className="mt-1 truncate font-mono text-base font-semibold text-white">
+                        &ldquo;{formatTokenChip(activeToken.piece)}&rdquo;
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right font-mono">
+                      <div className="text-sm font-semibold tabular-nums text-white">
+                        {(activeToken.prob * 100).toFixed(1)}%
+                      </div>
+                      <div className="text-[10px] tabular-nums text-[#8B92A0]">
+                        H {activeToken.entropyBits.toFixed(2)} bits
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Timing + Speculative Status Strip */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[#1A1D26] py-2 font-mono text-[10.5px] tabular-nums text-[#9AA3B5]">
+                    <span>
+                      +{formatDuration(activeToken.timestampOffsetUs)} ·{' '}
+                      {formatDuration(activeToken.durationUs)}
+                    </span>
+                    <span
+                      className={
+                        activeToken.speculativeStatus === 'draft_accepted'
+                          ? 'text-[#34D399]'
+                          : activeToken.speculativeStatus === 'target_corrected'
+                            ? 'text-[#F59E0B]'
+                            : 'text-[#8B92A0]'
+                      }
+                    >
+                      {activeToken.speculativeStatus === 'draft_accepted'
+                        ? 'D11 Draft Accepted'
+                        : activeToken.speculativeStatus === 'target_corrected'
+                          ? 'Target Corrected'
+                          : activeToken.phase === 'ingest'
+                            ? 'Prompt Prefill'
+                            : 'Direct Sample'}
+                    </span>
+                  </div>
+
+                  {/* Top-K Candidate Probability Distribution */}
+                  <div>
+                    <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                      <span className="font-medium text-[#9AA3B5]">
+                        Top-K Candidate Selection
+                      </span>
+                      <span className="font-mono text-[10px] text-[#6E788C]">
+                        Prob · Logit
+                      </span>
+                    </div>
+                    <div className="space-y-1.5" data-testid="traces-topk-bars">
+                      {activeToken.topCandidates.map((cand, idx) => {
+                        const isChosen = cand.chosen || cand.tokenId === activeToken.tokenId;
+                        const barPct = Math.max(2, Math.min(100, cand.prob * 100));
+                        return (
+                          <div
+                            key={`${cand.tokenId}-${idx}`}
+                            className="grid grid-cols-12 items-center gap-2 font-mono text-[11px]"
+                          >
+                            <span
+                              className={`col-span-4 truncate ${
+                                isChosen ? 'font-semibold text-white' : 'text-[#8B92A0]'
+                              }`}
+                            >
+                              {formatTokenChip(cand.piece)}
+                            </span>
+                            <div className="col-span-5 h-2 overflow-hidden rounded-sm bg-[#191E2A]">
+                              <div
+                                className="h-full transition-all"
+                                style={{
+                                  width: `${barPct}%`,
+                                  backgroundColor: isChosen
+                                    ? TOKEN_PHASE_META[activeToken.phase].hex
+                                    : '#3A4458',
+                                }}
+                              />
+                            </div>
+                            <span className="col-span-3 text-right tabular-nums text-[#C5CBD6]">
+                              {(cand.prob * 100).toFixed(1)}%
+                              {cand.logit !== undefined ? (
+                                <span className="ml-1 text-[9.5px] text-[#6E788C]">
+                                  {cand.logit.toFixed(1)}
+                                </span>
+                              ) : null}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 4D Hopf S^3 Geometry & Canonical UOR Address */}
+                  <div className="space-y-1.5 border-t border-[#1A1D26] pt-2.5 font-mono text-[10.5px] tabular-nums">
+                    <div className="flex items-center justify-between text-[#8B92A0]">
+                      <span>S³ Quaternion</span>
+                      <span className="text-[#D2D7E0]">
+                        ({formatUnitQ(activeToken.s3[0])}, {formatUnitQ(activeToken.s3[1])},{' '}
+                        {formatUnitQ(activeToken.s3[2])}, {formatUnitQ(activeToken.s3[3])})
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[#8B92A0]">
+                      <span>Cl(0,6) · Shell · Cell</span>
+                      <span className="text-[#D2D7E0]">
+                        f{activeToken.cl06Frame} · s{activeToken.radialShell} ·{' '}
+                        {activeToken.cellHex}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[#8B92A0]">
+                      <span>S¹ Fiber · E8 Roots</span>
+                      <span className="text-[#D2D7E0]">
+                        {Math.round((activeToken.fiberPhaseRad * 180) / Math.PI)}° · [
+                        {activeToken.e8Roots.join(',')}]
+                      </span>
+                    </div>
+                    <div className="pt-1">
+                      <div className="break-all rounded border border-[#1E2330] bg-[#080A0F] px-2.5 py-2 text-[10.5px] text-[#7AA8FF]">
+                        {activeToken.uorAddress}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Context Provenance Card */}
+              {activeTrace.provenance && (
+                <div className="space-y-2 rounded-lg border border-[#1E222D] bg-[#101219] p-4">
+                  <div className="text-xs font-medium text-[#9AA3B5]">
+                    Context &amp; Ingest Provenance
+                  </div>
+                  <div className="divide-y divide-[#1A1D26] font-mono text-[11px] tabular-nums">
+                    <div className="flex items-center justify-between py-1.5">
+                      <span className="text-[#8B92A0]">Prompt / KV Cached</span>
+                      <span className="text-[#E2E6EE]">
+                        {activeTrace.provenance.promptTokens} tok (
+                        {activeTrace.provenance.kvCachedTokens} cached)
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1.5">
+                      <span className="text-[#8B92A0]">Attached Files</span>
+                      <span className="max-w-[190px] truncate text-[#E2E6EE]">
+                        {activeTrace.provenance.attachedFiles.length > 0
+                          ? activeTrace.provenance.attachedFiles.join(', ')
+                          : 'None'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1.5">
+                      <span className="text-[#8B92A0]">RAG Chunks</span>
+                      <span className="max-w-[190px] truncate text-[#E2E6EE]">
+                        {activeTrace.provenance.ragChunks.length > 0
+                          ? activeTrace.provenance.ragChunks.join(', ')
+                          : 'None'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between py-1.5">
+                      <span className="text-[#8B92A0]">Skills / Tool Calls</span>
+                      <span className="text-[#E2E6EE]">
+                        {activeTrace.provenance.activeSkills.length} skills ·{' '}
+                        {activeTrace.provenance.totalToolCalls} tools
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Active OTel Span Attributes */}
               {activeSpan && (
-                <div className="space-y-3 rounded-lg border border-[#1E222D] bg-[#101219] p-4 font-mono text-xs">
+                <div className="space-y-2.5 rounded-lg border border-[#1E222D] bg-[#101219] p-4 font-mono text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-semibold text-white">{activeSpan.name}</span>
-                    <span className="shrink-0 text-[11px] text-[#4ADE80]">{activeSpan.status}</span>
+                    <span className="shrink-0 text-[10.5px] text-[#4ADE80]">
+                      {activeSpan.status} · {formatDuration(activeSpan.durationUs)}
+                    </span>
                   </div>
-
-                  <div>
-                    <div className="mb-1 font-sans text-[11px] text-[#7A8499]">
-                      Canonical UOR Address
-                    </div>
-                    <div className="break-all rounded border border-[#1E2330] bg-[#090B0F] p-2.5 text-[11px] text-[#7AA8FF]">
-                      {activeSpan.uorAddress}
-                    </div>
+                  <div className="text-[10.5px] text-[#7A8499]">
+                    span {activeSpan.spanId} · {activeSpan.kappaDigest}
                   </div>
-
-                  <div className="text-[11px] text-[#8B92A0]">
-                    {activeSpan.kappaDigest} · span {activeSpan.spanId}
-                  </div>
-
                   <div className="divide-y divide-[#1A1D26] border-t border-[#1A1D26] pt-1">
                     {Object.entries(activeSpan.attributes).map(([k, v]) => (
                       <div
                         key={k}
-                        className="flex items-center justify-between gap-3 py-1.5 text-[11px]"
+                        className="flex items-center justify-between gap-3 py-1.5 text-[10.5px]"
                       >
                         <span className="truncate text-[#8B92A0]">{k}</span>
-                        <span className="shrink-0 tabular-nums text-[#E2E6EE]">{String(v)}</span>
+                        <span className="max-w-[180px] truncate tabular-nums text-[#E2E6EE]">
+                          {String(v)}
+                        </span>
                       </div>
                     ))}
                   </div>

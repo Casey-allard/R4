@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Blocks,
   Cpu,
   Download,
   Github,
@@ -28,15 +29,23 @@ import {
   GenerationSettings,
   MaxOutputTokensSetting,
   SYSTEM_INSTRUCTION_PRESETS,
+  ThinkingBudgetSetting,
 } from '../engine/chatRuntimeLogic';
+import {
+  MarketplaceCatalogItem,
+  McpServerConfig,
+  PluginCategory,
+  SkillAddon,
+} from '../engine/pluginMarketplace';
 import { ModelsView } from './ModelsView';
 import { ApiHarnessView } from './ApiHarnessView';
 import {
   GitHubConnectionState,
   GitHubSettingsPanel,
 } from './GitHubSettingsPanel';
+import { PluginsMarketplacePanel } from './PluginsMarketplacePanel';
 
-export type SettingsTab = 'general' | 'tools' | 'models' | 'github' | 'api';
+export type SettingsTab = 'general' | 'tools' | 'plugins' | 'models' | 'github' | 'api';
 
 interface SettingsModalProps {
   open: boolean;
@@ -75,6 +84,8 @@ interface SettingsModalProps {
   onToggleSpeculativeD11: () => void;
   maxOutputTokens: MaxOutputTokensSetting;
   onChangeMaxOutputTokens: (val: MaxOutputTokensSetting) => void;
+  thinkingBudget: ThinkingBudgetSetting;
+  onChangeThinkingBudget: (val: ThinkingBudgetSetting) => void;
   generationSettings: GenerationSettings;
   onChangeGenerationSettings: (next: GenerationSettings) => void;
   onConvertPreset: (repoId: string, numPlanes: TernaryPlaneMode) => void;
@@ -99,6 +110,29 @@ interface SettingsModalProps {
   onRefreshGitHubStatus: () => Promise<void>;
   onPullGitHubRepo: (repo: string, branch?: string) => Promise<{ ok: boolean; message: string }>;
   onPushGitHubRepo: (message: string, branch?: string) => Promise<{ ok: boolean; message: string }>;
+  // Plugins, Skills & MCP tab
+  installedSkills: readonly SkillAddon[];
+  mcpServers: readonly McpServerConfig[];
+  syncingMcpServerId: string | null;
+  onInstallCatalogItem: (item: MarketplaceCatalogItem) => void;
+  onToggleSkill: (id: string) => void;
+  onRemoveSkill: (id: string) => void;
+  onCreateCustomSkill: (params: {
+    name: string;
+    description: string;
+    instructions: string;
+    category: PluginCategory;
+  }) => void;
+  onAddMcpServer: (params: {
+    name: string;
+    endpointUrl: string;
+    description: string;
+    authHeader?: string;
+  }) => Promise<void>;
+  onToggleMcpServer: (id: string) => void;
+  onRemoveMcpServer: (id: string) => void;
+  onSyncMcpServer: (id: string) => Promise<void>;
+  onImportPluginBundle: (skills: SkillAddon[], servers: McpServerConfig[]) => void;
 }
 
 const TOOL_CATEGORIES: ReadonlyArray<{ id: 'all' | AgentToolCategory; label: string }> = [
@@ -144,6 +178,8 @@ export function SettingsModal({
   onToggleSpeculativeD11,
   maxOutputTokens,
   onChangeMaxOutputTokens,
+  thinkingBudget,
+  onChangeThinkingBudget,
   generationSettings,
   onChangeGenerationSettings,
   onConvertPreset,
@@ -166,6 +202,18 @@ export function SettingsModal({
   onRefreshGitHubStatus,
   onPullGitHubRepo,
   onPushGitHubRepo,
+  installedSkills,
+  mcpServers,
+  syncingMcpServerId,
+  onInstallCatalogItem,
+  onToggleSkill,
+  onRemoveSkill,
+  onCreateCustomSkill,
+  onAddMcpServer,
+  onToggleMcpServer,
+  onRemoveMcpServer,
+  onSyncMcpServer,
+  onImportPluginBundle,
 }: SettingsModalProps) {
   const [toolCategory, setToolCategory] = useState<'all' | AgentToolCategory>('all');
 
@@ -186,10 +234,15 @@ export function SettingsModal({
   const navItems: ReadonlyArray<{ id: SettingsTab; label: string; icon: typeof SlidersHorizontal }> = [
     { id: 'general', label: 'General', icon: SlidersHorizontal },
     { id: 'tools', label: 'Tools', icon: Wrench },
+    { id: 'plugins', label: 'Plugins & MCP', icon: Blocks },
     { id: 'models', label: 'Models', icon: Cpu },
     { id: 'github', label: 'GitHub', icon: Github },
     { id: 'api', label: 'API Harness', icon: Plug },
   ];
+
+  const activePluginsCount =
+    installedSkills.filter((s) => s.enabled).length +
+    mcpServers.filter((s) => s.enabled).length;
 
   const enabledCount = Object.values(enabledTools).filter(Boolean).length;
   const visibleTools =
@@ -241,6 +294,11 @@ export function SettingsModal({
                   {item.id === 'tools' && (
                     <span className="font-mono text-[10px] tabular-nums text-[#6E778A]">
                       {enabledCount}/{AGENT_TOOL_REGISTRY.length}
+                    </span>
+                  )}
+                  {item.id === 'plugins' && activePluginsCount > 0 && (
+                    <span className="font-mono text-[10px] tabular-nums text-[#7AA8FF]">
+                      {activePluginsCount}
                     </span>
                   )}
                   {item.id === 'github' && githubConnection.connected && (
@@ -665,6 +723,23 @@ export function SettingsModal({
               </div>
             )}
 
+            {activeTab === 'plugins' && (
+              <PluginsMarketplacePanel
+                skills={installedSkills}
+                mcpServers={mcpServers}
+                syncingServerId={syncingMcpServerId}
+                onInstallCatalogItem={onInstallCatalogItem}
+                onToggleSkill={onToggleSkill}
+                onRemoveSkill={onRemoveSkill}
+                onCreateCustomSkill={onCreateCustomSkill}
+                onAddMcpServer={onAddMcpServer}
+                onToggleMcpServer={onToggleMcpServer}
+                onRemoveMcpServer={onRemoveMcpServer}
+                onSyncMcpServer={onSyncMcpServer}
+                onImportBundle={onImportPluginBundle}
+              />
+            )}
+
             {activeTab === 'models' && (
               <ModelsView
                 status={convertedStatus}
@@ -677,6 +752,8 @@ export function SettingsModal({
                 onToggleSpeculativeD11={onToggleSpeculativeD11}
                 maxOutputTokens={maxOutputTokens}
                 onChangeMaxOutputTokens={onChangeMaxOutputTokens}
+                thinkingBudget={thinkingBudget}
+                onChangeThinkingBudget={onChangeThinkingBudget}
                 generationSettings={generationSettings}
                 onChangeGenerationSettings={onChangeGenerationSettings}
                 onConvertPreset={onConvertPreset}

@@ -1,7 +1,13 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Maximize2, MessageSquare, Orbit } from 'lucide-react';
+import { ArrowUpRight, Maximize2, MessageSquare, Orbit } from 'lucide-react';
 import { LiveManifoldSnapshot, LiveTokenEvent } from '../engine/d11Runtime';
-import { Living4DManifoldBackdrop } from './Living4DManifoldBackdrop';
+import { TOKEN_PHASE_META } from '../engine/hopfProjection';
+import {
+  synthesizeHopfCoordinatesForToken,
+  TokenAuditRecord,
+  TokenPhase,
+} from '../engine/telemetry';
+import { InteractiveHopfCanvas } from './InteractiveHopfCanvas';
 
 export type SidePanelView = 'hopf' | 'chat';
 
@@ -9,6 +15,10 @@ interface HopfSidePanelProps {
   manifold: LiveManifoldSnapshot;
   pulseCounter: number;
   liveTokens: readonly LiveTokenEvent[];
+  turnTokens?: readonly TokenAuditRecord[];
+  selectedTokenIndex?: number | null;
+  onSelectToken?: (token: TokenAuditRecord) => void;
+  onInspectTokenInTraces?: (token: TokenAuditRecord) => void;
   isStreaming: boolean;
   streamPhase: 'thinking' | 'tool' | 'streaming' | 'done';
   preserve4DFiber: boolean;
@@ -22,28 +32,98 @@ interface HopfSidePanelProps {
 
 const ALL_256_CELLS: readonly number[] = Array.from({ length: 256 }, (_, i) => i);
 
+const PHASE_LEGEND: readonly TokenPhase[] = ['ingest', 'thought', 'tool', 'answer'];
+
+function formatPiece(piece: string): string {
+  if (piece === '\n') return '↵';
+  if (piece === ' ') return '␣';
+  return piece.replace(/\n/g, '↵');
+}
+
 export function HopfSidePanel({
   manifold,
-  pulseCounter,
   liveTokens,
+  turnTokens,
+  selectedTokenIndex,
+  onSelectToken,
+  onInspectTokenInTraces,
   isStreaming,
-  streamPhase,
   preserve4DFiber,
   onToggle4DFiber,
   onResetManifold,
-  activeModelLabel,
   showExpandHopf = false,
   onExpandHopf,
   chatContent,
 }: HopfSidePanelProps) {
   const [activeView, setActiveView] = useState<SidePanelView>('hopf');
   const [hoveredCell, setHoveredCell] = useState<number | null>(null);
+  const [localSelectedIdx, setLocalSelectedIdx] = useState<number | null>(null);
+  const [resetCamSignal, setResetCamSignal] = useState(0);
 
   useEffect(() => {
     if (!chatContent && activeView === 'chat') {
       setActiveView('hopf');
     }
   }, [chatContent, activeView]);
+
+  // Build interactive token records: prefer full-turn TokenAuditRecords when provided,
+  // or synthesize geometric audit records on the fly from liveTokens while streaming.
+  const displayTokens: readonly TokenAuditRecord[] = useMemo(() => {
+    if (turnTokens && turnTokens.length > 0) {
+      return turnTokens;
+    }
+    if (liveTokens.length === 0) return [];
+    return liveTokens.map((tok, idx) => {
+      const phase: TokenPhase = tok.kind === 'thought' ? 'thought' : 'answer';
+      const geo = synthesizeHopfCoordinatesForToken({
+        tokenId: tok.tokenId,
+        index: idx,
+        phase,
+        prevFrame: tok.cl06Frame,
+      });
+      return {
+        index: idx,
+        spanId: `live-${idx}`,
+        phase,
+        tokenId: tok.tokenId,
+        piece: tok.piece,
+        timestampOffsetUs: idx * 420,
+        durationUs: 420,
+        prob: 0.78,
+        entropyBits: 0.92,
+        topCandidates: [
+          { tokenId: tok.tokenId, piece: tok.piece, prob: 0.78, chosen: true },
+        ],
+        speculativeStatus: 'direct',
+        ...geo,
+        cellHex: tok.cellHex || geo.cellHex,
+        cl06Frame: tok.cl06Frame,
+        radialShell: tok.radialShell,
+        fiberPhaseRad: (tok.phaseDeg * Math.PI) / 180,
+        uorAddress: `uor://r4/cl06/f${tok.cl06Frame}/e8/r${geo.e8Roots[0]}/cell/${tok.cellHex || geo.cellHex}/s1/${tok.radialShell}/${phase}`,
+        kappaDigest: `kappa:live${idx.toString(16)}`,
+      };
+    });
+  }, [turnTokens, liveTokens]);
+
+  const effectiveSelectedIdx =
+    selectedTokenIndex !== undefined && selectedTokenIndex !== null
+      ? selectedTokenIndex
+      : localSelectedIdx;
+
+  const selectedToken: TokenAuditRecord | null = useMemo(() => {
+    if (displayTokens.length === 0) return null;
+    if (effectiveSelectedIdx !== null) {
+      const found = displayTokens.find((t) => t.index === effectiveSelectedIdx);
+      if (found) return found;
+    }
+    return displayTokens[displayTokens.length - 1];
+  }, [displayTokens, effectiveSelectedIdx]);
+
+  const handleSelectToken = (token: TokenAuditRecord) => {
+    setLocalSelectedIdx(token.index);
+    onSelectToken?.(token);
+  };
 
   // Compute primary admitted cells (CSR active set) + recent decoded token cells on the 16x16 Z/256Z board
   const { primaryCell, admittedSet, recentSet, activeList } = useMemo(() => {
@@ -59,7 +139,7 @@ export function HopfSidePanel({
     }
 
     const recent = new Set<number>();
-    for (const tok of liveTokens.slice(-16)) {
+    for (const tok of displayTokens.slice(-20)) {
       const parsed = Number.parseInt(tok.cellHex.replace(/^0x/i, ''), 16);
       if (Number.isFinite(parsed)) {
         const idx = ((parsed % 256) + 256) % 256;
@@ -67,11 +147,9 @@ export function HopfSidePanel({
       }
     }
 
-    // Include latest decoded token cell as primary if actively streaming
     let primary = ordered[0] ?? -1;
-    if (liveTokens.length > 0) {
-      const latest = liveTokens[liveTokens.length - 1];
-      const parsed = Number.parseInt(latest.cellHex.replace(/^0x/i, ''), 16);
+    if (selectedToken) {
+      const parsed = Number.parseInt(selectedToken.cellHex.replace(/^0x/i, ''), 16);
       if (Number.isFinite(parsed)) {
         primary = ((parsed % 256) + 256) % 256;
         admitted.add(primary);
@@ -84,20 +162,27 @@ export function HopfSidePanel({
       recentSet: recent,
       activeList: ordered,
     };
-  }, [manifold.admittedCells, liveTokens]);
+  }, [manifold.admittedCells, displayTokens, selectedToken]);
 
   const openCount = Math.max(admittedSet.size, 1);
   const scanReduction = Math.max(1, Math.round(256 / openCount));
 
-  const qScale = 1 / (1 << 30);
-  const qa = (manifold.s3[0] * qScale).toFixed(2);
-  const qb = (manifold.s3[1] * qScale).toFixed(2);
-  const qc = (manifold.s3[2] * qScale).toFixed(2);
-  const qd = (manifold.s3[3] * qScale).toFixed(2);
+  const formatUnitQ = (v: number) => (Math.abs(v) > 2 ? v / 1073741824 : v).toFixed(2);
+  const activeS3 = selectedToken ? selectedToken.s3 : manifold.s3;
+  const qa = formatUnitQ(activeS3[0]);
+  const qb = formatUnitQ(activeS3[1]);
+  const qc = formatUnitQ(activeS3[2]);
+  const qd = formatUnitQ(activeS3[3]);
+  const activeFrame = selectedToken ? selectedToken.cl06Frame : manifold.cl06Frame;
+  const activeShell = selectedToken ? selectedToken.radialShell : manifold.radialShell;
+  const activeFiberDeg = Math.round(
+    ((selectedToken ? selectedToken.fiberPhaseRad : manifold.fiberPhaseRad) * 180) / Math.PI
+  );
+  const activeIcosian = selectedToken ? selectedToken.icosianIndex : manifold.icosianIndex;
 
   return (
     <aside
-      aria-label="Live 4D Hopf and CSR Admittance Panel"
+      aria-label="Live Interactive 4D Hopf and CSR Admittance Panel"
       className="flex h-full w-full flex-col border-l border-[#1C1F28] bg-[#0D0F14] lg:w-[328px] xl:w-[356px]"
     >
       {/* Clean Header: No tabs on Agent view; minimal 2-tab switch only when sidebar Agent chat is available */}
@@ -136,20 +221,20 @@ export function HopfSidePanel({
         ) : (
           <div className="flex items-center gap-2">
             <Orbit className="h-3.5 w-3.5 text-[#7AA8FF]" />
-            <span className="text-xs font-medium text-white">4D Hopf · CSR</span>
+            <span className="text-xs font-medium text-white">4D Hopf · Interactive</span>
           </div>
         )}
 
         <div className="flex items-center gap-2">
           <span className="font-mono text-[10.5px] tabular-nums text-[#7A8499]">
-            {isStreaming ? 'Live' : `f${manifold.cl06Frame} · s${manifold.radialShell}`}
+            {isStreaming ? 'Tracing' : `${displayTokens.length} tok · f${activeFrame}`}
           </span>
           {showExpandHopf && onExpandHopf && (
             <button
               type="button"
               onClick={onExpandHopf}
-              title="Expand 4D Hopf to full workspace"
-              aria-label="Expand 4D Hopf to full view"
+              title="Open full 4D Hopf Trace Explorer"
+              aria-label="Open full 4D Hopf Trace Explorer"
               className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#848B9B] transition-colors hover:bg-[#1A1F2B] hover:text-white"
             >
               <Maximize2 className="h-3.5 w-3.5" />
@@ -163,26 +248,26 @@ export function HopfSidePanel({
         <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{chatContent}</div>
       )}
 
-      {/* Unified Live 4D Hopf + 256-Cell Sparse CSR Admittance Board */}
+      {/* Unified Interactive 4D Hopf + Selected Token Inspector + 256-Cell CSR Board */}
       {activeView === 'hopf' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-          {/* Embedded Live 4D Hopf Fibration Canvas */}
-          <div className="relative h-[212px] shrink-0 overflow-hidden border-b border-[#1C1F28] bg-[#090B0F]">
-            <Living4DManifoldBackdrop
+          {/* Interactive 4D Hopf Fibration Canvas */}
+          <div className="relative h-[226px] shrink-0 overflow-hidden border-b border-[#1C1F28] bg-[#080A0F]">
+            <InteractiveHopfCanvas
+              variant="sidebar"
               manifold={manifold}
-              intensity="live"
-              pulseCounter={pulseCounter}
-              liveTokens={liveTokens}
+              tokens={displayTokens}
+              preserve4DFiber={preserve4DFiber}
+              selectedTokenIndex={selectedToken?.index ?? null}
+              onSelectToken={handleSelectToken}
               isStreaming={isStreaming}
-              streamPhase={streamPhase}
-              heroStage
-              embedded
-              activeModelLabel={activeModelLabel}
+              autoRotate
+              resetCameraSignal={resetCamSignal}
             />
-            <div className="pointer-events-none absolute inset-x-3 top-2.5 flex items-center justify-between font-mono text-[10.5px]">
-              <span className="text-[#8E96A8]">S³ → S² × S¹</span>
-              <span className="text-[#7AA8FF]">
-                {isStreaming ? 'Tracing live' : `Shell ${manifold.radialShell} · f${manifold.cl06Frame}`}
+            <div className="pointer-events-none absolute inset-x-3 top-2 flex items-center justify-between font-mono text-[10px]">
+              <span className="text-[#8E96A8]">S³ → S² × S¹ · Drag / Click node</span>
+              <span className="tabular-nums text-[#7AA8FF]">
+                {isStreaming ? 'Live trace' : `Shell ${activeShell} · f${activeFrame}`}
               </span>
             </div>
             <div className="absolute inset-x-3 bottom-2 flex items-center justify-between font-mono text-[10.5px]">
@@ -199,13 +284,116 @@ export function HopfSidePanel({
               </button>
               <button
                 type="button"
-                onClick={onResetManifold}
+                onClick={() => {
+                  setLocalSelectedIdx(null);
+                  setResetCamSignal((n) => n + 1);
+                  onResetManifold();
+                }}
                 className="text-[#7A8499] transition-colors hover:text-white whitespace-nowrap"
               >
-                Reset Trail
+                Reset View
               </button>
             </div>
           </div>
+
+          {/* Phase Legend Strip */}
+          <div className="flex items-center justify-between border-b border-[#1C1F28] bg-[#0A0C12] px-3 py-1.5 font-mono text-[10px]">
+            {PHASE_LEGEND.map((phase) => {
+              const meta = TOKEN_PHASE_META[phase];
+              const count = displayTokens.filter((t) => t.phase === phase).length;
+              return (
+                <div key={phase} className="flex items-center gap-1.5 text-[#9AA3B5]">
+                  <span
+                    className="inline-block h-1.5 w-1.5 rounded-full"
+                    style={{ backgroundColor: meta.hex }}
+                  />
+                  <span>{meta.shortLabel}</span>
+                  <span className="tabular-nums text-[#677084]">{count}</span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Inline Selected Token Decision Inspector */}
+          {selectedToken && (
+            <div
+              data-testid="hopf-side-token-inspector"
+              className="border-b border-[#1C1F28] bg-[#0E1118] px-3.5 py-2.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px]">
+                  <span
+                    className="shrink-0 font-semibold"
+                    style={{ color: TOKEN_PHASE_META[selectedToken.phase].hex }}
+                  >
+                    {TOKEN_PHASE_META[selectedToken.phase].shortLabel} #{selectedToken.index}
+                  </span>
+                  <span className="truncate font-semibold text-white">
+                    &ldquo;{formatPiece(selectedToken.piece)}&rdquo;
+                  </span>
+                </div>
+                <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-[#E2E8F0]">
+                  {Math.round(selectedToken.prob * 100)}% · H {selectedToken.entropyBits.toFixed(2)}b
+                </span>
+              </div>
+
+              {/* Top-3 Candidate Runner-ups */}
+              {selectedToken.topCandidates.length > 0 && (
+                <div className="mt-2 space-y-1">
+                  {selectedToken.topCandidates.slice(0, 3).map((cand, idx) => {
+                    const pct = Math.max(2, Math.round(cand.prob * 100));
+                    const isChosen = cand.chosen || cand.tokenId === selectedToken.tokenId;
+                    return (
+                      <div
+                        key={`${cand.tokenId}-${idx}`}
+                        className="grid grid-cols-12 items-center gap-2 font-mono text-[10.5px]"
+                      >
+                        <span
+                          className={`col-span-5 truncate ${
+                            isChosen ? 'font-semibold text-white' : 'text-[#848B9B]'
+                          }`}
+                        >
+                          {formatPiece(cand.piece)}
+                        </span>
+                        <div className="col-span-5 h-1.5 overflow-hidden rounded-sm bg-[#1A1E29]">
+                          <div
+                            className="h-full transition-all"
+                            style={{
+                              width: `${pct}%`,
+                              backgroundColor: isChosen
+                                ? TOKEN_PHASE_META[selectedToken.phase].hex
+                                : '#3B4559',
+                            }}
+                          />
+                        </div>
+                        <span className="col-span-2 text-right tabular-nums text-[#A7B0C2]">
+                          {Math.round(cand.prob * 100)}%
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Quick action to jump directly into full Traces Explorer */}
+              {onInspectTokenInTraces && (
+                <div className="mt-2.5 flex items-center justify-between border-t border-[#1A1F2B] pt-2">
+                  <span className="truncate font-mono text-[10px] text-[#7A8499]">
+                    id {selectedToken.tokenId} · {selectedToken.cellHex}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="hopf-side-inspect-in-traces"
+                    onClick={() => onInspectTokenInTraces(selectedToken)}
+                    className="inline-flex items-center gap-1 font-mono text-[10.5px] font-medium text-[#7AA8FF] transition-colors hover:text-white whitespace-nowrap"
+                  >
+                    <span>Inspect in Traces</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Quaternion & Fiber Coordinates */}
           <div className="border-b border-[#1C1F28] px-3.5 py-2.5 font-mono text-[11px] tabular-nums">
@@ -218,7 +406,7 @@ export function HopfSidePanel({
             <div className="mt-1 flex items-center justify-between text-[#848B9B]">
               <span>Fiber Phase · Icosian</span>
               <span className="text-[#D2D7E0]">
-                {Math.round((manifold.fiberPhaseRad * 180) / Math.PI)}° · #{manifold.icosianIndex}
+                {activeFiberDeg}° · #{activeIcosian}
               </span>
             </div>
           </div>
@@ -256,7 +444,7 @@ export function HopfSidePanel({
                       onMouseEnter={() => setHoveredCell(cell)}
                       title={`${hex} · ${
                         isPrimary
-                          ? 'Primary Admitted Cell'
+                          ? 'Primary / Selected Token Cell'
                           : isAdmitted
                             ? 'Admitted CSR Cell'
                             : isRecent

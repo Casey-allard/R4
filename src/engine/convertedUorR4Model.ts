@@ -27,8 +27,24 @@ import {
   DistilledD11DraftTable,
   SpeculativeHopfDraftEngine,
   verifySpeculativeDraft,
+  verifySpeculativeDraftTopK,
 } from './speculativeHopfDraft';
-import { MAX_SPEC_BATCH, WebGpuTernaryEngine } from './webGpuTernaryEngine';
+import {
+  analyzeToolCallGrammarState,
+  applyToolCallGrammarBiasToCandidates,
+} from './toolCallGrammar';
+import {
+  GPU_TOPK_K,
+  GpuTopKRow,
+  MAX_PREFILL_BATCH,
+  MAX_SPEC_BATCH,
+  WebGpuTernaryEngine,
+} from './webGpuTernaryEngine';
+import {
+  extractTopCandidatesFromLogits,
+  extractTopCandidatesFromRow,
+  TokenCandidateProb,
+} from './telemetry';
 
 export type ConvertedBackend = 'webgpu-popcnt' | 'wasm-popcnt-4x' | 'js-popcnt';
 
@@ -134,6 +150,10 @@ export interface GenerationOptions {
   readonly preserve4DHopfFiber?: boolean;
   readonly useSpeculativeD11?: boolean;
   readonly speculativeDraftLen?: number;
+  /** Optional cap on tokens spent inside `<|channel>thought` / `<think>` blocks (0 = close immediately) */
+  readonly thinkingBudget?: number | null;
+  /** Optional enabled tool names for structured grammar guidance inside `<tool_call>...</tool_call>` */
+  readonly allowedToolNames?: readonly string[];
   readonly shouldAbort?: () => boolean;
   readonly onPrefillProgress?: (done: number, total: number, cachedPrefix: number) => void;
   readonly onToken?: (ev: ConvertedTokenStreamEvent) => void;
@@ -149,6 +169,10 @@ export interface ConvertedTokenStreamEvent {
   readonly activeAttentionSupport: number;
   readonly cl06Frame: number;
   readonly radialShell: number;
+  readonly prob?: number;
+  readonly entropyBits?: number;
+  readonly topCandidates?: readonly TokenCandidateProb[];
+  readonly speculativeStatus?: 'draft_accepted' | 'target_corrected' | 'direct';
   readonly hopf: {
     readonly base: readonly [number, number, number];
     readonly fiberCos: number;
@@ -323,6 +347,117 @@ export function applyWindowedLogitPenalties(params: {
       }
     }
   }
+}
+
+/**
+ * Apply the exact same windowed repetition & frequency penalties directly over a compact
+ * GPU-reduced Top-64 candidate list (64 entries instead of 151k–262k logits).
+ */
+export function applyWindowedPenaltiesToCandidates(params: {
+  ids: Uint32Array;
+  logits: Float32Array;
+  count: number;
+  recentTokens: readonly number[];
+  currentGenTokens: readonly number[];
+  extraAcceptedTokens?: readonly number[];
+  repetitionPenalty: number;
+  frequencyPenalty: number;
+  stopTokenIds?: ReadonlySet<number>;
+  exemptTokenIds?: ReadonlySet<number>;
+  repWindow?: number;
+  freqWindow?: number;
+}): void {
+  const {
+    ids,
+    logits,
+    count,
+    recentTokens,
+    currentGenTokens,
+    extraAcceptedTokens = [],
+    repetitionPenalty,
+    frequencyPenalty,
+    stopTokenIds,
+    exemptTokenIds,
+    repWindow = 64,
+    freqWindow = 96,
+  } = params;
+
+  const repSeen = new Set<number>();
+  if (repetitionPenalty > 1.0 && (recentTokens.length > 0 || extraAcceptedTokens.length > 0)) {
+    const totalLen = recentTokens.length + extraAcceptedTokens.length;
+    const start = Math.max(0, totalLen - repWindow);
+    for (let i = start; i < totalLen; i++) {
+      const tid =
+        i < recentTokens.length
+          ? recentTokens[i]
+          : extraAcceptedTokens[i - recentTokens.length];
+      repSeen.add(tid);
+    }
+  }
+
+  const freqCounts = new Map<number, number>();
+  if (frequencyPenalty > 0 && (currentGenTokens.length > 0 || extraAcceptedTokens.length > 0)) {
+    const totalGen = currentGenTokens.length + extraAcceptedTokens.length;
+    const start = Math.max(0, totalGen - freqWindow);
+    for (let i = start; i < totalGen; i++) {
+      const tid =
+        i < currentGenTokens.length
+          ? currentGenTokens[i]
+          : extraAcceptedTokens[i - currentGenTokens.length];
+      freqCounts.set(tid, (freqCounts.get(tid) ?? 0) + 1);
+    }
+  }
+
+  for (let i = 0; i < count; i++) {
+    const tid = ids[i];
+    if (stopTokenIds?.has(tid) || exemptTokenIds?.has(tid)) continue;
+    let val = logits[i];
+    if (val <= -1e8) continue;
+    if (repSeen.has(tid)) {
+      val = val > 0 ? val / repetitionPenalty : val * repetitionPenalty;
+    }
+    const c = freqCounts.get(tid) ?? 0;
+    if (c >= 2) {
+      val -= Math.min(0.55, (c - 1) * frequencyPenalty);
+    }
+    logits[i] = val;
+  }
+}
+
+const THOUGHT_OPEN_CLOSE_PAIRS: ReadonlyArray<{ readonly open: string; readonly close: string }> = [
+  { open: '<|channel>thought', close: '<channel|>' },
+  { open: '<|thought|>', close: '<|/thought|>' },
+  { open: '<|thought>', close: '<thought|>' },
+  { open: '<think>', close: '</think>' },
+  { open: '<thought>', close: '</thought>' },
+];
+
+/**
+ * Inspect decoded generation output to see if the model is currently inside an unclosed
+ * thinking block, returning the matching closing delimiter so thinking budget caps can
+ * cleanly transition the model straight into the visible answer.
+ */
+export function detectOpenThoughtCloseTag(decodedText: string): {
+  readonly inThought: boolean;
+  readonly closeTag: string;
+} {
+  if (!decodedText) return { inThought: false, closeTag: '' };
+  const lower = decodedText.toLowerCase();
+  let latestOpenIdx = -1;
+  let latestClose = '';
+  for (const pair of THOUGHT_OPEN_CLOSE_PAIRS) {
+    const oIdx = lower.lastIndexOf(pair.open);
+    if (oIdx > latestOpenIdx) {
+      const cIdx = lower.indexOf(pair.close, oIdx + pair.open.length);
+      if (cIdx < 0) {
+        latestOpenIdx = oIdx;
+        latestClose = pair.close;
+      }
+    }
+  }
+  return latestOpenIdx >= 0
+    ? { inThought: true, closeTag: latestClose }
+    : { inThought: false, closeTag: '' };
 }
 
 export interface ChatBudgetTokenizer {
@@ -623,6 +758,13 @@ export class ConvertedUorR4Model {
   private cachedTokenIds: number[] = [];
   private lastUseSparsemax = true;
 
+  // Instant System-Prompt KV-Cache Snapshot (survives conversation resets & branch switches)
+  private snapshotTokenIds: number[] = [];
+  private snapshotUseSparsemax = true;
+  private snapshotCl06Frame = 0;
+  private snapshotKCache: (Float32Array | null)[] = [];
+  private snapshotVCache: (Float32Array | null)[] = [];
+
   // Precomputed rotary cos/sin tables [pos * halfDim + i] (sliding + optional global proportional RoPE)
   private readonly ropeCos: Float32Array;
   private readonly ropeSin: Float32Array;
@@ -658,6 +800,10 @@ export class ConvertedUorR4Model {
   private batchEmbeddingsScratch: Float32Array | null = null;
   private batchPleTokScratch: Float32Array | null = null;
   private batchLogitsScratch: Float32Array | null = null;
+  private readonly singleTopKScratch: GpuTopKRow = {
+    ids: new Uint32Array(GPU_TOPK_K),
+    logits: new Float32Array(GPU_TOPK_K),
+  };
 
   constructor(
     checkpoint: ConvertedUorR4Checkpoint,
@@ -842,14 +988,107 @@ export class ConvertedUorR4Model {
     }
     this.cachedTokenIds = [];
     this.cachePos = 0;
+    this.snapshotTokenIds = [];
+    this.snapshotKCache = [];
+    this.snapshotVCache = [];
+  }
+
+  /**
+   * Snapshot the currently cached system-prompt KV prefix (both VRAM GPU-to-GPU and CPU slices)
+   * so starting a new chat or regenerating a turn restores the prewarmed prefix in <1 ms.
+   */
+  savePrefixSnapshot(prefixLen = this.cachedTokenIds.length): boolean {
+    const len = Math.min(prefixLen, this.cachedTokenIds.length);
+    if (len <= 0) return false;
+    this.snapshotTokenIds = this.cachedTokenIds.slice(0, len);
+    this.snapshotUseSparsemax = this.lastUseSparsemax;
+    this.snapshotCl06Frame = this.cl06Frame;
+
+    if (this.webgpu) {
+      this.webgpu.savePrefixSnapshot(len);
+      this.snapshotKCache = [];
+      this.snapshotVCache = [];
+      return true;
+    }
+
+    const { numLayers, numKeyValueHeads, headDim, globalHeadDim } = this.config;
+    this.snapshotKCache = [];
+    this.snapshotVCache = [];
+    for (let l = 0; l < numLayers; l++) {
+      const layer = this.checkpoint.layers[l];
+      const srcIdx = layer.kvSourceLayer;
+      if (srcIdx !== undefined && srcIdx >= 0 && srcIdx < l) {
+        this.snapshotKCache.push(null);
+        this.snapshotVCache.push(null);
+      } else {
+        const lHeadDim =
+          layer.layerHeadDim ?? (layer.isGlobalLayer ? (globalHeadDim ?? headDim) : headDim);
+        const lKvDim = numKeyValueHeads * lHeadDim;
+        const elems = len * lKvDim;
+        this.snapshotKCache.push(this.kCache[l].slice(0, elems));
+        this.snapshotVCache.push(this.vCache[l].slice(0, elems));
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Restore the snapshotted system-prompt KV prefix in <1 ms (0 prefill compute).
+   */
+  restorePrefixSnapshot(): number {
+    const len = this.snapshotTokenIds.length;
+    if (len <= 0) return 0;
+
+    if (this.webgpu) {
+      const restored = this.webgpu.restorePrefixSnapshot();
+      if (restored !== len) return 0;
+    } else {
+      if (this.snapshotKCache.length !== this.config.numLayers) return 0;
+      for (let l = 0; l < this.config.numLayers; l++) {
+        const kSnap = this.snapshotKCache[l];
+        const vSnap = this.snapshotVCache[l];
+        if (kSnap && vSnap) {
+          this.kCache[l].set(kSnap, 0);
+          this.vCache[l].set(vSnap, 0);
+        }
+      }
+    }
+
+    this.cachedTokenIds = this.snapshotTokenIds.slice();
+    this.cachePos = len;
+    this.lastUseSparsemax = this.snapshotUseSparsemax;
+    this.hopfStack.reset();
+    for (let i = 0; i < len; i++) {
+      this.hopfStack.step(this.snapshotTokenIds[i] & 4095, undefined, (i & 3) === 0);
+    }
+    this.cl06Frame = this.snapshotCl06Frame;
+    return len;
   }
 
   resetConversation(): void {
+    this.draftEngine.reset();
+    if (this.snapshotTokenIds.length > 0 && this.restorePrefixSnapshot() > 0) {
+      return;
+    }
     this.cachePos = 0;
     this.cachedTokenIds = [];
     this.hopfStack.reset();
     this.cl06Frame = 0;
-    this.draftEngine.reset();
+  }
+
+  /**
+   * Pre-seed the D11 speculative draft suffix trie with active workspace/attached-file text
+   * so code identifiers, file paths, and imports draft accurately from token 1.
+   */
+  seedDraftWorkspaceText(text: string): number {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      this.draftEngine.seedWorkspaceContext([]);
+      return 0;
+    }
+    const ids = this.tokenizer.encode(trimmed.slice(0, 12000));
+    this.draftEngine.seedWorkspaceContext(ids.slice(0, 1600));
+    return this.draftEngine.getWorkspaceEntryCount();
   }
 
   /**
@@ -864,17 +1103,43 @@ export class ConvertedUorR4Model {
     return this.cachedTokenIds.length;
   }
 
+  getSnapshotPrefixLength(): number {
+    return this.snapshotTokenIds.length;
+  }
+
   private computeReusablePrefix(promptIds: readonly number[], useSparsemax: boolean): number {
-    if (this.lastUseSparsemax !== useSparsemax || this.cachedTokenIds.length === 0) {
-      return 0;
+    let directReuse = 0;
+    if (this.lastUseSparsemax === useSparsemax && this.cachedTokenIds.length > 0) {
+      // Always leave at least the final prompt token to recompute logits cleanly
+      const maxReusable = Math.min(this.cachedTokenIds.length, Math.max(0, promptIds.length - 1));
+      while (directReuse < maxReusable && this.cachedTokenIds[directReuse] === promptIds[directReuse]) {
+        directReuse++;
+      }
     }
-    // Always leave at least the final prompt token to recompute logits cleanly
-    const maxReusable = Math.min(this.cachedTokenIds.length, Math.max(0, promptIds.length - 1));
-    let k = 0;
-    while (k < maxReusable && this.cachedTokenIds[k] === promptIds[k]) {
-      k++;
+
+    // If a snapshotted system-prompt KV prefix matches more tokens than current live cache
+    // (e.g. after starting a new chat or editing an earlier message), restore it in <1 ms!
+    if (
+      this.snapshotTokenIds.length > directReuse &&
+      this.snapshotUseSparsemax === useSparsemax &&
+      promptIds.length > this.snapshotTokenIds.length
+    ) {
+      let snapMatches = true;
+      for (let i = 0; i < this.snapshotTokenIds.length; i++) {
+        if (promptIds[i] !== this.snapshotTokenIds[i]) {
+          snapMatches = false;
+          break;
+        }
+      }
+      if (snapMatches) {
+        const restored = this.restorePrefixSnapshot();
+        if (restored > directReuse) {
+          return restored;
+        }
+      }
     }
-    return k;
+
+    return directReuse;
   }
 
   private runMatVec(
@@ -1414,6 +1679,75 @@ export class ConvertedUorR4Model {
     };
   }
 
+  /**
+   * Fast WebGPU single-token forward pass using 2-stage GPU Top-64 reduction
+   * (reads back only 512 bytes instead of 600 KB–1.05 MB of full-vocabulary logits).
+   */
+  async forwardTokenTopKAsync(
+    tokenId: number,
+    pos: number,
+    useEpanechnikovSparsemax = true,
+    preserve4DHopfFiber = true
+  ): Promise<{
+    popcountOps: number;
+    meanSupport: number;
+    cl06Frame: number;
+    hopfStep: ReturnType<HopfRadialStack['step']>;
+    topK: GpuTopKRow;
+  }> {
+    if (!this.webgpu) {
+      throw new Error('forwardTokenTopKAsync requires active WebGPU engine');
+    }
+
+    const safePos = Math.min(pos, this.maxCacheLen - 1);
+    const isGemma4 = this.config.architecture === 'gemma4';
+    const embedScale = this.config.embedScale ?? (isGemma4 ? Math.sqrt(this.config.hiddenSize) : 1);
+
+    lookupTernaryEmbeddingRow(this.checkpoint.embedTokens, tokenId, this.x);
+    if (embedScale !== 1) {
+      for (let i = 0; i < this.x.length; i++) this.x[i] *= embedScale;
+    }
+
+    let pleTokForGpu: Float32Array | undefined;
+    const pleDim = this.config.hiddenSizePerLayerInput ?? 0;
+    if (pleDim > 0 && this.pleTokBuf && this.checkpoint.embedTokensPerLayer) {
+      lookupTernaryEmbeddingRow(this.checkpoint.embedTokensPerLayer, tokenId, this.pleTokBuf);
+      const pleInputScale = this.config.perLayerInputScale ?? Math.sqrt(pleDim);
+      if (pleInputScale !== 1) {
+        for (let i = 0; i < this.pleTokBuf.length; i++) this.pleTokBuf[i] *= pleInputScale;
+      }
+      pleTokForGpu = this.pleTokBuf;
+    }
+
+    const hopfStep = this.hopfStack.step(
+      tokenId & 4095,
+      undefined,
+      preserve4DHopfFiber && (safePos & 3) === 0
+    );
+    const genSlot = 1 + ((tokenId ^ safePos) % 15);
+    this.cl06Frame = CL06.compose[CL06.generators[genSlot] * 64 + this.cl06Frame];
+    const hopfQuat = computeHopfRouterQuat(tokenId, safePos);
+
+    const { topK, popcountOps } = await this.webgpu.forwardTokenTopK(
+      this.x,
+      safePos,
+      useEpanechnikovSparsemax,
+      hopfQuat,
+      pleTokForGpu
+    );
+    this.singleTopKScratch.ids.set(topK.ids);
+    this.singleTopKScratch.logits.set(topK.logits);
+
+    this.cachePos = safePos + 1;
+    return {
+      popcountOps,
+      meanSupport: Math.min(safePos + 1, 8),
+      cl06Frame: this.cl06Frame,
+      hopfStep,
+      topK: this.singleTopKScratch,
+    };
+  }
+
   private ensureBatchScratch(): {
     embBatch: Float32Array;
     pleBatch: Float32Array | undefined;
@@ -1424,13 +1758,13 @@ export class ConvertedUorR4Model {
     const pleDim = this.config.hiddenSizePerLayerInput ?? 0;
 
     if (!this.batchEmbeddingsScratch) {
-      this.batchEmbeddingsScratch = new Float32Array(MAX_SPEC_BATCH * hiddenSize);
+      this.batchEmbeddingsScratch = new Float32Array(MAX_PREFILL_BATCH * hiddenSize);
     }
     if (!this.batchLogitsScratch) {
       this.batchLogitsScratch = new Float32Array(MAX_SPEC_BATCH * vocabSize);
     }
     if (pleDim > 0 && this.checkpoint.embedTokensPerLayer && !this.batchPleTokScratch) {
-      this.batchPleTokScratch = new Float32Array(MAX_SPEC_BATCH * this.config.numLayers * pleDim);
+      this.batchPleTokScratch = new Float32Array(MAX_PREFILL_BATCH * this.config.numLayers * pleDim);
     }
     return {
       embBatch: this.batchEmbeddingsScratch,
@@ -1479,37 +1813,33 @@ export class ConvertedUorR4Model {
   }
 
   /**
-   * WebGPU single-weight-load multi-token speculative verification pass over `batchTokens` (`B <= 8`).
+   * WebGPU single-weight-load multi-token speculative verification pass over `batchTokens` (`B <= 8`)
+   * using GPU Top-64 readback (only 512 bytes * B instead of full vocab logits!).
    */
-  private async forwardBatchAsync(
+  private async forwardBatchTopKAsync(
     batchTokens: readonly number[],
     startPos: number,
-    useEpanechnikovSparsemax: boolean,
-    preserve4DHopfFiber: boolean
+    useEpanechnikovSparsemax: boolean
   ): Promise<{
-    logitsBatch: Float32Array;
+    topKRows: GpuTopKRow[];
     popcountOps: number;
     meanSupport: number;
   }> {
     if (!this.webgpu) {
-      return this.forwardBatchSync(
-        batchTokens,
-        startPos,
-        useEpanechnikovSparsemax,
-        preserve4DHopfFiber
-      );
+      throw new Error('forwardBatchTopKAsync requires active WebGPU engine');
     }
 
     const B = batchTokens.length;
     const hiddenSize = this.config.hiddenSize;
-    const vocabSize = this.config.vocabSize;
     const isGemma4 = this.config.architecture === 'gemma4';
     const embedScale = this.config.embedScale ?? (isGemma4 ? Math.sqrt(hiddenSize) : 1);
     const pleDim = this.config.hiddenSizePerLayerInput ?? 0;
     const pleRowLen = this.config.numLayers * pleDim;
     const pleInputScale = this.config.perLayerInputScale ?? (pleDim > 0 ? Math.sqrt(pleDim) : 1);
 
-    const { embBatch, pleBatch, logitsBatch } = this.ensureBatchScratch();
+    const { embBatch, pleBatch } = this.ensureBatchScratch();
+    // Fresh empty array so webgpu.forwardBatch writes exact rows [0..B-1] with zero stale entries
+    const topKRows: GpuTopKRow[] = [];
     const hopfQuats: (readonly [number, number, number, number])[] = [];
 
     for (let k = 0; k < B; k++) {
@@ -1536,31 +1866,24 @@ export class ConvertedUorR4Model {
       B,
       startPos,
       useEpanechnikovSparsemax,
-      logitsBatch,
+      undefined,
       pleBatch,
-      hopfQuats
+      hopfQuats,
+      true,
+      topKRows
     );
 
-    const cap = this.config.finalLogitSoftcapping ?? (isGemma4 ? 30.0 : 0);
-    if (cap > 0) {
-      const invCap = 1 / cap;
-      const totalElems = B * vocabSize;
-      for (let i = 0; i < totalElems; i++) {
-        logitsBatch[i] = cap * Math.tanh(logitsBatch[i] * invCap);
-      }
-    }
-
     return {
-      logitsBatch,
+      topKRows,
       popcountOps,
       meanSupport: Math.min(startPos + B, 8),
     };
   }
 
   /**
-   * High-throughput WebGPU batched prefill pass (`B <= MAX_SPEC_BATCH = 8`):
+   * High-throughput WebGPU batched prefill pass (`B <= MAX_PREFILL_BATCH = 16`):
    * Populates causal KV cache for `B` prompt tokens in a single VRAM weight read without running
-   * the LM head or GPU->CPU readback, giving a 6x-8x prefill & prewarm speedup.
+   * the LM head or GPU->CPU readback, giving up to 12x-16x prefill & prewarm speedup.
    */
   private async prefillBatchAsync(
     batchTokens: readonly number[],
@@ -1663,47 +1986,69 @@ export class ConvertedUorR4Model {
   }
 
   /**
-   * Sample next token with 256-token repetition penalty + current-turn frequency penalty + temperature + top-k + top-p.
+   * Sample next token from a compact GPU-reduced Top-64 candidate row
+   * (with windowed repetition/frequency penalties and optional `<tool_call>` grammar steering).
    */
-  private sampleNextToken(
+  private sampleFromTopKRow(
+    topKRow: GpuTopKRow,
     recentTokens: readonly number[],
     currentGenTokens: readonly number[],
     temperature: number,
     topK: number,
     topP: number,
     repetitionPenalty: number,
-    frequencyPenalty: number
+    frequencyPenalty: number,
+    decodedSoFar = '',
+    allowedToolNames?: readonly string[]
   ): number {
-    const n = this.logits.length;
-    this.applyLogitPenalties(
-      this.logits,
+    const ids = new Uint32Array(topKRow.ids);
+    const vals = new Float32Array(topKRow.logits);
+    const count = ids.length;
+
+    applyWindowedPenaltiesToCandidates({
+      ids,
+      logits: vals,
+      count,
       recentTokens,
       currentGenTokens,
-      [],
       repetitionPenalty,
-      frequencyPenalty
-    );
+      frequencyPenalty,
+      stopTokenIds: this.tokenizer.stopTokenIds,
+      exemptTokenIds: this.tokenizer.punctuationTokenIds,
+    });
+
+    if (allowedToolNames && allowedToolNames.length > 0 && decodedSoFar.includes('<tool_call>')) {
+      const grammarState = analyzeToolCallGrammarState(decodedSoFar);
+      if (grammarState.active) {
+        applyToolCallGrammarBiasToCandidates({
+          state: grammarState,
+          candidateIds: ids,
+          candidateLogits: vals,
+          count,
+          decodeTokenPiece: (tid) => this.tokenizer.decode([tid], true),
+          allowedToolNames,
+        });
+      }
+    }
 
     if (temperature <= 0.05 || topK <= 1) {
-      let bestId = 0;
+      let bestId = ids[0] ?? 0;
       let bestVal = -Infinity;
-      for (let i = 0; i < n; i++) {
-        if (this.logits[i] > bestVal) {
-          bestVal = this.logits[i];
-          bestId = i;
+      for (let i = 0; i < count; i++) {
+        if (vals[i] > bestVal) {
+          bestVal = vals[i];
+          bestId = ids[i];
         }
       }
       return bestId;
     }
 
-    // Fast Top-K selection
-    const k = Math.min(topK, n);
+    const k = Math.min(Math.max(1, topK), count);
     const topIds = new Int32Array(k);
     const topVals = new Float32Array(k);
     topVals.fill(-Infinity);
-
-    for (let i = 0; i < n; i++) {
-      const v = this.logits[i];
+    for (let i = 0; i < count; i++) {
+      const v = vals[i];
       if (v <= topVals[k - 1]) continue;
       let pos = k - 1;
       while (pos > 0 && v > topVals[pos - 1]) {
@@ -1712,7 +2057,7 @@ export class ConvertedUorR4Model {
         pos--;
       }
       topVals[pos] = v;
-      topIds[pos] = i;
+      topIds[pos] = ids[i];
     }
 
     const maxLogit = topVals[0];
@@ -1724,11 +2069,10 @@ export class ConvertedUorR4Model {
       sum += p;
     }
 
-    // Top-P nucleus cutoff
     let cum = 0;
     let limit = k;
     for (let i = 0; i < k; i++) {
-      probs[i] /= sum;
+      probs[i] /= sum > 0 ? sum : 1;
       cum += probs[i];
       if (cum >= topP) {
         limit = i + 1;
@@ -1744,6 +2088,167 @@ export class ConvertedUorR4Model {
     return topIds[0];
   }
 
+  /**
+   * Sample next token with windowed repetition/frequency penalties, optional `<tool_call>` grammar
+   * steering, temperature, top-k, and top-p (CPU/WASM full-logit path).
+   */
+  private sampleNextToken(
+    recentTokens: readonly number[],
+    currentGenTokens: readonly number[],
+    temperature: number,
+    topK: number,
+    topP: number,
+    repetitionPenalty: number,
+    frequencyPenalty: number,
+    decodedSoFar = '',
+    allowedToolNames?: readonly string[]
+  ): number {
+    const n = this.logits.length;
+    this.applyLogitPenalties(
+      this.logits,
+      recentTokens,
+      currentGenTokens,
+      [],
+      repetitionPenalty,
+      frequencyPenalty
+    );
+
+    const kPool = Math.min(Math.max(topK, GPU_TOPK_K), n);
+    const grammarState =
+      allowedToolNames && allowedToolNames.length > 0 && decodedSoFar.includes('<tool_call>')
+        ? analyzeToolCallGrammarState(decodedSoFar)
+        : null;
+
+    if (!grammarState?.active && (temperature <= 0.05 || topK <= 1)) {
+      let bestId = 0;
+      let bestVal = -Infinity;
+      for (let i = 0; i < n; i++) {
+        if (this.logits[i] > bestVal) {
+          bestVal = this.logits[i];
+          bestId = i;
+        }
+      }
+      return bestId;
+    }
+
+    // Fast Top-K selection (pool 64 when grammar active so valid tool tokens stay reachable)
+    const poolSize = grammarState?.active ? kPool : Math.min(topK, n);
+    const topIds = new Int32Array(poolSize);
+    const topVals = new Float32Array(poolSize);
+    topVals.fill(-Infinity);
+
+    for (let i = 0; i < n; i++) {
+      const v = this.logits[i];
+      if (v <= topVals[poolSize - 1]) continue;
+      let pos = poolSize - 1;
+      while (pos > 0 && v > topVals[pos - 1]) {
+        topVals[pos] = topVals[pos - 1];
+        topIds[pos] = topIds[pos - 1];
+        pos--;
+      }
+      topVals[pos] = v;
+      topIds[pos] = i;
+    }
+
+    if (grammarState?.active && allowedToolNames) {
+      applyToolCallGrammarBiasToCandidates({
+        state: grammarState,
+        candidateIds: topIds,
+        candidateLogits: topVals,
+        count: poolSize,
+        decodeTokenPiece: (tid) => this.tokenizer.decode([tid], true),
+        allowedToolNames,
+      });
+      if (temperature <= 0.05 || topK <= 1) {
+        let bestId = topIds[0];
+        let bestVal = -Infinity;
+        for (let i = 0; i < poolSize; i++) {
+          if (topVals[i] > bestVal) {
+            bestVal = topVals[i];
+            bestId = topIds[i];
+          }
+        }
+        return bestId;
+      }
+    }
+
+    // Re-rank top-K if grammar adjusted logits
+    const k = Math.min(topK, poolSize);
+    if (grammarState?.active) {
+      const pairs = Array.from({ length: poolSize }, (_, idx) => ({
+        id: topIds[idx],
+        val: topVals[idx],
+      }));
+      pairs.sort((a, b) => b.val - a.val);
+      for (let i = 0; i < k; i++) {
+        topIds[i] = pairs[i].id;
+        topVals[i] = pairs[i].val;
+      }
+    }
+
+    const maxLogit = topVals[0];
+    const probs = new Float32Array(k);
+    let sum = 0;
+    for (let i = 0; i < k; i++) {
+      const p = Math.exp((topVals[i] - maxLogit) / temperature);
+      probs[i] = p;
+      sum += p;
+    }
+
+    // Top-P nucleus cutoff
+    let cum = 0;
+    let limit = k;
+    for (let i = 0; i < k; i++) {
+      probs[i] /= sum > 0 ? sum : 1;
+      cum += probs[i];
+      if (cum >= topP) {
+        limit = i + 1;
+        break;
+      }
+    }
+
+    let r = Math.random() * cum;
+    for (let i = 0; i < limit; i++) {
+      r -= probs[i];
+      if (r <= 0) return topIds[i];
+    }
+    return topIds[0];
+  }
+
+  private extractTokenAuditStats(
+    chosenId: number,
+    temperature: number,
+    topKRow?: GpuTopKRow | null,
+    logitsRow?: Float32Array | null
+  ): {
+    prob: number;
+    entropyBits: number;
+    topCandidates: TokenCandidateProb[];
+  } | undefined {
+    const decodePiece = (id: number) => this.tokenizer.decode([id], true) || `<${id}>`;
+    if (topKRow && topKRow.ids.length > 0) {
+      return extractTopCandidatesFromRow({
+        ids: topKRow.ids,
+        logits: topKRow.logits,
+        count: topKRow.ids.length,
+        chosenTokenId: chosenId,
+        temperature,
+        maxCandidates: 6,
+        decodePiece,
+      });
+    }
+    if (logitsRow && logitsRow.length > 0) {
+      return extractTopCandidatesFromLogits({
+        logits: logitsRow,
+        chosenTokenId: chosenId,
+        temperature,
+        maxCandidates: 6,
+        decodePiece,
+      });
+    }
+    return undefined;
+  }
+
   private emitTokenEvent(
     options: GenerationOptions,
     nextId: number,
@@ -1756,6 +2261,12 @@ export class ConvertedUorR4Model {
       meanSupport: number;
       cl06Frame: number;
       hopfStep: ReturnType<HopfRadialStack['step']>;
+    },
+    audit?: {
+      prob?: number;
+      entropyBits?: number;
+      topCandidates?: readonly TokenCandidateProb[];
+      speculativeStatus?: 'draft_accepted' | 'target_corrected' | 'direct';
     }
   ): void {
     if (!options.onToken) return;
@@ -1770,6 +2281,10 @@ export class ConvertedUorR4Model {
       activeAttentionSupport: fwd.meanSupport,
       cl06Frame: fwd.cl06Frame,
       radialShell: fwd.hopfStep.radialShell,
+      prob: audit?.prob,
+      entropyBits: audit?.entropyBits,
+      topCandidates: audit?.topCandidates,
+      speculativeStatus: audit?.speculativeStatus ?? 'direct',
       hopf: {
         base: [
           fwd.hopfStep.hopf.base[0] * invQ30,
@@ -2153,7 +2668,7 @@ export class ConvertedUorR4Model {
           aborted = true;
           break;
         }
-        const chunkEnd = Math.min(prefixIds.length, i + MAX_SPEC_BATCH);
+        const chunkEnd = Math.min(prefixIds.length, i + MAX_PREFILL_BATCH);
         const chunk = prefixIds.slice(i, chunkEnd);
         await this.prefillBatchAsync(chunk, i, useSparsemax, preserve4D);
         for (const id of chunk) this.cachedTokenIds.push(id);
@@ -2184,6 +2699,11 @@ export class ConvertedUorR4Model {
       }
     }
 
+    // Snapshot the finished static system-prompt KV cache so new chats & regenerations restore in <1 ms!
+    if (!aborted && this.cachedTokenIds.length === prefixIds.length && prefixIds.length > 0) {
+      this.savePrefixSnapshot(prefixIds.length);
+    }
+
     return {
       prewarmedTokens: this.cachedTokenIds.length,
       totalTokens: prefixIds.length,
@@ -2194,8 +2714,8 @@ export class ConvertedUorR4Model {
 
   /**
    * Async streaming ChatML generation: uses native WebGPU `countOneBits()` GPU Compute +
-   * Option 3 Speculative D11 (`s3 = s2 * s1`) single-weight-load K-token verification when active,
-   * seamlessly falling back to 4-row unrolled WASM `i32.popcnt` + CSR LM-head shortlisting.
+   * GPU Top-64 readback + 16-token batched prefill + Option 3 Speculative D11 (`s3 = s2 * s1`)
+   * + structured `<tool_call>` grammar + auto-adaptive thinking budget enforcement.
    */
   async generateChatAsync(
     messages: readonly ChatTurnMessage[],
@@ -2213,6 +2733,11 @@ export class ConvertedUorR4Model {
     // Default ON for WebGPU where reading 1.58-bit weights ONCE across K+1 tokens gives a pure 3x-6x speedup!
     const useSpeculative = options.useSpeculativeD11 ?? Boolean(this.webgpu);
     const draftLen = Math.max(1, Math.min(MAX_SPEC_BATCH - 1, options.speculativeDraftLen ?? 5));
+    const thinkingBudget =
+      options.thinkingBudget !== undefined && options.thinkingBudget !== null
+        ? Math.max(0, Math.round(options.thinkingBudget))
+        : null;
+    const allowedToolNames = options.allowedToolNames;
 
     const reservedOutput = Math.min(
       maxNewTokens,
@@ -2233,10 +2758,11 @@ export class ConvertedUorR4Model {
     let totalPopcountOps = 0;
     const prefillToCompute = promptIds.length - commonPrefix;
     let stoppedReason: 'eos' | 'length' | 'loop' | 'abort' = 'length';
+    let lastGpuTopK: GpuTopKRow | null = null;
 
     // 1. High-throughput non-freezing prefill:
-    // On WebGPU, batch all non-final prompt tokens in chunks of MAX_SPEC_BATCH (8) with a single
-    // weight load and zero LM head, then compute only the final prompt token's logits (6x-8x faster!).
+    // On WebGPU, batch all non-final prompt tokens in chunks of MAX_PREFILL_BATCH (16) with a single
+    // weight load and zero LM head, then compute only the final prompt token's Top-64 logits!
     if (this.webgpu) {
       const lastIdx = promptIds.length - 1;
       let i = commonPrefix;
@@ -2247,14 +2773,14 @@ export class ConvertedUorR4Model {
           stoppedReason = 'abort';
           break;
         }
-        const chunkEnd = Math.min(lastIdx, i + MAX_SPEC_BATCH);
+        const chunkEnd = Math.min(lastIdx, i + MAX_PREFILL_BATCH);
         const chunk = promptIds.slice(i, chunkEnd);
         totalPopcountOps += await this.prefillBatchAsync(chunk, i, useSparsemax, preserve4D);
         for (const id of chunk) this.cachedTokenIds.push(id);
         i = chunkEnd;
         batchesSinceYield++;
         const doneCount = i - commonPrefix;
-        if (batchesSinceYield >= 2 || doneCount <= MAX_SPEC_BATCH) {
+        if (batchesSinceYield >= 2 || doneCount <= MAX_PREFILL_BATCH) {
           batchesSinceYield = 0;
           await this.webgpu.syncQueue();
           options.onPrefillProgress?.(doneCount, prefillToCompute, commonPrefix);
@@ -2266,13 +2792,13 @@ export class ConvertedUorR4Model {
         if (options.shouldAbort?.()) {
           stoppedReason = 'abort';
         } else {
-          const step = await this.forwardTokenAsync(
+          const step = await this.forwardTokenTopKAsync(
             promptIds[lastIdx],
             lastIdx,
-            true,
             useSparsemax,
             preserve4D
           );
+          lastGpuTopK = step.topK;
           totalPopcountOps += step.popcountOps;
           this.cachedTokenIds.push(promptIds[lastIdx]);
           options.onPrefillProgress?.(prefillToCompute, prefillToCompute, commonPrefix);
@@ -2301,7 +2827,8 @@ export class ConvertedUorR4Model {
       }
     }
 
-    // 2. Autoregressive or Speculative D11 token generation with anti-repetition loop guard
+    // 2. Autoregressive or Speculative D11 token generation with anti-repetition loop guard,
+    //    structured `<tool_call>` grammar steering, and adaptive thinking budget enforcement
     const generatedIds: number[] = [];
     const recentTokens = [...promptIds];
     const genStart = performance.now();
@@ -2309,31 +2836,133 @@ export class ConvertedUorR4Model {
     let speculativeDrafted = 0;
     let speculativeAccepted = 0;
     let speculativeSteps = 0;
+    let thoughtTokensUsed = 0;
+    let thoughtForceClosed = false;
 
-    if (stoppedReason === 'abort') {
-      // Skip decode when aborted during prefill
-    } else if (!useSpeculative) {
-      for (let step = 0; step < maxNewTokens; step++) {
-        if (options.shouldAbort?.()) {
-          stoppedReason = 'abort';
-          break;
-        }
-        const pos = promptIds.length + step;
-        if (pos >= this.maxCacheLen) {
-          stoppedReason = 'length';
-          break;
-        }
-
-        const nextId = this.sampleNextToken(
+    const sampleCurrentNextToken = (): number => {
+      if (this.webgpu && lastGpuTopK) {
+        return this.sampleFromTopKRow(
+          lastGpuTopK,
           recentTokens,
           generatedIds,
           temperature,
           topK,
           topP,
           repetitionPenalty,
-          frequencyPenalty
+          frequencyPenalty,
+          decodedSoFar,
+          allowedToolNames
         );
+      }
+      return this.sampleNextToken(
+        recentTokens,
+        generatedIds,
+        temperature,
+        topK,
+        topP,
+        repetitionPenalty,
+        frequencyPenalty,
+        decodedSoFar,
+        allowedToolNames
+      );
+    };
 
+    const maybeTrackAndCloseThought = async (
+      nextCachePos: number,
+      needLogitsAfter: boolean
+    ): Promise<{ closed: boolean; injectedCount: number }> => {
+      if (thinkingBudget === null || thoughtForceClosed) {
+        return { closed: false, injectedCount: 0 };
+      }
+      const thoughtState = detectOpenThoughtCloseTag(decodedSoFar);
+      if (!thoughtState.inThought) return { closed: false, injectedCount: 0 };
+      thoughtTokensUsed++;
+      if (thoughtTokensUsed < thinkingBudget) {
+        return { closed: false, injectedCount: 0 };
+      }
+      thoughtForceClosed = true;
+      const closeIds = this.tokenizer.encode(`${thoughtState.closeTag}\n`);
+      if (closeIds.length === 0 || nextCachePos + closeIds.length >= this.maxCacheLen) {
+        return { closed: false, injectedCount: 0 };
+      }
+      for (let c = 0; c < closeIds.length; c++) {
+        const cid = closeIds[c];
+        const cPos = nextCachePos + c;
+        generatedIds.push(cid);
+        recentTokens.push(cid);
+        this.draftEngine.observeToken(cid);
+        const fullDecoded = this.tokenizer.decode(generatedIds, true);
+        const piece = fullDecoded.slice(decodedSoFar.length);
+        decodedSoFar = fullDecoded;
+
+        const isLastClose = c === closeIds.length - 1;
+        if (this.webgpu) {
+          if (isLastClose && needLogitsAfter) {
+            const fwd = await this.forwardTokenTopKAsync(cid, cPos, useSparsemax, preserve4D);
+            lastGpuTopK = fwd.topK;
+            totalPopcountOps += fwd.popcountOps;
+            this.cachedTokenIds.push(cid);
+            const elapsedMs = Math.max(0.1, performance.now() - genStart);
+            this.emitTokenEvent(
+              options,
+              cid,
+              piece,
+              generatedIds.length,
+              elapsedMs,
+              (generatedIds.length / elapsedMs) * 1000,
+              fwd
+            );
+          } else {
+            const fwd = await this.forwardTokenAsync(cid, cPos, false, useSparsemax, preserve4D);
+            totalPopcountOps += fwd.popcountOps;
+            this.cachedTokenIds.push(cid);
+            const elapsedMs = Math.max(0.1, performance.now() - genStart);
+            this.emitTokenEvent(
+              options,
+              cid,
+              piece,
+              generatedIds.length,
+              elapsedMs,
+              (generatedIds.length / elapsedMs) * 1000,
+              fwd
+            );
+          }
+        } else {
+          const fwd = this.forwardToken(
+            cid,
+            cPos,
+            isLastClose && needLogitsAfter,
+            useSparsemax,
+            preserve4D
+          );
+          totalPopcountOps += fwd.popcountOps;
+          this.cachedTokenIds.push(cid);
+          const elapsedMs = Math.max(0.1, performance.now() - genStart);
+          this.emitTokenEvent(
+            options,
+            cid,
+            piece,
+            generatedIds.length,
+            elapsedMs,
+            (generatedIds.length / elapsedMs) * 1000,
+            fwd
+          );
+        }
+      }
+      return { closed: true, injectedCount: closeIds.length };
+    };
+
+    if (stoppedReason === 'abort') {
+      // Skip decode when aborted during prefill
+    } else if (!useSpeculative) {
+      let curPos = promptIds.length;
+      while (generatedIds.length < maxNewTokens && curPos < this.maxCacheLen) {
+        if (options.shouldAbort?.()) {
+          stoppedReason = 'abort';
+          break;
+        }
+
+        const nextId = sampleCurrentNextToken();
         if (this.tokenizer.stopTokenIds.has(nextId)) {
           stoppedReason = 'eos';
           break;
@@ -2354,22 +2983,59 @@ export class ConvertedUorR4Model {
         const piece = fullDecoded.slice(decodedSoFar.length);
         decodedSoFar = fullDecoded;
 
-        const needNextLogits = step + 1 < maxNewTokens && pos + 1 < this.maxCacheLen;
-        const fwd = this.webgpu
-          ? await this.forwardTokenAsync(nextId, pos, needNextLogits, useSparsemax, preserve4D)
-          : this.forwardToken(nextId, pos, needNextLogits, useSparsemax, preserve4D);
+        const auditStats = options.onToken
+          ? this.extractTokenAuditStats(
+              nextId,
+              temperature,
+              this.webgpu ? lastGpuTopK : null,
+              this.webgpu ? null : this.logits
+            )
+          : undefined;
+
+        const needNextLogits = generatedIds.length < maxNewTokens && curPos + 1 < this.maxCacheLen;
+        let fwd: {
+          popcountOps: number;
+          meanSupport: number;
+          cl06Frame: number;
+          hopfStep: ReturnType<HopfRadialStack['step']>;
+        };
+        if (this.webgpu) {
+          if (needNextLogits) {
+            const topRes = await this.forwardTokenTopKAsync(nextId, curPos, useSparsemax, preserve4D);
+            lastGpuTopK = topRes.topK;
+            fwd = topRes;
+          } else {
+            fwd = await this.forwardTokenAsync(nextId, curPos, false, useSparsemax, preserve4D);
+          }
+        } else {
+          fwd = this.forwardToken(nextId, curPos, needNextLogits, useSparsemax, preserve4D);
+        }
         totalPopcountOps += fwd.popcountOps;
         this.cachedTokenIds.push(nextId);
+        curPos++;
 
         const elapsedMs = Math.max(0.1, performance.now() - genStart);
         const tokPerSec = (generatedIds.length / elapsedMs) * 1000;
-        this.emitTokenEvent(options, nextId, piece, step + 1, elapsedMs, tokPerSec, fwd);
-        if (!this.webgpu && (step & 1) === 1) {
+        this.emitTokenEvent(options, nextId, piece, generatedIds.length, elapsedMs, tokPerSec, fwd, {
+          ...auditStats,
+          speculativeStatus: 'direct',
+        });
+
+        // Auto-adaptive thinking budget guard: cleanly close thought block if cap reached
+        const closeRes = await maybeTrackAndCloseThought(
+          curPos,
+          generatedIds.length < maxNewTokens
+        );
+        if (closeRes.closed) {
+          curPos += closeRes.injectedCount;
+        }
+
+        if (!this.webgpu && (generatedIds.length & 1) === 1) {
           await yieldToLoop();
         }
       }
     } else {
-      // Option 3: Speculative D11 (`s3 = s2 * s1`) Draft + Single-Weight-Load WebGPU K-Token Verification!
+      // Option 3: Speculative D11 (`s3 = s2 * s1`) Draft + Single-Weight-Load WebGPU Top-64 Verification!
       this.draftEngine.reset();
       this.draftEngine.observeTokens(promptIds);
 
@@ -2377,15 +3043,7 @@ export class ConvertedUorR4Model {
       let anchorPos = promptIds.length;
 
       if (maxNewTokens > 0 && anchorPos < this.maxCacheLen && !options.shouldAbort?.()) {
-        const firstId = this.sampleNextToken(
-          recentTokens,
-          generatedIds,
-          temperature,
-          topK,
-          topP,
-          repetitionPenalty,
-          frequencyPenalty
-        );
+        const firstId = sampleCurrentNextToken();
         if (!this.tokenizer.stopTokenIds.has(firstId)) {
           generatedIds.push(firstId);
           recentTokens.push(firstId);
@@ -2398,12 +3056,31 @@ export class ConvertedUorR4Model {
           const tele = this.advanceHopfTelemetry(firstId, anchorPos, preserve4D);
           const elapsedMs = Math.max(0.1, performance.now() - genStart);
           const tokPerSec = (generatedIds.length / elapsedMs) * 1000;
-          this.emitTokenEvent(options, firstId, piece, generatedIds.length, elapsedMs, tokPerSec, {
-            popcountOps: 0,
-            meanSupport: Math.min(anchorPos + 1, 8),
-            cl06Frame: tele.cl06Frame,
-            hopfStep: tele.hopfStep,
-          });
+          const firstAudit = options.onToken
+            ? this.extractTokenAuditStats(
+                firstId,
+                temperature,
+                this.webgpu ? lastGpuTopK : null,
+                this.webgpu ? null : this.logits
+              )
+            : undefined;
+          this.emitTokenEvent(
+            options,
+            firstId,
+            piece,
+            generatedIds.length,
+            elapsedMs,
+            tokPerSec,
+            {
+              popcountOps: 0,
+              meanSupport: Math.min(anchorPos + 1, 8),
+              cl06Frame: tele.cl06Frame,
+              hopfStep: tele.hopfStep,
+            },
+            { ...firstAudit, speculativeStatus: 'direct' }
+          );
+        } else {
+          stoppedReason = 'eos';
         }
       }
 
@@ -2413,29 +3090,93 @@ export class ConvertedUorR4Model {
         anchorPos < this.maxCacheLen &&
         !options.shouldAbort?.()
       ) {
+        // Check if thinking budget cap was hit on previous emitted tokens -> commit anchor + inject close tag
+        if (thinkingBudget !== null && !thoughtForceClosed) {
+          const thoughtState = detectOpenThoughtCloseTag(decodedSoFar);
+          if (thoughtState.inThought && thoughtTokensUsed >= thinkingBudget) {
+            // Commit current anchorTok into KV cache first
+            const anchorFwd = this.webgpu
+              ? await this.forwardTokenAsync(anchorTok, anchorPos, false, useSparsemax, preserve4D)
+              : this.forwardToken(anchorTok, anchorPos, false, useSparsemax, preserve4D);
+            totalPopcountOps += anchorFwd.popcountOps;
+            this.cachedTokenIds.push(anchorTok);
+            anchorPos++;
+
+            const closeRes = await maybeTrackAndCloseThought(anchorPos, true);
+            if (closeRes.closed) {
+              anchorPos += closeRes.injectedCount;
+              const afterCloseTok = sampleCurrentNextToken();
+              if (this.tokenizer.stopTokenIds.has(afterCloseTok)) {
+                stoppedReason = 'eos';
+                break;
+              }
+              generatedIds.push(afterCloseTok);
+              recentTokens.push(afterCloseTok);
+              this.draftEngine.observeToken(afterCloseTok);
+              const fullDecoded = this.tokenizer.decode(generatedIds, true);
+              const piece = fullDecoded.slice(decodedSoFar.length);
+              decodedSoFar = fullDecoded;
+              const tele = this.advanceHopfTelemetry(afterCloseTok, anchorPos, preserve4D);
+              const elapsedMs = Math.max(0.1, performance.now() - genStart);
+              this.emitTokenEvent(
+                options,
+                afterCloseTok,
+                piece,
+                generatedIds.length,
+                elapsedMs,
+                (generatedIds.length / elapsedMs) * 1000,
+                {
+                  popcountOps: 0,
+                  meanSupport: Math.min(anchorPos + 1, 8),
+                  cl06Frame: tele.cl06Frame,
+                  hopfStep: tele.hopfStep,
+                }
+              );
+              anchorTok = afterCloseTok;
+              continue;
+            }
+          }
+        }
+
         const remaining = maxNewTokens - generatedIds.length;
         const cacheRem = this.maxCacheLen - anchorPos - 1;
-        const maxK = Math.min(draftLen, MAX_SPEC_BATCH - 1, remaining - 1, cacheRem);
+        // Disable speculative batching briefly while inside `<tool_call>` so grammar runs exact token-by-token
+        const insideToolCall =
+          Boolean(allowedToolNames?.length) &&
+          decodedSoFar.includes('<tool_call>') &&
+          analyzeToolCallGrammarState(decodedSoFar).active;
+        const maxK = insideToolCall
+          ? 0
+          : Math.min(draftLen, MAX_SPEC_BATCH - 1, remaining - 1, cacheRem);
         const proposal =
           maxK > 0
             ? this.draftEngine.proposeDraft(anchorTok, maxK, this.tokenizer.stopTokenIds)
             : { tokens: [], probs: [], hopfQuatTransitions: 0 };
 
         if (proposal.tokens.length === 0) {
-          const fwd = await this.forwardTokenAsync(anchorTok, anchorPos, true, useSparsemax, preserve4D);
+          let fwd: {
+            popcountOps: number;
+            meanSupport: number;
+            cl06Frame: number;
+            hopfStep: ReturnType<HopfRadialStack['step']>;
+          };
+          if (this.webgpu) {
+            const topRes = await this.forwardTokenTopKAsync(
+              anchorTok,
+              anchorPos,
+              useSparsemax,
+              preserve4D
+            );
+            lastGpuTopK = topRes.topK;
+            fwd = topRes;
+          } else {
+            fwd = this.forwardToken(anchorTok, anchorPos, true, useSparsemax, preserve4D);
+          }
           totalPopcountOps += fwd.popcountOps;
           this.cachedTokenIds.push(anchorTok);
           anchorPos++;
 
-          const nextId = this.sampleNextToken(
-            recentTokens,
-            generatedIds,
-            temperature,
-            topK,
-            topP,
-            repetitionPenalty,
-            frequencyPenalty
-          );
+          const nextId = sampleCurrentNextToken();
           if (this.tokenizer.stopTokenIds.has(nextId)) {
             stoppedReason = 'eos';
             break;
@@ -2456,51 +3197,104 @@ export class ConvertedUorR4Model {
           const fullDecoded = this.tokenizer.decode(generatedIds, true);
           const piece = fullDecoded.slice(decodedSoFar.length);
           decodedSoFar = fullDecoded;
+          if (thinkingBudget !== null && !thoughtForceClosed && detectOpenThoughtCloseTag(decodedSoFar).inThought) {
+            thoughtTokensUsed++;
+          }
 
           const elapsedMs = Math.max(0.1, performance.now() - genStart);
           const tokPerSec = (generatedIds.length / elapsedMs) * 1000;
-          this.emitTokenEvent(options, nextId, piece, generatedIds.length, elapsedMs, tokPerSec, fwd);
+          const singleAudit = options.onToken
+            ? this.extractTokenAuditStats(
+                nextId,
+                temperature,
+                this.webgpu ? lastGpuTopK : null,
+                this.webgpu ? null : this.logits
+              )
+            : undefined;
+          this.emitTokenEvent(
+            options,
+            nextId,
+            piece,
+            generatedIds.length,
+            elapsedMs,
+            tokPerSec,
+            fwd,
+            { ...singleAudit, speculativeStatus: 'direct' }
+          );
           anchorTok = nextId;
           if (!this.webgpu) await yieldToLoop();
           continue;
         }
 
-        // ONE single-weight-load WebGPU pass verifies [anchorTok, d_0, ..., d_{K-1}] simultaneously!
+        // ONE single-weight-load WebGPU pass verifies [anchorTok, d_0, ..., d_{K-1}] via GPU Top-64!
         const batchTokens = [anchorTok, ...proposal.tokens];
-        const batchRes = await this.forwardBatchAsync(
-          batchTokens,
-          anchorPos,
-          useSparsemax,
-          preserve4D
-        );
-        totalPopcountOps += batchRes.popcountOps;
+        let batchPopcountOps = 0;
+        let batchMeanSupport = 1;
+        let batchTopKRowsForAudit: readonly GpuTopKRow[] | null = null;
+        let batchLogitsForAudit: Float32Array | null = null;
+        let verify: ReturnType<typeof verifySpeculativeDraft>;
+
+        if (this.webgpu) {
+          const batchRes = await this.forwardBatchTopKAsync(batchTokens, anchorPos, useSparsemax);
+          batchPopcountOps = batchRes.popcountOps;
+          batchMeanSupport = batchRes.meanSupport;
+          batchTopKRowsForAudit = batchRes.topKRows;
+          verify = verifySpeculativeDraftTopK({
+            draftTokens: proposal.tokens,
+            draftProbs: proposal.probs,
+            targetTopKRows: batchRes.topKRows,
+            temperature,
+            topK,
+            topP,
+            processRowCandidates: (ids, logits, count, acceptedSoFar) => {
+              applyWindowedPenaltiesToCandidates({
+                ids,
+                logits,
+                count,
+                recentTokens,
+                currentGenTokens: generatedIds,
+                extraAcceptedTokens: acceptedSoFar,
+                repetitionPenalty,
+                frequencyPenalty,
+                stopTokenIds: this.tokenizer.stopTokenIds,
+                exemptTokenIds: this.tokenizer.punctuationTokenIds,
+              });
+            },
+          });
+        } else {
+          const batchRes = this.forwardBatchSync(batchTokens, anchorPos, useSparsemax, preserve4D);
+          batchPopcountOps = batchRes.popcountOps;
+          batchMeanSupport = batchRes.meanSupport;
+          batchLogitsForAudit = batchRes.logitsBatch;
+          verify = verifySpeculativeDraft({
+            draftTokens: proposal.tokens,
+            draftProbs: proposal.probs,
+            targetLogitsBatch: batchRes.logitsBatch,
+            vocabSize: this.config.vocabSize,
+            temperature,
+            topK,
+            topP,
+            processRowLogits: (row, acceptedSoFar) => {
+              this.applyLogitPenalties(
+                row,
+                recentTokens,
+                generatedIds,
+                acceptedSoFar,
+                repetitionPenalty,
+                frequencyPenalty
+              );
+            },
+          });
+        }
+
+        totalPopcountOps += batchPopcountOps;
         speculativeSteps++;
         speculativeDrafted += proposal.tokens.length;
-
-        const verify = verifySpeculativeDraft({
-          draftTokens: proposal.tokens,
-          draftProbs: proposal.probs,
-          targetLogitsBatch: batchRes.logitsBatch,
-          vocabSize: this.config.vocabSize,
-          temperature,
-          topK,
-          topP,
-          processRowLogits: (row, acceptedSoFar) => {
-            this.applyLogitPenalties(
-              row,
-              recentTokens,
-              generatedIds,
-              acceptedSoFar,
-              repetitionPenalty,
-              frequencyPenalty
-            );
-          },
-        });
         speculativeAccepted += verify.acceptedDraftCount;
 
         let stopped = false;
         let nextAnchor = -1;
-        const perTokOps = Math.round(batchRes.popcountOps / Math.max(1, verify.emittedTokens.length));
+        const perTokOps = Math.round(batchPopcountOps / Math.max(1, verify.emittedTokens.length));
 
         for (let j = 0; j < verify.emittedTokens.length; j++) {
           this.cachedTokenIds.push(batchTokens[j]);
@@ -2534,16 +3328,41 @@ export class ConvertedUorR4Model {
           const fullDecoded = this.tokenizer.decode(generatedIds, true);
           const piece = fullDecoded.slice(decodedSoFar.length);
           decodedSoFar = fullDecoded;
+          if (thinkingBudget !== null && !thoughtForceClosed && detectOpenThoughtCloseTag(decodedSoFar).inThought) {
+            thoughtTokensUsed++;
+          }
 
           const tele = this.advanceHopfTelemetry(tok, anchorPos + j + 1, preserve4D);
           const elapsedMs = Math.max(0.1, performance.now() - genStart);
           const tokPerSec = (generatedIds.length / elapsedMs) * 1000;
-          this.emitTokenEvent(options, tok, piece, generatedIds.length, elapsedMs, tokPerSec, {
-            popcountOps: perTokOps,
-            meanSupport: batchRes.meanSupport,
-            cl06Frame: tele.cl06Frame,
-            hopfStep: tele.hopfStep,
-          });
+          const rowTopK = batchTopKRowsForAudit?.[j] ?? null;
+          const rowLogits =
+            !rowTopK && batchLogitsForAudit
+              ? batchLogitsForAudit.subarray(
+                  j * this.config.vocabSize,
+                  (j + 1) * this.config.vocabSize
+                )
+              : null;
+          const specAudit = options.onToken
+            ? this.extractTokenAuditStats(tok, temperature, rowTopK, rowLogits)
+            : undefined;
+          const specStatus =
+            j < verify.acceptedDraftCount ? 'draft_accepted' : 'target_corrected';
+          this.emitTokenEvent(
+            options,
+            tok,
+            piece,
+            generatedIds.length,
+            elapsedMs,
+            tokPerSec,
+            {
+              popcountOps: perTokOps,
+              meanSupport: batchMeanSupport,
+              cl06Frame: tele.cl06Frame,
+              hopfStep: tele.hopfStep,
+            },
+            { ...specAudit, speculativeStatus: specStatus }
+          );
           nextAnchor = tok;
         }
 

@@ -239,6 +239,16 @@ export class ConvertedUorR4Client {
     }
   }
 
+  async warmDraftContext(text: string): Promise<number> {
+    if (!this.worker || !this.latestStatus.loaded) return 0;
+    try {
+      const res = await this.sendRequest({ type: 'warm-draft', text });
+      return Number(res.entries ?? 0);
+    } catch {
+      return 0;
+    }
+  }
+
   async generateChat(
     messages: readonly ChatTurnMessage[],
     options: {
@@ -248,6 +258,8 @@ export class ConvertedUorR4Client {
       useEpanechnikovSparsemax?: boolean;
       preserve4DHopfFiber?: boolean;
       useSpeculativeD11?: boolean;
+      thinkingBudget?: number | null;
+      allowedToolNames?: readonly string[];
       onPrefill?: (done: number, total: number, cachedPrefix: number) => void;
       onToken?: (ev: ConvertedTokenStreamEvent) => void;
     }
@@ -262,6 +274,8 @@ export class ConvertedUorR4Client {
         useEpanechnikovSparsemax: options.useEpanechnikovSparsemax ?? true,
         preserve4DHopfFiber: options.preserve4DHopfFiber ?? true,
         useSpeculativeD11: options.useSpeculativeD11,
+        thinkingBudget: options.thinkingBudget ?? null,
+        allowedToolNames: options.allowedToolNames,
       },
       { onToken: options.onToken, onPrefill: options.onPrefill }
     );

@@ -63,12 +63,14 @@ export class SpeculativeHopfDraftEngine {
 
   // Multi-order adaptive context tables keyed by rolling token suffix + Cl(0,6) / S^3 hash
   private readonly exactSuffixMap = new Map<number, TrieCandidate[]>();
+  private readonly workspaceSuffixMap = new Map<number, TrieCandidate[]>();
   private readonly hopfStateMap = new Map<number, TrieCandidate[]>();
   private readonly distilledTable?: DistilledD11DraftTable;
 
   // Rolling history of observed token IDs (prompt + generated)
   private readonly history: number[] = [];
   private readonly maxEntries = 16384;
+  private readonly maxWorkspaceEntries = 8192;
 
   constructor(distilledTable?: DistilledD11DraftTable) {
     this.distilledTable = distilledTable;
@@ -81,6 +83,36 @@ export class SpeculativeHopfDraftEngine {
     this.exactSuffixMap.clear();
     this.hopfStateMap.clear();
     this.history.length = 0;
+    // Note: workspaceSuffixMap intentionally survives per-turn reset() so project code/symbols stay warm!
+  }
+
+  /**
+   * Pre-seed a persistent workspace/file suffix trie (orders 1..4) that survives per-turn `reset()`.
+   * Boosts D11 speculative acceptance rates on turn 1 when writing code, filenames, or JSON.
+   */
+  seedWorkspaceContext(tokens: readonly number[]): void {
+    this.workspaceSuffixMap.clear();
+    const limit = Math.min(tokens.length, 2048);
+    for (let idx = 1; idx < limit; idx++) {
+      const target = tokens[idx];
+      const maxOrder = Math.min(4, idx);
+      let h = 0x811c9dc5;
+      for (let order = 1; order <= maxOrder; order++) {
+        h = mixKey(h, tokens[idx - order]);
+        const key = mixKey(h, order);
+        this.recordTransitionWithCap(
+          this.workspaceSuffixMap,
+          key,
+          target,
+          order * order,
+          this.maxWorkspaceEntries
+        );
+      }
+    }
+  }
+
+  getWorkspaceEntryCount(): number {
+    return this.workspaceSuffixMap.size;
   }
 
   /**
@@ -127,9 +159,19 @@ export class SpeculativeHopfDraftEngine {
     tokenId: number,
     boost: number
   ): void {
+    this.recordTransitionWithCap(table, key, tokenId, boost, this.maxEntries);
+  }
+
+  private recordTransitionWithCap(
+    table: Map<number, TrieCandidate[]>,
+    key: number,
+    tokenId: number,
+    boost: number,
+    maxEntries: number
+  ): void {
     let list = table.get(key);
     if (!list) {
-      if (table.size >= this.maxEntries) {
+      if (table.size >= maxEntries) {
         // Evict oldest key cleanly
         const firstKey = table.keys().next().value;
         if (firstKey !== undefined) table.delete(firstKey);
@@ -236,6 +278,24 @@ export class SpeculativeHopfDraftEngine {
       }
     }
 
+    // 1b. Persistent workspace / attached-file suffix trie (orders 4 down to 2)
+    if (this.workspaceSuffixMap.size > 0) {
+      const wsMax = Math.min(4, maxOrder);
+      for (let order = wsMax; order >= 2; order--) {
+        const wsCands = this.workspaceSuffixMap.get(hashes[order]);
+        if (wsCands && wsCands.length > 0) {
+          let total = 0;
+          let best = wsCands[0];
+          for (let i = 0; i < wsCands.length; i++) {
+            total += wsCands[i].weight;
+            if (wsCands[i].weight > best.weight) best = wsCands[i];
+          }
+          const prob = Math.min(0.9, Math.max(0.15, best.weight / Math.max(1, total)));
+          return { tokenId: best.tokenId, prob };
+        }
+      }
+    }
+
     // 2. Distilled Gemma-4 Hopf-D11 table (if loaded from wick export)
     if (this.distilledTable) {
       const prev = tail[n - 1];
@@ -259,8 +319,8 @@ export class SpeculativeHopfDraftEngine {
       return { tokenId: best.tokenId, prob };
     }
 
-    // 4. Order-1 bigram fallback from live context
-    const uniCands = this.exactSuffixMap.get(hashes[1]);
+    // 4. Order-1 bigram fallback from live context, then workspace context
+    const uniCands = this.exactSuffixMap.get(hashes[1]) ?? this.workspaceSuffixMap.get(hashes[1]);
     if (uniCands && uniCands.length > 0) {
       let total = 0;
       let best = uniCands[0];
@@ -506,4 +566,206 @@ function sampleFromRow(
     if (r <= 0) return ids[i];
   }
   return ids[0];
+}
+
+export interface CompactTopKRow {
+  readonly ids: Uint32Array;
+  readonly logits: Float32Array;
+}
+
+/**
+ * Lossless Speculative Verification directly over GPU-reduced Top-64 candidate rows
+ * (512 bytes/token instead of reading back 600 KB–1.05 MB/token of full-vocabulary logits).
+ *
+ * Mathematically identical to `verifySpeculativeDraft` whenever `topK <= row.ids.length`
+ * (default topK = 40 <= 64).
+ */
+export function verifySpeculativeDraftTopK(params: {
+  readonly draftTokens: readonly number[];
+  readonly draftProbs: readonly number[];
+  readonly targetTopKRows: readonly CompactTopKRow[];
+  readonly temperature: number;
+  readonly topK: number;
+  readonly topP: number;
+  readonly rng?: () => number;
+  readonly processRowCandidates?: (
+    ids: Uint32Array,
+    logits: Float32Array,
+    count: number,
+    acceptedSoFar: readonly number[]
+  ) => void;
+}): SpeculativeVerifyResult {
+  const {
+    draftTokens,
+    draftProbs,
+    targetTopKRows,
+    temperature,
+    topK,
+    topP,
+    processRowCandidates,
+  } = params;
+  const rand = params.rng ?? Math.random;
+  const k = draftTokens.length;
+  const emitted: number[] = [];
+  const isGreedy = temperature <= 0.05 || topK <= 1;
+
+  for (let i = 0; i < k; i++) {
+    const row = targetTopKRows[i];
+    const idsCopy = new Uint32Array(row.ids);
+    const logitsCopy = new Float32Array(row.logits);
+    const count = idsCopy.length;
+    if (processRowCandidates) {
+      processRowCandidates(idsCopy, logitsCopy, count, emitted);
+    }
+
+    const draftTok = draftTokens[i];
+    if (isGreedy) {
+      const targetArgmax = argmaxCandidates(idsCopy, logitsCopy, count);
+      if (targetArgmax === draftTok) {
+        emitted.push(draftTok);
+      } else {
+        emitted.push(targetArgmax);
+        return {
+          emittedTokens: emitted,
+          acceptedDraftCount: i,
+          draftedCount: k,
+          allAccepted: false,
+        };
+      }
+    } else {
+      const { ids, probs, probOfDraft } = computeFilteredCandidateProbs(
+        idsCopy,
+        logitsCopy,
+        count,
+        temperature,
+        topK,
+        topP,
+        draftTok
+      );
+      const qVal = Math.max(1e-6, Math.min(1, draftProbs[i] ?? 0.5));
+      const acceptProb = Math.min(1, probOfDraft / qVal);
+
+      if (rand() < acceptProb) {
+        emitted.push(draftTok);
+      } else {
+        const corrected = sampleResidualOrTarget(ids, probs, draftTok, qVal, rand);
+        emitted.push(corrected);
+        return {
+          emittedTokens: emitted,
+          acceptedDraftCount: i,
+          draftedCount: k,
+          allAccepted: false,
+        };
+      }
+    }
+  }
+
+  // All K draft tokens accepted -> emit bonus token from row K
+  const bonus = targetTopKRows[k];
+  const bonusIds = new Uint32Array(bonus.ids);
+  const bonusLogits = new Float32Array(bonus.logits);
+  if (processRowCandidates) {
+    processRowCandidates(bonusIds, bonusLogits, bonusIds.length, emitted);
+  }
+  const bonusTok = isGreedy
+    ? argmaxCandidates(bonusIds, bonusLogits, bonusIds.length)
+    : sampleFromCandidates(bonusIds, bonusLogits, bonusIds.length, temperature, topK, topP, rand);
+  emitted.push(bonusTok);
+
+  return {
+    emittedTokens: emitted,
+    acceptedDraftCount: k,
+    draftedCount: k,
+    allAccepted: true,
+  };
+}
+
+function argmaxCandidates(ids: Uint32Array, logits: Float32Array, count: number): number {
+  let bestId = ids[0] ?? 0;
+  let bestVal = -Infinity;
+  for (let i = 0; i < count; i++) {
+    if (logits[i] > bestVal) {
+      bestVal = logits[i];
+      bestId = ids[i];
+    }
+  }
+  return bestId;
+}
+
+function computeFilteredCandidateProbs(
+  candIds: Uint32Array,
+  candLogits: Float32Array,
+  count: number,
+  temperature: number,
+  topK: number,
+  topP: number,
+  queryTokenId: number
+): { ids: Int32Array; probs: Float32Array; probOfDraft: number } {
+  const k = Math.min(Math.max(1, topK), count);
+  const topIds = new Int32Array(k);
+  const topVals = new Float32Array(k);
+  topVals.fill(-Infinity);
+
+  for (let i = 0; i < count; i++) {
+    const v = candLogits[i];
+    if (v <= topVals[k - 1]) continue;
+    let pos = k - 1;
+    while (pos > 0 && v > topVals[pos - 1]) {
+      topVals[pos] = topVals[pos - 1];
+      topIds[pos] = topIds[pos - 1];
+      pos--;
+    }
+    topVals[pos] = v;
+    topIds[pos] = candIds[i];
+  }
+
+  const maxLogit = topVals[0];
+  const probs = new Float32Array(k);
+  let sum = 0;
+  for (let i = 0; i < k; i++) {
+    const p = Math.exp((topVals[i] - maxLogit) / temperature);
+    probs[i] = p;
+    sum += p;
+  }
+
+  let cum = 0;
+  let limit = k;
+  for (let i = 0; i < k; i++) {
+    probs[i] /= sum > 0 ? sum : 1;
+    cum += probs[i];
+    if (cum >= topP) {
+      limit = i + 1;
+      break;
+    }
+  }
+
+  const invCum = cum > 0 ? 1 / cum : 1;
+  let probOfDraft = 0;
+  const outIds = topIds.subarray(0, limit);
+  const outProbs = probs.subarray(0, limit);
+  for (let i = 0; i < limit; i++) {
+    outProbs[i] *= invCum;
+    if (outIds[i] === queryTokenId) {
+      probOfDraft = outProbs[i];
+    }
+  }
+  return { ids: outIds, probs: outProbs, probOfDraft };
+}
+
+function sampleFromCandidates(
+  ids: Uint32Array,
+  logits: Float32Array,
+  count: number,
+  temperature: number,
+  topK: number,
+  topP: number,
+  rand: () => number
+): number {
+  const filtered = computeFilteredCandidateProbs(ids, logits, count, temperature, topK, topP, -1);
+  let r = rand();
+  for (let i = 0; i < filtered.ids.length; i++) {
+    r -= filtered.probs[i];
+    if (r <= 0) return filtered.ids[i];
+  }
+  return filtered.ids[0];
 }

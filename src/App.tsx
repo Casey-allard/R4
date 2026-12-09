@@ -20,7 +20,14 @@ import {
   RadialComparisonReport,
   run4DKeptVs2DAblatedComparison,
 } from './engine/hopf';
-import { OtelUorTrace } from './engine/telemetry';
+import {
+  buildFullTurnOtelTrace,
+  createBootstrapDemoTurnTrace,
+  FullTurnTokenInput,
+  OtelUorTrace,
+  TokenAuditRecord,
+  tokenizeTextForAudit,
+} from './engine/telemetry';
 import {
   runVirtualBrowserShell,
   SovereignUorR4Engine,
@@ -53,6 +60,7 @@ import {
   GenerationSettings,
   MaxOutputTokensSetting,
   SlashCommandName,
+  ThinkingBudgetSetting,
   applyOpenAiSseLine,
   createEndpointProfile,
   createOpenAiSseAccumulator,
@@ -62,13 +70,38 @@ import {
   loadEndpointProfiles,
   loadGenerationSettings,
   loadMaxOutputTokensSetting,
+  loadThinkingBudgetSetting,
+  resolveAdaptiveThinkingBudget,
   resolveEndpointMaxTokens,
   resolveLocalMaxNewTokens,
   saveEndpointProfiles,
   saveGenerationSettings,
   saveMaxOutputTokensSetting,
+  saveThinkingBudgetSetting,
   splitModelThinkingOutput,
 } from './engine/chatRuntimeLogic';
+import {
+  formatRetrievedChunksForPrompt,
+  retrieveRelevantFileChunks,
+} from './engine/localRagRetriever';
+import { compactConversationHistory } from './engine/conversationMemory';
+import {
+  MarketplaceCatalogItem,
+  McpServerConfig,
+  PluginCategory,
+  SkillAddon,
+  connectAndListMcpTools,
+  createCustomSkill,
+  createMcpServerConfig,
+  createSkillFromCatalog,
+  formatActiveSkillsForContext,
+  getActiveMcpTools,
+  invokeMcpTool,
+  loadInstalledSkills,
+  loadMcpServers,
+  saveInstalledSkills,
+  saveMcpServers,
+} from './engine/pluginMarketplace';
 import {
   canUseDirectDiskPicker,
   deleteLocalPcFile,
@@ -314,8 +347,24 @@ export default function App() {
   const [maxOutputTokens, setMaxOutputTokens] = useState<MaxOutputTokensSetting>(() =>
     loadMaxOutputTokensSetting()
   );
+  const [thinkingBudget, setThinkingBudget] = useState<ThinkingBudgetSetting>(() =>
+    loadThinkingBudgetSetting()
+  );
   const [generationSettings, setGenerationSettings] = useState<GenerationSettings>(() =>
     loadGenerationSettings()
+  );
+  const [installedSkills, setInstalledSkills] = useState<SkillAddon[]>(() =>
+    loadInstalledSkills()
+  );
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>(() =>
+    loadMcpServers()
+  );
+  const [syncingMcpServerId, setSyncingMcpServerId] = useState<string | null>(null);
+
+  const activeMcpTools = useMemo(() => getActiveMcpTools(mcpServers), [mcpServers]);
+  const activeSkillsContext = useMemo(
+    () => formatActiveSkillsForContext(installedSkills, 480),
+    [installedSkills]
   );
 
   const handleChangeMaxOutputTokens = useCallback((next: MaxOutputTokensSetting) => {
@@ -323,10 +372,185 @@ export default function App() {
     saveMaxOutputTokensSetting(next);
   }, []);
 
+  const handleChangeThinkingBudget = useCallback((next: ThinkingBudgetSetting) => {
+    setThinkingBudget(next);
+    saveThinkingBudgetSetting(next);
+  }, []);
+
   const handleChangeGenerationSettings = useCallback((next: GenerationSettings) => {
     setGenerationSettings(next);
     saveGenerationSettings(next);
   }, []);
+
+  const updateSkills = useCallback((updater: (prev: SkillAddon[]) => SkillAddon[]) => {
+    setInstalledSkills((prev) => {
+      const next = updater(prev);
+      saveInstalledSkills(next);
+      return next;
+    });
+  }, []);
+
+  const updateMcpServers = useCallback(
+    (updater: (prev: McpServerConfig[]) => McpServerConfig[]) => {
+      setMcpServers((prev) => {
+        const next = updater(prev);
+        saveMcpServers(next);
+        return next;
+      });
+    },
+    []
+  );
+
+  const handleSyncMcpServer = useCallback(
+    async (id: string, explicitServer?: McpServerConfig) => {
+      const target = explicitServer ?? mcpServers.find((s) => s.id === id);
+      if (!target) return;
+      setSyncingMcpServerId(id);
+      try {
+        const tools = await connectAndListMcpTools(target);
+        updateMcpServers((prev) =>
+          prev.map((s) =>
+            s.id === id
+              ? {
+                  ...s,
+                  tools,
+                  status: 'connected',
+                  lastSyncedAt: new Date().toISOString(),
+                  lastError: undefined,
+                }
+              : s
+          )
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Failed to connect to MCP server';
+        updateMcpServers((prev) =>
+          prev.map((s) =>
+            s.id === id
+              ? {
+                  ...s,
+                  status: 'error',
+                  lastError: msg,
+                }
+              : s
+          )
+        );
+      } finally {
+        setSyncingMcpServerId((cur) => (cur === id ? null : cur));
+      }
+    },
+    [mcpServers, updateMcpServers]
+  );
+
+  const handleAddMcpServer = useCallback(
+    async (params: {
+      name: string;
+      endpointUrl: string;
+      description: string;
+      authHeader?: string;
+    }) => {
+      const headers = params.authHeader
+        ? {
+            Authorization: params.authHeader.startsWith('Bearer ')
+              ? params.authHeader
+              : `Bearer ${params.authHeader}`,
+          }
+        : undefined;
+      const srv = createMcpServerConfig({
+        name: params.name,
+        endpointUrl: params.endpointUrl,
+        description: params.description,
+        headers,
+      });
+      updateMcpServers((prev) => [srv, ...prev]);
+      await handleSyncMcpServer(srv.id, srv);
+    },
+    [handleSyncMcpServer, updateMcpServers]
+  );
+
+  const handleInstallCatalogItem = useCallback(
+    (item: MarketplaceCatalogItem) => {
+      if (item.kind === 'skill') {
+        updateSkills((prev) => {
+          if (prev.some((s) => (s.builtInCatalogId ?? s.id) === item.id)) return prev;
+          return [createSkillFromCatalog(item), ...prev];
+        });
+      } else if (item.defaultEndpointUrl) {
+        const srv = createMcpServerConfig({
+          name: item.name,
+          endpointUrl: item.defaultEndpointUrl,
+          description: item.description,
+          category: item.category,
+        });
+        updateMcpServers((prev) => {
+          if (prev.some((s) => s.endpointUrl === srv.endpointUrl)) return prev;
+          return [srv, ...prev];
+        });
+        void handleSyncMcpServer(srv.id, srv);
+      }
+    },
+    [handleSyncMcpServer, updateMcpServers, updateSkills]
+  );
+
+  const handleToggleSkill = useCallback(
+    (id: string) => {
+      updateSkills((prev) => prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)));
+    },
+    [updateSkills]
+  );
+
+  const handleRemoveSkill = useCallback(
+    (id: string) => {
+      updateSkills((prev) => prev.filter((s) => s.id !== id));
+    },
+    [updateSkills]
+  );
+
+  const handleCreateCustomSkill = useCallback(
+    (params: {
+      name: string;
+      description: string;
+      instructions: string;
+      category: PluginCategory;
+    }) => {
+      const skill = createCustomSkill(params);
+      updateSkills((prev) => [skill, ...prev]);
+    },
+    [updateSkills]
+  );
+
+  const handleToggleMcpServer = useCallback(
+    (id: string) => {
+      updateMcpServers((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s))
+      );
+    },
+    [updateMcpServers]
+  );
+
+  const handleRemoveMcpServer = useCallback(
+    (id: string) => {
+      updateMcpServers((prev) => prev.filter((s) => s.id !== id));
+    },
+    [updateMcpServers]
+  );
+
+  const handleImportPluginBundle = useCallback(
+    (newSkills: SkillAddon[], newServers: McpServerConfig[]) => {
+      if (newSkills.length > 0) {
+        updateSkills((prev) => {
+          const existingIds = new Set(prev.map((s) => s.id));
+          return [...newSkills.filter((s) => !existingIds.has(s.id)), ...prev];
+        });
+      }
+      if (newServers.length > 0) {
+        updateMcpServers((prev) => {
+          const existingUrls = new Set(prev.map((s) => s.endpointUrl));
+          return [...newServers.filter((s) => !existingUrls.has(s.endpointUrl)), ...prev];
+        });
+      }
+    },
+    [updateMcpServers, updateSkills]
+  );
 
   const initialSessionsRef = useRef<StoredAgentSession[] | null>(null);
   if (!initialSessionsRef.current) {
@@ -349,10 +573,44 @@ export default function App() {
   const [manifold, setManifold] = useState<LiveManifoldSnapshot>(() =>
     GLOBAL_UOR_RUNTIME.getLatestManifold()
   );
-  const [traces, setTraces] = useState<readonly OtelUorTrace[]>(() =>
-    GLOBAL_UOR_RUNTIME.getTraces()
+  const studioFullTracesRef = useRef<OtelUorTrace[]>([createBootstrapDemoTurnTrace()]);
+  const [traces, setTraces] = useState<readonly OtelUorTrace[]>(() => [
+    ...studioFullTracesRef.current,
+    ...GLOBAL_UOR_RUNTIME.getTraces(),
+  ]);
+  const [focusedTraceId, setFocusedTraceId] = useState<string | null>(
+    () => studioFullTracesRef.current[0]?.traceId ?? null
   );
+  const [focusedTokenIndex, setFocusedTokenIndex] = useState<number | null>(null);
   const [pulseCounter, setPulseCounter] = useState(0);
+
+  const syncMergedTraces = useCallback(() => {
+    const merged: OtelUorTrace[] = [];
+    const seen = new Set<string>();
+    for (const t of studioFullTracesRef.current) {
+      if (!seen.has(t.traceId)) {
+        seen.add(t.traceId);
+        merged.push(t);
+      }
+    }
+    for (const t of GLOBAL_UOR_RUNTIME.getTraces()) {
+      if (!seen.has(t.traceId)) {
+        seen.add(t.traceId);
+        merged.push(t);
+      }
+    }
+    setTraces(merged.slice(0, 48));
+  }, []);
+
+  const recordFullTurnTrace = useCallback(
+    (trace: OtelUorTrace) => {
+      studioFullTracesRef.current = [trace, ...studioFullTracesRef.current].slice(0, 24);
+      setFocusedTraceId(trace.traceId);
+      setFocusedTokenIndex(null);
+      syncMergedTraces();
+    },
+    [syncMergedTraces]
+  );
 
   const [benchmarkResult, setBenchmarkResult] = useState<D11BenchmarkResult | null>(null);
   const [radialReport] = useState<RadialComparisonReport>(() =>
@@ -512,7 +770,7 @@ export default function App() {
       );
       const initialBench = GLOBAL_UOR_RUNTIME.runThroughputBenchmark(10000);
       setManifold(bootReport.manifold);
-      setTraces([...GLOBAL_UOR_RUNTIME.getTraces()]);
+      syncMergedTraces();
       setBenchmarkResult(initialBench);
       setCliffordVersion((v) => v + 1);
       setPulseCounter((c) => c + 1);
@@ -680,6 +938,29 @@ export default function App() {
     preserve4DFiber,
     useSparsemax,
   ]);
+
+  // Warm-seed the D11 speculative draft suffix trie with active workspace/attached-file text
+  useEffect(() => {
+    if (!convertedStatus.loaded || isGenerating) return;
+    const chunks: string[] = [];
+    for (const p of attachedPaths.slice(0, 4)) {
+      const f = files.find((item) => item.path === p);
+      if (f) chunks.push(`// ${f.path}\n${f.content.slice(0, 2500)}`);
+    }
+    const currentActiveFile = files.find((item) => item.path === activeFilePath) ?? null;
+    if (currentActiveFile && !attachedPaths.includes(currentActiveFile.path)) {
+      chunks.push(`// ${currentActiveFile.path}\n${currentActiveFile.content.slice(0, 2500)}`);
+    }
+    if (files.length > 0) {
+      chunks.push(files.slice(0, 30).map((f) => f.path).join('\n'));
+    }
+    const seedText = chunks.join('\n\n').slice(0, 10000);
+    if (!seedText) return;
+    const timer = window.setTimeout(() => {
+      GLOBAL_CONVERTED_MODEL_CLIENT.warmDraftContext(seedText).catch(() => {});
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [activeFilePath, attachedPaths, convertedStatus.loaded, files, isGenerating]);
 
   // Global Cmd+K (Command Palette) & Cmd+, (Antigravity Settings) shortcuts
   useEffect(() => {
@@ -1213,28 +1494,32 @@ export default function App() {
     );
   }, []);
 
-  const handleToggle4DFiber = useCallback((nextVal?: boolean) => {
-    setPreserve4DFiber((prev) => {
-      const resolved = typeof nextVal === 'boolean' ? nextVal : !prev;
-      GLOBAL_UOR_RUNTIME.preserve4DRadialFiber = resolved;
-      const step = GLOBAL_UOR_RUNTIME.runD11ForwardPass(
-        resolved ? 'Enable 4D Kept-Fibre Hopf stacking' : 'Enable 2D Ablated control'
-      );
-      setManifold(step.manifold);
-      setTraces([...GLOBAL_UOR_RUNTIME.getTraces()]);
-      setPulseCounter((c) => c + 1);
-      return resolved;
-    });
-  }, []);
+  const handleToggle4DFiber = useCallback(
+    (nextVal?: boolean) => {
+      setPreserve4DFiber((prev) => {
+        const resolved = typeof nextVal === 'boolean' ? nextVal : !prev;
+        GLOBAL_UOR_RUNTIME.preserve4DRadialFiber = resolved;
+        const step = GLOBAL_UOR_RUNTIME.runD11ForwardPass(
+          resolved ? 'Enable 4D Kept-Fibre Hopf stacking' : 'Enable 2D Ablated control'
+        );
+        setManifold(step.manifold);
+        syncMergedTraces();
+        setPulseCounter((c) => c + 1);
+        return resolved;
+      });
+    },
+    [syncMergedTraces]
+  );
 
   const handleResetManifold = useCallback(() => {
     GLOBAL_UOR_RUNTIME.hopfStack.reset();
     GLOBAL_UOR_RUNTIME.holonomy.reset();
     const report = GLOBAL_UOR_RUNTIME.runD11ForwardPass('Reset 4D Hopf trail');
     setManifold(report.manifold);
-    setTraces([...GLOBAL_UOR_RUNTIME.getTraces()]);
+    setFocusedTokenIndex(null);
+    syncMergedTraces();
     setPulseCounter((c) => c + 1);
-  }, []);
+  }, [syncMergedTraces]);
 
   const handleRunBenchmark = useCallback((tokenCount: number) => {
     const bench = GLOBAL_UOR_RUNTIME.runThroughputBenchmark(tokenCount);
@@ -1320,10 +1605,13 @@ export default function App() {
   const requestToolApprovalIfNeeded = useCallback(
     async (call: AgentToolCall, skipApproval = false): Promise<boolean> => {
       if (skipApproval || toolPolicy !== 'review') return true;
-      const def = TOOL_BY_NAME[call.name];
-      if (!def?.requiresReviewInSafeMode) return true;
+      const isMcp = call.name.startsWith('mcp__');
+      const def = isMcp ? undefined : TOOL_BY_NAME[call.name as AgentToolName];
+      if (!isMcp && !def?.requiresReviewInSafeMode) return true;
       const summary =
-        call.name === 'linux_exec'
+        isMcp
+          ? `Run MCP tool ${call.name}`
+          : call.name === 'linux_exec'
           ? String(call.arguments.command ?? '')
           : call.name === 'workspace_delete'
             ? `Delete ${String(call.arguments.path ?? '')}`
@@ -1335,13 +1623,13 @@ export default function App() {
                   ? `Clone ${String(call.arguments.repo ?? '')}`
                   : call.name === 'github_push'
                     ? `Commit & push "${String(call.arguments.message ?? '').slice(0, 60)}"`
-                    : def.label;
+                    : def?.label ?? call.name;
       return new Promise<boolean>((resolve) => {
         approvalResolverRef.current = resolve;
         setPendingApproval({
           id: `appr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name: call.name,
-          summary: summary || def.label,
+          summary: summary || def?.label || call.name,
           args: call.arguments,
         });
       });
@@ -1478,8 +1766,52 @@ export default function App() {
       edit?: ProposedCodeEdit;
     }> => {
       const workingFiles = opts?.currentFiles ?? files;
-      const def = TOOL_BY_NAME[call.name];
       const argsObj: Record<string, unknown> = call.arguments ?? {};
+
+      // Live MCP Server tool execution (`mcp__<server>__<tool>`)
+      if (call.name.startsWith('mcp__')) {
+        const matchedTool = activeMcpTools.find((t) => t.qualifiedName === call.name);
+        const matchedServer = matchedTool
+          ? mcpServers.find((s) => s.id === matchedTool.serverId && s.enabled)
+          : undefined;
+        if (!matchedTool || !matchedServer) {
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: `MCP tool "${call.name}" is unavailable or its server is disabled.`,
+              ok: false,
+              durationMs: 1,
+            },
+          };
+        }
+        const approvedMcp = await requestToolApprovalIfNeeded(call, Boolean(opts?.skipApproval));
+        if (!approvedMcp) {
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: `Rejected by user during Review approval.`,
+              ok: false,
+              durationMs: 1,
+            },
+          };
+        }
+        const startedMcp = performance.now();
+        const res = await invokeMcpTool(matchedServer, matchedTool.name, argsObj);
+        return {
+          log: {
+            name: call.name,
+            args: argsObj,
+            output: res.output,
+            ok: res.ok,
+            durationMs: Math.max(1, Math.round(performance.now() - startedMcp)),
+          },
+        };
+      }
+
+      const builtInName = call.name as AgentToolName;
+      const def = TOOL_BY_NAME[builtInName];
 
       if (!def) {
         return {
@@ -1493,7 +1825,7 @@ export default function App() {
         };
       }
 
-      if (!enabledTools[call.name] && !opts?.skipApproval) {
+      if (!enabledTools[builtInName] && !opts?.skipApproval) {
         return {
           log: {
             name: call.name,
@@ -2133,12 +2465,14 @@ export default function App() {
     },
     [
       activeFilePath,
+      activeMcpTools,
       allowOnlineTools,
       enabledTools,
       files,
       githubConnection.activeRepo?.repo,
       handleChangeFileContent,
       manifold.uorAddress,
+      mcpServers,
       refreshGitHubStatus,
       requestToolApprovalIfNeeded,
       syncFileToLinuxWorkspace,
@@ -2245,7 +2579,13 @@ export default function App() {
             throw new Error('No local endpoint URL configured for this model.');
           }
           const chatUrl = normalizeBrowserEndpointUrl(resolvedBaseUrl, '/chat/completions');
-          const contextSnippet = formatAttachedFilesForPrompt(attached, 12000);
+          const attachedTotalChars = attached.reduce((s, f) => s + f.content.length, 0);
+          const contextSnippet =
+            attachedTotalChars > 8000
+              ? formatRetrievedChunksForPrompt(
+                  retrieveRelevantFileChunks(attached, text, { maxChunks: 6, maxTotalChars: 6000 })
+                )
+              : formatAttachedFilesForPrompt(attached, 12000);
 
           const systemContent =
             buildConvertedAgentSystemPrompt({
@@ -2254,27 +2594,39 @@ export default function App() {
               mode: effectiveMode,
               allowOnlineTools,
               enabledTools,
+              mcpTools: activeMcpTools,
               activeFile: activeFile ? { path: activeFile.path, content: activeFile.content } : null,
               filePaths: files.map((f) => f.path),
               activeGithubRepo: githubConnection.activeRepo?.repo ?? null,
               localFolderName,
             }) +
             customInstructionsBlock +
+            (activeSkillsContext ? `\n\n${activeSkillsContext}` : '') +
             (contextSnippet ? `\n\n${contextSnippet}` : '');
+
+          const compactedEndpointHistory = compactConversationHistory(
+            priorHistory
+              .filter((m) => !m.isError && m.content.trim().length > 0)
+              .map((m) => ({ role: m.role, content: m.content })),
+            { recentTurnCount: 6, maxRecentChars: 1600, maxSummaryChars: 900 }
+          );
 
           const endpointMessages: Array<Record<string, unknown>> = [
             { role: 'system', content: systemContent },
-            ...priorHistory
-              .filter((m) => !m.isError && m.content.trim().length > 0)
-              .slice(-10)
-              .map((m) => ({ role: m.role, content: m.content.slice(0, 2000) })),
+            ...(compactedEndpointHistory.memorySummary
+              ? [{ role: 'user', content: compactedEndpointHistory.memorySummary }]
+              : []),
+            ...compactedEndpointHistory.recentTurns.map((m) => ({
+              role: m.role,
+              content: m.content,
+            })),
             { role: 'user', content: text },
           ];
 
           const openAiTools =
             effectiveMode === 'ask'
               ? []
-              : buildOpenAiToolSchemas(enabledTools, allowOnlineTools);
+              : buildOpenAiToolSchemas(enabledTools, allowOnlineTools, activeMcpTools);
 
           let accumToolLogs: StudioToolCallLog[] = [];
           let latestTaskSteps: AgentTaskStep[] | undefined;
@@ -2430,8 +2782,9 @@ export default function App() {
             }
 
             const visibleRawContent = endpointThoughtSplit.answerText;
-            const nativeCalls = parseOpenAiToolCalls(rawToolCalls);
-            const xmlParsed = parseAgentToolCalls(visibleRawContent);
+            const mcpToolNames = activeMcpTools.map((t) => t.qualifiedName);
+            const nativeCalls = parseOpenAiToolCalls(rawToolCalls, mcpToolNames);
+            const xmlParsed = parseAgentToolCalls(visibleRawContent, mcpToolNames);
             const implicitCalls =
               nativeCalls.length === 0 &&
               xmlParsed.calls.length === 0 &&
@@ -2576,9 +2929,61 @@ export default function App() {
           const traceReport = GLOBAL_UOR_RUNTIME.runD11ForwardPass(replyText.slice(0, 256));
           const elapsedMs = Math.max(1, Math.round(performance.now() - turnStartMs));
 
+          const endpointTokens: FullTurnTokenInput[] = [
+            ...tokenizeTextForAudit(text, 36).map((t) => ({
+              phase: 'ingest' as const,
+              tokenId: t.tokenId,
+              piece: t.piece,
+              prob: 1,
+              entropyBits: 0,
+            })),
+            ...(reasoningText
+              ? tokenizeTextForAudit(reasoningText, 48).map((t) => ({
+                  phase: 'thought' as const,
+                  tokenId: t.tokenId,
+                  piece: t.piece,
+                }))
+              : []),
+            ...accumToolLogs.map((l, idx) => ({
+              phase: 'tool' as const,
+              tokenId: 40000 + idx,
+              piece: `${l.name}()`,
+              toolName: l.name,
+            })),
+            ...tokenizeTextForAudit(replyText, 72).map((t) => ({
+              phase: 'answer' as const,
+              tokenId: t.tokenId,
+              piece: t.piece,
+            })),
+          ];
+          const fullEndpointTrace = buildFullTurnOtelTrace({
+            promptSummary: text.slice(0, 96),
+            totalDurationUs: elapsedMs * 1000,
+            tokens: endpointTokens,
+            toolSpans: accumToolLogs.map((l) => ({
+              name: l.name,
+              ok: l.ok,
+              durationMs: 2,
+              summary: l.output.slice(0, 140),
+            })),
+            provenance: {
+              promptText: text,
+              modelId: harnessTarget.model,
+              backend: 'browser-endpoint',
+              promptTokens: Math.max(1, Math.ceil(text.length / 4)),
+              kvCachedTokens: 0,
+              attachedFiles: attachedPaths,
+              ragChunks: [],
+              activeSkills: installedSkills.filter((s) => s.enabled).map((s) => s.name),
+              thinkingBudgetTokens: 0,
+              totalToolCalls: accumToolLogs.length,
+            },
+          });
+          recordFullTurnTrace(fullEndpointTrace);
+          recordTraceToServer(fullEndpointTrace);
+
           setManifold(traceReport.manifold);
           setLiveBackdropTokens(live.events.slice(-16));
-          setTraces([...GLOBAL_UOR_RUNTIME.getTraces()]);
           setPulseCounter((c) => c + 1);
 
           const thoughtSummary = [
@@ -2637,9 +3042,15 @@ export default function App() {
             /@\w|\.ts\b|\.rs\b|hopf_s3|workspace|active file|codebase|editor|refactor|file|folder|repo/i.test(
               text
             );
-          const attachedSnippet = formatAttachedFilesForPrompt(attached, 2000);
+          const attachedTotalChars = attached.reduce((s, f) => s + f.content.length, 0);
+          const attachedSnippet =
+            attachedTotalChars > 2000
+              ? formatRetrievedChunksForPrompt(
+                  retrieveRelevantFileChunks(attached, text, { maxChunks: 4, maxTotalChars: 2200 })
+                )
+              : formatAttachedFilesForPrompt(attached, 2000);
           // Keep the local system prompt byte-identical to the prewarmed prefix so the KV cache
-          // never invalidates when files are uploaded, folders mounted, or tabs switched.
+          // never invalidates when files are uploaded, folders mounted, skills toggled, or tabs switched.
           const systemPrompt =
             buildConvertedAgentSystemPrompt({
               modelId: cfg.modelId,
@@ -2653,12 +3064,31 @@ export default function App() {
               localFolderName: null,
             }) + customInstructionsBlock;
 
-          const priorTurns: ChatTurnMessage[] = priorHistory
-            .filter((m) => !m.isError && m.content.trim().length > 0)
-            .slice(-6)
-            .map((m) => ({ role: m.role, content: m.content.slice(0, 500) }));
+          const compactedLocalHistory = compactConversationHistory(
+            priorHistory
+              .filter((m) => !m.isError && m.content.trim().length > 0)
+              .map((m) => ({ role: m.role, content: m.content })),
+            { recentTurnCount: 4, maxRecentChars: 520, maxSummaryChars: 520 }
+          );
+          const priorTurns: ChatTurnMessage[] = [
+            ...(compactedLocalHistory.memorySummary
+              ? [{ role: 'user' as const, content: compactedLocalHistory.memorySummary }]
+              : []),
+            ...compactedLocalHistory.recentTurns,
+          ];
 
           const dynamicContextLines: string[] = [];
+          if (activeSkillsContext) {
+            dynamicContextLines.push(activeSkillsContext);
+          }
+          if (effectiveMode !== 'ask' && activeMcpTools.length > 0) {
+            dynamicContextLines.push(
+              `Connected MCP tools: ${activeMcpTools
+                .slice(0, 10)
+                .map((t) => `${t.qualifiedName} (${t.description.slice(0, 60)})`)
+                .join('; ')}.`
+            );
+          }
           if (wantsCodeContext) {
             const envParts: string[] = [];
             if (localFolderName) envParts.push(`PC folder "${localFolderName}"`);
@@ -2672,10 +3102,18 @@ export default function App() {
                 `Workspace files: ${previewPaths.join(', ')}${files.length > 12 ? ` (+${files.length - 12} more)` : ''}.`
               );
             }
-            if (activeFile && attached.length === 0) {
-              dynamicContextLines.push(
-                `Active file (${activeFile.path}):\n\`\`\`\n${activeFile.content.slice(0, 480)}\n\`\`\``
-              );
+            if (attached.length === 0 && files.length > 0) {
+              const wsHits = retrieveRelevantFileChunks(files, text, {
+                maxChunks: 3,
+                maxTotalChars: 1100,
+              });
+              if (wsHits.length > 0) {
+                dynamicContextLines.push(formatRetrievedChunksForPrompt(wsHits));
+              } else if (activeFile) {
+                dynamicContextLines.push(
+                  `Active file (${activeFile.path}):\n\`\`\`\n${activeFile.content.slice(0, 480)}\n\`\`\``
+                );
+              }
             }
           }
           if (attachedSnippet) {
@@ -2716,7 +3154,26 @@ export default function App() {
             maxOutputTokens,
             localCacheWindow
           );
+          const resolvedThinkingBudget = resolveAdaptiveThinkingBudget({
+            setting: thinkingBudget,
+            prompt: text,
+            maxNewTokens: resolvedLocalMaxTokens,
+            hasAttachedFiles: attached.length > 0,
+          });
+          const localAllowedToolNames =
+            effectiveMode === 'ask'
+              ? []
+              : [
+                  ...(Object.keys(enabledTools) as AgentToolName[]).filter(
+                    (name) =>
+                      enabledTools[name] && (!TOOL_BY_NAME[name]?.requiresOnline || allowOnlineTools)
+                  ),
+                  ...activeMcpTools.map((t) => t.qualifiedName),
+                ];
+
           let accumLive: LiveTokenEvent[] = [];
+          const auditThoughtTokens: FullTurnTokenInput[] = [];
+          const auditAnswerTokens: FullTurnTokenInput[] = [];
           let accumToolLogs: StudioToolCallLog[] = [];
           let accumModelThoughts: string[] = [];
           let latestProposedEdit: ProposedCodeEdit | undefined;
@@ -2743,6 +3200,8 @@ export default function App() {
               useEpanechnikovSparsemax: useSparsemax,
               preserve4DHopfFiber: preserve4DFiber,
               useSpeculativeD11,
+              thinkingBudget: resolvedThinkingBudget,
+              allowedToolNames: localAllowedToolNames,
               onPrefill: (done, total, cachedPrefix) => {
                 const now = performance.now();
                 if (done < total && now - lastUiFlushAt < 80) return;
@@ -2771,6 +3230,30 @@ export default function App() {
                   kind: 'decode',
                 };
                 accumLive = [...accumLive, tokenEv].slice(-24);
+
+                // Record real token-by-token audit data (Top-K probs, entropy, 4D Hopf S^3 coords, spec status)
+                const curSplit = splitModelThinkingOutput(roundRaw, true);
+                const auditPhase = curSplit.isThinking ? ('thought' as const) : ('answer' as const);
+                const auditEntry: FullTurnTokenInput = {
+                  phase: auditPhase,
+                  tokenId: ev.tokenId,
+                  piece: ev.piece,
+                  prob: ev.prob,
+                  entropyBits: ev.entropyBits,
+                  topCandidates: ev.topCandidates,
+                  speculativeStatus: ev.speculativeStatus,
+                  cl06Frame: ev.cl06Frame,
+                  radialShell: ev.radialShell,
+                  cellHex,
+                  s3: ev.hopf.q,
+                  baseS2: ev.hopf.base,
+                  fiberPhaseRad: Math.atan2(ev.hopf.fiberSin, ev.hopf.fiberCos),
+                };
+                if (auditPhase === 'thought') {
+                  if (auditThoughtTokens.length < 180) auditThoughtTokens.push(auditEntry);
+                } else {
+                  if (auditAnswerTokens.length < 220) auditAnswerTokens.push(auditEntry);
+                }
 
                 // Coalesce React updates to ~25fps so high-speed streaming never stalls the main thread
                 const now = performance.now();
@@ -2858,7 +3341,10 @@ export default function App() {
               accumModelThoughts = [...accumModelThoughts, roundThoughtSplit.thoughtText];
             }
             const visibleAnswer = roundThoughtSplit.answerText;
-            const parsed = parseAgentToolCalls(visibleAnswer);
+            const parsed = parseAgentToolCalls(
+              visibleAnswer,
+              activeMcpTools.map((t) => t.qualifiedName)
+            );
             const implicitCalls =
               parsed.calls.length === 0 && effectiveMode !== 'ask' && round === 0
                 ? extractImplicitShellToolCalls(
@@ -2968,8 +3454,68 @@ export default function App() {
           }
 
           const traceReport = GLOBAL_UOR_RUNTIME.runD11ForwardPass(finalReplyText.slice(0, 256));
-          recordTraceToServer(traceReport.trace);
           const totalElapsed = Math.max(1, Math.round(performance.now() - turnStartMs));
+          const localTurnTokens: FullTurnTokenInput[] = [
+            ...tokenizeTextForAudit(text, 36).map((t) => ({
+              phase: 'ingest' as const,
+              tokenId: t.tokenId,
+              piece: t.piece,
+              prob: 1,
+              entropyBits: 0,
+            })),
+            ...(auditThoughtTokens.length > 0
+              ? auditThoughtTokens
+              : accumModelThoughts.length > 0
+                ? tokenizeTextForAudit(accumModelThoughts.join(' '), 48).map((t) => ({
+                    phase: 'thought' as const,
+                    tokenId: t.tokenId,
+                    piece: t.piece,
+                  }))
+                : []),
+            ...accumToolLogs.map((l, idx) => ({
+              phase: 'tool' as const,
+              tokenId: 40000 + idx,
+              piece: `${l.name}()`,
+              toolName: l.name,
+            })),
+            ...(auditAnswerTokens.length > 0
+              ? auditAnswerTokens
+              : tokenizeTextForAudit(finalReplyText, 72).map((t) => ({
+                  phase: 'answer' as const,
+                  tokenId: t.tokenId,
+                  piece: t.piece,
+                }))),
+          ];
+          const fullLocalTrace = buildFullTurnOtelTrace({
+            promptSummary: text.slice(0, 96),
+            totalDurationUs: totalElapsed * 1000,
+            tokens: localTurnTokens,
+            toolSpans: accumToolLogs.map((l) => ({
+              name: l.name,
+              ok: l.ok,
+              durationMs: 3,
+              summary: l.output.slice(0, 140),
+            })),
+            provenance: {
+              promptText: text,
+              modelId: cfg.modelId,
+              backend: lastBackend,
+              promptTokens: lastCachedPrefill + lastComputedPrefill,
+              kvCachedTokens: lastCachedPrefill,
+              attachedFiles: attachedPaths,
+              ragChunks: attached.map((f) => f.path).slice(0, 4),
+              activeSkills: installedSkills.filter((s) => s.enabled).map((s) => s.name),
+              thinkingBudgetTokens: resolvedThinkingBudget ?? 0,
+              totalToolCalls: accumToolLogs.length,
+            },
+            speculativeStats:
+              totalSpecDrafted > 0
+                ? { drafted: totalSpecDrafted, accepted: totalSpecAccepted }
+                : undefined,
+          });
+          recordFullTurnTrace(fullLocalTrace);
+          recordTraceToServer(fullLocalTrace);
+
           const specSummary =
             totalSpecDrafted > 0
               ? ` · D11 Spec ${totalSpecAccepted}/${totalSpecDrafted}`
@@ -3003,7 +3549,6 @@ export default function App() {
               modelName: cfg.modelId,
             },
           }));
-          setTraces([...GLOBAL_UOR_RUNTIME.getTraces()]);
           setActiveStreamPhase('done');
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Model inference error.';
@@ -3282,7 +3827,58 @@ export default function App() {
           ),
         ];
         const elapsedMs = Math.max(1, Math.round(performance.now() - turnStartMs));
-        recordTraceToServer(result.stepReport.trace);
+        const d11TurnTokens: FullTurnTokenInput[] = [
+          ...tokenizeTextForAudit(text, 36).map((t) => ({
+            phase: 'ingest' as const,
+            tokenId: t.tokenId,
+            piece: t.piece,
+            prob: 1,
+            entropyBits: 0,
+          })),
+          ...(result.thought
+            ? tokenizeTextForAudit(result.thought, 48).map((t) => ({
+                phase: 'thought' as const,
+                tokenId: t.tokenId,
+                piece: t.piece,
+              }))
+            : []),
+          ...mergedTools.map((l, idx) => ({
+            phase: 'tool' as const,
+            tokenId: 40000 + idx,
+            piece: `${l.name}()`,
+            toolName: l.name,
+          })),
+          ...tokenizeTextForAudit(result.reply, 72).map((t) => ({
+            phase: 'answer' as const,
+            tokenId: t.tokenId,
+            piece: t.piece,
+          })),
+        ];
+        const fullD11Trace = buildFullTurnOtelTrace({
+          promptSummary: text.slice(0, 96),
+          totalDurationUs: Math.max(result.totalIntegerComputeUs, elapsedMs * 1000),
+          tokens: d11TurnTokens,
+          toolSpans: mergedTools.map((l) => ({
+            name: l.name,
+            ok: l.ok,
+            durationMs: 2,
+            summary: l.output.slice(0, 140),
+          })),
+          provenance: {
+            promptText: text,
+            modelId: '4d-hopf-local',
+            backend: 'd11-integer-s3',
+            promptTokens: Math.max(1, Math.ceil(text.length / 4)),
+            kvCachedTokens: 0,
+            attachedFiles: attachedPaths,
+            ragChunks: [],
+            activeSkills: installedSkills.filter((s) => s.enabled).map((s) => s.name),
+            thinkingBudgetTokens: 0,
+            totalToolCalls: mergedTools.length,
+          },
+        });
+        recordFullTurnTrace(fullD11Trace);
+        recordTraceToServer(fullD11Trace);
         updateAssistant((msg) => ({
           ...msg,
           content: result.reply,
@@ -3307,7 +3903,6 @@ export default function App() {
         }));
 
         setManifold(result.stepReport.manifold);
-        setTraces([...GLOBAL_UOR_RUNTIME.getTraces()]);
         setCliffordVersion((v) => v + 1);
         setPulseCounter((c) => c + 1);
         setActiveStreamPhase('done');
@@ -3327,7 +3922,9 @@ export default function App() {
     },
     [
       activeFile,
+      activeMcpTools,
       activeModelLabel,
+      activeSkillsContext,
       allowOnlineTools,
       attachedPaths,
       benchmarkResult?.tokensPerSec,
@@ -3350,6 +3947,7 @@ export default function App() {
       preserve4DFiber,
       recordTraceToServer,
       syncFileToLinuxWorkspace,
+      thinkingBudget,
       useSparsemax,
       useSpeculativeD11,
     ]
@@ -3749,46 +4347,60 @@ export default function App() {
 
           {centerView === 'traces' && (
             <div className="relative flex min-h-0 flex-1 flex-col bg-[#0B0C10]">
-              <div className="hidden h-8 shrink-0 items-center justify-end border-b border-[#1C1F28] bg-[#0F1117] px-3 lg:flex">
-                <button
-                  type="button"
-                  onClick={() => setShowRightPanel((v) => !v)}
-                  aria-label="Toggle right 4D Hopf panel"
-                  className="flex items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white"
-                >
-                  <span>{showRightPanel ? 'Hide Hopf' : 'Show Hopf'}</span>
-                  <PanelRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <TracesView traces={traces} manifold={manifold} />
+              <TracesView
+                traces={traces}
+                manifold={manifold}
+                preserve4DFiber={preserve4DFiber}
+                onToggle4DFiber={() => handleToggle4DFiber()}
+                initialTraceId={focusedTraceId}
+                initialTokenIndex={focusedTokenIndex}
+              />
             </div>
           )}
         </div>
 
-        {/* Collapsible Right-Hand Side Telemetry Window (Live 4D Hopf + 256-Cell CSR Matrix) */}
-        <div
-          className={`${
-            mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
-          } ${showRightPanel ? 'lg:flex lg:w-auto' : 'lg:hidden'}`}
-        >
-          <HopfSidePanel
-            manifold={manifold}
-            pulseCounter={pulseCounter}
-            liveTokens={liveBackdropTokens}
-            isStreaming={isGenerating}
-            streamPhase={activeStreamPhase}
-            preserve4DFiber={preserve4DFiber}
-            onToggle4DFiber={() => handleToggle4DFiber()}
-            onResetManifold={handleResetManifold}
-            activeModelLabel={activeModelLabel}
-            showExpandHopf={centerView !== 'agent'}
-            onExpandHopf={() => {
-              setCenterView('agent');
-              setMobilePane('main');
-            }}
-            chatContent={centerView !== 'agent' ? renderChatPanel('sidebar') : undefined}
-          />
-        </div>
+        {/* Collapsible Right-Hand Side Telemetry Window (Interactive 4D Hopf + 256-Cell CSR Matrix; hidden inside full Traces Explorer to avoid duplicate diagram) */}
+        {centerView !== 'traces' && (
+          <div
+            className={`${
+              mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
+            } ${showRightPanel ? 'lg:flex lg:w-auto' : 'lg:hidden'}`}
+          >
+            <HopfSidePanel
+              manifold={manifold}
+              pulseCounter={pulseCounter}
+              liveTokens={liveBackdropTokens}
+              turnTokens={
+                isGenerating && liveBackdropTokens.length > 0
+                  ? undefined
+                  : traces.find((t) => t.tokens && t.tokens.length > 0)?.tokens
+              }
+              selectedTokenIndex={focusedTokenIndex}
+              onSelectToken={(tok: TokenAuditRecord) => setFocusedTokenIndex(tok.index)}
+              onInspectTokenInTraces={(tok: TokenAuditRecord) => {
+                const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
+                if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
+                setFocusedTokenIndex(tok.index);
+                setCenterView('traces');
+                setMobilePane('main');
+              }}
+              isStreaming={isGenerating}
+              streamPhase={activeStreamPhase}
+              preserve4DFiber={preserve4DFiber}
+              onToggle4DFiber={() => handleToggle4DFiber()}
+              onResetManifold={handleResetManifold}
+              activeModelLabel={activeModelLabel}
+              showExpandHopf
+              onExpandHopf={() => {
+                const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
+                if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
+                setCenterView('traces');
+                setMobilePane('main');
+              }}
+              chatContent={centerView !== 'agent' ? renderChatPanel('sidebar') : undefined}
+            />
+          </div>
+        )}
       </main>
 
       {/* Antigravity Global Settings Modal (General · Tools · Models · API Harness) */}
@@ -3846,6 +4458,8 @@ export default function App() {
         onToggleSpeculativeD11={() => setUseSpeculativeD11((v) => !v)}
         maxOutputTokens={maxOutputTokens}
         onChangeMaxOutputTokens={handleChangeMaxOutputTokens}
+        thinkingBudget={thinkingBudget}
+        onChangeThinkingBudget={handleChangeThinkingBudget}
         generationSettings={generationSettings}
         onChangeGenerationSettings={handleChangeGenerationSettings}
         onConvertPreset={handleConvertPreset}
@@ -3872,6 +4486,18 @@ export default function App() {
         onRefreshGitHubStatus={refreshGitHubStatus}
         onPullGitHubRepo={handlePullGitHubRepo}
         onPushGitHubRepo={handlePushGitHubRepo}
+        installedSkills={installedSkills}
+        mcpServers={mcpServers}
+        syncingMcpServerId={syncingMcpServerId}
+        onInstallCatalogItem={handleInstallCatalogItem}
+        onToggleSkill={handleToggleSkill}
+        onRemoveSkill={handleRemoveSkill}
+        onCreateCustomSkill={handleCreateCustomSkill}
+        onAddMcpServer={handleAddMcpServer}
+        onToggleMcpServer={handleToggleMcpServer}
+        onRemoveMcpServer={handleRemoveMcpServer}
+        onSyncMcpServer={(id) => handleSyncMcpServer(id)}
+        onImportPluginBundle={handleImportPluginBundle}
       />
 
       {/* Antigravity Artifact Drawer & Quick Command Palette (Cmd+K) */}

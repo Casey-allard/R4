@@ -25,6 +25,9 @@ import {
   MAX_OUTPUT_TOKEN_PRESETS,
   MIN_OUTPUT_TOKENS,
   MaxOutputTokensSetting,
+  THINKING_BUDGET_PRESETS,
+  ThinkingBudgetSetting,
+  formatThinkingBudgetLabel,
   sanitizeMaxOutputTokens,
 } from '../engine/chatRuntimeLogic';
 
@@ -39,6 +42,8 @@ interface ModelsViewProps {
   onToggleSpeculativeD11: () => void;
   maxOutputTokens: MaxOutputTokensSetting;
   onChangeMaxOutputTokens: (val: MaxOutputTokensSetting) => void;
+  thinkingBudget: ThinkingBudgetSetting;
+  onChangeThinkingBudget: (val: ThinkingBudgetSetting) => void;
   generationSettings: GenerationSettings;
   onChangeGenerationSettings: (next: GenerationSettings) => void;
   onConvertPreset: (repoId: string, numPlanes: TernaryPlaneMode) => void;
@@ -62,6 +67,8 @@ export function ModelsView({
   onToggleSpeculativeD11,
   maxOutputTokens,
   onChangeMaxOutputTokens,
+  thinkingBudget,
+  onChangeThinkingBudget,
   generationSettings,
   onChangeGenerationSettings,
   onConvertPreset,
@@ -311,6 +318,51 @@ export function ModelsView({
                 className="w-24 rounded-md border border-[#252B39] bg-[#0B0D12] px-2.5 py-1.5 font-mono text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
               />
             </div>
+          </div>
+        </section>
+
+        {/* Auto-Adaptive Thinking Budget */}
+        <section
+          data-testid="thinking-budget-section"
+          aria-label="Thinking budget controls"
+          className="space-y-3 rounded-lg border border-[#1E2330] bg-[#0F1219] p-4"
+        >
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-sm font-semibold text-white">Thinking Budget</h2>
+              <p className="mt-0.5 text-xs text-[#8B92A0]">
+                Cap internal reasoning tokens for Gemma-4 and reasoning models before switching to the final answer.{' '}
+                <span className="text-[#CFD5E2]">Auto</span> adapts to prompt complexity so quick questions stay fast.
+              </p>
+            </div>
+            <span
+              data-testid="active-thinking-budget-badge"
+              className="shrink-0 font-mono text-xs tabular-nums text-[#7AA8FF]"
+            >
+              {formatThinkingBudgetLabel(thinkingBudget)}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+            {THINKING_BUDGET_PRESETS.map((preset) => {
+              const selected = thinkingBudget === preset.value;
+              return (
+                <button
+                  key={String(preset.value)}
+                  type="button"
+                  data-testid={`thinking-budget-${String(preset.value)}`}
+                  onClick={() => onChangeThinkingBudget(preset.value)}
+                  className={`flex items-center gap-1.5 rounded-md border px-3 py-1.5 font-mono text-xs transition-colors ${
+                    selected
+                      ? 'border-[#4F8BFF] bg-[#18243A] text-white'
+                      : 'border-[#252B39] bg-[#131722] text-[#A2AAB9] hover:border-[#3A4661] hover:text-white'
+                  }`}
+                >
+                  <span>{preset.label}</span>
+                  <span className="text-[10.5px] text-[#7A8499]">{preset.tokensHint}</span>
+                </button>
+              );
+            })}
           </div>
         </section>
 
