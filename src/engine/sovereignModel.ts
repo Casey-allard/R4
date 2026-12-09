@@ -838,8 +838,60 @@ export class SovereignUorR4Engine {
       }
     }
 
+    // 5b. Direct ingestion & reading of explicitly attached files (uploaded from PC or @-mentioned)
+    if (attachedFiles.length > 0 && answerSections.length === 0) {
+      const fileBlocks: string[] = [];
+      for (const af of attachedFiles.slice(0, 6)) {
+        this.addCorpusShard(`attached:${af.path}`, af.path, 'workspace', af.content.slice(0, 3200));
+        await execTool('workspace_read', { path: af.path }, async () => ({
+          ok: true,
+          output: af.content.slice(0, 1800),
+        }));
+        const allLines = af.content.split('\n');
+        const nonEmpty = allLines.map((l) => l.trim()).filter(Boolean);
+        const headings = nonEmpty
+          .filter(
+            (l) =>
+              /^#{1,3}\s+/.test(l) ||
+              /^(export\s+)?(function|class|interface|const|def|fn|struct)\s+/.test(l)
+          )
+          .slice(0, 5);
+        const queryMatchedLines = nonEmpty
+          .filter((l) => lexicalOverlapScore(prompt, l) >= 0.25)
+          .slice(0, 6);
+        const previewLines = (queryMatchedLines.length > 0 ? queryMatchedLines : nonEmpty.slice(0, 12)).join('\n');
+        fileBlocks.push(
+          [
+            `### \`${af.path}\` (${allLines.length} lines · ${af.content.length.toLocaleString()} chars)`,
+            headings.length > 0
+              ? `**Key sections / symbols:** ${headings.map((h) => `\`${h.replace(/^#+\s*/, '').slice(0, 72)}\``).join(' · ')}`
+              : '',
+            '```',
+            previewLines.slice(0, 1000),
+            '```',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        );
+      }
+      answerSections.push(
+        [
+          `Ingested and read **${attachedFiles.length}** attached ${attachedFiles.length === 1 ? 'file' : 'files'} into the workspace, Linux sandbox, and local 4D Hopf manifold:`,
+          '',
+          ...fileBlocks,
+          '',
+          `> *These files are now live in the workspace and Linux sandbox. Switch to a loaded local \`.uor-r4\` model (such as Gemma-4 E4B) or an external endpoint for full deep Q&A, synthesis, and multi-file editing over their contents.*`,
+        ].join('\n')
+      );
+    }
+
     // 6. If Exact Clifford Value Gate matched a stored fact, surface it cleanly
-    if (attention.selectedPayload && attention.selectedPayload.startsWith('[Clifford ') && !rememberMatch) {
+    if (
+      attachedFiles.length === 0 &&
+      attention.selectedPayload &&
+      attention.selectedPayload.startsWith('[Clifford ') &&
+      !rememberMatch
+    ) {
       answerSections.unshift(`### Exact Clifford Recall (0% Crosstalk)\n${attention.selectedPayload}`);
     }
 

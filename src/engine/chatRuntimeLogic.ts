@@ -76,11 +76,11 @@ export function resolveEndpointMaxTokens(setting: MaxOutputTokensSetting): numbe
  */
 export function resolveLocalMaxNewTokens(
   setting: MaxOutputTokensSetting,
-  maxCacheLen = 2048
+  maxCacheLen = 3072
 ): number {
   const safeMaxForLocal = Math.max(256, maxCacheLen - 256);
   if (setting === 'auto') {
-    return Math.min(1536, safeMaxForLocal);
+    return Math.min(2048, safeMaxForLocal);
   }
   return Math.max(MIN_OUTPUT_TOKENS, Math.min(safeMaxForLocal, Math.round(setting)));
 }
@@ -882,4 +882,138 @@ export function splitModelThinkingOutput(
     hasThoughtBlock,
   };
 }
+
+// --- OpenAI-Compatible SSE Stream Accumulator (DeepSeek / Ollama / LM Studio / vLLM) ---
+
+export interface StreamedOpenAiToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+export interface OpenAiSseDeltaResult {
+  readonly contentDelta: string;
+  readonly reasoningDelta: string;
+  readonly finishReason: string | null;
+  readonly done: boolean;
+}
+
+export interface OpenAiSseAccumulatorState {
+  content: string;
+  reasoning: string;
+  finishReason: string | null;
+  toolCallsByIndex: Map<number, StreamedOpenAiToolCall>;
+  chunkCount: number;
+}
+
+export function createOpenAiSseAccumulator(): OpenAiSseAccumulatorState {
+  return {
+    content: '',
+    reasoning: '',
+    finishReason: null,
+    toolCallsByIndex: new Map(),
+    chunkCount: 0,
+  };
+}
+
+/**
+ * Parse a single SSE `data: ...` line from an OpenAI-compatible `/v1/chat/completions` stream
+ * (supporting DeepSeek `delta.reasoning_content`, standard `delta.content`, and incremental `delta.tool_calls`).
+ */
+export function applyOpenAiSseLine(
+  state: OpenAiSseAccumulatorState,
+  rawLine: string
+): OpenAiSseDeltaResult {
+  const trimmed = rawLine.trim();
+  if (!trimmed || !trimmed.startsWith('data:')) {
+    return { contentDelta: '', reasoningDelta: '', finishReason: null, done: false };
+  }
+  const payload = trimmed.slice(5).trim();
+  if (!payload) {
+    return { contentDelta: '', reasoningDelta: '', finishReason: null, done: false };
+  }
+  if (payload === '[DONE]') {
+    return { contentDelta: '', reasoningDelta: '', finishReason: state.finishReason, done: true };
+  }
+
+  let parsed: {
+    choices?: Array<{
+      finish_reason?: string | null;
+      delta?: {
+        content?: string | null;
+        reasoning_content?: string | null;
+        reasoning?: string | null;
+        tool_calls?: Array<{
+          index?: number;
+          id?: string;
+          type?: string;
+          function?: { name?: string; arguments?: string };
+        }>;
+      };
+    }>;
+  };
+  try {
+    parsed = JSON.parse(payload);
+  } catch {
+    return { contentDelta: '', reasoningDelta: '', finishReason: null, done: false };
+  }
+
+  state.chunkCount += 1;
+  const choice = parsed.choices?.[0];
+  if (!choice) {
+    return { contentDelta: '', reasoningDelta: '', finishReason: null, done: false };
+  }
+
+  const delta = choice.delta ?? {};
+  const contentDelta = typeof delta.content === 'string' ? delta.content : '';
+  const reasoningDelta =
+    typeof delta.reasoning_content === 'string'
+      ? delta.reasoning_content
+      : typeof delta.reasoning === 'string'
+        ? delta.reasoning
+        : '';
+
+  if (contentDelta) state.content += contentDelta;
+  if (reasoningDelta) state.reasoning += reasoningDelta;
+
+  if (Array.isArray(delta.tool_calls)) {
+    for (let i = 0; i < delta.tool_calls.length; i++) {
+      const tc = delta.tool_calls[i];
+      const idx = typeof tc.index === 'number' ? tc.index : i;
+      let existing = state.toolCallsByIndex.get(idx);
+      if (!existing) {
+        existing = {
+          id: tc.id || `call_${idx}_${Date.now()}`,
+          type: 'function',
+          function: { name: '', arguments: '' },
+        };
+        state.toolCallsByIndex.set(idx, existing);
+      }
+      if (tc.id) existing.id = tc.id;
+      if (tc.function?.name) existing.function.name += tc.function.name;
+      if (tc.function?.arguments) existing.function.arguments += tc.function.arguments;
+    }
+  }
+
+  const finishReason =
+    typeof choice.finish_reason === 'string' && choice.finish_reason.length > 0
+      ? choice.finish_reason
+      : null;
+  if (finishReason) state.finishReason = finishReason;
+
+  return { contentDelta, reasoningDelta, finishReason, done: false };
+}
+
+export function getAccumulatedOpenAiToolCalls(
+  state: OpenAiSseAccumulatorState
+): StreamedOpenAiToolCall[] {
+  return Array.from(state.toolCallsByIndex.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([, tc]) => tc)
+    .filter((tc) => tc.function.name.trim().length > 0);
+}
+
 

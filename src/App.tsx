@@ -41,6 +41,7 @@ import {
   applyWorkspaceReplace,
   buildConvertedAgentSystemPrompt,
   buildOpenAiToolSchemas,
+  extractImplicitShellToolCalls,
   getDefaultEnabledTools,
   grepWorkspaceFiles,
   normalizeTaskSteps,
@@ -52,8 +53,11 @@ import {
   GenerationSettings,
   MaxOutputTokensSetting,
   SlashCommandName,
+  applyOpenAiSseLine,
   createEndpointProfile,
+  createOpenAiSseAccumulator,
   formatConversationAsMarkdown,
+  getAccumulatedOpenAiToolCalls,
   isPrematureAckOnly,
   loadEndpointProfiles,
   loadGenerationSettings,
@@ -65,6 +69,19 @@ import {
   saveMaxOutputTokensSetting,
   splitModelThinkingOutput,
 } from './engine/chatRuntimeLogic';
+import {
+  canUseDirectDiskPicker,
+  deleteLocalPcFile,
+  downloadWorkspaceFileToPc,
+  formatAttachedFilesForPrompt,
+  ingestFolderFileList,
+  ingestUploadedFiles,
+  LocalFolderSession,
+  LocalFolderSyncMode,
+  pickLocalPcFolderDirect,
+  readLocalPcFolderFiles,
+  writeLocalPcFile,
+} from './engine/localFolderBridge';
 import { Living4DManifoldBackdrop } from './components/Living4DManifoldBackdrop';
 import { CursorExplorer } from './components/CursorExplorer';
 import { CursorEditor } from './components/CursorEditor';
@@ -81,6 +98,7 @@ import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRa
 import { ArtifactDrawer } from './components/ArtifactDrawer';
 import { CommandPalette } from './components/CommandPalette';
 import { SettingsModal, SettingsTab } from './components/SettingsModal';
+import { GitHubConnectionState } from './components/GitHubSettingsPanel';
 
 type CenterView = 'agent' | 'files' | 'traces';
 type MobilePane = 'main' | 'telemetry';
@@ -268,6 +286,22 @@ export default function App() {
   const [discoveringEndpointId, setDiscoveringEndpointId] = useState<string | null>(null);
   const [fileSnapshots, setFileSnapshots] = useState<Record<string, string[]>>({});
   const [showTerminal, setShowTerminal] = useState<boolean>(false);
+
+  // Local PC Folder (File System Access API + iframe-safe webkitdirectory fallback) & GitHub OAuth state
+  const localFolderHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
+  const folderInputRef = useRef<HTMLInputElement | null>(null);
+  const fileUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const uploadAutoAttachRef = useRef<boolean>(true);
+  const [localFolderName, setLocalFolderName] = useState<string | null>(null);
+  const [localFolderMode, setLocalFolderMode] = useState<LocalFolderSyncMode | null>(null);
+  const [localImportNotice, setLocalImportNotice] = useState<string | null>(null);
+  const [githubConnection, setGithubConnection] = useState<GitHubConnectionState>({
+    configured: false,
+    connected: false,
+    user: null,
+    activeRepo: null,
+    callbackUrl: '',
+  });
 
   const [convertedStatus, setConvertedStatus] = useState<ConvertedModelStatus>(() =>
     GLOBAL_CONVERTED_MODEL_CLIENT.getStatus()
@@ -621,7 +655,9 @@ export default function App() {
         allowOnlineTools,
         enabledTools,
         activeFile: null,
-        filePaths: files.map((f) => f.path),
+        filePaths: undefined,
+        activeGithubRepo: null,
+        localFolderName: null,
       }) + customBlock;
 
     const timer = window.setTimeout(() => {
@@ -639,7 +675,6 @@ export default function App() {
     convertedStatus.config,
     convertedStatus.loaded,
     enabledTools,
-    files,
     generationSettings.customInstructions,
     isGenerating,
     preserve4DFiber,
@@ -752,6 +787,284 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ path, content }),
     }).catch(() => {});
+    if (localFolderHandleRef.current) {
+      writeLocalPcFile(localFolderHandleRef.current, path, content).catch(() => {});
+    }
+  }, []);
+
+  const refreshGitHubStatus = useCallback(async () => {
+    try {
+      const resp = await fetch('/api/auth/github/status', { credentials: 'include' });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as GitHubConnectionState;
+      setGithubConnection({
+        configured: Boolean(data.configured),
+        connected: Boolean(data.connected),
+        user: data.user ?? null,
+        activeRepo: data.activeRepo ?? null,
+        callbackUrl: data.callbackUrl || `${window.location.origin}/auth/callback`,
+      });
+    } catch {
+      // Offline / dev restart
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshGitHubStatus();
+  }, [refreshGitHubStatus]);
+
+  const handlePullGitHubRepo = useCallback(
+    async (repo: string, branch?: string): Promise<{ ok: boolean; message: string }> => {
+      try {
+        const resp = await fetch('/api/github/pull', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ repo, ...(branch ? { branch } : {}) }),
+        });
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          files?: WorkspaceFile[];
+          summary?: string;
+          error?: string;
+        };
+        if (!resp.ok || !data.ok) {
+          return { ok: false, message: data.error || `Git pull failed (HTTP ${resp.status}).` };
+        }
+        if (Array.isArray(data.files) && data.files.length > 0) {
+          setFiles(data.files);
+          filesRef.current = data.files;
+          GLOBAL_UOR_RUNTIME.indexWorkspace(data.files);
+          setCliffordVersion((v) => v + 1);
+        }
+        await refreshGitHubStatus();
+        return { ok: true, message: data.summary || `Pulled ${repo} into workspace.` };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'GitHub pull request failed.',
+        };
+      }
+    },
+    [refreshGitHubStatus]
+  );
+
+  const handlePushGitHubRepo = useCallback(
+    async (message: string, branch?: string): Promise<{ ok: boolean; message: string }> => {
+      try {
+        const resp = await fetch('/api/github/push', {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message, ...(branch ? { branch } : {}) }),
+        });
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          summary?: string;
+          error?: string;
+        };
+        if (!resp.ok || !data.ok) {
+          return { ok: false, message: data.error || `Git push failed (HTTP ${resp.status}).` };
+        }
+        await refreshGitHubStatus();
+        return { ok: true, message: data.summary || 'Committed and pushed to GitHub.' };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'GitHub push request failed.',
+        };
+      }
+    },
+    [refreshGitHubStatus]
+  );
+
+  const applyLocalFolderSession = useCallback((session: LocalFolderSession) => {
+    localFolderHandleRef.current = session.rootHandle;
+    setLocalFolderName(session.name);
+    setLocalFolderMode(session.mode);
+    if (session.files.length === 0) {
+      setLocalImportNotice(
+        `No readable text/code/PDF files found in "${session.name}" (${session.skippedCount} skipped).`
+      );
+      return;
+    }
+    const wsFiles: WorkspaceFile[] = session.files.map((f) => ({
+      path: f.path,
+      language: f.language,
+      content: f.content,
+      modified: false,
+    }));
+    setFiles(wsFiles);
+    filesRef.current = wsFiles;
+    setActiveFilePath(wsFiles[0].path);
+    setOpenPaths(wsFiles.slice(0, 3).map((f) => f.path));
+    GLOBAL_UOR_RUNTIME.indexWorkspace(wsFiles);
+    setCliffordVersion((v) => v + 1);
+    setLocalImportNotice(
+      `Mounted "${session.name}" (${wsFiles.length} ${wsFiles.length === 1 ? 'file' : 'files'} synced to workspace & Linux${
+        session.mode === 'direct-disk' ? ' · live PC disk sync' : ''
+      }).`
+    );
+    // Mirror readable files into the local Linux sandbox so tools & terminal see them immediately
+    for (const f of wsFiles.slice(0, 80)) {
+      fetch('/api/workspace/write', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: f.path, content: f.content }),
+      }).catch(() => {});
+    }
+  }, []);
+
+  const handleOpenLocalFolder = useCallback(() => {
+    // Inside cross-origin iframes (like AI Studio preview) or Firefox/Safari, `showDirectoryPicker`
+    // throws SecurityError; trigger the native `<input webkitdirectory>` synchronously to preserve user activation.
+    if (!canUseDirectDiskPicker()) {
+      const input = folderInputRef.current;
+      if (input) {
+        input.value = '';
+        input.click();
+      }
+      return;
+    }
+    void pickLocalPcFolderDirect()
+      .then((session) => applyLocalFolderSession(session))
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        const input = folderInputRef.current;
+        if (input) {
+          input.value = '';
+          input.click();
+        } else {
+          setLocalImportNotice(
+            err instanceof Error ? err.message : 'Could not open local folder picker.'
+          );
+        }
+      });
+  }, [applyLocalFolderSession]);
+
+  const handleLocalFolderInputChange = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const list = e.target.files;
+      if (!list || list.length === 0) return;
+      try {
+        const session = await ingestFolderFileList(list);
+        applyLocalFolderSession(session);
+      } catch (err) {
+        setLocalImportNotice(
+          err instanceof Error ? err.message : 'Failed to import local folder.'
+        );
+      } finally {
+        e.target.value = '';
+      }
+    },
+    [applyLocalFolderSession]
+  );
+
+  const handleIngestUploadedFiles = useCallback(
+    async (fileList: FileList | readonly File[], autoAttachToChat: boolean) => {
+      try {
+        const existingPaths = filesRef.current.map((f) => f.path);
+        const result = await ingestUploadedFiles(fileList, existingPaths);
+        if (result.files.length > 0) {
+          const added: WorkspaceFile[] = result.files.map((f) => ({
+            path: f.path,
+            language: f.language,
+            content: f.content,
+            modified: false,
+          }));
+          const merged = [...filesRef.current, ...added];
+          setFiles(merged);
+          filesRef.current = merged;
+          setActiveFilePath(added[0].path);
+          setOpenPaths((prev) => {
+            const next = [...prev];
+            for (const f of added.slice(0, 3)) {
+              if (!next.includes(f.path)) next.push(f.path);
+            }
+            return next;
+          });
+          GLOBAL_UOR_RUNTIME.indexWorkspace(merged);
+          setCliffordVersion((v) => v + 1);
+
+          if (autoAttachToChat) {
+            setAttachedPaths((prev) => {
+              const next = [...prev];
+              for (const f of added) {
+                if (!next.includes(f.path)) next.push(f.path);
+              }
+              return next;
+            });
+          }
+
+          for (const f of added) {
+            fetch('/api/workspace/write', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ path: f.path, content: f.content }),
+            }).catch(() => {});
+          }
+
+          const warnSuffix =
+            result.warnings.length > 0 ? ` (${result.warnings[0]})` : '';
+          setLocalImportNotice(
+            `Ingested ${added.length} ${added.length === 1 ? 'file' : 'files'}${
+              autoAttachToChat ? ' and attached to chat' : ' into workspace'
+            }${warnSuffix}`
+          );
+        } else if (result.warnings.length > 0) {
+          setLocalImportNotice(result.warnings[0]);
+        }
+      } catch (err) {
+        setLocalImportNotice(
+          err instanceof Error ? err.message : 'Failed to ingest uploaded files.'
+        );
+      }
+    },
+    []
+  );
+
+  const handleTriggerUploadFiles = useCallback((autoAttachToChat: boolean) => {
+    uploadAutoAttachRef.current = autoAttachToChat;
+    const input = fileUploadInputRef.current;
+    if (input) {
+      input.value = '';
+      input.click();
+    }
+  }, []);
+
+  const handleDownloadActiveFile = useCallback(() => {
+    const active = filesRef.current.find((f) => f.path === activeFilePath) ?? filesRef.current[0];
+    if (!active) return;
+    downloadWorkspaceFileToPc(active.path, active.content);
+  }, [activeFilePath]);
+
+  const handleRefreshLocalFolder = useCallback(async () => {
+    const handle = localFolderHandleRef.current;
+    if (!handle) return;
+    try {
+      const next = await readLocalPcFolderFiles(handle);
+      const wsFiles: WorkspaceFile[] = next.map((f) => ({
+        path: f.path,
+        language: f.language,
+        content: f.content,
+        modified: false,
+      }));
+      if (wsFiles.length > 0) {
+        setFiles(wsFiles);
+        filesRef.current = wsFiles;
+        GLOBAL_UOR_RUNTIME.indexWorkspace(wsFiles);
+        setCliffordVersion((v) => v + 1);
+      }
+    } catch {
+      // Ignore refresh error
+    }
+  }, []);
+
+  const handleDetachLocalFolder = useCallback(() => {
+    localFolderHandleRef.current = null;
+    setLocalFolderName(null);
+    setLocalFolderMode(null);
+    setLocalImportNotice(null);
   }, []);
 
   const handleSelectFile = useCallback((path: string) => {
@@ -1020,7 +1333,9 @@ export default function App() {
                 ? `Write ${String(call.arguments.path ?? '')}`
                 : call.name === 'github_clone'
                   ? `Clone ${String(call.arguments.repo ?? '')}`
-                  : def.label;
+                  : call.name === 'github_push'
+                    ? `Commit & push "${String(call.arguments.message ?? '').slice(0, 60)}"`
+                    : def.label;
       return new Promise<boolean>((resolve) => {
         approvalResolverRef.current = resolve;
         setPendingApproval({
@@ -1072,6 +1387,13 @@ export default function App() {
     },
     [artifacts]
   );
+
+  const handleUpdateArtifact = useCallback((id: string, nextContent: string) => {
+    const now = nowTimeLabel();
+    setArtifacts((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, content: nextContent, updatedAt: now } : a))
+    );
+  }, []);
 
   const handleSaveArtifactToWorkspace = useCallback(
     (art: AgentArtifact) => {
@@ -1429,6 +1751,9 @@ export default function App() {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ path: targetPath }),
           }).catch(() => {});
+          if (localFolderHandleRef.current) {
+            deleteLocalPcFile(localFolderHandleRef.current, targetPath).catch(() => {});
+          }
           return {
             log: {
               name: call.name,
@@ -1641,6 +1966,109 @@ export default function App() {
           };
         }
 
+        if (call.name === 'github_pull') {
+          const repo = String(call.arguments.repo ?? githubConnection.activeRepo?.repo ?? '').trim();
+          const branch = typeof call.arguments.branch === 'string' ? call.arguments.branch.trim() : undefined;
+          const res = await fetch('/api/github/pull', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ repo, ...(branch ? { branch } : {}) }),
+          });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            files?: WorkspaceFile[];
+            summary?: string;
+            error?: string;
+          };
+          let nextFiles = workingFiles;
+          if (res.ok && data.ok && Array.isArray(data.files) && data.files.length > 0) {
+            nextFiles = data.files;
+            setFiles(nextFiles);
+            filesRef.current = nextFiles;
+            GLOBAL_UOR_RUNTIME.indexWorkspace(nextFiles);
+            setCliffordVersion((v) => v + 1);
+            void refreshGitHubStatus();
+          }
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: data.ok
+                ? data.summary ?? `Pulled ${repo}.`
+                : data.error ?? `GitHub pull failed (HTTP ${res.status}).`,
+              ok: Boolean(res.ok && data.ok),
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+            nextFiles,
+          };
+        }
+
+        if (call.name === 'github_status') {
+          const dirParam =
+            typeof call.arguments.dir === 'string' && call.arguments.dir.trim()
+              ? `?dir=${encodeURIComponent(call.arguments.dir.trim())}`
+              : '';
+          const res = await fetch(`/api/github/status${dirParam}`, { credentials: 'include' });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            summary?: string;
+            changes?: Array<{ status: string; path: string }>;
+            error?: string;
+          };
+          const changeLines = (data.changes ?? [])
+            .slice(0, 20)
+            .map((c) => `${c.status} ${c.path}`)
+            .join('\n');
+          const out = data.ok
+            ? [data.summary ?? '', changeLines].filter(Boolean).join('\n')
+            : data.error ?? `Git status failed (HTTP ${res.status}).`;
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: out,
+              ok: Boolean(res.ok && data.ok),
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'github_push') {
+          const message = String(call.arguments.message ?? '').trim();
+          const branch = typeof call.arguments.branch === 'string' ? call.arguments.branch.trim() : undefined;
+          const dir = typeof call.arguments.dir === 'string' ? call.arguments.dir.trim() : undefined;
+          const res = await fetch('/api/github/push', {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              message,
+              ...(branch ? { branch } : {}),
+              ...(dir ? { dir } : {}),
+            }),
+          });
+          const data = (await res.json()) as {
+            ok?: boolean;
+            summary?: string;
+            error?: string;
+          };
+          if (res.ok && data.ok) {
+            void refreshGitHubStatus();
+          }
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: data.ok
+                ? data.summary ?? 'Committed and pushed to GitHub.'
+                : data.error ?? `GitHub push failed (HTTP ${res.status}).`,
+              ok: Boolean(res.ok && data.ok),
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
         if (call.name === 'studio_view') {
           const viewRaw = String(call.arguments.view ?? '').trim();
           const validViews: readonly CenterView[] = ['agent', 'files', 'traces'];
@@ -1708,8 +2136,10 @@ export default function App() {
       allowOnlineTools,
       enabledTools,
       files,
+      githubConnection.activeRepo?.repo,
       handleChangeFileContent,
       manifold.uorAddress,
+      refreshGitHubStatus,
       requestToolApprovalIfNeeded,
       syncFileToLinuxWorkspace,
       upsertArtifact,
@@ -1815,9 +2245,7 @@ export default function App() {
             throw new Error('No local endpoint URL configured for this model.');
           }
           const chatUrl = normalizeBrowserEndpointUrl(resolvedBaseUrl, '/chat/completions');
-          const contextSnippet = attached
-            .map((f) => `File: ${f.path}\n\`\`\`\n${f.content.slice(0, 1800)}\n\`\`\``)
-            .join('\n\n');
+          const contextSnippet = formatAttachedFilesForPrompt(attached, 12000);
 
           const systemContent =
             buildConvertedAgentSystemPrompt({
@@ -1828,9 +2256,11 @@ export default function App() {
               enabledTools,
               activeFile: activeFile ? { path: activeFile.path, content: activeFile.content } : null,
               filePaths: files.map((f) => f.path),
+              activeGithubRepo: githubConnection.activeRepo?.repo ?? null,
+              localFolderName,
             }) +
             customInstructionsBlock +
-            (contextSnippet ? `\n\nAttached workspace files:\n${contextSnippet}` : '');
+            (contextSnippet ? `\n\n${contextSnippet}` : '');
 
           const endpointMessages: Array<Record<string, unknown>> = [
             { role: 'system', content: systemContent },
@@ -1856,50 +2286,142 @@ export default function App() {
           let stitchedContinuation = '';
           let lengthContinuations = 0;
           let nudgedShortAck = false;
+          let endpointSupportsNativeTools = openAiTools.length > 0;
           const MAX_ROUNDS = effectiveMode === 'ask' ? 1 : 6;
           const resolvedEndpointMaxTokens = resolveEndpointMaxTokens(maxOutputTokens);
 
           for (let round = 0; round < MAX_ROUNDS; round++) {
             const isFinalSynthesisRound = round === MAX_ROUNDS - 1 && accumToolLogs.length > 0;
-            const res = await fetch(chatUrl, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
+            const buildRequestBody = (includeTools: boolean) =>
+              JSON.stringify({
                 model: harnessTarget.model,
                 messages: endpointMessages,
-                ...(!isFinalSynthesisRound && openAiTools.length > 0 ? { tools: openAiTools } : {}),
+                ...(includeTools && !isFinalSynthesisRound && openAiTools.length > 0
+                  ? { tools: openAiTools }
+                  : {}),
+                stream: true,
                 max_tokens: resolvedEndpointMaxTokens,
                 temperature: generationSettings.temperature,
                 top_p: generationSettings.topP,
-              }),
-              signal: AbortSignal.timeout(90000),
+              });
+
+            let res = await fetch(chatUrl, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: buildRequestBody(endpointSupportsNativeTools),
+              signal: AbortSignal.timeout(120000),
             });
+
+            // Automatic fallback for endpoints (e.g. Ollama DeepSeek-R1) that reject OpenAI `tools` JSON
+            if (!res.ok && (res.status === 400 || res.status === 422) && endpointSupportsNativeTools) {
+              endpointSupportsNativeTools = false;
+              res = await fetch(chatUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: buildRequestBody(false),
+                signal: AbortSignal.timeout(120000),
+              });
+            }
 
             if (!res.ok) {
               const errText = (await res.text()).slice(0, 300);
               throw new Error(`Endpoint HTTP ${res.status}: ${errText}`);
             }
 
-            const data = (await res.json()) as {
-              choices?: Array<{
-                finish_reason?: string | null;
-                message?: {
-                  content?: string | null;
-                  reasoning_content?: string;
-                  tool_calls?: unknown;
-                };
-              }>;
-            };
+            let finishReason: string | null = null;
+            let rawContent = '';
+            let roundReasoning = '';
+            let rawToolCalls: unknown = undefined;
 
-            const choice = data.choices?.[0];
-            const finishReason = choice?.finish_reason ?? null;
-            const msgObj = choice?.message;
-            const rawContent = typeof msgObj?.content === 'string' ? msgObj.content : '';
+            const contentType = (res.headers.get('content-type') || '').toLowerCase();
+            if (contentType.includes('text/event-stream') && res.body) {
+              const reader = res.body.getReader();
+              const decoder = new TextDecoder();
+              const acc = createOpenAiSseAccumulator();
+              let lineBuffer = '';
+              let lastFlushAt = 0;
+
+              const flushStreamUi = (force = false) => {
+                const now = performance.now();
+                if (!force && now - lastFlushAt < 45) return;
+                lastFlushAt = now;
+                const split = splitModelThinkingOutput(acc.content, true);
+                const combinedReasoning = [reasoningText, acc.reasoning, split.thoughtText]
+                  .filter(Boolean)
+                  .join('\n\n');
+                const visiblePreview = (
+                  stitchedContinuation +
+                  split.answerText.replace(/<tool_call>[\s\S]*$/i, '')
+                ).trim();
+                const livePhase: 'thinking' | 'tool' | 'streaming' =
+                  split.isThinking || (acc.reasoning.length > 0 && visiblePreview.length === 0)
+                    ? 'thinking'
+                    : split.answerText.includes('<tool_call>') || acc.toolCallsByIndex.size > 0
+                      ? 'tool'
+                      : 'streaming';
+                setActiveStreamPhase(livePhase);
+                updateAssistant((msg) => ({
+                  ...msg,
+                  content: visiblePreview || msg.content,
+                  thoughtText: combinedReasoning || msg.thoughtText,
+                  streamPhase: livePhase,
+                }));
+              };
+
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) break;
+                lineBuffer += decoder.decode(value, { stream: true });
+                const lines = lineBuffer.split(/\r?\n/);
+                lineBuffer = lines.pop() ?? '';
+                let sawDone = false;
+                for (const line of lines) {
+                  const deltaRes = applyOpenAiSseLine(acc, line);
+                  if (deltaRes.contentDelta || deltaRes.reasoningDelta) {
+                    flushStreamUi(false);
+                  }
+                  if (deltaRes.done) {
+                    sawDone = true;
+                    break;
+                  }
+                }
+                if (sawDone) break;
+              }
+              if (lineBuffer.trim()) {
+                applyOpenAiSseLine(acc, lineBuffer);
+              }
+              flushStreamUi(true);
+              rawContent = acc.content;
+              roundReasoning = acc.reasoning;
+              finishReason = acc.finishReason;
+              const streamedTools = getAccumulatedOpenAiToolCalls(acc);
+              if (streamedTools.length > 0) {
+                rawToolCalls = streamedTools;
+              }
+            } else {
+              // Fallback for non-streaming endpoints that ignore `stream: true`
+              const data = (await res.json()) as {
+                choices?: Array<{
+                  finish_reason?: string | null;
+                  message?: {
+                    content?: string | null;
+                    reasoning_content?: string;
+                    tool_calls?: unknown;
+                  };
+                }>;
+              };
+              const choice = data.choices?.[0];
+              finishReason = choice?.finish_reason ?? null;
+              rawContent = typeof choice?.message?.content === 'string' ? choice.message.content : '';
+              roundReasoning = choice?.message?.reasoning_content ?? '';
+              rawToolCalls = choice?.message?.tool_calls;
+            }
+
             const endpointThoughtSplit = splitModelThinkingOutput(rawContent, false);
-            if (msgObj?.reasoning_content) {
+            if (roundReasoning) {
               reasoningText = reasoningText
-                ? `${reasoningText}\n\n${msgObj.reasoning_content}`
-                : msgObj.reasoning_content;
+                ? `${reasoningText}\n\n${roundReasoning}`
+                : roundReasoning;
             }
             if (endpointThoughtSplit.thoughtText) {
               reasoningText = reasoningText
@@ -1908,9 +2430,25 @@ export default function App() {
             }
 
             const visibleRawContent = endpointThoughtSplit.answerText;
-            const nativeCalls = parseOpenAiToolCalls(msgObj?.tool_calls);
+            const nativeCalls = parseOpenAiToolCalls(rawToolCalls);
             const xmlParsed = parseAgentToolCalls(visibleRawContent);
-            const roundCalls = nativeCalls.length > 0 ? nativeCalls : xmlParsed.calls;
+            const implicitCalls =
+              nativeCalls.length === 0 &&
+              xmlParsed.calls.length === 0 &&
+              effectiveMode !== 'ask' &&
+              round === 0
+                ? extractImplicitShellToolCalls(
+                    xmlParsed.cleanText || visibleRawContent,
+                    text,
+                    currentWorkingFiles.map((f) => f.path)
+                  )
+                : [];
+            const roundCalls =
+              nativeCalls.length > 0
+                ? nativeCalls
+                : xmlParsed.calls.length > 0
+                  ? xmlParsed.calls
+                  : implicitCalls;
 
             if (roundCalls.length === 0) {
               const candidateText = xmlParsed.cleanText || visibleRawContent;
@@ -1969,7 +2507,7 @@ export default function App() {
               endpointMessages.push({
                 role: 'assistant',
                 content: rawContent || null,
-                tool_calls: msgObj?.tool_calls,
+                tool_calls: rawToolCalls,
               });
             } else {
               endpointMessages.push({ role: 'assistant', content: rawContent });
@@ -2096,7 +2634,12 @@ export default function App() {
           const wantsCodeContext =
             effectiveMode === 'edit' ||
             attachedPaths.length > 0 ||
-            /@\w|\.ts\b|\.rs\b|hopf_s3|workspace|active file|codebase|editor|refactor/i.test(text);
+            /@\w|\.ts\b|\.rs\b|hopf_s3|workspace|active file|codebase|editor|refactor|file|folder|repo/i.test(
+              text
+            );
+          const attachedSnippet = formatAttachedFilesForPrompt(attached, 2000);
+          // Keep the local system prompt byte-identical to the prewarmed prefix so the KV cache
+          // never invalidates when files are uploaded, folders mounted, or tabs switched.
           const systemPrompt =
             buildConvertedAgentSystemPrompt({
               modelId: cfg.modelId,
@@ -2104,11 +2647,10 @@ export default function App() {
               mode: effectiveMode,
               allowOnlineTools,
               enabledTools,
-              activeFile:
-                wantsCodeContext && activeFile
-                  ? { path: activeFile.path, content: activeFile.content }
-                  : null,
-              filePaths: files.map((f) => f.path),
+              activeFile: null,
+              filePaths: undefined,
+              activeGithubRepo: null,
+              localFolderName: null,
             }) + customInstructionsBlock;
 
           const priorTurns: ChatTurnMessage[] = priorHistory
@@ -2116,10 +2658,39 @@ export default function App() {
             .slice(-6)
             .map((m) => ({ role: m.role, content: m.content.slice(0, 500) }));
 
+          const dynamicContextLines: string[] = [];
+          if (wantsCodeContext) {
+            const envParts: string[] = [];
+            if (localFolderName) envParts.push(`PC folder "${localFolderName}"`);
+            if (githubConnection.activeRepo?.repo) envParts.push(`GitHub ${githubConnection.activeRepo.repo}`);
+            if (envParts.length > 0) {
+              dynamicContextLines.push(`Connected: ${envParts.join(', ')}.`);
+            }
+            if (files.length > 0) {
+              const previewPaths = files.slice(0, 12).map((f) => f.path);
+              dynamicContextLines.push(
+                `Workspace files: ${previewPaths.join(', ')}${files.length > 12 ? ` (+${files.length - 12} more)` : ''}.`
+              );
+            }
+            if (activeFile && attached.length === 0) {
+              dynamicContextLines.push(
+                `Active file (${activeFile.path}):\n\`\`\`\n${activeFile.content.slice(0, 480)}\n\`\`\``
+              );
+            }
+          }
+          if (attachedSnippet) {
+            dynamicContextLines.push(attachedSnippet);
+          }
+
+          const userPromptWithFiles =
+            dynamicContextLines.length > 0
+              ? `${dynamicContextLines.join('\n')}\n\nUser request:\n${text}`
+              : text;
+
           const chatHistory: ChatTurnMessage[] = [
             { role: 'system', content: systemPrompt },
             ...priorTurns,
-            { role: 'user', content: text },
+            { role: 'user', content: userPromptWithFiles },
           ];
 
           const backendLabel =
@@ -2136,16 +2707,22 @@ export default function App() {
           let publishedArtifactNames: string[] = [];
           let currentWorkingFiles = [...files];
 
-          const MAX_AGENT_ROUNDS = effectiveMode === 'ask' ? 1 : 5;
+          const MAX_AGENT_ROUNDS = effectiveMode === 'ask' ? 3 : 6;
+          const localCacheWindow = Math.min(
+            cfg.numLayers >= 36 ? 3072 : 4096,
+            cfg.maxSeqLen || 4096
+          );
           const resolvedLocalMaxTokens = resolveLocalMaxNewTokens(
             maxOutputTokens,
-            Math.min(2048, cfg.maxSeqLen)
+            localCacheWindow
           );
           let accumLive: LiveTokenEvent[] = [];
           let accumToolLogs: StudioToolCallLog[] = [];
           let accumModelThoughts: string[] = [];
           let latestProposedEdit: ProposedCodeEdit | undefined;
           let finalReplyText = '';
+          let stitchedLocalContinuation = '';
+          let localLengthContinuations = 0;
           let totalGeneratedTokens = 0;
           let totalPopOps = 0;
           let lastTokPerSec = 0;
@@ -2282,9 +2859,42 @@ export default function App() {
             }
             const visibleAnswer = roundThoughtSplit.answerText;
             const parsed = parseAgentToolCalls(visibleAnswer);
+            const implicitCalls =
+              parsed.calls.length === 0 && effectiveMode !== 'ask' && round === 0
+                ? extractImplicitShellToolCalls(
+                    parsed.cleanText || visibleAnswer,
+                    text,
+                    currentWorkingFiles.map((f) => f.path)
+                  )
+                : [];
+            const roundCalls = parsed.calls.length > 0 ? parsed.calls : implicitCalls;
 
-            if (parsed.calls.length === 0) {
+            if (roundCalls.length === 0) {
               const candidateText = parsed.cleanText || visibleAnswer;
+
+              // Seamless auto-continuation when local .uor-r4 hits max tokens mid-reply in Auto mode
+              if (
+                genResult.stoppedReason === 'length' &&
+                maxOutputTokens === 'auto' &&
+                localLengthContinuations < 2 &&
+                round < MAX_AGENT_ROUNDS - 1 &&
+                candidateText.trim().length > 0
+              ) {
+                stitchedLocalContinuation += candidateText;
+                localLengthContinuations++;
+                chatHistory.push({ role: 'assistant', content: candidateText });
+                chatHistory.push({
+                  role: 'user',
+                  content: 'Continue directly from where you stopped without repeating anything.',
+                });
+                updateAssistant((msg) => ({
+                  ...msg,
+                  content: stitchedLocalContinuation,
+                  streamPhase: 'streaming',
+                }));
+                continue;
+              }
+
               if (
                 !nudgedShortAck &&
                 genResult.stoppedReason !== 'abort' &&
@@ -2300,9 +2910,9 @@ export default function App() {
                 });
                 continue;
               }
+              const combinedLocal = (stitchedLocalContinuation + candidateText).trim();
               finalReplyText =
-                parsed.cleanText ||
-                visibleAnswer ||
+                combinedLocal ||
                 (accumToolLogs.length > 0
                   ? accumToolLogs
                       .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
@@ -2316,7 +2926,7 @@ export default function App() {
             chatHistory.push({ role: 'assistant', content: rawText });
             const toolResponses: string[] = [];
 
-            for (const call of parsed.calls.slice(0, 4)) {
+            for (const call of roundCalls.slice(0, 4)) {
               setActiveStreamPhase('tool');
               updateAssistant((msg) => ({
                 ...msg,
@@ -2730,7 +3340,9 @@ export default function App() {
       generationSettings.customInstructions,
       generationSettings.temperature,
       generationSettings.topP,
+      githubConnection.activeRepo?.repo,
       harnessTarget,
+      localFolderName,
       manifold.tokensPerSec,
       manifold.uorAddress,
       maxOutputTokens,
@@ -2879,6 +3491,11 @@ export default function App() {
       onResolveApproval={handleResolveApproval}
       onOpenArtifactByName={handleOpenArtifactByName}
       onOpenFile={handleSelectFile}
+      onUploadFilesFromChat={() => handleTriggerUploadFiles(true)}
+      onDropFilesToChat={(dropped) => void handleIngestUploadedFiles(dropped, true)}
+      onOpenLocalFolder={handleOpenLocalFolder}
+      localImportNotice={localImportNotice}
+      onClearLocalImportNotice={() => setLocalImportNotice(null)}
     />
   );
 
@@ -2981,6 +3598,19 @@ export default function App() {
               onSelectFile={handleSelectFile}
               onToggleAttachFile={handleToggleAttachFile}
               onCreateFile={handleCreateFile}
+              localFolderName={localFolderName}
+              localFolderMode={localFolderMode}
+              localImportNotice={localImportNotice}
+              onClearLocalImportNotice={() => setLocalImportNotice(null)}
+              onOpenLocalFolder={handleOpenLocalFolder}
+              onUploadLocalFiles={() => handleTriggerUploadFiles(false)}
+              onDownloadActiveFile={handleDownloadActiveFile}
+              onRefreshLocalFolder={() => void handleRefreshLocalFolder()}
+              onDetachLocalFolder={handleDetachLocalFolder}
+              githubRepoLabel={githubConnection.activeRepo?.repo ?? null}
+              githubBranch={githubConnection.activeRepo?.branch ?? null}
+              githubConnected={githubConnection.connected}
+              onOpenGitHubSettings={() => openSettings('github')}
             />
           </div>
         )}
@@ -3238,6 +3868,10 @@ export default function App() {
           setCenterView('agent');
           setMobilePane('main');
         }}
+        githubConnection={githubConnection}
+        onRefreshGitHubStatus={refreshGitHubStatus}
+        onPullGitHubRepo={handlePullGitHubRepo}
+        onPushGitHubRepo={handlePushGitHubRepo}
       />
 
       {/* Antigravity Artifact Drawer & Quick Command Palette (Cmd+K) */}
@@ -3245,6 +3879,7 @@ export default function App() {
         artifact={activeArtifact}
         onClose={() => setActiveArtifactId(null)}
         onSaveToWorkspace={handleSaveArtifactToWorkspace}
+        onUpdateArtifact={handleUpdateArtifact}
       />
 
       <CommandPalette
@@ -3260,6 +3895,32 @@ export default function App() {
         onOpenFile={handleSelectFile}
         onOpenArtifact={(art) => setActiveArtifactId(art.id)}
         onRunToolSample={handleRunToolSample}
+      />
+      {/* Hidden native folder & file pickers (work reliably inside cross-origin iframes and all browsers) */}
+      <input
+        ref={folderInputRef}
+        type="file"
+        multiple
+        data-testid="local-folder-input"
+        aria-label="Select local PC folder"
+        className="hidden"
+        {...({ webkitdirectory: '', directory: '' } as React.InputHTMLAttributes<HTMLInputElement>)}
+        onChange={(e) => void handleLocalFolderInputChange(e)}
+      />
+      <input
+        ref={fileUploadInputRef}
+        type="file"
+        multiple
+        data-testid="local-files-upload-input"
+        aria-label="Upload local PC files"
+        className="hidden"
+        onChange={(e) => {
+          const list = e.target.files;
+          if (list && list.length > 0) {
+            void handleIngestUploadedFiles(list, uploadAutoAttachRef.current);
+          }
+          e.target.value = '';
+        }}
       />
     </div>
   );

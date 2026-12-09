@@ -1230,9 +1230,43 @@ export class UorR4D11Runtime {
       };
     }
 
+    // Direct ingestion & reading of explicitly attached files (uploaded from PC or @-mentioned)
+    if (attachedFiles.length > 0) {
+      const summaries = attachedFiles.map((file) => {
+        const lines = file.content.split('\n');
+        const nonEmpty = lines.map((l) => l.trim()).filter(Boolean);
+        const headings = nonEmpty
+          .filter((l) => /^#{1,3}\s+/.test(l) || /^(export\s+)?(function|class|interface|const|def|fn|struct)\s+/.test(l))
+          .slice(0, 5);
+        const previewLines = nonEmpty.slice(0, 10).join('\n');
+        return [
+          `### \`${file.path}\` (${lines.length} lines · ${file.content.length.toLocaleString()} chars)`,
+          headings.length > 0
+            ? `**Key sections / symbols:** ${headings.map((h) => `\`${h.replace(/^#+\s*/, '').slice(0, 72)}\``).join(' · ')}`
+            : '',
+          '```',
+          previewLines.slice(0, 900),
+          '```',
+        ]
+          .filter(Boolean)
+          .join('\n');
+      });
+
+      return {
+        stepReport,
+        markdown: [
+          `Ingested **${attachedFiles.length}** attached ${attachedFiles.length === 1 ? 'file' : 'files'} into the workspace, Linux sandbox, and Exact Clifford Object Store (**${stepReport.cliffordHits.length}** indexed bindings, Hopf shell \`${stepReport.lastHopfFrame.radialShell}\`):`,
+          '',
+          ...summaries,
+          '',
+          `> *Files are live in the workspace and Linux sandbox. Load a local \`.uor-r4\` model (such as Gemma-4 E4B) or an external endpoint in **Settings** for full deep Q&A, refactoring, and multi-file reasoning over these contents.*`,
+        ].join('\n'),
+      };
+    }
+
     // Explain active/attached file or answer grounded in Clifford Object Store hits
     if (lower.includes('/explain') || lower.includes('explain') || lower.includes('how does') || lower.includes('what does')) {
-      const focusFile = attachedFiles[0] ?? activeFile;
+      const focusFile = activeFile;
       const hitsBlock =
         stepReport.cliffordHits.length > 0
           ? stepReport.cliffordHits

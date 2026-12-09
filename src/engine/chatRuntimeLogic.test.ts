@@ -1,14 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ByteLevelBpeTokenizer, HfTokenizerJson } from './bpeTokenizer';
+import { ByteLevelBpeTokenizer, ChatTurnMessage, HfTokenizerJson } from './bpeTokenizer';
+import {
+  applyWindowedLogitPenalties,
+  fitMessagesToCacheBudget,
+} from './convertedUorR4Model';
 import {
   applyMentionSelection,
+  applyOpenAiSseLine,
   buildAvailableChatModels,
   computeSideBySideDiff,
   createEndpointProfile,
+  createOpenAiSseAccumulator,
   DEFAULT_GENERATION_SETTINGS,
   extractMentionQuery,
   formatConversationAsMarkdown,
+  getAccumulatedOpenAiToolCalls,
   isPrematureAckOnly,
   parseSlashCommand,
   resolveEndpointMaxTokens,
@@ -98,7 +105,8 @@ test('Max output token sanitization and resolution adapt cleanly to local & endp
 
   assert.equal(resolveEndpointMaxTokens('auto'), 4096);
   assert.equal(resolveEndpointMaxTokens(8192), 8192);
-  assert.equal(resolveLocalMaxNewTokens('auto', 2048), 1536);
+  assert.equal(resolveLocalMaxNewTokens('auto', 2048), 1792);
+  assert.equal(resolveLocalMaxNewTokens('auto', 3072), 2048);
   assert.equal(resolveLocalMaxNewTokens(512, 2048), 512);
   assert.equal(resolveLocalMaxNewTokens(4096, 2048), 1792);
 });
@@ -263,4 +271,86 @@ test('splitModelThinkingOutput separates Gemma-4 channel/thought and <think> blo
   assert.equal(parsedFromTok.thoughtText, 'Paris');
   assert.equal(parsedFromTok.answerText, 'Paris');
 });
+
+test('applyWindowedLogitPenalties stays gentle across long 400-token generations and respects sliding window', () => {
+  // Token 5 appeared 80 times early in generation (indices 0..199), never in the last 120 tokens
+  const longGen: number[] = [];
+  for (let i = 0; i < 200; i++) longGen.push(i % 2 === 0 ? 5 : 10 + (i % 50));
+  for (let i = 0; i < 200; i++) longGen.push(100 + (i % 40));
+
+  const logits = new Float32Array(200);
+  logits.fill(5.0);
+  applyWindowedLogitPenalties({
+    row: logits,
+    recentTokens: longGen,
+    currentGenTokens: longGen,
+    repetitionPenalty: 1.07,
+    frequencyPenalty: 0.03,
+  });
+
+  // Token 5 fell outside both 64-token rep window and 96-token freq window -> completely unpenalized!
+  assert.equal(logits[5], 5.0);
+  // Token 100 appeared recently -> gently penalized, NOT crushed to gibberish!
+  assert.ok(logits[100] > 4.0 && logits[100] < 5.0, `Expected gentle penalty, got ${logits[100]}`);
+});
+
+test('fitMessagesToCacheBudget ALWAYS pins system prompt & tool list when trimming long history', () => {
+  const mockTokenizer = {
+    formatChatPrompt(messages: readonly ChatTurnMessage[]): string {
+      return messages.map((m) => `[${m.role}]${m.content}`).join('\n');
+    },
+    encode(text: string): number[] {
+      // 1 char = 1 token for deterministic budget verification
+      return Array.from(text).map((ch) => ch.charCodeAt(0));
+    },
+  };
+
+  const sysText = 'SYSTEM_TOOLS:workspace_list,github_pull,github_push';
+  const msgs: ChatTurnMessage[] = [
+    { role: 'system', content: sysText },
+    { role: 'user', content: 'old turn 1 '.repeat(15) },
+    { role: 'assistant', content: 'old reply 1 '.repeat(15) },
+    { role: 'user', content: 'old turn 2 '.repeat(15) },
+    { role: 'assistant', content: 'old reply 2 '.repeat(15) },
+    { role: 'user', content: 'LATEST_USER_REQUEST: list files' },
+  ];
+
+  const fitted = fitMessagesToCacheBudget(mockTokenizer, msgs, 130);
+  const decoded = String.fromCharCode(...fitted);
+  assert.ok(fitted.length <= 130);
+  assert.ok(decoded.includes(sysText), 'System prompt & tools must remain pinned at front');
+  assert.ok(decoded.includes('LATEST_USER_REQUEST'), 'Latest user turn must remain intact');
+});
+
+test('applyOpenAiSseLine streams DeepSeek reasoning_content, content, and incremental tool_calls', () => {
+  const acc = createOpenAiSseAccumulator();
+  applyOpenAiSseLine(
+    acc,
+    'data: {"choices":[{"delta":{"reasoning_content":"Checking files..."}}]}'
+  );
+  applyOpenAiSseLine(
+    acc,
+    'data: {"choices":[{"delta":{"content":"Let me inspect."}}]}'
+  );
+  applyOpenAiSseLine(
+    acc,
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_9","function":{"name":"github_","arguments":"{\\"repo\\":"}}]}}]}'
+  );
+  applyOpenAiSseLine(
+    acc,
+    'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"pull","arguments":"\\"alice/demo\\"}"}}]},"finish_reason":"tool_calls"}]}'
+  );
+  const doneRes = applyOpenAiSseLine(acc, 'data: [DONE]');
+
+  assert.equal(doneRes.done, true);
+  assert.equal(acc.reasoning, 'Checking files...');
+  assert.equal(acc.content, 'Let me inspect.');
+  assert.equal(acc.finishReason, 'tool_calls');
+  const toolCalls = getAccumulatedOpenAiToolCalls(acc);
+  assert.equal(toolCalls.length, 1);
+  assert.equal(toolCalls[0].id, 'call_9');
+  assert.equal(toolCalls[0].function.name, 'github_pull');
+  assert.equal(toolCalls[0].function.arguments, '{"repo":"alice/demo"}');
+});
+
 

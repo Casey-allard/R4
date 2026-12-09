@@ -1,5 +1,6 @@
 import 'dotenv/config';
 import express from 'express';
+import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,6 +10,19 @@ import { INITIAL_WORKSPACE_FILES } from './src/data/workspaceSeed.ts';
 import { UorR4D11Runtime } from './src/engine/d11Runtime.ts';
 import { SovereignUorR4Engine } from './src/engine/sovereignModel.ts';
 import type { OtelUorTrace } from './src/engine/telemetry.ts';
+import {
+  SESSION_COOKIE_NAME,
+  STATE_COOKIE_NAME,
+  consumeOAuthState,
+  createOAuthState,
+  deleteOAuthSession,
+  getOAuthSession,
+  getRedirectUri,
+  isAllowedRequestOrigin,
+  renderOAuthCallbackHtml,
+  saveOAuthSession,
+  setSessionActiveRepo,
+} from './server/oauthHelpers.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -139,7 +153,565 @@ async function startServer() {
   ensureWorkspaceSeeded();
 
   const app = express();
+  // CRITICAL: Reverse proxy terminates TLS and forwards X-Forwarded-Proto: https.
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
+  app.use(cookieParser());
+
+  // --- GitHub OAuth 2.0 + Sandboxed Git Pull/Status/Push ---
+  const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
+  const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
+  const GITHUB_OAUTH_SCOPE = 'repo read:user';
+
+  const SESSION_COOKIE_OPTIONS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/',
+  };
+
+  const STATE_COOKIE_OPTIONS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/auth/callback',
+  };
+
+  function getGitHubAuthEnv(accessToken: string, extra?: Record<string, string>): NodeJS.ProcessEnv {
+    const basic = Buffer.from(`x-access-token:${accessToken}`, 'utf8').toString('base64');
+    return {
+      PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
+      HOME: WORKSPACE_ROOT,
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
+      GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
+      ...extra,
+    };
+  }
+
+  function sanitizeGitError(err: unknown): string {
+    const raw =
+      err && typeof err === 'object' && 'stderr' in err && typeof (err as { stderr?: unknown }).stderr === 'string'
+        ? (err as { stderr: string }).stderr
+        : err instanceof Error
+          ? err.message
+          : String(err);
+    return raw
+      .replace(/basic\s+[A-Za-z0-9+/=]+/gi, 'basic [REDACTED]')
+      .replace(/gh[pousr]_[A-Za-z0-9_]+/g, '[REDACTED]')
+      .trim()
+      .slice(0, 400);
+  }
+
+  function validateGitHubSlug(raw: unknown): string | null {
+    const clean = String(raw ?? '')
+      .trim()
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\.git$/, '')
+      .replace(/\/+$/, '');
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(clean)) return null;
+    if (clean.includes('..')) return null;
+    return clean;
+  }
+
+  function validateGitBranch(raw: unknown): string | null {
+    const b = String(raw ?? '').trim();
+    if (!b) return null;
+    if (b.startsWith('-') || b.includes('..') || !/^[A-Za-z0-9._/-]{1,120}$/.test(b)) {
+      return null;
+    }
+    return b;
+  }
+
+  // 1. Authorization URL + browser-bound CSRF state nonce cookie
+  app.get('/api/auth/github/url', (_req, res) => {
+    const clientId = process.env['GITHUB_CLIENT_ID'];
+    const clientSecret = process.env['GITHUB_CLIENT_SECRET'];
+    if (!clientId || !clientSecret) {
+      res.status(400).json({
+        error: 'GitHub OAuth is not configured yet. Add GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET in Settings > Secrets.',
+        callbackUrl: getRedirectUri('/auth/callback'),
+      });
+      return;
+    }
+
+    const { state, nonce } = createOAuthState();
+    res.cookie(STATE_COOKIE_NAME, nonce, {
+      ...STATE_COOKIE_OPTIONS,
+      maxAge: 10 * 60 * 1000,
+    });
+
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: getRedirectUri('/auth/callback'),
+      scope: GITHUB_OAUTH_SCOPE,
+      state,
+    });
+    res.json({ url: `${GITHUB_AUTHORIZE_URL}?${params.toString()}` });
+  });
+
+  // 2. OAuth callback handler — register BOTH with and without trailing slash
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+    res.clearCookie(STATE_COOKIE_NAME, STATE_COOKIE_OPTIONS);
+
+    if (error || !code || !consumeOAuthState(state, stateNonce)) {
+      res
+        .status(400)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, error || 'Invalid or expired OAuth state'));
+      return;
+    }
+
+    try {
+      const tokenResp = await fetch(GITHUB_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'User-Agent': 'UOR-R4-Sovereign-Studio/1.0',
+        },
+        body: new URLSearchParams({
+          client_id: process.env['GITHUB_CLIENT_ID'] || '',
+          client_secret: process.env['GITHUB_CLIENT_SECRET'] || '',
+          code,
+          redirect_uri: getRedirectUri('/auth/callback'),
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+
+      const tokenData = (await tokenResp.json()) as {
+        access_token?: string;
+        error?: string;
+        error_description?: string;
+      };
+      if (!tokenResp.ok || !tokenData.access_token) {
+        throw new Error(tokenData.error_description || tokenData.error || 'Token exchange failed');
+      }
+
+      const userResp = await fetch('https://api.github.com/user', {
+        headers: {
+          Accept: 'application/vnd.github+json',
+          Authorization: `Bearer ${tokenData.access_token}`,
+          'User-Agent': 'UOR-R4-Sovereign-Studio/1.0',
+        },
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!userResp.ok) {
+        throw new Error('Unable to load GitHub profile');
+      }
+      const rawUser = (await userResp.json()) as {
+        login?: string;
+        name?: string | null;
+        avatar_url?: string;
+        email?: string | null;
+      };
+      const login = rawUser.login || 'github-user';
+      const userProfile = {
+        login,
+        name: rawUser.name || login,
+        avatarUrl: rawUser.avatar_url || '',
+        email: rawUser.email || `${login}@users.noreply.github.com`,
+      };
+
+      const sessionId = crypto.randomBytes(32).toString('hex');
+      saveOAuthSession(sessionId, tokenData.access_token, userProfile);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...SESSION_COOKIE_OPTIONS,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      res.type('html').send(renderOAuthCallbackHtml(true));
+    } catch (err) {
+      console.error('GitHub OAuth callback error:', sanitizeGitError(err));
+      // Avoid 502/503/504 (AI Studio Nginx intercepts them)
+      res
+        .status(500)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, 'GitHub sign-in could not be completed'));
+    }
+  });
+
+  // 3. Connection status (never returns raw access token)
+  app.get('/api/auth/github/status', (req, res) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getOAuthSession(sid);
+    const configured = Boolean(
+      process.env['GITHUB_CLIENT_ID'] && process.env['GITHUB_CLIENT_SECRET']
+    );
+    res.json({
+      configured,
+      connected: Boolean(session),
+      user: session?.user ?? null,
+      activeRepo: session?.activeRepo ?? null,
+      callbackUrl: getRedirectUri('/auth/callback'),
+    });
+  });
+
+  // 4. Logout (CSRF-protected via exact Origin header check)
+  app.post('/api/auth/github/logout', (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    deleteOAuthSession(sid);
+    res.clearCookie(SESSION_COOKIE_NAME, SESSION_COOKIE_OPTIONS);
+    res.json({ ok: true });
+  });
+
+  // 5. List connected user's repositories
+  app.get('/api/github/repos', async (req, res) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getOAuthSession(sid);
+    if (!session) {
+      res.status(401).json({ error: 'Connect GitHub first to list repositories.' });
+      return;
+    }
+    try {
+      const resp = await fetch(
+        'https://api.github.com/user/repos?sort=updated&per_page=40&affiliation=owner,collaborator,organization_member',
+        {
+          headers: {
+            Accept: 'application/vnd.github+json',
+            Authorization: `Bearer ${session.accessToken}`,
+            'User-Agent': 'UOR-R4-Sovereign-Studio/1.0',
+          },
+          signal: AbortSignal.timeout(10000),
+        }
+      );
+      if (!resp.ok) {
+        res.status(resp.status === 401 ? 401 : 400).json({
+          error: `GitHub API returned HTTP ${resp.status}.`,
+        });
+        return;
+      }
+      const raw = (await resp.json()) as Array<{
+        full_name?: string;
+        name?: string;
+        private?: boolean;
+        default_branch?: string;
+        description?: string | null;
+        updated_at?: string;
+      }>;
+      const repos = raw
+        .filter((r) => typeof r.full_name === 'string')
+        .map((r) => ({
+          fullName: r.full_name!,
+          name: r.name || r.full_name!.split('/')[1] || 'repo',
+          private: Boolean(r.private),
+          defaultBranch: r.default_branch || 'main',
+          description: r.description || '',
+          updatedAt: r.updated_at || '',
+        }));
+      res.json({ ok: true, repos });
+    } catch (err) {
+      res.status(500).json({ error: sanitizeGitError(err) });
+    }
+  });
+
+  // 6. Real Git Pull / Clone into local Linux workspace using ephemeral OAuth header
+  app.post('/api/github/pull', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getOAuthSession(sid);
+    if (!session) {
+      res.status(401).json({
+        ok: false,
+        error: 'GitHub is not connected. Open Settings > GitHub to sign in first.',
+      });
+      return;
+    }
+
+    const requestedRepo = validateGitHubSlug(req.body?.repo || session.activeRepo?.repo);
+    if (!requestedRepo) {
+      res.status(400).json({
+        ok: false,
+        error: 'Valid GitHub repository slug (owner/repo) is required.',
+      });
+      return;
+    }
+    const requestedBranch = req.body?.branch ? validateGitBranch(req.body.branch) : null;
+    if (req.body?.branch && !requestedBranch) {
+      res.status(400).json({ ok: false, error: 'Invalid git branch name.' });
+      return;
+    }
+
+    try {
+      const repoName = requestedRepo.split('/')[1].replace(/[^A-Za-z0-9_.-]/g, '_');
+      const relDir = `repos/${repoName}`;
+      const absDir = safeResolvePath(relDir);
+      const gitUrl = `https://github.com/${requestedRepo}.git`;
+      const env = getGitHubAuthEnv(session.accessToken);
+
+      if (fs.existsSync(path.join(absDir, '.git'))) {
+        if (requestedBranch) {
+          await execFileAsync('git', ['fetch', 'origin', requestedBranch], {
+            cwd: absDir,
+            env,
+            timeout: 30000,
+            maxBuffer: 1024 * 1024,
+          });
+          await execFileAsync('git', ['checkout', requestedBranch], {
+            cwd: absDir,
+            env,
+            timeout: 15000,
+          }).catch(async () => {
+            await execFileAsync('git', ['checkout', '-b', requestedBranch, `origin/${requestedBranch}`], {
+              cwd: absDir,
+              env,
+              timeout: 15000,
+            });
+          });
+          await execFileAsync('git', ['pull', '--ff-only', 'origin', requestedBranch], {
+            cwd: absDir,
+            env,
+            timeout: 30000,
+            maxBuffer: 1024 * 1024,
+          });
+        } else {
+          await execFileAsync('git', ['pull', '--ff-only'], {
+            cwd: absDir,
+            env,
+            timeout: 30000,
+            maxBuffer: 1024 * 1024,
+          });
+        }
+      } else {
+        fs.rmSync(absDir, { recursive: true, force: true });
+        fs.mkdirSync(path.dirname(absDir), { recursive: true });
+        const cloneArgs = ['clone', '--depth', '50'];
+        if (requestedBranch) {
+          cloneArgs.push('--branch', requestedBranch);
+        }
+        cloneArgs.push(gitUrl, absDir);
+        await execFileAsync('git', cloneArgs, {
+          cwd: WORKSPACE_ROOT,
+          env,
+          timeout: 45000,
+          maxBuffer: 2 * 1024 * 1024,
+        });
+      }
+
+      const { stdout: branchOut } = await execFileAsync(
+        'git',
+        ['rev-parse', '--abbrev-ref', 'HEAD'],
+        { cwd: absDir, env, timeout: 5000 }
+      );
+      const activeBranch = branchOut.trim() || requestedBranch || 'main';
+      const activeRepo = {
+        repo: requestedRepo,
+        branch: activeBranch,
+        dir: relDir,
+        lastSyncedAt: new Date().toISOString(),
+      };
+      setSessionActiveRepo(sid, activeRepo);
+
+      res.json({
+        ok: true,
+        ...activeRepo,
+        files: walkWorkspaceFiles(),
+        summary: `Pulled ${requestedRepo} (${activeBranch}) into ${relDir}/ in the local Linux workspace.`,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: `Git pull failed: ${sanitizeGitError(err)}`,
+      });
+    }
+  });
+
+  // 7. Git Status for active linked repository
+  app.get('/api/github/status', async (req, res) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getOAuthSession(sid);
+    if (!session) {
+      res.status(401).json({ ok: false, error: 'GitHub is not connected.' });
+      return;
+    }
+
+    const relDir =
+      typeof req.query['dir'] === 'string' && req.query['dir'].trim()
+        ? req.query['dir'].trim()
+        : session.activeRepo?.dir;
+    if (!relDir) {
+      res.json({
+        ok: true,
+        connected: true,
+        repo: null,
+        branch: null,
+        dir: null,
+        clean: true,
+        changes: [],
+        summary: 'GitHub is connected, but no repository has been pulled into the workspace yet.',
+      });
+      return;
+    }
+
+    try {
+      const absDir = safeResolvePath(relDir);
+      if (!fs.existsSync(path.join(absDir, '.git'))) {
+        res.status(404).json({ ok: false, error: `No git repository found at ${relDir}.` });
+        return;
+      }
+      const { stdout: branchOut } = await execFileAsync(
+        'git',
+        ['rev-parse', '--abbrev-ref', 'HEAD'],
+        { cwd: absDir, timeout: 5000 }
+      );
+      const { stdout: statusOut } = await execFileAsync('git', ['status', '--porcelain'], {
+        cwd: absDir,
+        timeout: 5000,
+      });
+      const changes = statusOut
+        .split('\n')
+        .filter((line) => line.trim().length > 0)
+        .map((line) => ({
+          status: line.slice(0, 2).trim() || 'M',
+          path: line.slice(3).trim(),
+        }));
+      const branch = branchOut.trim() || session.activeRepo?.branch || 'main';
+      res.json({
+        ok: true,
+        connected: true,
+        repo: session.activeRepo?.repo ?? relDir,
+        branch,
+        dir: relDir,
+        clean: changes.length === 0,
+        changes,
+        summary:
+          changes.length === 0
+            ? `${session.activeRepo?.repo ?? relDir} (${branch}) has a clean working tree.`
+            : `${session.activeRepo?.repo ?? relDir} (${branch}) has ${changes.length} pending change(s).`,
+      });
+    } catch (err) {
+      res.status(400).json({ ok: false, error: sanitizeGitError(err) });
+    }
+  });
+
+  // 8. Stage, Commit & Push local Linux workspace edits back to GitHub
+  app.post('/api/github/push', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const session = getOAuthSession(sid);
+    if (!session) {
+      res.status(401).json({
+        ok: false,
+        error: 'GitHub is not connected. Open Settings > GitHub to sign in first.',
+      });
+      return;
+    }
+
+    const commitMsg = String(req.body?.message ?? '').trim().slice(0, 300);
+    if (!commitMsg) {
+      res.status(400).json({ ok: false, error: 'A commit message is required.' });
+      return;
+    }
+    const relDir =
+      typeof req.body?.dir === 'string' && req.body.dir.trim()
+        ? req.body.dir.trim()
+        : session.activeRepo?.dir;
+    if (!relDir) {
+      res.status(400).json({
+        ok: false,
+        error: 'No GitHub repository has been pulled into the workspace yet.',
+      });
+      return;
+    }
+
+    const requestedBranch = req.body?.branch ? validateGitBranch(req.body.branch) : null;
+    if (req.body?.branch && !requestedBranch) {
+      res.status(400).json({ ok: false, error: 'Invalid git branch name.' });
+      return;
+    }
+
+    try {
+      const absDir = safeResolvePath(relDir);
+      if (!fs.existsSync(path.join(absDir, '.git'))) {
+        res.status(404).json({ ok: false, error: `No git repository found at ${relDir}.` });
+        return;
+      }
+
+      const env = getGitHubAuthEnv(session.accessToken, {
+        GIT_AUTHOR_NAME: session.user.name || session.user.login,
+        GIT_AUTHOR_EMAIL: session.user.email,
+        GIT_COMMITTER_NAME: session.user.name || session.user.login,
+        GIT_COMMITTER_EMAIL: session.user.email,
+      });
+
+      const { stdout: branchOut } = await execFileAsync(
+        'git',
+        ['rev-parse', '--abbrev-ref', 'HEAD'],
+        { cwd: absDir, env, timeout: 5000 }
+      );
+      const targetBranch = requestedBranch || branchOut.trim() || session.activeRepo?.branch || 'main';
+
+      await execFileAsync('git', ['add', '-A'], { cwd: absDir, env, timeout: 10000 });
+      const { stdout: statusOut } = await execFileAsync('git', ['status', '--porcelain'], {
+        cwd: absDir,
+        env,
+        timeout: 5000,
+      });
+
+      let committed = false;
+      if (statusOut.trim().length > 0) {
+        await execFileAsync('git', ['commit', '-m', commitMsg], {
+          cwd: absDir,
+          env,
+          timeout: 15000,
+        });
+        committed = true;
+      }
+
+      await execFileAsync('git', ['push', 'origin', `HEAD:${targetBranch}`], {
+        cwd: absDir,
+        env,
+        timeout: 45000,
+        maxBuffer: 1024 * 1024,
+      });
+
+      const { stdout: hashOut } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], {
+        cwd: absDir,
+        env,
+        timeout: 5000,
+      });
+      const commitHash = hashOut.trim();
+      const repoLabel = session.activeRepo?.repo ?? relDir;
+      if (session.activeRepo) {
+        setSessionActiveRepo(sid, {
+          ...session.activeRepo,
+          branch: targetBranch,
+          lastSyncedAt: new Date().toISOString(),
+        });
+      }
+
+      res.json({
+        ok: true,
+        repo: repoLabel,
+        branch: targetBranch,
+        commitHash,
+        committed,
+        summary: committed
+          ? `Committed (${commitHash}) and pushed to ${repoLabel} (${targetBranch}).`
+          : `Pushed existing HEAD (${commitHash}) to ${repoLabel} (${targetBranch}).`,
+      });
+    } catch (err) {
+      res.status(400).json({
+        ok: false,
+        error: `Git push failed: ${sanitizeGitError(err)}`,
+      });
+    }
+  });
 
   // --- UOR-R4 API Harness Runtime & Trace Ring Buffer ---
   const serverStartedAt = Date.now();
@@ -959,10 +1531,15 @@ async function startServer() {
         return;
       }
 
-      const headers = {
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const oauthSession = getOAuthSession(sid);
+      const headers: Record<string, string> = {
         Accept: 'application/vnd.github+json',
         'User-Agent': 'UOR-R4-Sovereign-Studio/1.0',
       };
+      if (oauthSession?.accessToken) {
+        headers['Authorization'] = `Bearer ${oauthSession.accessToken}`;
+      }
       const metaResp = await fetch(`https://api.github.com/repos/${clean}`, {
         headers,
         signal: AbortSignal.timeout(8000),

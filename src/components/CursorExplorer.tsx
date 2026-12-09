@@ -4,15 +4,23 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
+  Download,
   FileCode2,
   FileText,
   Folder,
+  FolderInput,
   FolderOpen,
+  GitBranch,
+  Github,
   Plus,
+  RefreshCw,
   Search,
+  Upload,
+  X,
 } from 'lucide-react';
 import { WorkspaceFile } from '../engine/d11Runtime';
 import { CliffordFactEntry } from '../engine/reads';
+import { LocalFolderSyncMode } from '../engine/localFolderBridge';
 
 interface CursorExplorerProps {
   files: readonly WorkspaceFile[];
@@ -22,6 +30,19 @@ interface CursorExplorerProps {
   onSelectFile: (path: string) => void;
   onToggleAttachFile: (path: string) => void;
   onCreateFile: (path: string) => void;
+  localFolderName?: string | null;
+  localFolderMode?: LocalFolderSyncMode | null;
+  localImportNotice?: string | null;
+  onClearLocalImportNotice?: () => void;
+  onOpenLocalFolder?: () => void;
+  onUploadLocalFiles?: () => void;
+  onDownloadActiveFile?: () => void;
+  onRefreshLocalFolder?: () => void;
+  onDetachLocalFolder?: () => void;
+  githubRepoLabel?: string | null;
+  githubBranch?: string | null;
+  githubConnected?: boolean;
+  onOpenGitHubSettings?: () => void;
 }
 
 export function CursorExplorer({
@@ -32,6 +53,19 @@ export function CursorExplorer({
   onSelectFile,
   onToggleAttachFile,
   onCreateFile,
+  localFolderName,
+  localFolderMode,
+  localImportNotice,
+  onClearLocalImportNotice,
+  onOpenLocalFolder,
+  onUploadLocalFiles,
+  onDownloadActiveFile,
+  onRefreshLocalFolder,
+  onDetachLocalFolder,
+  githubRepoLabel,
+  githubBranch,
+  githubConnected,
+  onOpenGitHubSettings,
 }: CursorExplorerProps) {
   const [search, setSearch] = useState('');
   const [creating, setCreating] = useState(false);
@@ -82,15 +116,150 @@ export function CursorExplorer({
       {/* Explorer Header */}
       <div className="flex items-center justify-between border-b border-[#262932] px-3 py-2.5">
         <span className="text-xs font-semibold tracking-wide text-[#B4BAC6]">Explorer</span>
-        <button
-          type="button"
-          onClick={() => setCreating((v) => !v)}
-          aria-label="Create new workspace file"
-          className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] transition-colors hover:bg-[#222631] hover:text-white focus-visible:outline-2 focus-visible:outline-[#4F8BFF]"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex items-center gap-1">
+          {onOpenLocalFolder && (
+            <button
+              type="button"
+              onClick={onOpenLocalFolder}
+              data-testid="open-local-folder-btn"
+              title="Attach a folder from your PC into the workspace & Linux sandbox"
+              aria-label="Open local PC folder"
+              className="flex h-6 items-center gap-1 rounded border border-[#2A2E3A] bg-[#1A1D25] px-1.5 text-[10.5px] font-medium text-[#C8CDD8] transition-colors hover:border-[#4F8BFF]/60 hover:text-white cursor-pointer"
+            >
+              <FolderInput className="h-3 w-3 text-[#7AA8FF]" />
+              <span>PC Folder</span>
+            </button>
+          )}
+          {onUploadLocalFiles && (
+            <button
+              type="button"
+              onClick={onUploadLocalFiles}
+              data-testid="explorer-upload-files-btn"
+              title="Upload files from your PC (code, text, Markdown, CSV, JSON, PDF)"
+              aria-label="Upload files from PC"
+              className="flex h-6 w-6 items-center justify-center rounded border border-[#2A2E3A] bg-[#1A1D25] text-[#8B92A0] transition-colors hover:border-[#4F8BFF]/60 hover:text-white cursor-pointer"
+            >
+              <Upload className="h-3 w-3" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setCreating((v) => !v)}
+            aria-label="Create new workspace file"
+            className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] transition-colors hover:bg-[#222631] hover:text-white focus-visible:outline-2 focus-visible:outline-[#4F8BFF]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
+
+      {/* Mounted Local PC Folder / Linked GitHub Status Bar */}
+      {(localFolderName || localImportNotice || githubRepoLabel || onOpenGitHubSettings) && (
+        <div className="space-y-1.5 border-b border-[#22252F] bg-[#111319] px-2.5 py-2 text-[11px]">
+          {localFolderName && (
+            <div
+              data-testid="mounted-local-folder-bar"
+              className="flex items-center justify-between gap-1.5 rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-1 text-indigo-200"
+            >
+              <span className="flex min-w-0 items-center gap-1.5 truncate font-mono text-[10.5px]">
+                <FolderOpen className="h-3 w-3 shrink-0 text-indigo-400" />
+                <span
+                  className="truncate"
+                  title={
+                    localFolderMode === 'direct-disk'
+                      ? `Live disk sync: ${localFolderName}`
+                      : `Imported PC folder: ${localFolderName} (open in standalone tab for live disk write-back)`
+                  }
+                >
+                  {localFolderName}
+                </span>
+              </span>
+              <div className="flex shrink-0 items-center gap-0.5">
+                {localFolderMode === 'direct-disk' && onRefreshLocalFolder && (
+                  <button
+                    type="button"
+                    onClick={onRefreshLocalFolder}
+                    title="Re-read files from PC folder"
+                    className="rounded p-0.5 text-indigo-300 hover:bg-indigo-500/20 hover:text-white cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                  </button>
+                )}
+                {localFolderMode !== 'direct-disk' && onDownloadActiveFile && (
+                  <button
+                    type="button"
+                    onClick={onDownloadActiveFile}
+                    title="Download active file back to your PC"
+                    aria-label="Download active file to PC"
+                    className="rounded p-0.5 text-indigo-300 hover:bg-indigo-500/20 hover:text-white cursor-pointer"
+                  >
+                    <Download className="h-3 w-3" />
+                  </button>
+                )}
+                {onDetachLocalFolder && (
+                  <button
+                    type="button"
+                    onClick={onDetachLocalFolder}
+                    title="Disconnect local PC folder"
+                    aria-label="Disconnect local PC folder"
+                    className="rounded p-0.5 text-indigo-300 hover:bg-indigo-500/20 hover:text-white cursor-pointer"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {localImportNotice && (
+            <div
+              data-testid="local-import-notice"
+              className="flex items-start justify-between gap-1.5 rounded border border-[#283247] bg-[#151A26] px-2 py-1 text-[10.5px] leading-snug text-[#B8C4DA]"
+            >
+              <span className="min-w-0 flex-1">{localImportNotice}</span>
+              {onClearLocalImportNotice && (
+                <button
+                  type="button"
+                  onClick={onClearLocalImportNotice}
+                  aria-label="Dismiss notice"
+                  className="shrink-0 text-[#7A8499] hover:text-white cursor-pointer"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+
+          {onOpenGitHubSettings && (
+            <button
+              type="button"
+              onClick={onOpenGitHubSettings}
+              data-testid="explorer-github-btn"
+              className="flex w-full items-center justify-between gap-1.5 rounded border border-[#242834] bg-[#161922] px-2 py-1 text-left text-[10.5px] text-[#C5CBD8] transition-colors hover:border-[#3A4357] hover:text-white cursor-pointer"
+            >
+              <span className="flex min-w-0 items-center gap-1.5 truncate">
+                {githubRepoLabel ? (
+                  <GitBranch className="h-3 w-3 shrink-0 text-emerald-400" />
+                ) : (
+                  <Github className="h-3 w-3 shrink-0 text-[#8B92A0]" />
+                )}
+                <span className="truncate font-mono">
+                  {githubRepoLabel
+                    ? `${githubRepoLabel.split('/').pop()} · ${githubBranch || 'main'}`
+                    : githubConnected
+                      ? 'GitHub · Pull repo'
+                      : 'Connect GitHub'}
+                </span>
+              </span>
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  githubConnected ? 'bg-emerald-400' : 'bg-[#4B5263]'
+                }`}
+              />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Search Input */}
       <div className="border-b border-[#262932] px-2.5 py-2">

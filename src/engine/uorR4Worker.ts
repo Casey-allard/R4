@@ -284,6 +284,13 @@ let abortPrewarm = false;
 let prewarmPromise: Promise<void> | null = null;
 let convertAbortController: AbortController | null = null;
 
+function resolveKvCacheLen(ckpt: ConvertedUorR4Checkpoint): number {
+  const modelCap = ckpt.config.maxSeqLen > 0 ? ckpt.config.maxSeqLen : 4096;
+  // Keep large 36+ layer checkpoints (e.g. Gemma-4 E4B) memory-safe at 3072, smaller models at 4096
+  const safeMax = ckpt.config.numLayers >= 36 ? 3072 : 4096;
+  return Math.max(1024, Math.min(safeMax, modelCap));
+}
+
 function post(msg: Record<string, unknown>, transfer?: Transferable[]) {
   if (transfer && transfer.length > 0) {
     (self as unknown as Worker).postMessage(msg, transfer);
@@ -334,7 +341,7 @@ self.onmessage = async (event: MessageEvent) => {
       activeModel?.dispose();
       const ckpt = stored.checkpoint;
       activeCheckpoint = ckpt;
-      activeModel = new ConvertedUorR4Model(ckpt, 2048, { deferWasm: true });
+      activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
       sendStatus(true);
@@ -374,7 +381,7 @@ self.onmessage = async (event: MessageEvent) => {
 
       activeModel?.dispose();
       activeCheckpoint = ckpt;
-      activeModel = new ConvertedUorR4Model(ckpt, 2048, { deferWasm: true });
+      activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
 
@@ -451,7 +458,7 @@ self.onmessage = async (event: MessageEvent) => {
       });
 
       activeCheckpoint = ckpt;
-      activeModel = new ConvertedUorR4Model(ckpt, 2048, { deferWasm: true });
+      activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
 
@@ -510,7 +517,7 @@ self.onmessage = async (event: MessageEvent) => {
       activeModel?.dispose();
       const ckpt = deserializeUorR4Binary(bytes);
       activeCheckpoint = ckpt;
-      activeModel = new ConvertedUorR4Model(ckpt, 2048, { deferWasm: true });
+      activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
 
@@ -638,8 +645,8 @@ self.onmessage = async (event: MessageEvent) => {
         temperature,
         topK: 40,
         topP,
-        repetitionPenalty: 1.18,
-        frequencyPenalty: 0.22,
+        repetitionPenalty: 1.07,
+        frequencyPenalty: 0.03,
         useEpanechnikovSparsemax,
         preserve4DHopfFiber,
         useSpeculativeD11,

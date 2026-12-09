@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   Cpu,
   Download,
+  Github,
   Globe,
   Play,
   Plug,
@@ -30,8 +31,12 @@ import {
 } from '../engine/chatRuntimeLogic';
 import { ModelsView } from './ModelsView';
 import { ApiHarnessView } from './ApiHarnessView';
+import {
+  GitHubConnectionState,
+  GitHubSettingsPanel,
+} from './GitHubSettingsPanel';
 
-export type SettingsTab = 'general' | 'tools' | 'models' | 'api';
+export type SettingsTab = 'general' | 'tools' | 'models' | 'github' | 'api';
 
 interface SettingsModalProps {
   open: boolean;
@@ -89,6 +94,11 @@ interface SettingsModalProps {
   discoveringEndpointId: string | null;
   harnessTarget: HarnessTarget;
   onSelectEndpointModel: (target: HarnessTarget) => void;
+  // GitHub OAuth & Repo Sync tab
+  githubConnection: GitHubConnectionState;
+  onRefreshGitHubStatus: () => Promise<void>;
+  onPullGitHubRepo: (repo: string, branch?: string) => Promise<{ ok: boolean; message: string }>;
+  onPushGitHubRepo: (message: string, branch?: string) => Promise<{ ok: boolean; message: string }>;
 }
 
 const TOOL_CATEGORIES: ReadonlyArray<{ id: 'all' | AgentToolCategory; label: string }> = [
@@ -96,7 +106,7 @@ const TOOL_CATEGORIES: ReadonlyArray<{ id: 'all' | AgentToolCategory; label: str
   { id: 'workspace', label: 'Workspace' },
   { id: 'shell', label: 'Shell' },
   { id: 'planning', label: 'Planning' },
-  { id: 'open-web', label: 'Open Web' },
+  { id: 'open-web', label: 'GitHub & Web' },
   { id: 'studio', label: 'Studio' },
 ];
 
@@ -152,6 +162,10 @@ export function SettingsModal({
   discoveringEndpointId,
   harnessTarget,
   onSelectEndpointModel,
+  githubConnection,
+  onRefreshGitHubStatus,
+  onPullGitHubRepo,
+  onPushGitHubRepo,
 }: SettingsModalProps) {
   const [toolCategory, setToolCategory] = useState<'all' | AgentToolCategory>('all');
 
@@ -173,6 +187,7 @@ export function SettingsModal({
     { id: 'general', label: 'General', icon: SlidersHorizontal },
     { id: 'tools', label: 'Tools', icon: Wrench },
     { id: 'models', label: 'Models', icon: Cpu },
+    { id: 'github', label: 'GitHub', icon: Github },
     { id: 'api', label: 'API Harness', icon: Plug },
   ];
 
@@ -209,6 +224,7 @@ export function SettingsModal({
                 <button
                   key={item.id}
                   type="button"
+                  data-testid={`settings-tab-${item.id}`}
                   onClick={() => onChangeTab(item.id)}
                   className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium transition-colors ${
                     selected
@@ -226,6 +242,9 @@ export function SettingsModal({
                     <span className="font-mono text-[10px] tabular-nums text-[#6E778A]">
                       {enabledCount}/{AGENT_TOOL_REGISTRY.length}
                     </span>
+                  )}
+                  {item.id === 'github' && githubConnection.connected && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title="Connected" />
                   )}
                 </button>
               );
@@ -668,6 +687,15 @@ export function SettingsModal({
                 benchmarkResult={benchmarkResult}
                 radialReport={radialReport}
                 onRunBenchmark={onRunBenchmark}
+              />
+            )}
+
+            {activeTab === 'github' && (
+              <GitHubSettingsPanel
+                connection={githubConnection}
+                onRefreshStatus={onRefreshGitHubStatus}
+                onPullRepo={onPullGitHubRepo}
+                onPushRepo={onPushGitHubRepo}
               />
             )}
 

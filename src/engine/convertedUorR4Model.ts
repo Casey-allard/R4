@@ -237,6 +237,157 @@ export function hasRepeatingNgramLoop(
 }
 
 /**
+ * Pure sliding-window logit penalty helper.
+ * Keeps long replies fluent by limiting repetition penalty to the last `repWindow` (64)
+ * tokens and frequency penalty to the last `freqWindow` (96) tokens with a low cap (0.55),
+ * only penalizing tokens appearing 2+ times in the recent window and exempting stop/punctuation tokens.
+ */
+export function applyWindowedLogitPenalties(params: {
+  row: Float32Array;
+  recentTokens: readonly number[];
+  currentGenTokens: readonly number[];
+  extraAcceptedTokens?: readonly number[];
+  repetitionPenalty: number;
+  frequencyPenalty: number;
+  stopTokenIds?: ReadonlySet<number>;
+  exemptTokenIds?: ReadonlySet<number>;
+  repWindow?: number;
+  freqWindow?: number;
+}): void {
+  const {
+    row,
+    recentTokens,
+    currentGenTokens,
+    extraAcceptedTokens = [],
+    repetitionPenalty,
+    frequencyPenalty,
+    stopTokenIds,
+    exemptTokenIds,
+    repWindow = 64,
+    freqWindow = 96,
+  } = params;
+  const n = row.length;
+
+  // 1. Short-window multiplicative repetition penalty (last 64 tokens)
+  if (repetitionPenalty > 1.0 && (recentTokens.length > 0 || extraAcceptedTokens.length > 0)) {
+    const totalLen = recentTokens.length + extraAcceptedTokens.length;
+    const start = Math.max(0, totalLen - repWindow);
+    const seen = new Set<number>();
+    for (let i = start; i < totalLen; i++) {
+      const tid =
+        i < recentTokens.length
+          ? recentTokens[i]
+          : extraAcceptedTokens[i - recentTokens.length];
+      seen.add(tid);
+    }
+    for (const tid of seen) {
+      if (
+        tid >= 0 &&
+        tid < n &&
+        !stopTokenIds?.has(tid) &&
+        !exemptTokenIds?.has(tid)
+      ) {
+        const val = row[tid];
+        if (val > -1e8) {
+          row[tid] = val > 0 ? val / repetitionPenalty : val * repetitionPenalty;
+        }
+      }
+    }
+  }
+
+  // 2. Gentle sliding-window frequency penalty (last 96 generated tokens, capped at 0.55)
+  if (frequencyPenalty > 0 && (currentGenTokens.length > 0 || extraAcceptedTokens.length > 0)) {
+    const totalGen = currentGenTokens.length + extraAcceptedTokens.length;
+    const start = Math.max(0, totalGen - freqWindow);
+    const counts = new Map<number, number>();
+    for (let i = start; i < totalGen; i++) {
+      const tid =
+        i < currentGenTokens.length
+          ? currentGenTokens[i]
+          : extraAcceptedTokens[i - currentGenTokens.length];
+      counts.set(tid, (counts.get(tid) ?? 0) + 1);
+    }
+    for (const [tid, count] of counts) {
+      if (
+        count < 2 ||
+        tid < 0 ||
+        tid >= n ||
+        stopTokenIds?.has(tid) ||
+        exemptTokenIds?.has(tid)
+      ) {
+        continue;
+      }
+      const val = row[tid];
+      if (val > -1e8) {
+        row[tid] = val - Math.min(0.55, (count - 1) * frequencyPenalty);
+      }
+    }
+  }
+}
+
+export interface ChatBudgetTokenizer {
+  formatChatPrompt(messages: readonly ChatTurnMessage[]): string;
+  encode(text: string): number[];
+}
+
+/**
+ * Fit chat messages into `maxPromptTokens` WITHOUT ever slicing off the system prompt
+ * and tool definitions from the front. Drops oldest middle conversation turns first,
+ * then compacts older/active message text from the middle if still over budget.
+ */
+export function fitMessagesToCacheBudget(
+  tokenizer: ChatBudgetTokenizer,
+  messages: readonly ChatTurnMessage[],
+  maxPromptTokens: number
+): number[] {
+  const fullIds = tokenizer.encode(tokenizer.formatChatPrompt(messages));
+  if (fullIds.length <= maxPromptTokens) return fullIds;
+
+  const systemMsgs = messages.filter((m) => m.role === 'system');
+  const convoMsgs = messages.filter((m) => m.role !== 'system');
+
+  // Drop oldest middle turns while always retaining system messages + latest turn
+  if (convoMsgs.length > 1) {
+    let keepTail = convoMsgs.length - 1;
+    while (keepTail >= 1) {
+      const candidate = [...systemMsgs, ...convoMsgs.slice(convoMsgs.length - keepTail)];
+      const ids = tokenizer.encode(tokenizer.formatChatPrompt(candidate));
+      if (ids.length <= maxPromptTokens) return ids;
+      keepTail--;
+    }
+  }
+
+  // Still over budget even with [system..., latestMessage]: trim latest message body while pinning system prompt
+  const latest = convoMsgs[convoMsgs.length - 1];
+  if (latest) {
+    const baseMsgs = [...systemMsgs, { ...latest, content: '' }];
+    const baseIds = tokenizer.encode(tokenizer.formatChatPrompt(baseMsgs));
+    const roomForLatest = Math.max(32, maxPromptTokens - baseIds.length);
+    const latestTokens = tokenizer.encode(latest.content);
+    if (latestTokens.length > roomForLatest) {
+      // Keep the most relevant prefix & suffix of the latest user/tool turn
+      const ratio = roomForLatest / Math.max(1, latestTokens.length);
+      const maxChars = Math.max(64, Math.floor(latest.content.length * ratio * 0.92));
+      const trimmedLatest: ChatTurnMessage = {
+        ...latest,
+        content: latest.content.slice(0, maxChars),
+      };
+      const fitted = tokenizer.encode(tokenizer.formatChatPrompt([...systemMsgs, trimmedLatest]));
+      if (fitted.length <= maxPromptTokens) return fitted;
+      // Final hard safeguard: keep system prefix intact + tail of latest turn
+      const sysOnly =
+        systemMsgs.length > 0 ? tokenizer.encode(tokenizer.formatChatPrompt(systemMsgs)) : [];
+      const sysKeep = Math.min(sysOnly.length, Math.floor(maxPromptTokens * 0.65));
+      const tailKeep = Math.max(16, maxPromptTokens - sysKeep);
+      return [...fitted.slice(0, sysKeep), ...fitted.slice(fitted.length - tailKeep)];
+    }
+  }
+
+  // Fallback if system prompt alone exceeds maxPromptTokens: preserve its head
+  return fullIds.slice(0, maxPromptTokens);
+}
+
+/**
  * Deterministic unit S^3 Hopf quaternion [qa, qb, qc, qd] for 4D Hopf-MoE expert routing.
  * Exact parity with `compute_token_hopf_s3(idx)` in the Python/Rust GPU trainers:
  *   eta = 0.5 * pi * ((tok * 0.61803398875 + pos * 0.03125) % 1.0)
@@ -1407,7 +1558,88 @@ export class ConvertedUorR4Model {
   }
 
   /**
-   * Apply identical 256-token repetition penalty + current-turn frequency penalty to a logit row.
+   * High-throughput WebGPU batched prefill pass (`B <= MAX_SPEC_BATCH = 8`):
+   * Populates causal KV cache for `B` prompt tokens in a single VRAM weight read without running
+   * the LM head or GPU->CPU readback, giving a 6x-8x prefill & prewarm speedup.
+   */
+  private async prefillBatchAsync(
+    batchTokens: readonly number[],
+    startPos: number,
+    useEpanechnikovSparsemax: boolean,
+    preserve4DHopfFiber: boolean
+  ): Promise<number> {
+    if (!this.webgpu || batchTokens.length <= 1) {
+      let ops = 0;
+      for (let k = 0; k < batchTokens.length; k++) {
+        const step = this.webgpu
+          ? await this.forwardTokenAsync(
+              batchTokens[k],
+              startPos + k,
+              false,
+              useEpanechnikovSparsemax,
+              preserve4DHopfFiber
+            )
+          : this.forwardToken(
+              batchTokens[k],
+              startPos + k,
+              false,
+              useEpanechnikovSparsemax,
+              preserve4DHopfFiber
+            );
+        ops += step.popcountOps;
+      }
+      return ops;
+    }
+
+    const B = batchTokens.length;
+    const hiddenSize = this.config.hiddenSize;
+    const isGemma4 = this.config.architecture === 'gemma4';
+    const embedScale = this.config.embedScale ?? (isGemma4 ? Math.sqrt(hiddenSize) : 1);
+    const pleDim = this.config.hiddenSizePerLayerInput ?? 0;
+    const pleRowLen = this.config.numLayers * pleDim;
+    const pleInputScale = this.config.perLayerInputScale ?? (pleDim > 0 ? Math.sqrt(pleDim) : 1);
+
+    const { embBatch, pleBatch } = this.ensureBatchScratch();
+    const hopfQuats: (readonly [number, number, number, number])[] = [];
+
+    for (let k = 0; k < B; k++) {
+      const tok = batchTokens[k];
+      const safePos = Math.min(startPos + k, this.maxCacheLen - 1);
+      const embSlice = embBatch.subarray(k * hiddenSize, (k + 1) * hiddenSize);
+      lookupTernaryEmbeddingRow(this.checkpoint.embedTokens, tok, embSlice);
+      if (embedScale !== 1) {
+        for (let i = 0; i < hiddenSize; i++) embSlice[i] *= embedScale;
+      }
+      if (pleBatch && pleRowLen > 0 && this.checkpoint.embedTokensPerLayer) {
+        const pleSlice = pleBatch.subarray(k * pleRowLen, (k + 1) * pleRowLen);
+        lookupTernaryEmbeddingRow(this.checkpoint.embedTokensPerLayer, tok, pleSlice);
+        if (pleInputScale !== 1) {
+          for (let i = 0; i < pleRowLen; i++) pleSlice[i] *= pleInputScale;
+        }
+      }
+      this.hopfStack.step(tok & 4095, undefined, preserve4DHopfFiber && (safePos & 3) === 0);
+      const genSlot = 1 + ((tok ^ safePos) % 15);
+      this.cl06Frame = CL06.compose[CL06.generators[genSlot] * 64 + this.cl06Frame];
+      hopfQuats.push(computeHopfRouterQuat(tok, safePos));
+    }
+
+    const ops = await this.webgpu.forwardBatch(
+      embBatch,
+      B,
+      startPos,
+      useEpanechnikovSparsemax,
+      undefined,
+      pleBatch,
+      hopfQuats,
+      false
+    );
+    this.cachePos = Math.min(startPos + B, this.maxCacheLen);
+    return ops;
+  }
+
+  /**
+   * Apply gentle sliding-window repetition & frequency penalties so long answers remain fluent
+   * without suppressing common glue tokens/newlines into gibberish.
    * Shared by both standard decode and speculative D11 verification for 100% lossless parity.
    */
   private applyLogitPenalties(
@@ -1418,62 +1650,16 @@ export class ConvertedUorR4Model {
     repetitionPenalty: number,
     frequencyPenalty: number
   ): void {
-    const n = row.length;
-
-    // 1. Multiplicative repetition penalty across the last 256 conversation tokens
-    if (repetitionPenalty > 1.0 && (recentTokens.length > 0 || extraAcceptedTokens.length > 0)) {
-      const totalLen = recentTokens.length + extraAcceptedTokens.length;
-      const start = Math.max(0, totalLen - 256);
-      const seen = new Set<number>();
-      for (let i = start; i < totalLen; i++) {
-        const tid =
-          i < recentTokens.length
-            ? recentTokens[i]
-            : extraAcceptedTokens[i - recentTokens.length];
-        seen.add(tid);
-      }
-      for (const tid of seen) {
-        if (
-          tid >= 0 &&
-          tid < n &&
-          !this.tokenizer.stopTokenIds.has(tid) &&
-          !this.tokenizer.punctuationTokenIds.has(tid)
-        ) {
-          const val = row[tid];
-          if (val > -1e8) {
-            row[tid] = val > 0 ? val / repetitionPenalty : val * repetitionPenalty;
-          }
-        }
-      }
-    }
-
-    // 2. Additive frequency penalty proportional to occurrence count in the current reply
-    if (frequencyPenalty > 0 && (currentGenTokens.length > 0 || extraAcceptedTokens.length > 0)) {
-      const counts = new Map<number, number>();
-      for (let i = 0; i < currentGenTokens.length; i++) {
-        const tid = currentGenTokens[i];
-        counts.set(tid, (counts.get(tid) ?? 0) + 1);
-      }
-      for (let i = 0; i < extraAcceptedTokens.length; i++) {
-        const tid = extraAcceptedTokens[i];
-        counts.set(tid, (counts.get(tid) ?? 0) + 1);
-      }
-      for (const [tid, count] of counts) {
-        if (tid >= 0 && tid < n && !this.tokenizer.stopTokenIds.has(tid)) {
-          const val = row[tid];
-          if (val > -1e8) {
-            if (this.tokenizer.punctuationTokenIds.has(tid)) {
-              // Exempt normal punctuation from harsh penalties so '.', '!', '?' never lose to EOS
-              if (count > 12) {
-                row[tid] = val - Math.min(0.4, (count - 12) * 0.02);
-              }
-            } else {
-              row[tid] = val - Math.min(2.8, count * frequencyPenalty);
-            }
-          }
-        }
-      }
-    }
+    applyWindowedLogitPenalties({
+      row,
+      recentTokens,
+      currentGenTokens,
+      extraAcceptedTokens,
+      repetitionPenalty,
+      frequencyPenalty,
+      stopTokenIds: this.tokenizer.stopTokenIds,
+      exemptTokenIds: this.tokenizer.punctuationTokenIds,
+    });
   }
 
   /**
@@ -1630,19 +1816,19 @@ export class ConvertedUorR4Model {
     const temperature = options.temperature ?? 0.45;
     const topK = options.topK ?? 40;
     const topP = options.topP ?? 0.9;
-    const repetitionPenalty = options.repetitionPenalty ?? 1.18;
-    const frequencyPenalty = options.frequencyPenalty ?? 0.22;
+    const repetitionPenalty = options.repetitionPenalty ?? 1.07;
+    const frequencyPenalty = options.frequencyPenalty ?? 0.03;
     const useSparsemax = options.useEpanechnikovSparsemax ?? true;
     const preserve4D = options.preserve4DHopfFiber ?? true;
     const useSpeculative = options.useSpeculativeD11 ?? false;
     const draftLen = Math.max(1, Math.min(MAX_SPEC_BATCH - 1, options.speculativeDraftLen ?? 5));
 
-    const promptText = this.tokenizer.formatChatPrompt(messages);
-    let promptIds = this.tokenizer.encode(promptText);
-    const maxPrompt = Math.max(32, this.maxCacheLen - maxNewTokens - 4);
-    if (promptIds.length > maxPrompt) {
-      promptIds = promptIds.slice(promptIds.length - maxPrompt);
-    }
+    const reservedOutput = Math.min(
+      maxNewTokens,
+      Math.max(256, Math.floor(this.maxCacheLen * 0.55))
+    );
+    const maxPrompt = Math.max(256, this.maxCacheLen - reservedOutput - 4);
+    const promptIds = fitMessagesToCacheBudget(this.tokenizer, messages, maxPrompt);
 
     // Reuse KV-cache across matching conversation prefix (avoids re-prefilling system prompt + prior turns!)
     const commonPrefix = this.computeReusablePrefix(promptIds, useSparsemax);
@@ -1957,28 +2143,44 @@ export class ConvertedUorR4Model {
     this.lastUseSparsemax = useSparsemax;
 
     const t0 = performance.now();
-    const stride = this.webgpu ? 6 : 3;
     let aborted = false;
 
-    for (let i = commonPrefix; i < prefixIds.length; i++) {
-      if (options.shouldAbort?.()) {
-        aborted = true;
-        break;
-      }
-      if (this.webgpu) {
-        await this.forwardTokenAsync(prefixIds[i], i, false, useSparsemax, preserve4D);
-      } else {
-        this.forwardToken(prefixIds[i], i, false, useSparsemax, preserve4D);
-      }
-      this.cachedTokenIds.push(prefixIds[i]);
-
-      const doneCount = i - commonPrefix + 1;
-      if (doneCount === 1 || doneCount % stride === 0 || i === prefixIds.length - 1) {
-        if (this.webgpu) {
-          await this.webgpu.syncQueue();
+    if (this.webgpu) {
+      let i = commonPrefix;
+      let batchesSinceYield = 0;
+      while (i < prefixIds.length) {
+        if (options.shouldAbort?.()) {
+          aborted = true;
+          break;
         }
-        options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
-        await yieldToLoop();
+        const chunkEnd = Math.min(prefixIds.length, i + MAX_SPEC_BATCH);
+        const chunk = prefixIds.slice(i, chunkEnd);
+        await this.prefillBatchAsync(chunk, i, useSparsemax, preserve4D);
+        for (const id of chunk) this.cachedTokenIds.push(id);
+        i = chunkEnd;
+        batchesSinceYield++;
+        if (batchesSinceYield >= 2 || i >= prefixIds.length) {
+          batchesSinceYield = 0;
+          await this.webgpu.syncQueue();
+          options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
+          await yieldToLoop();
+        }
+      }
+    } else {
+      const stride = 6;
+      for (let i = commonPrefix; i < prefixIds.length; i++) {
+        if (options.shouldAbort?.()) {
+          aborted = true;
+          break;
+        }
+        this.forwardToken(prefixIds[i], i, false, useSparsemax, preserve4D);
+        this.cachedTokenIds.push(prefixIds[i]);
+
+        const doneCount = i - commonPrefix + 1;
+        if (doneCount === 1 || doneCount % stride === 0 || i === prefixIds.length - 1) {
+          options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
+          await yieldToLoop();
+        }
       }
     }
 
@@ -2004,20 +2206,20 @@ export class ConvertedUorR4Model {
     const temperature = options.temperature ?? 0.45;
     const topK = options.topK ?? 40;
     const topP = options.topP ?? 0.9;
-    const repetitionPenalty = options.repetitionPenalty ?? 1.18;
-    const frequencyPenalty = options.frequencyPenalty ?? 0.22;
+    const repetitionPenalty = options.repetitionPenalty ?? 1.07;
+    const frequencyPenalty = options.frequencyPenalty ?? 0.03;
     const useSparsemax = options.useEpanechnikovSparsemax ?? true;
     const preserve4D = options.preserve4DHopfFiber ?? true;
     // Default ON for WebGPU where reading 1.58-bit weights ONCE across K+1 tokens gives a pure 3x-6x speedup!
     const useSpeculative = options.useSpeculativeD11 ?? Boolean(this.webgpu);
     const draftLen = Math.max(1, Math.min(MAX_SPEC_BATCH - 1, options.speculativeDraftLen ?? 5));
 
-    const promptText = this.tokenizer.formatChatPrompt(messages);
-    let promptIds = this.tokenizer.encode(promptText);
-    const maxPrompt = Math.max(32, this.maxCacheLen - Math.min(maxNewTokens, this.maxCacheLen - 64) - 4);
-    if (promptIds.length > maxPrompt) {
-      promptIds = promptIds.slice(promptIds.length - maxPrompt);
-    }
+    const reservedOutput = Math.min(
+      maxNewTokens,
+      Math.max(256, Math.floor(this.maxCacheLen * 0.55))
+    );
+    const maxPrompt = Math.max(256, this.maxCacheLen - reservedOutput - 4);
+    const promptIds = fitMessagesToCacheBudget(this.tokenizer, messages, maxPrompt);
 
     const commonPrefix = this.computeReusablePrefix(promptIds, useSparsemax);
     if (commonPrefix === 0) {
@@ -2032,31 +2234,70 @@ export class ConvertedUorR4Model {
     const prefillToCompute = promptIds.length - commonPrefix;
     let stoppedReason: 'eos' | 'length' | 'loop' | 'abort' = 'length';
 
-    // 1. Chunked non-freezing prefill:
-    // Periodically drain small GPU batches via syncQueue() + macrotask yield so cold
-    // shader compilation & long first-turn prefills NEVER freeze the browser compositor!
-    const prefillYieldStride = this.webgpu ? 8 : 4;
-    for (let i = commonPrefix; i < promptIds.length; i++) {
-      if (options.shouldAbort?.()) {
-        stoppedReason = 'abort';
-        break;
-      }
-      const isLast = i === promptIds.length - 1;
-      const doneCount = i - commonPrefix + 1;
-      const step = this.webgpu
-        ? await this.forwardTokenAsync(promptIds[i], i, isLast, useSparsemax, preserve4D)
-        : this.forwardToken(promptIds[i], i, isLast, useSparsemax, preserve4D);
-      totalPopcountOps += step.popcountOps;
-      this.cachedTokenIds.push(promptIds[i]);
+    // 1. High-throughput non-freezing prefill:
+    // On WebGPU, batch all non-final prompt tokens in chunks of MAX_SPEC_BATCH (8) with a single
+    // weight load and zero LM head, then compute only the final prompt token's logits (6x-8x faster!).
+    if (this.webgpu) {
+      const lastIdx = promptIds.length - 1;
+      let i = commonPrefix;
+      let batchesSinceYield = 0;
 
-      const shouldYield =
-        isLast || doneCount === 1 || doneCount % prefillYieldStride === 0;
-      if (shouldYield) {
-        if (this.webgpu && !isLast) {
-          await this.webgpu.syncQueue();
+      while (i < lastIdx) {
+        if (options.shouldAbort?.()) {
+          stoppedReason = 'abort';
+          break;
         }
-        options.onPrefillProgress?.(doneCount, prefillToCompute, commonPrefix);
-        await yieldToLoop();
+        const chunkEnd = Math.min(lastIdx, i + MAX_SPEC_BATCH);
+        const chunk = promptIds.slice(i, chunkEnd);
+        totalPopcountOps += await this.prefillBatchAsync(chunk, i, useSparsemax, preserve4D);
+        for (const id of chunk) this.cachedTokenIds.push(id);
+        i = chunkEnd;
+        batchesSinceYield++;
+        const doneCount = i - commonPrefix;
+        if (batchesSinceYield >= 2 || doneCount <= MAX_SPEC_BATCH) {
+          batchesSinceYield = 0;
+          await this.webgpu.syncQueue();
+          options.onPrefillProgress?.(doneCount, prefillToCompute, commonPrefix);
+          await yieldToLoop();
+        }
+      }
+
+      if (stoppedReason !== 'abort' && i <= lastIdx) {
+        if (options.shouldAbort?.()) {
+          stoppedReason = 'abort';
+        } else {
+          const step = await this.forwardTokenAsync(
+            promptIds[lastIdx],
+            lastIdx,
+            true,
+            useSparsemax,
+            preserve4D
+          );
+          totalPopcountOps += step.popcountOps;
+          this.cachedTokenIds.push(promptIds[lastIdx]);
+          options.onPrefillProgress?.(prefillToCompute, prefillToCompute, commonPrefix);
+          await yieldToLoop();
+        }
+      }
+    } else {
+      const prefillYieldStride = 6;
+      for (let i = commonPrefix; i < promptIds.length; i++) {
+        if (options.shouldAbort?.()) {
+          stoppedReason = 'abort';
+          break;
+        }
+        const isLast = i === promptIds.length - 1;
+        const doneCount = i - commonPrefix + 1;
+        const step = this.forwardToken(promptIds[i], i, isLast, useSparsemax, preserve4D);
+        totalPopcountOps += step.popcountOps;
+        this.cachedTokenIds.push(promptIds[i]);
+
+        const shouldYield =
+          isLast || doneCount === 1 || doneCount % prefillYieldStride === 0;
+        if (shouldYield) {
+          options.onPrefillProgress?.(doneCount, prefillToCompute, commonPrefix);
+          await yieldToLoop();
+        }
       }
     }
 

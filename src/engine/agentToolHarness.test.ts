@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {
   AGENT_TOOL_REGISTRY,
   applyWorkspaceReplace,
+  buildConvertedAgentSystemPrompt,
   buildOpenAiToolSchemas,
+  extractImplicitShellToolCalls,
   getDefaultEnabledTools,
   grepWorkspaceFiles,
   normalizeTaskSteps,
@@ -11,8 +13,8 @@ import {
   parseOpenAiToolCalls,
 } from './agentToolHarness.ts';
 
-test('AGENT_TOOL_REGISTRY exposes all 13 non-Google Antigravity tools', () => {
-  assert.equal(AGENT_TOOL_REGISTRY.length, 13);
+test('AGENT_TOOL_REGISTRY exposes all 16 non-Google Antigravity & GitHub tools', () => {
+  assert.equal(AGENT_TOOL_REGISTRY.length, 16);
   const names = new Set<string>(AGENT_TOOL_REGISTRY.map((t) => t.name));
   for (const required of [
     'workspace_list',
@@ -27,6 +29,9 @@ test('AGENT_TOOL_REGISTRY exposes all 13 non-Google Antigravity tools', () => {
     'web_search',
     'github_fetch',
     'github_clone',
+    'github_pull',
+    'github_status',
+    'github_push',
     'studio_view',
   ]) {
     assert.ok(names.has(required), `missing tool ${required}`);
@@ -111,4 +116,88 @@ test('normalizeTaskSteps sanitizes steps and status enums', () => {
     { title: 'Inspect files', status: 'done' },
     { title: 'Run tests', status: 'pending' },
   ]);
+});
+
+test('parseAgentToolCalls parses DeepSeek native and Gemma-4 compact tool call formats', () => {
+  const deepseekOut =
+    '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>github_pull\n```json\n{"repo":"alice/demo","branch":"main"}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>';
+  const dsParsed = parseAgentToolCalls(deepseekOut);
+  assert.equal(dsParsed.calls.length, 1);
+  assert.equal(dsParsed.calls[0].name, 'github_pull');
+  assert.equal(dsParsed.calls[0].arguments.repo, 'alice/demo');
+  assert.equal(dsParsed.cleanText, '');
+
+  const gemmaOut = 'Checking git status now.\n<|call:github_status{}|>';
+  const gParsed = parseAgentToolCalls(gemmaOut);
+  assert.equal(gParsed.calls.length, 1);
+  assert.equal(gParsed.calls[0].name, 'github_status');
+  assert.equal(gParsed.cleanText, 'Checking git status now.');
+});
+
+test('parseAgentToolCalls handles nested OpenAI JSON, stringified arguments, and direct function calls', () => {
+  const nested = '<tool_call>{"function":{"name":"workspace_read","arguments":"{\\"path\\":\\"uploads/roadmap.md\\"}"}}</tool_call>';
+  const nestedParsed = parseAgentToolCalls(nested);
+  assert.equal(nestedParsed.calls.length, 1);
+  assert.equal(nestedParsed.calls[0].name, 'workspace_read');
+  assert.equal(nestedParsed.calls[0].arguments.path, 'uploads/roadmap.md');
+
+  const direct = 'Let me check that file:\nworkspace_read(path="uploads/roadmap.md")';
+  const directParsed = parseAgentToolCalls(direct);
+  assert.equal(directParsed.calls.length, 1);
+  assert.equal(directParsed.calls[0].name, 'workspace_read');
+  assert.equal(directParsed.calls[0].arguments.path, 'uploads/roadmap.md');
+
+  const positional = '```python\nlinux_exec("ls -la")\n```';
+  const posParsed = parseAgentToolCalls(positional);
+  assert.equal(posParsed.calls.length, 1);
+  assert.equal(posParsed.calls[0].name, 'linux_exec');
+  assert.equal(posParsed.calls[0].arguments.command, 'ls -la');
+});
+
+test('extractImplicitShellToolCalls turns fenced open/cat/ls blocks into live workspace_read and linux_exec calls', () => {
+  const paths = ['README.md', 'uploads/roadmap.md', 'src/index.ts'];
+
+  const openReply = 'Sure, let me open the file:\n```bash\nopen roadmap.md\n```';
+  const openCalls = extractImplicitShellToolCalls(openReply, 'Please review my attached file', paths);
+  assert.equal(openCalls.length, 1);
+  assert.equal(openCalls[0].name, 'workspace_read');
+  assert.equal(openCalls[0].arguments.path, 'uploads/roadmap.md');
+
+  const catReply = '```sh\ncat ./uploads/roadmap.md\n```';
+  const catCalls = extractImplicitShellToolCalls(catReply, 'Inspect roadmap.md', paths);
+  assert.equal(catCalls.length, 1);
+  assert.equal(catCalls[0].name, 'workspace_read');
+  assert.equal(catCalls[0].arguments.path, 'uploads/roadmap.md');
+
+  const lsReply = '```bash\n$ ls -la\n```';
+  const lsCalls = extractImplicitShellToolCalls(lsReply, 'Check what files are in the linux workspace', paths);
+  assert.equal(lsCalls.length, 1);
+  assert.equal(lsCalls[0].name, 'linux_exec');
+  assert.equal(lsCalls[0].arguments.command, 'ls -la');
+
+  // Tutorial questions must NOT auto-execute
+  const tutorialCalls = extractImplicitShellToolCalls(
+    '```bash\ncat roadmap.md\n```',
+    'How do I write a bash command to view a file?',
+    paths
+  );
+  assert.equal(tutorialCalls.length, 0);
+});
+
+test('buildConvertedAgentSystemPrompt advertises live tool access, workspace files, and GitHub/PC folder context', () => {
+  const prompt = buildConvertedAgentSystemPrompt({
+    modelId: 'gemma4-e4b-uor-r4-step2000',
+    backend: 'webgpu-popcnt',
+    mode: 'agent',
+    allowOnlineTools: false,
+    filePaths: ['README.md', 'src/index.ts'],
+    activeGithubRepo: 'alice/demo',
+    localFolderName: 'my-local-project',
+  });
+  assert.ok(prompt.includes('never say you lack tools'));
+  assert.ok(prompt.includes('github_pull'));
+  assert.ok(prompt.includes('github_push'));
+  assert.ok(prompt.includes('alice/demo'));
+  assert.ok(prompt.includes('my-local-project'));
+  assert.ok(prompt.includes('README.md'));
 });

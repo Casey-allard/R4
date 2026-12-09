@@ -12,8 +12,10 @@ import {
   Copy,
   FileCode2,
   FileText,
+  FolderInput,
   Globe,
   Loader2,
+  Paperclip,
   Pencil,
   RotateCcw,
   Search,
@@ -21,6 +23,7 @@ import {
   SlidersHorizontal,
   Square,
   Terminal,
+  Upload,
   WifiOff,
   Wrench,
   X,
@@ -126,6 +129,11 @@ interface CursorChatPanelProps {
   onResolveApproval: (approved: boolean) => void;
   onOpenArtifactByName: (name: string) => void;
   onOpenFile: (path: string) => void;
+  onUploadFilesFromChat?: () => void;
+  onDropFilesToChat?: (files: FileList) => void;
+  onOpenLocalFolder?: () => void;
+  localImportNotice?: string | null;
+  onClearLocalImportNotice?: () => void;
 }
 
 const STARTER_PROMPTS = [
@@ -445,9 +453,15 @@ export function CursorChatPanel({
   onResolveApproval,
   onOpenArtifactByName,
   onOpenFile,
+  onUploadFilesFromChat,
+  onDropFilesToChat,
+  onOpenLocalFolder,
+  localImportNotice,
+  onClearLocalImportNotice,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [showContextPicker, setShowContextPicker] = useState(false);
   const [showModelPopover, setShowModelPopover] = useState(false);
   const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
@@ -481,6 +495,17 @@ export function CursorChatPanel({
 
   const lastMsg = messages[messages.length - 1];
   const scrollTrigger = `${messages.length}:${lastMsg?.content.length ?? 0}:${lastMsg?.thoughtText?.length ?? 0}:${lastMsg?.toolCalls?.length ?? 0}`;
+
+  const [stickyPlanOpen, setStickyPlanOpen] = useState(false);
+  const latestTaskSteps = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role === 'assistant' && m.taskSteps && m.taskSteps.length > 0) {
+        return m.taskSteps;
+      }
+    }
+    return [];
+  }, [messages]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -760,6 +785,63 @@ export function CursorChatPanel({
               className="h-full bg-[#4F8BFF] transition-all duration-200"
               style={{ width: `${Math.max(4, convertProgress?.percent ?? 5)}%` }}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Sticky Antigravity Agent Task Progress Bar */}
+      {latestTaskSteps.length > 0 && (
+        <div
+          data-testid="sticky-task-bar"
+          className="shrink-0 border-b border-[#1E2330] bg-[#0E1118]/92 px-4 py-2 backdrop-blur-md"
+        >
+          <div className={isCenter ? 'mx-auto w-full max-w-[740px]' : ''}>
+            <button
+              type="button"
+              onClick={() => setStickyPlanOpen((v) => !v)}
+              className="flex w-full items-center justify-between gap-2 text-left text-xs text-[#D5DCE9] hover:text-white cursor-pointer"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                {stickyPlanOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#7A8499]" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#7A8499]" />
+                )}
+                <span className="font-medium text-white">Task Progress</span>
+                <span className="truncate text-[#949CAE]">
+                  {latestTaskSteps.find((s) => s.status === 'in_progress')?.title ??
+                    latestTaskSteps[latestTaskSteps.length - 1]?.title}
+                </span>
+              </span>
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[#7AA8FF]">
+                {latestTaskSteps.filter((s) => s.status === 'done').length}/{latestTaskSteps.length}
+              </span>
+            </button>
+            {stickyPlanOpen && (
+              <div className="mt-2 space-y-1 border-t border-[#1D2230] pt-2">
+                {latestTaskSteps.map((step, idx) => (
+                  <div
+                    key={`${step.title}-${idx}`}
+                    className="flex items-center gap-2 text-[11.5px] text-[#C8CFDE]"
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        step.status === 'done'
+                          ? 'bg-emerald-400'
+                          : step.status === 'in_progress'
+                            ? 'bg-[#4F8BFF] animate-pulse'
+                            : step.status === 'failed'
+                              ? 'bg-rose-400'
+                              : 'bg-[#4B5263]'
+                      }`}
+                    />
+                    <span className={step.status === 'done' ? 'text-[#848C9E] line-through' : ''}>
+                      {step.title}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1068,9 +1150,15 @@ export function CursorChatPanel({
                                           ? String(tc.args.path ?? '')
                                           : tc.name === 'web_search'
                                             ? String(tc.args.query ?? '')
-                                            : tc.name === 'github_fetch' || tc.name === 'github_clone'
-                                              ? String(tc.args.repo ?? '')
-                                              : JSON.stringify(tc.args).slice(0, 60);
+                                            : tc.name === 'github_fetch' ||
+                                                tc.name === 'github_clone' ||
+                                                tc.name === 'github_pull'
+                                              ? String(tc.args.repo ?? 'active repo')
+                                              : tc.name === 'github_push'
+                                                ? String(tc.args.message ?? '')
+                                                : tc.name === 'github_status'
+                                                  ? String(tc.args.dir ?? 'active repo')
+                                                  : JSON.stringify(tc.args).slice(0, 60);
                           const actionTitle =
                             tc.name === 'linux_exec'
                               ? 'Ran command'
@@ -1096,9 +1184,15 @@ export function CursorChatPanel({
                                                   ? 'Inspected GitHub'
                                                   : tc.name === 'github_clone'
                                                     ? 'Cloned GitHub'
-                                                    : tc.name === 'studio_view'
-                                                      ? 'Switched view'
-                                                      : tc.name;
+                                                    : tc.name === 'github_pull'
+                                                      ? 'Pulled GitHub repo'
+                                                      : tc.name === 'github_status'
+                                                        ? 'Checked git status'
+                                                        : tc.name === 'github_push'
+                                                          ? 'Pushed to GitHub'
+                                                          : tc.name === 'studio_view'
+                                                            ? 'Switched view'
+                                                            : tc.name;
 
                           const isFileTool =
                             (tc.name === 'workspace_read' ||
@@ -1336,6 +1430,26 @@ export function CursorChatPanel({
             </div>
           )}
 
+          {/* Local Import / File Upload Notice */}
+          {localImportNotice && (
+            <div
+              data-testid="chat-import-notice"
+              className="mb-1.5 flex items-center justify-between gap-2 rounded-lg border border-[#27334B] bg-[#121827] px-3 py-1.5 text-[11px] text-[#B8C7E2]"
+            >
+              <span className="truncate">{localImportNotice}</span>
+              {onClearLocalImportNotice && (
+                <button
+                  type="button"
+                  onClick={onClearLocalImportNotice}
+                  aria-label="Dismiss import notice"
+                  className="shrink-0 text-[#7A8499] hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Attached File Chips (only shown when files are attached) */}
           {attachedPaths.length > 0 && (
             <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
@@ -1356,30 +1470,62 @@ export function CursorChatPanel({
 
           {/* File Context Picker */}
           {showContextPicker && (
-            <div className="mb-2 max-h-40 overflow-y-auto rounded-lg border border-[#242936] bg-[#11141D] p-1.5 shadow-xl">
-              {files.map((f) => {
-                const selected = attachedPaths.includes(f.path);
-                return (
-                  <button
-                    key={f.path}
-                    type="button"
-                    onClick={() => onToggleAttachFile(f.path)}
-                    className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left font-mono text-[11px] transition-colors ${
-                      selected
-                        ? 'bg-[#1D273B] text-white'
-                        : 'text-[#B4BAC6] hover:bg-[#181C26] hover:text-white'
-                    }`}
-                  >
-                    <span className="flex min-w-0 items-center gap-1.5 truncate">
-                      <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#6B8FD4]" />
-                      <span className="truncate">{f.path}</span>
-                    </span>
-                    {f.path === activeFilePath && (
-                      <span className="ml-2 shrink-0 text-[10px] text-[#7AA8FF]">active</span>
-                    )}
-                  </button>
-                );
-              })}
+            <div className="mb-2 overflow-hidden rounded-lg border border-[#242936] bg-[#11141D] shadow-xl">
+              <div className="max-h-40 overflow-y-auto p-1.5">
+                {files.map((f) => {
+                  const selected = attachedPaths.includes(f.path);
+                  return (
+                    <button
+                      key={f.path}
+                      type="button"
+                      onClick={() => onToggleAttachFile(f.path)}
+                      className={`flex w-full items-center justify-between rounded px-2 py-1.5 text-left font-mono text-[11px] transition-colors ${
+                        selected
+                          ? 'bg-[#1D273B] text-white'
+                          : 'text-[#B4BAC6] hover:bg-[#181C26] hover:text-white'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-1.5 truncate">
+                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#6B8FD4]" />
+                        <span className="truncate">{f.path}</span>
+                      </span>
+                      {f.path === activeFilePath && (
+                        <span className="ml-2 shrink-0 text-[10px] text-[#7AA8FF]">active</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              {(onUploadFilesFromChat || onOpenLocalFolder) && (
+                <div className="flex items-center gap-1.5 border-t border-[#1E2330] bg-[#0D1017] p-1.5 text-[11px]">
+                  {onUploadFilesFromChat && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowContextPicker(false);
+                        onUploadFilesFromChat();
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded bg-[#151A27] px-2 py-1 text-[#A9C2F5] transition-colors hover:bg-[#1C2436] hover:text-white cursor-pointer"
+                    >
+                      <Upload className="h-3 w-3" />
+                      <span>Upload PC Files</span>
+                    </button>
+                  )}
+                  {onOpenLocalFolder && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowContextPicker(false);
+                        onOpenLocalFolder();
+                      }}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded bg-[#151A27] px-2 py-1 text-[#A9C2F5] transition-colors hover:bg-[#1C2436] hover:text-white cursor-pointer"
+                    >
+                      <FolderInput className="h-3 w-3" />
+                      <span>Attach PC Folder</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -1544,10 +1690,26 @@ export function CursorChatPanel({
             </div>
           )}
 
-          {/* Composer Input Card */}
+          {/* Composer Input Card (supports drag-and-drop local files) */}
           <form
             onSubmit={handleSubmit}
-            className="rounded-xl border border-[#252B39] bg-[#11141D]/95 backdrop-blur-md transition-colors focus-within:border-[#4F8BFF]"
+            onDragOver={(e) => {
+              if (!onDropFilesToChat) return;
+              e.preventDefault();
+              setIsDraggingFiles(true);
+            }}
+            onDragLeave={() => setIsDraggingFiles(false)}
+            onDrop={(e) => {
+              if (!onDropFilesToChat) return;
+              e.preventDefault();
+              setIsDraggingFiles(false);
+              if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+                onDropFilesToChat(e.dataTransfer.files);
+              }
+            }}
+            className={`rounded-xl border bg-[#11141D]/95 backdrop-blur-md transition-colors focus-within:border-[#4F8BFF] ${
+              isDraggingFiles ? 'border-[#4F8BFF] ring-1 ring-[#4F8BFF]/50' : 'border-[#252B39]'
+            }`}
           >
             <textarea
               ref={textareaRef}
@@ -1562,7 +1724,11 @@ export function CursorChatPanel({
               onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? input.length)}
               onKeyDown={handleKeyDown}
               rows={2}
-              placeholder="Ask anything, type @file for context, / for commands, or ↑ for history…"
+              placeholder={
+                isDraggingFiles
+                  ? 'Drop files here to attach and ingest into chat…'
+                  : 'Ask anything, drop files, type @file for context, / for commands…'
+              }
               aria-label="Agent chat prompt"
               className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#687082] focus:outline-none"
             />
@@ -1587,7 +1753,7 @@ export function CursorChatPanel({
                     setShowContextPicker((v) => !v);
                     setShowModelPopover(false);
                   }}
-                  title="Attach workspace files as context"
+                  title="Attach workspace files or local folder as context"
                   className={`flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px] whitespace-nowrap transition-colors ${
                     showContextPicker || attachedPaths.length > 0
                       ? 'bg-[#192235] text-[#93B8FF]'
@@ -1597,6 +1763,20 @@ export function CursorChatPanel({
                   <AtSign className="h-3 w-3 text-[#7AA8FF]" />
                   <span>Context</span>
                 </button>
+
+                {onUploadFilesFromChat && (
+                  <button
+                    type="button"
+                    onClick={onUploadFilesFromChat}
+                    data-testid="chat-upload-file-btn"
+                    title="Add files from your PC so the model can ingest and read them"
+                    aria-label="Add files from PC"
+                    className="flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px] whitespace-nowrap text-[#848B9B] transition-colors hover:bg-[#1B202E] hover:text-white cursor-pointer"
+                  >
+                    <Paperclip className="h-3 w-3 text-[#7AA8FF]" />
+                    <span>Add Files</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
