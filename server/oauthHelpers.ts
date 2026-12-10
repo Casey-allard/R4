@@ -51,11 +51,27 @@ export function getExpectedOrigin(): string {
   return new URL(getAppUrl()).origin;
 }
 
-export function isAllowedRequestOrigin(originHeader: string | undefined): boolean {
+export function isAllowedRequestOrigin(
+  originHeader: string | undefined,
+  hostHeader?: string | undefined
+): boolean {
   if (!originHeader) return false;
   if (originHeader === getExpectedOrigin()) return true;
-  if (!process.env['APP_URL'] && (originHeader === 'http://localhost:3000' || originHeader === 'http://127.0.0.1:3000')) {
+  if (
+    originHeader === 'http://localhost:3000' ||
+    originHeader === 'http://127.0.0.1:3000'
+  ) {
     return true;
+  }
+  if (hostHeader) {
+    try {
+      const originHost = new URL(originHeader).host;
+      if (originHost && originHost.toLowerCase() === hostHeader.toLowerCase()) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
   }
   return false;
 }

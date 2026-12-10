@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from 'react';
 import {
   Check,
   Copy,
+  Download,
   Eye,
   FileCode2,
   FileText,
@@ -186,6 +187,28 @@ export function ArtifactDrawer({
                 <Copy className="h-3.5 w-3.5" />
               )}
               <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
+            <button
+              type="button"
+              data-testid="artifact-download-btn"
+              onClick={() => {
+                const fileName = effectiveArtifact.name.endsWith('.md')
+                  ? effectiveArtifact.name
+                  : `${effectiveArtifact.name}.md`;
+                const blob = new Blob([activeContent], { type: 'text/markdown;charset=utf-8' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = fileName;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                URL.revokeObjectURL(url);
+              }}
+              className="flex items-center gap-1.5 rounded-md border border-[#242936] bg-[#141822] px-2.5 py-1.5 text-xs font-medium text-[#CFD5E2] whitespace-nowrap transition-colors hover:border-[#3A4766] hover:text-white cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Download</span>
             </button>
             <button
               type="button"

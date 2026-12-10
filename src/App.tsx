@@ -12,6 +12,7 @@ import {
   Plug,
   Plus,
   Settings,
+  Terminal,
   Zap,
 } from 'lucide-react';
 import { INITIAL_WORKSPACE_FILES } from './data/workspaceSeed';
@@ -154,7 +155,10 @@ import {
 import { Living4DManifoldBackdrop } from './components/Living4DManifoldBackdrop';
 import { CursorExplorer, ExplorerTab } from './components/CursorExplorer';
 import { CursorEditor } from './components/CursorEditor';
-import { WorkspaceTerminalDrawer } from './components/WorkspaceTerminalDrawer';
+import {
+  QueuedTerminalCommand,
+  WorkspaceTerminalDrawer,
+} from './components/WorkspaceTerminalDrawer';
 import {
   ChatMessage,
   CursorChatPanel,
@@ -658,11 +662,46 @@ export default function App() {
   const [manifold, setManifold] = useState<LiveManifoldSnapshot>(() =>
     GLOBAL_UOR_RUNTIME.getLatestManifold()
   );
+  const normalizeTracePromptKey = (summary: string | undefined): string =>
+    (summary ?? '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim()
+      .slice(0, 48);
+
+  const mergeUniqueTraces = (
+    fullTraces: readonly OtelUorTrace[],
+    runtimeTraces: readonly OtelUorTrace[]
+  ): OtelUorTrace[] => {
+    const merged: OtelUorTrace[] = [];
+    const seenIds = new Set<string>();
+    const richPromptKeys: string[] = [];
+    for (const t of fullTraces) {
+      if (!seenIds.has(t.traceId)) {
+        seenIds.add(t.traceId);
+        merged.push(t);
+        const key = normalizeTracePromptKey(t.promptSummary);
+        if (key.length >= 6) richPromptKeys.push(key);
+      }
+    }
+    for (const t of runtimeTraces) {
+      if (seenIds.has(t.traceId)) continue;
+      const key = normalizeTracePromptKey(t.promptSummary);
+      const isShallowDuplicate =
+        (!t.tokens || t.tokens.length === 0) &&
+        key.length >= 6 &&
+        richPromptKeys.some((rk) => rk === key || rk.startsWith(key) || key.startsWith(rk));
+      if (isShallowDuplicate) continue;
+      seenIds.add(t.traceId);
+      merged.push(t);
+    }
+    return merged.slice(0, 48);
+  };
+
   const studioFullTracesRef = useRef<OtelUorTrace[]>([createBootstrapDemoTurnTrace()]);
-  const [traces, setTraces] = useState<readonly OtelUorTrace[]>(() => [
-    ...studioFullTracesRef.current,
-    ...GLOBAL_UOR_RUNTIME.getTraces(),
-  ]);
+  const [traces, setTraces] = useState<readonly OtelUorTrace[]>(() =>
+    mergeUniqueTraces(studioFullTracesRef.current, GLOBAL_UOR_RUNTIME.getTraces())
+  );
   const [focusedTraceId, setFocusedTraceId] = useState<string | null>(
     () => studioFullTracesRef.current[0]?.traceId ?? null
   );
@@ -670,21 +709,7 @@ export default function App() {
   const [pulseCounter, setPulseCounter] = useState(0);
 
   const syncMergedTraces = useCallback(() => {
-    const merged: OtelUorTrace[] = [];
-    const seen = new Set<string>();
-    for (const t of studioFullTracesRef.current) {
-      if (!seen.has(t.traceId)) {
-        seen.add(t.traceId);
-        merged.push(t);
-      }
-    }
-    for (const t of GLOBAL_UOR_RUNTIME.getTraces()) {
-      if (!seen.has(t.traceId)) {
-        seen.add(t.traceId);
-        merged.push(t);
-      }
-    }
-    setTraces(merged.slice(0, 48));
+    setTraces(mergeUniqueTraces(studioFullTracesRef.current, GLOBAL_UOR_RUNTIME.getTraces()));
   }, []);
 
   const recordFullTurnTrace = useCallback(
@@ -1060,9 +1085,16 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [activeFilePath, attachedPaths, convertedStatus.loaded, files, isGenerating]);
 
-  // Global Cmd+K (Command Palette), Cmd+P (Quick File Open), Cmd+Shift+F (Workspace Search), Cmd+, (Settings)
+  // Global Cmd+K (Command Palette), Cmd+P (Quick File Open), Cmd+Shift+F (Workspace Search), Cmd+, (Settings), Ctrl+` (Mini-Linux Terminal)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '`' || e.code === 'Backquote')) {
+        e.preventDefault();
+        setCenterView((prev) => (prev === 'traces' ? 'agent' : prev));
+        setMobilePane('main');
+        setShowTerminal((v) => !v);
+        return;
+      }
       const mod = e.metaKey || e.ctrlKey;
       if (!mod) return;
       const key = e.key.toLowerCase();
@@ -2350,7 +2382,7 @@ export default function App() {
             const res = await fetch('/api/linux/exec', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ command, cwd }),
+              body: JSON.stringify({ command, cwd, sessionId: 'agent' }),
             });
             if (res.ok) {
               const data = (await res.json()) as {
@@ -2360,6 +2392,7 @@ export default function App() {
               };
               ok = (data.exitCode ?? 0) === 0;
               outText = [data.stdout, data.stderr].filter(Boolean).join('\n').trim() || `(exit ${data.exitCode ?? 0})`;
+              void refreshWorkspaceFiles();
             } else {
               throw new Error(`HTTP ${res.status}`);
             }
@@ -2372,7 +2405,7 @@ export default function App() {
             log: {
               name: call.name,
               args: argsObj,
-              output: outText.slice(0, 2400),
+              output: outText.slice(0, 3200),
               ok,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
@@ -4110,7 +4143,7 @@ export default function App() {
                 const res = await fetch('/api/linux/exec', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ command, cwd: '.' }),
+                  body: JSON.stringify({ command, cwd: '.', sessionId: 'agent' }),
                 });
                 if (res.ok) {
                   const data = (await res.json()) as {
@@ -4118,6 +4151,7 @@ export default function App() {
                     stderr?: string;
                     exitCode?: number;
                   };
+                  void refreshWorkspaceFiles();
                   return {
                     stdout: data.stdout ?? '',
                     stderr: data.stderr ?? '',
@@ -4556,6 +4590,19 @@ export default function App() {
     [mcpServers]
   );
 
+  const [queuedTerminalCommand, setQueuedTerminalCommand] = useState<QueuedTerminalCommand | null>(
+    null
+  );
+
+  const handleRunCommandInTerminal = useCallback((command: string) => {
+    const trimmed = command.trim();
+    if (!trimmed) return;
+    setCenterView((prev) => (prev === 'traces' ? 'agent' : prev));
+    setMobilePane('main');
+    setShowTerminal(true);
+    setQueuedTerminalCommand({ id: Date.now(), command: trimmed });
+  }, []);
+
   const renderChatPanel = (variant: 'center' | 'sidebar') => (
     <CursorChatPanel
       variant={variant}
@@ -4606,6 +4653,7 @@ export default function App() {
       onRewindToCheckpoint={handleRewindToCheckpoint}
       onExecuteWorkflow={handleExecuteWorkflow}
       onOpenDiffForFile={(path) => handleSelectFileAtLine(path, undefined, true)}
+      onRunCommandInTerminal={handleRunCommandInTerminal}
     />
   );
 
@@ -4696,6 +4744,27 @@ export default function App() {
               <span>MCP {enabledMcpCount}</span>
             </button>
           )}
+
+          {/* Global Mini-Linux Terminal Toggle (always accessible across Agent & Files) */}
+          <button
+            type="button"
+            data-testid="header-terminal-toggle"
+            aria-pressed={showTerminal}
+            title="Toggle Mini-Linux Terminal (Ctrl+`)"
+            onClick={() => {
+              if (centerView === 'traces') setCenterView('agent');
+              setMobilePane('main');
+              setShowTerminal((v) => !v);
+            }}
+            className={`flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[10.5px] whitespace-nowrap transition-colors ${
+              showTerminal
+                ? 'border-[#2B5942] bg-[#10241A] text-[#6EE7B7] hover:border-[#34D399]'
+                : 'border-[#242936] bg-[#141720] text-[#CFD5E2] hover:border-[#3A4766] hover:text-white'
+            }`}
+          >
+            <Terminal className="h-3 w-3 shrink-0" />
+            <span className="hidden sm:inline">Terminal</span>
+          </button>
 
           {/* GPU Inference Priority Toggle */}
           <button
@@ -4942,11 +5011,6 @@ export default function App() {
                 showTerminal={showTerminal}
                 onToggleTerminal={() => setShowTerminal((v) => !v)}
               />
-              <WorkspaceTerminalDrawer
-                open={showTerminal}
-                onClose={() => setShowTerminal(false)}
-                onWorkspaceMayHaveChanged={refreshWorkspaceFiles}
-              />
             </div>
           )}
 
@@ -4965,12 +5029,23 @@ export default function App() {
               />
             </div>
           )}
+
+          {/* Persistent Global Mini-Linux Terminal Drawer (shared across Agent & Files views) */}
+          {centerView !== 'traces' && (
+            <WorkspaceTerminalDrawer
+              open={showTerminal}
+              onClose={() => setShowTerminal(false)}
+              onWorkspaceMayHaveChanged={refreshWorkspaceFiles}
+              queuedCommand={queuedTerminalCommand}
+              onConsumeQueuedCommand={() => setQueuedTerminalCommand(null)}
+            />
+          )}
         </div>
 
         {/* Collapsible Right-Hand Side Telemetry Window (Interactive 4D Hopf + 256-Cell CSR Matrix; hidden inside full Traces Explorer to avoid duplicate diagram) */}
         {centerView !== 'traces' && (
           <div
-            className={`${
+            className={`min-h-0 overflow-hidden ${
               mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
             } ${showRightPanel ? 'lg:flex lg:w-auto' : 'lg:hidden'}`}
           >

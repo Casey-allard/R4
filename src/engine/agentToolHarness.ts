@@ -182,15 +182,16 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
   },
   {
     name: 'linux_exec',
-    label: 'Run Shell Command',
+    label: 'Run Linux Command',
     category: 'shell',
-    description: 'Execute a bash command inside the sandboxed Linux workspace container.',
+    description:
+      'Execute a real persistent bash command in the workspace mini-Linux environment (node, npm, npx, python3, git, curl, wget with outbound internet for installing packages and running tools).',
     requiresReviewInSafeMode: true,
-    sampleArgs: { command: 'uname -a && ls -la' },
+    sampleArgs: { command: 'uname -a && node -v && ls -la' },
     parameters: {
       type: 'object',
       properties: {
-        command: { type: 'string', description: 'Shell command to execute' },
+        command: { type: 'string', description: 'Shell command to execute in mini-Linux' },
         cwd: { type: 'string', description: 'Optional relative working directory' },
       },
       required: ['command'],

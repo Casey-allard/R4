@@ -137,19 +137,35 @@ export function TracesView({
 
   // Merge Studio traces (prioritized first so newest full-turn traces appear at top) + Server API traces
   const mergedTraces: ServerTraceEntry[] = useMemo(() => {
+    const normalizeSummary = (s: string | undefined) =>
+      (s ?? '')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ' ')
+        .trim()
+        .slice(0, 48);
     const out: ServerTraceEntry[] = [];
     const seen = new Set<string>();
+    const richPromptKeys: string[] = [];
     for (const t of traces) {
       if (!seen.has(t.traceId)) {
         seen.add(t.traceId);
         out.push({ ...t, source: 'studio' });
+        if (t.tokens && t.tokens.length > 0) {
+          const key = normalizeSummary(t.promptSummary);
+          if (key.length >= 6) richPromptKeys.push(key);
+        }
       }
     }
     for (const t of apiTraces) {
-      if (!seen.has(t.traceId)) {
-        seen.add(t.traceId);
-        out.push(t);
-      }
+      if (seen.has(t.traceId)) continue;
+      const key = normalizeSummary(t.promptSummary);
+      const isShallowDup =
+        (!t.tokens || t.tokens.length === 0) &&
+        key.length >= 6 &&
+        richPromptKeys.some((rk) => rk === key || rk.startsWith(key) || key.startsWith(rk));
+      if (isShallowDup) continue;
+      seen.add(t.traceId);
+      out.push(t);
     }
     return out;
   }, [traces, apiTraces]);

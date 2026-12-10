@@ -1,5 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Maximize2, Minimize2, Square, Terminal, Trash2, X } from 'lucide-react';
+import {
+  Globe,
+  Maximize2,
+  Minimize2,
+  Plus,
+  RotateCcw,
+  Square,
+  Terminal,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { parseAnsiSpans } from '../engine/terminalAnsi';
 import {
   applyCompletionToLine,
@@ -23,16 +33,44 @@ interface TerminalEntry {
   readonly cancelled?: boolean;
 }
 
+interface TerminalTabState {
+  readonly id: string;
+  readonly label: string;
+  readonly sessionId: string;
+  readonly cwd: string;
+  readonly entries: readonly TerminalEntry[];
+}
+
+interface MiniLinuxRuntimeInfo {
+  readonly os: string;
+  readonly kernel: string;
+  readonly arch: string;
+  readonly shell: string;
+  readonly nodeVersion: string | null;
+  readonly npmVersion: string | null;
+  readonly pythonVersion: string | null;
+  readonly gitVersion: string | null;
+  readonly curlAvailable: boolean;
+  readonly internetEnabled: boolean;
+}
+
 interface CompletionCandidate {
   readonly value: string;
   readonly display: string;
   readonly isDir: boolean;
 }
 
+export interface QueuedTerminalCommand {
+  readonly id: number;
+  readonly command: string;
+}
+
 interface WorkspaceTerminalDrawerProps {
   open: boolean;
   onClose: () => void;
   onWorkspaceMayHaveChanged?: () => void;
+  queuedCommand?: QueuedTerminalCommand | null;
+  onConsumeQueuedCommand?: () => void;
 }
 
 const HISTORY_STORAGE_KEY = 'uor_terminal_history_v1';
@@ -94,10 +132,17 @@ export function WorkspaceTerminalDrawer({
   open,
   onClose,
   onWorkspaceMayHaveChanged,
+  queuedCommand,
+  onConsumeQueuedCommand,
 }: WorkspaceTerminalDrawerProps) {
-  const [entries, setEntries] = useState<TerminalEntry[]>([]);
+  const [tabs, setTabs] = useState<TerminalTabState[]>([
+    { id: 'tab-1', label: 'bash', sessionId: 'term-1', cwd: '.', entries: [] },
+  ]);
+  const [activeTabId, setActiveTabId] = useState('tab-1');
+  const nextTabCounterRef = useRef(2);
+
+  const [linuxInfo, setLinuxInfo] = useState<MiniLinuxRuntimeInfo | null>(null);
   const [command, setCommand] = useState('');
-  const [cwd, setCwd] = useState('.');
   const [isRunning, setIsRunning] = useState(false);
   const [expanded, setExpanded] = useState(false);
 
@@ -118,6 +163,19 @@ export function WorkspaceTerminalDrawer({
   const surfaceRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const lastConsumedQueueIdRef = useRef<number>(0);
+
+  const activeTab = tabs.find((t) => t.id === activeTabId) ?? tabs[0];
+  const entries = activeTab.entries;
+  const cwd = activeTab.cwd;
+  const activeSessionId = activeTab.sessionId;
+
+  const updateTab = useCallback(
+    (tabId: string, updater: (tab: TerminalTabState) => TerminalTabState) => {
+      setTabs((prev) => prev.map((t) => (t.id === tabId ? updater(t) : t)));
+    },
+    []
+  );
 
   const focusPrompt = useCallback(() => {
     requestAnimationFrame(() => {
@@ -135,17 +193,28 @@ export function WorkspaceTerminalDrawer({
     });
   }, []);
 
+  // Probe real mini-Linux runtime capabilities once when terminal opens
+  useEffect(() => {
+    if (!open || linuxInfo) return;
+    fetch('/api/linux/info')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: MiniLinuxRuntimeInfo | null) => {
+        if (data && data.os) setLinuxInfo(data);
+      })
+      .catch(() => {});
+  }, [open, linuxInfo]);
+
   useEffect(() => {
     if (open) {
       focusPrompt();
     }
-  }, [open, focusPrompt]);
+  }, [open, activeTabId, focusPrompt]);
 
   useEffect(() => {
     if (surfaceRef.current) {
       surfaceRef.current.scrollTop = surfaceRef.current.scrollHeight;
     }
-  }, [entries, isRunning, completionMatches, reverseSearchActive]);
+  }, [entries, isRunning, completionMatches, reverseSearchActive, activeTabId]);
 
   useEffect(() => {
     return () => {
@@ -168,20 +237,298 @@ export function WorkspaceTerminalDrawer({
     return () => window.removeEventListener('keydown', onGlobalKey);
   }, [open, isRunning]);
 
-  if (!open) return null;
-
   const promptPath = formatPromptCwd(cwd);
-  const reverseMatch = reverseSearchActive
-    ? findReverseHistoryMatch(history, reverseQuery, reverseSkip)
-    : null;
 
-  const pushHistory = (cmd: string) => {
+  const pushHistory = useCallback((cmd: string) => {
     setHistory((prev) => {
       const next = prev[prev.length - 1] === cmd ? prev : [...prev, cmd].slice(-MAX_HISTORY_ITEMS);
       saveHistory(next);
       return next;
     });
-  };
+  }, []);
+
+  const runCommand = useCallback(
+    async (rawCmd: string) => {
+      const targetTabId = activeTab.id;
+      const targetCwd = activeTab.cwd;
+      const targetSessionId = activeTab.sessionId;
+      const startedPromptCwd = formatPromptCwd(targetCwd);
+
+      const trimmed = rawCmd.trim();
+      setCompletionMatches([]);
+      setReverseSearchActive(false);
+      setReverseQuery('');
+      setReverseSkip(0);
+      setHistoryIdx(-1);
+      draftBeforeHistoryRef.current = '';
+
+      if (isRunning) return;
+
+      // Pressing Enter on an empty line prints a fresh blank prompt line just like macOS/Linux
+      if (!trimmed) {
+        updateTab(targetTabId, (tab) => ({
+          ...tab,
+          entries: [
+            ...tab.entries.slice(-119),
+            {
+              id: `term-empty-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              command: '',
+              promptCwd: startedPromptCwd,
+              stdout: '',
+              stderr: '',
+              exitCode: 0,
+            },
+          ],
+        }));
+        setCommand('');
+        focusPrompt();
+        return;
+      }
+
+      pushHistory(trimmed);
+      setCommand('');
+
+      if (trimmed === 'clear' || trimmed === 'cls') {
+        updateTab(targetTabId, (tab) => ({ ...tab, entries: [] }));
+        focusPrompt();
+        return;
+      }
+
+      if (trimmed === 'exit' || trimmed === 'logout') {
+        if (tabs.length > 1) {
+          fetch('/api/linux/session/reset', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sessionId: targetSessionId }),
+          }).catch(() => {});
+          const remaining = tabs.filter((t) => t.id !== targetTabId);
+          setTabs(remaining);
+          setActiveTabId(remaining[remaining.length - 1].id);
+        } else {
+          onClose();
+        }
+        return;
+      }
+
+      if (trimmed === 'history') {
+        const nextHist =
+          history[history.length - 1] === trimmed ? history : [...history, trimmed];
+        const formatted = nextHist
+          .map((item, idx) => `${String(idx + 1).padStart(4, ' ')}  ${item}`)
+          .join('\n');
+        updateTab(targetTabId, (tab) => ({
+          ...tab,
+          entries: [
+            ...tab.entries.slice(-119),
+            {
+              id: `term-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              command: trimmed,
+              promptCwd: startedPromptCwd,
+              stdout: formatted ? `${formatted}\n` : '',
+              stderr: '',
+              exitCode: 0,
+            },
+          ],
+        }));
+        focusPrompt();
+        return;
+      }
+
+      setIsRunning(true);
+      const entryId = `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+      updateTab(targetTabId, (tab) => ({
+        ...tab,
+        entries: [
+          ...tab.entries.slice(-119),
+          {
+            id: entryId,
+            command: trimmed,
+            promptCwd: startedPromptCwd,
+            stdout: '',
+            stderr: '',
+            exitCode: null,
+            streaming: true,
+          },
+        ],
+      }));
+
+      const ac = new AbortController();
+      abortRef.current = ac;
+
+      try {
+        const resp = await fetch('/api/linux/exec-stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            command: trimmed,
+            cwd: targetCwd,
+            sessionId: targetSessionId,
+          }),
+          signal: ac.signal,
+        });
+
+        const contentType = resp.headers.get('content-type') || '';
+        if (!resp.ok || !resp.body || !contentType.includes('text/event-stream')) {
+          const fallback = await fetch('/api/linux/exec', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              command: trimmed,
+              cwd: targetCwd,
+              sessionId: targetSessionId,
+            }),
+            signal: ac.signal,
+          });
+          const data = (await fallback.json()) as {
+            stdout?: string;
+            stderr?: string;
+            exitCode?: number;
+            cwd?: string;
+            error?: string;
+          };
+          updateTab(targetTabId, (tab) => ({
+            ...tab,
+            cwd: typeof data.cwd === 'string' && data.cwd ? data.cwd : tab.cwd,
+            entries: tab.entries.map((item) =>
+              item.id === entryId
+                ? {
+                    ...item,
+                    stdout: data.stdout ?? '',
+                    stderr: data.stderr ?? (data.error ?? ''),
+                    exitCode:
+                      typeof data.exitCode === 'number' ? data.exitCode : fallback.ok ? 0 : 1,
+                    streaming: false,
+                  }
+                : item
+            ),
+          }));
+          onWorkspaceMayHaveChanged?.();
+          return;
+        }
+
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let currentEvent = 'message';
+        let finalExit = 0;
+
+        const processLine = (rawLine: string) => {
+          const line = rawLine.trimEnd();
+          if (line === '') {
+            currentEvent = 'message';
+            return;
+          }
+          if (line.startsWith('event:')) {
+            currentEvent = line.slice(6).trim();
+          } else if (line.startsWith('data:')) {
+            const rawJson = line.slice(5).trim();
+            if (!rawJson) return;
+            try {
+              const payload = JSON.parse(rawJson) as {
+                chunk?: string;
+                exitCode?: number;
+                cwd?: string;
+              };
+              if (currentEvent === 'stdout' && typeof payload.chunk === 'string') {
+                updateTab(targetTabId, (tab) => ({
+                  ...tab,
+                  entries: tab.entries.map((item) =>
+                    item.id === entryId
+                      ? { ...item, stdout: item.stdout + payload.chunk }
+                      : item
+                  ),
+                }));
+              } else if (currentEvent === 'stderr' && typeof payload.chunk === 'string') {
+                updateTab(targetTabId, (tab) => ({
+                  ...tab,
+                  entries: tab.entries.map((item) =>
+                    item.id === entryId
+                      ? { ...item, stderr: item.stderr + payload.chunk }
+                      : item
+                  ),
+                }));
+              } else if (currentEvent === 'done') {
+                if (typeof payload.exitCode === 'number') finalExit = payload.exitCode;
+                if (typeof payload.cwd === 'string' && payload.cwd) {
+                  updateTab(targetTabId, (tab) => ({ ...tab, cwd: payload.cwd! }));
+                }
+              }
+            } catch {
+              // Ignore malformed SSE chunk
+            }
+          }
+        };
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() ?? '';
+          for (const rawLine of lines) {
+            processLine(rawLine);
+          }
+        }
+
+        buffer += decoder.decode();
+        if (buffer.trim()) {
+          for (const rawLine of buffer.split('\n')) {
+            processLine(rawLine);
+          }
+        }
+
+        updateTab(targetTabId, (tab) => ({
+          ...tab,
+          entries: tab.entries.map((item) =>
+            item.id === entryId ? { ...item, exitCode: finalExit, streaming: false } : item
+          ),
+        }));
+        onWorkspaceMayHaveChanged?.();
+      } catch (err: unknown) {
+        const isAbort = err instanceof DOMException && err.name === 'AbortError';
+        updateTab(targetTabId, (tab) => ({
+          ...tab,
+          entries: tab.entries.map((item) =>
+            item.id === entryId
+              ? {
+                  ...item,
+                  stderr:
+                    item.stderr +
+                    (isAbort
+                      ? '^C\n'
+                      : err instanceof Error
+                        ? `${err.message}\n`
+                        : 'Terminal execution failed\n'),
+                  exitCode: isAbort ? 130 : 1,
+                  streaming: false,
+                }
+              : item
+          ),
+        }));
+      } finally {
+        abortRef.current = null;
+        setIsRunning(false);
+        focusPrompt();
+      }
+    },
+    [activeTab.cwd, activeTab.id, activeTab.sessionId, focusPrompt, history, isRunning, onClose, onWorkspaceMayHaveChanged, pushHistory, tabs, updateTab]
+  );
+
+  // Execute queued command dispatched from Chat code blocks ("Run in Terminal") or tool cards
+  useEffect(() => {
+    if (!open || !queuedCommand || isRunning) return;
+    if (queuedCommand.id === lastConsumedQueueIdRef.current) return;
+    lastConsumedQueueIdRef.current = queuedCommand.id;
+    onConsumeQueuedCommand?.();
+    void runCommand(queuedCommand.command);
+  }, [open, queuedCommand, isRunning, onConsumeQueuedCommand, runCommand]);
+
+  if (!open) return null;
+
+  const reverseMatch = reverseSearchActive
+    ? findReverseHistoryMatch(history, reverseQuery, reverseSkip)
+    : null;
 
   const stopCommand = () => {
     abortRef.current?.abort();
@@ -189,7 +536,7 @@ export function WorkspaceTerminalDrawer({
   };
 
   const clearTerminal = () => {
-    setEntries([]);
+    updateTab(activeTab.id, (tab) => ({ ...tab, entries: [] }));
     setCompletionMatches([]);
     setReverseSearchActive(false);
     setReverseQuery('');
@@ -197,230 +544,50 @@ export function WorkspaceTerminalDrawer({
     focusPrompt();
   };
 
-  const runCommand = async (rawCmd: string) => {
-    const trimmed = rawCmd.trim();
-    setCompletionMatches([]);
-    setReverseSearchActive(false);
-    setReverseQuery('');
-    setReverseSkip(0);
-    setHistoryIdx(-1);
-    draftBeforeHistoryRef.current = '';
+  const handleResetSession = () => {
+    fetch('/api/linux/session/reset', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: activeSessionId }),
+    }).catch(() => {});
+    updateTab(activeTab.id, (tab) => ({ ...tab, cwd: '.', entries: [] }));
+    focusPrompt();
+  };
 
-    if (isRunning) return;
-
-    // Pressing Enter on an empty line prints a fresh blank prompt line just like macOS zsh/bash
-    if (!trimmed) {
-      setEntries((prev) => [
-        ...prev.slice(-119),
-        {
-          id: `term-empty-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          command: '',
-          promptCwd: promptPath,
-          stdout: '',
-          stderr: '',
-          exitCode: 0,
-        },
-      ]);
-      setCommand('');
-      focusPrompt();
-      return;
-    }
-
-    pushHistory(trimmed);
+  const handleAddTab = () => {
+    if (tabs.length >= 5) return;
+    const num = nextTabCounterRef.current++;
+    const newTab: TerminalTabState = {
+      id: `tab-${num}`,
+      label: `bash ${num}`,
+      sessionId: `term-${num}`,
+      cwd: '.',
+      entries: [],
+    };
+    setTabs((prev) => [...prev, newTab]);
+    setActiveTabId(newTab.id);
     setCommand('');
+    setCompletionMatches([]);
+    focusPrompt();
+  };
 
-    if (trimmed === 'clear' || trimmed === 'cls') {
-      setEntries([]);
-      focusPrompt();
-      return;
+  const handleCloseTab = (tabId: string) => {
+    const target = tabs.find((t) => t.id === tabId);
+    if (target) {
+      fetch('/api/linux/session/reset', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: target.sessionId }),
+      }).catch(() => {});
     }
-
-    if (trimmed === 'exit' || trimmed === 'logout') {
+    if (tabs.length <= 1) {
       onClose();
       return;
     }
-
-    if (trimmed === 'history') {
-      const nextHist =
-        history[history.length - 1] === trimmed ? history : [...history, trimmed];
-      const formatted = nextHist
-        .map((item, idx) => `${String(idx + 1).padStart(4, ' ')}  ${item}`)
-        .join('\n');
-      setEntries((prev) => [
-        ...prev.slice(-119),
-        {
-          id: `term-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-          command: trimmed,
-          promptCwd: promptPath,
-          stdout: formatted ? `${formatted}\n` : '',
-          stderr: '',
-          exitCode: 0,
-        },
-      ]);
-      focusPrompt();
-      return;
-    }
-
-    setIsRunning(true);
-    const entryId = `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    const startedPromptCwd = promptPath;
-
-    setEntries((prev) => [
-      ...prev.slice(-119),
-      {
-        id: entryId,
-        command: trimmed,
-        promptCwd: startedPromptCwd,
-        stdout: '',
-        stderr: '',
-        exitCode: null,
-        streaming: true,
-      },
-    ]);
-
-    const ac = new AbortController();
-    abortRef.current = ac;
-
-    try {
-      const resp = await fetch('/api/linux/exec-stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: trimmed, cwd }),
-        signal: ac.signal,
-      });
-
-      const contentType = resp.headers.get('content-type') || '';
-      if (!resp.ok || !resp.body || !contentType.includes('text/event-stream')) {
-        const fallback = await fetch('/api/linux/exec', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ command: trimmed, cwd }),
-          signal: ac.signal,
-        });
-        const data = (await fallback.json()) as {
-          stdout?: string;
-          stderr?: string;
-          exitCode?: number;
-          cwd?: string;
-          error?: string;
-        };
-        if (typeof data.cwd === 'string' && data.cwd) setCwd(data.cwd);
-        setEntries((prev) =>
-          prev.map((item) =>
-            item.id === entryId
-              ? {
-                  ...item,
-                  stdout: data.stdout ?? '',
-                  stderr: data.stderr ?? (data.error ?? ''),
-                  exitCode: typeof data.exitCode === 'number' ? data.exitCode : fallback.ok ? 0 : 1,
-                  streaming: false,
-                }
-              : item
-          )
-        );
-        onWorkspaceMayHaveChanged?.();
-        return;
-      }
-
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let currentEvent = 'message';
-      let finalExit = 0;
-
-      const processLine = (rawLine: string) => {
-        const line = rawLine.trimEnd();
-        if (line === '') {
-          currentEvent = 'message';
-          return;
-        }
-        if (line.startsWith('event:')) {
-          currentEvent = line.slice(6).trim();
-        } else if (line.startsWith('data:')) {
-          const rawJson = line.slice(5).trim();
-          if (!rawJson) return;
-          try {
-            const payload = JSON.parse(rawJson) as {
-              chunk?: string;
-              exitCode?: number;
-              cwd?: string;
-            };
-            if (currentEvent === 'stdout' && typeof payload.chunk === 'string') {
-              setEntries((prev) =>
-                prev.map((item) =>
-                  item.id === entryId
-                    ? { ...item, stdout: item.stdout + payload.chunk }
-                    : item
-                )
-              );
-            } else if (currentEvent === 'stderr' && typeof payload.chunk === 'string') {
-              setEntries((prev) =>
-                prev.map((item) =>
-                  item.id === entryId
-                    ? { ...item, stderr: item.stderr + payload.chunk }
-                    : item
-                )
-              );
-            } else if (currentEvent === 'done') {
-              if (typeof payload.exitCode === 'number') finalExit = payload.exitCode;
-              if (typeof payload.cwd === 'string' && payload.cwd) {
-                setCwd(payload.cwd);
-              }
-            }
-          } catch {
-            // Ignore malformed SSE chunk
-          }
-        }
-      };
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split('\n');
-        buffer = lines.pop() ?? '';
-        for (const rawLine of lines) {
-          processLine(rawLine);
-        }
-      }
-
-      buffer += decoder.decode();
-      if (buffer.trim()) {
-        for (const rawLine of buffer.split('\n')) {
-          processLine(rawLine);
-        }
-      }
-
-      setEntries((prev) =>
-        prev.map((item) =>
-          item.id === entryId ? { ...item, exitCode: finalExit, streaming: false } : item
-        )
-      );
-      onWorkspaceMayHaveChanged?.();
-    } catch (err: unknown) {
-      const isAbort = err instanceof DOMException && err.name === 'AbortError';
-      setEntries((prev) =>
-        prev.map((item) =>
-          item.id === entryId
-            ? {
-                ...item,
-                stderr:
-                  item.stderr +
-                  (isAbort
-                    ? '^C\n'
-                    : err instanceof Error
-                      ? `${err.message}\n`
-                      : 'Terminal execution failed\n'),
-                exitCode: isAbort ? 130 : 1,
-                streaming: false,
-              }
-            : item
-        )
-      );
-    } finally {
-      abortRef.current = null;
-      setIsRunning(false);
-      focusPrompt();
+    const next = tabs.filter((t) => t.id !== tabId);
+    setTabs(next);
+    if (activeTabId === tabId) {
+      setActiveTabId(next[next.length - 1].id);
     }
   };
 
@@ -475,7 +642,6 @@ export function WorkspaceTerminalDrawer({
         return;
       }
 
-      // Multiple matches at longest common prefix -> show native completion grid below prompt
       setCompletionMatches(data.matches);
       lastTabKeyRef.current = `${command}:${cursor}`;
     } catch {
@@ -488,7 +654,6 @@ export function WorkspaceTerminalDrawer({
     const lower = key.toLowerCase();
     const cursor = e.currentTarget.selectionStart ?? command.length;
 
-    // Native macOS Cmd+K clears terminal without triggering global Studio command palette
     if (e.metaKey && !e.ctrlKey && !e.altKey && lower === 'k') {
       e.preventDefault();
       e.stopPropagation();
@@ -496,7 +661,6 @@ export function WorkspaceTerminalDrawer({
       return;
     }
 
-    // Reverse-i-search (Ctrl+R) mode handling
     if (reverseSearchActive) {
       if (e.ctrlKey && lower === 'r') {
         e.preventDefault();
@@ -543,7 +707,6 @@ export function WorkspaceTerminalDrawer({
       return;
     }
 
-    // Ctrl shortcuts (native Unix/macOS readline)
     if (e.ctrlKey && !e.metaKey && !e.altKey) {
       if (lower === 'c') {
         const selection = window.getSelection()?.toString() ?? '';
@@ -553,18 +716,21 @@ export function WorkspaceTerminalDrawer({
         if (isRunning) {
           stopCommand();
         } else {
-          setEntries((prev) => [
-            ...prev.slice(-119),
-            {
-              id: `term-cancel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-              command: `${command}^C`,
-              promptCwd: promptPath,
-              stdout: '',
-              stderr: '',
-              exitCode: 130,
-              cancelled: true,
-            },
-          ]);
+          updateTab(activeTab.id, (tab) => ({
+            ...tab,
+            entries: [
+              ...tab.entries.slice(-119),
+              {
+                id: `term-cancel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                command: `${command}^C`,
+                promptCwd: promptPath,
+                stdout: '',
+                stderr: '',
+                exitCode: 130,
+                cancelled: true,
+              },
+            ],
+          }));
           setCommand('');
           setHistoryIdx(-1);
           draftBeforeHistoryRef.current = '';
@@ -621,7 +787,6 @@ export function WorkspaceTerminalDrawer({
       }
     }
 
-    // Option/Alt word navigation (macOS Terminal.app / iTerm2)
     if (e.altKey && !e.ctrlKey && !e.metaKey) {
       if (key === 'ArrowLeft' || lower === 'b') {
         e.preventDefault();
@@ -699,24 +864,89 @@ export function WorkspaceTerminalDrawer({
     }
   };
 
+  const runtimeSummary = linuxInfo
+    ? [
+        `${linuxInfo.os} ${linuxInfo.arch}`,
+        linuxInfo.nodeVersion ? `node ${linuxInfo.nodeVersion}` : null,
+        linuxInfo.pythonVersion ? `py ${linuxInfo.pythonVersion}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : 'Linux · bash';
+
   return (
     <section
       data-testid="workspace-terminal-drawer"
       aria-label="Workspace Linux terminal"
       className={`flex shrink-0 flex-col border-t border-[#1E2330] bg-[#07090D] transition-[height] duration-150 ${
-        expanded ? 'h-[46vh]' : 'h-64'
+        expanded ? 'h-[48vh]' : 'h-64'
       }`}
     >
-      {/* Minimal Native Window Bar */}
-      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[#161A24] bg-[#0C0F16] px-3 text-[11px] select-none">
-        <div className="flex min-w-0 items-center gap-2">
-          <Terminal className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
-          <span className="font-mono font-medium text-[#D6DCE8] whitespace-nowrap">
-            uor@sandbox — zsh
+      {/* Native Mini-Linux Multi-Tab Window Bar */}
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[#161A24] bg-[#0C0F16] px-2.5 text-[11px] select-none">
+        <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
+          <div className="flex items-center gap-1">
+            {tabs.map((t) => {
+              const active = t.id === activeTab.id;
+              return (
+                <div
+                  key={t.id}
+                  className={`group flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                    active
+                      ? 'bg-[#171C28] text-[#E6ECF8]'
+                      : 'text-[#7C869B] hover:bg-[#131722] hover:text-[#CBD2DF]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTabId(t.id);
+                      setCompletionMatches([]);
+                      focusPrompt();
+                    }}
+                    className="flex items-center gap-1.5 whitespace-nowrap"
+                  >
+                    <Terminal className="h-3 w-3 shrink-0 text-[#7AA8FF]" />
+                    <span>{t.label}</span>
+                  </button>
+                  {tabs.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => handleCloseTab(t.id)}
+                      aria-label={`Close ${t.label}`}
+                      className="rounded p-0.5 text-[#687287] opacity-70 hover:text-white group-hover:opacity-100"
+                    >
+                      <X className="h-2.5 w-2.5" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {tabs.length < 5 && (
+              <button
+                type="button"
+                onClick={handleAddTab}
+                aria-label="New Linux shell tab"
+                title="New shell session"
+                className="flex h-5 w-5 items-center justify-center rounded text-[#7A8499] transition-colors hover:bg-[#181D2A] hover:text-white"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
+          <span className="hidden truncate font-mono text-[10.5px] text-[#687287] md:inline">
+            · {runtimeSummary}
           </span>
-          <span className="truncate font-mono text-[10.5px] text-[#687287]">
-            {promptPath}
-          </span>
+          {linuxInfo?.internetEnabled && (
+            <span
+              title="Outbound internet enabled for npm, curl, git, and python3"
+              className="hidden items-center gap-1 font-mono text-[10px] text-[#5E9C76] lg:inline-flex"
+            >
+              <Globe className="h-2.5 w-2.5" />
+              <span>Net</span>
+            </span>
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
@@ -731,6 +961,15 @@ export function WorkspaceTerminalDrawer({
               <span>Ctrl+C</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleResetSession}
+            aria-label="Reset shell session"
+            title="Reset shell environment & directory"
+            className="rounded p-1 text-[#7A8499] transition-colors hover:bg-[#181D2A] hover:text-white"
+          >
+            <RotateCcw className="h-3 w-3" />
+          </button>
           <button
             type="button"
             onClick={clearTerminal}
@@ -748,17 +987,13 @@ export function WorkspaceTerminalDrawer({
             title={expanded ? 'Restore height' : 'Expand height'}
             className="rounded p-1 text-[#7A8499] transition-colors hover:bg-[#181D2A] hover:text-white"
           >
-            {expanded ? (
-              <Minimize2 className="h-3 w-3" />
-            ) : (
-              <Maximize2 className="h-3 w-3" />
-            )}
+            {expanded ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
           </button>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close terminal drawer"
-            title="Close terminal (Ctrl+D)"
+            title="Close terminal (Ctrl+` / Ctrl+D)"
             className="rounded p-1 text-[#7A8499] transition-colors hover:bg-[#181D2A] hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
@@ -772,10 +1007,16 @@ export function WorkspaceTerminalDrawer({
         onMouseUp={handleSurfaceMouseUp}
         className="min-h-0 flex-1 cursor-text overflow-y-auto px-3.5 py-2.5 font-mono text-[12.5px] leading-[1.45] text-[#D8DEE9]"
       >
+        {entries.length === 0 && (
+          <div className="mb-2 text-[11.5px] text-[#667085]">
+            Mini-Linux workspace shell ({runtimeSummary}) · persistent bash env · outbound internet ready for npm, curl, git &amp; python3
+          </div>
+        )}
+
         {entries.map((entry) => (
           <div key={entry.id} className="mb-1">
             <div className="flex items-baseline gap-1.5 break-all">
-              <span className="shrink-0 select-none text-[#4ADE80]">uor@sandbox</span>
+              <span className="shrink-0 select-none text-[#4ADE80]">uor@linux</span>
               <span className="shrink-0 select-none text-[#7AA8FF]">{entry.promptCwd}</span>
               <span
                 className={`shrink-0 select-none ${
@@ -784,7 +1025,7 @@ export function WorkspaceTerminalDrawer({
                     : 'text-[#8B95A9]'
                 }`}
               >
-                %
+                $
               </span>
               <span className="whitespace-pre-wrap text-[#F1F5F9]">{entry.command}</span>
             </div>
@@ -793,7 +1034,7 @@ export function WorkspaceTerminalDrawer({
           </div>
         ))}
 
-        {/* Live Inline Shell Prompt (part of the same native terminal surface) */}
+        {/* Live Inline Shell Prompt */}
         {!isRunning && (
           <div className="mt-0.5">
             {reverseSearchActive ? (
@@ -816,9 +1057,9 @@ export function WorkspaceTerminalDrawer({
               </div>
             ) : (
               <div className="flex items-baseline gap-1.5">
-                <span className="shrink-0 select-none text-[#4ADE80]">uor@sandbox</span>
+                <span className="shrink-0 select-none text-[#4ADE80]">uor@linux</span>
                 <span className="shrink-0 select-none text-[#7AA8FF]">{promptPath}</span>
-                <span className="shrink-0 select-none text-[#8B95A9]">%</span>
+                <span className="shrink-0 select-none text-[#8B95A9]">$</span>
                 <input
                   ref={inputRef}
                   type="text"
@@ -852,7 +1093,6 @@ export function WorkspaceTerminalDrawer({
                     onMouseDown={(ev) => {
                       ev.preventDefault();
                       const cursor = inputRef.current?.selectionStart ?? command.length;
-                      // Replace active token directly when clicking a completion item
                       let start = cursor;
                       while (start > 0 && !/\s/.test(command[start - 1])) start--;
                       const edited = applyCompletionToLine(
@@ -880,3 +1120,4 @@ export function WorkspaceTerminalDrawer({
     </section>
   );
 }
+

@@ -19,6 +19,7 @@ import {
   Loader2,
   Paperclip,
   Pencil,
+  Play,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -167,6 +168,7 @@ interface CursorChatPanelProps {
   onRewindToCheckpoint?: (checkpoint: TurnCheckpoint) => void;
   onExecuteWorkflow?: (workflow: DiscoveredSlashWorkflow, args: string) => void;
   onOpenDiffForFile?: (path: string) => void;
+  onRunCommandInTerminal?: (command: string) => void;
 }
 
 const STARTER_PROMPTS = [
@@ -251,7 +253,17 @@ function highlightCodeLine(line: string): React.ReactNode[] {
   return out;
 }
 
-function SimpleMarkdown({ text, compact = false }: { text: string; compact?: boolean }) {
+const SHELL_CODE_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'console']);
+
+function SimpleMarkdown({
+  text,
+  compact = false,
+  onRunCommand,
+}: {
+  text: string;
+  compact?: boolean;
+  onRunCommand?: (command: string) => void;
+}) {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const blocks = parseMarkdownBlocks(text);
 
@@ -269,6 +281,9 @@ function SimpleMarkdown({ text, compact = false }: { text: string; compact?: boo
           const code = block.code;
           const codeLines = code.split('\n');
           const displayLang = CODE_LANG_LABELS[rawLang] ?? (rawLang || 'Code');
+          const canRunInTerminal = Boolean(
+            onRunCommand && SHELL_CODE_LANGS.has(rawLang.toLowerCase()) && code.trim().length > 0
+          );
 
           if (compact) {
             return (
@@ -295,22 +310,36 @@ function SimpleMarkdown({ text, compact = false }: { text: string; compact?: boo
                     {codeLines.length} {codeLines.length === 1 ? 'line' : 'lines'}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(code).catch(() => {});
-                    setCopiedIdx(idx);
-                    setTimeout(() => setCopiedIdx(null), 1500);
-                  }}
-                  className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#191F2D] hover:text-white"
-                >
-                  {copiedIdx === idx ? (
-                    <Check className="h-3 w-3 text-[#4ADE80]" />
-                  ) : (
-                    <Copy className="h-3 w-3" />
+                <div className="flex items-center gap-1.5">
+                  {canRunInTerminal && onRunCommand && (
+                    <button
+                      type="button"
+                      data-testid="code-run-terminal-btn"
+                      onClick={() => onRunCommand(code.trim())}
+                      title="Run in Mini-Linux Terminal"
+                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-[#142820] hover:text-white"
+                    >
+                      <Play className="h-3 w-3" />
+                      <span>Run</span>
+                    </button>
                   )}
-                  <span>{copiedIdx === idx ? 'Copied' : 'Copy'}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(code).catch(() => {});
+                      setCopiedIdx(idx);
+                      setTimeout(() => setCopiedIdx(null), 1500);
+                    }}
+                    className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#191F2D] hover:text-white"
+                  >
+                    {copiedIdx === idx ? (
+                      <Check className="h-3 w-3 text-[#4ADE80]" />
+                    ) : (
+                      <Copy className="h-3 w-3" />
+                    )}
+                    <span>{copiedIdx === idx ? 'Copied' : 'Copy'}</span>
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto py-2.5 font-mono text-[12px] leading-[1.6]">
                 {codeLines.map((line, lineIdx) => (
@@ -608,6 +637,7 @@ export function CursorChatPanel({
   onRewindToCheckpoint,
   onExecuteWorkflow,
   onOpenDiffForFile,
+  onRunCommandInTerminal,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -1522,6 +1552,21 @@ export function CursorChatPanel({
                                         Diff
                                       </button>
                                     )}
+                                  {tc.name === 'linux_exec' &&
+                                    typeof tc.args.command === 'string' &&
+                                    tc.args.command.trim().length > 0 &&
+                                    onRunCommandInTerminal && (
+                                      <button
+                                        type="button"
+                                        data-testid="tool-run-in-terminal"
+                                        onClick={() =>
+                                          onRunCommandInTerminal(String(tc.args.command).trim())
+                                        }
+                                        className="text-[10.5px] text-[#6EE7B7] hover:underline whitespace-nowrap"
+                                      >
+                                        Run in Terminal
+                                      </button>
+                                    )}
                                   {tc.name === 'artifact_write' && typeof tc.args.name === 'string' && (
                                     <button
                                       type="button"
@@ -1575,7 +1620,10 @@ export function CursorChatPanel({
                       </div>
                     ) : msg.content ? (
                       <div>
-                        <SimpleMarkdown text={msg.content} />
+                        <SimpleMarkdown
+                          text={msg.content}
+                          onRunCommand={onRunCommandInTerminal}
+                        />
                         {msg.isStreaming && (
                           <span
                             aria-hidden="true"

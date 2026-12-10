@@ -470,7 +470,7 @@ export function HopfSidePanel({
             </div>
 
             {/* Live CSR Readout & Active Hex Cells */}
-            <div className="space-y-2 font-mono text-[11px] tabular-nums">
+            <div className="space-y-2 pb-4 font-mono text-[11px] tabular-nums">
               <div className="flex items-center justify-between text-[#848B9B]">
                 <span>
                   {hoveredCell !== null

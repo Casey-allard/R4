@@ -138,3 +138,65 @@ test('completeSandboxedInput completes builtins/commands, nested workspace paths
   }
 });
 
+test('mini-Linux session persists exported env vars and aliases while isolating server secrets', async () => {
+  const { buildMiniLinuxEnv, getMiniLinuxInfo, resetMiniLinuxSession } = await import('./terminalShell');
+  const ws = createTempWorkspace();
+  try {
+    // 1. Secret isolation + outbound proxy/CA allowlisting
+    const env = buildMiniLinuxEnv(ws, ws, {
+      PATH: '/usr/bin:/bin',
+      HTTP_PROXY: 'http://127.0.0.1:3128',
+      HTTPS_PROXY: 'http://127.0.0.1:3128',
+      SSL_CERT_FILE: '/tmp/test-ca.pem',
+      GEMINI_API_KEY: 'AIzaSecretShouldNeverLeak',
+      GITHUB_CLIENT_SECRET: 'ghs_secret_should_never_leak',
+    });
+    assert.equal(env.HTTP_PROXY, 'http://127.0.0.1:3128');
+    assert.equal(env.HTTPS_PROXY, 'http://127.0.0.1:3128');
+    assert.equal(env.CURL_CA_BUNDLE, '/tmp/test-ca.pem');
+    assert.equal(env.REQUESTS_CA_BUNDLE, '/tmp/test-ca.pem');
+    assert.equal(env.GEMINI_API_KEY, undefined);
+    assert.equal(env.GITHUB_CLIENT_SECRET, undefined);
+    assert.ok(env.PATH?.includes('.linux/npm/bin'));
+    assert.ok(env.PATH?.includes('node_modules/.bin'));
+
+    // 2. Persistent session env vars + aliases across separate invocations
+    const s1 = await runSandboxedShell({
+      workspaceRoot: ws,
+      command: 'export MY_MINI_VAR=hopf_live && alias greet="echo hello_linux"',
+      sessionId: 'tab-1',
+    });
+    assert.equal(s1.exitCode, 0);
+
+    const s2 = await runSandboxedShell({
+      workspaceRoot: ws,
+      command: 'echo "$MY_MINI_VAR" && greet',
+      sessionId: 'tab-1',
+    });
+    assert.equal(s2.exitCode, 0);
+    assert.ok(s2.stdout.includes('hopf_live'));
+    assert.ok(s2.stdout.includes('hello_linux'));
+
+    // 3. Session reset clears persisted variables cleanly
+    resetMiniLinuxSession(ws, 'tab-1');
+    const s3 = await runSandboxedShell({
+      workspaceRoot: ws,
+      command: 'echo "VAL=$MY_MINI_VAR"',
+      sessionId: 'tab-1',
+    });
+    assert.equal(s3.stdout.trim(), 'VAL=');
+
+    // 4. Blocks attempts to dump host process environ
+    assert.equal(isBlockedShellCommand('cat /proc/self/environ'), true);
+
+    // 5. Real Linux runtime info probe
+    const info = getMiniLinuxInfo(ws);
+    assert.equal(info.shell, 'bash');
+    assert.equal(info.internetEnabled, true);
+    assert.ok(info.nodeVersion?.startsWith('v'));
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+
+

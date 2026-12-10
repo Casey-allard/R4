@@ -25,6 +25,8 @@ import {
 } from './server/oauthHelpers.ts';
 import {
   completeSandboxedInput,
+  getMiniLinuxInfo,
+  resetMiniLinuxSession,
   runSandboxedShell,
   safeResolveWorkspacePath,
   spawnSandboxedShell,
@@ -82,7 +84,7 @@ function walkWorkspaceFiles(dir = WORKSPACE_ROOT): {
 
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
-    if (entry.name === '.git' || entry.name === 'node_modules') continue;
+    if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === '.linux') continue;
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
       results.push(...walkWorkspaceFiles(full));
@@ -103,15 +105,17 @@ function walkWorkspaceFiles(dir = WORKSPACE_ROOT): {
 
 async function runLinuxCommand(
   command: string,
-  relCwd = '.'
-): Promise<{ stdout: string; stderr: string; exitCode: number; cwd: string }> {
+  relCwd = '.',
+  sessionId = 'agent'
+): Promise<{ stdout: string; stderr: string; exitCode: number; cwd: string; sessionId?: string }> {
   ensureWorkspaceSeeded();
   return runSandboxedShell({
     workspaceRoot: WORKSPACE_ROOT,
     command,
     relCwd,
-    timeoutMs: 8000,
-    maxBytes: 32 * 1024,
+    sessionId,
+    timeoutMs: 60000,
+    maxBytes: 128 * 1024,
   });
 }
 
@@ -1321,14 +1325,50 @@ async function startServer() {
     }
   });
 
-  app.post('/api/linux/exec', async (req, res) => {
+  app.get('/api/linux/info', (_req, res) => {
     try {
-      const { command, cwd } = req.body as { command?: string; cwd?: string };
+      ensureWorkspaceSeeded();
+      res.json(getMiniLinuxInfo(WORKSPACE_ROOT));
+    } catch (err: unknown) {
+      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to read Linux info' });
+    }
+  });
+
+  app.post('/api/linux/session/reset', (req, res) => {
+    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    try {
+      ensureWorkspaceSeeded();
+      const { sessionId } = req.body as { sessionId?: string };
+      resetMiniLinuxSession(WORKSPACE_ROOT, typeof sessionId === 'string' ? sessionId : 'default');
+      res.json({ ok: true });
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Session reset failed' });
+    }
+  });
+
+  app.post('/api/linux/exec', async (req, res) => {
+    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
+    try {
+      const { command, cwd, sessionId } = req.body as {
+        command?: string;
+        cwd?: string;
+        sessionId?: string;
+      };
       if (!command || typeof command !== 'string') {
         res.status(400).json({ error: 'command is required' });
         return;
       }
-      const result = await runLinuxCommand(command, cwd || '.');
+      const result = await runLinuxCommand(
+        command,
+        cwd || '.',
+        typeof sessionId === 'string' && sessionId.trim() ? sessionId : 'agent'
+      );
       res.json(result);
     } catch (err: unknown) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Execution failed' });
@@ -1336,9 +1376,17 @@ async function startServer() {
   });
 
   app.post('/api/linux/exec-stream', (req, res) => {
+    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
     try {
       ensureWorkspaceSeeded();
-      const { command, cwd: relCwd } = req.body as { command?: string; cwd?: string };
+      const {
+        command,
+        cwd: relCwd,
+        sessionId,
+      } = req.body as { command?: string; cwd?: string; sessionId?: string };
       if (!command || typeof command !== 'string') {
         res.status(400).json({ error: 'command is required' });
         return;
@@ -1366,8 +1414,9 @@ async function startServer() {
           workspaceRoot: WORKSPACE_ROOT,
           command,
           relCwd: relCwd || '.',
-          timeoutMs: 12000,
-          maxBytes: 32 * 1024,
+          sessionId: typeof sessionId === 'string' && sessionId.trim() ? sessionId : 'default',
+          timeoutMs: 90000,
+          maxBytes: 128 * 1024,
         },
         {
           onStdout: (chunk) => sendEvent('stdout', { chunk }),
@@ -1399,6 +1448,10 @@ async function startServer() {
   });
 
   app.post('/api/linux/complete', (req, res) => {
+    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host)) {
+      res.status(403).json({ error: 'Forbidden origin' });
+      return;
+    }
     try {
       ensureWorkspaceSeeded();
       const { line, cursorPos, cwd: relCwd } = req.body as {
