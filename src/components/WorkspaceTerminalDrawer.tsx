@@ -1,15 +1,32 @@
-import { useEffect, useRef, useState } from 'react';
-import { ChevronRight, Loader2, Square, Terminal, Trash2, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Maximize2, Minimize2, Square, Terminal, Trash2, X } from 'lucide-react';
+import { parseAnsiSpans } from '../engine/terminalAnsi';
+import {
+  applyCompletionToLine,
+  deleteWordBackward,
+  findReverseHistoryMatch,
+  formatPromptCwd,
+  killToLineEnd,
+  killToLineStart,
+  moveWordBackward,
+  moveWordForward,
+} from '../engine/terminalInputHelpers';
 
 interface TerminalEntry {
   readonly id: string;
   readonly command: string;
-  readonly cwd: string;
+  readonly promptCwd: string;
   readonly stdout: string;
   readonly stderr: string;
   readonly exitCode: number | null;
-  readonly durationMs: number;
   readonly streaming?: boolean;
+  readonly cancelled?: boolean;
+}
+
+interface CompletionCandidate {
+  readonly value: string;
+  readonly display: string;
+  readonly isDir: boolean;
 }
 
 interface WorkspaceTerminalDrawerProps {
@@ -18,7 +35,60 @@ interface WorkspaceTerminalDrawerProps {
   onWorkspaceMayHaveChanged?: () => void;
 }
 
-const QUICK_COMMANDS = ['ls -la', 'uname -a', 'find . -maxdepth 2'] as const;
+const HISTORY_STORAGE_KEY = 'uor_terminal_history_v1';
+const MAX_HISTORY_ITEMS = 200;
+
+function loadSavedHistory(): string[] {
+  try {
+    const raw = window.localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      .slice(-MAX_HISTORY_ITEMS);
+  } catch {
+    return [];
+  }
+}
+
+function saveHistory(items: readonly string[]): void {
+  try {
+    window.localStorage.setItem(
+      HISTORY_STORAGE_KEY,
+      JSON.stringify(items.slice(-MAX_HISTORY_ITEMS))
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function AnsiOutput({ text, defaultClass }: { text: string; defaultClass: string }) {
+  const spans = parseAnsiSpans(text);
+  return (
+    <pre className={`whitespace-pre-wrap break-words font-mono text-[12.5px] leading-[1.45] ${defaultClass}`}>
+      {spans.map((span, idx) => {
+        const cls = [
+          span.fgClass ?? '',
+          span.bgClass ?? '',
+          span.bold ? 'font-semibold' : '',
+          span.dim ? 'opacity-65' : '',
+          span.italic ? 'italic' : '',
+          span.underline ? 'underline' : '',
+        ]
+          .filter(Boolean)
+          .join(' ');
+        return cls ? (
+          <span key={idx} className={cls}>
+            {span.text}
+          </span>
+        ) : (
+          <span key={idx}>{span.text}</span>
+        );
+      })}
+    </pre>
+  );
+}
 
 export function WorkspaceTerminalDrawer({
   open,
@@ -29,22 +99,53 @@ export function WorkspaceTerminalDrawer({
   const [command, setCommand] = useState('');
   const [cwd, setCwd] = useState('.');
   const [isRunning, setIsRunning] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+
+  // Persistent command history + unsent draft preservation
+  const [history, setHistory] = useState<string[]>(() => loadSavedHistory());
   const [historyIdx, setHistoryIdx] = useState(-1);
-  const outputRef = useRef<HTMLDivElement | null>(null);
+  const draftBeforeHistoryRef = useRef('');
+
+  // Native Tab completion candidates shown below prompt on ambiguous Tab
+  const [completionMatches, setCompletionMatches] = useState<CompletionCandidate[]>([]);
+  const lastTabKeyRef = useRef('');
+
+  // Native Ctrl+R reverse-i-search state
+  const [reverseSearchActive, setReverseSearchActive] = useState(false);
+  const [reverseQuery, setReverseQuery] = useState('');
+  const [reverseSkip, setReverseSkip] = useState(0);
+
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
-    if (open) {
-      requestAnimationFrame(() => inputRef.current?.focus());
-    }
-  }, [open]);
+  const focusPrompt = useCallback(() => {
+    requestAnimationFrame(() => {
+      inputRef.current?.focus();
+    });
+  }, []);
+
+  const setCommandWithCursor = useCallback((nextVal: string, nextCursor: number) => {
+    setCommand(nextVal);
+    requestAnimationFrame(() => {
+      if (inputRef.current) {
+        inputRef.current.focus();
+        inputRef.current.setSelectionRange(nextCursor, nextCursor);
+      }
+    });
+  }, []);
 
   useEffect(() => {
-    if (outputRef.current) {
-      outputRef.current.scrollTop = outputRef.current.scrollHeight;
+    if (open) {
+      focusPrompt();
     }
-  }, [entries, isRunning]);
+  }, [open, focusPrompt]);
+
+  useEffect(() => {
+    if (surfaceRef.current) {
+      surfaceRef.current.scrollTop = surfaceRef.current.scrollHeight;
+    }
+  }, [entries, isRunning, completionMatches, reverseSearchActive]);
 
   useEffect(() => {
     return () => {
@@ -52,41 +153,127 @@ export function WorkspaceTerminalDrawer({
     };
   }, []);
 
+  // Allow Ctrl+C even while input is disabled during a streaming command
+  useEffect(() => {
+    if (!open || !isRunning) return;
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'c') {
+        const selection = window.getSelection()?.toString() ?? '';
+        if (selection.length > 0) return;
+        e.preventDefault();
+        abortRef.current?.abort();
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [open, isRunning]);
+
   if (!open) return null;
 
-  const cmdHistory = entries.map((e) => e.command);
+  const promptPath = formatPromptCwd(cwd);
+  const reverseMatch = reverseSearchActive
+    ? findReverseHistoryMatch(history, reverseQuery, reverseSkip)
+    : null;
+
+  const pushHistory = (cmd: string) => {
+    setHistory((prev) => {
+      const next = prev[prev.length - 1] === cmd ? prev : [...prev, cmd].slice(-MAX_HISTORY_ITEMS);
+      saveHistory(next);
+      return next;
+    });
+  };
 
   const stopCommand = () => {
     abortRef.current?.abort();
     abortRef.current = null;
   };
 
+  const clearTerminal = () => {
+    setEntries([]);
+    setCompletionMatches([]);
+    setReverseSearchActive(false);
+    setReverseQuery('');
+    setReverseSkip(0);
+    focusPrompt();
+  };
+
   const runCommand = async (rawCmd: string) => {
     const trimmed = rawCmd.trim();
-    if (!trimmed || isRunning) return;
-    if (trimmed === 'clear') {
-      setEntries([]);
+    setCompletionMatches([]);
+    setReverseSearchActive(false);
+    setReverseQuery('');
+    setReverseSkip(0);
+    setHistoryIdx(-1);
+    draftBeforeHistoryRef.current = '';
+
+    if (isRunning) return;
+
+    // Pressing Enter on an empty line prints a fresh blank prompt line just like macOS zsh/bash
+    if (!trimmed) {
+      setEntries((prev) => [
+        ...prev.slice(-119),
+        {
+          id: `term-empty-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          command: '',
+          promptCwd: promptPath,
+          stdout: '',
+          stderr: '',
+          exitCode: 0,
+        },
+      ]);
       setCommand('');
-      setHistoryIdx(-1);
+      focusPrompt();
+      return;
+    }
+
+    pushHistory(trimmed);
+    setCommand('');
+
+    if (trimmed === 'clear' || trimmed === 'cls') {
+      setEntries([]);
+      focusPrompt();
+      return;
+    }
+
+    if (trimmed === 'exit' || trimmed === 'logout') {
+      onClose();
+      return;
+    }
+
+    if (trimmed === 'history') {
+      const nextHist =
+        history[history.length - 1] === trimmed ? history : [...history, trimmed];
+      const formatted = nextHist
+        .map((item, idx) => `${String(idx + 1).padStart(4, ' ')}  ${item}`)
+        .join('\n');
+      setEntries((prev) => [
+        ...prev.slice(-119),
+        {
+          id: `term-hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          command: trimmed,
+          promptCwd: promptPath,
+          stdout: formatted ? `${formatted}\n` : '',
+          stderr: '',
+          exitCode: 0,
+        },
+      ]);
+      focusPrompt();
       return;
     }
 
     setIsRunning(true);
-    setCommand('');
-    setHistoryIdx(-1);
-    const t0 = performance.now();
     const entryId = `term-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const startedPromptCwd = promptPath;
 
     setEntries((prev) => [
-      ...prev.slice(-49),
+      ...prev.slice(-119),
       {
         id: entryId,
         command: trimmed,
-        cwd,
+        promptCwd: startedPromptCwd,
         stdout: '',
         stderr: '',
         exitCode: null,
-        durationMs: 0,
         streaming: true,
       },
     ]);
@@ -104,7 +291,6 @@ export function WorkspaceTerminalDrawer({
 
       const contentType = resp.headers.get('content-type') || '';
       if (!resp.ok || !resp.body || !contentType.includes('text/event-stream')) {
-        // Fallback to synchronous /api/linux/exec
         const fallback = await fetch('/api/linux/exec', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -118,18 +304,15 @@ export function WorkspaceTerminalDrawer({
           cwd?: string;
           error?: string;
         };
-        const durationMs = Math.max(1, Math.round(performance.now() - t0));
         if (typeof data.cwd === 'string' && data.cwd) setCwd(data.cwd);
         setEntries((prev) =>
           prev.map((item) =>
             item.id === entryId
               ? {
                   ...item,
-                  cwd: data.cwd || cwd,
                   stdout: data.stdout ?? '',
                   stderr: data.stderr ?? (data.error ?? ''),
                   exitCode: typeof data.exitCode === 'number' ? data.exitCode : fallback.ok ? 0 : 1,
-                  durationMs,
                   streaming: false,
                 }
               : item
@@ -144,7 +327,6 @@ export function WorkspaceTerminalDrawer({
       let buffer = '';
       let currentEvent = 'message';
       let finalExit = 0;
-      let finalCwd = cwd;
 
       const processLine = (rawLine: string) => {
         const line = rawLine.trimEnd();
@@ -167,11 +349,7 @@ export function WorkspaceTerminalDrawer({
               setEntries((prev) =>
                 prev.map((item) =>
                   item.id === entryId
-                    ? {
-                        ...item,
-                        stdout: item.stdout + payload.chunk,
-                        durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                      }
+                    ? { ...item, stdout: item.stdout + payload.chunk }
                     : item
                 )
               );
@@ -179,18 +357,13 @@ export function WorkspaceTerminalDrawer({
               setEntries((prev) =>
                 prev.map((item) =>
                   item.id === entryId
-                    ? {
-                        ...item,
-                        stderr: item.stderr + payload.chunk,
-                        durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                      }
+                    ? { ...item, stderr: item.stderr + payload.chunk }
                     : item
                 )
               );
             } else if (currentEvent === 'done') {
               if (typeof payload.exitCode === 'number') finalExit = payload.exitCode;
               if (typeof payload.cwd === 'string' && payload.cwd) {
-                finalCwd = payload.cwd;
                 setCwd(payload.cwd);
               }
             }
@@ -218,17 +391,13 @@ export function WorkspaceTerminalDrawer({
         }
       }
 
-      const durationMs = Math.max(1, Math.round(performance.now() - t0));
       setEntries((prev) =>
         prev.map((item) =>
-          item.id === entryId
-            ? { ...item, cwd: finalCwd, exitCode: finalExit, durationMs, streaming: false }
-            : item
+          item.id === entryId ? { ...item, exitCode: finalExit, streaming: false } : item
         )
       );
       onWorkspaceMayHaveChanged?.();
     } catch (err: unknown) {
-      const durationMs = Math.max(1, Math.round(performance.now() - t0));
       const isAbort = err instanceof DOMException && err.name === 'AbortError';
       setEntries((prev) =>
         prev.map((item) =>
@@ -238,12 +407,11 @@ export function WorkspaceTerminalDrawer({
                 stderr:
                   item.stderr +
                   (isAbort
-                    ? '\n[Stopped by user]'
+                    ? '^C\n'
                     : err instanceof Error
-                      ? err.message
-                      : 'Terminal execution failed'),
+                      ? `${err.message}\n`
+                      : 'Terminal execution failed\n'),
                 exitCode: isAbort ? 130 : 1,
-                durationMs,
                 streaming: false,
               }
             : item
@@ -252,26 +420,282 @@ export function WorkspaceTerminalDrawer({
     } finally {
       abortRef.current = null;
       setIsRunning(false);
-      requestAnimationFrame(() => inputRef.current?.focus());
+      focusPrompt();
+    }
+  };
+
+  const handleTabComplete = async () => {
+    const cursor = inputRef.current?.selectionStart ?? command.length;
+    try {
+      const resp = await fetch('/api/linux/complete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ line: command, cursorPos: cursor, cwd }),
+      });
+      if (!resp.ok) return;
+      const data = (await resp.json()) as {
+        replaceStart: number;
+        replaceEnd: number;
+        commonPrefix: string;
+        matches: CompletionCandidate[];
+      };
+
+      if (!data.matches || data.matches.length === 0) {
+        setCompletionMatches([]);
+        return;
+      }
+
+      if (data.matches.length === 1) {
+        const only = data.matches[0];
+        const edited = applyCompletionToLine(
+          command,
+          data.replaceStart,
+          data.replaceEnd,
+          only.value,
+          !only.isDir
+        );
+        setCompletionMatches([]);
+        lastTabKeyRef.current = '';
+        setCommandWithCursor(edited.value, edited.cursor);
+        return;
+      }
+
+      const currentToken = command.slice(data.replaceStart, data.replaceEnd);
+      if (data.commonPrefix.length > currentToken.length) {
+        const edited = applyCompletionToLine(
+          command,
+          data.replaceStart,
+          data.replaceEnd,
+          data.commonPrefix,
+          false
+        );
+        setCompletionMatches([]);
+        lastTabKeyRef.current = `${edited.value}:${edited.cursor}`;
+        setCommandWithCursor(edited.value, edited.cursor);
+        return;
+      }
+
+      // Multiple matches at longest common prefix -> show native completion grid below prompt
+      setCompletionMatches(data.matches);
+      lastTabKeyRef.current = `${command}:${cursor}`;
+    } catch {
+      // Ignore transient completion errors
     }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'ArrowUp' && cmdHistory.length > 0) {
+    const key = e.key;
+    const lower = key.toLowerCase();
+    const cursor = e.currentTarget.selectionStart ?? command.length;
+
+    // Native macOS Cmd+K clears terminal without triggering global Studio command palette
+    if (e.metaKey && !e.ctrlKey && !e.altKey && lower === 'k') {
       e.preventDefault();
-      const next = historyIdx === -1 ? cmdHistory.length - 1 : Math.max(0, historyIdx - 1);
-      setHistoryIdx(next);
-      setCommand(cmdHistory[next]);
-    } else if (e.key === 'ArrowDown' && historyIdx !== -1) {
+      e.stopPropagation();
+      clearTerminal();
+      return;
+    }
+
+    // Reverse-i-search (Ctrl+R) mode handling
+    if (reverseSearchActive) {
+      if (e.ctrlKey && lower === 'r') {
+        e.preventDefault();
+        setReverseSkip((s) => s + 1);
+        return;
+      }
+      if ((e.ctrlKey && (lower === 'c' || lower === 'g')) || key === 'Escape') {
+        e.preventDefault();
+        setReverseSearchActive(false);
+        setReverseQuery('');
+        setReverseSkip(0);
+        return;
+      }
+      if (key === 'Enter') {
+        e.preventDefault();
+        const chosen = reverseMatch ?? reverseQuery;
+        setReverseSearchActive(false);
+        setReverseQuery('');
+        setReverseSkip(0);
+        void runCommand(chosen);
+        return;
+      }
+      if (key === 'Tab' || key === 'ArrowRight' || key === 'ArrowLeft') {
+        e.preventDefault();
+        const chosen = reverseMatch ?? reverseQuery;
+        setReverseSearchActive(false);
+        setReverseQuery('');
+        setReverseSkip(0);
+        setCommandWithCursor(chosen, chosen.length);
+        return;
+      }
+      if (key === 'Backspace') {
+        e.preventDefault();
+        setReverseQuery((q) => q.slice(0, -1));
+        setReverseSkip(0);
+        return;
+      }
+      if (key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setReverseQuery((q) => q + key);
+        setReverseSkip(0);
+        return;
+      }
+      return;
+    }
+
+    // Ctrl shortcuts (native Unix/macOS readline)
+    if (e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (lower === 'c') {
+        const selection = window.getSelection()?.toString() ?? '';
+        if (selection.length > 0 && !isRunning) return;
+        e.preventDefault();
+        setCompletionMatches([]);
+        if (isRunning) {
+          stopCommand();
+        } else {
+          setEntries((prev) => [
+            ...prev.slice(-119),
+            {
+              id: `term-cancel-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              command: `${command}^C`,
+              promptCwd: promptPath,
+              stdout: '',
+              stderr: '',
+              exitCode: 130,
+              cancelled: true,
+            },
+          ]);
+          setCommand('');
+          setHistoryIdx(-1);
+          draftBeforeHistoryRef.current = '';
+        }
+        return;
+      }
+      if (lower === 'l') {
+        e.preventDefault();
+        clearTerminal();
+        return;
+      }
+      if (lower === 'a') {
+        e.preventDefault();
+        e.currentTarget.setSelectionRange(0, 0);
+        return;
+      }
+      if (lower === 'e') {
+        e.preventDefault();
+        e.currentTarget.setSelectionRange(command.length, command.length);
+        return;
+      }
+      if (lower === 'u') {
+        e.preventDefault();
+        const res = killToLineStart(command, cursor);
+        setCommandWithCursor(res.value, res.cursor);
+        return;
+      }
+      if (lower === 'k') {
+        e.preventDefault();
+        const res = killToLineEnd(command, cursor);
+        setCommandWithCursor(res.value, res.cursor);
+        return;
+      }
+      if (lower === 'w') {
+        e.preventDefault();
+        const res = deleteWordBackward(command, cursor);
+        setCommandWithCursor(res.value, res.cursor);
+        return;
+      }
+      if (lower === 'r') {
+        e.preventDefault();
+        setCompletionMatches([]);
+        setReverseSearchActive(true);
+        setReverseQuery('');
+        setReverseSkip(0);
+        return;
+      }
+      if (lower === 'd') {
+        if (command.length === 0 && !isRunning) {
+          e.preventDefault();
+          onClose();
+        }
+        return;
+      }
+    }
+
+    // Option/Alt word navigation (macOS Terminal.app / iTerm2)
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      if (key === 'ArrowLeft' || lower === 'b') {
+        e.preventDefault();
+        const nextPos = moveWordBackward(command, cursor);
+        e.currentTarget.setSelectionRange(nextPos, nextPos);
+        return;
+      }
+      if (key === 'ArrowRight' || lower === 'f') {
+        e.preventDefault();
+        const nextPos = moveWordForward(command, cursor);
+        e.currentTarget.setSelectionRange(nextPos, nextPos);
+        return;
+      }
+      if (key === 'Backspace') {
+        e.preventDefault();
+        const res = deleteWordBackward(command, cursor);
+        setCommandWithCursor(res.value, res.cursor);
+        return;
+      }
+    }
+
+    if (key === 'Tab') {
       e.preventDefault();
-      if (historyIdx < cmdHistory.length - 1) {
+      void handleTabComplete();
+      return;
+    }
+
+    if (key === 'Enter') {
+      e.preventDefault();
+      void runCommand(command);
+      return;
+    }
+
+    if (key === 'ArrowUp' && history.length > 0) {
+      e.preventDefault();
+      setCompletionMatches([]);
+      if (historyIdx === -1) {
+        draftBeforeHistoryRef.current = command;
+        const next = history.length - 1;
+        setHistoryIdx(next);
+        setCommandWithCursor(history[next], history[next].length);
+      } else if (historyIdx > 0) {
+        const next = historyIdx - 1;
+        setHistoryIdx(next);
+        setCommandWithCursor(history[next], history[next].length);
+      }
+      return;
+    }
+
+    if (key === 'ArrowDown' && historyIdx !== -1) {
+      e.preventDefault();
+      setCompletionMatches([]);
+      if (historyIdx < history.length - 1) {
         const next = historyIdx + 1;
         setHistoryIdx(next);
-        setCommand(cmdHistory[next]);
+        setCommandWithCursor(history[next], history[next].length);
       } else {
         setHistoryIdx(-1);
-        setCommand('');
+        const draft = draftBeforeHistoryRef.current;
+        setCommandWithCursor(draft, draft.length);
       }
+      return;
+    }
+
+    if (key === 'Escape' && completionMatches.length > 0) {
+      e.preventDefault();
+      setCompletionMatches([]);
+    }
+  };
+
+  const handleSurfaceMouseUp = () => {
+    const selected = window.getSelection()?.toString() ?? '';
+    if (!selected) {
+      focusPrompt();
     }
   };
 
@@ -279,58 +703,62 @@ export function WorkspaceTerminalDrawer({
     <section
       data-testid="workspace-terminal-drawer"
       aria-label="Workspace Linux terminal"
-      className="flex h-60 shrink-0 flex-col border-t border-[#1E2330] bg-[#080A0F]"
+      className={`flex shrink-0 flex-col border-t border-[#1E2330] bg-[#07090D] transition-[height] duration-150 ${
+        expanded ? 'h-[46vh]' : 'h-64'
+      }`}
     >
-      {/* Terminal Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[#181C26] bg-[#0D1017] px-3.5 text-xs">
+      {/* Minimal Native Window Bar */}
+      <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[#161A24] bg-[#0C0F16] px-3 text-[11px] select-none">
         <div className="flex min-w-0 items-center gap-2">
           <Terminal className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
-          <span className="font-medium text-white whitespace-nowrap">Terminal (Live Stream)</span>
-          <span className="text-[#4B5468]">·</span>
-          <span className="truncate font-mono text-[11px] text-[#7A8499]">
-            sandbox:{cwd === '.' ? '~' : cwd}
+          <span className="font-mono font-medium text-[#D6DCE8] whitespace-nowrap">
+            uor@sandbox — zsh
+          </span>
+          <span className="truncate font-mono text-[10.5px] text-[#687287]">
+            {promptPath}
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {isRunning && (
             <button
               type="button"
               onClick={stopCommand}
-              className="flex items-center gap-1 rounded border border-[#5B262C] bg-[#241316] px-2 py-0.5 text-[10.5px] font-medium text-[#FCA5A5] hover:text-white cursor-pointer"
+              title="Interrupt process (Ctrl+C)"
+              className="flex items-center gap-1 rounded border border-[#5B262C] bg-[#241316] px-2 py-0.5 font-mono text-[10px] font-medium text-[#FCA5A5] hover:text-white cursor-pointer"
             >
               <Square className="h-2.5 w-2.5 fill-current" />
-              <span>Stop</span>
+              <span>Ctrl+C</span>
             </button>
           )}
-          <div className="hidden items-center gap-1 md:flex">
-            {QUICK_COMMANDS.map((qc) => (
-              <button
-                key={qc}
-                type="button"
-                disabled={isRunning}
-                onClick={() => void runCommand(qc)}
-                className="rounded border border-[#222836] bg-[#131722] px-2 py-0.5 font-mono text-[10.5px] text-[#9BA5B8] transition-colors hover:border-[#3A4766] hover:text-white disabled:opacity-45"
-              >
-                {qc}
-              </button>
-            ))}
-          </div>
           <button
             type="button"
-            onClick={() => setEntries([])}
-            disabled={entries.length === 0}
+            onClick={clearTerminal}
+            disabled={entries.length === 0 && completionMatches.length === 0}
             aria-label="Clear terminal output"
-            title="Clear output"
+            title="Clear (Ctrl+L / ⌘K)"
             className="rounded p-1 text-[#7A8499] transition-colors hover:bg-[#181D2A] hover:text-white disabled:opacity-35"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            aria-label={expanded ? 'Restore terminal height' : 'Expand terminal height'}
+            title={expanded ? 'Restore height' : 'Expand height'}
+            className="rounded p-1 text-[#7A8499] transition-colors hover:bg-[#181D2A] hover:text-white"
+          >
+            {expanded ? (
+              <Minimize2 className="h-3 w-3" />
+            ) : (
+              <Maximize2 className="h-3 w-3" />
+            )}
           </button>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close terminal drawer"
-            title="Hide terminal"
+            title="Close terminal (Ctrl+D)"
             className="rounded p-1 text-[#7A8499] transition-colors hover:bg-[#181D2A] hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
@@ -338,75 +766,117 @@ export function WorkspaceTerminalDrawer({
         </div>
       </div>
 
-      {/* Scrollable Live Output */}
+      {/* Unified Native Terminal Surface (Scrollback + Inline Live Prompt) */}
       <div
-        ref={outputRef}
-        className="min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-2.5 font-mono text-[12px] leading-5"
+        ref={surfaceRef}
+        onMouseUp={handleSurfaceMouseUp}
+        className="min-h-0 flex-1 cursor-text overflow-y-auto px-3.5 py-2.5 font-mono text-[12.5px] leading-[1.45] text-[#D8DEE9]"
       >
-        {entries.length === 0 ? (
-          <div className="text-[11.5px] text-[#636C7E]">
-            Live-streaming sandboxed Linux shell connected to your workspace. Type any command below (or press ↑ for history).
-          </div>
-        ) : (
-          entries.map((entry) => (
-            <div key={entry.id} className="space-y-1">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5 text-white">
-                  <span className="text-[#4ADE80]">$</span>
-                  <span className="truncate">{entry.command}</span>
-                </div>
-                <span
-                  className={`shrink-0 text-[10.5px] tabular-nums ${
-                    entry.streaming
-                      ? 'text-[#7AA8FF]'
-                      : entry.exitCode === 0
-                        ? 'text-[#6D7689]'
-                        : 'text-[#FCA5A5]'
-                  }`}
-                >
-                  {entry.streaming ? (
-                    <span className="inline-flex items-center gap-1">
-                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
-                      streaming…
-                    </span>
-                  ) : (
-                    `exit ${entry.exitCode ?? 0} · ${entry.durationMs}ms`
-                  )}
-                </span>
-              </div>
-              {entry.stdout && (
-                <pre className="whitespace-pre-wrap break-words text-[#CBD2DF]">{entry.stdout}</pre>
-              )}
-              {entry.stderr && (
-                <pre className="whitespace-pre-wrap break-words text-[#FCA5A5]">{entry.stderr}</pre>
-              )}
+        {entries.map((entry) => (
+          <div key={entry.id} className="mb-1">
+            <div className="flex items-baseline gap-1.5 break-all">
+              <span className="shrink-0 select-none text-[#4ADE80]">uor@sandbox</span>
+              <span className="shrink-0 select-none text-[#7AA8FF]">{entry.promptCwd}</span>
+              <span
+                className={`shrink-0 select-none ${
+                  entry.exitCode !== null && entry.exitCode !== 0 && !entry.cancelled
+                    ? 'text-[#F87171]'
+                    : 'text-[#8B95A9]'
+                }`}
+              >
+                %
+              </span>
+              <span className="whitespace-pre-wrap text-[#F1F5F9]">{entry.command}</span>
             </div>
-          ))
+            {entry.stdout && <AnsiOutput text={entry.stdout} defaultClass="text-[#CFD6E3]" />}
+            {entry.stderr && <AnsiOutput text={entry.stderr} defaultClass="text-[#FCA5A5]" />}
+          </div>
+        ))}
+
+        {/* Live Inline Shell Prompt (part of the same native terminal surface) */}
+        {!isRunning && (
+          <div className="mt-0.5">
+            {reverseSearchActive ? (
+              <div className="flex items-baseline gap-1.5">
+                <span className="shrink-0 select-none text-[#FBBF24]">
+                  (reverse-i-search)`{reverseQuery}&apos;:
+                </span>
+                <span className="min-w-0 flex-1 truncate text-[#F1F5F9]">
+                  {reverseMatch ?? <span className="text-[#6B7487]">no match</span>}
+                </span>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value=""
+                  onChange={() => {}}
+                  onKeyDown={handleKeyDown}
+                  aria-label="Linux terminal command"
+                  className="sr-only"
+                />
+              </div>
+            ) : (
+              <div className="flex items-baseline gap-1.5">
+                <span className="shrink-0 select-none text-[#4ADE80]">uor@sandbox</span>
+                <span className="shrink-0 select-none text-[#7AA8FF]">{promptPath}</span>
+                <span className="shrink-0 select-none text-[#8B95A9]">%</span>
+                <input
+                  ref={inputRef}
+                  type="text"
+                  value={command}
+                  onChange={(e) => {
+                    setCommand(e.target.value);
+                    if (completionMatches.length > 0) setCompletionMatches([]);
+                    if (historyIdx !== -1) setHistoryIdx(-1);
+                  }}
+                  onKeyDown={handleKeyDown}
+                  autoCapitalize="off"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  aria-label="Linux terminal command"
+                  className="min-w-0 flex-1 bg-transparent font-mono text-[12.5px] leading-[1.45] text-[#F1F5F9] caret-[#4ADE80] focus:outline-none"
+                />
+              </div>
+            )}
+
+            {/* Native Multi-Column Tab Completion Candidates */}
+            {completionMatches.length > 0 && (
+              <div
+                data-testid="terminal-completion-list"
+                className="mt-1.5 grid grid-cols-2 gap-x-4 gap-y-0.5 pl-1 text-[12px] sm:grid-cols-3 md:grid-cols-4"
+              >
+                {completionMatches.slice(0, 40).map((m) => (
+                  <button
+                    key={m.value}
+                    type="button"
+                    onMouseDown={(ev) => {
+                      ev.preventDefault();
+                      const cursor = inputRef.current?.selectionStart ?? command.length;
+                      // Replace active token directly when clicking a completion item
+                      let start = cursor;
+                      while (start > 0 && !/\s/.test(command[start - 1])) start--;
+                      const edited = applyCompletionToLine(
+                        command,
+                        start,
+                        cursor,
+                        m.value,
+                        !m.isDir
+                      );
+                      setCompletionMatches([]);
+                      setCommandWithCursor(edited.value, edited.cursor);
+                    }}
+                    className={`truncate text-left hover:underline ${
+                      m.isDir ? 'font-medium text-[#7AA8FF]' : 'text-[#CBD2DF]'
+                    }`}
+                  >
+                    {m.display}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
-
-      {/* Prompt Input Bar */}
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void runCommand(command);
-        }}
-        className="flex h-9 shrink-0 items-center gap-2 border-t border-[#181C26] bg-[#0B0E15] px-3.5"
-      >
-        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
-        <input
-          ref={inputRef}
-          type="text"
-          value={command}
-          onChange={(e) => setCommand(e.target.value)}
-          onKeyDown={handleKeyDown}
-          disabled={isRunning}
-          aria-label="Linux terminal command"
-          placeholder="Run a streaming shell command (e.g. ls -la, uname -a, find . -maxdepth 2)…"
-          className="min-w-0 flex-1 bg-transparent font-mono text-xs text-white placeholder-[#5B6476] focus:outline-none disabled:opacity-50"
-        />
-      </form>
     </section>
   );
 }
-

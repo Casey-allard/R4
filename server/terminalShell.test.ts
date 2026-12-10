@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   clampSandboxCwd,
+  completeSandboxedInput,
   isBlockedShellCommand,
   resolveExitCode,
   runSandboxedShell,
@@ -86,3 +87,54 @@ test('spawnSandboxedShell streams chunks cleanly and blocks destructive commands
     fs.rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test('completeSandboxedInput completes builtins/commands, nested workspace paths, and blocks sandbox escape', () => {
+  const ws = createTempWorkspace();
+  try {
+    // Builtin command completion
+    const cmdRes = completeSandboxedInput({
+      workspaceRoot: ws,
+      relCwd: '.',
+      line: 'hist',
+      cursorPos: 4,
+    });
+    assert.equal(cmdRes.kind, 'command');
+    assert.ok(cmdRes.matches.some((m) => m.value === 'history'));
+
+    // Directory path completion appends trailing slash
+    const dirRes = completeSandboxedInput({
+      workspaceRoot: ws,
+      relCwd: '.',
+      line: 'cat src/en',
+      cursorPos: 10,
+    });
+    assert.equal(dirRes.kind, 'path');
+    assert.equal(dirRes.replaceStart, 4);
+    assert.equal(dirRes.matches.length, 1);
+    assert.equal(dirRes.matches[0].value, 'src/engine/');
+    assert.equal(dirRes.matches[0].isDir, true);
+
+    // File completion inside nested cwd
+    const fileRes = completeSandboxedInput({
+      workspaceRoot: ws,
+      relCwd: 'src/engine',
+      line: 'cat ho',
+      cursorPos: 6,
+    });
+    assert.equal(fileRes.matches.length, 1);
+    assert.equal(fileRes.matches[0].value, 'hopf.ts');
+    assert.equal(fileRes.matches[0].isDir, false);
+
+    // Sandbox traversal attempt returns zero matches
+    const escapeRes = completeSandboxedInput({
+      workspaceRoot: ws,
+      relCwd: '.',
+      line: 'cat ../../../et',
+      cursorPos: 15,
+    });
+    assert.equal(escapeRes.matches.length, 0);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});
+

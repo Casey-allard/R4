@@ -122,6 +122,9 @@ export function spawnSandboxedShell(
       HOME: root,
       PWD: cwd,
       TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
+      CLICOLOR: '1',
+      FORCE_COLOR: '1',
       UOR_WORKSPACE: root,
     },
   });
@@ -224,3 +227,226 @@ export function runSandboxedShell(opts: {
     }
   });
 }
+
+export interface TerminalCompletionMatch {
+  readonly value: string;
+  readonly display: string;
+  readonly isDir: boolean;
+}
+
+export interface TerminalCompletionResult {
+  readonly replaceStart: number;
+  readonly replaceEnd: number;
+  readonly commonPrefix: string;
+  readonly matches: TerminalCompletionMatch[];
+  readonly kind: 'command' | 'path';
+}
+
+const SHELL_BUILTINS = [
+  'alias',
+  'bg',
+  'cd',
+  'clear',
+  'echo',
+  'env',
+  'exit',
+  'export',
+  'fg',
+  'history',
+  'jobs',
+  'pwd',
+  'set',
+  'source',
+  'type',
+  'umask',
+  'unalias',
+  'unset',
+  'which',
+] as const;
+
+let cachedPathCommands: string[] | null = null;
+
+function getAvailablePathCommands(): string[] {
+  if (cachedPathCommands) return cachedPathCommands;
+  const found = new Set<string>(SHELL_BUILTINS);
+  const pathEnv = process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin';
+  for (const dir of pathEnv.split(path.delimiter)) {
+    if (!dir) continue;
+    try {
+      const entries = fs.readdirSync(dir, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.name.startsWith('.')) continue;
+        if (entry.isFile() || entry.isSymbolicLink()) {
+          found.add(entry.name);
+        }
+      }
+    } catch {
+      // Ignore unreadable PATH directory
+    }
+  }
+  cachedPathCommands = Array.from(found).sort((a, b) => a.localeCompare(b));
+  return cachedPathCommands;
+}
+
+function longestCommonPrefix(values: readonly string[]): string {
+  if (values.length === 0) return '';
+  let prefix = values[0];
+  for (let i = 1; i < values.length; i++) {
+    const cur = values[i];
+    let j = 0;
+    while (j < prefix.length && j < cur.length && prefix[j] === cur[j]) {
+      j++;
+    }
+    prefix = prefix.slice(0, j);
+    if (!prefix) break;
+  }
+  return prefix;
+}
+
+function escapeShellToken(token: string): string {
+  return token.replace(/([ '"\\()&;|<>])/g, '\\$1');
+}
+
+/**
+ * Computes native bash/zsh-style Tab completion candidates (commands/builtins or
+ * sandboxed workspace files & directories) for the token at `cursorPos`.
+ */
+export function completeSandboxedInput(opts: {
+  readonly workspaceRoot: string;
+  readonly relCwd?: string;
+  readonly line: string;
+  readonly cursorPos?: number;
+}): TerminalCompletionResult {
+  const root = path.resolve(opts.workspaceRoot);
+  const cwdAbs = safeResolveWorkspacePath(root, opts.relCwd || '.');
+  const line = String(opts.line ?? '');
+  const cursor = Math.max(0, Math.min(line.length, opts.cursorPos ?? line.length));
+  const beforeCursor = line.slice(0, cursor);
+
+  // Scan backwards from cursor to find token start (respecting backslash-escaped spaces)
+  let tokenStart = cursor;
+  while (tokenStart > 0) {
+    const ch = beforeCursor[tokenStart - 1];
+    if (/\s/.test(ch)) {
+      // Check if escaped by preceding backslash
+      let bs = 0;
+      for (let k = tokenStart - 2; k >= 0 && beforeCursor[k] === '\\'; k--) bs++;
+      if (bs % 2 === 0) break;
+    }
+    if (ch === ';' || ch === '|' || ch === '&') break;
+    tokenStart--;
+  }
+
+  const rawToken = beforeCursor.slice(tokenStart, cursor);
+  const unescapedToken = rawToken.replace(/\\(.)/g, '$1');
+  const prefixBeforeToken = beforeCursor.slice(0, tokenStart).trimEnd();
+  const isCommandPosition =
+    prefixBeforeToken.length === 0 ||
+    /(?:&&|\|\||[;|&])$/.test(prefixBeforeToken);
+
+  const shouldCompletePath =
+    !isCommandPosition ||
+    unescapedToken.includes('/') ||
+    unescapedToken.startsWith('.') ||
+    unescapedToken.startsWith('~');
+
+  if (!shouldCompletePath) {
+    const commands = getAvailablePathCommands();
+    const filtered = commands
+      .filter((cmd) => cmd.startsWith(unescapedToken))
+      .slice(0, 80)
+      .map<TerminalCompletionMatch>((cmd) => ({
+        value: cmd,
+        display: cmd,
+        isDir: false,
+      }));
+    return {
+      replaceStart: tokenStart,
+      replaceEnd: cursor,
+      commonPrefix: longestCommonPrefix(filtered.map((m) => m.value)),
+      matches: filtered,
+      kind: 'command',
+    };
+  }
+
+  // Path completion clamped inside workspace sandbox
+  const expandedPrefix =
+    unescapedToken === '~' || unescapedToken.startsWith('~/')
+      ? unescapedToken.slice(1)
+      : unescapedToken;
+  const fromRoot = unescapedToken === '~' || unescapedToken.startsWith('~/');
+  const lastSlash = expandedPrefix.lastIndexOf('/');
+  const dirPart = lastSlash >= 0 ? expandedPrefix.slice(0, lastSlash + 1) : '';
+  const basePrefix = lastSlash >= 0 ? expandedPrefix.slice(lastSlash + 1) : expandedPrefix;
+  const tokenDirPrefix =
+    fromRoot ? `~${dirPart || '/'}` : dirPart;
+
+  let searchDirAbs: string;
+  try {
+    if (fromRoot) {
+      searchDirAbs = safeResolveWorkspacePath(root, dirPart.replace(/^\/+/, '') || '.');
+    } else if (dirPart.startsWith('/')) {
+      // Treat leading slash as workspace root for safety inside sandbox
+      searchDirAbs = safeResolveWorkspacePath(root, dirPart.replace(/^\/+/, '') || '.');
+    } else {
+      const candidateAbs = path.resolve(cwdAbs, dirPart || '.');
+      if (candidateAbs !== root && !candidateAbs.startsWith(root + path.sep)) {
+        return {
+          replaceStart: tokenStart,
+          replaceEnd: cursor,
+          commonPrefix: rawToken,
+          matches: [],
+          kind: 'path',
+        };
+      }
+      searchDirAbs = candidateAbs;
+    }
+  } catch {
+    return {
+      replaceStart: tokenStart,
+      replaceEnd: cursor,
+      commonPrefix: rawToken,
+      matches: [],
+      kind: 'path',
+    };
+  }
+
+  let entries: fs.Dirent[] = [];
+  try {
+    entries = fs.readdirSync(searchDirAbs, { withFileTypes: true });
+  } catch {
+    entries = [];
+  }
+
+  const includeHidden = basePrefix.startsWith('.');
+  const matches: TerminalCompletionMatch[] = entries
+    .filter((entry) => {
+      if (!includeHidden && entry.name.startsWith('.')) return false;
+      return entry.name.startsWith(basePrefix);
+    })
+    .sort((a, b) => {
+      if (a.isDirectory() !== b.isDirectory()) return a.isDirectory() ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    })
+    .slice(0, 80)
+    .map((entry) => {
+      const isDir = entry.isDirectory();
+      const suffix = isDir ? '/' : '';
+      const display = `${entry.name}${suffix}`;
+      const rawVal = `${tokenDirPrefix}${entry.name}${suffix}`;
+      return {
+        value: escapeShellToken(rawVal),
+        display,
+        isDir,
+      };
+    });
+
+  return {
+    replaceStart: tokenStart,
+    replaceEnd: cursor,
+    commonPrefix: longestCommonPrefix(matches.map((m) => m.value)),
+    matches,
+    kind: 'path',
+  };
+}
+

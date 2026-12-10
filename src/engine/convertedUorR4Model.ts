@@ -2701,7 +2701,7 @@ export class ConvertedUorR4Model {
         for (const id of chunk) this.cachedTokenIds.push(id);
         i = chunkEnd;
         batchesSinceYield++;
-        if (batchesSinceYield >= 2 || i >= prefixIds.length) {
+        if (batchesSinceYield >= 4 || i >= prefixIds.length) {
           batchesSinceYield = 0;
           await this.webgpu.syncQueue();
           options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
@@ -2807,7 +2807,10 @@ export class ConvertedUorR4Model {
         i = chunkEnd;
         batchesSinceYield++;
         const doneCount = i - commonPrefix;
-        if (batchesSinceYield >= 2 || doneCount <= MAX_PREFILL_BATCH) {
+        if (
+          batchesSinceYield >= 4 ||
+          (doneCount <= MAX_PREFILL_BATCH && prefillToCompute > MAX_PREFILL_BATCH * 2)
+        ) {
           batchesSinceYield = 0;
           await this.webgpu.syncQueue();
           options.onPrefillProgress?.(doneCount, prefillToCompute, commonPrefix);

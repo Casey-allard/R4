@@ -88,6 +88,8 @@ export interface ChatMessage {
   readonly id: string;
   readonly role: 'user' | 'assistant';
   readonly content: string;
+  /** Exact formatted user prompt sent to the model so follow-up turns preserve byte-identical KV prefixes. */
+  readonly modelPrompt?: string;
   readonly mode: ChatMode;
   readonly engineLabel?: string;
   readonly attachedPaths?: readonly string[];
@@ -97,7 +99,18 @@ export interface ChatMessage {
   readonly taskSteps?: readonly AgentTaskStep[];
   readonly artifactNames?: readonly string[];
   readonly activeToolName?: string;
+  /** Engine telemetry / trace summary lines. */
   readonly thoughtText?: string;
+  /** Cleanly separated model reasoning text (<think> / thought channel). */
+  readonly modelReasoning?: string;
+  /** Live prefill progress counters while computing KV prefix. */
+  readonly prefillProgress?: {
+    readonly done: number;
+    readonly total: number;
+    readonly cached: number;
+  };
+  /** Number of prompt tokens reused from KV cache on this turn. */
+  readonly kvCachedTokens?: number;
   readonly liveTokens?: readonly LiveTokenEvent[];
   readonly streamStats?: LiveStreamMetrics;
   readonly isStreaming?: boolean;
@@ -303,7 +316,9 @@ function SimpleMarkdown({ text }: { text: string }) {
         let i = 0;
 
         const renderInline = (line: string) => {
-          const parts = line.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*)/g);
+          const parts = line.split(
+            /(`[^`]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|\*[^*\n]+\*)/g
+          );
           return parts.map((p, k) => {
             if (p.startsWith('`') && p.endsWith('`')) {
               return (
@@ -313,6 +328,20 @@ function SimpleMarkdown({ text }: { text: string }) {
                 >
                   {p.slice(1, -1)}
                 </code>
+              );
+            }
+            const linkMatch = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(p);
+            if (linkMatch) {
+              return (
+                <a
+                  key={k}
+                  href={linkMatch[2]}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[#7AA8FF] underline decoration-[#7AA8FF]/40 underline-offset-2 transition-colors hover:text-[#A3C4FF] hover:decoration-[#A3C4FF]"
+                >
+                  {linkMatch[1]}
+                </a>
               );
             }
             if (p.startsWith('**') && p.endsWith('**')) {
@@ -335,32 +364,69 @@ function SimpleMarkdown({ text }: { text: string }) {
 
         while (i < lines.length) {
           const line = lines[i];
-          if (!line.trim()) {
+          const trimmedLine = line.trim();
+          if (!trimmedLine) {
             i++;
             continue;
           }
 
-          if (line.startsWith('### ')) {
+          if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmedLine)) {
+            elements.push(<hr key={i} className="my-1.5 border-[#202532]" />);
+            i++;
+            continue;
+          }
+
+          if (trimmedLine.startsWith('# ')) {
             elements.push(
-              <h4 key={i} className="pt-1 text-sm font-semibold text-white">
-                {renderInline(line.slice(4))}
+              <h2 key={i} className="pt-1.5 text-[16px] font-semibold tracking-tight text-white">
+                {renderInline(trimmedLine.slice(2))}
+              </h2>
+            );
+            i++;
+            continue;
+          }
+
+          if (trimmedLine.startsWith('## ')) {
+            elements.push(
+              <h3 key={i} className="pt-1.5 text-[15px] font-semibold text-white">
+                {renderInline(trimmedLine.slice(3))}
+              </h3>
+            );
+            i++;
+            continue;
+          }
+
+          if (trimmedLine.startsWith('### ') || trimmedLine.startsWith('#### ')) {
+            const headingText = trimmedLine.replace(/^#{3,4}\s+/, '');
+            elements.push(
+              <h4 key={i} className="pt-1 text-sm font-semibold text-[#F0F4FA]">
+                {renderInline(headingText)}
               </h4>
             );
             i++;
             continue;
           }
 
-          if (line.trim().startsWith('> ')) {
+          if (trimmedLine.startsWith('> ')) {
+            const quoteLines: string[] = [];
+            while (i < lines.length && lines[i].trim().startsWith('> ')) {
+              quoteLines.push(lines[i].trim().slice(2));
+              i++;
+            }
             elements.push(
-              <p key={i} className="rounded bg-[#131722] px-3 py-2 text-xs text-[#9BA2B0]">
-                {renderInline(line.trim().slice(2))}
-              </p>
+              <blockquote
+                key={`bq-${i}`}
+                className="border-l-2 border-[#344058] bg-[#111520] px-3 py-1.5 text-[13px] text-[#A9B2C3]"
+              >
+                {quoteLines.map((ql, qi) => (
+                  <p key={qi}>{renderInline(ql)}</p>
+                ))}
+              </blockquote>
             );
-            i++;
             continue;
           }
 
-          if (line.trim().startsWith('|') && i + 1 < lines.length && lines[i + 1].includes('---')) {
+          if (trimmedLine.startsWith('|') && i + 1 < lines.length && lines[i + 1].includes('---')) {
             const headerCells = line
               .split('|')
               .map((c) => c.trim())
@@ -408,13 +474,29 @@ function SimpleMarkdown({ text }: { text: string }) {
             continue;
           }
 
-          if (line.trim().startsWith('- ') || /^\d+\.\s/.test(line.trim())) {
+          if (/^\d+\.\s/.test(trimmedLine)) {
+            const orderedItems: string[] = [];
+            while (i < lines.length && /^\d+\.\s/.test(lines[i].trim())) {
+              orderedItems.push(lines[i].trim().replace(/^\d+\.\s+/, ''));
+              i++;
+            }
+            elements.push(
+              <ol
+                key={`ol-${i}`}
+                className="list-decimal space-y-1.5 pl-5 marker:font-mono marker:text-[12px] marker:text-[#6B7487]"
+              >
+                {orderedItems.map((item, li) => (
+                  <li key={li}>{renderInline(item)}</li>
+                ))}
+              </ol>
+            );
+            continue;
+          }
+
+          if (/^[-*]\s/.test(trimmedLine)) {
             const listItems: string[] = [];
-            while (
-              i < lines.length &&
-              (lines[i].trim().startsWith('- ') || /^\d+\.\s/.test(lines[i].trim()))
-            ) {
-              listItems.push(lines[i].trim().replace(/^(- |\d+\.\s)/, ''));
+            while (i < lines.length && /^[-*]\s/.test(lines[i].trim())) {
+              listItems.push(lines[i].trim().replace(/^[-*]\s+/, ''));
               i++;
             }
             elements.push(
@@ -1089,20 +1171,59 @@ export function CursorChatPanel({
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {/* Quiet Collapsible 4D Hopf Trace Bar */}
+                    {/* Quiet Collapsible Reasoning & 4D Hopf Trace Bar */}
                     {(msg.isStreaming ||
                       (msg.thoughtText && msg.thoughtText.length > 0) ||
+                      (msg.modelReasoning && msg.modelReasoning.length > 0) ||
                       (msg.liveTokens && msg.liveTokens.length > 0)) &&
                       (() => {
                         const isOpen = Boolean(toggledThoughtIds[msg.id]);
                         const stats = msg.streamStats;
                         const recentTape = (msg.liveTokens ?? []).slice(-12);
+                        const hasModelReasoning = Boolean(
+                          msg.modelReasoning && msg.modelReasoning.trim().length > 0
+                        );
+                        const prefill = msg.prefillProgress;
+                        const isActivelyPrefilling =
+                          Boolean(msg.isStreaming) &&
+                          msg.streamPhase === 'thinking' &&
+                          !hasModelReasoning &&
+                          Boolean(prefill && prefill.total > 0 && prefill.done < prefill.total);
                         const speedLabel = stats
                           ? msg.engineLabel === 'converted-uor-r4'
-                            ? `${stats.streamTokPerSec.toFixed(1)} tok/s`
+                            ? stats.streamTokPerSec > 0
+                              ? `${stats.streamTokPerSec.toFixed(1)} tok/s`
+                              : ''
                             : stats.d11IngestTokPerSec > 0
                               ? `${stats.d11IngestTokPerSec.toLocaleString()} tok/s`
                               : `${stats.elapsedMs} ms`
+                          : '';
+                        const cacheTag =
+                          !msg.isStreaming && msg.kvCachedTokens && msg.kvCachedTokens > 0
+                            ? `${msg.kvCachedTokens} cached`
+                            : '';
+
+                        const headerLabel = msg.isStreaming
+                          ? msg.streamPhase === 'tool'
+                            ? `Running ${msg.activeToolName ?? 'tool'}…`
+                            : msg.streamPhase === 'thinking'
+                              ? hasModelReasoning
+                                ? 'Reasoning…'
+                                : isActivelyPrefilling && prefill
+                                  ? `Prefilling ${prefill.done}/${prefill.total}${prefill.cached > 0 ? ` · ${prefill.cached} cached` : ''}…`
+                                  : 'Preparing response…'
+                              : 'Writing response…'
+                          : hasModelReasoning
+                            ? `Reasoned & traced ${stats?.streamedTokens ?? recentTape.length} tokens on S³`
+                            : `Traced ${stats?.streamedTokens ?? recentTape.length} tokens on S³`;
+
+                        const latestReasoningLine = hasModelReasoning
+                          ? msg
+                              .modelReasoning!.trim()
+                              .split('\n')
+                              .map((l) => l.trim())
+                              .filter(Boolean)
+                              .slice(-1)[0] ?? ''
                           : '';
 
                         return (
@@ -1127,25 +1248,38 @@ export function CursorChatPanel({
                                 {msg.isStreaming && (
                                   <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#4F8BFF]" />
                                 )}
-                                <span className="truncate text-[#8E96A8]">
-                                  {msg.isStreaming
-                                    ? msg.streamPhase === 'tool'
-                                      ? `Running ${msg.activeToolName ?? 'tool'}…`
-                                      : msg.streamPhase === 'thinking'
-                                        ? 'Thinking…'
-                                        : 'Tracing on 4D Hopf…'
-                                    : `Traced ${stats?.streamedTokens ?? recentTape.length} tokens on S³`}
-                                </span>
+                                <span className="truncate text-[#8E96A8]">{headerLabel}</span>
                               </span>
-                              {speedLabel && (
-                                <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[#7A8499]">
-                                  {speedLabel}
+                              {(cacheTag || speedLabel) && (
+                                <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums text-[#7A8499]">
+                                  {cacheTag && <span className="text-[#5E9C76]">{cacheTag}</span>}
+                                  {speedLabel && <span>{speedLabel}</span>}
                                 </span>
                               )}
                             </button>
 
+                            {!isOpen &&
+                              msg.isStreaming &&
+                              msg.streamPhase === 'thinking' &&
+                              latestReasoningLine && (
+                                <div className="truncate border-t border-[#161A23] px-3 py-1.5 text-[11.5px] italic text-[#7B8498]">
+                                  {latestReasoningLine}
+                                </div>
+                              )}
+
                             {isOpen && (
-                              <div className="space-y-2 border-t border-[#1A1E27] p-3">
+                              <div className="space-y-2.5 border-t border-[#1A1E27] p-3">
+                                {hasModelReasoning && (
+                                  <div className="space-y-1">
+                                    <div className="text-[10px] font-medium uppercase tracking-wider text-[#6D7689]">
+                                      Reasoning
+                                    </div>
+                                    <div className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-md border border-[#191E2A] bg-[#0D1018] px-3 py-2 text-[12px] leading-relaxed text-[#BAC2D1]">
+                                      {msg.modelReasoning}
+                                    </div>
+                                  </div>
+                                )}
+
                                 <div className="flex items-center justify-between font-mono text-[10.5px] text-[#8B92A0]">
                                   <span className="truncate">
                                     {msg.stepReport

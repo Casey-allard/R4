@@ -102,7 +102,11 @@ import {
   formatRetrievedChunksForPrompt,
   retrieveRelevantFileChunks,
 } from './engine/localRagRetriever';
-import { compactConversationHistory } from './engine/conversationMemory';
+import {
+  PinnedConversationMemory,
+  buildPrefixStableMessages,
+  summarizeTurnToolsForMemory,
+} from './engine/conversationMemory';
 import {
   MarketplaceCatalogItem,
   McpServerConfig,
@@ -980,6 +984,7 @@ export default function App() {
   const isGeneratingRef = useRef(isGenerating);
   isGeneratingRef.current = isGenerating;
   const lastPrewarmKeyRef = useRef('');
+  const pinnedMemoryBySessionRef = useRef<Record<string, PinnedConversationMemory | null>>({});
 
   // Quietly pre-warm the local .uor-r4 model's KV cache ONLY when the model loads or system prompt/kernel config changes
   // (never after each finished turn, so multi-turn conversation KV caches stay intact!)
@@ -2795,9 +2800,17 @@ export default function App() {
       setActiveStreamPhase('thinking');
       setLiveBackdropTokens([]);
 
+      const updateUser = (updater: (msg: ChatMessage) => ChatMessage) => {
+        setMessages((prev) => prev.map((m) => (m.id === userMsgId ? updater(m) : m)));
+      };
+
       const updateAssistant = (updater: (msg: ChatMessage) => ChatMessage) => {
         setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? updater(m) : m)));
       };
+
+      if (historyBaseMessages) {
+        pinnedMemoryBySessionRef.current[activeSessionId] = null;
+      }
 
       const attached = files.filter((f) => attachedPaths.includes(f.path));
 
@@ -2843,24 +2856,29 @@ export default function App() {
             (activeSkillsContext ? `\n\n${activeSkillsContext}` : '') +
             (contextSnippet ? `\n\n${contextSnippet}` : '');
 
-          const compactedEndpointHistory = compactConversationHistory(
-            priorHistory
+          const endpointPrefix = buildPrefixStableMessages({
+            systemPrompt: systemContent,
+            priorTurns: priorHistory
               .filter((m) => !m.isError && m.content.trim().length > 0)
-              .map((m) => ({ role: m.role, content: m.content })),
-            { recentTurnCount: 6, maxRecentChars: 1600, maxSummaryChars: 900 }
-          );
+              .map((m) => ({
+                role: m.role,
+                content: m.content,
+                modelPrompt: m.modelPrompt,
+                toolSummary:
+                  m.role === 'assistant' ? summarizeTurnToolsForMemory(m.toolCalls) : undefined,
+              })),
+            currentUserContent: text,
+            maxPromptChars: 14000,
+            pinnedMemory: pinnedMemoryBySessionRef.current[activeSessionId] ?? null,
+            maxTurnChars: 2400,
+            keepRecentTurnsOnCompact: 6,
+          });
+          pinnedMemoryBySessionRef.current[activeSessionId] = endpointPrefix.nextPinnedMemory;
+          updateUser((msg) => ({ ...msg, modelPrompt: text }));
 
-          const endpointMessages: Array<Record<string, unknown>> = [
-            { role: 'system', content: systemContent },
-            ...(compactedEndpointHistory.memorySummary
-              ? [{ role: 'user', content: compactedEndpointHistory.memorySummary }]
-              : []),
-            ...compactedEndpointHistory.recentTurns.map((m) => ({
-              role: m.role,
-              content: m.content,
-            })),
-            { role: 'user', content: text },
-          ];
+          const endpointMessages: Array<Record<string, unknown>> = endpointPrefix.messages.map(
+            (m) => ({ role: m.role, content: m.content })
+          );
 
           const openAiTools =
             effectiveMode === 'ask'
@@ -2957,7 +2975,7 @@ export default function App() {
                 updateAssistant((msg) => ({
                   ...msg,
                   content: visiblePreview || (sanitizedStream.isToolCallActive ? '' : msg.content),
-                  thoughtText: combinedReasoning || msg.thoughtText,
+                  modelReasoning: combinedReasoning || msg.modelReasoning,
                   streamPhase: livePhase,
                   activeToolName: sanitizedStream.streamingToolName ?? msg.activeToolName,
                 }));
@@ -3232,13 +3250,13 @@ export default function App() {
           const thoughtSummary = [
             `Direct browser request -> ${harnessTarget.model} (${accumToolLogs.length} tool calls)`,
             `Root κ: ${traceReport.trace.rootKappa}`,
-            ...(reasoningText ? ['', reasoningText] : []),
           ].join('\n');
 
           updateAssistant((msg) => ({
             ...msg,
             content: replyText,
             thoughtText: thoughtSummary,
+            modelReasoning: reasoningText.trim() || undefined,
             toolCalls: accumToolLogs,
             taskSteps: latestTaskSteps,
             artifactNames: publishedArtifactNames,
@@ -3285,19 +3303,26 @@ export default function App() {
             attachedCount: attachedPaths.length,
           });
           const priorHadToolsOrAttachments = priorHistory
-            .slice(-6)
+            .slice(-8)
             .some(
               (m) =>
                 (m.toolCalls && m.toolCalls.length > 0) ||
                 (m.attachedPaths && m.attachedPaths.length > 0)
             );
-          const useLightCasualPrompt = shouldUseLightCasualPrompt({
-            text,
-            mode: effectiveMode,
-            attachedCount: attachedPaths.length,
-            allowOnlineTools,
-            priorHadToolsOrAttachments,
-          });
+          const priorUsedAgentSystemPrompt = priorHistory.some(
+            (m) =>
+              (m.role === 'user' && Boolean(m.modelPrompt && m.modelPrompt !== m.content)) ||
+              (m.role === 'assistant' && Boolean(m.toolCalls && m.toolCalls.length > 0))
+          );
+          const useLightCasualPrompt =
+            !priorUsedAgentSystemPrompt &&
+            shouldUseLightCasualPrompt({
+              text,
+              mode: effectiveMode,
+              attachedCount: attachedPaths.length,
+              allowOnlineTools,
+              priorHadToolsOrAttachments,
+            });
           const attachedTotalChars = attached.reduce((s, f) => s + f.content.length, 0);
           const attachedSnippet =
             attachedTotalChars > 2000
@@ -3307,7 +3332,7 @@ export default function App() {
               : formatAttachedFilesForPrompt(attached, 2000);
           // Use the lightweight ~30-token conversational prompt on plain casual chat so 150+ tokens
           // of tool schemas don't drown out recent chat turns; keep the full Agent prompt byte-identical
-          // to the prewarmed prefix on all workspace/coding/tool turns for instant KV reuse.
+          // to the prewarmed prefix on all workspace/coding/tool turns (and follow-ups) for instant KV reuse.
           const systemPrompt =
             (useLightCasualPrompt
               ? buildConvertedCasualSystemPrompt({ modelId: cfg.modelId })
@@ -3323,21 +3348,6 @@ export default function App() {
                   localFolderName: null,
                 })) + customInstructionsBlock;
 
-          const compactedLocalHistory = compactConversationHistory(
-            priorHistory
-              .filter((m) => !m.isError && m.content.trim().length > 0)
-              .map((m) => ({ role: m.role, content: m.content })),
-            useLightCasualPrompt
-              ? { recentTurnCount: 4, maxRecentChars: 520, maxSummaryChars: 520 }
-              : { recentTurnCount: 2, maxRecentChars: 280, maxSummaryChars: 240 }
-          );
-          const priorTurns: ChatTurnMessage[] = [
-            ...(compactedLocalHistory.memorySummary
-              ? [{ role: 'user' as const, content: compactedLocalHistory.memorySummary }]
-              : []),
-            ...compactedLocalHistory.recentTurns,
-          ];
-
           const askModeRetrievedSnippet =
             wantsCodeContext &&
             effectiveMode === 'ask' &&
@@ -3351,32 +3361,77 @@ export default function App() {
                 )
               : undefined;
 
-          const dynamicContextLines = buildLocalDynamicContextLines({
-            text,
-            mode: effectiveMode,
-            wantsCodeContext,
-            projectRulesContext,
-            activeSkillsContext,
-            activeMcpTools,
-            localFolderName,
-            activeGithubRepo: githubConnection.activeRepo?.repo ?? null,
-            filePaths: files.map((f) => f.path),
-            attachedCount: attached.length,
-            attachedSnippet,
-            askModeRetrievedSnippet,
-            activeFile,
-          });
+          // Avoid repeating static workspace file lists / project rules on every follow-up turn
+          // once an earlier turn in the active KV prefix already established them (saves 80–160
+          // prefill tokens per turn while keeping the conversation coherent).
+          const workspaceAlreadyInPrefix = priorHistory.some(
+            (m) => m.role === 'user' && Boolean(m.modelPrompt?.includes('Workspace files:'))
+          );
+          const needsDynamicContext =
+            !workspaceAlreadyInPrefix ||
+            attached.length > 0 ||
+            Boolean(askModeRetrievedSnippet) ||
+            wantsCodeContext;
+
+          const dynamicContextLines = needsDynamicContext
+            ? buildLocalDynamicContextLines({
+                text,
+                mode: effectiveMode,
+                wantsCodeContext: workspaceAlreadyInPrefix ? false : wantsCodeContext,
+                projectRulesContext: workspaceAlreadyInPrefix ? '' : projectRulesContext,
+                activeSkillsContext: workspaceAlreadyInPrefix ? '' : activeSkillsContext,
+                activeMcpTools: workspaceAlreadyInPrefix ? [] : activeMcpTools,
+                localFolderName: workspaceAlreadyInPrefix ? null : localFolderName,
+                activeGithubRepo: workspaceAlreadyInPrefix
+                  ? null
+                  : (githubConnection.activeRepo?.repo ?? null),
+                filePaths: workspaceAlreadyInPrefix ? [] : files.map((f) => f.path),
+                attachedCount: attached.length,
+                attachedSnippet,
+                askModeRetrievedSnippet,
+                activeFile: workspaceAlreadyInPrefix ? null : activeFile,
+              })
+            : [];
 
           const userPromptWithFiles =
             dynamicContextLines.length > 0
               ? `${dynamicContextLines.join('\n')}\n\nUser request:\n${text}`
               : text;
 
-          const chatHistory: ChatTurnMessage[] = [
-            { role: 'system', content: systemPrompt },
-            ...priorTurns,
-            { role: 'user', content: userPromptWithFiles },
-          ];
+          const MAX_AGENT_ROUNDS = effectiveMode === 'ask' ? 3 : 6;
+          const localCacheWindow = Math.min(
+            cfg.numLayers >= 36 ? 3072 : 4096,
+            cfg.maxSeqLen || 4096
+          );
+          const resolvedLocalMaxTokens = resolveLocalMaxNewTokens(
+            maxOutputTokens,
+            localCacheWindow
+          );
+          const promptTokenBudget = Math.max(480, localCacheWindow - Math.min(resolvedLocalMaxTokens, Math.floor(localCacheWindow * 0.45)) - 64);
+          const localPrefix = buildPrefixStableMessages({
+            systemPrompt,
+            priorTurns: priorHistory
+              .filter((m) => !m.isError && m.content.trim().length > 0)
+              .map((m) => ({
+                role: m.role,
+                content: m.content,
+                modelPrompt: m.modelPrompt,
+                toolSummary:
+                  m.role === 'assistant' ? summarizeTurnToolsForMemory(m.toolCalls) : undefined,
+              })),
+            currentUserContent: userPromptWithFiles,
+            maxPromptChars: Math.round(promptTokenBudget * 3.4),
+            pinnedMemory: pinnedMemoryBySessionRef.current[activeSessionId] ?? null,
+            maxTurnChars: useLightCasualPrompt ? 1400 : 1800,
+            keepRecentTurnsOnCompact: 4,
+          });
+          pinnedMemoryBySessionRef.current[activeSessionId] = localPrefix.nextPinnedMemory;
+          updateUser((msg) => ({ ...msg, modelPrompt: userPromptWithFiles }));
+
+          const chatHistory: ChatTurnMessage[] = localPrefix.messages.map((m) => ({
+            role: m.role,
+            content: m.content,
+          }));
 
           const backendLabel =
             backendId === 'webgpu-popcnt' ? 'WebGPU countOneBits' : 'WASM SIMD128 1024-bit';
@@ -3392,15 +3447,6 @@ export default function App() {
           let publishedArtifactNames: string[] = [];
           let currentWorkingFiles = [...files];
 
-          const MAX_AGENT_ROUNDS = effectiveMode === 'ask' ? 3 : 6;
-          const localCacheWindow = Math.min(
-            cfg.numLayers >= 36 ? 3072 : 4096,
-            cfg.maxSeqLen || 4096
-          );
-          const resolvedLocalMaxTokens = resolveLocalMaxNewTokens(
-            maxOutputTokens,
-            localCacheWindow
-          );
           const resolvedThinkingBudget = resolveAdaptiveThinkingBudget({
             setting: thinkingBudget,
             prompt: text,
@@ -3468,6 +3514,8 @@ export default function App() {
                 updateAssistant((msg) => ({
                   ...msg,
                   thoughtText: `${thoughtHeader}\nPrefill ${done}/${total}${cacheNote}…`,
+                  prefillProgress: { done, total, cached: cachedPrefix },
+                  kvCachedTokens: cachedPrefix,
                   streamPhase: 'thinking',
                 }));
               },
@@ -3559,19 +3607,16 @@ export default function App() {
                 setActiveStreamPhase(livePhase);
 
                 const displayText = (stitchedLocalContinuation + sanitizedLocal.displayText).trim();
-                const liveThoughtParts = [
-                  thoughtHeader,
+                const liveReasoningText = [
                   ...accumModelThoughts,
                   ...(streamThought.thoughtText ? [streamThought.thoughtText] : []),
-                ];
+                ].join('\n\n');
 
                 updateAssistant((msg) => ({
                   ...msg,
                   content: sanitizedLocal.isToolCallActive ? displayText : displayText || msg.content,
-                  thoughtText:
-                    streamThought.hasThoughtBlock || accumModelThoughts.length > 0
-                      ? liveThoughtParts.join('\n\n')
-                      : msg.thoughtText,
+                  modelReasoning: liveReasoningText || msg.modelReasoning,
+                  prefillProgress: undefined,
                   liveTokens: accumLive,
                   streamPhase: livePhase,
                   activeToolName: sanitizedLocal.streamingToolName ?? msg.activeToolName,
@@ -3878,15 +3923,15 @@ export default function App() {
               : '';
 
           const statsLine = `${thoughtHeader}\n${totalGeneratedTokens} tok · ${lastCachedPrefill > 0 ? `${lastCachedPrefill} cached + ` : ''}${lastComputedPrefill} prefill · ${(totalPopOps / 1e9).toFixed(2)}B popcnt · ${lastTokPerSec.toFixed(1)} tok/s (${lastBackend}${specSummary})`;
-          const finalThoughtText =
-            accumModelThoughts.length > 0
-              ? `${statsLine}\n\n${accumModelThoughts.join('\n\n')}`
-              : statsLine;
+          const finalReasoningText = accumModelThoughts.join('\n\n').trim() || undefined;
 
           updateAssistant((msg) => ({
             ...msg,
             content: finalReplyText,
-            thoughtText: finalThoughtText,
+            thoughtText: statsLine,
+            modelReasoning: finalReasoningText,
+            prefillProgress: undefined,
+            kvCachedTokens: lastCachedPrefill > 0 ? lastCachedPrefill : undefined,
             toolCalls: accumToolLogs,
             taskSteps: latestTaskSteps,
             artifactNames: publishedArtifactNames,

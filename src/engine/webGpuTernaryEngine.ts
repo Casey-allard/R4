@@ -19,7 +19,7 @@ const GPU_ACT_PLANES_STRIDE = 7;
 // Maximum tokens verified simultaneously with logits in ONE single-weight-load GPU pass (1 anchor + up to 7 D11 draft tokens)
 export const MAX_SPEC_BATCH = 8;
 // Maximum prompt tokens prefilled simultaneously in ONE single-weight-load GPU pass (no LM head)
-export const MAX_PREFILL_BATCH = 16;
+export const MAX_PREFILL_BATCH = 32;
 // Compact GPU-reduced Top-K candidate count per token (512 bytes readback instead of 1+ MB full logits!)
 export const GPU_TOPK_K = 64;
 const GPU_TOPK_CHUNKS = 64;
@@ -1275,7 +1275,7 @@ fn main(
   let lane = lid.x & 15u;
   let r = wid.x * 8u + rowInWg;
 
-  let totalB = min(step.batchSize, 16u);
+  let totalB = min(step.batchSize, 32u);
   let kBase = wid.y * 8u;
   let localB = select(0u, min(8u, totalB - kBase), kBase < totalB);
   let scaleStride = step.actScaleStride;
@@ -4050,7 +4050,7 @@ export class WebGpuTernaryEngine {
     const pleActGroups = Math.max(1, Math.ceil(this.pleDim / 64));
     const numHeads = this.config.numAttentionHeads;
     const numKvHeads = this.config.numKeyValueHeads;
-    const matvecBatchY = B > 8 ? 2 : 1;
+    const matvecBatchY = Math.ceil(B / 8);
 
     // 0. Batched Gemma-4 Per-Layer Embeddings (PLE)
     if (

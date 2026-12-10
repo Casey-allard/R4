@@ -24,6 +24,7 @@ import {
   setSessionActiveRepo,
 } from './server/oauthHelpers.ts';
 import {
+  completeSandboxedInput,
   runSandboxedShell,
   safeResolveWorkspacePath,
   spawnSandboxedShell,
@@ -1394,6 +1395,26 @@ async function startServer() {
       } else {
         res.end();
       }
+    }
+  });
+
+  app.post('/api/linux/complete', (req, res) => {
+    try {
+      ensureWorkspaceSeeded();
+      const { line, cursorPos, cwd: relCwd } = req.body as {
+        line?: string;
+        cursorPos?: number;
+        cwd?: string;
+      };
+      const result = completeSandboxedInput({
+        workspaceRoot: WORKSPACE_ROOT,
+        relCwd: typeof relCwd === 'string' && relCwd ? relCwd : '.',
+        line: typeof line === 'string' ? line : '',
+        cursorPos: typeof cursorPos === 'number' ? cursorPos : undefined,
+      });
+      res.json(result);
+    } catch (err: unknown) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Completion failed' });
     }
   });
 
