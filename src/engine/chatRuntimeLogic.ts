@@ -517,13 +517,162 @@ export function buildPostToolFollowupPrompt(params: {
     return `${toolResponsesText}\nDo not repeat the code. Publish the optimization checklist using task_plan by outputting ONLY:\n<tool_call>\n{"name": "task_plan", "arguments": {"steps": [{"title": "Step 1", "status": "pending"}, {"title": "Step 2", "status": "pending"}]}}\n</tool_call>`;
   }
 
+  if (!hasUsableToolResult && /\bfile not found\b/i.test(toolResponsesText)) {
+    return `${toolResponsesText}\nThat file does not exist. Call workspace_list if you need exact paths, or reply concisely without guessing filenames.`;
+  }
+
   return `${toolResponsesText}\nIf the user's request still needs another tool (such as workspace_read, artifact_write, or task_plan), call it now; otherwise give a concise, direct final answer.`;
 }
 
+function splitPathTokens(p: string): {
+  readonly ext: string;
+  readonly dirs: string[];
+  readonly stem: string;
+  readonly stemTokens: string[];
+  readonly alphaStemTokens: string[];
+} {
+  const clean = p.trim().replace(/^\/+/, '').replace(/\\/g, '/').toLowerCase();
+  const parts = clean.split('/').filter(Boolean);
+  const fileName = parts[parts.length - 1] ?? '';
+  const dirs = parts.slice(0, -1);
+  const lastDot = fileName.lastIndexOf('.');
+  const ext = lastDot > 0 ? fileName.slice(lastDot) : '';
+  const stem = lastDot > 0 ? fileName.slice(0, lastDot) : fileName;
+  const stemTokens = stem.split(/[_\-.\s]+/).filter((t) => t.length >= 2);
+  const alphaStemTokens = stemTokens.filter((t) => /[a-z]{3,}/.test(t));
+  return { ext, dirs, stem, stemTokens, alphaStemTokens };
+}
+
 /**
- * Redirects a `workspace_grep` call whose query is actually a workspace file path or filename
- * pattern (e.g. `src/engine/hopf_.*.ts`) into a direct `workspace_read` of the matching file,
- * so explicit `"Read src/engine/hopf_s3_q30.ts ..."` prompts never stall on 0 content matches.
+ * Resolves a workspace file path resiliently when small quantized local models slightly
+ * mutate digits or underscores inside a filename (e.g. `src/engine/hopf_30.12.2.ts` ->
+ * `src/engine/hopf_s3_q30.ts`), while returning `null` for genuinely nonexistent files.
+ */
+export function resolveWorkspaceFilePath(
+  requestedPath: string,
+  filePaths: readonly string[],
+  userPrompt = ''
+): string | null {
+  const clean = requestedPath.trim().replace(/^\/+/, '').replace(/\\/g, '/');
+  if (!clean || filePaths.length === 0) return null;
+  const lower = clean.toLowerCase();
+
+  // 1. Exact or case-insensitive match
+  const exact =
+    filePaths.find((p) => p === clean) ??
+    filePaths.find((p) => p.toLowerCase() === lower);
+  if (exact) return exact;
+
+  // 2. Unique suffix match (e.g. `hopf_s3_q30.ts` -> `src/engine/hopf_s3_q30.ts`)
+  const suffixMatches = filePaths.filter((p) => p.toLowerCase().endsWith(`/${lower}`));
+  if (suffixMatches.length === 1) return suffixMatches[0];
+
+  const reqInfo = splitPathTokens(clean);
+
+  // 3. Explicit path mentioned in the user prompt when requestedPath is a plausible typo of it
+  if (userPrompt) {
+    const promptLower = userPrompt.toLowerCase();
+    const mentionedPaths = filePaths.filter((p) => promptLower.includes(p.toLowerCase()));
+    if (mentionedPaths.length > 0) {
+      let bestMentioned: string | null = null;
+      let bestOverlap = 0;
+      for (const candidate of mentionedPaths) {
+        const candInfo = splitPathTokens(candidate);
+        let overlap = 0;
+        if (reqInfo.ext && reqInfo.ext === candInfo.ext) overlap += 1;
+        for (const d of reqInfo.dirs) {
+          if (candInfo.dirs.includes(d)) overlap += 1;
+        }
+        for (const tok of reqInfo.alphaStemTokens) {
+          if (candInfo.alphaStemTokens.includes(tok) || candInfo.stem.includes(tok)) {
+            overlap += 3;
+          }
+        }
+        const prefixLen = Math.min(4, reqInfo.stem.length, candInfo.stem.length);
+        if (prefixLen >= 3 && reqInfo.stem.slice(0, prefixLen) === candInfo.stem.slice(0, prefixLen)) {
+          overlap += 2;
+        }
+        if (overlap > bestOverlap) {
+          bestOverlap = overlap;
+          bestMentioned = candidate;
+        }
+      }
+      if (bestMentioned && bestOverlap >= 3) {
+        return bestMentioned;
+      }
+    }
+  }
+
+  // 4. Unique fuzzy token match across workspace files (requires shared alphabetic stem & extension)
+  let bestPath: string | null = null;
+  let bestScore = 0;
+  let secondBestScore = 0;
+
+  for (const candidate of filePaths) {
+    const candInfo = splitPathTokens(candidate);
+    if (reqInfo.ext && candInfo.ext && reqInfo.ext !== candInfo.ext) continue;
+
+    let alphaMatches = 0;
+    for (const tok of reqInfo.alphaStemTokens) {
+      if (candInfo.alphaStemTokens.includes(tok) || candInfo.stem.includes(tok)) {
+        alphaMatches += 1;
+      }
+    }
+    const prefixLen = Math.min(4, reqInfo.stem.length, candInfo.stem.length);
+    const hasPrefixMatch =
+      prefixLen >= 3 && reqInfo.stem.slice(0, prefixLen) === candInfo.stem.slice(0, prefixLen);
+
+    // Require genuine lexical similarity in the filename stem itself so unrelated files never match
+    if (alphaMatches === 0 && !hasPrefixMatch) continue;
+
+    let score = alphaMatches * 3 + (hasPrefixMatch ? 2 : 0);
+    for (const d of reqInfo.dirs) {
+      if (candInfo.dirs.includes(d)) score += 1;
+    }
+    for (const tok of reqInfo.stemTokens) {
+      if (/^\d+$/.test(tok) && candInfo.stem.includes(tok)) {
+        score += 1;
+      }
+    }
+
+    if (score > bestScore) {
+      secondBestScore = bestScore;
+      bestScore = score;
+      bestPath = candidate;
+    } else if (score > secondBestScore) {
+      secondBestScore = score;
+    }
+  }
+
+  if (bestPath && bestScore >= 4 && bestScore > secondBestScore) {
+    return bestPath;
+  }
+
+  return null;
+}
+
+/**
+ * Detects an obviously cut-off fragment left behind when the repetition-loop guard aborts
+ * mid-sentence or mid-identifier (e.g. ``The file `src/engine/30``).
+ */
+export function isTruncatedLoopFragment(text: string): boolean {
+  const t = text.trim();
+  if (!t) return true;
+  const fenceCount = (t.match(/```/g) ?? []).length;
+  if (fenceCount % 2 === 1) return true;
+  const backtickCount = (t.match(/`/g) ?? []).length;
+  if (backtickCount % 2 === 1) return true;
+  if (/[\/_(-]$/.test(t)) return true;
+  if (t.length < 48 && !/[.!?)"'\]]$/.test(t)) return true;
+  return false;
+}
+
+/**
+ * Redirects either:
+ * - a `workspace_grep` call whose query is actually a workspace file path or filename pattern
+ *   (e.g. `src/engine/hopf_.*.ts`) into a direct `workspace_read`, OR
+ * - a `workspace_read` call whose path has a minor quantized-model typo
+ *   (e.g. `src/engine/hopf_30.12.2.ts`) into the exact matching workspace file (`src/engine/hopf_s3_q30.ts`).
  */
 export function resolveWorkspaceReadRedirect(params: {
   readonly callName: string;
@@ -533,18 +682,30 @@ export function resolveWorkspaceReadRedirect(params: {
   readonly enabledWorkspaceRead: boolean;
 }): { readonly path: string } | null {
   const { callName, callArgs, userPrompt, filePaths, enabledWorkspaceRead } = params;
-  if (callName !== 'workspace_grep' || !enabledWorkspaceRead || filePaths.length === 0) {
+  if (!enabledWorkspaceRead || filePaths.length === 0) {
     return null;
   }
+
+  if (callName === 'workspace_read') {
+    const rawPath = String(callArgs.path ?? '').trim().replace(/^\/+/, '');
+    if (!rawPath || filePaths.includes(rawPath)) return null;
+    const resolved = resolveWorkspaceFilePath(rawPath, filePaths, userPrompt);
+    return resolved && resolved !== rawPath ? { path: resolved } : null;
+  }
+
+  if (callName !== 'workspace_grep') {
+    return null;
+  }
+
   const query = String(callArgs.query ?? '').trim().replace(/^\/+/, '');
   if (!query) return null;
 
   const looksLikePath = /[/.]/.test(query) || /\.[a-z0-9]{1,5}$/i.test(query);
   if (!looksLikePath) return null;
 
-  // 1. Direct exact or case-insensitive path match
-  const exact = filePaths.find((p) => p.toLowerCase() === query.toLowerCase());
-  if (exact) return { path: exact };
+  // 1. Direct exact/suffix/fuzzy path resolution
+  const direct = resolveWorkspaceFilePath(query, filePaths, userPrompt);
+  if (direct) return { path: direct };
 
   // 2. Regex/glob-like query matching a unique file path (e.g. `src/engine/hopf_.*.ts`)
   try {

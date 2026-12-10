@@ -1505,9 +1505,9 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     identity,
     fileListNote,
     activeFileNote,
-    toolSpecs.length > 0 ? `Available tools: ${toolSpecs.join(' | ')}.` : '',
+    toolSpecs.length > 0 ? `Tools: ${toolSpecs.join(' | ')}.` : '',
     toolSpecs.length > 0
-      ? `You have live tool access—never say you lack tools. For casual chat, reply in plain text. Use workspace_read to read a specific file and workspace_grep to search across files. To call a tool, output ONLY:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>\nor <tool_call>\n{"name": "workspace_grep", "arguments": {"query": "term"}}\n</tool_call>`
+      ? `You have live tool access—never say you lack tools. Copy file paths verbatim. For casual chat, reply in plain text. To call a tool, output ONLY:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
       : '',
   ]
     .filter((line) => line.length > 0)
@@ -1542,17 +1542,19 @@ export interface LocalDynamicContextOptions {
 export function buildLocalDynamicContextLines(opts: LocalDynamicContextOptions): string[] {
   const lines: string[] = [];
   if (opts.wantsCodeContext) {
+    const explicitlyMentionedPath = opts.filePaths.find((p) => opts.text.includes(p));
     if (opts.projectRulesContext) {
+      const ruleLimit = explicitlyMentionedPath ? 120 : 180;
       const compactRules =
-        opts.projectRulesContext.length > 200
-          ? `${opts.projectRulesContext.slice(0, 200).trimEnd()}…`
+        opts.projectRulesContext.length > ruleLimit
+          ? `${opts.projectRulesContext.slice(0, ruleLimit).trimEnd()}…`
           : opts.projectRulesContext;
       lines.push(compactRules);
     }
-    if (opts.activeSkillsContext) {
+    if (opts.activeSkillsContext && !explicitlyMentionedPath) {
       const compactSkills =
-        opts.activeSkillsContext.length > 180
-          ? `${opts.activeSkillsContext.slice(0, 180).trimEnd()}…`
+        opts.activeSkillsContext.length > 150
+          ? `${opts.activeSkillsContext.slice(0, 150).trimEnd()}…`
           : opts.activeSkillsContext;
       lines.push(compactSkills);
     }
@@ -1570,7 +1572,7 @@ export function buildLocalDynamicContextLines(opts: LocalDynamicContextOptions):
     if (envParts.length > 0) {
       lines.push(`Connected: ${envParts.join(', ')}.`);
     }
-    if (opts.filePaths.length > 0) {
+    if (opts.filePaths.length > 0 && !explicitlyMentionedPath) {
       const mentionsWorkflow = /workflow|^\s*\//i.test(opts.text);
       const filteredPaths = mentionsWorkflow
         ? opts.filePaths

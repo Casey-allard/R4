@@ -83,6 +83,7 @@ import {
   formatConversationAsMarkdown,
   getAccumulatedOpenAiToolCalls,
   isPrematureAckOnly,
+  isTruncatedLoopFragment,
   loadEndpointProfiles,
   loadGenerationSettings,
   loadMaxOutputTokensSetting,
@@ -91,6 +92,7 @@ import {
   resolveEndpointMaxTokens,
   resolveLocalMaxNewTokens,
   resolveRoundAllowedToolNames,
+  resolveWorkspaceFilePath,
   resolveWorkspaceReadRedirect,
   saveEndpointProfiles,
   saveGenerationSettings,
@@ -2114,26 +2116,19 @@ export default function App() {
 
         if (call.name === 'workspace_read') {
           const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
-          const lowerTarget = targetPath.toLowerCase();
-          let found =
-            workingFiles.find((f) => f.path === targetPath) ??
-            workingFiles.find((f) => f.path.toLowerCase() === lowerTarget);
-          if (!found && targetPath) {
-            const suffixMatches = workingFiles.filter((f) =>
-              f.path.toLowerCase().endsWith(`/${lowerTarget}`)
-            );
-            if (suffixMatches.length === 1) found = suffixMatches[0];
-          }
+          const resolvedPath = resolveWorkspaceFilePath(
+            targetPath,
+            workingFiles.map((f) => f.path)
+          );
+          const found = resolvedPath
+            ? workingFiles.find((f) => f.path === resolvedPath)
+            : undefined;
           if (!found) {
-            const availableList = workingFiles
-              .slice(0, 10)
-              .map((f) => f.path)
-              .join(', ');
             return {
               log: {
                 name: call.name,
                 args: argsObj,
-                output: `File not found in workspace: ${targetPath}. Available files: ${availableList || '(none)'}.`,
+                output: `File not found in workspace: ${targetPath}.`,
                 ok: false,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
@@ -3483,6 +3478,8 @@ export default function App() {
           let totalSpecAccepted = 0;
           let nudgedShortAck = false;
           let nudgedMultiStep = false;
+          let nudgedLoopRecovery = false;
+          let roundTempOverride: number | null = null;
           const seenToolSignatures = new Set<string>();
           const blockedToolNames = new Set<string>();
 
@@ -3497,9 +3494,11 @@ export default function App() {
             });
             let roundRaw = '';
             let lastUiFlushAt = 0;
+            const roundTemp = roundTempOverride ?? generationSettings.temperature;
+            roundTempOverride = null;
             const genResult = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(chatHistory, {
               maxNewTokens: resolvedLocalMaxTokens,
-              temperature: generationSettings.temperature,
+              temperature: roundTemp,
               topP: generationSettings.topP,
               useEpanechnikovSparsemax: useSparsemax,
               preserve4DHopfFiber: preserve4DFiber,
@@ -3736,7 +3735,32 @@ export default function App() {
                   continue;
                 }
               }
-              const combinedLocal = (stitchedLocalContinuation + candidateText).trim();
+              const isBrokenLoopStub =
+                genResult.stoppedReason === 'loop' && isTruncatedLoopFragment(candidateText);
+              if (
+                isBrokenLoopStub &&
+                !nudgedLoopRecovery &&
+                round < MAX_AGENT_ROUNDS - 1 &&
+                accumToolLogs.length === 0
+              ) {
+                nudgedLoopRecovery = true;
+                roundTempOverride = Math.min(generationSettings.temperature, 0.15);
+                chatHistory.push({
+                  role: 'user',
+                  content: 'Answer concisely in 2-3 complete sentences.',
+                });
+                updateAssistant((msg) => ({ ...msg, content: stitchedLocalContinuation }));
+                continue;
+              }
+
+              const safeCandidate =
+                isBrokenLoopStub &&
+                (accumToolLogs.length > 0 ||
+                  publishedArtifactNames.length > 0 ||
+                  (latestTaskSteps?.length ?? 0) > 0)
+                  ? ''
+                  : candidateText;
+              const combinedLocal = (stitchedLocalContinuation + safeCandidate).trim();
               const cleanToolSummary =
                 publishedArtifactNames.length > 0
                   ? `Published ${publishedArtifactNames.map((n) => `**${n}**`).join(', ')} based on the workspace search above.`
@@ -3754,21 +3778,11 @@ export default function App() {
               break;
             }
 
-            // Record canonical `<tool_call>` JSON in chatHistory so subsequent rounds mimic exact syntax
-            const canonicalAssistantToolTurn = roundCalls
-              .slice(0, 4)
-              .map((c) => `<tool_call>\n${JSON.stringify({ name: c.name, arguments: c.arguments })}\n</tool_call>`)
-              .join('\n');
-            chatHistory.push({ role: 'assistant', content: canonicalAssistantToolTurn });
-            const toolResponses: string[] = [];
-
-            // Clear any intermediate streaming draft from the chat bubble while tools execute
-            updateAssistant((msg) => ({
-              ...msg,
-              content: stitchedLocalContinuation,
-            }));
-
-            for (const rawCall of roundCalls.slice(0, 4)) {
+            // Resolve path typos / grep->read redirects before recording assistant history so subsequent
+            // rounds never see corrupted paths, while preserving verbatim roundRaw for 100% KV cache reuse
+            // whenever the emitted tool call needed no redirect.
+            let anyCallRedirected = false;
+            const resolvedRoundCalls: AgentToolCall[] = roundCalls.slice(0, 4).map((rawCall) => {
               let call: AgentToolCall =
                 rawCall.name === 'web_search' &&
                 enabledTools.workspace_grep &&
@@ -3776,6 +3790,7 @@ export default function App() {
                 !/\b(web|internet|online|google|news|latest)\b/i.test(text)
                   ? { name: 'workspace_grep', arguments: { query: String(rawCall.arguments.query ?? '') } }
                   : rawCall;
+              if (call !== rawCall) anyCallRedirected = true;
               const readRedirect = resolveWorkspaceReadRedirect({
                 callName: call.name,
                 callArgs: call.arguments,
@@ -3784,8 +3799,29 @@ export default function App() {
                 enabledWorkspaceRead: Boolean(enabledTools.workspace_read),
               });
               if (readRedirect) {
+                anyCallRedirected = true;
                 call = { name: 'workspace_read', arguments: { path: readRedirect.path } };
               }
+              return call;
+            });
+
+            const canonicalAssistantToolTurn = resolvedRoundCalls
+              .map((c) => `<tool_call>\n${JSON.stringify({ name: c.name, arguments: c.arguments })}\n</tool_call>`)
+              .join('\n');
+            const assistantHistoryTurn =
+              !anyCallRedirected && parsed.calls.length > 0 && rawText.includes('<tool_call>')
+                ? rawText.trim()
+                : canonicalAssistantToolTurn;
+            chatHistory.push({ role: 'assistant', content: assistantHistoryTurn });
+            const toolResponses: string[] = [];
+
+            // Clear any intermediate streaming draft from the chat bubble while tools execute
+            updateAssistant((msg) => ({
+              ...msg,
+              content: stitchedLocalContinuation,
+            }));
+
+            for (const call of resolvedRoundCalls) {
               if (roundAllowedTools.length > 0 && !roundAllowedTools.includes(call.name)) {
                 blockedToolNames.add(call.name);
                 toolResponses.push(
@@ -3818,8 +3854,8 @@ export default function App() {
               }
               if (execRes.edit) latestProposedEdit = execRes.edit;
               const compactToolOutput =
-                execRes.log.output.length > 1400
-                  ? `${execRes.log.output.slice(0, 1400).trimEnd()}\n…(truncated)`
+                execRes.log.output.length > 1050
+                  ? `${execRes.log.output.slice(0, 1050).trimEnd()}\n…(truncated)`
                   : execRes.log.output;
               toolResponses.push(
                 `<tool_response name="${call.name}" ok="${execRes.log.ok}">\n${compactToolOutput}\n</tool_response>`

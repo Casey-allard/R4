@@ -2037,6 +2037,7 @@ export class ConvertedUorR4Model {
       exemptTokenIds: this.tokenizer.punctuationTokenIds,
     });
 
+    let inToolCallGrammar = false;
     if (
       allowedToolNames &&
       allowedToolNames.length > 0 &&
@@ -2044,6 +2045,7 @@ export class ConvertedUorR4Model {
     ) {
       const grammarState = analyzeToolCallGrammarState(decodedSoFar);
       if (grammarState.active) {
+        inToolCallGrammar = true;
         applyToolCallGrammarBiasToCandidates({
           state: grammarState,
           candidateIds: ids,
@@ -2055,7 +2057,11 @@ export class ConvertedUorR4Model {
       }
     }
 
-    if (temperature <= 0.05 || topK <= 1) {
+    // Structured <tool_call> JSON arguments (file paths, keys, tool names) must stay
+    // deterministic so quantized 1.5B-4B models never stochastically corrupt paths or digits.
+    const effectiveTemp = inToolCallGrammar ? Math.min(temperature, 0.05) : temperature;
+
+    if (effectiveTemp <= 0.05 || topK <= 1) {
       let bestId = ids[0] ?? 0;
       let bestVal = -Infinity;
       for (let i = 0; i < count; i++) {
@@ -2088,7 +2094,7 @@ export class ConvertedUorR4Model {
     const probs = new Float32Array(k);
     let sum = 0;
     for (let i = 0; i < k; i++) {
-      const p = Math.exp((topVals[i] - maxLogit) / temperature);
+      const p = Math.exp((topVals[i] - maxLogit) / effectiveTemp);
       probs[i] = p;
       sum += p;
     }
@@ -2185,17 +2191,16 @@ export class ConvertedUorR4Model {
         decodeTokenPiece: (tid) => this.tokenizer.decode([tid], true),
         allowedToolNames,
       });
-      if (temperature <= 0.05 || topK <= 1) {
-        let bestId = topIds[0];
-        let bestVal = -Infinity;
-        for (let i = 0; i < poolSize; i++) {
-          if (topVals[i] > bestVal) {
-            bestVal = topVals[i];
-            bestId = topIds[i];
-          }
+      // Deterministic greedy selection inside <tool_call> JSON prevents path & digit typos
+      let bestId = topIds[0];
+      let bestVal = -Infinity;
+      for (let i = 0; i < poolSize; i++) {
+        if (topVals[i] > bestVal) {
+          bestVal = topVals[i];
+          bestId = topIds[i];
         }
-        return bestId;
       }
+      return bestId;
     }
 
     // Re-rank top-K if grammar adjusted logits
@@ -2701,7 +2706,7 @@ export class ConvertedUorR4Model {
         for (const id of chunk) this.cachedTokenIds.push(id);
         i = chunkEnd;
         batchesSinceYield++;
-        if (batchesSinceYield >= 4 || i >= prefixIds.length) {
+        if (batchesSinceYield >= 2 || i >= prefixIds.length) {
           batchesSinceYield = 0;
           await this.webgpu.syncQueue();
           options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
@@ -2807,10 +2812,7 @@ export class ConvertedUorR4Model {
         i = chunkEnd;
         batchesSinceYield++;
         const doneCount = i - commonPrefix;
-        if (
-          batchesSinceYield >= 4 ||
-          (doneCount <= MAX_PREFILL_BATCH && prefillToCompute > MAX_PREFILL_BATCH * 2)
-        ) {
+        if (batchesSinceYield >= 2 || doneCount <= MAX_PREFILL_BATCH) {
           batchesSinceYield = 0;
           await this.webgpu.syncQueue();
           options.onPrefillProgress?.(doneCount, prefillToCompute, commonPrefix);

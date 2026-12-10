@@ -19,10 +19,12 @@ import {
   formatConversationAsMarkdown,
   getAccumulatedOpenAiToolCalls,
   isPrematureAckOnly,
+  isTruncatedLoopFragment,
   parseSlashCommand,
   resolveEndpointMaxTokens,
   resolveLocalMaxNewTokens,
   resolveRoundAllowedToolNames,
+  resolveWorkspaceFilePath,
   resolveWorkspaceReadRedirect,
   sanitizeGenerationSettings,
   sanitizeMaxOutputTokens,
@@ -260,6 +262,63 @@ test('resolveWorkspaceReadRedirect and checklist phase-gating fix multi-step Rea
       enabledWorkspaceRead: true,
     }),
     null
+  );
+
+  // Fixes quantized-model path mutations on workspace_read (e.g. hopf_30.12.2.ts -> hopf_s3_q30.ts)
+  const fullFiles = [
+    '.agent/rules/uor-r4.md',
+    'CHARTER.md',
+    'crates/uor-r4-core/src/cl06_fano.rs',
+    'src/engine/d11_integer_serve.ts',
+    'src/engine/hopf_s3_q30.ts',
+    'src/engine/softmax_free_reads.ts',
+    'src/engine/ternary_core.ts',
+  ];
+  assert.equal(
+    resolveWorkspaceFilePath('src/engine/hopf_30.12.2.ts', fullFiles),
+    'src/engine/hopf_s3_q30.ts'
+  );
+  assert.equal(
+    resolveWorkspaceFilePath(
+      'src/engine/hopf_30.12.2.ts',
+      fullFiles,
+      'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.'
+    ),
+    'src/engine/hopf_s3_q30.ts'
+  );
+  assert.equal(resolveWorkspaceFilePath('.agent/README.md', fullFiles), null);
+  assert.equal(resolveWorkspaceFilePath('src/foo/bar.ts', fullFiles), null);
+
+  assert.deepEqual(
+    resolveWorkspaceReadRedirect({
+      callName: 'workspace_read',
+      callArgs: { path: 'src/engine/hopf_30.12.2.ts' },
+      userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+      filePaths: fullFiles,
+      enabledWorkspaceRead: true,
+    }),
+    { path: 'src/engine/hopf_s3_q30.ts' }
+  );
+  assert.equal(
+    resolveWorkspaceReadRedirect({
+      callName: 'workspace_read',
+      callArgs: { path: 'src/engine/hopf_s3_q30.ts' },
+      userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+      filePaths: fullFiles,
+      enabledWorkspaceRead: true,
+    }),
+    null
+  );
+
+  // Loop-truncation fragment detector catches cut-off stubs like `The file \`src/engine/30`
+  assert.equal(isTruncatedLoopFragment('The file `src/engine/30'), true);
+  assert.equal(isTruncatedLoopFragment(''), true);
+  assert.equal(isTruncatedLoopFragment('Here is the checklist'), true);
+  assert.equal(
+    isTruncatedLoopFragment(
+      'The file `src/engine/hopf_s3_q30.ts` implements Q1.30 integer Hopf projection with zero floats.'
+    ),
+    false
   );
 
   // "No matches" does NOT falsely advance buildPostToolFollowupPrompt into task_plan/artifact_write
