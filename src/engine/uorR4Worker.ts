@@ -285,10 +285,10 @@ let prewarmPromise: Promise<void> | null = null;
 let convertAbortController: AbortController | null = null;
 
 function resolveKvCacheLen(ckpt: ConvertedUorR4Checkpoint): number {
-  const modelCap = ckpt.config.maxSeqLen > 0 ? ckpt.config.maxSeqLen : 4096;
-  // Keep large 36+ layer checkpoints (e.g. Gemma-4 E4B) memory-safe at 3072, smaller models at 4096
-  const safeMax = ckpt.config.numLayers >= 36 ? 3072 : 4096;
-  return Math.max(1024, Math.min(safeMax, modelCap));
+  const modelCap = ckpt.config.maxSeqLen > 0 ? ckpt.config.maxSeqLen : 3072;
+  // Match WebGPU WGSL workgroup attention score capacity (3072) across all models so
+  // prompt budgeting, watermark compaction, and GPU KV cache stay 100% synchronized.
+  return Math.max(1024, Math.min(3072, modelCap));
 }
 
 function post(msg: Record<string, unknown>, transfer?: Transferable[]) {
@@ -652,6 +652,12 @@ self.onmessage = async (event: MessageEvent) => {
       const allowedToolNames = Array.isArray(data.allowedToolNames)
         ? (data.allowedToolNames as string[])
         : undefined;
+      const forcedAssistantPrefix =
+        typeof data.forcedAssistantPrefix === 'string' && data.forcedAssistantPrefix.length > 0
+          ? data.forcedAssistantPrefix
+          : undefined;
+      const stopOnToolCallClose =
+        data.stopOnToolCallClose !== undefined ? Boolean(data.stopOnToolCallClose) : undefined;
 
       const res = await activeModel.generateChatAsync(messages, {
         maxNewTokens,
@@ -665,6 +671,8 @@ self.onmessage = async (event: MessageEvent) => {
         useSpeculativeD11,
         thinkingBudget,
         allowedToolNames,
+        forcedAssistantPrefix,
+        stopOnToolCallClose,
         shouldAbort: () => abortGeneration,
         onPrefillProgress: (done, total, cachedPrefix) => {
           post({ type: 'prefill', reqId, done, total, cachedPrefix });

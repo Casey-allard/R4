@@ -808,17 +808,21 @@ function extractToolCallFallback(
   const args: Record<string, unknown> = {};
 
   if (resolvedName === 'artifact_write' || resolvedName === 'workspace_write') {
-    const fileMatch = /"(?:name|path)"\s*:\s*"([^"\n]+)"/.exec(tail);
-    const titleMatch = /"title"\s*:\s*"([^"\n]+)"/.exec(tail);
-    const contentAnchor = /"content"\s*:\s*"/.exec(tail);
+    const fileMatch = /"(?:name|filename|file|path)"\s*:\s*"([^"\n]+)"/.exec(tail);
+    const titleMatch = /"(?:title|heading)"\s*:\s*"([^"\n]+)"/.exec(tail);
+    const contentAnchor = /"(?:content|body|markdown|text)"\s*:\s*"/.exec(tail);
     if (resolvedName === 'artifact_write' && fileMatch) args.name = fileMatch[1].trim();
     if (resolvedName === 'workspace_write' && fileMatch) args.path = fileMatch[1].trim();
     if (titleMatch) args.title = titleMatch[1].trim();
     if (contentAnchor) {
       let body = tail.slice(contentAnchor.index + contentAnchor[0].length);
+      // Cut cleanly before </tool_call> if trailing prose followed it
+      const closeTagIdx = body.search(/<\/tool_call\s*>/i);
+      if (closeTagIdx >= 0) {
+        body = body.slice(0, closeTagIdx);
+      }
       // Strip trailing closing tags/quotes/braces (including swapped `}}"` or truncated tails)
       body = body
-        .replace(/<\/tool_call>\s*$/i, '')
         .replace(/```\s*$/, '')
         .replace(/["}\s]+$/, '')
         .replace(/\\n/g, '\n')
@@ -1026,7 +1030,7 @@ export function parseAgentToolCalls(
   const calls: AgentToolCall[] = [];
   let cleaned = text;
 
-  const xmlRegex = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call>/gi;
+  const xmlRegex = /<tool_call>\s*([\s\S]*?)\s*<\/tool_call\s*>/gi;
   cleaned = cleaned.replace(xmlRegex, (fullMatch, inner: string) => {
     const parsed = tryParseToolObject(inner, extraSet);
     if (parsed) {
@@ -1225,15 +1229,16 @@ export function sanitizeAssistantToolStream(
     return resolveAllowedToolName(m[1]) ?? m[1];
   };
 
-  // 1. Strip complete `<tool_call>...</tool_call>` blocks first
-  if (/<tool_call>/i.test(text)) {
+  // 1. Strip complete `<tool_call>...</tool_call>` blocks and any stray closing tags first
+  if (/<\/?tool_call/i.test(text)) {
     const openMatch = /<tool_call>([\s\S]*)$/i.exec(text);
-    if (openMatch && !/<\/tool_call>/i.test(openMatch[1])) {
+    if (openMatch && !/<\/tool_call\s*>/i.test(openMatch[1])) {
       isToolCallActive = true;
       streamingToolName = extractToolNameHint(openMatch[1]);
     }
-    text = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '');
+    text = text.replace(/<tool_call>[\s\S]*?<\/tool_call\s*>/gi, '');
     text = text.replace(/<tool_call>[\s\S]*$/i, '');
+    text = text.replace(/<\/tool_call\s*>/gi, '');
   }
 
   // 2. Strip DeepSeek / Gemma native tool blocks

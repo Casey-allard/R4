@@ -56,7 +56,6 @@ import {
   TOOL_BY_NAME,
   applyWorkspaceReplace,
   buildConvertedAgentSystemPrompt,
-  buildConvertedCasualSystemPrompt,
   buildLocalDynamicContextLines,
   buildOpenAiToolSchemas,
   extractImplicitShellToolCalls,
@@ -67,7 +66,6 @@ import {
   parseOpenAiToolCalls,
   sanitizeAssistantToolStream,
   shouldInjectWorkspaceContext,
-  shouldUseLightCasualPrompt,
 } from './engine/agentToolHarness';
 import {
   EndpointProfile,
@@ -91,6 +89,7 @@ import {
   resolveAdaptiveThinkingBudget,
   resolveEndpointMaxTokens,
   resolveLocalMaxNewTokens,
+  resolveMandatoryToolPrefix,
   resolveRoundAllowedToolNames,
   resolveWorkspaceFilePath,
   resolveWorkspaceReadRedirect,
@@ -2399,9 +2398,21 @@ export default function App() {
         }
 
         if (call.name === 'artifact_write') {
-          const name = String(call.arguments.name ?? 'walkthrough.md').trim();
-          const title = String(call.arguments.title ?? name).trim();
-          const content = String(call.arguments.content ?? '').trim();
+          const name = String(
+            call.arguments.name ??
+              call.arguments.filename ??
+              call.arguments.file ??
+              call.arguments.path ??
+              'walkthrough.md'
+          ).trim();
+          const title = String(call.arguments.title ?? call.arguments.heading ?? name).trim();
+          const content = String(
+            call.arguments.content ??
+              call.arguments.body ??
+              call.arguments.markdown ??
+              call.arguments.text ??
+              ''
+          ).trim();
           const artifact = upsertArtifact(name, title, content || `# ${title}\n`);
           return {
             log: {
@@ -3297,27 +3308,6 @@ export default function App() {
             mode: effectiveMode,
             attachedCount: attachedPaths.length,
           });
-          const priorHadToolsOrAttachments = priorHistory
-            .slice(-8)
-            .some(
-              (m) =>
-                (m.toolCalls && m.toolCalls.length > 0) ||
-                (m.attachedPaths && m.attachedPaths.length > 0)
-            );
-          const priorUsedAgentSystemPrompt = priorHistory.some(
-            (m) =>
-              (m.role === 'user' && Boolean(m.modelPrompt && m.modelPrompt !== m.content)) ||
-              (m.role === 'assistant' && Boolean(m.toolCalls && m.toolCalls.length > 0))
-          );
-          const useLightCasualPrompt =
-            !priorUsedAgentSystemPrompt &&
-            shouldUseLightCasualPrompt({
-              text,
-              mode: effectiveMode,
-              attachedCount: attachedPaths.length,
-              allowOnlineTools,
-              priorHadToolsOrAttachments,
-            });
           const attachedTotalChars = attached.reduce((s, f) => s + f.content.length, 0);
           const attachedSnippet =
             attachedTotalChars > 2000
@@ -3325,23 +3315,21 @@ export default function App() {
                   retrieveRelevantFileChunks(attached, text, { maxChunks: 4, maxTotalChars: 2200 })
                 )
               : formatAttachedFilesForPrompt(attached, 2000);
-          // Use the lightweight ~30-token conversational prompt on plain casual chat so 150+ tokens
-          // of tool schemas don't drown out recent chat turns; keep the full Agent prompt byte-identical
-          // to the prewarmed prefix on all workspace/coding/tool turns (and follow-ups) for instant KV reuse.
+          // Always keep the system prompt byte-identical to the prewarmed Agent system-prompt
+          // KV snapshot across all turns so switching between casual chat and workspace requests
+          // never wipes the KV cache or triggers a 240+ token re-prefill.
           const systemPrompt =
-            (useLightCasualPrompt
-              ? buildConvertedCasualSystemPrompt({ modelId: cfg.modelId })
-              : buildConvertedAgentSystemPrompt({
-                  modelId: cfg.modelId,
-                  backend: backendId,
-                  mode: effectiveMode,
-                  allowOnlineTools,
-                  enabledTools,
-                  activeFile: null,
-                  filePaths: undefined,
-                  activeGithubRepo: null,
-                  localFolderName: null,
-                })) + customInstructionsBlock;
+            buildConvertedAgentSystemPrompt({
+              modelId: cfg.modelId,
+              backend: backendId,
+              mode: effectiveMode,
+              allowOnlineTools,
+              enabledTools,
+              activeFile: null,
+              filePaths: undefined,
+              activeGithubRepo: null,
+              localFolderName: null,
+            }) + customInstructionsBlock;
 
           const askModeRetrievedSnippet =
             wantsCodeContext &&
@@ -3356,17 +3344,22 @@ export default function App() {
                 )
               : undefined;
 
-          // Avoid repeating static workspace file lists / project rules on every follow-up turn
-          // once an earlier turn in the active KV prefix already established them (saves 80–160
-          // prefill tokens per turn while keeping the conversation coherent).
+          // Inject static workspace file lists / project rules at most ONCE per session prefix
+          // so follow-up turns stay tiny and preserve the live GPU KV cache.
           const workspaceAlreadyInPrefix = priorHistory.some(
-            (m) => m.role === 'user' && Boolean(m.modelPrompt?.includes('Workspace files:'))
+            (m) =>
+              m.role === 'user' &&
+              Boolean(
+                m.modelPrompt &&
+                  (m.modelPrompt.includes('Workspace files:') ||
+                    m.modelPrompt.includes('Project rules:') ||
+                    m.modelPrompt !== m.content)
+              )
           );
           const needsDynamicContext =
-            !workspaceAlreadyInPrefix ||
+            (!workspaceAlreadyInPrefix && wantsCodeContext) ||
             attached.length > 0 ||
-            Boolean(askModeRetrievedSnippet) ||
-            wantsCodeContext;
+            Boolean(askModeRetrievedSnippet);
 
           const dynamicContextLines = needsDynamicContext
             ? buildLocalDynamicContextLines({
@@ -3394,15 +3387,20 @@ export default function App() {
               : text;
 
           const MAX_AGENT_ROUNDS = effectiveMode === 'ask' ? 3 : 6;
-          const localCacheWindow = Math.min(
-            cfg.numLayers >= 36 ? 3072 : 4096,
-            cfg.maxSeqLen || 4096
-          );
+          // Match the WebGPU WGSL workgroup KV cap (3072) and the worker's 0.35 output reserve
+          // so watermark compaction happens cleanly in one step BEFORE fitMessagesToCacheBudget
+          // ever slides the window and invalidates the cached KV prefix.
+          const localCacheWindow = Math.min(3072, cfg.maxSeqLen || 3072);
           const resolvedLocalMaxTokens = resolveLocalMaxNewTokens(
             maxOutputTokens,
             localCacheWindow
           );
-          const promptTokenBudget = Math.max(480, localCacheWindow - Math.min(resolvedLocalMaxTokens, Math.floor(localCacheWindow * 0.45)) - 64);
+          const workerReservedOutput = Math.min(
+            resolvedLocalMaxTokens,
+            Math.max(256, Math.floor(localCacheWindow * 0.35))
+          );
+          const workerMaxPrompt = Math.max(256, localCacheWindow - workerReservedOutput - 4);
+          const promptTokenBudget = Math.max(480, Math.floor(workerMaxPrompt * 0.8));
           const localPrefix = buildPrefixStableMessages({
             systemPrompt,
             priorTurns: priorHistory
@@ -3411,13 +3409,14 @@ export default function App() {
                 role: m.role,
                 content: m.content,
                 modelPrompt: m.modelPrompt,
+                modelRawReply: m.role === 'assistant' ? m.modelRawReply : undefined,
                 toolSummary:
                   m.role === 'assistant' ? summarizeTurnToolsForMemory(m.toolCalls) : undefined,
               })),
             currentUserContent: userPromptWithFiles,
-            maxPromptChars: Math.round(promptTokenBudget * 3.4),
+            maxPromptChars: Math.round(promptTokenBudget * 3.1),
             pinnedMemory: pinnedMemoryBySessionRef.current[activeSessionId] ?? null,
-            maxTurnChars: useLightCasualPrompt ? 1400 : 1800,
+            maxTurnChars: 1800,
             keepRecentTurnsOnCompact: 4,
           });
           pinnedMemoryBySessionRef.current[activeSessionId] = localPrefix.nextPinnedMemory;
@@ -3449,7 +3448,7 @@ export default function App() {
             hasAttachedFiles: attached.length > 0,
           });
           const localAllowedToolNames =
-            effectiveMode === 'ask' || useLightCasualPrompt
+            effectiveMode === 'ask'
               ? []
               : [
                   ...(Object.keys(enabledTools) as AgentToolName[]).filter(
@@ -3466,6 +3465,7 @@ export default function App() {
           let accumModelThoughts: string[] = [];
           let latestProposedEdit: ProposedCodeEdit | undefined;
           let finalReplyText = '';
+          let finalRoundRawReply = '';
           let stitchedLocalContinuation = '';
           let localLengthContinuations = 0;
           let totalGeneratedTokens = 0;
@@ -3492,19 +3492,31 @@ export default function App() {
               taskStepCount: latestTaskSteps?.length ?? 0,
               blockedToolNames,
             });
-            let roundRaw = '';
+            const mandatoryToolPrefix = resolveMandatoryToolPrefix({
+              roundAllowedTools,
+              userPrompt: text,
+              executedLogs: accumToolLogs,
+              publishedArtifactCount: publishedArtifactNames.length,
+              taskStepCount: latestTaskSteps?.length ?? 0,
+            });
+            let roundRaw = mandatoryToolPrefix ?? '';
             let lastUiFlushAt = 0;
             const roundTemp = roundTempOverride ?? generationSettings.temperature;
             roundTempOverride = null;
+            const roundMaxTokens = mandatoryToolPrefix
+              ? Math.min(resolvedLocalMaxTokens, 420)
+              : resolvedLocalMaxTokens;
             const genResult = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(chatHistory, {
-              maxNewTokens: resolvedLocalMaxTokens,
+              maxNewTokens: roundMaxTokens,
               temperature: roundTemp,
               topP: generationSettings.topP,
               useEpanechnikovSparsemax: useSparsemax,
               preserve4DHopfFiber: preserve4DFiber,
               useSpeculativeD11,
-              thinkingBudget: resolvedThinkingBudget,
+              thinkingBudget: mandatoryToolPrefix ? 0 : resolvedThinkingBudget,
               allowedToolNames: roundAllowedTools,
+              forcedAssistantPrefix: mandatoryToolPrefix,
+              stopOnToolCallClose: roundAllowedTools.length > 0,
               onPrefill: (done, total, cachedPrefix) => {
                 const now = performance.now();
                 if (done < total && now - lastUiFlushAt < 80) return;
@@ -3596,7 +3608,7 @@ export default function App() {
                 const streamThought = splitModelThinkingOutput(roundRaw, true);
                 const sanitizedLocal = sanitizeAssistantToolStream(streamThought.answerText, {
                   isStreaming: true,
-                  allowTools: effectiveMode !== 'ask' && !useLightCasualPrompt,
+                  allowTools: effectiveMode !== 'ask',
                 });
                 const livePhase: 'thinking' | 'tool' | 'streaming' = streamThought.isThinking
                   ? 'thinking'
@@ -3671,7 +3683,7 @@ export default function App() {
                 parsed.cleanText || visibleAnswer,
                 {
                   isStreaming: false,
-                  allowTools: effectiveMode !== 'ask' && !useLightCasualPrompt,
+                  allowTools: effectiveMode !== 'ask',
                 }
               );
               const candidateText = sanitizedFinal.displayText;
@@ -3775,6 +3787,7 @@ export default function App() {
                 (roundThoughtSplit.thoughtText
                   ? '(Stopped before closing the thinking block — expand Thinking above or raise Max Output Tokens in Settings.)'
                   : '(empty response)');
+              finalRoundRawReply = roundRaw || genResult.text;
               break;
             }
 
@@ -3964,6 +3977,8 @@ export default function App() {
           updateAssistant((msg) => ({
             ...msg,
             content: finalReplyText,
+            modelRawReply:
+              accumToolLogs.length === 0 && finalRoundRawReply ? finalRoundRawReply : undefined,
             thoughtText: statsLine,
             modelReasoning: finalReasoningText,
             prefillProgress: undefined,

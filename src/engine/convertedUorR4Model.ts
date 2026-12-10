@@ -154,6 +154,10 @@ export interface GenerationOptions {
   readonly thinkingBudget?: number | null;
   /** Optional enabled tool names for structured grammar guidance inside `<tool_call>...</tool_call>` */
   readonly allowedToolNames?: readonly string[];
+  /** Optional assistant prefix prefilled directly after the assistant turn header (forces structured tool calls) */
+  readonly forcedAssistantPrefix?: string;
+  /** Stop immediately once a complete `</tool_call>` closing tag is emitted (default true when allowedToolNames is non-empty) */
+  readonly stopOnToolCallClose?: boolean;
   readonly shouldAbort?: () => boolean;
   readonly onPrefillProgress?: (done: number, total: number, cachedPrefix: number) => void;
   readonly onToken?: (ev: ConvertedTokenStreamEvent) => void;
@@ -771,7 +775,7 @@ export class ConvertedUorR4Model {
   private wasmInitialized = false;
 
   // Reusable KV-cache across sequence positions [layer][pos * kvDim + idx]
-  private readonly maxCacheLen: number;
+  private maxCacheLen: number;
   private readonly kCache: Float32Array[];
   private readonly vCache: Float32Array[];
   private cachePos = 0;
@@ -993,6 +997,7 @@ export class ConvertedUorR4Model {
     const gpuEngine = await WebGpuTernaryEngine.create(this.checkpoint, this.maxCacheLen);
     if (gpuEngine) {
       this.webgpu = gpuEngine;
+      this.maxCacheLen = Math.min(this.maxCacheLen, gpuEngine.maxCacheLen);
       this.backend = 'webgpu-popcnt';
       this.cachedTokenIds = [];
       this.cachePos = 0;
@@ -2371,7 +2376,7 @@ export class ConvertedUorR4Model {
 
     const reservedOutput = Math.min(
       maxNewTokens,
-      Math.max(256, Math.floor(this.maxCacheLen * 0.55))
+      Math.max(256, Math.floor(this.maxCacheLen * 0.35))
     );
     const maxPrompt = Math.max(256, this.maxCacheLen - reservedOutput - 4);
     const promptIds = fitMessagesToCacheBudget(this.tokenizer, messages, maxPrompt);
@@ -2672,6 +2677,23 @@ export class ConvertedUorR4Model {
       prefixIds = prefixIds.slice(0, maxPrefix);
     }
 
+    // If current live KV cache already starts with the entire static prefix, do NOT truncate or re-prefill it
+    if (
+      this.lastUseSparsemax === useSparsemax &&
+      this.cachedTokenIds.length >= prefixIds.length &&
+      prefixIds.every((id, idx) => this.cachedTokenIds[idx] === id)
+    ) {
+      if (this.snapshotTokenIds.length !== prefixIds.length) {
+        this.savePrefixSnapshot(prefixIds.length);
+      }
+      return {
+        prewarmedTokens: prefixIds.length,
+        totalTokens: prefixIds.length,
+        elapsedMs: 0,
+        aborted: false,
+      };
+    }
+
     const commonPrefix = this.computeReusablePrefix(prefixIds, useSparsemax);
     if (commonPrefix >= prefixIds.length) {
       return {
@@ -2770,13 +2792,19 @@ export class ConvertedUorR4Model {
         ? Math.max(0, Math.round(options.thinkingBudget))
         : null;
     const allowedToolNames = options.allowedToolNames;
+    const forcedAssistantPrefix = options.forcedAssistantPrefix ?? '';
+    const stopOnToolCallClose =
+      options.stopOnToolCallClose ?? Boolean(allowedToolNames && allowedToolNames.length > 0);
+    const forcedPrefixIds = forcedAssistantPrefix ? this.tokenizer.encode(forcedAssistantPrefix) : [];
 
     const reservedOutput = Math.min(
       maxNewTokens,
-      Math.max(256, Math.floor(this.maxCacheLen * 0.55))
+      Math.max(256, Math.floor(this.maxCacheLen * 0.35))
     );
-    const maxPrompt = Math.max(256, this.maxCacheLen - reservedOutput - 4);
-    const promptIds = fitMessagesToCacheBudget(this.tokenizer, messages, maxPrompt);
+    const maxPrompt = Math.max(256, this.maxCacheLen - reservedOutput - forcedPrefixIds.length - 4);
+    const basePromptIds = fitMessagesToCacheBudget(this.tokenizer, messages, maxPrompt);
+    const promptIds =
+      forcedPrefixIds.length > 0 ? [...basePromptIds, ...forcedPrefixIds] : basePromptIds;
 
     const commonPrefix = this.computeReusablePrefix(promptIds, useSparsemax);
     if (commonPrefix === 0) {
@@ -2865,7 +2893,9 @@ export class ConvertedUorR4Model {
     // Track only generated tokens in the repetition window so prompt file paths & identifiers are never suppressed
     const recentTokens: number[] = [];
     const genStart = performance.now();
-    let decodedSoFar = '';
+    let decodedSoFar = forcedAssistantPrefix;
+    const decodeGenerated = (): string =>
+      forcedAssistantPrefix + this.tokenizer.decode(generatedIds, true);
     let speculativeDrafted = 0;
     let speculativeAccepted = 0;
     let speculativeSteps = 0;
@@ -2924,7 +2954,7 @@ export class ConvertedUorR4Model {
         generatedIds.push(cid);
         recentTokens.push(cid);
         this.draftEngine.observeToken(cid);
-        const fullDecoded = this.tokenizer.decode(generatedIds, true);
+        const fullDecoded = decodeGenerated();
         const piece = fullDecoded.slice(decodedSoFar.length);
         decodedSoFar = fullDecoded;
 
@@ -3007,12 +3037,12 @@ export class ConvertedUorR4Model {
         const loopPeriod = detectRepeatingNgramLoop(generatedIds, 4, 24, 3);
         if (loopPeriod > 0) {
           generatedIds.splice(generatedIds.length - loopPeriod * 2, loopPeriod * 2);
-          decodedSoFar = this.tokenizer.decode(generatedIds, true);
+          decodedSoFar = decodeGenerated();
           stoppedReason = 'loop';
           break;
         }
 
-        const fullDecoded = this.tokenizer.decode(generatedIds, true);
+        const fullDecoded = decodeGenerated();
         const degenIdx = detectDegenerateTail(fullDecoded);
         if (degenIdx >= 0) {
           decodedSoFar = fullDecoded.slice(0, degenIdx).trimEnd();
@@ -3031,7 +3061,10 @@ export class ConvertedUorR4Model {
             )
           : undefined;
 
-        const needNextLogits = generatedIds.length < maxNewTokens && curPos + 1 < this.maxCacheLen;
+        const hitToolClose =
+          stopOnToolCallClose && /<\/tool_call>/i.test(decodedSoFar);
+        const needNextLogits =
+          !hitToolClose && generatedIds.length < maxNewTokens && curPos + 1 < this.maxCacheLen;
         let fwd: {
           popcountOps: number;
           meanSupport: number;
@@ -3060,6 +3093,11 @@ export class ConvertedUorR4Model {
           speculativeStatus: 'direct',
         });
 
+        if (hitToolClose) {
+          stoppedReason = 'eos';
+          break;
+        }
+
         // Auto-adaptive thinking budget guard: cleanly close thought block if cap reached
         const closeRes = await maybeTrackAndCloseThought(
           curPos,
@@ -3087,7 +3125,7 @@ export class ConvertedUorR4Model {
           generatedIds.push(firstId);
           recentTokens.push(firstId);
           this.draftEngine.observeToken(firstId);
-          const fullDecoded = this.tokenizer.decode(generatedIds, true);
+          const fullDecoded = decodeGenerated();
           const piece = fullDecoded.slice(decodedSoFar.length);
           decodedSoFar = fullDecoded;
           anchorTok = firstId;
@@ -3155,7 +3193,7 @@ export class ConvertedUorR4Model {
               generatedIds.push(afterCloseTok);
               recentTokens.push(afterCloseTok);
               this.draftEngine.observeToken(afterCloseTok);
-              const fullDecoded = this.tokenizer.decode(generatedIds, true);
+              const fullDecoded = decodeGenerated();
               const piece = fullDecoded.slice(decodedSoFar.length);
               decodedSoFar = fullDecoded;
               const tele = this.advanceHopfTelemetry(afterCloseTok, anchorPos, preserve4D);
@@ -3233,12 +3271,12 @@ export class ConvertedUorR4Model {
           const loopPeriod = detectRepeatingNgramLoop(generatedIds, 4, 24, 3);
           if (loopPeriod > 0) {
             generatedIds.splice(generatedIds.length - loopPeriod * 2, loopPeriod * 2);
-            decodedSoFar = this.tokenizer.decode(generatedIds, true);
+            decodedSoFar = decodeGenerated();
             stoppedReason = 'loop';
             break;
           }
 
-          const fullDecoded = this.tokenizer.decode(generatedIds, true);
+          const fullDecoded = decodeGenerated();
           const degenIdx = detectDegenerateTail(fullDecoded);
           if (degenIdx >= 0) {
             decodedSoFar = fullDecoded.slice(0, degenIdx).trimEnd();
@@ -3271,6 +3309,10 @@ export class ConvertedUorR4Model {
             fwd,
             { ...singleAudit, speculativeStatus: 'direct' }
           );
+          if (stopOnToolCallClose && /<\/tool_call>/i.test(decodedSoFar)) {
+            stoppedReason = 'eos';
+            break;
+          }
           anchorTok = nextId;
           if (!this.webgpu) await yieldToLoop();
           continue;
@@ -3379,13 +3421,13 @@ export class ConvertedUorR4Model {
           const loopPeriod = detectRepeatingNgramLoop(generatedIds, 4, 24, 3);
           if (loopPeriod > 0) {
             generatedIds.splice(generatedIds.length - loopPeriod * 2, loopPeriod * 2);
-            decodedSoFar = this.tokenizer.decode(generatedIds, true);
+            decodedSoFar = decodeGenerated();
             stoppedReason = 'loop';
             stopped = true;
             break;
           }
 
-          const fullDecoded = this.tokenizer.decode(generatedIds, true);
+          const fullDecoded = decodeGenerated();
           const degenIdx = detectDegenerateTail(fullDecoded);
           if (degenIdx >= 0) {
             decodedSoFar = fullDecoded.slice(0, degenIdx).trimEnd();
@@ -3430,6 +3472,11 @@ export class ConvertedUorR4Model {
             },
             { ...specAudit, speculativeStatus: specStatus }
           );
+          if (stopOnToolCallClose && /<\/tool_call>/i.test(decodedSoFar)) {
+            stoppedReason = 'eos';
+            stopped = true;
+            break;
+          }
           nextAnchor = tok;
         }
 

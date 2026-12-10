@@ -662,9 +662,51 @@ export function isTruncatedLoopFragment(text: string): boolean {
   if (fenceCount % 2 === 1) return true;
   const backtickCount = (t.match(/`/g) ?? []).length;
   if (backtickCount % 2 === 1) return true;
+  // Unclosed markdown link/image tail, e.g. `[![Walkthrough](walkthrough.` or `[Walkthrough](`
+  if (/\[[^\]]*\]\([^)\n]*$/.test(t) || /\[!?\[?[^\]\n]{1,40}$/.test(t)) return true;
   if (/[\/_(-]$/.test(t)) return true;
   if (t.length < 48 && !/[.!?)"'\]]$/.test(t)) return true;
   return false;
+}
+
+/**
+ * When a multi-step local `.uor-r4` turn has ALREADY gathered workspace context and the
+ * grammar has narrowed the next round strictly to `artifact_write` or `task_plan`, returns
+ * the exact `<tool_call>` assistant prefix to prefill so small 1.5B models always emit a
+ * genuine tool call instead of hallucinating `"The walkthrough has been published"`.
+ */
+export function resolveMandatoryToolPrefix(params: {
+  readonly roundAllowedTools: readonly string[];
+  readonly userPrompt: string;
+  readonly executedLogs: readonly { readonly name: string; readonly ok: boolean; readonly output?: string }[];
+  readonly publishedArtifactCount: number;
+  readonly taskStepCount: number;
+}): string | undefined {
+  const { roundAllowedTools, userPrompt, executedLogs, publishedArtifactCount, taskStepCount } =
+    params;
+  if (roundAllowedTools.length !== 1) return undefined;
+
+  const hasUsableContext = executedLogs.some(
+    (l) =>
+      l.ok &&
+      (l.name === 'workspace_grep' || l.name === 'workspace_read' || l.name === 'workspace_list') &&
+      !/^no matches for /i.test((l.output ?? '').trim())
+  );
+  if (!hasUsableContext) return undefined;
+
+  const onlyTool = roundAllowedTools[0];
+  if (onlyTool === 'artifact_write' && publishedArtifactCount === 0) {
+    const isPlan = /\bimplementation\s+plan\b/i.test(userPrompt);
+    const fileName = isPlan ? 'implementation_plan.md' : 'walkthrough.md';
+    const title = isPlan ? 'Implementation Plan' : 'Walkthrough';
+    return `<tool_call>\n{"name": "artifact_write", "arguments": {"name": "${fileName}", "title": "${title}", "content": "# ${title}\\n`;
+  }
+
+  if (onlyTool === 'task_plan' && taskStepCount === 0) {
+    return `<tool_call>\n{"name": "task_plan", "arguments": {"steps": [{"title": "`;
+  }
+
+  return undefined;
 }
 
 /**

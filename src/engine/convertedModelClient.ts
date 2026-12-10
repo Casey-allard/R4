@@ -260,6 +260,8 @@ export class ConvertedUorR4Client {
       useSpeculativeD11?: boolean;
       thinkingBudget?: number | null;
       allowedToolNames?: readonly string[];
+      forcedAssistantPrefix?: string;
+      stopOnToolCallClose?: boolean;
       onPrefill?: (done: number, total: number, cachedPrefix: number) => void;
       onToken?: (ev: ConvertedTokenStreamEvent) => void;
     }
@@ -276,6 +278,8 @@ export class ConvertedUorR4Client {
         useSpeculativeD11: options.useSpeculativeD11,
         thinkingBudget: options.thinkingBudget ?? null,
         allowedToolNames: options.allowedToolNames,
+        forcedAssistantPrefix: options.forcedAssistantPrefix,
+        stopOnToolCallClose: options.stopOnToolCallClose,
       },
       { onToken: options.onToken, onPrefill: options.onPrefill }
     );

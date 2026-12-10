@@ -23,6 +23,7 @@ import {
   parseSlashCommand,
   resolveEndpointMaxTokens,
   resolveLocalMaxNewTokens,
+  resolveMandatoryToolPrefix,
   resolveRoundAllowedToolNames,
   resolveWorkspaceFilePath,
   resolveWorkspaceReadRedirect,
@@ -30,6 +31,13 @@ import {
   sanitizeMaxOutputTokens,
   splitModelThinkingOutput,
 } from './chatRuntimeLogic';
+import { buildPrefixStableMessages } from './conversationMemory';
+import { parseAgentToolCalls } from './agentToolHarness';
+import {
+  cleanReasoningPreviewLine,
+  looksLikeProseNotShell,
+  parseMarkdownBlocks,
+} from './markdownBlocks';
 
 test('ByteLevelBpeTokenizer does NOT treat Qwen2.5 token 0 ("!") as a stop token', () => {
   const qwenLike: HfTokenizerJson = {
@@ -605,5 +613,164 @@ test('applyOpenAiSseLine streams DeepSeek reasoning_content, content, and increm
   assert.equal(toolCalls[0].function.name, 'github_pull');
   assert.equal(toolCalls[0].function.arguments, '{"repo":"alice/demo"}');
 });
+
+test('resolveMandatoryToolPrefix forces artifact_write/task_plan JSON prefix once context is gathered', () => {
+  // Before context is gathered, do not force artifact_write
+  assert.equal(
+    resolveMandatoryToolPrefix({
+      roundAllowedTools: ['artifact_write'],
+      userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+      executedLogs: [],
+      publishedArtifactCount: 0,
+      taskStepCount: 0,
+    }),
+    undefined
+  );
+
+  // After workspace_grep succeeds, force the exact artifact_write prefix for walkthrough.md
+  const walkthroughPrefix = resolveMandatoryToolPrefix({
+    roundAllowedTools: ['artifact_write'],
+    userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+    executedLogs: [{ name: 'workspace_grep', ok: true }],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.ok(walkthroughPrefix?.startsWith('<tool_call>\n{"name": "artifact_write"'));
+  assert.ok(walkthroughPrefix?.includes('"name": "walkthrough.md"'));
+  assert.ok(walkthroughPrefix?.includes('"content": "# Walkthrough\\n'));
+
+  // After artifact is already published, return undefined
+  assert.equal(
+    resolveMandatoryToolPrefix({
+      roundAllowedTools: ['artifact_write'],
+      userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+      executedLogs: [
+        { name: 'workspace_grep', ok: true },
+        { name: 'artifact_write', ok: true },
+      ],
+      publishedArtifactCount: 1,
+      taskStepCount: 0,
+    }),
+    undefined
+  );
+
+  // After workspace_read succeeds on a planning request, force task_plan prefix
+  const planPrefix = resolveMandatoryToolPrefix({
+    roundAllowedTools: ['task_plan'],
+    userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+    executedLogs: [{ name: 'workspace_read', ok: true }],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.equal(planPrefix, '<tool_call>\n{"name": "task_plan", "arguments": {"steps": [{"title": "');
+});
+
+test('isTruncatedLoopFragment catches broken unclosed markdown image/link walkthrough stubs', () => {
+  assert.equal(
+    isTruncatedLoopFragment('The walkthrough has been successfully published. [![Walkthrough](walkthrough.'),
+    true
+  );
+  assert.equal(
+    isTruncatedLoopFragment('Published walkthrough.md covering the Q1.30 Hopf fibration.'),
+    false
+  );
+});
+
+test('buildPrefixStableMessages preserves verbatim modelRawReply for 100% KV prefix reuse on non-tool turns', () => {
+  const rawWithThought = '<think>\nChecking math.\n</think>\nThe answer is 42.';
+  const res = buildPrefixStableMessages({
+    systemPrompt: 'Agent system prompt',
+    priorTurns: [
+      { role: 'user', content: 'What is 6 * 7?', modelPrompt: 'What is 6 * 7?' },
+      {
+        role: 'assistant',
+        content: 'The answer is 42.',
+        modelRawReply: rawWithThought,
+      },
+      { role: 'user', content: 'Search Hopf', modelPrompt: 'Workspace files: a.ts\n\nUser request:\nSearch Hopf' },
+      {
+        role: 'assistant',
+        content: 'Found 3 matches.',
+        modelRawReply: 'ignored when toolSummary exists',
+        toolSummary: '[Tools executed: workspace_grep(ok)]',
+      },
+    ],
+    currentUserContent: 'And what about 7 * 8?',
+    maxPromptChars: 4000,
+    pinnedMemory: null,
+  });
+
+  const assistantMsgs = res.messages.filter((m) => m.role === 'assistant');
+  assert.equal(assistantMsgs[0]?.content, rawWithThought);
+  assert.ok(assistantMsgs[1]?.content.includes('[Tools executed: workspace_grep(ok)]'));
+});
+
+test('parseAgentToolCalls parses artifact_write aliases and trailing prose after </tool_call>', () => {
+  const withAliases =
+    '<tool_call>\n{"name":"artifact_write","arguments":{"filename":"walkthrough.md","heading":"Hopf Walkthrough","body":"# Hopf\\nUses Q1.30 integers."}}\n</tool_call>\nThe walkthrough has been published.';
+  const parsed = parseAgentToolCalls(withAliases);
+  assert.equal(parsed.calls.length, 1);
+  assert.equal(parsed.calls[0].name, 'artifact_write');
+  assert.equal(parsed.calls[0].arguments.filename, 'walkthrough.md');
+  assert.equal(parsed.calls[0].arguments.body, '# Hopf\nUses Q1.30 integers.');
+
+  // Truncated forced-prefix artifact_write JSON without closing </tool_call>
+  const truncatedForced =
+    '<tool_call>\n{"name":"artifact_write","arguments":{"name":"walkthrough.md","title":"Hopf Walkthrough","content":"# Hopf Fibration\\n- Found in src/engine/hopf_s3_q30.ts';
+  const recovered = parseAgentToolCalls(truncatedForced);
+  assert.equal(recovered.calls.length, 1);
+  assert.equal(recovered.calls[0].name, 'artifact_write');
+  assert.equal(recovered.calls[0].arguments.name, 'walkthrough.md');
+  assert.ok(String(recovered.calls[0].arguments.content).includes('hopf_s3_q30.ts'));
+});
+
+test('parseMarkdownBlocks rescues prose-filled and unclosed bash fences while keeping real shell/code blocks', () => {
+  // Real bash command stays a code block
+  const realBash = parseMarkdownBlocks('Run tests:\n```bash\nnpm run test -- --watch=false\ngit status\n```');
+  assert.equal(realBash.length, 2);
+  assert.equal(realBash[0].kind, 'text');
+  assert.equal(realBash[1].kind, 'code');
+  if (realBash[1].kind === 'code') {
+    assert.equal(realBash[1].lang, 'bash');
+    assert.ok(realBash[1].code.includes('npm run test'));
+  }
+
+  // Prose & Markdown headings trapped in a closed ```bash block are rescued to normal Markdown text
+  const proseInBash = parseMarkdownBlocks(
+    '```bash\n### Reasoning\n**Step 1:** Search the workspace for Hopf references.\nThis gives us the exact files to document in the walkthrough.\n```'
+  );
+  assert.equal(proseInBash.length, 1);
+  assert.equal(proseInBash[0].kind, 'text');
+  assert.equal(
+    looksLikeProseNotShell(
+      'bash',
+      '### Reasoning\n**Step 1:** Search the workspace for Hopf references.\nThis gives us the exact files.'
+    ),
+    true
+  );
+
+  // Unclosed ```bash fence with prose does not trap the rest of the thinking bubble
+  const unclosedBash = parseMarkdownBlocks(
+    'Thinking through the plan:\n```bash\nFirst we inspect hopf_s3_q30.ts and summarize the Q1.30 projections.\nNext we write walkthrough.md.'
+  );
+  assert.equal(unclosedBash.every((b) => b.kind === 'text'), true);
+
+  // Normal TypeScript code block stays a code block, and stray <think> tags are stripped
+  const tsBlocks = parseMarkdownBlocks(
+    '<think>Plan</think>\n```ts\nexport const x = 1;\n```\nDone.'
+  );
+  assert.equal(tsBlocks.length, 3);
+  assert.equal(tsBlocks[1].kind, 'code');
+  if (tsBlocks[0].kind === 'text') {
+    assert.equal(tsBlocks[0].text.includes('<think>'), false);
+  }
+
+  // Collapsed preview strips Markdown markers cleanly
+  assert.equal(
+    cleanReasoningPreviewLine('### Step 1\n- Check `src/engine/hopf_s3_q30.ts` for **Hopf**'),
+    'Check src/engine/hopf_s3_q30.ts for Hopf'
+  );
+});
+
 
 

@@ -57,6 +57,7 @@ import {
   DiscoveredProjectRule,
   DiscoveredSlashWorkflow,
 } from '../engine/projectRulesAndWorkflows';
+import { cleanReasoningPreviewLine, parseMarkdownBlocks } from '../engine/markdownBlocks';
 
 export type HarnessTarget = ChatModelTarget;
 
@@ -90,6 +91,8 @@ export interface ChatMessage {
   readonly content: string;
   /** Exact formatted user prompt sent to the model so follow-up turns preserve byte-identical KV prefixes. */
   readonly modelPrompt?: string;
+  /** Exact untrimmed assistant text emitted by the local model on non-tool turns for 100% KV prefix reuse. */
+  readonly modelRawReply?: string;
   readonly mode: ChatMode;
   readonly engineLabel?: string;
   readonly attachedPaths?: readonly string[];
@@ -248,19 +251,36 @@ function highlightCodeLine(line: string): React.ReactNode[] {
   return out;
 }
 
-function SimpleMarkdown({ text }: { text: string }) {
+function SimpleMarkdown({ text, compact = false }: { text: string; compact?: boolean }) {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
-  const blocks = text.split(/```/);
+  const blocks = parseMarkdownBlocks(text);
 
   return (
-    <div className="space-y-2.5 text-[14px] leading-relaxed text-[#E2E6F0]">
+    <div
+      className={
+        compact
+          ? 'space-y-1.5 text-[12px] leading-relaxed text-[#BAC2D1]'
+          : 'space-y-2.5 text-[14px] leading-relaxed text-[#E2E6F0]'
+      }
+    >
       {blocks.map((block, idx) => {
-        if (idx % 2 === 1) {
-          const firstNewline = block.indexOf('\n');
-          const rawLang = (firstNewline >= 0 ? block.slice(0, firstNewline).trim() : '').toLowerCase();
-          const code = (firstNewline >= 0 ? block.slice(firstNewline + 1) : block).trimEnd();
+        if (block.kind === 'code') {
+          const rawLang = block.lang;
+          const code = block.code;
           const codeLines = code.split('\n');
           const displayLang = CODE_LANG_LABELS[rawLang] ?? (rawLang || 'Code');
+
+          if (compact) {
+            return (
+              <pre
+                key={idx}
+                className="overflow-x-auto rounded border border-[#1B202C] bg-[#090B10] px-2.5 py-2 font-mono text-[11px] leading-[1.55] text-[#D6DCE8]"
+              >
+                <code>{code}</code>
+              </pre>
+            );
+          }
+
           return (
             <div
               key={idx}
@@ -311,7 +331,7 @@ function SimpleMarkdown({ text }: { text: string }) {
           );
         }
 
-        const lines = block.split('\n');
+        const lines = block.text.split('\n');
         const elements: React.ReactNode[] = [];
         let i = 0;
 
@@ -378,7 +398,14 @@ function SimpleMarkdown({ text }: { text: string }) {
 
           if (trimmedLine.startsWith('# ')) {
             elements.push(
-              <h2 key={i} className="pt-1.5 text-[16px] font-semibold tracking-tight text-white">
+              <h2
+                key={i}
+                className={
+                  compact
+                    ? 'pt-1 text-[13px] font-semibold text-[#EDF1F8]'
+                    : 'pt-1.5 text-[16px] font-semibold tracking-tight text-white'
+                }
+              >
                 {renderInline(trimmedLine.slice(2))}
               </h2>
             );
@@ -388,7 +415,14 @@ function SimpleMarkdown({ text }: { text: string }) {
 
           if (trimmedLine.startsWith('## ')) {
             elements.push(
-              <h3 key={i} className="pt-1.5 text-[15px] font-semibold text-white">
+              <h3
+                key={i}
+                className={
+                  compact
+                    ? 'pt-0.5 text-[12.5px] font-semibold text-[#E5EAF4]'
+                    : 'pt-1.5 text-[15px] font-semibold text-white'
+                }
+              >
                 {renderInline(trimmedLine.slice(3))}
               </h3>
             );
@@ -399,7 +433,14 @@ function SimpleMarkdown({ text }: { text: string }) {
           if (trimmedLine.startsWith('### ') || trimmedLine.startsWith('#### ')) {
             const headingText = trimmedLine.replace(/^#{3,4}\s+/, '');
             elements.push(
-              <h4 key={i} className="pt-1 text-sm font-semibold text-[#F0F4FA]">
+              <h4
+                key={i}
+                className={
+                  compact
+                    ? 'pt-0.5 text-[12px] font-semibold text-[#DCE3F0]'
+                    : 'pt-1 text-sm font-semibold text-[#F0F4FA]'
+                }
+              >
                 {renderInline(headingText)}
               </h4>
             );
@@ -1218,12 +1259,7 @@ export function CursorChatPanel({
                             : `Traced ${stats?.streamedTokens ?? recentTape.length} tokens on S³`;
 
                         const latestReasoningLine = hasModelReasoning
-                          ? msg
-                              .modelReasoning!.trim()
-                              .split('\n')
-                              .map((l) => l.trim())
-                              .filter(Boolean)
-                              .slice(-1)[0] ?? ''
+                          ? cleanReasoningPreviewLine(msg.modelReasoning!)
                           : '';
 
                         return (
@@ -1274,8 +1310,11 @@ export function CursorChatPanel({
                                     <div className="text-[10px] font-medium uppercase tracking-wider text-[#6D7689]">
                                       Reasoning
                                     </div>
-                                    <div className="max-h-56 overflow-y-auto whitespace-pre-wrap rounded-md border border-[#191E2A] bg-[#0D1018] px-3 py-2 text-[12px] leading-relaxed text-[#BAC2D1]">
-                                      {msg.modelReasoning}
+                                    <div
+                                      data-testid="reasoning-markdown"
+                                      className="max-h-56 overflow-y-auto rounded-md border border-[#191E2A] bg-[#0D1018] px-3 py-2"
+                                    >
+                                      <SimpleMarkdown text={msg.modelReasoning!} compact />
                                     </div>
                                   </div>
                                 )}
