@@ -102,7 +102,8 @@ export function WorkspaceTerminalDrawer({
         signal: ac.signal,
       });
 
-      if (!resp.ok || !resp.body) {
+      const contentType = resp.headers.get('content-type') || '';
+      if (!resp.ok || !resp.body || !contentType.includes('text/event-stream')) {
         // Fallback to synchronous /api/linux/exec
         const fallback = await fetch('/api/linux/exec', {
           method: 'POST',
@@ -145,61 +146,75 @@ export function WorkspaceTerminalDrawer({
       let finalExit = 0;
       let finalCwd = cwd;
 
+      const processLine = (rawLine: string) => {
+        const line = rawLine.trimEnd();
+        if (line === '') {
+          currentEvent = 'message';
+          return;
+        }
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          const rawJson = line.slice(5).trim();
+          if (!rawJson) return;
+          try {
+            const payload = JSON.parse(rawJson) as {
+              chunk?: string;
+              exitCode?: number;
+              cwd?: string;
+            };
+            if (currentEvent === 'stdout' && typeof payload.chunk === 'string') {
+              setEntries((prev) =>
+                prev.map((item) =>
+                  item.id === entryId
+                    ? {
+                        ...item,
+                        stdout: item.stdout + payload.chunk,
+                        durationMs: Math.max(1, Math.round(performance.now() - t0)),
+                      }
+                    : item
+                )
+              );
+            } else if (currentEvent === 'stderr' && typeof payload.chunk === 'string') {
+              setEntries((prev) =>
+                prev.map((item) =>
+                  item.id === entryId
+                    ? {
+                        ...item,
+                        stderr: item.stderr + payload.chunk,
+                        durationMs: Math.max(1, Math.round(performance.now() - t0)),
+                      }
+                    : item
+                )
+              );
+            } else if (currentEvent === 'done') {
+              if (typeof payload.exitCode === 'number') finalExit = payload.exitCode;
+              if (typeof payload.cwd === 'string' && payload.cwd) {
+                finalCwd = payload.cwd;
+                setCwd(payload.cwd);
+              }
+            }
+          } catch {
+            // Ignore malformed SSE chunk
+          }
+        }
+      };
+
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split('\n');
         buffer = lines.pop() ?? '';
-
         for (const rawLine of lines) {
-          const line = rawLine.trimEnd();
-          if (line.startsWith('event:')) {
-            currentEvent = line.slice(6).trim();
-          } else if (line.startsWith('data:')) {
-            const rawJson = line.slice(5).trim();
-            if (!rawJson) continue;
-            try {
-              const payload = JSON.parse(rawJson) as {
-                chunk?: string;
-                exitCode?: number;
-                cwd?: string;
-              };
-              if (currentEvent === 'stdout' && typeof payload.chunk === 'string') {
-                setEntries((prev) =>
-                  prev.map((item) =>
-                    item.id === entryId
-                      ? {
-                          ...item,
-                          stdout: item.stdout + payload.chunk,
-                          durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                        }
-                      : item
-                  )
-                );
-              } else if (currentEvent === 'stderr' && typeof payload.chunk === 'string') {
-                setEntries((prev) =>
-                  prev.map((item) =>
-                    item.id === entryId
-                      ? {
-                          ...item,
-                          stderr: item.stderr + payload.chunk,
-                          durationMs: Math.max(1, Math.round(performance.now() - t0)),
-                        }
-                      : item
-                  )
-                );
-              } else if (currentEvent === 'done') {
-                if (typeof payload.exitCode === 'number') finalExit = payload.exitCode;
-                if (typeof payload.cwd === 'string' && payload.cwd) {
-                  finalCwd = payload.cwd;
-                  setCwd(payload.cwd);
-                }
-              }
-            } catch {
-              // Ignore malformed SSE chunk
-            }
-          }
+          processLine(rawLine);
+        }
+      }
+
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        for (const rawLine of buffer.split('\n')) {
+          processLine(rawLine);
         }
       }
 

@@ -4,7 +4,7 @@ import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile, spawn } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { INITIAL_WORKSPACE_FILES } from './src/data/workspaceSeed.ts';
 import { UorR4D11Runtime } from './src/engine/d11Runtime.ts';
@@ -23,6 +23,11 @@ import {
   saveOAuthSession,
   setSessionActiveRepo,
 } from './server/oauthHelpers.ts';
+import {
+  runSandboxedShell,
+  safeResolveWorkspacePath,
+  spawnSandboxedShell,
+} from './server/terminalShell.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -99,54 +104,14 @@ async function runLinuxCommand(
   command: string,
   relCwd = '.'
 ): Promise<{ stdout: string; stderr: string; exitCode: number; cwd: string }> {
-  const cwd = safeResolvePath(relCwd);
-  if (!fs.existsSync(cwd)) {
-    throw new Error(`Working directory does not exist: ${relCwd}`);
-  }
-
-  const trimmed = command.trim();
-  if (!trimmed) {
-    return { stdout: '', stderr: '', exitCode: 0, cwd: path.relative(WORKSPACE_ROOT, cwd) || '.' };
-  }
-
-  // Block destructive host-escaping patterns while allowing normal dev commands
-  if (/\b(rm\s+-rf\s+\/|mkfs|shutdown|reboot|dd\s+if=)\b/i.test(trimmed)) {
-    return {
-      stdout: '',
-      stderr: 'Command blocked by workspace sandbox policy.',
-      exitCode: 126,
-      cwd: path.relative(WORKSPACE_ROOT, cwd) || '.',
-    };
-  }
-
-  try {
-    const { stdout, stderr } = await execFileAsync('bash', ['-lc', trimmed], {
-      cwd,
-      timeout: 8000,
-      maxBuffer: 256 * 1024,
-      env: {
-        PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-        HOME: WORKSPACE_ROOT,
-        PWD: cwd,
-        TERM: 'xterm-256color',
-        UOR_WORKSPACE: WORKSPACE_ROOT,
-      },
-    });
-    return {
-      stdout: stdout.slice(0, 16000),
-      stderr: stderr.slice(0, 8000),
-      exitCode: 0,
-      cwd: path.relative(WORKSPACE_ROOT, cwd) || '.',
-    };
-  } catch (err: unknown) {
-    const e = err as { stdout?: string; stderr?: string; code?: number | string; message?: string };
-    return {
-      stdout: String(e.stdout ?? '').slice(0, 16000),
-      stderr: String(e.stderr ?? e.message ?? 'Command failed').slice(0, 8000),
-      exitCode: typeof e.code === 'number' ? e.code : 1,
-      cwd: path.relative(WORKSPACE_ROOT, cwd) || '.',
-    };
-  }
+  ensureWorkspaceSeeded();
+  return runSandboxedShell({
+    workspaceRoot: WORKSPACE_ROOT,
+    command,
+    relCwd,
+    timeoutMs: 8000,
+    maxBytes: 32 * 1024,
+  });
 }
 
 async function startServer() {
@@ -1371,22 +1336,22 @@ async function startServer() {
 
   app.post('/api/linux/exec-stream', (req, res) => {
     try {
+      ensureWorkspaceSeeded();
       const { command, cwd: relCwd } = req.body as { command?: string; cwd?: string };
       if (!command || typeof command !== 'string') {
         res.status(400).json({ error: 'command is required' });
         return;
       }
-      const cwd = safeResolvePath(relCwd || '.');
+      const cwd = safeResolveWorkspacePath(WORKSPACE_ROOT, relCwd || '.');
       if (!fs.existsSync(cwd)) {
         res.status(400).json({ error: `Working directory does not exist: ${relCwd || '.'}` });
         return;
       }
-      const trimmed = command.trim();
-      const relOutCwd = path.relative(WORKSPACE_ROOT, cwd) || '.';
 
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders?.();
 
       const sendEvent = (event: string, data: Record<string, unknown>) => {
@@ -1395,76 +1360,32 @@ async function startServer() {
         }
       };
 
-      if (!trimmed) {
-        sendEvent('done', { exitCode: 0, cwd: relOutCwd });
-        res.end();
-        return;
-      }
-
-      if (/\b(rm\s+-rf\s+\/|mkfs|shutdown|reboot|dd\s+if=)\b/i.test(trimmed)) {
-        sendEvent('stderr', { chunk: 'Command blocked by workspace sandbox policy.\n' });
-        sendEvent('done', { exitCode: 126, cwd: relOutCwd });
-        res.end();
-        return;
-      }
-
-      const child = spawn('bash', ['-lc', trimmed], {
-        cwd,
-        env: {
-          PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
-          HOME: WORKSPACE_ROOT,
-          PWD: cwd,
-          TERM: 'xterm-256color',
-          UOR_WORKSPACE: WORKSPACE_ROOT,
+      const handle = spawnSandboxedShell(
+        {
+          workspaceRoot: WORKSPACE_ROOT,
+          command,
+          relCwd: relCwd || '.',
+          timeoutMs: 12000,
+          maxBytes: 32 * 1024,
         },
-      });
-
-      let bytesSent = 0;
-      const MAX_BYTES = 32 * 1024;
-      const killTimer = setTimeout(() => {
-        try {
-          child.kill('SIGKILL');
-        } catch {
-          // Ignore
+        {
+          onStdout: (chunk) => sendEvent('stdout', { chunk }),
+          onStderr: (chunk) => sendEvent('stderr', { chunk }),
+          onDone: ({ exitCode, cwd: nextCwd }) => {
+            sendEvent('done', { exitCode, cwd: nextCwd });
+            if (!res.writableEnded) {
+              res.end();
+            }
+          },
         }
-        sendEvent('stderr', { chunk: '\n[Command timed out after 12s]\n' });
-      }, 12000);
+      );
 
-      child.stdout.on('data', (buf: Buffer) => {
-        if (bytesSent >= MAX_BYTES) return;
-        const text = buf.toString('utf8').slice(0, MAX_BYTES - bytesSent);
-        bytesSent += text.length;
-        sendEvent('stdout', { chunk: text });
-      });
-
-      child.stderr.on('data', (buf: Buffer) => {
-        if (bytesSent >= MAX_BYTES) return;
-        const text = buf.toString('utf8').slice(0, MAX_BYTES - bytesSent);
-        bytesSent += text.length;
-        sendEvent('stderr', { chunk: text });
-      });
-
-      child.on('error', (err) => {
-        clearTimeout(killTimer);
-        sendEvent('stderr', { chunk: err.message });
-        sendEvent('done', { exitCode: 1, cwd: relOutCwd });
-        res.end();
-      });
-
-      child.on('close', (code) => {
-        clearTimeout(killTimer);
-        sendEvent('done', { exitCode: typeof code === 'number' ? code : 0, cwd: relOutCwd });
-        res.end();
-      });
-
-      req.on('close', () => {
-        clearTimeout(killTimer);
-        if (!child.killed) {
-          try {
-            child.kill('SIGTERM');
-          } catch {
-            // Ignore
-          }
+      // CRITICAL: Listen on `res.on('close')` (NOT `req.on('close')`, which fires immediately
+      // in Node 16+ once express.json() finishes reading the POST body) so we only kill the
+      // child process if the client actually disconnects before the response finishes.
+      res.on('close', () => {
+        if (!res.writableEnded) {
+          handle.cancel();
         }
       });
     } catch (err: unknown) {
