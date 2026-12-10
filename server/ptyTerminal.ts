@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import type http from 'node:http';
 import path from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
@@ -10,7 +10,37 @@ import {
 
 const MAX_ACTIVE_PTYS = 8;
 const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+const WS_PING_INTERVAL_MS = 25_000;
 const MAX_INPUT_FRAME_BYTES = 16 * 1024;
+
+let cachedPythonAvailable: boolean | null = null;
+let cachedBashAvailable: boolean | null = null;
+
+function hasBinary(cmd: string, args: readonly string[]): boolean {
+  try {
+    const res = spawnSync(cmd, [...args], {
+      timeout: 2000,
+      stdio: 'ignore',
+    });
+    return !res.error && res.status === 0;
+  } catch {
+    return false;
+  }
+}
+
+function isPython3Available(): boolean {
+  if (cachedPythonAvailable === null) {
+    cachedPythonAvailable = hasBinary('python3', ['--version']);
+  }
+  return cachedPythonAvailable;
+}
+
+function isBashAvailable(): boolean {
+  if (cachedBashAvailable === null) {
+    cachedBashAvailable = hasBinary('bash', ['--version']);
+  }
+  return cachedBashAvailable;
+}
 
 /**
  * Python 3 stdlib real kernel PTY bridge (`pty.openpty` + `setsid` + `TIOCSCTTY` + `TIOCSWINSZ`).
@@ -152,16 +182,32 @@ finally:
     emit({"t": "e", "c": exit_code})
 `;
 
+export type PtyBackendMode = 'python-pty' | 'pipe-shell';
+
 export interface PtySessionCallbacks {
   readonly onOutput: (data: string) => void;
   readonly onExit: (exitCode: number) => void;
 }
 
+function normalizePipeOutputForXterm(chunk: string): string {
+  return chunk.replace(/\r?\n/g, '\r\n');
+}
+
 export class PtySession {
   readonly id: string;
-  private readonly child: ChildProcess;
+  backendMode: PtyBackendMode;
+  private readonly root: string;
+  private readonly rcPath: string;
+  private readonly env: NodeJS.ProcessEnv;
+  private readonly callbacks: PtySessionCallbacks;
+  private readonly cols: number;
+  private readonly rows: number;
+  private child!: ChildProcess;
   private stdoutLineBuf = '';
   private closed = false;
+  private emittedAnyOutput = false;
+  private fallbackAttempted = false;
+  private pipeLineBuf = '';
   lastActivityAt = Date.now();
 
   constructor(opts: {
@@ -169,28 +215,60 @@ export class PtySession {
     workspaceRoot: string;
     cols?: number;
     rows?: number;
+    preferredBackend?: 'auto' | PtyBackendMode;
     callbacks: PtySessionCallbacks;
   }) {
     this.id = sanitizeSessionId(opts.id);
-    const root = path.resolve(opts.workspaceRoot);
-    const rcPath = ensureWorkspaceBashrc(root);
-    const cols = Math.max(20, Math.min(400, Math.round(opts.cols ?? 100)));
-    const rows = Math.max(6, Math.min(160, Math.round(opts.rows ?? 24)));
+    this.root = path.resolve(opts.workspaceRoot);
+    this.rcPath = ensureWorkspaceBashrc(this.root);
+    this.cols = Math.max(20, Math.min(400, Math.round(opts.cols ?? 100)));
+    this.rows = Math.max(6, Math.min(160, Math.round(opts.rows ?? 24)));
+    this.env = buildMiniLinuxEnv(this.root, this.root, process.env);
+    this.callbacks = opts.callbacks;
 
-    const env = buildMiniLinuxEnv(root, root, process.env);
+    const preferred = opts.preferredBackend ?? 'auto';
+    const usePythonPty =
+      preferred === 'python-pty' ||
+      (preferred === 'auto' && isPython3Available() && isBashAvailable());
 
-    this.child = spawn(
+    if (usePythonPty) {
+      this.backendMode = 'python-pty';
+      this.spawnPythonPty();
+    } else {
+      this.backendMode = 'pipe-shell';
+      this.fallbackAttempted = true;
+      this.spawnPipeShell();
+    }
+  }
+
+  private spawnPythonPty(): void {
+    const child = spawn(
       'python3',
-      ['-u', '-c', PYTHON_PTY_SHIM, rcPath, String(cols), String(rows)],
+      ['-u', '-c', PYTHON_PTY_SHIM, this.rcPath, String(this.cols), String(this.rows)],
       {
-        cwd: root,
-        env,
+        cwd: this.root,
+        env: this.env,
         stdio: ['pipe', 'pipe', 'pipe'],
       }
     );
+    this.child = child;
+    this.stdoutLineBuf = '';
 
-    this.child.stdout?.on('data', (buf: Buffer) => {
-      if (this.closed) return;
+    const fallbackToPipe = () => {
+      if (this.closed || this.fallbackAttempted) return false;
+      this.fallbackAttempted = true;
+      this.backendMode = 'pipe-shell';
+      try {
+        child.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
+      this.spawnPipeShell();
+      return true;
+    };
+
+    child.stdout?.on('data', (buf: Buffer) => {
+      if (this.closed || this.child !== child) return;
       this.lastActivityAt = Date.now();
       this.stdoutLineBuf += buf.toString('utf8');
       let nlIdx = this.stdoutLineBuf.indexOf('\n');
@@ -202,10 +280,16 @@ export class PtySession {
             const msg = JSON.parse(line) as { t?: string; d?: string; c?: number };
             if (msg.t === 'o' && typeof msg.d === 'string') {
               const decoded = Buffer.from(msg.d, 'base64').toString('utf8');
-              if (decoded) opts.callbacks.onOutput(decoded);
+              if (decoded) {
+                this.emittedAnyOutput = true;
+                this.callbacks.onOutput(decoded);
+              }
             } else if (msg.t === 'e') {
+              if (!this.emittedAnyOutput && fallbackToPipe()) {
+                return;
+              }
               this.closed = true;
-              opts.callbacks.onExit(typeof msg.c === 'number' ? msg.c : 0);
+              this.callbacks.onExit(typeof msg.c === 'number' ? msg.c : 0);
             }
           } catch {
             // Ignore malformed line
@@ -215,23 +299,108 @@ export class PtySession {
       }
     });
 
-    this.child.on('exit', (code) => {
-      if (!this.closed) {
-        this.closed = true;
-        opts.callbacks.onExit(typeof code === 'number' ? code : 0);
+    child.on('error', () => {
+      if (this.closed || this.child !== child) return;
+      if (fallbackToPipe()) return;
+      this.closed = true;
+      this.callbacks.onExit(127);
+    });
+
+    child.on('exit', (code) => {
+      if (this.closed || this.child !== child) return;
+      if (!this.emittedAnyOutput && code !== 0 && fallbackToPipe()) {
+        return;
       }
+      this.closed = true;
+      this.callbacks.onExit(typeof code === 'number' ? code : 0);
+    });
+  }
+
+  private spawnPipeShell(): void {
+    const useBash = isBashAvailable();
+    const shellCmd = useBash ? 'bash' : 'sh';
+    const shellArgs = useBash ? ['--rcfile', this.rcPath, '-i'] : ['-i'];
+
+    const child = spawn(shellCmd, shellArgs, {
+      cwd: this.root,
+      env: this.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    this.child = child;
+    this.pipeLineBuf = '';
+
+    const emitChunk = (buf: Buffer) => {
+      if (this.closed || this.child !== child) return;
+      this.lastActivityAt = Date.now();
+      const raw = buf.toString('utf8');
+      if (!raw) return;
+      // Strip noisy non-tty bash job-control warning on initial startup
+      const cleaned = raw.replace(
+        /bash: cannot set terminal process group[^\n]*\n?|bash: no job control in this shell\n?/g,
+        ''
+      );
+      if (!cleaned) return;
+      this.emittedAnyOutput = true;
+      this.callbacks.onOutput(normalizePipeOutputForXterm(cleaned));
+    };
+
+    child.stdout?.on('data', emitChunk);
+    child.stderr?.on('data', emitChunk);
+
+    child.on('error', (err) => {
+      if (this.closed || this.child !== child) return;
+      this.callbacks.onOutput(`\r\n[shell error: ${err.message}]\r\n`);
+      this.closed = true;
+      this.callbacks.onExit(127);
+    });
+
+    child.on('exit', (code) => {
+      if (this.closed || this.child !== child) return;
+      this.closed = true;
+      this.callbacks.onExit(typeof code === 'number' ? code : 0);
     });
   }
 
   write(data: string): void {
-    if (this.closed || !this.child.stdin || this.child.stdin.destroyed) return;
+    if (this.closed || !this.child?.stdin || this.child.stdin.destroyed) return;
     this.lastActivityAt = Date.now();
     const safe = data.length > MAX_INPUT_FRAME_BYTES ? data.slice(0, MAX_INPUT_FRAME_BYTES) : data;
-    this.child.stdin.write(`${JSON.stringify({ t: 'i', d: safe })}\n`);
+    if (this.backendMode === 'python-pty') {
+      this.child.stdin.write(`${JSON.stringify({ t: 'i', d: safe })}\n`);
+      return;
+    }
+
+    // Pipe-shell fallback: emulate basic local line echo, backspace, and Ctrl+C SIGINT
+    for (const ch of safe) {
+      if (ch === '\x03') {
+        this.pipeLineBuf = '';
+        this.callbacks.onOutput('^C\r\n');
+        try {
+          this.child.kill('SIGINT');
+        } catch {
+          // ignore
+        }
+        this.child.stdin.write('\n');
+      } else if (ch === '\r' || ch === '\n') {
+        const line = this.pipeLineBuf;
+        this.pipeLineBuf = '';
+        this.callbacks.onOutput('\r\n');
+        this.child.stdin.write(`${line}\n`);
+      } else if (ch === '\x7f' || ch === '\b') {
+        if (this.pipeLineBuf.length > 0) {
+          this.pipeLineBuf = this.pipeLineBuf.slice(0, -1);
+          this.callbacks.onOutput('\b \b');
+        }
+      } else if (ch >= ' ' || ch === '\t') {
+        this.pipeLineBuf += ch;
+        this.callbacks.onOutput(ch);
+      }
+    }
   }
 
   resize(cols: number, rows: number): void {
-    if (this.closed || !this.child.stdin || this.child.stdin.destroyed) return;
+    if (this.closed || !this.child?.stdin || this.child.stdin.destroyed) return;
+    if (this.backendMode !== 'python-pty') return;
     this.lastActivityAt = Date.now();
     const safeCols = Math.max(20, Math.min(400, Math.round(cols)));
     const safeRows = Math.max(6, Math.min(160, Math.round(rows)));
@@ -242,18 +411,19 @@ export class PtySession {
     if (this.closed) return;
     this.closed = true;
     try {
-      this.child.stdin?.end();
+      this.child?.stdin?.end();
     } catch {
       // ignore
     }
     try {
-      this.child.kill('SIGTERM');
+      this.child?.kill('SIGTERM');
     } catch {
       // ignore
     }
+    const target = this.child;
     setTimeout(() => {
       try {
-        if (!this.child.killed) this.child.kill('SIGKILL');
+        if (target && !target.killed) target.kill('SIGKILL');
       } catch {
         // ignore
       }
@@ -265,7 +435,11 @@ export function attachPtyWebSocketServer(params: {
   server: http.Server;
   workspaceRoot: string;
   ensureWorkspaceSeeded: () => void;
-  isAllowedOrigin: (origin: string | undefined, host: string | undefined) => boolean;
+  isAllowedOrigin: (
+    origin: string | undefined,
+    host: string | undefined,
+    forwardedHost?: string | string[] | undefined
+  ) => boolean;
 }): WebSocketServer {
   const { server, workspaceRoot, ensureWorkspaceSeeded, isAllowedOrigin } = params;
   const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
@@ -295,7 +469,7 @@ export function attachPtyWebSocketServer(params: {
     }
 
     const origin = req.headers.origin;
-    if (origin && !isAllowedOrigin(origin, req.headers.host)) {
+    if (origin && !isAllowedOrigin(origin, req.headers.host, req.headers['x-forwarded-host'])) {
       socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
@@ -320,6 +494,30 @@ export function attachPtyWebSocketServer(params: {
     const rows = Number(parsed.searchParams.get('rows') ?? 24) || 24;
 
     let fsHintTimer: ReturnType<typeof setTimeout> | null = null;
+    let alive = true;
+    ws.on('pong', () => {
+      alive = true;
+    });
+
+    // Keep Cloud Run / reverse-proxy WebSockets warm against idle timeouts
+    const pingTimer = setInterval(() => {
+      if (ws.readyState !== ws.OPEN) {
+        clearInterval(pingTimer);
+        return;
+      }
+      if (!alive) {
+        ws.terminate();
+        return;
+      }
+      alive = false;
+      try {
+        ws.ping();
+      } catch {
+        clearInterval(pingTimer);
+      }
+    }, WS_PING_INTERVAL_MS);
+    pingTimer.unref();
+
     const sendJson = (payload: Record<string, unknown>) => {
       if (ws.readyState === ws.OPEN) {
         ws.send(JSON.stringify(payload));
@@ -347,7 +545,7 @@ export function attachPtyWebSocketServer(params: {
     let currentCols = cols;
     let currentRows = rows;
     let session = spawnSession(currentCols, currentRows);
-    sendJson({ type: 'ready', sessionId: session.id });
+    sendJson({ type: 'ready', sessionId: session.id, backend: session.backendMode });
 
     ws.on('message', (raw) => {
       try {
@@ -373,7 +571,7 @@ export function attachPtyWebSocketServer(params: {
           activeSessions.delete(session);
           session.destroy();
           session = spawnSession(currentCols, currentRows);
-          sendJson({ type: 'ready', sessionId: session.id });
+          sendJson({ type: 'ready', sessionId: session.id, backend: session.backendMode });
         }
       } catch {
         // Ignore invalid JSON frames
@@ -381,6 +579,7 @@ export function attachPtyWebSocketServer(params: {
     });
 
     ws.on('close', () => {
+      clearInterval(pingTimer);
       if (fsHintTimer) clearTimeout(fsHintTimer);
       activeSessions.delete(session);
       session.destroy();

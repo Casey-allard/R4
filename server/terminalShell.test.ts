@@ -324,3 +324,82 @@ test('real mini-Linux .linux/bin installs working workspace_* CLI commands with 
     fs.rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test('isAllowedRequestOrigin accepts published Cloud Run X-Forwarded-Host and rejects spoofed origins', async () => {
+  const { isAllowedRequestOrigin } = await import('./oauthHelpers');
+  // Published Cloud Run / AI Studio reverse proxy rewrites Host to internal host while forwarding public host in X-Forwarded-Host
+  assert.equal(
+    isAllowedRequestOrigin(
+      'https://ais-pre-2co7auuvduqtr44qjkjwbe-347033088654.us-west2.run.app',
+      'localhost:8080',
+      'ais-pre-2co7auuvduqtr44qjkjwbe-347033088654.us-west2.run.app'
+    ),
+    true
+  );
+  // Handles comma-separated proxy chains and default :443 port normalization
+  assert.equal(
+    isAllowedRequestOrigin(
+      'https://my-app.run.app',
+      'internal.service:8080',
+      'my-app.run.app:443, proxy.internal'
+    ),
+    true
+  );
+  // Strictly blocks cross-site spoofed origins
+  assert.equal(
+    isAllowedRequestOrigin(
+      'https://evil.example.com',
+      'localhost:8080',
+      'my-app.run.app'
+    ),
+    false
+  );
+  assert.equal(isAllowedRequestOrigin(undefined, 'my-app.run.app'), false);
+});
+
+test('PtySession pipe-shell fallback executes commands cleanly without python3 and enforces workspace jail', async () => {
+  const { PtySession } = await import('./ptyTerminal');
+  const ws = createTempWorkspace();
+  let buf = '';
+  const waitForOutput = (needle: string, timeoutMs = 5000): Promise<void> =>
+    new Promise((resolve, reject) => {
+      if (buf.includes(needle)) {
+        resolve();
+        return;
+      }
+      const start = Date.now();
+      const iv = setInterval(() => {
+        if (buf.includes(needle)) {
+          clearInterval(iv);
+          resolve();
+        } else if (Date.now() - start > timeoutMs) {
+          clearInterval(iv);
+          reject(new Error(`Timed out waiting for ${JSON.stringify(needle)}; got:\n${buf}`));
+        }
+      }, 25);
+    });
+
+  const pty = new PtySession({
+    id: 'pipe-fallback-test',
+    workspaceRoot: ws,
+    preferredBackend: 'pipe-shell',
+    callbacks: {
+      onOutput: (chunk: string) => {
+        buf += chunk;
+      },
+      onExit: () => {},
+    },
+  });
+
+  try {
+    assert.equal(pty.backendMode, 'pipe-shell');
+    pty.write('echo PIPE_FALLBACK_OK\r');
+    await waitForOutput('PIPE_FALLBACK_OK');
+    pty.write('cd /etc\r');
+    await waitForOutput('restricted to workspace');
+  } finally {
+    pty.destroy();
+    await new Promise((r) => setTimeout(r, 100));
+    fs.rmSync(ws, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

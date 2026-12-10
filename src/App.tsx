@@ -1739,17 +1739,16 @@ export default function App() {
 
   const handleToggle4DFiber = useCallback(
     (nextVal?: boolean) => {
-      setPreserve4DFiber((prev) => {
-        const resolved = typeof nextVal === 'boolean' ? nextVal : !prev;
-        GLOBAL_UOR_RUNTIME.preserve4DRadialFiber = resolved;
-        const step = GLOBAL_UOR_RUNTIME.runD11ForwardPass(
-          resolved ? 'Enable 4D Kept-Fibre Hopf stacking' : 'Enable 2D Ablated control'
-        );
-        setManifold(step.manifold);
-        syncMergedTraces();
-        setPulseCounter((c) => c + 1);
-        return resolved;
-      });
+      const resolved =
+        typeof nextVal === 'boolean' ? nextVal : !GLOBAL_UOR_RUNTIME.preserve4DRadialFiber;
+      GLOBAL_UOR_RUNTIME.preserve4DRadialFiber = resolved;
+      setPreserve4DFiber(resolved);
+      const step = GLOBAL_UOR_RUNTIME.runD11ForwardPass(
+        resolved ? 'Enable 4D Kept-Fibre Hopf stacking' : 'Enable 2D Ablated control'
+      );
+      setManifold(step.manifold);
+      syncMergedTraces();
+      setPulseCounter((c) => c + 1);
     },
     [syncMergedTraces]
   );

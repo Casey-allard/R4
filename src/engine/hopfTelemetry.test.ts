@@ -180,3 +180,49 @@ test('analyzeTraceAnomalies and resolveTokenCodeLink surface entropy spikes and 
   assert.equal(link.line, 36);
 });
 
+test('computeRadialShellLayout grows outward with data and 2D Ablated mode flattens onto a camera-invariant 2D planar ring', async () => {
+  const { compute2DAliasingSummary, computeRadialShellLayout } = await import('./hopfProjection');
+  const demo = createBootstrapDemoTurnTrace();
+  const allTokens = demo.tokens ?? [];
+  assert.ok(allTokens.length >= 20);
+
+  // Shells grow monotonically as data accumulates
+  const smallLayout = computeRadialShellLayout(allTokens.slice(0, 3), 0);
+  const fullLayout = computeRadialShellLayout(allTokens, 3);
+  assert.ok(fullLayout.visibleShellCount > smallLayout.visibleShellCount);
+  for (let i = 1; i < fullLayout.shells.length; i++) {
+    assert.ok(fullLayout.shells[i].normalizedRadius > fullLayout.shells[i - 1].normalizedRadius);
+  }
+
+  // 2D Ablated projection is truly flat (depth = 0) and invariant to 3D camera rotation (rotX/rotY)
+  const camA = clampHopfCamera({ rotY: 0.1, rotX: 0.1, zoom: 1.0 });
+  const camB = clampHopfCamera({ rotY: 2.3, rotX: -0.9, zoom: 1.0 });
+  const flatA = projectTokenTrail4D({
+    tokens: allTokens,
+    preserve4DFiber: false,
+    camera: camA,
+    cx: 300,
+    cy: 200,
+    baseScale: 120,
+  });
+  const flatB = projectTokenTrail4D({
+    tokens: allTokens,
+    preserve4DFiber: false,
+    camera: camB,
+    cx: 300,
+    cy: 200,
+    baseScale: 120,
+  });
+  assert.equal(flatA.length, flatB.length);
+  for (let i = 0; i < flatA.length; i++) {
+    assert.equal(flatA[i].depth, 0);
+    assert.equal(flatA[i].sx, flatB[i].sx);
+    assert.equal(flatA[i].sy, flatB[i].sy);
+  }
+
+  // Aliasing detector identifies cross-shell collisions on the collapsed 2D unit ring
+  const aliasing = compute2DAliasingSummary(allTokens);
+  assert.ok(aliasing.distinctShellsCollapsed >= 2);
+  assert.ok(aliasing.aliasedTokenIndices.size > 0);
+});
+

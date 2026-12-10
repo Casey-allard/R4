@@ -217,96 +217,133 @@ export function Living4DManifoldBackdrop({
         ctx.fillRect(leftInset, topInset, stageW, stageH);
       }
 
-      // 1. Stacked U(1) radial shell rings (ring count = actual radialShell + 2)
-      const shellCount = m.preserve4DRadialFiber ? Math.min(6, Math.max(2, (m.radialShell % 5) + 2)) : 1;
-      for (let s = 0; s < shellCount; s++) {
-        const r = baseScale * (0.4 + s * 0.145);
-        const isCurrentShell = s === shellCount - 1;
-        ctx.beginPath();
-        ctx.arc(cx, cy, r, 0, Math.PI * 2);
-        ctx.strokeStyle = isCurrentShell
-          ? `rgba(${activeRgb}, ${(0.24 + pulse * 0.2) * alphaMul})`
-          : `rgba(148, 163, 184, ${0.075 * alphaMul})`;
-        ctx.lineWidth = isCurrentShell ? (streaming ? 1.5 : 1.1) : 0.75;
-        ctx.stroke();
-      }
-
-      // 2. Villarceau Hopf fibers on nested Clifford tori twisted by real m.fiberPhaseRad
-      const torusLayers = m.preserve4DRadialFiber ? 3 : 1;
-      const fibersPerLayer = isHero ? 14 : 10;
-      const fiberSteps = isHero ? 44 : 32;
-
-      for (let layer = 0; layer < torusLayers; layer++) {
-        const eta = m.preserve4DRadialFiber ? 0.44 + layer * 0.3 : Math.PI / 4;
-        const cosEta = Math.cos(eta);
-        const sinEta = Math.sin(eta);
-        const shellExpand = m.preserve4DRadialFiber ? 0.72 + layer * 0.18 : 0.84;
-
-        for (let f = 0; f < fibersPerLayer; f++) {
-          const theta = (f / fibersPerLayer) * Math.PI * 2 + m.fiberPhaseRad * (layer + 1) * 0.35;
-          const isCl06Highlighted = f === m.cl06Frame % fibersPerLayer;
-          const isIcosianHighlighted = f === m.icosianIndex % fibersPerLayer;
-
+      // 1 & 2. 4D Growing Concentric Shells + Villarceau Fibers vs. True Flat 2D Planar Collapse
+      if (m.preserve4DRadialFiber) {
+        const maxShell = Math.min(7, Math.max(m.radialShell, Math.floor(m.trail.length / 10)));
+        const shellCount = Math.max(2, maxShell + 1);
+        for (let s = 0; s < shellCount; s++) {
+          const step = Math.min(0.14, 0.72 / Math.max(1, shellCount - 1));
+          const r = baseScale * (0.36 + s * step);
+          const isCurrentShell = s === shellCount - 1;
           ctx.beginPath();
-          for (let k = 0; k <= fiberSteps; k++) {
-            const psi = (k / fiberSteps) * Math.PI * 2 + m.fiberPhaseRad;
-            const x1 = cosEta * Math.cos(psi + theta);
-            const x2 = cosEta * Math.sin(psi + theta);
-            const x3 = sinEta * Math.cos(psi);
-            const x4 = m.preserve4DRadialFiber ? sinEta * Math.sin(psi) : 0;
-            const [sx, sy] = projectS3(x1, x2, x3, x4, shellExpand);
-            if (k === 0) ctx.moveTo(sx, sy);
-            else ctx.lineTo(sx, sy);
-          }
-
-          if (isCl06Highlighted) {
-            ctx.strokeStyle = `rgba(${activeRgb}, ${(0.56 + pulse * 0.26) * alphaMul})`;
-            ctx.lineWidth = streaming ? 1.9 : 1.45;
-          } else if (isIcosianHighlighted) {
-            ctx.strokeStyle = `rgba(56, 189, 248, ${(0.34 + pulse * 0.18) * alphaMul})`;
-            ctx.lineWidth = 1.2;
-          } else {
-            ctx.strokeStyle = `rgba(${activeRgb}, ${(0.11 + layer * 0.045) * alphaMul})`;
-            ctx.lineWidth = 0.8;
-          }
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.strokeStyle = isCurrentShell
+            ? `rgba(${activeRgb}, ${(0.28 + pulse * 0.24) * alphaMul})`
+            : `rgba(148, 163, 184, ${(0.08 + (s / shellCount) * 0.07) * alphaMul})`;
+          ctx.lineWidth = isCurrentShell ? (streaming ? 1.6 : 1.2) : 0.8;
           ctx.stroke();
         }
-      }
 
-      // 3. 16-Root E8 Anchor Orbit halo + active 4-root polygon
-      const e8Radius = baseScale * 1.14;
-      const activeRootSet = new Set(m.e8Roots);
-      const rootCoords: [number, number][] = [];
+        // Villarceau Hopf fibers on nested Clifford tori growing outward with shellCount
+        const torusLayers = Math.min(5, Math.max(2, shellCount));
+        const fibersPerLayer = isHero ? 14 : 10;
+        const fiberSteps = isHero ? 44 : 32;
 
-      for (let r = 0; r < 16; r++) {
-        const ang = (r / 16) * Math.PI * 2 - Math.PI / 2 + (m.cl06Frame / 64) * Math.PI * 0.5;
-        const rx = cx + Math.cos(ang) * e8Radius;
-        const ry = cy + Math.sin(ang) * e8Radius;
-        rootCoords.push([rx, ry]);
+        for (let layer = 0; layer < torusLayers; layer++) {
+          const eta = 0.36 + (layer / Math.max(1, torusLayers)) * 0.62;
+          const cosEta = Math.cos(eta);
+          const sinEta = Math.sin(eta);
+          const shellExpand = 0.46 + (layer / Math.max(1, torusLayers - 1)) * 0.58;
 
-        const isActive = activeRootSet.has(r);
-        ctx.beginPath();
-        ctx.arc(rx, ry, isActive ? 3.8 + pulse * 1.6 : 1.8, 0, Math.PI * 2);
-        ctx.fillStyle = isActive
-          ? `rgba(56, 189, 248, ${(0.78 + pulse * 0.2) * alphaMul})`
-          : `rgba(148, 163, 184, ${0.2 * alphaMul})`;
-        ctx.fill();
-      }
+          for (let f = 0; f < fibersPerLayer; f++) {
+            const theta = (f / fibersPerLayer) * Math.PI * 2 + m.fiberPhaseRad * (layer + 1) * 0.35;
+            const isCl06Highlighted = f === m.cl06Frame % fibersPerLayer;
+            const isIcosianHighlighted = f === m.icosianIndex % fibersPerLayer;
 
-      if (m.e8Roots.length === 4) {
-        ctx.beginPath();
-        for (let i = 0; i < 4; i++) {
-          const [rx, ry] = rootCoords[m.e8Roots[i] & 15];
-          if (i === 0) ctx.moveTo(rx, ry);
-          else ctx.lineTo(rx, ry);
+            ctx.beginPath();
+            for (let k = 0; k <= fiberSteps; k++) {
+              const psi = (k / fiberSteps) * Math.PI * 2 + m.fiberPhaseRad;
+              const x1 = cosEta * Math.cos(psi + theta);
+              const x2 = cosEta * Math.sin(psi + theta);
+              const x3 = sinEta * Math.cos(psi);
+              const x4 = sinEta * Math.sin(psi);
+              const [sx, sy] = projectS3(x1, x2, x3, x4, shellExpand);
+              if (k === 0) ctx.moveTo(sx, sy);
+              else ctx.lineTo(sx, sy);
+            }
+
+            if (isCl06Highlighted) {
+              ctx.strokeStyle = `rgba(${activeRgb}, ${(0.56 + pulse * 0.26) * alphaMul})`;
+              ctx.lineWidth = streaming ? 1.9 : 1.45;
+            } else if (isIcosianHighlighted) {
+              ctx.strokeStyle = `rgba(56, 189, 248, ${(0.34 + pulse * 0.18) * alphaMul})`;
+              ctx.lineWidth = 1.2;
+            } else {
+              ctx.strokeStyle = `rgba(${activeRgb}, ${(0.1 + layer * 0.04) * alphaMul})`;
+              ctx.lineWidth = 0.8;
+            }
+            ctx.stroke();
+          }
         }
-        ctx.closePath();
-        ctx.strokeStyle = `rgba(56, 189, 248, ${(0.28 + pulse * 0.2) * alphaMul})`;
-        ctx.lineWidth = 1.1;
+
+        // 3. 16-Root E8 Anchor Orbit halo + active 4-root polygon
+        const e8Radius = baseScale * 1.14;
+        const activeRootSet = new Set(m.e8Roots);
+        const rootCoords: [number, number][] = [];
+
+        for (let r = 0; r < 16; r++) {
+          const ang = (r / 16) * Math.PI * 2 - Math.PI / 2 + (m.cl06Frame / 64) * Math.PI * 0.5;
+          const rx = cx + Math.cos(ang) * e8Radius;
+          const ry = cy + Math.sin(ang) * e8Radius;
+          rootCoords.push([rx, ry]);
+
+          const isActive = activeRootSet.has(r);
+          ctx.beginPath();
+          ctx.arc(rx, ry, isActive ? 3.8 + pulse * 1.6 : 1.8, 0, Math.PI * 2);
+          ctx.fillStyle = isActive
+            ? `rgba(56, 189, 248, ${(0.78 + pulse * 0.2) * alphaMul})`
+            : `rgba(148, 163, 184, ${0.2 * alphaMul})`;
+          ctx.fill();
+        }
+
+        if (m.e8Roots.length === 4) {
+          ctx.beginPath();
+          for (let i = 0; i < 4; i++) {
+            const [rx, ry] = rootCoords[m.e8Roots[i] & 15];
+            if (i === 0) ctx.moveTo(rx, ry);
+            else ctx.lineTo(rx, ry);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = `rgba(56, 189, 248, ${(0.28 + pulse * 0.2) * alphaMul})`;
+          ctx.lineWidth = 1.1;
+          ctx.stroke();
+        }
+      } else {
+        // True flat 2D Planar Ablation (Cartesian grid + single collapsed amber unit circle r = 1)
+        const flatR = baseScale * 0.92;
+        const half = flatR * 1.24;
+        const step = flatR * 0.46;
+
+        ctx.strokeStyle = `rgba(148, 163, 184, ${0.08 * alphaMul})`;
+        ctx.lineWidth = 0.9;
+        for (let g = -2; g <= 2; g++) {
+          if (g === 0) continue;
+          const off = g * step;
+          ctx.beginPath();
+          ctx.moveTo(cx + off, cy - half);
+          ctx.lineTo(cx + off, cy + half);
+          ctx.moveTo(cx - half, cy + off);
+          ctx.lineTo(cx + half, cy + off);
+          ctx.stroke();
+        }
+
+        ctx.strokeStyle = `rgba(245, 158, 11, ${0.3 * alphaMul})`;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - half, cy);
+        ctx.lineTo(cx + half, cy);
+        ctx.moveTo(cx, cy - half);
+        ctx.lineTo(cx, cy + half);
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(cx, cy, flatR, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(245, 158, 11, ${(0.68 + pulse * 0.22) * alphaMul})`;
+        ctx.lineWidth = 2;
         ctx.stroke();
       }
 
-      // 4. Real Live Hopf S³ Token Geodesic Trail with Tapered Glow & Real Token Word Labels
+      // 4. Real Live Hopf S³ Token Geodesic Trail (4D growing shells vs flat 2D unit circle)
       if (m.trail.length > 0) {
         const projected: Array<{
           x: number;
@@ -315,15 +352,28 @@ export function Living4DManifoldBackdrop({
           piece?: string;
           shell: number;
         }> = [];
+        const maxTrailShell = Math.max(1, m.radialShell, ...m.trail.map((p) => p.shell));
+        const flatR = baseScale * 0.92;
 
         for (let i = 0; i < m.trail.length; i++) {
           const pt = m.trail[i];
-          const expand = m.preserve4DRadialFiber ? 0.64 + (pt.shell % 5) * 0.125 : 0.72;
+          if (!m.preserve4DRadialFiber) {
+            const theta = Math.hypot(pt.x, pt.y) > 1e-4 ? Math.atan2(pt.y, pt.x) : Math.atan2(pt.z, pt.x + 1e-3);
+            projected.push({
+              x: cx + Math.cos(theta) * flatR,
+              y: cy + Math.sin(theta) * flatR,
+              z: 0,
+              piece: pt.piece,
+              shell: pt.shell,
+            });
+            continue;
+          }
+          const expand = 0.36 + (Math.min(7, pt.shell) / Math.max(1, Math.min(7, maxTrailShell))) * 0.72;
           const [sx, sy, sz] = projectS3(
             pt.x,
             pt.y,
             pt.z,
-            m.preserve4DRadialFiber ? Math.sin(pt.phase) * 0.62 : 0,
+            Math.sin(pt.phase) * 0.62,
             expand
           );
           projected.push({ x: sx, y: sy, z: sz, piece: pt.piece, shell: pt.shell });
@@ -337,7 +387,9 @@ export function Living4DManifoldBackdrop({
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
-          ctx.strokeStyle = `rgba(74, 222, 128, ${(0.12 + ageFrac * 0.78) * alphaMul})`;
+          ctx.strokeStyle = m.preserve4DRadialFiber
+            ? `rgba(74, 222, 128, ${(0.12 + ageFrac * 0.78) * alphaMul})`
+            : `rgba(245, 158, 11, ${(0.12 + ageFrac * 0.56) * alphaMul})`;
           ctx.lineWidth = 0.9 + ageFrac * (isHero ? 2.4 : 1.5);
           ctx.stroke();
         }
@@ -351,14 +403,20 @@ export function Living4DManifoldBackdrop({
           ctx.beginPath();
           ctx.arc(p.x, p.y, isHead ? (streaming ? 6.5 : 5.2) : 1.8 + recency * 2.2, 0, Math.PI * 2);
           ctx.fillStyle = isHead
-            ? `rgba(134, 239, 172, ${0.98 * alphaMul})`
-            : `rgba(74, 222, 128, ${(0.25 + recency * 0.65) * alphaMul})`;
+            ? m.preserve4DRadialFiber
+              ? `rgba(134, 239, 172, ${0.98 * alphaMul})`
+              : `rgba(253, 224, 71, ${0.98 * alphaMul})`
+            : m.preserve4DRadialFiber
+              ? `rgba(74, 222, 128, ${(0.25 + recency * 0.65) * alphaMul})`
+              : `rgba(245, 158, 11, ${(0.25 + recency * 0.65) * alphaMul})`;
           ctx.fill();
 
           if (isHead && isHero) {
             ctx.beginPath();
             ctx.arc(p.x, p.y, 12 + pulse * 5, 0, Math.PI * 2);
-            ctx.strokeStyle = `rgba(74, 222, 128, ${(0.25 + pulse * 0.35) * alphaMul})`;
+            ctx.strokeStyle = m.preserve4DRadialFiber
+              ? `rgba(74, 222, 128, ${(0.25 + pulse * 0.35) * alphaMul})`
+              : `rgba(245, 158, 11, ${(0.25 + pulse * 0.35) * alphaMul})`;
             ctx.lineWidth = 1.25;
             ctx.stroke();
           }

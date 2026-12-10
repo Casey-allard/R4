@@ -572,6 +572,7 @@ export function TracesView({
                     {onToggle4DFiber && (
                       <button
                         type="button"
+                        data-testid="traces-toggle-4d"
                         onClick={onToggle4DFiber}
                         className={`rounded border px-2 py-0.5 transition-colors whitespace-nowrap ${
                           preserve4DFiber
@@ -631,8 +632,14 @@ export function TracesView({
                     resetCameraSignal={resetCamSignal}
                     paused={paused}
                   />
-                  <div className="pointer-events-none absolute left-3 top-2.5 font-mono text-[10px] text-[#7D879B]">
-                    Drag to orbit S³ · Scroll to zoom · Click any node to audit token selection
+                  <div
+                    className={`pointer-events-none absolute left-3 top-2.5 font-mono text-[10px] ${
+                      preserve4DFiber ? 'text-[#7D879B]' : 'text-[#F59E0B]/85'
+                    }`}
+                  >
+                    {preserve4DFiber
+                      ? 'Drag to orbit S³ · Scroll to zoom · Click any node to audit token selection'
+                      : '2D Planar Collapse (r = 1) · Scroll to zoom · Click any node to audit token selection'}
                   </div>
                 </div>
 

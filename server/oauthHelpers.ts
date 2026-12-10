@@ -51,26 +51,53 @@ export function getExpectedOrigin(): string {
   return new URL(getAppUrl()).origin;
 }
 
+function normalizeHostForOrigin(rawHost: string, protocol: string): string {
+  const first = rawHost.split(',')[0]?.trim().toLowerCase() ?? '';
+  if (!first) return '';
+  if (protocol === 'https:' && first.endsWith(':443')) return first.slice(0, -4);
+  if (protocol === 'http:' && first.endsWith(':80')) return first.slice(0, -3);
+  return first;
+}
+
 export function isAllowedRequestOrigin(
   originHeader: string | undefined,
-  hostHeader?: string | undefined
+  hostHeader?: string | undefined,
+  forwardedHostHeader?: string | string[] | undefined
 ): boolean {
   if (!originHeader) return false;
-  if (originHeader === getExpectedOrigin()) return true;
+  let parsedOrigin: URL;
+  try {
+    parsedOrigin = new URL(originHeader);
+  } catch {
+    return false;
+  }
+  if (parsedOrigin.origin === getExpectedOrigin()) return true;
   if (
-    originHeader === 'http://localhost:3000' ||
-    originHeader === 'http://127.0.0.1:3000'
+    parsedOrigin.origin === 'http://localhost:3000' ||
+    parsedOrigin.origin === 'http://127.0.0.1:3000'
   ) {
     return true;
   }
-  if (hostHeader) {
-    try {
-      const originHost = new URL(originHeader).host;
-      if (originHost && originHost.toLowerCase() === hostHeader.toLowerCase()) {
-        return true;
-      }
-    } catch {
-      return false;
+
+  const originHost = normalizeHostForOrigin(parsedOrigin.host, parsedOrigin.protocol);
+  if (!originHost) return false;
+
+  const candidateHosts: string[] = [];
+  if (typeof hostHeader === 'string' && hostHeader.trim()) {
+    candidateHosts.push(hostHeader);
+  }
+  if (typeof forwardedHostHeader === 'string' && forwardedHostHeader.trim()) {
+    candidateHosts.push(forwardedHostHeader);
+  } else if (Array.isArray(forwardedHostHeader)) {
+    for (const h of forwardedHostHeader) {
+      if (typeof h === 'string' && h.trim()) candidateHosts.push(h);
+    }
+  }
+
+  for (const rawCandidate of candidateHosts) {
+    const normalized = normalizeHostForOrigin(rawCandidate, parsedOrigin.protocol);
+    if (normalized && normalized === originHost) {
+      return true;
     }
   }
   return false;

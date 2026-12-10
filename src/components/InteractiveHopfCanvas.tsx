@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LiveManifoldSnapshot } from '../engine/d11Runtime';
 import {
   clampHopfCamera,
+  compute2DAliasingSummary,
+  computeRadialShellLayout,
   findNearestHopfTokenNode,
   HopfCameraState,
   ProjectedHopfTokenNode,
@@ -33,12 +35,6 @@ const DEFAULT_CAMERA: HopfCameraState = {
   rotX: 0.34,
   zoom: 1.0,
 };
-
-const FIBRE_TORI = [
-  { alpha: 0.36, count: 6, color: '56, 189, 248' }, // Ingest / cyan inner torus
-  { alpha: 0.62, count: 8, color: '129, 140, 248' }, // Thought / indigo middle torus
-  { alpha: 0.92, count: 8, color: '52, 211, 153' }, // Answer / emerald outer torus
-] as const;
 
 function formatTokenPieceDisplay(piece: string): string {
   if (piece === '\n') return '↵';
@@ -186,9 +182,9 @@ export function InteractiveHopfCanvas({
         variant: mode,
       } = propsRef.current;
 
-      // Gently orbit when idle (pause while user drags or hovers a token so clicking is effortless)
-      if (rotate && !dragRef.current.active && hoveredIndexRef.current === null) {
-        const speed = streaming ? 0.32 : mode === 'explorer' ? 0.1 : 0.14;
+      // Gently orbit in 4D mode when idle (never spin a flat 2D plane!)
+      if (keep4D && rotate && !dragRef.current.active && hoveredIndexRef.current === null) {
+        const speed = streaming ? 0.34 : mode === 'explorer' ? 0.11 : 0.15;
         cameraRef.current = {
           ...cameraRef.current,
           rotY: cameraRef.current.rotY + dt * speed,
@@ -199,90 +195,268 @@ export function InteractiveHopfCanvas({
       const cx = width * 0.5;
       const cy = height * 0.5;
       const minDim = Math.min(width, height);
-      const baseScale = minDim * (mode === 'explorer' ? 0.34 : 0.35);
+      const baseScale = minDim * (mode === 'explorer' ? 0.35 : 0.36);
+
+      const shellLayout = computeRadialShellLayout(toks, m.radialShell);
+      const aliasing2D = !keep4D ? compute2DAliasingSummary(toks) : null;
 
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Deep obsidian instrument background with subtle radial depth gradient
+      // Deep obsidian instrument background with mode-aware radial atmospheric glow
       ctx.fillStyle = '#080A0F';
       ctx.fillRect(0, 0, width, height);
 
       const bgGrad = ctx.createRadialGradient(cx, cy, minDim * 0.04, cx, cy, minDim * 0.62);
-      bgGrad.addColorStop(0, 'rgba(30, 58, 138, 0.16)');
-      bgGrad.addColorStop(0.55, 'rgba(15, 23, 42, 0.08)');
-      bgGrad.addColorStop(1, 'rgba(8, 10, 15, 0)');
+      if (keep4D) {
+        bgGrad.addColorStop(0, streaming ? 'rgba(52, 211, 153, 0.16)' : 'rgba(56, 189, 248, 0.17)');
+        bgGrad.addColorStop(0.55, 'rgba(30, 58, 138, 0.09)');
+        bgGrad.addColorStop(1, 'rgba(8, 10, 15, 0)');
+      } else {
+        bgGrad.addColorStop(0, 'rgba(245, 158, 11, 0.12)');
+        bgGrad.addColorStop(0.55, 'rgba(120, 53, 15, 0.05)');
+        bgGrad.addColorStop(1, 'rgba(8, 10, 15, 0)');
+      }
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);
 
-      // 1. Subtle U(1) radial shell rings + 16-root E8 calibration halo
-      const haloRadius = baseScale * cam.zoom * 1.18;
-      ctx.save();
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.11)';
-      ctx.lineWidth = 1;
-      for (const rMul of [0.48, 0.78, 1.06]) {
-        ctx.beginPath();
-        ctx.arc(cx, cy, haloRadius * rMul, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      // 16 E8 root tick marks around outer circumference
-      for (let r = 0; r < 16; r++) {
-        const ang = (r / 16) * Math.PI * 2 - Math.PI / 2;
-        const isActiveRoot = m.e8Roots.includes(r);
-        const rIn = haloRadius * (isActiveRoot ? 1.02 : 1.045);
-        const rOut = haloRadius * (isActiveRoot ? 1.11 : 1.08);
-        ctx.strokeStyle = isActiveRoot
-          ? 'rgba(96, 165, 250, 0.72)'
-          : 'rgba(148, 163, 184, 0.18)';
-        ctx.lineWidth = isActiveRoot ? 1.6 : 1;
-        ctx.beginPath();
-        ctx.moveTo(cx + Math.cos(ang) * rIn, cy + Math.sin(ang) * rIn);
-        ctx.lineTo(cx + Math.cos(ang) * rOut, cy + Math.sin(ang) * rOut);
-        ctx.stroke();
-      }
-      ctx.restore();
+      if (keep4D) {
+        // =========================================================================
+        // 4D KEPT-FIBRE MODE: Growing Concentric Radial Shells + Villarceau Fibers
+        // =========================================================================
+        const pulseWave = streaming ? 0.5 + 0.5 * Math.sin(now * 0.006) : 0.25;
 
-      // 2. Nested Clifford Torus Hopf Fibers (S³ → S² × S¹)
-      const fiberSamples = mode === 'explorer' ? 40 : 28;
-      const shellPulse = 1 + (m.radialShell % 4) * 0.03;
+        // 1. Concentric U(1) radial shell rings that visibly spawn & grow outward with data
+        for (const shell of shellLayout.shells) {
+          const rPx = baseScale * cam.zoom * shell.normalizedRadius * 0.96;
+          const phaseMeta = TOKEN_PHASE_META[shell.dominantPhase];
+          const isFrontier = shell.isFrontier;
 
-      for (const torus of FIBRE_TORI) {
-        const cosA = Math.cos(torus.alpha);
-        const sinA = Math.sin(torus.alpha);
-        ctx.lineWidth = mode === 'explorer' ? 1.05 : 0.9;
-        ctx.strokeStyle = `rgba(${torus.color}, ${mode === 'explorer' ? 0.16 : 0.19})`;
-
-        for (let f = 0; f < torus.count; f++) {
-          const beta = (f / torus.count) * Math.PI * 2;
+          // Subtle concentric shell rim
           ctx.beginPath();
-          for (let s = 0; s <= fiberSamples; s++) {
-            const t = (s / fiberSamples) * Math.PI * 2;
-            const phi1 = t;
-            const phi2 = t + beta;
-            const x1 = cosA * Math.cos(phi1);
-            const x2 = cosA * Math.sin(phi1);
-            const x3 = sinA * Math.cos(phi2);
-            const x4 = keep4D ? sinA * Math.sin(phi2) : 0;
+          ctx.arc(cx, cy, rPx, 0, Math.PI * 2);
+          ctx.strokeStyle = isFrontier
+            ? `rgba(${streaming ? '74, 222, 128' : phaseMeta.rgb}, ${0.38 + pulseWave * 0.26})`
+            : shell.tokenCount > 0
+              ? `rgba(${phaseMeta.rgb}, 0.24)`
+              : 'rgba(148, 163, 184, 0.11)';
+          ctx.lineWidth = isFrontier ? (streaming ? 1.8 : 1.35) : 0.9;
+          ctx.stroke();
 
-            const pt = projectHopfPoint4D({
-              x1,
-              x2,
-              x3,
-              x4,
-              shellExpand: shellPulse,
-              camera: cam,
-              cx,
-              cy,
-              baseScale,
-            });
-            if (s === 0) ctx.moveTo(pt.sx, pt.sy);
-            else ctx.lineTo(pt.sx, pt.sy);
+          // Soft outer growth halo on the active frontier shell
+          if (isFrontier && shellLayout.visibleShellCount > 1) {
+            ctx.beginPath();
+            ctx.arc(cx, cy, rPx + 4 + pulseWave * 4, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(${streaming ? '74, 222, 128' : '96, 165, 250'}, ${0.14 + pulseWave * 0.14})`;
+            ctx.lineWidth = 1;
+            ctx.stroke();
           }
+
+          // Clean shell ring index tags (S0, S1, S2...) showing radial growth
+          const showLabel =
+            mode === 'explorer' ||
+            isFrontier ||
+            shell.shellIndex === 0 ||
+            shellLayout.visibleShellCount <= 4;
+          if (showLabel && rPx > 20) {
+            ctx.font = '9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+            ctx.fillStyle = isFrontier
+              ? 'rgba(186, 230, 253, 0.85)'
+              : 'rgba(148, 163, 184, 0.45)';
+            const labelAng = -Math.PI * 0.25;
+            const lx = cx + Math.cos(labelAng) * (rPx + 4);
+            const ly = cy + Math.sin(labelAng) * (rPx + 4);
+            ctx.fillText(`S${shell.shellIndex}`, lx, ly);
+          }
+        }
+
+        // 2. 16-Root E8 Anchor Orbit halo + active 4-root polygon around the outermost shell
+        const outerNorm = shellLayout.shells[shellLayout.shells.length - 1]?.normalizedRadius ?? 0.84;
+        const e8Radius = baseScale * cam.zoom * Math.max(0.92, outerNorm + 0.12);
+        const activeRootSet = new Set(m.e8Roots);
+        const rootCoords: Array<[number, number]> = [];
+
+        for (let r = 0; r < 16; r++) {
+          const ang = (r / 16) * Math.PI * 2 - Math.PI / 2 + (m.cl06Frame / 64) * Math.PI * 0.5;
+          const rx = cx + Math.cos(ang) * e8Radius;
+          const ry = cy + Math.sin(ang) * e8Radius;
+          rootCoords.push([rx, ry]);
+
+          const isActive = activeRootSet.has(r);
+          ctx.beginPath();
+          ctx.arc(rx, ry, isActive ? 3.2 + pulseWave * 1.1 : 1.4, 0, Math.PI * 2);
+          ctx.fillStyle = isActive
+            ? `rgba(56, 189, 248, ${0.78 + pulseWave * 0.2})`
+            : 'rgba(148, 163, 184, 0.22)';
+          ctx.fill();
+        }
+
+        if (m.e8Roots.length === 4) {
+          ctx.beginPath();
+          for (let i = 0; i < 4; i++) {
+            const [rx, ry] = rootCoords[m.e8Roots[i] & 15];
+            if (i === 0) ctx.moveTo(rx, ry);
+            else ctx.lineTo(rx, ry);
+          }
+          ctx.closePath();
+          ctx.strokeStyle = `rgba(56, 189, 248, ${0.22 + pulseWave * 0.16})`;
+          ctx.lineWidth = 1;
           ctx.stroke();
         }
+
+        // 3. Nested Villarceau Hopf Fibers (S³ → S² × S¹) growing per active radial shell!
+        const fiberSamples = mode === 'explorer' ? 40 : 28;
+        const maxFiberLayers = Math.min(shellLayout.shells.length, mode === 'explorer' ? 6 : 4);
+        const layerIndices: number[] = [];
+        for (let i = 0; i < maxFiberLayers; i++) {
+          const mapped =
+            maxFiberLayers === 1
+              ? 0
+              : Math.round((i / (maxFiberLayers - 1)) * (shellLayout.shells.length - 1));
+          if (!layerIndices.includes(mapped)) layerIndices.push(mapped);
+        }
+
+        for (let li = 0; li < layerIndices.length; li++) {
+          const shell = shellLayout.shells[layerIndices[li]];
+          const eta = 0.36 + (li / Math.max(1, layerIndices.length)) * 0.62;
+          const cosEta = Math.cos(eta);
+          const sinEta = Math.sin(eta);
+          const fibersPerShell = mode === 'explorer' ? 10 : 7;
+          const phaseRgb = TOKEN_PHASE_META[shell.dominantPhase].rgb;
+
+          for (let f = 0; f < fibersPerShell; f++) {
+            const theta = (f / fibersPerShell) * Math.PI * 2 + m.fiberPhaseRad * (li + 1) * 0.32;
+            const isCl06 = shell.isFrontier && f === m.cl06Frame % fibersPerShell;
+            const isIcosian = shell.isFrontier && f === m.icosianIndex % fibersPerShell;
+
+            ctx.beginPath();
+            for (let k = 0; k <= fiberSamples; k++) {
+              const psi = (k / fiberSamples) * Math.PI * 2 + m.fiberPhaseRad;
+              const x1 = cosEta * Math.cos(psi + theta);
+              const x2 = cosEta * Math.sin(psi + theta);
+              const x3 = sinEta * Math.cos(psi);
+              const x4 = sinEta * Math.sin(psi);
+
+              const pt = projectHopfPoint4D({
+                x1,
+                x2,
+                x3,
+                x4,
+                shellExpand: shell.normalizedRadius,
+                camera: cam,
+                cx,
+                cy,
+                baseScale,
+              });
+              if (k === 0) ctx.moveTo(pt.sx, pt.sy);
+              else ctx.lineTo(pt.sx, pt.sy);
+            }
+
+            if (isCl06) {
+              ctx.strokeStyle = `rgba(${streaming ? '74, 222, 128' : '96, 165, 250'}, ${0.58 + pulseWave * 0.25})`;
+              ctx.lineWidth = streaming ? 1.85 : 1.45;
+            } else if (isIcosian) {
+              ctx.strokeStyle = `rgba(56, 189, 248, ${0.36 + pulseWave * 0.16})`;
+              ctx.lineWidth = 1.15;
+            } else {
+              ctx.strokeStyle = `rgba(${phaseRgb}, ${shell.isFrontier ? 0.22 : 0.13 + li * 0.025})`;
+              ctx.lineWidth = 0.85;
+            }
+            ctx.stroke();
+          }
+        }
+      } else {
+        // =========================================================================
+        // 2D ABLATED MODE (TurboQuant): True Flat 2D Planar Collapse (r = 1, rz = 0)
+        // =========================================================================
+        const flatRadius = baseScale * cam.zoom * 0.92;
+        const gridHalf = Math.max(flatRadius * 1.24, minDim * 0.44);
+        const gridStep = flatRadius * 0.46;
+
+        // 1. Crisp 2D Cartesian plane grid
+        ctx.save();
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.075)';
+        ctx.lineWidth = 1;
+        for (let g = -2; g <= 2; g++) {
+          if (g === 0) continue;
+          const offset = g * gridStep;
+          ctx.beginPath();
+          ctx.moveTo(cx + offset, cy - gridHalf);
+          ctx.lineTo(cx + offset, cy + gridHalf);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(cx - gridHalf, cy + offset);
+          ctx.lineTo(cx + gridHalf, cy + offset);
+          ctx.stroke();
+        }
+
+        // Primary 2D x / y axes
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.26)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - gridHalf, cy);
+        ctx.lineTo(cx + gridHalf, cy);
+        ctx.moveTo(cx, cy - gridHalf);
+        ctx.lineTo(cx, cy + gridHalf);
+        ctx.stroke();
+
+        // Axis labels (Re / Im on flat 2D plane)
+        ctx.font = '9.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = 'rgba(251, 191, 36, 0.65)';
+        ctx.fillText('+x (Re)', Math.min(width - 48, cx + flatRadius + 6), cy - 5);
+        ctx.fillText('+y (Im)', cx + 5, Math.max(24, cy - flatRadius - 6));
+
+        // 2. Faint dashed ghost rings showing ablated 4D shells that collapsed onto r = 1
+        if (shellLayout.visibleShellCount > 1) {
+          ctx.setLineDash([3, 4]);
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.14)';
+          ctx.lineWidth = 0.9;
+          for (const shell of shellLayout.shells) {
+            const ghostR = baseScale * cam.zoom * shell.normalizedRadius * 0.92;
+            if (Math.abs(ghostR - flatRadius) < 6) continue;
+            ctx.beginPath();
+            ctx.arc(cx, cy, ghostR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
+
+        // 3. Single flat 2D collapsed unit circle (r = 1, S¹)
+        ctx.beginPath();
+        ctx.arc(cx, cy, flatRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.78)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Subtle angular sector ticks (every 30 deg) on the 2D unit circle
+        for (let deg = 0; deg < 360; deg += 30) {
+          const rad = (deg * Math.PI) / 180;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(rad) * (flatRadius - 4), cy + Math.sin(rad) * (flatRadius - 4));
+          ctx.lineTo(cx + Math.cos(rad) * (flatRadius + 4), cy + Math.sin(rad) * (flatRadius + 4));
+          ctx.strokeStyle = 'rgba(245, 158, 11, 0.35)';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        // 4. Highlight 2D state-aliasing collision hotspots where distinct shells smash together
+        if (aliasing2D && aliasing2D.collisionAngles.length > 0) {
+          for (const ang of aliasing2D.collisionAngles) {
+            const hx = cx + Math.cos(ang) * flatRadius;
+            const hy = cy + Math.sin(ang) * flatRadius;
+            ctx.beginPath();
+            ctx.arc(hx, hy, mode === 'explorer' ? 12 : 9, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(245, 158, 11, 0.16)';
+            ctx.fill();
+            ctx.strokeStyle = 'rgba(251, 191, 36, 0.58)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
       }
 
-      // 3. Project all visible geometric token points onto S³
+      // 4. Project all visible geometric token points (4D growing shells vs flat 2D unit ring)
       const projected = projectTokenTrail4D({
         tokens: toks,
         preserve4DFiber: keep4D,
@@ -291,10 +465,12 @@ export function InteractiveHopfCanvas({
         cy,
         baseScale,
         selectedIndex: selIdx,
+        manifoldRadialShell: m.radialShell,
       });
       projectedNodesRef.current = projected;
 
-      // 4. Draw geodesic trajectory connecting consecutive tokens colored by phase
+      // 5. Draw geodesic trajectory connecting consecutive tokens colored by phase
+      //    (In 4D mode, inter-shell climbs glow brighter; in 2D mode, flat chords cut across the 2D disc)
       if (projected.length > 1) {
         for (let i = 1; i < projected.length; i++) {
           const prev = projected[i - 1];
@@ -302,10 +478,22 @@ export function InteractiveHopfCanvas({
           const meta = TOKEN_PHASE_META[curr.token.phase];
           const isAdjSelected =
             selIdx !== null && (prev.index === selIdx || curr.index === selIdx);
+          const isShellClimb = keep4D && curr.token.radialShell !== prev.token.radialShell;
+
           ctx.strokeStyle = isAdjSelected
-            ? `rgba(${meta.rgb}, 0.88)`
-            : `rgba(${meta.rgb}, ${mode === 'explorer' ? 0.42 : 0.36})`;
-          ctx.lineWidth = isAdjSelected ? 2.1 : mode === 'explorer' ? 1.35 : 1.15;
+            ? `rgba(${meta.rgb}, 0.92)`
+            : isShellClimb
+              ? `rgba(186, 230, 253, ${mode === 'explorer' ? 0.62 : 0.52})`
+              : !keep4D
+                ? `rgba(245, 158, 11, ${mode === 'explorer' ? 0.28 : 0.24})`
+                : `rgba(${meta.rgb}, ${mode === 'explorer' ? 0.46 : 0.4})`;
+          ctx.lineWidth = isAdjSelected
+            ? 2.2
+            : isShellClimb
+              ? 1.65
+              : mode === 'explorer'
+                ? 1.3
+                : 1.1;
           ctx.beginPath();
           ctx.moveTo(prev.sx, prev.sy);
           ctx.lineTo(curr.sx, curr.sy);
@@ -313,7 +501,7 @@ export function InteractiveHopfCanvas({
         }
       }
 
-      // 5. Depth-sorted clickable geometric token nodes
+      // 6. Depth-sorted clickable geometric token nodes (100% preserved in both 4D and 2D modes)
       const sortedByDepth = [...projected].sort((a, b) => a.depth - b.depth);
       const hovIdx = hoveredIndexRef.current;
 
@@ -322,8 +510,9 @@ export function InteractiveHopfCanvas({
         const isSel = selIdx === node.index;
         const isHov = hovIdx === node.index;
         const isSpecAccepted = node.token.speculativeStatus === 'draft_accepted';
+        const isAliased = Boolean(aliasing2D?.aliasedTokenIndices.has(node.index));
 
-        // Outer halo for selected, hovered, or high-confidence points
+        // Outer halo for selected, hovered, or 2D-aliased points
         if (isSel || isHov) {
           ctx.beginPath();
           ctx.arc(node.sx, node.sy, node.radius + (isSel ? 7 : 5), 0, Math.PI * 2);
@@ -334,6 +523,12 @@ export function InteractiveHopfCanvas({
           ctx.arc(node.sx, node.sy, node.radius + (isSel ? 4.5 : 3), 0, Math.PI * 2);
           ctx.strokeStyle = isSel ? '#FFFFFF' : meta.hex;
           ctx.lineWidth = isSel ? 1.5 : 1.1;
+          ctx.stroke();
+        } else if (isAliased) {
+          ctx.beginPath();
+          ctx.arc(node.sx, node.sy, node.radius + 2.5, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(251, 191, 36, 0.52)';
+          ctx.lineWidth = 0.9;
           ctx.stroke();
         }
 
@@ -370,18 +565,28 @@ export function InteractiveHopfCanvas({
         }
       }
 
-      // 6. Selected token inline callout label inside explorer viewport
+      // 7. Mode & shell growth status watermark inside Explorer viewport
+      if (mode === 'explorer') {
+        ctx.font = '10.5px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
+        ctx.fillStyle = keep4D ? 'rgba(148, 163, 184, 0.72)' : 'rgba(251, 191, 36, 0.85)';
+        const statusText = keep4D
+          ? `4D S³ → S² × S¹ · ${shellLayout.visibleShellCount} growing radial shell${shellLayout.visibleShellCount === 1 ? '' : 's'} (S0..S${shellLayout.maxShell})`
+          : `2D Ablated Plane (r = 1) · ${aliasing2D?.distinctShellsCollapsed ?? 1} shells collapsed · ${aliasing2D?.aliasedTokenIndices.size ?? 0} aliased tokens`;
+        ctx.fillText(statusText, 12, height - 12);
+      }
+
+      // 8. Selected token inline callout label inside explorer viewport
       if (mode === 'explorer' && selIdx !== null) {
         const selNode = projected.find((n) => n.index === selIdx);
         if (selNode) {
-          const label = `#${selNode.index} "${formatTokenPieceDisplay(selNode.token.piece)}" · ${Math.round(selNode.token.prob * 100)}%`;
+          const label = `#${selNode.index} "${formatTokenPieceDisplay(selNode.token.piece)}" · S${selNode.token.radialShell} · ${Math.round(selNode.token.prob * 100)}%`;
           ctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace';
           const tw = ctx.measureText(label).width;
           const padX = 7;
           const boxW = tw + padX * 2;
           const boxH = 20;
           const lx = Math.min(width - boxW - 10, Math.max(10, selNode.sx + 14));
-          const ly = Math.max(12, Math.min(height - boxH - 12, selNode.sy - 26));
+          const ly = Math.max(12, Math.min(height - boxH - 28, selNode.sy - 26));
 
           ctx.fillStyle = 'rgba(11, 14, 21, 0.92)';
           ctx.strokeStyle = TOKEN_PHASE_META[selNode.token.phase].hex;
@@ -433,7 +638,9 @@ export function InteractiveHopfCanvas({
         startRotY: cameraRef.current.rotY,
         startRotX: cameraRef.current.rotX,
       };
-      setIsDragging(true);
+      if (propsRef.current.preserve4DFiber) {
+        setIsDragging(true);
+      }
     },
     []
   );
@@ -441,7 +648,7 @@ export function InteractiveHopfCanvas({
   const handlePointerMove = useCallback(
     (e: React.PointerEvent<HTMLCanvasElement>) => {
       const pos = getPointerPos(e);
-      if (dragRef.current.active) {
+      if (dragRef.current.active && propsRef.current.preserve4DFiber) {
         const dx = e.clientX - dragRef.current.startX;
         const dy = e.clientY - dragRef.current.startY;
         if (Math.hypot(dx, dy) > 4) {
@@ -532,7 +739,9 @@ export function InteractiveHopfCanvas({
             ? 'cursor-grabbing'
             : hoveredNode
               ? 'cursor-pointer'
-              : 'cursor-grab'
+              : preserve4DFiber
+                ? 'cursor-grab'
+                : 'cursor-crosshair'
         }`}
       />
 

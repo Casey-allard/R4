@@ -336,7 +336,7 @@ async function startServer() {
 
   // 4. Logout (CSRF-protected via exact Origin header check)
   app.post('/api/auth/github/logout', (req, res) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -398,7 +398,7 @@ async function startServer() {
 
   // 6. Real Git Pull / Clone into local Linux workspace using ephemeral OAuth header
   app.post('/api/github/pull', async (req, res) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -580,7 +580,7 @@ async function startServer() {
 
   // 8. Stage, Commit & Push local Linux workspace edits back to GitHub
   app.post('/api/github/push', async (req, res) => {
-    if (!isAllowedRequestOrigin(req.headers.origin)) {
+    if (!isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -1347,7 +1347,7 @@ async function startServer() {
   });
 
   app.post('/api/linux/session/reset', (req, res) => {
-    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host)) {
+    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -1362,7 +1362,7 @@ async function startServer() {
   });
 
   app.post('/api/linux/exec', async (req, res) => {
-    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host)) {
+    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -1388,7 +1388,7 @@ async function startServer() {
   });
 
   app.post('/api/linux/exec-stream', (req, res) => {
-    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host)) {
+    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }
@@ -1460,7 +1460,7 @@ async function startServer() {
   });
 
   app.post('/api/linux/complete', (req, res) => {
-    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host)) {
+    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
       res.status(403).json({ error: 'Forbidden origin' });
       return;
     }

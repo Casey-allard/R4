@@ -268,14 +268,21 @@ export function HopfSidePanel({
               resetCameraSignal={resetCamSignal}
             />
             <div className="pointer-events-none absolute inset-x-3 top-2 flex items-center justify-between font-mono text-[10px]">
-              <span className="text-[#8E96A8]">S³ → S² × S¹ · Drag / Click node</span>
-              <span className="tabular-nums text-[#7AA8FF]">
-                {isStreaming ? 'Live trace' : `Shell ${activeShell} · f${activeFrame}`}
+              <span className={preserve4DFiber ? 'text-[#8E96A8]' : 'text-[#FBBF24]/90'}>
+                {preserve4DFiber ? 'S³ → S² × S¹ · Drag / Click node' : '2D Planar Collapse · r = 1'}
+              </span>
+              <span className={`tabular-nums ${preserve4DFiber ? 'text-[#7AA8FF]' : 'text-[#F59E0B]'}`}>
+                {isStreaming
+                  ? 'Live trace'
+                  : preserve4DFiber
+                    ? `Shell ${activeShell} · f${activeFrame}`
+                    : `Collapsed · f${activeFrame}`}
               </span>
             </div>
             <div className="absolute inset-x-3 bottom-2 flex items-center justify-between font-mono text-[10.5px]">
               <button
                 type="button"
+                data-testid="hopf-side-toggle-4d"
                 onClick={onToggle4DFiber}
                 className={`transition-colors whitespace-nowrap ${
                   preserve4DFiber
