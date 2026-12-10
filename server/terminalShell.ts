@@ -122,6 +122,8 @@ export function ensureMiniLinuxHome(workspaceRoot: string): {
     fs.mkdirSync(dir, { recursive: true });
   }
 
+  ensureWorkspaceCliShims(binDir);
+
   return {
     linuxRoot,
     binDir,
@@ -134,6 +136,326 @@ export function ensureMiniLinuxHome(workspaceRoot: string): {
     tmpDir,
     sessionsDir,
   };
+}
+
+const WORKSPACE_CLI_NODE_DRIVER = `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+
+const cmd = path.basename(process.argv[1] || 'workspace_list');
+const root = path.resolve(process.env.UOR_WORKSPACE || process.cwd());
+const args = process.argv.slice(2);
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.linux']);
+
+function isBinaryBuffer(buf) {
+  const len = Math.min(buf.length, 4096);
+  for (let i = 0; i < len; i++) {
+    if (buf[i] === 0) return true;
+  }
+  return false;
+}
+
+function walkFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out;
+  let entries;
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+  } catch {
+    return out;
+  }
+  for (const entry of entries) {
+    if (SKIP_DIRS.has(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      walkFiles(full, out);
+    } else if (entry.isFile()) {
+      try {
+        const st = fs.statSync(full);
+        if (st.size > 512 * 1024) continue;
+        const rel = path.relative(root, full).replace(/\\\\/g, '/');
+        out.push({ rel, full, size: st.size });
+      } catch {}
+    }
+  }
+  return out;
+}
+
+function safeResolve(relPath) {
+  const cleaned = String(relPath || '.').trim().replace(/^\\/+/, '');
+  const resolved = path.resolve(root, cleaned);
+  if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    throw new Error('Path escapes Linux workspace sandbox: ' + relPath);
+  }
+  return resolved;
+}
+
+function fuzzyResolveFile(reqPath, allFiles) {
+  const clean = String(reqPath || '').trim().replace(/^\\/workspace\\//, '').replace(/^\\.\\//, '').replace(/^\\/+/, '');
+  if (!clean) return null;
+  const exact = allFiles.find((f) => f.rel === clean) || allFiles.find((f) => f.rel.toLowerCase() === clean.toLowerCase());
+  if (exact) return exact;
+  const lower = clean.toLowerCase();
+  const suffix = allFiles.filter((f) => f.rel.toLowerCase().endsWith('/' + lower) || path.basename(f.rel).toLowerCase() === lower);
+  if (suffix.length === 1) return suffix[0];
+  const reqTokens = lower.split(/[\\/_\\-.]+/).filter((t) => /[a-z]{3,}/.test(t));
+  const reqExt = path.extname(lower);
+  let best = null;
+  let bestScore = 0;
+  for (const f of allFiles) {
+    const fLow = f.rel.toLowerCase();
+    if (reqExt && path.extname(fLow) && reqExt !== path.extname(fLow)) continue;
+    let score = 0;
+    for (const tok of reqTokens) {
+      if (fLow.includes(tok)) score += 3;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      best = f;
+    }
+  }
+  return bestScore >= 3 ? best : null;
+}
+
+function filterFilesByTarget(allFiles, targets) {
+  if (!targets || targets.length === 0) return allFiles;
+  const matched = new Map();
+  for (const rawTarget of targets) {
+    const clean = String(rawTarget).trim().replace(/^\\.\\//, '').replace(/^\\/+/, '').replace(/\\/+$/, '');
+    if (!clean || clean === '.') {
+      for (const f of allFiles) matched.set(f.rel, f);
+      continue;
+    }
+    const direct = allFiles.filter((f) => f.rel === clean || f.rel.startsWith(clean + '/'));
+    if (direct.length > 0) {
+      for (const f of direct) matched.set(f.rel, f);
+      continue;
+    }
+    // Forgive minor path typos (e.g. src/engines/hopf -> src/engine/*hopf* or src/engine)
+    const segs = clean.toLowerCase().split('/').filter(Boolean);
+    const stemMatches = allFiles.filter((f) => {
+      const fl = f.rel.toLowerCase();
+      return segs.every((s) => fl.includes(s.replace(/s$/, '')));
+    });
+    if (stemMatches.length > 0) {
+      for (const f of stemMatches) matched.set(f.rel, f);
+      continue;
+    }
+    const dirMatches = allFiles.filter((f) => {
+      const fl = f.rel.toLowerCase();
+      return segs.some((s) => s.length >= 4 && fl.includes(s.replace(/s$/, '')));
+    });
+    for (const f of dirMatches) matched.set(f.rel, f);
+  }
+  return Array.from(matched.values());
+}
+
+if (cmd === 'workspace_list') {
+  const prefix = (args[0] || '').trim().replace(/^\\.\\//, '').replace(/^\\/+/, '');
+  const all = walkFiles(root).filter((f) => !prefix || f.rel.startsWith(prefix));
+  for (const f of all) {
+    try {
+      const buf = fs.readFileSync(f.full);
+      if (isBinaryBuffer(buf)) {
+        console.log(f.rel + ' (binary, ' + f.size + ' bytes)');
+      } else {
+        const lines = buf.toString('utf8').split('\\n').length;
+        console.log(f.rel + ' (' + lines + ' lines)');
+      }
+    } catch {}
+  }
+  process.exit(0);
+}
+
+if (cmd === 'workspace_read') {
+  const target = args[0];
+  if (!target) {
+    console.error('Usage: workspace_read <path> [startLine] [endLine]');
+    process.exit(1);
+  }
+  const all = walkFiles(root);
+  const found = fuzzyResolveFile(target, all);
+  if (!found) {
+    console.error('workspace_read: file not found: ' + target);
+    process.exit(1);
+  }
+  const lines = fs.readFileSync(found.full, 'utf8').split('\\n');
+  const start = Math.max(1, Number(args[1] || 1) || 1);
+  const end = Math.min(lines.length, Number(args[2] || lines.length) || lines.length);
+  for (let i = start; i <= end; i++) {
+    console.log(i + ': ' + lines[i - 1]);
+  }
+  process.exit(0);
+}
+
+if (cmd === 'workspace_grep') {
+  let ignoreCase = false;
+  let filesOnly = false;
+  let countOnly = false;
+  let showLineNumbers = true;
+  let invertMatch = false;
+  const positional = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--') {
+      positional.push(...args.slice(i + 1));
+      break;
+    }
+    if (a === '-e' && i + 1 < args.length) {
+      positional.unshift(args[++i]);
+      continue;
+    }
+    if (a.startsWith('--')) {
+      if (a === '--ignore-case') ignoreCase = true;
+      else if (a === '--files-with-matches') filesOnly = true;
+      else if (a === '--count') countOnly = true;
+      else if (a === '--invert-match') invertMatch = true;
+      continue;
+    }
+    if (a.startsWith('-') && a.length > 1) {
+      for (const ch of a.slice(1)) {
+        if (ch === 'i') ignoreCase = true;
+        else if (ch === 'l') filesOnly = true;
+        else if (ch === 'c') countOnly = true;
+        else if (ch === 'v') invertMatch = true;
+        else if (ch === 'n') showLineNumbers = true;
+      }
+      continue;
+    }
+    positional.push(a);
+  }
+  const pattern = positional[0];
+  if (!pattern) {
+    console.error('Usage: workspace_grep [-rlnicE] <pattern> [path...]');
+    process.exit(2);
+  }
+  const targets = positional.slice(1);
+  const all = walkFiles(root);
+  const files = filterFilesByTarget(all, targets);
+  let re;
+  try {
+    re = new RegExp(pattern, ignoreCase ? 'i' : '');
+  } catch {
+    re = new RegExp(pattern.replace(/[.*+?^$()|[\\]\\\\]/g, '\\\\$&'), ignoreCase ? 'i' : '');
+  }
+  let totalMatches = 0;
+  for (const f of files) {
+    let buf;
+    try {
+      buf = fs.readFileSync(f.full);
+    } catch {
+      continue;
+    }
+    if (isBinaryBuffer(buf)) continue;
+    const lines = buf.toString('utf8').split('\\n');
+    let fileCount = 0;
+    for (let idx = 0; idx < lines.length; idx++) {
+      const hit = re.test(lines[idx]);
+      if (invertMatch ? !hit : hit) {
+        fileCount++;
+        totalMatches++;
+        if (filesOnly) {
+          console.log(f.rel);
+          break;
+        }
+        if (!countOnly) {
+          console.log(showLineNumbers ? f.rel + ':' + (idx + 1) + ':' + lines[idx] : f.rel + ':' + lines[idx]);
+        }
+      }
+    }
+    if (countOnly && fileCount > 0) {
+      console.log(f.rel + ':' + fileCount);
+    }
+  }
+  process.exit(totalMatches > 0 ? 0 : 1);
+}
+
+if (cmd === 'workspace_write') {
+  const target = args[0];
+  if (!target) {
+    console.error('Usage: workspace_write <path> [content]');
+    process.exit(1);
+  }
+  const abs = safeResolve(target);
+  const content = args.length > 1 ? args.slice(1).join(' ') : fs.readFileSync(0, 'utf8');
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, content, 'utf8');
+  console.log('Wrote ' + target + ' (' + content.split('\\n').length + ' lines)');
+  process.exit(0);
+}
+
+if (cmd === 'workspace_replace') {
+  const [target, needle, replacement] = args;
+  if (!target || needle === undefined || replacement === undefined) {
+    console.error('Usage: workspace_replace <path> <target> <replacement>');
+    process.exit(1);
+  }
+  const abs = safeResolve(target);
+  if (!fs.existsSync(abs)) {
+    console.error('workspace_replace: file not found: ' + target);
+    process.exit(1);
+  }
+  const src = fs.readFileSync(abs, 'utf8');
+  if (!src.includes(needle)) {
+    console.error('workspace_replace: target text not found in ' + target);
+    process.exit(1);
+  }
+  fs.writeFileSync(abs, src.replace(needle, replacement), 'utf8');
+  console.log('Updated ' + target);
+  process.exit(0);
+}
+
+if (cmd === 'workspace_delete') {
+  const target = args[0];
+  if (!target) {
+    console.error('Usage: workspace_delete <path>');
+    process.exit(1);
+  }
+  const abs = safeResolve(target);
+  if (abs === root || !fs.existsSync(abs)) {
+    console.error('workspace_delete: file not found: ' + target);
+    process.exit(1);
+  }
+  fs.unlinkSync(abs);
+  console.log('Deleted ' + target);
+  process.exit(0);
+}
+`;
+
+const WORKSPACE_CLI_NAMES = [
+  'workspace_list',
+  'workspace_read',
+  'workspace_grep',
+  'workspace_write',
+  'workspace_replace',
+  'workspace_delete',
+] as const;
+
+/**
+ * Installs real executable `workspace_*` CLI commands inside `.linux/bin/` so both the
+ * interactive PTY terminal (`Run` button on Bash blocks) and `linux_exec` support
+ * `workspace_grep`, `workspace_list`, `workspace_read`, etc. natively with pipes & flags.
+ */
+export function ensureWorkspaceCliShims(binDir: string): void {
+  fs.mkdirSync(binDir, { recursive: true });
+  for (const name of WORKSPACE_CLI_NAMES) {
+    const filePath = path.join(binDir, name);
+    let needsWrite = true;
+    try {
+      if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === WORKSPACE_CLI_NODE_DRIVER) {
+        needsWrite = false;
+      }
+    } catch {
+      needsWrite = true;
+    }
+    if (needsWrite) {
+      fs.writeFileSync(filePath, WORKSPACE_CLI_NODE_DRIVER, { mode: 0o755 });
+    }
+    try {
+      fs.chmodSync(filePath, 0o755);
+    } catch {
+      // Ignore chmod errors on restricted FS
+    }
+  }
 }
 
 /**

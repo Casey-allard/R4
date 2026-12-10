@@ -10,7 +10,8 @@
 
 export type MarkdownBlock =
   | { readonly kind: 'text'; readonly text: string }
-  | { readonly kind: 'code'; readonly lang: string; readonly code: string };
+  | { readonly kind: 'code'; readonly lang: string; readonly code: string }
+  | { readonly kind: 'math'; readonly tex: string };
 
 const SHELL_LANGS = new Set(['', 'bash', 'sh', 'shell', 'zsh', 'console', 'text', 'txt', 'plain']);
 
@@ -82,13 +83,13 @@ export function looksLikeProseNotShell(lang: string, body: string): boolean {
 
 /**
  * Clean a single-line reasoning preview (for the collapsed thinking bar) by removing
- * Markdown prefixes, backticks, and emphasis markers.
+ * Markdown prefixes, backticks, emphasis markers, and raw LaTeX delimiters.
  */
 export function cleanReasoningPreviewLine(raw: string): string {
   const cleaned = stripInternalControlTags(raw)
     .split('\n')
     .map((l) => l.trim())
-    .filter((l) => l.length > 0 && !/^```/.test(l));
+    .filter((l) => l.length > 0 && !/^```/.test(l) && l !== '$$' && l !== '\\[' && l !== '\\]');
   const last = cleaned[cleaned.length - 1] ?? '';
   return last
     .replace(/^#{1,6}\s+/, '')
@@ -97,6 +98,9 @@ export function cleanReasoningPreviewLine(raw: string): string {
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/\*([^*]+)\*/g, '$1')
     .replace(/`([^`]+)`/g, '$1')
+    .replace(/\\\(([^)]+)\\\)/g, (_, inner: string) => inner.trim())
+    .replace(/\\\[([^\]]+)\\\]/g, (_, inner: string) => inner.trim())
+    .replace(/\$\$([^$]+)\$\$/g, (_, inner: string) => inner.trim())
     .trim();
 }
 
@@ -122,54 +126,146 @@ export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
 
   let i = 0;
   while (i < lines.length) {
-    const openMatch = /^\s*```([A-Za-z0-9_+#.-]{0,20})\s*$/.exec(lines[i]);
-    if (!openMatch) {
-      textLines.push(lines[i]);
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // 1. Fenced code block (or ```math display math block)
+    const openMatch = /^\s*```([A-Za-z0-9_+#.-]{0,20})\s*$/.exec(line);
+    if (openMatch) {
+      const lang = (openMatch[1] ?? '').trim().toLowerCase();
+      const codeLines: string[] = [];
+      let closed = false;
+      let j = i + 1;
+      while (j < lines.length) {
+        if (/^\s*```\s*$/.test(lines[j])) {
+          closed = true;
+          j++;
+          break;
+        }
+        codeLines.push(lines[j]);
+        j++;
+      }
+
+      const body = codeLines.join('\n').trimEnd();
+      if (!body.trim()) {
+        i = j;
+        continue;
+      }
+
+      if (lang === 'math') {
+        flushText();
+        blocks.push({ kind: 'math', tex: body.trim() });
+        i = j;
+        continue;
+      }
+
+      const shouldRescueAsProse =
+        looksLikeProseNotShell(lang, body) ||
+        (!closed &&
+          SHELL_LANGS.has(lang) &&
+          codeLines.some(
+            (l) =>
+              /^#{1,4}\s+/.test(l.trim()) ||
+              /^[-*]\s+/.test(l.trim()) ||
+              /\*\*[^*\n]+\*\*/.test(l) ||
+              l.trim().split(/\s+/).length >= 8
+          ));
+
+      if (shouldRescueAsProse) {
+        textLines.push(body);
+        i = j;
+        continue;
+      }
+
+      flushText();
+      blocks.push({ kind: 'code', lang, code: body });
+      i = j;
+      continue;
+    }
+
+    // 2. Standalone single-line display math: $$ ... $$ or \[ ... \]
+    const singleDollarBlock = /^\$\$(.+?)\$\$$/.exec(trimmed);
+    if (singleDollarBlock && singleDollarBlock[1].trim()) {
+      flushText();
+      blocks.push({ kind: 'math', tex: singleDollarBlock[1].trim() });
       i++;
       continue;
     }
 
-    const lang = (openMatch[1] ?? '').trim().toLowerCase();
-    const codeLines: string[] = [];
-    let closed = false;
-    let j = i + 1;
-    while (j < lines.length) {
-      if (/^\s*```\s*$/.test(lines[j])) {
-        closed = true;
+    const singleBracketBlock = /^\\\[(.+?)\\\]$/.exec(trimmed);
+    if (singleBracketBlock && singleBracketBlock[1].trim()) {
+      flushText();
+      blocks.push({ kind: 'math', tex: singleBracketBlock[1].trim() });
+      i++;
+      continue;
+    }
+
+    // 3. Multi-line display math: $$ ... $$
+    if (trimmed === '$$' || (trimmed.startsWith('$$') && !trimmed.slice(2).includes('$$'))) {
+      const mathLines: string[] = [];
+      const firstRest = trimmed.slice(2).trim();
+      if (firstRest) mathLines.push(firstRest);
+      let j = i + 1;
+      let closed = false;
+      while (j < lines.length) {
+        const curTrim = lines[j].trim();
+        if (curTrim === '$$') {
+          closed = true;
+          j++;
+          break;
+        }
+        if (curTrim.endsWith('$$')) {
+          const before = curTrim.slice(0, -2).trim();
+          if (before) mathLines.push(before);
+          closed = true;
+          j++;
+          break;
+        }
+        mathLines.push(lines[j]);
         j++;
-        break;
       }
-      codeLines.push(lines[j]);
-      j++;
+      if (closed && mathLines.join('\n').trim()) {
+        flushText();
+        blocks.push({ kind: 'math', tex: mathLines.join('\n').trim() });
+        i = j;
+        continue;
+      }
     }
 
-    const body = codeLines.join('\n').trimEnd();
-    if (!body.trim()) {
-      i = j;
-      continue;
+    // 4. Multi-line display math: \[ ... \]
+    if (trimmed === '\\[' || (trimmed.startsWith('\\[') && !trimmed.includes('\\]'))) {
+      const mathLines: string[] = [];
+      const firstRest = trimmed.slice(2).trim();
+      if (firstRest) mathLines.push(firstRest);
+      let j = i + 1;
+      let closed = false;
+      while (j < lines.length) {
+        const curTrim = lines[j].trim();
+        if (curTrim === '\\]') {
+          closed = true;
+          j++;
+          break;
+        }
+        if (curTrim.endsWith('\\]')) {
+          const before = curTrim.slice(0, -2).trim();
+          if (before) mathLines.push(before);
+          closed = true;
+          j++;
+          break;
+        }
+        mathLines.push(lines[j]);
+        j++;
+      }
+      if (closed && mathLines.join('\n').trim()) {
+        flushText();
+        blocks.push({ kind: 'math', tex: mathLines.join('\n').trim() });
+        i = j;
+        continue;
+      }
     }
 
-    const shouldRescueAsProse =
-      looksLikeProseNotShell(lang, body) ||
-      (!closed &&
-        SHELL_LANGS.has(lang) &&
-        codeLines.some(
-          (l) =>
-            /^#{1,4}\s+/.test(l.trim()) ||
-            /^[-*]\s+/.test(l.trim()) ||
-            /\*\*[^*\n]+\*\*/.test(l) ||
-            l.trim().split(/\s+/).length >= 8
-        ));
-
-    if (shouldRescueAsProse) {
-      textLines.push(body);
-      i = j;
-      continue;
-    }
-
-    flushText();
-    blocks.push({ kind: 'code', lang, code: body });
-    i = j;
+    textLines.push(line);
+    i++;
   }
 
   flushText();

@@ -69,6 +69,14 @@ function inferLanguage(filePath: string): 'typescript' | 'rust' | 'markdown' | '
   return 'typescript';
 }
 
+function isBinaryWorkspaceBuffer(buf: Buffer): boolean {
+  const len = Math.min(buf.length, 4096);
+  for (let i = 0; i < len; i++) {
+    if (buf[i] === 0) return true;
+  }
+  return false;
+}
+
 function walkWorkspaceFiles(dir = WORKSPACE_ROOT): {
   path: string;
   language: 'typescript' | 'rust' | 'markdown' | 'json';
@@ -93,11 +101,13 @@ function walkWorkspaceFiles(dir = WORKSPACE_ROOT): {
     } else if (entry.isFile()) {
       const stat = fs.statSync(full);
       if (stat.size > 256 * 1024) continue;
+      const rawBuf = fs.readFileSync(full);
+      if (isBinaryWorkspaceBuffer(rawBuf)) continue;
       const rel = path.relative(WORKSPACE_ROOT, full).replace(/\\/g, '/');
       results.push({
         path: rel,
         language: inferLanguage(rel),
-        content: fs.readFileSync(full, 'utf8'),
+        content: rawBuf.toString('utf8'),
         sizeBytes: stat.size,
       });
     }

@@ -61,6 +61,7 @@ import {
   DiscoveredSlashWorkflow,
 } from '../engine/projectRulesAndWorkflows';
 import { cleanReasoningPreviewLine, parseMarkdownBlocks } from '../engine/markdownBlocks';
+import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
 
 export type HarnessTarget = ChatModelTarget;
 
@@ -282,6 +283,10 @@ function SimpleMarkdown({
       }
     >
       {blocks.map((block, idx) => {
+        if (block.kind === 'math') {
+          return <DisplayMathBlock key={idx} tex={block.tex} compact={compact} />;
+        }
+
         if (block.kind === 'code') {
           const rawLang = block.lang;
           const code = block.code;
@@ -370,52 +375,7 @@ function SimpleMarkdown({
         const elements: React.ReactNode[] = [];
         let i = 0;
 
-        const renderInline = (line: string) => {
-          const parts = line.split(
-            /(`[^`]+`|\[[^\]\n]+\]\(https?:\/\/[^\s)]+\)|\*\*[^*]+\*\*|\*[^*\n]+\*)/g
-          );
-          return parts.map((p, k) => {
-            if (p.startsWith('`') && p.endsWith('`')) {
-              return (
-                <code
-                  key={k}
-                  className="rounded bg-[#191E2A] px-1.5 py-0.5 font-mono text-[12px] text-[#93B8FF]"
-                >
-                  {p.slice(1, -1)}
-                </code>
-              );
-            }
-            const linkMatch = /^\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)$/.exec(p);
-            if (linkMatch) {
-              return (
-                <a
-                  key={k}
-                  href={linkMatch[2]}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="text-[#7AA8FF] underline decoration-[#7AA8FF]/40 underline-offset-2 transition-colors hover:text-[#A3C4FF] hover:decoration-[#A3C4FF]"
-                >
-                  {linkMatch[1]}
-                </a>
-              );
-            }
-            if (p.startsWith('**') && p.endsWith('**')) {
-              return (
-                <strong key={k} className="font-semibold text-white">
-                  {p.slice(2, -2)}
-                </strong>
-              );
-            }
-            if (p.startsWith('*') && p.endsWith('*') && p.length > 2) {
-              return (
-                <em key={k} className="italic text-[#B4BCCB]">
-                  {p.slice(1, -1)}
-                </em>
-              );
-            }
-            return <span key={k}>{p}</span>;
-          });
-        };
+        const renderInline = (line: string) => <InlineMarkdownWithMath text={line} />;
 
         while (i < lines.length) {
           const line = lines[i];

@@ -267,9 +267,28 @@ export function hasRepeatingNgramLoop(
 }
 
 /**
- * Catches non-periodic punctuation or dotted-digit hallucination tails that escape exact n-gram
- * cycle checks (e.g., `.1.2.5.4.6.1.8.3` or `!!!!!!!!`), returning the index where the degenerate
- * suffix begins (or `-1` if clean).
+ * Normalizes a non-empty line for structural template-loop detection by collapsing digits
+ * and whitespace so incrementing-counter hallucinations like:
+ *   `.agent/workflows/validate.README.md (6 lines)`
+ *   `.agent/workflows/validate.README.md (7 lines)`
+ *   `.agent/workflows/validate.README.md (8 lines)`
+ * produce the identical template `.agent/workflows/validate.README.md (# lines)`.
+ */
+function normalizeLineTemplate(line: string): string {
+  return line.trim().replace(/\d+/g, '#').replace(/\s+/g, ' ');
+}
+
+function isSubstantiveTemplate(template: string): boolean {
+  if (template.length < 10) return false;
+  const alphaCount = (template.match(/[A-Za-z]/g) ?? []).length;
+  return alphaCount >= 6;
+}
+
+/**
+ * Catches non-periodic punctuation, dotted-digit hallucination tails, and incrementing-counter
+ * / repeating-template line loops that escape exact token n-gram checks (e.g. `.1.2.5.4.6.1.8.3`,
+ * `!!!!!!!!`, or `.agent/workflows/validate.README.md (6 lines) ... (84 lines)`), returning the
+ * index where the degenerate suffix begins (or `-1` if clean).
  */
 export function detectDegenerateTail(text: string): number {
   if (text.length < 12) return -1;
@@ -279,6 +298,59 @@ export function detectDegenerateTail(text: string): number {
   }
   const punctSpam = /([!?,;:/\\])\1{6,}$/.exec(text);
   if (punctSpam) return punctSpam.index;
+
+  // Catch repeating / incrementing-number line template loops (4 consecutive identical templates,
+  // or 3 consecutive 2-line alternating templates) as soon as a newline completes the repeating line.
+  if (text.includes('\n')) {
+    const entries: Array<{ readonly start: number; readonly norm: string }> = [];
+    let pos = 0;
+    const rawLines = text.split('\n');
+    // Only inspect completed lines unless the very last line already matches the exact prior template
+    for (let li = 0; li < rawLines.length; li++) {
+      const raw = rawLines[li];
+      const norm = normalizeLineTemplate(raw);
+      if (norm.length > 0) {
+        entries.push({ start: pos, norm });
+      }
+      pos += raw.length + 1;
+    }
+
+    const n = entries.length;
+    // 1-line repeating / incrementing template loop (4 consecutive matching lines)
+    if (n >= 4) {
+      const last = entries[n - 1].norm;
+      if (
+        isSubstantiveTemplate(last) &&
+        entries[n - 2].norm === last &&
+        entries[n - 3].norm === last &&
+        entries[n - 4].norm === last
+      ) {
+        // Walk back to the start of the streak and cut right before the 2nd occurrence
+        let firstIdx = n - 4;
+        while (firstIdx > 0 && entries[firstIdx - 1].norm === last) {
+          firstIdx--;
+        }
+        return entries[firstIdx + 1].start;
+      }
+    }
+
+    // 2-line alternating template loop (A, B, A, B, A, B)
+    if (n >= 6) {
+      const a = entries[n - 2].norm;
+      const b = entries[n - 1].norm;
+      if (
+        a !== b &&
+        (isSubstantiveTemplate(a) || isSubstantiveTemplate(b)) &&
+        entries[n - 4].norm === a &&
+        entries[n - 3].norm === b &&
+        entries[n - 6].norm === a &&
+        entries[n - 5].norm === b
+      ) {
+        return entries[n - 4].start;
+      }
+    }
+  }
+
   return -1;
 }
 

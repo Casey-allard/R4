@@ -200,4 +200,52 @@ test('buildConvertedAgentSystemPrompt advertises live tool access, workspace fil
   assert.ok(prompt.includes('alice/demo'));
   assert.ok(prompt.includes('my-local-project'));
   assert.ok(prompt.includes('README.md'));
+  assert.ok(prompt.includes('Never write tool names like workspace_grep inside bash blocks'));
 });
+
+test('extractImplicitShellToolCalls translates CLI-style workspace_grep, workspace_read, and workspace_list bash blocks', () => {
+  const paths = ['CHARTER.md', 'src/engine/hopf_s3_q30.ts', 'src/engine/ternary_core.ts'];
+
+  // Exact piped command from Qwen2.5-1.5B -> routes to real Linux linux_exec where .linux/bin/workspace_grep runs it
+  const pipedGrep = extractImplicitShellToolCalls(
+    'Here is a quick scan:\n```bash\nworkspace_grep -rl "error" src/engines/hopf | wc -l\n```',
+    'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+    paths
+  );
+  assert.equal(pipedGrep.length, 1);
+  assert.equal(pipedGrep[0].name, 'linux_exec');
+  assert.equal(pipedGrep[0].arguments.command, 'workspace_grep -rl "error" src/engines/hopf | wc -l');
+
+  // Unpiped workspace_grep -> native workspace_grep tool
+  const simpleGrep = extractImplicitShellToolCalls(
+    '```bash\nworkspace_grep "Hopf" src/engine\n```',
+    'Search workspace for Hopf',
+    paths
+  );
+  assert.equal(simpleGrep.length, 1);
+  assert.equal(simpleGrep[0].name, 'workspace_grep');
+  assert.equal(simpleGrep[0].arguments.query, 'Hopf');
+  assert.equal(simpleGrep[0].arguments.pathPrefix, 'src/engine');
+
+  // Unpiped workspace_read & workspace_list -> native workspace tools
+  const wsRead = extractImplicitShellToolCalls(
+    '```bash\nworkspace_read hopf_s3_q30.ts 1 40\n```',
+    'Read hopf_s3_q30.ts',
+    paths
+  );
+  assert.equal(wsRead.length, 1);
+  assert.equal(wsRead[0].name, 'workspace_read');
+  assert.equal(wsRead[0].arguments.path, 'src/engine/hopf_s3_q30.ts');
+  assert.equal(wsRead[0].arguments.startLine, 1);
+  assert.equal(wsRead[0].arguments.endLine, 40);
+
+  const wsList = extractImplicitShellToolCalls(
+    '```bash\nworkspace_list src/\n```',
+    'List workspace files',
+    paths
+  );
+  assert.equal(wsList.length, 1);
+  assert.equal(wsList[0].name, 'workspace_list');
+  assert.equal(wsList[0].arguments.prefix, 'src/');
+});
+

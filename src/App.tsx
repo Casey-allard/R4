@@ -62,6 +62,8 @@ import {
   extractImplicitShellToolCalls,
   getDefaultEnabledTools,
   grepWorkspaceFiles,
+  areTaskStepsPlaceholders,
+  isPlaceholderTaskStepTitle,
   normalizeTaskSteps,
   parseAgentToolCalls,
   parseOpenAiToolCalls,
@@ -99,6 +101,7 @@ import {
   saveGenerationSettings,
   saveMaxOutputTokensSetting,
   saveThinkingBudgetSetting,
+  shouldReplaceLoopedReplyWithToolSummary,
   splitModelThinkingOutput,
 } from './engine/chatRuntimeLogic';
 import {
@@ -1516,19 +1519,22 @@ export default function App() {
     [files, handleSelectFile, manifold.uorAddress, syncFileToLinuxWorkspace]
   );
 
-  const refreshWorkspaceFiles = useCallback(async () => {
+  const refreshWorkspaceFiles = useCallback(async (): Promise<WorkspaceFile[] | null> => {
+    if (localFolderHandleRef.current) return null;
     try {
       const wsRes = await fetch('/api/workspace/files');
-      if (!wsRes.ok) return;
+      if (!wsRes.ok) return null;
       const data = (await wsRes.json()) as { files?: WorkspaceFile[] };
       if (Array.isArray(data.files) && data.files.length > 0) {
         setFiles(data.files);
         GLOBAL_UOR_RUNTIME.indexWorkspace(data.files);
         setCliffordVersion((v) => v + 1);
+        return data.files;
       }
     } catch {
       // Offline fallback
     }
+    return null;
   }, []);
 
   const handleChangeFileContent = useCallback(
@@ -2120,12 +2126,13 @@ export default function App() {
 
       try {
         if (call.name === 'workspace_list') {
+          const liveFiles = (await refreshWorkspaceFiles()) ?? workingFiles;
           const prefix = String(call.arguments.prefix ?? '')
             .trim()
             .replace(/^\/+/, '');
           const filtered = prefix
-            ? workingFiles.filter((f) => f.path.startsWith(prefix))
-            : workingFiles;
+            ? liveFiles.filter((f) => f.path.startsWith(prefix))
+            : liveFiles;
           const out =
             filtered.length > 0
               ? filtered
@@ -2140,17 +2147,19 @@ export default function App() {
               ok: true,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
+            nextFiles: liveFiles,
           };
         }
 
         if (call.name === 'workspace_read') {
+          const liveFiles = (await refreshWorkspaceFiles()) ?? workingFiles;
           const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
           const resolvedPath = resolveWorkspaceFilePath(
             targetPath,
-            workingFiles.map((f) => f.path)
+            liveFiles.map((f) => f.path)
           );
           const found = resolvedPath
-            ? workingFiles.find((f) => f.path === resolvedPath)
+            ? liveFiles.find((f) => f.path === resolvedPath)
             : undefined;
           if (!found) {
             return {
@@ -2161,6 +2170,7 @@ export default function App() {
                 ok: false,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
+              nextFiles: liveFiles,
             };
           }
           const lines = found.content.split('\n');
@@ -2181,15 +2191,17 @@ export default function App() {
               ok: true,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
+            nextFiles: liveFiles,
           };
         }
 
         if (call.name === 'workspace_grep') {
+          const liveFiles = (await refreshWorkspaceFiles()) ?? workingFiles;
           const query = String(call.arguments.query ?? '').trim();
           const caseSensitive = Boolean(call.arguments.caseSensitive);
           const pathPrefix =
             typeof call.arguments.pathPrefix === 'string' ? call.arguments.pathPrefix : undefined;
-          const matches = grepWorkspaceFiles(workingFiles, query, {
+          const matches = grepWorkspaceFiles(liveFiles, query, {
             caseSensitive,
             pathPrefix,
             maxMatches: 30,
@@ -2197,7 +2209,7 @@ export default function App() {
           const out =
             matches.length > 0
               ? matches.map((m) => `${m.path}:${m.line}: ${m.preview}`).join('\n')
-              : `No matches for "${query}" across ${workingFiles.length} workspace files.`;
+              : `No matches for "${query}" across ${liveFiles.length} workspace files.`;
           return {
             log: {
               name: call.name,
@@ -2206,6 +2218,7 @@ export default function App() {
               ok: true,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
+            nextFiles: liveFiles,
           };
         }
 
@@ -2242,6 +2255,11 @@ export default function App() {
             f.path === targetPath ? { ...f, content: applied.nextContent, modified: true } : f
           );
           handleChangeFileContent(targetPath, applied.nextContent, { forceSnapshot: true });
+          await fetch('/api/workspace/write', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: targetPath, content: applied.nextContent }),
+          }).catch(() => {});
           const origLines = found.content.split('\n').length;
           const nextLines = applied.nextContent.split('\n').length;
           const edit: ProposedCodeEdit = {
@@ -2292,6 +2310,11 @@ export default function App() {
             ? workingFiles.map((f) => (f.path === targetPath ? { ...f, content, modified: true } : f))
             : [...workingFiles, { path: targetPath, language, content, modified: true }];
           handleChangeFileContent(targetPath, content, { forceSnapshot: true });
+          await fetch('/api/workspace/write', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: targetPath, content }),
+          }).catch(() => {});
           const origLines = existing ? existing.content.split('\n').length : 0;
           const nextLines = content.split('\n').length;
           const edit: ProposedCodeEdit = {
@@ -2376,6 +2399,7 @@ export default function App() {
           }
           let outText = '';
           let ok = true;
+          let refreshedFiles: WorkspaceFile[] | undefined;
           try {
             const res = await fetch('/api/linux/exec', {
               method: 'POST',
@@ -2390,7 +2414,8 @@ export default function App() {
               };
               ok = (data.exitCode ?? 0) === 0;
               outText = [data.stdout, data.stderr].filter(Boolean).join('\n').trim() || `(exit ${data.exitCode ?? 0})`;
-              void refreshWorkspaceFiles();
+              const synced = await refreshWorkspaceFiles();
+              if (synced) refreshedFiles = synced;
             } else {
               throw new Error(`HTTP ${res.status}`);
             }
@@ -2407,21 +2432,32 @@ export default function App() {
               ok,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
+            nextFiles: refreshedFiles,
           };
         }
 
         if (call.name === 'task_plan') {
-          const steps = normalizeTaskSteps(call.arguments.steps);
-          const summary =
-            steps.length > 0
-              ? steps.map((s) => `[${s.status}] ${s.title}`).join('\n')
-              : 'No valid checklist steps provided.';
+          const rawSteps = normalizeTaskSteps(call.arguments.steps);
+          const steps = rawSteps.filter((s) => !isPlaceholderTaskStepTitle(s.title));
+          if (areTaskStepsPlaceholders(rawSteps) || steps.length === 0) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output:
+                  'Rejected placeholder checklist titles (such as "Step 1" or "Step 2"). Call task_plan again with 3-5 concrete optimization steps referencing real functions, allocations, or bottlenecks from the file you read.',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          const summary = steps.map((s) => `[${s.status}] ${s.title}`).join('\n');
           return {
             log: {
               name: call.name,
               args: argsObj,
               output: summary,
-              ok: steps.length > 0,
+              ok: true,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
             taskSteps: steps,
@@ -3529,6 +3565,7 @@ export default function App() {
               executedLogs: accumToolLogs,
               publishedArtifactCount: publishedArtifactNames.length,
               taskStepCount: latestTaskSteps?.length ?? 0,
+              filePaths: currentWorkingFiles.map((f) => f.path),
             });
             let roundRaw = mandatoryToolPrefix ?? '';
             let lastUiFlushAt = 0;
@@ -3694,7 +3731,7 @@ export default function App() {
               activeMcpTools.map((t) => t.qualifiedName)
             );
             const implicitCalls =
-              parsed.calls.length === 0 && effectiveMode !== 'ask' && round === 0
+              parsed.calls.length === 0 && effectiveMode !== 'ask' && roundAllowedTools.length > 0
                 ? extractImplicitShellToolCalls(
                     parsed.cleanText || visibleAnswer,
                     text,
@@ -3722,9 +3759,11 @@ export default function App() {
               const candidateText = sanitizedFinal.displayText;
 
               // Seamless auto-continuation when local .uor-r4 hits max tokens mid-reply in Auto mode
+              // (never auto-continue post-tool summaries, which can turn runaway lists into 1,300+ token loops)
               if (
                 genResult.stoppedReason === 'length' &&
                 maxOutputTokens === 'auto' &&
+                accumToolLogs.length === 0 &&
                 localLengthContinuations < 2 &&
                 round < MAX_AGENT_ROUNDS - 1 &&
                 candidateText.trim().length > 0
@@ -3786,6 +3825,13 @@ export default function App() {
                 }
               }
               const trimmedCandidate = candidateText.trim();
+              const replaceWithToolSummary = shouldReplaceLoopedReplyWithToolSummary({
+                candidateText,
+                stoppedReason: genResult.stoppedReason,
+                executedLogs: accumToolLogs,
+                publishedArtifactNames,
+                taskStepCount: latestTaskSteps?.length ?? 0,
+              });
               const isBrokenLoopStub =
                 isTruncatedLoopFragment(candidateText) &&
                 (genResult.stoppedReason === 'loop' ||
@@ -3793,6 +3839,7 @@ export default function App() {
                   trimmedCandidate.length < 48);
               if (
                 isBrokenLoopStub &&
+                !replaceWithToolSummary &&
                 !nudgedLoopRecovery &&
                 genResult.stoppedReason !== 'abort' &&
                 round < MAX_AGENT_ROUNDS - 1
@@ -3810,14 +3857,10 @@ export default function App() {
                 continue;
               }
 
-              const safeCandidate =
-                isBrokenLoopStub &&
-                (accumToolLogs.length > 0 ||
-                  publishedArtifactNames.length > 0 ||
-                  (latestTaskSteps?.length ?? 0) > 0)
-                  ? ''
-                  : candidateText;
-              const combinedLocal = (stitchedLocalContinuation + safeCandidate).trim();
+              const safeCandidate = replaceWithToolSummary ? '' : candidateText;
+              const combinedLocal = replaceWithToolSummary
+                ? ''
+                : (stitchedLocalContinuation + safeCandidate).trim();
               const cleanToolSummary = buildDeterministicToolFallbackSummary({
                 executedLogs: accumToolLogs,
                 publishedArtifactNames,

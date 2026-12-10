@@ -497,3 +497,73 @@ test('buildLocalDynamicContextLines skips duplicate 6-file preview when user ask
   assert.equal(lines.some((l) => l.startsWith('Workspace files:')), false);
   assert.equal(lines.some((l) => l.includes('Skill:')), false);
 });
+
+test('resolveMandatoryToolPrefix grounds Round-0 explicit file/shell/search actions while leaving open-ended and tutorial prompts unconstrained', async () => {
+  const { resolveMandatoryToolPrefix } = await import('./chatRuntimeLogic');
+  const allTools = ['workspace_read', 'workspace_list', 'workspace_grep', 'linux_exec', 'task_plan', 'artifact_write'];
+  const filePaths = ['CHARTER.md', 'src/engine/hopf_s3_q30.ts', 'src/engine/ternary_core.ts'];
+
+  // Explicit file read + checklist -> grounded to exact workspace_read path on Round 0
+  assert.equal(
+    resolveMandatoryToolPrefix({
+      roundAllowedTools: allTools,
+      userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+      executedLogs: [],
+      publishedArtifactCount: 0,
+      taskStepCount: 0,
+      filePaths,
+    }),
+    '<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/engine/hopf_s3_q30.ts"'
+  );
+
+  // Explicit shell command -> grounded to linux_exec on Round 0
+  assert.equal(
+    resolveMandatoryToolPrefix({
+      roundAllowedTools: allTools,
+      userPrompt: 'Run uname -a and list files in the Linux workspace.',
+      executedLogs: [],
+      publishedArtifactCount: 0,
+      taskStepCount: 0,
+      filePaths,
+    }),
+    '<tool_call>\n{"name": "linux_exec", "arguments": {"command": "'
+  );
+
+  // Explicit workspace search -> grounded to workspace_grep on Round 0
+  assert.equal(
+    resolveMandatoryToolPrefix({
+      roundAllowedTools: allTools,
+      userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+      executedLogs: [],
+      publishedArtifactCount: 0,
+      taskStepCount: 0,
+      filePaths,
+    }),
+    '<tool_call>\n{"name": "workspace_grep", "arguments": {"query": "'
+  );
+
+  // Open-ended coding and tutorial questions stay 100% unconstrained
+  assert.equal(
+    resolveMandatoryToolPrefix({
+      roundAllowedTools: allTools,
+      userPrompt: 'Write a bubble sort in Python and explain its time complexity.',
+      executedLogs: [],
+      publishedArtifactCount: 0,
+      taskStepCount: 0,
+      filePaths,
+    }),
+    undefined
+  );
+  assert.equal(
+    resolveMandatoryToolPrefix({
+      roundAllowedTools: allTools,
+      userPrompt: 'How do I run uname -a in Linux?',
+      executedLogs: [],
+      publishedArtifactCount: 0,
+      taskStepCount: 0,
+      filePaths,
+    }),
+    undefined
+  );
+});
+

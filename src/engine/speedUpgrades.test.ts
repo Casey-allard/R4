@@ -752,6 +752,127 @@ test('grepWorkspaceFiles falls back to path matching and task_plan accepts strin
   assert.equal(normalizeTaskSteps(parsedStrPlan.calls[0].arguments.steps).length, 2);
 });
 
+test('detectDegenerateTail catches incrementing-counter and alternating line loops while sparing real file lists and checklists', async () => {
+  const incrementingLoop = [
+    'The Linux workspace contains the following files:',
+    '',
+    '.agent/rules/README.md (5 lines)',
+    '.agent/workflows/validate.README.md (6 lines)',
+    '.agent/workflows/validate.README.md (7 lines)',
+    '.agent/workflows/validate.README.md (8 lines)',
+    '.agent/workflows/validate.README.md (9 lines)',
+  ].join('\n');
+
+  const cutIdx = detectDegenerateTail(incrementingLoop);
+  assert.ok(cutIdx > 0, `expected incrementing line loop to trigger, got ${cutIdx}`);
+  const trimmed = incrementingLoop.slice(0, cutIdx).trimEnd();
+  assert.ok(trimmed.endsWith('.agent/workflows/validate.README.md (6 lines)'));
+  assert.ok(!trimmed.includes('(7 lines)'));
+
+  // Alternating 2-line template loop
+  const alternatingLoop = [
+    'Checking file A (1 lines)',
+    'Checking file B (1 lines)',
+    'Checking file A (2 lines)',
+    'Checking file B (2 lines)',
+    'Checking file A (3 lines)',
+    'Checking file B (3 lines)',
+  ].join('\n');
+  assert.ok(detectDegenerateTail(alternatingLoop) > 0);
+
+  // Legitimate real workspace file list must NOT trigger
+  const realFileList = [
+    '.agent/rules/uor-r4.md (5 lines)',
+    '.agent/workflows/refactor.md (8 lines)',
+    '.agent/workflows/review.md (8 lines)',
+    '.agent/workflows/test.md (7 lines)',
+    'CHARTER.md (9 lines)',
+    'crates/uor-r4-core/src/cl06_fano.rs (27 lines)',
+    'src/engine/d11_integer_serve.ts (39 lines)',
+    'src/engine/hopf_s3_q30.ts (54 lines)',
+    'src/engine/softmax_free_reads.ts (44 lines)',
+    'src/engine/ternary_core.ts (26 lines)',
+  ].join('\n');
+  assert.equal(detectDegenerateTail(realFileList), -1);
+
+  // Legitimate numbered optimization checklist must NOT trigger
+  const checklist = [
+    '1. Replace floating-point projections with Q30 integer shifts.',
+    '2. Precompute Hopf base lookup tables for hot loops.',
+    '3. Keep heap allocations at zero inside inner matvec.',
+    '4. Verify all unit tests pass after refactoring.',
+  ].join('\n');
+  assert.equal(detectDegenerateTail(checklist), -1);
+
+  // Post-tool loop fallback replaces looped/hallucinated reply with grounded tool summary
+  const { shouldReplaceLoopedReplyWithToolSummary } = await import('./chatRuntimeLogic');
+  assert.equal(
+    shouldReplaceLoopedReplyWithToolSummary({
+      candidateText: trimmed,
+      stoppedReason: 'loop',
+      executedLogs: [
+        { name: 'linux_exec', ok: true, output: 'Linux localhost 4.19.0-gvisor x86_64 GNU/Linux' },
+        { name: 'workspace_list', ok: true, output: realFileList },
+      ],
+      publishedArtifactNames: [],
+    }),
+    true
+  );
+
+  // Clean EOS post-tool reply is preserved as-is
+  assert.equal(
+    shouldReplaceLoopedReplyWithToolSummary({
+      candidateText: 'Kernel is Linux 4.19.0-gvisor and the workspace contains 10 files including CHARTER.md and src/engine/hopf_s3_q30.ts.',
+      stoppedReason: 'eos',
+      executedLogs: [
+        { name: 'linux_exec', ok: true, output: 'Linux localhost 4.19.0-gvisor x86_64 GNU/Linux' },
+      ],
+      publishedArtifactNames: [],
+    }),
+    false
+  );
+});
+
+test('task_plan rejects placeholder Step 1/Step 2 checklists and post-tool prompt avoids copyable Step 1 JSON templates', async () => {
+  const { areTaskStepsPlaceholders, isPlaceholderTaskStepTitle } = await import('./agentToolHarness');
+  const { buildPostToolFollowupPrompt } = await import('./chatRuntimeLogic');
+
+  assert.equal(isPlaceholderTaskStepTitle('Step 1'), true);
+  assert.equal(isPlaceholderTaskStepTitle('Step 2'), true);
+  assert.equal(isPlaceholderTaskStepTitle('Task 3'), true);
+  assert.equal(isPlaceholderTaskStepTitle('TODO'), true);
+  assert.equal(
+    isPlaceholderTaskStepTitle('Eliminate q1.map(BigInt) array allocations in hamiltonComposeQ30'),
+    false
+  );
+
+  assert.equal(
+    areTaskStepsPlaceholders([
+      { title: 'Step 1', status: 'pending' },
+      { title: 'Step 2', status: 'pending' },
+    ]),
+    true
+  );
+  assert.equal(
+    areTaskStepsPlaceholders([
+      { title: 'Replace BigInt conversions in hopfProjectBaseQ30 with hi/lo integer limbs', status: 'pending' },
+      { title: 'Reuse preallocated output tuple buffers to eliminate heap allocations', status: 'pending' },
+    ]),
+    false
+  );
+
+  const followup = buildPostToolFollowupPrompt({
+    userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+    toolResponsesText: '<tool_response name="workspace_read" ok="true">\nexport function hopfProjectBaseQ30...\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+  });
+  assert.ok(!followup.includes('"title": "Step 1"'), 'Must not include copyable Step 1 JSON template');
+  assert.ok(followup.includes('task_plan'));
+});
+
 
 
 

@@ -543,6 +543,62 @@ export function normalizeTaskSteps(rawSteps: unknown): AgentTaskStep[] {
   return out.slice(0, 12);
 }
 
+const PLACEHOLDER_TASK_TITLE_RE =
+  /^(?:(?:step|task|item|action|todo|checklist(?:\s+item)?|optimization|point)\s*#?\d*\.?:?|\.\.\.|tbd|placeholder)$/i;
+
+/**
+ * Returns true when a checklist step title is an empty/generic placeholder such as
+ * `"Step 1"`, `"Step 2"`, `"Task 1"`, `"TODO"`, or `"..."` rather than a real actionable step.
+ */
+export function isPlaceholderTaskStepTitle(title: string): boolean {
+  const t = title.trim();
+  if (t.length < 8) return true;
+  return PLACEHOLDER_TASK_TITLE_RE.test(t);
+}
+
+/**
+ * Returns true when a `task_plan` step list consists only of generic placeholder titles
+ * (or has no meaningful non-placeholder items).
+ */
+export function areTaskStepsPlaceholders(steps: readonly AgentTaskStep[]): boolean {
+  if (steps.length === 0) return true;
+  const meaningful = steps.filter((s) => !isPlaceholderTaskStepTitle(s.title));
+  return meaningful.length === 0;
+}
+
+/**
+ * Returns true when `\b`, `\f`, `\n`, `\r`, or `\t` inside a JSON string emitted by an LLM
+ * is actually the start of a LaTeX math command (`\times`, `\to`, `\theta`, `\text`, `\frac`,
+ * `\forall`, `\beta`, `\begin`, `\right`, `\rho`, `\nabla`, `\neq`, etc.) rather than a JSON
+ * control-character escape.
+ */
+function isLatexControlEscape(next: string, afterNext: string): boolean {
+  switch (next) {
+    case 't':
+      return (
+        /^(?:imes|heta|ext(?:bf|it|rm|sf|tt)?|au|an(?:h)?|ilde|op|riangle(?:left|right|q)?|frac|iny|herefore|hick(?:approx|sim)|race|ranspose|wohead(?:rightarrow|leftarrow))(?![A-Za-z])/.test(
+          afterNext
+        ) || /^o(?=\s|\\|[A-Z0-9({])/.test(afterNext)
+      );
+    case 'f':
+      return /^(?:rac|orall|lat|rown|rak|box)(?![A-Za-z])/.test(afterNext);
+    case 'b':
+      return /^(?:eta|egin|ar|inom|oldsymbol|oxed|ullet|ot|owtie|ackslash|ecause|etween|ig(?:g|l|r|gl|gr|cup|cap|oplus|otimes|vee|wedge|sqcup|odot|uplus)?)(?![A-Za-z])/.test(
+        afterNext
+      );
+    case 'r':
+      return /^(?:ight(?:arrow|leftharpoons|harpoonup|harpoondown|rightarrows)?|ho|angle|ceil|floor|brace|brack|vert|Vert)(?![A-Za-z])/.test(
+        afterNext
+      );
+    case 'n':
+      return /^(?:abla|eq|otin|eg|less|gtr|leq|geq|mid|parallel|subset|supset|subseteq|supseteq|vdash|Vdash|models|sim|cong|approx|equiv|rightarrow|leftarrow|leftrightarrow|Rightarrow|Leftarrow|Leftrightarrow|atural|olimits|onumber)(?![A-Za-z])/.test(
+        afterNext
+      );
+    default:
+      return false;
+  }
+}
+
 /**
  * Grammar repair helper for small local models (0.5B–4B) that occasionally emit
  * trailing commas, single-quoted JSON keys, or slightly truncated closing braces inside `<tool_call>`.
@@ -560,7 +616,7 @@ export function repairToolCallJson(raw: string): string {
     s = s.replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, '"$1"');
   }
 
-  // Quote unquoted JS object keys, escape raw control chars & invalid backslash escapes (e.g. LaTeX `\(`, `\)`) inside strings
+  // Quote unquoted JS object keys, escape raw control chars & invalid backslash escapes (e.g. LaTeX `\(`, `\)`, `\times`) inside strings
   let quotedKeys = '';
   let inQuote = false;
   for (let i = 0; i < s.length; i++) {
@@ -570,6 +626,13 @@ export function repairToolCallJson(raw: string): string {
         const next = s[i + 1];
         if (next === undefined) {
           quotedKeys += '\\\\';
+        } else if (
+          (next === 'b' || next === 'f' || next === 'n' || next === 'r' || next === 't') &&
+          isLatexControlEscape(next, s.slice(i + 2))
+        ) {
+          // Single-backslash LaTeX command (e.g. `\times`, `\frac`, `\beta`, `\right`, `\nabla`) -> preserve literal backslash
+          quotedKeys += '\\\\' + next;
+          i++;
         } else if (
           next === '"' ||
           next === '\\' ||
@@ -826,10 +889,20 @@ function extractToolCallFallback(
       body = body
         .replace(/```\s*$/, '')
         .replace(/["}\s]+$/, '')
-        .replace(/\\n/g, '\n')
-        .replace(/\\t/g, '\t')
-        .replace(/\\"/g, '"')
-        .replace(/\\\\/g, '\\')
+        .replace(/\\(.)/g, (full, esc: string, offset: number, src: string) => {
+          if (esc === '\\') return '\\';
+          if (esc === '"') return '"';
+          if (
+            (esc === 'n' || esc === 't' || esc === 'r' || esc === 'f' || esc === 'b') &&
+            isLatexControlEscape(esc, src.slice(offset + 2))
+          ) {
+            return full;
+          }
+          if (esc === 'n') return '\n';
+          if (esc === 't') return '\t';
+          if (esc === 'r') return '\r';
+          return full;
+        })
         .trim();
       if (body.length > 0) {
         args.content = body;
@@ -1323,6 +1396,9 @@ const SAFE_LINUX_BINARIES = new Set([
   'echo',
   'env',
   'whoami',
+  'id',
+  'date',
+  'which',
   'git',
   'node',
   'python',
@@ -1337,6 +1413,17 @@ const SAFE_LINUX_BINARIES = new Set([
   'head',
   'tail',
   'cat',
+  'awk',
+  'sed',
+  'sort',
+  'uniq',
+  'cut',
+  'tr',
+  'diff',
+  'curl',
+  'workspace_list',
+  'workspace_read',
+  'workspace_grep',
 ]);
 
 function resolveWorkspacePathCandidate(rawPath: string, workspacePaths: readonly string[]): string {
@@ -1394,6 +1481,75 @@ export function extractImplicitShellToolCalls(
     for (const line of rawLines) {
       if (calls.length >= 2) break;
       if (/<[a-zA-Z0-9_.-]+>|path\/to\/|your[_-]file/i.test(line)) continue;
+
+      const hasShellPipeline = /[|;&<>]/.test(line);
+
+      // Translate CLI-style workspace_* commands emitted inside ```bash blocks
+      const wsListMatch = /^workspace_list(?:\s+["']?([^\s"'|;&<>]+)["']?)?$/i.exec(line);
+      if (wsListMatch && !hasShellPipeline) {
+        const prefix = wsListMatch[1]?.trim();
+        const key = `workspace_list:${prefix ?? ''}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          calls.push({ name: 'workspace_list', arguments: prefix ? { prefix } : {} });
+        }
+        continue;
+      }
+
+      const wsReadMatch = /^workspace_read\s+["']?([^\s"'|;&<>]+)["']?(?:\s+(\d+))?(?:\s+(\d+))?$/i.exec(line);
+      if (wsReadMatch && !hasShellPipeline) {
+        const resolved = resolveWorkspacePathCandidate(wsReadMatch[1], workspacePaths);
+        const args: Record<string, unknown> = { path: resolved };
+        if (wsReadMatch[2]) args.startLine = Number(wsReadMatch[2]);
+        if (wsReadMatch[3]) args.endLine = Number(wsReadMatch[3]);
+        const key = `workspace_read:${resolved}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          calls.push({ name: 'workspace_read', arguments: args });
+        }
+        continue;
+      }
+
+      if (/^workspace_grep\b/i.test(line)) {
+        if (hasShellPipeline || /\s-[a-zA-Z]*[lcv]/.test(line)) {
+          // Run piped or flag-heavy workspace_grep commands directly via real mini-Linux (.linux/bin/workspace_grep)
+          const key = `linux_exec:${line}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            calls.push({ name: 'linux_exec', arguments: { command: line } });
+          }
+          continue;
+        }
+        const rawTokens = line.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+        const positional: string[] = [];
+        let caseSensitive = false;
+        for (let ti = 1; ti < rawTokens.length; ti++) {
+          const tok = rawTokens[ti];
+          if (tok.startsWith('-')) {
+            if (!tok.includes('i')) caseSensitive = false;
+            continue;
+          }
+          positional.push(tok.replace(/^["']|["']$/g, ''));
+        }
+        const query = positional[0]?.trim();
+        if (query) {
+          const rawPrefix = positional[1]?.trim();
+          const args: Record<string, unknown> = { query };
+          if (caseSensitive) args.caseSensitive = true;
+          if (rawPrefix && rawPrefix !== '.') {
+            const cleanPrefix = rawPrefix.replace(/^\.\//, '').replace(/^\/+/, '');
+            if (workspacePaths.some((p) => p === cleanPrefix || p.startsWith(`${cleanPrefix}/`))) {
+              args.pathPrefix = cleanPrefix;
+            }
+          }
+          const key = `workspace_grep:${query}:${String(args.pathPrefix ?? '')}`;
+          if (!seen.has(key)) {
+            seen.add(key);
+            calls.push({ name: 'workspace_grep', arguments: args });
+          }
+          continue;
+        }
+      }
 
       const openMatch = line.match(FILE_OPEN_CMD_RE);
       if (openMatch) {
@@ -1513,7 +1669,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     activeFileNote,
     toolSpecs.length > 0 ? `Tools: ${toolSpecs.join(' | ')}.` : '',
     toolSpecs.length > 0
-      ? `You have live tool access—never say you lack tools. Use linux_exec for shell commands, workspace_list for file lists, and copy file paths verbatim. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
+      ? `You have live tool access—never say you lack tools. Use linux_exec for real Linux bash commands (grep, find, ls, cat, node, npm, python3, git, curl), workspace_list for file lists, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
       : '',
   ]
     .filter((line) => line.length > 0)

@@ -273,5 +273,54 @@ test('PtySession runs real interactive bash PTY with persistent env, workspace j
   }
 });
 
+test('real mini-Linux .linux/bin installs working workspace_* CLI commands with pipes and fuzzy path resolution', async () => {
+  const ws = createTempWorkspace();
+  try {
+    // 1. workspace_list lists files skipping .linux
+    const listRes = await runSandboxedShell({ workspaceRoot: ws, command: 'workspace_list' });
+    assert.equal(listRes.exitCode, 0);
+    assert.ok(listRes.stdout.includes('CHARTER.md'));
+    assert.ok(listRes.stdout.includes('src/engine/hopf.ts'));
+    assert.equal(listRes.stdout.includes('.linux/'), false);
 
+    // 2. workspace_grep works with GNU flags (-rl), typo directory (`src/engines/hopf`), and pipes (`| wc -l`)
+    const grepPipeRes = await runSandboxedShell({
+      workspaceRoot: ws,
+      command: 'workspace_grep -rl "hopf" src/engines/hopf | wc -l',
+    });
+    assert.equal(grepPipeRes.exitCode, 0);
+    assert.equal(grepPipeRes.stderr, '');
+    assert.equal(grepPipeRes.stdout.trim(), '1');
 
+    // 3. workspace_read resolves exact and slightly mistyped filenames
+    const readRes = await runSandboxedShell({
+      workspaceRoot: ws,
+      command: 'workspace_read src/engine/hopf_99.ts',
+    });
+    assert.equal(readRes.exitCode, 0);
+    assert.ok(readRes.stdout.includes('export const hopf = 1;'));
+
+    // 4. workspace_write, workspace_replace, and workspace_delete work end-to-end inside sandbox
+    const writeRes = await runSandboxedShell({
+      workspaceRoot: ws,
+      command: 'workspace_write notes/check.txt "alpha beta"',
+    });
+    assert.equal(writeRes.exitCode, 0);
+
+    const replaceRes = await runSandboxedShell({
+      workspaceRoot: ws,
+      command: 'workspace_replace notes/check.txt "beta" "gamma"',
+    });
+    assert.equal(replaceRes.exitCode, 0);
+    assert.equal(fs.readFileSync(path.join(ws, 'notes/check.txt'), 'utf8'), 'alpha gamma');
+
+    const delRes = await runSandboxedShell({
+      workspaceRoot: ws,
+      command: 'workspace_delete notes/check.txt',
+    });
+    assert.equal(delRes.exitCode, 0);
+    assert.equal(fs.existsSync(path.join(ws, 'notes/check.txt')), false);
+  } finally {
+    fs.rmSync(ws, { recursive: true, force: true });
+  }
+});

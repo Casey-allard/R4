@@ -551,7 +551,7 @@ export function buildPostToolFollowupPrompt(params: {
   }
 
   if (taskStepCount > 0 && CHECKLIST_REQUEST_RE.test(userPrompt)) {
-    return `${toolResponsesText}\nThe optimization checklist is now published. Give a concise 2-3 sentence summary of the checklist without calling any more tools.`;
+    return `${toolResponsesText}\nSummarize the concrete optimization steps you planned above and the exact functions or bottlenecks they target in 2-3 sentences, without calling any more tools.`;
   }
 
   if (
@@ -579,7 +579,7 @@ export function buildPostToolFollowupPrompt(params: {
     ARTIFACT_REQUEST_RE.test(userPrompt) &&
     CREATE_VERB_RE.test(userPrompt)
   ) {
-    return `${toolResponsesText}\nDo not repeat the search lines. Start immediately with <tool_call> to publish the requested artifact:\n<tool_call>\n{"name": "artifact_write", "arguments": {"name": "walkthrough.md", "title": "Walkthrough", "content": "# Walkthrough\\n..."}}\n</tool_call>`;
+    return `${toolResponsesText}\nDo not repeat the search lines. Start immediately with <tool_call> for artifact_write (fields: name, title, content) summarizing the real files, functions, and findings above in Markdown.`;
   }
 
   if (
@@ -589,7 +589,7 @@ export function buildPostToolFollowupPrompt(params: {
     CHECKLIST_REQUEST_RE.test(userPrompt) &&
     /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt)
   ) {
-    return `${toolResponsesText}\nDo not repeat the code. Publish the optimization checklist using task_plan by outputting ONLY:\n<tool_call>\n{"name": "task_plan", "arguments": {"steps": [{"title": "Step 1", "status": "pending"}, {"title": "Step 2", "status": "pending"}]}}\n</tool_call>`;
+    return `${toolResponsesText}\nDo not repeat the code. Call task_plan with 3 to 5 specific, actionable optimization steps referencing real functions, allocations, or operations in the file above (each item has "title" and "status": "pending"). Never use generic titles like "Step 1" or "Step 2".`;
   }
 
   if (!hasUsableToolResult && /\bfile not found\b/i.test(toolResponsesText)) {
@@ -604,7 +604,7 @@ export function buildPostToolFollowupPrompt(params: {
       taskStepCount,
     })
   ) {
-    return `${toolResponsesText}\nAll requested tool steps are complete. Give a clear, complete final answer covering every tool output above (include exact command output and file names). Do not call more tools and do not truncate with "...".`;
+    return `${toolResponsesText}\nAll requested tool steps are complete. Give a concise, factual final summary covering the exact command output and real workspace files above. Do not call more tools, do not invent extra filenames, and do not repeat lines.`;
   }
 
   return `${toolResponsesText}\nIf the user's request still needs another tool (such as workspace_list, workspace_read, linux_exec, artifact_write, or task_plan), call it now; otherwise give a complete final answer covering the tool output above without truncating with "...".`;
@@ -759,6 +759,46 @@ export function isTruncatedLoopFragment(text: string): boolean {
 }
 
 /**
+ * Decides whether a local model's post-tool final reply should be replaced with the exact
+ * deterministic summary of executed tool outputs (preventing hallucinated file lists or
+ * incrementing-counter loop debris from reaching the user when real tool results exist).
+ */
+export function shouldReplaceLoopedReplyWithToolSummary(params: {
+  readonly candidateText: string;
+  readonly stoppedReason?: string;
+  readonly executedLogs: readonly ExecutedToolLogLike[];
+  readonly publishedArtifactNames: readonly string[];
+  readonly taskStepCount?: number;
+}): boolean {
+  const {
+    candidateText,
+    stoppedReason,
+    executedLogs,
+    publishedArtifactNames,
+    taskStepCount = 0,
+  } = params;
+  const hasRealToolOutputs =
+    executedLogs.length > 0 || publishedArtifactNames.length > 0 || taskStepCount > 0;
+  if (!hasRealToolOutputs) return false;
+
+  const trimmed = candidateText.trim();
+  if (!trimmed) return true;
+
+  // If the generation loop broke on an n-gram or template/counter loop after tools already ran,
+  // prefer the grounded tool summary over potentially hallucinated loop-prefix text.
+  if (stoppedReason === 'loop') return true;
+
+  if (
+    isTruncatedLoopFragment(trimmed) &&
+    (/(?:\.\.\.|…)\s*$/.test(trimmed) || trimmed.length < 48)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
  * Formats a clean, factual Markdown summary directly from real executed tool outputs when a
  * small local model still returns an empty or truncated stub after recovery.
  */
@@ -810,11 +850,15 @@ export function buildDeterministicToolFallbackSummary(params: {
 }
 
 /**
- * When a multi-step local `.uor-r4` turn has ALREADY executed step 1 and the grammar has
- * narrowed the next round strictly to a required follow-up tool (`workspace_list`,
- * `linux_exec`, `artifact_write`, or `task_plan`), returns the exact `<tool_call>` assistant
- * prefix to prefill so small 1.5B models always emit a genuine tool call instead of stopping
- * early or hallucinating a summary.
+ * Returns the exact `<tool_call>` assistant prefix to prefill when a local `.uor-r4` turn
+ * must execute a concrete workspace tool:
+ * - Round 0: explicit file read (`Read src/engine/hopf_s3_q30.ts ...`), explicit shell run
+ *   (`Run uname -a ...`), explicit workspace search (`Search workspace for ...`), or explicit
+ *   file listing (`List files in the workspace`) so 1.5B models never skip tools (`Tool 0`)
+ *   and hallucinate fake bash snippets.
+ * - Round N (>0): narrowed follow-up step (`workspace_list`, `linux_exec`, `artifact_write`,
+ *   or `task_plan`).
+ * Open-ended questions, casual chat, and non-tool prompts always return `undefined`.
  */
 export function resolveMandatoryToolPrefix(params: {
   readonly roundAllowedTools: readonly string[];
@@ -822,9 +866,60 @@ export function resolveMandatoryToolPrefix(params: {
   readonly executedLogs: readonly ExecutedToolLogLike[];
   readonly publishedArtifactCount: number;
   readonly taskStepCount: number;
+  readonly filePaths?: readonly string[];
 }): string | undefined {
-  const { roundAllowedTools, userPrompt, executedLogs, publishedArtifactCount, taskStepCount } =
-    params;
+  const {
+    roundAllowedTools,
+    userPrompt,
+    executedLogs,
+    publishedArtifactCount,
+    taskStepCount,
+    filePaths = [],
+  } = params;
+
+  if (roundAllowedTools.length === 0) return undefined;
+
+  // Round 0 grounding for explicit workspace/shell commands
+  if (executedLogs.length === 0) {
+    const isTutorial = /\b(?:how\s+(?:do\s+i|to)|explain\s+(?:the\s+|this\s+)?command|what\s+does)\b/i.test(
+      userPrompt
+    );
+    if (!isTutorial) {
+      if (
+        roundAllowedTools.includes('workspace_read') &&
+        filePaths.length > 0 &&
+        /\b(?:read|open|inspect|review|analyze|examine|audit|check|summarize)\b/i.test(userPrompt)
+      ) {
+        const promptLower = userPrompt.toLowerCase();
+        const mentionedPath = filePaths.find((p) => promptLower.includes(p.toLowerCase()));
+        if (mentionedPath) {
+          return `<tool_call>\n{"name": "workspace_read", "arguments": {"path": ${JSON.stringify(mentionedPath)}`;
+        }
+      }
+      if (
+        roundAllowedTools.includes('linux_exec') &&
+        SHELL_COMMAND_REQUEST_RE.test(userPrompt)
+      ) {
+        return `<tool_call>\n{"name": "linux_exec", "arguments": {"command": "`;
+      }
+      if (
+        roundAllowedTools.includes('workspace_grep') &&
+        /\b(?:search|grep|find)\s+(?:the\s+)?(?:workspace|codebase|project|repo|files?)\s+for\b/i.test(
+          userPrompt
+        )
+      ) {
+        return `<tool_call>\n{"name": "workspace_grep", "arguments": {"query": "`;
+      }
+      if (
+        roundAllowedTools.includes('workspace_list') &&
+        WORKSPACE_LIST_REQUEST_RE.test(userPrompt)
+      ) {
+        return `<tool_call>\n{"name": "workspace_list", "arguments": {`;
+      }
+    }
+    return undefined;
+  }
+
   if (roundAllowedTools.length !== 1) return undefined;
 
   const onlyTool = roundAllowedTools[0];
@@ -1087,7 +1182,7 @@ export function detectUnfinishedMultiStepReply(params: {
     ARTIFACT_REQUEST_RE.test(userPrompt) &&
     CREATE_VERB_RE.test(userPrompt)
   ) {
-    return 'Now publish the requested walkthrough artifact using the workspace results above. Output ONLY:\n<tool_call>\n{"name": "artifact_write", "arguments": {"name": "walkthrough.md", "title": "Walkthrough", "content": "# Walkthrough\\n..."}}\n</tool_call>';
+    return 'Now publish the requested walkthrough artifact using <tool_call> with artifact_write (name, title, content) based on the actual workspace findings above.';
   }
 
   if (
@@ -1096,7 +1191,7 @@ export function detectUnfinishedMultiStepReply(params: {
     CHECKLIST_REQUEST_RE.test(userPrompt) &&
     /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt)
   ) {
-    return 'Now publish the requested checklist using task_plan. Output ONLY:\n<tool_call>\n{"name": "task_plan", "arguments": {"steps": [{"title": "Step 1", "status": "pending"}]}}\n</tool_call>';
+    return 'Now publish 3 to 5 concrete optimization steps using <tool_call> with task_plan referencing actual functions or bottlenecks from the file above (never use generic titles like "Step 1" or "Step 2").';
   }
 
   if (trimmed.length > 0 && UNFINISHED_NARRATION_TAIL_RE.test(trimmed)) {

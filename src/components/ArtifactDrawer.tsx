@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
@@ -15,6 +15,8 @@ import {
   X,
 } from 'lucide-react';
 import { AgentArtifact } from '../engine/agentToolHarness';
+import { parseMarkdownBlocks } from '../engine/markdownBlocks';
+import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
 
 interface ArtifactDrawerProps {
   artifact: AgentArtifact | null;
@@ -25,28 +27,11 @@ interface ArtifactDrawerProps {
   onRequestRevision?: (artifact: AgentArtifact, comments: readonly string[]) => void;
 }
 
-function renderInlineMarkdown(text: string): ReactNode[] {
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
-  return parts.map((part, idx) => {
-    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-      return (
-        <code
-          key={idx}
-          className="rounded border border-[#242B3A] bg-[#141925] px-1.5 py-0.5 font-mono text-[12px] text-[#9BC0FF]"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-      return (
-        <strong key={idx} className="font-semibold text-white">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    return part;
-  });
+const ARTIFACT_INLINE_CODE_CLASS =
+  'rounded border border-[#242B3A] bg-[#141925] px-1.5 py-0.5 font-mono text-[12px] text-[#9BC0FF]';
+
+function renderInlineMarkdown(text: string) {
+  return <InlineMarkdownWithMath text={text} codeClassName={ARTIFACT_INLINE_CODE_CLASS} />;
 }
 
 export function ArtifactDrawer({
@@ -87,7 +72,7 @@ export function ArtifactDrawer({
   if (!artifact) return null;
 
   const activeContent = isEditing ? draft : artifact.content;
-  const lines = activeContent.split('\n');
+  const blocks = parseMarkdownBlocks(activeContent);
   const isDirty = isEditing && draft !== artifact.content;
   const effectiveArtifact = isDirty ? { ...artifact, content: draft } : artifact;
 
@@ -240,63 +225,85 @@ export function ArtifactDrawer({
             />
           ) : (
             <div className="space-y-2.5 text-sm leading-relaxed text-[#D8DEE9]">
-              {lines.map((line, i) => {
-                if (!line.trim()) return <div key={i} className="h-1.5" />;
-                if (line.startsWith('# ')) {
+              {blocks.map((block, bIdx) => {
+                if (block.kind === 'math') {
+                  return <DisplayMathBlock key={`m-${bIdx}`} tex={block.tex} />;
+                }
+                if (block.kind === 'code') {
                   return (
-                    <h1 key={i} className="text-lg font-semibold tracking-tight text-white">
-                      {renderInlineMarkdown(line.slice(2))}
-                    </h1>
+                    <pre
+                      key={`c-${bIdx}`}
+                      className="overflow-x-auto rounded-lg border border-[#222836] bg-[#090B10] px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-[#D8E0EE]"
+                    >
+                      <code>{block.code}</code>
+                    </pre>
                   );
                 }
-                if (line.startsWith('## ')) {
-                  return (
-                    <h2 key={i} className="pt-2 text-sm font-semibold text-white">
-                      {renderInlineMarkdown(line.slice(3))}
-                    </h2>
-                  );
-                }
-                if (line.startsWith('### ')) {
-                  return (
-                    <h3 key={i} className="pt-1 text-xs font-semibold text-[#93B8FF]">
-                      {renderInlineMarkdown(line.slice(4))}
-                    </h3>
-                  );
-                }
-                if (/^[-*]\s+\[[ xX]\]\s+/.test(line.trim())) {
-                  const checked = /^[-*]\s+\[[xX]\]/.test(line.trim());
-                  const label = line.trim().replace(/^[-*]\s+\[[ xX]\]\s+/, '');
-                  return (
-                    <div key={i} className="flex items-start gap-2 pl-2 text-[13.5px]">
-                      <span
-                        className={`mt-1 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[10px] ${
-                          checked
-                            ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
-                            : 'border-[#394256] bg-[#121622] text-transparent'
-                        }`}
-                      >
-                        ✓
-                      </span>
-                      <span className={checked ? 'text-[#8B93A5] line-through' : 'text-[#CFD5E2]'}>
-                        {renderInlineMarkdown(label)}
-                      </span>
-                    </div>
-                  );
-                }
-                if (/^[-*]\s+/.test(line.trim())) {
-                  return (
-                    <div key={i} className="flex gap-2 pl-2 text-[13.5px] text-[#CFD5E2]">
-                      <span className="text-[#6E7789]">•</span>
-                      <span className="min-w-0 break-words">
-                        {renderInlineMarkdown(line.trim().replace(/^[-*]\s+/, ''))}
-                      </span>
-                    </div>
-                  );
-                }
+                const blockLines = block.text.split('\n');
                 return (
-                  <p key={i} className="text-[13.5px] text-[#CFD5E2]">
-                    {renderInlineMarkdown(line)}
-                  </p>
+                  <div key={`t-${bIdx}`} className="space-y-2">
+                    {blockLines.map((line, i) => {
+                      if (!line.trim()) return <div key={i} className="h-1.5" />;
+                      if (line.startsWith('# ')) {
+                        return (
+                          <h1 key={i} className="text-lg font-semibold tracking-tight text-white">
+                            {renderInlineMarkdown(line.slice(2))}
+                          </h1>
+                        );
+                      }
+                      if (line.startsWith('## ')) {
+                        return (
+                          <h2 key={i} className="pt-2 text-sm font-semibold text-white">
+                            {renderInlineMarkdown(line.slice(3))}
+                          </h2>
+                        );
+                      }
+                      if (line.startsWith('### ')) {
+                        return (
+                          <h3 key={i} className="pt-1 text-xs font-semibold text-[#93B8FF]">
+                            {renderInlineMarkdown(line.slice(4))}
+                          </h3>
+                        );
+                      }
+                      if (/^[-*]\s+\[[ xX]\]\s+/.test(line.trim())) {
+                        const checked = /^[-*]\s+\[[xX]\]/.test(line.trim());
+                        const label = line.trim().replace(/^[-*]\s+\[[ xX]\]\s+/, '');
+                        return (
+                          <div key={i} className="flex items-start gap-2 pl-2 text-[13.5px]">
+                            <span
+                              className={`mt-1 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[10px] ${
+                                checked
+                                  ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                                  : 'border-[#394256] bg-[#121622] text-transparent'
+                              }`}
+                            >
+                              ✓
+                            </span>
+                            <span
+                              className={checked ? 'text-[#8B93A5] line-through' : 'text-[#CFD5E2]'}
+                            >
+                              {renderInlineMarkdown(label)}
+                            </span>
+                          </div>
+                        );
+                      }
+                      if (/^[-*]\s+/.test(line.trim())) {
+                        return (
+                          <div key={i} className="flex gap-2 pl-2 text-[13.5px] text-[#CFD5E2]">
+                            <span className="text-[#6E7789]">•</span>
+                            <span className="min-w-0 break-words">
+                              {renderInlineMarkdown(line.trim().replace(/^[-*]\s+/, ''))}
+                            </span>
+                          </div>
+                        );
+                      }
+                      return (
+                        <p key={i} className="text-[13.5px] text-[#CFD5E2]">
+                          {renderInlineMarkdown(line)}
+                        </p>
+                      );
+                    })}
+                  </div>
                 );
               })}
             </div>
