@@ -5,7 +5,7 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import type { Readable } from 'node:stream';
 
 const BLOCKED_COMMAND_RE =
-  /(?:^|[\s;|&])(?:rm\s+-[a-z]*(?:rf|fr)[a-z]*\s+\/(?:\s|$|[;|&])|mkfs\b|shutdown\b|reboot\b|dd\s+if=|:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:)|\/proc\/(?:self|\d+)\/environ\b|\/app\/applet\/\.env\b/i;
+  /(?:^|[\s;|&])(?:rm\s+-[a-z]*(?:rf|fr)[a-z]*\s+\/(?:\s|$|[;|&])|mkfs\b|shutdown\b|reboot\b|dd\s+if=|:\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:)|\/proc\/(?:self|\d+)\/environ\b|\/app\/applet\/\.env\b|\/etc\/(?:passwd|shadow|gshadow|sudoers)\b/i;
 
 const SAFE_FORWARDED_ENV_KEYS = [
   'HTTP_PROXY',
@@ -134,6 +134,71 @@ export function ensureMiniLinuxHome(workspaceRoot: string): {
     tmpDir,
     sessionsDir,
   };
+}
+
+/**
+ * Generates an interactive workspace-contained `.linux/bashrc` for the live PTY terminal:
+ * - Confines `cd` inside `$UOR_WORKSPACE` so users cannot accidentally escape the project root
+ * - Sets a crisp native-style ANSI prompt (`uor@linux ~/path $ `) with persistent history
+ * - Provides standard Linux aliases (`ll`, `la`, `l`) and colorized `ls`/`grep`
+ */
+export function ensureWorkspaceBashrc(workspaceRoot: string): string {
+  const root = path.resolve(workspaceRoot);
+  const dirs = ensureMiniLinuxHome(root);
+  const rcPath = path.join(dirs.linuxRoot, 'bashrc');
+  const rcContent = [
+    '# UOR-R4 Mini-Linux Interactive Workspace Bashrc',
+    'shopt -s histappend checkwinsize expand_aliases 2>/dev/null || true',
+    'export HISTFILE="$UOR_WORKSPACE/.linux/bash_history"',
+    'export HISTSIZE=1000',
+    'export HISTFILESIZE=2000',
+    'export HISTCONTROL=ignoredups:erasedups',
+    '',
+    'cd() {',
+    '  local target="${1:-$UOR_WORKSPACE}"',
+    '  local resolved',
+    '  if [ "$target" = "-" ]; then',
+    '    builtin cd - >/dev/null 2>&1 || return $?',
+    '    resolved="$(pwd -P)"',
+    '  else',
+    '    resolved="$(builtin cd -- "$target" 2>/dev/null && pwd -P)" || {',
+    '      printf "bash: cd: %s: No such file or directory\\n" "$target" >&2',
+    '      return 1',
+    '    }',
+    '  fi',
+    '  case "$resolved" in',
+    '    "$UOR_WORKSPACE"|"$UOR_WORKSPACE"/*)',
+    '      builtin cd -- "$resolved"',
+    '      ;;',
+    '    *)',
+    '      printf "bash: cd: restricted to workspace (%s)\\n" "$UOR_WORKSPACE" >&2',
+    '      builtin cd -- "$UOR_WORKSPACE"',
+    '      return 1',
+    '      ;;',
+    '  esac',
+    '}',
+    '',
+    '__uor_rel_pwd() {',
+    '  local p; p="$(pwd -P)"',
+    '  if [ "$p" = "$UOR_WORKSPACE" ]; then',
+    '    printf "~"',
+    '  elif [ "${p#"$UOR_WORKSPACE"/}" != "$p" ]; then',
+    '    printf "~/%s" "${p#"$UOR_WORKSPACE"/}"',
+    '  else',
+    '    printf "%s" "$p"',
+    '  fi',
+    '}',
+    '',
+    'PS1="\\[\\e[38;5;78m\\]uor@linux\\[\\e[0m\\] \\[\\e[38;5;111m\\]\\$(__uor_rel_pwd)\\[\\e[0m\\] \\$ "',
+    'alias ls="ls --color=auto"',
+    'alias grep="grep --color=auto"',
+    'alias ll="ls -la --color=auto"',
+    'alias la="ls -A --color=auto"',
+    'alias l="ls -CF --color=auto"',
+    '',
+  ].join('\n');
+  fs.writeFileSync(rcPath, rcContent, 'utf8');
+  return rcPath;
 }
 
 /**
@@ -367,12 +432,26 @@ export function spawnSandboxedShell(
   const safeSid = sessionId ? sanitizeSessionId(sessionId) : null;
   const sessionFile = safeSid ? path.join(dirs.sessionsDir, `${safeSid}.sh`) : '';
 
+  // Workspace-jailed cd() prevents escaping $UOR_WORKSPACE even inside chained commands.
+  const cdJailFn = [
+    'cd() {',
+    '  local __t="${1:-$UOR_WORKSPACE}"',
+    '  local __r',
+    '  __r="$(builtin cd -- "$__t" 2>/dev/null && pwd -P)" || { printf "bash: cd: %s: No such file or directory\\n" "$__t" >&2; return 1; }',
+    '  case "$__r" in',
+    '    "$UOR_WORKSPACE"|"$UOR_WORKSPACE"/*) builtin cd -- "$__r" ;;',
+    '    *) printf "bash: cd: restricted to workspace\\n" >&2; return 1 ;;',
+    '  esac',
+    '}',
+  ].join('\n');
+
   // Dedicated fd 3 captures final pwd even across `cd`, pipelines, or `exit N`.
   // When a sessionId is provided, exported env vars and aliases are loaded before eval and
   // atomically persisted on EXIT while preserving the exact command exit code.
   const wrapper = safeSid
     ? [
         'shopt -s expand_aliases 2>/dev/null || true',
+        cdJailFn,
         'if [ -f "$UOR_SESSION_FILE" ]; then . "$UOR_SESSION_FILE" 2>/dev/null || true; fi',
         '__uor_save_state() {',
         '  local __ec=$?',
@@ -389,7 +468,12 @@ export function spawnSandboxedShell(
         'trap __uor_save_state EXIT',
         'eval "$1"',
       ].join('\n')
-    : 'shopt -s expand_aliases 2>/dev/null || true; trap \'pwd -P >&3 2>/dev/null || true\' EXIT; eval "$1"';
+    : [
+        'shopt -s expand_aliases 2>/dev/null || true',
+        cdJailFn,
+        'trap \'pwd -P >&3 2>/dev/null || true\' EXIT',
+        'eval "$1"',
+      ].join('\n');
 
   const env = buildMiniLinuxEnv(
     root,

@@ -514,18 +514,22 @@ export class SovereignUorR4Engine {
         const pop = encodeCarrierToTernaryPlane64(s.carrier32, s.cl06Frame, s.radialShell, 1);
         const lex = lexicalOverlapScore(prompt, `${s.title} ${s.text}`);
         const zScore = 1 - Math.abs(pop.z256Residue - (stepReport.cl06Frame * 4)) / 256;
-        return { shard: s, score: lex * 4.5 + zScore * 0.6 };
+        return { shard: s, lex, score: lex * 4.5 + zScore * 0.6 };
       })
       .sort((a, b) => b.score - a.score);
 
     const rankedFiles = allFiles
-      .map((f) => ({
-        file: f,
-        score:
-          lexicalOverlapScore(prompt, `${f.path} ${f.content.slice(0, 1200)}`) +
-          (attachedFiles.some((af) => af.path === f.path) ? 0.5 : 0) +
-          (activeFile?.path === f.path ? 0.25 : 0),
-      }))
+      .map((f) => {
+        const lex = lexicalOverlapScore(prompt, `${f.path} ${f.content.slice(0, 1200)}`);
+        return {
+          file: f,
+          lex,
+          score:
+            lex +
+            (attachedFiles.some((af) => af.path === f.path) ? 0.5 : 0) +
+            (activeFile?.path === f.path ? 0.25 : 0),
+        };
+      })
       .sort((a, b) => b.score - a.score);
 
     // 4. Emit Live Sovereign Geometric Thinking Steps (Real integer telemetry!)
@@ -912,33 +916,55 @@ export class SovereignUorR4Engine {
             `Ask me to inspect or patch \`${activeFile?.path ?? 'src/engine/hopf_s3_q30.ts'}\`, run a shell command, verify the **Z/256Z attention & role-swap gate**, train a D85 epoch, or connect a public GitHub repo when Online Tools are enabled.`
         );
       } else {
-        const auto = this.runtime.d85Model.generateAutoregressiveD11(
-          prompt,
-          36,
-          this.runtime.preserve4DRadialFiber
-        );
-        totalComputeUs += Math.max(1, Math.round(auto.elapsedMs * 1000));
+        const hasDomainShardMatch = Boolean(topShard && topShard.lex >= 0.14);
+        const hasWorkspaceFileMatch = Boolean(topFile && topFile.lex >= 0.18);
 
-        const lines: string[] = [];
-        if (topShard && topShard.score >= 0.4) {
-          lines.push(`### ${topShard.shard.title}`);
-          lines.push(topShard.shard.text);
-        }
-        if (secondShard && secondShard.score >= 0.55) {
-          lines.push(`\n**Related Geodesic Context (${secondShard.shard.title})**: ${secondShard.shard.text}`);
-        }
-        if (topFile && topFile.score >= 0.45) {
-          const matchingLine = topFile.file.content
-            .split('\n')
-            .find((l) => lexicalOverlapScore(prompt, l) > 0.25);
-          lines.push(
-            `\n**Workspace Reference (\`${topFile.file.path}\`)**: ${matchingLine ? `\`${matchingLine.trim()}\`` : `${topFile.file.content.split('\n').length} lines indexed in Clifford Store.`}`
+        if (!hasDomainShardMatch && !hasWorkspaceFileMatch) {
+          // Honest abstention: 4D Hopf Local is a zero-download geometric workspace & tool runtime,
+          // not a general-purpose pretrained chat LLM. Never fabricate unrelated UOR-R4 prose or
+          // garbled n-gram output on general coding/knowledge questions!
+          answerSections.push(
+            [
+              `**4D Hopf Local** is the built-in zero-download geometric workspace engine — it runs workspace tools, Linux commands, artifacts, Clifford memory, and UOR-R4 math locally with zero weights, but it does not contain a pretrained general-purpose language model.`,
+              '',
+              `To answer open-ended coding or knowledge questions like *"${prompt.trim().slice(0, 100)}"*:`,
+              `- **Load a local model** in **Settings → Models** (pull Qwen2.5 / Gemma-4 from HuggingFace or upload your own custom-trained \`.uor-r4\` checkpoint to run directly on WebGPU).`,
+              '- **Or connect an external endpoint** (Ollama / LM Studio / OpenAI-compatible server) in **Settings → Endpoints**.',
+              '',
+              `Right now with **4D Hopf Local**, you can still run real Linux commands (e.g. \`Run python3 -V\`), read/search workspace files, write artifacts, or store exact facts in Clifford memory.`,
+            ].join('\n')
           );
+        } else {
+          const auto = this.runtime.d85Model.generateAutoregressiveD11(
+            prompt,
+            36,
+            this.runtime.preserve4DRadialFiber
+          );
+          totalComputeUs += Math.max(1, Math.round(auto.elapsedMs * 1000));
+
+          const lines: string[] = [];
+          if (topShard && topShard.lex >= 0.14) {
+            lines.push(`### ${topShard.shard.title}`);
+            lines.push(topShard.shard.text);
+          }
+          if (secondShard && secondShard.lex >= 0.2) {
+            lines.push(
+              `\n**Related Geodesic Context (${secondShard.shard.title})**: ${secondShard.shard.text}`
+            );
+          }
+          if (topFile && topFile.lex >= 0.18) {
+            const matchingLine = topFile.file.content
+              .split('\n')
+              .find((l) => lexicalOverlapScore(prompt, l) > 0.25);
+            lines.push(
+              `\n**Workspace Reference (\`${topFile.file.path}\`)**: ${matchingLine ? `\`${matchingLine.trim()}\`` : `${topFile.file.content.split('\n').length} lines indexed in Clifford Store.`}`
+            );
+          }
+          lines.push(
+            `\n> *D11 Sovereign Integer Continuation (${auto.tokensPerSec.toLocaleString()} tok/s · ${auto.hopfShellsTraversed} Hopf shells · 0 floats)*: ${auto.text}`
+          );
+          answerSections.push(lines.join('\n'));
         }
-        lines.push(
-          `\n> *D11 Sovereign Integer Continuation (${auto.tokensPerSec.toLocaleString()} tok/s · ${auto.hopfShellsTraversed} Hopf shells · 0 floats)*: ${auto.text}`
-        );
-        answerSections.push(lines.join('\n'));
       }
     }
 

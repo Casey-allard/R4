@@ -41,9 +41,10 @@ test('runSandboxedShell executes commands, streams stdout/stderr, and tracks cd 
     assert.equal(nestedLs.exitCode, 0);
     assert.ok(nestedLs.stdout.includes('hopf.ts'));
 
-    // Escaping sandbox via `cd /` clamps cwd back inside workspace
+    // Escaping sandbox via `cd /` is rejected by hardened workspace jail and keeps cwd inside workspace
     const escapeRes = await runSandboxedShell({ workspaceRoot: ws, command: 'cd / && echo escaped', relCwd: 'src' });
-    assert.equal(escapeRes.exitCode, 0);
+    assert.notEqual(escapeRes.exitCode, 0);
+    assert.equal(escapeRes.stdout.includes('escaped'), false);
     assert.equal(escapeRes.cwd, 'src');
 
     // Failing command preserves non-zero exit code & stderr
@@ -186,8 +187,18 @@ test('mini-Linux session persists exported env vars and aliases while isolating 
     });
     assert.equal(s3.stdout.trim(), 'VAL=');
 
-    // 4. Blocks attempts to dump host process environ
+    // 4. Blocks attempts to dump host process environ or sensitive system files
     assert.equal(isBlockedShellCommand('cat /proc/self/environ'), true);
+    assert.equal(isBlockedShellCommand('cat /etc/passwd'), true);
+
+    // 4b. Jailed cd rejects escaping outside workspace root
+    const jailRes = await runSandboxedShell({
+      workspaceRoot: ws,
+      command: 'cd /etc && pwd',
+      sessionId: 'tab-1',
+    });
+    assert.notEqual(jailRes.exitCode, 0);
+    assert.ok(jailRes.stderr.includes('restricted to workspace'));
 
     // 5. Real Linux runtime info probe
     const info = getMiniLinuxInfo(ws);
@@ -198,5 +209,69 @@ test('mini-Linux session persists exported env vars and aliases while isolating 
     fs.rmSync(ws, { recursive: true, force: true });
   }
 });
+
+test('PtySession runs real interactive bash PTY with persistent env, workspace jail, resize, and Ctrl+C SIGINT', async () => {
+  const { PtySession } = await import('./ptyTerminal');
+  const ws = createTempWorkspace();
+  let buf = '';
+  const waitForOutput = (needle: string, timeoutMs = 6000): Promise<void> =>
+    new Promise((resolve, reject) => {
+      if (buf.includes(needle)) {
+        resolve();
+        return;
+      }
+      const start = Date.now();
+      const iv = setInterval(() => {
+        if (buf.includes(needle)) {
+          clearInterval(iv);
+          resolve();
+        } else if (Date.now() - start > timeoutMs) {
+          clearInterval(iv);
+          reject(new Error(`Timed out waiting for ${JSON.stringify(needle)}; got:\n${buf}`));
+        }
+      }, 25);
+    });
+
+  const pty = new PtySession({
+    id: 'pty-test-1',
+    workspaceRoot: ws,
+    cols: 80,
+    rows: 24,
+    callbacks: {
+      onOutput: (chunk: string) => {
+        buf += chunk;
+      },
+      onExit: () => {},
+    },
+  });
+
+  try {
+    // Wait for initial shell prompt, then verify persistent env & Python REPL execution
+    pty.write('export PTY_CHECK=hopf_pty_ok && echo "VAR=$PTY_CHECK"\r');
+    await waitForOutput('VAR=hopf_pty_ok');
+
+    // Verify workspace jail inside interactive PTY
+    pty.write('cd /etc\r');
+    await waitForOutput('restricted to workspace');
+
+    // Verify resize succeeds cleanly without crashing PTY
+    pty.resize(110, 32);
+
+    // Verify real Ctrl+C (SIGINT) interrupts a sleeping command before chained echo runs
+    // (Use shell quote concatenation so PTY input echo differs from actual executed output)
+    pty.write('sleep 20 && echo "DID""_NOT_INTERRUPT"\r');
+    await new Promise((r) => setTimeout(r, 250));
+    pty.write('\x03');
+    await new Promise((r) => setTimeout(r, 200));
+    pty.write('echo AFTER_SIGINT_OK\r');
+    await waitForOutput('AFTER_SIGINT_OK');
+    assert.equal(buf.includes('DID_NOT_INTERRUPT'), false);
+  } finally {
+    pty.destroy();
+    await new Promise((r) => setTimeout(r, 100));
+    fs.rmSync(ws, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 
 

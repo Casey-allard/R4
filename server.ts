@@ -3,6 +3,7 @@ import express from 'express';
 import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -31,6 +32,7 @@ import {
   safeResolveWorkspacePath,
   spawnSandboxedShell,
 } from './server/terminalShell.ts';
+import { attachPtyWebSocketServer } from './server/ptyTerminal.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -1782,7 +1784,15 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  attachPtyWebSocketServer({
+    server: httpServer,
+    workspaceRoot: WORKSPACE_ROOT,
+    ensureWorkspaceSeeded,
+    isAllowedOrigin: isAllowedRequestOrigin,
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`[UOR-R4 Sovereign Studio] Listening on http://0.0.0.0:${PORT} (Linux workspace: ${WORKSPACE_ROOT})`);
   });
 }

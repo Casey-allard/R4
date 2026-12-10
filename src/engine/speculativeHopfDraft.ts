@@ -87,6 +87,21 @@ export class SpeculativeHopfDraftEngine {
   }
 
   /**
+   * Reset only the active token sequence / Hopf cursor for the next turn while preserving
+   * learned multi-order suffix & Hopf transition tables warm across turns in a session!
+   */
+  resetSequenceOnly(): void {
+    this.hopf.reset();
+    this.cl06Frame = 0;
+    this.radialShell = 0;
+    this.history.length = 0;
+  }
+
+  getLearnedEntryCount(): number {
+    return this.exactSuffixMap.size + this.hopfStateMap.size;
+  }
+
+  /**
    * Pre-seed a persistent workspace/file suffix trie (orders 1..4) that survives per-turn `reset()`.
    * Boosts D11 speculative acceptance rates on turn 1 when writing code, filenames, or JSON.
    */

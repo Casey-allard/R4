@@ -31,6 +31,8 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import { ChangedFilesReviewBar } from './ChangedFilesReviewBar';
+import { ComposerContextMeter } from './ComposerContextMeter';
 import { AgentTaskStep, DynamicAgentToolName } from '../engine/agentToolHarness';
 import {
   ChatMode,
@@ -169,6 +171,10 @@ interface CursorChatPanelProps {
   onExecuteWorkflow?: (workflow: DiscoveredSlashWorkflow, args: string) => void;
   onOpenDiffForFile?: (path: string) => void;
   onRunCommandInTerminal?: (command: string) => void;
+  modifiedPaths?: readonly string[];
+  onAcceptAllFiles?: () => void;
+  onRevertAllFiles?: () => void;
+  maxContextTokens?: number;
 }
 
 const STARTER_PROMPTS = [
@@ -638,6 +644,10 @@ export function CursorChatPanel({
   onExecuteWorkflow,
   onOpenDiffForFile,
   onRunCommandInTerminal,
+  modifiedPaths = [],
+  onAcceptAllFiles,
+  onRevertAllFiles,
+  maxContextTokens = 4096,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -1118,8 +1128,21 @@ export function CursorChatPanel({
                     ? `${activeTargetLabel} running locally in your browser with silent Linux sandbox execution and live 4D Hopf tracing.`
                     : harnessTarget.kind === 'browser-endpoint'
                       ? `Connected directly from your browser to ${activeTargetLabel} with live 4D Hopf tracing and local OpenTelemetry audit logs.`
-                      : '4D Hopf Local Agent running locally in your browser. Manage local models, output length, and endpoints in Settings.'}
+                      : '4D Hopf Local runs workspace tools, real Linux commands, artifacts, and Hopf/Clifford math locally at 0 floats. Load or upload a .uor-r4 model for open-ended coding & chat.'}
                 </p>
+                {harnessTarget.kind === 'hopf-local' && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      data-testid="empty-load-model-btn"
+                      onClick={onOpenModels}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#293B5C] bg-[#111A2B] px-3 py-1.5 text-[11.5px] font-medium text-[#93B8FF] transition-colors hover:border-[#4F8BFF] hover:bg-[#17243D] hover:text-white"
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5" />
+                      <span>Load or Upload .uor-r4 Model</span>
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className={`grid gap-2 ${isCenter ? 'sm:grid-cols-3' : 'grid-cols-1'}`}>
@@ -1586,9 +1609,41 @@ export function CursorChatPanel({
                                 </div>
                               </div>
                               {isOpen && (
-                                <pre className="max-h-44 overflow-auto border-t border-[#1C202B] bg-[#090B0F] p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#C5CBD6]">
-                                  {tc.output}
-                                </pre>
+                                <div className="max-h-52 overflow-auto border-t border-[#1C202B] bg-[#090B0F] p-3 font-mono text-[11px] leading-relaxed">
+                                  {tc.name === 'workspace_replace' &&
+                                  typeof tc.args.old_text === 'string' &&
+                                  typeof tc.args.new_text === 'string' ? (
+                                    <div className="space-y-2">
+                                      <div className="overflow-x-auto rounded border border-[#1E2330] bg-[#0C0F16]">
+                                        {String(tc.args.old_text)
+                                          .split('\n')
+                                          .slice(0, 12)
+                                          .map((line, li) => (
+                                            <div
+                                              key={`del-${li}`}
+                                              className="bg-[#261419]/80 px-2 py-0.5 whitespace-pre text-[#FCA5A5]"
+                                            >
+                                              - {line}
+                                            </div>
+                                          ))}
+                                        {String(tc.args.new_text)
+                                          .split('\n')
+                                          .slice(0, 12)
+                                          .map((line, li) => (
+                                            <div
+                                              key={`add-${li}`}
+                                              className="bg-[#12261C]/80 px-2 py-0.5 whitespace-pre text-[#86EFAC]"
+                                            >
+                                              + {line}
+                                            </div>
+                                          ))}
+                                      </div>
+                                      <div className="text-[10.5px] text-[#8E96A8]">{tc.output}</div>
+                                    </div>
+                                  ) : (
+                                    <pre className="whitespace-pre-wrap text-[#C5CBD6]">{tc.output}</pre>
+                                  )}
+                                </div>
                               )}
                             </div>
                           );
@@ -2074,6 +2129,16 @@ export function CursorChatPanel({
             </div>
           )}
 
+          {/* Antigravity Sticky Multi-File Review Bar */}
+          {modifiedPaths.length > 0 && onOpenDiffForFile && onAcceptAllFiles && onRevertAllFiles && (
+            <ChangedFilesReviewBar
+              modifiedPaths={modifiedPaths}
+              onReviewFile={onOpenDiffForFile}
+              onAcceptAll={onAcceptAllFiles}
+              onRevertAll={onRevertAllFiles}
+            />
+          )}
+
           {/* Composer Input Card (supports drag-and-drop local files) */}
           <form
             onSubmit={handleSubmit}
@@ -2258,25 +2323,44 @@ export function CursorChatPanel({
                 )}
               </div>
 
-              {isGenerating ? (
-                <button
-                  type="button"
-                  onClick={onStopGenerating}
-                  aria-label="Stop generation"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#341B20] text-[#FCA5A5] transition-colors hover:bg-[#49232A]"
-                >
-                  <Square className="h-3 w-3 fill-current" />
-                </button>
-              ) : (
-                <button
-                  type="submit"
-                  disabled={!input.trim()}
-                  aria-label="Send message"
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#4F8BFF] text-white transition-colors hover:bg-[#3B7AF5] disabled:bg-[#1F2432] disabled:text-[#555D6E]"
-                >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                </button>
-              )}
+              <div className="flex shrink-0 items-center gap-1.5">
+                <ComposerContextMeter
+                  estimatedTokens={Math.round(
+                    messages.reduce((sum, m) => sum + Math.ceil((m.content?.length ?? 0) / 3.8) + 8, 0) +
+                      attachedPaths.reduce((sum, p) => {
+                        const f = files.find((item) => item.path === p);
+                        return sum + (f ? Math.ceil(f.content.length / 4) : 0);
+                      }, 0)
+                  )}
+                  maxContextTokens={maxContextTokens}
+                  cachedKvTokens={
+                    [...messages].reverse().find((m) => m.role === 'assistant')?.kvCachedTokens ?? 0
+                  }
+                  messageCount={messages.length}
+                  isGenerating={isGenerating}
+                  onCompact={() => onExecuteSlashCommand('compact', '')}
+                />
+
+                {isGenerating ? (
+                  <button
+                    type="button"
+                    onClick={onStopGenerating}
+                    aria-label="Stop generation"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#341B20] text-[#FCA5A5] transition-colors hover:bg-[#49232A]"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    disabled={!input.trim()}
+                    aria-label="Send message"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-[#4F8BFF] text-white transition-colors hover:bg-[#3B7AF5] disabled:bg-[#1F2432] disabled:text-[#555D6E]"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
           </form>
         </div>

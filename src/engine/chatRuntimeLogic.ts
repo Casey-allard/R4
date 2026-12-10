@@ -460,13 +460,64 @@ export function isPrematureAckOnly(
 const ARTIFACT_REQUEST_RE = /\b(walkthrough|artifact)\b/i;
 const CREATE_VERB_RE = /\b(write|create|generate|make|draft|publish|save|produce|build)\b/i;
 const CHECKLIST_REQUEST_RE = /\b(checklist|task\s*plan)\b/i;
+const WORKSPACE_LIST_REQUEST_RE =
+  /\b(list|show|enumerate|display)\s+(?:all\s+|the\s+)?(?:workspace\s+|linux\s+workspace\s+|project\s+)?files?\b|\blist\s+(?:the\s+)?(?:linux\s+)?workspace\b/i;
+const SHELL_COMMAND_REQUEST_RE =
+  /\b(?:run|execute)\s+`?(?:uname|ls|pwd|whoami|node|npm|npx|python3?|git|curl|wget|cat|wc|df|du|env|ps|echo|date|id|head|tail|find|grep|rg)\b|\buname\s+-[a-z]+\b/i;
 const UNFINISHED_NARRATION_TAIL_RE =
-  /(?:the user wants|next,?\s*i (?:will|need to|should|can)|let me (?:now )?(?:write|create|build|call|draft)|i will now|now i will|now let's)\b[^\n]{0,140}\.?$/i;
+  /(?:the user wants|next,?\s*i (?:will|need to|should|can)|let me (?:now )?(?:write|create|build|call|draft|list|run)|i will now|now i will|now let's)\b[^\n]{0,140}\.?$/i;
+
+export interface ExecutedToolLogLike {
+  readonly name: string;
+  readonly ok: boolean;
+  readonly output?: string;
+  readonly args?: Record<string, unknown>;
+}
+
+function hasWorkspaceListResult(logs: readonly ExecutedToolLogLike[]): boolean {
+  return logs.some((l) => {
+    if (!l.ok) return false;
+    if (l.name === 'workspace_list') return true;
+    if (l.name === 'linux_exec') {
+      const cmd = String(l.args?.command ?? '');
+      return /\b(?:ls|find|tree)\b/i.test(cmd);
+    }
+    return false;
+  });
+}
+
+function hasLinuxExecResult(logs: readonly ExecutedToolLogLike[]): boolean {
+  return logs.some((l) => l.ok && l.name === 'linux_exec');
+}
+
+function areAllRequestedMultiStepsComplete(params: {
+  readonly userPrompt: string;
+  readonly executedLogs: readonly ExecutedToolLogLike[];
+  readonly publishedArtifactCount: number;
+  readonly taskStepCount: number;
+}): boolean {
+  const { userPrompt, executedLogs, publishedArtifactCount, taskStepCount } = params;
+  if (executedLogs.length === 0 || !executedLogs.some((l) => l.ok)) return false;
+
+  const wantsArtifact = ARTIFACT_REQUEST_RE.test(userPrompt) && CREATE_VERB_RE.test(userPrompt);
+  const wantsChecklist =
+    CHECKLIST_REQUEST_RE.test(userPrompt) && /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt);
+  const wantsList = WORKSPACE_LIST_REQUEST_RE.test(userPrompt);
+  const wantsShell = SHELL_COMMAND_REQUEST_RE.test(userPrompt);
+
+  if (wantsArtifact && publishedArtifactCount === 0) return false;
+  if (wantsChecklist && taskStepCount === 0) return false;
+  if (wantsList && !hasWorkspaceListResult(executedLogs)) return false;
+  if (wantsShell && !hasLinuxExecResult(executedLogs)) return false;
+
+  return wantsArtifact || wantsChecklist || wantsList || wantsShell;
+}
 
 /**
  * Builds the round-N follow-up prompt right after executing agent tools so small local
- * models immediately execute the next requested step (e.g., `artifact_write` after
- * `workspace_grep`) instead of stopping after summarizing the first tool's output.
+ * models immediately execute the next requested step (e.g., `workspace_list` after
+ * `linux_exec`, or `artifact_write` after `workspace_grep`) instead of stopping early
+ * or truncating the final answer.
  */
 export function buildPostToolFollowupPrompt(params: {
   readonly userPrompt: string;
@@ -475,6 +526,9 @@ export function buildPostToolFollowupPrompt(params: {
   readonly enabledArtifactWrite: boolean;
   readonly taskStepCount: number;
   readonly enabledTaskPlan: boolean;
+  readonly executedLogs?: readonly ExecutedToolLogLike[];
+  readonly enabledWorkspaceList?: boolean;
+  readonly enabledLinuxExec?: boolean;
 }): string {
   const {
     userPrompt,
@@ -483,6 +537,9 @@ export function buildPostToolFollowupPrompt(params: {
     enabledArtifactWrite,
     taskStepCount,
     enabledTaskPlan,
+    executedLogs = [],
+    enabledWorkspaceList = true,
+    enabledLinuxExec = true,
   } = params;
 
   const hasUsableToolResult =
@@ -495,6 +552,24 @@ export function buildPostToolFollowupPrompt(params: {
 
   if (taskStepCount > 0 && CHECKLIST_REQUEST_RE.test(userPrompt)) {
     return `${toolResponsesText}\nThe optimization checklist is now published. Give a concise 2-3 sentence summary of the checklist without calling any more tools.`;
+  }
+
+  if (
+    hasUsableToolResult &&
+    enabledWorkspaceList &&
+    WORKSPACE_LIST_REQUEST_RE.test(userPrompt) &&
+    !hasWorkspaceListResult(executedLogs)
+  ) {
+    return `${toolResponsesText}\nNow complete the remaining step by listing the workspace files. Output ONLY:\n<tool_call>\n{"name": "workspace_list", "arguments": {}}\n</tool_call>`;
+  }
+
+  if (
+    hasUsableToolResult &&
+    enabledLinuxExec &&
+    SHELL_COMMAND_REQUEST_RE.test(userPrompt) &&
+    !hasLinuxExecResult(executedLogs)
+  ) {
+    return `${toolResponsesText}\nNow run the requested Linux shell command using linux_exec. Output ONLY:\n<tool_call>\n{"name": "linux_exec", "arguments": {"command": "..."}}\n</tool_call>`;
   }
 
   if (
@@ -521,7 +596,18 @@ export function buildPostToolFollowupPrompt(params: {
     return `${toolResponsesText}\nThat file does not exist. Call workspace_list if you need exact paths, or reply concisely without guessing filenames.`;
   }
 
-  return `${toolResponsesText}\nIf the user's request still needs another tool (such as workspace_read, artifact_write, or task_plan), call it now; otherwise give a concise, direct final answer.`;
+  if (
+    areAllRequestedMultiStepsComplete({
+      userPrompt,
+      executedLogs,
+      publishedArtifactCount,
+      taskStepCount,
+    })
+  ) {
+    return `${toolResponsesText}\nAll requested tool steps are complete. Give a clear, complete final answer covering every tool output above (include exact command output and file names). Do not call more tools and do not truncate with "...".`;
+  }
+
+  return `${toolResponsesText}\nIf the user's request still needs another tool (such as workspace_list, workspace_read, linux_exec, artifact_write, or task_plan), call it now; otherwise give a complete final answer covering the tool output above without truncating with "...".`;
 }
 
 function splitPathTokens(p: string): {
@@ -652,8 +738,9 @@ export function resolveWorkspaceFilePath(
 }
 
 /**
- * Detects an obviously cut-off fragment left behind when the repetition-loop guard aborts
- * mid-sentence or mid-identifier (e.g. ``The file `src/engine/30``).
+ * Detects an obviously cut-off fragment left behind when the repetition-loop guard or a small
+ * local model stops mid-sentence, mid-identifier, or with a truncated ellipsis stub
+ * (e.g. ``The file `src/engine/30`` or `The Linux version is: 4.19.0-...`).
  */
 export function isTruncatedLoopFragment(text: string): boolean {
   const t = text.trim();
@@ -664,27 +751,101 @@ export function isTruncatedLoopFragment(text: string): boolean {
   if (backtickCount % 2 === 1) return true;
   // Unclosed markdown link/image tail, e.g. `[![Walkthrough](walkthrough.` or `[Walkthrough](`
   if (/\[[^\]]*\]\([^)\n]*$/.test(t) || /\[!?\[?[^\]\n]{1,40}$/.test(t)) return true;
-  if (/[\/_(-]$/.test(t)) return true;
+  // Truncated ellipsis stub such as `The Linux version is: 4.19.0-...` or trailing `...` on a short reply
+  if (/(?:[-_./:\\]\s*(?:\.\.\.|…)|(?:\.\.\.|…))\s*$/.test(t) && t.length < 120) return true;
+  if (/[\/_(:-]$/.test(t)) return true;
   if (t.length < 48 && !/[.!?)"'\]]$/.test(t)) return true;
   return false;
 }
 
 /**
- * When a multi-step local `.uor-r4` turn has ALREADY gathered workspace context and the
- * grammar has narrowed the next round strictly to `artifact_write` or `task_plan`, returns
- * the exact `<tool_call>` assistant prefix to prefill so small 1.5B models always emit a
- * genuine tool call instead of hallucinating `"The walkthrough has been published"`.
+ * Formats a clean, factual Markdown summary directly from real executed tool outputs when a
+ * small local model still returns an empty or truncated stub after recovery.
+ */
+export function buildDeterministicToolFallbackSummary(params: {
+  readonly executedLogs: readonly ExecutedToolLogLike[];
+  readonly publishedArtifactNames: readonly string[];
+  readonly taskSteps?: readonly { readonly title: string }[];
+}): string {
+  const { executedLogs, publishedArtifactNames, taskSteps } = params;
+  if (publishedArtifactNames.length > 0) {
+    return `Published ${publishedArtifactNames.map((n) => `**${n}**`).join(', ')} based on the workspace search above.`;
+  }
+  if (taskSteps && taskSteps.length > 0) {
+    return `Created a ${taskSteps.length}-step checklist above:\n${taskSteps.map((s, idx) => `${idx + 1}. ${s.title}`).join('\n')}`;
+  }
+  const okLogs = executedLogs.filter((l) => l.ok && (l.output ?? '').trim().length > 0);
+  if (okLogs.length === 0) {
+    return executedLogs.length > 0
+      ? `Completed ${executedLogs.filter((l) => l.ok).length}/${executedLogs.length} tool step${executedLogs.length === 1 ? '' : 's'} — expand the tool card${executedLogs.length === 1 ? '' : 's'} above for full output.`
+      : '';
+  }
+
+  const sections: string[] = [];
+  for (const log of okLogs) {
+    const out = (log.output ?? '').trim();
+    if (log.name === 'linux_exec') {
+      const cmd = String(log.args?.command ?? '').trim();
+      const firstLines = out.split('\n').slice(0, 8).join('\n');
+      sections.push(cmd ? `**\`${cmd}\`:**\n\`\`\`\n${firstLines}\n\`\`\`` : `\`\`\`\n${firstLines}\n\`\`\``);
+    } else if (log.name === 'workspace_list') {
+      const fileLines = out
+        .split('\n')
+        .map((line) => line.trim())
+        .filter(Boolean)
+        .slice(0, 20);
+      sections.push(`**Workspace files (${fileLines.length}):**\n${fileLines.map((l) => `- \`${l}\``).join('\n')}`);
+    } else if (log.name === 'workspace_read') {
+      const path = String(log.args?.path ?? 'file').trim();
+      sections.push(`Read **\`${path}\`** (${out.split('\n').length} lines).`);
+    } else if (log.name === 'workspace_grep') {
+      const q = String(log.args?.query ?? '').trim();
+      const hits = out.split('\n').filter(Boolean).slice(0, 6);
+      sections.push(`**Search results for \`${q}\`:**\n${hits.map((h) => `- ${h}`).join('\n')}`);
+    } else {
+      sections.push(`**${log.name}:** ${out.slice(0, 260)}`);
+    }
+  }
+  return sections.join('\n\n');
+}
+
+/**
+ * When a multi-step local `.uor-r4` turn has ALREADY executed step 1 and the grammar has
+ * narrowed the next round strictly to a required follow-up tool (`workspace_list`,
+ * `linux_exec`, `artifact_write`, or `task_plan`), returns the exact `<tool_call>` assistant
+ * prefix to prefill so small 1.5B models always emit a genuine tool call instead of stopping
+ * early or hallucinating a summary.
  */
 export function resolveMandatoryToolPrefix(params: {
   readonly roundAllowedTools: readonly string[];
   readonly userPrompt: string;
-  readonly executedLogs: readonly { readonly name: string; readonly ok: boolean; readonly output?: string }[];
+  readonly executedLogs: readonly ExecutedToolLogLike[];
   readonly publishedArtifactCount: number;
   readonly taskStepCount: number;
 }): string | undefined {
   const { roundAllowedTools, userPrompt, executedLogs, publishedArtifactCount, taskStepCount } =
     params;
   if (roundAllowedTools.length !== 1) return undefined;
+
+  const onlyTool = roundAllowedTools[0];
+  const hasAnyOkTool = executedLogs.some((l) => l.ok);
+  if (!hasAnyOkTool) return undefined;
+
+  if (
+    onlyTool === 'workspace_list' &&
+    WORKSPACE_LIST_REQUEST_RE.test(userPrompt) &&
+    !hasWorkspaceListResult(executedLogs)
+  ) {
+    return `<tool_call>\n{"name": "workspace_list", "arguments": {`;
+  }
+
+  if (
+    onlyTool === 'linux_exec' &&
+    SHELL_COMMAND_REQUEST_RE.test(userPrompt) &&
+    !hasLinuxExecResult(executedLogs)
+  ) {
+    return `<tool_call>\n{"name": "linux_exec", "arguments": {"command": "`;
+  }
 
   const hasUsableContext = executedLogs.some(
     (l) =>
@@ -694,7 +855,6 @@ export function resolveMandatoryToolPrefix(params: {
   );
   if (!hasUsableContext) return undefined;
 
-  const onlyTool = roundAllowedTools[0];
   if (onlyTool === 'artifact_write' && publishedArtifactCount === 0) {
     const isPlan = /\bimplementation\s+plan\b/i.test(userPrompt);
     const fileName = isPlan ? 'implementation_plan.md' : 'walkthrough.md';
@@ -769,13 +929,14 @@ export function resolveWorkspaceReadRedirect(params: {
 
 /**
  * Narrows the grammar-allowed tool list for each round of a local multi-step agent turn so
- * small models cannot get trapped retrying failing tools (e.g. repeated `workspace_read` on
- * nonexistent paths) after they already have the search results needed for the next step.
+ * small models execute every requested step (e.g. `linux_exec` + `workspace_list`,
+ * `workspace_grep` + `artifact_write`, `workspace_read` + `task_plan`) and then stop offering
+ * tools once all requested steps are complete so synthesis stays clean.
  */
 export function resolveRoundAllowedToolNames(params: {
   readonly allAllowedToolNames: readonly string[];
   readonly userPrompt: string;
-  readonly executedLogs: readonly { readonly name: string; readonly ok: boolean; readonly output?: string }[];
+  readonly executedLogs: readonly ExecutedToolLogLike[];
   readonly publishedArtifactCount: number;
   readonly taskStepCount?: number;
   readonly blockedToolNames?: ReadonlySet<string>;
@@ -794,9 +955,18 @@ export function resolveRoundAllowedToolNames(params: {
     ARTIFACT_REQUEST_RE.test(userPrompt) && CREATE_VERB_RE.test(userPrompt);
   const wantsChecklist =
     CHECKLIST_REQUEST_RE.test(userPrompt) && /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt);
+  const wantsList = WORKSPACE_LIST_REQUEST_RE.test(userPrompt);
+  const wantsShell = SHELL_COMMAND_REQUEST_RE.test(userPrompt);
 
-  // Requested artifact or task checklist already published -> stop offering tools so the model summarizes cleanly
-  if ((wantsArtifact && publishedArtifactCount > 0) || (wantsChecklist && taskStepCount > 0)) {
+  // All explicitly requested multi-step tools already succeeded -> stop offering tools so the model summarizes cleanly
+  if (
+    areAllRequestedMultiStepsComplete({
+      userPrompt,
+      executedLogs,
+      publishedArtifactCount,
+      taskStepCount,
+    })
+  ) {
     return [];
   }
 
@@ -810,6 +980,26 @@ export function resolveRoundAllowedToolNames(params: {
   const available = allAllowedToolNames.filter(
     (name) => !blockedToolNames?.has(name) && (failCounts.get(name) ?? 0) < 2
   );
+
+  // After a shell command succeeds on a "run X and list files" prompt, focus strictly on `workspace_list`
+  if (
+    wantsList &&
+    !hasWorkspaceListResult(executedLogs) &&
+    executedLogs.some((l) => l.ok) &&
+    available.includes('workspace_list')
+  ) {
+    return ['workspace_list'];
+  }
+
+  // After listing files on a "run X and list files" prompt, focus strictly on `linux_exec`
+  if (
+    wantsShell &&
+    !hasLinuxExecResult(executedLogs) &&
+    executedLogs.some((l) => l.ok) &&
+    available.includes('linux_exec')
+  ) {
+    return ['linux_exec'];
+  }
 
   const hasUsableContext = executedLogs.some(
     (l) =>
@@ -844,8 +1034,8 @@ export function resolveRoundAllowedToolNames(params: {
 
 /**
  * Detects when a small local model stops after tool round 1 with an unfinished narration line
- * (e.g. `The user wants a walkthrough artifact for "Hopf".`) without actually calling the
- * requested `artifact_write` tool or completing the answer.
+ * or before completing a second explicitly requested tool step (e.g., `workspace_list` after
+ * `linux_exec`, or `artifact_write` after `workspace_grep`).
  */
 export function detectUnfinishedMultiStepReply(params: {
   readonly replyText: string;
@@ -853,6 +1043,11 @@ export function detectUnfinishedMultiStepReply(params: {
   readonly toolCallCount: number;
   readonly publishedArtifactCount: number;
   readonly enabledArtifactWrite: boolean;
+  readonly executedLogs?: readonly ExecutedToolLogLike[];
+  readonly enabledWorkspaceList?: boolean;
+  readonly enabledLinuxExec?: boolean;
+  readonly taskStepCount?: number;
+  readonly enabledTaskPlan?: boolean;
 }): string | null {
   const {
     replyText,
@@ -860,10 +1055,31 @@ export function detectUnfinishedMultiStepReply(params: {
     toolCallCount,
     publishedArtifactCount,
     enabledArtifactWrite,
+    executedLogs = [],
+    enabledWorkspaceList = true,
+    enabledLinuxExec = true,
+    taskStepCount = 0,
+    enabledTaskPlan = true,
   } = params;
 
   if (toolCallCount === 0) return null;
   const trimmed = replyText.trim();
+
+  if (
+    enabledWorkspaceList &&
+    WORKSPACE_LIST_REQUEST_RE.test(userPrompt) &&
+    !hasWorkspaceListResult(executedLogs)
+  ) {
+    return 'You still need to list the workspace files. Output ONLY:\n<tool_call>\n{"name": "workspace_list", "arguments": {}}\n</tool_call>';
+  }
+
+  if (
+    enabledLinuxExec &&
+    SHELL_COMMAND_REQUEST_RE.test(userPrompt) &&
+    !hasLinuxExecResult(executedLogs)
+  ) {
+    return 'You still need to run the requested Linux command. Output ONLY:\n<tool_call>\n{"name": "linux_exec", "arguments": {"command": "..."}}\n</tool_call>';
+  }
 
   if (
     enabledArtifactWrite &&
@@ -872,6 +1088,15 @@ export function detectUnfinishedMultiStepReply(params: {
     CREATE_VERB_RE.test(userPrompt)
   ) {
     return 'Now publish the requested walkthrough artifact using the workspace results above. Output ONLY:\n<tool_call>\n{"name": "artifact_write", "arguments": {"name": "walkthrough.md", "title": "Walkthrough", "content": "# Walkthrough\\n..."}}\n</tool_call>';
+  }
+
+  if (
+    enabledTaskPlan &&
+    taskStepCount === 0 &&
+    CHECKLIST_REQUEST_RE.test(userPrompt) &&
+    /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt)
+  ) {
+    return 'Now publish the requested checklist using task_plan. Output ONLY:\n<tool_call>\n{"name": "task_plan", "arguments": {"steps": [{"title": "Step 1", "status": "pending"}]}}\n</tool_call>';
   }
 
   if (trimmed.length > 0 && UNFINISHED_NARRATION_TAIL_RE.test(trimmed)) {
@@ -990,7 +1215,7 @@ export function buildAvailableChatModels(params: {
 
 // --- Slash Commands, Inline @file Mentions & Markdown Export ---
 
-export type SlashCommandName = 'plan' | 'run' | 'files' | 'clear' | 'export';
+export type SlashCommandName = 'plan' | 'run' | 'files' | 'compact' | 'clear' | 'export';
 
 export interface SlashCommandDef {
   readonly command: `/${SlashCommandName}`;
@@ -1020,6 +1245,13 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     name: 'files',
     description: 'List and inspect all files in the workspace',
     usage: '/files',
+    takesArg: false,
+  },
+  {
+    command: '/compact',
+    name: 'compact',
+    description: 'Compact older conversation turns to save context window & KV cache',
+    usage: '/compact',
     takesArg: false,
   },
   {

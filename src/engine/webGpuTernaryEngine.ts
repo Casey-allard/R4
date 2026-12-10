@@ -10,6 +10,7 @@
  */
 
 import type { ConvertedModelConfig, ConvertedUorR4Checkpoint } from './convertedUorR4Model';
+import { packFloat32ScalesToFp16U32 } from './incrementalDecoder';
 import { TernaryBitPlaneMatrix } from './ternaryBitPlaneKernel';
 
 // WebGPU uses full 6-bit signed Z/256Z activation planes ({-63..+63}, 7 u32s/block)
@@ -19,7 +20,7 @@ const GPU_ACT_PLANES_STRIDE = 7;
 // Maximum tokens verified simultaneously with logits in ONE single-weight-load GPU pass (1 anchor + up to 7 D11 draft tokens)
 export const MAX_SPEC_BATCH = 8;
 // Maximum prompt tokens prefilled simultaneously in ONE single-weight-load GPU pass (no LM head)
-export const MAX_PREFILL_BATCH = 16;
+export const MAX_PREFILL_BATCH = 32;
 // Compact GPU-reduced Top-K candidate count per token (512 bytes readback instead of 1+ MB full logits!)
 export const GPU_TOPK_K = 64;
 const GPU_TOPK_CHUNKS = 64;
@@ -242,7 +243,7 @@ struct MatVecParams {
 
 @group(0) @binding(0) var<uniform> params: MatVecParams;
 @group(0) @binding(1) var<storage, read> wBits: array<u32>;
-@group(0) @binding(2) var<storage, read> wScales: array<f32>;
+@group(0) @binding(2) var<storage, read> wScales: array<u32>; // FP16 packed pairs (2x bandwidth & VRAM savings)
 @group(0) @binding(3) var<storage, read> xPlanes: array<u32>;
 @group(0) @binding(4) var<storage, read> xScales: array<f32>;
 @group(0) @binding(5) var<storage, read> biasVec: array<f32>;
@@ -326,7 +327,10 @@ fn main(
         p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
         let blockDot = p0 + (p1 << 1u) + (p2 << 2u);
-        acc = acc + f32(blockDot) * (wScales[rowBlockBase + b] * xScales[b]);
+        let wsIdx = rowBlockBase + b;
+        let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
+        let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
+        acc = acc + f32(blockDot) * (wScale * xScales[b]);
       }
     } else {
       for (var b: u32 = lane; b < blocks; b = b + 16u) {
@@ -348,7 +352,10 @@ fn main(
         both = wm0 & xPlanes[xOff + 6u];
         p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
-        acc = acc + f32(p0) * (wScales[rowBlockBase + b] * xScales[b]);
+        let wsIdx = rowBlockBase + b;
+        let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
+        let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
+        acc = acc + f32(p0) * (wScale * xScales[b]);
       }
     }
   }
@@ -659,8 +666,8 @@ struct StepParams {
 @group(0) @binding(4) var<storage, read> vCache: array<u32>;
 @group(0) @binding(5) var<storage, read_write> attnOut: array<f32>;
 
-// Reuse scores in-place for attention weights -> supports up to 3,072 cached tokens within 16 KB shared memory
-var<workgroup> scores: array<f32, 3072>;
+// 2-Pass Tiled Online Tsallis-256 FlashDecoding (only 512 bytes shared memory -> unlimited context length!)
+var<workgroup> tileWeights: array<f32, 64>;
 var<workgroup> reduceBuf: array<f32, 64>;
 
 @compute @workgroup_size(64)
@@ -673,7 +680,7 @@ fn main(
   let seqLen = step.seqLen;
   let win = cfg.slidingWindow;
   let startPos = select(0u, seqLen - win, win > 0u && seqLen > win);
-  let spanLen = min(seqLen - startPos, 3072u);
+  let spanLen = seqLen - startPos;
   let headDim = cfg.headDim;
   let halfDim = headDim >> 1u;
   let halfKvDim = cfg.numKvHeads * halfDim;
@@ -682,7 +689,7 @@ fn main(
   let qOff = h * headDim;
   let kvHeadPairOff = kvHead * halfDim;
 
-  // 1. Compute Q . K scores across active window positions (unpacking paired FP16 keys)
+  // Pass 1: Streaming max Q . K across full active window (0 scores[] shared-memory wall)
   var localMax: f32 = -1e30;
   var t = tid;
   while (t < spanLen) {
@@ -693,14 +700,12 @@ fn main(
       dot = dot + qBuf[qOff + i] * kp.x + qBuf[qOff + i + halfDim] * kp.y;
     }
     let sc = dot * cfg.attnScale;
-    scores[t] = sc;
     if (sc > localMax) { localMax = sc; }
     t = t + 64u;
   }
   reduceBuf[tid] = localMax;
   workgroupBarrier();
 
-  // Parallel max reduction
   var stride: u32 = 32u;
   while (stride > 0u) {
     if (tid < stride) {
@@ -711,36 +716,84 @@ fn main(
   }
   let maxScore = reduceBuf[0];
 
-  // 2. Compact-Support Tsallis-256 Algebraic Attention (0 exp(), 0 Softmax, no Q15 sink underflow!)
+  // Pass 2: 64-position Tiled Compact-Support Tsallis-256 Weight + Sparse FP16 V Aggregation
+  // Register accumulators cover up to headDim = 512 (halfDim <= 256) with zero shared-memory spill
+  let i0 = tid;
+  let i1 = tid + 64u;
+  let i2 = tid + 128u;
+  let i3 = tid + 192u;
+  var acc0_0: f32 = 0.0; var acc1_0: f32 = 0.0;
+  var acc0_1: f32 = 0.0; var acc1_1: f32 = 0.0;
+  var acc0_2: f32 = 0.0; var acc1_2: f32 = 0.0;
+  var acc0_3: f32 = 0.0; var acc1_3: f32 = 0.0;
   var localSum: f32 = 0.0;
-  t = tid;
-  while (t < spanLen) {
-    let d = scores[t] - maxScore;
+
+  var tileBase: u32 = 0u;
+  while (tileBase < spanLen) {
+    let posInSpan = tileBase + tid;
     var w: f32 = 0.0;
-    if (step.useSparsemax != 0u) {
-      if (d > -16.0) {
-        var u = clamp(1.0 + d * 0.00390625, 0.0, 1.0);
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        w = u;
+    if (posInSpan < spanLen) {
+      let kPairOff = (startPos + posInSpan) * halfKvDim + kvHeadPairOff;
+      var dot: f32 = 0.0;
+      for (var i: u32 = 0u; i < halfDim; i = i + 1u) {
+        let kp = unpack2x16float(kCache[kPairOff + i]);
+        dot = dot + qBuf[qOff + i] * kp.x + qBuf[qOff + i + halfDim] * kp.y;
       }
-    } else {
-      w = exp(d);
+      let d = dot * cfg.attnScale - maxScore;
+      if (step.useSparsemax != 0u) {
+        if (d > -16.0) {
+          var u = clamp(1.0 + d * 0.00390625, 0.0, 1.0);
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          w = u;
+        }
+      } else {
+        w = exp(d);
+      }
+      localSum = localSum + w;
     }
-    scores[t] = w;
-    localSum = localSum + w;
-    t = t + 64u;
+    tileWeights[tid] = w;
+    workgroupBarrier();
+
+    let tileLen = min(64u, spanLen - tileBase);
+    for (var s: u32 = 0u; s < tileLen; s = s + 1u) {
+      let wt = tileWeights[s];
+      if (wt > 0.0) {
+        let vBase = (startPos + tileBase + s) * halfKvDim + kvHeadPairOff;
+        if (i0 < halfDim) {
+          let vp = unpack2x16float(vCache[vBase + i0]);
+          acc0_0 = acc0_0 + wt * vp.x;
+          acc1_0 = acc1_0 + wt * vp.y;
+        }
+        if (i1 < halfDim) {
+          let vp = unpack2x16float(vCache[vBase + i1]);
+          acc0_1 = acc0_1 + wt * vp.x;
+          acc1_1 = acc1_1 + wt * vp.y;
+        }
+        if (i2 < halfDim) {
+          let vp = unpack2x16float(vCache[vBase + i2]);
+          acc0_2 = acc0_2 + wt * vp.x;
+          acc1_2 = acc1_2 + wt * vp.y;
+        }
+        if (i3 < halfDim) {
+          let vp = unpack2x16float(vCache[vBase + i3]);
+          acc0_3 = acc0_3 + wt * vp.x;
+          acc1_3 = acc1_3 + wt * vp.y;
+        }
+      }
+    }
+    workgroupBarrier();
+    tileBase = tileBase + 64u;
   }
+
   reduceBuf[tid] = localSum;
   workgroupBarrier();
-
-  // Parallel sum reduction
   stride = 32u;
   while (stride > 0u) {
     if (tid < stride) {
@@ -752,23 +805,21 @@ fn main(
   let sumW = reduceBuf[0];
   let invSum = select(0.0, 1.0 / sumW, sumW > 0.0);
 
-  // 3. Sparse FP16 V aggregation (skips exact zeros produced by Tsallis-16 cutoff)
-  var i = tid;
-  while (i < halfDim) {
-    var acc0: f32 = 0.0;
-    var acc1: f32 = 0.0;
-    for (var s: u32 = 0u; s < spanLen; s = s + 1u) {
-      let wt = scores[s];
-      if (wt > 0.0) {
-        let nw = wt * invSum;
-        let vp = unpack2x16float(vCache[(startPos + s) * halfKvDim + kvHeadPairOff + i]);
-        acc0 = acc0 + nw * vp.x;
-        acc1 = acc1 + nw * vp.y;
-      }
-    }
-    attnOut[qOff + i] = acc0;
-    attnOut[qOff + i + halfDim] = acc1;
-    i = i + 64u;
+  if (i0 < halfDim) {
+    attnOut[qOff + i0] = acc0_0 * invSum;
+    attnOut[qOff + i0 + halfDim] = acc1_0 * invSum;
+  }
+  if (i1 < halfDim) {
+    attnOut[qOff + i1] = acc0_1 * invSum;
+    attnOut[qOff + i1 + halfDim] = acc1_1 * invSum;
+  }
+  if (i2 < halfDim) {
+    attnOut[qOff + i2] = acc0_2 * invSum;
+    attnOut[qOff + i2 + halfDim] = acc1_2 * invSum;
+  }
+  if (i3 < halfDim) {
+    attnOut[qOff + i3] = acc0_3 * invSum;
+    attnOut[qOff + i3 + halfDim] = acc1_3 * invSum;
   }
 }
 `;
@@ -909,7 +960,7 @@ struct MoeMatVecParams {
 
 @group(0) @binding(0) var<uniform> params: MoeMatVecParams;
 @group(0) @binding(1) var<storage, read> wBits: array<u32>;
-@group(0) @binding(2) var<storage, read> wScales: array<f32>;
+@group(0) @binding(2) var<storage, read> wScales: array<u32>; // FP16 packed pairs
 @group(0) @binding(3) var<storage, read> xPlanes: array<u32>;
 @group(0) @binding(4) var<storage, read> xScales: array<f32>;
 @group(0) @binding(5) var<storage, read> topKIdx: array<u32>;
@@ -983,7 +1034,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       p2 = p2 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
       let blockDot = p0 + (p1 << 1u) + (p2 << 2u);
-      acc = acc + f32(blockDot) * (wScales[rowBlockBase + b] * xScales[b]);
+      let wsIdx = rowBlockBase + b;
+      let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
+      let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
+      acc = acc + f32(blockDot) * (wScale * xScales[b]);
     }
   } else {
     for (var b: u32 = 0u; b < blocks; b = b + 1u) {
@@ -1005,7 +1059,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
       both = wm0 & xPlanes[xOff + 6u];
       p0 = p0 + ((i32(countOneBits(both)) - (i32(countOneBits(both & diffSign)) << 1u)) << 5u);
 
-      acc = acc + f32(p0) * (wScales[rowBlockBase + b] * xScales[b]);
+      let wsIdx = rowBlockBase + b;
+      let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
+      let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
+      acc = acc + f32(p0) * (wScale * xScales[b]);
     }
   }
 
@@ -1169,7 +1226,7 @@ struct BatchStepParams {
 
 @group(0) @binding(0) var<uniform> params: MatVecParams;
 @group(0) @binding(1) var<storage, read> wBits: array<u32>;
-@group(0) @binding(2) var<storage, read> wScales: array<f32>;
+@group(0) @binding(2) var<storage, read> wScales: array<u32>; // FP16 packed pairs
 @group(0) @binding(3) var<storage, read> xPlanes: array<u32>;
 @group(0) @binding(4) var<storage, read> xScales: array<f32>;
 @group(0) @binding(5) var<storage, read> biasVec: array<f32>;
@@ -1275,7 +1332,7 @@ fn main(
   let lane = lid.x & 15u;
   let r = wid.x * 8u + rowInWg;
 
-  let totalB = min(step.batchSize, 16u);
+  let totalB = min(step.batchSize, 32u);
   let kBase = wid.y * 8u;
   let localB = select(0u, min(8u, totalB - kBase), kBase < totalB);
   let scaleStride = step.actScaleStride;
@@ -1300,7 +1357,9 @@ fn main(
         let wm0 = wBits[wOff + 1u];
         let wm1 = wBits[wOff + 2u];
         let wm2 = wBits[wOff + 3u];
-        let wScale = wScales[rowBlockBase + b];
+        let wsIdx = rowBlockBase + b;
+        let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
+        let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
         let baseIdx = kBase * scaleStride + b;
 
         if (localB > 0u) { a0 = a0 + dot3Block(wSign, wm0, wm1, wm2, wScale, baseIdx); }
@@ -1317,7 +1376,9 @@ fn main(
         let wOff = (rowBlockBase + b) * 2u;
         let wSign = wBits[wOff];
         let wm0 = wBits[wOff + 1u];
-        let wScale = wScales[rowBlockBase + b];
+        let wsIdx = rowBlockBase + b;
+        let wsPair = unpack2x16float(wScales[wsIdx >> 1u]);
+        let wScale = select(wsPair.x, wsPair.y, (wsIdx & 1u) != 0u);
         let baseIdx = kBase * scaleStride + b;
 
         if (localB > 0u) { a0 = a0 + dot1Block(wSign, wm0, wScale, baseIdx); }
@@ -1673,7 +1734,7 @@ struct BatchStepParams {
 @group(0) @binding(4) var<storage, read> vCache: array<u32>;
 @group(0) @binding(5) var<storage, read_write> attnOut: array<f32>;
 
-var<workgroup> scores: array<f32, 3072>;
+var<workgroup> tileWeights: array<f32, 64>;
 var<workgroup> reduceBuf: array<f32, 64>;
 
 @compute @workgroup_size(64)
@@ -1687,7 +1748,7 @@ fn main(
   let seqLen = step.startPos + tok + 1u;
   let win = cfg.slidingWindow;
   let startPos = select(0u, seqLen - win, win > 0u && seqLen > win);
-  let spanLen = min(seqLen - startPos, 3072u);
+  let spanLen = seqLen - startPos;
   let headDim = cfg.headDim;
   let halfDim = headDim >> 1u;
   let qDim = cfg.numHeads * headDim;
@@ -1697,6 +1758,7 @@ fn main(
   let qOff = tok * qDim + h * headDim;
   let kvHeadPairOff = kvHead * halfDim;
 
+  // Pass 1: Streaming max Q . K across full causal span (no 3072 workgroup memory cap!)
   var localMax: f32 = -1e30;
   var t = tid;
   while (t < spanLen) {
@@ -1707,7 +1769,6 @@ fn main(
       dot = dot + qBuf[qOff + i] * kp.x + qBuf[qOff + i + halfDim] * kp.y;
     }
     let sc = dot * cfg.attnScale;
-    scores[t] = sc;
     if (sc > localMax) { localMax = sc; }
     t = t + 64u;
   }
@@ -1724,34 +1785,83 @@ fn main(
   }
   let maxScore = reduceBuf[0];
 
+  // Pass 2: 64-position Tiled Tsallis-256 Weight + Sparse FP16 V Aggregation
+  let i0 = tid;
+  let i1 = tid + 64u;
+  let i2 = tid + 128u;
+  let i3 = tid + 192u;
+  var acc0_0: f32 = 0.0; var acc1_0: f32 = 0.0;
+  var acc0_1: f32 = 0.0; var acc1_1: f32 = 0.0;
+  var acc0_2: f32 = 0.0; var acc1_2: f32 = 0.0;
+  var acc0_3: f32 = 0.0; var acc1_3: f32 = 0.0;
   var localSum: f32 = 0.0;
-  t = tid;
-  while (t < spanLen) {
-    let d = scores[t] - maxScore;
+
+  var tileBase: u32 = 0u;
+  while (tileBase < spanLen) {
+    let posInSpan = tileBase + tid;
     var w: f32 = 0.0;
-    if (step.useSparsemax != 0u) {
-      if (d > -16.0) {
-        var u = clamp(1.0 + d * 0.00390625, 0.0, 1.0);
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        u = u * u;
-        w = u;
+    if (posInSpan < spanLen) {
+      let kPairOff = (startPos + posInSpan) * halfKvDim + kvHeadPairOff;
+      var dot: f32 = 0.0;
+      for (var i: u32 = 0u; i < halfDim; i = i + 1u) {
+        let kp = unpack2x16float(kCache[kPairOff + i]);
+        dot = dot + qBuf[qOff + i] * kp.x + qBuf[qOff + i + halfDim] * kp.y;
       }
-    } else {
-      w = exp(d);
+      let d = dot * cfg.attnScale - maxScore;
+      if (step.useSparsemax != 0u) {
+        if (d > -16.0) {
+          var u = clamp(1.0 + d * 0.00390625, 0.0, 1.0);
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          u = u * u;
+          w = u;
+        }
+      } else {
+        w = exp(d);
+      }
+      localSum = localSum + w;
     }
-    scores[t] = w;
-    localSum = localSum + w;
-    t = t + 64u;
+    tileWeights[tid] = w;
+    workgroupBarrier();
+
+    let tileLen = min(64u, spanLen - tileBase);
+    for (var s: u32 = 0u; s < tileLen; s = s + 1u) {
+      let wt = tileWeights[s];
+      if (wt > 0.0) {
+        let vBase = (startPos + tileBase + s) * halfKvDim + kvHeadPairOff;
+        if (i0 < halfDim) {
+          let vp = unpack2x16float(vCache[vBase + i0]);
+          acc0_0 = acc0_0 + wt * vp.x;
+          acc1_0 = acc1_0 + wt * vp.y;
+        }
+        if (i1 < halfDim) {
+          let vp = unpack2x16float(vCache[vBase + i1]);
+          acc0_1 = acc0_1 + wt * vp.x;
+          acc1_1 = acc1_1 + wt * vp.y;
+        }
+        if (i2 < halfDim) {
+          let vp = unpack2x16float(vCache[vBase + i2]);
+          acc0_2 = acc0_2 + wt * vp.x;
+          acc1_2 = acc1_2 + wt * vp.y;
+        }
+        if (i3 < halfDim) {
+          let vp = unpack2x16float(vCache[vBase + i3]);
+          acc0_3 = acc0_3 + wt * vp.x;
+          acc1_3 = acc1_3 + wt * vp.y;
+        }
+      }
+    }
+    workgroupBarrier();
+    tileBase = tileBase + 64u;
   }
+
   reduceBuf[tid] = localSum;
   workgroupBarrier();
-
   stride = 32u;
   while (stride > 0u) {
     if (tid < stride) {
@@ -1763,22 +1873,21 @@ fn main(
   let sumW = reduceBuf[0];
   let invSum = select(0.0, 1.0 / sumW, sumW > 0.0);
 
-  var i = tid;
-  while (i < halfDim) {
-    var acc0: f32 = 0.0;
-    var acc1: f32 = 0.0;
-    for (var s: u32 = 0u; s < spanLen; s = s + 1u) {
-      let wt = scores[s];
-      if (wt > 0.0) {
-        let nw = wt * invSum;
-        let vp = unpack2x16float(vCache[(startPos + s) * halfKvDim + kvHeadPairOff + i]);
-        acc0 = acc0 + nw * vp.x;
-        acc1 = acc1 + nw * vp.y;
-      }
-    }
-    attnOut[qOff + i] = acc0;
-    attnOut[qOff + i + halfDim] = acc1;
-    i = i + 64u;
+  if (i0 < halfDim) {
+    attnOut[qOff + i0] = acc0_0 * invSum;
+    attnOut[qOff + i0 + halfDim] = acc1_0 * invSum;
+  }
+  if (i1 < halfDim) {
+    attnOut[qOff + i1] = acc0_1 * invSum;
+    attnOut[qOff + i1 + halfDim] = acc1_1 * invSum;
+  }
+  if (i2 < halfDim) {
+    attnOut[qOff + i2] = acc0_2 * invSum;
+    attnOut[qOff + i2 + halfDim] = acc1_2 * invSum;
+  }
+  if (i3 < halfDim) {
+    attnOut[qOff + i3] = acc0_3 * invSum;
+    attnOut[qOff + i3 + halfDim] = acc1_3 * invSum;
   }
 }
 `;
@@ -2142,7 +2251,7 @@ export class WebGpuTernaryEngine {
     this.device = device;
     this.config = checkpoint.config;
     // Packed FP16 KV + in-place attention scores cleanly support up to 3,072 cached tokens in 16 KB workgroup RAM!
-    this.maxCacheLen = Math.min(maxCacheLen, 3072);
+    this.maxCacheLen = Math.min(maxCacheLen, 8192);
 
     const {
       hiddenSize,
@@ -2573,7 +2682,7 @@ export class WebGpuTernaryEngine {
       bias?: Float32Array
     ) => {
       const bitsBuf = uploadStorage(mat.packedBits);
-      const scalesBuf = uploadStorage(mat.blockScales);
+      const scalesBuf = uploadStorage(packFloat32ScalesToFp16U32(mat.blockScales));
       const biasBuf = bias ? uploadStorage(bias) : dummyBiasBuf;
       const flags = (addResidual ? 1 : 0) | (bias ? 2 : 0);
       const pBuf = uploadUniform(new Uint32Array([mat.rows, mat.blocksPerRow, mat.numPlanes, flags]));
@@ -3057,7 +3166,7 @@ export class WebGpuTernaryEngine {
             allScales.set(mats[e].blockScales, e * perScales);
           }
           const bitsBuf = uploadStorage(allBits);
-          const scalesBuf = uploadStorage(allScales);
+          const scalesBuf = uploadStorage(packFloat32ScalesToFp16U32(allScales));
           const bgs: unknown[] = [];
           for (let slot = 0; slot < topK; slot++) {
             const flags = (addWeightedResidual ? 1 : 0) | ((slot & 255) << 8);
@@ -3307,7 +3416,7 @@ export class WebGpuTernaryEngine {
       const headMat = checkpoint.lmHead ?? checkpoint.embedTokens;
       const largestBufNeeded = Math.max(
         headMat.packedBits.byteLength,
-        headMat.blockScales.byteLength,
+        Math.ceil(headMat.blockScales.length / 2) * 4,
         checkpoint.config.vocabSize * 4 * MAX_SPEC_BATCH
       );
       if (largestBufNeeded > adapter.limits.maxStorageBufferBindingSize) {
@@ -4050,7 +4159,7 @@ export class WebGpuTernaryEngine {
     const pleActGroups = Math.max(1, Math.ceil(this.pleDim / 64));
     const numHeads = this.config.numAttentionHeads;
     const numKvHeads = this.config.numKeyValueHeads;
-    const matvecBatchY = B > 8 ? 2 : 1;
+    const matvecBatchY = Math.ceil(B / 8);
 
     // 0. Batched Gemma-4 Per-Layer Embeddings (PLE)
     if (

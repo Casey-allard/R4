@@ -1513,7 +1513,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     activeFileNote,
     toolSpecs.length > 0 ? `Tools: ${toolSpecs.join(' | ')}.` : '',
     toolSpecs.length > 0
-      ? `You have live tool access—never say you lack tools. Copy file paths verbatim. For casual chat, reply in plain text. To call a tool, output ONLY:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
+      ? `You have live tool access—never say you lack tools. Use linux_exec for shell commands, workspace_list for file lists, and copy file paths verbatim. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
       : '',
   ]
     .filter((line) => line.length > 0)
@@ -1549,15 +1549,19 @@ export function buildLocalDynamicContextLines(opts: LocalDynamicContextOptions):
   const lines: string[] = [];
   if (opts.wantsCodeContext) {
     const explicitlyMentionedPath = opts.filePaths.find((p) => opts.text.includes(p));
+    const explicitlyAsksToListFiles =
+      /\b(list|show|enumerate)\s+(?:all\s+|the\s+)?(?:workspace\s+|linux\s+workspace\s+|project\s+)?files?\b|\blist\s+(?:the\s+)?(?:linux\s+)?workspace\b/i.test(
+        opts.text
+      );
     if (opts.projectRulesContext) {
-      const ruleLimit = explicitlyMentionedPath ? 120 : 180;
+      const ruleLimit = explicitlyMentionedPath || explicitlyAsksToListFiles ? 110 : 180;
       const compactRules =
         opts.projectRulesContext.length > ruleLimit
           ? `${opts.projectRulesContext.slice(0, ruleLimit).trimEnd()}…`
           : opts.projectRulesContext;
       lines.push(compactRules);
     }
-    if (opts.activeSkillsContext && !explicitlyMentionedPath) {
+    if (opts.activeSkillsContext && !explicitlyMentionedPath && !explicitlyAsksToListFiles) {
       const compactSkills =
         opts.activeSkillsContext.length > 150
           ? `${opts.activeSkillsContext.slice(0, 150).trimEnd()}…`
@@ -1578,7 +1582,9 @@ export function buildLocalDynamicContextLines(opts: LocalDynamicContextOptions):
     if (envParts.length > 0) {
       lines.push(`Connected: ${envParts.join(', ')}.`);
     }
-    if (opts.filePaths.length > 0 && !explicitlyMentionedPath) {
+    // Skip truncated 6-file preview when the user explicitly asks to list workspace files so
+    // the model invokes `workspace_list` cleanly and saves ~60 prefill tokens.
+    if (opts.filePaths.length > 0 && !explicitlyMentionedPath && !explicitlyAsksToListFiles) {
       const mentionsWorkflow = /workflow|^\s*\//i.test(opts.text);
       const filteredPaths = mentionsWorkflow
         ? opts.filePaths

@@ -285,10 +285,10 @@ let prewarmPromise: Promise<void> | null = null;
 let convertAbortController: AbortController | null = null;
 
 function resolveKvCacheLen(ckpt: ConvertedUorR4Checkpoint): number {
-  const modelCap = ckpt.config.maxSeqLen > 0 ? ckpt.config.maxSeqLen : 3072;
-  // Match WebGPU WGSL workgroup attention score capacity (3072) across all models so
-  // prompt budgeting, watermark compaction, and GPU KV cache stay 100% synchronized.
-  return Math.max(1024, Math.min(3072, modelCap));
+  const modelCap = ckpt.config.maxSeqLen > 0 ? ckpt.config.maxSeqLen : 4096;
+  // Tiled online FlashDecoding removes the old 3,072 workgroup shared-memory wall!
+  // Cap at 8,192 tokens so 1.5B–4B checkpoints stay crisp within browser FP16 KV VRAM budgets.
+  return Math.max(1024, Math.min(8192, modelCap));
 }
 
 function post(msg: Record<string, unknown>, transfer?: Transferable[]) {
@@ -343,7 +343,11 @@ self.onmessage = async (event: MessageEvent) => {
       activeCheckpoint = ckpt;
       activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
       const hasGpu = await activeModel.initWebGpu();
-      if (!hasGpu) activeModel.initWasmFallback();
+      if (hasGpu) {
+        activeModel.releaseGpuResidentCpuWeights();
+      } else {
+        activeModel.initWasmFallback();
+      }
       sendStatus(true);
       post({
         type: 'response',
@@ -391,6 +395,9 @@ self.onmessage = async (event: MessageEvent) => {
         savedOffline = true;
       } catch {
         savedOffline = false;
+      }
+      if (hasGpu && savedOffline) {
+        activeModel.releaseGpuResidentCpuWeights();
       }
 
       post({
@@ -480,6 +487,9 @@ self.onmessage = async (event: MessageEvent) => {
         // Large checkpoints (>2 GB) may exceed browser disk quota; keep loaded in RAM/GPU cleanly
         savedOffline = false;
       }
+      if (hasGpu) {
+        activeModel.releaseGpuResidentCpuWeights();
+      }
 
       post({
         type: 'progress',
@@ -528,6 +538,9 @@ self.onmessage = async (event: MessageEvent) => {
       } catch {
         savedOffline = false;
       }
+      if (hasGpu && savedOffline) {
+        activeModel.releaseGpuResidentCpuWeights();
+      }
 
       sendStatus(savedOffline);
       post({
@@ -544,6 +557,52 @@ self.onmessage = async (event: MessageEvent) => {
     if (data.type === 'export-binary') {
       if (!activeCheckpoint) {
         post({ type: 'response', reqId, ok: false, error: 'No converted UOR-R4 model loaded.' });
+        return;
+      }
+      if (activeModel?.hasReleasedCpuWeights) {
+        // Reconstruct binary straight from IndexedDB offline cache when CPU weights were freed for GPU RAM savings
+        const db = await openModelDb();
+        try {
+          const meta = await new Promise<StoredModelMeta | undefined>((resolve, reject) => {
+            const tx = db.transaction(META_STORE, 'readonly');
+            const req = tx.objectStore(META_STORE).get('active');
+            req.onsuccess = () => resolve(req.result as StoredModelMeta | undefined);
+            req.onerror = () => reject(req.error);
+          });
+          if (meta && meta.chunkCount > 0) {
+            const merged = new Uint8Array(meta.totalBytes);
+            let offset = 0;
+            for (let i = 0; i < meta.chunkCount; i++) {
+              const chunk = await new Promise<Uint8Array>((resolve, reject) => {
+                const tx = db.transaction(CHUNK_STORE, 'readonly');
+                const req = tx.objectStore(CHUNK_STORE).get(i);
+                req.onsuccess = () => resolve(new Uint8Array(req.result as ArrayBuffer));
+                req.onerror = () => reject(req.error);
+              });
+              merged.set(chunk, offset);
+              offset += chunk.byteLength;
+            }
+            post(
+              {
+                type: 'response',
+                reqId,
+                ok: true,
+                filename: `${activeCheckpoint.config.modelId.replace(/[^a-zA-Z0-9._-]+/g, '_')}.uor-r4.bin`,
+                buffer: merged.buffer,
+              },
+              [merged.buffer]
+            );
+            return;
+          }
+        } finally {
+          db.close();
+        }
+        post({
+          type: 'response',
+          reqId,
+          ok: false,
+          error: 'Model weights are GPU-only in VRAM without an offline cache copy to export.',
+        });
         return;
       }
       const bin = serializeUorR4Binary(activeCheckpoint);

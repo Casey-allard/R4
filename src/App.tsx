@@ -75,6 +75,7 @@ import {
   SlashCommandName,
   ThinkingBudgetSetting,
   applyOpenAiSseLine,
+  buildDeterministicToolFallbackSummary,
   buildPostToolFollowupPrompt,
   createEndpointProfile,
   createOpenAiSseAccumulator,
@@ -167,6 +168,7 @@ import {
 } from './components/CursorChatPanel';
 import { HopfSidePanel } from './components/HopfSidePanel';
 import { TracesView } from './components/TracesView';
+import { mergeUniqueTraces } from './engine/traceMerging';
 import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRail';
 import { ArtifactDrawer } from './components/ArtifactDrawer';
 import { CommandPalette } from './components/CommandPalette';
@@ -662,42 +664,6 @@ export default function App() {
   const [manifold, setManifold] = useState<LiveManifoldSnapshot>(() =>
     GLOBAL_UOR_RUNTIME.getLatestManifold()
   );
-  const normalizeTracePromptKey = (summary: string | undefined): string =>
-    (summary ?? '')
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, ' ')
-      .trim()
-      .slice(0, 48);
-
-  const mergeUniqueTraces = (
-    fullTraces: readonly OtelUorTrace[],
-    runtimeTraces: readonly OtelUorTrace[]
-  ): OtelUorTrace[] => {
-    const merged: OtelUorTrace[] = [];
-    const seenIds = new Set<string>();
-    const richPromptKeys: string[] = [];
-    for (const t of fullTraces) {
-      if (!seenIds.has(t.traceId)) {
-        seenIds.add(t.traceId);
-        merged.push(t);
-        const key = normalizeTracePromptKey(t.promptSummary);
-        if (key.length >= 6) richPromptKeys.push(key);
-      }
-    }
-    for (const t of runtimeTraces) {
-      if (seenIds.has(t.traceId)) continue;
-      const key = normalizeTracePromptKey(t.promptSummary);
-      const isShallowDuplicate =
-        (!t.tokens || t.tokens.length === 0) &&
-        key.length >= 6 &&
-        richPromptKeys.some((rk) => rk === key || rk.startsWith(key) || key.startsWith(rk));
-      if (isShallowDuplicate) continue;
-      seenIds.add(t.traceId);
-      merged.push(t);
-    }
-    return merged.slice(0, 48);
-  };
-
   const studioFullTracesRef = useRef<OtelUorTrace[]>([createBootstrapDemoTurnTrace()]);
   const [traces, setTraces] = useState<readonly OtelUorTrace[]>(() =>
     mergeUniqueTraces(studioFullTracesRef.current, GLOBAL_UOR_RUNTIME.getTraces())
@@ -1644,6 +1610,38 @@ export default function App() {
     },
     [fileSnapshots, syncFileToLinuxWorkspace]
   );
+
+  const handleAcceptAllModifiedFiles = useCallback(() => {
+    setFileSnapshots({});
+    setFiles((prev) => prev.map((f) => (f.modified ? { ...f, modified: false } : f)));
+  }, []);
+
+  const handleRevertAllModifiedFiles = useCallback(() => {
+    const snaps = fileSnapshots;
+    const restoredMap = new Map<string, string>();
+    for (const [p, stack] of Object.entries(snaps)) {
+      if (stack && stack.length > 0) {
+        restoredMap.set(p, stack[0]);
+      }
+    }
+    setFileSnapshots({});
+    setFiles((prev) => {
+      const next = prev.map((f) => {
+        const orig = restoredMap.get(f.path);
+        return orig !== undefined
+          ? { ...f, content: orig, modified: false }
+          : f.modified
+            ? { ...f, modified: false }
+            : f;
+      });
+      GLOBAL_UOR_RUNTIME.indexWorkspace(next);
+      return next;
+    });
+    for (const [p, content] of restoredMap.entries()) {
+      syncFileToLinuxWorkspace(p, content);
+    }
+    setCliffordVersion((v) => v + 1);
+  }, [fileSnapshots, syncFileToLinuxWorkspace]);
 
   const handleAcceptHunk = useCallback((path: string, hunkId: string) => {
     const file = filesRef.current.find((f) => f.path === path);
@@ -3423,7 +3421,7 @@ export default function App() {
           // Match the WebGPU WGSL workgroup KV cap (3072) and the worker's 0.35 output reserve
           // so watermark compaction happens cleanly in one step BEFORE fitMessagesToCacheBudget
           // ever slides the window and invalidates the cached KV prefix.
-          const localCacheWindow = Math.min(3072, cfg.maxSeqLen || 3072);
+          const localCacheWindow = Math.min(8192, cfg.maxSeqLen || 4096);
           const resolvedLocalMaxTokens = resolveLocalMaxNewTokens(
             maxOutputTokens,
             localCacheWindow
@@ -3705,7 +3703,9 @@ export default function App() {
                 : [];
             const roundCalls =
               roundAllowedTools.length === 0 &&
-              (publishedArtifactNames.length > 0 || (latestTaskSteps?.length ?? 0) > 0)
+              (accumToolLogs.length > 0 ||
+                publishedArtifactNames.length > 0 ||
+                (latestTaskSteps?.length ?? 0) > 0)
                 ? []
                 : parsed.calls.length > 0
                   ? parsed.calls
@@ -3771,6 +3771,11 @@ export default function App() {
                   toolCallCount: accumToolLogs.length,
                   publishedArtifactCount: publishedArtifactNames.length,
                   enabledArtifactWrite: Boolean(enabledTools.artifact_write),
+                  executedLogs: accumToolLogs,
+                  enabledWorkspaceList: Boolean(enabledTools.workspace_list),
+                  enabledLinuxExec: Boolean(enabledTools.linux_exec),
+                  taskStepCount: latestTaskSteps?.length ?? 0,
+                  enabledTaskPlan: Boolean(enabledTools.task_plan),
                 });
                 if (multiStepNudge) {
                   nudgedMultiStep = true;
@@ -3780,19 +3785,26 @@ export default function App() {
                   continue;
                 }
               }
+              const trimmedCandidate = candidateText.trim();
               const isBrokenLoopStub =
-                genResult.stoppedReason === 'loop' && isTruncatedLoopFragment(candidateText);
+                isTruncatedLoopFragment(candidateText) &&
+                (genResult.stoppedReason === 'loop' ||
+                  /(?:\.\.\.|…)\s*$/.test(trimmedCandidate) ||
+                  trimmedCandidate.length < 48);
               if (
                 isBrokenLoopStub &&
                 !nudgedLoopRecovery &&
-                round < MAX_AGENT_ROUNDS - 1 &&
-                accumToolLogs.length === 0
+                genResult.stoppedReason !== 'abort' &&
+                round < MAX_AGENT_ROUNDS - 1
               ) {
                 nudgedLoopRecovery = true;
-                roundTempOverride = Math.min(generationSettings.temperature, 0.15);
+                roundTempOverride = Math.min(generationSettings.temperature, 0.1);
                 chatHistory.push({
                   role: 'user',
-                  content: 'Answer concisely in 2-3 complete sentences.',
+                  content:
+                    accumToolLogs.length > 0
+                      ? 'Write a complete, concise final answer summarizing ALL tool outputs above with exact command output and file names. Do not truncate with "...".'
+                      : 'Answer concisely in 2-3 complete sentences.',
                 });
                 updateAssistant((msg) => ({ ...msg, content: stitchedLocalContinuation }));
                 continue;
@@ -3806,14 +3818,11 @@ export default function App() {
                   ? ''
                   : candidateText;
               const combinedLocal = (stitchedLocalContinuation + safeCandidate).trim();
-              const cleanToolSummary =
-                publishedArtifactNames.length > 0
-                  ? `Published ${publishedArtifactNames.map((n) => `**${n}**`).join(', ')} based on the workspace search above.`
-                  : latestTaskSteps && latestTaskSteps.length > 0
-                    ? `Created a ${latestTaskSteps.length}-step checklist above:\n${latestTaskSteps.map((s, idx) => `${idx + 1}. ${s.title}`).join('\n')}`
-                    : accumToolLogs.length > 0
-                      ? `Completed ${accumToolLogs.filter((l) => l.ok).length}/${accumToolLogs.length} tool step${accumToolLogs.length === 1 ? '' : 's'} — expand the tool card${accumToolLogs.length === 1 ? '' : 's'} above for full output.`
-                      : '';
+              const cleanToolSummary = buildDeterministicToolFallbackSummary({
+                executedLogs: accumToolLogs,
+                publishedArtifactNames,
+                taskSteps: latestTaskSteps,
+              });
               finalReplyText =
                 combinedLocal ||
                 cleanToolSummary ||
@@ -3925,14 +3934,18 @@ export default function App() {
                 enabledArtifactWrite: Boolean(enabledTools.artifact_write),
                 taskStepCount: latestTaskSteps?.length ?? 0,
                 enabledTaskPlan: Boolean(enabledTools.task_plan),
+                executedLogs: accumToolLogs,
+                enabledWorkspaceList: Boolean(enabledTools.workspace_list),
+                enabledLinuxExec: Boolean(enabledTools.linux_exec),
               }),
             });
 
             if (round === MAX_AGENT_ROUNDS - 1 && !finalReplyText) {
-              finalReplyText =
-                publishedArtifactNames.length > 0
-                  ? `Published ${publishedArtifactNames.map((n) => `**${n}**`).join(', ')} based on the workspace search above.`
-                  : `Completed ${accumToolLogs.filter((l) => l.ok).length}/${accumToolLogs.length} tool step${accumToolLogs.length === 1 ? '' : 's'} — expand the tool cards above for full output.`;
+              finalReplyText = buildDeterministicToolFallbackSummary({
+                executedLogs: accumToolLogs,
+                publishedArtifactNames,
+                taskSteps: latestTaskSteps,
+              });
             }
           }
 
@@ -4503,6 +4516,28 @@ export default function App() {
         handleNewSession();
         return;
       }
+      if (name === 'compact') {
+        setMessages((prev) => {
+          if (prev.length <= 2) return prev;
+          const older = prev.slice(0, -2);
+          const recent = prev.slice(-2);
+          const digest = older
+            .map((m) => {
+              const snippet = m.content.replace(/\s+/g, ' ').trim().slice(0, 140);
+              return `- **${m.role === 'user' ? 'User' : 'Assistant'}**: ${snippet}${m.content.length > 140 ? '…' : ''}`;
+            })
+            .join('\n');
+          const summaryMsg: ChatMessage = {
+            id: `compact-${Date.now()}`,
+            role: 'assistant',
+            mode: chatMode,
+            content: `### Compacted Earlier Context (${older.length} turns)\n${digest}`,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          };
+          return [summaryMsg, ...recent];
+        });
+        return;
+      }
       if (name === 'export') {
         handleExportConversation();
         return;
@@ -4654,6 +4689,14 @@ export default function App() {
       onExecuteWorkflow={handleExecuteWorkflow}
       onOpenDiffForFile={(path) => handleSelectFileAtLine(path, undefined, true)}
       onRunCommandInTerminal={handleRunCommandInTerminal}
+      modifiedPaths={modifiedPaths}
+      onAcceptAllFiles={handleAcceptAllModifiedFiles}
+      onRevertAllFiles={handleRevertAllModifiedFiles}
+      maxContextTokens={
+        harnessTarget.kind === 'converted-local' && convertedStatus.config
+          ? Math.min(8192, convertedStatus.config.maxSeqLen || 4096)
+          : 4096
+      }
     />
   );
 
@@ -4666,7 +4709,7 @@ export default function App() {
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#0B0C10] text-[#E6E8EC]">
       {/* Single Unified Antigravity Top Bar */}
-      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[#1C1F28] bg-[#0D0F14] px-3 sm:gap-6 sm:px-5">
+      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#1C1F28] bg-[#0D0F14] px-2.5 sm:gap-6 sm:px-5">
         <a
           href="#agent"
           onClick={(e) => {
@@ -4674,14 +4717,14 @@ export default function App() {
             setCenterView('agent');
             setMobilePane('main');
           }}
-          className="shrink-0 whitespace-nowrap text-sm font-semibold tracking-tight text-white"
+          className="shrink-0 whitespace-nowrap text-xs font-semibold tracking-tight text-white sm:text-sm"
         >
           UOR-R4
         </a>
 
         <nav
           aria-label="Workspace views"
-          className="flex min-w-0 items-center gap-4 overflow-x-auto text-xs font-medium sm:gap-7"
+          className="flex min-w-0 items-center gap-2.5 overflow-x-auto text-xs font-medium sm:gap-7"
         >
           {navItems.map((item) => (
             <button
@@ -4702,7 +4745,7 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {/* Local Folder or GitHub Repo Badge */}
           {localFolderName ? (
             <button
@@ -4802,7 +4845,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
-            className={`shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors lg:hidden ${
+            className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2.5 sm:text-xs lg:hidden ${
               mobilePane === 'telemetry'
                 ? 'border-[#4F8BFF] bg-[#4F8BFF] text-white'
                 : 'border-[#242936] bg-[#141720] text-[#CFD5E2] hover:border-[#3A4766] hover:text-white'
@@ -4813,7 +4856,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleNewSession}
-            className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#242936] bg-[#141720] px-2.5 py-1 text-xs font-medium whitespace-nowrap text-[#CFD5E2] transition-colors hover:border-[#3A4766] hover:text-white sm:px-3"
+            className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#242936] bg-[#141720] px-2 py-1 text-xs font-medium whitespace-nowrap text-[#CFD5E2] transition-colors hover:border-[#3A4766] hover:text-white sm:px-3"
           >
             <Plus className="h-3.5 w-3.5 text-[#7AA8FF]" />
             <span className="hidden sm:inline">New Session</span>

@@ -31,6 +31,7 @@ import {
 import {
   analyzeToolCallGrammarState,
   applyToolCallGrammarBiasToCandidates,
+  hasCompletedToolCallBlock,
   isToolCallGrammarPrefix,
 } from './toolCallGrammar';
 import {
@@ -40,6 +41,7 @@ import {
   MAX_SPEC_BATCH,
   WebGpuTernaryEngine,
 } from './webGpuTernaryEngine';
+import { IncrementalTokenDecoder } from './incrementalDecoder';
 import {
   extractTopCandidatesFromLogits,
   extractTopCandidatesFromRow,
@@ -1004,6 +1006,65 @@ export class ConvertedUorR4Model {
       return true;
     }
     return false;
+  }
+
+  private cpuWeightsReleased = false;
+
+  get hasReleasedCpuWeights(): boolean {
+    return this.cpuWeightsReleased;
+  }
+
+  /**
+   * Release duplicate CPU linear-layer bit-planes & blockScales once uploaded to WebGPU VRAM.
+   * Keeps `embedTokens` (CPU token lookup) and `embedTokensPerLayer` (Gemma-4 PLE lookup) intact.
+   * Cuts peak browser JS RAM roughly in half on 1.5B–4B checkpoints!
+   */
+  releaseGpuResidentCpuWeights(): number {
+    if (!this.webgpu || this.cpuWeightsReleased) return 0;
+    const emptyU32 = new Uint32Array(0);
+    const emptyF32 = new Float32Array(0);
+    let freedBytes = 0;
+
+    const shrink = (mat?: TernaryBitPlaneMatrix) => {
+      if (!mat) return;
+      freedBytes += mat.packedBits.byteLength + mat.blockScales.byteLength;
+      (mat as { packedBits: Uint32Array }).packedBits = emptyU32;
+      (mat as { blockScales: Float32Array }).blockScales = emptyF32;
+    };
+
+    for (const layer of this.checkpoint.layers) {
+      shrink(layer.qProj);
+      shrink(layer.kProj);
+      shrink(layer.vProj);
+      shrink(layer.oProj);
+      shrink(layer.gateProj);
+      shrink(layer.upProj);
+      shrink(layer.downProj);
+      shrink(layer.perLayerInputGate);
+      shrink(layer.perLayerProjection);
+      if (layer.experts) {
+        for (const ex of layer.experts) {
+          shrink(ex.gateProj);
+          shrink(ex.upProj);
+          shrink(ex.downProj);
+        }
+      }
+    }
+    shrink(this.checkpoint.perLayerModelProjection);
+    // Keep embedTokens intact for CPU embedding lookup; only release separate untied lmHead
+    if (this.checkpoint.lmHead && this.checkpoint.lmHead !== this.checkpoint.embedTokens) {
+      shrink(this.checkpoint.lmHead);
+    }
+
+    // Also drop redundant CPU KV caches since WebGPU owns FP16 KV caches in VRAM
+    for (let l = 0; l < this.kCache.length; l++) {
+      freedBytes += this.kCache[l].byteLength + this.vCache[l].byteLength;
+      this.kCache[l] = emptyF32;
+      this.vCache[l] = emptyF32;
+    }
+
+    this.cpuWeightsReleased = true;
+    return freedBytes;
   }
 
   dispose(): void {
@@ -2459,7 +2520,8 @@ export class ConvertedUorR4Model {
       }
     } else {
       // Option 3: Speculative D11 (`s3 = s2 * s1`) Draft + Exact Lossless Multi-Token Verifier
-      this.draftEngine.reset();
+      // Preserve learned n-gram/Hopf transitions warm across turns in this conversation!
+      this.draftEngine.resetSequenceOnly();
       this.draftEngine.observeTokens(promptIds);
 
       let anchorTok = -1;
@@ -2728,7 +2790,7 @@ export class ConvertedUorR4Model {
         for (const id of chunk) this.cachedTokenIds.push(id);
         i = chunkEnd;
         batchesSinceYield++;
-        if (batchesSinceYield >= 2 || i >= prefixIds.length) {
+        if (batchesSinceYield >= 4 || i >= prefixIds.length) {
           batchesSinceYield = 0;
           await this.webgpu.syncQueue();
           options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
@@ -2840,7 +2902,7 @@ export class ConvertedUorR4Model {
         i = chunkEnd;
         batchesSinceYield++;
         const doneCount = i - commonPrefix;
-        if (batchesSinceYield >= 2 || doneCount <= MAX_PREFILL_BATCH) {
+        if (batchesSinceYield >= 4 || i >= lastIdx) {
           batchesSinceYield = 0;
           await this.webgpu.syncQueue();
           options.onPrefillProgress?.(doneCount, prefillToCompute, commonPrefix);
@@ -2893,9 +2955,11 @@ export class ConvertedUorR4Model {
     // Track only generated tokens in the repetition window so prompt file paths & identifiers are never suppressed
     const recentTokens: number[] = [];
     const genStart = performance.now();
+    const incDecoder = new IncrementalTokenDecoder(this.tokenizer, forcedAssistantPrefix);
     let decodedSoFar = forcedAssistantPrefix;
-    const decodeGenerated = (): string =>
-      forcedAssistantPrefix + this.tokenizer.decode(generatedIds, true);
+    const decodeGenerated = (): string => incDecoder.resetTo(generatedIds);
+    const pushDecodedToken = (tokId: number): { fullText: string; delta: string } =>
+      incDecoder.push(tokId);
     let speculativeDrafted = 0;
     let speculativeAccepted = 0;
     let speculativeSteps = 0;
@@ -2954,8 +3018,7 @@ export class ConvertedUorR4Model {
         generatedIds.push(cid);
         recentTokens.push(cid);
         this.draftEngine.observeToken(cid);
-        const fullDecoded = decodeGenerated();
-        const piece = fullDecoded.slice(decodedSoFar.length);
+        const { fullText: fullDecoded, delta: piece } = pushDecodedToken(cid);
         decodedSoFar = fullDecoded;
 
         const isLastClose = c === closeIds.length - 1;
@@ -3042,14 +3105,13 @@ export class ConvertedUorR4Model {
           break;
         }
 
-        const fullDecoded = decodeGenerated();
+        const { fullText: fullDecoded, delta: piece } = pushDecodedToken(nextId);
         const degenIdx = detectDegenerateTail(fullDecoded);
         if (degenIdx >= 0) {
           decodedSoFar = fullDecoded.slice(0, degenIdx).trimEnd();
           stoppedReason = 'loop';
           break;
         }
-        const piece = fullDecoded.slice(decodedSoFar.length);
         decodedSoFar = fullDecoded;
 
         const auditStats = options.onToken
@@ -3062,7 +3124,7 @@ export class ConvertedUorR4Model {
           : undefined;
 
         const hitToolClose =
-          stopOnToolCallClose && /<\/tool_call>/i.test(decodedSoFar);
+          stopOnToolCallClose && hasCompletedToolCallBlock(decodedSoFar);
         const needNextLogits =
           !hitToolClose && generatedIds.length < maxNewTokens && curPos + 1 < this.maxCacheLen;
         let fwd: {
@@ -3113,7 +3175,8 @@ export class ConvertedUorR4Model {
       }
     } else {
       // Option 3: Speculative D11 (`s3 = s2 * s1`) Draft + Single-Weight-Load WebGPU Top-64 Verification!
-      this.draftEngine.reset();
+      // Preserve learned session transitions warm across turns instead of cold-starting every reply!
+      this.draftEngine.resetSequenceOnly();
       this.draftEngine.observeTokens(promptIds);
 
       let anchorTok = -1;
@@ -3125,8 +3188,7 @@ export class ConvertedUorR4Model {
           generatedIds.push(firstId);
           recentTokens.push(firstId);
           this.draftEngine.observeToken(firstId);
-          const fullDecoded = decodeGenerated();
-          const piece = fullDecoded.slice(decodedSoFar.length);
+          const { fullText: fullDecoded, delta: piece } = pushDecodedToken(firstId);
           decodedSoFar = fullDecoded;
           anchorTok = firstId;
 
@@ -3276,14 +3338,13 @@ export class ConvertedUorR4Model {
             break;
           }
 
-          const fullDecoded = decodeGenerated();
+          const { fullText: fullDecoded, delta: piece } = pushDecodedToken(nextId);
           const degenIdx = detectDegenerateTail(fullDecoded);
           if (degenIdx >= 0) {
             decodedSoFar = fullDecoded.slice(0, degenIdx).trimEnd();
             stoppedReason = 'loop';
             break;
           }
-          const piece = fullDecoded.slice(decodedSoFar.length);
           decodedSoFar = fullDecoded;
           if (thinkingBudget !== null && !thoughtForceClosed && detectOpenThoughtCloseTag(decodedSoFar).inThought) {
             thoughtTokensUsed++;
@@ -3309,7 +3370,7 @@ export class ConvertedUorR4Model {
             fwd,
             { ...singleAudit, speculativeStatus: 'direct' }
           );
-          if (stopOnToolCallClose && /<\/tool_call>/i.test(decodedSoFar)) {
+          if (stopOnToolCallClose && hasCompletedToolCallBlock(decodedSoFar)) {
             stoppedReason = 'eos';
             break;
           }
@@ -3427,7 +3488,7 @@ export class ConvertedUorR4Model {
             break;
           }
 
-          const fullDecoded = decodeGenerated();
+          const { fullText: fullDecoded, delta: piece } = pushDecodedToken(tok);
           const degenIdx = detectDegenerateTail(fullDecoded);
           if (degenIdx >= 0) {
             decodedSoFar = fullDecoded.slice(0, degenIdx).trimEnd();
@@ -3435,7 +3496,6 @@ export class ConvertedUorR4Model {
             stopped = true;
             break;
           }
-          const piece = fullDecoded.slice(decodedSoFar.length);
           decodedSoFar = fullDecoded;
           if (thinkingBudget !== null && !thoughtForceClosed && detectOpenThoughtCloseTag(decodedSoFar).inThought) {
             thoughtTokensUsed++;
@@ -3472,7 +3532,7 @@ export class ConvertedUorR4Model {
             },
             { ...specAudit, speculativeStatus: specStatus }
           );
-          if (stopOnToolCallClose && /<\/tool_call>/i.test(decodedSoFar)) {
+          if (stopOnToolCallClose && hasCompletedToolCallBlock(decodedSoFar)) {
             stoppedReason = 'eos';
             stopped = true;
             break;

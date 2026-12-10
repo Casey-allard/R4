@@ -45,6 +45,56 @@ export function isToolCallGrammarPrefix(decodedText: string): boolean {
   return false;
 }
 
+/**
+ * Returns true once the model has completed either:
+ *  - a standard `<tool_call>...</tool_call>` block, OR
+ *  - a complete standalone bare JSON tool call (`{"name": "...", "arguments": {...}}`)
+ * so `stopOnToolCallClose` stops immediately instead of letting small quantized models
+ * hallucinate extra chained JSON objects (e.g. invented tool names or `/proc/...` reads).
+ */
+export function hasCompletedToolCallBlock(decodedText: string): boolean {
+  if (!decodedText) return false;
+  if (/<\/tool_call\s*>/i.test(decodedText)) return true;
+
+  const trimmed = decodedText.trimStart();
+  const candidate = trimmed.replace(/^```(?:json|tool_call)?\s*\n?/i, '').trimStart();
+  if (!/^\{\s*"(?:name|tool_name|tool)"\s*:\s*"[a-z0-9_.-]+"/i.test(candidate)) {
+    return false;
+  }
+  if (!/"(?:arguments|args|parameters)"\s*:/i.test(candidate)) {
+    return false;
+  }
+
+  let depth = 0;
+  let inStr = false;
+  let escaped = false;
+  let sawOpen = false;
+  for (let i = 0; i < candidate.length; i++) {
+    const ch = candidate[i];
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+    if (inStr) {
+      if (ch === '\\') escaped = true;
+      else if (ch === '"') inStr = false;
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+    } else if (ch === '{') {
+      depth++;
+      sawOpen = true;
+    } else if (ch === '}') {
+      depth--;
+      if (sawOpen && depth === 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 function analyzeJsonToolBody(trimmed: string, isBareJson: boolean): ToolGrammarState {
   // Stage 1: right after `<tool_call>`, before `{`
   if (!trimmed.startsWith('{')) {
