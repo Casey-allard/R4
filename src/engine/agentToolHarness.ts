@@ -532,6 +532,42 @@ export function repairToolCallJson(raw: string): string {
     s = s.replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, '"$1"');
   }
 
+  // Quote unquoted JS object keys like {path: "src/foo.ts", line: 10} without touching string contents
+  let quotedKeys = '';
+  let inQuote = false;
+  let escaped = false;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (escaped) {
+      quotedKeys += ch;
+      escaped = false;
+      continue;
+    }
+    if (inQuote) {
+      if (ch === '\\') escaped = true;
+      else if (ch === '"') inQuote = false;
+      quotedKeys += ch;
+      continue;
+    }
+    if (ch === '"') {
+      inQuote = true;
+      quotedKeys += ch;
+      continue;
+    }
+    if (ch === '{' || ch === ',') {
+      quotedKeys += ch;
+      const rest = s.slice(i + 1);
+      const keyMatch = /^(\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*:)/.exec(rest);
+      if (keyMatch) {
+        quotedKeys += `${keyMatch[1]}"${keyMatch[2]}"${keyMatch[3]}`;
+        i += keyMatch[0].length;
+      }
+      continue;
+    }
+    quotedKeys += ch;
+  }
+  s = quotedKeys;
+
   s = s.replace(/,\s*([}\]])/g, '$1');
 
   let depth = 0;
@@ -808,7 +844,7 @@ export function parseAgentToolCalls(
       : Array.from(VALID_TOOL_NAMES);
     const toolAlt = allNames.join('|');
     const directCallRegex = new RegExp(
-      `(?:\`\`\`(?:python|js|ts|tool_call)?\\s*\\n?)?\\b(${toolAlt})\\(([^\\n()]{0,360})\\)(?:\\s*\\n?\`\`\`)?`,
+      `(?:\`\`\`(?:python|js|ts|tool_call)?\\s*\\n?)?(?:\\/)?\\b(${toolAlt})\\(([^\\n()]{0,360})\\)(?:\\s*\\n?\`\`\`)?`,
       'g'
     );
     cleaned = cleaned.replace(directCallRegex, (fullMatch, nameRaw: string, argBody: string) => {
@@ -996,7 +1032,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
 
   const identity =
     `You are UOR-R4 (${shortModel}, ${backendLabel}) inside UOR-R4 Studio with a live Linux workspace.${envSuffix} ` +
-    `Be concise, accurate, and finish every sentence cleanly.`;
+    `Match the user's tone, be concise, never repeat a question you already asked, and finish every sentence cleanly.`;
 
   const fileListNote =
     opts.filePaths && opts.filePaths.length > 0
@@ -1011,28 +1047,31 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
   }
 
   const enabled = opts.enabledTools ?? getDefaultEnabledTools();
-  const toolNames: string[] = [];
-  if (enabled.workspace_list) toolNames.push('workspace_list({})');
-  if (enabled.workspace_read) toolNames.push('workspace_read({path})');
-  if (enabled.workspace_grep) toolNames.push('workspace_grep({query})');
-  if (enabled.workspace_replace) toolNames.push('workspace_replace({path,target,replacement})');
-  if (enabled.workspace_write) toolNames.push('workspace_write({path,content})');
-  if (enabled.workspace_delete) toolNames.push('workspace_delete({path})');
-  if (enabled.linux_exec) toolNames.push('linux_exec({command})');
-  if (enabled.task_plan) toolNames.push('task_plan({steps})');
-  if (enabled.artifact_write) toolNames.push('artifact_write({name,title,content})');
-  if (enabled.github_pull) toolNames.push('github_pull({repo,branch})');
-  if (enabled.github_status) toolNames.push('github_status({})');
-  if (enabled.github_push) toolNames.push('github_push({message})');
-  if (opts.allowOnlineTools) {
-    if (enabled.web_search) toolNames.push('web_search({query})');
-    if (enabled.github_fetch) toolNames.push('github_fetch({repo})');
-    if (enabled.github_clone) toolNames.push('github_clone({repo})');
+  const hasGithubContext = Boolean(opts.activeGithubRepo || opts.allowOnlineTools);
+  const toolSpecs: string[] = [];
+  if (enabled.workspace_list) toolSpecs.push('workspace_list');
+  if (enabled.workspace_read) toolSpecs.push('workspace_read: path');
+  if (enabled.workspace_grep) toolSpecs.push('workspace_grep: query');
+  if (enabled.workspace_replace) toolSpecs.push('workspace_replace: path, target, replacement');
+  if (enabled.workspace_write) toolSpecs.push('workspace_write: path, content');
+  if (enabled.workspace_delete) toolSpecs.push('workspace_delete: path');
+  if (enabled.linux_exec) toolSpecs.push('linux_exec: command');
+  if (enabled.task_plan) toolSpecs.push('task_plan: steps');
+  if (enabled.artifact_write) toolSpecs.push('artifact_write: name, title, content');
+  if (hasGithubContext) {
+    if (enabled.github_pull) toolSpecs.push('github_pull: repo, branch');
+    if (enabled.github_status) toolSpecs.push('github_status');
+    if (enabled.github_push) toolSpecs.push('github_push: message');
   }
-  if (enabled.studio_view) toolNames.push('studio_view({view})');
+  if (opts.allowOnlineTools) {
+    if (enabled.web_search) toolSpecs.push('web_search: query');
+    if (enabled.github_fetch) toolSpecs.push('github_fetch: repo');
+    if (enabled.github_clone) toolSpecs.push('github_clone: repo');
+  }
+  if (enabled.studio_view) toolSpecs.push('studio_view: view');
   if (opts.mcpTools && opts.mcpTools.length > 0) {
-    for (const mt of opts.mcpTools.slice(0, 12)) {
-      toolNames.push(`${mt.qualifiedName}({...})`);
+    for (const mt of opts.mcpTools.slice(0, 8)) {
+      toolSpecs.push(mt.qualifiedName);
     }
   }
 
@@ -1043,13 +1082,150 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
   return [
     identity,
     fileListNote,
-    toolNames.length > 0
-      ? `You HAVE direct live tool access—never say you lack tools or cannot inspect files. If file contents are already shown in the user message, read and answer directly—never print bash, open, or cat commands. To call a tool, emit ONLY: <tool_call>{"name":"workspace_read","arguments":{"path":"FILE"}}</tool_call> or <tool_call>{"name":"linux_exec","arguments":{"command":"CMD"}}</tool_call>.`
-      : '',
-    toolNames.length > 0 ? `Tools: ${toolNames.join(', ')}.` : '',
     activeFileNote,
+    toolSpecs.length > 0 ? `Available tools: ${toolSpecs.join(' | ')}.` : '',
+    toolSpecs.length > 0
+      ? `You have live tool access—never say you lack tools. For casual chat, reply in plain text. To call a tool, output ONLY:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
+      : '',
   ]
     .filter((line) => line.length > 0)
     .join('\n')
     .trim();
 }
+
+export interface LocalDynamicContextOptions {
+  readonly text: string;
+  readonly mode: 'agent' | 'ask' | 'edit';
+  readonly wantsCodeContext: boolean;
+  readonly projectRulesContext: string;
+  readonly activeSkillsContext: string;
+  readonly activeMcpTools: readonly { readonly qualifiedName: string; readonly description: string }[];
+  readonly localFolderName: string | null;
+  readonly activeGithubRepo: string | null;
+  readonly filePaths: readonly string[];
+  readonly attachedCount: number;
+  readonly attachedSnippet: string;
+  readonly askModeRetrievedSnippet?: string;
+  readonly activeFile?: { readonly path: string; readonly content: string } | null;
+}
+
+/**
+ * Builds lean per-turn dynamic context lines for small in-browser `.uor-r4` models.
+ *
+ * Critically, in Agent/Edit mode when the user has not explicitly attached files, we do NOT
+ * auto-dump 1,100+ chars of raw workspace files into the user message—the agent has live
+ * `workspace_grep`/`workspace_read` tools, and skipping unrequested RAG dumps cuts prefill
+ * latency by ~6x–8x while preventing context-overload hallucinations on 1.5B–4B models.
+ */
+export function buildLocalDynamicContextLines(opts: LocalDynamicContextOptions): string[] {
+  const lines: string[] = [];
+  if (opts.wantsCodeContext) {
+    if (opts.projectRulesContext) {
+      const compactRules =
+        opts.projectRulesContext.length > 200
+          ? `${opts.projectRulesContext.slice(0, 200).trimEnd()}…`
+          : opts.projectRulesContext;
+      lines.push(compactRules);
+    }
+    if (opts.activeSkillsContext) {
+      const compactSkills =
+        opts.activeSkillsContext.length > 180
+          ? `${opts.activeSkillsContext.slice(0, 180).trimEnd()}…`
+          : opts.activeSkillsContext;
+      lines.push(compactSkills);
+    }
+    if (opts.mode !== 'ask' && opts.activeMcpTools.length > 0) {
+      lines.push(
+        `MCP tools: ${opts.activeMcpTools
+          .slice(0, 6)
+          .map((t) => t.qualifiedName)
+          .join(', ')}.`
+      );
+    }
+    const envParts: string[] = [];
+    if (opts.localFolderName) envParts.push(`PC folder "${opts.localFolderName}"`);
+    if (opts.activeGithubRepo) envParts.push(`GitHub ${opts.activeGithubRepo}`);
+    if (envParts.length > 0) {
+      lines.push(`Connected: ${envParts.join(', ')}.`);
+    }
+    if (opts.filePaths.length > 0) {
+      const mentionsWorkflow = /workflow|^\s*\//i.test(opts.text);
+      const filteredPaths = mentionsWorkflow
+        ? opts.filePaths
+        : opts.filePaths.filter((p) => !p.startsWith('.agent/workflows/'));
+      const sourcePaths = filteredPaths.length > 0 ? filteredPaths : opts.filePaths;
+      const previewPaths = sourcePaths.slice(0, 6);
+      lines.push(
+        `Workspace files: ${previewPaths.join(', ')}${sourcePaths.length > 6 ? ` (+${sourcePaths.length - 6} more)` : ''}.`
+      );
+    }
+    // Only auto-inject RAG / active file excerpts in Ask mode (where tools are disabled)
+    if (opts.mode === 'ask' && opts.attachedCount === 0) {
+      if (opts.askModeRetrievedSnippet) {
+        lines.push(opts.askModeRetrievedSnippet);
+      } else if (opts.activeFile) {
+        lines.push(
+          `Active file (${opts.activeFile.path}):\n\`\`\`\n${opts.activeFile.content.slice(0, 360)}\n\`\`\``
+        );
+      }
+    }
+  }
+  if (opts.attachedSnippet) {
+    lines.push(opts.attachedSnippet);
+  }
+  return lines;
+}
+
+const WORKSPACE_OR_TOOL_INTENT_RE =
+  /@\w|\.(ts|tsx|js|jsx|rs|py|md|json|css|html|wgsl|toml|yaml|yml|sh)\b|hopf_s3|uor-r4|workspace|active file|codebase|editor|refactor|file|folder|repo|github|\bgit\b|debug|\bfix\b|implement|artifact|walkthrough|terminal|shell|command|script|\btest\b|\bbuild\b|compile|lint|search|grep|\bread\b|\bwrite\b|\bedit\b|\bdelete\b|\bmcp\b|\bskill\b|plugin|\btool\b|\bproject\b|\brules?\b|\bcode\b|\bfunction\b|\bclass\b|\bcomponent\b|\bshader\b|webgpu|wasm|kernel|\bengine\b/i;
+
+const ONLINE_TOOL_INTENT_RE =
+  /\b(latest|news|weather|price|stock|score|today|current|look up|google|web|internet|online|wikipedia|fetch)\b|https?:\/\//i;
+
+/**
+ * Returns true only when the user turn actually involves workspace files, coding, tools,
+ * skills, or MCP servers. Casual greetings and general chat stay clean so small local
+ * models do not hallucinate JSON from project rules and so the KV cache prefix reuses 100%.
+ */
+export function shouldInjectWorkspaceContext(params: {
+  readonly text: string;
+  readonly mode: 'agent' | 'ask' | 'edit';
+  readonly attachedCount: number;
+}): boolean {
+  if (params.mode === 'edit' || params.attachedCount > 0) return true;
+  return WORKSPACE_OR_TOOL_INTENT_RE.test(params.text);
+}
+
+/**
+ * Returns true when a local Agent-mode turn is plain casual conversation with no workspace,
+ * coding, attachment, prior-tool, or online-search intent. Dropping the ~150-token tool-schema
+ * block keeps small quantized models natural, cuts prefill latency, and gives earlier chat turns
+ * ~5x more attention weight so the model tracks what it already asked.
+ */
+export function shouldUseLightCasualPrompt(params: {
+  readonly text: string;
+  readonly mode: 'agent' | 'ask' | 'edit';
+  readonly attachedCount: number;
+  readonly allowOnlineTools: boolean;
+  readonly priorHadToolsOrAttachments: boolean;
+}): boolean {
+  if (params.mode !== 'agent') return false;
+  if (params.attachedCount > 0 || params.priorHadToolsOrAttachments) return false;
+  if (WORKSPACE_OR_TOOL_INTENT_RE.test(params.text)) return false;
+  if (params.allowOnlineTools && ONLINE_TOOL_INTENT_RE.test(params.text)) return false;
+  return true;
+}
+
+/**
+ * Lightweight conversational system prompt (~30 tokens) used for casual chat turns on small
+ * local `.uor-r4` models so formal tool schemas do not push replies into stiff canned reflexes.
+ */
+export function buildConvertedCasualSystemPrompt(opts: { readonly modelId: string }): string {
+  const shortModel = opts.modelId.split('/').pop() ?? opts.modelId;
+  return (
+    `You are UOR-R4 (${shortModel}). ` +
+    `Talk naturally, match the user's tone and energy, keep replies brief, and pay attention to earlier turns so you never repeat a question you already asked.`
+  );
+}
+
+

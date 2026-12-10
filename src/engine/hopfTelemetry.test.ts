@@ -141,3 +141,42 @@ test('projectTokenTrail4D and findNearestHopfTokenNode map S3 tokens cleanly and
   // Clicking far outside returns null
   assert.equal(findNearestHopfTokenNode(projected, 5, 5, 12), null);
 });
+
+test('analyzeTraceAnomalies and resolveTokenCodeLink surface entropy spikes and jumpable workspace files', async () => {
+  const { analyzeTraceAnomalies, resolveTokenCodeLink } = await import('./telemetry');
+  const trace = buildFullTurnOtelTrace({
+    promptSummary: 'Inspect src/engine/hopf_s3_q30.ts',
+    provenance: {
+      promptText: 'Inspect src/engine/hopf_s3_q30.ts',
+      modelId: 'gemma-4-e4b',
+      backend: 'webgpu',
+      promptTokens: 240,
+      kvCachedTokens: 10,
+      attachedFiles: ['src/engine/hopf_s3_q30.ts'],
+      ragChunks: ['src/engine/hopf_s3_q30.ts (lines 36-46)'],
+      activeSkills: [],
+      thinkingBudgetTokens: 128,
+      totalToolCalls: 1,
+    },
+    tokens: [
+      { phase: 'ingest', tokenId: 1, piece: 'Inspect ' },
+      { phase: 'tool', tokenId: 2, piece: 'src/engine/hopf_s3_q30.ts:36', prob: 0.91, entropyBits: 0.3 },
+      { phase: 'answer', tokenId: 3, piece: 'maybe', prob: 0.24, entropyBits: 2.85 },
+    ],
+    totalDurationUs: 5_100_000,
+    speculativeStats: { drafted: 10, accepted: 1 },
+  });
+
+  const anomalies = analyzeTraceAnomalies(trace);
+  assert.ok(anomalies.some((a) => a.kind === 'high_entropy' && a.targetTokenIndex === 2));
+  assert.ok(anomalies.some((a) => a.kind === 'low_spec_accept'));
+  assert.ok(anomalies.some((a) => a.kind === 'low_kv_cache'));
+  assert.ok(anomalies.some((a) => a.kind === 'slow_turn'));
+
+  const toolTok = trace.tokens?.[1] ?? null;
+  const link = resolveTokenCodeLink(trace, toolTok, ['src/engine/hopf_s3_q30.ts', 'CHARTER.md']);
+  assert.ok(link);
+  assert.equal(link.path, 'src/engine/hopf_s3_q30.ts');
+  assert.equal(link.line, 36);
+});
+

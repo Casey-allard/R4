@@ -4,8 +4,10 @@ import {
   ArrowDown,
   ArrowUp,
   AtSign,
+  BookOpen,
   Check,
   CheckCircle2,
+  History,
   ChevronDown,
   ChevronRight,
   Circle,
@@ -50,6 +52,11 @@ import {
   SLASH_COMMANDS,
   SlashCommandName,
 } from '../engine/chatRuntimeLogic';
+import { TurnCheckpoint } from '../engine/diffAndCheckpoints';
+import {
+  DiscoveredProjectRule,
+  DiscoveredSlashWorkflow,
+} from '../engine/projectRulesAndWorkflows';
 
 export type HarnessTarget = ChatModelTarget;
 
@@ -134,6 +141,16 @@ interface CursorChatPanelProps {
   onOpenLocalFolder?: () => void;
   localImportNotice?: string | null;
   onClearLocalImportNotice?: () => void;
+  chatMode: ChatMode;
+  onChangeChatMode: (mode: ChatMode) => void;
+  projectWorkflows?: readonly DiscoveredSlashWorkflow[];
+  projectRules?: readonly DiscoveredProjectRule[];
+  projectRulesEnabled?: boolean;
+  onToggleProjectRules?: () => void;
+  checkpointsByMessageId?: Record<string, TurnCheckpoint>;
+  onRewindToCheckpoint?: (checkpoint: TurnCheckpoint) => void;
+  onExecuteWorkflow?: (workflow: DiscoveredSlashWorkflow, args: string) => void;
+  onOpenDiffForFile?: (path: string) => void;
 }
 
 const STARTER_PROMPTS = [
@@ -458,12 +475,23 @@ export function CursorChatPanel({
   onOpenLocalFolder,
   localImportNotice,
   onClearLocalImportNotice,
+  chatMode,
+  onChangeChatMode,
+  projectWorkflows = [],
+  projectRules = [],
+  projectRulesEnabled = true,
+  onToggleProjectRules,
+  checkpointsByMessageId = {},
+  onRewindToCheckpoint,
+  onExecuteWorkflow,
+  onOpenDiffForFile,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [showContextPicker, setShowContextPicker] = useState(false);
   const [showModelPopover, setShowModelPopover] = useState(false);
+  const [showRulesPopover, setShowRulesPopover] = useState(false);
   const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
   const [toggledThoughtIds, setToggledThoughtIds] = useState<Record<string, boolean>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
@@ -536,14 +564,36 @@ export function CursorChatPanel({
     setIsAtBottom(true);
   };
 
-  // Active inline `/` slash command suggestions
-  const slashMatches = useMemo(() => {
+  // Active inline `/` slash command + discovered project workflow suggestions
+  type UnifiedSlashOption =
+    | { kind: 'builtin'; command: string; usage: string; description: string; builtin: (typeof SLASH_COMMANDS)[number] }
+    | { kind: 'workflow'; command: string; usage: string; description: string; workflow: DiscoveredSlashWorkflow };
+
+  const slashMatches = useMemo<UnifiedSlashOption[]>(() => {
     if (dismissedAutocomplete) return [];
     const trimmed = input.trimStart();
     if (!trimmed.startsWith('/') || trimmed.includes(' ') || trimmed.includes('\n')) return [];
     const q = trimmed.slice(1).toLowerCase();
-    return SLASH_COMMANDS.filter((c) => c.name.startsWith(q));
-  }, [input, dismissedAutocomplete]);
+    const builtins: UnifiedSlashOption[] = SLASH_COMMANDS.filter((c) => c.name.startsWith(q)).map(
+      (c) => ({
+        kind: 'builtin',
+        command: c.command,
+        usage: c.usage,
+        description: c.description,
+        builtin: c,
+      })
+    );
+    const workflows: UnifiedSlashOption[] = projectWorkflows
+      .filter((wf) => wf.slug.startsWith(q) || wf.title.toLowerCase().includes(q))
+      .map((wf) => ({
+        kind: 'workflow',
+        command: wf.command,
+        usage: `${wf.command} [args]`,
+        description: `${wf.description} · workflow`,
+        workflow: wf,
+      }));
+    return [...workflows, ...builtins].slice(0, 9);
+  }, [input, dismissedAutocomplete, projectWorkflows]);
 
   // Active inline `@file` mention suggestions
   const activeMention = useMemo(
@@ -566,7 +616,14 @@ export function CursorChatPanel({
     setPopupIndex(0);
   }, [slashMatches.length, mentionMatches.length, activeMention?.query, input]);
 
-  const selectSlashCommand = (cmd: (typeof SLASH_COMMANDS)[number]) => {
+  const selectSlashCommand = (opt: UnifiedSlashOption) => {
+    if (opt.kind === 'workflow') {
+      setInput('');
+      setDismissedAutocomplete(false);
+      onExecuteWorkflow?.(opt.workflow, '');
+      return;
+    }
+    const cmd = opt.builtin;
     if (!cmd.takesArg) {
       setInput('');
       setDismissedAutocomplete(false);
@@ -602,6 +659,28 @@ export function CursorChatPanel({
     if (e) e.preventDefault();
     const trimmed = input.trim();
     if (!trimmed || isGenerating) return;
+
+    // Check auto-discovered project slash workflows first (e.g., `/review src/foo.ts`)
+    if (trimmed.startsWith('/') && onExecuteWorkflow) {
+      const spaceIdx = trimmed.indexOf(' ');
+      const cmdToken = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
+      const wfArgs = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+      const matchedWf = projectWorkflows.find((wf) => wf.command.toLowerCase() === cmdToken);
+      if (matchedWf) {
+        setExtraHistory((prev) =>
+          prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-39), trimmed]
+        );
+        setHistoryCursor(-1);
+        draftBeforeHistoryRef.current = '';
+        setInput('');
+        setShowContextPicker(false);
+        setShowModelPopover(false);
+        setDismissedAutocomplete(false);
+        onExecuteWorkflow(matchedWf, wfArgs);
+        return;
+      }
+    }
+
     const parsedSlash = parseSlashCommand(trimmed);
     if (parsedSlash) {
       setExtraHistory((prev) =>
@@ -967,20 +1046,35 @@ export function CursorChatPanel({
                             {msg.content}
                           </p>
                           {!isGenerating && (
-                            <button
-                              type="button"
-                              data-testid="edit-user-message-btn"
-                              onClick={() => {
-                                setEditingMsgId(msg.id);
-                                setEditDraft(msg.content);
-                              }}
-                              title="Edit prompt and re-run"
-                              aria-label="Edit prompt and re-run"
-                              className="flex shrink-0 items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#7A8499] opacity-0 transition-all hover:bg-[#1E2536] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
-                            >
-                              <Pencil className="h-3 w-3" />
-                              <span>Edit</span>
-                            </button>
+                            <div className="flex shrink-0 items-center gap-1 opacity-0 transition-all group-hover:opacity-100 focus-within:opacity-100">
+                              {checkpointsByMessageId[msg.id] && onRewindToCheckpoint && (
+                                <button
+                                  type="button"
+                                  data-testid="rewind-checkpoint-btn"
+                                  onClick={() => onRewindToCheckpoint(checkpointsByMessageId[msg.id])}
+                                  title="Rewind conversation & restore workspace files to before this turn"
+                                  aria-label="Rewind to checkpoint before this turn"
+                                  className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#F59E0B] transition-colors hover:bg-[#241C11] hover:text-[#FCD34D] cursor-pointer"
+                                >
+                                  <History className="h-3 w-3" />
+                                  <span>Rewind</span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                data-testid="edit-user-message-btn"
+                                onClick={() => {
+                                  setEditingMsgId(msg.id);
+                                  setEditDraft(msg.content);
+                                }}
+                                title="Edit prompt and re-run"
+                                aria-label="Edit prompt and re-run"
+                                className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#7A8499] transition-colors hover:bg-[#1E2536] hover:text-white cursor-pointer"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                <span>Edit</span>
+                              </button>
+                            </div>
                           )}
                         </div>
                         {msg.attachedPaths && msg.attachedPaths.length > 0 && (
@@ -1244,6 +1338,17 @@ export function CursorChatPanel({
                                       Open
                                     </button>
                                   )}
+                                  {(tc.name === 'workspace_write' || tc.name === 'workspace_replace') &&
+                                    typeof tc.args.path === 'string' &&
+                                    onOpenDiffForFile && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenDiffForFile(String(tc.args.path))}
+                                        className="text-[10.5px] text-[#F59E0B] hover:underline whitespace-nowrap"
+                                      >
+                                        Diff
+                                      </button>
+                                    )}
                                   {tc.name === 'artifact_write' && typeof tc.args.name === 'string' && (
                                     <button
                                       type="button"
@@ -1690,6 +1795,64 @@ export function CursorChatPanel({
             </div>
           )}
 
+          {/* Project Rules Inspector Popover */}
+          {showRulesPopover && projectRules.length > 0 && (
+            <div
+              data-testid="project-rules-popover"
+              className="mb-2 w-full max-w-[380px] overflow-hidden rounded-xl border border-[#252B3A] bg-[#11141D] text-xs shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-[#1D222E] px-3 py-2">
+                <div className="min-w-0">
+                  <div className="text-[11.5px] font-medium text-white">Workspace Project Rules</div>
+                  <div className="text-[10.5px] text-[#7A8499]">
+                    Auto-loaded on coding turns · skipped during casual chat
+                  </div>
+                </div>
+                {onToggleProjectRules && (
+                  <button
+                    type="button"
+                    onClick={onToggleProjectRules}
+                    aria-pressed={projectRulesEnabled}
+                    className={`shrink-0 rounded border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                      projectRulesEnabled
+                        ? 'border-[#2B436E] bg-[#162238] text-[#93B8FF] hover:bg-[#1E2E4A]'
+                        : 'border-[#282E3D] bg-[#161923] text-[#7A8499] hover:text-white'
+                    }`}
+                  >
+                    {projectRulesEnabled ? 'Active' : 'Off'}
+                  </button>
+                )}
+              </div>
+              <div className="max-h-52 divide-y divide-[#1A1F2B] overflow-y-auto p-1.5">
+                {projectRules.map((rule) => (
+                  <div
+                    key={rule.id}
+                    className="flex items-start justify-between gap-2 rounded-lg px-2 py-2 hover:bg-[#161A24]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-mono text-[11px] text-[#DCE4F5]">
+                        {rule.path}
+                      </div>
+                      <div className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[#848B9B]">
+                        {rule.content.replace(/^#+\s*/gm, '').trim().slice(0, 140)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowRulesPopover(false);
+                        onOpenFile(rule.path);
+                      }}
+                      className="shrink-0 rounded border border-[#252C3D] px-2 py-0.5 text-[10.5px] text-[#93B8FF] transition-colors hover:border-[#4F8BFF] hover:text-white"
+                    >
+                      Open
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {/* Composer Input Card (supports drag-and-drop local files) */}
           <form
             onSubmit={handleSubmit}
@@ -1727,18 +1890,57 @@ export function CursorChatPanel({
               placeholder={
                 isDraggingFiles
                   ? 'Drop files here to attach and ingest into chat…'
-                  : 'Ask anything, drop files, type @file for context, / for commands…'
+                  : chatMode === 'ask'
+                    ? 'Ask a question or chat naturally (no tool calls)…'
+                    : 'Ask anything, drop files, type @file for context, / for commands…'
               }
               aria-label="Agent chat prompt"
               className="w-full resize-none bg-transparent px-4 pt-3 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#687082] focus:outline-none"
             />
             <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-              <div className="flex min-w-0 items-center gap-1.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                {/* Inline Agent / Ask Mode Toggle */}
+                <div
+                  role="group"
+                  aria-label="Chat mode"
+                  className="flex shrink-0 items-center rounded-md border border-[#232938] bg-[#0D1018] p-0.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    data-testid="chat-mode-agent-btn"
+                    aria-pressed={chatMode !== 'ask'}
+                    onClick={() => onChangeChatMode('agent')}
+                    title="Agent mode — live workspace, shell, artifact, and MCP tool calls enabled"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      chatMode !== 'ask'
+                        ? 'bg-[#1A253B] text-[#93B8FF]'
+                        : 'text-[#7A8499] hover:text-white'
+                    }`}
+                  >
+                    Agent
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="chat-mode-ask-btn"
+                    aria-pressed={chatMode === 'ask'}
+                    onClick={() => onChangeChatMode('ask')}
+                    title="Ask mode — direct chat & Q&A with no tool calls"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors ${
+                      chatMode === 'ask'
+                        ? 'bg-[#1D2432] text-white'
+                        : 'text-[#7A8499] hover:text-white'
+                    }`}
+                  >
+                    Ask
+                  </button>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => {
                     setShowModelPopover((v) => !v);
                     setShowContextPicker(false);
+                    setShowRulesPopover(false);
                   }}
                   aria-expanded={showModelPopover}
                   className="flex min-w-0 items-center gap-1 rounded px-2 py-1 font-mono text-[11px] text-[#C5CBD6] transition-colors hover:bg-[#1B202E] hover:text-white"
@@ -1752,6 +1954,7 @@ export function CursorChatPanel({
                   onClick={() => {
                     setShowContextPicker((v) => !v);
                     setShowModelPopover(false);
+                    setShowRulesPopover(false);
                   }}
                   title="Attach workspace files or local folder as context"
                   className={`flex shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px] whitespace-nowrap transition-colors ${
@@ -1800,6 +2003,38 @@ export function CursorChatPanel({
                   )}
                   <span>{allowOnlineTools ? 'Web' : 'Offline'}</span>
                 </button>
+
+                {projectRules.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="active-project-rules-badge"
+                    aria-expanded={showRulesPopover}
+                    onClick={() => {
+                      setShowRulesPopover((v) => !v);
+                      setShowModelPopover(false);
+                      setShowContextPicker(false);
+                    }}
+                    title="View or toggle workspace project rules (.agent/rules/*.md)"
+                    className={`hidden shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors sm:inline-flex ${
+                      showRulesPopover
+                        ? 'border-[#4F8BFF]/70 bg-[#18233A] text-white'
+                        : projectRulesEnabled
+                          ? 'border-[#222938] bg-[#141824] text-[#8E9BB2] hover:border-[#3A4660] hover:text-white'
+                          : 'border-[#222633] bg-[#11131C] text-[#5D6577] line-through hover:text-[#9AA3B5]'
+                    }`}
+                  >
+                    <BookOpen
+                      className={`h-2.5 w-2.5 ${
+                        projectRulesEnabled ? 'text-[#7AA8FF]' : 'text-[#5D6577]'
+                      }`}
+                    />
+                    <span>
+                      {projectRulesEnabled
+                        ? `${projectRules.length} ${projectRules.length === 1 ? 'rule' : 'rules'}`
+                        : 'Rules off'}
+                    </span>
+                  </button>
+                )}
               </div>
 
               {isGenerating ? (

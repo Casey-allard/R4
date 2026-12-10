@@ -4,7 +4,7 @@ import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { INITIAL_WORKSPACE_FILES } from './src/data/workspaceSeed.ts';
 import { UorR4D11Runtime } from './src/engine/d11Runtime.ts';
@@ -1366,6 +1366,113 @@ async function startServer() {
       res.json(result);
     } catch (err: unknown) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Execution failed' });
+    }
+  });
+
+  app.post('/api/linux/exec-stream', (req, res) => {
+    try {
+      const { command, cwd: relCwd } = req.body as { command?: string; cwd?: string };
+      if (!command || typeof command !== 'string') {
+        res.status(400).json({ error: 'command is required' });
+        return;
+      }
+      const cwd = safeResolvePath(relCwd || '.');
+      if (!fs.existsSync(cwd)) {
+        res.status(400).json({ error: `Working directory does not exist: ${relCwd || '.'}` });
+        return;
+      }
+      const trimmed = command.trim();
+      const relOutCwd = path.relative(WORKSPACE_ROOT, cwd) || '.';
+
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+
+      const sendEvent = (event: string, data: Record<string, unknown>) => {
+        if (!res.writableEnded) {
+          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+        }
+      };
+
+      if (!trimmed) {
+        sendEvent('done', { exitCode: 0, cwd: relOutCwd });
+        res.end();
+        return;
+      }
+
+      if (/\b(rm\s+-rf\s+\/|mkfs|shutdown|reboot|dd\s+if=)\b/i.test(trimmed)) {
+        sendEvent('stderr', { chunk: 'Command blocked by workspace sandbox policy.\n' });
+        sendEvent('done', { exitCode: 126, cwd: relOutCwd });
+        res.end();
+        return;
+      }
+
+      const child = spawn('bash', ['-lc', trimmed], {
+        cwd,
+        env: {
+          PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
+          HOME: WORKSPACE_ROOT,
+          PWD: cwd,
+          TERM: 'xterm-256color',
+          UOR_WORKSPACE: WORKSPACE_ROOT,
+        },
+      });
+
+      let bytesSent = 0;
+      const MAX_BYTES = 32 * 1024;
+      const killTimer = setTimeout(() => {
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // Ignore
+        }
+        sendEvent('stderr', { chunk: '\n[Command timed out after 12s]\n' });
+      }, 12000);
+
+      child.stdout.on('data', (buf: Buffer) => {
+        if (bytesSent >= MAX_BYTES) return;
+        const text = buf.toString('utf8').slice(0, MAX_BYTES - bytesSent);
+        bytesSent += text.length;
+        sendEvent('stdout', { chunk: text });
+      });
+
+      child.stderr.on('data', (buf: Buffer) => {
+        if (bytesSent >= MAX_BYTES) return;
+        const text = buf.toString('utf8').slice(0, MAX_BYTES - bytesSent);
+        bytesSent += text.length;
+        sendEvent('stderr', { chunk: text });
+      });
+
+      child.on('error', (err) => {
+        clearTimeout(killTimer);
+        sendEvent('stderr', { chunk: err.message });
+        sendEvent('done', { exitCode: 1, cwd: relOutCwd });
+        res.end();
+      });
+
+      child.on('close', (code) => {
+        clearTimeout(killTimer);
+        sendEvent('done', { exitCode: typeof code === 'number' ? code : 0, cwd: relOutCwd });
+        res.end();
+      });
+
+      req.on('close', () => {
+        clearTimeout(killTimer);
+        if (!child.killed) {
+          try {
+            child.kill('SIGTERM');
+          } catch {
+            // Ignore
+          }
+        }
+      });
+    } catch (err: unknown) {
+      if (!res.headersSent) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Execution failed' });
+      } else {
+        res.end();
+      }
     }
   });
 

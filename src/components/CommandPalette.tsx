@@ -6,16 +6,24 @@ import {
   Play,
   Search,
   Settings,
+  Terminal,
   Wrench,
   X,
 } from 'lucide-react';
 import { AGENT_TOOL_REGISTRY, AgentArtifact, AgentToolName } from '../engine/agentToolHarness';
 import { WorkspaceFile } from '../engine/d11Runtime';
+import { DiscoveredSlashWorkflow } from '../engine/projectRulesAndWorkflows';
 import { SettingsTab } from './SettingsModal';
 
 export interface CommandPaletteAction {
   readonly id: string;
-  readonly group: 'Views' | 'Settings' | 'Workspace Files' | 'Artifacts' | 'Agent Tools';
+  readonly group:
+    | 'Views'
+    | 'Workflows'
+    | 'Settings'
+    | 'Workspace Files'
+    | 'Artifacts'
+    | 'Agent Tools';
   readonly label: string;
   readonly detail: string;
   readonly run: () => void;
@@ -23,26 +31,32 @@ export interface CommandPaletteAction {
 
 interface CommandPaletteProps {
   open: boolean;
+  mode?: 'all' | 'files';
   onClose: () => void;
   files: readonly WorkspaceFile[];
   artifacts: readonly AgentArtifact[];
+  workflows?: readonly DiscoveredSlashWorkflow[];
   onNavigateView: (view: 'agent' | 'files' | 'traces') => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenFile: (path: string) => void;
   onOpenArtifact: (artifact: AgentArtifact) => void;
   onRunToolSample: (tool: AgentToolName) => void;
+  onRunWorkflow?: (workflow: DiscoveredSlashWorkflow) => void;
 }
 
 export function CommandPalette({
   open,
+  mode = 'all',
   onClose,
   files,
   artifacts,
+  workflows = [],
   onNavigateView,
   onOpenSettings,
   onOpenFile,
   onOpenArtifact,
   onRunToolSample,
+  onRunWorkflow,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -54,29 +68,97 @@ export function CommandPalette({
       setSelectedIndex(0);
       setTimeout(() => inputRef.current?.focus(), 20);
     }
-  }, [open]);
+  }, [open, mode]);
 
   const actions = useMemo<CommandPaletteAction[]>(() => {
-    const views: CommandPaletteAction[] = [
-      { id: 'v-agent', group: 'Views', label: 'Open Agent Workspace', detail: '4D Hopf + Antigravity Chat', run: () => onNavigateView('agent') },
-      { id: 'v-files', group: 'Views', label: 'Open Files & Code Editor', detail: 'Browse & edit Linux workspace files', run: () => onNavigateView('files') },
-      { id: 'v-traces', group: 'Views', label: 'Open Traces & Audit Logs', detail: 'Inspect OpenTelemetry + UOR canonical spans', run: () => onNavigateView('traces') },
-    ];
-
-    const settingsActions: CommandPaletteAction[] = [
-      { id: 's-general', group: 'Settings', label: 'Settings: General & Autonomy', detail: 'Execution policy, Open-Web toggle, and 4D Hopf defaults', run: () => onOpenSettings('general') },
-      { id: 's-tools', group: 'Settings', label: 'Settings: Agent Tools (13)', detail: 'Enable, disable, or test-run non-Google tools', run: () => onOpenSettings('tools') },
-      { id: 's-models', group: 'Settings', label: 'Settings: Models & Gemma-4 Hub', detail: 'Load Qwen2.5-1.5B or upload .uor-r4 weights', run: () => onOpenSettings('models') },
-      { id: 's-api', group: 'Settings', label: 'Settings: API Harness', detail: 'Free zero-auth OpenAI v1 gateway & local endpoints', run: () => onOpenSettings('api') },
-    ];
-
     const fileActions: CommandPaletteAction[] = files.map((f) => ({
       id: `f-${f.path}`,
       group: 'Workspace Files',
       label: f.path,
-      detail: `${f.content.split('\n').length} lines`,
+      detail: `${f.content.split('\n').length} lines${f.modified ? ' · Modified' : ''}`,
       run: () => onOpenFile(f.path),
     }));
+
+    if (mode === 'files') {
+      return fileActions;
+    }
+
+    const views: CommandPaletteAction[] = [
+      {
+        id: 'v-agent',
+        group: 'Views',
+        label: 'Open Agent Workspace',
+        detail: '4D Hopf + Antigravity Chat',
+        run: () => onNavigateView('agent'),
+      },
+      {
+        id: 'v-files',
+        group: 'Views',
+        label: 'Open Files & Code Editor',
+        detail: 'Browse, search, diff & edit Linux workspace files',
+        run: () => onNavigateView('files'),
+      },
+      {
+        id: 'v-traces',
+        group: 'Views',
+        label: 'Open 4D Hopf Trace Explorer',
+        detail: 'Inspect OpenTelemetry + UOR canonical spans & anomalies',
+        run: () => onNavigateView('traces'),
+      },
+    ];
+
+    const workflowActions: CommandPaletteAction[] = workflows.map((wf) => ({
+      id: `wf-${wf.id}`,
+      group: 'Workflows',
+      label: `${wf.command} — ${wf.title}`,
+      detail: `${wf.description} (${wf.sourcePath})`,
+      run: () => onRunWorkflow?.(wf),
+    }));
+
+    const settingsActions: CommandPaletteAction[] = [
+      {
+        id: 's-general',
+        group: 'Settings',
+        label: 'Settings: General & Autonomy',
+        detail: 'Execution policy, Open-Web toggle, and 4D Hopf defaults',
+        run: () => onOpenSettings('general'),
+      },
+      {
+        id: 's-tools',
+        group: 'Settings',
+        label: 'Settings: Agent Tools',
+        detail: 'Enable, disable, or test-run workspace & sandbox tools',
+        run: () => onOpenSettings('tools'),
+      },
+      {
+        id: 's-models',
+        group: 'Settings',
+        label: 'Settings: Models & Gemma-4 Hub',
+        detail: 'Load Qwen2.5-1.5B, Gemma-4, or upload .uor-r4 weights',
+        run: () => onOpenSettings('models'),
+      },
+      {
+        id: 's-plugins',
+        group: 'Settings',
+        label: 'Settings: Plugins, Skills & MCP',
+        detail: 'Install skills and connect live MCP servers',
+        run: () => onOpenSettings('plugins'),
+      },
+      {
+        id: 's-github',
+        group: 'Settings',
+        label: 'Settings: GitHub Sync',
+        detail: 'Pull and push workspace branches via OAuth',
+        run: () => onOpenSettings('github'),
+      },
+      {
+        id: 's-api',
+        group: 'Settings',
+        label: 'Settings: API Harness',
+        detail: 'Free zero-auth OpenAI v1 gateway & local endpoints',
+        run: () => onOpenSettings('api'),
+      },
+    ];
 
     const artifactActions: CommandPaletteAction[] = artifacts.map((art) => ({
       id: `a-${art.id}`,
@@ -94,12 +176,30 @@ export function CommandPalette({
       run: () => onRunToolSample(t.name),
     }));
 
-    return [...views, ...settingsActions, ...artifactActions, ...fileActions, ...toolActions];
-  }, [artifacts, files, onNavigateView, onOpenArtifact, onOpenFile, onOpenSettings, onRunToolSample]);
+    return [
+      ...views,
+      ...workflowActions,
+      ...settingsActions,
+      ...artifactActions,
+      ...fileActions,
+      ...toolActions,
+    ];
+  }, [
+    artifacts,
+    files,
+    mode,
+    onNavigateView,
+    onOpenArtifact,
+    onOpenFile,
+    onOpenSettings,
+    onRunToolSample,
+    onRunWorkflow,
+    workflows,
+  ]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return actions.slice(0, 14);
+    if (!q) return actions.slice(0, 16);
     return actions
       .filter(
         (a) =>
@@ -107,7 +207,7 @@ export function CommandPalette({
           a.detail.toLowerCase().includes(q) ||
           a.group.toLowerCase().includes(q)
       )
-      .slice(0, 14);
+      .slice(0, 16);
   }, [actions, query]);
 
   useEffect(() => {
@@ -125,7 +225,7 @@ export function CommandPalette({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Antigravity Command Palette"
+      aria-label={mode === 'files' ? 'Quick Open File' : 'Antigravity Command Palette'}
       className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-4 pt-20 backdrop-blur-xs"
       onClick={onClose}
     >
@@ -155,10 +255,21 @@ export function CommandPalette({
                 execute(filtered[selectedIndex]);
               }
             }}
-            placeholder="Jump to view, workspace file, artifact, or run an agent tool…"
-            aria-label="Search commands, files, artifacts, and tools"
+            placeholder={
+              mode === 'files'
+                ? 'Quick Open workspace file (⌘P)…'
+                : 'Jump to view, /workflow, file, artifact, or agent tool…'
+            }
+            aria-label={
+              mode === 'files'
+                ? 'Quick open workspace file'
+                : 'Search commands, workflows, files, artifacts, and tools'
+            }
             className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder-[#687182] focus:outline-none"
           />
+          <span className="hidden rounded border border-[#242B3A] bg-[#141925] px-1.5 py-0.5 font-mono text-[10px] text-[#7A8499] sm:inline">
+            {mode === 'files' ? '⌘P' : '⌘K'}
+          </span>
           <button
             type="button"
             onClick={onClose}
@@ -172,7 +283,7 @@ export function CommandPalette({
         <div className="max-h-80 overflow-y-auto py-1.5">
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-[#737B8C]">
-              No matching views, files, artifacts, or tools.
+              No matching {mode === 'files' ? 'workspace files' : 'views, workflows, files, or tools'}.
             </div>
           ) : (
             filtered.map((item, idx) => {
@@ -180,13 +291,15 @@ export function CommandPalette({
               const Icon =
                 item.group === 'Views'
                   ? Layers
-                  : item.group === 'Settings'
-                    ? Settings
-                    : item.group === 'Workspace Files'
-                      ? FileCode2
-                      : item.group === 'Artifacts'
-                        ? FileText
-                        : Wrench;
+                  : item.group === 'Workflows'
+                    ? Terminal
+                    : item.group === 'Settings'
+                      ? Settings
+                      : item.group === 'Workspace Files'
+                        ? FileCode2
+                        : item.group === 'Artifacts'
+                          ? FileText
+                          : Wrench;
               return (
                 <button
                   key={item.id}
@@ -205,7 +318,9 @@ export function CommandPalette({
                     </div>
                   </div>
                   <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-[#6B7384]">
-                    {item.group === 'Agent Tools' && <Play className="h-2.5 w-2.5 text-[#4ADE80]" />}
+                    {(item.group === 'Agent Tools' || item.group === 'Workflows') && (
+                      <Play className="h-2.5 w-2.5 text-[#4ADE80]" />
+                    )}
                     <span>{item.group}</span>
                   </span>
                 </button>
@@ -217,3 +332,4 @@ export function CommandPalette({
     </div>
   );
 }
+

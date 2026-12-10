@@ -1,25 +1,33 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
+  ArrowUpRight,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
   Download,
+  FileCode2,
   Pause,
   Play,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
 import { LiveManifoldSnapshot } from '../engine/d11Runtime';
 import { TOKEN_PHASE_META } from '../engine/hopfProjection';
 import {
+  analyzeTraceAnomalies,
   exportTraceToOtlpJson,
   OtelUorSpan,
   OtelUorTrace,
+  resolveTokenCodeLink,
   TokenAuditRecord,
+  TokenCodeLink,
   TokenPhase,
+  TraceAnomaly,
 } from '../engine/telemetry';
 import { InteractiveHopfCanvas } from './InteractiveHopfCanvas';
 
@@ -35,6 +43,9 @@ interface TracesViewProps {
   onToggle4DFiber?: () => void;
   initialTraceId?: string | null;
   initialTokenIndex?: number | null;
+  workspacePaths?: readonly string[];
+  onJumpToCode?: (path: string, line?: number) => void;
+  paused?: boolean;
 }
 
 const PHASE_FILTER_OPTIONS: readonly (TokenPhase | 'all')[] = [
@@ -81,6 +92,9 @@ export function TracesView({
   onToggle4DFiber,
   initialTraceId = null,
   initialTokenIndex = null,
+  workspacePaths = [],
+  onJumpToCode,
+  paused = false,
 }: TracesViewProps) {
   const [apiTraces, setApiTraces] = useState<ServerTraceEntry[]>([]);
   const [selectedTraceId, setSelectedTraceId] = useState<string | null>(initialTraceId);
@@ -199,6 +213,19 @@ export function TracesView({
     if (phaseFilter === 'all') return traceTokens;
     return traceTokens.filter((t) => t.phase === phaseFilter);
   }, [traceTokens, phaseFilter]);
+
+  const traceAnomalies: readonly TraceAnomaly[] = useMemo(
+    () => (activeTrace ? analyzeTraceAnomalies(activeTrace) : []),
+    [activeTrace]
+  );
+
+  const activeTokenCodeLink: TokenCodeLink | null = useMemo(
+    () =>
+      activeTrace && activeToken
+        ? resolveTokenCodeLink(activeTrace, activeToken, workspacePaths)
+        : null,
+    [activeTrace, activeToken, workspacePaths]
+  );
 
   // Trajectory replay timer
   useEffect(() => {
@@ -377,6 +404,60 @@ export function TracesView({
           </div>
         </div>
 
+        {/* Audit Health & Anomaly Alerts Strip */}
+        {activeTrace && (
+          <div
+            data-testid="traces-anomaly-strip"
+            className="flex flex-wrap items-center gap-2 rounded-lg border border-[#1E222D] bg-[#0E1118] px-3.5 py-2 text-[11px]"
+          >
+            {traceAnomalies.length === 0 ? (
+              <div className="flex items-center gap-2 text-[#86EFAC]">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
+                <span className="font-medium">Trace Audit Healthy</span>
+                <span className="text-[#7A8499]">
+                  Nominal token entropy, D11 speculation &amp; KV prefix utilization.
+                </span>
+              </div>
+            ) : (
+              <>
+                <span className="flex items-center gap-1.5 font-medium text-[#FCD34D]">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
+                  <span>{traceAnomalies.length} Audit Alert{traceAnomalies.length === 1 ? '' : 's'}</span>
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {traceAnomalies.map((anomaly) => {
+                    const clickable = anomaly.targetTokenIndex !== undefined;
+                    return (
+                      <button
+                        key={anomaly.id}
+                        type="button"
+                        data-testid={`trace-anomaly-${anomaly.kind}`}
+                        disabled={!clickable}
+                        onClick={() => {
+                          if (anomaly.targetTokenIndex !== undefined) {
+                            setIsReplaying(false);
+                            setReplayIndex(null);
+                            setSelectedTokenIndex(anomaly.targetTokenIndex);
+                          }
+                        }}
+                        title={anomaly.detail}
+                        className={`flex items-center gap-1.5 rounded border px-2 py-0.5 text-left font-mono text-[10.5px] transition-colors ${
+                          anomaly.severity === 'warn'
+                            ? 'border-[#543F17] bg-[#211A0E] text-[#FCD34D] hover:border-[#F59E0B]'
+                            : 'border-[#253654] bg-[#131C2E] text-[#9BC0FF] hover:border-[#4F8BFF]'
+                        } ${clickable ? 'cursor-pointer' : 'cursor-default'}`}
+                      >
+                        <span className="font-semibold">{anomaly.label}</span>
+                        <span className="hidden text-[#9AA3B5] xl:inline">· {anomaly.detail}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
         {/* Main Asymmetric Interactive Explorer */}
         {!activeTrace ? (
           <div className="rounded-lg border border-[#1E222D] bg-[#101219] p-10 text-center">
@@ -532,6 +613,7 @@ export function TracesView({
                     autoRotate={!isReplaying}
                     cameraZoom={cameraZoom}
                     resetCameraSignal={resetCamSignal}
+                    paused={paused}
                   />
                   <div className="pointer-events-none absolute left-3 top-2.5 font-mono text-[10px] text-[#7D879B]">
                     Drag to orbit S³ · Scroll to zoom · Click any node to audit token selection
@@ -892,6 +974,31 @@ export function TracesView({
                         {activeToken.uorAddress}
                       </div>
                     </div>
+
+                    {activeTokenCodeLink && onJumpToCode && (
+                      <div className="pt-1.5">
+                        <button
+                          type="button"
+                          data-testid="trace-jump-to-code"
+                          onClick={() =>
+                            onJumpToCode(activeTokenCodeLink.path, activeTokenCodeLink.line)
+                          }
+                          className="flex w-full items-center justify-between gap-2 rounded border border-[#2A3B5C] bg-[#141D2E] px-2.5 py-1.5 text-left font-mono text-[11px] text-[#9BC0FF] transition-colors hover:border-[#4F8BFF] hover:text-white"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
+                            <span className="truncate">
+                              Jump to {activeTokenCodeLink.path}
+                              {activeTokenCodeLink.line ? `:${activeTokenCodeLink.line}` : ''}
+                            </span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-1 text-[10px] text-[#7E8AA0]">
+                            <span>{activeTokenCodeLink.reason}</span>
+                            <ArrowUpRight className="h-3 w-3" />
+                          </span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -910,21 +1017,59 @@ export function TracesView({
                         {activeTrace.provenance.kvCachedTokens} cached)
                       </span>
                     </div>
-                    <div className="flex items-center justify-between py-1.5">
-                      <span className="text-[#8B92A0]">Attached Files</span>
-                      <span className="max-w-[190px] truncate text-[#E2E6EE]">
-                        {activeTrace.provenance.attachedFiles.length > 0
-                          ? activeTrace.provenance.attachedFiles.join(', ')
-                          : 'None'}
-                      </span>
+                    <div className="flex items-start justify-between gap-2 py-1.5">
+                      <span className="shrink-0 text-[#8B92A0]">Attached Files</span>
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {activeTrace.provenance.attachedFiles.length > 0 ? (
+                          activeTrace.provenance.attachedFiles.map((fp) =>
+                            onJumpToCode ? (
+                              <button
+                                key={fp}
+                                type="button"
+                                onClick={() => onJumpToCode(fp)}
+                                className="max-w-[180px] truncate rounded border border-[#24324E] bg-[#131B2B] px-1.5 py-0.5 text-[10.5px] text-[#8AB4FF] transition-colors hover:border-[#4F8BFF] hover:text-white"
+                              >
+                                {fp}
+                              </button>
+                            ) : (
+                              <span key={fp} className="max-w-[180px] truncate text-[#E2E6EE]">
+                                {fp}
+                              </span>
+                            )
+                          )
+                        ) : (
+                          <span className="text-[#E2E6EE]">None</span>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center justify-between py-1.5">
-                      <span className="text-[#8B92A0]">RAG Chunks</span>
-                      <span className="max-w-[190px] truncate text-[#E2E6EE]">
-                        {activeTrace.provenance.ragChunks.length > 0
-                          ? activeTrace.provenance.ragChunks.join(', ')
-                          : 'None'}
-                      </span>
+                    <div className="flex items-start justify-between gap-2 py-1.5">
+                      <span className="shrink-0 text-[#8B92A0]">RAG Chunks</span>
+                      <div className="flex flex-wrap justify-end gap-1">
+                        {activeTrace.provenance.ragChunks.length > 0 ? (
+                          activeTrace.provenance.ragChunks.map((chunkRef) => {
+                            const cleanedPath = chunkRef.split(':')[0].trim();
+                            const matchedWs = workspacePaths.find(
+                              (w) => w === cleanedPath || w.endsWith(`/${cleanedPath}`)
+                            );
+                            return matchedWs && onJumpToCode ? (
+                              <button
+                                key={chunkRef}
+                                type="button"
+                                onClick={() => onJumpToCode(matchedWs)}
+                                className="max-w-[180px] truncate rounded border border-[#24324E] bg-[#131B2B] px-1.5 py-0.5 text-[10.5px] text-[#8AB4FF] transition-colors hover:border-[#4F8BFF] hover:text-white"
+                              >
+                                {chunkRef}
+                              </button>
+                            ) : (
+                              <span key={chunkRef} className="max-w-[180px] truncate text-[#E2E6EE]">
+                                {chunkRef}
+                              </span>
+                            );
+                          })
+                        ) : (
+                          <span className="text-[#E2E6EE]">None</span>
+                        )}
+                      </div>
                     </div>
                     <div className="flex items-center justify-between py-1.5">
                       <span className="text-[#8B92A0]">Skills / Tool Calls</span>

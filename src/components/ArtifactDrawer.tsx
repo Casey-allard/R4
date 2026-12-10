@@ -1,5 +1,18 @@
 import { ReactNode, useEffect, useState } from 'react';
-import { Check, Copy, Eye, FileCode2, FileText, Pencil, Save, X } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Eye,
+  FileCode2,
+  FileText,
+  MessageSquarePlus,
+  Pencil,
+  Play,
+  RotateCcw,
+  Save,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { AgentArtifact } from '../engine/agentToolHarness';
 
 interface ArtifactDrawerProps {
@@ -7,6 +20,8 @@ interface ArtifactDrawerProps {
   onClose: () => void;
   onSaveToWorkspace: (artifact: AgentArtifact) => void;
   onUpdateArtifact?: (id: string, nextContent: string) => void;
+  onApproveAndExecute?: (artifact: AgentArtifact, comments: readonly string[]) => void;
+  onRequestRevision?: (artifact: AgentArtifact, comments: readonly string[]) => void;
 }
 
 function renderInlineMarkdown(text: string): ReactNode[] {
@@ -38,17 +53,25 @@ export function ArtifactDrawer({
   onClose,
   onSaveToWorkspace,
   onUpdateArtifact,
+  onApproveAndExecute,
+  onRequestRevision,
 }: ArtifactDrawerProps) {
   const [copied, setCopied] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const [justSaved, setJustSaved] = useState(false);
+  const [comments, setComments] = useState<string[]>([]);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [showCommentBox, setShowCommentBox] = useState(false);
 
   useEffect(() => {
     if (!artifact) return;
     setDraft(artifact.content);
     setIsEditing(false);
     setJustSaved(false);
+    setComments([]);
+    setCommentDraft('');
+    setShowCommentBox(false);
   }, [artifact?.id, artifact?.content]);
 
   useEffect(() => {
@@ -65,6 +88,7 @@ export function ArtifactDrawer({
   const activeContent = isEditing ? draft : artifact.content;
   const lines = activeContent.split('\n');
   const isDirty = isEditing && draft !== artifact.content;
+  const effectiveArtifact = isDirty ? { ...artifact, content: draft } : artifact;
 
   const handleSaveEdit = () => {
     if (!onUpdateArtifact) return;
@@ -73,6 +97,18 @@ export function ArtifactDrawer({
     setIsEditing(false);
     window.setTimeout(() => setJustSaved(false), 1600);
   };
+
+  const handleAddComment = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const cleaned = commentDraft.trim();
+    if (!cleaned) return;
+    setComments((prev) => [...prev, cleaned]);
+    setCommentDraft('');
+  };
+
+  const pendingComments = commentDraft.trim()
+    ? [...comments, commentDraft.trim()]
+    : comments;
 
   return (
     <div
@@ -153,12 +189,8 @@ export function ArtifactDrawer({
             </button>
             <button
               type="button"
-              onClick={() =>
-                onSaveToWorkspace(
-                  isDirty ? { ...artifact, content: draft } : artifact
-                )
-              }
-              className="flex items-center gap-1.5 rounded-md bg-[#4F8BFF] px-3 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-[#3B7AF5] cursor-pointer"
+              onClick={() => onSaveToWorkspace(effectiveArtifact)}
+              className="flex items-center gap-1.5 rounded-md border border-[#2B3750] bg-[#162034] px-2.5 py-1.5 text-xs font-medium text-[#A8C6FF] whitespace-nowrap transition-colors hover:border-[#4F8BFF] hover:text-white cursor-pointer"
             >
               <FileCode2 className="h-3.5 w-3.5" />
               <span>Open in Files</span>
@@ -208,6 +240,26 @@ export function ArtifactDrawer({
                     </h3>
                   );
                 }
+                if (/^[-*]\s+\[[ xX]\]\s+/.test(line.trim())) {
+                  const checked = /^[-*]\s+\[[xX]\]/.test(line.trim());
+                  const label = line.trim().replace(/^[-*]\s+\[[ xX]\]\s+/, '');
+                  return (
+                    <div key={i} className="flex items-start gap-2 pl-2 text-[13.5px]">
+                      <span
+                        className={`mt-1 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[10px] ${
+                          checked
+                            ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                            : 'border-[#394256] bg-[#121622] text-transparent'
+                        }`}
+                      >
+                        ✓
+                      </span>
+                      <span className={checked ? 'text-[#8B93A5] line-through' : 'text-[#CFD5E2]'}>
+                        {renderInlineMarkdown(label)}
+                      </span>
+                    </div>
+                  );
+                }
                 if (/^[-*]\s+/.test(line.trim())) {
                   return (
                     <div key={i} className="flex gap-2 pl-2 text-[13.5px] text-[#CFD5E2]">
@@ -226,8 +278,119 @@ export function ArtifactDrawer({
               })}
             </div>
           )}
+
+          {/* Review Annotations Section */}
+          {(showCommentBox || comments.length > 0) && (
+            <div
+              data-testid="artifact-review-comments"
+              className="mt-6 space-y-2.5 rounded-lg border border-[#232A3A] bg-[#0A0D14] p-3.5"
+            >
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-white">
+                  Review Notes ({comments.length})
+                </span>
+                <span className="text-[11px] text-[#7D8698]">
+                  Sent to Agent with Revision or Proceed
+                </span>
+              </div>
+
+              {comments.length > 0 && (
+                <div className="space-y-1.5">
+                  {comments.map((c, idx) => (
+                    <div
+                      key={`${idx}-${c.slice(0, 12)}`}
+                      className="flex items-start justify-between gap-2 rounded border border-[#1E2534] bg-[#111520] px-2.5 py-1.5 text-xs text-[#D6DCE8]"
+                    >
+                      <span className="min-w-0 break-words">{c}</span>
+                      <button
+                        type="button"
+                        onClick={() => setComments((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Remove review comment"
+                        className="shrink-0 text-[#6F788A] hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <form onSubmit={handleAddComment} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={commentDraft}
+                  onChange={(e) => setCommentDraft(e.target.value)}
+                  placeholder="Add an inline review note (e.g. 'Keep Q1.30 integer path intact')…"
+                  aria-label="Add artifact review note"
+                  data-testid="artifact-comment-input"
+                  className="min-w-0 flex-1 rounded-md border border-[#273042] bg-[#0F131D] px-2.5 py-1.5 text-xs text-white placeholder-[#687184] focus:border-[#4F8BFF] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!commentDraft.trim()}
+                  data-testid="artifact-add-comment-btn"
+                  className="rounded-md border border-[#2B3447] bg-[#161C29] px-2.5 py-1.5 text-xs font-medium text-[#CFD5E2] transition-colors hover:border-[#4F8BFF]/60 hover:text-white disabled:opacity-40 cursor-pointer"
+                >
+                  Add
+                </button>
+              </form>
+            </div>
+          )}
         </div>
+
+        {/* Antigravity Plan -> Annotate -> Approve & Proceed Footer */}
+        {(onApproveAndExecute || onRequestRevision) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#1C202B] bg-[#0B0E15] px-5 py-3">
+            <button
+              type="button"
+              data-testid="artifact-toggle-comment-btn"
+              onClick={() => setShowCommentBox((v) => !v)}
+              className="flex items-center gap-1.5 rounded-md border border-[#242A38] bg-[#131722] px-2.5 py-1.5 text-xs font-medium text-[#C5CBD8] transition-colors hover:border-[#3A4766] hover:text-white cursor-pointer"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5 text-[#7AA8FF]" />
+              <span>
+                {comments.length > 0 ? `Review Notes (${comments.length})` : 'Add Review Note'}
+              </span>
+            </button>
+
+            <div className="flex items-center gap-2">
+              {onRequestRevision && (
+                <button
+                  type="button"
+                  data-testid="artifact-request-revision-btn"
+                  onClick={() => {
+                    if (isDirty && onUpdateArtifact) {
+                      onUpdateArtifact(artifact.id, draft);
+                    }
+                    onRequestRevision(effectiveArtifact, pendingComments);
+                  }}
+                  className="flex items-center gap-1.5 rounded-md border border-[#2C3344] bg-[#151A25] px-3 py-1.5 text-xs font-medium text-[#D5DCE8] transition-colors hover:border-[#F59E0B]/60 hover:text-white cursor-pointer"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 text-[#F59E0B]" />
+                  <span>Request Revision</span>
+                </button>
+              )}
+              {onApproveAndExecute && (
+                <button
+                  type="button"
+                  data-testid="artifact-approve-proceed-btn"
+                  onClick={() => {
+                    if (isDirty && onUpdateArtifact) {
+                      onUpdateArtifact(artifact.id, draft);
+                    }
+                    onApproveAndExecute(effectiveArtifact, pendingComments);
+                  }}
+                  className="flex items-center gap-1.5 rounded-md bg-[#4F8BFF] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] cursor-pointer"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Approve &amp; Proceed</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
 }
+

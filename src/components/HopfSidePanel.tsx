@@ -27,6 +27,7 @@ interface HopfSidePanelProps {
   activeModelLabel: string;
   showExpandHopf?: boolean;
   onExpandHopf?: () => void;
+  paused?: boolean;
   chatContent?: React.ReactNode;
 }
 
@@ -53,6 +54,7 @@ export function HopfSidePanel({
   onResetManifold,
   showExpandHopf = false,
   onExpandHopf,
+  paused = false,
   chatContent,
 }: HopfSidePanelProps) {
   const [activeView, setActiveView] = useState<SidePanelView>('hopf');
@@ -262,6 +264,7 @@ export function HopfSidePanel({
               onSelectToken={handleSelectToken}
               isStreaming={isStreaming}
               autoRotate
+              paused={paused}
               resetCameraSignal={resetCamSignal}
             />
             <div className="pointer-events-none absolute inset-x-3 top-2 flex items-center justify-between font-mono text-[10px]">

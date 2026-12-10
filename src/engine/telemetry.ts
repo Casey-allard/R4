@@ -1061,3 +1061,199 @@ export function exportTraceToOtlpJson(trace: OtelUorTrace): string {
   };
   return JSON.stringify(otlp, null, 2);
 }
+
+export interface TraceAnomaly {
+  readonly id: string;
+  readonly severity: 'warn' | 'info';
+  readonly kind: 'high_entropy' | 'low_spec_accept' | 'low_kv_cache' | 'slow_turn';
+  readonly label: string;
+  readonly detail: string;
+  readonly targetTokenIndex?: number;
+}
+
+export interface TokenCodeLink {
+  readonly path: string;
+  readonly line?: number;
+  readonly reason: string;
+}
+
+/**
+ * Detect actionable developer telemetry anomalies in a recorded OTel + Hopf trace:
+ * - High-entropy / low-confidence token selections (prob < 0.35 or entropy > 2.2 bits)
+ * - Low D11 speculative draft acceptance (< 30% over >= 4 drafts)
+ * - Low KV-cache reuse (< 20% when prompt > 128 tokens)
+ * - Slow turn latency (> 4.5s)
+ */
+export function analyzeTraceAnomalies(trace: OtelUorTrace): TraceAnomaly[] {
+  const anomalies: TraceAnomaly[] = [];
+  const tokens = trace.tokens ?? [];
+
+  // 1. High-entropy / uncertain token selection
+  let worstTok: TokenAuditRecord | null = null;
+  let uncertainCount = 0;
+  for (const tok of tokens) {
+    if (tok.phase === 'ingest') continue;
+    if (tok.prob < 0.38 || tok.entropyBits > 2.15) {
+      uncertainCount++;
+      if (
+        !worstTok ||
+        tok.entropyBits > worstTok.entropyBits ||
+        (tok.entropyBits === worstTok.entropyBits && tok.prob < worstTok.prob)
+      ) {
+        worstTok = tok;
+      }
+    }
+  }
+  if (worstTok) {
+    anomalies.push({
+      id: `anom-entropy-${worstTok.index}`,
+      severity: 'warn',
+      kind: 'high_entropy',
+      label: `High entropy (${uncertainCount} tok)`,
+      detail: `Peak uncertainty at #${worstTok.index} "${worstTok.piece.trim() || worstTok.piece}" (${Math.round(worstTok.prob * 100)}% · H ${worstTok.entropyBits.toFixed(2)}b)`,
+      targetTokenIndex: worstTok.index,
+    });
+  }
+
+  // 2. Speculative D11 acceptance dip
+  if (trace.speculativeStats && trace.speculativeStats.drafted >= 4) {
+    const rate = trace.speculativeStats.accepted / trace.speculativeStats.drafted;
+    if (rate < 0.3) {
+      anomalies.push({
+        id: 'anom-spec-low',
+        severity: 'warn',
+        kind: 'low_spec_accept',
+        label: `D11 Spec ${Math.round(rate * 100)}%`,
+        detail: `Only ${trace.speculativeStats.accepted}/${trace.speculativeStats.drafted} drafted tokens accepted; suffix trie may be cold for this domain.`,
+      });
+    }
+  }
+
+  // 3. KV cache reuse drop on larger prompts
+  if (trace.provenance && trace.provenance.promptTokens >= 128) {
+    const total = trace.provenance.promptTokens + trace.provenance.kvCachedTokens;
+    const hitRate = total > 0 ? trace.provenance.kvCachedTokens / total : 0;
+    if (hitRate < 0.2) {
+      anomalies.push({
+        id: 'anom-kv-cold',
+        severity: 'info',
+        kind: 'low_kv_cache',
+        label: `Cold KV (${Math.round(hitRate * 100)}%)`,
+        detail: `${trace.provenance.promptTokens} prefill tok with ${trace.provenance.kvCachedTokens} cached. Keeping system prompt static improves TTFT.`,
+      });
+    }
+  }
+
+  // 4. High latency turn
+  if (trace.totalDurationUs > 4_500_000) {
+    anomalies.push({
+      id: 'anom-slow',
+      severity: 'info',
+      kind: 'slow_turn',
+      label: `Slow turn ${(trace.totalDurationUs / 1_000_000).toFixed(1)}s`,
+      detail: 'Enable GPU Inference Priority in the top bar to dedicate full WebGPU bandwidth during generation.',
+    });
+  }
+
+  return anomalies;
+}
+
+/**
+ * Resolve a jumpable workspace file & optional line number for a selected token or its parent trace
+ * (by matching path/line fragments in nearby token text, tool spans, RAG chunks, or attached files).
+ */
+export function resolveTokenCodeLink(
+  trace: OtelUorTrace,
+  token: TokenAuditRecord | null,
+  workspacePaths: readonly string[]
+): TokenCodeLink | null {
+  if (workspacePaths.length === 0) return null;
+  const pathSet = new Set(workspacePaths);
+
+  const matchKnownPath = (text: string): { path: string; line?: number } | null => {
+    if (!text) return null;
+    // Check explicit path:line or path (lines N-M) references first
+    for (const p of workspacePaths) {
+      const idx = text.indexOf(p);
+      if (idx !== -1) {
+        const after = text.slice(idx + p.length, idx + p.length + 28);
+        const colonLine = after.match(/^:(\d+)/);
+        if (colonLine) return { path: p, line: Number(colonLine[1]) };
+        const parenLine = after.match(/lines?\s+(\d+)/i);
+        if (parenLine) return { path: p, line: Number(parenLine[1]) };
+        return { path: p };
+      }
+    }
+    // Check basename match (e.g., hopf_s3_q30.ts)
+    for (const p of workspacePaths) {
+      const base = p.split('/').pop();
+      if (base && base.includes('.') && text.includes(base)) {
+        return { path: p };
+      }
+    }
+    return null;
+  };
+
+  // 1. Check token neighborhood (+/- 6 tokens around clicked token)
+  if (token && trace.tokens && trace.tokens.length > 0) {
+    const pos = trace.tokens.findIndex((t) => t.index === token.index);
+    if (pos !== -1) {
+      const windowText = trace.tokens
+        .slice(Math.max(0, pos - 6), Math.min(trace.tokens.length, pos + 7))
+        .map((t) => t.piece)
+        .join('');
+      const hit = matchKnownPath(windowText);
+      if (hit) {
+        return { ...hit, reason: `Referenced near token #${token.index}` };
+      }
+    }
+
+    // 2. Check the token's owning OTel span attributes (e.g. tool call summary/path)
+    const owningSpan = trace.spans.find((s) => s.spanId === token.spanId);
+    if (owningSpan) {
+      const attrBlob = Object.values(owningSpan.attributes).map(String).join(' ');
+      const hit = matchKnownPath(attrBlob);
+      if (hit) {
+        return { ...hit, reason: `From span ${owningSpan.name}` };
+      }
+    }
+  }
+
+  // 3. Fallback to RAG chunks or attached files recorded in trace provenance
+  if (trace.provenance) {
+    for (const chunk of trace.provenance.ragChunks) {
+      const hit = matchKnownPath(chunk);
+      if (hit) {
+        return { ...hit, reason: `RAG provenance: ${chunk}` };
+      }
+    }
+    for (const attached of trace.provenance.attachedFiles) {
+      if (pathSet.has(attached)) {
+        return { path: attached, reason: 'Attached context file' };
+      }
+    }
+  }
+
+  // 4. Fallback to any tool span attributes or the trace prompt summary mentioning a workspace file
+  for (const span of trace.spans) {
+    const attrBlob = Object.values(span.attributes).map(String).join(' ');
+    const hit = matchKnownPath(attrBlob);
+    if (hit) {
+      return { ...hit, reason: `Touched in ${span.name}` };
+    }
+  }
+  const promptHit = matchKnownPath(trace.promptSummary);
+  if (promptHit) {
+    return { ...promptHit, reason: 'Referenced in prompt' };
+  }
+  if (trace.tokens && trace.tokens.length > 0) {
+    const fullText = trace.tokens.map((t) => t.piece).join('');
+    const fullHit = matchKnownPath(fullText);
+    if (fullHit) {
+      return { ...fullHit, reason: 'Referenced in turn output' };
+    }
+  }
+
+  return null;
+}
+

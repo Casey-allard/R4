@@ -24,6 +24,7 @@ export interface InteractiveHopfCanvasProps {
   readonly autoRotate?: boolean;
   readonly cameraZoom?: number;
   readonly resetCameraSignal?: number;
+  readonly paused?: boolean;
   readonly className?: string;
 }
 
@@ -59,6 +60,7 @@ export function InteractiveHopfCanvas({
   autoRotate = true,
   cameraZoom,
   resetCameraSignal = 0,
+  paused = false,
   className = '',
 }: InteractiveHopfCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -127,6 +129,7 @@ export function InteractiveHopfCanvas({
     isStreaming,
     autoRotate,
     variant,
+    paused,
   });
   propsRef.current = {
     manifold,
@@ -136,6 +139,7 @@ export function InteractiveHopfCanvas({
     isStreaming,
     autoRotate,
     variant,
+    paused,
   };
 
   // Main requestAnimationFrame rendering loop for the interactive 4D Hopf manifold
@@ -393,15 +397,22 @@ export function InteractiveHopfCanvas({
       }
 
       ctx.restore();
-      rafId = requestAnimationFrame(draw);
+      if (!propsRef.current.paused) {
+        rafId = requestAnimationFrame(draw);
+      }
     };
 
-    rafId = requestAnimationFrame(draw);
+    if (paused) {
+      // Render a single crisp resting frame and release 100% of GPU/CPU frame budget
+      draw(performance.now());
+    } else {
+      rafId = requestAnimationFrame(draw);
+    }
     return () => {
-      cancelAnimationFrame(rafId);
+      if (rafId) cancelAnimationFrame(rafId);
       ro.disconnect();
     };
-  }, [variant]);
+  }, [variant, paused, selectedTokenIndex, visibleTokens.length, preserve4DFiber, cameraZoom, resetCameraSignal]);
 
   const getPointerPos = useCallback((e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
@@ -510,6 +521,7 @@ export function InteractiveHopfCanvas({
         }
         data-token-count={visibleTokens.length}
         data-selected-token-index={selectedTokenIndex ?? ''}
+        data-render-paused={paused ? 'true' : 'false'}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}

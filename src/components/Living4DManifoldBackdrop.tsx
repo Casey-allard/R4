@@ -13,6 +13,7 @@ interface Living4DManifoldBackdropProps {
   explorerOpen?: boolean;
   activeModelLabel?: string;
   embedded?: boolean;
+  paused?: boolean;
 }
 
 /**
@@ -37,6 +38,7 @@ export function Living4DManifoldBackdrop({
   explorerOpen = false,
   activeModelLabel = '',
   embedded = false,
+  paused = false,
 }: Living4DManifoldBackdropProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const renderFnRef = useRef<(() => void) | null>(null);
@@ -52,6 +54,7 @@ export function Living4DManifoldBackdrop({
     explorerOpen,
     activeModelLabel,
     embedded,
+    paused,
     smoothRotY: 0.4,
     smoothRotX: 0.42,
     pulseEnergy: 0.85,
@@ -68,8 +71,11 @@ export function Living4DManifoldBackdrop({
     stateRef.current.explorerOpen = explorerOpen;
     stateRef.current.activeModelLabel = activeModelLabel;
     stateRef.current.embedded = embedded;
+    stateRef.current.paused = paused;
     stateRef.current.pulseEnergy = isStreaming ? 1.0 : heroStage || embedded ? 0.82 : 0.6;
-    renderFnRef.current?.();
+    if (!paused) {
+      renderFnRef.current?.();
+    }
   }, [
     manifold,
     intensity,
@@ -82,6 +88,7 @@ export function Living4DManifoldBackdrop({
     explorerOpen,
     activeModelLabel,
     embedded,
+    paused,
   ]);
 
   useEffect(() => {
@@ -416,6 +423,7 @@ export function Living4DManifoldBackdrop({
       ? 0
       : window.setInterval(() => {
           const st = stateRef.current;
+          if (st.paused || (typeof document !== 'undefined' && document.hidden)) return;
           if (st.pulseEnergy > 0.02 || st.isStreaming) {
             st.pulseEnergy = Math.max(0, st.pulseEnergy - (st.isStreaming ? 0.035 : 0.08));
             render();
@@ -434,6 +442,7 @@ export function Living4DManifoldBackdrop({
     <canvas
       ref={canvasRef}
       data-testid={embedded ? 'docked-4d-hopf-canvas' : 'living-4d-manifold-canvas'}
+      data-render-paused={paused ? 'true' : 'false'}
       aria-hidden="true"
       className={
         embedded

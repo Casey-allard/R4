@@ -319,8 +319,10 @@ export class SpeculativeHopfDraftEngine {
       return { tokenId: best.tokenId, prob };
     }
 
-    // 4. Order-1 bigram fallback from live context, then workspace context
-    const uniCands = this.exactSuffixMap.get(hashes[1]) ?? this.workspaceSuffixMap.get(hashes[1]);
+    // 4. High-confidence order-1 bigram fallback from live context ONLY
+    // (Never fall back to order-1 workspace source-code bigrams so casual English words
+    // don't trigger false speculative drafts; workspace matches still fire at order >= 2 above.)
+    const uniCands = this.exactSuffixMap.get(hashes[1]);
     if (uniCands && uniCands.length > 0) {
       let total = 0;
       let best = uniCands[0];
@@ -328,8 +330,10 @@ export class SpeculativeHopfDraftEngine {
         total += uniCands[i].weight;
         if (uniCands[i].weight > best.weight) best = uniCands[i];
       }
-      const prob = Math.min(0.75, Math.max(0.1, best.weight / Math.max(1, total)));
-      return { tokenId: best.tokenId, prob };
+      if (best.weight >= 2) {
+        const prob = Math.min(0.75, Math.max(0.15, best.weight / Math.max(1, total)));
+        return { tokenId: best.tokenId, prob };
+      }
     }
 
     return null;

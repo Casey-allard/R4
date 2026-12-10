@@ -61,9 +61,9 @@ const UTF8_DECODER = new TextDecoder('utf-8', { fatal: false });
 const PRETOKENIZE_RE =
   /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
 
-// Structural reasoning-channel delimiters (Gemma-4, Qwen3, DeepSeek) kept during decode
-// so the Studio UI can cleanly route internal thought text into the collapsible Thinking panel.
-const THOUGHT_DELIMITER_TOKENS: ReadonlySet<string> = new Set([
+// Structural reasoning-channel & tool-call delimiters kept during decode
+// so the Studio UI and Agent harness cleanly parse thinking panels and Qwen2.5 `<tool_call>` blocks.
+const PRESERVED_DELIMITER_TOKENS: ReadonlySet<string> = new Set([
   '<|thought>',
   '<thought|>',
   '<|thought|>',
@@ -74,6 +74,8 @@ const THOUGHT_DELIMITER_TOKENS: ReadonlySet<string> = new Set([
   '</think>',
   '<thought>',
   '</thought>',
+  '<tool_call>',
+  '</tool_call>',
 ]);
 
 export class ByteLevelBpeTokenizer {
@@ -81,6 +83,7 @@ export class ByteLevelBpeTokenizer {
   readonly idToToken: string[];
   readonly tokenToId: Map<string, number>;
   readonly mergeRanks: Map<string, number>;
+  readonly addedTokens: Map<string, number>;
   readonly specialTokens: Map<string, number>;
   readonly specialTokenStrings: string[];
   readonly bosId: number;
@@ -102,11 +105,15 @@ export class ByteLevelBpeTokenizer {
       if (id > maxId) maxId = id;
     }
 
+    this.addedTokens = new Map<string, number>();
     this.specialTokens = new Map<string, number>();
     if (json.added_tokens) {
       for (const added of json.added_tokens) {
         this.tokenToId.set(added.content, added.id);
-        this.specialTokens.set(added.content, added.id);
+        this.addedTokens.set(added.content, added.id);
+        if (added.special !== false && !PRESERVED_DELIMITER_TOKENS.has(added.content)) {
+          this.specialTokens.set(added.content, added.id);
+        }
         if (added.id > maxId) maxId = added.id;
       }
     }
@@ -131,8 +138,8 @@ export class ByteLevelBpeTokenizer {
           ? 'gemma3'
           : 'chatml';
 
-    // Longest special token first for greedy splitting
-    this.specialTokenStrings = Array.from(this.specialTokens.keys()).sort(
+    // Longest added/special token first for greedy splitting (includes <tool_call>, <|im_start|>, etc.)
+    this.specialTokenStrings = Array.from(this.addedTokens.keys()).sort(
       (a, b) => b.length - a.length
     );
 
@@ -321,7 +328,7 @@ export class ByteLevelBpeTokenizer {
         }
       }
       if (matchedSpecial !== null) {
-        out.push(this.specialTokens.get(matchedSpecial)!);
+        out.push(this.addedTokens.get(matchedSpecial)!);
         pos += matchedSpecial.length;
         continue;
       }
@@ -357,8 +364,9 @@ export class ByteLevelBpeTokenizer {
       if (id < 0 || id >= this.vocabSize) continue;
       const tok = this.idToToken[id];
       if (!tok) continue;
-      if (this.specialTokens.has(tok)) {
-        if (!skipSpecialTokens || THOUGHT_DELIMITER_TOKENS.has(tok)) {
+      if (this.addedTokens.has(tok)) {
+        const isTrueSpecial = this.specialTokens.has(tok);
+        if (!skipSpecialTokens || !isTrueSpecial || PRESERVED_DELIMITER_TOKENS.has(tok)) {
           flushBytes();
           textOut += tok;
         }
@@ -451,8 +459,8 @@ export class ByteLevelBpeTokenizer {
     for (let id = 0; id < this.vocabSize; id++) {
       const tok = this.idToToken[id];
       if (!tok) continue;
-      if (this.specialTokens.has(tok)) {
-        added_tokens.push({ id, content: tok, special: true });
+      if (this.addedTokens.has(tok)) {
+        added_tokens.push({ id, content: tok, special: this.specialTokens.has(tok) });
       } else {
         vocab[tok] = id;
       }

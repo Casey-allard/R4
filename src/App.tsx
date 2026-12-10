@@ -4,7 +4,16 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PanelLeft, PanelRight, Plus } from 'lucide-react';
+import {
+  FolderOpen,
+  GitBranch,
+  PanelLeft,
+  PanelRight,
+  Plug,
+  Plus,
+  Settings,
+  Zap,
+} from 'lucide-react';
 import { INITIAL_WORKSPACE_FILES } from './data/workspaceSeed';
 import {
   ChatMode,
@@ -47,6 +56,8 @@ import {
   TOOL_BY_NAME,
   applyWorkspaceReplace,
   buildConvertedAgentSystemPrompt,
+  buildConvertedCasualSystemPrompt,
+  buildLocalDynamicContextLines,
   buildOpenAiToolSchemas,
   extractImplicitShellToolCalls,
   getDefaultEnabledTools,
@@ -54,6 +65,8 @@ import {
   normalizeTaskSteps,
   parseAgentToolCalls,
   parseOpenAiToolCalls,
+  shouldInjectWorkspaceContext,
+  shouldUseLightCasualPrompt,
 } from './engine/agentToolHarness';
 import {
   EndpointProfile,
@@ -115,8 +128,21 @@ import {
   readLocalPcFolderFiles,
   writeLocalPcFile,
 } from './engine/localFolderBridge';
+import {
+  acceptSingleHunkIntoBaseline,
+  createTurnCheckpoint,
+  rejectSingleHunk,
+  TurnCheckpoint,
+} from './engine/diffAndCheckpoints';
+import {
+  discoverProjectRules,
+  discoverProjectWorkflows,
+  DiscoveredSlashWorkflow,
+  expandWorkflowPrompt,
+  formatProjectRulesForContext,
+} from './engine/projectRulesAndWorkflows';
 import { Living4DManifoldBackdrop } from './components/Living4DManifoldBackdrop';
-import { CursorExplorer } from './components/CursorExplorer';
+import { CursorExplorer, ExplorerTab } from './components/CursorExplorer';
 import { CursorEditor } from './components/CursorEditor';
 import { WorkspaceTerminalDrawer } from './components/WorkspaceTerminalDrawer';
 import {
@@ -148,6 +174,7 @@ const STORAGE_SESSIONS_KEY = 'uor_r4_antigravity_sessions_v1';
 const STORAGE_ARTIFACTS_KEY = 'uor_r4_antigravity_artifacts_v1';
 const LEGACY_PROVIDER_URLS_KEY = 'uor_r4_provider_base_urls_v1';
 const STORAGE_BROWSER_ENDPOINT_KEY = 'uor_r4_browser_endpoint_v2';
+const STORAGE_GPU_PRIORITY_KEY = 'uor_r4_gpu_inference_priority_v1';
 const GLOBAL_SOVEREIGN_ENGINE = new SovereignUorR4Engine(GLOBAL_UOR_RUNTIME);
 
 function normalizeBrowserEndpointUrl(rawBase: string, suffix: '/models' | '/chat/completions'): string {
@@ -293,8 +320,39 @@ export default function App() {
   const [showAgentRail, setShowAgentRail] = useState(true);
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
+  const [paletteMode, setPaletteMode] = useState<'all' | 'files'>('all');
+  const [explorerTab, setExplorerTab] = useState<ExplorerTab>('files');
+  const [jumpToLine, setJumpToLine] = useState<{ path: string; line: number; nonce: number } | null>(
+    null
+  );
+  const [openDiffSignal, setOpenDiffSignal] = useState<{ path: string; nonce: number } | null>(
+    null
+  );
+  const [gpuInferencePriority, setGpuInferencePriority] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_GPU_PRIORITY_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [checkpointsByMessageId, setCheckpointsByMessageId] = useState<
+    Record<string, TurnCheckpoint>
+  >({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+
+  const toggleGpuInferencePriority = useCallback(() => {
+    setGpuInferencePriority((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(STORAGE_GPU_PRIORITY_KEY, String(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  }, []);
 
   const openSettings = useCallback((tab: SettingsTab = 'general') => {
     setSettingsTab(tab);
@@ -366,6 +424,23 @@ export default function App() {
     () => formatActiveSkillsForContext(installedSkills, 480),
     [installedSkills]
   );
+  const [projectRulesEnabled, setProjectRulesEnabled] = useState<boolean>(true);
+  const projectRules = useMemo(() => discoverProjectRules(files), [files]);
+  const projectWorkflows = useMemo(() => discoverProjectWorkflows(files), [files]);
+  const projectRulesContext = useMemo(
+    () => (projectRulesEnabled ? formatProjectRulesForContext(projectRules, 900) : ''),
+    [projectRules, projectRulesEnabled]
+  );
+  const modifiedPaths = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of Object.keys(fileSnapshots)) {
+      if ((fileSnapshots[p]?.length ?? 0) > 0) set.add(p);
+    }
+    for (const f of files) {
+      if (f.modified) set.add(f.path);
+    }
+    return Array.from(set);
+  }, [fileSnapshots, files]);
 
   const handleChangeMaxOutputTokens = useCallback((next: MaxOutputTokensSetting) => {
     setMaxOutputTokens(next);
@@ -897,9 +972,17 @@ export default function App() {
     useSpeculativeD11,
   ]);
 
-  // Quietly pre-warm the local .uor-r4 model's KV cache with the static system prompt while idle
+  const isGeneratingRef = useRef(isGenerating);
+  isGeneratingRef.current = isGenerating;
+  const lastPrewarmKeyRef = useRef('');
+
+  // Quietly pre-warm the local .uor-r4 model's KV cache ONLY when the model loads or system prompt/kernel config changes
+  // (never after each finished turn, so multi-turn conversation KV caches stay intact!)
   useEffect(() => {
-    if (!convertedStatus.loaded || !convertedStatus.config || isGenerating) return;
+    if (!convertedStatus.loaded || !convertedStatus.config) {
+      lastPrewarmKeyRef.current = '';
+      return;
+    }
     const cfg = convertedStatus.config;
     const backendId = convertedStatus.backend ?? 'wasm-popcnt-4x';
     const customBlock = generationSettings.customInstructions.trim()
@@ -918,7 +1001,12 @@ export default function App() {
         localFolderName: null,
       }) + customBlock;
 
+    const prewarmKey = `${cfg.modelId}|${backendId}|${useSparsemax ? 1 : 0}|${preserve4DFiber ? 1 : 0}|${staticSystemPrompt}`;
+    if (lastPrewarmKeyRef.current === prewarmKey) return;
+
     const timer = window.setTimeout(() => {
+      if (isGeneratingRef.current) return;
+      lastPrewarmKeyRef.current = prewarmKey;
       GLOBAL_CONVERTED_MODEL_CLIENT.prewarmSystemPrompt(staticSystemPrompt, {
         useEpanechnikovSparsemax: useSparsemax,
         preserve4DHopfFiber: preserve4DFiber,
@@ -934,7 +1022,6 @@ export default function App() {
     convertedStatus.loaded,
     enabledTools,
     generationSettings.customInstructions,
-    isGenerating,
     preserve4DFiber,
     useSparsemax,
   ]);
@@ -962,13 +1049,27 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [activeFilePath, attachedPaths, convertedStatus.loaded, files, isGenerating]);
 
-  // Global Cmd+K (Command Palette) & Cmd+, (Antigravity Settings) shortcuts
+  // Global Cmd+K (Command Palette), Cmd+P (Quick File Open), Cmd+Shift+F (Workspace Search), Cmd+, (Settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+      const key = e.key.toLowerCase();
+      if (key === 'k') {
         e.preventDefault();
+        setPaletteMode('all');
         setShowCommandPalette((v) => !v);
-      } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+      } else if (key === 'p' && !e.shiftKey) {
+        e.preventDefault();
+        setPaletteMode('files');
+        setShowCommandPalette(true);
+      } else if (key === 'f' && e.shiftKey) {
+        e.preventDefault();
+        setCenterView('files');
+        setMobilePane('main');
+        setShowExplorer(true);
+        setExplorerTab('search');
+      } else if (e.key === ',') {
         e.preventDefault();
         setSettingsOpen((v) => !v);
       }
@@ -1355,6 +1456,19 @@ export default function App() {
     setMobilePane('main');
   }, []);
 
+  const handleSelectFileAtLine = useCallback(
+    (path: string, line?: number, openDiff?: boolean) => {
+      handleSelectFile(path);
+      if (line && line > 0) {
+        setJumpToLine({ path, line, nonce: Date.now() + Math.random() });
+      }
+      if (openDiff) {
+        setOpenDiffSignal({ path, nonce: Date.now() + Math.random() });
+      }
+    },
+    [handleSelectFile]
+  );
+
   const handleCloseTab = useCallback(
     (path: string) => {
       setOpenPaths((prev) => {
@@ -1486,6 +1600,88 @@ export default function App() {
       setCliffordVersion((v) => v + 1);
     },
     [fileSnapshots, syncFileToLinuxWorkspace]
+  );
+
+  const handleAcceptHunk = useCallback((path: string, hunkId: string) => {
+    const file = filesRef.current.find((f) => f.path === path);
+    const baseline = fileSnapshots[path]?.at(-1);
+    if (!file || baseline === undefined) return;
+    const nextBaseline = acceptSingleHunkIntoBaseline(baseline, file.content, hunkId);
+    if (nextBaseline === file.content) {
+      setFileSnapshots((prev) => {
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
+      setFiles((prev) => prev.map((f) => (f.path === path ? { ...f, modified: false } : f)));
+    } else {
+      setFileSnapshots((prev) => {
+        const stack = prev[path] ?? [];
+        if (stack.length === 0) return prev;
+        return { ...prev, [path]: [...stack.slice(0, -1), nextBaseline] };
+      });
+    }
+  }, [fileSnapshots]);
+
+  const handleRejectHunk = useCallback(
+    (path: string, hunkId: string) => {
+      const file = filesRef.current.find((f) => f.path === path);
+      const baseline = fileSnapshots[path]?.at(-1);
+      if (!file || baseline === undefined) return;
+      const nextContent = rejectSingleHunk(baseline, file.content, hunkId);
+      handleChangeFileContent(path, nextContent, { skipSnapshot: true });
+      if (nextContent === baseline) {
+        setFileSnapshots((prev) => {
+          const next = { ...prev };
+          delete next[path];
+          return next;
+        });
+        setFiles((prev) => prev.map((f) => (f.path === path ? { ...f, modified: false } : f)));
+      }
+    },
+    [fileSnapshots, handleChangeFileContent]
+  );
+
+  const handleAcceptAllDiff = useCallback((path: string) => {
+    setFileSnapshots((prev) => {
+      const next = { ...prev };
+      delete next[path];
+      return next;
+    });
+    setFiles((prev) => prev.map((f) => (f.path === path ? { ...f, modified: false } : f)));
+  }, []);
+
+  const handleRewindToCheckpoint = useCallback(
+    (checkpoint: TurnCheckpoint) => {
+      if (isGenerating) return;
+      const restoredFiles = checkpoint.filesSnapshot.map((f) => ({ ...f, modified: false }));
+      const currentByPath = new Map(filesRef.current.map((f) => [f.path, f.content]));
+      setFiles(restoredFiles);
+      filesRef.current = restoredFiles;
+      GLOBAL_UOR_RUNTIME.indexWorkspace(restoredFiles);
+      for (const rf of restoredFiles) {
+        if (currentByPath.get(rf.path) !== rf.content) {
+          syncFileToLinuxWorkspace(rf.path, rf.content);
+        }
+      }
+      setFileSnapshots({});
+      setMessages((prev) => {
+        const kept = prev.slice(0, checkpoint.messageCountBefore);
+        const keptIds = new Set(kept.map((m) => m.id));
+        setCheckpointsByMessageId((cur) => {
+          const next: Record<string, TurnCheckpoint> = {};
+          for (const [k, v] of Object.entries(cur)) {
+            if (keptIds.has(k)) next[k] = v;
+          }
+          return next;
+        });
+        return kept;
+      });
+      setCliffordVersion((v) => v + 1);
+      setPulseCounter((c) => c + 1);
+      GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
+    },
+    [isGenerating, syncFileToLinuxWorkspace]
   );
 
   const handleToggleAttachFile = useCallback((path: string) => {
@@ -2552,6 +2748,13 @@ export default function App() {
         timestamp: nowLabel,
       };
 
+      const turnCheckpoint = createTurnCheckpoint({
+        messageId: userMsgId,
+        promptText: text,
+        messageCountBefore: priorHistory.length,
+        files: filesRef.current,
+      });
+      setCheckpointsByMessageId((prev) => ({ ...prev, [userMsgId]: turnCheckpoint }));
       setMessages((prev) => [...(historyBaseMessages ?? prev), userMsg, placeholderAssistant]);
       setIsGenerating(true);
       setActiveStreamPhase('thinking');
@@ -2601,6 +2804,7 @@ export default function App() {
               localFolderName,
             }) +
             customInstructionsBlock +
+            (projectRulesContext ? `\n\n${projectRulesContext}` : '') +
             (activeSkillsContext ? `\n\n${activeSkillsContext}` : '') +
             (contextSnippet ? `\n\n${contextSnippet}` : '');
 
@@ -3036,12 +3240,25 @@ export default function App() {
         try {
           const cfg = convertedStatus.config;
           const backendId = convertedStatus.backend ?? 'wasm-popcnt-4x';
-          const wantsCodeContext =
-            effectiveMode === 'edit' ||
-            attachedPaths.length > 0 ||
-            /@\w|\.ts\b|\.rs\b|hopf_s3|workspace|active file|codebase|editor|refactor|file|folder|repo/i.test(
-              text
+          const wantsCodeContext = shouldInjectWorkspaceContext({
+            text,
+            mode: effectiveMode,
+            attachedCount: attachedPaths.length,
+          });
+          const priorHadToolsOrAttachments = priorHistory
+            .slice(-6)
+            .some(
+              (m) =>
+                (m.toolCalls && m.toolCalls.length > 0) ||
+                (m.attachedPaths && m.attachedPaths.length > 0)
             );
+          const useLightCasualPrompt = shouldUseLightCasualPrompt({
+            text,
+            mode: effectiveMode,
+            attachedCount: attachedPaths.length,
+            allowOnlineTools,
+            priorHadToolsOrAttachments,
+          });
           const attachedTotalChars = attached.reduce((s, f) => s + f.content.length, 0);
           const attachedSnippet =
             attachedTotalChars > 2000
@@ -3049,26 +3266,31 @@ export default function App() {
                   retrieveRelevantFileChunks(attached, text, { maxChunks: 4, maxTotalChars: 2200 })
                 )
               : formatAttachedFilesForPrompt(attached, 2000);
-          // Keep the local system prompt byte-identical to the prewarmed prefix so the KV cache
-          // never invalidates when files are uploaded, folders mounted, skills toggled, or tabs switched.
+          // Use the lightweight ~30-token conversational prompt on plain casual chat so 150+ tokens
+          // of tool schemas don't drown out recent chat turns; keep the full Agent prompt byte-identical
+          // to the prewarmed prefix on all workspace/coding/tool turns for instant KV reuse.
           const systemPrompt =
-            buildConvertedAgentSystemPrompt({
-              modelId: cfg.modelId,
-              backend: backendId,
-              mode: effectiveMode,
-              allowOnlineTools,
-              enabledTools,
-              activeFile: null,
-              filePaths: undefined,
-              activeGithubRepo: null,
-              localFolderName: null,
-            }) + customInstructionsBlock;
+            (useLightCasualPrompt
+              ? buildConvertedCasualSystemPrompt({ modelId: cfg.modelId })
+              : buildConvertedAgentSystemPrompt({
+                  modelId: cfg.modelId,
+                  backend: backendId,
+                  mode: effectiveMode,
+                  allowOnlineTools,
+                  enabledTools,
+                  activeFile: null,
+                  filePaths: undefined,
+                  activeGithubRepo: null,
+                  localFolderName: null,
+                })) + customInstructionsBlock;
 
           const compactedLocalHistory = compactConversationHistory(
             priorHistory
               .filter((m) => !m.isError && m.content.trim().length > 0)
               .map((m) => ({ role: m.role, content: m.content })),
-            { recentTurnCount: 4, maxRecentChars: 520, maxSummaryChars: 520 }
+            useLightCasualPrompt
+              ? { recentTurnCount: 4, maxRecentChars: 520, maxSummaryChars: 520 }
+              : { recentTurnCount: 2, maxRecentChars: 280, maxSummaryChars: 240 }
           );
           const priorTurns: ChatTurnMessage[] = [
             ...(compactedLocalHistory.memorySummary
@@ -3077,48 +3299,34 @@ export default function App() {
             ...compactedLocalHistory.recentTurns,
           ];
 
-          const dynamicContextLines: string[] = [];
-          if (activeSkillsContext) {
-            dynamicContextLines.push(activeSkillsContext);
-          }
-          if (effectiveMode !== 'ask' && activeMcpTools.length > 0) {
-            dynamicContextLines.push(
-              `Connected MCP tools: ${activeMcpTools
-                .slice(0, 10)
-                .map((t) => `${t.qualifiedName} (${t.description.slice(0, 60)})`)
-                .join('; ')}.`
-            );
-          }
-          if (wantsCodeContext) {
-            const envParts: string[] = [];
-            if (localFolderName) envParts.push(`PC folder "${localFolderName}"`);
-            if (githubConnection.activeRepo?.repo) envParts.push(`GitHub ${githubConnection.activeRepo.repo}`);
-            if (envParts.length > 0) {
-              dynamicContextLines.push(`Connected: ${envParts.join(', ')}.`);
-            }
-            if (files.length > 0) {
-              const previewPaths = files.slice(0, 12).map((f) => f.path);
-              dynamicContextLines.push(
-                `Workspace files: ${previewPaths.join(', ')}${files.length > 12 ? ` (+${files.length - 12} more)` : ''}.`
-              );
-            }
-            if (attached.length === 0 && files.length > 0) {
-              const wsHits = retrieveRelevantFileChunks(files, text, {
-                maxChunks: 3,
-                maxTotalChars: 1100,
-              });
-              if (wsHits.length > 0) {
-                dynamicContextLines.push(formatRetrievedChunksForPrompt(wsHits));
-              } else if (activeFile) {
-                dynamicContextLines.push(
-                  `Active file (${activeFile.path}):\n\`\`\`\n${activeFile.content.slice(0, 480)}\n\`\`\``
-                );
-              }
-            }
-          }
-          if (attachedSnippet) {
-            dynamicContextLines.push(attachedSnippet);
-          }
+          const askModeRetrievedSnippet =
+            wantsCodeContext &&
+            effectiveMode === 'ask' &&
+            attached.length === 0 &&
+            files.length > 0
+              ? formatRetrievedChunksForPrompt(
+                  retrieveRelevantFileChunks(files, text, {
+                    maxChunks: 2,
+                    maxTotalChars: 620,
+                  })
+                )
+              : undefined;
+
+          const dynamicContextLines = buildLocalDynamicContextLines({
+            text,
+            mode: effectiveMode,
+            wantsCodeContext,
+            projectRulesContext,
+            activeSkillsContext,
+            activeMcpTools,
+            localFolderName,
+            activeGithubRepo: githubConnection.activeRepo?.repo ?? null,
+            filePaths: files.map((f) => f.path),
+            attachedCount: attached.length,
+            attachedSnippet,
+            askModeRetrievedSnippet,
+            activeFile,
+          });
 
           const userPromptWithFiles =
             dynamicContextLines.length > 0
@@ -3161,7 +3369,7 @@ export default function App() {
             hasAttachedFiles: attached.length > 0,
           });
           const localAllowedToolNames =
-            effectiveMode === 'ask'
+            effectiveMode === 'ask' || useLightCasualPrompt
               ? []
               : [
                   ...(Object.keys(enabledTools) as AgentToolName[]).filter(
@@ -3945,6 +4153,7 @@ export default function App() {
       maxOutputTokens,
       messages,
       preserve4DFiber,
+      projectRulesContext,
       recordTraceToServer,
       syncFileToLinuxWorkspace,
       thinkingBudget,
@@ -4045,13 +4254,62 @@ export default function App() {
     [handleExportConversation, handleNewSession, handleSendMessage]
   );
 
+  const handleExecuteWorkflow = useCallback(
+    (workflow: DiscoveredSlashWorkflow, args: string) => {
+      setCenterView('agent');
+      setMobilePane('main');
+      void handleSendMessage(expandWorkflowPrompt(workflow, args));
+    },
+    [handleSendMessage]
+  );
+
+  const handleApproveArtifact = useCallback(
+    (art: AgentArtifact, comments: readonly string[]) => {
+      setActiveArtifactId(null);
+      setCenterView('agent');
+      setMobilePane('main');
+      const noteBlock =
+        comments.length > 0
+          ? `\n\nIncorporate these review notes:\n${comments.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
+          : '';
+      void handleSendMessage(
+        `Artifact "${art.title}" (${art.name}) is APPROVED. Proceed to implement the approved plan cleanly in the workspace.${noteBlock}`
+      );
+    },
+    [handleSendMessage]
+  );
+
+  const handleRequestArtifactRevision = useCallback(
+    (art: AgentArtifact, comments: readonly string[]) => {
+      setActiveArtifactId(null);
+      setCenterView('agent');
+      setMobilePane('main');
+      const feedback =
+        comments.length > 0
+          ? comments.map((c, i) => `${i + 1}. ${c}`).join('\n')
+          : 'Refine the plan with clearer file-level changes and verification steps.';
+      void handleSendMessage(
+        `Please revise the artifact "${art.title}" (${art.name}) before executing. Feedback:\n${feedback}`
+      );
+    },
+    [handleSendMessage]
+  );
+
   const handleApplyProposedEdit = useCallback(
     (edit: ProposedCodeEdit) => {
       handleChangeFileContent(edit.filePath, edit.proposedContent, { forceSnapshot: true });
-      handleSelectFile(edit.filePath);
+      handleSelectFileAtLine(edit.filePath, undefined, true);
       setPulseCounter((c) => c + 1);
     },
-    [handleChangeFileContent, handleSelectFile]
+    [handleChangeFileContent, handleSelectFileAtLine]
+  );
+
+  const shouldPause4DCanvases =
+    settingsOpen || showCommandPalette || Boolean(activeArtifactId) || (gpuInferencePriority && isGenerating);
+  const workspacePaths = useMemo(() => files.map((f) => f.path), [files]);
+  const enabledMcpCount = useMemo(
+    () => mcpServers.filter((s) => s.enabled).length,
+    [mcpServers]
   );
 
   const renderChatPanel = (variant: 'center' | 'sidebar') => (
@@ -4094,6 +4352,16 @@ export default function App() {
       onOpenLocalFolder={handleOpenLocalFolder}
       localImportNotice={localImportNotice}
       onClearLocalImportNotice={() => setLocalImportNotice(null)}
+      chatMode={chatMode}
+      onChangeChatMode={setChatMode}
+      projectWorkflows={projectWorkflows}
+      projectRules={projectRules}
+      projectRulesEnabled={projectRulesEnabled}
+      onToggleProjectRules={() => setProjectRulesEnabled((v) => !v)}
+      checkpointsByMessageId={checkpointsByMessageId}
+      onRewindToCheckpoint={handleRewindToCheckpoint}
+      onExecuteWorkflow={handleExecuteWorkflow}
+      onOpenDiffForFile={(path) => handleSelectFileAtLine(path, undefined, true)}
     />
   );
 
@@ -4142,7 +4410,82 @@ export default function App() {
           ))}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          {/* Local Folder or GitHub Repo Badge */}
+          {localFolderName ? (
+            <button
+              type="button"
+              data-testid="header-workspace-badge"
+              onClick={() => {
+                setCenterView('files');
+                setMobilePane('main');
+              }}
+              title={`Local folder attached: ${localFolderName}`}
+              className="hidden max-w-[140px] items-center gap-1 rounded-md border border-[#22354D] bg-[#101A28] px-2 py-1 font-mono text-[10.5px] text-[#86C5FF] transition-colors hover:border-[#4F8BFF] xl:flex"
+            >
+              <FolderOpen className="h-3 w-3 shrink-0" />
+              <span className="truncate">{localFolderName}</span>
+            </button>
+          ) : githubConnection.activeRepo ? (
+            <button
+              type="button"
+              data-testid="header-workspace-badge"
+              onClick={() => openSettings('github')}
+              title={`GitHub repo: ${githubConnection.activeRepo.repo}`}
+              className="hidden max-w-[150px] items-center gap-1 rounded-md border border-[#22354D] bg-[#101A28] px-2 py-1 font-mono text-[10.5px] text-[#86C5FF] transition-colors hover:border-[#4F8BFF] xl:flex"
+            >
+              <GitBranch className="h-3 w-3 shrink-0" />
+              <span className="truncate">{githubConnection.activeRepo.branch}</span>
+            </button>
+          ) : null}
+
+          {/* Active MCP Servers Badge */}
+          {enabledMcpCount > 0 && (
+            <button
+              type="button"
+              data-testid="header-mcp-badge"
+              onClick={() => openSettings('plugins')}
+              title={`${enabledMcpCount} MCP server(s) enabled · ${activeMcpTools.length} tools`}
+              className="hidden items-center gap-1 rounded-md border border-[#233E35] bg-[#0F201B] px-2 py-1 font-mono text-[10.5px] text-[#6EE7B7] transition-colors hover:border-[#34D399] xl:flex"
+            >
+              <Plug className="h-3 w-3 shrink-0" />
+              <span>MCP {enabledMcpCount}</span>
+            </button>
+          )}
+
+          {/* GPU Inference Priority Toggle */}
+          <button
+            type="button"
+            data-testid="gpu-priority-toggle"
+            onClick={toggleGpuInferencePriority}
+            aria-pressed={gpuInferencePriority}
+            title={
+              gpuInferencePriority
+                ? 'Inference Priority ON: 4D Hopf canvases pause during generation and modals to reserve GPU compute'
+                : '60fps Visuals ON: 4D Hopf canvases stay live during inference'
+            }
+            className={`hidden items-center gap-1 rounded-md border px-2 py-1 font-mono text-[10.5px] whitespace-nowrap transition-colors sm:flex ${
+              gpuInferencePriority
+                ? 'border-[#253B5E] bg-[#121D32] text-[#8AB4FF] hover:border-[#4F8BFF]'
+                : 'border-[#242936] bg-[#141720] text-[#8E96A8] hover:border-[#3A4766] hover:text-white'
+            }`}
+          >
+            <Zap className="h-3 w-3 shrink-0" />
+            <span>{gpuInferencePriority ? 'GPU Priority' : '60fps Viz'}</span>
+          </button>
+
+          {/* Persistent Settings Gear (always accessible across Agent, Files, Traces) */}
+          <button
+            type="button"
+            data-testid="header-settings-btn"
+            aria-label="Open Settings"
+            title="Settings (⌘,)"
+            onClick={() => openSettings('general')}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#242936] bg-[#141720] text-[#CFD5E2] transition-colors hover:border-[#3A4766] hover:text-white"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+
           <button
             type="button"
             onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
@@ -4194,8 +4537,13 @@ export default function App() {
               attachedPaths={attachedPaths}
               cliffordFacts={cliffordFacts}
               onSelectFile={handleSelectFile}
+              onSelectFileAtLine={handleSelectFileAtLine}
               onToggleAttachFile={handleToggleAttachFile}
               onCreateFile={handleCreateFile}
+              explorerTab={explorerTab}
+              onChangeExplorerTab={setExplorerTab}
+              modifiedPaths={modifiedPaths}
+              onRevertFile={handleUndoFileEdit}
               localFolderName={localFolderName}
               localFolderMode={localFolderMode}
               localImportNotice={localImportNotice}
@@ -4236,6 +4584,7 @@ export default function App() {
                   heroStage
                   embedded
                   activeModelLabel={activeModelLabel}
+                  paused={shouldPause4DCanvases}
                 />
               </div>
 
@@ -4259,7 +4608,10 @@ export default function App() {
                 <div className="flex shrink-0 items-center gap-3.5">
                   <button
                     type="button"
-                    onClick={() => setShowCommandPalette(true)}
+                    onClick={() => {
+                      setPaletteMode('all');
+                      setShowCommandPalette(true);
+                    }}
                     className="shrink-0 whitespace-nowrap text-[#7D8698] transition-colors hover:text-white"
                   >
                     ⌘K
@@ -4334,6 +4686,15 @@ export default function App() {
                 onCloseTab={handleCloseTab}
                 onChangeContent={handleChangeFileContent}
                 onUndoFileEdit={handleUndoFileEdit}
+                onAcceptHunk={handleAcceptHunk}
+                onRejectHunk={handleRejectHunk}
+                onAcceptAllDiff={handleAcceptAllDiff}
+                jumpToLine={jumpToLine}
+                openDiffSignal={openDiffSignal}
+                onOpenQuickFile={() => {
+                  setPaletteMode('files');
+                  setShowCommandPalette(true);
+                }}
                 showTerminal={showTerminal}
                 onToggleTerminal={() => setShowTerminal((v) => !v)}
               />
@@ -4354,6 +4715,9 @@ export default function App() {
                 onToggle4DFiber={() => handleToggle4DFiber()}
                 initialTraceId={focusedTraceId}
                 initialTokenIndex={focusedTokenIndex}
+                workspacePaths={workspacePaths}
+                onJumpToCode={(path, line) => handleSelectFileAtLine(path, line)}
+                paused={shouldPause4DCanvases}
               />
             </div>
           )}
@@ -4397,6 +4761,7 @@ export default function App() {
                 setCenterView('traces');
                 setMobilePane('main');
               }}
+              paused={shouldPause4DCanvases}
               chatContent={centerView !== 'agent' ? renderChatPanel('sidebar') : undefined}
             />
           </div>
@@ -4500,19 +4865,23 @@ export default function App() {
         onImportPluginBundle={handleImportPluginBundle}
       />
 
-      {/* Antigravity Artifact Drawer & Quick Command Palette (Cmd+K) */}
+      {/* Antigravity Artifact Drawer & Quick Command Palette (Cmd+K / Cmd+P) */}
       <ArtifactDrawer
         artifact={activeArtifact}
         onClose={() => setActiveArtifactId(null)}
         onSaveToWorkspace={handleSaveArtifactToWorkspace}
         onUpdateArtifact={handleUpdateArtifact}
+        onApproveAndExecute={handleApproveArtifact}
+        onRequestRevision={handleRequestArtifactRevision}
       />
 
       <CommandPalette
         open={showCommandPalette}
+        mode={paletteMode}
         onClose={() => setShowCommandPalette(false)}
         files={files}
         artifacts={artifacts}
+        workflows={projectWorkflows}
         onNavigateView={(view) => {
           setCenterView(view);
           setMobilePane('main');
@@ -4521,6 +4890,7 @@ export default function App() {
         onOpenFile={handleSelectFile}
         onOpenArtifact={(art) => setActiveArtifactId(art.id)}
         onRunToolSample={handleRunToolSample}
+        onRunWorkflow={(wf) => handleExecuteWorkflow(wf, '')}
       />
       {/* Hidden native folder & file pickers (work reliably inside cross-origin iframes and all browsers) */}
       <input

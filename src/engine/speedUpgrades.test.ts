@@ -7,18 +7,36 @@ import {
 } from './chatRuntimeLogic';
 import {
   applyWindowedPenaltiesToCandidates,
+  detectDegenerateTail,
   detectOpenThoughtCloseTag,
+  epanechnikovSparsemaxAttention,
 } from './convertedUorR4Model';
+import { ByteLevelBpeTokenizer, HfTokenizerJson } from './bpeTokenizer';
 import {
   SpeculativeHopfDraftEngine,
   verifySpeculativeDraftTopK,
 } from './speculativeHopfDraft';
 import {
   AGENT_TOOL_REGISTRY,
+  buildConvertedAgentSystemPrompt,
+  buildConvertedCasualSystemPrompt,
+  buildLocalDynamicContextLines,
   buildOpenAiToolSchemas,
   getDefaultEnabledTools,
   parseAgentToolCalls,
+  repairToolCallJson,
+  shouldInjectWorkspaceContext,
+  shouldUseLightCasualPrompt,
 } from './agentToolHarness';
+import {
+  packFloatMatrixToTernaryBitPlanes,
+  popcnt32,
+} from './ternaryBitPlaneKernel';
+import {
+  MATVEC_ROWS_PER_WG,
+  TERNARY_MATVEC_BATCH_WGSL,
+  TERNARY_MATVEC_WGSL,
+} from './webGpuTernaryEngine';
 
 test('Adaptive thinking budget scales by prompt complexity, respects presets, and caps at 45% of maxNewTokens', () => {
   assert.equal(sanitizeThinkingBudget('auto'), 'auto');
@@ -182,4 +200,448 @@ test('verifySpeculativeDraftTopK requires fresh Top-K rows at index 0 (regressio
   assert.deepEqual(clean.emittedTokens, [42, 43, 44]);
   assert.ok(!clean.emittedTokens.includes(0));
 });
+
+test('shouldInjectWorkspaceContext keeps casual chat clean and enables rules/workspace for coding prompts', () => {
+  assert.equal(
+    shouldInjectWorkspaceContext({ text: 'yo', mode: 'agent', attachedCount: 0 }),
+    false
+  );
+  assert.equal(
+    shouldInjectWorkspaceContext({ text: 'whats up homie', mode: 'agent', attachedCount: 0 }),
+    false
+  );
+  assert.equal(
+    shouldInjectWorkspaceContext({ text: 'chillin dawg, you?', mode: 'agent', attachedCount: 0 }),
+    false
+  );
+  assert.equal(
+    shouldInjectWorkspaceContext({
+      text: 'What is the capital of France?',
+      mode: 'agent',
+      attachedCount: 0,
+    }),
+    false
+  );
+  assert.equal(
+    shouldInjectWorkspaceContext({
+      text: 'Search workspace for Hopf and write a walkthrough artifact.',
+      mode: 'agent',
+      attachedCount: 0,
+    }),
+    true
+  );
+  assert.equal(
+    shouldInjectWorkspaceContext({ text: 'yo', mode: 'edit', attachedCount: 0 }),
+    true
+  );
+  assert.equal(
+    shouldInjectWorkspaceContext({ text: 'yo', mode: 'agent', attachedCount: 1 }),
+    true
+  );
+
+  const sysPrompt = buildConvertedAgentSystemPrompt({
+    modelId: 'Qwen2.5-1.5B-Instruct',
+    backend: 'webgpu-popcnt',
+    mode: 'agent',
+    allowOnlineTools: false,
+  });
+  assert.match(sysPrompt, /casual chat/i);
+  assert.match(sysPrompt, /plain text/i);
+});
+
+test('SpeculativeHopfDraftEngine ignores order-1 workspace code hits on casual single tokens', () => {
+  const draft = new SpeculativeHopfDraftEngine();
+  // Seed workspace with code tokens [500, 501, 502]
+  draft.seedWorkspaceContext([500, 501, 502, 500, 501, 502]);
+  draft.reset();
+
+  // Casual chat has unrelated preceding token 999 followed by single matching token 500:
+  // order-1 workspace fallback must NOT fire false code guesses!
+  draft.observeTokens([999, 500]);
+  const casualProp = draft.proposeDraft(500, 4, new Set<number>());
+  assert.equal(casualProp.tokens.length, 0);
+
+  // When a real 2-token workspace code sequence [500, 501] appears, order >= 2 still drafts 502!
+  draft.observeTokens([501]);
+  const codeProp = draft.proposeDraft(501, 4, new Set<number>());
+  assert.ok(codeProp.tokens.length >= 1);
+  assert.equal(codeProp.tokens[0], 502);
+});
+
+test('WebGPU ternary matvec shaders use 128-thread coalesced 16-lane reduction with uniform barriers and zero array spill', () => {
+  assert.equal(MATVEC_ROWS_PER_WG, 8);
+
+  for (const [name, wgsl] of [
+    ['TERNARY_MATVEC_WGSL', TERNARY_MATVEC_WGSL],
+    ['TERNARY_MATVEC_BATCH_WGSL', TERNARY_MATVEC_BATCH_WGSL],
+  ] as const) {
+    assert.match(wgsl, /@compute @workgroup_size\(128\)/, `${name} must use 128-thread workgroups`);
+    assert.match(wgsl, /b = b \+ 16u/, `${name} must stride 16 coalesced lanes per row`);
+    assert.match(wgsl, /var<workgroup> partialAcc: array<f32, 128>/, `${name} must reduce via shared partialAcc`);
+
+    // Ensure no early `return;` exists before any `workgroupBarrier()` inside `fn main`
+    const mainIdx = wgsl.indexOf('fn main(');
+    assert.ok(mainIdx >= 0, `${name} must define fn main`);
+    const mainBody = wgsl.slice(mainIdx);
+    const firstBarrier = mainBody.indexOf('workgroupBarrier()');
+    assert.ok(firstBarrier > 0, `${name} must call workgroupBarrier()`);
+    const beforeBarrier = mainBody.slice(0, firstBarrier).replace(/\/\/[^\n]*/g, '');
+    assert.equal(
+      /\breturn\b/.test(beforeBarrier),
+      false,
+      `${name} must not return before workgroupBarrier()`
+    );
+  }
+
+  // Batched matvec must use scalar accumulators (a0..a7), never dynamically indexed array<f32, 16>
+  assert.equal(/array<f32,\s*16>/.test(TERNARY_MATVEC_BATCH_WGSL), false);
+  assert.match(TERNARY_MATVEC_BATCH_WGSL, /var a7: f32 = 0\.0;/);
+});
+
+test('shouldUseLightCasualPrompt routes casual chat to lightweight prompt while preserving tools on coding/web/follow-up turns', () => {
+  assert.equal(
+    shouldUseLightCasualPrompt({
+      text: 'chilling dawg, you?',
+      mode: 'agent',
+      attachedCount: 0,
+      allowOnlineTools: true,
+      priorHadToolsOrAttachments: false,
+    }),
+    true
+  );
+  // Coding/file intent keeps full Agent tool prompt
+  assert.equal(
+    shouldUseLightCasualPrompt({
+      text: 'Read src/engine/hopf.ts and explain it',
+      mode: 'agent',
+      attachedCount: 0,
+      allowOnlineTools: true,
+      priorHadToolsOrAttachments: false,
+    }),
+    false
+  );
+  // Online search intent keeps web_search tool when online tools are enabled
+  assert.equal(
+    shouldUseLightCasualPrompt({
+      text: 'What is the latest news today?',
+      mode: 'agent',
+      attachedCount: 0,
+      allowOnlineTools: true,
+      priorHadToolsOrAttachments: false,
+    }),
+    false
+  );
+  // Follow-up right after a tool-using turn stays in full Agent mode
+  assert.equal(
+    shouldUseLightCasualPrompt({
+      text: 'try again',
+      mode: 'agent',
+      attachedCount: 0,
+      allowOnlineTools: false,
+      priorHadToolsOrAttachments: true,
+    }),
+    false
+  );
+
+  const casualPrompt = buildConvertedCasualSystemPrompt({ modelId: 'Qwen/Qwen2.5-1.5B-Instruct' });
+  assert.ok(casualPrompt.length < 240);
+  assert.equal(casualPrompt.includes('<tool_call>'), false);
+  assert.match(casualPrompt, /never repeat a question/i);
+});
+
+test('buildLocalDynamicContextLines skips unrequested RAG dumps in Agent mode while keeping Ask mode grounded', () => {
+  const filePaths = [
+    'src/engine/hopf_s3_q30.ts',
+    'src/engine/d11_integer_serve.ts',
+    'CHARTER.md',
+    '.agent/rules/uor-r4.md',
+    '.agent/workflows/review.md',
+    '.agent/workflows/test.md',
+  ];
+  const agentLines = buildLocalDynamicContextLines({
+    text: 'Search workspace for Hopf and write a walkthrough artifact.',
+    mode: 'agent',
+    wantsCodeContext: true,
+    projectRulesContext: 'Project rules:\n- Preserve D11 integer invariants.',
+    activeSkillsContext: '',
+    activeMcpTools: [],
+    localFolderName: null,
+    activeGithubRepo: null,
+    filePaths,
+    attachedCount: 0,
+    attachedSnippet: '',
+    askModeRetrievedSnippet: 'HUGE 1100 CHAR CHUNK OF CHARTER.md THAT SHOULD NOT APPEAR IN AGENT MODE',
+    activeFile: { path: 'CHARTER.md', content: '# Charter body' },
+  });
+  const agentJoined = agentLines.join('\n');
+  assert.equal(agentJoined.includes('HUGE 1100 CHAR CHUNK'), false);
+  assert.equal(agentJoined.includes('.agent/workflows/review.md'), false);
+  assert.ok(agentJoined.length < 400, `expected lean Agent context, got ${agentJoined.length} chars`);
+
+  const askLines = buildLocalDynamicContextLines({
+    text: 'Explain CHARTER.md',
+    mode: 'ask',
+    wantsCodeContext: true,
+    projectRulesContext: '',
+    activeSkillsContext: '',
+    activeMcpTools: [],
+    localFolderName: null,
+    activeGithubRepo: null,
+    filePaths,
+    attachedCount: 0,
+    attachedSnippet: '',
+    askModeRetrievedSnippet: '[CHARTER.md:1-5]\nD11 integer serving',
+    activeFile: null,
+  });
+  assert.ok(askLines.join('\n').includes('D11 integer serving'));
+});
+
+test('detectDegenerateTail catches dotted-digit drift and punctuation spam while sparing normal text', () => {
+  assert.equal(detectDegenerateTail('Normal release v1.2.3 looks great!'), -1);
+  assert.equal(detectDegenerateTail('IP 127.0.0.1 is localhost.'), -1);
+  const drift = '/workspace/CHARTER.1.1.1.2.5.4.6.1.8.3.7.4.1.1';
+  const idx = detectDegenerateTail(drift);
+  assert.ok(idx > 0);
+  assert.equal(drift.slice(0, idx), '/workspace/CHARTER');
+  assert.ok(detectDegenerateTail('hello world!!!!!!!!') > 0);
+});
+
+test('16-lane coalesced 2-tile batched ternary matvec algorithm matches exact single-lane 6-bit GPU dot for B=1..16 (1-plane & 3-plane)', () => {
+  const rows = 13; // non-multiple of 8 to test tail row guard
+  const cols = 640; // 20 blocks (> 16 lanes so stride-16 loop iterates twice)
+  const rawW = new Float32Array(rows * cols);
+  for (let i = 0; i < rawW.length; i++) {
+    rawW[i] = Math.sin(i * 0.173) * 0.8 + Math.cos(i * 0.041) * 0.3;
+  }
+
+  // Exact JS mirror of QUANTIZE_ACT_Z256_BATCH_WGSL (6-bit signed Z/256Z planes, stride 7)
+  const quantizeGpu6Bit = (x: Float32Array, numBlocks: number) => {
+    const planes = new Uint32Array(numBlocks * 7);
+    const scales = new Float32Array(numBlocks);
+    for (let b = 0; b < numBlocks; b++) {
+      const colStart = b * 32;
+      const colEnd = Math.min(colStart + 32, cols);
+      let maxAbs = 0;
+      for (let c = colStart; c < colEnd; c++) maxAbs = Math.max(maxAbs, Math.abs(x[c]));
+      const scale = maxAbs / 63.0;
+      scales[b] = scale;
+      let signBits = 0, m0 = 0, m1 = 0, m2 = 0, m3 = 0, m4 = 0, m5 = 0;
+      if (scale > 1e-12) {
+        const inv = 1.0 / scale;
+        for (let c = colStart; c < colEnd; c++) {
+          const v = x[c];
+          const q = Math.min(63, Math.round(Math.abs(v) * inv)) >>> 0;
+          if (q > 0) {
+            const bit = (1 << (c - colStart)) >>> 0;
+            if (v < 0) signBits = (signBits | bit) >>> 0;
+            if (q & 1) m0 = (m0 | bit) >>> 0;
+            if (q & 2) m1 = (m1 | bit) >>> 0;
+            if (q & 4) m2 = (m2 | bit) >>> 0;
+            if (q & 8) m3 = (m3 | bit) >>> 0;
+            if (q & 16) m4 = (m4 | bit) >>> 0;
+            if (q & 32) m5 = (m5 | bit) >>> 0;
+          }
+        }
+      }
+      const off = b * 7;
+      planes[off] = signBits;
+      planes[off + 1] = m0;
+      planes[off + 2] = m1;
+      planes[off + 3] = m2;
+      planes[off + 4] = m3;
+      planes[off + 5] = m4;
+      planes[off + 6] = m5;
+    }
+    return { planes, scales };
+  };
+
+  for (const numPlanes of [1, 3] as const) {
+    const mat = packFloatMatrixToTernaryBitPlanes(rawW, rows, cols, numPlanes);
+    const blocks = mat.blocksPerRow;
+    const scaleStride = blocks + 4; // mimic maxBlocks > blocksPerRow padding
+    for (const B of [1, 5, 8, 9, 16]) {
+      const xPlanesBatch = new Uint32Array(B * scaleStride * 7);
+      const xScalesBatch = new Float32Array(B * scaleStride);
+      const refOut = new Float32Array(B * rows);
+      const bias = new Float32Array(rows);
+      for (let r = 0; r < rows; r++) bias[r] = (r - 6) * 0.05;
+
+      for (let t = 0; t < B; t++) {
+        const x = new Float32Array(cols);
+        for (let c = 0; c < cols; c++) x[c] = Math.cos((t + 1) * 0.37 + c * 0.11);
+        const q6 = quantizeGpu6Bit(x, blocks);
+        xPlanesBatch.set(q6.planes, t * scaleStride * 7);
+        xScalesBatch.set(q6.scales, t * scaleStride);
+
+        // Unbatched direct reference across all blocks 0..blocks-1
+        for (let r = 0; r < rows; r++) {
+          let acc = 0;
+          for (let b = 0; b < blocks; b++) {
+            const wScale = mat.blockScales[r * blocks + b];
+            const wOff = (r * blocks + b) * (numPlanes === 3 ? 4 : 2);
+            const wSign = mat.packedBits[wOff];
+            const wm0 = mat.packedBits[wOff + 1];
+            const wm1 = numPlanes === 3 ? mat.packedBits[wOff + 2] : 0;
+            const wm2 = numPlanes === 3 ? mat.packedBits[wOff + 3] : 0;
+            const xOff = b * 7;
+            const diffSign = (wSign ^ q6.planes[xOff]) >>> 0;
+            let p0 = 0, p1 = 0, p2 = 0;
+            for (let bit = 0; bit < 6; bit++) {
+              const xBit = q6.planes[xOff + 1 + bit];
+              const b0 = (wm0 & xBit) >>> 0;
+              p0 += (popcnt32(b0) - (popcnt32((b0 & diffSign) >>> 0) << 1)) << bit;
+              if (numPlanes === 3) {
+                const b1 = (wm1 & xBit) >>> 0;
+                p1 += (popcnt32(b1) - (popcnt32((b1 & diffSign) >>> 0) << 1)) << bit;
+                const b2 = (wm2 & xBit) >>> 0;
+                p2 += (popcnt32(b2) - (popcnt32((b2 & diffSign) >>> 0) << 1)) << bit;
+              }
+            }
+            const blockDot = numPlanes === 3 ? p0 + (p1 << 1) + (p2 << 2) : p0;
+            acc += blockDot * (wScale * q6.scales[b]);
+          }
+          refOut[t * rows + r] = acc + bias[r];
+        }
+      }
+
+      // Exact simulation of TERNARY_MATVEC_BATCH_WGSL (8 rows x 16 lanes, wid.y = 0..matvecBatchY-1)
+      const simOut = new Float32Array(B * rows);
+      const numWgX = Math.ceil(rows / MATVEC_ROWS_PER_WG);
+      const matvecBatchY = B > 8 ? 2 : 1;
+      const wBits = mat.packedBits;
+      const wScales = mat.blockScales;
+
+      for (let widY = 0; widY < matvecBatchY; widY++) {
+        const kBase = widY * 8;
+        const localB = kBase < B ? Math.min(8, B - kBase) : 0;
+        for (let widX = 0; widX < numWgX; widX++) {
+          for (let rowInWg = 0; rowInWg < 8; rowInWg++) {
+            const r = widX * 8 + rowInWg;
+            if (r >= rows) continue;
+            const laneAcc = Array.from({ length: localB }, () => new Float32Array(16));
+            const rowBlockBase = r * blocks;
+            for (let lane = 0; lane < 16; lane++) {
+              for (let b = lane; b < blocks; b += 16) {
+                const wScale = wScales[rowBlockBase + b];
+                const wOff = (rowBlockBase + b) * (numPlanes === 3 ? 4 : 2);
+                const wSign = wBits[wOff];
+                const wm0 = wBits[wOff + 1];
+                const wm1 = numPlanes === 3 ? wBits[wOff + 2] : 0;
+                const wm2 = numPlanes === 3 ? wBits[wOff + 3] : 0;
+                for (let j = 0; j < localB; j++) {
+                  const sIdx = (kBase + j) * scaleStride + b;
+                  const xOff = sIdx * 7;
+                  const diffSign = (wSign ^ xPlanesBatch[xOff]) >>> 0;
+                  let p0 = 0, p1 = 0, p2 = 0;
+                  for (let bit = 0; bit < 6; bit++) {
+                    const xBit = xPlanesBatch[xOff + 1 + bit];
+                    const b0 = (wm0 & xBit) >>> 0;
+                    p0 += (popcnt32(b0) - (popcnt32((b0 & diffSign) >>> 0) << 1)) << bit;
+                    if (numPlanes === 3) {
+                      const b1 = (wm1 & xBit) >>> 0;
+                      p1 += (popcnt32(b1) - (popcnt32((b1 & diffSign) >>> 0) << 1)) << bit;
+                      const b2 = (wm2 & xBit) >>> 0;
+                      p2 += (popcnt32(b2) - (popcnt32((b2 & diffSign) >>> 0) << 1)) << bit;
+                    }
+                  }
+                  const blockDot = numPlanes === 3 ? p0 + (p1 << 1) + (p2 << 2) : p0;
+                  laneAcc[j][lane] += blockDot * (wScale * xScalesBatch[sIdx]);
+                }
+              }
+            }
+            for (let j = 0; j < localB; j++) {
+              let sum = 0;
+              for (let lane = 0; lane < 16; lane++) sum += laneAcc[j][lane];
+              simOut[(kBase + j) * rows + r] = sum + bias[r];
+            }
+          }
+        }
+      }
+
+      for (let i = 0; i < refOut.length; i++) {
+        assert.ok(
+          Math.abs(simOut[i] - refOut[i]) < 1e-4,
+          `mismatch at numPlanes=${numPlanes} B=${B} idx=${i}: sim=${simOut[i]} ref=${refOut[i]}`
+        );
+      }
+    }
+  }
+});
+
+test('ByteLevelBpeTokenizer preserves <tool_call> and </tool_call> in decode(ids, true) across fresh and legacy-cached special flags', () => {
+  const makeTok = (toolTagSpecial: boolean) => {
+    const raw: HfTokenizerJson = {
+      model: {
+        vocab: {
+          '<|im_start|>': 0,
+          '<|im_end|>': 1,
+          'hi': 2,
+        },
+        merges: [],
+      },
+      added_tokens: [
+        { id: 0, content: '<|im_start|>', special: true },
+        { id: 1, content: '<|im_end|>', special: true },
+        { id: 10, content: '<tool_call>', special: toolTagSpecial },
+        { id: 11, content: '</tool_call>', special: toolTagSpecial },
+      ],
+    };
+    return new ByteLevelBpeTokenizer(raw);
+  };
+
+  // Fresh Qwen2.5 tokenizer.json (`special: false`)
+  const fresh = makeTok(false);
+  assert.equal(fresh.decode([0, 10, 2, 11, 1], true), '<tool_call>hi</tool_call>');
+
+  // Legacy IndexedDB cached tokenizer (`special: true`)
+  const legacy = makeTok(true);
+  assert.equal(legacy.decode([0, 10, 2, 11, 1], true), '<tool_call>hi</tool_call>');
+
+  // Round-trip through toCompactJson preserves special=false and decoding
+  const roundTripped = new ByteLevelBpeTokenizer(fresh.toCompactJson());
+  assert.equal(roundTripped.decode([10, 2, 11], true), '<tool_call>hi</tool_call>');
+});
+
+test('Tsallis-256 compact-support attention avoids Q15 sink wipeout at d=-8..-10 while preserving exact cutoff at d<=-16', () => {
+  const scores = new Float32Array([20.0, 12.0, 10.0, 4.0, 0.0]); // d = [0, -8, -10, -16, -20]
+  const out = new Float32Array(5);
+  const support = epanechnikovSparsemaxAttention(scores, 5, out);
+
+  assert.equal(support, 3);
+  assert.ok(out[1] > 2.5e-4 && out[1] < 3.5e-4, `expected ~0.000297 at d=-8, got ${out[1]}`);
+  assert.ok(out[2] > 3.0e-5 && out[2] < 5.0e-5, `expected ~0.000037 at d=-10, got ${out[2]}`);
+  assert.equal(out[3], 0, 'd == -16 must be exact 0');
+  assert.equal(out[4], 0, 'd < -16 must be exact 0');
+  const sum = out.reduce((a, b) => a + b, 0);
+  assert.ok(Math.abs(sum - 1.0) < 1e-6);
+});
+
+test('Agent prompt avoids JS-object call syntax and tool parser handles /workspace_read({path: ...}) and alphanumeric dotted drift', () => {
+  const prompt = buildConvertedAgentSystemPrompt({
+    modelId: 'Qwen/Qwen2.5-1.5B-Instruct',
+    backend: 'webgpu-popcnt',
+    mode: 'agent',
+    allowOnlineTools: false,
+    enabledTools: getDefaultEnabledTools(),
+  });
+  assert.equal(prompt.includes('workspace_read({'), false, 'must not teach JS-object call syntax');
+  assert.ok(prompt.trimEnd().endsWith('</tool_call>'), 'must place <tool_call> example at end for recency bias');
+
+  const repaired = repairToolCallJson('{path: "https://example.com:8080/a.ts", line: 12}');
+  assert.deepEqual(JSON.parse(repaired), { path: 'https://example.com:8080/a.ts', line: 12 });
+
+  const parsed = parseAgentToolCalls('/workspace_read({path: "src/engine/hopf_s3_q30.ts"})');
+  assert.equal(parsed.calls.length, 1);
+  assert.equal(parsed.calls[0].name, 'workspace_read');
+  assert.equal(parsed.calls[0].arguments.path, 'src/engine/hopf_s3_q30.ts');
+
+  const alnumDrift = '/workspace_read({path: "src/engine/hopf_30.1.2.4D.1.1';
+  const idx = detectDegenerateTail(alnumDrift);
+  assert.ok(idx > 0);
+  assert.equal(alnumDrift.slice(0, idx), '/workspace_read({path: "src/engine/hopf_30');
+  assert.equal(detectDegenerateTail('module.a.b.c.d.e'), -1);
+});
+
+
+
 

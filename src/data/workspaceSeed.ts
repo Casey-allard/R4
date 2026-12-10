@@ -229,4 +229,49 @@ pub fn relative_holonomy(compose: &[u8; 4096], inverse: &[u8; 64], f_t: u8, f_s:
 - **Canonical OTel + UOR Tracing:** Every pipeline stage emits a W3C OpenTelemetry span bound to a deterministic \`uor://r4/...\` address and \`kappa:\` digest.
 `,
   },
+  {
+    path: '.agent/rules/uor-r4.md',
+    language: 'markdown',
+    content: `# UOR-R4 Workspace Engineering Rules
+- Preserve D11 integer-only invariants on serving hot paths (no floats, no dense MatMul, no Softmax).
+- Keep 4D Hopf U(1) radial fibers intact on \`S^3 -> S^2 x S^1\` across multi-turn context.
+- Prefer surgical diffs with unit tests (\`node:test\`) before modifying core kernels.
+`,
+  },
+  {
+    path: '.agent/workflows/review.md',
+    language: 'markdown',
+    content: `---
+description: Audit modified files for bugs, D11 float regressions, and edge cases
+---
+# Code Review Workflow
+1. List or read the recently modified workspace files.
+2. Check for floating-point regressions, unhandled edge cases, and missing type guards.
+3. Publish a concise \`review_notes.md\` artifact with prioritized findings.
+`,
+  },
+  {
+    path: '.agent/workflows/test.md',
+    language: 'markdown',
+    content: `---
+description: Run workspace verification checks and summarize failures
+---
+# Test & Verify Workflow
+1. Inspect workspace source files and run verification commands in the Linux sandbox.
+2. Report passing and failing checks with exact file and line citations.
+`,
+  },
+  {
+    path: '.agent/workflows/refactor.md',
+    language: 'markdown',
+    content: `---
+description: Plan a safe, modular refactor with diff review and rollback checkpoints
+---
+# Safe Refactor Workflow
+1. Read the target file and identify cohesive helper boundaries.
+2. Write an \`implementation_plan.md\` artifact before applying edits.
+3. Apply clean, surgical edits and verify behavior.
+`,
+  },
 ];
+

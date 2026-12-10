@@ -13,7 +13,6 @@
 import { CL06 } from './algebra';
 import { ByteLevelBpeTokenizer, ChatTurnMessage, HfTokenizerJson } from './bpeTokenizer';
 import { HopfRadialStack, UnitS3Q30 } from './hopf';
-import { SPARSEMAX_UNIT } from './reads';
 import {
   ACT_PLANES_STRIDE,
   createWasmTernaryAccelerator,
@@ -258,6 +257,22 @@ export function hasRepeatingNgramLoop(
   repeats = 3
 ): boolean {
   return detectRepeatingNgramLoop(ids, minN, maxN, repeats) > 0;
+}
+
+/**
+ * Catches non-periodic punctuation or dotted-digit hallucination tails that escape exact n-gram
+ * cycle checks (e.g., `.1.2.5.4.6.1.8.3` or `!!!!!!!!`), returning the index where the degenerate
+ * suffix begins (or `-1` if clean).
+ */
+export function detectDegenerateTail(text: string): number {
+  if (text.length < 12) return -1;
+  const dottedAlnum = /(?:\.[0-9A-Za-z]{1,2}){5,}$/.exec(text);
+  if (dottedAlnum && (dottedAlnum[0].match(/\d/g)?.length ?? 0) >= 4) {
+    return dottedAlnum.index;
+  }
+  const punctSpam = /([!?,;:/\\])\1{6,}$/.exec(text);
+  if (punctSpam) return punctSpam.index;
+  return -1;
 }
 
 /**
@@ -585,24 +600,25 @@ export function lookupTernaryEmbeddingRow(
 }
 
 /**
- * Exact Q15 Integer Compact-Support Tsallis-16 Sparse Attention (0 Math.exp, 0 Softmax!).
+ * Compact-Support Tsallis-256 Algebraic Sparse Attention (0 Math.exp, 0 Softmax!).
  *
- * Replaces floating-point Softmax with a pure Q15 integer compact-support polynomial kernel:
- *   u_i = max(0, 32768 + round((z_i - z_max) * 2048))       // exact zero for z_i <= z_max - 16
- *   w_i = ((((u_i^2 >> 15)^2 >> 15)^2 >> 15)^2 >> 15)       // 4 integer squarings -> (1 + d/16)^16
+ * Replaces floating-point Softmax with an 8-squaring compact-support polynomial kernel:
+ *   w_i = 0                             for d_i <= -16
+ *   w_i = clamp(1 + d_i / 256, 0, 1)^256  for d_i > -16  (8 squarings, ZERO Math.exp!)
  *
  * Properties:
- *   - 0 Math.exp / 0 transcendental ops (pure integer add, clamp, multiply-shift)
+ *   - 0 Math.exp / 0 transcendental ops (pure algebraic squaring)
  *   - Strict compact sparse support (irrelevant tail tokens get exact 0 weight)
- *   - Preserves attention sinks + content heads across all 30 layers of converted open models
- *     without destroying general conversational fluency!
+ *   - Eliminates Q15 underflow at d = -8..-12 under large k_proj.bias attention sinks
+ *     on long-context Qwen2.5/Gemma/Llama prompts, matching the WebGPU Tsallis-256 kernel.
  */
 export function epanechnikovSparsemaxAttention(
   scores: Float32Array,
   length: number,
   outWeights: Float32Array,
-  scratchInt: Int32Array
+  scratchInt?: Int32Array
 ): number {
+  void scratchInt;
   if (length <= 0) return 0;
   if (length === 1) {
     outWeights[0] = 1;
@@ -614,37 +630,40 @@ export function epanechnikovSparsemaxAttention(
     if (scores[i] > maxVal) maxVal = scores[i];
   }
 
-  // Radius R = 16 logits -> scale = 32768 / 16 = 2048 (exact power-of-2 Q15 shift)
-  let sumQ15 = 0;
+  let sumW = 0;
   let supportSize = 0;
 
   for (let i = 0; i < length; i++) {
     const d = scores[i] - maxVal;
     if (d <= -16) {
-      scratchInt[i] = 0;
+      outWeights[i] = 0;
       continue;
     }
-    let v = (SPARSEMAX_UNIT + Math.round(d * 2048)) | 0;
-    if (v <= 0) {
-      scratchInt[i] = 0;
+    let u = 1 + d * 0.00390625;
+    if (u <= 0) {
+      outWeights[i] = 0;
       continue;
     }
-    if (v > SPARSEMAX_UNIT) v = SPARSEMAX_UNIT;
+    if (u > 1) u = 1;
 
-    // 4 pure integer Q15 squarings: u -> u^2 -> u^4 -> u^8 -> u^16 (ZERO Math.exp!)
-    v = Math.imul(v, v) >>> 15;
-    v = Math.imul(v, v) >>> 15;
-    v = Math.imul(v, v) >>> 15;
-    v = Math.imul(v, v) >>> 15;
+    // 8 algebraic squarings: u -> u^2 -> u^4 -> u^8 -> u^16 -> u^32 -> u^64 -> u^128 -> u^256
+    u *= u;
+    u *= u;
+    u *= u;
+    u *= u;
+    u *= u;
+    u *= u;
+    u *= u;
+    u *= u;
 
-    scratchInt[i] = v;
-    if (v > 0) {
-      sumQ15 += v;
+    outWeights[i] = u;
+    if (u > 0) {
+      sumW += u;
       supportSize++;
     }
   }
 
-  if (sumQ15 <= 0) {
+  if (sumW <= 0) {
     let best = 0;
     for (let i = 1; i < length; i++) {
       if (scores[i] > scores[best]) best = i;
@@ -653,10 +672,10 @@ export function epanechnikovSparsemaxAttention(
     return 1;
   }
 
-  const invSum = 1 / sumQ15;
+  const invSum = 1 / sumW;
   for (let i = 0; i < length; i++) {
-    const q = scratchInt[i];
-    outWeights[i] = q === 0 ? 0 : q * invSum;
+    const w = outWeights[i];
+    outWeights[i] = w === 0 ? 0 : w * invSum;
   }
   return supportSize;
 }
@@ -2370,7 +2389,8 @@ export class ConvertedUorR4Model {
 
     // 2. Autoregressive token generation with live streaming callback, multi-EOS stopping & loop guard
     const generatedIds: number[] = [];
-    const recentTokens = [...promptIds];
+    // Track only generated tokens in the repetition window so prompt file paths & identifiers are never suppressed
+    const recentTokens: number[] = [];
     const genStart = performance.now();
     let decodedSoFar = '';
     let speculativeDrafted = 0;
@@ -2830,7 +2850,8 @@ export class ConvertedUorR4Model {
     // 2. Autoregressive or Speculative D11 token generation with anti-repetition loop guard,
     //    structured `<tool_call>` grammar steering, and adaptive thinking budget enforcement
     const generatedIds: number[] = [];
-    const recentTokens = [...promptIds];
+    // Track only generated tokens in the repetition window so prompt file paths & identifiers are never suppressed
+    const recentTokens: number[] = [];
     const genStart = performance.now();
     let decodedSoFar = '';
     let speculativeDrafted = 0;
@@ -2980,6 +3001,12 @@ export class ConvertedUorR4Model {
         }
 
         const fullDecoded = this.tokenizer.decode(generatedIds, true);
+        const degenIdx = detectDegenerateTail(fullDecoded);
+        if (degenIdx >= 0) {
+          decodedSoFar = fullDecoded.slice(0, degenIdx).trimEnd();
+          stoppedReason = 'loop';
+          break;
+        }
         const piece = fullDecoded.slice(decodedSoFar.length);
         decodedSoFar = fullDecoded;
 
@@ -3084,6 +3111,9 @@ export class ConvertedUorR4Model {
         }
       }
 
+      let consecutiveZeroAccepts = 0;
+      let specCooldownTokens = 0;
+
       while (
         anchorTok >= 0 &&
         generatedIds.length < maxNewTokens &&
@@ -3140,14 +3170,18 @@ export class ConvertedUorR4Model {
 
         const remaining = maxNewTokens - generatedIds.length;
         const cacheRem = this.maxCacheLen - anchorPos - 1;
-        // Disable speculative batching briefly while inside `<tool_call>` so grammar runs exact token-by-token
+        // Disable speculative batching briefly while inside `<tool_call>` so grammar runs exact token-by-token,
+        // or while cooling down after consecutive 0-accept speculative probes on novel casual text.
         const insideToolCall =
           Boolean(allowedToolNames?.length) &&
           decodedSoFar.includes('<tool_call>') &&
           analyzeToolCallGrammarState(decodedSoFar).active;
-        const maxK = insideToolCall
-          ? 0
-          : Math.min(draftLen, MAX_SPEC_BATCH - 1, remaining - 1, cacheRem);
+        const specCoolingDown = specCooldownTokens > 0;
+        if (specCoolingDown) specCooldownTokens--;
+        const maxK =
+          insideToolCall || specCoolingDown
+            ? 0
+            : Math.min(draftLen, MAX_SPEC_BATCH - 1, remaining - 1, cacheRem);
         const proposal =
           maxK > 0
             ? this.draftEngine.proposeDraft(anchorTok, maxK, this.tokenizer.stopTokenIds)
@@ -3195,6 +3229,12 @@ export class ConvertedUorR4Model {
           }
 
           const fullDecoded = this.tokenizer.decode(generatedIds, true);
+          const degenIdx = detectDegenerateTail(fullDecoded);
+          if (degenIdx >= 0) {
+            decodedSoFar = fullDecoded.slice(0, degenIdx).trimEnd();
+            stoppedReason = 'loop';
+            break;
+          }
           const piece = fullDecoded.slice(decodedSoFar.length);
           decodedSoFar = fullDecoded;
           if (thinkingBudget !== null && !thoughtForceClosed && detectOpenThoughtCloseTag(decodedSoFar).inThought) {
@@ -3291,6 +3331,16 @@ export class ConvertedUorR4Model {
         speculativeSteps++;
         speculativeDrafted += proposal.tokens.length;
         speculativeAccepted += verify.acceptedDraftCount;
+        if (verify.acceptedDraftCount === 0) {
+          consecutiveZeroAccepts++;
+          if (consecutiveZeroAccepts >= 2) {
+            specCooldownTokens = 8;
+            consecutiveZeroAccepts = 0;
+          }
+        } else {
+          consecutiveZeroAccepts = 0;
+          specCooldownTokens = 0;
+        }
 
         let stopped = false;
         let nextAnchor = -1;
@@ -3326,6 +3376,13 @@ export class ConvertedUorR4Model {
           }
 
           const fullDecoded = this.tokenizer.decode(generatedIds, true);
+          const degenIdx = detectDegenerateTail(fullDecoded);
+          if (degenIdx >= 0) {
+            decodedSoFar = fullDecoded.slice(0, degenIdx).trimEnd();
+            stoppedReason = 'loop';
+            stopped = true;
+            break;
+          }
           const piece = fullDecoded.slice(decodedSoFar.length);
           decodedSoFar = fullDecoded;
           if (thinkingBudget !== null && !thoughtForceClosed && detectOpenThoughtCloseTag(decodedSoFar).inThought) {
