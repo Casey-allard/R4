@@ -460,6 +460,21 @@ export function grepWorkspaceFiles(
       }
     }
   }
+  // If content grep had 0 hits, check if the query was a file path or filename pattern (e.g. `src/engine/hopf_.*.ts`)
+  if (matches.length === 0) {
+    for (const file of files) {
+      if (prefix && !file.path.startsWith(prefix)) continue;
+      if (matcher.test(file.path)) {
+        const firstLine = file.content.split('\n')[0]?.trim().slice(0, 120) ?? '';
+        matches.push({
+          path: file.path,
+          line: 1,
+          preview: `[path match] ${firstLine}`,
+        });
+        if (matches.length >= maxMatches) return matches;
+      }
+    }
+  }
   return matches;
 }
 
@@ -502,9 +517,21 @@ export function normalizeTaskSteps(rawSteps: unknown): AgentTaskStep[] {
   const validStatuses = new Set(['pending', 'in_progress', 'done', 'failed']);
   const out: AgentTaskStep[] = [];
   for (const item of rawSteps) {
+    if (typeof item === 'string') {
+      const title = item.trim();
+      if (title) out.push({ title: title.slice(0, 120), status: 'pending' });
+      continue;
+    }
     if (!item || typeof item !== 'object') continue;
-    const obj = item as { title?: unknown; status?: unknown };
-    const title = typeof obj.title === 'string' ? obj.title.trim() : '';
+    const obj = item as { title?: unknown; step?: unknown; text?: unknown; status?: unknown };
+    const title =
+      typeof obj.title === 'string'
+        ? obj.title.trim()
+        : typeof obj.step === 'string'
+          ? obj.step.trim()
+          : typeof obj.text === 'string'
+            ? obj.text.trim()
+            : '';
     if (!title) continue;
     const status =
       typeof obj.status === 'string' && validStatuses.has(obj.status)
@@ -532,21 +559,46 @@ export function repairToolCallJson(raw: string): string {
     s = s.replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, '"$1"');
   }
 
-  // Quote unquoted JS object keys like {path: "src/foo.ts", line: 10} without touching string contents
+  // Quote unquoted JS object keys, escape raw control chars & invalid backslash escapes (e.g. LaTeX `\(`, `\)`) inside strings
   let quotedKeys = '';
   let inQuote = false;
-  let escaped = false;
   for (let i = 0; i < s.length; i++) {
     const ch = s[i];
-    if (escaped) {
-      quotedKeys += ch;
-      escaped = false;
-      continue;
-    }
     if (inQuote) {
-      if (ch === '\\') escaped = true;
-      else if (ch === '"') inQuote = false;
-      quotedKeys += ch;
+      if (ch === '\\') {
+        const next = s[i + 1];
+        if (next === undefined) {
+          quotedKeys += '\\\\';
+        } else if (
+          next === '"' ||
+          next === '\\' ||
+          next === '/' ||
+          next === 'b' ||
+          next === 'f' ||
+          next === 'n' ||
+          next === 'r' ||
+          next === 't' ||
+          (next === 'u' && /^[0-9a-fA-F]{4}/.test(s.slice(i + 2, i + 6)))
+        ) {
+          quotedKeys += ch + next;
+          i++;
+        } else {
+          // Invalid JSON escape (e.g. `\(`, `\)`, `\S`, `\d`) -> double-escape backslash
+          quotedKeys += '\\\\' + next;
+          i++;
+        }
+      } else if (ch === '"') {
+        inQuote = false;
+        quotedKeys += ch;
+      } else if (ch === '\n') {
+        quotedKeys += '\\n';
+      } else if (ch === '\r') {
+        quotedKeys += '\\r';
+      } else if (ch === '\t') {
+        quotedKeys += '\\t';
+      } else {
+        quotedKeys += ch;
+      }
       continue;
     }
     if (ch === '"') {
@@ -570,29 +622,40 @@ export function repairToolCallJson(raw: string): string {
 
   s = s.replace(/,\s*([}\]])/g, '$1');
 
-  let depth = 0;
-  let inStr = false;
-  let esc = false;
-  for (let i = 0; i < s.length; i++) {
-    const ch = s[i];
-    if (esc) {
-      esc = false;
-      continue;
+  const countBalance = (input: string) => {
+    let d = 0;
+    let str = false;
+    let esc = false;
+    for (let i = 0; i < input.length; i++) {
+      const ch = input[i];
+      if (esc) {
+        esc = false;
+        continue;
+      }
+      if (str) {
+        if (ch === '\\') esc = true;
+        else if (ch === '"') str = false;
+        continue;
+      }
+      if (ch === '"') str = true;
+      else if (ch === '{') d++;
+      else if (ch === '}') d--;
     }
-    if (ch === '\\') {
-      esc = true;
-      continue;
-    }
-    if (ch === '"') {
-      inStr = !inStr;
-      continue;
-    }
-    if (!inStr) {
-      if (ch === '{') depth++;
-      else if (ch === '}') depth--;
+    return { depth: d, inStr: str };
+  };
+
+  let bal = countBalance(s);
+  // Fix small-model transposition where closing braces are placed just before the final quote: `...text.}}"` -> `...text."}}`
+  if (!bal.inStr && bal.depth > 0) {
+    const swappedClose = /(\}+)"\s*$/.exec(s);
+    if (swappedClose && swappedClose[1].length <= bal.depth) {
+      s = `${s.slice(0, swappedClose.index)}"${swappedClose[1]}`;
+      bal = countBalance(s);
     }
   }
-  if (inStr) s += '"';
+
+  if (bal.inStr) s += '"';
+  let depth = bal.depth;
   while (depth > 0) {
     s += '}';
     depth--;
@@ -621,8 +684,203 @@ function parseArgsRecord(rawArgs: unknown): Record<string, unknown> {
   return {};
 }
 
+const TOOL_NAME_ALIASES: Record<string, AgentToolName> = {
+  workspace_search: 'workspace_grep',
+  search_workspace: 'workspace_grep',
+  grep_workspace: 'workspace_grep',
+  search_files: 'workspace_grep',
+  find_in_files: 'workspace_grep',
+  grep: 'workspace_grep',
+  read_file: 'workspace_read',
+  open_file: 'workspace_read',
+  view_file: 'workspace_read',
+  list_files: 'workspace_list',
+  list_workspace: 'workspace_list',
+  write_file: 'workspace_write',
+  save_file: 'workspace_write',
+  edit_file: 'workspace_replace',
+  replace_in_file: 'workspace_replace',
+  delete_file: 'workspace_delete',
+  remove_file: 'workspace_delete',
+  run_shell: 'linux_exec',
+  run_command: 'linux_exec',
+  shell_exec: 'linux_exec',
+  write_artifact: 'artifact_write',
+  create_artifact: 'artifact_write',
+  search_web: 'web_search',
+};
+
+function boundedLevenshtein(a: string, b: string, maxDist = 2): number {
+  const m = a.length;
+  const n = b.length;
+  if (Math.abs(m - n) > maxDist) return maxDist + 1;
+  let prev = new Int32Array(n + 1);
+  let curr = new Int32Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    let rowMin = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      const v = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+      curr[j] = v;
+      if (v < rowMin) rowMin = v;
+    }
+    if (rowMin > maxDist) return maxDist + 1;
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[n];
+}
+
 function isAllowedToolName(name: string, extraNames?: ReadonlySet<string>): boolean {
   return VALID_TOOL_NAMES.has(name) || Boolean(extraNames?.has(name));
+}
+
+function resolveAllowedToolName(
+  rawName: string,
+  extraNames?: ReadonlySet<string>
+): DynamicAgentToolName | null {
+  const normalized = rawName.trim().toLowerCase().replace(/^\/+/, '');
+  if (!normalized) return null;
+  if (isAllowedToolName(normalized, extraNames)) {
+    return normalized as DynamicAgentToolName;
+  }
+  const alias = TOOL_NAME_ALIASES[normalized];
+  if (alias && isAllowedToolName(alias, extraNames)) {
+    return alias;
+  }
+  // Recover 1-2 character quantization typos on small local models (e.g. "web_earch" -> "web_search")
+  if (normalized.length >= 6) {
+    const candidates = extraNames
+      ? [...Array.from(VALID_TOOL_NAMES), ...Array.from(extraNames)]
+      : Array.from(VALID_TOOL_NAMES);
+    let best: string | null = null;
+    let bestDist = 3;
+    let tied = false;
+    for (const cand of candidates) {
+      const d = boundedLevenshtein(normalized, cand, 2);
+      if (d < bestDist) {
+        bestDist = d;
+        best = cand;
+        tied = false;
+      } else if (d === bestDist) {
+        tied = true;
+      }
+    }
+    if (best && bestDist <= 2 && !tied) {
+      return best as DynamicAgentToolName;
+    }
+  }
+  return null;
+}
+
+const RESERVED_TOP_LEVEL_KEYS = new Set([
+  'name',
+  'tool_name',
+  'tool',
+  'function',
+  'arguments',
+  'args',
+  'parameters',
+  'type',
+  'id',
+]);
+
+/**
+ * Last-resort deterministic field extractor when `JSON.parse` still fails on a small model's
+ * tool call (e.g. unescaped internal double quotes inside `artifact_write` / `workspace_write`
+ * `content`, such as `"Search results for "Hopf"..."`).
+ */
+function extractToolCallFallback(
+  raw: string,
+  extraNames?: ReadonlySet<string>
+): AgentToolCall | null {
+  const nameMatch = /"(?:name|tool_name|tool)"\s*:\s*"([^"\n]+)"/.exec(raw);
+  if (!nameMatch) return null;
+  const resolvedName = resolveAllowedToolName(nameMatch[1], extraNames);
+  if (!resolvedName) return null;
+
+  // Locate arguments slice after the tool name match so nested `"name": "walkthrough.md"` doesn't collide
+  const tail = raw.slice(nameMatch.index + nameMatch[0].length);
+  const args: Record<string, unknown> = {};
+
+  if (resolvedName === 'artifact_write' || resolvedName === 'workspace_write') {
+    const fileMatch = /"(?:name|path)"\s*:\s*"([^"\n]+)"/.exec(tail);
+    const titleMatch = /"title"\s*:\s*"([^"\n]+)"/.exec(tail);
+    const contentAnchor = /"content"\s*:\s*"/.exec(tail);
+    if (resolvedName === 'artifact_write' && fileMatch) args.name = fileMatch[1].trim();
+    if (resolvedName === 'workspace_write' && fileMatch) args.path = fileMatch[1].trim();
+    if (titleMatch) args.title = titleMatch[1].trim();
+    if (contentAnchor) {
+      let body = tail.slice(contentAnchor.index + contentAnchor[0].length);
+      // Strip trailing closing tags/quotes/braces (including swapped `}}"` or truncated tails)
+      body = body
+        .replace(/<\/tool_call>\s*$/i, '')
+        .replace(/```\s*$/, '')
+        .replace(/["}\s]+$/, '')
+        .replace(/\\n/g, '\n')
+        .replace(/\\t/g, '\t')
+        .replace(/\\"/g, '"')
+        .replace(/\\\\/g, '\\')
+        .trim();
+      if (body.length > 0) {
+        args.content = body;
+      }
+    }
+    if (typeof args.content === 'string' && args.content.length > 0) {
+      if (resolvedName === 'artifact_write' && !args.name) args.name = 'walkthrough.md';
+      return { name: resolvedName, arguments: args };
+    }
+    return null;
+  }
+
+  const singleFieldMap: Partial<Record<AgentToolName, string>> = {
+    workspace_grep: 'query',
+    web_search: 'query',
+    workspace_read: 'path',
+    workspace_delete: 'path',
+    linux_exec: 'command',
+    github_fetch: 'repo',
+    github_clone: 'repo',
+    studio_view: 'view',
+  };
+  const key = singleFieldMap[resolvedName as AgentToolName];
+  if (key) {
+    const valMatch = new RegExp(`"${key}"\\s*:\\s*"([^"\\n]+)"`).exec(tail);
+    if (valMatch && valMatch[1].trim()) {
+      args[key] = valMatch[1].trim();
+      return { name: resolvedName, arguments: args };
+    }
+  }
+  if (resolvedName === 'task_plan') {
+    const stepTitles: Array<{ title: string; status: 'pending' }> = [];
+    const titleRe = /"(?:title|step|text)"\s*:\s*"([^"\n]{3,140})"/g;
+    let m: RegExpExecArray | null;
+    while ((m = titleRe.exec(tail)) !== null && stepTitles.length < 12) {
+      stepTitles.push({ title: m[1].trim(), status: 'pending' });
+    }
+    if (stepTitles.length === 0) {
+      const stepsArrayMatch = /"steps"\s*:\s*\[([\s\S]*)/.exec(tail);
+      if (stepsArrayMatch) {
+        const strRe = /"([^"\n]{3,140})"/g;
+        while ((m = strRe.exec(stepsArrayMatch[1])) !== null && stepTitles.length < 12) {
+          stepTitles.push({ title: m[1].trim(), status: 'pending' });
+        }
+      }
+    }
+    if (stepTitles.length > 0) {
+      return { name: resolvedName, arguments: { steps: stepTitles } };
+    }
+    return null;
+  }
+
+  if (resolvedName === 'workspace_list' || resolvedName === 'github_status') {
+    return { name: resolvedName, arguments: {} };
+  }
+  return null;
 }
 
 function tryParseToolObject(
@@ -656,21 +914,29 @@ function tryParseToolObject(
                 : typeof nestedFn?.name === 'string'
                   ? nestedFn.name
                   : '';
-      const name = rawName.trim();
-      if (!isAllowedToolName(name, extraNames)) continue;
-      const rawArgs =
+      const name = resolveAllowedToolName(rawName, extraNames);
+      if (!name) continue;
+      const explicitRawArgs =
         nestedFn?.arguments ??
         nestedFn?.args ??
         parsed.arguments ??
         parsed.args ??
-        parsed.parameters ??
-        {};
-      return { name: name as DynamicAgentToolName, arguments: parseArgsRecord(rawArgs) };
+        parsed.parameters;
+      let parsedArgs = explicitRawArgs !== undefined ? parseArgsRecord(explicitRawArgs) : {};
+      // Support flat small-model JSON like `{"name": "workspace_grep", "query": "Hopf"}`
+      if (Object.keys(parsedArgs).length === 0) {
+        const flat: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(parsed)) {
+          if (!RESERVED_TOP_LEVEL_KEYS.has(k)) flat[k] = v;
+        }
+        if (Object.keys(flat).length > 0) parsedArgs = flat;
+      }
+      return { name, arguments: parsedArgs };
     } catch {
       // Try next repair candidate
     }
   }
-  return null;
+  return extractToolCallFallback(raw, extraNames);
 }
 
 const POSITIONAL_ARG_KEY: Partial<Record<AgentToolName, string>> = {
@@ -866,9 +1132,165 @@ export function parseAgentToolCalls(
     });
   }
 
+  // 5. Bare standalone or trailing JSON tool object emitted without `<tool_call>` tags or code fences
+  //    (e.g. `{"name": "workspace_grep", "arguments": {"query": "Hopf"}}`, flat args, or after prose/code braces)
+  if (calls.length === 0 && /"(?:name|tool_name|tool)"\s*:/.test(cleaned)) {
+    const bareAnchorRe = /\{\s*"(?:name|tool_name|tool|arguments|args|parameters)"\s*:/g;
+    let match: RegExpExecArray | null;
+    const removals: Array<{ start: number; end: number }> = [];
+    while ((match = bareAnchorRe.exec(cleaned)) !== null) {
+      const start = match.index;
+      let depth = 0;
+      let inStr = false;
+      let esc = false;
+      let end = cleaned.length;
+      for (let i = start; i < cleaned.length; i++) {
+        const ch = cleaned[i];
+        if (esc) {
+          esc = false;
+          continue;
+        }
+        if (inStr) {
+          if (ch === '\\') esc = true;
+          else if (ch === '"') inStr = false;
+          continue;
+        }
+        if (ch === '"') {
+          inStr = true;
+        } else if (ch === '{') {
+          depth++;
+        } else if (ch === '}') {
+          depth--;
+          if (depth === 0) {
+            end = i + 1;
+            break;
+          }
+        }
+      }
+      const slice = cleaned.slice(start, end);
+      const parsed = tryParseToolObject(slice, extraSet);
+      if (parsed) {
+        calls.push(parsed);
+        removals.push({ start, end });
+        bareAnchorRe.lastIndex = end;
+      }
+    }
+    if (removals.length > 0) {
+      let nextCleaned = '';
+      let cursor = 0;
+      for (const r of removals) {
+        nextCleaned += cleaned.slice(cursor, r.start);
+        cursor = r.end;
+      }
+      nextCleaned += cleaned.slice(cursor);
+      cleaned = nextCleaned;
+    }
+  }
+
   return {
     cleanText: cleaned.replace(/\n{3,}/g, '\n\n').trim(),
     calls,
+  };
+}
+
+export interface SanitizedToolStream {
+  readonly displayText: string;
+  readonly isToolCallActive: boolean;
+  readonly streamingToolName?: string;
+}
+
+/**
+ * Strips `<tool_call>` blocks, fenced JSON tool calls, bare `{"name": ...}` tool payloads,
+ * and partial streaming tool prefixes so raw JSON tool calls NEVER flash in the user-facing
+ * chat bubble while streaming or after completion.
+ */
+export function sanitizeAssistantToolStream(
+  rawText: string,
+  opts: { readonly isStreaming: boolean; readonly allowTools: boolean }
+): SanitizedToolStream {
+  if (!rawText) {
+    return { displayText: '', isToolCallActive: false };
+  }
+  if (!opts.allowTools) {
+    return { displayText: rawText.trim(), isToolCallActive: false };
+  }
+
+  let text = rawText;
+  let isToolCallActive = false;
+  let streamingToolName: string | undefined;
+
+  const extractToolNameHint = (snippet: string): string | undefined => {
+    const m = /"(?:name|tool_name|tool)"\s*:\s*"([a-zA-Z0-9_.-]+)"/.exec(snippet);
+    if (!m) return undefined;
+    return resolveAllowedToolName(m[1]) ?? m[1];
+  };
+
+  // 1. Strip complete `<tool_call>...</tool_call>` blocks first
+  if (/<tool_call>/i.test(text)) {
+    const openMatch = /<tool_call>([\s\S]*)$/i.exec(text);
+    if (openMatch && !/<\/tool_call>/i.test(openMatch[1])) {
+      isToolCallActive = true;
+      streamingToolName = extractToolNameHint(openMatch[1]);
+    }
+    text = text.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, '');
+    text = text.replace(/<tool_call>[\s\S]*$/i, '');
+  }
+
+  // 2. Strip DeepSeek / Gemma native tool blocks
+  text = text.replace(/<[｜|]tool[▁_]calls?[▁_](?:begin|end)[｜|]>[\s\S]*$/gi, () => {
+    isToolCallActive = true;
+    return '';
+  });
+
+  // 3. Strip fenced ```json / ```tool_call blocks that contain a tool-call payload
+  const fenceToolRe = /```(?:tool_call|json)?\s*\n?\s*\{\s*"(?:name|tool_name|tool|arguments)"[\s\S]*$/i;
+  const fenceMatch = fenceToolRe.exec(text);
+  if (fenceMatch) {
+    isToolCallActive = true;
+    streamingToolName = streamingToolName ?? extractToolNameHint(fenceMatch[0]);
+    text = text.slice(0, fenceMatch.index);
+  }
+
+  // 4. Strip bare JSON tool call objects (`{"name": ...`)
+  const bareToolRe = /\{\s*"(?:name|tool_name|tool)"\s*:[\s\S]*$/;
+  const bareMatch = bareToolRe.exec(text);
+  if (bareMatch) {
+    const maybeHint = extractToolNameHint(bareMatch[0]);
+    const looksLikeTool =
+      Boolean(maybeHint && (VALID_TOOL_NAMES.has(maybeHint) || TOOL_NAME_ALIASES[maybeHint])) ||
+      /"(?:arguments|args|parameters)"\s*:/.test(bareMatch[0]) ||
+      opts.isStreaming;
+    if (looksLikeTool) {
+      isToolCallActive = true;
+      streamingToolName = streamingToolName ?? maybeHint;
+      text = text.slice(0, bareMatch.index);
+    }
+  }
+
+  // 5. While actively streaming, hide tiny ambiguous prefixes (`<tool_`, `{"na`, `{`) at the tail
+  if (opts.isStreaming) {
+    const trimmed = text.trimStart();
+    if (
+      trimmed.length > 0 &&
+      trimmed.length <= 24 &&
+      ('<tool_call>'.startsWith(trimmed) ||
+        '{"name":'.startsWith(trimmed.replace(/\s+/g, '')) ||
+        /^```(?:json|tool_call)?\s*\n?\{?$/i.test(trimmed))
+    ) {
+      isToolCallActive = true;
+      text = '';
+    } else if (/<tool_[a-z_]*$/i.test(text) || /\{\s*"(?:n|na|nam|name)?$/i.test(text)) {
+      isToolCallActive = true;
+      text = text
+        .replace(/<tool_[a-z_]*$/i, '')
+        .replace(/\{\s*"(?:n|na|nam|name)?$/i, '');
+    }
+  }
+
+  return {
+    displayText: text.replace(/\n{3,}/g, '\n\n').trim(),
+    isToolCallActive,
+    streamingToolName,
   };
 }
 
@@ -1085,7 +1507,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     activeFileNote,
     toolSpecs.length > 0 ? `Available tools: ${toolSpecs.join(' | ')}.` : '',
     toolSpecs.length > 0
-      ? `You have live tool access—never say you lack tools. For casual chat, reply in plain text. To call a tool, output ONLY:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
+      ? `You have live tool access—never say you lack tools. For casual chat, reply in plain text. Use workspace_read to read a specific file and workspace_grep to search across files. To call a tool, output ONLY:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>\nor <tool_call>\n{"name": "workspace_grep", "arguments": {"query": "term"}}\n</tool_call>`
       : '',
   ]
     .filter((line) => line.length > 0)

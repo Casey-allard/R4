@@ -8,34 +8,58 @@
 
 export interface ToolGrammarState {
   readonly active: boolean;
-  readonly phase: 'idle' | 'open_brace' | 'tool_name' | 'after_name' | 'arguments' | 'close_tag';
+  readonly phase:
+    | 'idle'
+    | 'open_brace'
+    | 'before_tool_name'
+    | 'tool_name'
+    | 'after_name'
+    | 'arguments'
+    | 'close_tag';
   readonly partialToolName: string;
   readonly braceDepth: number;
+  readonly isBareJson?: boolean;
 }
 
 const OPEN_MARKER = '<tool_call>';
 const CLOSE_MARKER = '</tool_call>';
 
 /**
- * Inspect the decoded output generated so far and determine whether the model is currently
- * inside an open `<tool_call>...</tool_call>` block and what grammatical phase comes next.
+ * Fast check used by speculative decoding to pause multi-token drafting right when a reply
+ * begins emitting `<tool_call>` or bare JSON tool call `{"name": ...}` so every tool-name
+ * token runs through exact single-token grammar steering.
  */
-export function analyzeToolCallGrammarState(decodedText: string): ToolGrammarState {
-  const lastOpen = decodedText.lastIndexOf(OPEN_MARKER);
-  if (lastOpen < 0) {
-    return { active: false, phase: 'idle', partialToolName: '', braceDepth: 0 };
+export function isToolCallGrammarPrefix(decodedText: string): boolean {
+  if (!decodedText) return false;
+  if (decodedText.includes(OPEN_MARKER)) {
+    return analyzeToolCallGrammarState(decodedText).active;
   }
-  const lastClose = decodedText.lastIndexOf(CLOSE_MARKER);
-  if (lastClose > lastOpen) {
-    return { active: false, phase: 'idle', partialToolName: '', braceDepth: 0 };
+  const trimmed = decodedText.trimStart();
+  if (trimmed.length === 0) return false;
+  if (trimmed.length <= 20 && (OPEN_MARKER.startsWith(trimmed) || trimmed.startsWith('{'))) {
+    return true;
   }
+  if (trimmed.includes('{')) {
+    return analyzeToolCallGrammarState(decodedText).active;
+  }
+  return false;
+}
 
-  const inner = decodedText.slice(lastOpen + OPEN_MARKER.length);
-  const trimmed = inner.trimStart();
-
-  // Stage 1: right after `<tool_call>`, before `{"name":"` is complete
+function analyzeJsonToolBody(trimmed: string, isBareJson: boolean): ToolGrammarState {
+  // Stage 1: right after `<tool_call>`, before `{`
   if (!trimmed.startsWith('{')) {
-    return { active: true, phase: 'open_brace', partialToolName: '', braceDepth: 0 };
+    return { active: true, phase: 'open_brace', partialToolName: '', braceDepth: 0, isBareJson };
+  }
+
+  // Stage 1b: right after `{"name":` before opening `"` — guards single-token ` "tool` BPE jumps
+  if (/^\{\s*"name"\s*:\s*$/.test(trimmed)) {
+    return {
+      active: true,
+      phase: 'before_tool_name',
+      partialToolName: '',
+      braceDepth: 1,
+      isBareJson,
+    };
   }
 
   // Check whether `"name":"<partial>` is currently being written
@@ -46,13 +70,14 @@ export function analyzeToolCallGrammarState(decodedText: string): ToolGrammarSta
       phase: 'tool_name',
       partialToolName: nameKeyMatch[1],
       braceDepth: 1,
+      isBareJson,
     };
   }
 
   // Check if we're right after `{"name":"valid_tool"` waiting for `,"arguments":{`
   const afterNameMatch = /^\{\s*"name"\s*:\s*"[a-z0-9_]+"(\s*,?\s*)$/.exec(trimmed);
   if (afterNameMatch) {
-    return { active: true, phase: 'after_name', partialToolName: '', braceDepth: 1 };
+    return { active: true, phase: 'after_name', partialToolName: '', braceDepth: 1, isBareJson };
   }
 
   // Track JSON brace depth (respecting string literals)
@@ -82,15 +107,50 @@ export function analyzeToolCallGrammarState(decodedText: string): ToolGrammarSta
   }
 
   if (sawOpenBrace && depth <= 0 && !inStr) {
-    return { active: true, phase: 'close_tag', partialToolName: '', braceDepth: 0 };
+    if (isBareJson) {
+      return { active: false, phase: 'idle', partialToolName: '', braceDepth: 0, isBareJson };
+    }
+    return { active: true, phase: 'close_tag', partialToolName: '', braceDepth: 0, isBareJson };
   }
 
-  return { active: true, phase: 'arguments', partialToolName: '', braceDepth: Math.max(1, depth) };
+  return {
+    active: true,
+    phase: 'arguments',
+    partialToolName: '',
+    braceDepth: Math.max(1, depth),
+    isBareJson,
+  };
+}
+
+/**
+ * Inspect the decoded output generated so far and determine whether the model is currently
+ * inside an open `<tool_call>...</tool_call>` block (or a bare JSON `{"name": ...}` tool call)
+ * and what grammatical phase comes next.
+ */
+export function analyzeToolCallGrammarState(decodedText: string): ToolGrammarState {
+  const lastOpen = decodedText.lastIndexOf(OPEN_MARKER);
+  if (lastOpen >= 0) {
+    const lastClose = decodedText.lastIndexOf(CLOSE_MARKER);
+    if (lastClose > lastOpen) {
+      return { active: false, phase: 'idle', partialToolName: '', braceDepth: 0 };
+    }
+    const inner = decodedText.slice(lastOpen + OPEN_MARKER.length);
+    return analyzeJsonToolBody(inner.trimStart(), false);
+  }
+
+  // Also detect bare JSON tool call emitted without `<tool_call>` wrapper: `{"name": ...`
+  const trimmed = decodedText.trimStart();
+  const bareCandidate = trimmed.replace(/^```(?:json|tool_call)?\s*\n?/i, '').trimStart();
+  if (/^\{\s*"name"\s*:/.test(bareCandidate)) {
+    return analyzeJsonToolBody(bareCandidate, true);
+  }
+
+  return { active: false, phase: 'idle', partialToolName: '', braceDepth: 0 };
 }
 
 /**
  * Apply structured grammar biasing/masking to a candidate list (`ids` + `logits` in-place)
- * when the model is inside an active `<tool_call>` block.
+ * when the model is inside an active `<tool_call>` or bare JSON tool call block.
  *
  * Designed to run over compact Top-K candidates (length 64) in <0.02 ms per token, or over
  * full-row logits by passing the top candidates. Never throws or leaves all logits at -Infinity.
@@ -119,6 +179,51 @@ export function applyToolCallGrammarBiasToCandidates(params: {
       }
     }
     return anyBoosted;
+  }
+
+  if (state.phase === 'before_tool_name') {
+    let anyValid = false;
+    const validFlags = new Uint8Array(count);
+
+    for (let i = 0; i < count; i++) {
+      const piece = decodeTokenPiece(candidateIds[i]);
+      if (!piece) continue;
+      if (/^\s+$/.test(piece)) {
+        validFlags[i] = 1;
+        anyValid = true;
+        continue;
+      }
+      const trimmedPiece = piece.trimStart();
+      if (!trimmedPiece.startsWith('"')) continue;
+      const afterOpen = trimmedPiece.slice(1);
+      if (afterOpen.length === 0) {
+        validFlags[i] = 1;
+        anyValid = true;
+        continue;
+      }
+      const closeQuoteIdx = afterOpen.indexOf('"');
+      const namePart = closeQuoteIdx >= 0 ? afterOpen.slice(0, closeQuoteIdx) : afterOpen;
+      const valid =
+        closeQuoteIdx >= 0
+          ? allowedToolNames.includes(namePart)
+          : allowedToolNames.some((t) => t.startsWith(namePart));
+      if (valid) {
+        validFlags[i] = 1;
+        anyValid = true;
+      }
+    }
+
+    if (anyValid) {
+      for (let i = 0; i < count; i++) {
+        if (validFlags[i] === 1) {
+          candidateLogits[i] += 6.0;
+        } else {
+          candidateLogits[i] = -1e9;
+        }
+      }
+      return true;
+    }
+    return false;
   }
 
   if (state.phase === 'tool_name') {
@@ -159,9 +264,10 @@ export function applyToolCallGrammarBiasToCandidates(params: {
     if (anyValid) {
       for (let i = 0; i < count; i++) {
         if (validFlags[i] === 1) {
-          candidateLogits[i] += 5.5;
+          candidateLogits[i] += 6.0;
         } else {
-          candidateLogits[i] -= 10.0;
+          // Hard grammar mask: prevents quantized 1.5B models from emitting misspelled or disabled tool names
+          candidateLogits[i] = -1e9;
         }
       }
       return true;

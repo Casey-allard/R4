@@ -9,10 +9,12 @@ import {
   applyMentionSelection,
   applyOpenAiSseLine,
   buildAvailableChatModels,
+  buildPostToolFollowupPrompt,
   computeSideBySideDiff,
   createEndpointProfile,
   createOpenAiSseAccumulator,
   DEFAULT_GENERATION_SETTINGS,
+  detectUnfinishedMultiStepReply,
   extractMentionQuery,
   formatConversationAsMarkdown,
   getAccumulatedOpenAiToolCalls,
@@ -20,6 +22,8 @@ import {
   parseSlashCommand,
   resolveEndpointMaxTokens,
   resolveLocalMaxNewTokens,
+  resolveRoundAllowedToolNames,
+  resolveWorkspaceReadRedirect,
   sanitizeGenerationSettings,
   sanitizeMaxOutputTokens,
   splitModelThinkingOutput,
@@ -136,6 +140,196 @@ test('isPrematureAckOnly catches non-actionable "ok"/"sure" stops without flaggi
       0
     ),
     false
+  );
+});
+
+test('buildPostToolFollowupPrompt and detectUnfinishedMultiStepReply drive artifact_write after workspace search', () => {
+  const prompt = buildPostToolFollowupPrompt({
+    userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+    toolResponsesText: '<tool_response name="workspace_grep" ok="true">CHARTER.md:1: Hopf</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+  });
+  assert.ok(prompt.includes('artifact_write'), 'should instruct model to invoke artifact_write');
+  assert.ok(prompt.includes('<tool_call>'));
+
+  // Once the artifact is published, switch to concise final answer prompt
+  const donePrompt = buildPostToolFollowupPrompt({
+    userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+    toolResponsesText: '<tool_response name="artifact_write" ok="true">Published</tool_response>',
+    publishedArtifactCount: 1,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+  });
+  assert.equal(donePrompt.includes('Next, create the requested artifact'), false);
+
+  // Catch exact narration stop observed on Qwen2.5-1.5B
+  const nudge = detectUnfinishedMultiStepReply({
+    replyText: 'Search results for "Hopf":\n- CHARTER.md\nThe user wants a walkthrough artifact for "Hopf".',
+    userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+    toolCallCount: 1,
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+  });
+  assert.ok(nudge && nudge.includes('artifact_write'));
+
+  // No nudge once artifact is already published
+  assert.equal(
+    detectUnfinishedMultiStepReply({
+      replyText: 'Published walkthrough.md covering all Hopf modules.',
+      userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+      toolCallCount: 2,
+      publishedArtifactCount: 1,
+      enabledArtifactWrite: true,
+    }),
+    null
+  );
+
+  // Phase-aware tool narrowing prevents workspace_read retry loops once search context is gathered
+  const allTools = ['workspace_list', 'workspace_read', 'workspace_grep', 'artifact_write'];
+  assert.deepEqual(
+    resolveRoundAllowedToolNames({
+      allAllowedToolNames: allTools,
+      userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+      executedLogs: [],
+      publishedArtifactCount: 0,
+    }),
+    allTools
+  );
+  assert.deepEqual(
+    resolveRoundAllowedToolNames({
+      allAllowedToolNames: allTools,
+      userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+      executedLogs: [{ name: 'workspace_grep', ok: true }],
+      publishedArtifactCount: 0,
+    }),
+    ['artifact_write']
+  );
+  assert.deepEqual(
+    resolveRoundAllowedToolNames({
+      allAllowedToolNames: allTools,
+      userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+      executedLogs: [
+        { name: 'workspace_grep', ok: true },
+        { name: 'artifact_write', ok: true },
+      ],
+      publishedArtifactCount: 1,
+    }),
+    []
+  );
+  // Repeatedly failing tool is pruned even on non-artifact prompts
+  assert.deepEqual(
+    resolveRoundAllowedToolNames({
+      allAllowedToolNames: allTools,
+      userPrompt: 'Inspect missing file and summarize',
+      executedLogs: [
+        { name: 'workspace_read', ok: false },
+        { name: 'workspace_read', ok: false },
+      ],
+      publishedArtifactCount: 0,
+    }),
+    ['workspace_list', 'workspace_grep', 'artifact_write']
+  );
+});
+
+test('resolveWorkspaceReadRedirect and checklist phase-gating fix multi-step Read + Plan flows', () => {
+  const files = ['CHARTER.md', 'src/engine/hopf_s3_q30.ts', '.agent/rules/uor-r4.md'];
+
+  // Redirects regex/path-like workspace_grep queries directly to workspace_read
+  assert.deepEqual(
+    resolveWorkspaceReadRedirect({
+      callName: 'workspace_grep',
+      callArgs: { query: 'src/engine/hopf_.*.ts' },
+      userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+      filePaths: files,
+      enabledWorkspaceRead: true,
+    }),
+    { path: 'src/engine/hopf_s3_q30.ts' }
+  );
+
+  // Does NOT redirect plain keyword searches like "Hopf"
+  assert.equal(
+    resolveWorkspaceReadRedirect({
+      callName: 'workspace_grep',
+      callArgs: { query: 'Hopf' },
+      userPrompt: 'Search workspace for Hopf and write a walkthrough artifact.',
+      filePaths: files,
+      enabledWorkspaceRead: true,
+    }),
+    null
+  );
+
+  // "No matches" does NOT falsely advance buildPostToolFollowupPrompt into task_plan/artifact_write
+  const noMatchPrompt = buildPostToolFollowupPrompt({
+    userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+    toolResponsesText: '<tool_response name="workspace_grep" ok="true">No matches for "src/engine/hopf_.*.ts".</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+  });
+  assert.equal(noMatchPrompt.includes('Publish the optimization checklist'), false);
+
+  // Once workspace_read returns real file contents, prompt explicitly drives task_plan
+  const afterReadPrompt = buildPostToolFollowupPrompt({
+    userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+    toolResponsesText: '<tool_response name="workspace_read" ok="true">export function hopfProjectBaseQ30() {}</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+  });
+  assert.ok(afterReadPrompt.includes('task_plan'));
+  assert.ok(afterReadPrompt.includes('<tool_call>'));
+
+  // Once task_plan is published, switch to concise summary with no more tool calls
+  const afterPlanPrompt = buildPostToolFollowupPrompt({
+    userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+    toolResponsesText: '<tool_response name="task_plan" ok="true">Updated 3 steps</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 3,
+    enabledTaskPlan: true,
+  });
+  assert.ok(afterPlanPrompt.includes('without calling any more tools'));
+
+  // Phase-aware tool narrowing for checklist prompts
+  const allTools = ['workspace_list', 'workspace_read', 'workspace_grep', 'task_plan', 'artifact_write'];
+  assert.deepEqual(
+    resolveRoundAllowedToolNames({
+      allAllowedToolNames: allTools,
+      userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+      executedLogs: [{ name: 'workspace_grep', ok: true, output: 'No matches for "src/engine/hopf_.*.ts".' }],
+      publishedArtifactCount: 0,
+      taskStepCount: 0,
+    }),
+    allTools
+  );
+  assert.deepEqual(
+    resolveRoundAllowedToolNames({
+      allAllowedToolNames: allTools,
+      userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+      executedLogs: [{ name: 'workspace_read', ok: true, output: 'export function hopfProjectBaseQ30() {}' }],
+      publishedArtifactCount: 0,
+      taskStepCount: 0,
+    }),
+    ['task_plan']
+  );
+  assert.deepEqual(
+    resolveRoundAllowedToolNames({
+      allAllowedToolNames: allTools,
+      userPrompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+      executedLogs: [
+        { name: 'workspace_read', ok: true, output: 'export function hopfProjectBaseQ30() {}' },
+        { name: 'task_plan', ok: true, output: 'Updated 3 steps' },
+      ],
+      publishedArtifactCount: 0,
+      taskStepCount: 3,
+    }),
+    []
   );
 });
 

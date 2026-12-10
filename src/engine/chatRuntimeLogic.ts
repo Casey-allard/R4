@@ -457,6 +457,227 @@ export function isPrematureAckOnly(
   return ACK_PHRASES.has(normalized);
 }
 
+const ARTIFACT_REQUEST_RE = /\b(walkthrough|artifact)\b/i;
+const CREATE_VERB_RE = /\b(write|create|generate|make|draft|publish|save|produce|build)\b/i;
+const CHECKLIST_REQUEST_RE = /\b(checklist|task\s*plan)\b/i;
+const UNFINISHED_NARRATION_TAIL_RE =
+  /(?:the user wants|next,?\s*i (?:will|need to|should|can)|let me (?:now )?(?:write|create|build|call|draft)|i will now|now i will|now let's)\b[^\n]{0,140}\.?$/i;
+
+/**
+ * Builds the round-N follow-up prompt right after executing agent tools so small local
+ * models immediately execute the next requested step (e.g., `artifact_write` after
+ * `workspace_grep`) instead of stopping after summarizing the first tool's output.
+ */
+export function buildPostToolFollowupPrompt(params: {
+  readonly userPrompt: string;
+  readonly toolResponsesText: string;
+  readonly publishedArtifactCount: number;
+  readonly enabledArtifactWrite: boolean;
+  readonly taskStepCount: number;
+  readonly enabledTaskPlan: boolean;
+}): string {
+  const {
+    userPrompt,
+    toolResponsesText,
+    publishedArtifactCount,
+    enabledArtifactWrite,
+    taskStepCount,
+    enabledTaskPlan,
+  } = params;
+
+  const hasUsableToolResult =
+    !/\b(?:no matches for|file not found|duplicate call skipped)\b/i.test(toolResponsesText) &&
+    !/ok="false"/.test(toolResponsesText);
+
+  if (publishedArtifactCount > 0 && ARTIFACT_REQUEST_RE.test(userPrompt)) {
+    return `${toolResponsesText}\nThe artifact is now published. Give a concise 2-3 sentence final summary of what you found and wrote, without calling any more tools.`;
+  }
+
+  if (taskStepCount > 0 && CHECKLIST_REQUEST_RE.test(userPrompt)) {
+    return `${toolResponsesText}\nThe optimization checklist is now published. Give a concise 2-3 sentence summary of the checklist without calling any more tools.`;
+  }
+
+  if (
+    hasUsableToolResult &&
+    enabledArtifactWrite &&
+    publishedArtifactCount === 0 &&
+    ARTIFACT_REQUEST_RE.test(userPrompt) &&
+    CREATE_VERB_RE.test(userPrompt)
+  ) {
+    return `${toolResponsesText}\nDo not repeat the search lines. Start immediately with <tool_call> to publish the requested artifact:\n<tool_call>\n{"name": "artifact_write", "arguments": {"name": "walkthrough.md", "title": "Walkthrough", "content": "# Walkthrough\\n..."}}\n</tool_call>`;
+  }
+
+  if (
+    hasUsableToolResult &&
+    enabledTaskPlan &&
+    taskStepCount === 0 &&
+    CHECKLIST_REQUEST_RE.test(userPrompt) &&
+    /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt)
+  ) {
+    return `${toolResponsesText}\nDo not repeat the code. Publish the optimization checklist using task_plan by outputting ONLY:\n<tool_call>\n{"name": "task_plan", "arguments": {"steps": [{"title": "Step 1", "status": "pending"}, {"title": "Step 2", "status": "pending"}]}}\n</tool_call>`;
+  }
+
+  return `${toolResponsesText}\nIf the user's request still needs another tool (such as workspace_read, artifact_write, or task_plan), call it now; otherwise give a concise, direct final answer.`;
+}
+
+/**
+ * Redirects a `workspace_grep` call whose query is actually a workspace file path or filename
+ * pattern (e.g. `src/engine/hopf_.*.ts`) into a direct `workspace_read` of the matching file,
+ * so explicit `"Read src/engine/hopf_s3_q30.ts ..."` prompts never stall on 0 content matches.
+ */
+export function resolveWorkspaceReadRedirect(params: {
+  readonly callName: string;
+  readonly callArgs: Record<string, unknown>;
+  readonly userPrompt: string;
+  readonly filePaths: readonly string[];
+  readonly enabledWorkspaceRead: boolean;
+}): { readonly path: string } | null {
+  const { callName, callArgs, userPrompt, filePaths, enabledWorkspaceRead } = params;
+  if (callName !== 'workspace_grep' || !enabledWorkspaceRead || filePaths.length === 0) {
+    return null;
+  }
+  const query = String(callArgs.query ?? '').trim().replace(/^\/+/, '');
+  if (!query) return null;
+
+  const looksLikePath = /[/.]/.test(query) || /\.[a-z0-9]{1,5}$/i.test(query);
+  if (!looksLikePath) return null;
+
+  // 1. Direct exact or case-insensitive path match
+  const exact = filePaths.find((p) => p.toLowerCase() === query.toLowerCase());
+  if (exact) return { path: exact };
+
+  // 2. Regex/glob-like query matching a unique file path (e.g. `src/engine/hopf_.*.ts`)
+  try {
+    const re = new RegExp(query, 'i');
+    const regexMatches = filePaths.filter((p) => re.test(p));
+    if (regexMatches.length === 1) return { path: regexMatches[0] };
+  } catch {
+    // Fall through to prompt check
+  }
+
+  // 3. If the user explicitly named an existing workspace file to read/inspect
+  if (/\b(read|open|inspect|review|check|analyze)\b/i.test(userPrompt)) {
+    const mentioned = filePaths.find((p) => userPrompt.includes(p));
+    if (mentioned) return { path: mentioned };
+  }
+
+  return null;
+}
+
+/**
+ * Narrows the grammar-allowed tool list for each round of a local multi-step agent turn so
+ * small models cannot get trapped retrying failing tools (e.g. repeated `workspace_read` on
+ * nonexistent paths) after they already have the search results needed for the next step.
+ */
+export function resolveRoundAllowedToolNames(params: {
+  readonly allAllowedToolNames: readonly string[];
+  readonly userPrompt: string;
+  readonly executedLogs: readonly { readonly name: string; readonly ok: boolean; readonly output?: string }[];
+  readonly publishedArtifactCount: number;
+  readonly taskStepCount?: number;
+  readonly blockedToolNames?: ReadonlySet<string>;
+}): string[] {
+  const {
+    allAllowedToolNames,
+    userPrompt,
+    executedLogs,
+    publishedArtifactCount,
+    taskStepCount = 0,
+    blockedToolNames,
+  } = params;
+  if (allAllowedToolNames.length === 0) return [];
+
+  const wantsArtifact =
+    ARTIFACT_REQUEST_RE.test(userPrompt) && CREATE_VERB_RE.test(userPrompt);
+  const wantsChecklist =
+    CHECKLIST_REQUEST_RE.test(userPrompt) && /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt);
+
+  // Requested artifact or task checklist already published -> stop offering tools so the model summarizes cleanly
+  if ((wantsArtifact && publishedArtifactCount > 0) || (wantsChecklist && taskStepCount > 0)) {
+    return [];
+  }
+
+  // Count failures per tool and drop any tool that already failed twice or was explicitly blocked
+  const failCounts = new Map<string, number>();
+  for (const log of executedLogs) {
+    if (!log.ok) {
+      failCounts.set(log.name, (failCounts.get(log.name) ?? 0) + 1);
+    }
+  }
+  const available = allAllowedToolNames.filter(
+    (name) => !blockedToolNames?.has(name) && (failCounts.get(name) ?? 0) < 2
+  );
+
+  const hasUsableContext = executedLogs.some(
+    (l) =>
+      l.ok &&
+      (l.name === 'workspace_grep' || l.name === 'workspace_read' || l.name === 'workspace_list') &&
+      !/^no matches for /i.test((l.output ?? '').trim())
+  );
+
+  // Once workspace context is gathered and the user asked for a walkthrough/artifact,
+  // focus the tool grammar strictly on `artifact_write` so small models don't wander into reading missing files.
+  if (
+    wantsArtifact &&
+    publishedArtifactCount === 0 &&
+    hasUsableContext &&
+    available.includes('artifact_write')
+  ) {
+    return ['artifact_write'];
+  }
+
+  // Once file context is gathered and the user asked for a checklist/plan, focus strictly on `task_plan`
+  if (
+    wantsChecklist &&
+    taskStepCount === 0 &&
+    hasUsableContext &&
+    available.includes('task_plan')
+  ) {
+    return ['task_plan'];
+  }
+
+  return available;
+}
+
+/**
+ * Detects when a small local model stops after tool round 1 with an unfinished narration line
+ * (e.g. `The user wants a walkthrough artifact for "Hopf".`) without actually calling the
+ * requested `artifact_write` tool or completing the answer.
+ */
+export function detectUnfinishedMultiStepReply(params: {
+  readonly replyText: string;
+  readonly userPrompt: string;
+  readonly toolCallCount: number;
+  readonly publishedArtifactCount: number;
+  readonly enabledArtifactWrite: boolean;
+}): string | null {
+  const {
+    replyText,
+    userPrompt,
+    toolCallCount,
+    publishedArtifactCount,
+    enabledArtifactWrite,
+  } = params;
+
+  if (toolCallCount === 0) return null;
+  const trimmed = replyText.trim();
+
+  if (
+    enabledArtifactWrite &&
+    publishedArtifactCount === 0 &&
+    ARTIFACT_REQUEST_RE.test(userPrompt) &&
+    CREATE_VERB_RE.test(userPrompt)
+  ) {
+    return 'Now publish the requested walkthrough artifact using the workspace results above. Output ONLY:\n<tool_call>\n{"name": "artifact_write", "arguments": {"name": "walkthrough.md", "title": "Walkthrough", "content": "# Walkthrough\\n..."}}\n</tool_call>';
+  }
+
+  if (trimmed.length > 0 && UNFINISHED_NARRATION_TAIL_RE.test(trimmed)) {
+    return 'Do not narrate what you plan to do—complete the requested action or final answer directly now.';
+  }
+
+  return null;
+}
+
 export type ChatModelTarget =
   | { kind: 'hopf-local' }
   | { kind: 'converted-local' }

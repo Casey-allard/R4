@@ -31,6 +31,7 @@ import {
 import {
   analyzeToolCallGrammarState,
   applyToolCallGrammarBiasToCandidates,
+  isToolCallGrammarPrefix,
 } from './toolCallGrammar';
 import {
   GPU_TOPK_K,
@@ -2036,7 +2037,11 @@ export class ConvertedUorR4Model {
       exemptTokenIds: this.tokenizer.punctuationTokenIds,
     });
 
-    if (allowedToolNames && allowedToolNames.length > 0 && decodedSoFar.includes('<tool_call>')) {
+    if (
+      allowedToolNames &&
+      allowedToolNames.length > 0 &&
+      (decodedSoFar.includes('<tool_call>') || decodedSoFar.includes('{'))
+    ) {
       const grammarState = analyzeToolCallGrammarState(decodedSoFar);
       if (grammarState.active) {
         applyToolCallGrammarBiasToCandidates({
@@ -2134,7 +2139,9 @@ export class ConvertedUorR4Model {
 
     const kPool = Math.min(Math.max(topK, GPU_TOPK_K), n);
     const grammarState =
-      allowedToolNames && allowedToolNames.length > 0 && decodedSoFar.includes('<tool_call>')
+      allowedToolNames &&
+      allowedToolNames.length > 0 &&
+      (decodedSoFar.includes('<tool_call>') || decodedSoFar.includes('{'))
         ? analyzeToolCallGrammarState(decodedSoFar)
         : null;
 
@@ -3173,9 +3180,7 @@ export class ConvertedUorR4Model {
         // Disable speculative batching briefly while inside `<tool_call>` so grammar runs exact token-by-token,
         // or while cooling down after consecutive 0-accept speculative probes on novel casual text.
         const insideToolCall =
-          Boolean(allowedToolNames?.length) &&
-          decodedSoFar.includes('<tool_call>') &&
-          analyzeToolCallGrammarState(decodedSoFar).active;
+          Boolean(allowedToolNames?.length) && isToolCallGrammarPrefix(decodedSoFar);
         const specCoolingDown = specCooldownTokens > 0;
         if (specCoolingDown) specCooldownTokens--;
         const maxK =

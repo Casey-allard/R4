@@ -65,6 +65,7 @@ import {
   normalizeTaskSteps,
   parseAgentToolCalls,
   parseOpenAiToolCalls,
+  sanitizeAssistantToolStream,
   shouldInjectWorkspaceContext,
   shouldUseLightCasualPrompt,
 } from './engine/agentToolHarness';
@@ -75,8 +76,10 @@ import {
   SlashCommandName,
   ThinkingBudgetSetting,
   applyOpenAiSseLine,
+  buildPostToolFollowupPrompt,
   createEndpointProfile,
   createOpenAiSseAccumulator,
+  detectUnfinishedMultiStepReply,
   formatConversationAsMarkdown,
   getAccumulatedOpenAiToolCalls,
   isPrematureAckOnly,
@@ -87,6 +90,8 @@ import {
   resolveAdaptiveThinkingBudget,
   resolveEndpointMaxTokens,
   resolveLocalMaxNewTokens,
+  resolveRoundAllowedToolNames,
+  resolveWorkspaceReadRedirect,
   saveEndpointProfiles,
   saveGenerationSettings,
   saveMaxOutputTokensSetting,
@@ -2034,6 +2039,23 @@ export default function App() {
       }
 
       if (def.requiresOnline && !allowOnlineTools) {
+        if (call.name === 'web_search' && enabledTools.workspace_grep) {
+          const fallbackQuery = String(call.arguments.query ?? '').trim();
+          const matches = grepWorkspaceFiles(workingFiles, fallbackQuery, { maxMatches: 30 });
+          const out =
+            matches.length > 0
+              ? matches.map((m) => `${m.path}:${m.line}: ${m.preview}`).join('\n')
+              : `No workspace matches for "${fallbackQuery}" across ${workingFiles.length} files.`;
+          return {
+            log: {
+              name: 'workspace_grep',
+              args: { query: fallbackQuery, redirectedFrom: 'web_search (offline)' },
+              output: out,
+              ok: true,
+              durationMs: 1,
+            },
+          };
+        }
         return {
           log: {
             name: call.name,
@@ -2087,13 +2109,26 @@ export default function App() {
 
         if (call.name === 'workspace_read') {
           const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
-          const found = workingFiles.find((f) => f.path === targetPath);
+          const lowerTarget = targetPath.toLowerCase();
+          let found =
+            workingFiles.find((f) => f.path === targetPath) ??
+            workingFiles.find((f) => f.path.toLowerCase() === lowerTarget);
+          if (!found && targetPath) {
+            const suffixMatches = workingFiles.filter((f) =>
+              f.path.toLowerCase().endsWith(`/${lowerTarget}`)
+            );
+            if (suffixMatches.length === 1) found = suffixMatches[0];
+          }
           if (!found) {
+            const availableList = workingFiles
+              .slice(0, 10)
+              .map((f) => f.path)
+              .join(', ');
             return {
               log: {
                 name: call.name,
                 args: argsObj,
-                output: `File not found in workspace: ${targetPath}`,
+                output: `File not found in workspace: ${targetPath}. Available files: ${availableList || '(none)'}.`,
                 ok: false,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
@@ -2905,22 +2940,26 @@ export default function App() {
                 const combinedReasoning = [reasoningText, acc.reasoning, split.thoughtText]
                   .filter(Boolean)
                   .join('\n\n');
+                const sanitizedStream = sanitizeAssistantToolStream(split.answerText, {
+                  isStreaming: true,
+                  allowTools: effectiveMode !== 'ask',
+                });
                 const visiblePreview = (
-                  stitchedContinuation +
-                  split.answerText.replace(/<tool_call>[\s\S]*$/i, '')
+                  stitchedContinuation + sanitizedStream.displayText
                 ).trim();
                 const livePhase: 'thinking' | 'tool' | 'streaming' =
                   split.isThinking || (acc.reasoning.length > 0 && visiblePreview.length === 0)
                     ? 'thinking'
-                    : split.answerText.includes('<tool_call>') || acc.toolCallsByIndex.size > 0
+                    : sanitizedStream.isToolCallActive || acc.toolCallsByIndex.size > 0
                       ? 'tool'
                       : 'streaming';
                 setActiveStreamPhase(livePhase);
                 updateAssistant((msg) => ({
                   ...msg,
-                  content: visiblePreview || msg.content,
+                  content: visiblePreview || (sanitizedStream.isToolCallActive ? '' : msg.content),
                   thoughtText: combinedReasoning || msg.thoughtText,
                   streamPhase: livePhase,
+                  activeToolName: sanitizedStream.streamingToolName ?? msg.activeToolName,
                 }));
               };
 
@@ -3397,8 +3436,19 @@ export default function App() {
           let totalSpecDrafted = 0;
           let totalSpecAccepted = 0;
           let nudgedShortAck = false;
+          let nudgedMultiStep = false;
+          const seenToolSignatures = new Set<string>();
+          const blockedToolNames = new Set<string>();
 
           for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
+            const roundAllowedTools = resolveRoundAllowedToolNames({
+              allAllowedToolNames: localAllowedToolNames,
+              userPrompt: text,
+              executedLogs: accumToolLogs,
+              publishedArtifactCount: publishedArtifactNames.length,
+              taskStepCount: latestTaskSteps?.length ?? 0,
+              blockedToolNames,
+            });
             let roundRaw = '';
             let lastUiFlushAt = 0;
             const genResult = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(chatHistory, {
@@ -3409,7 +3459,7 @@ export default function App() {
               preserve4DHopfFiber: preserve4DFiber,
               useSpeculativeD11,
               thinkingBudget: resolvedThinkingBudget,
-              allowedToolNames: localAllowedToolNames,
+              allowedToolNames: roundAllowedTools,
               onPrefill: (done, total, cachedPrefix) => {
                 const now = performance.now();
                 if (done < total && now - lastUiFlushAt < 80) return;
@@ -3497,16 +3547,18 @@ export default function App() {
                 setPulseCounter((c) => c + 1);
 
                 const streamThought = splitModelThinkingOutput(roundRaw, true);
+                const sanitizedLocal = sanitizeAssistantToolStream(streamThought.answerText, {
+                  isStreaming: true,
+                  allowTools: effectiveMode !== 'ask' && !useLightCasualPrompt,
+                });
                 const livePhase: 'thinking' | 'tool' | 'streaming' = streamThought.isThinking
                   ? 'thinking'
-                  : streamThought.answerText.includes('<tool_call>')
+                  : sanitizedLocal.isToolCallActive
                     ? 'tool'
                     : 'streaming';
                 setActiveStreamPhase(livePhase);
 
-                const displayText = streamThought.answerText
-                  .replace(/<tool_call>[\s\S]*$/i, '')
-                  .trim();
+                const displayText = (stitchedLocalContinuation + sanitizedLocal.displayText).trim();
                 const liveThoughtParts = [
                   thoughtHeader,
                   ...accumModelThoughts,
@@ -3515,13 +3567,14 @@ export default function App() {
 
                 updateAssistant((msg) => ({
                   ...msg,
-                  content: displayText || msg.content,
+                  content: sanitizedLocal.isToolCallActive ? displayText : displayText || msg.content,
                   thoughtText:
                     streamThought.hasThoughtBlock || accumModelThoughts.length > 0
                       ? liveThoughtParts.join('\n\n')
                       : msg.thoughtText,
                   liveTokens: accumLive,
                   streamPhase: livePhase,
+                  activeToolName: sanitizedLocal.streamingToolName ?? msg.activeToolName,
                   streamStats: {
                     elapsedMs: Math.round(performance.now() - turnStartMs),
                     streamedTokens: totalGeneratedTokens + ev.step,
@@ -3561,10 +3614,23 @@ export default function App() {
                     currentWorkingFiles.map((f) => f.path)
                   )
                 : [];
-            const roundCalls = parsed.calls.length > 0 ? parsed.calls : implicitCalls;
+            const roundCalls =
+              roundAllowedTools.length === 0 &&
+              (publishedArtifactNames.length > 0 || (latestTaskSteps?.length ?? 0) > 0)
+                ? []
+                : parsed.calls.length > 0
+                  ? parsed.calls
+                  : implicitCalls;
 
             if (roundCalls.length === 0) {
-              const candidateText = parsed.cleanText || visibleAnswer;
+              const sanitizedFinal = sanitizeAssistantToolStream(
+                parsed.cleanText || visibleAnswer,
+                {
+                  isStreaming: false,
+                  allowTools: effectiveMode !== 'ask' && !useLightCasualPrompt,
+                }
+              );
+              const candidateText = sanitizedFinal.displayText;
 
               // Seamless auto-continuation when local .uor-r4 hits max tokens mid-reply in Auto mode
               if (
@@ -3604,23 +3670,93 @@ export default function App() {
                 });
                 continue;
               }
+
+              if (
+                !nudgedMultiStep &&
+                genResult.stoppedReason !== 'abort' &&
+                round < MAX_AGENT_ROUNDS - 1
+              ) {
+                const multiStepNudge = detectUnfinishedMultiStepReply({
+                  replyText: candidateText,
+                  userPrompt: text,
+                  toolCallCount: accumToolLogs.length,
+                  publishedArtifactCount: publishedArtifactNames.length,
+                  enabledArtifactWrite: Boolean(enabledTools.artifact_write),
+                });
+                if (multiStepNudge) {
+                  nudgedMultiStep = true;
+                  chatHistory.push({ role: 'assistant', content: candidateText });
+                  chatHistory.push({ role: 'user', content: multiStepNudge });
+                  updateAssistant((msg) => ({ ...msg, content: '' }));
+                  continue;
+                }
+              }
               const combinedLocal = (stitchedLocalContinuation + candidateText).trim();
+              const cleanToolSummary =
+                publishedArtifactNames.length > 0
+                  ? `Published ${publishedArtifactNames.map((n) => `**${n}**`).join(', ')} based on the workspace search above.`
+                  : latestTaskSteps && latestTaskSteps.length > 0
+                    ? `Created a ${latestTaskSteps.length}-step checklist above:\n${latestTaskSteps.map((s, idx) => `${idx + 1}. ${s.title}`).join('\n')}`
+                    : accumToolLogs.length > 0
+                      ? `Completed ${accumToolLogs.filter((l) => l.ok).length}/${accumToolLogs.length} tool step${accumToolLogs.length === 1 ? '' : 's'} — expand the tool card${accumToolLogs.length === 1 ? '' : 's'} above for full output.`
+                      : '';
               finalReplyText =
                 combinedLocal ||
-                (accumToolLogs.length > 0
-                  ? accumToolLogs
-                      .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
-                      .join('\n\n')
-                  : roundThoughtSplit.thoughtText
-                    ? '(Stopped before closing the thinking block — expand Thinking above or raise Max Output Tokens in Settings.)'
-                    : rawText || '(empty response)');
+                cleanToolSummary ||
+                (roundThoughtSplit.thoughtText
+                  ? '(Stopped before closing the thinking block — expand Thinking above or raise Max Output Tokens in Settings.)'
+                  : '(empty response)');
               break;
             }
 
-            chatHistory.push({ role: 'assistant', content: rawText });
+            // Record canonical `<tool_call>` JSON in chatHistory so subsequent rounds mimic exact syntax
+            const canonicalAssistantToolTurn = roundCalls
+              .slice(0, 4)
+              .map((c) => `<tool_call>\n${JSON.stringify({ name: c.name, arguments: c.arguments })}\n</tool_call>`)
+              .join('\n');
+            chatHistory.push({ role: 'assistant', content: canonicalAssistantToolTurn });
             const toolResponses: string[] = [];
 
-            for (const call of roundCalls.slice(0, 4)) {
+            // Clear any intermediate streaming draft from the chat bubble while tools execute
+            updateAssistant((msg) => ({
+              ...msg,
+              content: stitchedLocalContinuation,
+            }));
+
+            for (const rawCall of roundCalls.slice(0, 4)) {
+              let call: AgentToolCall =
+                rawCall.name === 'web_search' &&
+                enabledTools.workspace_grep &&
+                /\b(workspace|codebase|repo|files?)\b/i.test(text) &&
+                !/\b(web|internet|online|google|news|latest)\b/i.test(text)
+                  ? { name: 'workspace_grep', arguments: { query: String(rawCall.arguments.query ?? '') } }
+                  : rawCall;
+              const readRedirect = resolveWorkspaceReadRedirect({
+                callName: call.name,
+                callArgs: call.arguments,
+                userPrompt: text,
+                filePaths: currentWorkingFiles.map((f) => f.path),
+                enabledWorkspaceRead: Boolean(enabledTools.workspace_read),
+              });
+              if (readRedirect) {
+                call = { name: 'workspace_read', arguments: { path: readRedirect.path } };
+              }
+              if (roundAllowedTools.length > 0 && !roundAllowedTools.includes(call.name)) {
+                blockedToolNames.add(call.name);
+                toolResponses.push(
+                  `<tool_response name="${call.name}" ok="false">\nTool "${call.name}" is not needed for this step. Call ${roundAllowedTools.join(' or ')} now.\n</tool_response>`
+                );
+                continue;
+              }
+              const callSig = `${call.name}:${JSON.stringify(call.arguments)}`;
+              if (seenToolSignatures.has(callSig)) {
+                blockedToolNames.add(call.name);
+                toolResponses.push(
+                  `<tool_response name="${call.name}" ok="false">\nDuplicate call skipped—do NOT call ${call.name} again. Proceed directly to the next step or final answer.\n</tool_response>`
+                );
+                continue;
+              }
+              seenToolSignatures.add(callSig);
               setActiveStreamPhase('tool');
               updateAssistant((msg) => ({
                 ...msg,
@@ -3636,8 +3772,12 @@ export default function App() {
                 publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
               }
               if (execRes.edit) latestProposedEdit = execRes.edit;
+              const compactToolOutput =
+                execRes.log.output.length > 1400
+                  ? `${execRes.log.output.slice(0, 1400).trimEnd()}\n…(truncated)`
+                  : execRes.log.output;
               toolResponses.push(
-                `<tool_response name="${call.name}" ok="${execRes.log.ok}">\n${execRes.log.output}\n</tool_response>`
+                `<tool_response name="${call.name}" ok="${execRes.log.ok}">\n${compactToolOutput}\n</tool_response>`
               );
               updateAssistant((msg) => ({
                 ...msg,
@@ -3651,13 +3791,21 @@ export default function App() {
 
             chatHistory.push({
               role: 'user',
-              content: `${toolResponses.join('\n')}\nUse the tool output above to give a concise, direct final answer.`,
+              content: buildPostToolFollowupPrompt({
+                userPrompt: text,
+                toolResponsesText: toolResponses.join('\n'),
+                publishedArtifactCount: publishedArtifactNames.length,
+                enabledArtifactWrite: Boolean(enabledTools.artifact_write),
+                taskStepCount: latestTaskSteps?.length ?? 0,
+                enabledTaskPlan: Boolean(enabledTools.task_plan),
+              }),
             });
 
             if (round === MAX_AGENT_ROUNDS - 1 && !finalReplyText) {
-              finalReplyText = accumToolLogs
-                .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
-                .join('\n\n');
+              finalReplyText =
+                publishedArtifactNames.length > 0
+                  ? `Published ${publishedArtifactNames.map((n) => `**${n}**`).join(', ')} based on the workspace search above.`
+                  : `Completed ${accumToolLogs.filter((l) => l.ok).length}/${accumToolLogs.length} tool step${accumToolLogs.length === 1 ? '' : 's'} — expand the tool cards above for full output.`;
             }
           }
 

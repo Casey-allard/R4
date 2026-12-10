@@ -23,8 +23,11 @@ import {
   buildLocalDynamicContextLines,
   buildOpenAiToolSchemas,
   getDefaultEnabledTools,
+  grepWorkspaceFiles,
+  normalizeTaskSteps,
   parseAgentToolCalls,
   repairToolCallJson,
+  sanitizeAssistantToolStream,
   shouldInjectWorkspaceContext,
   shouldUseLightCasualPrompt,
 } from './agentToolHarness';
@@ -640,6 +643,113 @@ test('Agent prompt avoids JS-object call syntax and tool parser handles /workspa
   assert.ok(idx > 0);
   assert.equal(alnumDrift.slice(0, idx), '/workspace_read({path: "src/engine/hopf_30');
   assert.equal(detectDegenerateTail('module.a.b.c.d.e'), -1);
+
+  // Bare standalone JSON without <tool_call> wrapper + 1-char quantization typo ("web_earch" -> "web_search")
+  const bareTypo = parseAgentToolCalls('{"name": "web_earch", "arguments": {"query": "Hopf"}}');
+  assert.equal(bareTypo.calls.length, 1);
+  assert.equal(bareTypo.calls[0].name, 'web_search');
+  assert.equal(bareTypo.calls[0].arguments.query, 'Hopf');
+  assert.equal(bareTypo.cleanText, '');
+
+  // Small-model alias ("workspace_search" -> "workspace_grep")
+  const aliasCall = parseAgentToolCalls('{"name": "workspace_search", "arguments": {"query": "Hopf"}}');
+  assert.equal(aliasCall.calls.length, 1);
+  assert.equal(aliasCall.calls[0].name, 'workspace_grep');
+  assert.equal(aliasCall.calls[0].arguments.query, 'Hopf');
+
+  // Multiline raw newlines inside artifact_write content string
+  const multilineRaw = `<tool_call>
+{"name": "artifact_write", "arguments": {"name": "walkthrough.md", "title": "Hopf Walkthrough", "content": "# Hopf Walkthrough
+- CHARTER.md
+- src/engine/hopf_s3_q30.ts"}}
+</tool_call>`;
+  const multilineParsed = parseAgentToolCalls(multilineRaw);
+  assert.equal(multilineParsed.calls.length, 1);
+  assert.equal(multilineParsed.calls[0].name, 'artifact_write');
+  assert.ok(String(multilineParsed.calls[0].arguments.content).includes('\n- CHARTER.md'));
+
+  // Verbatim Qwen2.5-1.5B output: echoed grep lines + bare JSON + LaTeX \( \) escapes + swapped trailing }}"
+  const qwenArtifactRaw = `.agent/rules/uor-r4.md:3: - Keep 4D Hopf U(1) radial fibers intact.
+src/engine/hopf_s3_q30.ts:25: export function hopfProjectBaseQ30(q: readonly [number, number, number, number]): [number, number, number] {
+{"name": "artifact_write", "arguments": {"name": "walkthrough.md", "title": "Walkthrough", "content": "# Walkthrough\\n- The Hopf map maps \\( S^3 \\) to \\( S^2 \\times S^1 \\), preserving the 4D Hopf map.}}"`;
+  const qwenParsed = parseAgentToolCalls(qwenArtifactRaw);
+  assert.equal(qwenParsed.calls.length, 1);
+  assert.equal(qwenParsed.calls[0].name, 'artifact_write');
+  assert.equal(qwenParsed.calls[0].arguments.name, 'walkthrough.md');
+  assert.ok(
+    String(qwenParsed.calls[0].arguments.content).endsWith('preserving the 4D Hopf map.'),
+    `expected clean content ending, got: ${String(qwenParsed.calls[0].arguments.content)}`
+  );
+
+  // Unescaped double quotes inside artifact_write content + flat top-level arguments
+  const unescapedQuoteRaw = `{"name": "artifact_write", "arguments": {"name": "walkthrough.md", "title": "Hopf Walkthrough", "content": "# Walkthrough\\nFound "Hopf" in CHARTER.md and "UnitS3Q30" in hopf_s3_q30.ts."}}`;
+  const unescapedParsed = parseAgentToolCalls(unescapedQuoteRaw);
+  assert.equal(unescapedParsed.calls.length, 1);
+  assert.equal(unescapedParsed.calls[0].name, 'artifact_write');
+  assert.ok(String(unescapedParsed.calls[0].arguments.content).includes('"Hopf"'));
+
+  const flatParsed = parseAgentToolCalls('{"name": "workspace_grep", "query": "Hopf"}');
+  assert.equal(flatParsed.calls.length, 1);
+  assert.equal(flatParsed.calls[0].name, 'workspace_grep');
+  assert.equal(flatParsed.calls[0].arguments.query, 'Hopf');
+
+  // Stream sanitizer hides raw JSON & partial tool tags while preserving normal prose
+  const bareStream = sanitizeAssistantToolStream('{"name": "workspace_grep", "arguments": {"query": "Ho', {
+    isStreaming: true,
+    allowTools: true,
+  });
+  assert.equal(bareStream.displayText, '');
+  assert.equal(bareStream.isToolCallActive, true);
+  assert.equal(bareStream.streamingToolName, 'workspace_grep');
+
+  const partialPrefix = sanitizeAssistantToolStream('{"na', { isStreaming: true, allowTools: true });
+  assert.equal(partialPrefix.displayText, '');
+  assert.equal(partialPrefix.isToolCallActive, true);
+
+  const proseThenTool = sanitizeAssistantToolStream(
+    'Searching the workspace now.\n{"name": "workspace_grep", "arguments": {"query": "Hopf"}}',
+    { isStreaming: false, allowTools: true }
+  );
+  assert.equal(proseThenTool.displayText, 'Searching the workspace now.');
+  assert.equal(proseThenTool.isToolCallActive, true);
+});
+
+test('grepWorkspaceFiles falls back to path matching and task_plan accepts string arrays & malformed fallback JSON', () => {
+  const pathHits = grepWorkspaceFiles(
+    [
+      { path: 'CHARTER.md', content: '# Charter' },
+      { path: 'src/engine/hopf_s3_q30.ts', content: 'export function hopfProjectBaseQ30() {}' },
+    ],
+    'src/engine/hopf_.*.ts'
+  );
+  assert.equal(pathHits.length, 1);
+  assert.equal(pathHits[0].path, 'src/engine/hopf_s3_q30.ts');
+  assert.ok(pathHits[0].preview.startsWith('[path match]'));
+
+  const normalized = normalizeTaskSteps([
+    'Avoid float conversions in Q30 math',
+    { step: 'Cache Hopf base shifts', status: 'in_progress' },
+    { text: 'Verify unit tests', status: 'done' },
+  ]);
+  assert.deepEqual(normalized, [
+    { title: 'Avoid float conversions in Q30 math', status: 'pending' },
+    { title: 'Cache Hopf base shifts', status: 'in_progress' },
+    { title: 'Verify unit tests', status: 'done' },
+  ]);
+
+  const malformedTaskPlan = `<tool_call>
+{"name": "task_plan", "arguments": {"steps": [{"title": "Keep integer Q30 path", "status": "pending"}, {"title": "Eliminate heap allocations", "status": "pending"`;
+  const parsedPlan = parseAgentToolCalls(malformedTaskPlan);
+  assert.equal(parsedPlan.calls.length, 1);
+  assert.equal(parsedPlan.calls[0].name, 'task_plan');
+  const extractedSteps = normalizeTaskSteps(parsedPlan.calls[0].arguments.steps);
+  assert.equal(extractedSteps.length, 2);
+  assert.equal(extractedSteps[0].title, 'Keep integer Q30 path');
+
+  const stringArrayPlan = `{"name": "task_plan", "arguments": {"steps": ["Profile Q30 multiply shifts", "Verify S3 norm bounds"]}}`;
+  const parsedStrPlan = parseAgentToolCalls(stringArrayPlan);
+  assert.equal(parsedStrPlan.calls.length, 1);
+  assert.equal(normalizeTaskSteps(parsedStrPlan.calls[0].arguments.steps).length, 2);
 });
 
 
