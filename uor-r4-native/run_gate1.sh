@@ -15,10 +15,10 @@ TOKENIZER_PATH="${TOKENIZER_PATH:-$DATA_DIR/tokenizer.json}"
 STEPS_256K="${STEPS_256K:-3000}"
 STEPS_1_5M="${STEPS_1_5M:-2000}"
 BATCH_256K="${BATCH_256K:-32}"
-BATCH_1_5M="${BATCH_1_5M:-16}"
+BATCH_1_5M="${BATCH_1_5M:-32}"
 SEQ_LEN="${SEQ_LEN:-256}"
-LR_256K="${LR_256K:-0.035}"
-LR_1_5M="${LR_1_5M:-0.025}"
+LR_256K="${LR_256K:-0.008}"
+LR_1_5M="${LR_1_5M:-0.006}"
 
 OUT_DIR="${OUT_DIR:-./gate1-out}"
 mkdir -p "$OUT_DIR"
@@ -41,6 +41,17 @@ if [[ ! -f "$MASK_PATH" ]]; then
   exit 2
 fi
 
+if ! command -v nvcc >/dev/null 2>&1; then
+  for p in /usr/local/cuda/bin /usr/local/cuda-13.1/bin /usr/local/cuda-13/bin /usr/local/cuda-12/bin; do
+    if [[ -x "$p/nvcc" ]]; then
+      export PATH="$p:$PATH"
+      break
+    fi
+  done
+fi
+if ! command -v cargo >/dev/null 2>&1 && [[ -x "$HOME/.cargo/bin/cargo" ]]; then
+  export PATH="$HOME/.cargo/bin:$PATH"
+fi
 if ! command -v nvcc >/dev/null 2>&1; then
   echo "ERROR: nvcc not found. Run run_gate1.sh on wick (RTX 4090)." >&2
   exit 2

@@ -533,7 +533,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut batch: Option<usize> = None;
     let mut steps: Option<usize> = None;
     let mut seq_len: usize = 256;
-    let mut lr: f32 = 0.03;
+    let mut lr: f32 = 0.008;
     let mut eval_every: Option<usize> = None;
     let mut is_gate1 = false;
     let mut smoke_test = false;
@@ -571,7 +571,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 i += 2;
             }
             "--lr" if i + 1 < args.len() => {
-                lr = args[i + 1].parse().unwrap_or(0.03);
+                lr = args[i + 1].parse().unwrap_or(0.008);
                 i += 2;
             }
             "--eval-every" if i + 1 < args.len() => {

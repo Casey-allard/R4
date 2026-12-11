@@ -118,17 +118,23 @@ export function ModelsView({
   const [uorlError, setUorlError] = useState<string | null>(null);
 
   const claudeGate1Prompt = [
-    'Gate 0 passed cleanly on both the M1 and wick. Studio has now built Gate 1 in pure Rust + CUDA SM_89 (zero Python, zero PyTorch, zero cudarc, zero NVRTC) inside `uor-r4-native-gate1.tar.gz` to train BOTH `uor-hopf-256k` AND `uor-hopf-1.5m` directly on wick\'s existing `slice256m` (`~/work/claude/c443/data/slice256m/tokens.u16` + `response_mask.u8`, vocab 4096) with strict held-out validation, full-model GPU==CPU bit-exact parity, Rung 1 (64..4,096 tok) recall + U(1) speaker isolation, and trained `.uor-lut` (UORL v2) export.',
+    'Studio shipped Gate 1 v4 (UORL v3) fixing all 4 issues from Gate 1 v3:',
+    '1. Quality & Convergence: added an Always-On Shared 2-Bit Expert per block (dense cross-channel mixing every token), learned Q8 E8 cell & per-token readout biases, un-temperature-locked readout scale (1/16 vs 1/64), full Sparse-Safe AdamW + linear warmup + cosine LR decay (untouched experts/vocab never decay), and coalesced zero-atomic shared-expert backward.',
+    '2. Rung 1 Recall & U(1) Speaker Isolation (Now a HARD Fail Gate): upgraded Clifford store keys to full-width geometry-anchored SplitMix64 hashes across all carrier bit-plane words + S³ state + Cl(0,6) frame + token ID, and separated same-speaker collisions from cross-speaker U(1) leaks. Both `uor-r4-cuda-train` and `uor-r4-cpu-serve` now exit non-zero if recall < 100% or leaks > 0 at L = 64, 256, 1024, or 4096.',
+    '3. Rung 2 Statistical Baselines: trainer now fits Uniform, Laplace-smoothed Unigram, and Interpolated Bigram models on train tokens and evaluates them on the EXACT same 2M held-out val slice alongside the model.',
+    '4. Faster CPU Hot Path & Clean Decoding: single-reciprocal integer RMSNorm + unrolled bit-plane popcnt (bit-exact across GPU/x86/ARM/Browser) + GPT-2 byte-level BPE inverse decoder + both `[SAMPLE GREEDY]` and `[SAMPLE REP-PEN]` outputs.',
     '',
-    'Please run Gate 1 for BOTH tiers cleanly:',
-    '1. Verify the sha256 of `uor-r4-native-gate1.tar.gz` on this laptop, copy it to `wick:~/gate1-native`, and extract it cleanly into a fresh directory.',
-    '2. Confirm the RTX 4090 is idle (`nvidia-smi`), then run `./run_gate1.sh 2>&1 | tee gate1-run.log` inside `~/gate1-native/uor-r4-native`.',
-    '   - Step [2/6] runs a fast 20-step `--smoke-test` + full-model GPU==CPU parity check on BOTH tiers first; it will abort immediately if anything fails before starting real training.',
-    '   - Steps [3/6]–[5/6] train `uor-hopf-256k` (3,000 steps) and `uor-hopf-1.5m` (2,000 steps) back-to-back, export `gate1-out/uor-hopf-256k-gate1.uor-lut` and `gate1-out/uor-hopf-1.5m-gate1.uor-lut`, and run `uor-r4-cpu-serve --load-uorl` on both on wick.',
-    '3. Once `run_gate1.sh` exits 0, copy both `gate1-out/*.uor-lut` files back to this Apple M1 laptop, build `uor-r4-cpu-serve` on the M1 (`RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve`), and run:',
-    '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-256k-gate1.uor-lut --tokens 2048`',
-    '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-1.5m-gate1.uor-lut --tokens 1024`',
-    '4. Same strict rule: do NOT silently patch any Rust/CUDA files if a compile, parity, NaN, or runtime error happens — stop immediately and send me the exact error / log tail for Studio. When it finishes, report: step-0 vs final held-out val NLL/BPT/est_BPB, E8 Top-2 cell hit %, Serve Top-1 %, H4 alive experts/120, full-model GPU==wick CPU==M1 CPU parity checksums, Rung 1 recall (64..4,096 tok), trained CPU tok/s on both machines, file sizes, and decoded text samples.',
+    'Expected `uor-r4-native-gate1.tar.gz` sha256: `6ae9ab31d2b775e200fb95637336464a5bf4a3bd301b5c34006a020afbcbcb2f`',
+    '',
+    'Please run Gate 1 v4 for BOTH tiers cleanly:',
+    '1. Verify the sha256 of `uor-r4-native-gate1.tar.gz` on this laptop matches `6ae9ab31…cb2f`, copy it to `wick:~/gate1-native-v4`, and extract it cleanly into a fresh directory (do not reuse `~/gate1-native-v3`).',
+    '2. Confirm the RTX 4090 is idle (`nvidia-smi`), then run `./run_gate1.sh 2>&1 | tee gate1-run.log` inside `~/gate1-native-v4/uor-r4-native`.',
+    '   - Step [2/6] runs the fast 20-step `--smoke-test` + full-model GPU==CPU parity check + HARD Rung 1 gate (64..4,096 tok) on BOTH tiers (`256k` and `1.5m`) first; it will abort immediately if anything fails before starting real training.',
+    '   - Steps [3/6]–[5/6] train `uor-hopf-256k` (3,000 steps) and `uor-hopf-1.5m` (2,000 steps, batch=32) back-to-back on `slice256m`, print exact Uniform/Unigram/Bigram baselines on the same 2M val slice, export UORL v3 `gate1-out/*.uor-lut`, verify GPU==CPU==disk parity + HARD Rung 1 gate, and run `uor-r4-cpu-serve --load-uorl` on both on wick.',
+    '3. Once `run_gate1.sh` exits 0, copy both `gate1-out/*.uor-lut` files AND `wick:/home/callard/work/claude/c443/data/tokenizer.json` back to this Apple M1 laptop, build `uor-r4-cpu-serve` on the M1 (`RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve`), and run:',
+    '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-256k-gate1.uor-lut --tokenizer tokenizer.json --tokens 2048`',
+    '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-1.5m-gate1.uor-lut --tokenizer tokenizer.json --tokens 1024`',
+    '4. Same strict rule: do NOT silently patch any Rust/CUDA files if a compile, parity, Rung 1 gate, NaN, or runtime error happens — stop immediately and send me the exact error / log tail for Studio. When it finishes, report: Rung 2 baselines (Uniform / Unigram / Bigram NLL & BPB) vs step-0 and final held-out val NLL/BPT/est_BPB, E8 Top-2 cell hit %, Serve Top-1 %, H4 alive experts/120, full-model GPU==wick CPU==M1 CPU parity checksums, Rung 1 recall & U1 isolation (64..4,096 tok), trained CPU tok/s on both machines, file sizes, and both `[SAMPLE GREEDY]` and `[SAMPLE REP-PEN]` decoded text.',
   ].join('\n');
 
   const handleCopyClaudePrompt = async () => {
@@ -940,7 +946,7 @@ export function ModelsView({
                   Native Hopf S³ + Spherical Harmonics · Gate 1 Trainer &amp; Local CPU Verifier (Zero WebGPU)
                 </h3>
                 <p className="mt-0.5 text-xs text-[#8B92A0]">
-                  Pure Rust + CUDA SM_89 Gate 1 bundle for both 256k &amp; 1.5m tiers on wick, plus local browser CPU verification for trained UORL v2 .uor-lut weights.
+                  Pure Rust + CUDA SM_89 Gate 1 v4 bundle for both 256k &amp; 1.5m tiers on wick, plus local browser CPU verification for trained UORL v2/v3 .uor-lut weights.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">

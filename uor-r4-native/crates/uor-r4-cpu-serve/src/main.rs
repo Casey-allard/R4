@@ -8,7 +8,8 @@ fn main() {
     use std::thread;
     use std::time::Instant;
     use uor_r4_core::model::{
-        forward_step_exact, run_rung1_recall_suite, SimpleVocabDecoder, UorlV2Model, UorlV2State,
+        forward_step_exact, forward_step_with_rep_penalty, run_rung1_recall_suite,
+        SimpleVocabDecoder, UorlV2Model, UorlV2State,
     };
     use uor_r4_core::{SpeakerPhase, TIER_1_5M, TIER_256K};
     use uor_r4_cpu_serve::{LockFreePairWorker, NativeHopfServeModel, NativeHopfWeights};
@@ -31,14 +32,16 @@ fn main() {
         let hdr = &model.header;
         let file_bytes = std::fs::metadata(uorl_path).map(|m| m.len()).unwrap_or(0);
         println!(
-            "=== UOR-R4 Gate 1 Trained CPU Serve Verification ===\n\
+            "=== UOR-R4 Gate 1 Trained CPU Serve Verification (UORL v{}) ===\n\
              File={} ({:.2} MB) | loaded in {:.1} ms\n\
-             Config: blocks={} d={} inter={} experts={} top_k={} vocab={} | train_steps={} | val_est_BPB={:.3}",
+             Config: blocks={} d={} shared_inter={} expert_inter={} experts={} top_k={} vocab={} | train_steps={} | val_est_BPB={:.3}",
+            hdr.version,
             uorl_path,
             (file_bytes as f64) / (1024.0 * 1024.0),
             t_load.elapsed().as_secs_f64() * 1e3,
             hdr.num_blocks,
             hdr.d_model,
+            hdr.shared_inter,
             hdr.expert_inter,
             hdr.num_experts,
             hdr.top_k,
@@ -148,15 +151,29 @@ fn main() {
             (total_toks / secs_all) / tps_1t.max(1e-9)
         );
 
-        // 4. Rung 1 Recall (64..4,096 tokens) + U(1) speaker isolation
+        // 4. HARD RUNG 1 GATE: Recall (64..4,096 tokens) + Zero Cross-Speaker Leakage
         let rung1 = run_rung1_recall_suite(&model);
         print!("  [RUNG 1 CPU RECALL]         ");
-        for (len, acc, ok) in &rung1 {
-            print!("L={}: {:.0}% (U1={}) | ", len, acc, ok);
+        for r in &rung1 {
+            print!(
+                "L={}: {:.0}% (asst={:.0}%, leaks={}, U1={}) | ",
+                r.seq_len, r.recall_pct, r.assistant_recall_pct, r.cross_speaker_leaks, r.u1_isolation_ok
+            );
         }
         println!();
+        for r in &rung1 {
+            assert!(
+                r.recall_pct >= 100.0 && r.u1_isolation_ok && r.cross_speaker_leaks == 0,
+                "CRITICAL: Rung 1 hard gate failed at L={} (recall={:.0}%, leaks={}, U1={})",
+                r.seq_len,
+                r.recall_pct,
+                r.cross_speaker_leaks,
+                r.u1_isolation_ok
+            );
+        }
+        println!("  [RUNG 1 HARD GATE]          PASS (100% recall & 0 leaks across 64..4,096 tok)");
 
-        // 5. Autoregressive sample generation on CPU
+        // 5. Autoregressive sample generation on CPU (Greedy + Rep-Penalty)
         let mut gen_st = UorlV2State::new(hdr);
         let mut g_tok = 1u32 % hdr.vocab_size;
         let mut gen_ids = Vec::with_capacity(gen_tokens);
@@ -165,17 +182,44 @@ fn main() {
             gen_ids.push(p);
             g_tok = p;
         }
+
+        let mut rep_st = UorlV2State::new(hdr);
+        let mut r_tok = 1u32 % hdr.vocab_size;
+        let mut rep_ids = Vec::with_capacity(gen_tokens);
+        for _ in 0..gen_tokens {
+            let win = rep_ids.len().saturating_sub(24);
+            let (p, _, _) = forward_step_with_rep_penalty(
+                &model,
+                &mut rep_st,
+                r_tok,
+                SpeakerPhase::Assistant,
+                true,
+                &rep_ids[win..],
+                32,
+            );
+            rep_ids.push(p);
+            r_tok = p;
+        }
+
         if let Some(tp) = tokenizer_path {
             if let Ok(dec) = SimpleVocabDecoder::load_hf_json(tp, vocab) {
                 println!(
-                    "  [CPU SAMPLE ({gen_tokens} tok)]      {}",
+                    "  [CPU GREEDY ({gen_tokens} tok)]     {}",
                     dec.decode(&gen_ids).replace('\n', "\\n")
+                );
+                println!(
+                    "  [CPU REP-PEN ({gen_tokens} tok)]    {}",
+                    dec.decode(&rep_ids).replace('\n', "\\n")
                 );
             }
         } else {
             println!(
-                "  [CPU SAMPLE IDS]            {:?}",
+                "  [CPU GREEDY IDS]            {:?}",
                 &gen_ids[..gen_ids.len().min(24)]
+            );
+            println!(
+                "  [CPU REP-PEN IDS]           {:?}",
+                &rep_ids[..rep_ids.len().min(24)]
             );
         }
     }
