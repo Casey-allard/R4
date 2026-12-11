@@ -13,6 +13,7 @@ import {
 } from './convertedUorR4Model';
 import { ConversionProgressEvent } from './safetensorsConverter';
 import { TernaryPlaneMode } from './ternaryBitPlaneKernel';
+import { normalizeAndValidateHfDraftUrl } from './uorBinaryExport';
 
 export interface ConvertedModelStatus {
   readonly loaded: boolean;
@@ -235,6 +236,34 @@ export class ConvertedUorR4Client {
     return {
       entryCount: Number(res.entryCount ?? 0),
       filename: String(res.filename ?? file.name),
+    };
+  }
+
+  async loadDistilledDraftFromUrl(
+    url: string,
+    filename?: string
+  ): Promise<{ entryCount: number; filename: string }> {
+    const safeUrl = normalizeAndValidateHfDraftUrl(url);
+    const resp = await fetch(safeUrl, {
+      method: 'GET',
+      mode: 'cors',
+      credentials: 'omit',
+      redirect: 'follow',
+    });
+    if (!resp.ok) {
+      throw new Error(`D11 draft download failed (HTTP ${resp.status}).`);
+    }
+    const jsonText = await resp.text();
+    const resolvedName =
+      filename?.trim() || safeUrl.split('/').pop() || 'd11-draft.json';
+    const res = await this.sendRequest({
+      type: 'load-d11-draft',
+      jsonText,
+      filename: resolvedName,
+    });
+    return {
+      entryCount: Number(res.entryCount ?? 0),
+      filename: String(res.filename ?? resolvedName),
     };
   }
 

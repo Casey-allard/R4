@@ -751,28 +751,220 @@ function parseArgsRecord(rawArgs: unknown): Record<string, unknown> {
 const TOOL_NAME_ALIASES: Record<string, AgentToolName> = {
   workspace_search: 'workspace_grep',
   search_workspace: 'workspace_grep',
+  search_workspace_files: 'workspace_grep',
   grep_workspace: 'workspace_grep',
   search_files: 'workspace_grep',
   find_in_files: 'workspace_grep',
+  find_files: 'workspace_grep',
+  fs_grep: 'workspace_grep',
+  fs_search: 'workspace_grep',
   grep: 'workspace_grep',
   read_file: 'workspace_read',
   open_file: 'workspace_read',
   view_file: 'workspace_read',
+  get_file: 'workspace_read',
+  fs_read: 'workspace_read',
+  read_workspace: 'workspace_read',
+  read_workspace_file: 'workspace_read',
   list_files: 'workspace_list',
   list_workspace: 'workspace_list',
+  list_workspace_files: 'workspace_list',
+  list_dir: 'workspace_list',
+  list_directory: 'workspace_list',
+  fs_list: 'workspace_list',
+  ls_workspace: 'workspace_list',
   write_file: 'workspace_write',
   save_file: 'workspace_write',
+  create_file: 'workspace_write',
+  fs_write: 'workspace_write',
+  write_workspace: 'workspace_write',
+  write_workspace_file: 'workspace_write',
   edit_file: 'workspace_replace',
   replace_in_file: 'workspace_replace',
+  replace_workspace_file: 'workspace_replace',
+  edit_workspace_file: 'workspace_replace',
+  fs_replace: 'workspace_replace',
+  fs_edit: 'workspace_replace',
   delete_file: 'workspace_delete',
   remove_file: 'workspace_delete',
+  rm_file: 'workspace_delete',
+  fs_delete: 'workspace_delete',
+  delete_workspace_file: 'workspace_delete',
   run_shell: 'linux_exec',
   run_command: 'linux_exec',
   shell_exec: 'linux_exec',
+  bash: 'linux_exec',
+  sh: 'linux_exec',
+  shell: 'linux_exec',
+  exec: 'linux_exec',
+  terminal: 'linux_exec',
+  run_js_sandbox: 'linux_exec',
+  js_sandbox: 'linux_exec',
+  run_js: 'linux_exec',
+  execute_js: 'linux_exec',
+  eval_js: 'linux_exec',
+  run_javascript: 'linux_exec',
+  clone_repo: 'github_clone',
+  git_clone: 'github_clone',
   write_artifact: 'artifact_write',
   create_artifact: 'artifact_write',
   search_web: 'web_search',
 };
+
+function singleQuoteShellArg(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function buildNodeSandboxCommand(code: string): string {
+  const trimmed = code.trim();
+  const wrapper = `const __r = (() => {\n${trimmed}\n})(); if (__r !== undefined) console.log(typeof __r === 'object' ? JSON.stringify(__r, null, 2) : __r);`;
+  return `node -e ${singleQuoteShellArg(wrapper)}`;
+}
+
+/**
+ * Normalizes argument keys and payloads emitted by Gemma-4 / Qwen / DeepSeek tool aliases
+ * into the exact parameter schema expected by UOR-R4 Studio's tool executor.
+ */
+function normalizeResolvedToolCall(
+  name: DynamicAgentToolName,
+  rawArgs: Record<string, unknown>
+): AgentToolCall {
+  const args: Record<string, unknown> = { ...rawArgs };
+
+  if (
+    name === 'workspace_read' ||
+    name === 'workspace_write' ||
+    name === 'workspace_replace' ||
+    name === 'workspace_delete'
+  ) {
+    if (typeof args.path !== 'string' || !args.path.trim()) {
+      const altPath = args.file ?? args.filename ?? args.file_path ?? args.filepath ?? args.target_file;
+      if (typeof altPath === 'string' && altPath.trim()) {
+        args.path = altPath.trim();
+      }
+    }
+    if (name === 'workspace_write' && typeof args.content !== 'string') {
+      const altContent = args.body ?? args.text ?? args.code ?? args.markdown;
+      if (typeof altContent === 'string') {
+        args.content = altContent;
+      }
+    }
+    if (name === 'workspace_replace') {
+      if (typeof args.target !== 'string') {
+        const altTarget = args.old_str ?? args.old_string ?? args.find ?? args.search;
+        if (typeof altTarget === 'string') args.target = altTarget;
+      }
+      if (typeof args.replacement !== 'string') {
+        const altRep = args.new_str ?? args.new_string ?? args.replace;
+        if (typeof altRep === 'string') args.replacement = altRep;
+      }
+    }
+  } else if (name === 'workspace_grep' || name === 'web_search') {
+    if (typeof args.query !== 'string' || !args.query.trim()) {
+      const altQuery = args.pattern ?? args.q ?? args.search ?? args.text ?? args.keyword;
+      if (typeof altQuery === 'string' && altQuery.trim()) {
+        args.query = altQuery.trim();
+      }
+    }
+  } else if (name === 'linux_exec') {
+    if (typeof args.command !== 'string' || !args.command.trim()) {
+      if (typeof args.cmd === 'string' && args.cmd.trim()) {
+        args.command = args.cmd.trim();
+      } else if (typeof args.script === 'string' && args.script.trim()) {
+        args.command = args.script.trim();
+      } else if (typeof args.code === 'string' && args.code.trim()) {
+        args.command = buildNodeSandboxCommand(args.code);
+      }
+    }
+  } else if (name === 'github_clone' || name === 'github_fetch') {
+    if (typeof args.repo !== 'string' || !args.repo.trim()) {
+      const altRepo = args.url ?? args.repository;
+      if (typeof altRepo === 'string' && altRepo.trim()) {
+        args.repo = altRepo.trim();
+      }
+    }
+  }
+
+  return { name, arguments: args };
+}
+
+/**
+ * Parses Gemma-4's native tool argument object syntax:
+ * `{path:<|"|>src/App.tsx<|"|>,startLine:1}` -> `{ path: "src/App.tsx", startLine: 1 }`.
+ */
+function parseGemmaNativeArgs(rawObj: string): Record<string, unknown> | null {
+  const trimmed = rawObj.trim();
+  if (!trimmed.startsWith('{')) return null;
+
+  // Convert Gemma-4 `<|"|>...<|"|>` string tokens to JSON-escaped double-quoted strings first
+  let jsonLike = '';
+  let i = 0;
+  while (i < trimmed.length) {
+    if (trimmed.startsWith('<|"|>', i)) {
+      i += 5;
+      const closeIdx = trimmed.indexOf('<|"|>', i);
+      const strVal = closeIdx >= 0 ? trimmed.slice(i, closeIdx) : trimmed.slice(i);
+      jsonLike += JSON.stringify(strVal);
+      i = closeIdx >= 0 ? closeIdx + 5 : trimmed.length;
+    } else {
+      jsonLike += trimmed[i];
+      i++;
+    }
+  }
+
+  // Quote unquoted object keys outside string literals (e.g. `{path:"foo",startLine:1}`)
+  let quoted = '';
+  let inStr = false;
+  let esc = false;
+  for (let k = 0; k < jsonLike.length; k++) {
+    const ch = jsonLike[k];
+    if (inStr) {
+      quoted += ch;
+      if (esc) {
+        esc = false;
+      } else if (ch === '\\') {
+        esc = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inStr = true;
+      quoted += ch;
+      continue;
+    }
+    if ((ch === '{' || ch === ',') && k + 1 < jsonLike.length) {
+      quoted += ch;
+      const rest = jsonLike.slice(k + 1);
+      const keyMatch = /^(\s*)([a-zA-Z_][a-zA-Z0-9_-]*)(\s*:)/.exec(rest);
+      if (keyMatch) {
+        quoted += `${keyMatch[1]}"${keyMatch[2]}"${keyMatch[3]}`;
+        k += keyMatch[0].length;
+      }
+      continue;
+    }
+    quoted += ch;
+  }
+
+  try {
+    const parsed = JSON.parse(repairToolCallJson(quoted));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    // Fallback to raw repair if already standard JSON
+    try {
+      const parsed = JSON.parse(repairToolCallJson(trimmed));
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 function boundedLevenshtein(a: string, b: string, maxDist = 2): number {
   const m = a.length;
@@ -927,10 +1119,20 @@ function extractToolCallFallback(
   };
   const key = singleFieldMap[resolvedName as AgentToolName];
   if (key) {
-    const valMatch = new RegExp(`"${key}"\\s*:\\s*"([^"\\n]+)"`).exec(tail);
+    const altKeys =
+      key === 'command'
+        ? '(?:command|cmd|code|script)'
+        : key === 'path'
+          ? '(?:path|file|filename|file_path)'
+          : key === 'query'
+            ? '(?:query|pattern|q|search)'
+            : key;
+    const valMatch = new RegExp(`"${altKeys}"\\s*:\\s*"([^"\\n]+)"`).exec(tail);
     if (valMatch && valMatch[1].trim()) {
-      args[key] = valMatch[1].trim();
-      return { name: resolvedName, arguments: args };
+      const matchedKeyMatch = new RegExp(`"(${altKeys})"\\s*:`).exec(valMatch[0]);
+      const rawKey = matchedKeyMatch?.[1] ?? key;
+      args[rawKey] = valMatch[1].trim();
+      return normalizeResolvedToolCall(resolvedName, args);
     }
   }
   if (resolvedName === 'task_plan') {
@@ -1009,7 +1211,7 @@ function tryParseToolObject(
         }
         if (Object.keys(flat).length > 0) parsedArgs = flat;
       }
-      return { name, arguments: parsedArgs };
+      return normalizeResolvedToolCall(name, parsedArgs);
     } catch {
       // Try next repair candidate
     }
@@ -1080,12 +1282,14 @@ export function parseOpenAiToolCalls(
       id?: unknown;
       function?: { name?: unknown; arguments?: unknown };
     };
-    const name = typeof obj.function?.name === 'string' ? obj.function.name.trim() : '';
-    if (!isAllowedToolName(name, extraSet)) continue;
+    const rawName = typeof obj.function?.name === 'string' ? obj.function.name.trim() : '';
+    const resolved = resolveAllowedToolName(rawName, extraSet);
+    if (!resolved) continue;
+    const normalized = normalizeResolvedToolCall(resolved, parseArgsRecord(obj.function?.arguments));
     calls.push({
       id: typeof obj.id === 'string' ? obj.id : undefined,
-      name: name as DynamicAgentToolName,
-      arguments: parseArgsRecord(obj.function?.arguments),
+      name: normalized.name,
+      arguments: normalized.arguments,
     });
   }
   return calls;
@@ -1119,17 +1323,18 @@ export function parseAgentToolCalls(
   const dsRegex =
     /<[｜|]tool[▁_]call[▁_]begin[｜|]>\s*(?:function\s*<[｜|]tool[▁_]sep[｜|]>)?\s*([a-zA-Z0-9_]+)\s*(?:```(?:json)?\s*)?(\{[\s\S]*?\})\s*(?:```)?\s*<[｜|]tool[▁_]call[▁_]end[｜|]>/gi;
   cleaned = cleaned.replace(dsRegex, (fullMatch, nameRaw: string, argsRaw: string) => {
-    const name = nameRaw.trim();
-    if (!isAllowedToolName(name, extraSet)) return fullMatch;
+    const name = resolveAllowedToolName(nameRaw, extraSet);
+    if (!name) return fullMatch;
     try {
       const parsedArgs = JSON.parse(repairToolCallJson(argsRaw));
-      calls.push({
-        name: name as DynamicAgentToolName,
-        arguments:
+      calls.push(
+        normalizeResolvedToolCall(
+          name,
           parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)
             ? (parsedArgs as Record<string, unknown>)
-            : {},
-      });
+            : {}
+        )
+      );
       return '';
     } catch {
       return fullMatch;
@@ -1137,25 +1342,54 @@ export function parseAgentToolCalls(
   });
   cleaned = cleaned.replace(/<[｜|]tool[▁_]calls[▁_](?:begin|end)[｜|]>/gi, '');
 
-  // 3. Gemma-4 compact native tool syntax: <|call:tool_name{...}|> or call:tool_name{...}
-  const gemmaRegex = /(?:<\|)?call:([a-zA-Z0-9_]+)\s*(\{[\s\S]*?\})(?:\|>)?/g;
-  cleaned = cleaned.replace(gemmaRegex, (fullMatch, nameRaw: string, argsRaw: string) => {
-    const name = nameRaw.trim();
-    if (!isAllowedToolName(name, extraSet)) return fullMatch;
-    try {
-      const parsedArgs = JSON.parse(repairToolCallJson(argsRaw));
-      calls.push({
-        name: name as DynamicAgentToolName,
-        arguments:
-          parsedArgs && typeof parsedArgs === 'object' && !Array.isArray(parsedArgs)
-            ? (parsedArgs as Record<string, unknown>)
-            : {},
-      });
-      return '';
-    } catch {
-      return fullMatch;
+  // 3a. Gemma-4 native `<|tool_call>call:name{key:<|"|>val<|"|>}<tool_call|>` (also handles JSON inside <|tool_call>...<tool_call|>)
+  const gemmaTaggedRegex = /<\|tool_call>\s*([\s\S]*?)\s*<tool_call\|>/gi;
+  cleaned = cleaned.replace(gemmaTaggedRegex, (fullMatch, inner: string) => {
+    const callMatch = /^call:([a-zA-Z0-9_.-]+)\s*(\{[\s\S]*\})?$/i.exec(inner.trim());
+    if (callMatch) {
+      const name = resolveAllowedToolName(callMatch[1], extraSet);
+      if (name) {
+        const parsedArgs = callMatch[2] ? parseGemmaNativeArgs(callMatch[2]) : {};
+        if (parsedArgs !== null) {
+          calls.push(normalizeResolvedToolCall(name, parsedArgs));
+          return '';
+        }
+      }
     }
+    const jsonParsed = tryParseToolObject(inner, extraSet);
+    if (jsonParsed) {
+      calls.push(jsonParsed);
+      return '';
+    }
+    return fullMatch;
   });
+
+  // 3b. Gemma-4 compact native tool syntax without outer tags: `<|call:tool_name{...}|>` or `call:tool_name{...}`
+  const gemmaRegex = /(?:<\|)?call:([a-zA-Z0-9_.-]+)\s*(\{[\s\S]*?\})(?:\|>)?/g;
+  cleaned = cleaned.replace(gemmaRegex, (fullMatch, nameRaw: string, argsRaw: string) => {
+    const name = resolveAllowedToolName(nameRaw, extraSet);
+    if (!name) return fullMatch;
+    const parsedArgs = parseGemmaNativeArgs(argsRaw);
+    if (parsedArgs !== null) {
+      calls.push(normalizeResolvedToolCall(name, parsedArgs));
+      return '';
+    }
+    return fullMatch;
+  });
+
+  if (cleaned.includes('<|tool_call>')) {
+    const unclosedGemmaRe = /<\|tool_call>\s*call:([a-zA-Z0-9_.-]+)\s*(\{[\s\S]*)$/i;
+    cleaned = cleaned.replace(unclosedGemmaRe, (fullMatch, nameRaw: string, argsRaw: string) => {
+      const name = resolveAllowedToolName(nameRaw, extraSet);
+      if (!name) return fullMatch;
+      const parsedArgs = parseGemmaNativeArgs(argsRaw);
+      if (parsedArgs !== null) {
+        calls.push(normalizeResolvedToolCall(name, parsedArgs));
+        return '';
+      }
+      return fullMatch;
+    });
+  }
 
   if (cleaned.includes('<tool_call>')) {
     const unclosedRegex = /<tool_call>\s*(\{[\s\S]*)$/i;
@@ -1181,31 +1415,34 @@ export function parseAgentToolCalls(
     });
   }
 
-  // 4. Direct Python/JS call syntax emitted by small models (e.g., workspace_read(path="..."), linux_exec("ls"))
+  // 4. Direct Python/JS call syntax emitted by small models (e.g., workspace_read(path="..."), fs_read("..."), linux_exec("ls"))
   if (calls.length === 0) {
-    const allNames = extraSet
-      ? [...Array.from(VALID_TOOL_NAMES), ...Array.from(extraSet)]
-      : Array.from(VALID_TOOL_NAMES);
+    const allNames = [
+      ...Array.from(VALID_TOOL_NAMES),
+      ...Object.keys(TOOL_NAME_ALIASES),
+      ...(extraSet ? Array.from(extraSet) : []),
+    ];
     const toolAlt = allNames.join('|');
     const directCallRegex = new RegExp(
       `(?:\`\`\`(?:python|js|ts|tool_call)?\\s*\\n?)?(?:\\/)?\\b(${toolAlt})\\(([^\\n()]{0,360})\\)(?:\\s*\\n?\`\`\`)?`,
       'g'
     );
     cleaned = cleaned.replace(directCallRegex, (fullMatch, nameRaw: string, argBody: string) => {
-      const name = nameRaw.trim() as DynamicAgentToolName;
-      if (!isAllowedToolName(name, extraSet)) return fullMatch;
-      const args = parseDirectCallArguments(name as AgentToolName, argBody);
+      const name = resolveAllowedToolName(nameRaw, extraSet);
+      if (!name) return fullMatch;
+      const rawArgs = parseDirectCallArguments(name as AgentToolName, argBody);
+      const normalized = normalizeResolvedToolCall(name, rawArgs);
       // Require at least one argument for tools that need a required parameter (avoid matching prose docs)
       const needsArg =
-        name === 'workspace_read' ||
-        name === 'workspace_grep' ||
-        name === 'workspace_delete' ||
-        name === 'linux_exec' ||
-        name === 'web_search' ||
-        name === 'github_fetch' ||
-        name === 'github_clone';
-      if (needsArg && Object.keys(args).length === 0) return fullMatch;
-      calls.push({ name, arguments: args });
+        normalized.name === 'workspace_read' ||
+        normalized.name === 'workspace_grep' ||
+        normalized.name === 'workspace_delete' ||
+        normalized.name === 'linux_exec' ||
+        normalized.name === 'web_search' ||
+        normalized.name === 'github_fetch' ||
+        normalized.name === 'github_clone';
+      if (needsArg && Object.keys(normalized.arguments).length === 0) return fullMatch;
+      calls.push(normalized);
       return '';
     });
   }
@@ -1298,7 +1535,9 @@ export function sanitizeAssistantToolStream(
   let streamingToolName: string | undefined;
 
   const extractToolNameHint = (snippet: string): string | undefined => {
-    const m = /"(?:name|tool_name|tool)"\s*:\s*"([a-zA-Z0-9_.-]+)"/.exec(snippet);
+    const m =
+      /"(?:name|tool_name|tool)"\s*:\s*"([a-zA-Z0-9_.-]+)"/.exec(snippet) ??
+      /call:([a-zA-Z0-9_.-]+)/.exec(snippet);
     if (!m) return undefined;
     return resolveAllowedToolName(m[1]) ?? m[1];
   };
@@ -1315,7 +1554,18 @@ export function sanitizeAssistantToolStream(
     text = text.replace(/<\/tool_call\s*>/gi, '');
   }
 
-  // 2. Strip DeepSeek / Gemma native tool blocks
+  // 2. Strip DeepSeek / Gemma-4 native tool blocks (`<|tool_call>call:...<tool_call|>`)
+  if (/<\|tool_call>|<tool_call\|>|<\|tool_response>/i.test(text)) {
+    const gemmaOpen = /<\|tool_call>([\s\S]*)$/i.exec(text);
+    if (gemmaOpen && !/<tool_call\|>/i.test(gemmaOpen[1])) {
+      isToolCallActive = true;
+      streamingToolName = streamingToolName ?? extractToolNameHint(gemmaOpen[1]);
+    }
+    text = text.replace(/<\|tool_call>[\s\S]*?<tool_call\|>/gi, '');
+    text = text.replace(/<\|tool_call>[\s\S]*$/i, '');
+    text = text.replace(/<tool_call\|>/gi, '');
+    text = text.replace(/<\|tool_response>[\s\S]*?(?:<tool_response\|>|$)/gi, '');
+  }
   text = text.replace(/<[｜|]tool[▁_]calls?[▁_](?:begin|end)[｜|]>[\s\S]*$/gi, () => {
     isToolCallActive = true;
     return '';
@@ -1346,13 +1596,14 @@ export function sanitizeAssistantToolStream(
     }
   }
 
-  // 5. While actively streaming, hide tiny ambiguous prefixes (`<`, `<to`, `<tool_`, `{"na`, `{`) at the tail
+  // 5. While actively streaming, hide tiny ambiguous prefixes (`<`, `<to`, `<|tool_`, `{"na`, `{`) at the tail
   if (opts.isStreaming) {
     const trimmed = text.trimStart();
     if (
       trimmed.length > 0 &&
       trimmed.length <= 24 &&
       ('<tool_call>'.startsWith(trimmed.toLowerCase()) ||
+        '<|tool_call>'.startsWith(trimmed.toLowerCase()) ||
         '{"name":'.startsWith(trimmed.replace(/\s+/g, '')) ||
         /^```(?:json|tool_call)?\s*\n?\{?$/i.test(trimmed))
     ) {
@@ -1364,7 +1615,9 @@ export function sanitizeAssistantToolStream(
         const tail = text.slice(lastLt).toLowerCase();
         if (
           (tail.length < '<tool_call>'.length && '<tool_call>'.startsWith(tail)) ||
-          (tail.length < '</tool_call>'.length && '</tool_call>'.startsWith(tail))
+          (tail.length < '</tool_call>'.length && '</tool_call>'.startsWith(tail)) ||
+          (tail.length < '<|tool_call>'.length && '<|tool_call>'.startsWith(tail)) ||
+          (tail.length < '<tool_call|>'.length && '<tool_call|>'.startsWith(tail))
         ) {
           isToolCallActive = true;
           text = text.slice(0, lastLt);

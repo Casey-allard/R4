@@ -1554,7 +1554,7 @@ def export_gemma4_uor_r4_v3(
         "headDim": head_dim,
         "rmsNormEps": rms_eps,
         "ropeTheta": rope_theta,
-        "maxSeqLen": max_seq_len,
+        "maxSeqLen": max(4096, int(max_seq_len)),
         "tieWordEmbeddings": tie_emb,
         "numPlanes": num_planes,
         "originalBytes": orig_bytes,

@@ -80,11 +80,18 @@ export function extractVisiblePostThoughtText(decodedText: string): {
   return { visibleText: visible, inOpenThought: false };
 }
 
+const GEMMA_OPEN_MARKER = '<|tool_call>';
+const GEMMA_CLOSE_MARKER = '<tool_call|>';
+
 function endsWithPartialOpenToolTag(text: string): boolean {
   const lastLt = text.lastIndexOf('<');
   if (lastLt < 0) return false;
   const tail = text.slice(lastLt).toLowerCase();
-  return tail.length > 0 && tail.length < OPEN_MARKER.length && OPEN_MARKER.startsWith(tail);
+  if (tail.length === 0) return false;
+  return (
+    (tail.length < OPEN_MARKER.length && OPEN_MARKER.startsWith(tail)) ||
+    (tail.length < GEMMA_OPEN_MARKER.length && GEMMA_OPEN_MARKER.startsWith(tail))
+  );
 }
 
 /**
@@ -101,12 +108,20 @@ export function isToolCallGrammarPrefix(decodedText: string): boolean {
   if (visibleText.includes(OPEN_MARKER)) {
     return analyzeToolCallGrammarState(decodedText).active;
   }
+  if (visibleText.includes(GEMMA_OPEN_MARKER)) {
+    return visibleText.lastIndexOf(GEMMA_CLOSE_MARKER) < visibleText.lastIndexOf(GEMMA_OPEN_MARKER);
+  }
   const trimmed = visibleText.trimStart();
   if (trimmed.length === 0) return false;
   if (endsWithPartialOpenToolTag(visibleText)) {
     return true;
   }
-  if (trimmed.length <= 20 && (OPEN_MARKER.startsWith(trimmed.toLowerCase()) || trimmed.startsWith('{'))) {
+  if (
+    trimmed.length <= 20 &&
+    (OPEN_MARKER.startsWith(trimmed.toLowerCase()) ||
+      GEMMA_OPEN_MARKER.startsWith(trimmed.toLowerCase()) ||
+      trimmed.startsWith('{'))
+  ) {
     return true;
   }
   if (trimmed.includes('{')) {
@@ -117,10 +132,11 @@ export function isToolCallGrammarPrefix(decodedText: string): boolean {
 
 /**
  * Returns true once the model has completed either:
- *  - a standard `<tool_call>...</tool_call>` block (outside of `<|thought>...<thought|>`), OR
+ *  - a standard `<tool_call>...</tool_call>` block (outside of `<|thought>...<thought|>`),
+ *  - a Gemma-4 native `<|tool_call>call:...<tool_call|>` block, OR
  *  - a complete standalone bare JSON tool call (`{"name": "...", "arguments": {...}}`)
  * so `stopOnToolCallClose` stops immediately instead of letting small quantized models
- * hallucinate extra chained JSON objects (e.g. invented tool names or `/proc/...` reads).
+ * hallucinate extra chained JSON objects or fake `<|tool_response>` turns.
  */
 export function hasCompletedToolCallBlock(decodedText: string): boolean {
   if (!decodedText) return false;
@@ -128,6 +144,7 @@ export function hasCompletedToolCallBlock(decodedText: string): boolean {
   if (inOpenThought) return false;
 
   if (/<\/tool_call\s*>/i.test(visibleText)) return true;
+  if (/<tool_call\|>/i.test(visibleText)) return true;
 
   const trimmed = visibleText.trimStart();
   const candidate = trimmed.replace(/^```(?:json|tool_call)?\s*\n?/i, '').trimStart();

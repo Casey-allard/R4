@@ -70,6 +70,23 @@ export function resolveEndpointMaxTokens(setting: MaxOutputTokensSetting): numbe
 }
 
 /**
+ * Resolves the effective browser KV cache window for a loaded `.uor-r4` model.
+ * Gemma-4 E4B checkpoints exported from 1,024-token QAT runs natively support 128K context via
+ * global proportional RoPE (theta = 1,000,000) and share KV across layers 24–41, so unlocking
+ * them to 4,096 tokens uses only ~140 MB FP16 KV VRAM while 4×-ing prompt & reply capacity.
+ */
+export function resolveLocalKvCacheWindow(config: {
+  readonly architecture?: string;
+  readonly maxSeqLen?: number;
+}): number {
+  const rawMax = config.maxSeqLen && config.maxSeqLen > 0 ? config.maxSeqLen : 4096;
+  if (config.architecture === 'gemma4' && rawMax >= 512) {
+    return Math.max(4096, Math.min(8192, rawMax));
+  }
+  return Math.max(1024, Math.min(8192, rawMax));
+}
+
+/**
  * Resolve `maxNewTokens` for a locally loaded `.uor-r4` model running in the browser.
  * Respects the model's active KV cache window (`maxCacheLen`) so long answers never collide
  * with prompt capacity while lifting the old 260-token hard cap.
@@ -639,15 +656,26 @@ export function resolveWorkspaceFilePath(
   filePaths: readonly string[],
   userPrompt = ''
 ): string | null {
-  const clean = requestedPath.trim().replace(/^\/+/, '').replace(/\\/g, '/');
-  if (!clean || filePaths.length === 0) return null;
-  const lower = clean.toLowerCase();
+  const rawClean = requestedPath.trim().replace(/^\/+/, '').replace(/\\/g, '/');
+  if (!rawClean || filePaths.length === 0) return null;
+  const rawLower = rawClean.toLowerCase();
 
-  // 1. Exact or case-insensitive match
-  const exact =
-    filePaths.find((p) => p === clean) ??
-    filePaths.find((p) => p.toLowerCase() === lower);
-  if (exact) return exact;
+  // 1. Exact or case-insensitive match (preserves real `workspace/...` paths if present)
+  const rawExact =
+    filePaths.find((p) => p === rawClean) ??
+    filePaths.find((p) => p.toLowerCase() === rawLower);
+  if (rawExact) return rawExact;
+
+  // Strip redundant `./` or `workspace/` prefix often emitted by Gemma-4 (`workspace/src/App.tsx`)
+  const clean = rawClean.replace(/^(?:\.\/|workspace\/)+/i, '');
+  if (!clean) return null;
+  const lower = clean.toLowerCase();
+  if (clean !== rawClean) {
+    const strippedExact =
+      filePaths.find((p) => p === clean) ??
+      filePaths.find((p) => p.toLowerCase() === lower);
+    if (strippedExact) return strippedExact;
+  }
 
   // 2. Unique suffix match (e.g. `hopf_s3_q30.ts` -> `src/engine/hopf_s3_q30.ts`)
   const suffixMatches = filePaths.filter((p) => p.toLowerCase().endsWith(`/${lower}`));

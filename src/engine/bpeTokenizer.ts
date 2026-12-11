@@ -62,12 +62,13 @@ const PRETOKENIZE_RE =
   /'s|'t|'re|'ve|'m|'ll|'d| ?\p{L}+| ?\p{N}+| ?[^\s\p{L}\p{N}]+|\s+(?!\S)|\s+/gu;
 
 // Structural reasoning-channel & tool-call delimiters kept during decode
-// so the Studio UI and Agent harness cleanly parse thinking panels and Qwen2.5 `<tool_call>` blocks.
+// so the Studio UI and Agent harness cleanly parse thinking panels and Qwen2.5 / Gemma-4 tool blocks.
 const PRESERVED_DELIMITER_TOKENS: ReadonlySet<string> = new Set([
   '<|thought>',
   '<thought|>',
   '<|thought|>',
   '<|/thought|>',
+  '<|think|>',
   '<|channel>',
   '<channel|>',
   '<think>',
@@ -76,6 +77,9 @@ const PRESERVED_DELIMITER_TOKENS: ReadonlySet<string> = new Set([
   '</thought>',
   '<tool_call>',
   '</tool_call>',
+  '<|tool_call>',
+  '<tool_call|>',
+  '<|"|>',
 ]);
 
 export class ByteLevelBpeTokenizer {
@@ -296,7 +300,7 @@ export class ByteLevelBpeTokenizer {
 
     if (this.isSentencePiece) {
       const spText = segment.replace(/ /g, '\u2581');
-      const matches = spText.match(/[^\n]+|\n/g);
+      const matches = spText.match(/[^\n]+|\n+/g);
       if (!matches) return;
       for (const chunk of matches) {
         const pieces = this.bpe(chunk);

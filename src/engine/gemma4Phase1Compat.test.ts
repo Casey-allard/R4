@@ -2,8 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { ByteLevelBpeTokenizer, HfTokenizerJson } from './bpeTokenizer';
-import { splitModelThinkingOutput } from './chatRuntimeLogic';
-import { detectOpenThoughtCloseTag } from './convertedUorR4Model';
+import {
+  resolveLocalKvCacheWindow,
+  resolveWorkspaceFilePath,
+  splitModelThinkingOutput,
+} from './chatRuntimeLogic';
+import {
+  detectOpenThoughtCloseTag,
+  resolveEffectiveMaxCacheLen,
+} from './convertedUorR4Model';
 import { parseAgentToolCalls, sanitizeAssistantToolStream } from './agentToolHarness';
 import {
   analyzeToolCallGrammarState,
@@ -208,3 +215,110 @@ test('parseDistilledD11DraftJson & SpeculativeHopfDraftEngine match Python expor
     /0 valid transition entries/
   );
 });
+
+test('Gemma-4 KV cache unlocks to 4,096 tokens when QAT manifest reports maxSeqLen=1024', () => {
+  assert.equal(resolveEffectiveMaxCacheLen({ architecture: 'gemma4', maxSeqLen: 1024 }), 4096);
+  assert.equal(resolveLocalKvCacheWindow({ architecture: 'gemma4', maxSeqLen: 1024 }), 4096);
+  assert.equal(resolveEffectiveMaxCacheLen({ architecture: 'gemma4', maxSeqLen: 8192 }), 8192);
+  assert.equal(resolveEffectiveMaxCacheLen({ architecture: 'qwen2', maxSeqLen: 32768 }), 8192);
+  assert.equal(resolveEffectiveMaxCacheLen({ architecture: 'qwen2', maxSeqLen: 1024 }), 1024);
+});
+
+test('Gemma-4 tokenizer preserves native <|tool_call>, <tool_call|>, <|"|> delimiters and merges double newlines', () => {
+  const tok = new ByteLevelBpeTokenizer({
+    added_tokens: [
+      { id: 1, content: '<eos>', special: true },
+      { id: 2, content: '<bos>', special: true },
+      { id: 48, content: '<|tool_call>', special: true },
+      { id: 49, content: '<tool_call|>', special: true },
+      { id: 52, content: '<|"|>', special: true },
+      { id: 105, content: '<|turn>', special: true },
+      { id: 106, content: '<turn|>', special: true },
+    ],
+    model: {
+      type: 'BPE',
+      vocab: {
+        '<eos>': 1,
+        '<bos>': 2,
+        '\n': 107,
+        '\n\n': 108,
+        'a': 200,
+        'b': 201,
+        'call:fs_read{path:': 202,
+        'README.md': 203,
+        '}': 204,
+        '\u2581': 205,
+      },
+      merges: ['\n \n'],
+    },
+  });
+
+  // Double newline must merge into native token 108 instead of [107, 107]
+  assert.deepEqual(tok.encode('a\n\nb'), [200, 108, 201]);
+
+  // Native Gemma-4 tool-call delimiters must survive skipSpecialTokens=true decode
+  const decoded = tok.decode([48, 202, 52, 203, 52, 204, 49], true);
+  assert.equal(decoded, '<|tool_call>call:fs_read{path:<|"|>README.md<|"|>}<tool_call|>');
+});
+
+test('Gemma-4 trained tool aliases, workspace/ paths, run_js_sandbox, and native <|tool_call>call:...<tool_call|> connect to Studio tools', () => {
+  // 1. Phase-1 / KL-recovery trained tool names (`fs_read`, `fs_write`, `fs_list`, `run_js_sandbox`)
+  const fsRead = parseAgentToolCalls(
+    '<tool_call>{"name": "fs_read", "arguments": {"path": "src/App.tsx"}}</tool_call>'
+  );
+  assert.equal(fsRead.calls.length, 1);
+  assert.equal(fsRead.calls[0].name, 'workspace_read');
+  assert.equal(fsRead.calls[0].arguments.path, 'src/App.tsx');
+
+  const fsWrite = parseAgentToolCalls(
+    '<tool_call>{"name": "fs_write", "arguments": {"path": "hello.ts", "content": "export const x = 1;"}}</tool_call>'
+  );
+  assert.equal(fsWrite.calls.length, 1);
+  assert.equal(fsWrite.calls[0].name, 'workspace_write');
+  assert.equal(fsWrite.calls[0].arguments.path, 'hello.ts');
+  assert.equal(fsWrite.calls[0].arguments.content, 'export const x = 1;');
+
+  const fsList = parseAgentToolCalls('<tool_call>{"name": "fs_list", "arguments": {}}</tool_call>');
+  assert.equal(fsList.calls.length, 1);
+  assert.equal(fsList.calls[0].name, 'workspace_list');
+
+  const jsSandbox = parseAgentToolCalls(
+    '<tool_call>{"name": "run_js_sandbox", "arguments": {"code": "let s=0; for(let i=1;i<=5;i++) s+=i; return s;"}}</tool_call>'
+  );
+  assert.equal(jsSandbox.calls.length, 1);
+  assert.equal(jsSandbox.calls[0].name, 'linux_exec');
+  assert.equal(typeof jsSandbox.calls[0].arguments.command, 'string');
+  assert.ok(String(jsSandbox.calls[0].arguments.command).startsWith('node -e '));
+
+  // 2. read_workspace_file with `args` and `workspace/` prefix
+  const readWs = parseAgentToolCalls(
+    '<tool_call>{"name": "read_workspace_file", "args": {"path": "workspace/src/App.tsx"}}</tool_call>'
+  );
+  assert.equal(readWs.calls.length, 1);
+  assert.equal(readWs.calls[0].name, 'workspace_read');
+  assert.equal(
+    resolveWorkspaceFilePath(String(readWs.calls[0].arguments.path), ['src/App.tsx', 'package.json']),
+    'src/App.tsx'
+  );
+
+  // 3. Gemma-4 native `<|tool_call>call:name{key:<|"|>val<|"|>}<tool_call|>`
+  const nativeCall =
+    'Let me check that file.\n<|tool_call>call:fs_read{path:<|"|>src/App.tsx<|"|>,startLine:12}<tool_call|>';
+  assert.equal(hasCompletedToolCallBlock(nativeCall), true);
+  const nativeParsed = parseAgentToolCalls(nativeCall);
+  assert.equal(nativeParsed.calls.length, 1);
+  assert.equal(nativeParsed.calls[0].name, 'workspace_read');
+  assert.equal(nativeParsed.calls[0].arguments.path, 'src/App.tsx');
+  assert.equal(nativeParsed.calls[0].arguments.startLine, 12);
+  assert.equal(nativeParsed.cleanText, 'Let me check that file.');
+
+  // 4. Streaming sanitizer hides native Gemma-4 <|tool_call> prefixes & active blocks cleanly
+  const streamSan = sanitizeAssistantToolStream(
+    'Checking now.\n<|tool_call>call:fs_read{path:<|"|>src/',
+    { isStreaming: true, allowTools: true }
+  );
+  assert.equal(streamSan.displayText, 'Checking now.');
+  assert.equal(streamSan.isToolCallActive, true);
+  assert.equal(streamSan.streamingToolName, 'workspace_read');
+});
+

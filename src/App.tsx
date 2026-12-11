@@ -93,6 +93,7 @@ import {
   loadThinkingBudgetSetting,
   resolveAdaptiveThinkingBudget,
   resolveEndpointMaxTokens,
+  resolveLocalKvCacheWindow,
   resolveLocalMaxNewTokens,
   resolveMandatoryToolPrefix,
   resolveRoundAllowedToolNames,
@@ -1873,26 +1874,44 @@ export default function App() {
     }
   }, []);
 
-  const handleImportConvertedUrl = useCallback(async (url: string) => {
-    setConvertError(null);
-    setIsConvertingModel(true);
-    setConvertProgress({
-      phase: 'downloading',
-      message: 'Connecting to Hugging Face CDN for pre-converted .uor-r4.bin…',
-      percent: 1,
-    });
-    try {
-      await GLOBAL_CONVERTED_MODEL_CLIENT.importFromUrl(url);
-      setHarnessTarget({ kind: 'converted-local' });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!/abort/i.test(msg)) {
-        setConvertError(msg);
+  const handleImportConvertedUrl = useCallback(
+    async (url: string, options?: { draftUrl?: string; draftFilename?: string }) => {
+      setConvertError(null);
+      setIsConvertingModel(true);
+      setConvertProgress({
+        phase: 'downloading',
+        message: 'Connecting to Hugging Face CDN for pre-converted .uor-r4.bin…',
+        percent: 1,
+      });
+      try {
+        await GLOBAL_CONVERTED_MODEL_CLIENT.importFromUrl(url);
+        if (options?.draftUrl) {
+          setConvertProgress({
+            phase: 'caching',
+            message: `Loading companion D11 speculative draft (${options.draftFilename ?? 'd11-draft.json'})…`,
+            percent: 96,
+          });
+          try {
+            await GLOBAL_CONVERTED_MODEL_CLIENT.loadDistilledDraftFromUrl(
+              options.draftUrl,
+              options.draftFilename
+            );
+          } catch {
+            // Non-fatal: model is loaded and fully functional even without the optional D11 draft table
+          }
+        }
+        setHarnessTarget({ kind: 'converted-local' });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (!/abort/i.test(msg)) {
+          setConvertError(msg);
+        }
+      } finally {
+        setIsConvertingModel(false);
       }
-    } finally {
-      setIsConvertingModel(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   const handleImportDistilledDraftFile = useCallback(async (file: File) => {
     setConvertError(null);
@@ -2303,7 +2322,13 @@ export default function App() {
         }
 
         if (call.name === 'workspace_replace') {
-          const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
+          const rawTargetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
+          const resolvedReplacePath =
+            resolveWorkspaceFilePath(
+              rawTargetPath,
+              workingFiles.map((f) => f.path)
+            ) ?? rawTargetPath;
+          const targetPath = resolvedReplacePath;
           const target = String(call.arguments.target ?? '');
           const replacement = String(call.arguments.replacement ?? '');
           const replaceAll = Boolean(call.arguments.replaceAll);
@@ -2365,7 +2390,11 @@ export default function App() {
         }
 
         if (call.name === 'workspace_write') {
-          const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
+          const rawWritePath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '').replace(/\\/g, '/');
+          const hasExactWriteMatch = workingFiles.some((f) => f.path === rawWritePath);
+          const targetPath = hasExactWriteMatch
+            ? rawWritePath
+            : rawWritePath.replace(/^(?:\.\/|workspace\/)+/i, '');
           const content = String(call.arguments.content ?? '');
           if (!targetPath) {
             return {
@@ -2420,7 +2449,12 @@ export default function App() {
         }
 
         if (call.name === 'workspace_delete') {
-          const targetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
+          const rawDelPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
+          const targetPath =
+            resolveWorkspaceFilePath(
+              rawDelPath,
+              workingFiles.map((f) => f.path)
+            ) ?? rawDelPath.replace(/^(?:\.\/|workspace\/)+/i, '');
           if (!targetPath) {
             return {
               log: {
@@ -3537,7 +3571,7 @@ export default function App() {
           // Match the WebGPU WGSL workgroup KV cap (3072) and the worker's 0.35 output reserve
           // so watermark compaction happens cleanly in one step BEFORE fitMessagesToCacheBudget
           // ever slides the window and invalidates the cached KV prefix.
-          const localCacheWindow = Math.min(8192, cfg.maxSeqLen || 4096);
+          const localCacheWindow = resolveLocalKvCacheWindow(cfg);
           const resolvedLocalMaxTokens = resolveLocalMaxNewTokens(
             maxOutputTokens,
             localCacheWindow
@@ -3986,8 +4020,14 @@ export default function App() {
             const canonicalAssistantToolTurn = resolvedRoundCalls
               .map((c) => `<tool_call>\n${JSON.stringify({ name: c.name, arguments: c.arguments })}\n</tool_call>`)
               .join('\n');
+            const rawMatchesCanonicalNames = resolvedRoundCalls.every((c) =>
+              rawText.includes(`"${c.name}"`)
+            );
             const assistantHistoryTurn =
-              !anyCallRedirected && parsed.calls.length > 0 && rawText.includes('<tool_call>')
+              !anyCallRedirected &&
+              parsed.calls.length > 0 &&
+              rawText.includes('<tool_call>') &&
+              rawMatchesCanonicalNames
                 ? rawText.trim()
                 : canonicalAssistantToolTurn;
             chatHistory.push({ role: 'assistant', content: assistantHistoryTurn });
@@ -4817,7 +4857,7 @@ export default function App() {
       onRevertAllFiles={handleRevertAllModifiedFiles}
       maxContextTokens={
         harnessTarget.kind === 'converted-local' && convertedStatus.config
-          ? Math.min(8192, convertedStatus.config.maxSeqLen || 4096)
+          ? resolveLocalKvCacheWindow(convertedStatus.config)
           : 4096
       }
     />

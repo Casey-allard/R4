@@ -16,6 +16,7 @@ import {
   createBlobSliceReader,
   deserializeUorR4Binary,
   deserializeUorR4BinaryStream,
+  resolveEffectiveMaxCacheLen,
   serializeUorR4BinaryChunks,
 } from './convertedUorR4Model';
 import {
@@ -367,10 +368,9 @@ function applyActiveDistilledDraftToModel(): void {
 }
 
 function resolveKvCacheLen(ckpt: ConvertedUorR4Checkpoint): number {
-  const modelCap = ckpt.config.maxSeqLen > 0 ? ckpt.config.maxSeqLen : 4096;
   // Tiled online FlashDecoding removes the old 3,072 workgroup shared-memory wall!
-  // Cap at 8,192 tokens so 1.5B–4B checkpoints stay crisp within browser FP16 KV VRAM budgets.
-  return Math.max(1024, Math.min(8192, modelCap));
+  // Unlocks Gemma-4 E4B (KV-shared across layers 24–41) to 4,096 tokens even when QAT exported maxSeqLen=1024.
+  return resolveEffectiveMaxCacheLen(ckpt.config);
 }
 
 function post(msg: Record<string, unknown>, transfer?: Transferable[]) {

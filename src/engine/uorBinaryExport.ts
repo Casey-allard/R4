@@ -210,6 +210,8 @@ export interface PrebuiltUorR4Model {
   readonly modelId: string;
   readonly filename: string;
   readonly url: string;
+  readonly draftUrl?: string;
+  readonly draftFilename?: string;
   readonly sizeBytes: number;
   readonly sizeLabel: string;
   readonly precisionLabel: string;
@@ -218,6 +220,23 @@ export interface PrebuiltUorR4Model {
 }
 
 export const PREBUILT_UOR_R4_MODELS: readonly PrebuiltUorR4Model[] = [
+  {
+    id: 'caseyallard-gemma4-e4b-uor-r4-kl',
+    label: 'Gemma-4 E4B-IT (KL Recovery · Pre-Converted)',
+    repoId: 'caseyallard/gemma-4-E4B-it-uor-r4-kl',
+    modelId: 'google/gemma-4-E4B-it-uor-r4-kl-step800',
+    filename: 'gemma4-e4b-uor-r4-kl-recovery.uor-r4.bin',
+    url: 'https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/resolve/main/gemma4-e4b-uor-r4-kl-recovery.uor-r4.bin',
+    draftUrl:
+      'https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/resolve/main/gemma4-e4b-kl-d11-draft.json',
+    draftFilename: 'gemma4-e4b-kl-d11-draft.json',
+    sizeBytes: 2_818_639_632,
+    sizeLabel: '2.69 GB',
+    precisionLabel: '1-Plane 1.58-bit Z/256Z + Tsallis-16',
+    description:
+      'Flagship Gemma-4 E4B QAT + KL recovery checkpoint (CPU-offloaded PLE, <2 GB active GPU VRAM) — auto-loads the 7,772-transition D11 speculative draft table.',
+    recommended: true,
+  },
   {
     id: 'caseyallard-qwen25-15b-uor-r4',
     label: 'Qwen2.5-1.5B-Instruct (Pre-Converted)',
@@ -230,7 +249,6 @@ export const PREBUILT_UOR_R4_MODELS: readonly PrebuiltUorR4Model[] = [
     precisionLabel: '3-Plane Z/256Z (4-bit)',
     description:
       'Direct download from public Hugging Face repo — skips the 3 GB SafeTensors conversion and streams straight into offline browser storage + WebGPU/WASM.',
-    recommended: true,
   },
 ];
 
@@ -309,6 +327,46 @@ export function normalizeAndValidateHfBinaryUrl(rawInput: string): string {
   }
 
   return `https://${normalizedHost}${pathname}`;
+}
+
+/**
+ * Validates and normalizes a public Hugging Face companion D11 draft `.json` URL.
+ */
+export function normalizeAndValidateHfDraftUrl(rawInput: string): string {
+  const trimmed = rawInput.trim();
+  if (!trimmed) {
+    throw new Error('Enter a public Hugging Face D11 draft .json URL.');
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Invalid Hugging Face draft URL format.');
+  }
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only HTTPS Hugging Face draft URLs are permitted.');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('Draft URLs with embedded credentials are not allowed.');
+  }
+  if (!ALLOWED_HF_HOSTS.has(parsed.hostname.toLowerCase())) {
+    throw new Error('Only public huggingface.co / hf.co draft URLs are permitted.');
+  }
+  let pathname = parsed.pathname;
+  if (pathname.includes('..') || pathname.includes('\\')) {
+    throw new Error('Invalid path in Hugging Face draft URL.');
+  }
+  pathname = pathname.replace(
+    /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/blob\/([^/]+)\/(.+)$/,
+    '/$1/$2/resolve/$3/$4'
+  );
+  const resolveMatch = pathname.match(
+    /^\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/resolve\/([^/]+)\/(.+)$/
+  );
+  if (!resolveMatch || !/\.json$/i.test(resolveMatch[4])) {
+    throw new Error('Draft URL must point to a .json file via /resolve/<branch>/<file>.json.');
+  }
+  return `https://huggingface.co${pathname}`;
 }
 
 export interface StreamRemoteUorR4Options {

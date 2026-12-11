@@ -835,6 +835,22 @@ function perHeadRmsNorm(
   }
 }
 
+/**
+ * Resolves the effective browser KV cache length for a `.uor-r4` checkpoint.
+ * Gemma-4 E4B checkpoints exported from 1,024-token QAT runs natively support 128K context via
+ * global proportional RoPE (theta = 1,000,000) and share KV across layers 24–41, so unlocking
+ * them to 4,096 tokens uses only ~140 MB FP16 KV VRAM while 4×-ing prompt & reply capacity.
+ */
+export function resolveEffectiveMaxCacheLen(
+  config: Pick<ConvertedModelConfig, 'architecture' | 'maxSeqLen'>
+): number {
+  const rawMax = config.maxSeqLen > 0 ? config.maxSeqLen : 4096;
+  if (config.architecture === 'gemma4' && rawMax >= 512) {
+    return Math.max(4096, Math.min(8192, rawMax));
+  }
+  return Math.max(1024, Math.min(8192, rawMax));
+}
+
 export class ConvertedUorR4Model {
   readonly checkpoint: ConvertedUorR4Checkpoint;
   readonly config: ConvertedModelConfig;
@@ -911,7 +927,11 @@ export class ConvertedUorR4Model {
     this.checkpoint = checkpoint;
     this.config = checkpoint.config;
     this.tokenizer = new ByteLevelBpeTokenizer(checkpoint.tokenizerJson);
-    this.maxCacheLen = Math.min(maxCacheLen, checkpoint.config.maxSeqLen);
+    const effectiveModelSeqLen =
+      checkpoint.config.architecture === 'gemma4' && checkpoint.config.maxSeqLen >= 512
+        ? Math.max(4096, checkpoint.config.maxSeqLen)
+        : checkpoint.config.maxSeqLen;
+    this.maxCacheLen = Math.min(maxCacheLen, effectiveModelSeqLen);
     this.backend = 'js-popcnt';
 
     const {

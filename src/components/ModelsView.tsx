@@ -53,7 +53,10 @@ interface ModelsViewProps {
   onAbortConvert: () => void;
   onExportBinary: () => void;
   onImportBinaryFile: (file: File) => void;
-  onImportBinaryUrl: (url: string) => void;
+  onImportBinaryUrl: (
+    url: string,
+    options?: { draftUrl?: string; draftFilename?: string }
+  ) => void;
   onImportD11DraftFile: (file: File) => void;
   onClearD11Draft: () => void;
   onClearCache: () => void;
@@ -326,9 +329,14 @@ export function ModelsView({
                     ) : (
                       <button
                         type="button"
-                        data-testid="download-prebuilt-uor-btn"
+                        data-testid={`download-prebuilt-${model.id}`}
                         disabled={isConverting}
-                        onClick={() => onImportBinaryUrl(model.url)}
+                        onClick={() =>
+                          onImportBinaryUrl(model.url, {
+                            draftUrl: model.draftUrl,
+                            draftFilename: model.draftFilename,
+                          })
+                        }
                         className="flex items-center gap-1.5 rounded-md bg-[#4F8BFF] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] disabled:opacity-50 whitespace-nowrap"
                       >
                         <CloudDownload className="h-3.5 w-3.5" />

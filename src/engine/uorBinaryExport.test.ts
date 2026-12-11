@@ -12,6 +12,7 @@ import {
   buildVerifiedExportBlobFromCheckpoint,
   getIndexedDbChunkKey,
   normalizeAndValidateHfBinaryUrl,
+  normalizeAndValidateHfDraftUrl,
   PREBUILT_UOR_R4_MODELS,
   streamRemoteUorR4ToChunkSink,
   UOR4_MAGIC_LE,
@@ -171,16 +172,30 @@ test('buildVerifiedExportBlobFromCheckpoint emits valid multi-chunk UOR4 Blob wi
   assert.deepEqual(bytes, expected);
 });
 
-test('normalizeAndValidateHfBinaryUrl accepts public Hugging Face URLs & shorthand while blocking unsafe hosts', () => {
-  const hosted = PREBUILT_UOR_R4_MODELS[0];
-  assert.equal(normalizeAndValidateHfBinaryUrl(hosted.url), hosted.url);
+test('normalizeAndValidateHfBinaryUrl and normalizeAndValidateHfDraftUrl accept hosted Gemma-4 & Qwen presets while blocking unsafe hosts', () => {
+  const gemma = PREBUILT_UOR_R4_MODELS.find((m) => m.id === 'caseyallard-gemma4-e4b-uor-r4-kl');
+  const qwen = PREBUILT_UOR_R4_MODELS.find((m) => m.id === 'caseyallard-qwen25-15b-uor-r4');
+  assert.ok(gemma, 'Expected Gemma-4 E4B KL hosted preset');
+  assert.ok(qwen, 'Expected Qwen2.5-1.5B hosted preset');
+  assert.equal(normalizeAndValidateHfBinaryUrl(gemma.url), gemma.url);
+  assert.equal(normalizeAndValidateHfBinaryUrl(qwen.url), qwen.url);
+  assert.equal(gemma.modelId, 'google/gemma-4-E4B-it-uor-r4-kl-step800');
+  assert.equal(gemma.sizeBytes, 2_818_639_632);
+  assert.ok(gemma.draftUrl);
+  assert.equal(normalizeAndValidateHfDraftUrl(gemma.draftUrl), gemma.draftUrl);
 
   // Auto-converts /blob/ page URLs to /resolve/ download URLs
   assert.equal(
     normalizeAndValidateHfBinaryUrl(
       'https://huggingface.co/caseyallard/Qwen2.5-1.5B-Instruct-uor-r4/blob/main/Qwen_Qwen2.5-1.5B-Instruct.uor-r4.bin'
     ),
-    hosted.url
+    qwen.url
+  );
+  assert.equal(
+    normalizeAndValidateHfDraftUrl(
+      'https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/blob/main/gemma4-e4b-kl-d11-draft.json'
+    ),
+    gemma.draftUrl
   );
 
   // Accepts hf.co shorthand and owner/repo/file shorthand
@@ -188,10 +203,10 @@ test('normalizeAndValidateHfBinaryUrl accepts public Hugging Face URLs & shortha
     normalizeAndValidateHfBinaryUrl(
       'caseyallard/Qwen2.5-1.5B-Instruct-uor-r4/Qwen_Qwen2.5-1.5B-Instruct.uor-r4.bin'
     ),
-    hosted.url
+    qwen.url
   );
 
-  // Rejects non-HuggingFace hosts, HTTP, credentials, traversal, and non-binary extensions
+  // Rejects non-HuggingFace hosts, HTTP, credentials, traversal, and non-binary/non-json extensions
   assert.throws(
     () => normalizeAndValidateHfBinaryUrl('https://evil.example.com/a/b/resolve/main/m.uor-r4.bin'),
     /huggingface\.co/i
@@ -216,6 +231,17 @@ test('normalizeAndValidateHfBinaryUrl accepts public Hugging Face URLs & shortha
         'https://huggingface.co/caseyallard/repo/resolve/main/README.md'
       ),
     /checkpoint file/i
+  );
+  assert.throws(
+    () => normalizeAndValidateHfDraftUrl('https://evil.example.com/a/b/resolve/main/draft.json'),
+    /huggingface\.co/i
+  );
+  assert.throws(
+    () =>
+      normalizeAndValidateHfDraftUrl(
+        'https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/resolve/main/README.md'
+      ),
+    /\.json/i
   );
 });
 
