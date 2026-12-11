@@ -138,20 +138,36 @@ def chunked_lm_head_loss(
     grad_accum: int = 1,
     chunk_tokens: int = 128,
     amp_enabled: bool = False,
+    teacher_topk_ids: Optional[torch.Tensor] = None,
+    teacher_topk_logits: Optional[torch.Tensor] = None,
+    kl_alpha: float = 0.0,
+    kl_temp: float = 2.0,
 ) -> float:
     """
-    Memory-safe exact lm_head + softcap + cross-entropy forward & backward:
+    Memory-safe exact lm_head + softcap + (CE or Top-K KL + CE) forward & backward:
       1. Quantizes `lm_head` weight ONCE in 16k-row chunks under `torch.no_grad()` (~0.35 GB temp).
-      2. Computes logits + softcap + CE in `chunk_tokens`-sized slices (~0.2 GB instead of ~3.2 GB).
-      3. Frees temporary quantized `lm_head` weight BEFORE backpropagating through the 42-layer backbone.
-      4. Bit-exact loss and exact STE gradients for both `--freeze-embed` ON and OFF (including tied weights).
-    Returns the unscaled mean cross-entropy loss (float) for logging.
+      2. Computes logits + softcap + CE/KL in `chunk_tokens`-sized slices (~0.2 GB instead of ~3.2 GB).
+      3. When `teacher_topk_ids` & `teacher_topk_logits` are provided with `kl_alpha > 0`,
+         computes full-vocab normalized student log-softmax against teacher top-k distribution at
+         temperature `kl_temp` (scaled by `T^2`) blended as `kl_alpha * KL + (1 - kl_alpha) * CE`.
+      4. Frees temporary quantized `lm_head` weight BEFORE backpropagating through the 42-layer backbone.
+      5. Bit-exact loss and exact STE gradients for both `--freeze-embed` ON and OFF (including tied weights).
+    Returns the unscaled mean loss (float) for logging.
     """
     h_flat = hidden.reshape(-1, hidden.size(-1))
     t_flat = targets.reshape(-1)
     total_tokens = int(h_flat.size(0))
     valid_tokens = int((t_flat != -100).sum().item())
     denom = float(max(1, valid_tokens) * max(1, grad_accum))
+
+    has_kl = (
+        teacher_topk_ids is not None
+        and teacher_topk_logits is not None
+        and kl_alpha > 0.0
+    )
+    tk_ids_flat = teacher_topk_ids.reshape(total_tokens, -1) if has_kl else None
+    tk_logits_flat = teacher_topk_logits.reshape(total_tokens, -1) if has_kl else None
+    temp = float(max(kl_temp, 1e-3))
 
     is_ternary = isinstance(lm_head_module, TernaryLinearQAT)
     w_raw = lm_head_module.weight
@@ -181,14 +197,28 @@ def chunked_lm_head_loss(
             logits_c = F.linear(h_in, w_for_linear, bias)
             if final_softcap > 0.0:
                 logits_c = final_softcap * torch.tanh(logits_c / final_softcap)
-            loss_sum_c = F.cross_entropy(
-                logits_c.float(), t_c, ignore_index=-100, reduction="sum"
+            logits_c_f = logits_c.float()
+            ce_sum_c = F.cross_entropy(
+                logits_c_f, t_c, ignore_index=-100, reduction="sum"
             )
+            if has_kl and tk_ids_flat is not None and tk_logits_flat is not None:
+                tk_ids_c = tk_ids_flat[start:end].long()
+                tk_logits_c = tk_logits_flat[start:end].float()
+                s_log_probs_k = F.log_softmax(logits_c_f / temp, dim=-1).gather(-1, tk_ids_c)
+                t_log_probs_k = F.log_softmax(tk_logits_c / temp, dim=-1)
+                t_probs_k = t_log_probs_k.exp()
+                kl_per_tok = (t_probs_k * (t_log_probs_k - s_log_probs_k)).sum(dim=-1) * (temp * temp)
+                valid_c = (t_c != -100).float()
+                kl_sum_c = (kl_per_tok * valid_c).sum()
+                loss_sum_c = kl_alpha * kl_sum_c + (1.0 - kl_alpha) * ce_sum_c
+                del tk_ids_c, tk_logits_c, s_log_probs_k, t_log_probs_k, t_probs_k, kl_per_tok, valid_c, kl_sum_c
+            else:
+                loss_sum_c = ce_sum_c
             loss_scaled_c = loss_sum_c / denom
         loss_scaled_c.backward()
         h_grad_flat[start:end] = h_c.grad
         total_loss_sum += float(loss_sum_c.detach().item())
-        del logits_c, loss_sum_c, loss_scaled_c, h_c
+        del logits_c, logits_c_f, ce_sum_c, loss_sum_c, loss_scaled_c, h_c
 
     if need_w_grad and w_for_linear.grad is not None:
         if w_raw.grad is None:
@@ -301,6 +331,28 @@ class CpuOffloadedFrozenPLE(nn.Module):
                 end = min(start + chunk, w_cpu.shape[0])
                 w_cpu[start:end] = _quantize_z256_nograd(w_cpu[start:end], num_planes=num_planes, chunk_rows=chunk)
             self.weight_cpu = w_cpu
+
+    def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
+        dev = input_ids.device
+        ids_cpu = input_ids.detach().to("cpu")
+        out = F.embedding(ids_cpu, self.weight_cpu, self.padding_idx)
+        return (out * self.embed_scale).to(dev, non_blocking=True)
+
+
+class CpuOffloadedFloatPLE(nn.Module):
+    """
+    Keeps the unquantized BF16 teacher `embed_tokens_per_layer` (2.82B params) in CPU RAM
+    during `--cache-teacher-logits` so the full FP16/BF16 Gemma-4 teacher fits easily on a 24 GB 4090.
+    """
+    def __init__(self, orig: nn.Embedding):
+        super().__init__()
+        self.num_embeddings = orig.num_embeddings
+        self.embedding_dim = orig.embedding_dim
+        self.padding_idx = orig.padding_idx
+        self.embed_scale = _as_float_scalar(getattr(orig, "embed_scale", None), 1.0)
+        with torch.no_grad():
+            src = orig.weight.detach()
+            self.weight_cpu = src if (src.device.type == "cpu" and src.dtype == torch.bfloat16) else src.to("cpu", dtype=torch.bfloat16)
 
     def forward(self, input_ids: torch.Tensor) -> torch.Tensor:
         dev = input_ids.device
@@ -805,6 +857,248 @@ class ResumableCorpusStreamer:
             self.file_idx = (self.file_idx + 1) % len(self.files)
             if self.file_idx == 0:
                 self.epoch += 1
+
+
+# ---------------------------------------------------------------------------
+# 4b. Pre-Cached FP16 Teacher Top-K Logits (Zero Dual-Model VRAM Overhead!)
+# ---------------------------------------------------------------------------
+
+@torch.no_grad()
+def compute_chunked_teacher_topk(
+    hidden: torch.Tensor,
+    lm_head_module: nn.Module,
+    top_k: int = 64,
+    final_softcap: float = 30.0,
+    chunk_tokens: int = 128,
+    amp_enabled: bool = False,
+) -> Tuple[torch.Tensor, torch.Tensor]:
+    """
+    Computes exact FP16/BF16 teacher top-k token IDs (int32) and post-softcap logits (float16)
+    in `chunk_tokens` slices so peak VRAM stays tiny (~70 MB) on a 24 GB GPU.
+    """
+    bsz, seq_len, h_dim = hidden.shape
+    h_flat = hidden.reshape(-1, h_dim)
+    total_tokens = int(h_flat.size(0))
+    w = lm_head_module.weight
+    bias = getattr(lm_head_module, "bias", None)
+    k = min(int(top_k), int(w.shape[0]))
+
+    out_ids = torch.empty((total_tokens, k), dtype=torch.int32, device="cpu")
+    out_logits = torch.empty((total_tokens, k), dtype=torch.float16, device="cpu")
+
+    for start in range(0, total_tokens, chunk_tokens):
+        end = min(start + chunk_tokens, total_tokens)
+        h_c = h_flat[start:end]
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_enabled):
+            logits_c = F.linear(h_c, w, bias)
+            if final_softcap > 0.0:
+                logits_c = final_softcap * torch.tanh(logits_c / final_softcap)
+        vals, idx = torch.topk(logits_c.float(), k=k, dim=-1, largest=True, sorted=True)
+        out_ids[start:end] = idx.to(device="cpu", dtype=torch.int32)
+        out_logits[start:end] = vals.to(device="cpu", dtype=torch.float16)
+        del logits_c, vals, idx
+
+    return out_ids.view(bsz, seq_len, k), out_logits.view(bsz, seq_len, k)
+
+
+def cache_teacher_topk_logits(
+    model_name: str,
+    data_dir: str,
+    cache_dir: str,
+    seq_len: int,
+    num_blocks: int,
+    top_k: int = 64,
+    shard_size: int = 256,
+    tool_mix_ratio: float = 0.05,
+    chunk_tokens: int = 128,
+    seed: int = 42,
+    cpu_offload_ple: bool = True,
+) -> None:
+    """
+    Runs the unquantized FP16/BF16 Gemma-4 teacher (standard SDPA Softmax, 0 ternary STE)
+    one sequence at a time and writes sharded `(tokens, topk_ids, topk_logits)` `.pt` files
+    to `cache_dir` so teacher and student never occupy RTX 4090 VRAM simultaneously.
+    """
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    out_root = Path(cache_dir)
+    out_root.mkdir(parents=True, exist_ok=True)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    amp_on = device.type == "cuda"
+
+    print(
+        f"[kl-cache] Loading FP16/BF16 teacher {model_name} (attn_implementation=sdpa) "
+        f"-> caching {num_blocks} blocks (seq_len={seq_len}, top_k={top_k}, shard_size={shard_size})..."
+    )
+    tokenizer = AutoTokenizer.from_pretrained(model_name)
+    model = AutoModelForCausalLM.from_pretrained(
+        model_name,
+        torch_dtype=torch.bfloat16,
+        attn_implementation="sdpa",
+        low_cpu_mem_usage=True,
+    )
+    text_model, lm_head, text_cfg = get_text_backbone_and_head(model)
+    if cpu_offload_ple and hasattr(text_model, "embed_tokens_per_layer") and isinstance(
+        text_model.embed_tokens_per_layer, nn.Embedding
+    ):
+        text_model.embed_tokens_per_layer = CpuOffloadedFloatPLE(text_model.embed_tokens_per_layer)
+        print("[kl-cache] Offloaded unquantized BF16 teacher PLE to CPU RAM.")
+
+    if hasattr(model, "config"):
+        model.config.use_cache = False
+    if hasattr(text_cfg, "use_cache"):
+        text_cfg.use_cache = False
+
+    text_model.eval()
+    lm_head.eval()
+    text_model.to(device)
+    lm_head.to(device)
+
+    vram_gb = torch.cuda.memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
+    print(f"[kl-cache] Teacher ready on {device} | VRAM={vram_gb:.2f} GB")
+
+    final_softcap = float(_safe_cfg_attr(text_cfg, "final_logit_softcapping", 30.0) or 0.0)
+    streamer = ResumableCorpusStreamer(
+        data_dir=data_dir,
+        tokenizer=tokenizer,
+        seq_len=seq_len,
+        tool_mix_ratio=tool_mix_ratio,
+        seed=seed,
+    )
+    block_iter = streamer.iter_token_blocks()
+
+    num_shards = (num_blocks + shard_size - 1) // shard_size
+    shard_files: List[str] = []
+    t0 = time.time()
+    blocks_written = 0
+
+    for shard_idx in range(num_shards):
+        take = min(shard_size, num_blocks - shard_idx * shard_size)
+        shard_name = f"shard_{shard_idx:05d}.pt"
+        shard_path = out_root / shard_name
+
+        # Advance corpus deterministically even when skipping already-completed shards on resume
+        raw_blocks = [next(block_iter) for _ in range(take)]
+        if shard_path.exists():
+            shard_files.append(shard_name)
+            blocks_written += take
+            print(f"[kl-cache] Skipping existing {shard_name} ({blocks_written}/{num_blocks} blocks)")
+            continue
+
+        tok_buf = torch.empty((take, seq_len + 1), dtype=torch.int32)
+        ids_buf = torch.empty((take, seq_len, top_k), dtype=torch.int32)
+        log_buf = torch.empty((take, seq_len, top_k), dtype=torch.float16)
+
+        with torch.no_grad():
+            for i, blk in enumerate(raw_blocks):
+                tok_buf[i] = torch.tensor(blk, dtype=torch.int32)
+                inp = torch.tensor([blk[:-1]], dtype=torch.long, device=device)
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=amp_on):
+                    outputs = text_model(input_ids=inp, use_cache=False)
+                    hidden = outputs.last_hidden_state
+                tk_ids, tk_logits = compute_chunked_teacher_topk(
+                    hidden=hidden,
+                    lm_head_module=lm_head,
+                    top_k=top_k,
+                    final_softcap=final_softcap,
+                    chunk_tokens=chunk_tokens,
+                    amp_enabled=amp_on,
+                )
+                ids_buf[i] = tk_ids[0]
+                log_buf[i] = tk_logits[0]
+                del outputs, hidden, inp, tk_ids, tk_logits
+
+        tmp_path = out_root / f"{shard_name}.tmp"
+        torch.save(
+            {
+                "tokens": tok_buf,
+                "topk_ids": ids_buf,
+                "topk_logits": log_buf,
+            },
+            tmp_path,
+        )
+        os.replace(tmp_path, shard_path)
+        shard_files.append(shard_name)
+        blocks_written += take
+        dt = max(time.time() - t0, 1e-3)
+        print(
+            f"[kl-cache] Saved {shard_name} ({blocks_written}/{num_blocks} blocks | "
+            f"{blocks_written * seq_len / dt:,.0f} tok/s | {shard_path.stat().st_size / (1024 * 1024):.1f} MB)"
+        )
+
+    total_mb = sum((out_root / sf).stat().st_size for sf in shard_files) / (1024 * 1024)
+    manifest = {
+        "format": "uor-r4-teacher-topk-v1",
+        "teacher_model": model_name,
+        "seq_len": seq_len,
+        "top_k": top_k,
+        "final_softcap": final_softcap,
+        "num_blocks": blocks_written,
+        "shard_size": shard_size,
+        "shards": shard_files,
+    }
+    (out_root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    print(
+        f"[kl-cache] DONE -> {out_root} ({blocks_written} blocks across {len(shard_files)} shards, "
+        f"{total_mb:.1f} MB total, {time.time() - t0:.1f}s)"
+    )
+
+
+class CachedTeacherLogitStreamer:
+    """Streams `(tokens, topk_ids, topk_logits)` tuples from pre-cached teacher shards with resume support."""
+    def __init__(
+        self,
+        cache_dir: str,
+        seed: int = 42,
+        start_shard_idx: int = 0,
+        start_item_idx: int = 0,
+    ):
+        self.root = Path(cache_dir)
+        manifest_path = self.root / "manifest.json"
+        if manifest_path.exists():
+            self.manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.shards = [self.root / s for s in self.manifest.get("shards", [])]
+        else:
+            self.manifest = {}
+            self.shards = sorted(self.root.glob("shard_*.pt"))
+        if not self.shards:
+            raise FileNotFoundError(f"No teacher cache shards found under {cache_dir}")
+        self.seed = seed
+        self.file_idx = start_shard_idx % len(self.shards)
+        self.record_idx = start_item_idx
+        self.epoch = 0
+
+    def iter_kl_blocks(self) -> Iterator[Tuple[torch.Tensor, torch.Tensor, torch.Tensor]]:
+        while True:
+            shard_order = list(range(len(self.shards)))
+            if self.epoch > 0:
+                random.Random(self.seed + self.epoch).shuffle(shard_order)
+
+            start_pos = self.file_idx if self.epoch == 0 else 0
+            for pos in range(start_pos, len(shard_order)):
+                self.file_idx = pos
+                shard_path = self.shards[shard_order[pos]]
+                data = torch.load(shard_path, map_location="cpu", weights_only=True)
+                tokens = data["tokens"]
+                topk_ids = data["topk_ids"]
+                topk_logits = data["topk_logits"]
+                n = int(tokens.shape[0])
+
+                item_order = list(range(n))
+                if self.epoch > 0:
+                    random.Random(self.seed + self.epoch * 9973 + pos).shuffle(item_order)
+
+                skip = self.record_idx
+                for i in range(skip, n):
+                    self.record_idx = i + 1
+                    idx = item_order[i]
+                    yield tokens[idx], topk_ids[idx], topk_logits[idx]
+
+                self.record_idx = 0
+                del data, tokens, topk_ids, topk_logits
+
+            self.file_idx = 0
+            self.epoch += 1
 
 
 # ---------------------------------------------------------------------------
@@ -1390,6 +1684,64 @@ def run_smoke_test(out_path: str, num_planes: int = 1) -> None:
             assert (h_chk.grad - g_h_ref).abs().max().item() < 1e-4, "Chunked hidden grad mismatch"
             if not freeze_test:
                 assert (lm_head_qat.weight.grad - g_w_ref).abs().max().item() < 1e-4, "Chunked lm_head weight grad mismatch"
+
+    # Verify exact mathematical equivalence of chunked Top-K KL + CE distillation vs naive full-vocab KL
+    qat_state.alpha = 1.0
+    lm_head_qat.weight.requires_grad_(True)
+    h_kl_ref = torch.randn(2, 15, cfg.hidden_size, device=device, requires_grad=True)
+    h_kl_chk = h_kl_ref.detach().clone().requires_grad_(True)
+    tgt_kl = torch.randint(0, cfg.vocab_size, (2, 15), device=device)
+    tgt_kl[0, -1] = -100  # also test ignore_index masking in KL
+    teacher_logits_full = 30.0 * torch.tanh(torch.randn(2, 15, cfg.vocab_size, device=device) / 30.0)
+    tk_vals, tk_ids = torch.topk(teacher_logits_full, k=16, dim=-1)
+    kl_alpha_test, kl_temp_test = 0.7, 2.0
+
+    lm_head_qat.weight.grad = None
+    s_logits_ref = 30.0 * torch.tanh(lm_head_qat(h_kl_ref) / 30.0).float()
+    ce_ref = F.cross_entropy(s_logits_ref.reshape(-1, cfg.vocab_size), tgt_kl.reshape(-1), ignore_index=-100, reduction="sum")
+    s_lp_k = F.log_softmax(s_logits_ref / kl_temp_test, dim=-1).gather(-1, tk_ids)
+    t_lp_k = F.log_softmax(tk_vals.float() / kl_temp_test, dim=-1)
+    valid_mask = (tgt_kl != -100).float()
+    kl_ref = ((t_lp_k.exp() * (t_lp_k - s_lp_k)).sum(dim=-1) * (kl_temp_test ** 2) * valid_mask).sum()
+    denom_ref = float(valid_mask.sum().item())
+    tot_ref = (kl_alpha_test * kl_ref + (1.0 - kl_alpha_test) * ce_ref) / denom_ref
+    (tot_ref / 4.0).backward()
+    g_h_kl_ref = h_kl_ref.grad.detach().clone()
+    g_w_kl_ref = lm_head_qat.weight.grad.detach().clone()
+
+    lm_head_qat.weight.grad = None
+    loss_kl_chk = chunked_lm_head_loss(
+        h_kl_chk,
+        tgt_kl,
+        lm_head_qat,
+        final_softcap=30.0,
+        grad_accum=4,
+        chunk_tokens=7,
+        amp_enabled=False,
+        teacher_topk_ids=tk_ids.to(torch.int32),
+        teacher_topk_logits=tk_vals.to(torch.float32),
+        kl_alpha=kl_alpha_test,
+        kl_temp=kl_temp_test,
+    )
+    assert abs(loss_kl_chk - float(tot_ref.item())) < 1e-4, f"Chunked KL loss mismatch: {loss_kl_chk} vs {tot_ref.item()}"
+    assert (h_kl_chk.grad - g_h_kl_ref).abs().max().item() < 1e-4, "Chunked KL hidden grad mismatch"
+    assert (lm_head_qat.weight.grad - g_w_kl_ref).abs().max().item() < 1e-4, "Chunked KL lm_head weight grad mismatch"
+
+    # Verify chunked teacher top-k extractor & CachedTeacherLogitStreamer roundtrip
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tk_ids_ext, tk_log_ext = compute_chunked_teacher_topk(
+            h_kl_ref.detach(), lm_head_qat, top_k=16, final_softcap=30.0, chunk_tokens=7, amp_enabled=False
+        )
+        assert tk_ids_ext.shape == (2, 15, 16) and tk_ids_ext.dtype == torch.int32
+        assert tk_log_ext.shape == (2, 15, 16) and tk_log_ext.dtype == torch.float16
+        tok_dummy = torch.randint(0, cfg.vocab_size, (2, 16), dtype=torch.int32)
+        torch.save({"tokens": tok_dummy, "topk_ids": tk_ids_ext, "topk_logits": tk_log_ext}, Path(tmpdir) / "shard_00000.pt")
+        (Path(tmpdir) / "manifest.json").write_text(json.dumps({"shards": ["shard_00000.pt"]}), encoding="utf-8")
+        kl_stream = CachedTeacherLogitStreamer(tmpdir, seed=42)
+        t0_tok, t0_ids, t0_log = next(kl_stream.iter_kl_blocks())
+        assert torch.equal(t0_tok, tok_dummy[0]) and torch.equal(t0_ids, tk_ids_ext[0]) and torch.equal(t0_log, tk_log_ext[0])
+    print("[smoke-test] Chunked Top-K KL + CE equivalence & cache roundtrip PASSED.")
     lm_head_qat.weight.requires_grad_(True)
     qat_state.alpha = 1.0
     # Verify chunked vs unchunked packer produce bit-identical bytes
@@ -1556,25 +1908,68 @@ def main() -> None:
     ap.add_argument("--alpha-warmup", type=int, default=500, help="Steps to ramp STE quantization strength 0 -> 1")
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--min-lr", type=float, default=1e-5)
+    ap.add_argument("--lr-warmup", type=int, default=0, help="Linear LR warmup steps (0.1*lr -> lr) before cosine decay")
     ap.add_argument("--weight-decay", type=float, default=0.01)
     ap.add_argument("--max-grad-norm", type=float, default=0.2)
     ap.add_argument("--tool-mix", type=float, default=0.05, help="Fraction of Studio <tool_call> Gemma-4 turns")
+    ap.add_argument("--seed", type=int, default=42, help="Random seed for corpus/cache ordering")
     ap.add_argument("--quantize-acts", action="store_true", help="Enable 6-bit per-block activation STE during QAT")
     ap.add_argument("--freeze-embed", action="store_true", help="Freeze embed_tokens to save ~2.7 GB VRAM on 24 GB GPUs")
-    ap.add_argument("--ce-chunk-tokens", type=int, default=128, help="Token chunk size for memory-safe lm_head + CE loss")
+    ap.add_argument("--ce-chunk-tokens", type=int, default=128, help="Token chunk size for memory-safe lm_head + CE/KL loss")
     ap.add_argument("--no-paged-optim", action="store_true", help="Disable bitsandbytes PagedAdamW8bit unified-memory paging")
     ap.add_argument("--no-cpu-ple", action="store_true", help="Keep PLE table on GPU (requires >32 GB VRAM)")
     ap.add_argument("--no-tsallis", action="store_true", help="Keep standard Softmax during QAT (not recommended)")
     ap.add_argument("--save-every", type=int, default=1000)
     ap.add_argument("--log-every", type=int, default=10)
-    ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--resume", action="store_true", help="Resume weights, optimizer, step, and cursor from --checkpoint-dir/train_state.pt")
+    ap.add_argument(
+        "--resume-weights-only",
+        type=str,
+        default="",
+        help="Load ONLY text_model weights from a saved train_state.pt into a fresh optimizer at step 0 (ideal for KL recovery pass)",
+    )
+    ap.add_argument(
+        "--cache-teacher-logits",
+        type=str,
+        default="",
+        help="Pre-cache FP16/BF16 teacher top-k logits to this directory (runs teacher only, then exits)",
+    )
+    ap.add_argument("--cache-num-blocks", type=int, default=4096, help="Number of seq_len+1 blocks to cache for KL distillation")
+    ap.add_argument("--cache-shard-size", type=int, default=256, help="Blocks per teacher cache shard (.pt)")
+    ap.add_argument(
+        "--kl-cache-dir",
+        type=str,
+        default="",
+        help="Train student with Top-K KL + CE distillation from pre-cached teacher shards in this directory",
+    )
+    ap.add_argument("--kl-topk", type=int, default=64, help="Top-K teacher logits cached per token position")
+    ap.add_argument("--kl-alpha", type=float, default=0.7, help="KL distillation weight (1 - kl_alpha goes to CE anchor)")
+    ap.add_argument("--kl-temp", type=float, default=2.0, help="Distillation temperature T (KL scaled by T^2)")
     ap.add_argument("--export-only", action="store_true", help="Zero-shot export directly to UOR4 v3 without QAT")
     ap.add_argument("--export-d11-draft", type=str, default="", help="Optional JSON path to export distilled Option 3 D11 speculative draft table")
-    ap.add_argument("--smoke-test", action="store_true", help="Run 10-second synthetic 2-layer Gemma-4 self-test")
+    ap.add_argument("--smoke-test", action="store_true", help="Run 10-second synthetic 3-layer Gemma-4 self-test (incl. KL)")
     args = ap.parse_args()
 
     if args.smoke_test:
         run_smoke_test(out_path=args.out if args.out != "gemma4-e4b-uor-r4.uor-r4.bin" else "smoke_gemma4_v3.uor-r4.bin", num_planes=args.planes)
+        return
+
+    if args.cache_teacher_logits:
+        if not args.data_dir:
+            raise SystemExit("ERROR: --data-dir is required with --cache-teacher-logits.")
+        cache_teacher_topk_logits(
+            model_name=args.model,
+            data_dir=args.data_dir,
+            cache_dir=args.cache_teacher_logits,
+            seq_len=args.seq_len,
+            num_blocks=args.cache_num_blocks,
+            top_k=args.kl_topk,
+            shard_size=args.cache_shard_size,
+            tool_mix_ratio=args.tool_mix,
+            chunk_tokens=args.ce_chunk_tokens,
+            seed=args.seed,
+            cpu_offload_ple=not args.no_cpu_ple,
+        )
         return
 
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -1584,7 +1979,6 @@ def main() -> None:
     print(f"[init] Loading {args.model} (bf16, attn_implementation={attn_impl})...")
 
     tokenizer = AutoTokenizer.from_pretrained(args.model)
-    tok_json_path = Path(tokenizer.backend_tokenizer.to_str()) if False else None
     tokenizer_json = json.loads(tokenizer.backend_tokenizer.to_str())
 
     model = AutoModelForCausalLM.from_pretrained(
@@ -1608,8 +2002,9 @@ def main() -> None:
         )
         return
 
-    if not args.data_dir:
-        raise SystemExit("ERROR: --data-dir is required for QAT (or pass --smoke-test / --export-only).")
+    use_kl_cache = bool(args.kl_cache_dir)
+    if not use_kl_cache and not args.data_dir:
+        raise SystemExit("ERROR: --data-dir or --kl-cache-dir is required for QAT (or pass --smoke-test / --export-only / --cache-teacher-logits).")
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     qat_state = QatState(
@@ -1625,9 +2020,11 @@ def main() -> None:
         cpu_offload_ple=not args.no_cpu_ple,
     )
     model.lm_head = patch_info["lm_head_wrapped"]
+    tie_emb = bool(_safe_cfg_attr(text_cfg, "tie_word_embeddings", True))
     print(
         f"[qat] Wrapped {patch_info['wrapped_linears']} linear layers in {args.planes}-plane Z/256Z STE "
-        f"| CPU-offloaded PLE={bool(patch_info['ple_offloaded'])} | Tsallis-16={tsallis_ok}"
+        f"| CPU-offloaded PLE={bool(patch_info['ple_offloaded'])} | Tsallis-16={tsallis_ok} "
+        f"| KL-distill={use_kl_cache}"
     )
 
     if hasattr(text_model, "gradient_checkpointing_enable"):
@@ -1664,24 +2061,61 @@ def main() -> None:
     cursor_file = 0
     cursor_rec = 0
     if args.resume and state_path.exists():
-        print(f"[resume] Loading checkpoint state from {state_path}...")
+        print(f"[resume] Loading full checkpoint state from {state_path}...")
         st = torch.load(state_path, map_location="cpu")
-        text_model.load_state_dict(st["text_model"], strict=False)
+        incompat = text_model.load_state_dict(st["text_model"], strict=False)
+        if tie_emb:
+            model.lm_head.weight = text_model.embed_tokens.weight
         optimizer.load_state_dict(st["optimizer"])
         start_step = int(st.get("step", 0))
         cursor_file = int(st.get("file_idx", 0))
         cursor_rec = int(st.get("record_idx", 0))
-        print(f"[resume] Resuming at step={start_step}, file_idx={cursor_file}, record_idx={cursor_rec}")
+        print(
+            f"[resume] Resuming at step={start_step}, file_idx={cursor_file}, record_idx={cursor_rec} "
+            f"(missing={len(incompat.missing_keys)}, unexpected={len(incompat.unexpected_keys)})"
+        )
+    elif args.resume_weights_only:
+        w_path = Path(args.resume_weights_only)
+        if not w_path.exists():
+            raise SystemExit(f"ERROR: --resume-weights-only checkpoint not found: {w_path}")
+        print(f"[resume-weights] Loading weights ONLY from {w_path} into fresh optimizer at step 0...")
+        st = torch.load(w_path, map_location="cpu")
+        sd = st["text_model"] if isinstance(st, dict) and "text_model" in st else st
+        incompat = text_model.load_state_dict(sd, strict=False)
+        if tie_emb:
+            model.lm_head.weight = text_model.embed_tokens.weight
+        prev_step = int(st.get("step", 0)) if isinstance(st, dict) else 0
+        print(
+            f"[resume-weights] Loaded weights from step={prev_step} "
+            f"(missing={len(incompat.missing_keys)}, unexpected={len(incompat.unexpected_keys)}) | fresh optimizer"
+        )
 
-    streamer = ResumableCorpusStreamer(
-        data_dir=args.data_dir,
-        tokenizer=tokenizer,
-        seq_len=args.seq_len,
-        tool_mix_ratio=args.tool_mix,
-        start_file_idx=cursor_file,
-        start_record_idx=cursor_rec,
-    )
-    block_iter = streamer.iter_token_blocks()
+    if use_kl_cache:
+        kl_streamer = CachedTeacherLogitStreamer(
+            cache_dir=args.kl_cache_dir,
+            seed=args.seed,
+            start_shard_idx=cursor_file,
+            start_item_idx=cursor_rec,
+        )
+        kl_iter = kl_streamer.iter_kl_blocks()
+        streamer: Any = kl_streamer
+        block_iter = None
+        print(
+            f"[kl-distill] Streaming cached teacher top-k logits from {args.kl_cache_dir} "
+            f"(kl_alpha={args.kl_alpha}, T={args.kl_temp}, shards={len(kl_streamer.shards)})"
+        )
+    else:
+        streamer = ResumableCorpusStreamer(
+            data_dir=args.data_dir,
+            tokenizer=tokenizer,
+            seq_len=args.seq_len,
+            tool_mix_ratio=args.tool_mix,
+            seed=args.seed,
+            start_file_idx=cursor_file,
+            start_record_idx=cursor_rec,
+        )
+        block_iter = streamer.iter_token_blocks()
+        kl_iter = None
 
     final_softcap = float(_safe_cfg_attr(text_cfg, "final_logit_softcapping", 30.0) or 0.0)
     text_model.train()
@@ -1696,9 +2130,14 @@ def main() -> None:
         else:
             qat_state.alpha = 1.0
 
-        # Cosine LR schedule
-        progress = (step - 1) / max(1, args.max_steps - 1)
-        lr_now = args.min_lr + 0.5 * (args.lr - args.min_lr) * (1.0 + math.cos(math.pi * progress))
+        # Optional linear LR warmup + cosine LR schedule
+        if args.lr_warmup > 0 and step <= args.lr_warmup:
+            warm_frac = step / float(args.lr_warmup)
+            lr_now = args.lr * (0.1 + 0.9 * warm_frac)
+        else:
+            decay_steps = max(1, args.max_steps - args.lr_warmup)
+            progress = min(1.0, max(0.0, (step - args.lr_warmup - 1) / float(max(1, decay_steps - 1))))
+            lr_now = args.min_lr + 0.5 * (args.lr - args.min_lr) * (1.0 + math.cos(math.pi * progress))
         for pg in optimizer.param_groups:
             pg["lr"] = lr_now
 
@@ -1706,8 +2145,17 @@ def main() -> None:
         step_loss = 0.0
 
         for _ in range(args.grad_accum):
-            batch_blocks = [next(block_iter) for _ in range(args.batch_size)]
-            tokens = torch.tensor(batch_blocks, dtype=torch.long, device=device)
+            if use_kl_cache and kl_iter is not None:
+                batch_items = [next(kl_iter) for _ in range(args.batch_size)]
+                tokens = torch.stack([b[0] for b in batch_items], dim=0).to(device=device, dtype=torch.long)
+                tk_ids = torch.stack([b[1] for b in batch_items], dim=0).to(device=device, non_blocking=True)
+                tk_logits = torch.stack([b[2] for b in batch_items], dim=0).to(device=device, non_blocking=True)
+            else:
+                batch_blocks = [next(block_iter) for _ in range(args.batch_size)]
+                tokens = torch.tensor(batch_blocks, dtype=torch.long, device=device)
+                tk_ids = None
+                tk_logits = None
+
             inp = tokens[:, :-1]
             tgt = tokens[:, 1:]
 
@@ -1724,8 +2172,12 @@ def main() -> None:
                 grad_accum=args.grad_accum,
                 chunk_tokens=args.ce_chunk_tokens,
                 amp_enabled=amp_on,
+                teacher_topk_ids=tk_ids,
+                teacher_topk_logits=tk_logits,
+                kl_alpha=args.kl_alpha if use_kl_cache else 0.0,
+                kl_temp=args.kl_temp,
             )
-            del outputs, hidden
+            del outputs, hidden, tk_ids, tk_logits
             step_loss += micro_loss / args.grad_accum
 
         torch.nn.utils.clip_grad_norm_(trainable_params, args.max_grad_norm)
@@ -1738,8 +2190,9 @@ def main() -> None:
             vram_gb = torch.cuda.memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
             avg_l = running_loss / (args.log_every if step > start_step + 1 else 1)
             running_loss = 0.0
+            mode_tag = f"kl({args.kl_alpha:g})" if use_kl_cache else "ce"
             print(
-                f"[step {step:5d}/{args.max_steps}] loss={avg_l:.4f} | alpha={qat_state.alpha:.3f} "
+                f"[step {step:5d}/{args.max_steps}] {mode_tag}={avg_l:.4f} | alpha={qat_state.alpha:.3f} "
                 f"| lr={lr_now:.2e} | tok/s={tok_done / dt:,.0f} | vram={vram_gb:.2f}GB "
                 f"| cursor=({streamer.file_idx}:{streamer.record_idx})"
             )
@@ -1757,17 +2210,20 @@ def main() -> None:
             )
             export_gemma4_uor_r4_v3(
                 text_model=text_model,
-                lm_head=None if bool(_safe_cfg_attr(text_cfg, "tie_word_embeddings", True)) else model.lm_head,
+                lm_head=None if tie_emb else model.lm_head,
                 text_cfg=text_cfg,
                 tokenizer_json=tokenizer_json,
                 out_path=args.out,
-                model_id=f"{args.model}-uor-r4-step{step}",
+                model_id=f"{args.model}-uor-r4-{'kl-' if use_kl_cache else ''}step{step}",
                 num_planes=args.planes,
                 max_seq_len=max(1024, args.seq_len),
             )
 
     if args.export_d11_draft:
-        draft_blocks = [next(block_iter) for _ in range(min(128, max(8, args.batch_size * 16)))]
+        if use_kl_cache and kl_iter is not None:
+            draft_blocks = [next(kl_iter)[0].tolist() for _ in range(min(128, max(8, args.batch_size * 16)))]
+        else:
+            draft_blocks = [next(block_iter) for _ in range(min(128, max(8, args.batch_size * 16)))]
         export_d11_draft_table(draft_blocks, args.export_d11_draft)
 
 

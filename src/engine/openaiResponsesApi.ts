@@ -60,32 +60,68 @@ export interface ResponsesApiPayload {
   uor_audit?: UorAuditMetadata;
 }
 
-const MAX_TURNS = 64;
-const MAX_CONTENT_CHARS = 16000;
+const MAX_TURNS = 256;
+const MAX_FORWARD_TURNS = 32;
+const MAX_INPUT_CHARS = 512000;
+const FORWARD_TURN_CHARS = 16000;
+const MAX_CONTENT_PARTS = 512;
 const MAX_MODEL_CHARS = 120;
 const MIN_MAX_TOKENS = 16;
 const MAX_MAX_TOKENS = 1024;
 const DEFAULT_MAX_TOKENS = 256;
 
+function clipForLocalModel(text: string, maxChars = FORWARD_TURN_CHARS): string {
+  if (text.length <= maxChars) return text;
+  const head = Math.floor(maxChars * 0.65);
+  const tail = maxChars - head - 32;
+  return `${text.slice(0, head)}\n...[truncated ${text.length - maxChars} chars]...\n${text.slice(text.length - tail)}`;
+}
+
+function capForwardedTurns(turns: NormalizedChatTurn[]): NormalizedChatTurn[] {
+  if (turns.length <= MAX_FORWARD_TURNS) return turns;
+  const firstSystem = turns[0]?.role === 'system' ? [turns[0]] : [];
+  const remainingBudget = MAX_FORWARD_TURNS - firstSystem.length;
+  return [...firstSystem, ...turns.slice(-remainingBudget)];
+}
+
 /**
- * Extracts plain text from either a string or an OpenAI content-parts array
- * (e.g. [{ type: 'input_text' | 'text' | 'output_text', text: '...' }]).
- * Returns null if the shape is invalid or unsupported.
+ * Extracts plain text from a string, null/undefined, single content object, or
+ * OpenAI content-parts array (e.g. [{ type: 'input_text' | 'text' | 'output_text', text: '...' }]).
+ * Gracefully ignores non-text attachments (images, files, tool blocks) instead of rejecting
+ * valid agent-harness payloads.
  */
 export function extractTextFromContent(content: unknown): string | null {
+  if (content === null || content === undefined) {
+    return '';
+  }
   if (typeof content === 'string') {
     return content;
   }
-  if (!Array.isArray(content) || content.length > 128) {
+  if (!Array.isArray(content)) {
+    if (typeof content === 'object') {
+      const obj = content as Record<string, unknown>;
+      if (typeof obj.text === 'string') return obj.text;
+      if (typeof obj.input_text === 'string') return obj.input_text;
+      if (typeof obj.output_text === 'string') return obj.output_text;
+      if (typeof obj.refusal === 'string') return obj.refusal;
+      if (typeof obj.content === 'string') return obj.content;
+      return '';
+    }
+    return null;
+  }
+  if (content.length > MAX_CONTENT_PARTS) {
     return null;
   }
   const parts: string[] = [];
   for (const part of content) {
+    if (part === null || part === undefined) {
+      continue;
+    }
     if (typeof part === 'string') {
       parts.push(part);
       continue;
     }
-    if (!part || typeof part !== 'object') {
+    if (typeof part !== 'object') {
       return null;
     }
     const p = part as Record<string, unknown>;
@@ -93,13 +129,17 @@ export function extractTextFromContent(content: unknown): string | null {
       parts.push(p.text);
     } else if (typeof p.input_text === 'string') {
       parts.push(p.input_text);
+    } else if (typeof p.output_text === 'string') {
+      parts.push(p.output_text);
+    } else if (typeof p.refusal === 'string') {
+      parts.push(p.refusal);
+    } else if (typeof p.summary === 'string') {
+      parts.push(p.summary);
     } else if (typeof p.content === 'string') {
       parts.push(p.content);
-    } else if (p.type === 'input_image' || p.type === 'image_url') {
-      // Ignore non-text attachments gracefully rather than failing text harnesses
-      continue;
     } else {
-      return null;
+      // Gracefully skip non-text attachment parts (input_image, input_file, audio, tool metadata, etc.)
+      continue;
     }
   }
   return parts.join('\n');
@@ -126,9 +166,36 @@ function cleanRequestedModel(raw: unknown): string {
   return '';
 }
 
+const IGNORED_RESPONSE_ITEM_TYPES = new Set([
+  'reasoning',
+  'function_call',
+  'custom_tool_call',
+  'computer_call',
+  'web_search_call',
+  'file_search_call',
+  'code_interpreter_call',
+  'local_shell_call',
+  'shell_call',
+  'mcp_call',
+  'mcp_list_tools',
+  'mcp_approval_request',
+  'mcp_approval_response',
+  'item_reference',
+]);
+
+const TOOL_OUTPUT_ITEM_TYPES = new Set([
+  'function_call_output',
+  'custom_tool_call_output',
+  'local_shell_call_output',
+  'shell_call_output',
+  'computer_call_output',
+  'mcp_call_output',
+]);
+
 /**
  * Validates and normalizes an OpenAI Chat Completions payload (`POST /api/v1/chat/completions`).
- * Supports modern `role: "developer"`, `role: "tool"`, `max_completion_tokens`, and array `content` parts.
+ * Supports modern `role: "developer"`, `role: "tool"`, `content: null` tool-call turns,
+ * large harness system prompts, `max_completion_tokens`, and array `content` parts.
  */
 export function normalizeChatCompletionsRequest(body: unknown): NormalizationResult {
   if (!body || typeof body !== 'object') {
@@ -161,24 +228,31 @@ export function normalizeChatCompletionsRequest(body: unknown): NormalizationRes
     }
 
     const extracted = extractTextFromContent(m.content);
-    if (extracted === null || extracted.length > MAX_CONTENT_CHARS) {
+    if (extracted === null || extracted.length > MAX_INPUT_CHARS) {
       return {
         ok: false,
-        error: `Message content must be a string or text-parts array <= ${MAX_CONTENT_CHARS.toLocaleString()} characters.`,
+        error: `Message content must be a string or text-parts array <= ${MAX_INPUT_CHARS.toLocaleString()} characters.`,
       };
     }
 
-    turns.push({ role, content: extracted });
-    if (role === 'user' && extracted.trim().length > 0) {
-      lastUserPrompt = extracted.trim();
+    const clipped = clipForLocalModel(extracted);
+    if (clipped.trim().length > 0) {
+      turns.push({ role, content: clipped });
+    }
+    if (role === 'user' && clipped.trim().length > 0) {
+      lastUserPrompt = clipped.trim();
     }
   }
 
   if (!lastUserPrompt) {
-    return {
-      ok: false,
-      error: 'At least one user message with non-empty content is required.',
-    };
+    const fallbackTurn = [...turns].reverse().find((t) => t.content.trim().length > 0);
+    if (!fallbackTurn) {
+      return {
+        ok: false,
+        error: 'At least one user message with non-empty content is required.',
+      };
+    }
+    lastUserPrompt = fallbackTurn.content.trim();
   }
 
   const maxTokens = clampMaxTokens(
@@ -189,7 +263,7 @@ export function normalizeChatCompletionsRequest(body: unknown): NormalizationRes
     ok: true,
     value: {
       requestedModel: cleanRequestedModel(payload.model),
-      turns,
+      turns: capForwardedTurns(turns),
       lastUserPrompt,
       maxTokens,
       wantStream: payload.stream === true,
@@ -200,10 +274,10 @@ export function normalizeChatCompletionsRequest(body: unknown): NormalizationRes
 /**
  * Validates and normalizes an OpenAI Responses API payload (`POST /api/v1/responses`).
  * Supports:
- *  - `input` as a plain string
- *  - `input` as an array of message items (`{ type?: 'message', role, content: string | parts[] }`)
- *  - `input` containing `function_call_output` items (`{ type: 'function_call_output', call_id, output }`)
- *  - `instructions` top-level system prompt
+ *  - `input` as a plain string or array of message/tool/text items
+ *  - Large harness `instructions` / `developer` prompts (gracefully clipped for local context)
+ *  - `function_call_output` / `custom_tool_call_output` / `shell_call_output` items
+ *  - `reasoning` / `function_call` / `item_reference` echo items (skipped cleanly)
  *  - `max_output_tokens` / `max_tokens`
  */
 export function normalizeResponsesApiRequest(body: unknown): NormalizationResult {
@@ -213,32 +287,36 @@ export function normalizeResponsesApiRequest(body: unknown): NormalizationResult
   const payload = body as Record<string, unknown>;
   const turns: NormalizedChatTurn[] = [];
 
-  if (typeof payload.instructions === 'string' && payload.instructions.trim().length > 0) {
-    if (payload.instructions.length > MAX_CONTENT_CHARS) {
+  if (payload.instructions !== undefined && payload.instructions !== null) {
+    const instrText = extractTextFromContent(payload.instructions);
+    if (instrText === null || instrText.length > MAX_INPUT_CHARS) {
       return {
         ok: false,
-        error: `instructions must be <= ${MAX_CONTENT_CHARS.toLocaleString()} characters.`,
+        error: `instructions must be a string <= ${MAX_INPUT_CHARS.toLocaleString()} characters.`,
       };
     }
-    turns.push({ role: 'system', content: payload.instructions.trim() });
+    if (instrText.trim().length > 0) {
+      turns.push({ role: 'system', content: clipForLocalModel(instrText.trim()) });
+    }
   }
 
   const input = payload.input;
   let lastUserPrompt = '';
 
   if (typeof input === 'string') {
-    if (input.length > MAX_CONTENT_CHARS) {
+    if (input.length > MAX_INPUT_CHARS) {
       return {
         ok: false,
-        error: `input must be <= ${MAX_CONTENT_CHARS.toLocaleString()} characters.`,
+        error: `input must be <= ${MAX_INPUT_CHARS.toLocaleString()} characters.`,
       };
     }
     const trimmed = input.trim();
     if (!trimmed) {
       return { ok: false, error: 'input must be a non-empty string or array of input items.' };
     }
-    turns.push({ role: 'user', content: input });
-    lastUserPrompt = trimmed;
+    const clipped = clipForLocalModel(input);
+    turns.push({ role: 'user', content: clipped });
+    lastUserPrompt = clipped.trim();
   } else if (Array.isArray(input)) {
     if (input.length === 0 || input.length > MAX_TURNS) {
       return {
@@ -249,14 +327,17 @@ export function normalizeResponsesApiRequest(body: unknown): NormalizationResult
 
     for (const rawItem of input) {
       if (typeof rawItem === 'string') {
-        if (rawItem.length > MAX_CONTENT_CHARS) {
+        if (rawItem.length > MAX_INPUT_CHARS) {
           return {
             ok: false,
-            error: `input item must be <= ${MAX_CONTENT_CHARS.toLocaleString()} characters.`,
+            error: `input item must be <= ${MAX_INPUT_CHARS.toLocaleString()} characters.`,
           };
         }
-        turns.push({ role: 'user', content: rawItem });
-        if (rawItem.trim()) lastUserPrompt = rawItem.trim();
+        const clipped = clipForLocalModel(rawItem);
+        if (clipped.trim()) {
+          turns.push({ role: 'user', content: clipped });
+          lastUserPrompt = clipped.trim();
+        }
         continue;
       }
 
@@ -265,30 +346,31 @@ export function normalizeResponsesApiRequest(body: unknown): NormalizationResult
       }
 
       const item = rawItem as Record<string, unknown>;
+      const itemType = typeof item.type === 'string' ? item.type : '';
 
-      // Handle OpenAI Responses API function_call_output items
-      if (item.type === 'function_call_output') {
+      // Handle OpenAI Responses API tool/function output items
+      if (TOOL_OUTPUT_ITEM_TYPES.has(itemType)) {
         const outputText =
           typeof item.output === 'string'
             ? item.output
             : item.output != null
               ? JSON.stringify(item.output)
               : '';
-        if (outputText.length > MAX_CONTENT_CHARS) {
+        if (outputText.length > MAX_INPUT_CHARS) {
           return {
             ok: false,
-            error: `function_call_output exceeds ${MAX_CONTENT_CHARS.toLocaleString()} characters.`,
+            error: `${itemType} exceeds ${MAX_INPUT_CHARS.toLocaleString()} characters.`,
           };
         }
         const callId = typeof item.call_id === 'string' ? item.call_id.slice(0, 80) : 'tool';
-        const formatted = `[tool_result:${callId}] ${outputText}`;
+        const formatted = clipForLocalModel(`[tool_result:${callId}] ${outputText}`);
         turns.push({ role: 'user', content: formatted });
         if (outputText.trim()) lastUserPrompt = formatted.trim();
         continue;
       }
 
-      // Skip reasoning or function_call echo items that carry no user text
-      if (item.type === 'reasoning' || item.type === 'function_call') {
+      // Skip reasoning, tool-call echoes, and item references that carry no user text
+      if (IGNORED_RESPONSE_ITEM_TYPES.has(itemType)) {
         continue;
       }
 
@@ -300,17 +382,21 @@ export function normalizeResponsesApiRequest(body: unknown): NormalizationResult
         };
       }
 
-      const extracted = extractTextFromContent(item.content ?? item.text);
-      if (extracted === null || extracted.length > MAX_CONTENT_CHARS) {
+      const rawContent = item.content !== undefined ? item.content : item.text;
+      const extracted = extractTextFromContent(rawContent);
+      if (extracted === null || extracted.length > MAX_INPUT_CHARS) {
         return {
           ok: false,
-          error: `Input item content must be a string or text-parts array <= ${MAX_CONTENT_CHARS.toLocaleString()} characters.`,
+          error: `Input item content must be a string or text-parts array <= ${MAX_INPUT_CHARS.toLocaleString()} characters.`,
         };
       }
 
-      turns.push({ role, content: extracted });
-      if (role === 'user' && extracted.trim().length > 0) {
-        lastUserPrompt = extracted.trim();
+      const clipped = clipForLocalModel(extracted);
+      if (clipped.trim().length > 0) {
+        turns.push({ role, content: clipped });
+      }
+      if (role === 'user' && clipped.trim().length > 0) {
+        lastUserPrompt = clipped.trim();
       }
     }
   } else {
@@ -318,10 +404,6 @@ export function normalizeResponsesApiRequest(body: unknown): NormalizationResult
       ok: false,
       error: 'input is required and must be a string or an array of input items.',
     };
-  }
-
-  if (turns.length > MAX_TURNS + 1) {
-    return { ok: false, error: `Request exceeds maximum of ${MAX_TURNS} turns.` };
   }
 
   // Fallback if caller sent only instructions/system or assistant history without an explicit user turn
@@ -341,7 +423,7 @@ export function normalizeResponsesApiRequest(body: unknown): NormalizationResult
     ok: true,
     value: {
       requestedModel: cleanRequestedModel(payload.model),
-      turns,
+      turns: capForwardedTurns(turns),
       lastUserPrompt,
       maxTokens,
       wantStream: payload.stream === true,

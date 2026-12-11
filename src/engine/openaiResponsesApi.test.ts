@@ -64,12 +64,41 @@ test('normalizeResponsesApiRequest handles message arrays with developer role, i
   assert.equal(res.value.lastUserPrompt, '[tool_result:call_42] {"ok":true}');
 });
 
-test('normalizeResponsesApiRequest rejects missing or oversized input', () => {
+test('normalizeResponsesApiRequest accepts large agent-harness system prompts and extra Responses API item shapes', () => {
+  const bigSystemPrompt = 'SYSTEM_RULES\n' + 'x'.repeat(35000) + '\nEND_RULES';
+  const res = normalizeResponsesApiRequest({
+    model: 'uor-r4/Qwen2.5-1.5B-Instruct',
+    instructions: bigSystemPrompt,
+    input: [
+      { type: 'reasoning', id: 'rs_1', summary: [] },
+      { type: 'local_shell_call', id: 'sh_1' },
+      { type: 'message', role: 'developer', content: bigSystemPrompt },
+      { type: 'message', role: 'assistant', content: null },
+      {
+        type: 'message',
+        role: 'user',
+        content: [
+          { type: 'input_file', filename: 'context.md' },
+          { type: 'input_text', text: 'yo dude' },
+        ],
+      },
+    ],
+  });
+
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.equal(res.value.lastUserPrompt, 'yo dude');
+  assert.ok(res.value.turns[0].content.includes('[truncated '));
+  assert.ok(res.value.turns[0].content.length <= 16100);
+  assert.equal(res.value.turns[res.value.turns.length - 1].content, 'yo dude');
+});
+
+test('normalizeResponsesApiRequest rejects missing or absurdly oversized input', () => {
   const missing = normalizeResponsesApiRequest({ model: 'qwen' });
   assert.equal(missing.ok, false);
 
   const oversized = normalizeResponsesApiRequest({
-    input: 'a'.repeat(16001),
+    input: 'a'.repeat(512001),
   });
   assert.equal(oversized.ok, false);
 });
