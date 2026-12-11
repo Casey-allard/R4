@@ -61,20 +61,25 @@ export interface ResponsesApiPayload {
 }
 
 const MAX_TURNS = 256;
-const MAX_FORWARD_TURNS = 32;
+const MAX_FORWARD_TURNS = 12;
 const MAX_INPUT_CHARS = 512000;
-const FORWARD_TURN_CHARS = 16000;
+const SYSTEM_TURN_CHARS = 2000;
+const USER_TURN_CHARS = 4000;
 const MAX_CONTENT_PARTS = 512;
 const MAX_MODEL_CHARS = 120;
 const MIN_MAX_TOKENS = 16;
 const MAX_MAX_TOKENS = 1024;
 const DEFAULT_MAX_TOKENS = 256;
 
-function clipForLocalModel(text: string, maxChars = FORWARD_TURN_CHARS): string {
+function clipForLocalModel(text: string, maxChars = USER_TURN_CHARS): string {
   if (text.length <= maxChars) return text;
   const head = Math.floor(maxChars * 0.65);
-  const tail = maxChars - head - 32;
+  const tail = Math.max(64, maxChars - head - 36);
   return `${text.slice(0, head)}\n...[truncated ${text.length - maxChars} chars]...\n${text.slice(text.length - tail)}`;
+}
+
+function clipTurnForRole(role: NormalizedTurnRole, text: string): string {
+  return clipForLocalModel(text, role === 'system' ? SYSTEM_TURN_CHARS : USER_TURN_CHARS);
 }
 
 function capForwardedTurns(turns: NormalizedChatTurn[]): NormalizedChatTurn[] {
@@ -235,7 +240,7 @@ export function normalizeChatCompletionsRequest(body: unknown): NormalizationRes
       };
     }
 
-    const clipped = clipForLocalModel(extracted);
+    const clipped = clipTurnForRole(role, extracted);
     if (clipped.trim().length > 0) {
       turns.push({ role, content: clipped });
     }
@@ -296,7 +301,7 @@ export function normalizeResponsesApiRequest(body: unknown): NormalizationResult
       };
     }
     if (instrText.trim().length > 0) {
-      turns.push({ role: 'system', content: clipForLocalModel(instrText.trim()) });
+      turns.push({ role: 'system', content: clipTurnForRole('system', instrText.trim()) });
     }
   }
 
@@ -391,7 +396,7 @@ export function normalizeResponsesApiRequest(body: unknown): NormalizationResult
         };
       }
 
-      const clipped = clipForLocalModel(extracted);
+      const clipped = clipTurnForRole(role, extracted);
       if (clipped.trim().length > 0) {
         turns.push({ role, content: clipped });
       }

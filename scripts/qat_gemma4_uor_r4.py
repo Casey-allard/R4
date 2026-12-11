@@ -45,6 +45,7 @@ Quick Start on `wick` (RTX 4090):
 from __future__ import annotations
 
 import argparse
+import gc
 import gzip
 import json
 import math
@@ -644,11 +645,11 @@ STUDIO_TOOL_DIALOGUES: List[List[Dict[str, str]]] = [
     ],
     [
         {"role": "system", "content": STUDIO_SYSTEM_PROMPT},
-        {"role": "user", "content": "Search the web for the latest benchmarks on BitNet b1.58."},
+        {"role": "user", "content": "Search the web for WebAssembly SIMD popcnt browser benchmarks."},
         {
             "role": "model",
             "content": (
-                '<tool_call>{"name": "web_search", "arguments": {"query": "BitNet b1.58 benchmarks 2025 2026"}}</tool_call>'
+                '<tool_call>{"name": "web_search", "arguments": {"query": "WebAssembly SIMD popcnt browser benchmarks"}}</tool_call>'
             ),
         },
     ],
@@ -901,6 +902,67 @@ def compute_chunked_teacher_topk(
     return out_ids.view(bsz, seq_len, k), out_logits.view(bsz, seq_len, k)
 
 
+def _load_gemma4_causal_lm(
+    model_name: str,
+    text_attn: str = "sdpa",
+    log_prefix: str = "[init]",
+) -> nn.Module:
+    """
+    Loads a Gemma-4 multimodal checkpoint safely across transformers 5.x.
+    Gemma4AudioModel rejects global `attn_implementation="sdpa"`, so for non-custom
+    attention backends we request `sdpa` on `text_config` only and `eager` on the
+    unused `audio_config`/`vision_config` towers, falling back cleanly to `"eager"`.
+    """
+    from transformers import AutoModelForCausalLM
+
+    if text_attn == "uor_tsallis16":
+        print(f"{log_prefix} Loading {model_name} (bf16, attn_implementation=uor_tsallis16)...")
+        return AutoModelForCausalLM.from_pretrained(
+            model_name,
+            torch_dtype=torch.bfloat16,
+            attn_implementation="uor_tsallis16",
+            low_cpu_mem_usage=True,
+        )
+
+    if text_attn == "eager":
+        print(f"{log_prefix} Loading {model_name} (bf16, attn_implementation=eager)...")
+        return AutoModelForCausalLM.from_pretrained(
+            model_name,
+            torch_dtype=torch.bfloat16,
+            attn_implementation="eager",
+            low_cpu_mem_usage=True,
+        )
+
+    attempts: List[Tuple[str, Any]] = [
+        (
+            "dict(text=sdpa, audio=eager, vision=eager)",
+            {"text_config": "sdpa", "audio_config": "eager", "vision_config": "eager"},
+        ),
+        (
+            "dict(root=eager, text=sdpa, audio=eager, vision=eager)",
+            {"": "eager", "text_config": "sdpa", "audio_config": "eager", "vision_config": "eager"},
+        ),
+        (
+            "eager",
+            "eager",
+        ),
+    ]
+    last_err: Optional[Exception] = None
+    for label, attn_impl in attempts:
+        try:
+            print(f"{log_prefix} Loading {model_name} (bf16, attn_implementation={label})...")
+            return AutoModelForCausalLM.from_pretrained(
+                model_name,
+                torch_dtype=torch.bfloat16,
+                attn_implementation=attn_impl,
+                low_cpu_mem_usage=True,
+            )
+        except (ValueError, TypeError, KeyError) as exc:
+            print(f"{log_prefix} attn_implementation={label} rejected ({exc}); trying fallback...")
+            last_err = exc
+    raise RuntimeError(f"Failed to load {model_name}: {last_err}") from last_err
+
+
 def cache_teacher_topk_logits(
     model_name: str,
     data_dir: str,
@@ -913,30 +975,27 @@ def cache_teacher_topk_logits(
     chunk_tokens: int = 128,
     seed: int = 42,
     cpu_offload_ple: bool = True,
+    teacher_attn: str = "auto",
 ) -> None:
     """
-    Runs the unquantized FP16/BF16 Gemma-4 teacher (standard SDPA Softmax, 0 ternary STE)
+    Runs the unquantized FP16/BF16 Gemma-4 teacher (standard Softmax, 0 ternary STE)
     one sequence at a time and writes sharded `(tokens, topk_ids, topk_logits)` `.pt` files
     to `cache_dir` so teacher and student never occupy RTX 4090 VRAM simultaneously.
     """
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoTokenizer
 
     out_root = Path(cache_dir)
     out_root.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     amp_on = device.type == "cuda"
 
+    requested_attn = "eager" if teacher_attn == "eager" else "sdpa"
     print(
-        f"[kl-cache] Loading FP16/BF16 teacher {model_name} (attn_implementation=sdpa) "
-        f"-> caching {num_blocks} blocks (seq_len={seq_len}, top_k={top_k}, shard_size={shard_size})..."
+        f"[kl-cache] Caching FP16/BF16 teacher {model_name} (teacher_attn={teacher_attn}) "
+        f"-> {num_blocks} blocks (seq_len={seq_len}, top_k={top_k}, shard_size={shard_size}, tool_mix={tool_mix_ratio})..."
     )
     tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(
-        model_name,
-        torch_dtype=torch.bfloat16,
-        attn_implementation="sdpa",
-        low_cpu_mem_usage=True,
-    )
+    model = _load_gemma4_causal_lm(model_name, text_attn=requested_attn, log_prefix="[kl-cache]")
     text_model, lm_head, text_cfg = get_text_backbone_and_head(model)
     if cpu_offload_ple and hasattr(text_model, "embed_tokens_per_layer") and isinstance(
         text_model.embed_tokens_per_layer, nn.Embedding
@@ -949,13 +1008,18 @@ def cache_teacher_topk_logits(
     if hasattr(text_cfg, "use_cache"):
         text_cfg.use_cache = False
 
+    # Reclaim CPU RAM from dropped multimodal vision/audio towers before moving text backbone to GPU
+    del model
+    gc.collect()
+
     text_model.eval()
     lm_head.eval()
     text_model.to(device)
     lm_head.to(device)
 
+    actual_text_attn = getattr(text_cfg, "_attn_implementation", requested_attn)
     vram_gb = torch.cuda.memory_allocated() / 1e9 if torch.cuda.is_available() else 0.0
-    print(f"[kl-cache] Teacher ready on {device} | VRAM={vram_gb:.2f} GB")
+    print(f"[kl-cache] Teacher ready on {device} | text_attn={actual_text_attn} | VRAM={vram_gb:.2f} GB")
 
     final_softcap = float(_safe_cfg_attr(text_cfg, "final_logit_softcapping", 30.0) or 0.0)
     streamer = ResumableCorpusStreamer(
@@ -1945,6 +2009,13 @@ def main() -> None:
     ap.add_argument("--kl-topk", type=int, default=64, help="Top-K teacher logits cached per token position")
     ap.add_argument("--kl-alpha", type=float, default=0.7, help="KL distillation weight (1 - kl_alpha goes to CE anchor)")
     ap.add_argument("--kl-temp", type=float, default=2.0, help="Distillation temperature T (KL scaled by T^2)")
+    ap.add_argument(
+        "--teacher-attn",
+        type=str,
+        choices=["auto", "sdpa", "eager"],
+        default="auto",
+        help="Teacher attention backend for --cache-teacher-logits (auto tries text-only sdpa + audio/vision eager, then eager)",
+    )
     ap.add_argument("--export-only", action="store_true", help="Zero-shot export directly to UOR4 v3 without QAT")
     ap.add_argument("--export-d11-draft", type=str, default="", help="Optional JSON path to export distilled Option 3 D11 speculative draft table")
     ap.add_argument("--smoke-test", action="store_true", help="Run 10-second synthetic 3-layer Gemma-4 self-test (incl. KL)")
@@ -1969,25 +2040,21 @@ def main() -> None:
             chunk_tokens=args.ce_chunk_tokens,
             seed=args.seed,
             cpu_offload_ple=not args.no_cpu_ple,
+            teacher_attn=args.teacher_attn,
         )
         return
 
-    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from transformers import AutoTokenizer
 
     tsallis_ok = False if args.no_tsallis else register_tsallis16_attention()
     attn_impl = "uor_tsallis16" if tsallis_ok else "sdpa"
-    print(f"[init] Loading {args.model} (bf16, attn_implementation={attn_impl})...")
 
     tokenizer = AutoTokenizer.from_pretrained(args.model)
     tokenizer_json = json.loads(tokenizer.backend_tokenizer.to_str())
 
-    model = AutoModelForCausalLM.from_pretrained(
-        args.model,
-        torch_dtype=torch.bfloat16,
-        attn_implementation=attn_impl,
-        low_cpu_mem_usage=True,
-    )
+    model = _load_gemma4_causal_lm(args.model, text_attn=attn_impl, log_prefix="[init]")
     text_model, lm_head, text_cfg = get_text_backbone_and_head(model)
+    gc.collect()
 
     if args.export_only:
         export_gemma4_uor_r4_v3(

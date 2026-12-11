@@ -885,21 +885,41 @@ export default function App() {
     };
   }, []);
 
-  // Automatically expose any loaded browser .uor-r4 model (Qwen2.5 / Gemma-4) on /api/v1/chat/completions
+  const bridgeGenConfigRef = useRef({
+    temperature: generationSettings.temperature,
+    topP: generationSettings.topP,
+    maxOutputTokens,
+    preserve4DFiber,
+    useSparsemax,
+    useSpeculativeD11,
+  });
+  bridgeGenConfigRef.current = {
+    temperature: generationSettings.temperature,
+    topP: generationSettings.topP,
+    maxOutputTokens,
+    preserve4DFiber,
+    useSparsemax,
+    useSpeculativeD11,
+  };
+
+  const bridgeModelId = convertedStatus.loaded ? convertedStatus.config?.modelId ?? '' : '';
+  const bridgeNumPlanes = convertedStatus.config?.numPlanes ?? 1;
+  const bridgeBackend = convertedStatus.backend ?? 'wasm-popcnt-4x';
+
+  // Automatically expose any loaded browser .uor-r4 model (Qwen2.5 / Gemma-4) on /api/v1/chat/completions & /api/v1/responses
   useEffect(() => {
-    if (!convertedStatus.loaded || !convertedStatus.config) return;
-    const cfg = convertedStatus.config;
-    const backend = convertedStatus.backend ?? 'wasm-popcnt-4x';
+    if (!bridgeModelId) return;
     const qs = new URLSearchParams({
-      model: cfg.modelId,
-      planes: String(cfg.numPlanes),
-      backend,
+      model: bridgeModelId,
+      planes: String(bridgeNumPlanes),
+      backend: bridgeBackend,
     });
     const es = new EventSource(`/api/v1/bridge/stream?${qs.toString()}`);
 
     const handleCompletion: EventListener = (rawEv: Event) => {
       const ev = rawEv as MessageEvent<string>;
       let jobId = '';
+      let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
       (async () => {
         try {
           const payload = JSON.parse(ev.data) as {
@@ -908,13 +928,31 @@ export default function App() {
             maxTokens?: number;
           };
           jobId = payload.jobId;
+          const genCfg = bridgeGenConfigRef.current;
+          let lastHeartbeatAt = 0;
+          const sendProgressHeartbeat = () => {
+            const now = Date.now();
+            if (now - lastHeartbeatAt < 2000) return;
+            lastHeartbeatAt = now;
+            fetch('/api/v1/bridge/progress', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ jobId }),
+            }).catch(() => {});
+          };
+          sendProgressHeartbeat();
+          heartbeatTimer = setInterval(sendProgressHeartbeat, 10000);
+
           const result = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(payload.messages, {
-            maxNewTokens: payload.maxTokens ?? resolveLocalMaxNewTokens(maxOutputTokens, 2048),
-            temperature: generationSettings.temperature,
-            topP: generationSettings.topP,
-            useEpanechnikovSparsemax: useSparsemax,
-            preserve4DHopfFiber: preserve4DFiber,
-            useSpeculativeD11,
+            maxNewTokens: payload.maxTokens ?? resolveLocalMaxNewTokens(genCfg.maxOutputTokens, 2048),
+            temperature: genCfg.temperature,
+            topP: genCfg.topP,
+            useEpanechnikovSparsemax: genCfg.useSparsemax,
+            preserve4DHopfFiber: genCfg.preserve4DFiber,
+            useSpeculativeD11: genCfg.useSpeculativeD11,
+            onPrefill: () => {
+              sendProgressHeartbeat();
+            },
             onToken: (tokEv) => {
               fetch('/api/v1/bridge/chunk', {
                 method: 'POST',
@@ -956,6 +994,11 @@ export default function App() {
               }),
             }).catch(() => {});
           }
+        } finally {
+          if (heartbeatTimer !== null) {
+            clearInterval(heartbeatTimer);
+            heartbeatTimer = null;
+          }
         }
       })();
     };
@@ -965,17 +1008,7 @@ export default function App() {
       es.removeEventListener('completion', handleCompletion);
       es.close();
     };
-  }, [
-    convertedStatus.loaded,
-    convertedStatus.config,
-    convertedStatus.backend,
-    generationSettings.temperature,
-    generationSettings.topP,
-    maxOutputTokens,
-    preserve4DFiber,
-    useSparsemax,
-    useSpeculativeD11,
-  ]);
+  }, [bridgeModelId, bridgeNumPlanes, bridgeBackend]);
 
   const isGeneratingRef = useRef(isGenerating);
   isGeneratingRef.current = isGenerating;

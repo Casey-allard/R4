@@ -743,11 +743,23 @@ async function startServer() {
     resolve: (val: { text: string; tokens: number; tokPerSec: number }) => void;
     reject: (err: Error) => void;
     onDelta?: (piece: string) => void;
+    onHeartbeat?: () => void;
     timer: ReturnType<typeof setTimeout>;
+    disconnectTimer?: ReturnType<typeof setTimeout>;
+    lastActivityAt: number;
   }
 
   let activeBrowserBridge: LoadedBrowserModelBridge | null = null;
   const pendingBridgeJobs = new Map<string, PendingBridgeJob>();
+
+  function refreshPendingJobActivity(job: PendingBridgeJob) {
+    job.lastActivityAt = Date.now();
+    if (job.disconnectTimer) {
+      clearTimeout(job.disconnectTimer);
+      job.disconnectTimer = undefined;
+    }
+    job.onHeartbeat?.();
+  }
 
   function getHarnessModels() {
     const base = [
@@ -815,16 +827,19 @@ async function startServer() {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
     res.write(`event: ready\ndata: ${JSON.stringify({ clientId, modelId: rawModel })}\n\n`);
 
     const keepAlive = setInterval(() => {
       try {
-        res.write(': ping\n\n');
+        if (!res.writableEnded && !res.destroyed) {
+          res.write(': ping\n\n');
+        }
       } catch {
         clearInterval(keepAlive);
       }
-    }, 20000);
+    }, 10000);
 
     activeBrowserBridge = {
       clientId,
@@ -836,17 +851,51 @@ async function startServer() {
       connectedAt: Date.now(),
     };
 
+    // Browser reconnected: cancel any pending disconnect grace timers on in-flight jobs
+    for (const job of pendingBridgeJobs.values()) {
+      if (job.disconnectTimer) {
+        clearTimeout(job.disconnectTimer);
+        job.disconnectTimer = undefined;
+      }
+    }
+
     req.on('close', () => {
       clearInterval(keepAlive);
       if (activeBrowserBridge?.clientId === clientId) {
         activeBrowserBridge = null;
+        // Do NOT kill in-flight jobs immediately on an EventSource reconnect or proxy blink:
+        // the browser Web Worker posts chunks/completion over separate HTTP POSTs.
+        // Only abort if neither reconnect nor chunk/progress heartbeat arrives within 45s.
         for (const [jobId, job] of pendingBridgeJobs.entries()) {
-          clearTimeout(job.timer);
-          job.reject(new Error('Loaded browser model disconnected before completing the request.'));
-          pendingBridgeJobs.delete(jobId);
+          if (job.disconnectTimer) clearTimeout(job.disconnectTimer);
+          job.disconnectTimer = setTimeout(() => {
+            const current = pendingBridgeJobs.get(jobId);
+            if (!current) return;
+            const recentlyActive = Date.now() - current.lastActivityAt < 40000;
+            if (activeBrowserBridge || recentlyActive) {
+              current.disconnectTimer = undefined;
+              return;
+            }
+            clearTimeout(current.timer);
+            pendingBridgeJobs.delete(jobId);
+            current.reject(new Error('Loaded browser model disconnected before completing the request.'));
+          }, 45000);
         }
       }
     });
+  });
+
+  app.post('/api/v1/bridge/progress', (req, res) => {
+    const body = req.body as { jobId?: unknown };
+    if (typeof body.jobId !== 'string') {
+      res.status(400).json({ ok: false });
+      return;
+    }
+    const job = pendingBridgeJobs.get(body.jobId);
+    if (job) {
+      refreshPendingJobActivity(job);
+    }
+    res.json({ ok: true });
   });
 
   app.post('/api/v1/bridge/chunk', (req, res) => {
@@ -856,8 +905,11 @@ async function startServer() {
       return;
     }
     const job = pendingBridgeJobs.get(body.jobId);
-    if (job?.onDelta) {
-      job.onDelta(body.delta);
+    if (job) {
+      refreshPendingJobActivity(job);
+      if (job.onDelta) {
+        job.onDelta(body.delta);
+      }
     }
     res.json({ ok: true });
   });
@@ -880,6 +932,7 @@ async function startServer() {
       return;
     }
     clearTimeout(job.timer);
+    if (job.disconnectTimer) clearTimeout(job.disconnectTimer);
     pendingBridgeJobs.delete(body.jobId);
     if (typeof body.error === 'string' && body.error.trim().length > 0) {
       job.reject(new Error(body.error.trim()));
@@ -988,6 +1041,7 @@ async function startServer() {
     callbacks?: {
       onStartStream?: (resolvedModel: string) => void;
       onDelta?: (piece: string) => void;
+      onHeartbeat?: () => void;
     }
   ): Promise<{
     modelId: string;
@@ -1002,7 +1056,12 @@ async function startServer() {
       normalized.requestedModel
     );
 
-    if (useLoadedBrowserModel && activeBrowserBridge) {
+    if (
+      useLoadedBrowserModel &&
+      activeBrowserBridge &&
+      !activeBrowserBridge.res.writableEnded &&
+      !activeBrowserBridge.res.destroyed
+    ) {
       const bridge = activeBrowserBridge;
       const jobId = `job-${crypto.randomBytes(8).toString('hex')}`;
       callbacks?.onStartStream?.(bridge.modelId);
@@ -1010,22 +1069,36 @@ async function startServer() {
       const result = await new Promise<{ text: string; tokens: number; tokPerSec: number }>(
         (resolve, reject) => {
           const timer = setTimeout(() => {
+            const current = pendingBridgeJobs.get(jobId);
+            if (current?.disconnectTimer) clearTimeout(current.disconnectTimer);
             pendingBridgeJobs.delete(jobId);
-            reject(new Error('Loaded browser model timed out after 90 seconds.'));
-          }, 90000);
+            reject(new Error('Loaded browser model timed out after 180 seconds.'));
+          }, 180000);
           pendingBridgeJobs.set(jobId, {
             resolve,
             reject,
             onDelta: callbacks?.onDelta,
+            onHeartbeat: callbacks?.onHeartbeat,
             timer,
+            lastActivityAt: Date.now(),
           });
-          bridge.res.write(
-            `event: completion\ndata: ${JSON.stringify({
-              jobId,
-              messages: normalized.turns,
-              maxTokens: normalized.maxTokens,
-            })}\n\n`
-          );
+          try {
+            bridge.res.write(
+              `event: completion\ndata: ${JSON.stringify({
+                jobId,
+                messages: normalized.turns,
+                maxTokens: normalized.maxTokens,
+              })}\n\n`
+            );
+          } catch (writeErr) {
+            clearTimeout(timer);
+            pendingBridgeJobs.delete(jobId);
+            reject(
+              writeErr instanceof Error
+                ? writeErr
+                : new Error('Failed to dispatch job to loaded browser model.')
+            );
+          }
         }
       );
 
@@ -1147,83 +1220,107 @@ async function startServer() {
       const completionId = `chatcmpl-uor-${crypto.randomBytes(8).toString('hex')}`;
       const created = Math.floor(Date.now() / 1000);
       let streamModel = activeBrowserBridge?.modelId || normalized.requestedModel || 'uor-r4-hopf-local';
+      let sseKeepAlive: ReturnType<typeof setInterval> | null = null;
 
-      const outcome = await executeExternalHarnessInference(
-        normalized,
-        normalized.wantStream
-          ? {
-              onStartStream: (resolvedModel) => {
-                streamModel = resolvedModel;
-                res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-                res.setHeader('Cache-Control', 'no-cache, no-transform');
-                res.setHeader('Connection', 'keep-alive');
-                res.flushHeaders?.();
-                const roleChunk = {
-                  id: completionId,
-                  object: 'chat.completion.chunk',
-                  created,
-                  model: resolvedModel,
-                  choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }],
-                };
-                res.write(`data: ${JSON.stringify(roleChunk)}\n\n`);
-              },
-              onDelta: (piece) => {
-                if (res.writableEnded) return;
-                const chunk = {
-                  id: completionId,
-                  object: 'chat.completion.chunk',
-                  created,
-                  model: streamModel,
-                  choices: [{ index: 0, delta: { content: piece }, finish_reason: null }],
-                };
-                res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-              },
-            }
-          : undefined
-      );
+      try {
+        const outcome = await executeExternalHarnessInference(
+          normalized,
+          normalized.wantStream
+            ? {
+                onStartStream: (resolvedModel) => {
+                  streamModel = resolvedModel;
+                  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+                  res.setHeader('Cache-Control', 'no-cache, no-transform');
+                  res.setHeader('Connection', 'keep-alive');
+                  res.setHeader('X-Accel-Buffering', 'no');
+                  res.flushHeaders?.();
+                  const roleChunk = {
+                    id: completionId,
+                    object: 'chat.completion.chunk',
+                    created,
+                    model: resolvedModel,
+                    choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }],
+                  };
+                  res.write(`data: ${JSON.stringify(roleChunk)}\n\n`);
+                  sseKeepAlive = setInterval(() => {
+                    if (!res.writableEnded && !res.destroyed) {
+                      res.write(': ping\n\n');
+                    }
+                  }, 10000);
+                },
+                onHeartbeat: () => {
+                  if (!res.writableEnded && !res.destroyed && res.headersSent) {
+                    res.write(': ping\n\n');
+                  }
+                },
+                onDelta: (piece) => {
+                  if (res.writableEnded) return;
+                  const chunk = {
+                    id: completionId,
+                    object: 'chat.completion.chunk',
+                    created,
+                    model: streamModel,
+                    choices: [{ index: 0, delta: { content: piece }, finish_reason: null }],
+                  };
+                  res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+                },
+              }
+            : undefined
+        );
 
-      if (normalized.wantStream) {
-        if (!res.writableEnded) {
-          const doneChunk = {
-            id: completionId,
-            object: 'chat.completion.chunk',
-            created,
-            model: outcome.modelId,
-            choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-            uor_audit: outcome.audit,
-          };
-          res.write(`data: ${JSON.stringify(doneChunk)}\n\n`);
-          res.write('data: [DONE]\n\n');
-          res.end();
+        if (sseKeepAlive) {
+          clearInterval(sseKeepAlive);
+          sseKeepAlive = null;
         }
-        return;
-      }
 
-      res.setHeader('X-UOR-Trace-Id', outcome.trace.traceId);
-      res.setHeader('X-UOR-Root-Kappa', outcome.trace.rootKappa);
-      res.setHeader('X-UOR-Zero-Float', 'true');
-      res.json({
-        id: completionId,
-        object: 'chat.completion',
-        created,
-        model: outcome.modelId,
-        choices: [
-          {
-            index: 0,
-            message: {
-              role: 'assistant',
-              content: outcome.text,
+        if (normalized.wantStream) {
+          if (!res.writableEnded) {
+            const doneChunk = {
+              id: completionId,
+              object: 'chat.completion.chunk',
+              created,
+              model: outcome.modelId,
+              choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
+              uor_audit: outcome.audit,
+            };
+            res.write(`data: ${JSON.stringify(doneChunk)}\n\n`);
+            res.write('data: [DONE]\n\n');
+            res.end();
+          }
+          return;
+        }
+
+        res.setHeader('X-UOR-Trace-Id', outcome.trace.traceId);
+        res.setHeader('X-UOR-Root-Kappa', outcome.trace.rootKappa);
+        res.setHeader('X-UOR-Zero-Float', 'true');
+        res.json({
+          id: completionId,
+          object: 'chat.completion',
+          created,
+          model: outcome.modelId,
+          choices: [
+            {
+              index: 0,
+              message: {
+                role: 'assistant',
+                content: outcome.text,
+              },
+              finish_reason: 'stop',
             },
-            finish_reason: 'stop',
+          ],
+          usage: {
+            prompt_tokens: outcome.promptTokens,
+            completion_tokens: outcome.completionTokens,
+            total_tokens: outcome.promptTokens + outcome.completionTokens,
           },
-        ],
-        usage: {
-          prompt_tokens: outcome.promptTokens,
-          completion_tokens: outcome.completionTokens,
-          total_tokens: outcome.promptTokens + outcome.completionTokens,
-        },
-        uor_audit: outcome.audit,
-      });
+          uor_audit: outcome.audit,
+        });
+      } finally {
+        if (sseKeepAlive) {
+          clearInterval(sseKeepAlive);
+          sseKeepAlive = null;
+        }
+      }
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Completion failed';
       if (res.headersSent) {
@@ -1257,71 +1354,95 @@ async function startServer() {
       const streamState: {
         formatter: ReturnType<typeof createResponsesStreamFormatter> | null;
       } = { formatter: null };
+      let sseKeepAlive: ReturnType<typeof setInterval> | null = null;
 
-      const outcome = await executeExternalHarnessInference(
-        normalized,
-        normalized.wantStream
-          ? {
-              onStartStream: (resolvedModel) => {
-                const activeFormatter = createResponsesStreamFormatter({
-                  responseId,
-                  messageId,
-                  createdAt,
-                  model: resolvedModel,
-                });
-                streamState.formatter = activeFormatter;
-                res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-                res.setHeader('Cache-Control', 'no-cache, no-transform');
-                res.setHeader('Connection', 'keep-alive');
-                res.flushHeaders?.();
-                for (const frame of activeFormatter.prelude) {
-                  res.write(frame);
-                }
-              },
-              onDelta: (piece) => {
-                if (res.writableEnded || !streamState.formatter) return;
-                res.write(streamState.formatter.formatDelta(piece));
-              },
+      try {
+        const outcome = await executeExternalHarnessInference(
+          normalized,
+          normalized.wantStream
+            ? {
+                onStartStream: (resolvedModel) => {
+                  const activeFormatter = createResponsesStreamFormatter({
+                    responseId,
+                    messageId,
+                    createdAt,
+                    model: resolvedModel,
+                  });
+                  streamState.formatter = activeFormatter;
+                  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+                  res.setHeader('Cache-Control', 'no-cache, no-transform');
+                  res.setHeader('Connection', 'keep-alive');
+                  res.setHeader('X-Accel-Buffering', 'no');
+                  res.flushHeaders?.();
+                  for (const frame of activeFormatter.prelude) {
+                    res.write(frame);
+                  }
+                  sseKeepAlive = setInterval(() => {
+                    if (!res.writableEnded && !res.destroyed) {
+                      res.write(': ping\n\n');
+                    }
+                  }, 10000);
+                },
+                onHeartbeat: () => {
+                  if (!res.writableEnded && !res.destroyed && res.headersSent) {
+                    res.write(': ping\n\n');
+                  }
+                },
+                onDelta: (piece) => {
+                  if (res.writableEnded || !streamState.formatter) return;
+                  res.write(streamState.formatter.formatDelta(piece));
+                },
+              }
+            : undefined
+        );
+
+        if (sseKeepAlive) {
+          clearInterval(sseKeepAlive);
+          sseKeepAlive = null;
+        }
+
+        const usage = {
+          input_tokens: outcome.promptTokens,
+          output_tokens: outcome.completionTokens,
+          total_tokens: outcome.promptTokens + outcome.completionTokens,
+        };
+
+        if (normalized.wantStream) {
+          if (!res.writableEnded && streamState.formatter) {
+            const doneFrames = streamState.formatter.formatDone({
+              fullText: outcome.text,
+              usage,
+              uorAudit: outcome.audit,
+            });
+            for (const frame of doneFrames) {
+              res.write(frame);
             }
-          : undefined
-      );
+            res.end();
+          }
+          return;
+        }
 
-      const usage = {
-        input_tokens: outcome.promptTokens,
-        output_tokens: outcome.completionTokens,
-        total_tokens: outcome.promptTokens + outcome.completionTokens,
-      };
-
-      if (normalized.wantStream) {
-        if (!res.writableEnded && streamState.formatter) {
-          const doneFrames = streamState.formatter.formatDone({
-            fullText: outcome.text,
+        res.setHeader('X-UOR-Trace-Id', outcome.trace.traceId);
+        res.setHeader('X-UOR-Root-Kappa', outcome.trace.rootKappa);
+        res.setHeader('X-UOR-Zero-Float', 'true');
+        res.json(
+          buildResponsesApiPayload({
+            responseId,
+            messageId,
+            createdAt,
+            model: outcome.modelId,
+            status: 'completed',
+            text: outcome.text,
             usage,
             uorAudit: outcome.audit,
-          });
-          for (const frame of doneFrames) {
-            res.write(frame);
-          }
-          res.end();
+          })
+        );
+      } finally {
+        if (sseKeepAlive) {
+          clearInterval(sseKeepAlive);
+          sseKeepAlive = null;
         }
-        return;
       }
-
-      res.setHeader('X-UOR-Trace-Id', outcome.trace.traceId);
-      res.setHeader('X-UOR-Root-Kappa', outcome.trace.rootKappa);
-      res.setHeader('X-UOR-Zero-Float', 'true');
-      res.json(
-        buildResponsesApiPayload({
-          responseId,
-          messageId,
-          createdAt,
-          model: outcome.modelId,
-          status: 'completed',
-          text: outcome.text,
-          usage,
-          uorAudit: outcome.audit,
-        })
-      );
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Response generation failed';
       if (res.headersSent) {

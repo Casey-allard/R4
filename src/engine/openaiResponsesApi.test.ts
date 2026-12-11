@@ -89,7 +89,9 @@ test('normalizeResponsesApiRequest accepts large agent-harness system prompts an
   if (!res.ok) return;
   assert.equal(res.value.lastUserPrompt, 'yo dude');
   assert.ok(res.value.turns[0].content.includes('[truncated '));
-  assert.ok(res.value.turns[0].content.length <= 16100);
+  assert.ok(res.value.turns[0].content.length <= 2100);
+  assert.ok(res.value.turns[0].content.startsWith('SYSTEM_RULES'));
+  assert.ok(res.value.turns[0].content.endsWith('END_RULES'));
   assert.equal(res.value.turns[res.value.turns.length - 1].content, 'yo dude');
 });
 
