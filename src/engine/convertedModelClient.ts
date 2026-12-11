@@ -179,6 +179,15 @@ export class ConvertedUorR4Client {
     return res.config as ConvertedModelConfig;
   }
 
+  /**
+   * Stream-download a pre-converted `.uor-r4.bin` checkpoint directly from a public
+   * Hugging Face URL in 16 MB chunks into IndexedDB + WebGPU/WASM.
+   */
+  async importFromUrl(url: string): Promise<ConvertedModelConfig> {
+    const res = await this.sendRequest({ type: 'import-url', url });
+    return res.config as ConvertedModelConfig;
+  }
+
   async importLocalBinary(buffer: ArrayBuffer): Promise<ConvertedModelConfig> {
     const copy = buffer.slice(0);
     const res = await this.sendRequest(
@@ -188,11 +197,27 @@ export class ConvertedUorR4Client {
     return res.config as ConvertedModelConfig;
   }
 
-  async exportBinary(): Promise<{ filename: string; buffer: ArrayBuffer }> {
+  async exportBinary(): Promise<{
+    filename: string;
+    blob: Blob;
+    totalBytes: number;
+    version: number;
+  }> {
     const res = await this.sendRequest({ type: 'export-binary' });
+    const blob =
+      res.blob instanceof Blob
+        ? res.blob
+        : res.buffer instanceof ArrayBuffer
+          ? new Blob([res.buffer], { type: 'application/octet-stream' })
+          : null;
+    if (!blob || blob.size === 0) {
+      throw new Error('Worker returned an empty .uor-r4.bin export.');
+    }
     return {
       filename: String(res.filename || 'uor-r4-model.uor-r4.bin'),
-      buffer: res.buffer as ArrayBuffer,
+      blob,
+      totalBytes: typeof res.totalBytes === 'number' ? res.totalBytes : blob.size,
+      version: typeof res.version === 'number' ? res.version : 1,
     };
   }
 

@@ -16,7 +16,6 @@ import {
   createBlobSliceReader,
   deserializeUorR4Binary,
   deserializeUorR4BinaryStream,
-  serializeUorR4Binary,
   serializeUorR4BinaryChunks,
 } from './convertedUorR4Model';
 import {
@@ -24,6 +23,12 @@ import {
   fetchAndConvertHfModelToUorR4,
 } from './safetensorsConverter';
 import { TernaryPlaneMode } from './ternaryBitPlaneKernel';
+import {
+  assembleVerifiedExportBlob,
+  buildVerifiedExportBlobFromCheckpoint,
+  getIndexedDbChunkKey,
+  streamRemoteUorR4ToChunkSink,
+} from './uorBinaryExport';
 
 const DB_NAME = 'uor-r4-converted-models-db';
 const DB_VERSION = 1;
@@ -74,7 +79,7 @@ async function saveCheckpointChunksToIndexedDb(
     for (const chunk of stream.iterateChunks()) {
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(CHUNK_STORE, 'readwrite');
-        tx.objectStore(CHUNK_STORE).put(chunk.buffer, `chunk-${i}`);
+        tx.objectStore(CHUNK_STORE).put(chunk.buffer, getIndexedDbChunkKey(i));
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
@@ -121,7 +126,7 @@ async function saveBinaryToIndexedDb(
       const slice = binary.slice(start, end);
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(CHUNK_STORE, 'readwrite');
-        tx.objectStore(CHUNK_STORE).put(slice.buffer, `chunk-${i}`);
+        tx.objectStore(CHUNK_STORE).put(slice.buffer, getIndexedDbChunkKey(i));
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
@@ -167,7 +172,7 @@ async function saveBlobToIndexedDb(
       const buf = await blob.slice(start, end).arrayBuffer();
       await new Promise<void>((resolve, reject) => {
         const tx = db.transaction(CHUNK_STORE, 'readwrite');
-        tx.objectStore(CHUNK_STORE).put(buf, `chunk-${i}`);
+        tx.objectStore(CHUNK_STORE).put(buf, getIndexedDbChunkKey(i));
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
@@ -220,12 +225,13 @@ async function loadCheckpointFromIndexedDb(
       if (idx === cachedChunkIdx && cachedChunkBytes) return cachedChunkBytes;
       const buf = await new Promise<ArrayBuffer | undefined>((resolve, reject) => {
         const tx = db.transaction(CHUNK_STORE, 'readonly');
-        const req = tx.objectStore(CHUNK_STORE).get(`chunk-${idx}`);
+        const key = getIndexedDbChunkKey(idx);
+        const req = tx.objectStore(CHUNK_STORE).get(key);
         req.onsuccess = () => resolve(req.result as ArrayBuffer | undefined);
         req.onerror = () => reject(req.error);
       });
       if (!buf) {
-        throw new Error(`Missing IndexedDB checkpoint chunk-${idx}`);
+        throw new Error(`Missing IndexedDB checkpoint ${getIndexedDbChunkKey(idx)}`);
       }
       cachedChunkIdx = idx;
       cachedChunkBytes = new Uint8Array(buf);
@@ -513,6 +519,211 @@ self.onmessage = async (event: MessageEvent) => {
       return;
     }
 
+    if (data.type === 'import-url') {
+      const url = String(data.url || '');
+      abortPrewarm = true;
+      if (prewarmPromise) await prewarmPromise.catch(() => {});
+      activeModel?.dispose();
+      activeModel = null;
+      activeCheckpoint = null;
+
+      convertAbortController?.abort();
+      convertAbortController = new AbortController();
+
+      let idbAvailable = true;
+      let db: IDBDatabase | null = null;
+      const memoryFallbackChunks: Uint8Array[] = [];
+
+      try {
+        db = await openModelDb();
+        await new Promise<void>((resolve, reject) => {
+          const tx = db!.transaction([META_STORE, CHUNK_STORE], 'readwrite');
+          tx.objectStore(META_STORE).clear();
+          tx.objectStore(CHUNK_STORE).clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch {
+        idbAvailable = false;
+        db?.close();
+        db = null;
+      }
+
+      try {
+        const downloaded = await streamRemoteUorR4ToChunkSink({
+          url,
+          chunkSize: CHUNK_SIZE,
+          signal: convertAbortController.signal,
+          onChunk: async (chunkIdx, chunkBytes) => {
+            if (idbAvailable && db) {
+              try {
+                await new Promise<void>((resolve, reject) => {
+                  const tx = db!.transaction(CHUNK_STORE, 'readwrite');
+                  tx.objectStore(CHUNK_STORE).put(
+                    chunkBytes.buffer,
+                    getIndexedDbChunkKey(chunkIdx)
+                  );
+                  tx.oncomplete = () => resolve();
+                  tx.onerror = () => reject(tx.error);
+                });
+                return;
+              } catch {
+                // Disk quota exceeded mid-stream — degrade cleanly to in-memory Blob fallback
+                idbAvailable = false;
+                for (let prevIdx = 0; prevIdx < chunkIdx; prevIdx++) {
+                  const prevBuf = await new Promise<ArrayBuffer | undefined>((resolve, reject) => {
+                    const tx = db!.transaction(CHUNK_STORE, 'readonly');
+                    const req = tx.objectStore(CHUNK_STORE).get(getIndexedDbChunkKey(prevIdx));
+                    req.onsuccess = () => resolve(req.result as ArrayBuffer | undefined);
+                    req.onerror = () => reject(req.error);
+                  });
+                  if (prevBuf) memoryFallbackChunks.push(new Uint8Array(prevBuf));
+                }
+                db.close();
+                db = null;
+              }
+            }
+            memoryFallbackChunks.push(chunkBytes);
+          },
+          onProgress: (percent, message) => {
+            post({
+              type: 'progress',
+              event: {
+                phase: 'downloading',
+                message,
+                percent,
+              } satisfies ConversionProgressEvent,
+            });
+          },
+        });
+
+        let reader: BinarySliceReader;
+        if (idbAvailable && db) {
+          let cachedIdx = -1;
+          let cachedBytes: Uint8Array | null = null;
+          const activeDb = db;
+          const getIdbChunk = async (idx: number): Promise<Uint8Array> => {
+            if (idx === cachedIdx && cachedBytes) return cachedBytes;
+            const buf = await new Promise<ArrayBuffer | undefined>((resolve, reject) => {
+              const tx = activeDb.transaction(CHUNK_STORE, 'readonly');
+              const req = tx.objectStore(CHUNK_STORE).get(getIndexedDbChunkKey(idx));
+              req.onsuccess = () => resolve(req.result as ArrayBuffer | undefined);
+              req.onerror = () => reject(req.error);
+            });
+            if (!buf) {
+              throw new Error(`Missing downloaded chunk ${getIndexedDbChunkKey(idx)}`);
+            }
+            cachedIdx = idx;
+            cachedBytes = new Uint8Array(buf);
+            return cachedBytes;
+          };
+          reader = {
+            byteLength: downloaded.totalBytes,
+            async readSlice(offset: number, length: number): Promise<ArrayBuffer> {
+              const out = new Uint8Array(length);
+              let written = 0;
+              let cursor = offset;
+              while (written < length) {
+                const chunkIdx = Math.floor(cursor / CHUNK_SIZE);
+                const chunkOffset = cursor - chunkIdx * CHUNK_SIZE;
+                const chunk = await getIdbChunk(chunkIdx);
+                const take = Math.min(length - written, chunk.byteLength - chunkOffset);
+                if (take <= 0) {
+                  throw new Error(`Unexpected EOF reading ${getIndexedDbChunkKey(chunkIdx)}`);
+                }
+                out.set(chunk.subarray(chunkOffset, chunkOffset + take), written);
+                written += take;
+                cursor += take;
+              }
+              return out.buffer;
+            },
+          };
+        } else {
+          const fallbackBlob = new Blob(memoryFallbackChunks as unknown as BlobPart[], {
+            type: 'application/octet-stream',
+          });
+          reader = createBlobSliceReader(fallbackBlob);
+        }
+
+        const ckpt = await deserializeUorR4BinaryStream(reader, (pct, message) => {
+          post({
+            type: 'progress',
+            event: {
+              phase: 'caching',
+              message,
+              percent: 76 + Math.round((pct / 100) * 14),
+            } satisfies ConversionProgressEvent,
+          });
+        });
+
+        let savedOffline = false;
+        if (idbAvailable && db) {
+          try {
+            const meta: StoredModelMeta = {
+              id: 'active',
+              modelId: ckpt.config.modelId,
+              config: ckpt.config,
+              totalBytes: downloaded.totalBytes,
+              chunkCount: downloaded.chunkCount,
+              savedAt: new Date().toISOString(),
+            };
+            await new Promise<void>((resolve, reject) => {
+              const tx = db!.transaction(META_STORE, 'readwrite');
+              tx.objectStore(META_STORE).put(meta);
+              tx.oncomplete = () => resolve();
+              tx.onerror = () => reject(tx.error);
+            });
+            savedOffline = true;
+          } catch {
+            savedOffline = false;
+          }
+        }
+
+        post({
+          type: 'progress',
+          event: {
+            phase: 'caching',
+            message: `Uploading ${ckpt.config.modelId.split('/').pop()} to WebGPU / WASM SIMD128…`,
+            percent: 93,
+            avgSnrDb: ckpt.config.avgSnrDb,
+          } satisfies ConversionProgressEvent,
+        });
+
+        activeCheckpoint = ckpt;
+        activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
+        const hasGpu = await activeModel.initWebGpu();
+        if (!hasGpu) activeModel.initWasmFallback();
+        if (hasGpu) {
+          activeModel.releaseGpuResidentCpuWeights();
+        }
+
+        const totalMb = (downloaded.totalBytes / 1048576).toFixed(0);
+        post({
+          type: 'progress',
+          event: {
+            phase: 'ready',
+            message: `Ready · ${ckpt.config.modelId.split('/').pop()} (${totalMb} MB · ${activeModel.backend}${savedOffline ? ' · cached offline' : ''})`,
+            percent: 100,
+            avgSnrDb: ckpt.config.avgSnrDb,
+          } satisfies ConversionProgressEvent,
+        });
+
+        sendStatus(savedOffline);
+        post({
+          type: 'response',
+          reqId,
+          ok: true,
+          config: ckpt.config,
+          backend: activeModel.backend,
+          savedOffline,
+        });
+        return;
+      } finally {
+        convertAbortController = null;
+        db?.close();
+      }
+    }
+
     if (data.type === 'import-binary') {
       const buf = data.buffer as ArrayBuffer;
       const bytes = new Uint8Array(buf);
@@ -559,8 +770,21 @@ self.onmessage = async (event: MessageEvent) => {
         post({ type: 'response', reqId, ok: false, error: 'No converted UOR-R4 model loaded.' });
         return;
       }
+      const filename = `${activeCheckpoint.config.modelId.replace(/[^a-zA-Z0-9._-]+/g, '_')}.uor-r4.bin`;
+      const emitExportProgress = (percent: number, message: string) => {
+        post({
+          type: 'progress',
+          event: {
+            phase: 'caching',
+            message,
+            percent,
+          } satisfies ConversionProgressEvent,
+        });
+      };
+
       if (activeModel?.hasReleasedCpuWeights) {
-        // Reconstruct binary straight from IndexedDB offline cache when CPU weights were freed for GPU RAM savings
+        // Reconstruct a verified multi-part Blob straight from IndexedDB offline cache
+        // using the canonical `chunk-${i}` keys (no monolithic 1–3 GB ArrayBuffer spike).
         const db = await openModelDb();
         try {
           const meta = await new Promise<StoredModelMeta | undefined>((resolve, reject) => {
@@ -569,53 +793,67 @@ self.onmessage = async (event: MessageEvent) => {
             req.onsuccess = () => resolve(req.result as StoredModelMeta | undefined);
             req.onerror = () => reject(req.error);
           });
-          if (meta && meta.chunkCount > 0) {
-            const merged = new Uint8Array(meta.totalBytes);
-            let offset = 0;
-            for (let i = 0; i < meta.chunkCount; i++) {
-              const chunk = await new Promise<Uint8Array>((resolve, reject) => {
-                const tx = db.transaction(CHUNK_STORE, 'readonly');
-                const req = tx.objectStore(CHUNK_STORE).get(i);
-                req.onsuccess = () => resolve(new Uint8Array(req.result as ArrayBuffer));
-                req.onerror = () => reject(req.error);
-              });
-              merged.set(chunk, offset);
-              offset += chunk.byteLength;
-            }
-            post(
-              {
-                type: 'response',
-                reqId,
-                ok: true,
-                filename: `${activeCheckpoint.config.modelId.replace(/[^a-zA-Z0-9._-]+/g, '_')}.uor-r4.bin`,
-                buffer: merged.buffer,
-              },
-              [merged.buffer]
-            );
+          if (!meta || meta.chunkCount <= 0 || meta.totalBytes <= 0) {
+            post({
+              type: 'response',
+              reqId,
+              ok: false,
+              error: 'Model weights are GPU-only in VRAM without an offline cache copy to export.',
+            });
             return;
           }
+          if (meta.modelId !== activeCheckpoint.config.modelId) {
+            post({
+              type: 'response',
+              reqId,
+              ok: false,
+              error: `Offline cache holds "${meta.modelId}" instead of active model "${activeCheckpoint.config.modelId}". Re-convert or reload the model before exporting.`,
+            });
+            return;
+          }
+
+          const exported = await assembleVerifiedExportBlob({
+            chunkCount: meta.chunkCount,
+            expectedTotalBytes: meta.totalBytes,
+            readChunk: (_idx, key) =>
+              new Promise<ArrayBuffer | undefined>((resolve, reject) => {
+                const tx = db.transaction(CHUNK_STORE, 'readonly');
+                const req = tx.objectStore(CHUNK_STORE).get(key);
+                req.onsuccess = () => resolve(req.result as ArrayBuffer | undefined);
+                req.onerror = () => reject(req.error);
+              }),
+            onProgress: emitExportProgress,
+          });
+
+          post({
+            type: 'response',
+            reqId,
+            ok: true,
+            filename,
+            blob: exported.blob,
+            totalBytes: exported.totalBytes,
+            version: exported.version,
+          });
+          return;
         } finally {
           db.close();
         }
-        post({
-          type: 'response',
-          reqId,
-          ok: false,
-          error: 'Model weights are GPU-only in VRAM without an offline cache copy to export.',
-        });
-        return;
       }
-      const bin = serializeUorR4Binary(activeCheckpoint);
-      post(
-        {
-          type: 'response',
-          reqId,
-          ok: true,
-          filename: `${activeCheckpoint.config.modelId.replace(/[^a-zA-Z0-9._-]+/g, '_')}.uor-r4.bin`,
-          buffer: bin.buffer,
-        },
-        [bin.buffer]
+
+      const exported = buildVerifiedExportBlobFromCheckpoint(
+        activeCheckpoint,
+        CHUNK_SIZE,
+        emitExportProgress
       );
+      post({
+        type: 'response',
+        reqId,
+        ok: true,
+        filename,
+        blob: exported.blob,
+        totalBytes: exported.totalBytes,
+        version: exported.version,
+      });
       return;
     }
 

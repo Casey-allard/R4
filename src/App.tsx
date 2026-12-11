@@ -42,6 +42,7 @@ import {
   runVirtualBrowserShell,
   SovereignUorR4Engine,
 } from './engine/sovereignModel';
+import { validateUor4HeaderBytes } from './engine/uorBinaryExport';
 import {
   ConvertedModelStatus,
   GLOBAL_CONVERTED_MODEL_CLIENT,
@@ -1799,17 +1800,25 @@ export default function App() {
   }, []);
 
   const handleExportConvertedBinary = useCallback(async () => {
+    setConvertError(null);
     try {
-      const { filename, buffer } = await GLOBAL_CONVERTED_MODEL_CLIENT.exportBinary();
-      const blob = new Blob([buffer], { type: 'application/octet-stream' });
+      const { filename, blob } = await GLOBAL_CONVERTED_MODEL_CLIENT.exportBinary();
+      // Defense-in-depth header verification on the main thread before saving to disk
+      const headerSlice = new Uint8Array(await blob.slice(0, 16).arrayBuffer());
+      validateUor4HeaderBytes(headerSlice);
+
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
       a.download = filename;
+      a.style.display = 'none';
+      document.body.appendChild(a);
       a.click();
-      URL.revokeObjectURL(url);
-    } catch {
-      // Export failed
+      document.body.removeChild(a);
+      // Defer revoking the object URL so the browser download manager can stream 1–3 GB files safely
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (err) {
+      setConvertError(err instanceof Error ? err.message : String(err));
     }
   }, []);
 
@@ -1826,6 +1835,27 @@ export default function App() {
       setHarnessTarget({ kind: 'converted-local' });
     } catch (err) {
       setConvertError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsConvertingModel(false);
+    }
+  }, []);
+
+  const handleImportConvertedUrl = useCallback(async (url: string) => {
+    setConvertError(null);
+    setIsConvertingModel(true);
+    setConvertProgress({
+      phase: 'downloading',
+      message: 'Connecting to Hugging Face CDN for pre-converted .uor-r4.bin…',
+      percent: 1,
+    });
+    try {
+      await GLOBAL_CONVERTED_MODEL_CLIENT.importFromUrl(url);
+      setHarnessTarget({ kind: 'converted-local' });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (!/abort/i.test(msg)) {
+        setConvertError(msg);
+      }
     } finally {
       setIsConvertingModel(false);
     }
@@ -5235,6 +5265,7 @@ export default function App() {
         onAbortConvert={handleAbortConvert}
         onExportBinary={handleExportConvertedBinary}
         onImportBinaryFile={handleImportConvertedBinary}
+        onImportBinaryUrl={handleImportConvertedUrl}
         onClearCache={handleClearConvertedCache}
         benchmarkResult={benchmarkResult}
         radialReport={radialReport}

@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
 import {
   Check,
+  CloudDownload,
   Download,
+  Link2,
   Loader2,
   Play,
   Trash2,
@@ -17,6 +19,7 @@ import {
   OPEN_WEIGHTS_PRESETS,
 } from '../engine/safetensorsConverter';
 import { TernaryPlaneMode } from '../engine/ternaryBitPlaneKernel';
+import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
 
 import {
   DEFAULT_GENERATION_SETTINGS,
@@ -50,6 +53,7 @@ interface ModelsViewProps {
   onAbortConvert: () => void;
   onExportBinary: () => void;
   onImportBinaryFile: (file: File) => void;
+  onImportBinaryUrl: (url: string) => void;
   onClearCache: () => void;
   benchmarkResult: D11BenchmarkResult | null;
   radialReport: RadialComparisonReport;
@@ -75,6 +79,7 @@ export function ModelsView({
   onAbortConvert,
   onExportBinary,
   onImportBinaryFile,
+  onImportBinaryUrl,
   onClearCache,
   benchmarkResult,
   radialReport,
@@ -82,6 +87,7 @@ export function ModelsView({
 }: ModelsViewProps) {
   const [numPlanes, setNumPlanes] = useState<TernaryPlaneMode>(3);
   const [isDragging, setIsDragging] = useState(false);
+  const [customHfUrl, setCustomHfUrl] = useState('');
   const [customTokenInput, setCustomTokenInput] = useState<string>(
     typeof maxOutputTokens === 'number' ? String(maxOutputTokens) : ''
   );
@@ -242,6 +248,96 @@ export function ModelsView({
             </div>
           </section>
         )}
+
+        {/* Hosted Pre-Converted .uor-r4.bin on Hugging Face (Fast Direct Download) */}
+        <section aria-label="Hosted pre-converted Hugging Face models" className="space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold text-white">
+              Hosted Pre-Converted Checkpoints (Hugging Face)
+            </h2>
+            <p className="mt-0.5 text-xs text-[#8B92A0]">
+              Stream ready-to-run <span className="font-mono text-[#93B8FF]">.uor-r4.bin</span> files directly from public Hugging Face repos—no 3 GB SafeTensors conversion needed, cached offline in IndexedDB.
+            </p>
+          </div>
+
+          <div className="divide-y divide-[#1E222C] rounded-lg border border-[#243047] bg-[#101521]">
+            {PREBUILT_UOR_R4_MODELS.map((model) => {
+              const isLoaded = activeRepoId === model.modelId;
+              return (
+                <div
+                  key={model.id}
+                  className="flex flex-col justify-between gap-3 px-4 py-4 sm:flex-row sm:items-center"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-sm font-semibold text-white">
+                        {model.label}
+                      </span>
+                      <span className="font-mono text-xs tabular-nums text-[#7AA8FF]">
+                        {model.sizeLabel} · {model.precisionLabel}
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#8B92A0]">{model.description}</p>
+                    <div className="truncate font-mono text-[11px] text-[#667389]">
+                      huggingface.co/{model.repoId}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    {isLoaded ? (
+                      <span className="flex items-center gap-1.5 font-mono text-xs text-[#4ADE80] whitespace-nowrap">
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Active</span>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="download-prebuilt-uor-btn"
+                        disabled={isConverting}
+                        onClick={() => onImportBinaryUrl(model.url)}
+                        className="flex items-center gap-1.5 rounded-md bg-[#4F8BFF] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <CloudDownload className="h-3.5 w-3.5" />
+                        <span>Download &amp; Load</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Custom public Hugging Face .uor-r4.bin URL loader (for future R4 checkpoints) */}
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!customHfUrl.trim() || isConverting) return;
+                onImportBinaryUrl(customHfUrl.trim());
+              }}
+              className="flex flex-col gap-2 px-4 py-3 sm:flex-row sm:items-center"
+            >
+              <div className="relative flex-1">
+                <Link2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#69758A]" />
+                <input
+                  type="text"
+                  data-testid="hf-url-input"
+                  value={customHfUrl}
+                  onChange={(e) => setCustomHfUrl(e.target.value)}
+                  disabled={isConverting}
+                  placeholder="Paste any public Hugging Face .uor-r4.bin URL (e.g. user/repo/model.uor-r4.bin)"
+                  className="w-full rounded-md border border-[#232A3A] bg-[#0B0E15] py-1.5 pl-8 pr-3 font-mono text-xs text-white placeholder-[#5B6579] focus:border-[#4F8BFF] focus:outline-none disabled:opacity-50"
+                />
+              </div>
+              <button
+                type="submit"
+                data-testid="hf-url-load-btn"
+                disabled={isConverting || !customHfUrl.trim()}
+                className="shrink-0 rounded-md border border-[#2C354A] bg-[#161C29] px-3.5 py-1.5 text-xs font-medium text-[#D8DFEC] transition-colors hover:border-[#4F8BFF] hover:text-white disabled:opacity-45 whitespace-nowrap"
+              >
+                Load URL
+              </button>
+            </form>
+          </div>
+        </section>
 
         {/* Response Length / Max Output Tokens */}
         <section
@@ -527,9 +623,9 @@ export function ModelsView({
         <section aria-label="Curated browser models" className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-semibold text-white">Ready-to-Run Browser Models</h2>
+              <h2 className="text-sm font-semibold text-white">Convert from Raw SafeTensors</h2>
               <p className="mt-0.5 text-xs text-[#8B92A0]">
-                Streamed from HuggingFace directly into Z/256Z bit-planes while Gemma-4 E4B finishes training.
+                Optional in-browser conversion from unquantized Hugging Face SafeTensors into 3-plane or 1-plane Z/256Z bit-planes.
               </p>
             </div>
 
