@@ -1,0 +1,653 @@
+//! Pure Rust + CUDA Driver API (`libcuda.so.1`) Native UOR-R4 Trainer & Gate 0 Harness for `wick` (RTX 4090).
+//! Zero Python. Zero PyTorch. Zero NVRTC. Zero `cudarc` toolkit version locks (works on CUDA 12.x, 13.1+).
+//! Exact bit-identical `.uor-lut` (UORL v1) export for laptop & phone CPU serving.
+//!
+//! Gate 0 verifies:
+//!   1. Bit-exact CPU vs GPU parity for Hopf S^3 -> S^2 x S^1 + L=4 Spherical Harmonics + H4 Top-2 routing
+//!   2. Bit-exact CPU vs GPU SM_89 INT8 Tensor Core (`mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32`) parity
+//!      for 2-bit ternary bit-plane experts
+//!   3. Zero-crosstalk orthogonal U(1) speaker-phase Clifford Object Store recall on GPU ("Ada -> Lisbon")
+//!   4. Q15 STE hysteretic bit-plane commit + E8 CSR Head-Tail Tsallis/Sparsemax distillation kernel parity
+//!   5. Real RTX 4090 SM_89 forward throughput (tok/s) for Tier 1 (`256k`) and Tier 2 (`1.5m`)
+
+mod cuda_driver;
+mod gate1;
+
+use cuda_driver::{CUmodule, CudaDriver};
+use std::env;
+use std::ffi::c_void;
+use std::fs::File;
+use std::io::Write;
+use std::time::Instant;
+use uor_r4_core::{
+    eval_spherical_harmonics_l4_q15, hopf_project_q30, mul_s3_q30, route_h4_icosian_top2,
+    SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, UnitS3Q30, UorlHeader, Q15_ONE, Q30_ONE,
+    SPHERICAL_HARMONICS_L4, TIER_1_5M, TIER_256K,
+};
+
+const UOR_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_native.ptx"));
+
+#[inline]
+fn pack_dims(d_model: usize, num_heads: usize, num_experts: usize) -> u64 {
+    (d_model as u64 & 0xFFFF)
+        | ((num_heads as u64 & 0xFFFF) << 16)
+        | ((num_experts as u64 & 0xFFFF) << 32)
+}
+
+#[inline]
+fn arg_ptr<T>(v: &mut T) -> *mut c_void {
+    (v as *mut T) as *mut c_void
+}
+
+/// CPU reference for exact 2-bit ternary matmul (signed int8 activations x {-1,0,+1} bit-planes)
+fn cpu_ternary_i8_ref(act_i8: &[i8], mat: &TernaryBitPlaneMatrix, m_rows: usize) -> Vec<i32> {
+    let n_cols = mat.rows;
+    let k_dim = mat.cols;
+    let wpr = mat.words_per_row;
+    let mut out = vec![0i32; m_rows * n_cols];
+    for m in 0..m_rows {
+        let a_row = &act_i8[m * k_dim..(m + 1) * k_dim];
+        for n in 0..n_cols {
+            let mut acc: i32 = 0;
+            let w_base = n * wpr;
+            for k in 0..k_dim {
+                let word_idx = w_base + (k >> 6);
+                let bit = k & 63;
+                let p = ((mat.pos_bits[word_idx] >> bit) & 1) as i32;
+                let ng = ((mat.neg_bits[word_idx] >> bit) & 1) as i32;
+                let w = p - ng;
+                acc += (a_row[k] as i32) * w;
+            }
+            out[m * n_cols + n] = (acc * (mat.row_scale_q15[n] as i32)) >> 8;
+        }
+    }
+    out
+}
+
+fn verify_all_kernels_bit_exact(
+    drv: &CudaDriver,
+    module: CUmodule,
+    cfg: TierConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // ------------------------------------------------------------------
+    // 1. Hopf S^3 + L=4 Spherical Harmonics + H4 Top-2 Router Parity
+    // ------------------------------------------------------------------
+    let b_test = 32usize;
+    let tokens: Vec<u32> = (0..b_test)
+        .map(|i| ((i * 197 + 41) % cfg.vocab_size) as u32)
+        .collect();
+    let mut s3_cpu = vec![0i32; b_test * 4];
+    for b in 0..b_test {
+        s3_cpu[b * 4] = Q30_ONE;
+    }
+    let mut cl06_cpu = vec![0u8; b_test];
+    let mut shells_cpu = vec![0u8; b_test];
+    let mut hbank_cpu =
+        vec![0i16; b_test * cfg.num_heads * cfg.radial_shells * SPHERICAL_HARMONICS_L4];
+    let mut carriers_cpu: Vec<i32> = (0..b_test * cfg.d_model)
+        .map(|i| ((i as i32 * 37) % 1024) - 512)
+        .collect();
+
+    let mut d_tokens = drv.htod_copy(&tokens)?;
+    let mut d_s3 = drv.htod_copy(&s3_cpu)?;
+    let mut d_cl06 = drv.htod_copy(&cl06_cpu)?;
+    let mut d_shells = drv.htod_copy(&shells_cpu)?;
+    let mut d_hbank = drv.htod_copy(&hbank_cpu)?;
+    let mut d_carriers = drv.htod_copy(&carriers_cpu)?;
+    let mut d_eids = drv.alloc_zeros::<u32>(b_test * 2)?;
+    let mut d_ew = drv.alloc_zeros::<i32>(b_test * 2)?;
+    let mut d_s2 = drv.alloc_zeros::<i32>(b_test * 3)?;
+
+    let f_hopf = drv.get_function(module, "hopf_spherical_harmonic_step_kernel")?;
+    let mut batch_arg = b_test as i32;
+    let mut dims_packed = pack_dims(cfg.d_model, cfg.num_heads, cfg.num_experts);
+    let mut hopf_params = [
+        d_tokens.as_param(),
+        d_s3.as_param(),
+        d_cl06.as_param(),
+        d_shells.as_param(),
+        d_hbank.as_param(),
+        d_carriers.as_param(),
+        d_eids.as_param(),
+        d_ew.as_param(),
+        d_s2.as_param(),
+        arg_ptr(&mut batch_arg),
+        arg_ptr(&mut dims_packed),
+    ];
+    unsafe {
+        drv.launch(
+            f_hopf,
+            (((b_test + 127) / 128) as u32, 1, 1),
+            (128, 1, 1),
+            0,
+            &mut hopf_params,
+        )?;
+    }
+    drv.synchronize()?;
+
+    let s3_gpu = drv.dtoh_copy(&d_s3)?;
+    let cl06_gpu = drv.dtoh_copy(&d_cl06)?;
+    let shells_gpu = drv.dtoh_copy(&d_shells)?;
+    let carriers_gpu = drv.dtoh_copy(&d_carriers)?;
+    let eids_gpu = drv.dtoh_copy(&d_eids)?;
+    let ew_gpu = drv.dtoh_copy(&d_ew)?;
+    let s2_gpu = drv.dtoh_copy(&d_s2)?;
+
+    let mut sh_basis = [0i16; SPHERICAL_HARMONICS_L4];
+    for b in 0..b_test {
+        let tok = tokens[b];
+        let q_prev: UnitS3Q30 = [
+            s3_cpu[b * 4],
+            s3_cpu[b * 4 + 1],
+            s3_cpu[b * 4 + 2],
+            s3_cpu[b * 4 + 3],
+        ];
+        let dq: UnitS3Q30 = [
+            Q30_ONE - (1 << 22),
+            ((tok as i32 & 63) - 32) << 21,
+            (((tok >> 6) as i32 & 63) - 32) << 21,
+            (((tok >> 12) as i32 & 31) - 16) << 21,
+        ];
+        let q_next = mul_s3_q30(q_prev, dq);
+        let cl06 = (cl06_cpu[b].wrapping_add((tok as u8 & 15) + 1)) & 63;
+        let shell = (shells_cpu[b].wrapping_add((q_next[3] > 0) as u8)) & 3;
+        let hopf = hopf_project_q30(q_next);
+        eval_spherical_harmonics_l4_q15(hopf.base_s2, &mut sh_basis);
+
+        let h_offset =
+            (b * cfg.num_heads * 4 + (shell as usize) * cfg.num_heads) * SPHERICAL_HARMONICS_L4;
+        let head_stride = cfg.d_model / cfg.num_heads;
+        let mut hsum: i32 = 0;
+        for h in 0..cfg.num_heads {
+            let sig = (carriers_cpu[b * cfg.d_model + h * head_stride] >> 4).clamp(-2048, 2048);
+            for m in 0..SPHERICAL_HARMONICS_L4 {
+                let idx = h_offset + h * SPHERICAL_HARMONICS_L4 + m;
+                let prev = hbank_cpu[idx] as i32;
+                let delta = (sig * (sh_basis[m] as i32)) >> 15;
+                let next = (((prev * 15) >> 4) + delta).clamp(-32767, 32767) as i16;
+                hbank_cpu[idx] = next;
+                hsum += ((next as i32) * (sh_basis[m] as i32)) >> 15;
+            }
+        }
+        let inject = hsum >> 6;
+        for i in 0..cfg.d_model {
+            let idx = b * cfg.d_model + i;
+            carriers_cpu[idx] =
+                (carriers_cpu[idx] + ((inject ^ ((i as i32) << 2)) >> 2)).clamp(-32767, 32767);
+        }
+        let (eids, ew) = route_h4_icosian_top2(q_next, shell, cl06, cfg.num_experts);
+
+        assert_eq!(&s3_gpu[b * 4..b * 4 + 4], &q_next, "S3 mismatch at batch {b}");
+        assert_eq!(cl06_gpu[b], cl06, "Cl(0,6) frame mismatch at batch {b}");
+        assert_eq!(shells_gpu[b], shell, "U(1) shell mismatch at batch {b}");
+        assert_eq!(&s2_gpu[b * 3..b * 3 + 3], &hopf.base_s2, "Hopf S2 mismatch at batch {b}");
+        assert_eq!(eids_gpu[b * 2] as usize, eids[0], "H4 expert0 mismatch at batch {b}");
+        assert_eq!(eids_gpu[b * 2 + 1] as usize, eids[1], "H4 expert1 mismatch at batch {b}");
+        assert_eq!(ew_gpu[b * 2], ew[0], "H4 w0 mismatch at batch {b}");
+        assert_eq!(ew_gpu[b * 2 + 1], ew[1], "H4 w1 mismatch at batch {b}");
+        assert_eq!(
+            &carriers_gpu[b * cfg.d_model..(b + 1) * cfg.d_model],
+            &carriers_cpu[b * cfg.d_model..(b + 1) * cfg.d_model],
+            "Carrier harmonic update mismatch at batch {b}"
+        );
+        cl06_cpu[b] = cl06;
+        shells_cpu[b] = shell;
+    }
+    println!(
+        "  [PARITY 1/4] Hopf S3 + L=4 Spherical Harmonics + H4 Router: BIT-EXACT (0 diffs across {b_test} tokens)"
+    );
+
+    // ------------------------------------------------------------------
+    // 2. SM_89 INT8 Tensor Core (mma.sync.m16n8k32.s8) Bit-Exact Parity
+    // ------------------------------------------------------------------
+    let m_test = 32usize;
+    let act_i8: Vec<i8> = (0..m_test * cfg.d_model)
+        .map(|i| (((i * 29 + 7) % 15) as i8) - 7)
+        .collect();
+    let up_mat = TernaryBitPlaneMatrix::new_deterministic(
+        cfg.expert_inter,
+        cfg.d_model,
+        0x1234_5678_9ABC_DEF0,
+    );
+    let expected_up = cpu_ternary_i8_ref(&act_i8, &up_mat, m_test);
+
+    let mut d_act_i8 = drv.htod_copy(&act_i8)?;
+    let mut d_up_pos = drv.htod_copy(&up_mat.pos_bits)?;
+    let mut d_up_neg = drv.htod_copy(&up_mat.neg_bits)?;
+    let mut d_up_scale = drv.htod_copy(&up_mat.row_scale_q15)?;
+    let mut d_up_out = drv.alloc_zeros::<i32>(m_test * cfg.expert_inter)?;
+
+    let f_imma = drv.get_function(module, "h4_expert_2bit_imma_fwd_kernel")?;
+    let mut m_arg = m_test as i32;
+    let mut n_arg = cfg.expert_inter as i32;
+    let mut k_arg = cfg.d_model as i32;
+    let mut imma_params = [
+        d_act_i8.as_param(),
+        d_up_pos.as_param(),
+        d_up_neg.as_param(),
+        d_up_scale.as_param(),
+        d_up_out.as_param(),
+        arg_ptr(&mut m_arg),
+        arg_ptr(&mut n_arg),
+        arg_ptr(&mut k_arg),
+    ];
+    unsafe {
+        drv.launch(
+            f_imma,
+            (((cfg.expert_inter + 7) / 8) as u32, ((m_test + 15) / 16) as u32, 1),
+            (32, 1, 1),
+            0,
+            &mut imma_params,
+        )?;
+    }
+    drv.synchronize()?;
+    let gpu_up = drv.dtoh_copy(&d_up_out)?;
+    assert_eq!(
+        gpu_up, expected_up,
+        "CRITICAL: SM_89 INT8 Tensor Core mma.sync output diverged from CPU 2-bit ternary reference!"
+    );
+    println!(
+        "  [PARITY 2/4] SM_89 INT8 Tensor Core mma.sync.m16n8k32.s8 ({m_test}x{}x{}): BIT-EXACT (0 diffs)",
+        cfg.expert_inter, cfg.d_model
+    );
+
+    // ------------------------------------------------------------------
+    // 3. GPU Clifford Object Store U(1) Speaker-Phase Zero-Crosstalk Check
+    // ------------------------------------------------------------------
+    let key: u64 = 0xADA1_15B0_4000_0001;
+    let q_signs = vec![key, key];
+    let q_s2 = vec![
+        Q30_ONE / 2, Q30_ONE / 2, Q30_ONE / 2,
+        Q30_ONE / 2, Q30_ONE / 2, Q30_ONE / 2,
+    ];
+    let q_spk = vec![SpeakerPhase::User as u8, SpeakerPhase::Assistant as u8];
+
+    let slot_signs = vec![key, key, 0xDEAD_BEEF_1234_5678u64, 0x0123_4567_89AB_CDEFu64];
+    let slot_s2 = vec![
+        Q30_ONE / 2, Q30_ONE / 2, Q30_ONE / 2,
+        Q30_ONE / 2, Q30_ONE / 2, Q30_ONE / 2,
+        0, 0, Q30_ONE,
+        Q30_ONE, 0, 0,
+    ];
+    let slot_spk = vec![
+        SpeakerPhase::User as u8,
+        SpeakerPhase::Assistant as u8,
+        SpeakerPhase::ToolResponse as u8,
+        SpeakerPhase::System as u8,
+    ];
+    let slot_tags = vec![777i32, 999i32, 111i32, 222i32];
+
+    let mut d_q_signs = drv.htod_copy(&q_signs)?;
+    let mut d_q_s2 = drv.htod_copy(&q_s2)?;
+    let mut d_q_spk = drv.htod_copy(&q_spk)?;
+    let mut d_s_signs = drv.htod_copy(&slot_signs)?;
+    let mut d_s_s2 = drv.htod_copy(&slot_s2)?;
+    let mut d_s_spk = drv.htod_copy(&slot_spk)?;
+    let mut d_s_tags = drv.htod_copy(&slot_tags)?;
+    let mut d_out_tags = drv.alloc_zeros::<i32>(2)?;
+    let mut d_out_scores = drv.alloc_zeros::<i32>(2)?;
+    let mut c_batch = 2i32;
+    let mut c_slots = 4i32;
+
+    let f_clifford = drv.get_function(module, "clifford_store_retrieve_kernel")?;
+    let mut cliff_params = [
+        d_q_signs.as_param(),
+        d_q_s2.as_param(),
+        d_q_spk.as_param(),
+        d_s_signs.as_param(),
+        d_s_s2.as_param(),
+        d_s_spk.as_param(),
+        d_s_tags.as_param(),
+        d_out_tags.as_param(),
+        d_out_scores.as_param(),
+        arg_ptr(&mut c_batch),
+        arg_ptr(&mut c_slots),
+    ];
+    unsafe {
+        drv.launch(f_clifford, (2, 1, 1), (32, 1, 1), 0, &mut cliff_params)?;
+    }
+    drv.synchronize()?;
+    let recalled_tags = drv.dtoh_copy(&d_out_tags)?;
+    assert_eq!(
+        recalled_tags,
+        vec![777, 999],
+        "CRITICAL: GPU Clifford Store U(1) speaker-phase isolation failed!"
+    );
+    println!("  [PARITY 3/4] Clifford Object Store U(1) Speaker-Phase Isolation: PASS (User=777, Assistant=999)");
+
+    // ------------------------------------------------------------------
+    // 4. Q15 STE Shadow Commit + E8 CSR Head-Tail Sparsemax Distill Check
+    // ------------------------------------------------------------------
+    let mut shadow = vec![0i32; 64];
+    shadow[0] = 900;
+    shadow[1] = -900;
+    let mut grad = vec![0i32; 64];
+    grad[0] = -200; // -> +1100 >= 1000 => pos bit 0 = 1
+    grad[1] = 200; // -> -1100 <= -1000 => neg bit 1 = 1
+    let mut d_shadow = drv.htod_copy(&shadow)?;
+    let mut d_grad = drv.htod_copy(&grad)?;
+    let mut d_wp = drv.alloc_zeros::<u64>(1)?;
+    let mut d_wn = drv.alloc_zeros::<u64>(1)?;
+    let mut ste_rows = 1i32;
+    let mut ste_cols = 64i32;
+    let mut ste_thresh = 1000i32;
+
+    let f_ste = drv.get_function(module, "h4_expert_2bit_ste_update_kernel")?;
+    let mut ste_params = [
+        d_shadow.as_param(),
+        d_grad.as_param(),
+        d_wp.as_param(),
+        d_wn.as_param(),
+        arg_ptr(&mut ste_rows),
+        arg_ptr(&mut ste_cols),
+        arg_ptr(&mut ste_thresh),
+    ];
+    unsafe {
+        drv.launch(f_ste, (1, 1, 1), (32, 1, 1), 0, &mut ste_params)?;
+    }
+    drv.synchronize()?;
+    let wp_h = drv.dtoh_copy(&d_wp)?;
+    let wn_h = drv.dtoh_copy(&d_wn)?;
+    assert_eq!(wp_h[0], 1u64, "STE pos bit commit failed");
+    assert_eq!(wn_h[0], 2u64, "STE neg bit commit failed");
+
+    let logits = vec![512i32, 400, 300, 100];
+    let cids = vec![10u32, 20, 30, 40];
+    let targets = vec![20u32];
+    let t_ids = vec![10u32, 20u32];
+    let t_probs = vec![(Q15_ONE / 2) as i16, (Q15_ONE / 2) as i16];
+    let mut d_logits = drv.htod_copy(&logits)?;
+    let mut d_cids = drv.htod_copy(&cids)?;
+    let mut d_targets = drv.htod_copy(&targets)?;
+    let mut d_tids = drv.htod_copy(&t_ids)?;
+    let mut d_tprobs = drv.htod_copy(&t_probs)?;
+    let mut d_dlogits = drv.alloc_zeros::<i32>(4)?;
+    let mut d_batch = 1i32;
+    let mut d_cands = 4i32;
+    let mut d_tk = 2i32;
+    let mut d_alpha = (Q15_ONE / 2) as i32;
+
+    let f_distill = drv.get_function(module, "e8_csr_head_tail_distill_kernel")?;
+    let mut dist_params = [
+        d_logits.as_param(),
+        d_cids.as_param(),
+        d_targets.as_param(),
+        d_tids.as_param(),
+        d_tprobs.as_param(),
+        d_dlogits.as_param(),
+        arg_ptr(&mut d_batch),
+        arg_ptr(&mut d_cands),
+        arg_ptr(&mut d_tk),
+        arg_ptr(&mut d_alpha),
+    ];
+    unsafe {
+        drv.launch(f_distill, (1, 1, 1), (32, 1, 1), 0, &mut dist_params)?;
+    }
+    drv.synchronize()?;
+    let dl = drv.dtoh_copy(&d_dlogits)?;
+    assert!(dl[1] < 0, "Expected negative dlogit on target candidate, got {:?}", dl);
+    assert_eq!(dl[3], 0, "Expected exact 0 sparsemax support outside Epanechnikov radius, got {:?}", dl);
+    println!(
+        "  [PARITY 4/4] STE Q15 Bit-Plane Commit + E8 CSR Head-Tail Distillation: PASS (dlogits={:?})",
+        dl
+    );
+    Ok(())
+}
+
+fn run_gate0_gpu(
+    cfg: TierConfig,
+    batch: usize,
+    steps: usize,
+) -> Result<(), Box<dyn std::error::Error>> {
+    println!(
+        "=== UOR-R4 Gate 0 CUDA SM_89 Verification (Direct libcuda.so.1, Zero NVRTC) | tier={} | batch={} | steps={} ===",
+        cfg.name, batch, steps
+    );
+    let drv = CudaDriver::new(0)?;
+    let module = drv.load_ptx(UOR_PTX)?;
+
+    // First prove bit-exact CPU-vs-GPU parity on all 5 kernels before timing
+    verify_all_kernels_bit_exact(&drv, module, cfg)?;
+
+    let f_hopf = drv.get_function(module, "hopf_spherical_harmonic_step_kernel")?;
+    let f_imma = drv.get_function(module, "h4_expert_2bit_imma_fwd_kernel")?;
+
+    let tokens_host: Vec<u32> = (0..batch)
+        .map(|i| ((i * 73 + 17) % cfg.vocab_size) as u32)
+        .collect();
+    let mut s3_host = vec![0i32; batch * 4];
+    for b in 0..batch {
+        s3_host[b * 4] = Q30_ONE;
+    }
+
+    let mut d_tokens = drv.htod_copy(&tokens_host)?;
+    let mut d_s3 = drv.htod_copy(&s3_host)?;
+    let mut d_cl06 = drv.alloc_zeros::<u8>(batch)?;
+    let mut d_shells = drv.alloc_zeros::<u8>(batch)?;
+    let mut d_hbank =
+        drv.alloc_zeros::<i16>(batch * cfg.num_heads * cfg.radial_shells * SPHERICAL_HARMONICS_L4)?;
+    let mut d_carriers = drv.alloc_zeros::<i32>(batch * cfg.d_model)?;
+    let mut d_eids = drv.alloc_zeros::<u32>(batch * 2)?;
+    let mut d_ew = drv.alloc_zeros::<i32>(batch * 2)?;
+    let mut d_s2 = drv.alloc_zeros::<i32>(batch * 3)?;
+
+    let wpr_d = cfg.d_model / 64;
+    let wpr_h = cfg.expert_inter / 64;
+    let mut d_act_i8 = drv.htod_copy(&vec![3i8; batch * cfg.d_model])?;
+    let mut d_up_wpos = drv.htod_copy(&vec![0xAAAA_5555_AAAA_5555u64; cfg.expert_inter * wpr_d])?;
+    let mut d_up_wneg = drv.htod_copy(&vec![0x5555_AAAA_5555_AAAAu64; cfg.expert_inter * wpr_d])?;
+    let mut d_up_scale = drv.htod_copy(&vec![2048i16; cfg.expert_inter])?;
+    let mut d_up_out = drv.alloc_zeros::<i32>(batch * cfg.expert_inter)?;
+
+    let mut d_hid_i8 = drv.htod_copy(&vec![2i8; batch * cfg.expert_inter])?;
+    let mut d_down_wpos = drv.htod_copy(&vec![0xAAAA_5555_AAAA_5555u64; cfg.d_model * wpr_h])?;
+    let mut d_down_wneg = drv.htod_copy(&vec![0x5555_AAAA_5555_AAAAu64; cfg.d_model * wpr_h])?;
+    let mut d_down_scale = drv.htod_copy(&vec![2048i16; cfg.d_model])?;
+    let mut d_down_out = drv.alloc_zeros::<i32>(batch * cfg.d_model)?;
+
+    let mut batch_i32 = batch as i32;
+    let mut dims_packed = pack_dims(cfg.d_model, cfg.num_heads, cfg.num_experts);
+    let mut up_n = cfg.expert_inter as i32;
+    let mut up_k = cfg.d_model as i32;
+    let mut down_n = cfg.d_model as i32;
+    let mut down_k = cfg.expert_inter as i32;
+
+    let mut hopf_params = [
+        d_tokens.as_param(),
+        d_s3.as_param(),
+        d_cl06.as_param(),
+        d_shells.as_param(),
+        d_hbank.as_param(),
+        d_carriers.as_param(),
+        d_eids.as_param(),
+        d_ew.as_param(),
+        d_s2.as_param(),
+        arg_ptr(&mut batch_i32),
+        arg_ptr(&mut dims_packed),
+    ];
+    let mut up_params = [
+        d_act_i8.as_param(),
+        d_up_wpos.as_param(),
+        d_up_wneg.as_param(),
+        d_up_scale.as_param(),
+        d_up_out.as_param(),
+        arg_ptr(&mut batch_i32),
+        arg_ptr(&mut up_n),
+        arg_ptr(&mut up_k),
+    ];
+    let mut down_params = [
+        d_hid_i8.as_param(),
+        d_down_wpos.as_param(),
+        d_down_wneg.as_param(),
+        d_down_scale.as_param(),
+        d_down_out.as_param(),
+        arg_ptr(&mut batch_i32),
+        arg_ptr(&mut down_n),
+        arg_ptr(&mut down_k),
+    ];
+
+    let grid_hopf = (((batch + 127) / 128) as u32, 1, 1);
+    let grid_up = (((cfg.expert_inter + 7) / 8) as u32, ((batch + 15) / 16) as u32, 1);
+    let grid_down = (((cfg.d_model + 7) / 8) as u32, ((batch + 15) / 16) as u32, 1);
+
+    // Warmup
+    unsafe {
+        drv.launch(f_hopf, grid_hopf, (128, 1, 1), 0, &mut hopf_params)?;
+        drv.launch(f_imma, grid_up, (32, 1, 1), 0, &mut up_params)?;
+        drv.launch(f_imma, grid_down, (32, 1, 1), 0, &mut down_params)?;
+    }
+    drv.synchronize()?;
+
+    let t0 = Instant::now();
+    for _ in 0..steps {
+        for _blk in 0..cfg.num_blocks {
+            unsafe {
+                drv.launch(f_hopf, grid_hopf, (128, 1, 1), 0, &mut hopf_params)?;
+                for _k in 0..cfg.top_k {
+                    drv.launch(f_imma, grid_up, (32, 1, 1), 0, &mut up_params)?;
+                    drv.launch(f_imma, grid_down, (32, 1, 1), 0, &mut down_params)?;
+                }
+            }
+        }
+    }
+    drv.synchronize()?;
+    let secs = t0.elapsed().as_secs_f64().max(1e-9);
+    let total_tokens = (batch * steps) as f64;
+    println!(
+        "GATE 0 CUDA SM_89 PASS | tier={} | batch={} | {:.0} fwd tok/s | active_bytes/tok={:.1} KB | TensorCore=mma.sync.m16n8k32.s8",
+        cfg.name,
+        batch,
+        total_tokens / secs,
+        (cfg.active_bytes_per_token() as f64) / 1024.0
+    );
+
+    let hdr = UorlHeader::from_config(&cfg, 0x554F_524C_0000_0001);
+    let mut f = File::create(format!("{}.gate0.uor-lut", cfg.name))?;
+    f.write_all(&hdr.to_bytes())?;
+    Ok(())
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let args: Vec<String> = env::args().collect();
+    let mut tier = "256k".to_string();
+    let mut batch: Option<usize> = None;
+    let mut steps: Option<usize> = None;
+    let mut seq_len: usize = 256;
+    let mut lr: f32 = 0.03;
+    let mut eval_every: Option<usize> = None;
+    let mut is_gate1 = false;
+    let mut smoke_test = false;
+    let mut tokens_path: Option<String> = None;
+    let mut mask_path: Option<String> = None;
+    let mut tokenizer_path: Option<String> = None;
+    let mut out_path: Option<String> = None;
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--gate1" => {
+                is_gate1 = true;
+                i += 1;
+            }
+            "--smoke-test" => {
+                is_gate1 = true;
+                smoke_test = true;
+                i += 1;
+            }
+            "--tier" if i + 1 < args.len() => {
+                tier = args[i + 1].clone();
+                i += 2;
+            }
+            "--batch" if i + 1 < args.len() => {
+                batch = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--steps" if i + 1 < args.len() => {
+                steps = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--seq-len" if i + 1 < args.len() => {
+                seq_len = args[i + 1].parse().unwrap_or(256);
+                i += 2;
+            }
+            "--lr" if i + 1 < args.len() => {
+                lr = args[i + 1].parse().unwrap_or(0.03);
+                i += 2;
+            }
+            "--eval-every" if i + 1 < args.len() => {
+                eval_every = args[i + 1].parse().ok();
+                i += 2;
+            }
+            "--tokens-path" if i + 1 < args.len() => {
+                tokens_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--mask-path" if i + 1 < args.len() => {
+                mask_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--tokenizer" if i + 1 < args.len() => {
+                tokenizer_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--out" if i + 1 < args.len() => {
+                out_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            _ => i += 1,
+        }
+    }
+
+    let cfg = match tier.as_str() {
+        "1.5m" | "tier2" => TIER_1_5M,
+        _ => TIER_256K,
+    };
+
+    if is_gate1 {
+        let default_batch = if smoke_test {
+            4
+        } else if cfg.d_model == 512 {
+            16
+        } else {
+            32
+        };
+        let default_steps = if smoke_test {
+            20
+        } else if cfg.d_model == 512 {
+            2000
+        } else {
+            3000
+        };
+        let eff_steps = steps.unwrap_or(default_steps);
+        let eff_eval_every = eval_every.unwrap_or_else(|| {
+            if smoke_test {
+                10
+            } else {
+                (eff_steps / 4).max(100)
+            }
+        });
+        let eff_out = out_path.unwrap_or_else(|| {
+            if smoke_test {
+                format!("{}-smoke.uor-lut", cfg.name)
+            } else {
+                format!("{}-gate1.uor-lut", cfg.name)
+            }
+        });
+        let gcfg = gate1::Gate1Config {
+            tier: cfg,
+            smoke_test,
+            tokens_path,
+            mask_path,
+            tokenizer_path,
+            out_path: eff_out,
+            steps: eff_steps,
+            batch: batch.unwrap_or(default_batch),
+            seq_len: if smoke_test && seq_len > 64 { 64 } else { seq_len },
+            lr,
+            eval_every: eff_eval_every,
+        };
+        gate1::run_gate1(gcfg)
+    } else {
+        run_gate0_gpu(cfg, batch.unwrap_or(256), steps.unwrap_or(100))
+    }
+}

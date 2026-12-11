@@ -1,0 +1,8 @@
+[package]
+name = "uor-r4-cuda-train"
+version = "0.1.0"
+edition = "2021"
+description = "Pure Rust + CUDA SM_89 Tensor Core trainer (zero Python, zero PyTorch, zero NVRTC, zero cudarc version locks — loads nvcc PTX directly via libcuda.so.1)"
+
+[dependencies]
+uor-r4-core = { path = "../uor-r4-core" }

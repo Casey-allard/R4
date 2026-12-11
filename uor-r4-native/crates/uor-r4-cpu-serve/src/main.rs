@@ -1,0 +1,382 @@
+#[cfg(target_arch = "wasm32")]
+fn main() {}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    use std::env;
+    use std::sync::{Arc, Barrier};
+    use std::thread;
+    use std::time::Instant;
+    use uor_r4_core::model::{
+        forward_step_exact, run_rung1_recall_suite, SimpleVocabDecoder, UorlV2Model, UorlV2State,
+    };
+    use uor_r4_core::{SpeakerPhase, TIER_1_5M, TIER_256K};
+    use uor_r4_cpu_serve::{LockFreePairWorker, NativeHopfServeModel, NativeHopfWeights};
+
+    fn run_trained_uorl_cpu(
+        uorl_path: &str,
+        tokenizer_path: Option<&str>,
+        tokens: usize,
+        gen_tokens: usize,
+        streams: usize,
+    ) {
+        let t_load = Instant::now();
+        let model = match UorlV2Model::load_file(uorl_path) {
+            Ok(m) => Arc::new(m),
+            Err(e) => {
+                eprintln!("ERROR loading {uorl_path}: {e}");
+                std::process::exit(1);
+            }
+        };
+        let hdr = &model.header;
+        let file_bytes = std::fs::metadata(uorl_path).map(|m| m.len()).unwrap_or(0);
+        println!(
+            "=== UOR-R4 Gate 1 Trained CPU Serve Verification ===\n\
+             File={} ({:.2} MB) | loaded in {:.1} ms\n\
+             Config: blocks={} d={} inter={} experts={} top_k={} vocab={} | train_steps={} | val_est_BPB={:.3}",
+            uorl_path,
+            (file_bytes as f64) / (1024.0 * 1024.0),
+            t_load.elapsed().as_secs_f64() * 1e3,
+            hdr.num_blocks,
+            hdr.d_model,
+            hdr.expert_inter,
+            hdr.num_experts,
+            hdr.top_k,
+            hdr.vocab_size,
+            hdr.train_steps,
+            (hdr.val_bpb_x1000 as f64) / 1000.0
+        );
+
+        // 1. Cross-architecture (GPU -> x86/ARM) exact parity checksum check
+        let t_len = 32usize;
+        let vocab = hdr.vocab_size as usize;
+        let mut p_state = UorlV2State::new(hdr);
+        let mut parity_chk: u64 = 0x554F_524C_0002_0000;
+        for t in 0..t_len {
+            let tok = ((t * 173 + 29) % vocab) as u32;
+            let phase = if (t & 1) == 0 {
+                SpeakerPhase::User
+            } else {
+                SpeakerPhase::Assistant
+            };
+            let (pred, _, _) = forward_step_exact(&model, &mut p_state, tok, phase, false);
+            parity_chk = parity_chk
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(pred as u64);
+        }
+        if hdr.parity_checksum != 0 {
+            assert_eq!(
+                parity_chk, hdr.parity_checksum,
+                "CRITICAL: CPU parity checksum 0x{:016x} != GPU header checksum 0x{:016x}!",
+                parity_chk, hdr.parity_checksum
+            );
+            println!(
+                "  [GPU == CPU PARITY]         BIT-EXACT MATCH (0x{:016x})",
+                parity_chk
+            );
+        } else {
+            println!("  [CPU PARITY CHECKSUM]       0x{:016x}", parity_chk);
+        }
+
+        // 2. Trained-model 1-thread CPU speed benchmark
+        let mut st_1t = UorlV2State::new(hdr);
+        let mut tok = 42u32 % hdr.vocab_size;
+        for _ in 0..32 {
+            let (p, _, _) = forward_step_exact(&model, &mut st_1t, tok, SpeakerPhase::User, false);
+            tok = p;
+        }
+        let t0 = Instant::now();
+        let mut chk_1t: u64 = 0;
+        for step in 0..tokens {
+            let phase = if (step & 1) == 0 {
+                SpeakerPhase::User
+            } else {
+                SpeakerPhase::Assistant
+            };
+            let (p, _, _) = forward_step_exact(&model, &mut st_1t, tok, phase, false);
+            tok = p;
+            chk_1t = chk_1t.wrapping_mul(6364136223846793005).wrapping_add(tok as u64);
+        }
+        let secs_1t = t0.elapsed().as_secs_f64().max(1e-9);
+        let tps_1t = (tokens as f64) / secs_1t;
+        println!(
+            "  [TRAINED 1-THREAD CPU]      {:.1} tok/s | {:.2} us/tok | checksum=0x{:016x}",
+            tps_1t,
+            (secs_1t * 1e6) / (tokens as f64),
+            chk_1t
+        );
+
+        // 3. All-core parallel trained-model serving throughput
+        let start_barrier = Arc::new(Barrier::new(streams + 1));
+        let mut handles = Vec::with_capacity(streams);
+        for _ in 0..streams {
+            let m_arc = Arc::clone(&model);
+            let b_arc = Arc::clone(&start_barrier);
+            handles.push(thread::spawn(move || {
+                let mut st = UorlV2State::new(&m_arc.header);
+                let mut t = 42u32 % m_arc.header.vocab_size;
+                for _ in 0..32 {
+                    let (p, _, _) = forward_step_exact(&m_arc, &mut st, t, SpeakerPhase::User, false);
+                    t = p;
+                }
+                b_arc.wait();
+                let mut c: u64 = 0;
+                for step in 0..tokens {
+                    let phase = if (step & 1) == 0 {
+                        SpeakerPhase::User
+                    } else {
+                        SpeakerPhase::Assistant
+                    };
+                    let (p, _, _) = forward_step_exact(&m_arc, &mut st, t, phase, false);
+                    t = p;
+                    c = c.wrapping_mul(6364136223846793005).wrapping_add(t as u64);
+                }
+                c
+            }));
+        }
+        start_barrier.wait();
+        let t0_all = Instant::now();
+        for h in handles {
+            let c = h.join().expect("worker panicked");
+            assert_eq!(c, chk_1t, "CRITICAL: All-core trained-model checksum mismatch!");
+        }
+        let secs_all = t0_all.elapsed().as_secs_f64().max(1e-9);
+        let total_toks = (streams * tokens) as f64;
+        println!(
+            "  [TRAINED {streams}T ALL-CORE]     {:.1} tok/s | {:.2}x vs 1T | BIT-EXACT",
+            total_toks / secs_all,
+            (total_toks / secs_all) / tps_1t.max(1e-9)
+        );
+
+        // 4. Rung 1 Recall (64..4,096 tokens) + U(1) speaker isolation
+        let rung1 = run_rung1_recall_suite(&model);
+        print!("  [RUNG 1 CPU RECALL]         ");
+        for (len, acc, ok) in &rung1 {
+            print!("L={}: {:.0}% (U1={}) | ", len, acc, ok);
+        }
+        println!();
+
+        // 5. Autoregressive sample generation on CPU
+        let mut gen_st = UorlV2State::new(hdr);
+        let mut g_tok = 1u32 % hdr.vocab_size;
+        let mut gen_ids = Vec::with_capacity(gen_tokens);
+        for _ in 0..gen_tokens {
+            let (p, _, _) = forward_step_exact(&model, &mut gen_st, g_tok, SpeakerPhase::Assistant, true);
+            gen_ids.push(p);
+            g_tok = p;
+        }
+        if let Some(tp) = tokenizer_path {
+            if let Ok(dec) = SimpleVocabDecoder::load_hf_json(tp, vocab) {
+                println!(
+                    "  [CPU SAMPLE ({gen_tokens} tok)]      {}",
+                    dec.decode(&gen_ids).replace('\n', "\\n")
+                );
+            }
+        } else {
+            println!(
+                "  [CPU SAMPLE IDS]            {:?}",
+                &gen_ids[..gen_ids.len().min(24)]
+            );
+        }
+    }
+
+    fn run_sequence_1t(model: &mut NativeHopfServeModel, tokens: usize) -> (u64, f64) {
+        let mut tok = 101u32;
+        for _ in 0..64 {
+            tok = model.step_token(tok, SpeakerPhase::User);
+        }
+        let t0 = Instant::now();
+        let mut checksum: u64 = 0;
+        for step in 0..tokens {
+            let phase = if (step & 1) == 0 {
+                SpeakerPhase::User
+            } else {
+                SpeakerPhase::Assistant
+            };
+            tok = model.step_token(tok, phase);
+            checksum = checksum.wrapping_mul(6364136223846793005).wrapping_add(tok as u64);
+        }
+        (checksum, t0.elapsed().as_secs_f64().max(1e-9))
+    }
+
+    fn run_sequence_2t(
+        model: &mut NativeHopfServeModel,
+        worker: &LockFreePairWorker,
+        tokens: usize,
+    ) -> (u64, f64) {
+        let mut tok = 101u32;
+        for _ in 0..64 {
+            tok = model.step_token_multicore(tok, SpeakerPhase::User, worker);
+        }
+        let t0 = Instant::now();
+        let mut checksum: u64 = 0;
+        for step in 0..tokens {
+            let phase = if (step & 1) == 0 {
+                SpeakerPhase::User
+            } else {
+                SpeakerPhase::Assistant
+            };
+            tok = model.step_token_multicore(tok, phase, worker);
+            checksum = checksum.wrapping_mul(6364136223846793005).wrapping_add(tok as u64);
+        }
+        (checksum, t0.elapsed().as_secs_f64().max(1e-9))
+    }
+
+    let args: Vec<String> = env::args().collect();
+    let mut tier = "256k".to_string();
+    let mut tokens: usize = 4096;
+    let mut gen_tokens: usize = 48;
+    let mut full_bank = true;
+    let mut load_uorl: Option<String> = None;
+    let mut tokenizer_path: Option<String> = None;
+    let mut streams: usize = thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+
+    let mut i = 1;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--load-uorl" if i + 1 < args.len() => {
+                load_uorl = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--tokenizer" if i + 1 < args.len() => {
+                tokenizer_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--tier" if i + 1 < args.len() => {
+                tier = args[i + 1].clone();
+                i += 2;
+            }
+            "--tokens" if i + 1 < args.len() => {
+                tokens = args[i + 1].parse().unwrap_or(4096);
+                i += 2;
+            }
+            "--gen-tokens" if i + 1 < args.len() => {
+                gen_tokens = args[i + 1].parse().unwrap_or(48);
+                i += 2;
+            }
+            "--streams" if i + 1 < args.len() => {
+                streams = args[i + 1].parse().unwrap_or(streams).max(1);
+                i += 2;
+            }
+            "--compact-bank" => {
+                full_bank = false;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+
+    if let Some(uorl_path) = load_uorl {
+        run_trained_uorl_cpu(&uorl_path, tokenizer_path.as_deref(), tokens, gen_tokens, streams);
+        return;
+    }
+
+    let cfg = match tier.as_str() {
+        "1.5m" | "tier2" => TIER_1_5M,
+        _ => TIER_256K,
+    };
+
+    println!(
+        "UOR-R4 Gate 0 CPU Benchmark | tier={} | blocks={} d={} inter={} experts={} top_k={} | total_params={:.1}M | active_bytes/tok={:.1} KB | cpu_threads={}",
+        cfg.name,
+        cfg.num_blocks,
+        cfg.d_model,
+        cfg.expert_inter,
+        cfg.num_experts,
+        cfg.top_k,
+        (cfg.total_params() as f64) / 1e6,
+        (cfg.active_bytes_per_token() as f64) / 1024.0,
+        streams
+    );
+
+    let shared_weights = Arc::new(NativeHopfWeights::new_gate0(cfg, full_bank));
+
+    // 1. Single-thread floor + U(1) speaker-phase zero-crosstalk verification
+    let mut model_1t = NativeHopfServeModel::from_shared_weights(Arc::clone(&shared_weights));
+    let speaker_ok = model_1t.verify_speaker_phase_isolation();
+    assert!(
+        speaker_ok,
+        "CRITICAL: U(1) speaker-phase isolation check failed!"
+    );
+    let (checksum_1t, secs_1t) = run_sequence_1t(&mut model_1t, tokens);
+    let tps_1t = (tokens as f64) / secs_1t;
+    let us_1t = (secs_1t * 1e6) / (tokens as f64);
+    println!(
+        "  [1-THREAD FLOOR]            {:.1} tok/s | {:.2} us/tok | speaker_U1={} | checksum=0x{:016x}",
+        tps_1t, us_1t, speaker_ok, checksum_1t
+    );
+
+    // 2. Lock-free 2-core single-stream (concurrent Top-2 H4 experts + 256-cell E8 CSR split)
+    let mut model_2t = NativeHopfServeModel::from_shared_weights(Arc::clone(&shared_weights));
+    assert!(model_2t.verify_speaker_phase_isolation());
+    let pair_worker = LockFreePairWorker::spawn(Arc::clone(&shared_weights));
+    let (checksum_2t, secs_2t) = run_sequence_2t(&mut model_2t, &pair_worker, tokens);
+    drop(pair_worker);
+    assert_eq!(
+        checksum_2t, checksum_1t,
+        "CRITICAL: Multi-core single-stream checksum diverged from 1-thread baseline!"
+    );
+    let tps_2t = (tokens as f64) / secs_2t;
+    let us_2t = (secs_2t * 1e6) / (tokens as f64);
+    println!(
+        "  [2-CORE LOCK-FREE STREAM]   {:.1} tok/s | {:.2} us/tok | {:.2}x vs 1T | BIT-EXACT (0x{:016x})",
+        tps_2t,
+        us_2t,
+        tps_2t / tps_1t.max(1e-9),
+        checksum_2t
+    );
+
+    // 3. All-core parallel speculative / batch throughput with Barrier sync after warmup
+    let tokens_per_stream = tokens;
+    let start_barrier = Arc::new(Barrier::new(streams + 1));
+    let mut handles = Vec::with_capacity(streams);
+    for _ in 0..streams {
+        let w = Arc::clone(&shared_weights);
+        let b = Arc::clone(&start_barrier);
+        handles.push(thread::spawn(move || {
+            let mut m = NativeHopfServeModel::from_shared_weights(w);
+            assert!(m.verify_speaker_phase_isolation());
+            let mut tok = 101u32;
+            for _ in 0..64 {
+                tok = m.step_token(tok, SpeakerPhase::User);
+            }
+            b.wait();
+            let mut checksum: u64 = 0;
+            for step in 0..tokens_per_stream {
+                let phase = if (step & 1) == 0 {
+                    SpeakerPhase::User
+                } else {
+                    SpeakerPhase::Assistant
+                };
+                tok = m.step_token(tok, phase);
+                checksum = checksum.wrapping_mul(6364136223846793005).wrapping_add(tok as u64);
+            }
+            checksum
+        }));
+    }
+    start_barrier.wait();
+    let t0_all = Instant::now();
+    let mut all_match = true;
+    for h in handles {
+        let chk = h.join().expect("worker panicked");
+        if chk != checksum_1t {
+            all_match = false;
+        }
+    }
+    let secs_all = t0_all.elapsed().as_secs_f64().max(1e-9);
+    assert!(all_match, "CRITICAL: All-core parallel stream checksum mismatch!");
+    let total_all_toks = (streams * tokens_per_stream) as f64;
+    let tps_all = total_all_toks / secs_all;
+    println!(
+        "  [ALL-CORE ({streams}T SPEC/BATCH)] {:.1} tok/s | {:.2} us/tok eff | {:.2}x vs 1T | BIT-EXACT",
+        tps_all,
+        (secs_all * 1e6) / total_all_toks,
+        tps_all / tps_1t.max(1e-9)
+    );
+    println!(
+        "RESULT: 1T={:.1} tok/s | 2T-stream={:.1} tok/s | {}T-allcore={:.1} tok/s | 0 floats | 0 MatMul | 0 Softmax | speaker_U1_isolation={}",
+        tps_1t, tps_2t, streams, tps_all, speaker_ok
+    );
+}

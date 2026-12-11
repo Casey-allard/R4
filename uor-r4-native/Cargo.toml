@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/uor-r4-core",
+    "crates/uor-r4-cpu-serve",
+    "crates/uor-r4-cuda-train",
+]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

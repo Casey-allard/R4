@@ -18,12 +18,21 @@ export interface QueuedTerminalCommand {
   readonly command: string;
 }
 
+export interface AgentTerminalMirrorEvent {
+  readonly id: number;
+  readonly command: string;
+  readonly cwd: string;
+  readonly output: string;
+  readonly exitCode: number;
+}
+
 interface WorkspaceTerminalDrawerProps {
   open: boolean;
   onClose: () => void;
   onWorkspaceMayHaveChanged?: () => void;
   queuedCommand?: QueuedTerminalCommand | null;
   onConsumeQueuedCommand?: () => void;
+  agentExecMirror?: AgentTerminalMirrorEvent | null;
 }
 
 interface MiniLinuxInfo {
@@ -97,6 +106,7 @@ interface PtyTabPaneProps {
     tabId: string,
     actions: {
       sendCommand: (cmd: string) => void;
+      mirrorAgentExec: (ev: AgentTerminalMirrorEvent) => void;
       clear: () => void;
       reset: () => void;
       focus: () => void;
@@ -627,6 +637,22 @@ function PtyTabPane({
         }
         term.focus();
       },
+      mirrorAgentExec: (ev: AgentTerminalMirrorEvent) => {
+        if (ev.cwd) {
+          httpCwdRef.current = ev.cwd;
+        }
+        const cwdLabel = !ev.cwd || ev.cwd === '.' ? '~' : `~/${ev.cwd.replace(/^\.\/+/, '')}`;
+        term.write(`\r\n\x1b[38;5;111m[agent ${cwdLabel}]\x1b[0m $ ${ev.command}\r\n`);
+        if (ev.output.trim()) {
+          term.write(`${normalizeXtermNewlines(ev.output.trim())}\r\n`);
+        }
+        if (ev.exitCode !== 0) {
+          term.write(`\x1b[38;5;203m[exit ${ev.exitCode}]\x1b[0m\r\n`);
+        }
+        if (modeRef.current === 'http') {
+          writeHttpPrompt(term);
+        }
+      },
       reset: () => {
         term.reset();
         if (modeRef.current === 'http') {
@@ -738,6 +764,7 @@ export function WorkspaceTerminalDrawer({
   onWorkspaceMayHaveChanged,
   queuedCommand,
   onConsumeQueuedCommand,
+  agentExecMirror,
 }: WorkspaceTerminalDrawerProps) {
   const [tabs, setTabs] = useState<TerminalTab[]>([{ id: 'pty-1', label: 'bash' }]);
   const [activeTabId, setActiveTabId] = useState<string>('pty-1');
@@ -749,11 +776,13 @@ export function WorkspaceTerminalDrawer({
   const [hasEverOpened, setHasEverOpened] = useState(open);
 
   const tabCounterRef = useRef(1);
+  const lastMirroredIdRef = useRef<number>(0);
   const actionsByTabRef = useRef<
     Record<
       string,
       {
         sendCommand: (cmd: string) => void;
+        mirrorAgentExec: (ev: AgentTerminalMirrorEvent) => void;
         clear: () => void;
         reset: () => void;
         focus: () => void;
@@ -765,6 +794,16 @@ export function WorkspaceTerminalDrawer({
   useEffect(() => {
     if (open) setHasEverOpened(true);
   }, [open]);
+
+  // Mirror agent linux_exec runs directly into the shared pty-1 terminal buffer
+  useEffect(() => {
+    if (!agentExecMirror || agentExecMirror.id === lastMirroredIdRef.current) return;
+    lastMirroredIdRef.current = agentExecMirror.id;
+    const actions = actionsByTabRef.current['pty-1'] ?? actionsByTabRef.current[activeTabId];
+    if (actions) {
+      actions.mirrorAgentExec(agentExecMirror);
+    }
+  }, [activeTabId, agentExecMirror]);
 
   useEffect(() => {
     if (!open || linuxInfo) return;
@@ -781,6 +820,7 @@ export function WorkspaceTerminalDrawer({
       tabId: string,
       actions: {
         sendCommand: (cmd: string) => void;
+        mirrorAgentExec: (ev: AgentTerminalMirrorEvent) => void;
         clear: () => void;
         reset: () => void;
         focus: () => void;

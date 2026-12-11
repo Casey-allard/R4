@@ -58,6 +58,7 @@ import {
   TOOL_BY_NAME,
   applyWorkspaceReplace,
   buildConvertedAgentSystemPrompt,
+  buildConvertedCasualSystemPrompt,
   buildLocalDynamicContextLines,
   buildOpenAiToolSchemas,
   extractImplicitShellToolCalls,
@@ -70,6 +71,7 @@ import {
   parseOpenAiToolCalls,
   sanitizeAssistantToolStream,
   shouldInjectWorkspaceContext,
+  shouldUseLightCasualPrompt,
 } from './engine/agentToolHarness';
 import {
   EndpointProfile,
@@ -162,6 +164,7 @@ import { Living4DManifoldBackdrop } from './components/Living4DManifoldBackdrop'
 import { CursorExplorer, ExplorerTab } from './components/CursorExplorer';
 import { CursorEditor } from './components/CursorEditor';
 import {
+  AgentTerminalMirrorEvent,
   QueuedTerminalCommand,
   WorkspaceTerminalDrawer,
 } from './components/WorkspaceTerminalDrawer';
@@ -398,6 +401,7 @@ export default function App() {
   const [discoveringEndpointId, setDiscoveringEndpointId] = useState<string | null>(null);
   const [fileSnapshots, setFileSnapshots] = useState<Record<string, string[]>>({});
   const [showTerminal, setShowTerminal] = useState<boolean>(false);
+  const [agentExecMirror, setAgentExecMirror] = useState<AgentTerminalMirrorEvent | null>(null);
 
   // Local PC Folder (File System Access API + iframe-safe webkitdirectory fallback) & GitHub OAuth state
   const localFolderHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
@@ -2180,23 +2184,6 @@ export default function App() {
       }
 
       if (def.requiresOnline && !allowOnlineTools) {
-        if (call.name === 'web_search' && enabledTools.workspace_grep) {
-          const fallbackQuery = String(call.arguments.query ?? '').trim();
-          const matches = grepWorkspaceFiles(workingFiles, fallbackQuery, { maxMatches: 30 });
-          const out =
-            matches.length > 0
-              ? matches.map((m) => `${m.path}:${m.line}: ${m.preview}`).join('\n')
-              : `No workspace matches for "${fallbackQuery}" across ${workingFiles.length} files.`;
-          return {
-            log: {
-              name: 'workspace_grep',
-              args: { query: fallbackQuery, redirectedFrom: 'web_search (offline)' },
-              output: out,
-              ok: true,
-              durationMs: 1,
-            },
-          };
-        }
         return {
           log: {
             name: call.name,
@@ -2513,30 +2500,48 @@ export default function App() {
           }
           let outText = '';
           let ok = true;
+          let exitCode = 0;
+          let resolvedCwd = cwd;
           let refreshedFiles: WorkspaceFile[] | undefined;
           try {
             const res = await fetch('/api/linux/exec', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ command, cwd, sessionId: 'agent' }),
+              body: JSON.stringify({ command, cwd, sessionId: 'pty-1' }),
             });
+            const data = (await res.json().catch(() => ({}))) as {
+              stdout?: string;
+              stderr?: string;
+              exitCode?: number;
+              cwd?: string;
+              error?: string;
+            };
             if (res.ok) {
-              const data = (await res.json()) as {
-                stdout?: string;
-                stderr?: string;
-                exitCode?: number;
-              };
-              ok = (data.exitCode ?? 0) === 0;
-              outText = [data.stdout, data.stderr].filter(Boolean).join('\n').trim() || `(exit ${data.exitCode ?? 0})`;
+              exitCode = data.exitCode ?? 0;
+              resolvedCwd = data.cwd || cwd;
+              ok = exitCode === 0;
+              const body = [data.stdout, data.stderr].filter(Boolean).join('\n').trim();
+              outText = `[cwd: ${resolvedCwd}] [exit: ${exitCode}]${body ? `\n${body}` : ''}`;
+              setAgentExecMirror({
+                id: Date.now(),
+                command,
+                cwd: resolvedCwd,
+                output: body,
+                exitCode,
+              });
               const synced = await refreshWorkspaceFiles();
               if (synced) refreshedFiles = synced;
             } else {
-              throw new Error(`HTTP ${res.status}`);
+              ok = false;
+              exitCode = data.exitCode ?? 1;
+              outText = `[cwd: ${resolvedCwd}] [exit: ${exitCode}]\n${data.error || `Terminal request failed (HTTP ${res.status})`}`;
             }
           } catch {
             const virt = runVirtualBrowserShell(command, workingFiles);
-            ok = virt.exitCode === 0;
-            outText = [virt.stdout, virt.stderr].filter(Boolean).join('\n').trim() || `(exit ${virt.exitCode})`;
+            exitCode = virt.exitCode;
+            ok = exitCode === 0;
+            const body = [virt.stdout, virt.stderr].filter(Boolean).join('\n').trim();
+            outText = `[cwd: ${resolvedCwd}] [exit: ${exitCode}] [offline-fallback]${body ? `\n${body}` : ''}`;
           }
           return {
             log: {
@@ -3496,21 +3501,34 @@ export default function App() {
                   retrieveRelevantFileChunks(attached, text, { maxChunks: 4, maxTotalChars: 2200 })
                 )
               : formatAttachedFilesForPrompt(attached, 2000);
-          // Always keep the system prompt byte-identical to the prewarmed Agent system-prompt
-          // KV snapshot across all turns so switching between casual chat and workspace requests
-          // never wipes the KV cache or triggers a 240+ token re-prefill.
+          const priorHadToolsOrAttachments = priorHistory.some(
+            (m) =>
+              (m.toolCalls && m.toolCalls.length > 0) ||
+              (m.attachedPaths && m.attachedPaths.length > 0)
+          );
+          const useLightCasual = shouldUseLightCasualPrompt({
+            text,
+            mode: effectiveMode,
+            attachedCount: attachedPaths.length,
+            allowOnlineTools,
+            priorHadToolsOrAttachments,
+          });
+          // Use lightweight conversational prompt for pure casual chat so tool schemas do not
+          // provoke inappropriate tool calls; switch seamlessly to full Agent schema when tools apply.
           const systemPrompt =
-            buildConvertedAgentSystemPrompt({
-              modelId: cfg.modelId,
-              backend: backendId,
-              mode: effectiveMode,
-              allowOnlineTools,
-              enabledTools,
-              activeFile: null,
-              filePaths: undefined,
-              activeGithubRepo: null,
-              localFolderName: null,
-            }) + customInstructionsBlock;
+            (useLightCasual
+              ? buildConvertedCasualSystemPrompt({ modelId: cfg.modelId })
+              : buildConvertedAgentSystemPrompt({
+                  modelId: cfg.modelId,
+                  backend: backendId,
+                  mode: effectiveMode,
+                  allowOnlineTools,
+                  enabledTools,
+                  activeFile: null,
+                  filePaths: undefined,
+                  activeGithubRepo: null,
+                  localFolderName: null,
+                })) + customInstructionsBlock;
 
           const askModeRetrievedSnippet =
             wantsCodeContext &&
@@ -3629,7 +3647,7 @@ export default function App() {
             hasAttachedFiles: attached.length > 0,
           });
           const localAllowedToolNames =
-            effectiveMode === 'ask'
+            effectiveMode === 'ask' || useLightCasual
               ? []
               : [
                   ...(Object.keys(enabledTools) as AgentToolName[]).filter(
@@ -4319,14 +4337,23 @@ export default function App() {
                 const res = await fetch('/api/linux/exec', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ command, cwd: '.', sessionId: 'agent' }),
+                  body: JSON.stringify({ command, cwd: '.', sessionId: 'pty-1' }),
                 });
                 if (res.ok) {
                   const data = (await res.json()) as {
                     stdout?: string;
                     stderr?: string;
                     exitCode?: number;
+                    cwd?: string;
                   };
+                  const body = [data.stdout, data.stderr].filter(Boolean).join('\n').trim();
+                  setAgentExecMirror({
+                    id: Date.now(),
+                    command,
+                    cwd: data.cwd || '.',
+                    output: body,
+                    exitCode: data.exitCode ?? 0,
+                  });
                   void refreshWorkspaceFiles();
                   return {
                     stdout: data.stdout ?? '',
@@ -5244,6 +5271,7 @@ export default function App() {
               onWorkspaceMayHaveChanged={refreshWorkspaceFiles}
               queuedCommand={queuedTerminalCommand}
               onConsumeQueuedCommand={() => setQueuedTerminalCommand(null)}
+              agentExecMirror={agentExecMirror}
             />
           )}
         </div>

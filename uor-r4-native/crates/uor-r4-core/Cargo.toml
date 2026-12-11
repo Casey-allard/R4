@@ -1,0 +1,7 @@
+[package]
+name = "uor-r4-core"
+version = "0.1.0"
+edition = "2021"
+description = "Bit-identical integer Hopf S3 -> S2 x S1, L=4 spherical harmonics, Cl(0,6), H4 120-icosian routing, Exact Clifford Object Store, 2-bit Z/256Z popcnt, and UORL v1 binary format"
+
+[dependencies]

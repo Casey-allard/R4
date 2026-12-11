@@ -127,7 +127,7 @@ function walkWorkspaceFiles(dir = WORKSPACE_ROOT): {
 async function runLinuxCommand(
   command: string,
   relCwd = '.',
-  sessionId = 'agent'
+  sessionId = 'pty-1'
 ): Promise<{ stdout: string; stderr: string; exitCode: number; cwd: string; sessionId?: string }> {
   ensureWorkspaceSeeded();
   return runSandboxedShell({
@@ -799,6 +799,58 @@ async function startServer() {
     }
     return base;
   }
+
+  // Downloadable pure Rust + CUDA Gate 0 & Gate 1 workspace bundle
+  app.get(['/api/gate1/bundle.tar.gz', '/api/gate0/bundle.tar.gz'], async (req, res) => {
+    try {
+      const nativeDir = path.resolve(process.cwd(), 'uor-r4-native');
+      if (!fs.existsSync(nativeDir)) {
+        res.status(404).json({ error: 'uor-r4-native workspace not found' });
+        return;
+      }
+      for (const scriptName of ['run_gate0.sh', 'run_gate1.sh']) {
+        const scriptPath = path.join(nativeDir, scriptName);
+        if (fs.existsSync(scriptPath)) {
+          try {
+            fs.chmodSync(scriptPath, 0o755);
+          } catch {
+            // Ignore chmod errors on read-only fs
+          }
+        }
+      }
+      const { stdout } = await execFileAsync(
+        'tar',
+        [
+          '-czf',
+          '-',
+          '-C',
+          process.cwd(),
+          '--sort=name',
+          '--exclude=uor-r4-native/target',
+          '--exclude=uor-r4-native/gate1-out',
+          '--exclude=uor-r4-native/*.uor-lut',
+          'uor-r4-native',
+        ],
+        {
+          encoding: 'buffer',
+          maxBuffer: 10 * 1024 * 1024,
+          env: { ...process.env, GZIP: '-n' },
+        }
+      );
+      const isGate1 = req.path.includes('gate1');
+      const filename = isGate1 ? 'uor-r4-native-gate1.tar.gz' : 'uor-r4-native-gate0.tar.gz';
+      const sha256 = crypto.createHash('sha256').update(stdout).digest('hex');
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('X-Bundle-Sha256', sha256);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(stdout);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to build native tarball',
+      });
+    }
+  });
 
   // Live SSE bridge connecting a browser-loaded .uor-r4 model (Qwen2.5 / Gemma-4) to /api/v1/chat/completions
   app.get('/api/v1/bridge/stream', (req, res) => {
@@ -1552,7 +1604,7 @@ async function startServer() {
       const result = await runLinuxCommand(
         command,
         cwd || '.',
-        typeof sessionId === 'string' && sessionId.trim() ? sessionId : 'agent'
+        typeof sessionId === 'string' && sessionId.trim() ? sessionId : 'pty-1'
       );
       res.json(result);
     } catch (err: unknown) {
@@ -1661,31 +1713,88 @@ async function startServer() {
   app.post('/api/net/search', async (req, res) => {
     try {
       const { query } = req.body as { query?: string };
-      const q = String(query ?? '').trim();
+      const q = String(query ?? '').trim().slice(0, 300);
       if (!q) {
         res.status(400).json({ ok: false, summary: 'Search query is required', sources: [] });
         return;
       }
 
+      const decodeHtml = (s: string): string =>
+        s
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&quot;/g, '"')
+          .replace(/&#x27;|&#39;/g, "'")
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+      const normalizeSafeHttpUrl = (rawHref: string): string | null => {
+        try {
+          let candidate = rawHref.trim();
+          if (candidate.startsWith('//')) candidate = `https:${candidate}`;
+          const parsed = new URL(candidate, 'https://duckduckgo.com');
+          const uddg = parsed.searchParams.get('uddg');
+          const target = uddg ? new URL(uddg) : parsed;
+          if (target.protocol !== 'http:' && target.protocol !== 'https:') return null;
+          return target.toString();
+        } catch {
+          return null;
+        }
+      };
+
       const sources: { title: string; url: string; snippet: string }[] = [];
 
-      // Query Wikipedia REST/Search API (public, no API key required)
-      const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=4&format=json`;
-      const wikiResp = await fetch(wikiUrl, {
-        headers: { 'User-Agent': 'UOR-R4-Sovereign-Studio/1.0' },
-        signal: AbortSignal.timeout(7000),
-      });
-      if (wikiResp.ok) {
-        const data = (await wikiResp.json()) as {
-          query?: { search?: { title: string; snippet: string; pageid: number }[] };
-        };
-        for (const item of data.query?.search ?? []) {
-          const cleanSnippet = item.snippet.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-          sources.push({
-            title: item.title,
-            url: `https://en.wikipedia.org/?curid=${item.pageid}`,
-            snippet: cleanSnippet,
-          });
+      // 1. Live open-web search via DuckDuckGo HTML endpoint (public, no API key required)
+      try {
+        const ddgUrl = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(q)}`;
+        const ddgResp = await fetch(ddgUrl, {
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; UOR-R4-Studio/1.0)',
+            Accept: 'text/html,application/xhtml+xml',
+          },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (ddgResp.ok) {
+          const html = await ddgResp.text();
+          const resultBlocks = html.split(/class="result\b[^>]*>/i).slice(1);
+          for (const block of resultBlocks) {
+            if (sources.length >= 5) break;
+            const linkMatch = block.match(
+              /class="result__a"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/i
+            );
+            if (!linkMatch) continue;
+            const safeUrl = normalizeSafeHttpUrl(linkMatch[1]);
+            const title = decodeHtml(linkMatch[2]);
+            if (!safeUrl || !title) continue;
+            const snippetMatch = block.match(/class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|div)>/i);
+            const snippet = snippetMatch ? decodeHtml(snippetMatch[1]) : '';
+            sources.push({ title, url: safeUrl, snippet });
+          }
+        }
+      } catch {
+        // Fall through cleanly to Wikipedia backup if DDG is unreachable or rate-limited
+      }
+
+      // 2. Fallback / supplement via Wikipedia Search API if open-web returned no results
+      if (sources.length === 0) {
+        const wikiUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(q)}&srlimit=4&format=json`;
+        const wikiResp = await fetch(wikiUrl, {
+          headers: { 'User-Agent': 'UOR-R4-Sovereign-Studio/1.0' },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (wikiResp.ok) {
+          const data = (await wikiResp.json()) as {
+            query?: { search?: { title: string; snippet: string; pageid: number }[] };
+          };
+          for (const item of data.query?.search ?? []) {
+            sources.push({
+              title: item.title,
+              url: `https://en.wikipedia.org/?curid=${item.pageid}`,
+              snippet: decodeHtml(item.snippet),
+            });
+          }
         }
       }
 

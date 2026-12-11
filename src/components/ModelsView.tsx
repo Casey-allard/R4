@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import {
   Check,
   CloudDownload,
+  Copy,
   Download,
   Link2,
   Loader2,
@@ -20,6 +21,15 @@ import {
 } from '../engine/safetensorsConverter';
 import { TernaryPlaneMode } from '../engine/ternaryBitPlaneKernel';
 import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
+import {
+  Gate0MultiCoreBenchmarkReport,
+  runNativeHopfGate0MultiCoreBenchmark,
+} from '../engine/nativeHopfGate0';
+import {
+  UorlV2VerificationReport,
+  parseUorlV2Model,
+  verifyLoadedUorlV2Model,
+} from '../engine/uorLutLoader';
 
 import {
   DEFAULT_GENERATION_SETTINGS,
@@ -100,6 +110,63 @@ export function ModelsView({
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const draftFileInputRef = useRef<HTMLInputElement | null>(null);
+  const uorLutInputRef = useRef<HTMLInputElement | null>(null);
+  const [gate0Reports, setGate0Reports] = useState<Gate0MultiCoreBenchmarkReport[]>([]);
+  const [runningGate0, setRunningGate0] = useState(false);
+  const [copiedClaudePrompt, setCopiedClaudePrompt] = useState(false);
+  const [uorlReport, setUorlReport] = useState<UorlV2VerificationReport | null>(null);
+  const [uorlError, setUorlError] = useState<string | null>(null);
+
+  const claudeGate1Prompt = [
+    'Gate 0 passed cleanly on both the M1 and wick. Studio has now built Gate 1 in pure Rust + CUDA SM_89 (zero Python, zero PyTorch, zero cudarc, zero NVRTC) inside `uor-r4-native-gate1.tar.gz` to train BOTH `uor-hopf-256k` AND `uor-hopf-1.5m` directly on wick\'s existing `slice256m` (`~/work/claude/c443/data/slice256m/tokens.u16` + `response_mask.u8`, vocab 4096) with strict held-out validation, full-model GPU==CPU bit-exact parity, Rung 1 (64..4,096 tok) recall + U(1) speaker isolation, and trained `.uor-lut` (UORL v2) export.',
+    '',
+    'Please run Gate 1 for BOTH tiers cleanly:',
+    '1. Verify the sha256 of `uor-r4-native-gate1.tar.gz` on this laptop, copy it to `wick:~/gate1-native`, and extract it cleanly into a fresh directory.',
+    '2. Confirm the RTX 4090 is idle (`nvidia-smi`), then run `./run_gate1.sh 2>&1 | tee gate1-run.log` inside `~/gate1-native/uor-r4-native`.',
+    '   - Step [2/6] runs a fast 20-step `--smoke-test` + full-model GPU==CPU parity check on BOTH tiers first; it will abort immediately if anything fails before starting real training.',
+    '   - Steps [3/6]–[5/6] train `uor-hopf-256k` (3,000 steps) and `uor-hopf-1.5m` (2,000 steps) back-to-back, export `gate1-out/uor-hopf-256k-gate1.uor-lut` and `gate1-out/uor-hopf-1.5m-gate1.uor-lut`, and run `uor-r4-cpu-serve --load-uorl` on both on wick.',
+    '3. Once `run_gate1.sh` exits 0, copy both `gate1-out/*.uor-lut` files back to this Apple M1 laptop, build `uor-r4-cpu-serve` on the M1 (`RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve`), and run:',
+    '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-256k-gate1.uor-lut --tokens 2048`',
+    '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-1.5m-gate1.uor-lut --tokens 1024`',
+    '4. Same strict rule: do NOT silently patch any Rust/CUDA files if a compile, parity, NaN, or runtime error happens — stop immediately and send me the exact error / log tail for Studio. When it finishes, report: step-0 vs final held-out val NLL/BPT/est_BPB, E8 Top-2 cell hit %, Serve Top-1 %, H4 alive experts/120, full-model GPU==wick CPU==M1 CPU parity checksums, Rung 1 recall (64..4,096 tok), trained CPU tok/s on both machines, file sizes, and decoded text samples.',
+  ].join('\n');
+
+  const handleCopyClaudePrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(claudeGate1Prompt);
+      setCopiedClaudePrompt(true);
+      window.setTimeout(() => setCopiedClaudePrompt(false), 2000);
+    } catch {
+      // Clipboard blocked in some iframe contexts
+    }
+  };
+
+  const handleUorLutFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUorlError(null);
+    try {
+      const buf = await file.arrayBuffer();
+      const model = parseUorlV2Model(buf);
+      const report = verifyLoadedUorlV2Model(model, file.name);
+      setUorlReport(report);
+    } catch (err) {
+      setUorlReport(null);
+      setUorlError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRunGate0CpuBenchmark = async () => {
+    setRunningGate0(true);
+    try {
+      const r1 = await runNativeHopfGate0MultiCoreBenchmark('uor-hopf-256k', 1024);
+      const r2 = await runNativeHopfGate0MultiCoreBenchmark('uor-hopf-1.5m', 512);
+      setGate0Reports([r1, r2]);
+    } finally {
+      setRunningGate0(false);
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -167,6 +234,14 @@ export function ModelsView({
           accept=".json,application/json"
           className="hidden"
           onChange={handleDraftFileChange}
+        />
+        <input
+          ref={uorLutInputRef}
+          type="file"
+          data-testid="uor-lut-file-input"
+          accept=".uor-lut"
+          className="hidden"
+          onChange={handleUorLutFileChange}
         />
 
         {/* Header */}
@@ -855,6 +930,144 @@ export function ModelsView({
                 0 floats · 0 MatMul · 0 Softmax
               </div>
             </div>
+          </div>
+
+          {/* Native UOR-R4 Gate 0 & Gate 1 Real-Device CPU/WASM-SIMD128 + wick Trainer Bundle */}
+          <div className="mt-4 rounded-lg border border-[#222632] bg-[#12151C] p-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-white">
+                  Native Hopf S³ + Spherical Harmonics · Gate 1 Trainer &amp; Local CPU Verifier (Zero WebGPU)
+                </h3>
+                <p className="mt-0.5 text-xs text-[#8B92A0]">
+                  Pure Rust + CUDA SM_89 Gate 1 bundle for both 256k &amp; 1.5m tiers on wick, plus local browser CPU verification for trained UORL v2 .uor-lut weights.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href="/api/gate1/bundle.tar.gz"
+                  download="uor-r4-native-gate1.tar.gz"
+                  data-testid="download-gate1-bundle"
+                  className="flex items-center gap-1.5 rounded-md border border-[#2B354A] bg-[#161B26] px-3 py-1.5 text-xs font-medium text-[#7AA8FF] transition-colors hover:border-[#4F8BFF] hover:text-white whitespace-nowrap"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>uor-r4-native-gate1.tar.gz</span>
+                </a>
+                <button
+                  type="button"
+                  onClick={handleCopyClaudePrompt}
+                  data-testid="copy-claude-gate1-prompt"
+                  className="flex items-center gap-1.5 rounded-md border border-[#2B354A] bg-[#161B26] px-3 py-1.5 text-xs font-medium text-[#D8DFEC] transition-colors hover:border-[#4F8BFF] hover:text-white whitespace-nowrap"
+                >
+                  {copiedClaudePrompt ? (
+                    <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5 text-[#8B92A0]" />
+                  )}
+                  <span>{copiedClaudePrompt ? 'Copied Gate 1 Prompt' : 'Copy Claude Gate 1 Prompt'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => uorLutInputRef.current?.click()}
+                  data-testid="load-trained-uor-lut"
+                  className="flex items-center gap-1.5 rounded-md border border-[#2B354A] bg-[#161B26] px-3 py-1.5 text-xs font-medium text-[#D8DFEC] transition-colors hover:border-[#4F8BFF] hover:text-white whitespace-nowrap"
+                >
+                  <Upload className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                  <span>Load .uor-lut</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={runningGate0}
+                  onClick={handleRunGate0CpuBenchmark}
+                  data-testid="run-gate0-cpu-benchmark"
+                  className="flex items-center gap-1.5 rounded-md border border-[#2B354A] bg-[#161B26] px-3.5 py-1.5 text-xs font-medium text-[#E2E6EE] transition-colors hover:border-[#4F8BFF] hover:text-white disabled:opacity-50 whitespace-nowrap"
+                >
+                  {runningGate0 ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#7AA8FF]" />
+                  ) : (
+                    <Play className="h-3.5 w-3.5 text-[#4ADE80]" />
+                  )}
+                  <span>{runningGate0 ? 'Measuring CPU...' : 'Run Gate 0 CPU Benchmark'}</span>
+                </button>
+              </div>
+            </div>
+
+            {uorlError && (
+              <div className="mt-3 rounded-md border border-[#5B262C] bg-[#1E1114] px-3 py-2 font-mono text-xs text-[#FCA5A5]">
+                {uorlError}
+              </div>
+            )}
+
+            {uorlReport && (
+              <div
+                data-testid="uor-lut-verification-result"
+                className="mt-3 rounded-md border border-[#24324A] bg-[#0D1017] p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-medium text-white">
+                    {uorlReport.fileName} · {uorlReport.tierLabel} ({uorlReport.fileMb} MB)
+                  </span>
+                  <span
+                    className={`font-mono text-[11px] ${
+                      uorlReport.parityMatchesGpuHeader ? 'text-[#4ADE80]' : 'text-[#FCA5A5]'
+                    }`}
+                  >
+                    {uorlReport.parityMatchesGpuHeader
+                      ? `GPU == Browser CPU BIT-EXACT (${uorlReport.computedParityHex})`
+                      : `PARITY MISMATCH (${uorlReport.computedParityHex} != ${uorlReport.header.parityChecksumHex})`}
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono text-xs tabular-nums text-[#A2AAB9]">
+                  Steps: {uorlReport.header.trainSteps.toLocaleString()} · Val est BPB:{' '}
+                  {uorlReport.header.valBpb.toFixed(3)} · Browser CPU:{' '}
+                  {uorlReport.browserCpuTokensPerSec.toLocaleString()} tok/s ({uorlReport.latencyUsPerToken} µs/tok)
+                </div>
+                <div className="mt-0.5 font-mono text-[11px] text-[#64748B]">
+                  {uorlReport.header.numBlocks} blocks · d={uorlReport.header.dModel} · inter={uorlReport.header.expertInter} · {uorlReport.header.numExperts} H4 experts (top-{uorlReport.header.topK}) · vocab={uorlReport.header.vocabSize}
+                </div>
+              </div>
+            )}
+
+            {gate0Reports.length > 0 && (
+              <div
+                data-testid="gate0-results"
+                className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2"
+              >
+                {gate0Reports.map((rep) => (
+                  <div
+                    key={rep.tierId}
+                    className="rounded-md border border-[#1E2330] bg-[#0D1017] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-mono text-xs font-medium text-white">
+                        {rep.label}
+                      </span>
+                      <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-[#4ADE80]">
+                        {rep.speakerPhaseIsolationPassed ? 'U(1) Recall OK' : 'U(1) FAIL'}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <span className="font-mono text-lg font-semibold tabular-nums text-[#7AA8FF]">
+                        {rep.multiCoreTokensPerSec.toLocaleString()} tok/s
+                      </span>
+                      <span className="font-mono text-xs tabular-nums text-[#4ADE80]">
+                        ({rep.workerCount} threads · {rep.multiCoreSpeedup}×)
+                      </span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#A2AAB9]">
+                      1-thread floor: {rep.tokensPerSec.toLocaleString()} tok/s ({rep.latencyUsPerToken} µs/tok) ·{' '}
+                      {rep.multiCoreParityPassed ? 'Bit-exact' : 'PARITY FAIL'}
+                    </div>
+                    <div className="mt-1 font-mono text-[11px] text-[#7A8499]">
+                      {rep.activeKbPerToken} KB active/tok · {rep.totalSparseParamsM}M sparse 2-bit · {rep.backend}
+                    </div>
+                    <div className="mt-0.5 font-mono text-[10px] text-[#64748B]">
+                      0 floats · 0 MatMul · 0 Softmax · {rep.checksumHex}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </section>
       </div>

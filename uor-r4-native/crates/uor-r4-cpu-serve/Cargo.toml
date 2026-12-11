@@ -1,0 +1,11 @@
+[package]
+name = "uor-r4-cpu-serve"
+version = "0.1.0"
+edition = "2021"
+description = "Zero-WebGPU laptop & phone CPU serving engine (native AVX2/NEON + wasm32-simd128) for UOR-R4 Native Hopf/Spherical-Harmonic models"
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+uor-r4-core = { path = "../uor-r4-core" }

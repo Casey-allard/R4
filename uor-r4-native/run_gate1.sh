@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# UOR-R4 Native Gate 1 Runner (Pure Rust + CUDA SM_89, Zero Python/PyTorch)
+# Trains BOTH Tier 1 (uor-hopf-256k) and Tier 2 (uor-hopf-1.5m) back-to-back on wick's RTX 4090
+# using the existing D87 slice256m UORT v1 corpus, proves full-model GPU == CPU bit-exact parity,
+# evaluates strictly held-out validation BPB + Rung 1 recall (64..4,096 tok), and benchmarks
+# trained-model CPU serving speed!
+
+DATA_DIR="${DATA_DIR:-$HOME/work/claude/c443/data}"
+TOKENS_PATH="${TOKENS_PATH:-$DATA_DIR/slice256m/tokens.u16}"
+MASK_PATH="${MASK_PATH:-$DATA_DIR/slice256m/response_mask.u8}"
+TOKENIZER_PATH="${TOKENIZER_PATH:-$DATA_DIR/tokenizer.json}"
+
+STEPS_256K="${STEPS_256K:-3000}"
+STEPS_1_5M="${STEPS_1_5M:-2000}"
+BATCH_256K="${BATCH_256K:-32}"
+BATCH_1_5M="${BATCH_1_5M:-16}"
+SEQ_LEN="${SEQ_LEN:-256}"
+LR_256K="${LR_256K:-0.035}"
+LR_1_5M="${LR_1_5M:-0.025}"
+
+OUT_DIR="${OUT_DIR:-./gate1-out}"
+mkdir -p "$OUT_DIR"
+
+echo "========================================================================"
+echo "UOR-R4 NATIVE GATE 1 — BOTH TIERS (uor-hopf-256k + uor-hopf-1.5m)"
+echo "Host: $(hostname) | $(uname -m) | $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+echo "Tokens:    $TOKENS_PATH"
+echo "Mask:      $MASK_PATH"
+echo "Tokenizer: $TOKENIZER_PATH"
+echo "Out dir:   $OUT_DIR"
+echo "========================================================================"
+
+if [[ ! -f "$TOKENS_PATH" ]]; then
+  echo "ERROR: Missing UORT tokens file at $TOKENS_PATH" >&2
+  exit 2
+fi
+if [[ ! -f "$MASK_PATH" ]]; then
+  echo "ERROR: Missing UORT response mask at $MASK_PATH" >&2
+  exit 2
+fi
+
+if ! command -v nvcc >/dev/null 2>&1; then
+  echo "ERROR: nvcc not found. Run run_gate1.sh on wick (RTX 4090)." >&2
+  exit 2
+fi
+
+echo ""
+echo "[1/6] Building pure-Rust + CUDA SM_89 release binaries (zero cudarc, zero NVRTC)..."
+cargo build --release -p uor-r4-core -p uor-r4-cpu-serve -p uor-r4-cuda-train
+
+TRAIN_BIN="./target/release/uor-r4-cuda-train"
+SERVE_BIN="./target/release/uor-r4-cpu-serve"
+
+echo ""
+echo "[2/6] FAST SMOKE-TEST (20 steps + full-model GPU==CPU parity) — BOTH TIERS"
+"$TRAIN_BIN" --smoke-test --tier 256k --out "$OUT_DIR/smoke-256k.uor-lut"
+"$TRAIN_BIN" --smoke-test --tier 1.5m --out "$OUT_DIR/smoke-1.5m.uor-lut"
+rm -f "$OUT_DIR/smoke-256k.uor-lut" "$OUT_DIR/smoke-1.5m.uor-lut"
+echo "[OK] Both smoke-tests passed with 0 NaNs and BIT-EXACT full-model GPU==CPU parity!"
+
+echo ""
+echo "[3/6] FULL GATE 1 TRAINING — Tier 1: uor-hopf-256k ($STEPS_256K steps, batch=$BATCH_256K, seq=$SEQ_LEN)"
+"$TRAIN_BIN" --gate1 \
+  --tier 256k \
+  --tokens-path "$TOKENS_PATH" \
+  --mask-path "$MASK_PATH" \
+  --tokenizer "$TOKENIZER_PATH" \
+  --steps "$STEPS_256K" \
+  --batch "$BATCH_256K" \
+  --seq-len "$SEQ_LEN" \
+  --lr "$LR_256K" \
+  --out "$OUT_DIR/uor-hopf-256k-gate1.uor-lut"
+
+echo ""
+echo "[4/6] FULL GATE 1 TRAINING — Tier 2: uor-hopf-1.5m ($STEPS_1_5M steps, batch=$BATCH_1_5M, seq=$SEQ_LEN)"
+"$TRAIN_BIN" --gate1 \
+  --tier 1.5m \
+  --tokens-path "$TOKENS_PATH" \
+  --mask-path "$MASK_PATH" \
+  --tokenizer "$TOKENIZER_PATH" \
+  --steps "$STEPS_1_5M" \
+  --batch "$BATCH_1_5M" \
+  --seq-len "$SEQ_LEN" \
+  --lr "$LR_1_5M" \
+  --out "$OUT_DIR/uor-hopf-1.5m-gate1.uor-lut"
+
+echo ""
+echo "[5/6] TRAINED-MODEL CPU SERVE VERIFICATION (Zero GPU, Parity Checksum + Speed + Rung 1)"
+"$SERVE_BIN" --load-uorl "$OUT_DIR/uor-hopf-256k-gate1.uor-lut" --tokenizer "$TOKENIZER_PATH" --tokens 2048 --gen-tokens 48
+echo ""
+"$SERVE_BIN" --load-uorl "$OUT_DIR/uor-hopf-1.5m-gate1.uor-lut" --tokenizer "$TOKENIZER_PATH" --tokens 1024 --gen-tokens 48
+
+echo ""
+echo "[6/6] ARTIFACT MANIFEST & SHA256SUMS"
+ls -lh "$OUT_DIR"/*.uor-lut
+sha256sum "$OUT_DIR"/*.uor-lut
+
+echo ""
+echo "========================================================================"
+echo "GATE 1 COMPLETE FOR BOTH uor-hopf-256k AND uor-hopf-1.5m!"
+echo "Copy $OUT_DIR/*.uor-lut back to your Apple M1 laptop to test local CPU & Studio serving."
+echo "========================================================================"
