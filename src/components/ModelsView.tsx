@@ -54,6 +54,8 @@ interface ModelsViewProps {
   onExportBinary: () => void;
   onImportBinaryFile: (file: File) => void;
   onImportBinaryUrl: (url: string) => void;
+  onImportD11DraftFile: (file: File) => void;
+  onClearD11Draft: () => void;
   onClearCache: () => void;
   benchmarkResult: D11BenchmarkResult | null;
   radialReport: RadialComparisonReport;
@@ -80,6 +82,8 @@ export function ModelsView({
   onExportBinary,
   onImportBinaryFile,
   onImportBinaryUrl,
+  onImportD11DraftFile,
+  onClearD11Draft,
   onClearCache,
   benchmarkResult,
   radialReport,
@@ -92,18 +96,37 @@ export function ModelsView({
     typeof maxOutputTokens === 'number' ? String(maxOutputTokens) : ''
   );
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const draftFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) onImportBinaryFile(file);
+    if (file) {
+      if (file.name.toLowerCase().endsWith('.json')) {
+        onImportD11DraftFile(file);
+      } else {
+        onImportBinaryFile(file);
+      }
+    }
+    e.target.value = '';
+  };
+
+  const handleDraftFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (file) onImportD11DraftFile(file);
     e.target.value = '';
   };
 
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDragging(false);
-    const file = e.dataTransfer.files?.[0];
-    if (file) onImportBinaryFile(file);
+    const files = Array.from(e.dataTransfer.files ?? []);
+    for (const file of files) {
+      if (file.name.toLowerCase().endsWith('.json')) {
+        onImportD11DraftFile(file);
+      } else {
+        onImportBinaryFile(file);
+      }
+    }
   };
 
   const handleDownloadGemma4Script = () => {
@@ -130,9 +153,17 @@ export function ModelsView({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".bin,.uor-r4"
+          accept=".bin,.uor-r4,.json"
           className="hidden"
           onChange={handleFileChange}
+        />
+        <input
+          ref={draftFileInputRef}
+          type="file"
+          data-testid="d11-draft-file-input"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={handleDraftFileChange}
         />
 
         {/* Header */}
@@ -216,6 +247,9 @@ export function ModelsView({
                   {status.config.numPlanes}-plane Z/256Z · {status.config.avgSnrDb.toFixed(1)} dB SNR ·{' '}
                   {(status.config.avgSparsity * 100).toFixed(1)}% zeros · {activeKernelLabel} ·{' '}
                   {status.savedOffline ? 'Cached offline' : 'In memory'}
+                  {(status.distilledDraftEntries ?? 0) > 0
+                    ? ` · ${status.distilledDraftEntries!.toLocaleString()} D11 draft transitions`
+                    : ''}
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -616,6 +650,50 @@ export function ModelsView({
             >
               Choose File
             </button>
+          </div>
+
+          {/* Optional Distilled D11 Speculative Draft Table (gemma4-e4b-d11-draft.json) */}
+          <div className="flex flex-col items-start justify-between gap-3 rounded-lg border border-[#1E2330] bg-[#0F1219] px-4 py-3 sm:flex-row sm:items-center">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-white">
+                <span>Distilled D11 Speculative Draft Table</span>
+                <span className="font-mono text-[11px] text-[#7A8499]">uor-r4-d11-draft-v1 (.json)</span>
+              </div>
+              <p className="mt-0.5 text-xs text-[#7F889B]">
+                Optional companion table (e.g. <span className="font-mono text-[#B7C3D9]">gemma4-e4b-d11-draft.json</span>) for cold-start speculative decoding — auto-saved offline.
+              </p>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {(status.distilledDraftEntries ?? 0) > 0 ? (
+                <>
+                  <span
+                    data-testid="d11-draft-badge"
+                    className="flex items-center gap-1.5 font-mono text-xs tabular-nums text-[#4ADE80] whitespace-nowrap"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                    <span>{status.distilledDraftEntries!.toLocaleString()} transitions</span>
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="clear-d11-draft-btn"
+                    onClick={onClearD11Draft}
+                    className="rounded-md border border-[#272C38] bg-[#14171F] px-2.5 py-1 text-xs text-[#9BA2B0] transition-colors hover:border-[#5B262C] hover:text-[#FCA5A5] whitespace-nowrap"
+                  >
+                    Remove
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="upload-d11-draft-btn"
+                  disabled={isConverting}
+                  onClick={() => draftFileInputRef.current?.click()}
+                  className="rounded-md border border-[#2C354A] bg-[#161C29] px-3 py-1.5 text-xs font-medium text-[#D8DFEC] transition-colors hover:border-[#4F8BFF] hover:text-white disabled:opacity-45 whitespace-nowrap"
+                >
+                  Attach Draft .json
+                </button>
+              )}
+            </div>
           </div>
         </section>
 

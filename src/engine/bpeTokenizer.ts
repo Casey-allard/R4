@@ -138,7 +138,36 @@ export class ByteLevelBpeTokenizer {
           ? 'gemma3'
           : 'chatml';
 
-    // Longest added/special token first for greedy splitting (includes <tool_call>, <|im_start|>, etc.)
+    // Ensure canonical turn/BOS/EOS control tokens present in `model.vocab` are also registered
+    // as atomic special tokens even if an exporter omitted them from `added_tokens` (e.g., Gemma-4
+    // `<|turn>`, `<turn|>` = 106, `<bos>`, `<eos>` = 1). Note: `<|thought>`, `<thought|>`,
+    // `<tool_call>`, and `</tool_call>` are intentionally NOT forced here—when absent from the
+    // vocab/added_tokens, they encode/decode naturally as plain-text multi-token sequences and
+    // Studio matches them by decoded string.
+    for (const ctrl of [
+      '<|turn>',
+      '<turn|>',
+      '<bos>',
+      '<eos>',
+      '<start_of_turn>',
+      '<end_of_turn>',
+      '<|im_start|>',
+      '<|im_end|>',
+      '<|endoftext|>',
+      '<|eot_id|>',
+      '<|begin_of_text|>',
+      '<|end_of_text|>',
+      '<pad>',
+      '<|pad|>',
+    ]) {
+      const id = this.tokenToId.get(ctrl);
+      if (id !== undefined) {
+        if (!this.addedTokens.has(ctrl)) this.addedTokens.set(ctrl, id);
+        if (!this.specialTokens.has(ctrl)) this.specialTokens.set(ctrl, id);
+      }
+    }
+
+    // Longest added/special token first for greedy splitting (includes <|turn>, <turn|>, <|im_start|>, etc.)
     this.specialTokenStrings = Array.from(this.addedTokens.keys()).sort(
       (a, b) => b.length - a.length
     );

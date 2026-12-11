@@ -19,6 +19,8 @@ export interface ConvertedModelStatus {
   readonly config: ConvertedModelConfig | null;
   readonly backend: ConvertedBackend | null;
   readonly savedOffline: boolean;
+  readonly distilledDraftEntries?: number;
+  readonly distilledDraftFilename?: string | null;
 }
 
 interface PendingReq {
@@ -60,6 +62,9 @@ export class ConvertedUorR4Client {
           config: (msg.config as ConvertedModelConfig | null) ?? null,
           backend: (msg.backend as ConvertedBackend | null) ?? null,
           savedOffline: Boolean(msg.savedOffline),
+          distilledDraftEntries: Number(msg.distilledDraftEntries ?? 0),
+          distilledDraftFilename:
+            typeof msg.distilledDraftFilename === 'string' ? msg.distilledDraftFilename : null,
         };
         for (const cb of this.statusListeners) cb(this.latestStatus);
         return;
@@ -219,6 +224,22 @@ export class ConvertedUorR4Client {
       totalBytes: typeof res.totalBytes === 'number' ? res.totalBytes : blob.size,
       version: typeof res.version === 'number' ? res.version : 1,
     };
+  }
+
+  async loadDistilledDraftFile(file: File): Promise<{ entryCount: number; filename: string }> {
+    const res = await this.sendRequest({
+      type: 'load-d11-draft',
+      file,
+      filename: file.name,
+    });
+    return {
+      entryCount: Number(res.entryCount ?? 0),
+      filename: String(res.filename ?? file.name),
+    };
+  }
+
+  async clearDistilledDraft(): Promise<void> {
+    await this.sendRequest({ type: 'clear-d11-draft' });
   }
 
   async clearOfflineCache(): Promise<void> {

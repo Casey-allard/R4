@@ -22,6 +22,10 @@ import {
   ConversionProgressEvent,
   fetchAndConvertHfModelToUorR4,
 } from './safetensorsConverter';
+import {
+  DistilledD11DraftTable,
+  parseDistilledD11DraftJson,
+} from './speculativeHopfDraft';
 import { TernaryPlaneMode } from './ternaryBitPlaneKernel';
 import {
   assembleVerifiedExportBlob,
@@ -42,6 +46,14 @@ interface StoredModelMeta {
   config: ConvertedModelConfig;
   totalBytes: number;
   chunkCount: number;
+  savedAt: string;
+}
+
+interface StoredD11DraftMeta {
+  id: 'd11-draft';
+  filename: string;
+  rawJson: string;
+  entryCount: number;
   savedAt: string;
 }
 
@@ -282,13 +294,77 @@ async function clearIndexedDbModel(): Promise<void> {
   }
 }
 
+async function saveDistilledDraftToIndexedDb(
+  filename: string,
+  rawJson: string,
+  entryCount: number
+): Promise<void> {
+  const db = await openModelDb();
+  try {
+    const record: StoredD11DraftMeta = {
+      id: 'd11-draft',
+      filename,
+      rawJson,
+      entryCount,
+      savedAt: new Date().toISOString(),
+    };
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(META_STORE, 'readwrite');
+      tx.objectStore(META_STORE).put(record);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
+async function loadDistilledDraftFromIndexedDb(): Promise<StoredD11DraftMeta | null> {
+  const db = await openModelDb();
+  try {
+    const rec = await new Promise<StoredD11DraftMeta | undefined>((resolve, reject) => {
+      const tx = db.transaction(META_STORE, 'readonly');
+      const req = tx.objectStore(META_STORE).get('d11-draft');
+      req.onsuccess = () => resolve(req.result as StoredD11DraftMeta | undefined);
+      req.onerror = () => reject(req.error);
+    });
+    return rec && typeof rec.rawJson === 'string' ? rec : null;
+  } finally {
+    db.close();
+  }
+}
+
+async function clearDistilledDraftFromIndexedDb(): Promise<void> {
+  const db = await openModelDb();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(META_STORE, 'readwrite');
+      tx.objectStore(META_STORE).delete('d11-draft');
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 // Worker state
 let activeModel: ConvertedUorR4Model | null = null;
 let activeCheckpoint: ConvertedUorR4Checkpoint | null = null;
+let activeDistilledDraft: DistilledD11DraftTable | null = null;
+let activeDistilledDraftName: string | null = null;
+let activeSavedOffline = false;
 let abortGeneration = false;
 let abortPrewarm = false;
 let prewarmPromise: Promise<void> | null = null;
 let convertAbortController: AbortController | null = null;
+
+function applyActiveDistilledDraftToModel(): void {
+  if (!activeModel) return;
+  if (activeDistilledDraft) {
+    activeModel.setDistilledDraftTable(activeDistilledDraft);
+  }
+}
 
 function resolveKvCacheLen(ckpt: ConvertedUorR4Checkpoint): number {
   const modelCap = ckpt.config.maxSeqLen > 0 ? ckpt.config.maxSeqLen : 4096;
@@ -306,12 +382,15 @@ function post(msg: Record<string, unknown>, transfer?: Transferable[]) {
 }
 
 function sendStatus(savedOffline: boolean) {
+  activeSavedOffline = savedOffline;
   post({
     type: 'status',
     loaded: Boolean(activeModel),
     config: activeModel?.config ?? null,
     backend: activeModel?.backend ?? null,
     savedOffline,
+    distilledDraftEntries: activeDistilledDraft?.entries.size ?? 0,
+    distilledDraftFilename: activeDistilledDraftName,
   });
 }
 
@@ -321,6 +400,18 @@ self.onmessage = async (event: MessageEvent) => {
 
   try {
     if (data.type === 'restore-offline') {
+      try {
+        const storedDraft = await loadDistilledDraftFromIndexedDb();
+        if (storedDraft) {
+          const parsedDraft = parseDistilledD11DraftJson(storedDraft.rawJson);
+          activeDistilledDraft = parsedDraft.table;
+          activeDistilledDraftName = storedDraft.filename;
+        }
+      } catch {
+        activeDistilledDraft = null;
+        activeDistilledDraftName = null;
+      }
+
       const stored = await loadCheckpointFromIndexedDb((percent, message) => {
         post({
           type: 'progress',
@@ -348,6 +439,7 @@ self.onmessage = async (event: MessageEvent) => {
       const ckpt = stored.checkpoint;
       activeCheckpoint = ckpt;
       activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
+      applyActiveDistilledDraftToModel();
       const hasGpu = await activeModel.initWebGpu();
       if (hasGpu) {
         activeModel.releaseGpuResidentCpuWeights();
@@ -392,6 +484,7 @@ self.onmessage = async (event: MessageEvent) => {
       activeModel?.dispose();
       activeCheckpoint = ckpt;
       activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
+      applyActiveDistilledDraftToModel();
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
 
@@ -472,6 +565,7 @@ self.onmessage = async (event: MessageEvent) => {
 
       activeCheckpoint = ckpt;
       activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
+      applyActiveDistilledDraftToModel();
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
 
@@ -691,6 +785,7 @@ self.onmessage = async (event: MessageEvent) => {
 
         activeCheckpoint = ckpt;
         activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
+        applyActiveDistilledDraftToModel();
         const hasGpu = await activeModel.initWebGpu();
         if (!hasGpu) activeModel.initWasmFallback();
         if (hasGpu) {
@@ -739,6 +834,7 @@ self.onmessage = async (event: MessageEvent) => {
       const ckpt = deserializeUorR4Binary(bytes);
       activeCheckpoint = ckpt;
       activeModel = new ConvertedUorR4Model(ckpt, resolveKvCacheLen(ckpt), { deferWasm: true });
+      applyActiveDistilledDraftToModel();
       const hasGpu = await activeModel.initWebGpu();
       if (!hasGpu) activeModel.initWasmFallback();
 
@@ -857,6 +953,52 @@ self.onmessage = async (event: MessageEvent) => {
       return;
     }
 
+    if (data.type === 'load-d11-draft') {
+      const file = data.file as Blob | undefined;
+      const filename =
+        typeof data.filename === 'string' && data.filename.trim()
+          ? data.filename.trim()
+          : 'd11-draft.json';
+      const rawJson = file ? await file.text() : String(data.jsonText ?? '');
+      const parsed = parseDistilledD11DraftJson(rawJson);
+      activeDistilledDraft = parsed.table;
+      activeDistilledDraftName = filename;
+      if (activeModel) {
+        activeModel.setDistilledDraftTable(parsed.table);
+      }
+      try {
+        await saveDistilledDraftToIndexedDb(filename, rawJson, parsed.entryCount);
+      } catch {
+        // Keep active in RAM even if storage quota is full
+      }
+      sendStatus(activeSavedOffline);
+      post({
+        type: 'response',
+        reqId,
+        ok: true,
+        entryCount: parsed.entryCount,
+        filename,
+        format: parsed.format,
+      });
+      return;
+    }
+
+    if (data.type === 'clear-d11-draft') {
+      activeDistilledDraft = null;
+      activeDistilledDraftName = null;
+      if (activeModel) {
+        activeModel.setDistilledDraftTable(undefined);
+      }
+      try {
+        await clearDistilledDraftFromIndexedDb();
+      } catch {
+        // Ignore storage error
+      }
+      sendStatus(activeSavedOffline);
+      post({ type: 'response', reqId, ok: true });
+      return;
+    }
+
     if (data.type === 'clear-offline') {
       abortPrewarm = true;
       if (prewarmPromise) await prewarmPromise.catch(() => {});
@@ -864,6 +1006,8 @@ self.onmessage = async (event: MessageEvent) => {
       activeModel?.dispose();
       activeModel = null;
       activeCheckpoint = null;
+      activeDistilledDraft = null;
+      activeDistilledDraftName = null;
       sendStatus(false);
       post({ type: 'response', reqId, ok: true });
       return;

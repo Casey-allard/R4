@@ -17,6 +17,7 @@ export interface ToolGrammarState {
     | 'arguments'
     | 'close_tag';
   readonly partialToolName: string;
+  readonly partialCloseTag?: string;
   readonly braceDepth: number;
   readonly isBareJson?: boolean;
 }
@@ -24,19 +25,88 @@ export interface ToolGrammarState {
 const OPEN_MARKER = '<tool_call>';
 const CLOSE_MARKER = '</tool_call>';
 
+const THOUGHT_TAG_PAIRS: ReadonlyArray<{ readonly open: string; readonly close: string }> = [
+  { open: '<|channel>thought', close: '<channel|>' },
+  { open: '<|thought|>', close: '<|/thought|>' },
+  { open: '<|thought>', close: '<thought|>' },
+  { open: '<think>', close: '</think>' },
+  { open: '<thought>', close: '</thought>' },
+];
+
+/**
+ * Removes completed reasoning blocks (`<|thought>...<thought|>`, `<|channel>thought...<channel|>`,
+ * `<think>...</think>`, etc.) and reports whether `decodedText` is currently inside an unclosed
+ * thought block. Prevents `<tool_call>` / `</tool_call>` mentioned during internal reasoning from
+ * falsely activating tool grammar or halting generation mid-thought, and ensures multi-token
+ * `<tool_call>` written right after `<thought|>` is inspected cleanly.
+ */
+export function extractVisiblePostThoughtText(decodedText: string): {
+  readonly visibleText: string;
+  readonly inOpenThought: boolean;
+} {
+  if (!decodedText) return { visibleText: '', inOpenThought: false };
+  const lower = decodedText.toLowerCase();
+  let cursor = 0;
+  let visible = '';
+
+  while (cursor < decodedText.length) {
+    let bestIdx = -1;
+    let bestPair: { readonly open: string; readonly close: string } | null = null;
+    for (const pair of THOUGHT_TAG_PAIRS) {
+      const idx = lower.indexOf(pair.open, cursor);
+      if (idx >= 0 && (bestIdx < 0 || idx < bestIdx)) {
+        bestIdx = idx;
+        bestPair = pair;
+      }
+    }
+
+    if (bestIdx < 0 || !bestPair) {
+      visible += decodedText.slice(cursor);
+      return { visibleText: visible, inOpenThought: false };
+    }
+
+    if (bestIdx > cursor) {
+      visible += decodedText.slice(cursor, bestIdx);
+    }
+
+    const bodyStart = bestIdx + bestPair.open.length;
+    const closeIdx = lower.indexOf(bestPair.close, bodyStart);
+    if (closeIdx < 0) {
+      return { visibleText: visible, inOpenThought: true };
+    }
+    cursor = closeIdx + bestPair.close.length;
+  }
+
+  return { visibleText: visible, inOpenThought: false };
+}
+
+function endsWithPartialOpenToolTag(text: string): boolean {
+  const lastLt = text.lastIndexOf('<');
+  if (lastLt < 0) return false;
+  const tail = text.slice(lastLt).toLowerCase();
+  return tail.length > 0 && tail.length < OPEN_MARKER.length && OPEN_MARKER.startsWith(tail);
+}
+
 /**
  * Fast check used by speculative decoding to pause multi-token drafting right when a reply
- * begins emitting `<tool_call>` or bare JSON tool call `{"name": ...}` so every tool-name
+ * begins emitting `<tool_call>` (even when split across multiple plain-text tokens after
+ * `<|thought>...<thought|>`) or bare JSON tool call `{"name": ...}` so every tool-name
  * token runs through exact single-token grammar steering.
  */
 export function isToolCallGrammarPrefix(decodedText: string): boolean {
   if (!decodedText) return false;
-  if (decodedText.includes(OPEN_MARKER)) {
+  const { visibleText, inOpenThought } = extractVisiblePostThoughtText(decodedText);
+  if (inOpenThought) return false;
+
+  if (visibleText.includes(OPEN_MARKER)) {
     return analyzeToolCallGrammarState(decodedText).active;
   }
-  const trimmed = decodedText.trimStart();
+  const trimmed = visibleText.trimStart();
   if (trimmed.length === 0) return false;
-  if (trimmed.length <= 20 && (OPEN_MARKER.startsWith(trimmed) || trimmed.startsWith('{'))) {
+  if (endsWithPartialOpenToolTag(visibleText)) {
+    return true;
+  }
+  if (trimmed.length <= 20 && (OPEN_MARKER.startsWith(trimmed.toLowerCase()) || trimmed.startsWith('{'))) {
     return true;
   }
   if (trimmed.includes('{')) {
@@ -47,16 +117,19 @@ export function isToolCallGrammarPrefix(decodedText: string): boolean {
 
 /**
  * Returns true once the model has completed either:
- *  - a standard `<tool_call>...</tool_call>` block, OR
+ *  - a standard `<tool_call>...</tool_call>` block (outside of `<|thought>...<thought|>`), OR
  *  - a complete standalone bare JSON tool call (`{"name": "...", "arguments": {...}}`)
  * so `stopOnToolCallClose` stops immediately instead of letting small quantized models
  * hallucinate extra chained JSON objects (e.g. invented tool names or `/proc/...` reads).
  */
 export function hasCompletedToolCallBlock(decodedText: string): boolean {
   if (!decodedText) return false;
-  if (/<\/tool_call\s*>/i.test(decodedText)) return true;
+  const { visibleText, inOpenThought } = extractVisiblePostThoughtText(decodedText);
+  if (inOpenThought) return false;
 
-  const trimmed = decodedText.trimStart();
+  if (/<\/tool_call\s*>/i.test(visibleText)) return true;
+
+  const trimmed = visibleText.trimStart();
   const candidate = trimmed.replace(/^```(?:json|tool_call)?\s*\n?/i, '').trimStart();
   if (!/^\{\s*"(?:name|tool_name|tool)"\s*:\s*"[a-z0-9_.-]+"/i.test(candidate)) {
     return false;
@@ -130,11 +203,12 @@ function analyzeJsonToolBody(trimmed: string, isBareJson: boolean): ToolGrammarS
     return { active: true, phase: 'after_name', partialToolName: '', braceDepth: 1, isBareJson };
   }
 
-  // Track JSON brace depth (respecting string literals)
+  // Track JSON brace depth (respecting string literals) and record closing `}` index
   let depth = 0;
   let inStr = false;
   let escaped = false;
   let sawOpenBrace = false;
+  let closeBraceIdx = -1;
   for (let i = 0; i < trimmed.length; i++) {
     const ch = trimmed[i];
     if (escaped) {
@@ -153,6 +227,9 @@ function analyzeJsonToolBody(trimmed: string, isBareJson: boolean): ToolGrammarS
       sawOpenBrace = true;
     } else if (ch === '}') {
       depth--;
+      if (sawOpenBrace && depth === 0 && closeBraceIdx < 0) {
+        closeBraceIdx = i;
+      }
     }
   }
 
@@ -160,7 +237,16 @@ function analyzeJsonToolBody(trimmed: string, isBareJson: boolean): ToolGrammarS
     if (isBareJson) {
       return { active: false, phase: 'idle', partialToolName: '', braceDepth: 0, isBareJson };
     }
-    return { active: true, phase: 'close_tag', partialToolName: '', braceDepth: 0, isBareJson };
+    const afterBrace = closeBraceIdx >= 0 ? trimmed.slice(closeBraceIdx + 1).trimStart() : '';
+    const partialCloseTag = CLOSE_MARKER.startsWith(afterBrace.toLowerCase()) ? afterBrace : '';
+    return {
+      active: true,
+      phase: 'close_tag',
+      partialToolName: '',
+      partialCloseTag,
+      braceDepth: 0,
+      isBareJson,
+    };
   }
 
   return {
@@ -175,21 +261,26 @@ function analyzeJsonToolBody(trimmed: string, isBareJson: boolean): ToolGrammarS
 /**
  * Inspect the decoded output generated so far and determine whether the model is currently
  * inside an open `<tool_call>...</tool_call>` block (or a bare JSON `{"name": ...}` tool call)
- * and what grammatical phase comes next.
+ * outside of `<|thought>...<thought|>`, and what grammatical phase comes next.
  */
 export function analyzeToolCallGrammarState(decodedText: string): ToolGrammarState {
-  const lastOpen = decodedText.lastIndexOf(OPEN_MARKER);
+  const { visibleText, inOpenThought } = extractVisiblePostThoughtText(decodedText);
+  if (inOpenThought) {
+    return { active: false, phase: 'idle', partialToolName: '', braceDepth: 0 };
+  }
+
+  const lastOpen = visibleText.lastIndexOf(OPEN_MARKER);
   if (lastOpen >= 0) {
-    const lastClose = decodedText.lastIndexOf(CLOSE_MARKER);
+    const lastClose = visibleText.lastIndexOf(CLOSE_MARKER);
     if (lastClose > lastOpen) {
       return { active: false, phase: 'idle', partialToolName: '', braceDepth: 0 };
     }
-    const inner = decodedText.slice(lastOpen + OPEN_MARKER.length);
+    const inner = visibleText.slice(lastOpen + OPEN_MARKER.length);
     return analyzeJsonToolBody(inner.trimStart(), false);
   }
 
   // Also detect bare JSON tool call emitted without `<tool_call>` wrapper: `{"name": ...`
-  const trimmed = decodedText.trimStart();
+  const trimmed = visibleText.trimStart();
   const bareCandidate = trimmed.replace(/^```(?:json|tool_call)?\s*\n?/i, '').trimStart();
   if (/^\{\s*"name"\s*:/.test(bareCandidate)) {
     return analyzeJsonToolBody(bareCandidate, true);
@@ -342,14 +433,19 @@ export function applyToolCallGrammarBiasToCandidates(params: {
   }
 
   if (state.phase === 'close_tag') {
+    const partial = (state.partialCloseTag ?? '').toLowerCase();
+    const remaining = CLOSE_MARKER.slice(partial.length);
     let anyBoosted = false;
     for (let i = 0; i < count; i++) {
-      const piece = decodeTokenPiece(candidateIds[i]).trimStart();
-      if (
-        piece.startsWith('</tool_call') ||
-        piece.startsWith('</') ||
-        piece === '<' ||
-        piece === '\n'
+      const rawPiece = decodeTokenPiece(candidateIds[i]);
+      const piece = partial.length === 0 ? rawPiece.trimStart() : rawPiece;
+      const lowerPiece = piece.toLowerCase();
+      if (partial.length === 0 && rawPiece === '\n') {
+        candidateLogits[i] += 5.0;
+        anyBoosted = true;
+      } else if (
+        lowerPiece.length > 0 &&
+        (remaining.startsWith(lowerPiece) || lowerPiece.startsWith(remaining))
       ) {
         candidateLogits[i] += 6.5;
         anyBoosted = true;

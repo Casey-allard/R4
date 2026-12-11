@@ -1257,6 +1257,10 @@ export class ConvertedUorR4Model {
     this.draftEngine = new SpeculativeHopfDraftEngine(table);
   }
 
+  getDistilledDraftEntryCount(): number {
+    return this.draftEngine.getDistilledEntryCount();
+  }
+
   getCachedPrefixLength(): number {
     return this.cachedTokenIds.length;
   }

@@ -1861,6 +1861,24 @@ export default function App() {
     }
   }, []);
 
+  const handleImportDistilledDraftFile = useCallback(async (file: File) => {
+    setConvertError(null);
+    try {
+      await GLOBAL_CONVERTED_MODEL_CLIENT.loadDistilledDraftFile(file);
+    } catch (err) {
+      setConvertError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const handleClearDistilledDraft = useCallback(async () => {
+    setConvertError(null);
+    try {
+      await GLOBAL_CONVERTED_MODEL_CLIENT.clearDistilledDraft();
+    } catch (err) {
+      setConvertError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   const handleClearConvertedCache = useCallback(async () => {
     await GLOBAL_CONVERTED_MODEL_CLIENT.clearOfflineCache();
     setHarnessTarget((prev) => (prev.kind === 'converted-local' ? { kind: 'hopf-local' } : prev));
@@ -5266,6 +5284,8 @@ export default function App() {
         onExportBinary={handleExportConvertedBinary}
         onImportBinaryFile={handleImportConvertedBinary}
         onImportBinaryUrl={handleImportConvertedUrl}
+        onImportD11DraftFile={handleImportDistilledDraftFile}
+        onClearD11Draft={handleClearDistilledDraft}
         onClearCache={handleClearConvertedCache}
         benchmarkResult={benchmarkResult}
         radialReport={radialReport}

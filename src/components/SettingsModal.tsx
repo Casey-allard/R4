@@ -93,6 +93,8 @@ interface SettingsModalProps {
   onExportBinary: () => void;
   onImportBinaryFile: (file: File) => void;
   onImportBinaryUrl: (url: string) => void;
+  onImportD11DraftFile: (file: File) => void;
+  onClearD11Draft: () => void;
   onClearCache: () => void;
   benchmarkResult: D11BenchmarkResult | null;
   radialReport: RadialComparisonReport;
@@ -188,6 +190,8 @@ export function SettingsModal({
   onExportBinary,
   onImportBinaryFile,
   onImportBinaryUrl,
+  onImportD11DraftFile,
+  onClearD11Draft,
   onClearCache,
   benchmarkResult,
   radialReport,
@@ -763,6 +767,8 @@ export function SettingsModal({
                 onExportBinary={onExportBinary}
                 onImportBinaryFile={onImportBinaryFile}
                 onImportBinaryUrl={onImportBinaryUrl}
+                onImportD11DraftFile={onImportD11DraftFile}
+                onClearD11Draft={onClearD11Draft}
                 onClearCache={onClearCache}
                 benchmarkResult={benchmarkResult}
                 radialReport={radialReport}

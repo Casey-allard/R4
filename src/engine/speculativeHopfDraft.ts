@@ -38,6 +38,64 @@ export interface DistilledD11DraftTable {
   readonly entries: ReadonlyMap<number, { tokenId: number; prob: number }>;
 }
 
+export interface ParsedDistilledD11Draft {
+  readonly format: string;
+  readonly entryCount: number;
+  readonly table: DistilledD11DraftTable;
+}
+
+/**
+ * Parses and validates a distilled D11 draft JSON exported by
+ * `qat_gemma4_uor_r4.py --export-d11-draft` (`format: "uor-r4-d11-draft-v1"`).
+ * Each entry is `[u32HashKey, nextTokenId, probability]`.
+ */
+export function parseDistilledD11DraftJson(rawInput: string | unknown): ParsedDistilledD11Draft {
+  let obj: unknown;
+  if (typeof rawInput === 'string') {
+    try {
+      obj = JSON.parse(rawInput);
+    } catch {
+      throw new Error('Invalid D11 draft JSON file (could not parse JSON).');
+    }
+  } else {
+    obj = rawInput;
+  }
+
+  if (!obj || typeof obj !== 'object') {
+    throw new Error('Invalid D11 draft JSON: expected an object with an "entries" array.');
+  }
+  const rec = obj as Record<string, unknown>;
+  const format = typeof rec.format === 'string' ? rec.format : 'uor-r4-d11-draft-v1';
+  if (rec.format !== undefined && rec.format !== 'uor-r4-d11-draft-v1') {
+    throw new Error(`Unsupported D11 draft format "${String(rec.format)}" (expected "uor-r4-d11-draft-v1").`);
+  }
+  if (!Array.isArray(rec.entries)) {
+    throw new Error('Invalid D11 draft JSON: missing "entries" array.');
+  }
+
+  const entries = new Map<number, { tokenId: number; prob: number }>();
+  for (let i = 0; i < rec.entries.length; i++) {
+    const row = rec.entries[i];
+    if (!Array.isArray(row) || row.length < 2) continue;
+    const key = Number(row[0]);
+    const tokenId = Number(row[1]);
+    const rawProb = row.length >= 3 ? Number(row[2]) : 0.65;
+    if (!Number.isFinite(key) || !Number.isInteger(tokenId) || tokenId < 0) continue;
+    const prob = Number.isFinite(rawProb) ? Math.min(0.99, Math.max(0.05, rawProb)) : 0.65;
+    entries.set(key >>> 0, { tokenId, prob });
+  }
+
+  if (entries.size === 0) {
+    throw new Error('D11 draft JSON contained 0 valid transition entries.');
+  }
+
+  return {
+    format,
+    entryCount: entries.size,
+    table: { entries },
+  };
+}
+
 /**
  * Fast deterministic 32-bit FNV-1a mixer for (Cl(0,6) frame, Hopf shell, rolling token n-gram).
  */
@@ -128,6 +186,10 @@ export class SpeculativeHopfDraftEngine {
 
   getWorkspaceEntryCount(): number {
     return this.workspaceSuffixMap.size;
+  }
+
+  getDistilledEntryCount(): number {
+    return this.distilledTable?.entries.size ?? 0;
   }
 
   /**
@@ -312,10 +374,15 @@ export class SpeculativeHopfDraftEngine {
     }
 
     // 2. Distilled Gemma-4 Hopf-D11 table (if loaded from wick export)
+    // Python `export_d11_draft_table` writes both bigram `k2` (`hashes[2]`) and unigram `k1` (`hashes[1]`).
     if (this.distilledTable) {
       const prev = tail[n - 1];
       const dKey = mixKey(mixKey(cl06Frame, radialShell), prev);
-      const hit = this.distilledTable.entries.get(dKey) ?? this.distilledTable.entries.get(hashes[1]);
+      const bigramHit = maxOrder >= 2 ? this.distilledTable.entries.get(hashes[2]) : undefined;
+      const hit =
+        bigramHit ??
+        this.distilledTable.entries.get(dKey) ??
+        this.distilledTable.entries.get(hashes[1]);
       if (hit) return hit;
     }
 

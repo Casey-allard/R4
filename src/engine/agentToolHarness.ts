@@ -1346,23 +1346,34 @@ export function sanitizeAssistantToolStream(
     }
   }
 
-  // 5. While actively streaming, hide tiny ambiguous prefixes (`<tool_`, `{"na`, `{`) at the tail
+  // 5. While actively streaming, hide tiny ambiguous prefixes (`<`, `<to`, `<tool_`, `{"na`, `{`) at the tail
   if (opts.isStreaming) {
     const trimmed = text.trimStart();
     if (
       trimmed.length > 0 &&
       trimmed.length <= 24 &&
-      ('<tool_call>'.startsWith(trimmed) ||
+      ('<tool_call>'.startsWith(trimmed.toLowerCase()) ||
         '{"name":'.startsWith(trimmed.replace(/\s+/g, '')) ||
         /^```(?:json|tool_call)?\s*\n?\{?$/i.test(trimmed))
     ) {
       isToolCallActive = true;
       text = '';
-    } else if (/<tool_[a-z_]*$/i.test(text) || /\{\s*"(?:n|na|nam|name)?$/i.test(text)) {
-      isToolCallActive = true;
-      text = text
-        .replace(/<tool_[a-z_]*$/i, '')
-        .replace(/\{\s*"(?:n|na|nam|name)?$/i, '');
+    } else {
+      const lastLt = text.lastIndexOf('<');
+      if (lastLt >= 0) {
+        const tail = text.slice(lastLt).toLowerCase();
+        if (
+          (tail.length < '<tool_call>'.length && '<tool_call>'.startsWith(tail)) ||
+          (tail.length < '</tool_call>'.length && '</tool_call>'.startsWith(tail))
+        ) {
+          isToolCallActive = true;
+          text = text.slice(0, lastLt);
+        }
+      }
+      if (/\{\s*"(?:n|na|nam|name)?$/i.test(text)) {
+        isToolCallActive = true;
+        text = text.replace(/\{\s*"(?:n|na|nam|name)?$/i, '');
+      }
     }
   }
 
