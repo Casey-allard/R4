@@ -12,6 +12,15 @@ import { UorR4D11Runtime } from './src/engine/d11Runtime.ts';
 import { SovereignUorR4Engine } from './src/engine/sovereignModel.ts';
 import type { OtelUorTrace } from './src/engine/telemetry.ts';
 import {
+  buildResponsesApiPayload,
+  createResponsesStreamFormatter,
+  normalizeChatCompletionsRequest,
+  normalizeResponsesApiRequest,
+  shouldRouteToBrowserBridge,
+  type NormalizedInferenceRequest,
+  type UorAuditMetadata,
+} from './src/engine/openaiResponsesApi.ts';
+import {
   SESSION_COOKIE_NAME,
   STATE_COOKIE_NAME,
   consumeOAuthState,
@@ -885,6 +894,36 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // Scoped CORS for the intentionally keyless OpenAI-compatible gateway routes only
+  // (excludes /api/v1/bridge/*, /api/workspace/*, /api/linux/*, and /api/auth/*).
+  const PUBLIC_OPENAI_V1_PATHS = new Set([
+    '/api/v1/health',
+    '/api/v1/models',
+    '/api/v1/chat/completions',
+    '/api/v1/responses',
+    '/api/v1/traces',
+  ]);
+
+  app.use('/api/v1', (req, res, next) => {
+    const cleanPath = (req.baseUrl + req.path).replace(/\/+$/, '');
+    if (!PUBLIC_OPENAI_V1_PATHS.has(cleanPath)) {
+      next();
+      return;
+    }
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+    res.setHeader(
+      'Access-Control-Expose-Headers',
+      'X-UOR-Trace-Id, X-UOR-Root-Kappa, X-UOR-Zero-Float'
+    );
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get('/api/v1/health', (_req, res) => {
     res.json({
       ok: true,
@@ -898,6 +937,7 @@ async function startServer() {
         'GET /api/v1/health',
         'GET /api/v1/models',
         'POST /api/v1/chat/completions',
+        'POST /api/v1/responses',
         'GET /api/v1/traces',
       ],
     });
@@ -943,346 +983,358 @@ async function startServer() {
     res.json({ ok: true, count: serverTraces.length });
   });
 
+  const executeExternalHarnessInference = async (
+    normalized: NormalizedInferenceRequest,
+    callbacks?: {
+      onStartStream?: (resolvedModel: string) => void;
+      onDelta?: (piece: string) => void;
+    }
+  ): Promise<{
+    modelId: string;
+    text: string;
+    promptTokens: number;
+    completionTokens: number;
+    trace: OtelUorTrace;
+    audit: UorAuditMetadata;
+  }> => {
+    const useLoadedBrowserModel = shouldRouteToBrowserBridge(
+      activeBrowserBridge?.modelId,
+      normalized.requestedModel
+    );
+
+    if (useLoadedBrowserModel && activeBrowserBridge) {
+      const bridge = activeBrowserBridge;
+      const jobId = `job-${crypto.randomBytes(8).toString('hex')}`;
+      callbacks?.onStartStream?.(bridge.modelId);
+
+      const result = await new Promise<{ text: string; tokens: number; tokPerSec: number }>(
+        (resolve, reject) => {
+          const timer = setTimeout(() => {
+            pendingBridgeJobs.delete(jobId);
+            reject(new Error('Loaded browser model timed out after 90 seconds.'));
+          }, 90000);
+          pendingBridgeJobs.set(jobId, {
+            resolve,
+            reject,
+            onDelta: callbacks?.onDelta,
+            timer,
+          });
+          bridge.res.write(
+            `event: completion\ndata: ${JSON.stringify({
+              jobId,
+              messages: normalized.turns,
+              maxTokens: normalized.maxTokens,
+            })}\n\n`
+          );
+        }
+      );
+
+      const auditStep = harnessRuntime.runD11ForwardPass(result.text.slice(0, 256) || 'ok');
+      const trace = auditStep.trace;
+      recordServerTrace(trace, 'api', bridge.modelId);
+      const promptTokens = Math.max(1, Math.ceil(normalized.lastUserPrompt.length / 4));
+      const completionTokens = Math.max(1, result.tokens);
+
+      return {
+        modelId: bridge.modelId,
+        text: result.text,
+        promptTokens,
+        completionTokens,
+        trace,
+        audit: {
+          trace_id: trace.traceId,
+          root_kappa: trace.rootKappa,
+          duration_us: trace.totalDurationUs,
+          cl06_frame: auditStep.cl06Frame,
+          radial_shell: auditStep.lastHopfFrame.radialShell,
+          zero_floats: true,
+          zero_matmul: true,
+          zero_softmax: true,
+        },
+      };
+    }
+
+    const fallbackModelId = normalized.requestedModel || 'uor-r4-hopf-local';
+    const workspaceFiles = walkWorkspaceFiles().map((f) => ({
+      path: f.path,
+      language: f.language,
+      content: f.content,
+      modified: false,
+    }));
+    harnessRuntime.indexWorkspace(workspaceFiles);
+
+    // Run deterministic UOR-R4 D11 integer engine (read-only sandbox; no shell exec from external API callers)
+    const turn = await harnessModel.runSovereignTurn(
+      normalized.lastUserPrompt,
+      'ask',
+      workspaceFiles[0],
+      [],
+      workspaceFiles,
+      {
+        allowOnlineTools: false,
+        execLinux: async () => ({
+          stdout: '',
+          stderr: 'Shell execution is disabled for external /api/v1 API calls.',
+          exitCode: 126,
+          mode: 'browser-virtual-shell',
+        }),
+        webSearch: async () => ({
+          ok: false,
+          summary: 'Web search is disabled for external API callers.',
+          sources: [],
+        }),
+        githubFetch: async (repo) => ({
+          ok: false,
+          repo,
+          description: '',
+          files: [],
+          summary: 'GitHub fetch is disabled for external API callers.',
+        }),
+        runStudioAction: () => 'Studio UI actions are disabled for external API callers.',
+      },
+      {
+        onPhase: () => {},
+        onThoughtChunk: () => {},
+        onToolStart: () => {},
+        onToolResult: () => {},
+        onTextChunk: () => {},
+      }
+    );
+
+    const trace = turn.stepReport.trace;
+    recordServerTrace(trace, 'api', fallbackModelId);
+    const promptTokens = Math.max(1, Math.ceil(normalized.lastUserPrompt.length / 4));
+    const completionTokens = Math.max(1, turn.tokensProcessed);
+
+    callbacks?.onStartStream?.(fallbackModelId);
+    if (callbacks?.onDelta) {
+      const words = turn.reply.split(/(\s+)/).filter((w: string) => w.length > 0);
+      for (let i = 0; i < words.length; i += 4) {
+        callbacks.onDelta(words.slice(i, i + 4).join(''));
+      }
+    }
+
+    return {
+      modelId: fallbackModelId,
+      text: turn.reply,
+      promptTokens,
+      completionTokens,
+      trace,
+      audit: {
+        trace_id: trace.traceId,
+        root_kappa: trace.rootKappa,
+        duration_us: trace.totalDurationUs,
+        cl06_frame: turn.stepReport.cl06Frame,
+        radial_shell: turn.stepReport.lastHopfFrame.radialShell,
+        zero_floats: true,
+        zero_matmul: true,
+        zero_softmax: true,
+      },
+    };
+  };
+
   app.post('/api/v1/chat/completions', async (req, res) => {
     try {
-      const body = req.body as {
-        model?: unknown;
-        messages?: unknown;
-        stream?: unknown;
-        max_tokens?: unknown;
-      };
-
-      const requestedModel =
-        typeof body.model === 'string' && body.model.trim().length > 0
-          ? body.model.trim().slice(0, 120)
-          : '';
-      const defaultHostedModel = activeBrowserBridge
-        ? activeBrowserBridge.modelId
-        : 'uor-r4-hopf-local';
-      const modelId = requestedModel || defaultHostedModel;
-
-      if (!Array.isArray(body.messages) || body.messages.length === 0 || body.messages.length > 64) {
+      const parsed = normalizeChatCompletionsRequest(req.body);
+      if (!parsed.ok) {
         res.status(400).json({
-          error: {
-            message: 'messages must be a non-empty array of up to 64 chat turns.',
-            type: 'invalid_request_error',
-          },
+          error: { message: parsed.error, type: 'invalid_request_error' },
         });
         return;
       }
 
-      const cleanTurns: Array<{ role: 'system' | 'user' | 'assistant'; content: string }> = [];
-      let lastUserPrompt = '';
-      for (const item of body.messages) {
-        if (!item || typeof item !== 'object') {
-          res.status(400).json({
-            error: { message: 'Each message must be an object with role and content.', type: 'invalid_request_error' },
-          });
-          return;
-        }
-        const m = item as { role?: unknown; content?: unknown };
-        if (m.role !== 'system' && m.role !== 'user' && m.role !== 'assistant') {
-          res.status(400).json({
-            error: { message: 'Message role must be system, user, or assistant.', type: 'invalid_request_error' },
-          });
-          return;
-        }
-        if (typeof m.content !== 'string' || m.content.length > 16000) {
-          res.status(400).json({
-            error: { message: 'Message content must be a string <= 16,000 characters.', type: 'invalid_request_error' },
-          });
-          return;
-        }
-        cleanTurns.push({ role: m.role, content: m.content });
-        if (m.role === 'user') {
-          lastUserPrompt = m.content.trim();
-        }
-      }
-
-      if (!lastUserPrompt) {
-        res.status(400).json({
-          error: { message: 'At least one user message with non-empty content is required.', type: 'invalid_request_error' },
-        });
-        return;
-      }
-
-      const wantStream = body.stream === true;
+      const normalized = parsed.value;
       const completionId = `chatcmpl-uor-${crypto.randomBytes(8).toString('hex')}`;
       const created = Math.floor(Date.now() / 1000);
-      const maxTokens =
-        typeof body.max_tokens === 'number' && Number.isFinite(body.max_tokens)
-          ? Math.max(16, Math.min(1024, Math.floor(body.max_tokens)))
-          : 256;
+      let streamModel = activeBrowserBridge?.modelId || normalized.requestedModel || 'uor-r4-hopf-local';
 
-      // Route directly to the live browser-loaded .uor-r4 model (Qwen2.5 / Gemma-4) when active!
-      const useLoadedBrowserModel =
-        Boolean(activeBrowserBridge) &&
-        (modelId === activeBrowserBridge?.modelId ||
-          modelId === 'default' ||
-          requestedModel === '');
+      const outcome = await executeExternalHarnessInference(
+        normalized,
+        normalized.wantStream
+          ? {
+              onStartStream: (resolvedModel) => {
+                streamModel = resolvedModel;
+                res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+                res.setHeader('Cache-Control', 'no-cache, no-transform');
+                res.setHeader('Connection', 'keep-alive');
+                res.flushHeaders?.();
+                const roleChunk = {
+                  id: completionId,
+                  object: 'chat.completion.chunk',
+                  created,
+                  model: resolvedModel,
+                  choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }],
+                };
+                res.write(`data: ${JSON.stringify(roleChunk)}\n\n`);
+              },
+              onDelta: (piece) => {
+                if (res.writableEnded) return;
+                const chunk = {
+                  id: completionId,
+                  object: 'chat.completion.chunk',
+                  created,
+                  model: streamModel,
+                  choices: [{ index: 0, delta: { content: piece }, finish_reason: null }],
+                };
+                res.write(`data: ${JSON.stringify(chunk)}\n\n`);
+              },
+            }
+          : undefined
+      );
 
-      if (useLoadedBrowserModel && activeBrowserBridge) {
-        const jobId = `job-${crypto.randomBytes(8).toString('hex')}`;
-        const bridge = activeBrowserBridge;
-
-        if (wantStream) {
-          res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-          res.setHeader('Cache-Control', 'no-cache, no-transform');
-          res.setHeader('Connection', 'keep-alive');
-          res.flushHeaders?.();
-          const roleChunk = {
-            id: completionId,
-            object: 'chat.completion.chunk',
-            created,
-            model: bridge.modelId,
-            choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }],
-          };
-          res.write(`data: ${JSON.stringify(roleChunk)}\n\n`);
-        }
-
-        const result = await new Promise<{ text: string; tokens: number; tokPerSec: number }>(
-          (resolve, reject) => {
-            const timer = setTimeout(() => {
-              pendingBridgeJobs.delete(jobId);
-              reject(new Error('Loaded browser model timed out after 90 seconds.'));
-            }, 90000);
-            pendingBridgeJobs.set(jobId, {
-              resolve,
-              reject,
-              onDelta: wantStream
-                ? (piece: string) => {
-                    const chunk = {
-                      id: completionId,
-                      object: 'chat.completion.chunk',
-                      created,
-                      model: bridge.modelId,
-                      choices: [{ index: 0, delta: { content: piece }, finish_reason: null }],
-                    };
-                    res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-                  }
-                : undefined,
-              timer,
-            });
-            bridge.res.write(
-              `event: completion\ndata: ${JSON.stringify({
-                jobId,
-                messages: cleanTurns,
-                maxTokens,
-              })}\n\n`
-            );
-          }
-        );
-
-        const auditStep = harnessRuntime.runD11ForwardPass(result.text.slice(0, 256) || 'ok');
-        const trace = auditStep.trace;
-        recordServerTrace(trace, 'api', bridge.modelId);
-        const promptTokens = Math.max(1, Math.ceil(lastUserPrompt.length / 4));
-        const completionTokens = Math.max(1, result.tokens);
-
-        if (wantStream) {
+      if (normalized.wantStream) {
+        if (!res.writableEnded) {
           const doneChunk = {
             id: completionId,
             object: 'chat.completion.chunk',
             created,
-            model: bridge.modelId,
+            model: outcome.modelId,
             choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-            uor_audit: {
-              trace_id: trace.traceId,
-              root_kappa: trace.rootKappa,
-              duration_us: trace.totalDurationUs,
-              cl06_frame: auditStep.cl06Frame,
-              radial_shell: auditStep.lastHopfFrame.radialShell,
-              zero_floats: true,
-              zero_matmul: true,
-              zero_softmax: true,
-            },
+            uor_audit: outcome.audit,
           };
           res.write(`data: ${JSON.stringify(doneChunk)}\n\n`);
           res.write('data: [DONE]\n\n');
           res.end();
-          return;
         }
-
-        res.setHeader('X-UOR-Trace-Id', trace.traceId);
-        res.setHeader('X-UOR-Root-Kappa', trace.rootKappa);
-        res.setHeader('X-UOR-Zero-Float', 'true');
-        res.json({
-          id: completionId,
-          object: 'chat.completion',
-          created,
-          model: bridge.modelId,
-          choices: [
-            {
-              index: 0,
-              message: {
-                role: 'assistant',
-                content: result.text,
-              },
-              finish_reason: 'stop',
-            },
-          ],
-          usage: {
-            prompt_tokens: promptTokens,
-            completion_tokens: completionTokens,
-            total_tokens: promptTokens + completionTokens,
-          },
-          uor_audit: {
-            trace_id: trace.traceId,
-            root_kappa: trace.rootKappa,
-            duration_us: trace.totalDurationUs,
-            cl06_frame: auditStep.cl06Frame,
-            radial_shell: auditStep.lastHopfFrame.radialShell,
-            zero_floats: true,
-            zero_matmul: true,
-            zero_softmax: true,
-          },
-        });
         return;
       }
 
-      const workspaceFiles = walkWorkspaceFiles().map((f) => ({
-        path: f.path,
-        language: f.language,
-        content: f.content,
-        modified: false,
-      }));
-      harnessRuntime.indexWorkspace(workspaceFiles);
-
-      // Run deterministic UOR-R4 D11 integer engine (read-only sandbox; no shell exec from external API callers)
-      const turn = await harnessModel.runSovereignTurn(
-        lastUserPrompt,
-        'ask',
-        workspaceFiles[0],
-        [],
-        workspaceFiles,
-        {
-          allowOnlineTools: false,
-          execLinux: async () => ({
-            stdout: '',
-            stderr: 'Shell execution is disabled for external /api/v1/chat/completions calls.',
-            exitCode: 126,
-            mode: 'browser-virtual-shell',
-          }),
-          webSearch: async () => ({
-            ok: false,
-            summary: 'Web search is disabled for external API callers.',
-            sources: [],
-          }),
-          githubFetch: async (repo) => ({
-            ok: false,
-            repo,
-            description: '',
-            files: [],
-            summary: 'GitHub fetch is disabled for external API callers.',
-          }),
-          runStudioAction: () => 'Studio UI actions are disabled for external API callers.',
-        },
-        {
-          onPhase: () => {},
-          onThoughtChunk: () => {},
-          onToolStart: () => {},
-          onToolResult: () => {},
-          onTextChunk: () => {},
-        }
-      );
-
-      const trace = turn.stepReport.trace;
-      recordServerTrace(trace, 'api', modelId);
-
-      const promptTokens = Math.max(1, Math.ceil(lastUserPrompt.length / 4));
-      const completionTokens = Math.max(1, turn.tokensProcessed);
-
-      res.setHeader('X-UOR-Trace-Id', trace.traceId);
-      res.setHeader('X-UOR-Root-Kappa', trace.rootKappa);
+      res.setHeader('X-UOR-Trace-Id', outcome.trace.traceId);
+      res.setHeader('X-UOR-Root-Kappa', outcome.trace.rootKappa);
       res.setHeader('X-UOR-Zero-Float', 'true');
-
-      if (wantStream) {
-        res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-        res.setHeader('Cache-Control', 'no-cache, no-transform');
-        res.setHeader('Connection', 'keep-alive');
-
-        const words = turn.reply.split(/(\s+)/).filter((w: string) => w.length > 0);
-        const roleChunk = {
-          id: completionId,
-          object: 'chat.completion.chunk',
-          created,
-          model: modelId,
-          choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: null }],
-        };
-        res.write(`data: ${JSON.stringify(roleChunk)}\n\n`);
-
-        for (let i = 0; i < words.length; i += 4) {
-          const piece = words.slice(i, i + 4).join('');
-          const chunk = {
-            id: completionId,
-            object: 'chat.completion.chunk',
-            created,
-            model: modelId,
-            choices: [{ index: 0, delta: { content: piece }, finish_reason: null }],
-          };
-          res.write(`data: ${JSON.stringify(chunk)}\n\n`);
-        }
-
-        const doneChunk = {
-          id: completionId,
-          object: 'chat.completion.chunk',
-          created,
-          model: modelId,
-          choices: [{ index: 0, delta: {}, finish_reason: 'stop' }],
-          uor_audit: {
-            trace_id: trace.traceId,
-            root_kappa: trace.rootKappa,
-            duration_us: trace.totalDurationUs,
-            cl06_frame: turn.stepReport.cl06Frame,
-            radial_shell: turn.stepReport.lastHopfFrame.radialShell,
-            zero_floats: true,
-            zero_matmul: true,
-            zero_softmax: true,
-          },
-        };
-        res.write(`data: ${JSON.stringify(doneChunk)}\n\n`);
-        res.write('data: [DONE]\n\n');
-        res.end();
-        return;
-      }
-
       res.json({
         id: completionId,
         object: 'chat.completion',
         created,
-        model: modelId,
+        model: outcome.modelId,
         choices: [
           {
             index: 0,
             message: {
               role: 'assistant',
-              content: turn.reply,
+              content: outcome.text,
             },
             finish_reason: 'stop',
           },
         ],
         usage: {
-          prompt_tokens: promptTokens,
-          completion_tokens: completionTokens,
-          total_tokens: promptTokens + completionTokens,
+          prompt_tokens: outcome.promptTokens,
+          completion_tokens: outcome.completionTokens,
+          total_tokens: outcome.promptTokens + outcome.completionTokens,
         },
-        uor_audit: {
-          trace_id: trace.traceId,
-          root_kappa: trace.rootKappa,
-          duration_us: trace.totalDurationUs,
-          cl06_frame: turn.stepReport.cl06Frame,
-          radial_shell: turn.stepReport.lastHopfFrame.radialShell,
-          zero_floats: true,
-          zero_matmul: true,
-          zero_softmax: true,
-        },
+        uor_audit: outcome.audit,
       });
     } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Completion failed';
+      if (res.headersSent) {
+        if (!res.writableEnded) {
+          res.write(`data: ${JSON.stringify({ error: { message, type: 'server_error' } })}\n\n`);
+          res.write('data: [DONE]\n\n');
+          res.end();
+        }
+        return;
+      }
       res.status(500).json({
-        error: {
-          message: err instanceof Error ? err.message : 'Completion failed',
-          type: 'server_error',
-        },
+        error: { message, type: 'server_error' },
+      });
+    }
+  });
+
+  app.post('/api/v1/responses', async (req, res) => {
+    try {
+      const parsed = normalizeResponsesApiRequest(req.body);
+      if (!parsed.ok) {
+        res.status(400).json({
+          error: { message: parsed.error, type: 'invalid_request_error' },
+        });
+        return;
+      }
+
+      const normalized = parsed.value;
+      const responseId = `resp_uor_${crypto.randomBytes(8).toString('hex')}`;
+      const messageId = `msg_uor_${crypto.randomBytes(8).toString('hex')}`;
+      const createdAt = Math.floor(Date.now() / 1000);
+      const streamState: {
+        formatter: ReturnType<typeof createResponsesStreamFormatter> | null;
+      } = { formatter: null };
+
+      const outcome = await executeExternalHarnessInference(
+        normalized,
+        normalized.wantStream
+          ? {
+              onStartStream: (resolvedModel) => {
+                const activeFormatter = createResponsesStreamFormatter({
+                  responseId,
+                  messageId,
+                  createdAt,
+                  model: resolvedModel,
+                });
+                streamState.formatter = activeFormatter;
+                res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+                res.setHeader('Cache-Control', 'no-cache, no-transform');
+                res.setHeader('Connection', 'keep-alive');
+                res.flushHeaders?.();
+                for (const frame of activeFormatter.prelude) {
+                  res.write(frame);
+                }
+              },
+              onDelta: (piece) => {
+                if (res.writableEnded || !streamState.formatter) return;
+                res.write(streamState.formatter.formatDelta(piece));
+              },
+            }
+          : undefined
+      );
+
+      const usage = {
+        input_tokens: outcome.promptTokens,
+        output_tokens: outcome.completionTokens,
+        total_tokens: outcome.promptTokens + outcome.completionTokens,
+      };
+
+      if (normalized.wantStream) {
+        if (!res.writableEnded && streamState.formatter) {
+          const doneFrames = streamState.formatter.formatDone({
+            fullText: outcome.text,
+            usage,
+            uorAudit: outcome.audit,
+          });
+          for (const frame of doneFrames) {
+            res.write(frame);
+          }
+          res.end();
+        }
+        return;
+      }
+
+      res.setHeader('X-UOR-Trace-Id', outcome.trace.traceId);
+      res.setHeader('X-UOR-Root-Kappa', outcome.trace.rootKappa);
+      res.setHeader('X-UOR-Zero-Float', 'true');
+      res.json(
+        buildResponsesApiPayload({
+          responseId,
+          messageId,
+          createdAt,
+          model: outcome.modelId,
+          status: 'completed',
+          text: outcome.text,
+          usage,
+          uorAudit: outcome.audit,
+        })
+      );
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Response generation failed';
+      if (res.headersSent) {
+        if (!res.writableEnded) {
+          res.write(
+            `event: error\ndata: ${JSON.stringify({ type: 'error', error: { message, type: 'server_error' } })}\n\n`
+          );
+          res.end();
+        }
+        return;
+      }
+      res.status(500).json({
+        error: { message, type: 'server_error' },
       });
     }
   });

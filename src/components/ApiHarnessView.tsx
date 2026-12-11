@@ -30,7 +30,12 @@ const ENDPOINTS = [
   {
     method: 'POST',
     path: '/api/v1/chat/completions',
-    summary: 'Free, no-auth OpenAI-compatible chat completions serving your loaded UOR-R4 model (JSON + SSE).',
+    summary: 'Free, no-auth OpenAI Chat Completions serving your loaded UOR-R4 model (JSON + SSE).',
+  },
+  {
+    method: 'POST',
+    path: '/api/v1/responses',
+    summary: 'OpenAI Responses API endpoint for modern harnesses (Ollama, DeepSeek, OpenAI SDK) with JSON + SSE.',
   },
   {
     method: 'GET',
