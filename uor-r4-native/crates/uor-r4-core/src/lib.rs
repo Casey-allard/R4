@@ -81,6 +81,20 @@ pub const TIER_1_5M: TierConfig = TierConfig {
     clifford_slots: 2048,
 };
 
+pub const TIER_6M: TierConfig = TierConfig {
+    name: "uor-hopf-6m",
+    num_blocks: 12,
+    d_model: 512,
+    expert_inter: 192,
+    num_experts: H4_ICOSIANS,
+    top_k: 2,
+    num_heads: 8,
+    radial_shells: 4,
+    vocab_size: 4096,
+    csr_top_cells: 2,
+    clifford_slots: 2048,
+};
+
 impl TierConfig {
     /// Exact active 2-bit weight bytes touched per generated token (experts + 256-cell CSR readout).
     pub const fn active_bytes_per_token(&self) -> usize {

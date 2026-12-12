@@ -1009,7 +1009,12 @@ export function verifyLoadedUorlV2Model(
   return {
     fileName,
     fileMb: Number((model.fileBytes / (1024 * 1024)).toFixed(2)),
-    tierLabel: header.dModel >= 512 ? 'uor-hopf-1.5m' : 'uor-hopf-256k',
+    tierLabel:
+      header.numBlocks >= 12
+        ? 'uor-hopf-6m'
+        : header.dModel >= 512
+          ? 'uor-hopf-1.5m'
+          : 'uor-hopf-256k',
     header,
     computedParityHex,
     parityMatchesGpuHeader:

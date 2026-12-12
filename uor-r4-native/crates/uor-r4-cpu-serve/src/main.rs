@@ -11,12 +11,13 @@ fn main() {
         forward_step_exact, forward_step_with_rep_penalty, run_rung1_recall_suite,
         SimpleVocabDecoder, UorlV2Model, UorlV2State,
     };
-    use uor_r4_core::{SpeakerPhase, TIER_1_5M, TIER_256K};
+    use uor_r4_core::{SpeakerPhase, TIER_1_5M, TIER_256K, TIER_6M};
     use uor_r4_cpu_serve::{LockFreePairWorker, NativeHopfServeModel, NativeHopfWeights};
 
     fn run_trained_uorl_cpu(
         uorl_path: &str,
         tokenizer_path: Option<&str>,
+        prompt_text: Option<&str>,
         tokens: usize,
         gen_tokens: usize,
         streams: usize,
@@ -227,6 +228,40 @@ fn main() {
                     "  [CPU REP-PEN ({gen_tokens} tok)]    {}",
                     dec.decode(&rep_ids).replace('\n', "\\n")
                 );
+                if let Some(ptxt) = prompt_text {
+                    let pids = dec.encode_greedy(ptxt);
+                    if !pids.is_empty() {
+                        let mut pst = UorlV2State::new(hdr);
+                        let mut rec: Vec<u32> = Vec::with_capacity(pids.len() + gen_tokens);
+                        let mut nxt = 0u32;
+                        for &pt in &pids {
+                            let (p, _, _) = forward_step_exact(&model, &mut pst, pt, SpeakerPhase::User, false);
+                            rec.push(pt);
+                            nxt = p;
+                        }
+                        let mut pout = Vec::with_capacity(gen_tokens);
+                        for _ in 0..gen_tokens {
+                            pout.push(nxt);
+                            rec.push(nxt);
+                            let ws = rec.len().saturating_sub(24);
+                            let (p, _, _) = forward_step_with_rep_penalty(
+                                &model,
+                                &mut pst,
+                                nxt,
+                                SpeakerPhase::Assistant,
+                                false,
+                                &rec[ws..],
+                                48,
+                            );
+                            nxt = p;
+                        }
+                        println!(
+                            "  [CPU PROMPT]                {} => {}",
+                            ptxt.replace('\n', "\\n"),
+                            dec.decode(&pout).replace('\n', "\\n")
+                        );
+                    }
+                }
             }
         } else {
             println!(
@@ -289,6 +324,7 @@ fn main() {
     let mut full_bank = true;
     let mut load_uorl: Option<String> = None;
     let mut tokenizer_path: Option<String> = None;
+    let mut prompt_text: Option<String> = None;
     let mut streams: usize = thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4);
@@ -302,6 +338,10 @@ fn main() {
             }
             "--tokenizer" if i + 1 < args.len() => {
                 tokenizer_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--prompt" if i + 1 < args.len() => {
+                prompt_text = Some(args[i + 1].clone());
                 i += 2;
             }
             "--tier" if i + 1 < args.len() => {
@@ -329,11 +369,19 @@ fn main() {
     }
 
     if let Some(uorl_path) = load_uorl {
-        run_trained_uorl_cpu(&uorl_path, tokenizer_path.as_deref(), tokens, gen_tokens, streams);
+        run_trained_uorl_cpu(
+            &uorl_path,
+            tokenizer_path.as_deref(),
+            prompt_text.as_deref(),
+            tokens,
+            gen_tokens,
+            streams,
+        );
         return;
     }
 
     let cfg = match tier.as_str() {
+        "6m" | "tier3" => TIER_6M,
         "1.5m" | "tier2" => TIER_1_5M,
         _ => TIER_256K,
     };

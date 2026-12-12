@@ -382,5 +382,22 @@ test('UORL v5 hyperspherical residual validates parity and locks carrier RMS nea
   );
 });
 
+test('UORL v5 recognizes 12-block Tier 3 uor-hopf-6m label and verifies stamped parity bit-exact', () => {
+  const bytes0 = buildMinimalSyntheticUorlBytes(UORL_V5_VERSION, 0n, 12, false);
+  const model0 = parseUorlV2Model(bytes0);
+  const rep0 = verifyLoadedUorlV2Model(model0, 'uor-hopf-6m-gate2b.uor-lut');
+  assert.equal(rep0.tierLabel, 'uor-hopf-6m');
+  assert.equal(rep0.header.numBlocks, 12);
+  assert.equal(rep0.parityMatchesGpuHeader, true);
+  const stamped = BigInt(rep0.computedParityHex);
+  const rep1 = verifyLoadedUorlV2Model(
+    parseUorlV2Model(buildMinimalSyntheticUorlBytes(UORL_V5_VERSION, stamped, 12, false)),
+    'uor-hopf-6m-stamped.uor-lut'
+  );
+  assert.equal(rep1.parityMatchesGpuHeader, true);
+  assert.equal(rep1.computedParityHex, rep1.header.parityChecksumHex);
+});
+
+
 
 

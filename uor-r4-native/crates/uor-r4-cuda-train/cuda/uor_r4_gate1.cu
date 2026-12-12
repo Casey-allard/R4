@@ -531,8 +531,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_kerne
 
     __shared__ uint64_t s_ap[24];
     __shared__ uint64_t s_an[24];
-    __shared__ int32_t s_hid[256];
-    __shared__ uint64_t s_hp[12];
+    __shared__ int32_t s_hid[512];
+    __shared__ uint64_t s_hp[24];
     __shared__ int32_t s_exp_out[512];
 
     int total_ap = ACT_PLANES * wpr_d;
@@ -1033,7 +1033,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void shared_expert_bwd_dcarrier_
     float inv_sqrt_s = rsqrtf(static_cast<float>(s_inter));
 
     __shared__ float s_dc[512];
-    __shared__ float s_dhid[256];
+    __shared__ float s_dhid[512];
 
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
         s_dc[i] = d_carrier[static_cast<size_t>(n) * d_model + i];

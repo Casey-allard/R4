@@ -55,6 +55,33 @@ pub fn default_v4_expert_inter(d_model: usize) -> usize {
     }
 }
 
+#[inline]
+pub fn default_v5_ro_dim(cfg: &TierConfig) -> usize {
+    if cfg.num_blocks >= 12 {
+        256
+    } else {
+        default_ro_dim(cfg.d_model)
+    }
+}
+
+#[inline]
+pub fn default_v5_shared_inter(cfg: &TierConfig) -> usize {
+    if cfg.num_blocks >= 12 {
+        384
+    } else {
+        default_v4_shared_inter(cfg.d_model)
+    }
+}
+
+#[inline]
+pub fn default_v5_expert_inter(cfg: &TierConfig) -> usize {
+    if cfg.num_blocks >= 12 {
+        192
+    } else {
+        default_v4_expert_inter(cfg.d_model)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct UorlV2Header {
     pub version: u32,
@@ -89,11 +116,11 @@ impl UorlV2Header {
             top_k: cfg.top_k as u32,
             num_heads: cfg.num_heads as u32,
             vocab_size: cfg.vocab_size as u32,
-            ro_dim: default_ro_dim(cfg.d_model) as u32,
+            ro_dim: default_v5_ro_dim(cfg) as u32,
             train_steps,
             val_bpb_x1000,
             parity_checksum,
-            shared_inter: default_v4_shared_inter(cfg.d_model) as u32,
+            shared_inter: default_v5_shared_inter(cfg) as u32,
             sh_modes: SH_MODES as u32,
         }
     }
@@ -461,8 +488,8 @@ impl UorlV2Model {
             v as i16
         };
 
-        let shared_inter = default_v4_shared_inter(cfg.d_model);
-        let ro_dim = default_ro_dim(cfg.d_model);
+        let shared_inter = default_v5_shared_inter(&cfg);
+        let ro_dim = default_v5_ro_dim(&cfg);
         let embed_q8: Vec<i16> = (0..cfg.vocab_size * cfg.d_model).map(|_| next_i16(256)).collect();
         let mut blocks = Vec::with_capacity(cfg.num_blocks);
 
@@ -1243,6 +1270,32 @@ fn matvec_uint4_accum(
             let scaled = (raw * (sc as i32)) >> 8;
             *dst += if w_q15 == 0 { scaled } else { (((scaled as i64) * w_q15) >> 15) as i32 };
         }
+    } else if wpr == 6 {
+        let a0 = [act_pos[0], act_pos[1], act_pos[2], act_pos[3], act_pos[4], act_pos[5]];
+        let a1 = [act_pos[6], act_pos[7], act_pos[8], act_pos[9], act_pos[10], act_pos[11]];
+        let a2 = [act_pos[12], act_pos[13], act_pos[14], act_pos[15], act_pos[16], act_pos[17]];
+        for (((pb, nb), &sc), dst) in mat
+            .pos_bits
+            .chunks_exact(6)
+            .zip(mat.neg_bits.chunks_exact(6))
+            .zip(mat.row_scale_q15.iter())
+            .zip(out.iter_mut())
+            .take(rows)
+        {
+            let mut r0 = 0i32;
+            let mut r1 = 0i32;
+            let mut r2 = 0i32;
+            for w in 0..6 {
+                let p = pb[w];
+                let n = nb[w];
+                r0 += (p & a0[w]).count_ones() as i32 - (n & a0[w]).count_ones() as i32;
+                r1 += (p & a1[w]).count_ones() as i32 - (n & a1[w]).count_ones() as i32;
+                r2 += (p & a2[w]).count_ones() as i32 - (n & a2[w]).count_ones() as i32;
+            }
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            let scaled = (raw * (sc as i32)) >> 8;
+            *dst += if w_q15 == 0 { scaled } else { (((scaled as i64) * w_q15) >> 15) as i32 };
+        }
     } else {
         for i in 0..rows {
             let raw = dot_bitplane_uint4_row(mat, i, act_pos);
@@ -1380,6 +1433,77 @@ fn argmax_vocab_rows_int4(
         while row < vocab {
             let o = row * 3;
             let lg = score_w3(pb_all[o], pb_all[o + 1], pb_all[o + 2], nb_all[o], nb_all[o + 1], nb_all[o + 2], sc_all[row], bi_all[row]);
+            if lg > best_logit {
+                best_logit = lg;
+                best_tok = row;
+            }
+            row += 1;
+        }
+    } else if wpr == 4 {
+        let (ap00, ap01, ap02, ap03) = (ro_pos[0], ro_pos[1], ro_pos[2], ro_pos[3]);
+        let (ap10, ap11, ap12, ap13) = (ro_pos[4], ro_pos[5], ro_pos[6], ro_pos[7]);
+        let (ap20, ap21, ap22, ap23) = (ro_pos[8], ro_pos[9], ro_pos[10], ro_pos[11]);
+        let (an00, an01, an02, an03) = (ro_neg[0], ro_neg[1], ro_neg[2], ro_neg[3]);
+        let (an10, an11, an12, an13) = (ro_neg[4], ro_neg[5], ro_neg[6], ro_neg[7]);
+        let (an20, an21, an22, an23) = (ro_neg[8], ro_neg[9], ro_neg[10], ro_neg[11]);
+
+        let score_w4 = |pb: &[u64], nb: &[u64], sc: i16, bias: i16| -> i32 {
+            let (p0, p1, p2, p3) = (pb[0], pb[1], pb[2], pb[3]);
+            let (n0, n1, n2, n3) = (nb[0], nb[1], nb[2], nb[3]);
+            let r0 = ((p0 & ap00).count_ones() + (n0 & an00).count_ones()
+                + (p1 & ap01).count_ones() + (n1 & an01).count_ones()
+                + (p2 & ap02).count_ones() + (n2 & an02).count_ones()
+                + (p3 & ap03).count_ones() + (n3 & an03).count_ones()) as i32
+                - ((p0 & an00).count_ones() + (n0 & ap00).count_ones()
+                + (p1 & an01).count_ones() + (n1 & ap01).count_ones()
+                + (p2 & an02).count_ones() + (n2 & ap02).count_ones()
+                + (p3 & an03).count_ones() + (n3 & ap03).count_ones()) as i32;
+            let r1 = ((p0 & ap10).count_ones() + (n0 & an10).count_ones()
+                + (p1 & ap11).count_ones() + (n1 & an11).count_ones()
+                + (p2 & ap12).count_ones() + (n2 & an12).count_ones()
+                + (p3 & ap13).count_ones() + (n3 & an13).count_ones()) as i32
+                - ((p0 & an10).count_ones() + (n0 & ap10).count_ones()
+                + (p1 & an11).count_ones() + (n1 & ap11).count_ones()
+                + (p2 & an12).count_ones() + (n2 & ap12).count_ones()
+                + (p3 & an13).count_ones() + (n3 & ap13).count_ones()) as i32;
+            let r2 = ((p0 & ap20).count_ones() + (n0 & an20).count_ones()
+                + (p1 & ap21).count_ones() + (n1 & an21).count_ones()
+                + (p2 & ap22).count_ones() + (n2 & an22).count_ones()
+                + (p3 & ap23).count_ones() + (n3 & an23).count_ones()) as i32
+                - ((p0 & an20).count_ones() + (n0 & ap20).count_ones()
+                + (p1 & an21).count_ones() + (n1 & ap21).count_ones()
+                + (p2 & an22).count_ones() + (n2 & ap22).count_ones()
+                + (p3 & an23).count_ones() + (n3 & ap23).count_ones()) as i32;
+            (((r0 + (r1 << 1) + (r2 << 2)) * (sc as i32)) >> 8) + (bias as i32)
+        };
+
+        let pb_all = &mat.pos_bits[..vocab * 4];
+        let nb_all = &mat.neg_bits[..vocab * 4];
+        let sc_all = &mat.row_scale_q15[..vocab];
+        let bi_all = &bias_q8[..vocab];
+        let n4 = vocab & !3;
+        let mut row = 0usize;
+        while row < n4 {
+            let o = row * 4;
+            let l0 = score_w4(&pb_all[o..o + 4], &nb_all[o..o + 4], sc_all[row], bi_all[row]);
+            let l1 = score_w4(&pb_all[o + 4..o + 8], &nb_all[o + 4..o + 8], sc_all[row + 1], bi_all[row + 1]);
+            let l2 = score_w4(&pb_all[o + 8..o + 12], &nb_all[o + 8..o + 12], sc_all[row + 2], bi_all[row + 2]);
+            let l3 = score_w4(&pb_all[o + 12..o + 16], &nb_all[o + 12..o + 16], sc_all[row + 3], bi_all[row + 3]);
+
+            let (mut m01, mut i01) = (l0, row);
+            if l1 > m01 { m01 = l1; i01 = row + 1; }
+            let (mut m23, mut i23) = (l2, row + 2);
+            if l3 > m23 { m23 = l3; i23 = row + 3; }
+            let (m, idx) = if m23 > m01 { (m23, i23) } else { (m01, i01) };
+            if m > best_logit {
+                best_logit = m;
+                best_tok = idx;
+            }
+            row += 4;
+        }
+        while row < vocab {
+            let o = row * 4;
+            let lg = score_w4(&pb_all[o..o + 4], &nb_all[o..o + 4], sc_all[row], bi_all[row]);
             if lg > best_logit {
                 best_logit = lg;
                 best_tok = row;
@@ -1750,18 +1874,75 @@ impl UortDataset {
         m
     }
 
+    /// Streaming, low-RAM UORT v1 / raw u16 loader safe for 2B+ token (>4 GB) streams.
     pub fn load(
         tokens_path: &str,
         mask_path: Option<&str>,
         max_tokens: Option<usize>,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let raw = std::fs::read(tokens_path)?;
-        let (vocab_size, tokens) = Self::parse_tokens_bytes(&raw, max_tokens)?;
-        let take = tokens.len();
+        use std::io::{Read, Seek, SeekFrom};
+
+        let mut tf = std::fs::File::open(tokens_path)?;
+        let file_len = tf.metadata()?.len() as usize;
+        let mut hdr = [0u8; 64];
+        let (vocab_size, header_count, data_offset) = if file_len >= 64 {
+            tf.read_exact(&mut hdr)?;
+            if &hdr[0..4] == b"UORT" {
+                let version = u32::from_le_bytes(hdr[4..8].try_into().unwrap());
+                if version != 1 {
+                    return Err(format!("Unsupported UORT header version {version} (expected 1)").into());
+                }
+                let count = u64::from_le_bytes(hdr[8..16].try_into().unwrap()) as usize;
+                let v = u32::from_le_bytes(hdr[16..20].try_into().unwrap());
+                let vocab = if v > 0 { v } else { 4096u32 };
+                (vocab, Some(count), 64usize)
+            } else {
+                tf.seek(SeekFrom::Start(0))?;
+                (4096u32, None, 0usize)
+            }
+        } else {
+            (4096u32, None, 0usize)
+        };
+
+        let avail = file_len.saturating_sub(data_offset) / 2;
+        let total = match header_count {
+            Some(c) if c > 0 => avail.min(c),
+            _ => avail,
+        };
+        let take = max_tokens.map(|m| m.min(total)).unwrap_or(total);
+
+        let mut tokens = Vec::with_capacity(take);
+        let mut buf = vec![0u8; 16 * 1024 * 1024]; // 16 MB streaming chunk (8M u16 tokens)
+        let mut rem_tokens = take;
+        while rem_tokens > 0 {
+            let chunk_toks = rem_tokens.min(buf.len() / 2);
+            let byte_len = chunk_toks * 2;
+            tf.read_exact(&mut buf[..byte_len])?;
+            for pair in buf[..byte_len].chunks_exact(2) {
+                tokens.push(u16::from_le_bytes([pair[0], pair[1]]));
+            }
+            rem_tokens -= chunk_toks;
+        }
 
         let mask = if let Some(mp) = mask_path {
-            let mraw = std::fs::read(mp)?;
-            Self::parse_mask_bytes(&mraw, take)
+            let mut mf = std::fs::File::open(mp)?;
+            let mlen = mf.metadata()?.len() as usize;
+            let m_off = if mlen >= 64 {
+                let mut mhdr = [0u8; 64];
+                mf.read_exact(&mut mhdr)?;
+                if &mhdr[0..4] == b"UORM" {
+                    64usize
+                } else {
+                    mf.seek(SeekFrom::Start(0))?;
+                    0usize
+                }
+            } else {
+                0usize
+            };
+            let copy_len = take.min(mlen.saturating_sub(m_off));
+            let mut m = vec![1u8; take];
+            mf.read_exact(&mut m[..copy_len])?;
+            m
         } else {
             vec![1u8; take]
         };
@@ -1818,7 +1999,25 @@ fn gpt2_unicode_to_byte(ch: char) -> Option<u8> {
     None
 }
 
-/// Zero-dependency Hugging Face `tokenizer.json` vocab decoder with exact GPT-2 byte-level BPE inverse.
+fn gpt2_byte_to_unicode(b: u8) -> char {
+    let bu = b as u32;
+    if (33..=126).contains(&bu) || (161..=172).contains(&bu) || (174..=255).contains(&bu) {
+        return char::from_u32(bu).unwrap_or('?');
+    }
+    let mut idx = 0u32;
+    for c in 0u32..=255 {
+        let keep = (33..=126).contains(&c) || (161..=172).contains(&c) || (174..=255).contains(&c);
+        if !keep {
+            if c == bu {
+                return char::from_u32(256 + idx).unwrap_or('?');
+            }
+            idx += 1;
+        }
+    }
+    '?'
+}
+
+/// Zero-dependency Hugging Face `tokenizer.json` vocab encoder/decoder with exact GPT-2 byte-level BPE.
 pub struct SimpleVocabDecoder {
     pub id_to_token: Vec<String>,
     pub byte_level_bpe: bool,
@@ -1941,6 +2140,45 @@ impl SimpleVocabDecoder {
             }
             out
         }
+    }
+
+    /// Longest-match greedy encoder using the loaded HF vocabulary (exact GPT-2 byte-level BPE mapping).
+    pub fn encode_greedy(&self, text: &str) -> Vec<u32> {
+        let mut tok_to_id = std::collections::HashMap::with_capacity(self.id_to_token.len());
+        let mut max_tok_chars = 1usize;
+        for (id, tok) in self.id_to_token.iter().enumerate() {
+            if !tok.is_empty() {
+                max_tok_chars = max_tok_chars.max(tok.chars().count());
+                tok_to_id.entry(tok.as_str()).or_insert(id as u32);
+            }
+        }
+        let mapped: String = if self.byte_level_bpe {
+            text.as_bytes().iter().map(|&b| gpt2_byte_to_unicode(b)).collect()
+        } else {
+            text.replace(' ', "▁")
+        };
+        let chars: Vec<char> = mapped.chars().collect();
+        let mut ids = Vec::with_capacity(chars.len());
+        let mut i = 0usize;
+        while i < chars.len() {
+            let max_len = (chars.len() - i).min(max_tok_chars);
+            let mut matched = None;
+            for len in (1..=max_len).rev() {
+                let cand: String = chars[i..i + len].iter().collect();
+                if let Some(&id) = tok_to_id.get(cand.as_str()) {
+                    matched = Some((id, len));
+                    break;
+                }
+            }
+            if let Some((id, len)) = matched {
+                ids.push(id);
+                i += len;
+            } else {
+                ids.push((chars[i] as u32) % (self.id_to_token.len().max(1) as u32));
+                i += 1;
+            }
+        }
+        ids
     }
 }
 
@@ -2206,6 +2444,65 @@ mod tests {
             max_rms < 450.0,
             "UORL v5 hyperspherical residual failed to bound carrier RMS under adversarial 8-block weights: max_rms={max_rms:.1}"
         );
+    }
+    #[test]
+    fn tier_6m_wpr4_argmax_wpr6_shared_down_and_bpe_encode_roundtrip() {
+        let mut cfg = crate::TIER_6M;
+        cfg.num_blocks = 12;
+        cfg.vocab_size = 515; // non-multiple of 4 to test tail loop too!
+        let model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0015);
+        assert_eq!(model.header.num_blocks, 12);
+        assert_eq!(model.header.d_model, 512);
+        assert_eq!(model.header.shared_inter, 384);
+        assert_eq!(model.header.expert_inter, 192);
+        assert_eq!(model.header.ro_dim, 256);
+        assert_eq!(model.blocks[0].shared_down.words_per_row, 6);
+        assert_eq!(model.vocab_rows.words_per_row, 4);
+
+        // Verify wpr==6 matvec_uint4_accum matches scalar dot_bitplane_uint4_row bit-exact
+        let mut act_pos = vec![0u64; ACT_PLANES * 6];
+        for i in 0..act_pos.len() {
+            act_pos[i] = 0xA5A5_5A5A_1234_5678u64.rotate_left((i * 7) as u32);
+        }
+        let mut fast_out = vec![0i32; cfg.d_model];
+        matvec_uint4_accum(&model.blocks[0].shared_down, &act_pos, 0, &mut fast_out);
+        let mut ref_out = vec![0i32; cfg.d_model];
+        for r in 0..cfg.d_model {
+            let raw = dot_bitplane_uint4_row(&model.blocks[0].shared_down, r, &act_pos);
+            ref_out[r] = (((raw as i64) * (model.blocks[0].shared_down.row_scale_q15[r] as i64)) >> 8) as i32;
+        }
+        assert_eq!(fast_out, ref_out, "wpr==6 hoisted shared_down diverged from scalar ref");
+
+        // Verify wpr==4 argmax_vocab_rows_int4 matches scalar reference bit-exact
+        let mut st = UorlV2State::new(&model.header);
+        let (fast_tok, fast_logit, _) =
+            forward_step_exact(&model, &mut st, 23, SpeakerPhase::User, false);
+        let mut ref_tok = 0usize;
+        let mut ref_logit = i32::MIN;
+        for row in 0..cfg.vocab_size {
+            let raw = dot_bitplane_int4_row(&model.vocab_rows, row, &st.ro_pos, &st.ro_neg);
+            let lg = (((raw as i64) * (model.vocab_rows.row_scale_q15[row] as i64)) >> 8) as i32
+                + (model.vocab_bias_q8[row] as i32);
+            if lg > ref_logit {
+                ref_logit = lg;
+                ref_tok = row;
+            }
+        }
+        assert_eq!(fast_tok, ref_tok as u32);
+        assert_eq!(fast_logit, ref_logit);
+
+        // Verify GPT-2 byte-level BPE encode_greedy -> decode round-trip
+        let mut id_to_token = vec![String::new(); 300];
+        for b in 0u8..=255 {
+            id_to_token[b as usize] = gpt2_byte_to_unicode(b).to_string();
+        }
+        id_to_token[260] = "Hello".to_string();
+        id_to_token[261] = format!("{}world", gpt2_byte_to_unicode(b' '));
+        let dec = SimpleVocabDecoder { id_to_token, byte_level_bpe: true };
+        let ids = dec.encode_greedy("Hello world!\n");
+        assert_eq!(ids[0], 260);
+        assert_eq!(ids[1], 261);
+        assert_eq!(dec.decode(&ids), "Hello world!\n");
     }
 }
 

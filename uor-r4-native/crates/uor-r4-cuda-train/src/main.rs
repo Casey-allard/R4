@@ -22,7 +22,7 @@ use std::time::Instant;
 use uor_r4_core::{
     eval_spherical_harmonics_l4_q15, hopf_project_q30, mul_s3_q30, route_h4_icosian_top2,
     SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, UnitS3Q30, UorlHeader, Q15_ONE, Q30_ONE,
-    SPHERICAL_HARMONICS_L4, TIER_1_5M, TIER_256K,
+    SPHERICAL_HARMONICS_L4, TIER_1_5M, TIER_256K, TIER_6M,
 };
 
 const UOR_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_native.ptx"));
@@ -543,6 +543,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mask_path: Option<String> = None;
     let mut tokenizer_path: Option<String> = None;
     let mut out_path: Option<String> = None;
+    let mut resume_path: Option<String> = None;
+    let mut start_cursor: usize = 0;
+    let mut max_tokens: Option<usize> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -606,11 +609,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 out_path = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--resume" if i + 1 < args.len() => {
+                resume_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--start-cursor" if i + 1 < args.len() => {
+                start_cursor = args[i + 1].parse().unwrap_or(0);
+                i += 2;
+            }
+            "--max-tokens" if i + 1 < args.len() => {
+                max_tokens = args[i + 1].parse().ok();
+                i += 2;
+            }
             _ => i += 1,
         }
     }
 
     let cfg = match tier.as_str() {
+        "6m" | "tier3" => TIER_6M,
         "1.5m" | "tier2" => TIER_1_5M,
         _ => TIER_256K,
     };
@@ -618,10 +634,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if is_gate1 {
         let default_batch = if smoke_test {
             4
-        } else if diag_bigram {
-            32
-        } else if cfg.d_model == 512 {
-            32
         } else {
             32
         };
@@ -629,6 +641,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             20
         } else if diag_bigram || freeze_blocks {
             500
+        } else if cfg.num_blocks >= 12 {
+            16_000
         } else if cfg.d_model == 512 {
             2000
         } else {
@@ -641,7 +655,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else if diag_bigram || freeze_blocks {
                 250
             } else {
-                (eff_steps / 4).max(100)
+                (eff_steps / 8).max(100)
             }
         });
         let eff_out = out_path.unwrap_or_else(|| {
@@ -652,7 +666,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             } else if smoke_test {
                 format!("{}-smoke.uor-lut", cfg.name)
             } else {
-                format!("{}-gate1.uor-lut", cfg.name)
+                format!("{}-gate2b.uor-lut", cfg.name)
             }
         });
         let gcfg = gate1::Gate1Config {
@@ -664,6 +678,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             mask_path,
             tokenizer_path,
             out_path: eff_out,
+            resume_path,
+            start_cursor,
+            max_tokens,
             steps: eff_steps,
             batch: batch.unwrap_or(default_batch),
             seq_len: if smoke_test && seq_len > 64 { 64 } else { seq_len },

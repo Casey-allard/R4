@@ -14,7 +14,7 @@ use std::f64::consts::LN_2;
 use std::ffi::c_void;
 use std::time::Instant;
 use uor_r4_core::model::{
-    default_ro_dim, default_v4_expert_inter, default_v4_shared_inter, eval_ngram_baselines,
+    default_v5_expert_inter, default_v5_ro_dim, default_v5_shared_inter, eval_ngram_baselines,
     find_clean_prompt_start, forward_step_exact, forward_step_with_rep_penalty,
     run_rung1_recall_suite, LearnedBlock, SimpleVocabDecoder, UorlV2Header, UorlV2Model,
     UorlV2State, UortDataset, ACT_PLANES, CONV_TAPS, SH_MODES,
@@ -33,6 +33,9 @@ pub struct Gate1Config {
     pub mask_path: Option<String>,
     pub tokenizer_path: Option<String>,
     pub out_path: String,
+    pub resume_path: Option<String>,
+    pub start_cursor: usize,
+    pub max_tokens: Option<usize>,
     pub steps: usize,
     pub batch: usize,
     pub seq_len: usize,
@@ -827,14 +830,14 @@ fn verify_full_model_gpu_cpu_parity(
 
 pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut cfg = gcfg.tier;
-    cfg.expert_inter = default_v4_expert_inter(cfg.d_model);
+    cfg.expert_inter = default_v5_expert_inter(&cfg);
     if gcfg.diag_bigram {
         cfg.num_blocks = 0;
     }
     let d = cfg.d_model;
     let inter = cfg.expert_inter;
-    let s_inter = default_v4_shared_inter(d);
-    let ro_dim = default_ro_dim(d);
+    let s_inter = default_v5_shared_inter(&cfg);
+    let ro_dim = default_v5_ro_dim(&cfg);
     let ne = cfg.num_experts;
     let nh = cfg.num_heads;
     let nb = cfg.num_blocks;
@@ -850,14 +853,14 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         let tpath = gcfg
             .tokens_path
             .as_deref()
-            .ok_or("Missing --tokens-path for Gate 1 training")?;
+            .ok_or("Missing --tokens-path for Gate 1/2B training")?;
         let t_load = Instant::now();
-        let ds = UortDataset::load(tpath, gcfg.mask_path.as_deref(), None)?;
+        let ds = UortDataset::load(tpath, gcfg.mask_path.as_deref(), gcfg.max_tokens)?;
         let max_tok = ds.tokens.iter().copied().max().unwrap_or(0) as usize;
         let needed_vocab = (max_tok + 1).max(ds.vocab_size as usize).max(E8_CELLS);
         cfg.vocab_size = ((needed_vocab + E8_CELLS - 1) / E8_CELLS) * E8_CELLS;
         if cfg.vocab_size > 4096 {
-            return Err(format!("UORL v4 full-vocab shared kernel requires vocab <= 4096 (got {})", cfg.vocab_size).into());
+            return Err(format!("UORL v5 full-vocab shared kernel requires vocab <= 4096 (got {})", cfg.vocab_size).into());
         }
         println!(
             "[DATA] Loaded UORT v1 stream: {} tokens (header_vocab={}, max_tok={}, vocab={}) in {:.2}s",
@@ -877,13 +880,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         "FROZEN-BLOCKS CONTROL (6-block identity highway)"
     } else if gcfg.smoke_test {
         "SMOKE-TEST"
+    } else if gcfg.resume_path.is_some() {
+        "GATE 2B RESUME"
     } else {
-        "FULL GATE 1"
+        "GATE 2B FULL"
     };
 
     println!(
         "============================================================================\n\
-         UOR-R4 Gate 2A.2 (v14) Native Trainer (Pure Rust + CUDA SM_89, UORL v5 Hyperspherical Residual + BitNet Scale Discipline)\n\
+         UOR-R4 Gate 2B (v15) Native Trainer (Pure Rust + CUDA SM_89, UORL v5 Hyperspherical Residual + 6M Tier + 2B Stream)\n\
          Mode={} | Tier={} | blocks={} d={} ro_dim={} shared={} expert={} experts={} vocab={}\n\
          Batch={} x Seq={} ({} tok/step) | Steps={} | EvalEvery={} | Peak AdamW LR={:.4} | Out={}\n\
          ============================================================================",
@@ -971,7 +976,31 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         adamw_i16: drv.get_function(module, "adamw_commit_i16_kernel")?,
     };
 
-    let init_model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0005);
+    let (init_model, prev_steps) = if let Some(ref rpath) = gcfg.resume_path {
+        let loaded = UorlV2Model::load_file(rpath)?;
+        let h = &loaded.header;
+        if h.num_blocks as usize != nb
+            || h.d_model as usize != d
+            || h.shared_inter as usize != s_inter
+            || h.expert_inter as usize != inter
+            || h.ro_dim as usize != ro_dim
+            || h.vocab_size as usize != vocab
+        {
+            return Err(format!(
+                "RESUME SHAPE MISMATCH: checkpoint {rpath} has blocks={} d={} shared={} expert={} ro_dim={} vocab={} vs requested blocks={} d={} shared={} expert={} ro_dim={} vocab={}",
+                h.num_blocks, h.d_model, h.shared_inter, h.expert_inter, h.ro_dim, h.vocab_size,
+                nb, d, s_inter, inter, ro_dim, vocab
+            ).into());
+        }
+        let ps = h.train_steps as usize;
+        println!(
+            "[RESUME] Loaded UORL v{} checkpoint {} (prev_steps={}, prev_val_BPB={:.3}, start_cursor={})",
+            h.version, rpath, ps, (h.val_bpb_x1000 as f64) / 1000.0, gcfg.start_cursor
+        );
+        (loaded, ps)
+    } else {
+        (UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0005), 0usize)
+    };
     let mut d_embed_q8 = drv.htod_copy(&init_model.embed_q8)?;
     let embed_shadow_init: Vec<f32> = init_model.embed_q8.iter().map(|&v| (v as f32) / 256.0).collect();
     let mut d_embed_shadow = drv.htod_copy(&embed_shadow_init)?;
@@ -996,7 +1025,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_grad_voc = drv.alloc_zeros::<f32>(vocab * ro_dim)?;
 
     let mut d_voc_bias = drv.htod_copy(&init_model.vocab_bias_q8)?;
-    let mut d_voc_bias_shadow = drv.alloc_zeros::<f32>(vocab)?;
+    let voc_bias_shadow_init: Vec<f32> = init_model.vocab_bias_q8.iter().map(|&v| (v as f32) / 32.0).collect();
+    let mut d_voc_bias_shadow = drv.htod_copy(&voc_bias_shadow_init)?;
     let mut d_voc_bias_m = drv.alloc_zeros::<f32>(vocab)?;
     let mut d_voc_bias_v = drv.alloc_zeros::<f32>(vocab)?;
     let mut d_grad_voc_bias = drv.alloc_zeros::<f32>(vocab)?;
@@ -1104,7 +1134,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_grad_sh_q = drv.alloc_zeros::<f32>(nh * SH_MODES * SPHERICAL_HARMONICS_L4)?;
     let mut d_grad_sh_k = drv.alloc_zeros::<f32>(nh * SH_MODES * SPHERICAL_HARMONICS_L4)?;
 
-    let eval_batches = if gcfg.smoke_test { 2 } else { 16 };
+    let eval_batches = if gcfg.smoke_test {
+        2
+    } else if gcfg.seq_len >= 512 {
+        8
+    } else {
+        16
+    };
     let val_init = run_eval_pass(
         &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
         &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers,
@@ -1170,7 +1206,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let t_train_start = Instant::now();
     let mut last_log_time = Instant::now();
     let mut last_log_step = 0usize;
-    let mut cursor = 0usize;
+    let cursor_mod = train_tokens.len().saturating_sub(gcfg.seq_len + 2).max(1);
+    let mut cursor = gcfg.start_cursor % cursor_mod;
     let mut first_train_nll = None;
     let mut last_train_nll = val_init.nll;
     let mut last_val = val_init;
@@ -1417,7 +1454,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         };
         let mut lr_arg = lr_step;
         let mut lr_bias_arg = lr_step * 2.0;
-        let block_ramp = if gcfg.smoke_test {
+        let block_ramp = if gcfg.smoke_test || gcfg.resume_path.is_some() {
             1.0f32
         } else {
             ((step as f32) / 200.0f32).min(1.0f32)
@@ -1940,7 +1977,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let mut cand = download_model_from_gpu(
                     &drv, cfg, s_inter, ro_dim, &d_embed_q8, &gpu_blocks,
                     &d_ro_pos, &d_ro_neg, &d_ro_scale, &d_voc_pos, &d_voc_neg, &d_voc_scale, &d_voc_bias,
-                    step as u32, cand_bpb_x1000, 0,
+                    (prev_steps + step) as u32, cand_bpb_x1000, 0,
                 )?;
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
@@ -1948,8 +1985,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 )?;
                 cand.header.parity_checksum = cand_chk;
                 println!(
-                    "[BEST  step={:4}/{}] New best val NLL={:.4} (est_BPB={:.3}) | GPU==CPU parity=0x{:016x}",
-                    step, gcfg.steps, last_val.nll, val_bpb, cand_chk
+                    "[BEST  step={:4}/{}] New best val NLL={:.4} (est_BPB={:.3}) | GPU==CPU parity=0x{:016x} | cursor={}",
+                    step, gcfg.steps, last_val.nll, val_bpb, cand_chk, cursor
                 );
                 best_ckpt = Some((step, last_val, cand));
             }
@@ -1960,8 +1997,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let total_trained_tokens = gcfg.steps * n_tok;
     let avg_train_tps = (total_trained_tokens as f64) / total_secs;
     println!(
-        "[DONE TRAIN] {} steps ({:.2}M tokens) in {:.1}s ({:.0} train tok/s) | train NLL {:.4} -> {:.4} | val NLL {:.4} -> {:.4}",
-        gcfg.steps, (total_trained_tokens as f64) / 1e6, total_secs, avg_train_tps,
+        "[DONE TRAIN] {} steps ({:.2}M tokens, next_cursor={}) in {:.1}s ({:.0} train tok/s) | train NLL {:.4} -> {:.4} | val NLL {:.4} -> {:.4}",
+        gcfg.steps, (total_trained_tokens as f64) / 1e6, cursor, total_secs, avg_train_tps,
         first_train_nll.unwrap_or(val_init.nll), last_train_nll, val_init.nll, last_val.nll
     );
 
@@ -2017,7 +2054,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             let mut exported = download_model_from_gpu(
                 &drv, cfg, s_inter, ro_dim, &d_embed_q8, &gpu_blocks,
                 &d_ro_pos, &d_ro_neg, &d_ro_scale, &d_voc_pos, &d_voc_neg, &d_voc_scale, &d_voc_bias,
-                gcfg.steps as u32, val_bpb_x1000, 0,
+                (prev_steps + gcfg.steps) as u32, val_bpb_x1000, 0,
             )?;
             let bytes_written = exported.save_file(&gcfg.out_path)?;
             let reloaded = UorlV2Model::load_file(&gcfg.out_path)?;
@@ -2134,6 +2171,43 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     dec.decode(&out_ids).replace('\n', "\\n")
                 );
             }
+
+            // Direct interactive Q&A Rung 3 probes encoded via GPT-2 byte-level BPE
+            let qa_probes = [
+                "User: What is the capital of France?\nAssistant:",
+                "User: Write a short Python function to reverse a string.\nAssistant:",
+                "User: Explain why the sky is blue in two sentences.\nAssistant:",
+            ];
+            for (q_idx, q_text) in qa_probes.iter().enumerate() {
+                let q_ids = dec.encode_greedy(q_text);
+                if q_ids.is_empty() {
+                    continue;
+                }
+                let mut st = UorlV2State::new(&reloaded.header);
+                let mut rec: Vec<u32> = Vec::with_capacity(q_ids.len() + 64);
+                let mut nxt = 0u32;
+                for &pt in &q_ids {
+                    let (pred, _, _) = forward_step_exact(&reloaded, &mut st, pt, SpeakerPhase::User, false);
+                    rec.push(pt);
+                    nxt = pred;
+                }
+                let mut out_ids = Vec::with_capacity(64);
+                for _ in 0..64 {
+                    out_ids.push(nxt);
+                    rec.push(nxt);
+                    let ws = rec.len().saturating_sub(24);
+                    let (pred, _, _) = forward_step_with_rep_penalty(
+                        &reloaded, &mut st, nxt, SpeakerPhase::Assistant, false, &rec[ws..], 48,
+                    );
+                    nxt = pred;
+                }
+                println!(
+                    "[RUNG 3 QA {}/3] {} => {}",
+                    q_idx + 1,
+                    q_text.replace('\n', "\\n"),
+                    dec.decode(&out_ids).replace('\n', "\\n")
+                );
+            }
         }
     } else {
         println!("[SAMPLE GREEDY IDS]  {:?}", &greedy_ids[..greedy_ids.len().min(24)]);
@@ -2148,16 +2222,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             ).into());
         }
         println!(
-            "GATE 1 SMOKE-TEST PASS | tier={} | val_NLL {:.4} -> {:.4} | rung1=100% | full_model_parity=BIT-EXACT | file={}",
+            "GATE 2B SMOKE-TEST PASS | tier={} | val_NLL {:.4} -> {:.4} | rung1=100% | full_model_parity=BIT-EXACT | file={}",
             cfg.name, val_init.nll, exported_val.nll, gcfg.out_path
         );
     } else {
         println!(
-            "GATE 2A.2 COMPLETE | tier={} | best_step={}/{} | val_NLL={:.4} | val_BPT={:.3} | est_BPB={:.3} (Uni={:.3}, Bi={:.3}) | Serve_Top1={:.2}% (Bi={:.2}%) | rung1=100% | parity=0x{:016x} | file={}",
-            cfg.name, exported_step, gcfg.steps, exported_val.nll, exported_val.bpt, final_bpb,
+            "GATE 2B COMPLETE | tier={} | best_step={}/{} (cum={}) | val_NLL={:.4} | val_BPT={:.3} | est_BPB={:.3} (Uni={:.3}, Bi={:.3}) | Serve_Top1={:.2}% (Bi={:.2}%) | rung1=100% | parity=0x{:016x} | next_cursor={} | file={}",
+            cfg.name, exported_step, gcfg.steps, prev_steps + exported_step, exported_val.nll, exported_val.bpt, final_bpb,
             ngram_base.unigram_bpb, ngram_base.bigram_bpb,
             exported_val.top1_tok_acc_pct, ngram_base.bigram_top1_pct,
-            parity_checksum, gcfg.out_path
+            parity_checksum, cursor, gcfg.out_path
         );
     }
 
