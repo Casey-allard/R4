@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  ASSOC_MODES_V6,
   CONV_TAPS_V4,
   E8_CELLS,
   SH_L4_COUNT,
@@ -11,6 +12,7 @@ import {
   UORL_V3_VERSION,
   UORL_V4_VERSION,
   UORL_V5_VERSION,
+  UORL_V6_VERSION,
   UorlV2RuntimeState,
   decodeIdsHfBpe,
   encodeTextGreedyHfBpe,
@@ -29,6 +31,7 @@ function buildMinimalSyntheticUorlBytes(
   residualIdentity = false
 ): Uint8Array {
   const isV4 = version >= UORL_V4_VERSION;
+  const isV6 = version >= UORL_V6_VERSION;
   const dModel = 64;
   const expertInter = 64;
   const sharedInter = version >= UORL_V3_VERSION ? 64 : 0;
@@ -37,7 +40,7 @@ function buildMinimalSyntheticUorlBytes(
   const numHeads = 4;
   const vocabSize = 256;
   const roDim = isV4 ? 64 : 0;
-  const shModes = isV4 ? SH_MODES_V4 : SH_MODES;
+  const shModes = isV6 ? ASSOC_MODES_V6 : isV4 ? SH_MODES_V4 : SH_MODES;
   const wpr = 1; // 64 / 64
 
   const embedBytes = vocabSize * dModel * 2;
@@ -50,6 +53,7 @@ function buildMinimalSyntheticUorlBytes(
       numExperts) *
       2;
   const bitplaneBytes = (rows: number) => rows * wpr * 8 * 2 + rows * 2;
+  const qkPairBytes = isV6 ? bitplaneBytes(numHeads * shModes) * 2 : 0;
   const sharedPairBytes =
     sharedInter > 0 ? bitplaneBytes(sharedInter) + bitplaneBytes(dModel) : 0;
   const expertPairBytes = bitplaneBytes(expertInter) + bitplaneBytes(dModel);
@@ -62,7 +66,7 @@ function buildMinimalSyntheticUorlBytes(
   const totalBytes =
     UORL_HEADER_BYTES_V2 +
     embedBytes +
-    numBlocks * (blockScalarBytes + sharedPairBytes + numExperts * expertPairBytes) +
+    numBlocks * (blockScalarBytes + qkPairBytes + sharedPairBytes + numExperts * expertPairBytes) +
     readoutBytes;
 
   const buf = new Uint8Array(totalBytes);
@@ -131,6 +135,10 @@ function buildMinimalSyntheticUorlBytes(
     for (let i = 0; i < numExperts; i++) {
       dv.setInt16(off, 0, true);
       off += 2;
+    }
+    if (isV6) {
+      fillBitplane(numHeads * shModes, 301 + b, 256);
+      fillBitplane(numHeads * shModes, 302 + b, 256);
     }
     const downScale = residualIdentity ? 32 : isV4 ? 256 : 2048;
     if (sharedInter > 0) {
@@ -397,6 +405,164 @@ test('UORL v5 recognizes 12-block Tier 3 uor-hopf-6m label and verifies stamped 
   assert.equal(rep1.parityMatchesGpuHeader, true);
   assert.equal(rep1.computedParityHex, rep1.header.parityChecksumHex);
 });
+
+test('UORL v6 content-addressed Hopf associative memory validates parity and recalls key-value across 64 tokens', () => {
+  const bytes0 = buildMinimalSyntheticUorlBytes(UORL_V6_VERSION, 0n, 1, false);
+  const hdr = parseUorlV2Header(bytes0);
+  assert.equal(hdr.version, UORL_V6_VERSION);
+  assert.equal(hdr.shModes, ASSOC_MODES_V6);
+
+  const model0 = parseUorlV2Model(bytes0);
+  assert.equal(model0.blocks[0].wAttnQ.rows, hdr.numHeads * ASSOC_MODES_V6);
+  assert.equal(model0.blocks[0].wAttnK.rows, hdr.numHeads * ASSOC_MODES_V6);
+
+  const rep0 = verifyLoadedUorlV2Model(model0, 'synthetic-v6.uor-lut');
+  assert.equal(rep0.parityMatchesGpuHeader, true);
+  const stamped = BigInt(rep0.computedParityHex);
+  const rep1 = verifyLoadedUorlV2Model(
+    parseUorlV2Model(buildMinimalSyntheticUorlBytes(UORL_V6_VERSION, stamped, 1, false)),
+    'stamped-v6.uor-lut'
+  );
+  assert.equal(rep1.parityMatchesGpuHeader, true);
+  assert.equal(rep1.computedParityHex, rep1.header.parityChecksumHex);
+
+  const repBad = verifyLoadedUorlV2Model(
+    parseUorlV2Model(buildMinimalSyntheticUorlBytes(UORL_V6_VERSION, stamped ^ 1n, 1, false)),
+    'tampered-v6.uor-lut'
+  );
+  assert.equal(repBad.parityMatchesGpuHeader, false);
+
+  // Construct an orthogonal key-value recall test on head 3 (slowest decay 254/256)
+  const blk = model0.blocks[0];
+  blk.wConv.fill(0);
+  blk.wShK.fill(0);
+  blk.wShQ.fill(0);
+  blk.wShOut.fill(1024);
+  blk.wAttnQ.posU32.fill(0);
+  blk.wAttnQ.negU32.fill(0);
+  blk.wAttnK.posU32.fill(0);
+  blk.wAttnK.negU32.fill(0);
+  blk.sharedDown.rowScaleQ15.fill(0);
+  for (const dn of blk.expertsDown) dn.rowScaleQ15.fill(0);
+
+  const d = hdr.dModel;
+  const dHead = d / hdr.numHeads; // 16
+  // Token 10 = write key (channels 0..15 alternating ±256) + target value in head 3 (channels 48..63)
+  // Token 20 = query key (channels 32..47 alternating ±256) with zero value in head 3
+  // Token 30 = orthogonal distractor (channels 16..31 alternating ±256)
+  // Every embedding is strictly zero-mean so Centered-RMSNorm preserves exact orthogonality!
+  for (let i = 0; i < d; i++) {
+    model0.embedQ8[10 * d + i] = 0;
+    model0.embedQ8[20 * d + i] = 0;
+    model0.embedQ8[30 * d + i] = 0;
+  }
+  const expectedVal = new Int32Array(dHead);
+  for (let i = 0; i < 16; i++) {
+    const alt = i % 2 === 0 ? 256 : -256;
+    model0.embedQ8[10 * d + i] = alt;
+    model0.embedQ8[30 * d + 16 + i] = alt;
+    model0.embedQ8[20 * d + 32 + i] = alt;
+    const v = i % 4 < 2 ? 256 : -256;
+    model0.embedQ8[10 * d + 48 + i] = v;
+    expectedVal[i] = v;
+  }
+  // Bind head 3, slot 0 (row = 3 * 8 + 0 = 24):
+  // K matches channels 0..15 (low 16 bits of word0_lo); Q matches channels 32..47 (low 16 bits of word0_hi)
+  const row = 3 * ASSOC_MODES_V6;
+  const u32PerRow = blk.wAttnK.wordsPerRow * 2;
+  blk.wAttnK.posU32[row * u32PerRow] = 0x00005555;
+  blk.wAttnK.negU32[row * u32PerRow] = 0x0000aaaa;
+  blk.wAttnK.rowScaleQ15[row] = 512;
+  blk.wAttnQ.posU32[row * u32PerRow + 1] = 0x00005555;
+  blk.wAttnQ.negU32[row * u32PerRow + 1] = 0x0000aaaa;
+  blk.wAttnQ.rowScaleQ15[row] = 512;
+
+  const state = new UorlV2RuntimeState(hdr);
+  forwardStepExactUorlV2(model0, state, 10, false);
+  for (let s = 0; s < 64; s++) {
+    forwardStepExactUorlV2(model0, state, 30, false);
+  }
+  forwardStepExactUorlV2(model0, state, 20, false);
+
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < dHead; i++) {
+    const a = expectedVal[i];
+    const b = state.carrier[48 + i];
+    dot += a * b;
+    na += a * a;
+    nb += b * b;
+  }
+  const cos = dot / Math.max(1e-9, Math.sqrt(na) * Math.sqrt(nb));
+  assert.ok(
+    cos > 0.95,
+    `Expected UORL v6 content-addressed associative recall cos > 0.95 across 64 distractors, got ${cos.toFixed(4)}`
+  );
+});
+
+test('UORL v6 Gated Delta-Rule associative memory never saturates under 512-token adversarial DC', () => {
+  const bytes0 = buildMinimalSyntheticUorlBytes(UORL_V6_VERSION, 0n, 1, false);
+  const model0 = parseUorlV2Model(bytes0);
+  const hdr = model0.header;
+  const d = hdr.dModel; // 64
+  const blk = model0.blocks[0];
+  blk.wConv.fill(0);
+  blk.wShK.fill(0);
+  blk.wShQ.fill(0);
+  blk.wShOut.fill(512);
+  blk.sharedDown.rowScaleQ15.fill(0);
+  for (const dn of blk.expertsDown) dn.rowScaleQ15.fill(0);
+
+  // Zero-mean alternating ±256 embedding on token 5
+  for (let i = 0; i < d; i++) {
+    model0.embedQ8[5 * d + i] = i % 2 === 0 ? 256 : -256;
+  }
+  // Wire EVERY row of wAttnK and wAttnQ (all 4 heads x 8 slots = 32 rows) to match token 5 at scale 256
+  // so k_sh[m] = +256 and q_sh[m] = +256 on EVERY token for 512 steps (including Head 3 decay=254/256)!
+  const u32PerRow = blk.wAttnK.wordsPerRow * 2;
+  for (let r = 0; r < blk.wAttnK.rows; r++) {
+    blk.wAttnK.rowScaleQ15[r] = 256;
+    blk.wAttnQ.rowScaleQ15[r] = 256;
+    for (let w = 0; w < u32PerRow; w++) {
+      blk.wAttnK.posU32[r * u32PerRow + w] = 0x55555555;
+      blk.wAttnK.negU32[r * u32PerRow + w] = 0xaaaaaaaa;
+      blk.wAttnQ.posU32[r * u32PerRow + w] = 0x55555555;
+      blk.wAttnQ.negU32[r * u32PerRow + w] = 0xaaaaaaaa;
+    }
+  }
+
+  const state = new UorlV2RuntimeState(hdr);
+  let maxHmem = 0;
+  let minRms = Number.POSITIVE_INFINITY;
+  let maxRms = 0;
+  for (let t = 0; t < 512; t++) {
+    forwardStepExactUorlV2(model0, state, 5, false);
+    const hm = state.harmonicMem[0];
+    for (let i = 0; i < hm.length; i++) {
+      const av = Math.abs(hm[i]);
+      if (av > maxHmem) maxHmem = av;
+    }
+    let sumSq = 0;
+    for (let i = 0; i < d; i++) {
+      sumSq += state.carrier[i] * state.carrier[i];
+    }
+    const rms = Math.sqrt(sumSq / d);
+    if (rms < minRms) minRms = rms;
+    if (rms > maxRms) maxRms = rms;
+  }
+
+  assert.ok(
+    maxHmem <= 8192,
+    `Expected UORL v6 Gated Delta-Rule max|hmem| <= 8192 under 512-token adversarial DC, got ${maxHmem}`
+  );
+  assert.ok(
+    minRms >= 200 && maxRms <= 450,
+    `Expected UORL v6 carrier_rms in [200, 450] under 512-token adversarial DC, got [${minRms.toFixed(1)}, ${maxRms.toFixed(1)}]`
+  );
+});
+
+
 
 
 

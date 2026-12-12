@@ -20,13 +20,18 @@ use crate::{
 
 pub const UORL_V4_VERSION: u32 = 4;
 pub const UORL_V5_VERSION: u32 = 5;
+pub const UORL_V6_VERSION: u32 = 6;
 pub const SH_MODES: usize = 4;
+pub const ASSOC_MODES_V6: usize = 8;
 pub const CONV_TAPS: usize = 4;
 pub const ACT_PLANES: usize = 3; // 3-plane signed-magnitude INT4 {-7..+7}
 pub const HEADER_BYTES_V2: usize = 64;
 
-/// Multi-scale per-head convex-EMA retention decays in Q8 (alpha = 256 - decay in [6..128], zero drift).
+/// Multi-scale per-head convex-EMA retention decays in Q8 for UORL v4/v5.
 pub const HEAD_DECAY_Q8: [i64; 8] = [128, 160, 192, 208, 224, 236, 244, 250];
+
+/// Extended multi-scale decays in Q8 for UORL v6 content-addressed associative memory (up to ~88-token half-life).
+pub const HEAD_DECAY_Q8_V6: [i64; 8] = [128, 176, 208, 224, 236, 244, 250, 254];
 
 #[inline]
 pub fn default_ro_dim(d_model: usize) -> usize {
@@ -108,7 +113,7 @@ impl UorlV2Header {
         parity_checksum: u64,
     ) -> Self {
         Self {
-            version: UORL_V5_VERSION,
+            version: UORL_V6_VERSION,
             num_blocks: cfg.num_blocks as u32,
             d_model: cfg.d_model as u32,
             expert_inter: cfg.expert_inter as u32,
@@ -121,7 +126,7 @@ impl UorlV2Header {
             val_bpb_x1000,
             parity_checksum,
             shared_inter: default_v5_shared_inter(cfg) as u32,
-            sh_modes: SH_MODES as u32,
+            sh_modes: ASSOC_MODES_V6 as u32,
         }
     }
 
@@ -153,9 +158,9 @@ impl UorlV2Header {
             return Err("Invalid UORL magic bytes".into());
         }
         let ver = u32::from_le_bytes(b[4..8].try_into().unwrap());
-        if ver != UORL_V4_VERSION && ver != UORL_V5_VERSION {
+        if ver != UORL_V4_VERSION && ver != UORL_V5_VERSION && ver != UORL_V6_VERSION {
             return Err(format!(
-                "Unsupported UORL version {ver} (expected UORL v{UORL_V4_VERSION} or v{UORL_V5_VERSION})"
+                "Unsupported UORL version {ver} (expected UORL v{UORL_V4_VERSION}, v{UORL_V5_VERSION}, or v{UORL_V6_VERSION})"
             ));
         }
         Ok(Self {
@@ -449,6 +454,10 @@ pub struct LearnedBlock {
     pub w_sh_out: Vec<i16>,
     /// Learned H4 load-balancing router bias [num_experts]
     pub router_bias: Vec<i16>,
+    /// UORL v6 content-addressed 2-bit ternary Query & Key projections [(num_heads * sh_modes) x d_model]
+    /// (empty 0-row matrices for legacy UORL v4/v5 checkpoints).
+    pub w_attn_q: TernaryBitPlaneMatrix,
+    pub w_attn_k: TernaryBitPlaneMatrix,
     /// Always-on shared 2-bit bit-plane expert (dense cross-channel mixing every token!)
     pub shared_up: TernaryBitPlaneMatrix,
     pub shared_down: TernaryBitPlaneMatrix,
@@ -499,14 +508,19 @@ impl UorlV2Model {
             // before growing multi-token conv, L=4 SH memory, shared, and H4 expert features!
             let w_conv = vec![0i16; CONV_TAPS * cfg.d_model];
             let w_rotor: Vec<i16> = (0..4 * cfg.d_model).map(|_| next_i16(64)).collect();
-            let w_sh_k: Vec<i16> = (0..cfg.num_heads * SH_MODES * SPHERICAL_HARMONICS_L4)
-                .map(|_| next_i16(512))
+            let qk_dim = cfg.num_heads * ASSOC_MODES_V6;
+            let w_sh_k: Vec<i16> = (0..qk_dim * SPHERICAL_HARMONICS_L4)
+                .map(|_| next_i16(256))
                 .collect();
-            let w_sh_q: Vec<i16> = (0..cfg.num_heads * SH_MODES * SPHERICAL_HARMONICS_L4)
-                .map(|_| next_i16(512))
+            let w_sh_q: Vec<i16> = (0..qk_dim * SPHERICAL_HARMONICS_L4)
+                .map(|_| next_i16(256))
                 .collect();
             let w_sh_out = vec![16i16; cfg.d_model];
             let router_bias = vec![0i16; cfg.num_experts];
+
+            let qk_seed = seed_base ^ ((b as u64 + 1) << 44) ^ 0x4153_534F_4356_3600;
+            let w_attn_q = new_scaled_bitplane(qk_dim, cfg.d_model, qk_seed, 128);
+            let w_attn_k = new_scaled_bitplane(qk_dim, cfg.d_model, qk_seed ^ 0x9E37_79B9_7F4A_7C15, 128);
 
             let sseed = seed_base ^ ((b as u64 + 1) << 40) ^ 0x5A17_0001_CAFE_BEEF;
             let shared_up = new_scaled_bitplane(shared_inter, cfg.d_model, sseed, 256);
@@ -537,6 +551,8 @@ impl UorlV2Model {
                 w_sh_q,
                 w_sh_out,
                 router_bias,
+                w_attn_q,
+                w_attn_k,
                 shared_up,
                 shared_down,
                 experts_up,
@@ -564,6 +580,7 @@ impl UorlV2Model {
         let mut out = Vec::new();
         out.extend_from_slice(&self.header.to_bytes());
         write_i16_slice(&mut out, &self.embed_q8);
+        let is_v6 = self.header.version >= UORL_V6_VERSION;
         for blk in &self.blocks {
             write_i16_slice(&mut out, &blk.w_conv);
             write_i16_slice(&mut out, &blk.w_rotor);
@@ -571,6 +588,10 @@ impl UorlV2Model {
             write_i16_slice(&mut out, &blk.w_sh_q);
             write_i16_slice(&mut out, &blk.w_sh_out);
             write_i16_slice(&mut out, &blk.router_bias);
+            if is_v6 {
+                write_bitplane(&mut out, &blk.w_attn_q);
+                write_bitplane(&mut out, &blk.w_attn_k);
+            }
             write_bitplane(&mut out, &blk.shared_up);
             write_bitplane(&mut out, &blk.shared_down);
             for e in 0..blk.experts_up.len() {
@@ -596,6 +617,8 @@ impl UorlV2Model {
         let shm = header.sh_modes as usize;
         let ro_dim = header.ro_dim as usize;
         let vocab = header.vocab_size as usize;
+        let is_v6 = header.version >= UORL_V6_VERSION;
+        let qk_dim = nh * shm;
 
         let embed_q8 = read_i16_vec(bytes, &mut pos, vocab * d)?;
         let mut blocks = Vec::with_capacity(nb);
@@ -606,6 +629,22 @@ impl UorlV2Model {
             let w_sh_q = read_i16_vec(bytes, &mut pos, nh * shm * SPHERICAL_HARMONICS_L4)?;
             let w_sh_out = read_i16_vec(bytes, &mut pos, d)?;
             let router_bias = read_i16_vec(bytes, &mut pos, ne)?;
+            let (w_attn_q, w_attn_k) = if is_v6 {
+                (
+                    read_bitplane(bytes, &mut pos, qk_dim, d)?,
+                    read_bitplane(bytes, &mut pos, qk_dim, d)?,
+                )
+            } else {
+                let empty = TernaryBitPlaneMatrix {
+                    rows: 0,
+                    cols: d,
+                    words_per_row: (d + 63) / 64,
+                    pos_bits: Vec::new(),
+                    neg_bits: Vec::new(),
+                    row_scale_q15: Vec::new(),
+                };
+                (empty.clone(), empty)
+            };
             let shared_up = read_bitplane(bytes, &mut pos, s_inter, d)?;
             let shared_down = read_bitplane(bytes, &mut pos, d, s_inter)?;
             let mut experts_up = Vec::with_capacity(ne);
@@ -621,6 +660,8 @@ impl UorlV2Model {
                 w_sh_q,
                 w_sh_out,
                 router_bias,
+                w_attn_q,
+                w_attn_k,
                 shared_up,
                 shared_down,
                 experts_up,
@@ -744,6 +785,9 @@ pub struct UorlV2State {
     pub hid_pos: Vec<u64>,
     pub ro_pos: Vec<u64>,
     pub ro_neg: Vec<u64>,
+    /// UORL v6 per-step content-addressed query & key projections [num_heads * sh_modes]
+    pub q_proj: Vec<i32>,
+    pub k_proj: Vec<i32>,
 }
 
 impl UorlV2State {
@@ -753,6 +797,7 @@ impl UorlV2State {
         let inter = (hdr.expert_inter as usize).max(64);
         let s_inter = (hdr.shared_inter as usize).max(64);
         let ro_dim = (hdr.ro_dim as usize).max(64);
+        let nh = (hdr.num_heads as usize).max(1);
         let shm = (hdr.sh_modes as usize).max(1);
         let wpr_d = (d + 63) / 64;
         let wpr_sh = (s_inter + 63) / 64;
@@ -778,6 +823,8 @@ impl UorlV2State {
             hid_pos: vec![0u64; ACT_PLANES * wpr_h],
             ro_pos: vec![0u64; ACT_PLANES * wpr_ro],
             ro_neg: vec![0u64; ACT_PLANES * wpr_ro],
+            q_proj: vec![0i32; nh * shm],
+            k_proj: vec![0i32; nh * shm],
         }
     }
 }
@@ -833,12 +880,19 @@ fn forward_backbone_exact(
     let mut sh_basis = [0i16; SPHERICAL_HARMONICS_L4];
 
     let is_v5 = model.header.version >= UORL_V5_VERSION;
+    let is_v6 = model.header.version >= UORL_V6_VERSION;
     let res_lim: i32 = if is_v5 { 192 } else { 512 };
+    let qk_dim = nh * shm;
 
-    // 2. Geometric blocks (0 blocks for Bigram Diagnostic Control, 6-8 blocks for full models!)
+    // 2. Geometric blocks (0 blocks for Bigram Diagnostic Control, 6-12 blocks for full models!)
     for b in 0..model.blocks.len() {
         let blk = &model.blocks[b];
         rms_norm_q8(&state.carrier, &mut state.normed);
+        if is_v6 && blk.w_attn_q.rows == qk_dim {
+            encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
+            matvec_int4_q8_clamped(&blk.w_attn_q, &state.act_pos, &state.act_neg, &mut state.q_proj[..qk_dim]);
+            matvec_int4_q8_clamped(&blk.w_attn_k, &state.act_pos, &state.act_neg, &mut state.k_proj[..qk_dim]);
+        }
 
         // 2a. 4-tap causal integer shift-conv (instant local n-gram mixing!) + S^3 rotor update
         let chist = &mut state.conv_hist[b];
@@ -870,15 +924,21 @@ fn forward_backbone_exact(
         state.cl06_frames[b] =
             (state.cl06_frames[b].wrapping_add(1 + (((hopf.base_s2[0] >> 27) & 3) as u8))) & 63;
 
-        // 2b. O(1) 4-tap shift-conv + L=4 Spherical Harmonic Associative Memory Mixer
+        // 2b. O(1) 4-tap shift-conv + Content-Addressed Hopf Associative Memory Mixer
         eval_spherical_harmonics_l4_q15(hopf.base_s2, &mut sh_basis);
         let hmem = &mut state.harmonic_mem[b];
         for h in 0..nh {
-            let decay = HEAD_DECAY_Q8[h & 7];
-            let mut k_sh = [0i64; SH_MODES];
-            let mut q_sh = [0i64; SH_MODES];
+            let decay = if is_v6 {
+                let d_idx = if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 };
+                HEAD_DECAY_Q8_V6[d_idx]
+            } else {
+                HEAD_DECAY_Q8[h & 7]
+            };
+            let mut k_sh = [0i64; ASSOC_MODES_V6];
+            let mut q_sh = [0i64; ASSOC_MODES_V6];
             for m in 0..shm {
-                let w_off = (h * shm + m) * SPHERICAL_HARMONICS_L4;
+                let hm_idx = h * shm + m;
+                let w_off = hm_idx * SPHERICAL_HARMONICS_L4;
                 let wk = &blk.w_sh_k[w_off..w_off + SPHERICAL_HARMONICS_L4];
                 let wq = &blk.w_sh_q[w_off..w_off + SPHERICAL_HARMONICS_L4];
                 let mut ks: i64 = 0;
@@ -889,8 +949,10 @@ fn forward_backbone_exact(
                     qs += (wq[j] as i64) * shj;
                 }
                 let phase_sign = if (m & 1) == 1 { u1_sign } else { 1 };
-                k_sh[m] = ((ks >> 19) * phase_sign).clamp(-256, 256);
-                q_sh[m] = ((qs >> 19) * phase_sign).clamp(-256, 256);
+                let k_raw = (ks >> 19) + if is_v6 { state.k_proj[hm_idx] as i64 } else { 0 };
+                let q_raw = (qs >> 19) + if is_v6 { state.q_proj[hm_idx] as i64 } else { 0 };
+                k_sh[m] = (k_raw * phase_sign).clamp(-256, 256);
+                q_sh[m] = (q_raw * phase_sign).clamp(-256, 256);
             }
 
             let c_start = h * d_head;
@@ -916,10 +978,21 @@ fn forward_backbone_exact(
                 let mut acc: i64 = 0;
                 for m in 0..shm {
                     let prev = mslice[m] as i64;
-                    let inp = (k_sh[m] * val) >> 4;
-                    let next = (((prev * decay) + (inp * alpha)) >> 8).clamp(-32767, 32767);
-                    mslice[m] = next as i32;
-                    acc += (q_sh[m] * next) >> 12;
+                    if is_v6 {
+                        // UORL v6 Gated Delta-Rule (Erase-Before-Write): strict convex contraction!
+                        // Guarantees |next| <= max(|prev|, 16*|val|) for ANY sequence length & decay!
+                        let decayed = (prev * decay) / 256;
+                        let beta = k_sh[m].abs();
+                        let wr = (k_sh[m] * val) / 16;
+                        let next = ((decayed * (256 - beta)) / 256 + wr).clamp(-16384, 16384);
+                        mslice[m] = next as i32;
+                        acc += (q_sh[m] * next) / 16384;
+                    } else {
+                        let inp = (k_sh[m] * val) >> 4;
+                        let next = (((prev * decay) + (inp * alpha)) >> 8).clamp(-32767, 32767);
+                        mslice[m] = next as i32;
+                        acc += (q_sh[m] * next) >> 12;
+                    }
                 }
                 let mix_out = ((acc * (blk.w_sh_out[dim] as i64)) >> 10)
                     .clamp(-res_lim as i64, res_lim as i64) as i32;
@@ -2503,6 +2576,138 @@ mod tests {
         assert_eq!(ids[0], 260);
         assert_eq!(ids[1], 261);
         assert_eq!(dec.decode(&ids), "Hello world!\n");
+    }
+
+    #[test]
+    fn uorl_v6_content_addressed_associative_memory_recalls_key_value_across_64_tokens() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 1;
+        cfg.vocab_size = 256;
+        let mut model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0016);
+        assert_eq!(model.header.version, UORL_V6_VERSION);
+        assert_eq!(model.header.sh_modes, ASSOC_MODES_V6 as u32);
+        assert_eq!(model.blocks[0].w_attn_q.rows, cfg.num_heads * ASSOC_MODES_V6);
+        assert_eq!(model.blocks[0].w_attn_k.rows, cfg.num_heads * ASSOC_MODES_V6);
+
+        // Verify UORL v6 binary round-trip preserves w_attn_q/w_attn_k bit-exactly
+        let bytes = model.to_bytes();
+        let reloaded = UorlV2Model::from_bytes(&bytes).unwrap();
+        assert_eq!(reloaded.header.version, UORL_V6_VERSION);
+        assert_eq!(reloaded.blocks[0].w_attn_q.pos_bits, model.blocks[0].w_attn_q.pos_bits);
+        assert_eq!(reloaded.blocks[0].w_attn_k.neg_bits, model.blocks[0].w_attn_k.neg_bits);
+
+        // Configure block 0 head 7 (slowest decay 254/256, dims 448..512) to store token 10's
+        // carrier on slot 0 via w_attn_k, ignore filler token 20, and retrieve on query token 30 via w_attn_q!
+        let d = cfg.d_model;
+        let blk = &mut model.blocks[0];
+        blk.w_conv.fill(0);
+        blk.w_sh_k.fill(0);
+        blk.w_sh_q.fill(0);
+        blk.w_sh_out.fill(512);
+        blk.shared_down.row_scale_q15.fill(0);
+        for e in blk.experts_down.iter_mut() { e.row_scale_q15.fill(0); }
+
+        // Token 10 (key+value): +256 on dims 0..64 (key trigger) & distinct alternating pattern on head 7 (448..512)
+        // Token 20 (filler): +256 on dims 64..128 (orthogonal to key/query triggers)
+        // Token 30 (query): +256 on dims 128..192 (query trigger), zero on head 7
+        for tok in [10usize, 20, 30] {
+            for i in 0..d { model.embed_q8[tok * d + i] = 0; }
+        }
+        for i in 0..64 { model.embed_q8[10 * d + i] = if (i & 1) == 0 { 256 } else { -256 }; }
+        for i in 448..512 { model.embed_q8[10 * d + i] = if (i % 4) < 2 { 256 } else { -256 }; }
+        for i in 64..128 { model.embed_q8[20 * d + i] = if (i & 1) == 0 { 256 } else { -256 }; }
+        for i in 128..192 { model.embed_q8[30 * d + i] = if (i & 1) == 0 { 256 } else { -256 }; }
+
+        // Zero w_attn_q / w_attn_k, then wire head 7 slot 0 (row 56):
+        // w_attn_k row 56 matches token 10's dims 0..64; w_attn_q row 56 matches token 30's dims 128..192!
+        blk.w_attn_q.pos_bits.fill(0);
+        blk.w_attn_q.neg_bits.fill(0);
+        blk.w_attn_k.pos_bits.fill(0);
+        blk.w_attn_k.neg_bits.fill(0);
+        let row56 = (7 * ASSOC_MODES_V6) * blk.w_attn_k.words_per_row;
+        blk.w_attn_k.pos_bits[row56] = 0x5555_5555_5555_5555u64;
+        blk.w_attn_k.neg_bits[row56] = 0xAAAA_AAAA_AAAA_AAAAu64;
+        blk.w_attn_q.pos_bits[row56 + 2] = 0x5555_5555_5555_5555u64;
+        blk.w_attn_q.neg_bits[row56 + 2] = 0xAAAA_AAAA_AAAA_AAAAu64;
+
+        let mut st = UorlV2State::new(&model.header);
+        let _ = forward_step_exact(&model, &mut st, 10, SpeakerPhase::User, false);
+        for _ in 0..64 {
+            let _ = forward_step_exact(&model, &mut st, 20, SpeakerPhase::User, false);
+        }
+        let _ = forward_step_exact(&model, &mut st, 30, SpeakerPhase::User, false);
+
+        // Measure cosine similarity on head 7 (dims 448..512) between recalled carrier and token 10's stored pattern!
+        let (mut dot, mut na, mut nb) = (0.0f64, 0.0f64, 0.0f64);
+        for i in 448..512 {
+            let a = model.embed_q8[10 * d + i] as f64;
+            let b = st.carrier[i] as f64;
+            dot += a * b;
+            na += a * a;
+            nb += b * b;
+        }
+        let cos = dot / (na.sqrt() * nb.sqrt()).max(1e-9);
+        assert!(
+            cos > 0.95,
+            "UORL v6 content-addressed associative memory failed to recall key-value across 64 filler tokens (cos={cos:.4})"
+        );
+    }
+
+    #[test]
+    fn uorl_v6_delta_rule_associative_memory_never_saturates_under_512_token_adversarial_dc() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 1;
+        cfg.vocab_size = 64;
+        let mut model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0017);
+        let d = cfg.d_model;
+        let blk = &mut model.blocks[0];
+        blk.w_conv.fill(0);
+        blk.w_sh_k.fill(0);
+        blk.w_sh_q.fill(0);
+        blk.w_sh_out.fill(512);
+        blk.shared_down.row_scale_q15.fill(0);
+        for e in blk.experts_down.iter_mut() { e.row_scale_q15.fill(0); }
+
+        // Token 5 has strictly zero-mean alternating ±256 across all 512 dims.
+        // Wire EVERY row of w_attn_k and w_attn_q (all 8 heads x 8 slots = 64 rows) to match token 5
+        // at max scale=256, forcing k_sh[m] = +256 and q_sh[m] = +256 on EVERY token for 512 steps!
+        for i in 0..d {
+            model.embed_q8[5 * d + i] = if (i & 1) == 0 { 256 } else { -256 };
+        }
+        let wpr = blk.w_attn_k.words_per_row;
+        for r in 0..blk.w_attn_k.rows {
+            blk.w_attn_k.row_scale_q15[r] = 256;
+            blk.w_attn_q.row_scale_q15[r] = 256;
+            for w in 0..wpr {
+                blk.w_attn_k.pos_bits[r * wpr + w] = 0x5555_5555_5555_5555u64;
+                blk.w_attn_k.neg_bits[r * wpr + w] = 0xAAAA_AAAA_AAAA_AAAAu64;
+                blk.w_attn_q.pos_bits[r * wpr + w] = 0x5555_5555_5555_5555u64;
+                blk.w_attn_q.neg_bits[r * wpr + w] = 0xAAAA_AAAA_AAAA_AAAAu64;
+            }
+        }
+
+        let mut st = UorlV2State::new(&model.header);
+        let mut max_hmem = 0i32;
+        let mut min_rms = f64::MAX;
+        let mut max_rms = 0.0f64;
+        for _ in 0..512usize {
+            let _ = forward_step_exact(&model, &mut st, 5, SpeakerPhase::User, false);
+            for &v in &st.harmonic_mem[0] {
+                let av = v.abs();
+                if av > max_hmem { max_hmem = av; }
+            }
+            let rms = (st.carrier.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>() / (d as f64)).sqrt();
+            if rms < min_rms { min_rms = rms; }
+            if rms > max_rms { max_rms = rms; }
+        }
+        assert!(
+            max_hmem <= 8192,
+            "UORL v6 Gated Delta-Rule hmem saturated under 512-token adversarial DC! max|hmem|={max_hmem} (expected <= 8192, steady state ~4096)"
+        );
+        assert!(
+            min_rms >= 200.0 && max_rms <= 450.0,
+            "UORL v6 carrier_rms drifted under 512-token adversarial DC! range=[{min_rms:.1}, {max_rms:.1}]"
+        );
     }
 }
 

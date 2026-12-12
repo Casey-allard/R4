@@ -233,6 +233,21 @@ impl CudaDriver {
         Ok(out)
     }
 
+    pub fn dtoh_copy_prefix<T: Copy + Default>(&self, buf: &DeviceBuf<'_, T>, count: usize) -> Result<Vec<T>, String> {
+        let n = count.min(buf.len);
+        let mut out = vec![T::default(); n];
+        let bytes = n * size_of::<T>();
+        if bytes > 0 {
+            unsafe {
+                self.check(
+                    (self.cu_memcpy_dtoh)(out.as_mut_ptr() as *mut c_void, buf.ptr, bytes),
+                    "cuMemcpyDtoH_v2",
+                )?;
+            }
+        }
+        Ok(out)
+    }
+
     pub fn zero_buf<T: Copy>(&self, buf: &mut DeviceBuf<'_, T>) -> Result<(), String> {
         let bytes = buf.len * size_of::<T>();
         if bytes > 0 {

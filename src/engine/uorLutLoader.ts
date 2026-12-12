@@ -13,9 +13,11 @@ export const UORL_V2_VERSION = 2;
 export const UORL_V3_VERSION = 3;
 export const UORL_V4_VERSION = 4;
 export const UORL_V5_VERSION = 5;
+export const UORL_V6_VERSION = 6;
 export const UORL_HEADER_BYTES_V2 = 64;
 export const SH_MODES = 8;
 export const SH_MODES_V4 = 4;
+export const ASSOC_MODES_V6 = 8;
 export const CONV_TAPS_V4 = 4;
 export const ACT_PLANES_V4 = 3;
 export const SH_L4_COUNT = 25;
@@ -25,6 +27,7 @@ export const Q15_ONE = 1 << 15;
 
 const HEAD_DECAY_Q8_V2 = [192n, 224n, 240n, 248n, 252n, 254n, 255n, 255n];
 const HEAD_DECAY_Q8_V4 = [128n, 160n, 192n, 208n, 224n, 236n, 244n, 250n];
+const HEAD_DECAY_Q8_V6 = [128n, 176n, 208n, 224n, 236n, 244n, 250n, 254n];
 const MASK_U64 = (1n << 64n) - 1n;
 
 export interface UorlV2Header {
@@ -64,6 +67,8 @@ export interface LearnedBlockV2 {
   wShQ: Int16Array;
   wShOut: Int16Array;
   routerBias: Int16Array;
+  wAttnQ: TernaryBitPlaneMatrixU32;
+  wAttnK: TernaryBitPlaneMatrixU32;
   sharedUp: TernaryBitPlaneMatrixU32;
   sharedDown: TernaryBitPlaneMatrixU32;
   expertsUp: TernaryBitPlaneMatrixU32[];
@@ -155,10 +160,11 @@ export function parseUorlV2Header(buffer: ArrayBuffer | Uint8Array): UorlV2Heade
     version !== UORL_V2_VERSION &&
     version !== UORL_V3_VERSION &&
     version !== UORL_V4_VERSION &&
-    version !== UORL_V5_VERSION
+    version !== UORL_V5_VERSION &&
+    version !== UORL_V6_VERSION
   ) {
     throw new Error(
-      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION}, v${UORL_V3_VERSION}, v${UORL_V4_VERSION}, or v${UORL_V5_VERSION})`
+      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION}–v${UORL_V6_VERSION})`
     );
   }
   const valBpbX1000 = dv.getUint32(44, true);
@@ -169,7 +175,12 @@ export function parseUorlV2Header(buffer: ArrayBuffer | Uint8Array): UorlV2Heade
   const sharedInter = version >= UORL_V3_VERSION ? dv.getUint32(56, true) : 0;
   const roDim = version >= UORL_V4_VERSION ? slot36 : 0;
   const csrTopCells = version >= UORL_V4_VERSION ? 0 : slot36;
-  const shModes = version >= UORL_V4_VERSION ? dv.getUint32(60, true) || SH_MODES_V4 : SH_MODES;
+  const shModes =
+    version >= UORL_V6_VERSION
+      ? dv.getUint32(60, true) || ASSOC_MODES_V6
+      : version >= UORL_V4_VERSION
+        ? dv.getUint32(60, true) || SH_MODES_V4
+        : SH_MODES;
 
   return {
     version,
@@ -263,6 +274,15 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
     const wShQ = readI16Array(dv, cursor, numHeads * shModes * SH_L4_COUNT);
     const wShOut = readI16Array(dv, cursor, dModel);
     const routerBias = readI16Array(dv, cursor, numExperts);
+    const qkRows = numHeads * shModes;
+    const wAttnQ =
+      version >= UORL_V6_VERSION
+        ? readBitPlaneMatrix(dv, cursor, qkRows, dModel)
+        : emptyBitPlaneMatrix(0, dModel);
+    const wAttnK =
+      version >= UORL_V6_VERSION
+        ? readBitPlaneMatrix(dv, cursor, qkRows, dModel)
+        : emptyBitPlaneMatrix(0, dModel);
     const sharedUp =
       version >= UORL_V3_VERSION && sharedInter > 0
         ? readBitPlaneMatrix(dv, cursor, sharedInter, dModel)
@@ -284,6 +304,8 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
       wShQ,
       wShOut,
       routerBias,
+      wAttnQ,
+      wAttnK,
       sharedUp,
       sharedDown,
       expertsUp,
@@ -583,6 +605,8 @@ export class UorlV2RuntimeState {
   roPos: Uint32Array;
   roNeg: Uint32Array;
   shBasis: Int16Array;
+  qProj: Int32Array;
+  kProj: Int32Array;
 
   constructor(header: UorlV2Header) {
     const nb = header.numBlocks;
@@ -591,6 +615,7 @@ export class UorlV2RuntimeState {
     const sInter = Math.max(1, header.sharedInter);
     const roDim = Math.max(1, header.roDim || d);
     const shm = Math.max(1, header.shModes);
+    const nh = Math.max(1, header.numHeads);
     const planes = header.version >= UORL_V4_VERSION ? ACT_PLANES_V4 : 1;
 
     this.s3States = Array.from({ length: nb }, () => new Int32Array([Q30_ONE, 0, 0, 0]));
@@ -613,6 +638,8 @@ export class UorlV2RuntimeState {
     this.roPos = new Uint32Array(planes * Math.ceil(roDim / 64) * 2);
     this.roNeg = new Uint32Array(planes * Math.ceil(roDim / 64) * 2);
     this.shBasis = new Int16Array(SH_L4_COUNT);
+    this.qProj = new Int32Array(nh * shm);
+    this.kProj = new Int32Array(nh * shm);
   }
 }
 
@@ -637,9 +664,10 @@ export function forwardStepExactUorlV2(
   } = model.header;
   const isV4 = version >= UORL_V4_VERSION;
   const isV5 = version >= UORL_V5_VERSION;
+  const isV6 = version >= UORL_V6_VERSION;
   const resLim = isV5 ? 192 : 512;
   const useReciprocalRms = version >= UORL_V3_VERSION;
-  const headDecays = isV4 ? HEAD_DECAY_Q8_V4 : HEAD_DECAY_Q8_V2;
+  const headDecays = isV6 ? HEAD_DECAY_Q8_V6 : isV4 ? HEAD_DECAY_Q8_V4 : HEAD_DECAY_Q8_V2;
   const dHead = Math.trunc(d / Math.max(1, nh));
   const tid = ((tokenId % vocab) + vocab) % vocab;
   const u1Sign = speakerIsAssistant ? -1n : 1n;
@@ -656,6 +684,25 @@ export function forwardStepExactUorlV2(
   for (let b = 0; b < model.blocks.length; b++) {
     const blk = model.blocks[b];
     rmsNormQ8(state.carrier, state.normed, useReciprocalRms, isV4);
+
+    if (isV6) {
+      encodeInt4BitPlaneU32(state.normed, d, state.actPos, state.actNeg);
+      const qkRows = nh * shm;
+      for (let r = 0; r < qkRows; r++) {
+        const rawQ = dotBitPlaneInt4RowU32(blk.wAttnQ, r, state.actPos, state.actNeg);
+        state.qProj[r] = clampI32(
+          (BigInt(rawQ) * BigInt(blk.wAttnQ.rowScaleQ15[r])) >> 8n,
+          -4096,
+          4096
+        );
+        const rawK = dotBitPlaneInt4RowU32(blk.wAttnK, r, state.actPos, state.actNeg);
+        state.kProj[r] = clampI32(
+          (BigInt(rawK) * BigInt(blk.wAttnK.rowScaleQ15[r])) >> 8n,
+          -4096,
+          4096
+        );
+      }
+    }
 
     for (let c = 0; c < 4; c++) {
       const row = c * d;
@@ -710,7 +757,8 @@ export function forwardStepExactUorlV2(
     const hmem = state.harmonicMem[b];
     const chist = state.convHist[b];
     for (let h = 0; h < nh; h++) {
-      const decay = headDecays[h & 7];
+      const decayIdx = isV6 ? (nh <= 4 ? ((h * 2 + 1) & 7) : (h & 7)) : (h & 7);
+      const decay = headDecays[decayIdx];
       for (let m = 0; m < shm; m++) {
         const wOff = (h * shm + m) * SH_L4_COUNT;
         let ks = 0n;
@@ -721,8 +769,10 @@ export function forwardStepExactUorlV2(
           qs += BigInt(blk.wShQ[wOff + j]) * shj;
         }
         const ps = (m & 1) === 1 ? u1Sign : 1n;
-        kSh[m] = clampBig((ks >> 19n) * ps, -256n, 256n);
-        qSh[m] = clampBig((qs >> 19n) * ps, -256n, 256n);
+        const kRaw = (ks >> 19n) + (isV6 ? BigInt(state.kProj[h * shm + m]) : 0n);
+        const qRaw = (qs >> 19n) + (isV6 ? BigInt(state.qProj[h * shm + m]) : 0n);
+        kSh[m] = clampBig(kRaw * ps, -256n, 256n);
+        qSh[m] = clampBig(qRaw * ps, -256n, 256n);
       }
 
       const cStart = h * dHead;
@@ -748,7 +798,15 @@ export function forwardStepExactUorlV2(
         let acc = 0n;
         for (let m = 0; m < shm; m++) {
           const prev = BigInt(hmem[memBase + m]);
-          if (isV4) {
+          if (isV6) {
+            // UORL v6 Gated Delta-Rule (Erase-Before-Write): bit-identical to Rust model.rs & CUDA!
+            const decayed = (prev * decay) / 256n;
+            const beta = kSh[m] < 0n ? -kSh[m] : kSh[m];
+            const wr = (kSh[m] * val) / 16n;
+            const next = clampBig((decayed * (256n - beta)) / 256n + wr, -16384n, 16384n);
+            hmem[memBase + m] = Number(next);
+            acc += (qSh[m] * next) / 16384n;
+          } else if (isV4) {
             const alpha = 256n - decay;
             const inp = (kSh[m] * val) >> 4n;
             const next = clampBig((prev * decay + inp * alpha) >> 8n, -32767n, 32767n);
@@ -989,11 +1047,13 @@ export function verifyLoadedUorlV2Model(
   const sampleTokenIds: number[] = [];
 
   let checksum =
-    header.version >= UORL_V5_VERSION
-      ? 0x554f_524c_0005_0000n
-      : header.version >= UORL_V4_VERSION
-        ? 0x554f_524c_0004_0000n
-        : 0x554f_524c_0002_0000n;
+    header.version >= UORL_V6_VERSION
+      ? 0x554f_524c_0006_0000n
+      : header.version >= UORL_V5_VERSION
+        ? 0x554f_524c_0005_0000n
+        : header.version >= UORL_V4_VERSION
+          ? 0x554f_524c_0004_0000n
+          : 0x554f_524c_0002_0000n;
   const t0 = performance.now();
   for (let t = 0; t < tLen; t++) {
     const tok = (t * 173 + 29) % header.vocabSize;

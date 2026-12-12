@@ -9,7 +9,7 @@ fn main() {
     use std::time::Instant;
     use uor_r4_core::model::{
         forward_step_exact, forward_step_with_rep_penalty, run_rung1_recall_suite,
-        SimpleVocabDecoder, UorlV2Model, UorlV2State,
+        SimpleVocabDecoder, UorlV2Model, UorlV2State, UortDataset,
     };
     use uor_r4_core::{SpeakerPhase, TIER_1_5M, TIER_256K, TIER_6M};
     use uor_r4_cpu_serve::{LockFreePairWorker, NativeHopfServeModel, NativeHopfWeights};
@@ -53,11 +53,13 @@ fn main() {
             (hdr.val_bpb_x1000 as f64) / 1000.0
         );
 
-        // 1. Cross-architecture (GPU -> x86/ARM) exact parity checksum check (UORL v4/v5)
+        // 1. Cross-architecture (GPU -> x86/ARM) exact parity checksum check (UORL v4/v5/v6)
         let t_len = 32usize;
         let vocab = hdr.vocab_size as usize;
         let mut p_state = UorlV2State::new(hdr);
-        let mut parity_chk: u64 = if hdr.version >= 5 {
+        let mut parity_chk: u64 = if hdr.version >= 6 {
+            0x554F_524C_0006_0000
+        } else if hdr.version >= 5 {
             0x554F_524C_0005_0000
         } else {
             0x554F_524C_0004_0000
@@ -275,6 +277,84 @@ fn main() {
         }
     }
 
+    fn run_peek_corpus(tokens_path: &str, mask_path: Option<&str>, tokenizer_path: Option<&str>) {
+        const INSPECT_TOKS: usize = 262_144;
+        let ds = match UortDataset::load(tokens_path, mask_path, Some(INSPECT_TOKS)) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("ERROR inspecting corpus {tokens_path}: {e}");
+                std::process::exit(1);
+            }
+        };
+        let n = ds.tokens.len();
+        let mask1 = ds.mask.iter().filter(|&&m| m != 0).count();
+        let mut transitions: Vec<usize> = Vec::new();
+        for i in 1..n {
+            if ds.mask[i - 1] == 0 && ds.mask[i] != 0 {
+                transitions.push(i);
+            }
+        }
+        println!(
+            "=== UOR-R4 Corpus Peek (Pure Rust, First {} tokens) ===\n\
+             Tokens={} | Mask={} | vocab={} | mask=1 ratio={:.2}% ({}/{}) | prompt->resp transitions={}",
+            n,
+            tokens_path,
+            mask_path.unwrap_or("<none>"),
+            ds.vocab_size,
+            (mask1 as f64) * 100.0 / (n.max(1) as f64),
+            mask1,
+            n,
+            transitions.len()
+        );
+        let Some(tp) = tokenizer_path else {
+            println!("  (Pass --tokenizer <tokenizer.json> to decode sample windows and tag frequencies.)");
+            return;
+        };
+        let dec = match SimpleVocabDecoder::load_hf_json(tp, ds.vocab_size as usize) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("ERROR loading tokenizer {tp}: {e}");
+                std::process::exit(1);
+            }
+        };
+        let all_ids: Vec<u32> = ds.tokens.iter().map(|&t| t as u32).collect();
+        let full_text = dec.decode(&all_ids);
+        let c_think_open = full_text.matches("<think>").count();
+        let c_think_close = full_text.matches("</think>").count();
+        let c_user = full_text.matches("User:").count();
+        let c_asst = full_text.matches("Assistant:").count();
+        let c_im = full_text.matches("<|").count();
+        let c_hash = full_text.matches("###").count();
+        println!(
+            "  [TAG COUNTS in {} tok] <think>={} | </think>={} | User:={} | Assistant:={} | <|={} | ###={}",
+            n, c_think_open, c_think_close, c_user, c_asst, c_im, c_hash
+        );
+
+        let sample_points: Vec<usize> = if !transitions.is_empty() {
+            let step = (transitions.len() / 3).max(1);
+            transitions.iter().step_by(step).take(3).copied().collect()
+        } else {
+            vec![0, (n / 3).min(n), ((2 * n) / 3).min(n)]
+        };
+
+        for (idx, &pos) in sample_points.iter().enumerate() {
+            let p_start = pos.saturating_sub(64);
+            let p_end = pos.min(n);
+            let r_end = (pos + 96).min(n);
+            let p_ids: Vec<u32> = ds.tokens[p_start..p_end].iter().map(|&t| t as u32).collect();
+            let r_ids: Vec<u32> = ds.tokens[p_end..r_end].iter().map(|&t| t as u32).collect();
+            let p_txt = dec.decode(&p_ids).replace('\n', "\\n");
+            let r_txt = dec.decode(&r_ids).replace('\n', "\\n");
+            println!(
+                "  [SAMPLE #{} @ tok {}]\n    [PROMPT mask=0] {}\n    [RESP   mask=1] {}",
+                idx + 1,
+                pos,
+                p_txt,
+                r_txt
+            );
+        }
+    }
+
     fn run_sequence_1t(model: &mut NativeHopfServeModel, tokens: usize) -> (u64, f64) {
         let mut tok = 101u32;
         for _ in 0..64 {
@@ -323,6 +403,8 @@ fn main() {
     let mut gen_tokens: usize = 48;
     let mut full_bank = true;
     let mut load_uorl: Option<String> = None;
+    let mut peek_corpus: Option<String> = None;
+    let mut mask_path: Option<String> = None;
     let mut tokenizer_path: Option<String> = None;
     let mut prompt_text: Option<String> = None;
     let mut streams: usize = thread::available_parallelism()
@@ -334,6 +416,14 @@ fn main() {
         match args[i].as_str() {
             "--load-uorl" if i + 1 < args.len() => {
                 load_uorl = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--peek-corpus" if i + 1 < args.len() => {
+                peek_corpus = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--mask" if i + 1 < args.len() => {
+                mask_path = Some(args[i + 1].clone());
                 i += 2;
             }
             "--tokenizer" if i + 1 < args.len() => {
@@ -366,6 +456,15 @@ fn main() {
             }
             _ => i += 1,
         }
+    }
+
+    if let Some(tokens_path) = peek_corpus {
+        run_peek_corpus(
+            &tokens_path,
+            mask_path.as_deref(),
+            tokenizer_path.as_deref(),
+        );
+        return;
     }
 
     if let Some(uorl_path) = load_uorl {
