@@ -26,7 +26,13 @@ import {
   runNativeHopfGate0MultiCoreBenchmark,
 } from '../engine/nativeHopfGate0';
 import {
+  SimpleHfBpeTokenizer,
+  UorlLocalGenResult,
+  UorlV2Model,
   UorlV2VerificationReport,
+  encodeTextGreedyHfBpe,
+  generateWithUorlV2Model,
+  parseHfTokenizerJson,
   parseUorlV2Model,
   verifyLoadedUorlV2Model,
 } from '../engine/uorLutLoader';
@@ -111,28 +117,32 @@ export function ModelsView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const draftFileInputRef = useRef<HTMLInputElement | null>(null);
   const uorLutInputRef = useRef<HTMLInputElement | null>(null);
+  const uorTokInputRef = useRef<HTMLInputElement | null>(null);
   const [gate0Reports, setGate0Reports] = useState<Gate0MultiCoreBenchmarkReport[]>([]);
   const [runningGate0, setRunningGate0] = useState(false);
   const [copiedClaudePrompt, setCopiedClaudePrompt] = useState(false);
+  const [uorlModel, setUorlModel] = useState<UorlV2Model | null>(null);
   const [uorlReport, setUorlReport] = useState<UorlV2VerificationReport | null>(null);
   const [uorlError, setUorlError] = useState<string | null>(null);
+  const [uorlTokenizer, setUorlTokenizer] = useState<SimpleHfBpeTokenizer | null>(null);
+  const [uorlTokenizerName, setUorlTokenizerName] = useState<string | null>(null);
+  const [uorlPrompt, setUorlPrompt] = useState('The capital of France is');
+  const [uorlRepPenalty, setUorlRepPenalty] = useState<number>(48);
+  const [uorlGenResult, setUorlGenResult] = useState<UorlLocalGenResult | null>(null);
 
   const claudeGate1Prompt = [
-    'Studio shipped Gate 1 v12 (UORL v4 — Centered-RMSNorm + Exact Norm-Backward Projection + Bounded Residual Scales) directly targeting the full-model carrier blowup exposed by v11’s `[XRAY]` (where both controls passed at `2.903` vs `2.905 BPB`, then full training blew up `carrier_rms` 180× to `26,638` with `carrier_mean = -11,147`):',
-    '- **1. Exact Centered-RMSNorm Backward Projection (`centered_rmsnorm_bwd_kernel`):** Applied through both `ro_vec` and final `carrier` (`d_x = ((g - mean(g)) - mean((g - mean(g)) * y) * y) * clamp(256 / rms, 0.25, 2.0)`). Mathematically zeros both DC gradient and radial carrier-inflation gradient entering the blocks and embeddings.',
-    '- **2. Exact Integer Centered-RMSNorm (`mean = 0, rms = 256`) + Clamped Residual Outputs (`[-512, 512]`):** Bit-exact across Rust CPU, CUDA SM_89 (`hopf_sh_seq_fwd_kernel`, `pack_rms_int4_kernel`), and TypeScript UORL v4 (`uorLutLoader.ts`). Subtracts integer mean before every conv, SH, expert, and readout INT4 quantizer, and clamps `conv_out`, `mix_out`, and `expert_out` to `[-512, 512]` per block so the residual highway can never drown `embed_q8`.',
-    '- **3. Bounded Down-Projection Scales + Gentler Block Schedule:** Added `max_row_scale` to `adamw_ste_commit_2bit_kernel` (`128` for `shared_down`/`experts_down`, `2048` for `ro_proj`/`vocab_rows`/`*_up`), tightened `w_conv`/`w_sh_out` ceiling to `±0.25` (`max_q10 = 256`), gentler block LR (`0.15×` with 200-step ramp), fixed `inv_exp_tok` to `sqrt(ne/2) / active_tokens`, tightened the first-eval health gate to `Unigram - 1.0` (`5.04 NLL / 3.49 BPB`), and fixed `uor-r4-cpu-serve` speed checksum to hash both `tok` and `logit` (plus 8th core unit test for Centered-RMSNorm DC removal).',
+    'Studio shipped **Gate 2A (v13, UORL v4)** — our first step toward frontier-class speed + intelligence after v12’s clean Rung 2 pass (`2.412 BPB` on `256k`, `2.340 BPB` still dropping fast on `1.5m`):',
+    '- **1. Bit-Exact CPU Speedup (`model.rs` — zero retraining required, 100% compatible with v12 `.uor-lut` files!):** Single-pass algebraically bit-exact Centered-RMSNorm, register-hoisted `wpr == 8` (`1.5m` up/ro_proj) & `wpr == 3` (`1.5m` shared_down), and 4-row unrolled `argmax_vocab_rows_int4` for both `wpr == 2` (`256k`) and `wpr == 3` (`1.5m`). Plus 2 new unit tests (**10/10** core tests total).',
+    '- **2. GPU-Parity-Verified Best-Val Checkpointing + 12,000-Step `1.5m` Scaling Run (~98.3M tokens):** `gate1.rs` automatically snapshots & GPU==CPU parity-verifies every new best validation checkpoint (so we never lose a mid-run optimum) and prints a **Rung 3 4-prompt rep-penalty evaluation suite** (64 tokens/prompt across 4 quarters of validation).',
+    '- **3. Interactive Local Browser CPU Runner in Studio:** Load any trained `.uor-lut` + optional `tokenizer.json` directly in Studio’s Models tab to test prompts with Rep-Penalty on browser CPU (zero WebGPU).',
     '',
-    'Expected `uor-r4-native-gate1.tar.gz` sha256: `a8be3c92a8f643b5c26e484f5a99e9863eb033633330b25d5030659036f599e7`',
+    'Expected `uor-r4-native-gate1.tar.gz` sha256: `6e7df23e78dc34a1482322d573bbe5e97301df2d7ab55ed9455022aaff0a2935`',
     '',
-    'Please run Gate 1 v12 for BOTH tiers cleanly:',
-    '1. Verify the sha256 of `uor-r4-native-gate1.tar.gz` on this laptop matches `a8be3c92…99e7`, extract it into a fresh `~/gate1-native-v12` on the M1, and run `cargo test --release -p uor-r4-core` (expect **8/8 pass**, including the new `centered_rms_norm_eliminates_dc_offset_and_normalizes_scale` test) + `RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve` on the M1 first.',
-    '2. Copy the tarball to `wick:~/gate1-native-v12`, verify the sha256 matches, extract cleanly into a fresh directory (do not reuse `~/gate1-native-v11`), confirm the RTX 4090 is idle (`nvidia-smi`), and run `./run_gate1.sh 2>&1 | tee gate1-run.log` inside `~/gate1-native-v12/uor-r4-native`.',
-    '   - Watch `[XRAY]` at step 750 (`256k`) and step 500 (`1.5m`): `carrier_rms` should stay bounded (`~150–1,200`, not `14,000+`), `carrier_mean` near `0`, `b5_avg_shared_dn_scale <= 128`, and full-model `est_BPB` should drop **below** the `2.90 BPB` frozen control toward and past Bigram (`2.769 BPB`)!',
-    '3. Once `run_gate1.sh` exits 0, copy both `gate1-out/*.uor-lut` files back to this Apple M1 laptop and run:',
-    '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-256k-gate1.uor-lut --tokenizer tokenizer.json --tokens 2048`',
-    '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-1.5m-gate1.uor-lut --tokenizer tokenizer.json --tokens 1024`',
-    '4. Same strict rule: do NOT silently patch any Rust/CUDA files if a compile, unit test, parity, `--diag-bigram`, `--freeze-blocks`, early-stop health gate, Rung 1 gate, NaN, or runtime error happens — stop immediately and send me the exact error / `[XRAY]` / log tail for Studio. When it finishes, report: 8/8 unit test status, both step `[3/7]` controls (`--diag-bigram` & `--freeze-blocks`), 256k & 1.5m validation + `[XRAY]` curves (step 0 / mid / final NLL, BPT, est_BPB vs Unigram 4.184 & Bigram 2.769, Serve_Top1), H4 alive experts/120, 3-way GPU==wick CPU==M1 CPU parity checksums, Rung 1 `OFF -> ON` recall & leaks, trained CPU tok/s on wick & M1 (with distinct tok+logit speed checksums), file sizes, and both `[SAMPLE GREEDY]` and `[SAMPLE REP-PEN]` decoded text.',
+    'Please execute these 4 steps cleanly:',
+    '1. **Verify + Build + Instant v12-vs-v13 M1 Speed A/B:** Verify the sha256 of `uor-r4-native-gate1.tar.gz` on this laptop matches `6e7df23e…2935`, extract into a fresh `~/gate2a-v13` on the M1, run `cargo test --release -p uor-r4-core` (expect **10/10 pass**), and build `RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve`. Before touching `wick`, benchmark the new v13 `uor-r4-cpu-serve` on our EXISTING v12 `.uor-lut` files (`256k` and `1.5m`) so we verify identical parity checksums (`0x4c951e4933e4d738` & `0x596d47262f8c67f0`) and measure the exact 1T & 8T M1 speedup!',
+    '2. **Read-Only Audit of the ~1B DeepSeek Corpus + Disk/VRAM on `wick`:** While SSH’d into `wick`, run a quick read-only inspection (modify nothing!) to locate the user’s ~1B DeepSeek 4.1 Flash corpus folder, list its filenames/sizes/subfolders, check file formats/headers (e.g., `.bin`, `.uort`, `.jsonl`, `.parquet`, tokenizer files), and report `df -h` + `nvidia-smi` so Studio can design **Gate 2B** (32k vocab + 2-stage shortlist readout) and **Gate 3** (Qwen3-30B-A3B / Qwen3-14B FP8 Top-K KL distillation) to plug straight into it.',
+    '3. **Run Gate 2A (v13) on `wick`:** Copy the tarball to `wick:~/gate2a-v13`, verify the sha256 matches `6e7df23e…2935`, extract fresh, confirm the 4090 is idle (`nvidia-smi`), and run `SKIP_256K=1 ./run_gate1.sh 2>&1 | tee gate2a-run.log` inside `~/gate2a-v13/uor-r4-native` (this runs unit tests, both smoke tests, both step `[3/7]` controls, and the full **12,000-step / ~98.3M-token `1.5m`** scaling run with best-val checkpointing and Rung 3 4-prompt eval; drop `SKIP_256K=1` if you also want to re-run `256k`).',
+    '4. **Copy & Serve on M1 + Report:** Once `run_gate1.sh` exits 0, copy `gate1-out/uor-hopf-1.5m-gate1.uor-lut` back to this M1 and run `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-1.5m-gate1.uor-lut --tokenizer tokenizer.json --tokens 1024 --gen-tokens 64`. Same strict rule: do NOT silently patch any Rust/CUDA files on any compile, test, parity, control, health gate, or Rung 1 failure — stop immediately and send exact logs. Report: (a) 10/10 unit tests + v12-vs-v13 M1 1T/8T speedup A/B, (b) read-only inventory of the ~1B DeepSeek corpus folder & free disk on `wick`, (c) `1.5m` 12k-step val + `[XRAY]` curve (best step, NLL, est_BPB vs Bigram `2.769`, Serve_Top1), 3-way parity checksum, Rung 1 recall/leaks, `wick` & M1 1T/8T tok/s, and all 4 `[RUNG 3 PROMPT]` decoded outputs.',
   ].join('\n');
 
   const handleCopyClaudePrompt = async () => {
@@ -150,15 +160,47 @@ export function ModelsView({
     e.target.value = '';
     if (!file) return;
     setUorlError(null);
+    setUorlGenResult(null);
     try {
       const buf = await file.arrayBuffer();
       const model = parseUorlV2Model(buf);
       const report = verifyLoadedUorlV2Model(model, file.name);
+      setUorlModel(model);
       setUorlReport(report);
     } catch (err) {
+      setUorlModel(null);
       setUorlReport(null);
       setUorlError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const handleUorTokenizerFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setUorlError(null);
+    try {
+      const text = await file.text();
+      const tok = parseHfTokenizerJson(text, uorlModel?.header.vocabSize);
+      setUorlTokenizer(tok);
+      setUorlTokenizerName(file.name);
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleRunUorlLocalGenerate = () => {
+    if (!uorlModel) return;
+    const vocab = uorlModel.header.vocabSize;
+    let promptIds: number[];
+    if (uorlTokenizer) {
+      promptIds = encodeTextGreedyHfBpe(uorlTokenizer, uorlPrompt.trim() || 'The');
+    } else {
+      const rawBytes = new TextEncoder().encode(uorlPrompt.trim() || 'Hello');
+      promptIds = Array.from(rawBytes, (b) => b % vocab);
+    }
+    const res = generateWithUorlV2Model(uorlModel, promptIds, 48, uorlRepPenalty, uorlTokenizer);
+    setUorlGenResult(res);
   };
 
   const handleRunGate0CpuBenchmark = async () => {
@@ -246,6 +288,14 @@ export function ModelsView({
           accept=".uor-lut"
           className="hidden"
           onChange={handleUorLutFileChange}
+        />
+        <input
+          ref={uorTokInputRef}
+          type="file"
+          data-testid="uor-tok-file-input"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={handleUorTokenizerFileChange}
         />
 
         {/* Header */}
@@ -941,10 +991,10 @@ export function ModelsView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-white">
-                  Native Hopf S³ + Spherical Harmonics · Gate 1 Trainer &amp; Local CPU Verifier (Zero WebGPU)
+                  Native Hopf S³ + Spherical Harmonics · Gate 2A Trainer &amp; Local CPU Runner (Zero WebGPU)
                 </h3>
                 <p className="mt-0.5 text-xs text-[#8B92A0]">
-                  Pure Rust + CUDA SM_89 Gate 1 v12 (UORL v4) bundle for both 256k &amp; 1.5m tiers on wick, plus local browser CPU verification for trained UORL v2/v3/v4 .uor-lut weights.
+                  Pure Rust + CUDA SM_89 Gate 2A (v13, UORL v4) bundle with hoisted bit-exact CPU serve, best-val checkpointing, 12k-step 1.5m scaling, and local browser CPU prompt verification.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -968,7 +1018,7 @@ export function ModelsView({
                   ) : (
                     <Copy className="h-3.5 w-3.5 text-[#8B92A0]" />
                   )}
-                  <span>{copiedClaudePrompt ? 'Copied Gate 1 Prompt' : 'Copy Claude Gate 1 Prompt'}</span>
+                  <span>{copiedClaudePrompt ? 'Copied Gate 2A Prompt' : 'Copy Claude Gate 2A Prompt'}</span>
                 </button>
                 <button
                   type="button"
@@ -1029,6 +1079,73 @@ export function ModelsView({
                 <div className="mt-0.5 font-mono text-[11px] text-[#64748B]">
                   {uorlReport.header.numBlocks} blocks · d={uorlReport.header.dModel} · inter={uorlReport.header.expertInter} · {uorlReport.header.numExperts} H4 experts (top-{uorlReport.header.topK}) · vocab={uorlReport.header.vocabSize}
                 </div>
+
+                {uorlModel && (
+                  <div className="mt-3 border-t border-[#1D2434] pt-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label htmlFor="uorl-prompt-input" className="sr-only">
+                        Local UORL prompt
+                      </label>
+                      <input
+                        id="uorl-prompt-input"
+                        type="text"
+                        value={uorlPrompt}
+                        onChange={(e) => setUorlPrompt(e.target.value)}
+                        placeholder="Prompt text for local browser CPU decode..."
+                        className="min-w-[200px] flex-1 rounded-md border border-[#252D3F] bg-[#121621] px-2.5 py-1.5 text-xs text-white placeholder-[#64748B] focus:border-[#4F8BFF] focus:outline-none"
+                      />
+                      <label htmlFor="uorl-rep-penalty" className="sr-only">
+                        Repetition penalty
+                      </label>
+                      <select
+                        id="uorl-rep-penalty"
+                        value={uorlRepPenalty}
+                        onChange={(e) => setUorlRepPenalty(Number(e.target.value))}
+                        className="rounded-md border border-[#252D3F] bg-[#121621] px-2 py-1.5 font-mono text-xs text-[#D8DFEC] focus:border-[#4F8BFF] focus:outline-none"
+                      >
+                        <option value={0}>Rep-Pen: Off</option>
+                        <option value={24}>Rep-Pen: 24</option>
+                        <option value={48}>Rep-Pen: 48</option>
+                        <option value={72}>Rep-Pen: 72</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => uorTokInputRef.current?.click()}
+                        className="flex items-center gap-1.5 rounded-md border border-[#2B354A] bg-[#161B26] px-2.5 py-1.5 text-xs font-medium text-[#A2AAB9] transition-colors hover:border-[#4F8BFF] hover:text-white whitespace-nowrap"
+                      >
+                        <Upload className="h-3 w-3 text-[#7AA8FF]" />
+                        <span>{uorlTokenizerName ? uorlTokenizerName : 'Load tokenizer.json'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleRunUorlLocalGenerate}
+                        data-testid="run-uor-lut-local-gen"
+                        className="flex items-center gap-1.5 rounded-md bg-[#4F8BFF] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] whitespace-nowrap"
+                      >
+                        <Play className="h-3 w-3" />
+                        <span>Generate (48 tok)</span>
+                      </button>
+                    </div>
+                    {uorlGenResult && (
+                      <div
+                        data-testid="uor-lut-gen-output"
+                        className="mt-2.5 rounded border border-[#1E2738] bg-[#0A0D13] p-2.5"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-[#7A8499]">
+                          <span>
+                            {uorlTokenizer ? 'Decoded UTF-8 Output' : 'Token IDs (load tokenizer.json for text)'}
+                          </span>
+                          <span className="tabular-nums text-[#4ADE80]">
+                            {uorlGenResult.tokensPerSec.toLocaleString()} tok/s · {uorlGenResult.elapsedMs} ms
+                          </span>
+                        </div>
+                        <div className="mt-1 whitespace-pre-wrap break-words font-mono text-xs text-[#E2E8F0]">
+                          {uorlGenResult.decodedText}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

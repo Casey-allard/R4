@@ -12,8 +12,11 @@ TOKENS_PATH="${TOKENS_PATH:-$DATA_DIR/slice256m/tokens.u16}"
 MASK_PATH="${MASK_PATH:-$DATA_DIR/slice256m/response_mask.u8}"
 TOKENIZER_PATH="${TOKENIZER_PATH:-$DATA_DIR/tokenizer.json}"
 
-STEPS_256K="${STEPS_256K:-3000}"
-STEPS_1_5M="${STEPS_1_5M:-2000}"
+STEPS_256K="${STEPS_256K:-2500}"
+STEPS_1_5M="${STEPS_1_5M:-12000}"
+EVAL_EVERY_256K="${EVAL_EVERY_256K:-625}"
+EVAL_EVERY_1_5M="${EVAL_EVERY_1_5M:-1500}"
+SKIP_256K="${SKIP_256K:-0}"
 BATCH_256K="${BATCH_256K:-32}"
 BATCH_1_5M="${BATCH_1_5M:-32}"
 SEQ_LEN="${SEQ_LEN:-256}"
@@ -100,26 +103,32 @@ rm -f "$OUT_DIR/diag-frozen-256k.uor-lut"
 echo "[OK] Both Diagnostic Controls PASSED (0-block readout & 6-block frozen residual highway both match Bigram!)!"
 
 echo ""
-echo "[4/7] FULL GATE 1 TRAINING — Tier 1: uor-hopf-256k ($STEPS_256K steps, batch=$BATCH_256K, seq=$SEQ_LEN)"
-"$TRAIN_BIN" --gate1 \
-  --tier 256k \
-  --tokens-path "$TOKENS_PATH" \
-  --mask-path "$MASK_PATH" \
-  --tokenizer "$TOKENIZER_PATH" \
-  --steps "$STEPS_256K" \
-  --batch "$BATCH_256K" \
-  --seq-len "$SEQ_LEN" \
-  --lr "$LR_256K" \
-  --out "$OUT_DIR/uor-hopf-256k-gate1.uor-lut"
+if [[ "$SKIP_256K" == "1" ]]; then
+  echo "[4/7] SKIPPING Tier 1 (uor-hopf-256k) because SKIP_256K=1"
+else
+  echo "[4/7] GATE 2A TRAINING — Tier 1: uor-hopf-256k ($STEPS_256K steps, eval_every=$EVAL_EVERY_256K, batch=$BATCH_256K, seq=$SEQ_LEN)"
+  "$TRAIN_BIN" --gate1 \
+    --tier 256k \
+    --tokens-path "$TOKENS_PATH" \
+    --mask-path "$MASK_PATH" \
+    --tokenizer "$TOKENIZER_PATH" \
+    --steps "$STEPS_256K" \
+    --eval-every "$EVAL_EVERY_256K" \
+    --batch "$BATCH_256K" \
+    --seq-len "$SEQ_LEN" \
+    --lr "$LR_256K" \
+    --out "$OUT_DIR/uor-hopf-256k-gate1.uor-lut"
+fi
 
 echo ""
-echo "[5/7] FULL GATE 1 TRAINING — Tier 2: uor-hopf-1.5m ($STEPS_1_5M steps, batch=$BATCH_1_5M, seq=$SEQ_LEN)"
+echo "[5/7] GATE 2A LONG SCALING RUN — Tier 2: uor-hopf-1.5m ($STEPS_1_5M steps, eval_every=$EVAL_EVERY_1_5M, batch=$BATCH_1_5M, seq=$SEQ_LEN)"
 "$TRAIN_BIN" --gate1 \
   --tier 1.5m \
   --tokens-path "$TOKENS_PATH" \
   --mask-path "$MASK_PATH" \
   --tokenizer "$TOKENIZER_PATH" \
   --steps "$STEPS_1_5M" \
+  --eval-every "$EVAL_EVERY_1_5M" \
   --batch "$BATCH_1_5M" \
   --seq-len "$SEQ_LEN" \
   --lr "$LR_1_5M" \
@@ -127,9 +136,11 @@ echo "[5/7] FULL GATE 1 TRAINING — Tier 2: uor-hopf-1.5m ($STEPS_1_5M steps, b
 
 echo ""
 echo "[6/7] TRAINED-MODEL CPU SERVE VERIFICATION (Zero GPU, Parity Checksum + Speed + L-009/L-010 Rung 1)"
-"$SERVE_BIN" --load-uorl "$OUT_DIR/uor-hopf-256k-gate1.uor-lut" --tokenizer "$TOKENIZER_PATH" --tokens 2048 --gen-tokens 48
-echo ""
-"$SERVE_BIN" --load-uorl "$OUT_DIR/uor-hopf-1.5m-gate1.uor-lut" --tokenizer "$TOKENIZER_PATH" --tokens 1024 --gen-tokens 48
+if [[ -f "$OUT_DIR/uor-hopf-256k-gate1.uor-lut" ]]; then
+  "$SERVE_BIN" --load-uorl "$OUT_DIR/uor-hopf-256k-gate1.uor-lut" --tokenizer "$TOKENIZER_PATH" --tokens 2048 --gen-tokens 64
+  echo ""
+fi
+"$SERVE_BIN" --load-uorl "$OUT_DIR/uor-hopf-1.5m-gate1.uor-lut" --tokenizer "$TOKENIZER_PATH" --tokens 1024 --gen-tokens 64
 
 echo ""
 echo "[7/7] ARTIFACT MANIFEST & SHA256SUMS"
@@ -138,6 +149,6 @@ sha256sum "$OUT_DIR"/*.uor-lut
 
 echo ""
 echo "========================================================================"
-echo "GATE 1 v12 (UORL v4) COMPLETE FOR BOTH uor-hopf-256k AND uor-hopf-1.5m!"
+echo "GATE 2A (v13, UORL v4) COMPLETE! (1-Pass Norm + Unrolled CPU Readout + Best-Val 12k-Step 1.5m)"
 echo "Copy $OUT_DIR/*.uor-lut back to your Apple M1 laptop to test local CPU & Studio serving."
 echo "========================================================================"

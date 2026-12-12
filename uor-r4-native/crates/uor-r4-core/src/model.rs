@@ -149,29 +149,29 @@ impl UorlV2Header {
     }
 }
 
-/// Pure-integer Centered Q8 RMSNorm (mean=0, rms=256) using a single integer reciprocal
+/// Pure-integer Centered Q8 RMSNorm (mean=0, rms=256) using a single algebraically bit-exact pass
+/// (`sum((x - mean)^2) = sum(x^2) - 2*mean*sum(x) + n*mean^2`) and a single integer reciprocal
 /// (bit-identical across Rust CPU, CUDA SM_89 GPU, and TypeScript UORL v4).
 #[inline(always)]
 pub fn rms_norm_q8(x: &[i32], out: &mut [i32]) {
     let n = x.len();
     let denom = n.max(1) as i64;
     let mut sum: i64 = 0;
+    let mut sum_x2: i64 = 0;
     for &v in x {
-        sum += v as i64;
+        let vi = v as i64;
+        sum += vi;
+        sum_x2 += vi * vi;
     }
     let mean = sum / denom;
-    let mut sum_sq: i64 = 0;
-    for &v in x {
-        let c = (v as i64) - mean;
-        sum_sq += c * c;
-    }
+    let sum_sq = sum_x2 - 2 * mean * sum + denom * mean * mean;
     let mean_sq = (sum_sq / denom) + 64;
     let rms = isqrt_u64(mean_sq as u64).max(1) as i64;
     let inv_rms_q24: i64 = (256i64 << 16) / rms;
-    for i in 0..n {
-        let c = (x[i] as i64) - mean;
+    for (src, dst) in x.iter().zip(out.iter_mut()) {
+        let c = (*src as i64) - mean;
         let scaled = (c * inv_rms_q24) >> 16;
-        out[i] = scaled.clamp(-2048, 2047) as i32;
+        *dst = scaled.clamp(-2048, 2047) as i32;
     }
 }
 
@@ -931,11 +931,7 @@ fn forward_backbone_exact(
     // 3. Final RMSNorm -> 3-Plane INT4 -> Readout Bottleneck (d -> ro_dim) -> RMSNorm -> 3-Plane INT4
     rms_norm_q8(&state.carrier, &mut state.normed);
     encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
-    for r in 0..ro_dim {
-        let raw = dot_bitplane_int4_row(&model.ro_proj, r, &state.act_pos, &state.act_neg);
-        state.ro_vec[r] =
-            (((raw as i64) * (model.ro_proj.row_scale_q15[r] as i64)) >> 8).clamp(-4096, 4096) as i32;
-    }
+    matvec_int4_q8_clamped(&model.ro_proj, &state.act_pos, &state.act_neg, &mut state.ro_vec[..ro_dim]);
     rms_norm_q8(&state.ro_vec, &mut state.ro_normed);
     encode_int4_bitplane(&state.ro_normed, &mut state.ro_pos, &mut state.ro_neg);
 
@@ -1019,7 +1015,42 @@ fn matvec_int4_relu_q6(
                 + (p3 & an23).count_ones() + (n3 & ap23).count_ones()) as i32;
             let raw = r0 + (r1 << 1) + (r2 << 2);
             *dst = if raw > 0 {
-                (((raw as i64) * (sc as i64)) >> 6).clamp(0, 4096) as i32
+                ((raw * (sc as i32)) >> 6).clamp(0, 4096)
+            } else {
+                0
+            };
+        }
+    } else if wpr == 8 {
+        let ap0 = &act_pos[0..8];
+        let ap1 = &act_pos[8..16];
+        let ap2 = &act_pos[16..24];
+        let an0 = &act_neg[0..8];
+        let an1 = &act_neg[8..16];
+        let an2 = &act_neg[16..24];
+        for (((pb, nb), &sc), dst) in mat
+            .pos_bits
+            .chunks_exact(8)
+            .zip(mat.neg_bits.chunks_exact(8))
+            .zip(mat.row_scale_q15.iter())
+            .zip(out.iter_mut())
+            .take(rows)
+        {
+            let mut r0 = 0i32;
+            let mut r1 = 0i32;
+            let mut r2 = 0i32;
+            for w in 0..8 {
+                let wp = pb[w];
+                let wn = nb[w];
+                r0 += ((wp & ap0[w]).count_ones() + (wn & an0[w]).count_ones()) as i32
+                    - ((wp & an0[w]).count_ones() + (wn & ap0[w]).count_ones()) as i32;
+                r1 += ((wp & ap1[w]).count_ones() + (wn & an1[w]).count_ones()) as i32
+                    - ((wp & an1[w]).count_ones() + (wn & ap1[w]).count_ones()) as i32;
+                r2 += ((wp & ap2[w]).count_ones() + (wn & an2[w]).count_ones()) as i32
+                    - ((wp & an2[w]).count_ones() + (wn & ap2[w]).count_ones()) as i32;
+            }
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            *dst = if raw > 0 {
+                ((raw * (sc as i32)) >> 6).clamp(0, 4096)
             } else {
                 0
             };
@@ -1032,6 +1063,99 @@ fn matvec_int4_relu_q6(
             } else {
                 0
             };
+        }
+    }
+}
+
+/// Register-hoisted, bounds-check-free bit-exact 3-plane INT4 projection (Q8 scale, clamped [-4096, 4096]).
+#[inline]
+fn matvec_int4_q8_clamped(
+    mat: &TernaryBitPlaneMatrix,
+    act_pos: &[u64],
+    act_neg: &[u64],
+    out: &mut [i32],
+) {
+    let wpr = mat.words_per_row;
+    let rows = mat.rows.min(out.len());
+    if wpr == 4 {
+        let (ap00, ap01, ap02, ap03) = (act_pos[0], act_pos[1], act_pos[2], act_pos[3]);
+        let (ap10, ap11, ap12, ap13) = (act_pos[4], act_pos[5], act_pos[6], act_pos[7]);
+        let (ap20, ap21, ap22, ap23) = (act_pos[8], act_pos[9], act_pos[10], act_pos[11]);
+        let (an00, an01, an02, an03) = (act_neg[0], act_neg[1], act_neg[2], act_neg[3]);
+        let (an10, an11, an12, an13) = (act_neg[4], act_neg[5], act_neg[6], act_neg[7]);
+        let (an20, an21, an22, an23) = (act_neg[8], act_neg[9], act_neg[10], act_neg[11]);
+        for (((pb, nb), &sc), dst) in mat
+            .pos_bits
+            .chunks_exact(4)
+            .zip(mat.neg_bits.chunks_exact(4))
+            .zip(mat.row_scale_q15.iter())
+            .zip(out.iter_mut())
+            .take(rows)
+        {
+            let (p0, p1, p2, p3) = (pb[0], pb[1], pb[2], pb[3]);
+            let (n0, n1, n2, n3) = (nb[0], nb[1], nb[2], nb[3]);
+            let r0 = ((p0 & ap00).count_ones() + (n0 & an00).count_ones()
+                + (p1 & ap01).count_ones() + (n1 & an01).count_ones()
+                + (p2 & ap02).count_ones() + (n2 & an02).count_ones()
+                + (p3 & ap03).count_ones() + (n3 & an03).count_ones()) as i32
+                - ((p0 & an00).count_ones() + (n0 & ap00).count_ones()
+                + (p1 & an01).count_ones() + (n1 & ap01).count_ones()
+                + (p2 & an02).count_ones() + (n2 & ap02).count_ones()
+                + (p3 & an03).count_ones() + (n3 & ap03).count_ones()) as i32;
+            let r1 = ((p0 & ap10).count_ones() + (n0 & an10).count_ones()
+                + (p1 & ap11).count_ones() + (n1 & an11).count_ones()
+                + (p2 & ap12).count_ones() + (n2 & an12).count_ones()
+                + (p3 & ap13).count_ones() + (n3 & an13).count_ones()) as i32
+                - ((p0 & an10).count_ones() + (n0 & ap10).count_ones()
+                + (p1 & an11).count_ones() + (n1 & ap11).count_ones()
+                + (p2 & an12).count_ones() + (n2 & ap12).count_ones()
+                + (p3 & an13).count_ones() + (n3 & ap13).count_ones()) as i32;
+            let r2 = ((p0 & ap20).count_ones() + (n0 & an20).count_ones()
+                + (p1 & ap21).count_ones() + (n1 & an21).count_ones()
+                + (p2 & ap22).count_ones() + (n2 & an22).count_ones()
+                + (p3 & ap23).count_ones() + (n3 & an23).count_ones()) as i32
+                - ((p0 & an20).count_ones() + (n0 & ap20).count_ones()
+                + (p1 & an21).count_ones() + (n1 & ap21).count_ones()
+                + (p2 & an22).count_ones() + (n2 & ap22).count_ones()
+                + (p3 & an23).count_ones() + (n3 & ap23).count_ones()) as i32;
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            *dst = ((raw * (sc as i32)) >> 8).clamp(-4096, 4096);
+        }
+    } else if wpr == 8 {
+        let ap0 = &act_pos[0..8];
+        let ap1 = &act_pos[8..16];
+        let ap2 = &act_pos[16..24];
+        let an0 = &act_neg[0..8];
+        let an1 = &act_neg[8..16];
+        let an2 = &act_neg[16..24];
+        for (((pb, nb), &sc), dst) in mat
+            .pos_bits
+            .chunks_exact(8)
+            .zip(mat.neg_bits.chunks_exact(8))
+            .zip(mat.row_scale_q15.iter())
+            .zip(out.iter_mut())
+            .take(rows)
+        {
+            let mut r0 = 0i32;
+            let mut r1 = 0i32;
+            let mut r2 = 0i32;
+            for w in 0..8 {
+                let wp = pb[w];
+                let wn = nb[w];
+                r0 += ((wp & ap0[w]).count_ones() + (wn & an0[w]).count_ones()) as i32
+                    - ((wp & an0[w]).count_ones() + (wn & ap0[w]).count_ones()) as i32;
+                r1 += ((wp & ap1[w]).count_ones() + (wn & an1[w]).count_ones()) as i32
+                    - ((wp & an1[w]).count_ones() + (wn & ap1[w]).count_ones()) as i32;
+                r2 += ((wp & ap2[w]).count_ones() + (wn & an2[w]).count_ones()) as i32
+                    - ((wp & an2[w]).count_ones() + (wn & ap2[w]).count_ones()) as i32;
+            }
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            *dst = ((raw * (sc as i32)) >> 8).clamp(-4096, 4096);
+        }
+    } else {
+        for r in 0..rows {
+            let raw = dot_bitplane_int4_row(mat, r, act_pos, act_neg);
+            out[r] = (((raw as i64) * (mat.row_scale_q15[r] as i64)) >> 8).clamp(-4096, 4096) as i32;
         }
     }
 }
@@ -1061,8 +1185,8 @@ fn matvec_uint4_accum(
             let r1 = (wp & a1).count_ones() as i32 - (wn & a1).count_ones() as i32;
             let r2 = (wp & a2).count_ones() as i32 - (wn & a2).count_ones() as i32;
             let raw = r0 + (r1 << 1) + (r2 << 2);
-            let scaled = ((raw as i64) * (sc as i64)) >> 8;
-            *dst += if w_q15 == 0 { scaled as i32 } else { ((scaled * w_q15) >> 15) as i32 };
+            let scaled = (raw * (sc as i32)) >> 8;
+            *dst += if w_q15 == 0 { scaled } else { (((scaled as i64) * w_q15) >> 15) as i32 };
         }
     } else if wpr == 2 {
         let (a00, a01) = (act_pos[0], act_pos[1]);
@@ -1085,8 +1209,32 @@ fn matvec_uint4_accum(
             let r2 = ((p0 & a20).count_ones() + (p1 & a21).count_ones()) as i32
                 - ((n0 & a20).count_ones() + (n1 & a21).count_ones()) as i32;
             let raw = r0 + (r1 << 1) + (r2 << 2);
-            let scaled = ((raw as i64) * (sc as i64)) >> 8;
-            *dst += if w_q15 == 0 { scaled as i32 } else { ((scaled * w_q15) >> 15) as i32 };
+            let scaled = (raw * (sc as i32)) >> 8;
+            *dst += if w_q15 == 0 { scaled } else { (((scaled as i64) * w_q15) >> 15) as i32 };
+        }
+    } else if wpr == 3 {
+        let (a00, a01, a02) = (act_pos[0], act_pos[1], act_pos[2]);
+        let (a10, a11, a12) = (act_pos[3], act_pos[4], act_pos[5]);
+        let (a20, a21, a22) = (act_pos[6], act_pos[7], act_pos[8]);
+        for (((pb, nb), &sc), dst) in mat
+            .pos_bits
+            .chunks_exact(3)
+            .zip(mat.neg_bits.chunks_exact(3))
+            .zip(mat.row_scale_q15.iter())
+            .zip(out.iter_mut())
+            .take(rows)
+        {
+            let (p0, p1, p2) = (pb[0], pb[1], pb[2]);
+            let (n0, n1, n2) = (nb[0], nb[1], nb[2]);
+            let r0 = ((p0 & a00).count_ones() + (p1 & a01).count_ones() + (p2 & a02).count_ones()) as i32
+                - ((n0 & a00).count_ones() + (n1 & a01).count_ones() + (n2 & a02).count_ones()) as i32;
+            let r1 = ((p0 & a10).count_ones() + (p1 & a11).count_ones() + (p2 & a12).count_ones()) as i32
+                - ((n0 & a10).count_ones() + (n1 & a11).count_ones() + (n2 & a12).count_ones()) as i32;
+            let r2 = ((p0 & a20).count_ones() + (p1 & a21).count_ones() + (p2 & a22).count_ones()) as i32
+                - ((n0 & a20).count_ones() + (n1 & a21).count_ones() + (n2 & a22).count_ones()) as i32;
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            let scaled = (raw * (sc as i32)) >> 8;
+            *dst += if w_q15 == 0 { scaled } else { (((scaled as i64) * w_q15) >> 15) as i32 };
         }
     } else {
         for i in 0..rows {
@@ -1097,7 +1245,7 @@ fn matvec_uint4_accum(
     }
 }
 
-/// Register-hoisted, bounds-check-free bit-exact argmax over all `vocab_size` 3-plane INT4 rows.
+/// 4-row unrolled, register-hoisted, bit-exact argmax over all `vocab_size` 3-plane INT4 rows.
 #[inline]
 fn argmax_vocab_rows_int4(
     mat: &TernaryBitPlaneMatrix,
@@ -1119,17 +1267,7 @@ fn argmax_vocab_rows_int4(
         let (an10, an11) = (ro_neg[2], ro_neg[3]);
         let (an20, an21) = (ro_neg[4], ro_neg[5]);
 
-        for (row, (((pb, nb), &sc), &bias)) in mat
-            .pos_bits
-            .chunks_exact(2)
-            .zip(mat.neg_bits.chunks_exact(2))
-            .zip(mat.row_scale_q15.iter())
-            .zip(bias_q8.iter())
-            .take(vocab)
-            .enumerate()
-        {
-            let (p0, p1) = (pb[0], pb[1]);
-            let (n0, n1) = (nb[0], nb[1]);
+        let score_w2 = |p0: u64, p1: u64, n0: u64, n1: u64, sc: i16, bias: i16| -> i32 {
             let r0 = ((p0 & ap00).count_ones() + (n0 & an00).count_ones()
                 + (p1 & ap01).count_ones() + (n1 & an01).count_ones()) as i32
                 - ((p0 & an00).count_ones() + (n0 & ap00).count_ones()
@@ -1142,12 +1280,41 @@ fn argmax_vocab_rows_int4(
                 + (p1 & ap21).count_ones() + (n1 & an21).count_ones()) as i32
                 - ((p0 & an20).count_ones() + (n0 & ap20).count_ones()
                 + (p1 & an21).count_ones() + (n1 & ap21).count_ones()) as i32;
-            let raw = r0 + (r1 << 1) + (r2 << 2);
-            let logit = (((raw as i64) * (sc as i64)) >> 8) as i32 + (bias as i32);
-            if logit > best_logit {
-                best_logit = logit;
+            (((r0 + (r1 << 1) + (r2 << 2)) * (sc as i32)) >> 8) + (bias as i32)
+        };
+
+        let pb_all = &mat.pos_bits[..vocab * 2];
+        let nb_all = &mat.neg_bits[..vocab * 2];
+        let sc_all = &mat.row_scale_q15[..vocab];
+        let bi_all = &bias_q8[..vocab];
+        let n4 = vocab & !3;
+        let mut row = 0usize;
+        while row < n4 {
+            let o = row * 2;
+            let l0 = score_w2(pb_all[o], pb_all[o + 1], nb_all[o], nb_all[o + 1], sc_all[row], bi_all[row]);
+            let l1 = score_w2(pb_all[o + 2], pb_all[o + 3], nb_all[o + 2], nb_all[o + 3], sc_all[row + 1], bi_all[row + 1]);
+            let l2 = score_w2(pb_all[o + 4], pb_all[o + 5], nb_all[o + 4], nb_all[o + 5], sc_all[row + 2], bi_all[row + 2]);
+            let l3 = score_w2(pb_all[o + 6], pb_all[o + 7], nb_all[o + 6], nb_all[o + 7], sc_all[row + 3], bi_all[row + 3]);
+
+            let (mut m01, mut i01) = (l0, row);
+            if l1 > m01 { m01 = l1; i01 = row + 1; }
+            let (mut m23, mut i23) = (l2, row + 2);
+            if l3 > m23 { m23 = l3; i23 = row + 3; }
+            let (m, idx) = if m23 > m01 { (m23, i23) } else { (m01, i01) };
+            if m > best_logit {
+                best_logit = m;
+                best_tok = idx;
+            }
+            row += 4;
+        }
+        while row < vocab {
+            let o = row * 2;
+            let lg = score_w2(pb_all[o], pb_all[o + 1], nb_all[o], nb_all[o + 1], sc_all[row], bi_all[row]);
+            if lg > best_logit {
+                best_logit = lg;
                 best_tok = row;
             }
+            row += 1;
         }
     } else if wpr == 3 {
         let (ap00, ap01, ap02) = (ro_pos[0], ro_pos[1], ro_pos[2]);
@@ -1157,17 +1324,7 @@ fn argmax_vocab_rows_int4(
         let (an10, an11, an12) = (ro_neg[3], ro_neg[4], ro_neg[5]);
         let (an20, an21, an22) = (ro_neg[6], ro_neg[7], ro_neg[8]);
 
-        for (row, (((pb, nb), &sc), &bias)) in mat
-            .pos_bits
-            .chunks_exact(3)
-            .zip(mat.neg_bits.chunks_exact(3))
-            .zip(mat.row_scale_q15.iter())
-            .zip(bias_q8.iter())
-            .take(vocab)
-            .enumerate()
-        {
-            let (p0, p1, p2) = (pb[0], pb[1], pb[2]);
-            let (n0, n1, n2) = (nb[0], nb[1], nb[2]);
+        let score_w3 = |p0: u64, p1: u64, p2: u64, n0: u64, n1: u64, n2: u64, sc: i16, bias: i16| -> i32 {
             let r0 = ((p0 & ap00).count_ones() + (n0 & an00).count_ones()
                 + (p1 & ap01).count_ones() + (n1 & an01).count_ones()
                 + (p2 & ap02).count_ones() + (n2 & an02).count_ones()) as i32
@@ -1186,12 +1343,41 @@ fn argmax_vocab_rows_int4(
                 - ((p0 & an20).count_ones() + (n0 & ap20).count_ones()
                 + (p1 & an21).count_ones() + (n1 & ap21).count_ones()
                 + (p2 & an22).count_ones() + (n2 & ap22).count_ones()) as i32;
-            let raw = r0 + (r1 << 1) + (r2 << 2);
-            let logit = (((raw as i64) * (sc as i64)) >> 8) as i32 + (bias as i32);
-            if logit > best_logit {
-                best_logit = logit;
+            (((r0 + (r1 << 1) + (r2 << 2)) * (sc as i32)) >> 8) + (bias as i32)
+        };
+
+        let pb_all = &mat.pos_bits[..vocab * 3];
+        let nb_all = &mat.neg_bits[..vocab * 3];
+        let sc_all = &mat.row_scale_q15[..vocab];
+        let bi_all = &bias_q8[..vocab];
+        let n4 = vocab & !3;
+        let mut row = 0usize;
+        while row < n4 {
+            let o = row * 3;
+            let l0 = score_w3(pb_all[o], pb_all[o + 1], pb_all[o + 2], nb_all[o], nb_all[o + 1], nb_all[o + 2], sc_all[row], bi_all[row]);
+            let l1 = score_w3(pb_all[o + 3], pb_all[o + 4], pb_all[o + 5], nb_all[o + 3], nb_all[o + 4], nb_all[o + 5], sc_all[row + 1], bi_all[row + 1]);
+            let l2 = score_w3(pb_all[o + 6], pb_all[o + 7], pb_all[o + 8], nb_all[o + 6], nb_all[o + 7], nb_all[o + 8], sc_all[row + 2], bi_all[row + 2]);
+            let l3 = score_w3(pb_all[o + 9], pb_all[o + 10], pb_all[o + 11], nb_all[o + 9], nb_all[o + 10], nb_all[o + 11], sc_all[row + 3], bi_all[row + 3]);
+
+            let (mut m01, mut i01) = (l0, row);
+            if l1 > m01 { m01 = l1; i01 = row + 1; }
+            let (mut m23, mut i23) = (l2, row + 2);
+            if l3 > m23 { m23 = l3; i23 = row + 3; }
+            let (m, idx) = if m23 > m01 { (m23, i23) } else { (m01, i01) };
+            if m > best_logit {
+                best_logit = m;
+                best_tok = idx;
+            }
+            row += 4;
+        }
+        while row < vocab {
+            let o = row * 3;
+            let lg = score_w3(pb_all[o], pb_all[o + 1], pb_all[o + 2], nb_all[o], nb_all[o + 1], nb_all[o + 2], sc_all[row], bi_all[row]);
+            if lg > best_logit {
+                best_logit = lg;
                 best_tok = row;
             }
+            row += 1;
         }
     } else {
         for row in 0..vocab {
@@ -1932,6 +2118,55 @@ mod tests {
             (240.0..=272.0).contains(&rms),
             "Centered RMSNorm output RMS out of target ~256 range: rms={rms:.2}"
         );
+    }
+
+    #[test]
+    fn single_pass_centered_rms_norm_matches_two_pass_bit_exact() {
+        for &(dc, amp, len) in &[(-11_147i32, 160i32, 256usize), (9_999, 512, 512), (0, 32767, 192), (-32767, 0, 128)] {
+            let mut x = vec![0i32; len];
+            for i in 0..len {
+                let ac = if (i % 3) == 0 { amp } else if (i % 3) == 1 { -amp } else { amp / 2 };
+                x[i] = dc.saturating_add(ac).clamp(-32767, 32767);
+            }
+            let mut fast = vec![0i32; len];
+            rms_norm_q8(&x, &mut fast);
+
+            // Reference two-pass Centered-RMSNorm
+            let denom = len as i64;
+            let mean = x.iter().map(|&v| v as i64).sum::<i64>() / denom;
+            let sum_sq: i64 = x.iter().map(|&v| { let c = (v as i64) - mean; c * c }).sum();
+            let rms = isqrt_u64(((sum_sq / denom) + 64) as u64).max(1) as i64;
+            let inv_rms = (256i64 << 16) / rms;
+            let mut ref_out = vec![0i32; len];
+            for i in 0..len {
+                ref_out[i] = ((((x[i] as i64) - mean) * inv_rms) >> 16).clamp(-2048, 2047) as i32;
+            }
+            assert_eq!(fast, ref_out, "1-pass rms_norm_q8 diverged from 2-pass reference for len={len}");
+        }
+    }
+
+    #[test]
+    fn unrolled_1_5m_wpr3_argmax_matches_scalar_reference_bit_exact() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 1;
+        cfg.vocab_size = 515; // non-multiple of 4 to test tail loop too!
+        let model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0013);
+        let mut st = UorlV2State::new(&model.header);
+        let (fast_tok, fast_logit, _) =
+            forward_step_exact(&model, &mut st, 19, SpeakerPhase::Assistant, false);
+        let mut ref_tok = 0usize;
+        let mut ref_logit = i32::MIN;
+        for row in 0..cfg.vocab_size {
+            let raw = dot_bitplane_int4_row(&model.vocab_rows, row, &st.ro_pos, &st.ro_neg);
+            let lg = (((raw as i64) * (model.vocab_rows.row_scale_q15[row] as i64)) >> 8) as i32
+                + (model.vocab_bias_q8[row] as i32);
+            if lg > ref_logit {
+                ref_logit = lg;
+                ref_tok = row;
+            }
+        }
+        assert_eq!(fast_tok, ref_tok as u32);
+        assert_eq!(fast_logit, ref_logit);
     }
 }
 

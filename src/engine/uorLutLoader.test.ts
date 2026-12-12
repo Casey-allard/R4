@@ -11,7 +11,11 @@ import {
   UORL_V3_VERSION,
   UORL_V4_VERSION,
   UorlV2RuntimeState,
+  decodeIdsHfBpe,
+  encodeTextGreedyHfBpe,
   forwardStepExactUorlV2,
+  generateWithUorlV2Model,
+  parseHfTokenizerJson,
   parseUorlV2Header,
   parseUorlV2Model,
   verifyLoadedUorlV2Model,
@@ -306,4 +310,28 @@ test('UORL v4 Centered-RMSNorm eliminates large DC offset without starving INT4 
   assert.ok(Math.abs(mean) < 2.0, `Expected near-zero normed mean, got ${mean.toFixed(2)}`);
   assert.ok(rms >= 240 && rms <= 272, `Expected normed RMS near 256, got ${rms.toFixed(2)}`);
 });
+
+test('UORL v4 rep-penalty sampler breaks greedy token loops and HF BPE codec round-trips UTF-8 text', () => {
+  const bytes = buildMinimalSyntheticUorlBytes(UORL_V4_VERSION, 0n, 1);
+  const model = parseUorlV2Model(bytes);
+  // Bias token 7 strongly so greedy would repeat it, while rep-penalty forces diversity
+  model.vocabBiasQ8[7] = 120;
+  const greedyRes = generateWithUorlV2Model(model, [1, 2], 12, 0);
+  const repRes = generateWithUorlV2Model(model, [1, 2], 12, 64);
+  assert.equal(repRes.tokenIds.length, 12);
+  const uniqueRep = new Set(repRes.tokenIds).size;
+  const uniqueGreedy = new Set(greedyRes.tokenIds).size;
+  assert.ok(
+    uniqueRep >= uniqueGreedy && uniqueRep >= 2,
+    `Expected rep-penalty to diversify tokens (rep=${uniqueRep}, greedy=${uniqueGreedy})`
+  );
+
+  const tokJson = JSON.stringify({
+    model: { vocab: { H: 1, e: 2, l: 3, o: 4, Ġ: 5, w: 6, r: 7, d: 8, Hello: 9 } },
+  });
+  const tok = parseHfTokenizerJson(tokJson);
+  const ids = encodeTextGreedyHfBpe(tok, 'Hello world');
+  assert.equal(decodeIdsHfBpe(tok, ids), 'Hello world');
+});
+
 

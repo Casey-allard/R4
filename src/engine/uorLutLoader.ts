@@ -1005,3 +1005,203 @@ export function verifyLoadedUorlV2Model(
     sampleTokenIds: sampleTokenIds.slice(0, 12),
   };
 }
+
+/**
+ * Pure-integer UORL v4 step with frequency repetition penalty (bit-exact with Rust
+ * `forward_step_with_rep_penalty` so Studio's browser CPU runner produces clean non-looping text!).
+ */
+export function forwardStepWithRepPenaltyUorlV2(
+  model: UorlV2Model,
+  state: UorlV2RuntimeState,
+  tokenId: number,
+  speakerIsAssistant: boolean,
+  recentTokens: number[],
+  penaltyQ8 = 48
+): number {
+  const { version, vocabSize: vocab } = model.header;
+  // Run exact backbone + readout preparation by calling forwardStepExactUorlV2 when no penalty or legacy
+  const greedyPred = forwardStepExactUorlV2(model, state, tokenId, speakerIsAssistant);
+  if (version < UORL_V4_VERSION || penaltyQ8 <= 0 || recentTokens.length === 0) {
+    return greedyPred;
+  }
+
+  // state.roPos / state.roNeg already hold the exact post-backbone INT4 readout planes!
+  const occMap = new Map<number, number>();
+  for (let i = 0; i < recentTokens.length; i++) {
+    const t = recentTokens[i];
+    occMap.set(t, (occMap.get(t) ?? 0) + 1);
+  }
+
+  let bestTok = 0;
+  let bestLogit = -2147483648;
+  for (let row = 0; row < vocab; row++) {
+    const raw = dotBitPlaneInt4RowU32(model.vocabRows, row, state.roPos, state.roNeg);
+    let logit =
+      Number((BigInt(raw) * BigInt(model.vocabRows.rowScaleQ15[row])) >> 8n) +
+      model.vocabBiasQ8[row];
+    const occ = occMap.get(row) ?? 0;
+    if (occ > 0) {
+      logit -= occ * penaltyQ8;
+    }
+    if (logit > bestLogit) {
+      bestLogit = logit;
+      bestTok = row;
+    }
+  }
+  return bestTok;
+}
+
+export interface SimpleHfBpeTokenizer {
+  idToToken: string[];
+  tokenToId: Map<string, number>;
+  vocabSize: number;
+}
+
+function buildGpt2ByteMaps(): { byteToChar: string[]; charToByte: Map<string, number> } {
+  const bs: number[] = [];
+  for (let b = 33; b <= 126; b++) bs.push(b);
+  for (let b = 161; b <= 172; b++) bs.push(b);
+  for (let b = 174; b <= 255; b++) bs.push(b);
+  const cs = [...bs];
+  let n = 0;
+  for (let b = 0; b < 256; b++) {
+    if (!bs.includes(b)) {
+      bs.push(b);
+      cs.push(256 + n);
+      n++;
+    }
+  }
+  const byteToChar = new Array<string>(256).fill('');
+  const charToByte = new Map<string, number>();
+  for (let i = 0; i < bs.length; i++) {
+    const ch = String.fromCharCode(cs[i]);
+    byteToChar[bs[i]] = ch;
+    charToByte.set(ch, bs[i]);
+  }
+  return { byteToChar, charToByte };
+}
+
+const GPT2_BYTE_MAPS = buildGpt2ByteMaps();
+
+/** Parses a HuggingFace `tokenizer.json` (GPT-2 byte-level BPE) for local browser encode/decode. */
+export function parseHfTokenizerJson(jsonText: string, vocabLimit?: number): SimpleHfBpeTokenizer {
+  const parsed = JSON.parse(jsonText) as {
+    model?: { vocab?: Record<string, number> };
+    added_tokens?: Array<{ id?: number; content?: string }>;
+  };
+  const vocabObj = parsed?.model?.vocab ?? {};
+  let maxId = 0;
+  for (const id of Object.values(vocabObj)) {
+    if (typeof id === 'number' && id > maxId) maxId = id;
+  }
+  const size = vocabLimit ? Math.max(vocabLimit, maxId + 1) : maxId + 1;
+  const idToToken = new Array<string>(size).fill('');
+  const tokenToId = new Map<string, number>();
+  for (const [tok, id] of Object.entries(vocabObj)) {
+    if (id >= 0 && id < size) {
+      idToToken[id] = tok;
+      tokenToId.set(tok, id);
+    }
+  }
+  if (Array.isArray(parsed.added_tokens)) {
+    for (const at of parsed.added_tokens) {
+      if (typeof at.id === 'number' && typeof at.content === 'string' && at.id >= 0 && at.id < size) {
+        idToToken[at.id] = at.content;
+        tokenToId.set(at.content, at.id);
+      }
+    }
+  }
+  return { idToToken, tokenToId, vocabSize: size };
+}
+
+export function encodeTextGreedyHfBpe(tok: SimpleHfBpeTokenizer, text: string): number[] {
+  const utf8 = new TextEncoder().encode(text);
+  let mapped = '';
+  for (let i = 0; i < utf8.length; i++) {
+    mapped += GPT2_BYTE_MAPS.byteToChar[utf8[i]];
+  }
+  const ids: number[] = [];
+  let pos = 0;
+  while (pos < mapped.length) {
+    let matchedId: number | undefined;
+    let matchedLen = 0;
+    const maxTry = Math.min(24, mapped.length - pos);
+    for (let len = maxTry; len >= 1; len--) {
+      const sub = mapped.slice(pos, pos + len);
+      const id = tok.tokenToId.get(sub);
+      if (id !== undefined) {
+        matchedId = id;
+        matchedLen = len;
+        break;
+      }
+    }
+    if (matchedId !== undefined) {
+      ids.push(matchedId);
+      pos += matchedLen;
+    } else {
+      ids.push(0);
+      pos += 1;
+    }
+  }
+  return ids;
+}
+
+export function decodeIdsHfBpe(tok: SimpleHfBpeTokenizer, ids: number[]): string {
+  const bytes: number[] = [];
+  for (let i = 0; i < ids.length; i++) {
+    const piece = tok.idToToken[ids[i]] ?? '';
+    for (const ch of piece) {
+      const b = GPT2_BYTE_MAPS.charToByte.get(ch);
+      if (b !== undefined) {
+        bytes.push(b);
+      } else {
+        const enc = new TextEncoder().encode(ch);
+        for (let k = 0; k < enc.length; k++) bytes.push(enc[k]);
+      }
+    }
+  }
+  return new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(bytes));
+}
+
+export interface UorlLocalGenResult {
+  tokenIds: number[];
+  decodedText: string;
+  tokensPerSec: number;
+  elapsedMs: number;
+}
+
+export function generateWithUorlV2Model(
+  model: UorlV2Model,
+  promptTokenIds: number[],
+  maxNewTokens: number,
+  penaltyQ8 = 48,
+  tokenizer: SimpleHfBpeTokenizer | null = null
+): UorlLocalGenResult {
+  const state = new UorlV2RuntimeState(model.header);
+  const recent: number[] = [];
+  const seeds = promptTokenIds.length > 0 ? promptTokenIds : [1 % model.header.vocabSize];
+  let nextTok = seeds[0];
+  for (let i = 0; i < seeds.length; i++) {
+    nextTok = forwardStepExactUorlV2(model, state, seeds[i], false);
+    recent.push(seeds[i]);
+  }
+  const outIds: number[] = [];
+  const t0 = performance.now();
+  for (let i = 0; i < maxNewTokens; i++) {
+    outIds.push(nextTok);
+    recent.push(nextTok);
+    const win = recent.slice(Math.max(0, recent.length - 24));
+    nextTok = forwardStepWithRepPenaltyUorlV2(model, state, nextTok, true, win, penaltyQ8);
+  }
+  const elapsedMs = Math.max(0.1, performance.now() - t0);
+  const decodedText = tokenizer
+    ? decodeIdsHfBpe(tokenizer, outIds)
+    : outIds.join(' ');
+  return {
+    tokenIds: outIds,
+    decodedText,
+    tokensPerSec: Math.round((outIds.length * 1000) / elapsedMs),
+    elapsedMs: Number(elapsedMs.toFixed(1)),
+  };
+}
+
