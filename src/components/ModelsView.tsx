@@ -118,23 +118,21 @@ export function ModelsView({
   const [uorlError, setUorlError] = useState<string | null>(null);
 
   const claudeGate1Prompt = [
-    'Studio shipped Gate 1 v4 (UORL v3) fixing all 4 issues from Gate 1 v3:',
-    '1. Quality & Convergence: added an Always-On Shared 2-Bit Expert per block (dense cross-channel mixing every token), learned Q8 E8 cell & per-token readout biases, un-temperature-locked readout scale (1/16 vs 1/64), full Sparse-Safe AdamW + linear warmup + cosine LR decay (untouched experts/vocab never decay), and coalesced zero-atomic shared-expert backward.',
-    '2. Rung 1 Recall & U(1) Speaker Isolation (Now a HARD Fail Gate): upgraded Clifford store keys to full-width geometry-anchored SplitMix64 hashes across all carrier bit-plane words + S³ state + Cl(0,6) frame + token ID, and separated same-speaker collisions from cross-speaker U(1) leaks. Both `uor-r4-cuda-train` and `uor-r4-cpu-serve` now exit non-zero if recall < 100% or leaks > 0 at L = 64, 256, 1024, or 4096.',
-    '3. Rung 2 Statistical Baselines: trainer now fits Uniform, Laplace-smoothed Unigram, and Interpolated Bigram models on train tokens and evaluates them on the EXACT same 2M held-out val slice alongside the model.',
-    '4. Faster CPU Hot Path & Clean Decoding: single-reciprocal integer RMSNorm + unrolled bit-plane popcnt (bit-exact across GPU/x86/ARM/Browser) + GPT-2 byte-level BPE inverse decoder + both `[SAMPLE GREEDY]` and `[SAMPLE REP-PEN]` outputs.',
+    'Studio shipped Gate 1 v12 (UORL v4 — Centered-RMSNorm + Exact Norm-Backward Projection + Bounded Residual Scales) directly targeting the full-model carrier blowup exposed by v11’s `[XRAY]` (where both controls passed at `2.903` vs `2.905 BPB`, then full training blew up `carrier_rms` 180× to `26,638` with `carrier_mean = -11,147`):',
+    '- **1. Exact Centered-RMSNorm Backward Projection (`centered_rmsnorm_bwd_kernel`):** Applied through both `ro_vec` and final `carrier` (`d_x = ((g - mean(g)) - mean((g - mean(g)) * y) * y) * clamp(256 / rms, 0.25, 2.0)`). Mathematically zeros both DC gradient and radial carrier-inflation gradient entering the blocks and embeddings.',
+    '- **2. Exact Integer Centered-RMSNorm (`mean = 0, rms = 256`) + Clamped Residual Outputs (`[-512, 512]`):** Bit-exact across Rust CPU, CUDA SM_89 (`hopf_sh_seq_fwd_kernel`, `pack_rms_int4_kernel`), and TypeScript UORL v4 (`uorLutLoader.ts`). Subtracts integer mean before every conv, SH, expert, and readout INT4 quantizer, and clamps `conv_out`, `mix_out`, and `expert_out` to `[-512, 512]` per block so the residual highway can never drown `embed_q8`.',
+    '- **3. Bounded Down-Projection Scales + Gentler Block Schedule:** Added `max_row_scale` to `adamw_ste_commit_2bit_kernel` (`128` for `shared_down`/`experts_down`, `2048` for `ro_proj`/`vocab_rows`/`*_up`), tightened `w_conv`/`w_sh_out` ceiling to `±0.25` (`max_q10 = 256`), gentler block LR (`0.15×` with 200-step ramp), fixed `inv_exp_tok` to `sqrt(ne/2) / active_tokens`, tightened the first-eval health gate to `Unigram - 1.0` (`5.04 NLL / 3.49 BPB`), and fixed `uor-r4-cpu-serve` speed checksum to hash both `tok` and `logit` (plus 8th core unit test for Centered-RMSNorm DC removal).',
     '',
-    'Expected `uor-r4-native-gate1.tar.gz` sha256: `6ae9ab31d2b775e200fb95637336464a5bf4a3bd301b5c34006a020afbcbcb2f`',
+    'Expected `uor-r4-native-gate1.tar.gz` sha256: `a8be3c92a8f643b5c26e484f5a99e9863eb033633330b25d5030659036f599e7`',
     '',
-    'Please run Gate 1 v4 for BOTH tiers cleanly:',
-    '1. Verify the sha256 of `uor-r4-native-gate1.tar.gz` on this laptop matches `6ae9ab31…cb2f`, copy it to `wick:~/gate1-native-v4`, and extract it cleanly into a fresh directory (do not reuse `~/gate1-native-v3`).',
-    '2. Confirm the RTX 4090 is idle (`nvidia-smi`), then run `./run_gate1.sh 2>&1 | tee gate1-run.log` inside `~/gate1-native-v4/uor-r4-native`.',
-    '   - Step [2/6] runs the fast 20-step `--smoke-test` + full-model GPU==CPU parity check + HARD Rung 1 gate (64..4,096 tok) on BOTH tiers (`256k` and `1.5m`) first; it will abort immediately if anything fails before starting real training.',
-    '   - Steps [3/6]–[5/6] train `uor-hopf-256k` (3,000 steps) and `uor-hopf-1.5m` (2,000 steps, batch=32) back-to-back on `slice256m`, print exact Uniform/Unigram/Bigram baselines on the same 2M val slice, export UORL v3 `gate1-out/*.uor-lut`, verify GPU==CPU==disk parity + HARD Rung 1 gate, and run `uor-r4-cpu-serve --load-uorl` on both on wick.',
-    '3. Once `run_gate1.sh` exits 0, copy both `gate1-out/*.uor-lut` files AND `wick:/home/callard/work/claude/c443/data/tokenizer.json` back to this Apple M1 laptop, build `uor-r4-cpu-serve` on the M1 (`RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve`), and run:',
+    'Please run Gate 1 v12 for BOTH tiers cleanly:',
+    '1. Verify the sha256 of `uor-r4-native-gate1.tar.gz` on this laptop matches `a8be3c92…99e7`, extract it into a fresh `~/gate1-native-v12` on the M1, and run `cargo test --release -p uor-r4-core` (expect **8/8 pass**, including the new `centered_rms_norm_eliminates_dc_offset_and_normalizes_scale` test) + `RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve` on the M1 first.',
+    '2. Copy the tarball to `wick:~/gate1-native-v12`, verify the sha256 matches, extract cleanly into a fresh directory (do not reuse `~/gate1-native-v11`), confirm the RTX 4090 is idle (`nvidia-smi`), and run `./run_gate1.sh 2>&1 | tee gate1-run.log` inside `~/gate1-native-v12/uor-r4-native`.',
+    '   - Watch `[XRAY]` at step 750 (`256k`) and step 500 (`1.5m`): `carrier_rms` should stay bounded (`~150–1,200`, not `14,000+`), `carrier_mean` near `0`, `b5_avg_shared_dn_scale <= 128`, and full-model `est_BPB` should drop **below** the `2.90 BPB` frozen control toward and past Bigram (`2.769 BPB`)!',
+    '3. Once `run_gate1.sh` exits 0, copy both `gate1-out/*.uor-lut` files back to this Apple M1 laptop and run:',
     '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-256k-gate1.uor-lut --tokenizer tokenizer.json --tokens 2048`',
     '   - `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-1.5m-gate1.uor-lut --tokenizer tokenizer.json --tokens 1024`',
-    '4. Same strict rule: do NOT silently patch any Rust/CUDA files if a compile, parity, Rung 1 gate, NaN, or runtime error happens — stop immediately and send me the exact error / log tail for Studio. When it finishes, report: Rung 2 baselines (Uniform / Unigram / Bigram NLL & BPB) vs step-0 and final held-out val NLL/BPT/est_BPB, E8 Top-2 cell hit %, Serve Top-1 %, H4 alive experts/120, full-model GPU==wick CPU==M1 CPU parity checksums, Rung 1 recall & U1 isolation (64..4,096 tok), trained CPU tok/s on both machines, file sizes, and both `[SAMPLE GREEDY]` and `[SAMPLE REP-PEN]` decoded text.',
+    '4. Same strict rule: do NOT silently patch any Rust/CUDA files if a compile, unit test, parity, `--diag-bigram`, `--freeze-blocks`, early-stop health gate, Rung 1 gate, NaN, or runtime error happens — stop immediately and send me the exact error / `[XRAY]` / log tail for Studio. When it finishes, report: 8/8 unit test status, both step `[3/7]` controls (`--diag-bigram` & `--freeze-blocks`), 256k & 1.5m validation + `[XRAY]` curves (step 0 / mid / final NLL, BPT, est_BPB vs Unigram 4.184 & Bigram 2.769, Serve_Top1), H4 alive experts/120, 3-way GPU==wick CPU==M1 CPU parity checksums, Rung 1 `OFF -> ON` recall & leaks, trained CPU tok/s on wick & M1 (with distinct tok+logit speed checksums), file sizes, and both `[SAMPLE GREEDY]` and `[SAMPLE REP-PEN]` decoded text.',
   ].join('\n');
 
   const handleCopyClaudePrompt = async () => {
@@ -946,7 +944,7 @@ export function ModelsView({
                   Native Hopf S³ + Spherical Harmonics · Gate 1 Trainer &amp; Local CPU Verifier (Zero WebGPU)
                 </h3>
                 <p className="mt-0.5 text-xs text-[#8B92A0]">
-                  Pure Rust + CUDA SM_89 Gate 1 v4 bundle for both 256k &amp; 1.5m tiers on wick, plus local browser CPU verification for trained UORL v2/v3 .uor-lut weights.
+                  Pure Rust + CUDA SM_89 Gate 1 v12 (UORL v4) bundle for both 256k &amp; 1.5m tiers on wick, plus local browser CPU verification for trained UORL v2/v3/v4 .uor-lut weights.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">

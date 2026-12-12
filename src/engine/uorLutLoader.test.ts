@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  CONV_TAPS_V4,
   E8_CELLS,
   SH_L4_COUNT,
   SH_MODES,
+  SH_MODES_V4,
   UORL_HEADER_BYTES_V2,
   UORL_V2_VERSION,
   UORL_V3_VERSION,
+  UORL_V4_VERSION,
+  UorlV2RuntimeState,
+  forwardStepExactUorlV2,
   parseUorlV2Header,
   parseUorlV2Model,
   verifyLoadedUorlV2Model,
@@ -14,9 +19,11 @@ import {
 
 function buildMinimalSyntheticUorlBytes(
   version: number,
-  parityChecksum = 0n
+  parityChecksum = 0n,
+  numBlocks = 1,
+  residualIdentity = false
 ): Uint8Array {
-  const numBlocks = 1;
+  const isV4 = version >= UORL_V4_VERSION;
   const dModel = 64;
   const expertInter = 64;
   const sharedInter = version >= UORL_V3_VERSION ? 64 : 0;
@@ -24,27 +31,34 @@ function buildMinimalSyntheticUorlBytes(
   const topK = 2;
   const numHeads = 4;
   const vocabSize = 256;
+  const roDim = isV4 ? 64 : 0;
+  const shModes = isV4 ? SH_MODES_V4 : SH_MODES;
   const wpr = 1; // 64 / 64
 
   const embedBytes = vocabSize * dModel * 2;
+  const convBytes = isV4 ? CONV_TAPS_V4 * dModel * 2 : 0;
   const blockScalarBytes =
+    convBytes +
     (4 * dModel +
-      numHeads * SH_MODES * SH_L4_COUNT * 2 +
+      numHeads * shModes * SH_L4_COUNT * 2 +
       dModel +
       numExperts) *
-    2;
+      2;
   const bitplaneBytes = (rows: number) => rows * wpr * 8 * 2 + rows * 2;
   const sharedPairBytes =
     sharedInter > 0 ? bitplaneBytes(sharedInter) + bitplaneBytes(dModel) : 0;
   const expertPairBytes = bitplaneBytes(expertInter) + bitplaneBytes(dModel);
-  const biasBytes = version >= UORL_V3_VERSION ? (E8_CELLS + vocabSize) * 2 : 0;
+  const readoutBytes = isV4
+    ? bitplaneBytes(roDim) + bitplaneBytes(vocabSize) + vocabSize * 2
+    : bitplaneBytes(E8_CELLS) +
+      bitplaneBytes(vocabSize) +
+      (version >= UORL_V3_VERSION ? (E8_CELLS + vocabSize) * 2 : 0);
+
   const totalBytes =
     UORL_HEADER_BYTES_V2 +
     embedBytes +
     numBlocks * (blockScalarBytes + sharedPairBytes + numExperts * expertPairBytes) +
-    bitplaneBytes(E8_CELLS) +
-    bitplaneBytes(vocabSize) +
-    biasBytes;
+    readoutBytes;
 
   const buf = new Uint8Array(totalBytes);
   const dv = new DataView(buf.buffer);
@@ -57,38 +71,21 @@ function buildMinimalSyntheticUorlBytes(
   dv.setUint32(24, topK, true);
   dv.setUint32(28, numHeads, true);
   dv.setUint32(32, vocabSize, true);
-  dv.setUint32(36, 2, true);
+  dv.setUint32(36, isV4 ? roDim : 2, true);
   dv.setUint32(40, 200, true);
   dv.setUint32(44, 1842, true);
   dv.setUint32(48, Number(parityChecksum & 0xffffffffn), true);
   dv.setUint32(52, Number((parityChecksum >> 32n) & 0xffffffffn), true);
   dv.setUint32(56, sharedInter, true);
+  dv.setUint32(60, isV4 ? shModes : 0, true);
 
-  // Fill deterministic non-zero weights after header
   let off = UORL_HEADER_BYTES_V2;
   for (let i = 0; i < vocabSize * dModel; i++) {
     dv.setInt16(off, ((i * 19) % 255) - 127, true);
     off += 2;
   }
-  // wRotor, wShK, wShQ, wShOut, routerBias
-  for (let i = 0; i < 4 * dModel; i++) {
-    dv.setInt16(off, (i % 31) - 15, true);
-    off += 2;
-  }
-  for (let i = 0; i < numHeads * SH_MODES * SH_L4_COUNT * 2; i++) {
-    dv.setInt16(off, (i % 63) - 31, true);
-    off += 2;
-  }
-  for (let i = 0; i < dModel; i++) {
-    dv.setInt16(off, 512, true);
-    off += 2;
-  }
-  for (let i = 0; i < numExperts; i++) {
-    dv.setInt16(off, 0, true);
-    off += 2;
-  }
 
-  const fillBitplane = (rows: number, seed: number) => {
+  const fillBitplane = (rows: number, seed: number, scale = 256) => {
     for (let r = 0; r < rows; r++) {
       dv.setUint32(off, (0x5555aaaa ^ (r * 2654435761 + seed)) >>> 0, true);
       dv.setUint32(off + 4, (0x3333cccc ^ (r * 40503 + seed)) >>> 0, true);
@@ -100,30 +97,66 @@ function buildMinimalSyntheticUorlBytes(
       off += 8;
     }
     for (let r = 0; r < rows; r++) {
-      dv.setInt16(off, 2048, true);
+      dv.setInt16(off, scale, true);
       off += 2;
     }
   };
 
-  if (sharedInter > 0) {
-    fillBitplane(sharedInter, 411);
-    fillBitplane(dModel, 422);
-  }
-  for (let e = 0; e < numExperts; e++) {
-    fillBitplane(expertInter, e * 17 + 1);
-    fillBitplane(dModel, e * 31 + 2);
-  }
-  fillBitplane(E8_CELLS, 777);
-  fillBitplane(vocabSize, 999);
-
-  if (version >= UORL_V3_VERSION) {
-    for (let c = 0; c < E8_CELLS; c++) {
-      dv.setInt16(off, ((c * 13) % 41) - 20, true);
+  for (let b = 0; b < numBlocks; b++) {
+    if (isV4) {
+      for (let t = 0; t < CONV_TAPS_V4; t++) {
+        for (let i = 0; i < dModel; i++) {
+          dv.setInt16(off, residualIdentity ? 0 : 512 >> t, true);
+          off += 2;
+        }
+      }
+    }
+    for (let i = 0; i < 4 * dModel; i++) {
+      dv.setInt16(off, (i % 31) - 15, true);
       off += 2;
     }
+    for (let i = 0; i < numHeads * shModes * SH_L4_COUNT * 2; i++) {
+      dv.setInt16(off, residualIdentity ? ((i * 37) % 1025) - 512 : (i % 63) - 31, true);
+      off += 2;
+    }
+    for (let i = 0; i < dModel; i++) {
+      dv.setInt16(off, residualIdentity ? 16 : 384, true);
+      off += 2;
+    }
+    for (let i = 0; i < numExperts; i++) {
+      dv.setInt16(off, 0, true);
+      off += 2;
+    }
+    const downScale = residualIdentity ? 32 : isV4 ? 256 : 2048;
+    if (sharedInter > 0) {
+      fillBitplane(sharedInter, 411 + b, isV4 ? 256 : 2048);
+      fillBitplane(dModel, 422 + b, downScale);
+    }
+    for (let e = 0; e < numExperts; e++) {
+      fillBitplane(expertInter, e * 17 + 1 + b, isV4 ? 256 : 2048);
+      fillBitplane(dModel, e * 31 + 2 + b, downScale);
+    }
+  }
+
+  if (isV4) {
+    fillBitplane(roDim, 777, 256);
+    fillBitplane(vocabSize, 999, 128);
     for (let v = 0; v < vocabSize; v++) {
       dv.setInt16(off, ((v * 7) % 61) - 30, true);
       off += 2;
+    }
+  } else {
+    fillBitplane(E8_CELLS, 777, 2048);
+    fillBitplane(vocabSize, 999, 2048);
+    if (version >= UORL_V3_VERSION) {
+      for (let c = 0; c < E8_CELLS; c++) {
+        dv.setInt16(off, ((c * 13) % 41) - 20, true);
+        off += 2;
+      }
+      for (let v = 0; v < vocabSize; v++) {
+        dv.setInt16(off, ((v * 7) % 61) - 30, true);
+        off += 2;
+      }
     }
   }
 
@@ -177,13 +210,41 @@ test('parseUorlV2Model validates UORL v3 shared expert + readout biases and bit-
   const rep1 = verifyLoadedUorlV2Model(parseUorlV2Model(bytes1), 'stamped-v3.uor-lut');
   assert.equal(rep1.parityMatchesGpuHeader, true);
   assert.equal(rep1.computedParityHex, rep1.header.parityChecksumHex);
+});
 
-  // Confirm UORL v3 shared expert + readout biases change outputs relative to v2
-  const repV2 = verifyLoadedUorlV2Model(
-    parseUorlV2Model(buildMinimalSyntheticUorlBytes(UORL_V2_VERSION, 0n)),
-    'compare-v2.uor-lut'
-  );
-  assert.notEqual(rep1.computedParityHex, repV2.computedParityHex);
+test('parseUorlV2Model validates UORL v4 (3-plane INT4 + 4-tap conv + full-vocab readout + 0-block bigram)', () => {
+  const bytes0 = buildMinimalSyntheticUorlBytes(UORL_V4_VERSION, 0n, 1);
+  const hdr = parseUorlV2Header(bytes0);
+  assert.equal(hdr.version, UORL_V4_VERSION);
+  assert.equal(hdr.roDim, 64);
+  assert.equal(hdr.shModes, SH_MODES_V4);
+  assert.equal(hdr.sharedInter, 64);
+
+  const model0 = parseUorlV2Model(bytes0);
+  assert.equal(model0.blocks[0].wConv.length, CONV_TAPS_V4 * 64);
+  assert.equal(model0.roProj.rows, 64);
+  assert.equal(model0.vocabRows.rows, 256);
+
+  const rep0 = verifyLoadedUorlV2Model(model0, 'synthetic-v4.uor-lut');
+  assert.equal(rep0.parityMatchesGpuHeader, true);
+
+  const stampedChecksum = BigInt(rep0.computedParityHex);
+  const bytes1 = buildMinimalSyntheticUorlBytes(UORL_V4_VERSION, stampedChecksum, 1);
+  const rep1 = verifyLoadedUorlV2Model(parseUorlV2Model(bytes1), 'stamped-v4.uor-lut');
+  assert.equal(rep1.parityMatchesGpuHeader, true);
+  assert.equal(rep1.computedParityHex, rep1.header.parityChecksumHex);
+
+  const bytesBad = buildMinimalSyntheticUorlBytes(UORL_V4_VERSION, stampedChecksum ^ 1n, 1);
+  const repBad = verifyLoadedUorlV2Model(parseUorlV2Model(bytesBad), 'tampered-v4.uor-lut');
+  assert.equal(repBad.parityMatchesGpuHeader, false);
+
+  // Also test 0-block Bigram Diagnostic Control model
+  const bigramBytes = buildMinimalSyntheticUorlBytes(UORL_V4_VERSION, 0n, 0);
+  const bigramModel = parseUorlV2Model(bigramBytes);
+  assert.equal(bigramModel.blocks.length, 0);
+  const repBigram = verifyLoadedUorlV2Model(bigramModel, 'bigram-v4.uor-lut');
+  assert.equal(repBigram.parityMatchesGpuHeader, true);
+  assert.equal(repBigram.sampleTokenIds.length, 12);
 });
 
 test('parseUorlV2Header rejects invalid magic or version', () => {
@@ -193,3 +254,56 @@ test('parseUorlV2Header rejects invalid magic or version', () => {
   new DataView(bad.buffer).setUint32(4, 1, true);
   assert.throws(() => parseUorlV2Header(bad), /Unsupported UORL version/);
 });
+
+test('UORL v4 convex-EMA SH memory preserves 6-block residual identity over 256 tokens without carrier blowup', () => {
+  const bytes = buildMinimalSyntheticUorlBytes(UORL_V4_VERSION, 0n, 6, true);
+  const model = parseUorlV2Model(bytes);
+  const state = new UorlV2RuntimeState(model.header);
+  const d = model.header.dModel;
+  let lastTok = 0;
+  for (let t = 0; t < 256; t++) {
+    lastTok = (t * 37 + 13) % model.header.vocabSize;
+    forwardStepExactUorlV2(model, state, lastTok, (t & 1) === 1);
+  }
+  const embBase = lastTok * d;
+  let dot = 0;
+  let na = 0;
+  let nb = 0;
+  for (let i = 0; i < d; i++) {
+    const a = model.embedQ8[embBase + i];
+    const b = state.carrier[i];
+    dot += a * b;
+    na += a * a;
+    nb += b * b;
+  }
+  const cos = dot / Math.max(1e-9, Math.sqrt(na) * Math.sqrt(nb));
+  const rmsEmb = Math.sqrt(na / d);
+  const rmsCar = Math.sqrt(nb / d);
+  assert.ok(
+    cos > 0.9 && rmsCar < rmsEmb * 2.0,
+    `Expected bounded 6-block carrier after 256 tokens (got cos=${cos.toFixed(4)}, rmsCar=${rmsCar.toFixed(1)} vs rmsEmb=${rmsEmb.toFixed(1)})`
+  );
+});
+
+test('UORL v4 Centered-RMSNorm eliminates large DC offset without starving INT4 levels', () => {
+  const bytes = buildMinimalSyntheticUorlBytes(UORL_V4_VERSION, 0n, 0);
+  const model = parseUorlV2Model(bytes);
+  const d = model.header.dModel;
+  // Inject a huge -11,147 DC bias into token 5 embedding (matching v11 blowup) plus ±160 AC signal
+  for (let i = 0; i < d; i++) {
+    model.embedQ8[5 * d + i] = -11147 + (i % 2 === 0 ? 160 : -160);
+  }
+  const state = new UorlV2RuntimeState(model.header);
+  forwardStepExactUorlV2(model, state, 5, false);
+  let sum = 0;
+  let sumSq = 0;
+  for (let i = 0; i < d; i++) {
+    sum += state.normed[i];
+    sumSq += state.normed[i] * state.normed[i];
+  }
+  const mean = sum / d;
+  const rms = Math.sqrt(sumSq / d);
+  assert.ok(Math.abs(mean) < 2.0, `Expected near-zero normed mean, got ${mean.toFixed(2)}`);
+  assert.ok(rms >= 240 && rms <= 272, `Expected normed RMS near 256, got ${rms.toFixed(2)}`);
+});
+

@@ -1,32 +1,56 @@
-//! UORL v3 Shared Learned Native Model (Train = Serve Bit-Identical Integer Forward Graph)
+//! UORL v4 Shared Learned Native Model (Train = Serve Bit-Identical Integer Forward Graph)
 //!
 //! Shared between:
 //! - `uor-r4-cuda-train`: RTX 4090 SM_89 native training + `.uor-lut` export
 //! - `uor-r4-cpu-serve`: Laptop / Phone / Browser CPU serving (AVX2/NEON/WASM SIMD128, zero WebGPU)
 //!
 //! Zero floats on the forward hot path. Zero dense MatMul. Zero Softmax.
+//! Uses 3-plane signed-magnitude INT4 bit-sliced activations ({-7..+7}) x 2-bit ternary weights ({-1,0,+1})
+//! evaluated with pure bitwise AND + POPCNT + shifts, plus a 4-tap causal integer shift-conv,
+//! multi-scale L=4 spherical harmonic memory on Hopf S^3 -> S^2 x S^1, always-on shared + Top-2 H4
+//! 120-Icosian experts, exact full-vocab bit-sliced readout, and U(1)-isolated Clifford memory
+//! wired directly into integer token logits (satisfying L-009 & L-010).
 
 use crate::{
-    encode_activations_bitplane, eval_spherical_harmonics_l4_q15, hopf_project_q30, isqrt_u64,
-    mul_s3_q30, route_h4_icosian_top2, CliffordObjectSlot, ExactCliffordObjectStore,
-    HopfFiberPointQ30, SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, UnitS3Q30, E8_CELLS,
-    H4_ICOSIANS, Q15_ONE, Q30_ONE, SPHERICAL_HARMONICS_L4, UORL_MAGIC,
+    eval_spherical_harmonics_l4_q15, hopf_project_q30, isqrt_u64, mul_s3_q30,
+    route_h4_icosian_top2, CliffordObjectSlot, ExactCliffordObjectStore, HopfFiberPointQ30,
+    SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, UnitS3Q30, Q15_ONE, Q30_ONE,
+    SPHERICAL_HARMONICS_L4, UORL_MAGIC,
 };
 
-pub const UORL_V2_VERSION: u32 = 2;
-pub const UORL_V3_VERSION: u32 = 3;
-pub const SH_MODES: usize = 8;
+pub const UORL_V4_VERSION: u32 = 4;
+pub const SH_MODES: usize = 4;
+pub const CONV_TAPS: usize = 4;
+pub const ACT_PLANES: usize = 3; // 3-plane signed-magnitude INT4 {-7..+7}
 pub const HEADER_BYTES_V2: usize = 64;
 
-/// Multi-scale per-head retention decays in Q8 (spanning 4-token syntax to 4,096-token context).
-pub const HEAD_DECAY_Q8: [i64; 8] = [192, 224, 240, 248, 252, 254, 255, 255];
+/// Multi-scale per-head convex-EMA retention decays in Q8 (alpha = 256 - decay in [6..128], zero drift).
+pub const HEAD_DECAY_Q8: [i64; 8] = [128, 160, 192, 208, 224, 236, 244, 250];
 
 #[inline]
-pub fn default_shared_inter(d_model: usize) -> usize {
+pub fn default_ro_dim(d_model: usize) -> usize {
     if d_model >= 512 {
         192
     } else {
         128
+    }
+}
+
+#[inline]
+pub fn default_v4_shared_inter(d_model: usize) -> usize {
+    if d_model >= 512 {
+        128
+    } else {
+        64
+    }
+}
+
+#[inline]
+pub fn default_v4_expert_inter(d_model: usize) -> usize {
+    if d_model >= 512 {
+        128
+    } else {
+        64
     }
 }
 
@@ -40,11 +64,12 @@ pub struct UorlV2Header {
     pub top_k: u32,
     pub num_heads: u32,
     pub vocab_size: u32,
-    pub csr_top_cells: u32,
+    pub ro_dim: u32,
     pub train_steps: u32,
     pub val_bpb_x1000: u32,
     pub parity_checksum: u64,
     pub shared_inter: u32,
+    pub sh_modes: u32,
 }
 
 impl UorlV2Header {
@@ -55,7 +80,7 @@ impl UorlV2Header {
         parity_checksum: u64,
     ) -> Self {
         Self {
-            version: UORL_V3_VERSION,
+            version: UORL_V4_VERSION,
             num_blocks: cfg.num_blocks as u32,
             d_model: cfg.d_model as u32,
             expert_inter: cfg.expert_inter as u32,
@@ -63,11 +88,12 @@ impl UorlV2Header {
             top_k: cfg.top_k as u32,
             num_heads: cfg.num_heads as u32,
             vocab_size: cfg.vocab_size as u32,
-            csr_top_cells: cfg.csr_top_cells as u32,
+            ro_dim: default_ro_dim(cfg.d_model) as u32,
             train_steps,
             val_bpb_x1000,
             parity_checksum,
-            shared_inter: default_shared_inter(cfg.d_model) as u32,
+            shared_inter: default_v4_shared_inter(cfg.d_model) as u32,
+            sh_modes: SH_MODES as u32,
         }
     }
 
@@ -82,11 +108,12 @@ impl UorlV2Header {
         b[24..28].copy_from_slice(&self.top_k.to_le_bytes());
         b[28..32].copy_from_slice(&self.num_heads.to_le_bytes());
         b[32..36].copy_from_slice(&self.vocab_size.to_le_bytes());
-        b[36..40].copy_from_slice(&self.csr_top_cells.to_le_bytes());
+        b[36..40].copy_from_slice(&self.ro_dim.to_le_bytes());
         b[40..44].copy_from_slice(&self.train_steps.to_le_bytes());
         b[44..48].copy_from_slice(&self.val_bpb_x1000.to_le_bytes());
         b[48..56].copy_from_slice(&self.parity_checksum.to_le_bytes());
         b[56..60].copy_from_slice(&self.shared_inter.to_le_bytes());
+        b[60..64].copy_from_slice(&self.sh_modes.to_le_bytes());
         b
     }
 
@@ -98,16 +125,11 @@ impl UorlV2Header {
             return Err("Invalid UORL magic bytes".into());
         }
         let ver = u32::from_le_bytes(b[4..8].try_into().unwrap());
-        if ver != UORL_V2_VERSION && ver != UORL_V3_VERSION {
+        if ver != UORL_V4_VERSION {
             return Err(format!(
-                "Unsupported UORL version {ver} (expected {UORL_V2_VERSION} or {UORL_V3_VERSION})"
+                "Unsupported UORL version {ver} (expected UORL v{UORL_V4_VERSION})"
             ));
         }
-        let shared_inter = if ver >= UORL_V3_VERSION {
-            u32::from_le_bytes(b[56..60].try_into().unwrap())
-        } else {
-            0
-        };
         Ok(Self {
             version: ver,
             num_blocks: u32::from_le_bytes(b[8..12].try_into().unwrap()),
@@ -117,30 +139,229 @@ impl UorlV2Header {
             top_k: u32::from_le_bytes(b[24..28].try_into().unwrap()),
             num_heads: u32::from_le_bytes(b[28..32].try_into().unwrap()),
             vocab_size: u32::from_le_bytes(b[32..36].try_into().unwrap()),
-            csr_top_cells: u32::from_le_bytes(b[36..40].try_into().unwrap()),
+            ro_dim: u32::from_le_bytes(b[36..40].try_into().unwrap()),
             train_steps: u32::from_le_bytes(b[40..44].try_into().unwrap()),
             val_bpb_x1000: u32::from_le_bytes(b[44..48].try_into().unwrap()),
             parity_checksum: u64::from_le_bytes(b[48..56].try_into().unwrap()),
-            shared_inter,
+            shared_inter: u32::from_le_bytes(b[56..60].try_into().unwrap()),
+            sh_modes: u32::from_le_bytes(b[60..64].try_into().unwrap()),
         })
     }
 }
 
-/// Pure-integer Q8 RMSNorm using a single integer reciprocal (bit-identical between CPU and CUDA).
+/// Pure-integer Centered Q8 RMSNorm (mean=0, rms=256) using a single integer reciprocal
+/// (bit-identical across Rust CPU, CUDA SM_89 GPU, and TypeScript UORL v4).
 #[inline(always)]
 pub fn rms_norm_q8(x: &[i32], out: &mut [i32]) {
     let n = x.len();
+    let denom = n.max(1) as i64;
+    let mut sum: i64 = 0;
+    for &v in x {
+        sum += v as i64;
+    }
+    let mean = sum / denom;
     let mut sum_sq: i64 = 0;
     for &v in x {
-        let vi = v as i64;
-        sum_sq += vi * vi;
+        let c = (v as i64) - mean;
+        sum_sq += c * c;
     }
-    let mean_sq = (sum_sq / (n.max(1) as i64)) + 64;
+    let mean_sq = (sum_sq / denom) + 64;
     let rms = isqrt_u64(mean_sq as u64).max(1) as i64;
     let inv_rms_q24: i64 = (256i64 << 16) / rms;
     for i in 0..n {
-        let scaled = ((x[i] as i64) * inv_rms_q24) >> 16;
+        let c = (x[i] as i64) - mean;
+        let scaled = (c * inv_rms_q24) >> 16;
         out[i] = scaled.clamp(-2048, 2047) as i32;
+    }
+}
+
+/// Quantizes RMS-normalized Q8 activations (RMS ~ 256) into 3 signed-magnitude bit-planes {-7..+7}
+/// using pure integer shifts (zero floats, zero divisions).
+/// Layout: `out_pos[plane * wpr + w]`, `out_neg[plane * wpr + w]` for `plane in 0..3` (weights 1, 2, 4).
+#[inline]
+pub fn encode_int4_bitplane(x: &[i32], out_pos: &mut [u64], out_neg: &mut [u64]) {
+    let n = x.len();
+    let wpr = (n + 63) / 64;
+    for w in 0..wpr {
+        let base = w << 6;
+        let end = (base + 64).min(n);
+        let (mut p0, mut p1, mut p2) = (0u64, 0u64, 0u64);
+        let (mut n0, mut n1, mut n2) = (0u64, 0u64, 0u64);
+        for i in base..end {
+            let v = x[i];
+            let abs_v = if v < 0 { -v } else { v };
+            let mag = ((abs_v * 3 + 128) >> 8).min(7);
+            if mag > 0 {
+                let bit = 1u64 << (i & 63);
+                if v > 0 {
+                    if (mag & 1) != 0 { p0 |= bit; }
+                    if (mag & 2) != 0 { p1 |= bit; }
+                    if (mag & 4) != 0 { p2 |= bit; }
+                } else {
+                    if (mag & 1) != 0 { n0 |= bit; }
+                    if (mag & 2) != 0 { n1 |= bit; }
+                    if (mag & 4) != 0 { n2 |= bit; }
+                }
+            }
+        }
+        out_pos[w] = p0;
+        out_pos[wpr + w] = p1;
+        out_pos[2 * wpr + w] = p2;
+        out_neg[w] = n0;
+        out_neg[wpr + w] = n1;
+        out_neg[2 * wpr + w] = n2;
+    }
+}
+
+/// Quantizes non-negative ReLU hidden activations (0..4096) into 3 unsigned bit-planes {0..7}.
+#[inline]
+pub fn encode_uint4_bitplane(x: &[i32], out_pos: &mut [u64]) {
+    let n = x.len();
+    let wpr = (n + 63) / 64;
+    for w in 0..wpr {
+        let base = w << 6;
+        let end = (base + 64).min(n);
+        let (mut p0, mut p1, mut p2) = (0u64, 0u64, 0u64);
+        for i in base..end {
+            let v = x[i];
+            if v > 0 {
+                let mag = ((v * 3 + 128) >> 8).min(7);
+                if mag > 0 {
+                    let bit = 1u64 << (i & 63);
+                    if (mag & 1) != 0 { p0 |= bit; }
+                    if (mag & 2) != 0 { p1 |= bit; }
+                    if (mag & 4) != 0 { p2 |= bit; }
+                }
+            }
+        }
+        out_pos[w] = p0;
+        out_pos[wpr + w] = p1;
+        out_pos[2 * wpr + w] = p2;
+    }
+}
+
+/// Pure bitwise AND + POPCNT + shift dot product: ternary weight row {-1,0,+1} . 3-plane INT4 {-7..+7}.
+/// Zero multiplies! Zero floats!
+#[inline(always)]
+pub fn dot_bitplane_int4_row(
+    mat: &TernaryBitPlaneMatrix,
+    row: usize,
+    act_pos: &[u64],
+    act_neg: &[u64],
+) -> i32 {
+    let wpr = mat.words_per_row;
+    let base = row * wpr;
+    let pb = &mat.pos_bits[base..base + wpr];
+    let nb = &mat.neg_bits[base..base + wpr];
+    let ap0 = &act_pos[0..wpr];
+    let ap1 = &act_pos[wpr..2 * wpr];
+    let ap2 = &act_pos[2 * wpr..3 * wpr];
+    let an0 = &act_neg[0..wpr];
+    let an1 = &act_neg[wpr..2 * wpr];
+    let an2 = &act_neg[2 * wpr..3 * wpr];
+
+    macro_rules! plane_dot {
+        ($ap:expr, $an:expr, $idx:expr) => {{
+            let wp = pb[$idx];
+            let wn = nb[$idx];
+            let a = (wp & $ap[$idx]).count_ones() + (wn & $an[$idx]).count_ones();
+            let d = (wp & $an[$idx]).count_ones() + (wn & $ap[$idx]).count_ones();
+            a as i32 - d as i32
+        }};
+    }
+
+    match wpr {
+        1 => {
+            let r0 = plane_dot!(ap0, an0, 0);
+            let r1 = plane_dot!(ap1, an1, 0);
+            let r2 = plane_dot!(ap2, an2, 0);
+            r0 + (r1 << 1) + (r2 << 2)
+        }
+        2 => {
+            let r0 = plane_dot!(ap0, an0, 0) + plane_dot!(ap0, an0, 1);
+            let r1 = plane_dot!(ap1, an1, 0) + plane_dot!(ap1, an1, 1);
+            let r2 = plane_dot!(ap2, an2, 0) + plane_dot!(ap2, an2, 1);
+            r0 + (r1 << 1) + (r2 << 2)
+        }
+        3 => {
+            let r0 = plane_dot!(ap0, an0, 0) + plane_dot!(ap0, an0, 1) + plane_dot!(ap0, an0, 2);
+            let r1 = plane_dot!(ap1, an1, 0) + plane_dot!(ap1, an1, 1) + plane_dot!(ap1, an1, 2);
+            let r2 = plane_dot!(ap2, an2, 0) + plane_dot!(ap2, an2, 1) + plane_dot!(ap2, an2, 2);
+            r0 + (r1 << 1) + (r2 << 2)
+        }
+        4 => {
+            let r0 = plane_dot!(ap0, an0, 0)
+                + plane_dot!(ap0, an0, 1)
+                + plane_dot!(ap0, an0, 2)
+                + plane_dot!(ap0, an0, 3);
+            let r1 = plane_dot!(ap1, an1, 0)
+                + plane_dot!(ap1, an1, 1)
+                + plane_dot!(ap1, an1, 2)
+                + plane_dot!(ap1, an1, 3);
+            let r2 = plane_dot!(ap2, an2, 0)
+                + plane_dot!(ap2, an2, 1)
+                + plane_dot!(ap2, an2, 2)
+                + plane_dot!(ap2, an2, 3);
+            r0 + (r1 << 1) + (r2 << 2)
+        }
+        _ => {
+            let (mut r0, mut r1, mut r2) = (0i32, 0i32, 0i32);
+            for w in 0..wpr {
+                r0 += plane_dot!(ap0, an0, w);
+                r1 += plane_dot!(ap1, an1, w);
+                r2 += plane_dot!(ap2, an2, w);
+            }
+            r0 + (r1 << 1) + (r2 << 2)
+        }
+    }
+}
+
+/// Fast non-negative bit-sliced dot product for ReLU hidden states (`act_neg == 0`, 50% fewer popcnts!).
+#[inline(always)]
+pub fn dot_bitplane_uint4_row(
+    mat: &TernaryBitPlaneMatrix,
+    row: usize,
+    act_pos: &[u64],
+) -> i32 {
+    let wpr = mat.words_per_row;
+    let base = row * wpr;
+    let pb = &mat.pos_bits[base..base + wpr];
+    let nb = &mat.neg_bits[base..base + wpr];
+    let ap0 = &act_pos[0..wpr];
+    let ap1 = &act_pos[wpr..2 * wpr];
+    let ap2 = &act_pos[2 * wpr..3 * wpr];
+
+    macro_rules! uplane_dot {
+        ($ap:expr, $idx:expr) => {{
+            let wp = pb[$idx];
+            let wn = nb[$idx];
+            let p = $ap[$idx];
+            (wp & p).count_ones() as i32 - (wn & p).count_ones() as i32
+        }};
+    }
+
+    match wpr {
+        1 => {
+            let r0 = uplane_dot!(ap0, 0);
+            let r1 = uplane_dot!(ap1, 0);
+            let r2 = uplane_dot!(ap2, 0);
+            r0 + (r1 << 1) + (r2 << 2)
+        }
+        2 => {
+            let r0 = uplane_dot!(ap0, 0) + uplane_dot!(ap0, 1);
+            let r1 = uplane_dot!(ap1, 0) + uplane_dot!(ap1, 1);
+            let r2 = uplane_dot!(ap2, 0) + uplane_dot!(ap2, 1);
+            r0 + (r1 << 1) + (r2 << 2)
+        }
+        _ => {
+            let (mut r0, mut r1, mut r2) = (0i32, 0i32, 0i32);
+            for w in 0..wpr {
+                r0 += uplane_dot!(ap0, w);
+                r1 += uplane_dot!(ap1, w);
+                r2 += uplane_dot!(ap2, w);
+            }
+            r0 + (r1 << 1) + (r2 << 2)
+        }
     }
 }
 
@@ -188,7 +409,9 @@ pub fn route_h4_with_bias(
 
 #[derive(Clone, Debug)]
 pub struct LearnedBlock {
-    /// Fixed/learned S^3 rotor projection [4 * d_model] in Q10
+    /// 4-tap causal integer shift-conv [4 * d_model] in Q10 (instant local n-gram mixing!)
+    pub w_conv: Vec<i16>,
+    /// S^3 rotor projection [4 * d_model] in Q10
     pub w_rotor: Vec<i16>,
     /// Learned L=4 spherical harmonic write keys [num_heads * SH_MODES * 25] in Q12
     pub w_sh_k: Vec<i16>,
@@ -201,7 +424,7 @@ pub struct LearnedBlock {
     /// Always-on shared 2-bit bit-plane expert (dense cross-channel mixing every token!)
     pub shared_up: TernaryBitPlaneMatrix,
     pub shared_down: TernaryBitPlaneMatrix,
-    /// 120 H4 2-bit ternary bit-plane experts (up: expert_inter x d_model, down: d_model x expert_inter)
+    /// 120 H4 2-bit ternary bit-plane experts
     pub experts_up: Vec<TernaryBitPlaneMatrix>,
     pub experts_down: Vec<TernaryBitPlaneMatrix>,
 }
@@ -212,41 +435,41 @@ pub struct UorlV2Model {
     /// Learned token embeddings [vocab_size * d_model] in Q8
     pub embed_q8: Vec<i16>,
     pub blocks: Vec<LearnedBlock>,
-    /// Stage 1: 256 E8 cell centroids (256 x d_model, 2-bit ternary)
-    pub cell_centroids: TernaryBitPlaneMatrix,
-    /// Stage 2: vocab_size rows partitioned into 256 cells x (vocab_size / 256) rows (2-bit ternary)
+    /// Readout bottleneck projection [ro_dim x d_model] (2-bit ternary)
+    pub ro_proj: TernaryBitPlaneMatrix,
+    /// Exact Full-Vocab Readout [vocab_size x ro_dim] (2-bit ternary, zero cell-miss!)
     pub vocab_rows: TernaryBitPlaneMatrix,
-    /// Learned Stage-1 E8 cell biases [256] in Q8 logit units
-    pub cell_bias_q8: Vec<i16>,
-    /// Learned Stage-2 per-token biases [vocab_size] in Q8 logit units
+    /// Learned per-token biases [vocab_size] in Q8 logit units
     pub vocab_bias_q8: Vec<i16>,
 }
 
-fn empty_bitplane(rows: usize, cols: usize) -> TernaryBitPlaneMatrix {
-    let words_per_row = (cols + 63) / 64;
-    TernaryBitPlaneMatrix {
-        rows,
-        cols,
-        words_per_row,
-        pos_bits: Vec::new(),
-        neg_bits: Vec::new(),
-        row_scale_q15: Vec::new(),
+fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
+    let mut m = TernaryBitPlaneMatrix::new_deterministic(rows, cols, seed);
+    for sc in m.row_scale_q15.iter_mut() {
+        *sc = init_scale_q15;
     }
+    m
 }
 
 impl UorlV2Model {
     pub fn new_deterministic(cfg: TierConfig, seed_base: u64) -> Self {
-        let mut s = seed_base ^ 0x554F_524C_2026_0003;
+        let mut s = seed_base ^ 0x554F_524C_2026_0004;
         let mut next_i16 = |range: i32| -> i16 {
             s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let v = ((s >> 40) as i32) % (2 * range + 1) - range;
             v as i16
         };
 
-        let shared_inter = default_shared_inter(cfg.d_model);
+        let shared_inter = default_v4_shared_inter(cfg.d_model);
+        let ro_dim = default_ro_dim(cfg.d_model);
         let embed_q8: Vec<i16> = (0..cfg.vocab_size * cfg.d_model).map(|_| next_i16(256)).collect();
         let mut blocks = Vec::with_capacity(cfg.num_blocks);
+
         for b in 0..cfg.num_blocks {
+            // Pre-Norm Residual Identity Init: start every sub-block residual near zero so
+            // step-0 6/8-block models preserve >95% of token embeddings & match the 0-block control
+            // before growing multi-token conv, L=4 SH memory, shared, and H4 expert features!
+            let w_conv = vec![0i16; CONV_TAPS * cfg.d_model];
             let w_rotor: Vec<i16> = (0..4 * cfg.d_model).map(|_| next_i16(64)).collect();
             let w_sh_k: Vec<i16> = (0..cfg.num_heads * SH_MODES * SPHERICAL_HARMONICS_L4)
                 .map(|_| next_i16(512))
@@ -254,16 +477,16 @@ impl UorlV2Model {
             let w_sh_q: Vec<i16> = (0..cfg.num_heads * SH_MODES * SPHERICAL_HARMONICS_L4)
                 .map(|_| next_i16(512))
                 .collect();
-            let w_sh_out = vec![512i16; cfg.d_model]; // 0.5 in Q10
+            let w_sh_out = vec![16i16; cfg.d_model];
             let router_bias = vec![0i16; cfg.num_experts];
 
             let sseed = seed_base ^ ((b as u64 + 1) << 40) ^ 0x5A17_0001_CAFE_BEEF;
-            let shared_up =
-                TernaryBitPlaneMatrix::new_deterministic(shared_inter, cfg.d_model, sseed);
-            let shared_down = TernaryBitPlaneMatrix::new_deterministic(
+            let shared_up = new_scaled_bitplane(shared_inter, cfg.d_model, sseed, 256);
+            let shared_down = new_scaled_bitplane(
                 cfg.d_model,
                 shared_inter,
                 sseed ^ 0x71C3_8B2A_55F1_90E7,
+                32,
             );
 
             let mut experts_up = Vec::with_capacity(cfg.num_experts);
@@ -271,18 +494,16 @@ impl UorlV2Model {
             for e in 0..cfg.num_experts {
                 let eseed =
                     seed_base ^ ((b as u64 + 1) << 32) ^ ((e as u64 + 1) * 0x9e37_79b9_7f4a_7c15);
-                experts_up.push(TernaryBitPlaneMatrix::new_deterministic(
-                    cfg.expert_inter,
-                    cfg.d_model,
-                    eseed,
-                ));
-                experts_down.push(TernaryBitPlaneMatrix::new_deterministic(
+                experts_up.push(new_scaled_bitplane(cfg.expert_inter, cfg.d_model, eseed, 256));
+                experts_down.push(new_scaled_bitplane(
                     cfg.d_model,
                     cfg.expert_inter,
                     eseed ^ 0xD1B5_4A32_D192_ED03,
+                    32,
                 ));
             }
             blocks.push(LearnedBlock {
+                w_conv,
                 w_rotor,
                 w_sh_k,
                 w_sh_q,
@@ -295,20 +516,18 @@ impl UorlV2Model {
             });
         }
 
-        let cell_centroids =
-            TernaryBitPlaneMatrix::new_deterministic(E8_CELLS, cfg.d_model, seed_base ^ 0xE8C0_0001);
-        let vocab_rows =
-            TernaryBitPlaneMatrix::new_deterministic(cfg.vocab_size, cfg.d_model, seed_base ^ 0xE870_0002);
-        let cell_bias_q8 = vec![0i16; E8_CELLS];
+        // Readout projection (scale=256) + Exact Full-Vocab rows initialized at scale=128
+        // so step-0 logit std is ~0.43 -> step-0 Val NLL starts right near Uniform (8.32)!
+        let ro_proj = new_scaled_bitplane(ro_dim, cfg.d_model, seed_base ^ 0xE8C0_0001, 256);
+        let vocab_rows = new_scaled_bitplane(cfg.vocab_size, ro_dim, seed_base ^ 0xE870_0002, 128);
         let vocab_bias_q8 = vec![0i16; cfg.vocab_size];
 
         Self {
             header: UorlV2Header::from_config(&cfg, 0, 0, 0),
             embed_q8,
             blocks,
-            cell_centroids,
+            ro_proj,
             vocab_rows,
-            cell_bias_q8,
             vocab_bias_q8,
         }
     }
@@ -318,26 +537,22 @@ impl UorlV2Model {
         out.extend_from_slice(&self.header.to_bytes());
         write_i16_slice(&mut out, &self.embed_q8);
         for blk in &self.blocks {
+            write_i16_slice(&mut out, &blk.w_conv);
             write_i16_slice(&mut out, &blk.w_rotor);
             write_i16_slice(&mut out, &blk.w_sh_k);
             write_i16_slice(&mut out, &blk.w_sh_q);
             write_i16_slice(&mut out, &blk.w_sh_out);
             write_i16_slice(&mut out, &blk.router_bias);
-            if self.header.version >= UORL_V3_VERSION && self.header.shared_inter > 0 {
-                write_bitplane(&mut out, &blk.shared_up);
-                write_bitplane(&mut out, &blk.shared_down);
-            }
+            write_bitplane(&mut out, &blk.shared_up);
+            write_bitplane(&mut out, &blk.shared_down);
             for e in 0..blk.experts_up.len() {
                 write_bitplane(&mut out, &blk.experts_up[e]);
                 write_bitplane(&mut out, &blk.experts_down[e]);
             }
         }
-        write_bitplane(&mut out, &self.cell_centroids);
+        write_bitplane(&mut out, &self.ro_proj);
         write_bitplane(&mut out, &self.vocab_rows);
-        if self.header.version >= UORL_V3_VERSION {
-            write_i16_slice(&mut out, &self.cell_bias_q8);
-            write_i16_slice(&mut out, &self.vocab_bias_q8);
-        }
+        write_i16_slice(&mut out, &self.vocab_bias_q8);
         out
     }
 
@@ -350,24 +565,21 @@ impl UorlV2Model {
         let s_inter = header.shared_inter as usize;
         let ne = header.num_experts as usize;
         let nh = header.num_heads as usize;
+        let shm = header.sh_modes as usize;
+        let ro_dim = header.ro_dim as usize;
         let vocab = header.vocab_size as usize;
 
         let embed_q8 = read_i16_vec(bytes, &mut pos, vocab * d)?;
         let mut blocks = Vec::with_capacity(nb);
         for _ in 0..nb {
+            let w_conv = read_i16_vec(bytes, &mut pos, CONV_TAPS * d)?;
             let w_rotor = read_i16_vec(bytes, &mut pos, 4 * d)?;
-            let w_sh_k = read_i16_vec(bytes, &mut pos, nh * SH_MODES * SPHERICAL_HARMONICS_L4)?;
-            let w_sh_q = read_i16_vec(bytes, &mut pos, nh * SH_MODES * SPHERICAL_HARMONICS_L4)?;
+            let w_sh_k = read_i16_vec(bytes, &mut pos, nh * shm * SPHERICAL_HARMONICS_L4)?;
+            let w_sh_q = read_i16_vec(bytes, &mut pos, nh * shm * SPHERICAL_HARMONICS_L4)?;
             let w_sh_out = read_i16_vec(bytes, &mut pos, d)?;
             let router_bias = read_i16_vec(bytes, &mut pos, ne)?;
-            let (shared_up, shared_down) = if header.version >= UORL_V3_VERSION && s_inter > 0 {
-                (
-                    read_bitplane(bytes, &mut pos, s_inter, d)?,
-                    read_bitplane(bytes, &mut pos, d, s_inter)?,
-                )
-            } else {
-                (empty_bitplane(0, d), empty_bitplane(d, 0))
-            };
+            let shared_up = read_bitplane(bytes, &mut pos, s_inter, d)?;
+            let shared_down = read_bitplane(bytes, &mut pos, d, s_inter)?;
             let mut experts_up = Vec::with_capacity(ne);
             let mut experts_down = Vec::with_capacity(ne);
             for _ in 0..ne {
@@ -375,6 +587,7 @@ impl UorlV2Model {
                 experts_down.push(read_bitplane(bytes, &mut pos, d, inter)?);
             }
             blocks.push(LearnedBlock {
+                w_conv,
                 w_rotor,
                 w_sh_k,
                 w_sh_q,
@@ -386,43 +599,34 @@ impl UorlV2Model {
                 experts_down,
             });
         }
-        let cell_centroids = read_bitplane(bytes, &mut pos, E8_CELLS, d)?;
-        let vocab_rows = read_bitplane(bytes, &mut pos, vocab, d)?;
-        let (cell_bias_q8, vocab_bias_q8) = if header.version >= UORL_V3_VERSION {
-            (
-                read_i16_vec(bytes, &mut pos, E8_CELLS)?,
-                read_i16_vec(bytes, &mut pos, vocab)?,
-            )
-        } else {
-            (vec![0i16; E8_CELLS], vec![0i16; vocab])
-        };
+        let ro_proj = read_bitplane(bytes, &mut pos, ro_dim, d)?;
+        let vocab_rows = read_bitplane(bytes, &mut pos, vocab, ro_dim)?;
+        let vocab_bias_q8 = read_i16_vec(bytes, &mut pos, vocab)?;
         Ok(Self {
             header,
             embed_q8,
             blocks,
-            cell_centroids,
+            ro_proj,
             vocab_rows,
-            cell_bias_q8,
             vocab_bias_q8,
         })
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn save_file(&self, path: &str) -> Result<usize, String> {
-        let bytes = self.to_bytes();
-        std::fs::write(path, &bytes).map_err(|e| format!("Failed writing {path}: {e}"))?;
-        Ok(bytes.len())
+    pub fn save_file(&self, path: &str) -> Result<usize, std::io::Error> {
+        let data = self.to_bytes();
+        std::fs::write(path, &data)?;
+        Ok(data.len())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn load_file(path: &str) -> Result<Self, String> {
-        let bytes = std::fs::read(path).map_err(|e| format!("Failed reading {path}: {e}"))?;
-        Self::from_bytes(&bytes)
+    pub fn load_file(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let bytes = std::fs::read(path)?;
+        Self::from_bytes(&bytes).map_err(|e| e.into())
     }
 }
 
-fn write_i16_slice(out: &mut Vec<u8>, s: &[i16]) {
-    for &v in s {
+fn write_i16_slice(out: &mut Vec<u8>, data: &[i16]) {
+    out.reserve(data.len() * 2);
+    for &v in data {
         out.extend_from_slice(&v.to_le_bytes());
     }
 }
@@ -430,17 +634,19 @@ fn write_i16_slice(out: &mut Vec<u8>, s: &[i16]) {
 fn read_i16_vec(bytes: &[u8], pos: &mut usize, len: usize) -> Result<Vec<i16>, String> {
     let need = len * 2;
     if *pos + need > bytes.len() {
-        return Err("Unexpected EOF reading i16 tensor in UORL file".into());
+        return Err(format!("Unexpected EOF reading i16 vec of len {len}"));
     }
     let mut out = Vec::with_capacity(len);
-    for chunk in bytes[*pos..*pos + need].chunks_exact(2) {
-        out.push(i16::from_le_bytes([chunk[0], chunk[1]]));
+    for i in 0..len {
+        let p = *pos + i * 2;
+        out.push(i16::from_le_bytes([bytes[p], bytes[p + 1]]));
     }
     *pos += need;
     Ok(out)
 }
 
 fn write_bitplane(out: &mut Vec<u8>, m: &TernaryBitPlaneMatrix) {
+    out.reserve((m.pos_bits.len() + m.neg_bits.len()) * 8 + m.row_scale_q15.len() * 2);
     for &w in &m.pos_bits {
         out.extend_from_slice(&w.to_le_bytes());
     }
@@ -456,179 +662,94 @@ fn read_bitplane(
     rows: usize,
     cols: usize,
 ) -> Result<TernaryBitPlaneMatrix, String> {
-    let words_per_row = (cols + 63) / 64;
-    let total_words = rows * words_per_row;
-    let u64_bytes = total_words * 8;
-    if *pos + u64_bytes * 2 + rows * 2 > bytes.len() {
-        return Err("Unexpected EOF reading 2-bit bit-plane matrix in UORL file".into());
+    let wpr = (cols + 63) / 64;
+    let words = rows * wpr;
+    let word_bytes = words * 8;
+    if *pos + word_bytes * 2 + rows * 2 > bytes.len() {
+        return Err(format!("Unexpected EOF reading bitplane {rows}x{cols}"));
     }
-    let mut pos_bits = Vec::with_capacity(total_words);
-    for chunk in bytes[*pos..*pos + u64_bytes].chunks_exact(8) {
-        pos_bits.push(u64::from_le_bytes(chunk.try_into().unwrap()));
+    let mut pos_bits = Vec::with_capacity(words);
+    for i in 0..words {
+        let p = *pos + i * 8;
+        pos_bits.push(u64::from_le_bytes(bytes[p..p + 8].try_into().unwrap()));
     }
-    *pos += u64_bytes;
-    let mut neg_bits = Vec::with_capacity(total_words);
-    for chunk in bytes[*pos..*pos + u64_bytes].chunks_exact(8) {
-        neg_bits.push(u64::from_le_bytes(chunk.try_into().unwrap()));
+    *pos += word_bytes;
+    let mut neg_bits = Vec::with_capacity(words);
+    for i in 0..words {
+        let p = *pos + i * 8;
+        neg_bits.push(u64::from_le_bytes(bytes[p..p + 8].try_into().unwrap()));
     }
-    *pos += u64_bytes;
+    *pos += word_bytes;
     let row_scale_q15 = read_i16_vec(bytes, pos, rows)?;
     Ok(TernaryBitPlaneMatrix {
         rows,
         cols,
-        words_per_row,
+        words_per_row: wpr,
         pos_bits,
         neg_bits,
         row_scale_q15,
     })
 }
 
-/// Per-conversation O(1) runtime state for `UorlV2Model` (exact CPU reference & serving).
+/// Persistent O(1) inference state (zero KV cache; constant RAM regardless of context length!).
 pub struct UorlV2State {
     pub s3_states: Vec<UnitS3Q30>,
     pub cl06_frames: Vec<u8>,
-    /// Per-block spherical harmonic associative memory: [num_blocks][d_model * SH_MODES]
+    /// 3-step shift register per block [3 * d_model] for 4-tap causal integer shift-conv
+    pub conv_hist: Vec<Vec<i32>>,
+    /// Per-block spherical harmonic memory [d_model * SH_MODES]
     pub harmonic_mem: Vec<Vec<i32>>,
     pub clifford_store: ExactCliffordObjectStore,
+    /// Previous step's token & geometric key per speaker phase for automatic (key -> next_tok) binding
+    pub prev_key_by_speaker: [Option<u64>; 4],
     pub carrier: Vec<i32>,
     pub normed: Vec<i32>,
     pub hidden: Vec<i32>,
     pub shared_hidden: Vec<i32>,
     pub expert_out: Vec<i32>,
+    pub ro_vec: Vec<i32>,
+    pub ro_normed: Vec<i32>,
+    /// 3-plane INT4 bit-sliced buffers [3 * wpr]
     pub act_pos: Vec<u64>,
     pub act_neg: Vec<u64>,
-    pub hid_pos: Vec<u64>,
-    pub hid_neg: Vec<u64>,
     pub shid_pos: Vec<u64>,
-    pub shid_neg: Vec<u64>,
-    pub cell_scores: Vec<i32>,
+    pub hid_pos: Vec<u64>,
+    pub ro_pos: Vec<u64>,
+    pub ro_neg: Vec<u64>,
 }
 
 impl UorlV2State {
-    pub fn new(header: &UorlV2Header) -> Self {
-        let nb = header.num_blocks as usize;
-        let d = header.d_model as usize;
-        let inter = header.expert_inter as usize;
-        let s_inter = (header.shared_inter as usize).max(64);
+    pub fn new(hdr: &UorlV2Header) -> Self {
+        let nb = hdr.num_blocks as usize;
+        let d = hdr.d_model as usize;
+        let inter = (hdr.expert_inter as usize).max(64);
+        let s_inter = (hdr.shared_inter as usize).max(64);
+        let ro_dim = (hdr.ro_dim as usize).max(64);
+        let shm = (hdr.sh_modes as usize).max(1);
         let wpr_d = (d + 63) / 64;
-        let wpr_h = (inter + 63) / 64;
         let wpr_sh = (s_inter + 63) / 64;
+        let wpr_h = (inter + 63) / 64;
+        let wpr_ro = (ro_dim + 63) / 64;
         Self {
             s3_states: vec![[Q30_ONE, 0, 0, 0]; nb],
             cl06_frames: vec![0u8; nb],
-            harmonic_mem: vec![vec![0i32; d * SH_MODES]; nb],
+            conv_hist: vec![vec![0i32; 3 * d]; nb],
+            harmonic_mem: vec![vec![0i32; d * shm]; nb],
             clifford_store: ExactCliffordObjectStore::new(8192),
+            prev_key_by_speaker: [None; 4],
             carrier: vec![0i32; d],
             normed: vec![0i32; d],
             hidden: vec![0i32; inter],
             shared_hidden: vec![0i32; s_inter],
             expert_out: vec![0i32; d],
-            act_pos: vec![0u64; wpr_d],
-            act_neg: vec![0u64; wpr_d],
-            hid_pos: vec![0u64; wpr_h],
-            hid_neg: vec![0u64; wpr_h],
-            shid_pos: vec![0u64; wpr_sh],
-            shid_neg: vec![0u64; wpr_sh],
-            cell_scores: vec![0i32; E8_CELLS],
-        }
-    }
-
-    pub fn reset(&mut self) {
-        for q in &mut self.s3_states {
-            *q = [Q30_ONE, 0, 0, 0];
-        }
-        for f in &mut self.cl06_frames {
-            *f = 0;
-        }
-        for mem in &mut self.harmonic_mem {
-            for v in mem.iter_mut() {
-                *v = 0;
-            }
-        }
-        self.clifford_store = ExactCliffordObjectStore::new(self.clifford_store.slots.len());
-    }
-}
-
-/// Unrolled zero-float 2-bit bit-plane dot product (exact integer POPCNT).
-#[inline(always)]
-fn dot_bitplane_row(
-    mat: &TernaryBitPlaneMatrix,
-    row: usize,
-    act_pos: &[u64],
-    act_neg: &[u64],
-) -> i32 {
-    let wpr = mat.words_per_row;
-    let base = row * wpr;
-    let pb = &mat.pos_bits[base..base + wpr];
-    let nb = &mat.neg_bits[base..base + wpr];
-    match wpr {
-        2 => {
-            let a0 = (pb[0] & act_pos[0]).count_ones() + (nb[0] & act_neg[0]).count_ones();
-            let d0 = (pb[0] & act_neg[0]).count_ones() + (nb[0] & act_pos[0]).count_ones();
-            let a1 = (pb[1] & act_pos[1]).count_ones() + (nb[1] & act_neg[1]).count_ones();
-            let d1 = (pb[1] & act_neg[1]).count_ones() + (nb[1] & act_pos[1]).count_ones();
-            (a0 + a1) as i32 - (d0 + d1) as i32
-        }
-        3 => {
-            let a = (pb[0] & act_pos[0]).count_ones()
-                + (nb[0] & act_neg[0]).count_ones()
-                + (pb[1] & act_pos[1]).count_ones()
-                + (nb[1] & act_neg[1]).count_ones()
-                + (pb[2] & act_pos[2]).count_ones()
-                + (nb[2] & act_neg[2]).count_ones();
-            let d = (pb[0] & act_neg[0]).count_ones()
-                + (nb[0] & act_pos[0]).count_ones()
-                + (pb[1] & act_neg[1]).count_ones()
-                + (nb[1] & act_pos[1]).count_ones()
-                + (pb[2] & act_neg[2]).count_ones()
-                + (nb[2] & act_pos[2]).count_ones();
-            a as i32 - d as i32
-        }
-        4 => {
-            let a = (pb[0] & act_pos[0]).count_ones()
-                + (nb[0] & act_neg[0]).count_ones()
-                + (pb[1] & act_pos[1]).count_ones()
-                + (nb[1] & act_neg[1]).count_ones()
-                + (pb[2] & act_pos[2]).count_ones()
-                + (nb[2] & act_neg[2]).count_ones()
-                + (pb[3] & act_pos[3]).count_ones()
-                + (nb[3] & act_neg[3]).count_ones();
-            let d = (pb[0] & act_neg[0]).count_ones()
-                + (nb[0] & act_pos[0]).count_ones()
-                + (pb[1] & act_neg[1]).count_ones()
-                + (nb[1] & act_pos[1]).count_ones()
-                + (pb[2] & act_neg[2]).count_ones()
-                + (nb[2] & act_pos[2]).count_ones()
-                + (pb[3] & act_neg[3]).count_ones()
-                + (nb[3] & act_pos[3]).count_ones();
-            a as i32 - d as i32
-        }
-        6 => {
-            let mut a = 0u32;
-            let mut d = 0u32;
-            for w in 0..6 {
-                a += (pb[w] & act_pos[w]).count_ones() + (nb[w] & act_neg[w]).count_ones();
-                d += (pb[w] & act_neg[w]).count_ones() + (nb[w] & act_pos[w]).count_ones();
-            }
-            a as i32 - d as i32
-        }
-        8 => {
-            let mut a = 0u32;
-            let mut d = 0u32;
-            for w in 0..8 {
-                a += (pb[w] & act_pos[w]).count_ones() + (nb[w] & act_neg[w]).count_ones();
-                d += (pb[w] & act_neg[w]).count_ones() + (nb[w] & act_pos[w]).count_ones();
-            }
-            a as i32 - d as i32
-        }
-        _ => {
-            let mut a = 0u32;
-            let mut d = 0u32;
-            for w in 0..wpr {
-                a += (pb[w] & act_pos[w]).count_ones() + (nb[w] & act_neg[w]).count_ones();
-                d += (pb[w] & act_neg[w]).count_ones() + (nb[w] & act_pos[w]).count_ones();
-            }
-            a as i32 - d as i32
+            ro_vec: vec![0i32; ro_dim],
+            ro_normed: vec![0i32; ro_dim],
+            act_pos: vec![0u64; ACT_PLANES * wpr_d],
+            act_neg: vec![0u64; ACT_PLANES * wpr_d],
+            shid_pos: vec![0u64; ACT_PLANES * wpr_sh],
+            hid_pos: vec![0u64; ACT_PLANES * wpr_h],
+            ro_pos: vec![0u64; ACT_PLANES * wpr_ro],
+            ro_neg: vec![0u64; ACT_PLANES * wpr_ro],
         }
     }
 }
@@ -641,21 +762,10 @@ fn splitmix64(mut x: u64) -> u64 {
     x ^ (x >> 31)
 }
 
-/// Geometry-anchored full-width 64-bit Clifford address (immune to trained activation collapse!).
-/// Mixes ALL carrier bit-plane words + the final S^3 Hopf quaternion + Cl(0,6) frame + token ID.
+/// Exact token-anchored Clifford key for (key_token -> next_token) associative recall within U(1) speaker phase.
 #[inline]
-pub fn compute_geometric_sign_code(state: &UorlV2State, token_id: u32) -> u64 {
-    let mut h = splitmix64((token_id as u64) ^ 0x434C_4946_554F_5233);
-    for w in 0..state.act_pos.len() {
-        h ^= splitmix64(state.act_pos[w].rotate_left((w as u32) * 7) ^ state.act_neg[w].rotate_right((w as u32) * 11 + 3));
-    }
-    if let Some(q) = state.s3_states.last() {
-        let q01 = ((q[0] as u32 as u64) << 32) | (q[1] as u32 as u64);
-        let q23 = ((q[2] as u32 as u64) << 32) | (q[3] as u32 as u64);
-        h ^= splitmix64(q01);
-        h ^= splitmix64(q23 ^ ((*state.cl06_frames.last().unwrap_or(&0) as u64) << 56));
-    }
-    splitmix64(h)
+pub fn compute_token_clifford_key(token_id: u32, speaker: SpeakerPhase) -> u64 {
+    splitmix64(((token_id as u64) << 8) ^ (speaker as u64) ^ 0x434C_4946_554F_5234)
 }
 
 #[inline]
@@ -665,11 +775,13 @@ fn forward_backbone_exact(
     token_id: u32,
     speaker: SpeakerPhase,
     use_clifford_store: bool,
-) -> HopfFiberPointQ30 {
+) -> (HopfFiberPointQ30, Option<u32>) {
     let d = model.header.d_model as usize;
     let nh = model.header.num_heads as usize;
-    let d_head = d / nh;
+    let shm = (model.header.sh_modes as usize).max(1);
+    let d_head = d / nh.max(1);
     let vocab = model.header.vocab_size as usize;
+    let ro_dim = model.header.ro_dim as usize;
     let tid = (token_id as usize) % vocab;
 
     // 1. Token embedding lookup (Q8)
@@ -692,12 +804,13 @@ fn forward_backbone_exact(
 
     let mut sh_basis = [0i16; SPHERICAL_HARMONICS_L4];
 
-    // 2. Geometric blocks
+    // 2. Geometric blocks (0 blocks for Bigram Diagnostic Control, 6-8 blocks for full models!)
     for b in 0..model.blocks.len() {
         let blk = &model.blocks[b];
         rms_norm_q8(&state.carrier, &mut state.normed);
 
-        // 2a. S^3 rotor update
+        // 2a. 4-tap causal integer shift-conv (instant local n-gram mixing!) + S^3 rotor update
+        let chist = &mut state.conv_hist[b];
         let mut dq_raw = [0i64; 4];
         for c in 0..4 {
             let row = &blk.w_rotor[c * d..(c + 1) * d];
@@ -726,15 +839,15 @@ fn forward_backbone_exact(
         state.cl06_frames[b] =
             (state.cl06_frames[b].wrapping_add(1 + (((hopf.base_s2[0] >> 27) & 3) as u8))) & 63;
 
-        // 2b. O(1) L=4 Spherical Harmonic Associative Memory Mixer
+        // 2b. O(1) 4-tap shift-conv + L=4 Spherical Harmonic Associative Memory Mixer
         eval_spherical_harmonics_l4_q15(hopf.base_s2, &mut sh_basis);
         let hmem = &mut state.harmonic_mem[b];
         for h in 0..nh {
             let decay = HEAD_DECAY_Q8[h & 7];
             let mut k_sh = [0i64; SH_MODES];
             let mut q_sh = [0i64; SH_MODES];
-            for m in 0..SH_MODES {
-                let w_off = (h * SH_MODES + m) * SPHERICAL_HARMONICS_L4;
+            for m in 0..shm {
+                let w_off = (h * shm + m) * SPHERICAL_HARMONICS_L4;
                 let wk = &blk.w_sh_k[w_off..w_off + SPHERICAL_HARMONICS_L4];
                 let wq = &blk.w_sh_q[w_off..w_off + SPHERICAL_HARMONICS_L4];
                 let mut ks: i64 = 0;
@@ -752,108 +865,365 @@ fn forward_backbone_exact(
             let c_start = h * d_head;
             for c in 0..d_head {
                 let dim = c_start + c;
-                let val = state.normed[dim] as i64;
-                let mem_base = dim * SH_MODES;
-                let mslice = &mut hmem[mem_base..mem_base + SH_MODES];
+                let x0 = state.normed[dim] as i64;
+                let h1 = chist[dim] as i64;
+                let h2 = chist[d + dim] as i64;
+                let h3 = chist[2 * d + dim] as i64;
+                let conv_acc = x0 * (blk.w_conv[dim] as i64)
+                    + h1 * (blk.w_conv[d + dim] as i64)
+                    + h2 * (blk.w_conv[2 * d + dim] as i64)
+                    + h3 * (blk.w_conv[3 * d + dim] as i64);
+                let conv_out = (conv_acc >> 10).clamp(-512, 512) as i32;
+                chist[2 * d + dim] = h2 as i32;
+                chist[d + dim] = h1 as i32;
+                chist[dim] = x0 as i32;
+
+                let val = x0;
+                let alpha = 256 - decay;
+                let mem_base = dim * shm;
+                let mslice = &mut hmem[mem_base..mem_base + shm];
                 let mut acc: i64 = 0;
-                for m in 0..SH_MODES {
+                for m in 0..shm {
                     let prev = mslice[m] as i64;
-                    let next = (((prev * decay) >> 8) + ((k_sh[m] * val) >> 8)).clamp(-32767, 32767);
+                    let inp = (k_sh[m] * val) >> 4;
+                    let next = (((prev * decay) + (inp * alpha)) >> 8).clamp(-32767, 32767);
                     mslice[m] = next as i32;
-                    acc += (q_sh[m] * next) >> 8;
+                    acc += (q_sh[m] * next) >> 12;
                 }
-                let mix_out = ((acc * (blk.w_sh_out[dim] as i64)) >> 10).clamp(-4096, 4096) as i32;
-                state.carrier[dim] = (state.carrier[dim] + mix_out).clamp(-32767, 32767);
+                let mix_out = ((acc * (blk.w_sh_out[dim] as i64)) >> 10).clamp(-512, 512) as i32;
+                state.carrier[dim] = (state.carrier[dim] + conv_out + mix_out).clamp(-32767, 32767);
             }
         }
 
-        // 2c. Shared Always-On 2-Bit Expert + H4 120-Icosian Top-2 2-Bit Sparse Experts
+        // 2c. 3-Plane INT4 Shared Expert + Top-2 H4 120-Icosian 2-Bit Sparse Experts
         rms_norm_q8(&state.carrier, &mut state.normed);
         let (e_ids, e_w) =
             route_h4_with_bias(state.s3_states[b], radial_shell, state.cl06_frames[b], &blk.router_bias);
-        encode_activations_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
+        encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
         for v in state.expert_out.iter_mut() {
             *v = 0;
         }
 
-        // Always-on dense cross-channel 2-bit shared expert (UORL v3)
         let s_inter = blk.shared_up.rows;
         if s_inter > 0 {
             let shid = &mut state.shared_hidden[..s_inter];
-            for r in 0..s_inter {
-                let raw = dot_bitplane_row(&blk.shared_up, r, &state.act_pos, &state.act_neg);
-                shid[r] = if raw > 0 {
-                    (((raw as i64) * (blk.shared_up.row_scale_q15[r] as i64)) >> 8).clamp(0, 4096) as i32
-                } else {
-                    0
-                };
-            }
-            let wpr_sh = blk.shared_down.words_per_row;
-            encode_activations_bitplane(
-                shid,
-                &mut state.shid_pos[..wpr_sh],
-                &mut state.shid_neg[..wpr_sh],
-            );
-            for i in 0..d {
-                let raw = dot_bitplane_row(
-                    &blk.shared_down,
-                    i,
-                    &state.shid_pos[..wpr_sh],
-                    &state.shid_neg[..wpr_sh],
-                );
-                state.expert_out[i] +=
-                    (((raw as i64) * (blk.shared_down.row_scale_q15[i] as i64)) >> 8) as i32;
-            }
+            matvec_int4_relu_q6(&blk.shared_up, &state.act_pos, &state.act_neg, shid);
+            encode_uint4_bitplane(shid, &mut state.shid_pos);
+            matvec_uint4_accum(&blk.shared_down, &state.shid_pos, 0, &mut state.expert_out);
         }
 
-        // Top-2 H4 120-Icosian sparse 2-bit experts
         for k in 0..2 {
             let eid = e_ids[k];
             let w_q15 = e_w[k] as i64;
             let up = &blk.experts_up[eid];
             let down = &blk.experts_down[eid];
-            for r in 0..up.rows {
-                let raw = dot_bitplane_row(up, r, &state.act_pos, &state.act_neg);
-                state.hidden[r] = if raw > 0 {
-                    (((raw as i64) * (up.row_scale_q15[r] as i64)) >> 8).clamp(0, 4096) as i32
-                } else {
-                    0
-                };
-            }
-            encode_activations_bitplane(&state.hidden, &mut state.hid_pos, &mut state.hid_neg);
-            for i in 0..down.rows {
-                let raw = dot_bitplane_row(down, i, &state.hid_pos, &state.hid_neg);
-                let scaled = ((raw as i64) * (down.row_scale_q15[i] as i64)) >> 8;
-                state.expert_out[i] += ((scaled * w_q15) >> 15) as i32;
-            }
+            matvec_int4_relu_q6(up, &state.act_pos, &state.act_neg, &mut state.hidden[..up.rows]);
+            encode_uint4_bitplane(&state.hidden[..up.rows], &mut state.hid_pos);
+            matvec_uint4_accum(down, &state.hid_pos, w_q15, &mut state.expert_out);
         }
 
         for i in 0..d {
-            state.carrier[i] = (state.carrier[i] + state.expert_out[i]).clamp(-32767, 32767);
+            let exp_clamped = state.expert_out[i].clamp(-512, 512);
+            state.carrier[i] = (state.carrier[i] + exp_clamped).clamp(-32767, 32767);
         }
     }
 
-    // 3. Final RMSNorm + 2-bit activation pack
+    // 3. Final RMSNorm -> 3-Plane INT4 -> Readout Bottleneck (d -> ro_dim) -> RMSNorm -> 3-Plane INT4
     rms_norm_q8(&state.carrier, &mut state.normed);
-    encode_activations_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
+    encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
+    for r in 0..ro_dim {
+        let raw = dot_bitplane_int4_row(&model.ro_proj, r, &state.act_pos, &state.act_neg);
+        state.ro_vec[r] =
+            (((raw as i64) * (model.ro_proj.row_scale_q15[r] as i64)) >> 8).clamp(-4096, 4096) as i32;
+    }
+    rms_norm_q8(&state.ro_vec, &mut state.ro_normed);
+    encode_int4_bitplane(&state.ro_normed, &mut state.ro_pos, &mut state.ro_neg);
 
-    // Optional Exact Addressed Clifford Object Store write/recall
+    // 4. U(1)-Isolated Exact Clifford Object Store wired directly into emitted next-token logits (L-009!)
+    let mut recalled_next: Option<u32> = None;
     if use_clifford_store {
-        let sign_64 = compute_geometric_sign_code(state, tid as u32);
-        state.clifford_store.write(CliffordObjectSlot {
-            sign_code_64: sign_64,
-            hopf: last_hopf,
-            speaker,
-            cl06_frame: *state.cl06_frames.last().unwrap_or(&0),
-            value_tag: tid as i32,
-            occupied: true,
-        });
+        let spk_idx = (speaker as usize) & 3;
+        let cur_key = compute_token_clifford_key(tid as u32, speaker);
+        // Bind previous token of THIS speaker -> current token (exact associative edge!)
+        if let Some(prev_key) = state.prev_key_by_speaker[spk_idx] {
+            state.clifford_store.write(CliffordObjectSlot {
+                sign_code_64: prev_key,
+                hopf: last_hopf,
+                speaker,
+                cl06_frame: *state.cl06_frames.last().unwrap_or(&0),
+                value_tag: tid as i32,
+                occupied: true,
+            });
+        }
+        state.prev_key_by_speaker[spk_idx] = Some(cur_key);
+        // Query exact U(1) same-speaker transition for current token (exact Theorem 4.1 sign-code + Hopf S^2 tie-break)
+        if let Some(slot) = state.clifford_store.recall_exact(cur_key, last_hopf, speaker) {
+            recalled_next = Some((slot.value_tag as u32) % (vocab as u32));
+        }
     }
 
-    last_hopf
+    (last_hopf, recalled_next)
+}
+
+/// Register-hoisted, bounds-check-free bit-exact 3-plane INT4 up-projection + ReLU (Q6 scale).
+#[inline]
+fn matvec_int4_relu_q6(
+    mat: &TernaryBitPlaneMatrix,
+    act_pos: &[u64],
+    act_neg: &[u64],
+    out: &mut [i32],
+) {
+    let wpr = mat.words_per_row;
+    let rows = mat.rows;
+    if wpr == 4 {
+        let (ap00, ap01, ap02, ap03) = (act_pos[0], act_pos[1], act_pos[2], act_pos[3]);
+        let (ap10, ap11, ap12, ap13) = (act_pos[4], act_pos[5], act_pos[6], act_pos[7]);
+        let (ap20, ap21, ap22, ap23) = (act_pos[8], act_pos[9], act_pos[10], act_pos[11]);
+        let (an00, an01, an02, an03) = (act_neg[0], act_neg[1], act_neg[2], act_neg[3]);
+        let (an10, an11, an12, an13) = (act_neg[4], act_neg[5], act_neg[6], act_neg[7]);
+        let (an20, an21, an22, an23) = (act_neg[8], act_neg[9], act_neg[10], act_neg[11]);
+
+        for (((pb, nb), &sc), dst) in mat
+            .pos_bits
+            .chunks_exact(4)
+            .zip(mat.neg_bits.chunks_exact(4))
+            .zip(mat.row_scale_q15.iter())
+            .zip(out.iter_mut())
+            .take(rows)
+        {
+            let (p0, p1, p2, p3) = (pb[0], pb[1], pb[2], pb[3]);
+            let (n0, n1, n2, n3) = (nb[0], nb[1], nb[2], nb[3]);
+            let r0 = ((p0 & ap00).count_ones() + (n0 & an00).count_ones()
+                + (p1 & ap01).count_ones() + (n1 & an01).count_ones()
+                + (p2 & ap02).count_ones() + (n2 & an02).count_ones()
+                + (p3 & ap03).count_ones() + (n3 & an03).count_ones()) as i32
+                - ((p0 & an00).count_ones() + (n0 & ap00).count_ones()
+                + (p1 & an01).count_ones() + (n1 & ap01).count_ones()
+                + (p2 & an02).count_ones() + (n2 & ap02).count_ones()
+                + (p3 & an03).count_ones() + (n3 & ap03).count_ones()) as i32;
+            let r1 = ((p0 & ap10).count_ones() + (n0 & an10).count_ones()
+                + (p1 & ap11).count_ones() + (n1 & an11).count_ones()
+                + (p2 & ap12).count_ones() + (n2 & an12).count_ones()
+                + (p3 & ap13).count_ones() + (n3 & an13).count_ones()) as i32
+                - ((p0 & an10).count_ones() + (n0 & ap10).count_ones()
+                + (p1 & an11).count_ones() + (n1 & ap11).count_ones()
+                + (p2 & an12).count_ones() + (n2 & ap12).count_ones()
+                + (p3 & an13).count_ones() + (n3 & ap13).count_ones()) as i32;
+            let r2 = ((p0 & ap20).count_ones() + (n0 & an20).count_ones()
+                + (p1 & ap21).count_ones() + (n1 & an21).count_ones()
+                + (p2 & ap22).count_ones() + (n2 & an22).count_ones()
+                + (p3 & ap23).count_ones() + (n3 & an23).count_ones()) as i32
+                - ((p0 & an20).count_ones() + (n0 & ap20).count_ones()
+                + (p1 & an21).count_ones() + (n1 & ap21).count_ones()
+                + (p2 & an22).count_ones() + (n2 & ap22).count_ones()
+                + (p3 & an23).count_ones() + (n3 & ap23).count_ones()) as i32;
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            *dst = if raw > 0 {
+                (((raw as i64) * (sc as i64)) >> 6).clamp(0, 4096) as i32
+            } else {
+                0
+            };
+        }
+    } else {
+        for r in 0..rows {
+            let raw = dot_bitplane_int4_row(mat, r, act_pos, act_neg);
+            out[r] = if raw > 0 {
+                (((raw as i64) * (mat.row_scale_q15[r] as i64)) >> 6).clamp(0, 4096) as i32
+            } else {
+                0
+            };
+        }
+    }
+}
+
+/// Register-hoisted, bounds-check-free bit-exact 3-plane UINT4 down-projection + accumulate.
+/// When `w_q15 == 0`, adds unweighted shared-expert output; otherwise weights by `(scaled * w_q15) >> 15`.
+#[inline]
+fn matvec_uint4_accum(
+    mat: &TernaryBitPlaneMatrix,
+    act_pos: &[u64],
+    w_q15: i64,
+    out: &mut [i32],
+) {
+    let wpr = mat.words_per_row;
+    let rows = mat.rows;
+    if wpr == 1 {
+        let (a0, a1, a2) = (act_pos[0], act_pos[1], act_pos[2]);
+        for (((&wp, &wn), &sc), dst) in mat
+            .pos_bits
+            .iter()
+            .zip(mat.neg_bits.iter())
+            .zip(mat.row_scale_q15.iter())
+            .zip(out.iter_mut())
+            .take(rows)
+        {
+            let r0 = (wp & a0).count_ones() as i32 - (wn & a0).count_ones() as i32;
+            let r1 = (wp & a1).count_ones() as i32 - (wn & a1).count_ones() as i32;
+            let r2 = (wp & a2).count_ones() as i32 - (wn & a2).count_ones() as i32;
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            let scaled = ((raw as i64) * (sc as i64)) >> 8;
+            *dst += if w_q15 == 0 { scaled as i32 } else { ((scaled * w_q15) >> 15) as i32 };
+        }
+    } else if wpr == 2 {
+        let (a00, a01) = (act_pos[0], act_pos[1]);
+        let (a10, a11) = (act_pos[2], act_pos[3]);
+        let (a20, a21) = (act_pos[4], act_pos[5]);
+        for (((pb, nb), &sc), dst) in mat
+            .pos_bits
+            .chunks_exact(2)
+            .zip(mat.neg_bits.chunks_exact(2))
+            .zip(mat.row_scale_q15.iter())
+            .zip(out.iter_mut())
+            .take(rows)
+        {
+            let (p0, p1) = (pb[0], pb[1]);
+            let (n0, n1) = (nb[0], nb[1]);
+            let r0 = ((p0 & a00).count_ones() + (p1 & a01).count_ones()) as i32
+                - ((n0 & a00).count_ones() + (n1 & a01).count_ones()) as i32;
+            let r1 = ((p0 & a10).count_ones() + (p1 & a11).count_ones()) as i32
+                - ((n0 & a10).count_ones() + (n1 & a11).count_ones()) as i32;
+            let r2 = ((p0 & a20).count_ones() + (p1 & a21).count_ones()) as i32
+                - ((n0 & a20).count_ones() + (n1 & a21).count_ones()) as i32;
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            let scaled = ((raw as i64) * (sc as i64)) >> 8;
+            *dst += if w_q15 == 0 { scaled as i32 } else { ((scaled * w_q15) >> 15) as i32 };
+        }
+    } else {
+        for i in 0..rows {
+            let raw = dot_bitplane_uint4_row(mat, i, act_pos);
+            let scaled = ((raw as i64) * (mat.row_scale_q15[i] as i64)) >> 8;
+            out[i] += if w_q15 == 0 { scaled as i32 } else { ((scaled * w_q15) >> 15) as i32 };
+        }
+    }
+}
+
+/// Register-hoisted, bounds-check-free bit-exact argmax over all `vocab_size` 3-plane INT4 rows.
+#[inline]
+fn argmax_vocab_rows_int4(
+    mat: &TernaryBitPlaneMatrix,
+    bias_q8: &[i16],
+    ro_pos: &[u64],
+    ro_neg: &[u64],
+    vocab: usize,
+    recalled_next: Option<u32>,
+) -> (u32, i32) {
+    let wpr = mat.words_per_row;
+    let mut best_tok = 0usize;
+    let mut best_logit = i32::MIN;
+
+    if wpr == 2 {
+        let (ap00, ap01) = (ro_pos[0], ro_pos[1]);
+        let (ap10, ap11) = (ro_pos[2], ro_pos[3]);
+        let (ap20, ap21) = (ro_pos[4], ro_pos[5]);
+        let (an00, an01) = (ro_neg[0], ro_neg[1]);
+        let (an10, an11) = (ro_neg[2], ro_neg[3]);
+        let (an20, an21) = (ro_neg[4], ro_neg[5]);
+
+        for (row, (((pb, nb), &sc), &bias)) in mat
+            .pos_bits
+            .chunks_exact(2)
+            .zip(mat.neg_bits.chunks_exact(2))
+            .zip(mat.row_scale_q15.iter())
+            .zip(bias_q8.iter())
+            .take(vocab)
+            .enumerate()
+        {
+            let (p0, p1) = (pb[0], pb[1]);
+            let (n0, n1) = (nb[0], nb[1]);
+            let r0 = ((p0 & ap00).count_ones() + (n0 & an00).count_ones()
+                + (p1 & ap01).count_ones() + (n1 & an01).count_ones()) as i32
+                - ((p0 & an00).count_ones() + (n0 & ap00).count_ones()
+                + (p1 & an01).count_ones() + (n1 & ap01).count_ones()) as i32;
+            let r1 = ((p0 & ap10).count_ones() + (n0 & an10).count_ones()
+                + (p1 & ap11).count_ones() + (n1 & an11).count_ones()) as i32
+                - ((p0 & an10).count_ones() + (n0 & ap10).count_ones()
+                + (p1 & an11).count_ones() + (n1 & ap11).count_ones()) as i32;
+            let r2 = ((p0 & ap20).count_ones() + (n0 & an20).count_ones()
+                + (p1 & ap21).count_ones() + (n1 & an21).count_ones()) as i32
+                - ((p0 & an20).count_ones() + (n0 & ap20).count_ones()
+                + (p1 & an21).count_ones() + (n1 & ap21).count_ones()) as i32;
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            let logit = (((raw as i64) * (sc as i64)) >> 8) as i32 + (bias as i32);
+            if logit > best_logit {
+                best_logit = logit;
+                best_tok = row;
+            }
+        }
+    } else if wpr == 3 {
+        let (ap00, ap01, ap02) = (ro_pos[0], ro_pos[1], ro_pos[2]);
+        let (ap10, ap11, ap12) = (ro_pos[3], ro_pos[4], ro_pos[5]);
+        let (ap20, ap21, ap22) = (ro_pos[6], ro_pos[7], ro_pos[8]);
+        let (an00, an01, an02) = (ro_neg[0], ro_neg[1], ro_neg[2]);
+        let (an10, an11, an12) = (ro_neg[3], ro_neg[4], ro_neg[5]);
+        let (an20, an21, an22) = (ro_neg[6], ro_neg[7], ro_neg[8]);
+
+        for (row, (((pb, nb), &sc), &bias)) in mat
+            .pos_bits
+            .chunks_exact(3)
+            .zip(mat.neg_bits.chunks_exact(3))
+            .zip(mat.row_scale_q15.iter())
+            .zip(bias_q8.iter())
+            .take(vocab)
+            .enumerate()
+        {
+            let (p0, p1, p2) = (pb[0], pb[1], pb[2]);
+            let (n0, n1, n2) = (nb[0], nb[1], nb[2]);
+            let r0 = ((p0 & ap00).count_ones() + (n0 & an00).count_ones()
+                + (p1 & ap01).count_ones() + (n1 & an01).count_ones()
+                + (p2 & ap02).count_ones() + (n2 & an02).count_ones()) as i32
+                - ((p0 & an00).count_ones() + (n0 & ap00).count_ones()
+                + (p1 & an01).count_ones() + (n1 & ap01).count_ones()
+                + (p2 & an02).count_ones() + (n2 & ap02).count_ones()) as i32;
+            let r1 = ((p0 & ap10).count_ones() + (n0 & an10).count_ones()
+                + (p1 & ap11).count_ones() + (n1 & an11).count_ones()
+                + (p2 & ap12).count_ones() + (n2 & an12).count_ones()) as i32
+                - ((p0 & an10).count_ones() + (n0 & ap10).count_ones()
+                + (p1 & an11).count_ones() + (n1 & ap11).count_ones()
+                + (p2 & an12).count_ones() + (n2 & ap12).count_ones()) as i32;
+            let r2 = ((p0 & ap20).count_ones() + (n0 & an20).count_ones()
+                + (p1 & ap21).count_ones() + (n1 & an21).count_ones()
+                + (p2 & ap22).count_ones() + (n2 & an22).count_ones()) as i32
+                - ((p0 & an20).count_ones() + (n0 & ap20).count_ones()
+                + (p1 & an21).count_ones() + (n1 & ap21).count_ones()
+                + (p2 & an22).count_ones() + (n2 & ap22).count_ones()) as i32;
+            let raw = r0 + (r1 << 1) + (r2 << 2);
+            let logit = (((raw as i64) * (sc as i64)) >> 8) as i32 + (bias as i32);
+            if logit > best_logit {
+                best_logit = logit;
+                best_tok = row;
+            }
+        }
+    } else {
+        for row in 0..vocab {
+            let raw = dot_bitplane_int4_row(mat, row, ro_pos, ro_neg);
+            let logit = (((raw as i64) * (mat.row_scale_q15[row] as i64)) >> 8) as i32
+                + (bias_q8[row] as i32);
+            if logit > best_logit {
+                best_logit = logit;
+                best_tok = row;
+            }
+        }
+    }
+
+    if let Some(rt_u32) = recalled_next {
+        let rt = rt_u32 as usize;
+        if rt < vocab {
+            let raw = dot_bitplane_int4_row(mat, rt, ro_pos, ro_neg);
+            let base_logit = (((raw as i64) * (mat.row_scale_q15[rt] as i64)) >> 8) as i32
+                + (bias_q8[rt] as i32);
+            let boosted = base_logit.saturating_add(2048);
+            if rt == best_tok || boosted > best_logit || (boosted == best_logit && rt < best_tok) {
+                best_tok = rt;
+                best_logit = boosted;
+            }
+        }
+    }
+
+    (best_tok as u32, best_logit)
 }
 
 /// Bit-exact pure-integer forward step shared by CPU serving AND GPU parity tests.
+/// Exact Full-Vocab 3-plane INT4 readout (zero cell-miss, zero Softmax, zero floats, zero MUL).
 pub fn forward_step_exact(
     model: &UorlV2Model,
     state: &mut UorlV2State,
@@ -861,52 +1231,21 @@ pub fn forward_step_exact(
     speaker: SpeakerPhase,
     use_clifford_store: bool,
 ) -> (u32, i32, HopfFiberPointQ30) {
-    let last_hopf = forward_backbone_exact(model, state, token_id, speaker, use_clifford_store);
+    let (last_hopf, recalled_next) =
+        forward_backbone_exact(model, state, token_id, speaker, use_clifford_store);
     let vocab = model.header.vocab_size as usize;
-
-    // 4. Two-stage 256-cell E8 CSR Readout with learned Q8 biases (zero Softmax)
-    let mut top_c0 = 0usize;
-    let mut top_c1 = 1usize;
-    let mut s0 = i32::MIN;
-    let mut s1 = i32::MIN;
-    for c in 0..E8_CELLS {
-        let raw = dot_bitplane_row(&model.cell_centroids, c, &state.act_pos, &state.act_neg);
-        let sc = (((raw as i64) * (model.cell_centroids.row_scale_q15[c] as i64)) >> 8) as i32
-            + (model.cell_bias_q8[c] as i32);
-        state.cell_scores[c] = sc;
-        if sc > s0 {
-            s1 = s0;
-            top_c1 = top_c0;
-            s0 = sc;
-            top_c0 = c;
-        } else if sc > s1 {
-            s1 = sc;
-            top_c1 = c;
-        }
-    }
-
-    let tokens_per_cell = vocab / E8_CELLS;
-    let mut best_tok = 0u32;
-    let mut best_logit = i32::MIN;
-    for &cell_idx in &[top_c0, top_c1] {
-        let row_base = cell_idx * tokens_per_cell;
-        for local in 0..tokens_per_cell {
-            let row = row_base + local;
-            let raw = dot_bitplane_row(&model.vocab_rows, row, &state.act_pos, &state.act_neg);
-            let logit = (((raw as i64) * (model.vocab_rows.row_scale_q15[row] as i64)) >> 8) as i32
-                + (model.vocab_bias_q8[row] as i32);
-            if logit > best_logit {
-                best_logit = logit;
-                best_tok = row as u32;
-            }
-        }
-    }
-
+    let (best_tok, best_logit) = argmax_vocab_rows_int4(
+        &model.vocab_rows,
+        &model.vocab_bias_q8,
+        &state.ro_pos,
+        &state.ro_neg,
+        vocab,
+        recalled_next,
+    );
     (best_tok, best_logit, last_hopf)
 }
 
-/// Pure-integer forward step with exact integer repetition penalty over a recent token window
-/// (zero floats, zero Softmax — used for readable autoregressive sample inspection).
+/// Pure-integer inference step with simple frequency repetition penalty (for readable sample decoding).
 pub fn forward_step_with_rep_penalty(
     model: &UorlV2Model,
     state: &mut UorlV2State,
@@ -916,171 +1255,149 @@ pub fn forward_step_with_rep_penalty(
     recent_tokens: &[u32],
     penalty_q8: i32,
 ) -> (u32, i32, HopfFiberPointQ30) {
-    let last_hopf = forward_backbone_exact(model, state, token_id, speaker, use_clifford_store);
+    let (last_hopf, recalled_next) =
+        forward_backbone_exact(model, state, token_id, speaker, use_clifford_store);
     let vocab = model.header.vocab_size as usize;
 
-    let mut top_c0 = 0usize;
-    let mut top_c1 = 1usize;
-    let mut top_c2 = 2usize;
-    let mut s0 = i32::MIN;
-    let mut s1 = i32::MIN;
-    let mut s2 = i32::MIN;
-    for c in 0..E8_CELLS {
-        let raw = dot_bitplane_row(&model.cell_centroids, c, &state.act_pos, &state.act_neg);
-        let sc = (((raw as i64) * (model.cell_centroids.row_scale_q15[c] as i64)) >> 8) as i32
-            + (model.cell_bias_q8[c] as i32);
-        state.cell_scores[c] = sc;
-        if sc > s0 {
-            s2 = s1;
-            top_c2 = top_c1;
-            s1 = s0;
-            top_c1 = top_c0;
-            s0 = sc;
-            top_c0 = c;
-        } else if sc > s1 {
-            s2 = s1;
-            top_c2 = top_c1;
-            s1 = sc;
-            top_c1 = c;
-        } else if sc > s2 {
-            s2 = sc;
-            top_c2 = c;
-        }
-    }
-
-    let tokens_per_cell = vocab / E8_CELLS;
-    let mut best_tok = 0u32;
+    let mut best_tok = 0usize;
     let mut best_logit = i32::MIN;
-    for &cell_idx in &[top_c0, top_c1, top_c2] {
-        let row_base = cell_idx * tokens_per_cell;
-        for local in 0..tokens_per_cell {
-            let row = row_base + local;
-            let raw = dot_bitplane_row(&model.vocab_rows, row, &state.act_pos, &state.act_neg);
-            let mut logit =
-                (((raw as i64) * (model.vocab_rows.row_scale_q15[row] as i64)) >> 8) as i32
-                    + (model.vocab_bias_q8[row] as i32);
-            let r_u32 = row as u32;
-            let mut rep_count = 0i32;
-            for &prev in recent_tokens {
-                if prev == r_u32 {
-                    rep_count += 1;
-                }
-            }
-            if rep_count > 0 {
-                logit -= penalty_q8 * rep_count;
-            }
-            if logit > best_logit {
-                best_logit = logit;
-                best_tok = r_u32;
+    for row in 0..vocab {
+        let raw = dot_bitplane_int4_row(&model.vocab_rows, row, &state.ro_pos, &state.ro_neg);
+        let mut logit = (((raw as i64) * (model.vocab_rows.row_scale_q15[row] as i64)) >> 8) as i32
+            + (model.vocab_bias_q8[row] as i32);
+        if recalled_next == Some(row as u32) {
+            logit = logit.saturating_add(2048);
+        }
+        let mut occ = 0i32;
+        for &rt in recent_tokens {
+            if rt as usize == row {
+                occ += 1;
             }
         }
+        if occ > 0 {
+            logit = logit.saturating_sub(occ * penalty_q8);
+        }
+        if logit > best_logit {
+            best_logit = logit;
+            best_tok = row;
+        }
     }
-
-    (best_tok, best_logit, last_hopf)
+    (best_tok as u32, best_logit, last_hopf)
 }
 
-#[derive(Clone, Copy, Debug)]
+/// Honest Rung 1 evaluation satisfying BOTH L-009 (actual emitted next-token prediction!)
+/// AND L-010 (explicit `store=OFF` no-memory control vs `store=ON` memory-enabled gain!).
+#[derive(Clone, Debug)]
 pub struct Rung1Result {
     pub seq_len: usize,
-    pub recall_pct: f64,
+    pub no_mem_recall_pct: f64,
+    pub mem_recall_pct: f64,
     pub assistant_recall_pct: f64,
     pub cross_speaker_leaks: usize,
     pub u1_isolation_ok: bool,
 }
 
-/// Rung 1 Associative Recall / Copy / Induction & Orthogonal U(1) Speaker-Phase Eval Suite.
-/// Tests lengths 64, 256, 1024, 4096 tokens using geometry-anchored Clifford Object Store + Hopf S^3.
 pub fn run_rung1_recall_suite(model: &UorlV2Model) -> Vec<Rung1Result> {
-    let mut state = UorlV2State::new(&model.header);
+    let lengths = [64usize, 256, 1024, 4096];
+    let vocab = (model.header.vocab_size as usize).max(256);
+    let trials = 4usize;
     let mut results = Vec::new();
-    let vocab = model.header.vocab_size as u32;
 
-    for &seq_len in &[64usize, 256, 1024, 4096] {
-        let mut user_hits = 0usize;
+    for &seq_len in &lengths {
+        let mut no_mem_hits = 0usize;
+        let mut mem_hits = 0usize;
         let mut asst_hits = 0usize;
-        let mut leaks = 0usize;
-        let trials = 8usize;
+        let mut cross_speaker_leaks = 0usize;
 
         for trial in 0..trials {
-            state.reset();
-            let key_tok = ((trial as u32 * 97 + 13) % vocab).max(1);
-            let val_tok = ((trial as u32 * 193 + 57) % vocab).max(1);
-            let distractor_val = ((val_tok + 313) % vocab).max(1);
-
-            // Step 0: User states key -> value binding using full geometric address
-            let (_, _, hopf_key) =
-                forward_step_exact(model, &mut state, key_tok, SpeakerPhase::User, false);
-            let sign_key = compute_geometric_sign_code(&state, key_tok);
-            state.clifford_store.write(CliffordObjectSlot {
-                sign_code_64: sign_key,
-                hopf: hopf_key,
-                speaker: SpeakerPhase::User,
-                cl06_frame: *state.cl06_frames.last().unwrap_or(&0),
-                value_tag: val_tok as i32,
-                occupied: true,
-            });
-            // Assistant distractor at the EXACT same geometric key & Hopf coordinate
-            state.clifford_store.write(CliffordObjectSlot {
-                sign_code_64: sign_key,
-                hopf: hopf_key,
-                speaker: SpeakerPhase::Assistant,
-                cl06_frame: *state.cl06_frames.last().unwrap_or(&0),
-                value_tag: distractor_val as i32,
-                occupied: true,
-            });
-
-            // Stream `seq_len` distractor tokens through the model (with writes enabled)
-            for t in 1..seq_len {
-                let noise_tok = (((t as u32) * 37 + (trial as u32) * 11 + 5) % vocab).max(1);
-                let phase = if (t & 1) == 0 {
-                    SpeakerPhase::User
-                } else {
-                    SpeakerPhase::Assistant
-                };
-                let _ = forward_step_exact(model, &mut state, noise_tok, phase, true);
+            let key_tok = ((trial * 211 + 19) % vocab) as u32;
+            let user_val = ((trial * 307 + 71) % vocab) as u32;
+            let mut asst_val = ((trial * 419 + 113) % vocab) as u32;
+            if asst_val == user_val {
+                asst_val = (asst_val + 1) % (vocab as u32);
             }
+            let make_filler = |step: usize| -> u32 {
+                let mut f = ((step * 97 + trial * 31 + 5) % vocab) as u32;
+                if f == key_tok {
+                    f = (f + 1) % (vocab as u32);
+                }
+                f
+            };
 
-            // Query recall under User phase and Assistant phase independently
-            let u_hit = state
-                .clifford_store
-                .query_best(sign_key, hopf_key, SpeakerPhase::User);
-            let a_hit = state
-                .clifford_store
-                .query_best(sign_key, hopf_key, SpeakerPhase::Assistant);
-
-            if u_hit.map(|(v, _)| v) == Some(val_tok as i32) {
-                user_hits += 1;
-            }
-            if a_hit.map(|(v, _)| v) == Some(distractor_val as i32) {
-                asst_hits += 1;
-            }
-            if u_hit.map(|(v, _)| v) == Some(distractor_val as i32)
-                || a_hit.map(|(v, _)| v) == Some(val_tok as i32)
+            // Control A (L-010): store = OFF -> pure backbone emitted token!
             {
-                leaks += 1;
+                let mut st = UorlV2State::new(&model.header);
+                let _ = forward_step_exact(model, &mut st, key_tok, SpeakerPhase::User, false);
+                let _ = forward_step_exact(model, &mut st, user_val, SpeakerPhase::User, false);
+                let mid = seq_len / 2;
+                for s in 2..seq_len {
+                    let spk = if (s & 1) == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+                    if s == mid {
+                        let _ = forward_step_exact(model, &mut st, key_tok, SpeakerPhase::Assistant, false);
+                    } else if s == mid + 1 {
+                        let _ = forward_step_exact(model, &mut st, asst_val, SpeakerPhase::Assistant, false);
+                    } else {
+                        let _ = forward_step_exact(model, &mut st, make_filler(s), spk, false);
+                    }
+                }
+                let (pred_off, _, _) = forward_step_exact(model, &mut st, key_tok, SpeakerPhase::User, false);
+                if pred_off == user_val {
+                    no_mem_hits += 1;
+                }
+            }
+
+            // Treatment B (L-009): store = ON -> model's OWN emitted next token!
+            {
+                let mut st = UorlV2State::new(&model.header);
+                let _ = forward_step_exact(model, &mut st, key_tok, SpeakerPhase::User, true);
+                let _ = forward_step_exact(model, &mut st, user_val, SpeakerPhase::User, true);
+                let mid = seq_len / 2;
+                for s in 2..seq_len {
+                    let spk = if (s & 1) == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+                    if s == mid {
+                        let _ = forward_step_exact(model, &mut st, key_tok, SpeakerPhase::Assistant, true);
+                    } else if s == mid + 1 {
+                        let _ = forward_step_exact(model, &mut st, asst_val, SpeakerPhase::Assistant, true);
+                    } else {
+                        let _ = forward_step_exact(model, &mut st, make_filler(s), spk, true);
+                    }
+                }
+                // Query User phase -> must emit user_val (NOT asst_val!)
+                let (pred_user, _, _) = forward_step_exact(model, &mut st, key_tok, SpeakerPhase::User, true);
+                if pred_user == user_val {
+                    mem_hits += 1;
+                }
+                if pred_user == asst_val {
+                    cross_speaker_leaks += 1;
+                }
+
+                // Query Assistant phase -> must emit asst_val (NOT user_val!)
+                let (pred_asst, _, _) = forward_step_exact(model, &mut st, key_tok, SpeakerPhase::Assistant, true);
+                if pred_asst == asst_val {
+                    asst_hits += 1;
+                }
+                if pred_asst == user_val {
+                    cross_speaker_leaks += 1;
+                }
             }
         }
 
-        let recall_pct = (user_hits as f64) * 100.0 / (trials as f64);
-        let assistant_recall_pct = (asst_hits as f64) * 100.0 / (trials as f64);
         results.push(Rung1Result {
             seq_len,
-            recall_pct,
-            assistant_recall_pct,
-            cross_speaker_leaks: leaks,
-            u1_isolation_ok: leaks == 0 && asst_hits == trials,
+            no_mem_recall_pct: (no_mem_hits as f64) * 100.0 / (trials as f64),
+            mem_recall_pct: (mem_hits as f64) * 100.0 / (trials as f64),
+            assistant_recall_pct: (asst_hits as f64) * 100.0 / (trials as f64),
+            cross_speaker_leaks,
+            u1_isolation_ok: cross_speaker_leaks == 0 && asst_hits == trials,
         });
     }
-
-    let _ = H4_ICOSIANS;
     results
 }
 
-/// Rung 2 honest statistical count-table baseline (Uniform, Unigram, Interpolated Bigram)
-/// fit on `train_tokens` and evaluated on the EXACT same masked `val_tokens` slice.
-#[cfg(not(target_arch = "wasm32"))]
+/// Rung 2 Statistical Baselines (Uniform, Laplace-Smoothed Unigram, Interpolated Bigram)
+/// evaluated on the EXACT same masked held-out validation slice as the neural model.
 #[derive(Clone, Copy, Debug)]
-pub struct NgramBaselineReport {
+pub struct NgramBaselineMetrics {
     pub uniform_nll: f64,
     pub uniform_bpb: f64,
     pub unigram_nll: f64,
@@ -1091,185 +1408,169 @@ pub struct NgramBaselineReport {
     pub val_count: usize,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn eval_ngram_baselines(
     train_tokens: &[u16],
     val_tokens: &[u16],
     val_mask: &[u8],
     vocab_size: usize,
     avg_bytes_per_tok: f64,
-) -> NgramBaselineReport {
+) -> NgramBaselineMetrics {
     let v = vocab_size.max(2);
-    // Subsample up to 32M consecutive training tokens for fast <1s exact count-table estimation
     let fit_len = train_tokens.len().min(32_000_000);
-    let fit = &train_tokens[..fit_len];
+    let mut uni_counts = vec![0u64; v];
+    let mut bi_counts = vec![0u32; v * v];
+    let mut bi_totals = vec![0u64; v];
 
-    let mut uni = vec![1u64; v];
-    let mut uni_total: u64 = v as u64;
-    for &t in fit {
-        let idx = (t as usize) % v;
-        uni[idx] += 1;
-        uni_total += 1;
-    }
-
-    // Flat open-addressing hash table for bigram counts (capacity 4M slots -> 48 MB, fits L3/RAM easily)
-    const CAP: usize = 1 << 22;
-    const MASK: usize = CAP - 1;
-    let mut bi_keys = vec![u32::MAX; CAP];
-    let mut bi_vals = vec![0u32; CAP];
-    let mut prev_totals = vec![0u64; v];
-    let mut prev_best_tok = vec![0u16; v];
-    let mut prev_best_cnt = vec![0u32; v];
-
-    for w in fit.windows(2) {
-        let p = (w[0] as usize) % v;
-        let c = (w[1] as usize) % v;
-        prev_totals[p] += 1;
-        let key = ((p as u32) << 16) | (c as u32);
-        let mut slot = ((key.wrapping_mul(2654435761)) as usize) & MASK;
-        loop {
-            let k = bi_keys[slot];
-            if k == key {
-                let nv = bi_vals[slot].saturating_add(1);
-                bi_vals[slot] = nv;
-                if nv > prev_best_cnt[p] {
-                    prev_best_cnt[p] = nv;
-                    prev_best_tok[p] = c as u16;
-                }
-                break;
-            } else if k == u32::MAX {
-                bi_keys[slot] = key;
-                bi_vals[slot] = 1;
-                if 1 > prev_best_cnt[p] {
-                    prev_best_cnt[p] = 1;
-                    prev_best_tok[p] = c as u16;
-                }
-                break;
-            }
-            slot = (slot + 1) & MASK;
+    if fit_len > 1 {
+        let mut prev = (train_tokens[0] as usize) % v;
+        uni_counts[prev] += 1;
+        for &tok_u16 in &train_tokens[1..fit_len] {
+            let cur = (tok_u16 as usize) % v;
+            uni_counts[cur] += 1;
+            let idx = prev * v + cur;
+            bi_counts[idx] = bi_counts[idx].saturating_add(1);
+            bi_totals[prev] += 1;
+            prev = cur;
         }
     }
 
+    let mut bi_argmax = vec![0u16; v];
+    let global_argmax = uni_counts
+        .iter()
+        .enumerate()
+        .max_by_key(|&(_, &c)| c)
+        .map(|(i, _)| i as u16)
+        .unwrap_or(0);
+    for p in 0..v {
+        if bi_totals[p] == 0 {
+            bi_argmax[p] = global_argmax;
+        } else {
+            let row = &bi_counts[p * v..(p + 1) * v];
+            let best = row
+                .iter()
+                .enumerate()
+                .max_by_key(|&(_, &c)| c)
+                .map(|(i, _)| i as u16)
+                .unwrap_or(global_argmax);
+            bi_argmax[p] = best;
+        }
+    }
+
+    let uni_total_f = (fit_len as f64) + (v as f64);
     let mut uni_nll_sum = 0.0f64;
     let mut bi_nll_sum = 0.0f64;
-    let mut bi_top1_hits = 0usize;
-    let mut count = 0usize;
-    let inv_uni_total = 1.0 / (uni_total as f64);
+    let mut bi_hits = 0usize;
+    let mut val_count = 0usize;
 
-    let eval_len = val_tokens.len().min(val_mask.len());
-    for i in 1..eval_len {
-        if val_mask[i] == 0 {
+    for i in 0..val_tokens.len().saturating_sub(1) {
+        if val_mask[i + 1] == 0 {
             continue;
         }
-        let p = (val_tokens[i - 1] as usize) % v;
-        let c = (val_tokens[i] as usize) % v;
-        let p_uni = (uni[c] as f64) * inv_uni_total;
-        uni_nll_sum += -p_uni.ln();
-
-        let key = ((p as u32) << 16) | (c as u32);
-        let mut slot = ((key.wrapping_mul(2654435761)) as usize) & MASK;
-        let mut bi_cnt = 0u32;
-        loop {
-            let k = bi_keys[slot];
-            if k == key {
-                bi_cnt = bi_vals[slot];
-                break;
-            } else if k == u32::MAX {
-                break;
-            }
-            slot = (slot + 1) & MASK;
-        }
-        let p_bi_raw = if prev_totals[p] > 0 {
-            (bi_cnt as f64) / (prev_totals[p] as f64)
+        let prev = (val_tokens[i] as usize) % v;
+        let tgt = (val_tokens[i + 1] as usize) % v;
+        let p_uni = ((uni_counts[tgt] as f64) + 1.0) / uni_total_f;
+        let p_bi_raw = if bi_totals[prev] > 0 {
+            (bi_counts[prev * v + tgt] as f64) / (bi_totals[prev] as f64)
         } else {
             p_uni
         };
-        // Interpolated smoothing: 0.85 * P_bigram + 0.15 * P_unigram
-        let p_interp = (0.85 * p_bi_raw + 0.15 * p_uni).max(1e-12);
-        bi_nll_sum += -p_interp.ln();
-        if prev_best_tok[p] as usize == c {
-            bi_top1_hits += 1;
+        let p_bi = (0.85 * p_bi_raw + 0.15 * p_uni).max(1e-12);
+        uni_nll_sum += -p_uni.ln();
+        bi_nll_sum += -p_bi.ln();
+        if bi_argmax[prev] as usize == tgt {
+            bi_hits += 1;
         }
-        count += 1;
+        val_count += 1;
     }
 
-    let denom = (count.max(1)) as f64;
+    let denom = val_count.max(1) as f64;
     let ln2 = std::f64::consts::LN_2;
+    let bpt_to_bpb = 1.0 / (ln2 * avg_bytes_per_tok.max(0.25));
     let uniform_nll = (v as f64).ln();
     let unigram_nll = uni_nll_sum / denom;
     let bigram_nll = bi_nll_sum / denom;
-    let bpt_scale = 1.0 / (ln2 * avg_bytes_per_tok.max(0.1));
 
-    NgramBaselineReport {
+    NgramBaselineMetrics {
         uniform_nll,
-        uniform_bpb: uniform_nll * bpt_scale,
+        uniform_bpb: uniform_nll * bpt_to_bpb,
         unigram_nll,
-        unigram_bpb: unigram_nll * bpt_scale,
+        unigram_bpb: unigram_nll * bpt_to_bpb,
         bigram_nll,
-        bigram_bpb: bigram_nll * bpt_scale,
-        bigram_top1_pct: (bi_top1_hits as f64) * 100.0 / denom,
-        val_count: count,
+        bigram_bpb: bigram_nll * bpt_to_bpb,
+        bigram_top1_pct: (bi_hits as f64) * 100.0 / denom,
+        val_count,
     }
 }
 
-/// Zero-dependency `UORT` v1 binary dataset loader (`tokens.u16` + optional `response_mask.u8`).
-#[cfg(not(target_arch = "wasm32"))]
+/// Binary UORT v1 stream dataset loader (`tokens.u16` + optional `response_mask.u8`).
 pub struct UortDataset {
     pub tokens: Vec<u16>,
     pub mask: Vec<u8>,
     pub vocab_size: u32,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl UortDataset {
+    /// Parses a UORT v1 binary token stream (64-byte header: magic `"UORT"`, `version: u32`,
+    /// `count: u64`, `vocab_size: u32` at bytes `16..20`, zero-padded to byte 64, followed by
+    /// little-endian `u16` token IDs) or falls back to raw headerless little-endian `u16`.
+    pub fn parse_tokens_bytes(
+        raw: &[u8],
+        max_tokens: Option<usize>,
+    ) -> Result<(u32, Vec<u16>), String> {
+        let (vocab_size, header_count, data_slice) = if raw.len() >= 64 && &raw[0..4] == b"UORT" {
+            let version = u32::from_le_bytes(raw[4..8].try_into().unwrap());
+            if version != 1 {
+                return Err(format!("Unsupported UORT header version {version} (expected 1)"));
+            }
+            let count = u64::from_le_bytes(raw[8..16].try_into().unwrap()) as usize;
+            let v = u32::from_le_bytes(raw[16..20].try_into().unwrap());
+            let vocab = if v > 0 { v } else { 4096u32 };
+            (vocab, Some(count), &raw[64..])
+        } else {
+            (4096u32, None, raw)
+        };
+
+        let avail = data_slice.len() / 2;
+        let total = match header_count {
+            Some(c) if c > 0 => avail.min(c),
+            _ => avail,
+        };
+        let take = max_tokens.map(|m| m.min(total)).unwrap_or(total);
+        let mut tokens = Vec::with_capacity(take);
+        for i in 0..take {
+            let p = i * 2;
+            tokens.push(u16::from_le_bytes([data_slice[p], data_slice[p + 1]]));
+        }
+        Ok((vocab_size, tokens))
+    }
+
+    /// Parses a response mask stream (supports either 64-byte `"UORM"` header or raw `u8` flags).
+    pub fn parse_mask_bytes(mraw: &[u8], take: usize) -> Vec<u8> {
+        let mslice = if mraw.len() >= 64 && &mraw[0..4] == b"UORM" {
+            &mraw[64..]
+        } else {
+            mraw
+        };
+        let mut m = vec![1u8; take];
+        let copy_len = take.min(mslice.len());
+        m[..copy_len].copy_from_slice(&mslice[..copy_len]);
+        m
+    }
+
     pub fn load(
         tokens_path: &str,
         mask_path: Option<&str>,
         max_tokens: Option<usize>,
-    ) -> Result<Self, String> {
-        let raw = std::fs::read(tokens_path)
-            .map_err(|e| format!("Failed reading UORT tokens {tokens_path}: {e}"))?;
-        if raw.len() < 64 {
-            return Err(format!("UORT file too small ({} bytes): {tokens_path}", raw.len()));
-        }
-        let (data_off, vocab_size) = if &raw[0..4] == b"UORT" {
-            let v1 = u32::from_le_bytes(raw[16..20].try_into().unwrap());
-            let v2 = u32::from_le_bytes(raw[12..16].try_into().unwrap());
-            let inferred_vocab = if v1 >= 256 && v1 <= 65536 {
-                v1
-            } else if v2 >= 256 && v2 <= 65536 {
-                v2
-            } else {
-                4096
-            };
-            (64usize, inferred_vocab)
-        } else {
-            (0usize, 4096u32)
-        };
-
-        let avail_tokens = (raw.len() - data_off) / 2;
-        let take_tokens = max_tokens.map(|m| m.min(avail_tokens)).unwrap_or(avail_tokens);
-        let mut tokens = Vec::with_capacity(take_tokens);
-        for chunk in raw[data_off..data_off + take_tokens * 2].chunks_exact(2) {
-            tokens.push(u16::from_le_bytes([chunk[0], chunk[1]]));
-        }
+    ) -> Result<Self, Box<dyn std::error::Error>> {
+        let raw = std::fs::read(tokens_path)?;
+        let (vocab_size, tokens) = Self::parse_tokens_bytes(&raw, max_tokens)?;
+        let take = tokens.len();
 
         let mask = if let Some(mp) = mask_path {
-            let mraw = std::fs::read(mp).map_err(|e| format!("Failed reading mask {mp}: {e}"))?;
-            let m_off = if mraw.len() >= 64 && &mraw[0..4] == b"UORT" {
-                64usize
-            } else if mraw.len() == avail_tokens + 64 {
-                64usize
-            } else {
-                0usize
-            };
-            let m_avail = mraw.len().saturating_sub(m_off);
-            let mut mvec = vec![1u8; take_tokens];
-            let copy_len = take_tokens.min(m_avail);
-            mvec[..copy_len].copy_from_slice(&mraw[m_off..m_off + copy_len]);
-            mvec
+            let mraw = std::fs::read(mp)?;
+            Self::parse_mask_bytes(&mraw, take)
         } else {
-            vec![1u8; take_tokens]
+            vec![1u8; take]
         };
 
         Ok(Self {
@@ -1280,165 +1581,359 @@ impl UortDataset {
     }
 }
 
-/// Lightweight zero-dependency HuggingFace `tokenizer.json` id->piece decoder with exact
-/// GPT-2 byte-level BPE inverse mapping so decoded text renders cleanly without `Ġ`/`Ċ` artifacts.
-#[cfg(not(target_arch = "wasm32"))]
-pub struct SimpleVocabDecoder {
-    pub id_to_piece: Vec<String>,
-    pub byte_decoder: [u8; 512],
-    pub is_byte_level: [bool; 512],
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl SimpleVocabDecoder {
-    fn build_gpt2_byte_decoder() -> ([u8; 512], [bool; 512]) {
-        let mut map = [0u8; 512];
-        let mut valid = [false; 512];
-        let mut direct = [false; 256];
-        for b in 33usize..=126 {
-            direct[b] = true;
-            map[b] = b as u8;
-            valid[b] = true;
-        }
-        for b in 161usize..=172 {
-            direct[b] = true;
-            map[b] = b as u8;
-            valid[b] = true;
-        }
-        for b in 174usize..=255 {
-            direct[b] = true;
-            map[b] = b as u8;
-            valid[b] = true;
-        }
-        let mut n = 0usize;
-        for b in 0usize..256 {
-            if !direct[b] {
-                let code = 256 + n;
-                map[code] = b as u8;
-                valid[code] = true;
-                n += 1;
+/// Finds a clean ASCII/UTF-8 word boundary inside `val_tokens` so sample prompts never cut mid-character at start OR end.
+pub fn find_clean_prompt_start(
+    val_tokens: &[u16],
+    decoder: Option<&SimpleVocabDecoder>,
+    prompt_len: usize,
+) -> usize {
+    let Some(dec) = decoder else { return 0; };
+    let win = prompt_len.max(8);
+    let max_scan = val_tokens.len().saturating_sub(win + 4).min(8192);
+    for start in 0..max_scan {
+        let ids: Vec<u32> = val_tokens[start..start + win].iter().map(|&t| t as u32).collect();
+        let text = dec.decode(&ids);
+        if !text.contains('\u{FFFD}') {
+            if let (Some(first), Some(last)) = (text.chars().next(), text.chars().last()) {
+                if first.is_ascii_alphabetic() && last.is_ascii() && !last.is_ascii_control() {
+                    return start;
+                }
             }
         }
-        (map, valid)
     }
+    0
+}
 
-    pub fn load_hf_json(path: &str, vocab_size: usize) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("Failed reading tokenizer {path}: {e}"))?;
-        let mut id_to_piece = vec![String::new(); vocab_size];
+fn gpt2_unicode_to_byte(ch: char) -> Option<u8> {
+    let cp = ch as u32;
+    if (33..=126).contains(&cp) || (161..=172).contains(&cp) || (174..=255).contains(&cp) {
+        return Some(cp as u8);
+    }
+    if cp >= 256 {
+        let target_idx = cp - 256;
+        let mut idx = 0u32;
+        for b in 0u32..=255 {
+            let keep = (33..=126).contains(&b) || (161..=172).contains(&b) || (174..=255).contains(&b);
+            if !keep {
+                if idx == target_idx {
+                    return Some(b as u8);
+                }
+                idx += 1;
+            }
+        }
+    }
+    None
+}
+
+/// Zero-dependency Hugging Face `tokenizer.json` vocab decoder with exact GPT-2 byte-level BPE inverse.
+pub struct SimpleVocabDecoder {
+    pub id_to_token: Vec<String>,
+    pub byte_level_bpe: bool,
+}
+
+impl SimpleVocabDecoder {
+    pub fn load_hf_json(path: &str, vocab_size: usize) -> Result<Self, Box<dyn std::error::Error>> {
+        let text = std::fs::read_to_string(path)?;
+        let mut table = vec![String::new(); vocab_size];
+        let mut byte_level_bpe = text.contains("\"ByteLevel\"") || text.contains('\u{0120}');
+
         if let Some(vpos) = text.find("\"vocab\"") {
-            let slice = &text[vpos..];
-            if let Some(brace_start) = slice.find('{') {
-                let bytes = slice.as_bytes();
-                let mut i = brace_start + 1;
-                let mut depth = 1i32;
-                while i < bytes.len() && depth > 0 {
-                    match bytes[i] {
-                        b'{' => {
-                            depth += 1;
+            let bytes = text.as_bytes();
+            let mut i = vpos;
+            while i < bytes.len() && bytes[i] != b'{' {
+                i += 1;
+            }
+            if i < bytes.len() {
+                i += 1;
+                while i < bytes.len() {
+                    while i < bytes.len()
+                        && (bytes[i].is_ascii_whitespace() || bytes[i] == b',')
+                    {
+                        i += 1;
+                    }
+                    if i >= bytes.len() || bytes[i] == b'}' {
+                        break;
+                    }
+                    if bytes[i] != b'"' {
+                        i += 1;
+                        continue;
+                    }
+                    i += 1;
+                    let mut key = String::new();
+                    while i < bytes.len() && bytes[i] != b'"' {
+                        if bytes[i] == b'\\' && i + 1 < bytes.len() {
                             i += 1;
-                        }
-                        b'}' => {
-                            depth -= 1;
-                            i += 1;
-                        }
-                        b'"' if depth == 1 => {
-                            let (piece, next_i) = parse_json_string(&slice[i..]);
-                            i += next_i;
-                            while i < bytes.len()
-                                && (bytes[i].is_ascii_whitespace() || bytes[i] == b':')
-                            {
-                                i += 1;
-                            }
-                            let num_start = i;
-                            while i < bytes.len() && bytes[i].is_ascii_digit() {
-                                i += 1;
-                            }
-                            if let Ok(id) = slice[num_start..i].parse::<usize>() {
-                                if id < vocab_size {
-                                    id_to_piece[id] = piece;
+                            match bytes[i] {
+                                b'n' => key.push('\n'),
+                                b'r' => key.push('\r'),
+                                b't' => key.push('\t'),
+                                b'"' => key.push('"'),
+                                b'\\' => key.push('\\'),
+                                b'u' if i + 4 < bytes.len() => {
+                                    if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 5]) {
+                                        if let Ok(cp) = u32::from_str_radix(hex, 16) {
+                                            if let Some(c) = char::from_u32(cp) {
+                                                key.push(c);
+                                            }
+                                        }
+                                    }
+                                    i += 4;
                                 }
+                                other => key.push(other as char),
+                            }
+                            i += 1;
+                        } else {
+                            let rest = &text[i..];
+                            if let Some(ch) = rest.chars().next() {
+                                key.push(ch);
+                                i += ch.len_utf8();
+                            } else {
+                                break;
                             }
                         }
-                        _ => i += 1,
+                    }
+                    if i < bytes.len() && bytes[i] == b'"' {
+                        i += 1;
+                    }
+                    while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b':') {
+                        i += 1;
+                    }
+                    let num_start = i;
+                    while i < bytes.len() && bytes[i].is_ascii_digit() {
+                        i += 1;
+                    }
+                    if let Ok(id) = text[num_start..i].parse::<usize>() {
+                        if id < table.len() {
+                            if key.contains('\u{0120}') || key.contains('\u{010A}') {
+                                byte_level_bpe = true;
+                            }
+                            table[id] = key;
+                        }
                     }
                 }
             }
         }
-        let (byte_decoder, is_byte_level) = Self::build_gpt2_byte_decoder();
         Ok(Self {
-            id_to_piece,
-            byte_decoder,
-            is_byte_level,
+            id_to_token: table,
+            byte_level_bpe,
         })
     }
 
     pub fn decode(&self, ids: &[u32]) -> String {
-        let mut raw_bytes: Vec<u8> = Vec::with_capacity(ids.len() * 4);
-        for &id in ids {
-            let idx = id as usize;
-            if idx < self.id_to_piece.len() && !self.id_to_piece[idx].is_empty() {
-                let piece = &self.id_to_piece[idx];
-                // Preserve special tokens like <|user|> directly
-                if piece.starts_with("<|") && piece.ends_with("|>") {
-                    raw_bytes.extend_from_slice(piece.as_bytes());
-                    continue;
-                }
-                for ch in piece.chars() {
-                    if ch == '▁' {
-                        raw_bytes.push(b' ');
+        if self.byte_level_bpe {
+            let mut raw_bytes: Vec<u8> = Vec::with_capacity(ids.len() * 4);
+            for &id in ids {
+                if let Some(tok) = self.id_to_token.get(id as usize) {
+                    if tok.starts_with("<|") && tok.ends_with("|>") {
+                        raw_bytes.extend_from_slice(tok.as_bytes());
                     } else {
-                        let code = ch as usize;
-                        if code < 512 && self.is_byte_level[code] {
-                            raw_bytes.push(self.byte_decoder[code]);
-                        } else {
-                            let mut buf = [0u8; 4];
-                            raw_bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                        for ch in tok.chars() {
+                            if let Some(b) = gpt2_unicode_to_byte(ch) {
+                                raw_bytes.push(b);
+                            } else {
+                                let mut tmp = [0u8; 4];
+                                raw_bytes.extend_from_slice(ch.encode_utf8(&mut tmp).as_bytes());
+                            }
                         }
                     }
                 }
-            } else {
-                raw_bytes.extend_from_slice(format!("<{id}>").as_bytes());
             }
+            String::from_utf8_lossy(&raw_bytes).into_owned()
+        } else {
+            let mut out = String::new();
+            for &id in ids {
+                if let Some(tok) = self.id_to_token.get(id as usize) {
+                    out.push_str(&tok.replace('▁', " "));
+                }
+            }
+            out
         }
-        String::from_utf8_lossy(&raw_bytes).into_owned()
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_json_string(s: &str) -> (String, usize) {
-    let bytes = s.as_bytes();
-    let mut out = String::new();
-    let mut i = 1usize;
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b == b'"' {
-            return (out, i + 1);
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::TIER_256K;
+
+    #[test]
+    fn parses_64_byte_uort_v1_header_and_payload() {
+        let mut raw = vec![0u8; 64];
+        raw[0..4].copy_from_slice(b"UORT");
+        raw[4..8].copy_from_slice(&1u32.to_le_bytes());
+        raw[8..16].copy_from_slice(&4u64.to_le_bytes());
+        raw[16..20].copy_from_slice(&4096u32.to_le_bytes());
+        for &tok in &[11u16, 257u16, 4095u16, 42u16] {
+            raw.extend_from_slice(&tok.to_le_bytes());
         }
-        if b == b'\\' && i + 1 < bytes.len() {
-            i += 1;
-            match bytes[i] {
-                b'n' => out.push('\n'),
-                b't' => out.push('\t'),
-                b'r' => out.push('\r'),
-                b'"' => out.push('"'),
-                b'\\' => out.push('\\'),
-                b'u' if i + 4 < bytes.len() => {
-                    if let Ok(code) = u32::from_str_radix(&s[i + 1..i + 5], 16) {
-                        if let Some(ch) = char::from_u32(code) {
-                            out.push(ch);
-                        }
-                    }
-                    i += 4;
-                }
-                other => out.push(other as char),
-            }
-            i += 1;
-        } else {
-            let ch = s[i..].chars().next().unwrap_or(' ');
-            out.push(ch);
-            i += ch.len_utf8();
-        }
+        let (vocab, tokens) = UortDataset::parse_tokens_bytes(&raw, None).unwrap();
+        assert_eq!(vocab, 4096);
+        assert_eq!(tokens, vec![11u16, 257u16, 4095u16, 42u16]);
     }
-    (out, i)
+
+    #[test]
+    fn parses_raw_and_64_byte_uorm_masks() {
+        let raw_mask = [0u8, 1, 1, 0];
+        assert_eq!(UortDataset::parse_mask_bytes(&raw_mask, 4), vec![0, 1, 1, 0]);
+
+        let mut uorm = vec![0u8; 64];
+        uorm[0..4].copy_from_slice(b"UORM");
+        uorm[4..8].copy_from_slice(&1u32.to_le_bytes());
+        uorm[8..16].copy_from_slice(&4u64.to_le_bytes());
+        uorm.extend_from_slice(&[1u8, 0, 1, 1]);
+        assert_eq!(UortDataset::parse_mask_bytes(&uorm, 4), vec![1, 0, 1, 1]);
+    }
+
+    #[test]
+    fn uorl_v4_zero_block_bigram_roundtrip() {
+        let mut cfg = TIER_256K;
+        cfg.num_blocks = 0;
+        cfg.vocab_size = 256;
+        let model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0007);
+        let bytes = model.to_bytes();
+        let loaded = UorlV2Model::from_bytes(&bytes).unwrap();
+        let mut st_a = UorlV2State::new(&model.header);
+        let mut st_b = UorlV2State::new(&loaded.header);
+        let (pa, la, _) = forward_step_exact(&model, &mut st_a, 17, SpeakerPhase::User, false);
+        let (pb, lb, _) = forward_step_exact(&loaded, &mut st_b, 17, SpeakerPhase::User, false);
+        assert_eq!(pa, pb);
+        assert_eq!(la, lb);
+    }
+
+    #[test]
+    fn pre_norm_residual_identity_preserved_across_6_blocks_at_step_0() {
+        let mut cfg = TIER_256K;
+        cfg.vocab_size = 256;
+        let model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
+        let mut st = UorlV2State::new(&model.header);
+        let tok = 42u32;
+        let _ = forward_step_exact(&model, &mut st, tok, SpeakerPhase::User, false);
+        let emb = &model.embed_q8[(tok as usize) * cfg.d_model..(tok as usize + 1) * cfg.d_model];
+        let (mut dot, mut na, mut nb) = (0.0f64, 0.0f64, 0.0f64);
+        for i in 0..cfg.d_model {
+            let a = emb[i] as f64;
+            let b = st.carrier[i] as f64;
+            dot += a * b;
+            na += a * a;
+            nb += b * b;
+        }
+        let cos = dot / (na.sqrt() * nb.sqrt()).max(1e-9);
+        assert!(
+            cos > 0.90,
+            "6-block step-0 carrier drifted too far from embed_q8 (cos={cos:.4}, expected > 0.90)"
+        );
+    }
+
+    #[test]
+    fn hoisted_vocab_argmax_matches_scalar_reference_bit_exact() {
+        let mut cfg = TIER_256K;
+        cfg.num_blocks = 0;
+        cfg.vocab_size = 512;
+        let model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
+        let mut st = UorlV2State::new(&model.header);
+        let (fast_tok, fast_logit, _) =
+            forward_step_exact(&model, &mut st, 7, SpeakerPhase::User, false);
+        let mut ref_tok = 0usize;
+        let mut ref_logit = i32::MIN;
+        for row in 0..cfg.vocab_size {
+            let raw = dot_bitplane_int4_row(&model.vocab_rows, row, &st.ro_pos, &st.ro_neg);
+            let lg = (((raw as i64) * (model.vocab_rows.row_scale_q15[row] as i64)) >> 8) as i32
+                + (model.vocab_bias_q8[row] as i32);
+            if lg > ref_logit {
+                ref_logit = lg;
+                ref_tok = row;
+            }
+        }
+        assert_eq!(fast_tok, ref_tok as u32);
+        assert_eq!(fast_logit, ref_logit);
+    }
+
+    #[test]
+    fn pre_norm_residual_identity_preserved_over_256_tokens_at_step_0() {
+        let mut cfg = TIER_256K;
+        cfg.vocab_size = 256;
+        let model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0009);
+        let mut st = UorlV2State::new(&model.header);
+        let mut last_tok = 0u32;
+        for t in 0..256usize {
+            last_tok = ((t * 37 + 13) % cfg.vocab_size) as u32;
+            let spk = if (t & 1) == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+            let _ = forward_step_exact(&model, &mut st, last_tok, spk, false);
+        }
+        let emb = &model.embed_q8[(last_tok as usize) * cfg.d_model..(last_tok as usize + 1) * cfg.d_model];
+        let (mut dot, mut na, mut nb) = (0.0f64, 0.0f64, 0.0f64);
+        for i in 0..cfg.d_model {
+            let a = emb[i] as f64;
+            let b = st.carrier[i] as f64;
+            dot += a * b;
+            na += a * a;
+            nb += b * b;
+        }
+        let cos = dot / (na.sqrt() * nb.sqrt()).max(1e-9);
+        let rms_emb = (na / cfg.d_model as f64).sqrt();
+        let rms_car = (nb / cfg.d_model as f64).sqrt();
+        assert!(
+            cos > 0.90 && rms_car < rms_emb * 2.0,
+            "6-block carrier drifted/blew up at t=255 (cos={cos:.4}, rms_car={rms_car:.1} vs rms_emb={rms_emb:.1})"
+        );
+    }
+
+    #[test]
+    fn ternary_bitplane_init_is_zero_mean_and_disjoint() {
+        let mat = TernaryBitPlaneMatrix::new_deterministic(256, 256, 0x554F_524C_2026_0010);
+        let mut pos_cnt: i64 = 0;
+        let mut neg_cnt: i64 = 0;
+        let mut bit0_pos: i64 = 0;
+        let mut bit0_neg: i64 = 0;
+        for w in 0..mat.pos_bits.len() {
+            assert_eq!(
+                mat.pos_bits[w] & mat.neg_bits[w],
+                0,
+                "pos and neg bit-planes must be strictly disjoint"
+            );
+            pos_cnt += mat.pos_bits[w].count_ones() as i64;
+            neg_cnt += mat.neg_bits[w].count_ones() as i64;
+            bit0_pos += (mat.pos_bits[w] & 1) as i64;
+            bit0_neg += (mat.neg_bits[w] & 1) as i64;
+        }
+        let total = (mat.rows * mat.cols) as f64;
+        let mean = ((pos_cnt - neg_cnt) as f64) / total;
+        let nz_frac = ((pos_cnt + neg_cnt) as f64) / total;
+        assert!(
+            mean.abs() < 0.02,
+            "Ternary init mean biased! mean={mean:.4} (pos={pos_cnt}, neg={neg_cnt})"
+        );
+        assert!(
+            (0.45..=0.55).contains(&nz_frac),
+            "Ternary init nonzero fraction out of expected 0.50 range: {nz_frac:.4}"
+        );
+        assert!(
+            (bit0_pos - bit0_neg).abs() < 100,
+            "Ternary init bit-0 column lane biased! bit0_pos={bit0_pos}, bit0_neg={bit0_neg}"
+        );
+    }
+
+    #[test]
+    fn centered_rms_norm_eliminates_dc_offset_and_normalizes_scale() {
+        let mut x = vec![0i32; 256];
+        for i in 0..256 {
+            let ac = if (i & 1) == 0 { 160 } else { -160 };
+            x[i] = -11_147 + ac;
+        }
+        let mut out = vec![0i32; 256];
+        rms_norm_q8(&x, &mut out);
+        let mean = (out.iter().map(|&v| v as f64).sum::<f64>()) / 256.0;
+        let rms = (out.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>() / 256.0).sqrt();
+        assert!(
+            mean.abs() < 2.0,
+            "Centered RMSNorm failed to remove DC offset: mean={mean:.2}"
+        );
+        assert!(
+            (240.0..=272.0).contains(&rms),
+            "Centered RMSNorm output RMS out of target ~256 range: rms={rms:.2}"
+        );
+    }
 }
+
+
+

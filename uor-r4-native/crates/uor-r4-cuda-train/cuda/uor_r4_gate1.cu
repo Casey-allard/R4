@@ -1,31 +1,27 @@
-// UOR-R4 Native Gate 1 v4 CUDA Kernels (SM_89 / RTX 4090 — Zero Python, Zero PyTorch, Zero Softmax at Serve)
+// UOR-R4 Gate 1 v5 Pure-Integer Forward + Normalized Full-Vocab AdamW Backward (CUDA SM_89)
 //
-// Forward kernels are 100% BIT-IDENTICAL to `uor_r4_core::model::forward_step_exact` (UORL v3):
-//  1. `embed_lookup_fwd_kernel`: Q8 token embedding lookup
-//  2. `hopf_sh_seq_fwd_kernel`: S^3 rotor + Hopf S^3->S^2xS^1 + L=4 Spherical Harmonics
-//     associative state-space mixer + H4 120-Icosian Top-2 routing (reciprocal RMSNorm)
-//  3. `pack_rms_bitplane_kernel`: Exact reciprocal Q8 RMSNorm + 2-bit (pos, neg) activation packing
-//  4. `h4_routed_experts_fwd_kernel`: Always-on dense 2-bit Shared Expert + Top-2 H4 120-Icosian 2-bit experts
-//  5. `e8_csr_readout_fwd_bwd_kernel`: 256-cell E8 CSR readout with learned Q8 biases + 1/16 logit scale + STE backward
-//  6. `shared_expert_bwd_dcarrier_kernel` + `shared_expert_grad_up_kernel` + `shared_expert_grad_down_kernel`:
-//     Zero-atomic-contention shared expert STE backward & coalesced register gradient reductions
-//  7. `h4_routed_experts_bwd_kernel`: Sparse Top-2 H4 2-bit expert STE backward
-//  8. `hopf_sh_seq_bwd_kernel`: Exact BPTT backward through L=4 Spherical Harmonic mixer (256-thread strided)
-//  9. `adamw_ste_commit_2bit_kernel`: Sparse-safe AdamW + AbsMean 2-bit (pos, neg) + row_scale_q15 commit
-// 10. `embed_bwd_scatter_kernel` & `adamw_commit_i16_kernel`: Sparse-safe AdamW + exact i16 commit
+// Zero PyTorch, Zero cuBLAS, Zero Softmax at serve time, Zero floats on integer forward hot path.
+// - 3-Plane Signed-Magnitude INT4 bit-sliced activations ({-7..+7}) x 2-bit ternary weights ({-1,0,+1})
+//   evaluated strictly with bitwise AND + __popcll + bit-shifts (zero MUL on bit-plane projections!).
+// - 4-Tap causal integer shift-conv + multi-scale L=4 Spherical Harmonics (SH_MODES=4, decays 0.50..0.996).
+// - Always-On Shared 2-Bit Expert + Top-2 H4 120-Icosian 2-Bit Experts.
+// - Exact Full-Vocab (4,096) Readout via bottleneck ro_proj (d -> ro_dim) + vocab_rows + vocab_bias_q8
+//   with ZERO cell-routing bottleneck and ZERO atomic contention in backward!
+// - Properly 1/sqrt(fan_in)-normalized backward pass (eliminates gradient saturation across all blocks!).
+// - Every kernel uses __launch_bounds__ for guaranteed SM_89 register safety.
 
 #include <stdint.h>
 #include <math.h>
 
 static constexpr int32_t Q30_ONE = (1 << 30);
 static constexpr int32_t Q15_ONE = (1 << 15);
+static constexpr int SH_MODES = 4;
 static constexpr int SH_L4_COUNT = 25;
-static constexpr int SH_MODES = 8;
-static constexpr int E8_CELLS = 256;
-// Un-temperature-locked readout scale: Q8 integer logits scaled by 1/16 give rich +/-15 nat dynamic range
-static constexpr float READOUT_LOGIT_SCALE = 1.0f / 16.0f;
+static constexpr int ACT_PLANES = 3;
+static constexpr int CONV_TAPS = 4;
+static constexpr float READOUT_LOGIT_SCALE = 1.0f / 32.0f;
 
-__device__ __constant__ int64_t HEAD_DECAY_Q8[8] = {192, 224, 240, 248, 252, 254, 255, 255};
+__device__ __constant__ int64_t HEAD_DECAY_Q8[8] = {128, 160, 192, 208, 224, 236, 244, 250};
 
 __device__ __forceinline__ int32_t clamp_i32(int64_t v, int32_t lo, int32_t hi) {
     if (v < lo) return lo;
@@ -39,14 +35,10 @@ __device__ __forceinline__ int64_t clamp_i64(int64_t v, int64_t lo, int64_t hi) 
     return v;
 }
 
-__device__ __forceinline__ int64_t i64_abs(int64_t v) {
-    return v < 0 ? -v : v;
-}
-
 __device__ __forceinline__ uint64_t isqrt_u64_dev(uint64_t n) {
     if (n < 2ULL) return n;
-    int bits = 64 - __clzll(n);
-    uint64_t x = 1ULL << ((bits + 1) >> 1);
+    int lz = __clzll(static_cast<long long>(n));
+    uint64_t x = 1ULL << ((64 - lz + 1) >> 1);
     while (true) {
         uint64_t next = (x + n / x) >> 1;
         if (next >= x) return x;
@@ -54,56 +46,107 @@ __device__ __forceinline__ uint64_t isqrt_u64_dev(uint64_t n) {
     }
 }
 
-__device__ __noinline__ void eval_sh_l4_q15(
-    int32_t bx, int32_t by, int32_t bz, int16_t* out
+__device__ __forceinline__ int64_t i64_abs(int64_t v) {
+    return v < 0 ? -v : v;
+}
+
+/// Bit-exact 3-plane signed-magnitude INT4 ({-7..+7}) x 2-bit ternary ({-1,0,+1}) dot product.
+__device__ __forceinline__ int32_t dot_int4_planes(
+    const uint64_t* __restrict__ w_pos,
+    const uint64_t* __restrict__ w_neg,
+    const uint64_t* __restrict__ s_ap,
+    const uint64_t* __restrict__ s_an,
+    int wpr
 ) {
-    int64_t x = bx >> 15;
-    int64_t y = by >> 15;
-    int64_t z = bz >> 15;
+    int32_t r0 = 0, r1 = 0, r2 = 0;
+    for (int w = 0; w < wpr; ++w) {
+        uint64_t wp = w_pos[w];
+        uint64_t wn = w_neg[w];
+        uint64_t ap0 = s_ap[w], an0 = s_an[w];
+        uint64_t ap1 = s_ap[wpr + w], an1 = s_an[wpr + w];
+        uint64_t ap2 = s_ap[2 * wpr + w], an2 = s_an[2 * wpr + w];
+        r0 += (__popcll(wp & ap0) + __popcll(wn & an0)) - (__popcll(wp & an0) + __popcll(wn & ap0));
+        r1 += (__popcll(wp & ap1) + __popcll(wn & an1)) - (__popcll(wp & an1) + __popcll(wn & ap1));
+        r2 += (__popcll(wp & ap2) + __popcll(wn & an2)) - (__popcll(wp & an2) + __popcll(wn & ap2));
+    }
+    return r0 + (r1 << 1) + (r2 << 2);
+}
+
+/// Fast non-negative 3-plane UINT4 ({0..7}) x 2-bit ternary dot product (for ReLU hidden states!).
+__device__ __forceinline__ int32_t dot_uint4_planes(
+    const uint64_t* __restrict__ w_pos,
+    const uint64_t* __restrict__ w_neg,
+    const uint64_t* __restrict__ s_hp,
+    int wpr
+) {
+    int32_t r0 = 0, r1 = 0, r2 = 0;
+    for (int w = 0; w < wpr; ++w) {
+        uint64_t wp = w_pos[w];
+        uint64_t wn = w_neg[w];
+        uint64_t p0 = s_hp[w];
+        uint64_t p1 = s_hp[wpr + w];
+        uint64_t p2 = s_hp[2 * wpr + w];
+        r0 += __popcll(wp & p0) - __popcll(wn & p0);
+        r1 += __popcll(wp & p1) - __popcll(wn & p1);
+        r2 += __popcll(wp & p2) - __popcll(wn & p2);
+    }
+    return r0 + (r1 << 1) + (r2 << 2);
+}
+
+/// Bit-exact L=4 Real Spherical Harmonics Y_l^m(x,y,z) in Q15 (marked __noinline__ for SM_89 regs).
+__device__ __noinline__ void eval_sh_l4_q15(int32_t bx, int32_t by, int32_t bz, int16_t* out) {
+    int64_t x = static_cast<int64_t>(bx >> 15);
+    int64_t y = static_cast<int64_t>(by >> 15);
+    int64_t z = static_cast<int64_t>(bz >> 15);
+
     int64_t x2 = (x * x) >> 15;
     int64_t y2 = (y * y) >> 15;
     int64_t z2 = (z * z) >> 15;
     int64_t xy = (x * y) >> 15;
     int64_t xz = (x * z) >> 15;
     int64_t yz = (y * z) >> 15;
-    int64_t x2my2 = x2 - y2;
+    int64_t x2_m_y2 = x2 - y2;
     int64_t z3 = (z2 * z) >> 15;
     int64_t x4 = (x2 * x2) >> 15;
     int64_t y4 = (y2 * y2) >> 15;
     int64_t z4 = (z2 * z2) >> 15;
+    int64_t q15 = static_cast<int64_t>(Q15_ONE);
 
     out[0] = 9244;
-    out[1] = static_cast<int16_t>(clamp_i32((16010 * y) >> 15, -32767, 32767));
-    out[2] = static_cast<int16_t>(clamp_i32((16010 * z) >> 15, -32767, 32767));
-    out[3] = static_cast<int16_t>(clamp_i32((16010 * x) >> 15, -32767, 32767));
-    out[4] = static_cast<int16_t>(clamp_i32((35800 * xy) >> 15, -32767, 32767));
-    out[5] = static_cast<int16_t>(clamp_i32((35800 * yz) >> 15, -32767, 32767));
-    out[6] = static_cast<int16_t>(clamp_i32((10334 * (3 * z2 - Q15_ONE)) >> 15, -32767, 32767));
-    out[7] = static_cast<int16_t>(clamp_i32((35800 * xz) >> 15, -32767, 32767));
-    out[8] = static_cast<int16_t>(clamp_i32((17900 * x2my2) >> 15, -32767, 32767));
-    out[9] = static_cast<int16_t>(clamp_i32((19335 * (((3 * x2 - y2) * y) >> 15)) >> 15, -32767, 32767));
-    out[10] = static_cast<int16_t>(clamp_i32((47362 * ((xy * z) >> 15)) >> 15, -32767, 32767));
-    out[11] = static_cast<int16_t>(clamp_i32((14977 * ((y * (5 * z2 - Q15_ONE)) >> 15)) >> 15, -32767, 32767));
-    out[12] = static_cast<int16_t>(clamp_i32((12229 * (5 * z3 - 3 * z)) >> 15, -32767, 32767));
-    out[13] = static_cast<int16_t>(clamp_i32((14977 * ((x * (5 * z2 - Q15_ONE)) >> 15)) >> 15, -32767, 32767));
-    out[14] = static_cast<int16_t>(clamp_i32((23681 * ((x2my2 * z) >> 15)) >> 15, -32767, 32767));
-    out[15] = static_cast<int16_t>(clamp_i32((19335 * ((x * (x2 - 3 * y2)) >> 15)) >> 15, -32767, 32767));
-    out[16] = static_cast<int16_t>(clamp_i32((20509 * ((xy * x2my2) >> 15)) >> 15, -32767, 32767));
-    out[17] = static_cast<int16_t>(clamp_i32((58009 * (((3 * x2 - y2) * yz) >> 15)) >> 15, -32767, 32767));
-    out[18] = static_cast<int16_t>(clamp_i32((30972 * ((xy * (7 * z2 - Q15_ONE)) >> 15)) >> 15, -32767, 32767));
-    out[19] = static_cast<int16_t>(clamp_i32((21900 * ((yz * (7 * z2 - 3 * Q15_ONE)) >> 15)) >> 15, -32767, 32767));
-    out[20] = static_cast<int16_t>(clamp_i32((3463 * (35 * z4 - 30 * z2 + 3 * Q15_ONE)) >> 15, -32767, 32767));
-    out[21] = static_cast<int16_t>(clamp_i32((21900 * ((xz * (7 * z2 - 3 * Q15_ONE)) >> 15)) >> 15, -32767, 32767));
-    out[22] = static_cast<int16_t>(clamp_i32((15486 * ((x2my2 * (7 * z2 - Q15_ONE)) >> 15)) >> 15, -32767, 32767));
-    out[23] = static_cast<int16_t>(clamp_i32((58009 * (((x2 - 3 * y2) * xz) >> 15)) >> 15, -32767, 32767));
-    out[24] = static_cast<int16_t>(clamp_i32((10254 * (x4 - ((6 * x2 * y2) >> 15) + y4)) >> 15, -32767, 32767));
+    out[1] = static_cast<int16_t>(clamp_i64((16010 * y) >> 15, -32767, 32767));
+    out[2] = static_cast<int16_t>(clamp_i64((16010 * z) >> 15, -32767, 32767));
+    out[3] = static_cast<int16_t>(clamp_i64((16010 * x) >> 15, -32767, 32767));
+
+    out[4] = static_cast<int16_t>(clamp_i64((35800 * xy) >> 15, -32767, 32767));
+    out[5] = static_cast<int16_t>(clamp_i64((35800 * yz) >> 15, -32767, 32767));
+    out[6] = static_cast<int16_t>(clamp_i64((10334 * (3 * z2 - q15)) >> 15, -32767, 32767));
+    out[7] = static_cast<int16_t>(clamp_i64((35800 * xz) >> 15, -32767, 32767));
+    out[8] = static_cast<int16_t>(clamp_i64((17900 * x2_m_y2) >> 15, -32767, 32767));
+
+    out[9]  = static_cast<int16_t>(clamp_i64((19335 * (((3 * x2 - y2) * y) >> 15)) >> 15, -32767, 32767));
+    out[10] = static_cast<int16_t>(clamp_i64((47362 * ((xy * z) >> 15)) >> 15, -32767, 32767));
+    out[11] = static_cast<int16_t>(clamp_i64((14977 * ((y * (5 * z2 - q15)) >> 15)) >> 15, -32767, 32767));
+    out[12] = static_cast<int16_t>(clamp_i64((12229 * (5 * z3 - 3 * z)) >> 15, -32767, 32767));
+    out[13] = static_cast<int16_t>(clamp_i64((14977 * ((x * (5 * z2 - q15)) >> 15)) >> 15, -32767, 32767));
+    out[14] = static_cast<int16_t>(clamp_i64((23681 * ((x2_m_y2 * z) >> 15)) >> 15, -32767, 32767));
+    out[15] = static_cast<int16_t>(clamp_i64((19335 * ((x * (x2 - 3 * y2)) >> 15)) >> 15, -32767, 32767));
+
+    out[16] = static_cast<int16_t>(clamp_i64((20509 * ((xy * x2_m_y2) >> 15)) >> 15, -32767, 32767));
+    out[17] = static_cast<int16_t>(clamp_i64((58009 * (((3 * x2 - y2) * yz) >> 15)) >> 15, -32767, 32767));
+    out[18] = static_cast<int16_t>(clamp_i64((30972 * ((xy * (7 * z2 - q15)) >> 15)) >> 15, -32767, 32767));
+    out[19] = static_cast<int16_t>(clamp_i64((21900 * ((yz * (7 * z2 - 3 * q15)) >> 15)) >> 15, -32767, 32767));
+    out[20] = static_cast<int16_t>(clamp_i64((3463 * (35 * z4 - 30 * z2 + 3 * q15)) >> 15, -32767, 32767));
+    out[21] = static_cast<int16_t>(clamp_i64((21900 * ((xz * (7 * z2 - 3 * q15)) >> 15)) >> 15, -32767, 32767));
+    out[22] = static_cast<int16_t>(clamp_i64((15486 * ((x2_m_y2 * (7 * z2 - q15)) >> 15)) >> 15, -32767, 32767));
+    out[23] = static_cast<int16_t>(clamp_i64((58009 * (((x2 - 3 * y2) * xz) >> 15)) >> 15, -32767, 32767));
+    out[24] = static_cast<int16_t>(clamp_i64((10254 * (x4 - ((6 * x2 * y2) >> 15) + y4)) >> 15, -32767, 32767));
 }
 
 /// 1. Embedding lookup: carrier[n, i] = embed_q8[(tokens[n] % vocab) * d_model + i]
 extern "C" __global__ __launch_bounds__(256, 2) void embed_lookup_fwd_kernel(
-    const uint16_t* __restrict__ tokens,   // [N]
-    const int16_t* __restrict__ embed_q8,  // [vocab * d_model]
-    int32_t* __restrict__ carriers,        // [N * d_model]
+    const uint16_t* __restrict__ tokens,
+    const int16_t* __restrict__ embed_q8,
+    int32_t* __restrict__ carriers,
     int32_t N,
     int32_t d_model,
     int32_t vocab_size
@@ -118,20 +161,21 @@ extern "C" __global__ __launch_bounds__(256, 2) void embed_lookup_fwd_kernel(
     }
 }
 
-/// 2. O(1) Hopf S^3 -> S^2 x S^1 + L=4 Spherical Harmonic Associative Memory Mixer + H4 Top-2 Routing
+/// 2. O(1) 4-Tap Causal Integer Shift-Conv + Hopf S^3 -> S^2 x S^1 + L=4 SH Mixer + H4 Routing
 /// Launch: grid=(B, 1, 1), block=(d_model, 1, 1) where d_model <= 512.
 extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
     int32_t* __restrict__ carriers,           // [B * T * d_model] (in/out)
-    const uint8_t* __restrict__ speaker_mask, // [B * T] (0=User, 1=Assistant)
+    const uint8_t* __restrict__ speaker_mask, // [B * T]
+    const int16_t* __restrict__ w_conv,       // [4 * d_model] Q10
     const int16_t* __restrict__ w_rotor,      // [4 * d_model] Q10
-    const int16_t* __restrict__ w_sh_k,       // [num_heads * 8 * 25] Q12
-    const int16_t* __restrict__ w_sh_q,       // [num_heads * 8 * 25] Q12
+    const int16_t* __restrict__ w_sh_k,       // [num_heads * 4 * 25] Q12
+    const int16_t* __restrict__ w_sh_q,       // [num_heads * 4 * 25] Q12
     const int16_t* __restrict__ w_sh_out,     // [d_model] Q10
     const int16_t* __restrict__ router_bias,  // [num_experts]
-    int32_t* __restrict__ saved_normed,       // [B * T * d_model] (nullable in eval mode)
-    int16_t* __restrict__ saved_kq_sh,        // [B * T * num_heads * 16] (nullable in eval mode)
-    int16_t* __restrict__ saved_sh_basis,     // [B * T * 25] (nullable in eval mode)
-    int16_t* __restrict__ saved_hmem,         // [B * T * d_model * 8] (nullable in eval mode)
+    int32_t* __restrict__ saved_normed,       // [B * T * d_model] (nullable)
+    int16_t* __restrict__ saved_kq_sh,        // [B * T * num_heads * 8] (nullable: 4k + 4q)
+    int16_t* __restrict__ saved_sh_basis,     // [B * T * 25] (nullable)
+    int16_t* __restrict__ saved_hmem,         // [B * T * d_model * 4] (nullable)
     uint32_t* __restrict__ out_expert_ids,    // [B * T * 2]
     int32_t* __restrict__ out_expert_w_q15,   // [B * T * 2]
     uint32_t* __restrict__ expert_hits,       // [num_experts] (nullable)
@@ -146,7 +190,6 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
     if (b >= B || dim >= d_model) return;
 
     __shared__ int64_t sh_red[512];
-    __shared__ int32_t sh_normed[512];
     __shared__ int32_t sh_s3[4];
     __shared__ uint8_t sh_cl06;
     __shared__ int16_t sh_basis[SH_L4_COUNT];
@@ -161,10 +204,12 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
         sh_s3[3] = 0;
         sh_cl06 = 0;
     }
-    int32_t hmem[SH_MODES];
-    for (int m = 0; m < SH_MODES; ++m) {
-        hmem[m] = 0;
-    }
+    int32_t hmem[SH_MODES] = {0, 0, 0, 0};
+    int32_t c_h1 = 0, c_h2 = 0, c_h3 = 0;
+    int64_t wc0 = w_conv[dim];
+    int64_t wc1 = w_conv[d_model + dim];
+    int64_t wc2 = w_conv[2 * d_model + dim];
+    int64_t wc3 = w_conv[3 * d_model + dim];
     __syncthreads();
 
     int d_head = d_model / num_heads;
@@ -176,8 +221,17 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
         int32_t* c_ptr = carriers + tok_idx * d_model;
         int32_t x_val = c_ptr[dim];
 
-        // Exact integer reciprocal rms_norm_q8 (bit-identical to model.rs::rms_norm_q8)
-        sh_red[dim] = static_cast<int64_t>(x_val) * static_cast<int64_t>(x_val);
+        // Exact integer Centered-RMSNorm (mean=0, rms=256; bit-exact with Rust CPU & TS!)
+        sh_red[dim] = static_cast<int64_t>(x_val);
+        __syncthreads();
+        for (int stride = d_model >> 1; stride > 0; stride >>= 1) {
+            if (dim < stride) sh_red[dim] += sh_red[dim + stride];
+            __syncthreads();
+        }
+        int64_t mean_val = sh_red[0] / d_model;
+        __syncthreads();
+        int64_t xc = static_cast<int64_t>(x_val) - mean_val;
+        sh_red[dim] = xc * xc;
         __syncthreads();
         for (int stride = d_model >> 1; stride > 0; stride >>= 1) {
             if (dim < stride) sh_red[dim] += sh_red[dim + stride];
@@ -187,14 +241,13 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
         int64_t rms = static_cast<int64_t>(isqrt_u64_dev(static_cast<uint64_t>(mean_sq)));
         if (rms < 1) rms = 1;
         int64_t inv_rms_q24 = (256LL << 16) / rms;
-        int32_t x_norm = clamp_i32((static_cast<int64_t>(x_val) * inv_rms_q24) >> 16, -2048, 2047);
-        sh_normed[dim] = x_norm;
+        int32_t x_norm = clamp_i32((xc * inv_rms_q24) >> 16, -2048, 2047);
         if (saved_normed != nullptr) {
             saved_normed[tok_idx * d_model + dim] = x_norm;
         }
         __syncthreads();
 
-        // S^3 rotor projection: 4 dot products over d_model
+        // S^3 rotor projection
         for (int c = 0; c < 4; ++c) {
             sh_red[dim] = static_cast<int64_t>(x_norm) * static_cast<int64_t>(w_rotor[c * d_model + dim]);
             __syncthreads();
@@ -211,9 +264,7 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
             int64_t dq1 = sh_dq[1];
             int64_t dq2 = sh_dq[2];
             int64_t dq3 = sh_dq[3];
-            uint64_t nsq = static_cast<uint64_t>(
-                dq0 * dq0 + dq1 * dq1 + dq2 * dq2 + dq3 * dq3
-            );
+            uint64_t nsq = static_cast<uint64_t>(dq0 * dq0 + dq1 * dq1 + dq2 * dq2 + dq3 * dq3);
             if (nsq < 1ULL) nsq = 1ULL;
             int64_t nrm = static_cast<int64_t>(isqrt_u64_dev(nsq));
             int64_t a2 = clamp_i64((dq0 << 30) / nrm, -Q30_ONE, Q30_ONE);
@@ -250,63 +301,40 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
                 }
             }
 
-            int64_t u1_sign = (speaker_mask[tok_idx] == 0) ? 1 : -1;
-            for (int h = 0; h < num_heads; ++h) {
-                for (int m = 0; m < SH_MODES; ++m) {
-                    int w_off = (h * SH_MODES + m) * SH_L4_COUNT;
-                    int64_t ks = 0, qs = 0;
-                    for (int j = 0; j < SH_L4_COUNT; ++j) {
-                        int64_t shj = sh_basis[j];
-                        ks += static_cast<int64_t>(w_sh_k[w_off + j]) * shj;
-                        qs += static_cast<int64_t>(w_sh_q[w_off + j]) * shj;
-                    }
-                    int64_t ps = ((m & 1) == 1) ? u1_sign : 1;
-                    int64_t kv = clamp_i64((ks >> 19) * ps, -256, 256);
-                    int64_t qv = clamp_i64((qs >> 19) * ps, -256, 256);
-                    sh_k[h * SH_MODES + m] = kv;
-                    sh_q[h * SH_MODES + m] = qv;
-                    if (saved_kq_sh != nullptr) {
-                        saved_kq_sh[(tok_idx * num_heads + h) * 16 + m] = static_cast<int16_t>(kv);
-                        saved_kq_sh[(tok_idx * num_heads + h) * 16 + 8 + m] = static_cast<int16_t>(qv);
-                    }
-                }
-            }
+            // H4 120-Icosian Top-2 routing
+            int64_t abs0 = i64_abs(ra), abs1 = i64_abs(rb), abs2 = i64_abs(rc), abs3 = i64_abs(rd);
+            int sign_bits = ((r0 < 0) ? 1 : 0) | (((r1 < 0) ? 1 : 0) << 1)
+                          | (((r2 < 0) ? 1 : 0) << 2) | (((r3 < 0) ? 1 : 0) << 3);
+            int dom = 0; int64_t max_a = abs0;
+            if (abs1 > max_a) { max_a = abs1; dom = 1; }
+            if (abs2 > max_a) { max_a = abs2; dom = 2; }
+            if (abs3 > max_a) { max_a = abs3; dom = 3; }
 
-            // Route H4 120-Icosian Top-2 with learned load-balancing bias
-            int64_t a0 = i64_abs(ra), a1a = i64_abs(rb), a2a = i64_abs(rc), a3a = i64_abs(rd);
-            uint32_t sbits = ((r0 < 0) ? 1U : 0U) | ((r1 < 0) ? 2U : 0U) | ((r2 < 0) ? 4U : 0U) | ((r3 < 0) ? 8U : 0U);
-            uint32_t dom = 0;
-            int64_t max_a = a0;
-            if (a1a > max_a) { max_a = a1a; dom = 1; }
-            if (a2a > max_a) { max_a = a2a; dom = 2; }
-            if (a3a > max_a) { max_a = a3a; dom = 3; }
-
-            uint32_t base0 = (dom * 30U + (sbits ^ (shell & 15U)) + sh_cl06) % static_cast<uint32_t>(num_experts);
-            uint32_t base1 = (base0 + 1U + ((sh_cl06 * 7U + shell) % static_cast<uint32_t>(num_experts - 1))) % static_cast<uint32_t>(num_experts);
-            int64_t sum_a = a0 + a1a + a2a + a3a;
+            int base0 = (dom * 30 + (sign_bits ^ (shell & 15)) + static_cast<int>(sh_cl06)) % num_experts;
+            int base1 = (base0 + 1 + ((static_cast<int>(sh_cl06) * 7 + shell) % (num_experts - 1))) % num_experts;
+            int64_t sum_a = abs0 + abs1 + abs2 + abs3;
             if (sum_a < 1) sum_a = 1;
-            int32_t base_w0 = clamp_i32(((max_a * 24576) / sum_a) + 8192, 16384, 28672);
+            int32_t base_w0 = clamp_i32((max_a * 24576) / sum_a + 8192, 16384, 28672);
 
-            uint32_t best0 = base0, best1 = base1;
-            int32_t sc0 = -2147483647 - 1, sc1 = -2147483647 - 1;
-            for (uint32_t off = 0; off < 8U; ++off) {
-                uint32_t eid = (base0 + off * 15U) % static_cast<uint32_t>(num_experts);
-                int32_t gbonus = (off == 0) ? 1024 : ((off == 1) ? 512 : (256 - static_cast<int32_t>(off) * 32));
+            int best0 = base0, best1 = base1;
+            int32_t s0 = -2147483647 - 1, s1 = -2147483647 - 1;
+            for (int off = 0; off < 8; ++off) {
+                int eid = (base0 + off * 15) % num_experts;
+                int32_t gbonus = (off == 0) ? 1024 : (off == 1 ? 512 : (256 - off * 32));
                 int32_t sc = gbonus + static_cast<int32_t>(router_bias[eid]);
-                if (sc > sc0) {
-                    sc1 = sc0; best1 = best0;
-                    sc0 = sc; best0 = eid;
-                } else if (sc > sc1 && eid != best0) {
-                    sc1 = sc; best1 = eid;
+                if (sc > s0) {
+                    s1 = s0; best1 = best0;
+                    s0 = sc; best0 = eid;
+                } else if (sc > s1 && eid != best0) {
+                    s1 = sc; best1 = eid;
                 }
             }
-            if (best0 == best1) best1 = (best0 + 1U) % static_cast<uint32_t>(num_experts);
-            int32_t diff = clamp_i32(static_cast<int64_t>(sc0) - static_cast<int64_t>(sc1), 0, 4096);
-            int32_t w0 = clamp_i32(((static_cast<int64_t>(base_w0) + (diff << 1)) / 2) + 8192, 16384, 28672);
-
-            out_expert_ids[tok_idx * 2 + 0] = best0;
-            out_expert_ids[tok_idx * 2 + 1] = best1;
-            out_expert_w_q15[tok_idx * 2 + 0] = w0;
+            if (best0 == best1) best1 = (best0 + 1) % num_experts;
+            int32_t diff = clamp_i32(static_cast<int64_t>(s0) - static_cast<int64_t>(s1), 0, 4096);
+            int32_t w0 = clamp_i32((base_w0 + (diff << 1)) / 2 + 8192, 16384, 28672);
+            out_expert_ids[tok_idx * 2] = static_cast<uint32_t>(best0);
+            out_expert_ids[tok_idx * 2 + 1] = static_cast<uint32_t>(best1);
+            out_expert_w_q15[tok_idx * 2] = w0;
             out_expert_w_q15[tok_idx * 2 + 1] = Q15_ONE - w0;
             if (expert_hits != nullptr) {
                 atomicAdd(&expert_hits[best0], 1U);
@@ -315,84 +343,153 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
         }
         __syncthreads();
 
-        int64_t val = x_norm;
+        int64_t u1_sign = (speaker_mask[tok_idx] == 0) ? 1LL : -1LL;
+        int total_modes = num_heads * SH_MODES;
+        if (dim < total_modes) {
+            int h = dim / SH_MODES;
+            int m = dim % SH_MODES;
+            int w_off = dim * SH_L4_COUNT;
+            int64_t ks = 0, qs = 0;
+            for (int j = 0; j < SH_L4_COUNT; ++j) {
+                int64_t shj = sh_basis[j];
+                ks += static_cast<int64_t>(w_sh_k[w_off + j]) * shj;
+                qs += static_cast<int64_t>(w_sh_q[w_off + j]) * shj;
+            }
+            int64_t ps = (m & 1) ? u1_sign : 1LL;
+            int64_t kv = clamp_i64((ks >> 19) * ps, -256, 256);
+            int64_t qv = clamp_i64((qs >> 19) * ps, -256, 256);
+            sh_k[dim] = kv;
+            sh_q[dim] = qv;
+            if (saved_kq_sh != nullptr) {
+                saved_kq_sh[(tok_idx * num_heads + h) * 8 + m] = static_cast<int16_t>(kv);
+                saved_kq_sh[(tok_idx * num_heads + h) * 8 + 4 + m] = static_cast<int16_t>(qv);
+            }
+        }
+        __syncthreads();
+
+        // 4-tap causal integer shift-conv + SH associative memory update
+        int64_t x0 = x_norm;
+        int64_t conv_acc = x0 * wc0 + static_cast<int64_t>(c_h1) * wc1
+                         + static_cast<int64_t>(c_h2) * wc2 + static_cast<int64_t>(c_h3) * wc3;
+        int32_t conv_out = clamp_i32(conv_acc >> 10, -512, 512);
+        c_h3 = c_h2;
+        c_h2 = c_h1;
+        c_h1 = x_norm;
+
+        int64_t alpha = 256 - decay;
         int64_t acc = 0;
-        const int64_t* kh = sh_k + head * SH_MODES;
-        const int64_t* qh = sh_q + head * SH_MODES;
         for (int m = 0; m < SH_MODES; ++m) {
-            int64_t prev = hmem[m];
-            int64_t next = clamp_i64(((prev * decay) >> 8) + ((kh[m] * val) >> 8), -32767, 32767);
+            int64_t kv = sh_k[head * SH_MODES + m];
+            int64_t qv = sh_q[head * SH_MODES + m];
+            int64_t inp = (kv * x0) >> 4;
+            int64_t next = clamp_i64(((static_cast<int64_t>(hmem[m]) * decay) + (inp * alpha)) >> 8, -32767, 32767);
             hmem[m] = static_cast<int32_t>(next);
             if (saved_hmem != nullptr) {
                 saved_hmem[(tok_idx * d_model + dim) * SH_MODES + m] = static_cast<int16_t>(next);
             }
-            acc += (qh[m] * next) >> 8;
+            acc += (qv * next) >> 12;
         }
-        int32_t mix_out = clamp_i32((acc * static_cast<int64_t>(w_sh_out[dim])) >> 10, -4096, 4096);
-        c_ptr[dim] = clamp_i32(static_cast<int64_t>(x_val) + mix_out, -32767, 32767);
-        __syncthreads();
+        int32_t mix_out = clamp_i32((acc * static_cast<int64_t>(w_sh_out[dim])) >> 10, -512, 512);
+        c_ptr[dim] = clamp_i32(static_cast<int64_t>(x_val) + static_cast<int64_t>(conv_out) + static_cast<int64_t>(mix_out), -32767, 32767);
     }
 }
 
-/// 3. Exact reciprocal Q8 RMSNorm + 2-bit (pos, neg) activation bit-plane packing.
-/// Launch: grid=(N, 1, 1), block=(d_model, 1, 1).
-extern "C" __global__ __launch_bounds__(512, 2) void pack_rms_bitplane_kernel(
-    const int32_t* __restrict__ carriers, // [N * d_model]
-    uint64_t* __restrict__ act_pos,       // [N * (d_model/64)]
-    uint64_t* __restrict__ act_neg,       // [N * (d_model/64)]
+/// 3. Exact Reciprocal Q8 RMSNorm + 3-Plane Signed-Magnitude INT4 ({-7..+7}) Bit-Plane Packing.
+/// Launch: grid=(N, 1, 1), block=(256, 1, 1) (supports arbitrary power-of-2 or multiple-of-64 dim <= 512).
+extern "C" __global__ __launch_bounds__(256, 2) void pack_rms_int4_kernel(
+    const int32_t* __restrict__ vecs,    // [N * dim]
+    uint64_t* __restrict__ act_pos,      // [N * 3 * (dim/64)]
+    uint64_t* __restrict__ act_neg,      // [N * 3 * (dim/64)]
+    int8_t* __restrict__ act_i8,         // [N * dim] (nullable: exact {-7..+7} for fast backward!)
     int32_t N,
-    int32_t d_model
+    int32_t dim
 ) {
     int n = blockIdx.x;
-    int dim = threadIdx.x;
-    if (n >= N || dim >= d_model) return;
+    if (n >= N) return;
 
-    __shared__ int64_t sh_red[512];
-    __shared__ int32_t sh_norm[512];
+    __shared__ int64_t sh_red[256];
+    __shared__ int8_t sh_q[512];
 
-    int32_t x = carriers[static_cast<size_t>(n) * d_model + dim];
-    sh_red[dim] = static_cast<int64_t>(x) * static_cast<int64_t>(x);
+    const int32_t* v_ptr = vecs + static_cast<size_t>(n) * dim;
+    int64_t local_sum = 0;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        local_sum += static_cast<int64_t>(v_ptr[i]);
+    }
+    sh_red[threadIdx.x] = local_sum;
     __syncthreads();
-    for (int stride = d_model >> 1; stride > 0; stride >>= 1) {
-        if (dim < stride) sh_red[dim] += sh_red[dim + stride];
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) sh_red[threadIdx.x] += sh_red[threadIdx.x + stride];
         __syncthreads();
     }
-    int64_t mean_sq = (sh_red[0] / d_model) + 64;
+    int64_t mean_val = sh_red[0] / dim;
+    __syncthreads();
+
+    int64_t local_sq = 0;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        int64_t xc = static_cast<int64_t>(v_ptr[i]) - mean_val;
+        local_sq += xc * xc;
+    }
+    sh_red[threadIdx.x] = local_sq;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) sh_red[threadIdx.x] += sh_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    int64_t mean_sq = (sh_red[0] / dim) + 64;
     int64_t rms = static_cast<int64_t>(isqrt_u64_dev(static_cast<uint64_t>(mean_sq)));
     if (rms < 1) rms = 1;
     int64_t inv_rms_q24 = (256LL << 16) / rms;
-    int32_t xn = clamp_i32((static_cast<int64_t>(x) * inv_rms_q24) >> 16, -2048, 2047);
-    sh_norm[dim] = xn;
 
-    sh_red[dim] = i64_abs(xn);
-    __syncthreads();
-    for (int stride = d_model >> 1; stride > 0; stride >>= 1) {
-        if (dim < stride) sh_red[dim] += sh_red[dim + stride];
-        __syncthreads();
-    }
-    int32_t thresh = static_cast<int32_t>((sh_red[0] / d_model) >> 1);
-    if (thresh < 1) thresh = 1;
-
-    int wpr = d_model >> 6;
-    if (dim < wpr) {
-        uint64_t p = 0ULL;
-        uint64_t ng = 0ULL;
-        int base = dim << 6;
-        for (int bit = 0; bit < 64; ++bit) {
-            int32_t v = sh_norm[base + bit];
-            if (v >= thresh) p |= (1ULL << bit);
-            else if (v <= -thresh) ng |= (1ULL << bit);
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        int64_t xc = static_cast<int64_t>(v_ptr[i]) - mean_val;
+        int32_t xn = clamp_i32((xc * inv_rms_q24) >> 16, -2048, 2047);
+        int32_t abs_v = xn < 0 ? -xn : xn;
+        int32_t mag = (abs_v * 3 + 128) >> 8;
+        if (mag > 7) mag = 7;
+        int8_t q = static_cast<int8_t>(xn >= 0 ? mag : -mag);
+        sh_q[i] = q;
+        if (act_i8 != nullptr) {
+            act_i8[static_cast<size_t>(n) * dim + i] = q;
         }
-        act_pos[static_cast<size_t>(n) * wpr + dim] = p;
-        act_neg[static_cast<size_t>(n) * wpr + dim] = ng;
+    }
+    __syncthreads();
+
+    int wpr = dim >> 6;
+    if (threadIdx.x < wpr) {
+        int w = threadIdx.x;
+        int base = w << 6;
+        uint64_t p0 = 0ULL, p1 = 0ULL, p2 = 0ULL;
+        uint64_t n0 = 0ULL, n1 = 0ULL, n2 = 0ULL;
+        for (int bit = 0; bit < 64; ++bit) {
+            int q = sh_q[base + bit];
+            if (q > 0) {
+                uint64_t mask = 1ULL << bit;
+                if (q & 1) p0 |= mask;
+                if (q & 2) p1 |= mask;
+                if (q & 4) p2 |= mask;
+            } else if (q < 0) {
+                int mag = -q;
+                uint64_t mask = 1ULL << bit;
+                if (mag & 1) n0 |= mask;
+                if (mag & 2) n1 |= mask;
+                if (mag & 4) n2 |= mask;
+            }
+        }
+        size_t off = static_cast<size_t>(n) * ACT_PLANES * wpr;
+        act_pos[off + w] = p0;
+        act_pos[off + wpr + w] = p1;
+        act_pos[off + 2 * wpr + w] = p2;
+        act_neg[off + w] = n0;
+        act_neg[off + wpr + w] = n1;
+        act_neg[off + 2 * wpr + w] = n2;
     }
 }
 
-/// 4. Fused Always-On Shared 2-Bit Expert + Top-2 H4 120-Icosian 2-Bit Sparse Experts Forward.
+/// 4. Fused Always-On Shared 2-Bit Expert + Top-2 H4 120-Icosian 2-Bit Sparse Experts (3-Plane INT4!)
 /// Launch: grid=(N, 1, 1), block=(256, 1, 1).
 extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_kernel(
-    const uint64_t* __restrict__ act_pos,         // [N * wpr_d]
-    const uint64_t* __restrict__ act_neg,         // [N * wpr_d]
+    const uint64_t* __restrict__ act_pos,         // [N * 3 * wpr_d]
+    const uint64_t* __restrict__ act_neg,         // [N * 3 * wpr_d]
     const uint32_t* __restrict__ expert_ids,      // [N * 2]
     const int32_t* __restrict__ expert_w_q15,     // [N * 2]
     const uint64_t* __restrict__ shared_up_pos,   // [s_inter * wpr_d]
@@ -408,8 +505,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_kerne
     const uint64_t* __restrict__ down_neg,        // [num_experts * d_model * wpr_h]
     const int16_t* __restrict__ down_scale,       // [num_experts * d_model]
     int32_t* __restrict__ carriers,               // [N * d_model] (residual updated in-place)
-    int32_t* __restrict__ saved_shared_hidden,    // [N * s_inter] (nullable in eval mode)
-    int32_t* __restrict__ saved_hidden,           // [N * 2 * inter] (nullable in eval mode)
+    int32_t* __restrict__ saved_shared_hidden,    // [N * s_inter] (nullable)
+    int32_t* __restrict__ saved_hidden,           // [N * 2 * inter] (nullable)
     int32_t N,
     int32_t d_model,
     int32_t s_inter,
@@ -422,79 +519,68 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_kerne
     int wpr_sh = s_inter >> 6;
     int wpr_h = inter >> 6;
 
-    __shared__ uint64_t s_ap[8];
-    __shared__ uint64_t s_an[8];
-    __shared__ int32_t s_hid[512];
-    __shared__ uint64_t s_hp[8];
-    __shared__ uint64_t s_hn[8];
+    __shared__ uint64_t s_ap[24];
+    __shared__ uint64_t s_an[24];
+    __shared__ int32_t s_hid[256];
+    __shared__ uint64_t s_hp[12];
     __shared__ int32_t s_exp_out[512];
-    __shared__ int64_t s_abs_red[256];
 
-    if (threadIdx.x < wpr_d) {
-        s_ap[threadIdx.x] = act_pos[static_cast<size_t>(n) * wpr_d + threadIdx.x];
-        s_an[threadIdx.x] = act_neg[static_cast<size_t>(n) * wpr_d + threadIdx.x];
+    int total_ap = ACT_PLANES * wpr_d;
+    if (threadIdx.x < total_ap) {
+        size_t off = static_cast<size_t>(n) * total_ap + threadIdx.x;
+        s_ap[threadIdx.x] = act_pos[off];
+        s_an[threadIdx.x] = act_neg[off];
     }
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
         s_exp_out[i] = 0;
     }
     __syncthreads();
 
-    // 4a. Always-on Shared 2-Bit Expert (dense cross-channel mixing every token!)
+    // 4a. Always-on Shared 2-Bit Expert
     if (s_inter > 0) {
-        int64_t local_abs = 0;
         for (int r = threadIdx.x; r < s_inter; r += blockDim.x) {
             int base = r * wpr_d;
-            int32_t ag = 0, dg = 0;
-            for (int w = 0; w < wpr_d; ++w) {
-                uint64_t wp = shared_up_pos[base + w];
-                uint64_t wn = shared_up_neg[base + w];
-                ag += __popcll(wp & s_ap[w]) + __popcll(wn & s_an[w]);
-                dg += __popcll(wp & s_an[w]) + __popcll(wn & s_ap[w]);
-            }
-            int32_t raw = ag - dg;
-            int32_t hv = (raw > 0) ? clamp_i32((static_cast<int64_t>(raw) * static_cast<int64_t>(shared_up_scale[r])) >> 8, 0, 4096) : 0;
+            int32_t raw = dot_int4_planes(shared_up_pos + base, shared_up_neg + base, s_ap, s_an, wpr_d);
+            int32_t hv = (raw > 0) ? clamp_i32((static_cast<int64_t>(raw) * static_cast<int64_t>(shared_up_scale[r])) >> 6, 0, 4096) : 0;
             s_hid[r] = hv;
             if (saved_shared_hidden != nullptr) {
                 saved_shared_hidden[static_cast<size_t>(n) * s_inter + r] = hv;
             }
-            local_abs += hv;
         }
-        s_abs_red[threadIdx.x] = local_abs;
         __syncthreads();
-        for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
-            if (threadIdx.x < stride) s_abs_red[threadIdx.x] += s_abs_red[threadIdx.x + stride];
-            __syncthreads();
-        }
-        int32_t h_thresh = static_cast<int32_t>((s_abs_red[0] / s_inter) >> 1);
-        if (h_thresh < 1) h_thresh = 1;
 
         if (threadIdx.x < wpr_sh) {
-            uint64_t hp = 0ULL;
-            int base = threadIdx.x << 6;
+            int w = threadIdx.x;
+            int base = w << 6;
+            uint64_t p0 = 0ULL, p1 = 0ULL, p2 = 0ULL;
             for (int bit = 0; bit < 64; ++bit) {
-                if (s_hid[base + bit] >= h_thresh) hp |= (1ULL << bit);
+                int32_t hv = s_hid[base + bit];
+                if (hv > 0) {
+                    int32_t mag = (hv * 3 + 128) >> 8;
+                    if (mag > 7) mag = 7;
+                    if (mag > 0) {
+                        uint64_t mask = 1ULL << bit;
+                        if (mag & 1) p0 |= mask;
+                        if (mag & 2) p1 |= mask;
+                        if (mag & 4) p2 |= mask;
+                    }
+                }
             }
-            s_hp[threadIdx.x] = hp;
-            s_hn[threadIdx.x] = 0ULL;
+            s_hp[w] = p0;
+            s_hp[wpr_sh + w] = p1;
+            s_hp[2 * wpr_sh + w] = p2;
         }
         __syncthreads();
 
         for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
             int base = i * wpr_sh;
-            int32_t ag = 0, dg = 0;
-            for (int w = 0; w < wpr_sh; ++w) {
-                uint64_t wp = shared_dn_pos[base + w];
-                uint64_t wn = shared_dn_neg[base + w];
-                ag += __popcll(wp & s_hp[w]) + __popcll(wn & s_hn[w]);
-                dg += __popcll(wp & s_hn[w]) + __popcll(wn & s_hp[w]);
-            }
-            int32_t raw = ag - dg;
+            int32_t raw = dot_uint4_planes(shared_dn_pos + base, shared_dn_neg + base, s_hp, wpr_sh);
             s_exp_out[i] += static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(shared_dn_scale[i])) >> 8);
         }
         __syncthreads();
     }
 
-    // 4b. Top-2 H4 120-Icosian sparse 2-bit experts
+    // 4b. Top-2 H4 120-Icosian Sparse 2-Bit Experts
     for (int k = 0; k < 2; ++k) {
         uint32_t eid = expert_ids[static_cast<size_t>(n) * 2 + k];
         int64_t w_q15 = expert_w_q15[static_cast<size_t>(n) * 2 + k];
@@ -503,41 +589,37 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_kerne
         const uint64_t* eup_n = up_neg + static_cast<size_t>(eid) * inter * wpr_d;
         const int16_t* eup_s = up_scale + static_cast<size_t>(eid) * inter;
 
-        int64_t local_abs = 0;
         for (int r = threadIdx.x; r < inter; r += blockDim.x) {
             int base = r * wpr_d;
-            int32_t ag = 0, dg = 0;
-            for (int w = 0; w < wpr_d; ++w) {
-                uint64_t wp = eup_p[base + w];
-                uint64_t wn = eup_n[base + w];
-                ag += __popcll(wp & s_ap[w]) + __popcll(wn & s_an[w]);
-                dg += __popcll(wp & s_an[w]) + __popcll(wn & s_ap[w]);
-            }
-            int32_t raw = ag - dg;
-            int32_t hv = (raw > 0) ? clamp_i32((static_cast<int64_t>(raw) * static_cast<int64_t>(eup_s[r])) >> 8, 0, 4096) : 0;
+            int32_t raw = dot_int4_planes(eup_p + base, eup_n + base, s_ap, s_an, wpr_d);
+            int32_t hv = (raw > 0) ? clamp_i32((static_cast<int64_t>(raw) * static_cast<int64_t>(eup_s[r])) >> 6, 0, 4096) : 0;
             s_hid[r] = hv;
             if (saved_hidden != nullptr) {
                 saved_hidden[(static_cast<size_t>(n) * 2 + k) * inter + r] = hv;
             }
-            local_abs += hv;
         }
-        s_abs_red[threadIdx.x] = local_abs;
         __syncthreads();
-        for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
-            if (threadIdx.x < stride) s_abs_red[threadIdx.x] += s_abs_red[threadIdx.x + stride];
-            __syncthreads();
-        }
-        int32_t h_thresh = static_cast<int32_t>((s_abs_red[0] / inter) >> 1);
-        if (h_thresh < 1) h_thresh = 1;
 
         if (threadIdx.x < wpr_h) {
-            uint64_t hp = 0ULL;
-            int base = threadIdx.x << 6;
+            int w = threadIdx.x;
+            int base = w << 6;
+            uint64_t p0 = 0ULL, p1 = 0ULL, p2 = 0ULL;
             for (int bit = 0; bit < 64; ++bit) {
-                if (s_hid[base + bit] >= h_thresh) hp |= (1ULL << bit);
+                int32_t hv = s_hid[base + bit];
+                if (hv > 0) {
+                    int32_t mag = (hv * 3 + 128) >> 8;
+                    if (mag > 7) mag = 7;
+                    if (mag > 0) {
+                        uint64_t mask = 1ULL << bit;
+                        if (mag & 1) p0 |= mask;
+                        if (mag & 2) p1 |= mask;
+                        if (mag & 4) p2 |= mask;
+                    }
+                }
             }
-            s_hp[threadIdx.x] = hp;
-            s_hn[threadIdx.x] = 0ULL;
+            s_hp[w] = p0;
+            s_hp[wpr_h + w] = p1;
+            s_hp[2 * wpr_h + w] = p2;
         }
         __syncthreads();
 
@@ -547,14 +629,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_kerne
 
         for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
             int base = i * wpr_h;
-            int32_t ag = 0, dg = 0;
-            for (int w = 0; w < wpr_h; ++w) {
-                uint64_t wp = edown_p[base + w];
-                uint64_t wn = edown_n[base + w];
-                ag += __popcll(wp & s_hp[w]) + __popcll(wn & s_hn[w]);
-                dg += __popcll(wp & s_hn[w]) + __popcll(wn & s_hp[w]);
-            }
-            int32_t raw = ag - dg;
+            int32_t raw = dot_uint4_planes(edown_p + base, edown_n + base, s_hp, wpr_h);
             int64_t scaled = (static_cast<int64_t>(raw) * static_cast<int64_t>(edown_s[i])) >> 8;
             s_exp_out[i] += static_cast<int32_t>((scaled * w_q15) >> 15);
         }
@@ -563,293 +638,378 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_kerne
 
     int32_t* c_ptr = carriers + static_cast<size_t>(n) * d_model;
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
-        c_ptr[i] = clamp_i32(static_cast<int64_t>(c_ptr[i]) + static_cast<int64_t>(s_exp_out[i]), -32767, 32767);
+        int32_t exp_clamped = clamp_i32(static_cast<int64_t>(s_exp_out[i]), -512, 512);
+        c_ptr[i] = clamp_i32(static_cast<int64_t>(c_ptr[i]) + static_cast<int64_t>(exp_clamped), -32767, 32767);
     }
 }
 
-/// 5. 256-Cell E8 CSR Two-Stage Readout with Learned Q8 Biases + Un-Temperature-Locked 1/16 Scale
+/// 5a. Readout Bottleneck Projection Forward: ro_vec[N, ro_dim] = ro_proj(act[N, d_model])
 /// Launch: grid=(N, 1, 1), block=(256, 1, 1).
-extern "C" __global__ __launch_bounds__(256, 2) void e8_csr_readout_fwd_bwd_kernel(
-    const uint64_t* __restrict__ act_pos,      // [N * wpr_d]
-    const uint64_t* __restrict__ act_neg,      // [N * wpr_d]
-    const uint16_t* __restrict__ targets,      // [N]
-    const uint8_t* __restrict__ loss_mask,     // [N] (1 = eligible target)
-    const uint64_t* __restrict__ cent_pos,     // [256 * wpr_d]
-    const uint64_t* __restrict__ cent_neg,     // [256 * wpr_d]
-    const int16_t* __restrict__ cent_scale,    // [256]
-    const int16_t* __restrict__ cell_bias_q8,  // [256]
-    const uint64_t* __restrict__ voc_pos,      // [vocab * wpr_d]
-    const uint64_t* __restrict__ voc_neg,      // [vocab * wpr_d]
-    const int16_t* __restrict__ voc_scale,     // [vocab]
-    const int16_t* __restrict__ voc_bias_q8,   // [vocab]
-    float* __restrict__ d_carrier_out,         // [N * d_model] (nullable in eval mode)
-    float* __restrict__ grad_cent,             // [256 * d_model] (nullable in eval mode)
-    float* __restrict__ grad_cell_bias,        // [256] (nullable in eval mode)
-    float* __restrict__ grad_voc,              // [vocab * d_model] (nullable in eval mode)
-    float* __restrict__ grad_voc_bias,         // [vocab] (nullable in eval mode)
-    uint32_t* __restrict__ out_pred_tok,       // [N]
-    float* __restrict__ accum_loss,            // [5]: [0]=cell_nll, [1]=within_cell_nll, [2]=count, [3]=top2_cell_hits, [4]=top1_tok_hits
+extern "C" __global__ __launch_bounds__(256, 2) void ro_proj_fwd_kernel(
+    const uint64_t* __restrict__ act_pos,      // [N * 3 * wpr_d]
+    const uint64_t* __restrict__ act_neg,      // [N * 3 * wpr_d]
+    const uint64_t* __restrict__ ro_pos,       // [ro_dim * wpr_d]
+    const uint64_t* __restrict__ ro_neg,       // [ro_dim * wpr_d]
+    const int16_t* __restrict__ ro_scale,      // [ro_dim]
+    int32_t* __restrict__ ro_vec_out,          // [N * ro_dim]
     int32_t N,
     int32_t d_model,
+    int32_t ro_dim
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+    int wpr_d = d_model >> 6;
+    __shared__ uint64_t s_ap[24];
+    __shared__ uint64_t s_an[24];
+    int total_ap = ACT_PLANES * wpr_d;
+    if (threadIdx.x < total_ap) {
+        size_t off = static_cast<size_t>(n) * total_ap + threadIdx.x;
+        s_ap[threadIdx.x] = act_pos[off];
+        s_an[threadIdx.x] = act_neg[off];
+    }
+    __syncthreads();
+
+    for (int r = threadIdx.x; r < ro_dim; r += blockDim.x) {
+        int base = r * wpr_d;
+        int32_t raw = dot_int4_planes(ro_pos + base, ro_neg + base, s_ap, s_an, wpr_d);
+        ro_vec_out[static_cast<size_t>(n) * ro_dim + r] =
+            clamp_i32((static_cast<int64_t>(raw) * static_cast<int64_t>(ro_scale[r])) >> 8, -4096, 4096);
+    }
+}
+
+/// 5b. Exact Full-Vocab (4,096) 3-Plane INT4 Readout Forward + Exact Cross-Entropy + d_ro_act (ZERO atomics on weights!)
+/// Launch: grid=(N, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void full_readout_fwd_kernel(
+    const uint64_t* __restrict__ ro_act_pos,   // [N * 3 * wpr_ro]
+    const uint64_t* __restrict__ ro_act_neg,   // [N * 3 * wpr_ro]
+    const uint16_t* __restrict__ targets,      // [N]
+    const uint8_t* __restrict__ loss_mask,     // [N]
+    const uint64_t* __restrict__ voc_pos,      // [vocab * wpr_ro]
+    const uint64_t* __restrict__ voc_neg,      // [vocab * wpr_ro]
+    const int16_t* __restrict__ voc_scale,     // [vocab]
+    const int16_t* __restrict__ voc_bias_q8,   // [vocab]
+    float* __restrict__ d_logits_out,          // [N * vocab] (nullable in eval mode)
+    float* __restrict__ d_ro_act_out,          // [N * ro_dim] (nullable in eval mode)
+    uint32_t* __restrict__ out_pred_tok,       // [N]
+    float* __restrict__ accum_loss,            // [3]: [0]=nll, [1]=count, [2]=top1_hits (nullable)
+    int32_t N,
+    int32_t ro_dim,
     int32_t vocab_size
 ) {
     int n = blockIdx.x;
-    int tid = threadIdx.x; // 0..255
+    int tid = threadIdx.x;
     if (n >= N) return;
 
-    int wpr_d = d_model >> 6;
-    int tokens_per_cell = vocab_size / E8_CELLS;
+    int wpr_ro = ro_dim >> 6;
+    __shared__ uint64_t s_ap[12];
+    __shared__ uint64_t s_an[12];
+    union SharedLogitBuf {
+        int32_t i[4096];
+        float f[4096];
+    };
+    __shared__ SharedLogitBuf s_buf;
+    __shared__ int32_t s_max_l[256];
+    __shared__ uint32_t s_max_id[256];
+    __shared__ float s_sum_e[256];
 
-    __shared__ uint64_t s_ap[8];
-    __shared__ uint64_t s_an[8];
-    __shared__ float s_act[512];
-    __shared__ int32_t s_cell_sc[E8_CELLS];
-    __shared__ float s_cell_prob[E8_CELLS];
-    __shared__ int32_t s_top_cells[4];
-    __shared__ int32_t s_num_eval_cells;
-    __shared__ int32_t s_target_cell_slot;
-    __shared__ int32_t s_cand_logits[384];
-    __shared__ uint32_t s_cand_ids[384];
-    __shared__ float s_cand_prob[384];
-    __shared__ float s_dact[512];
-
-    if (tid < wpr_d) {
-        s_ap[tid] = act_pos[static_cast<size_t>(n) * wpr_d + tid];
-        s_an[tid] = act_neg[static_cast<size_t>(n) * wpr_d + tid];
-    }
-    for (int i = tid; i < d_model; i += 256) {
-        s_dact[i] = 0.0f;
+    int total_ap = ACT_PLANES * wpr_ro;
+    if (tid < total_ap) {
+        size_t off = static_cast<size_t>(n) * total_ap + tid;
+        s_ap[tid] = ro_act_pos[off];
+        s_an[tid] = ro_act_neg[off];
     }
     __syncthreads();
 
-    for (int i = tid; i < d_model; i += 256) {
-        int w = i >> 6;
-        int bit = i & 63;
-        float ap = static_cast<float>((s_ap[w] >> bit) & 1ULL);
-        float an = static_cast<float>((s_an[w] >> bit) & 1ULL);
-        s_act[i] = ap - an;
-    }
-    __syncthreads();
-
-    // Stage 1: Score all 256 E8 cell centroids + learned cell bias
-    {
-        int base = tid * wpr_d;
-        int32_t ag = 0, dg = 0;
-        for (int w = 0; w < wpr_d; ++w) {
-            uint64_t wp = cent_pos[base + w];
-            uint64_t wn = cent_neg[base + w];
-            ag += __popcll(wp & s_ap[w]) + __popcll(wn & s_an[w]);
-            dg += __popcll(wp & s_an[w]) + __popcll(wn & s_ap[w]);
+    // Score ALL vocab tokens in parallel (16 rows per thread for vocab=4096!)
+    int32_t loc_max = -2147483647 - 1;
+    uint32_t loc_id = 0;
+    for (int v = tid; v < vocab_size; v += 256) {
+        int base = v * wpr_ro;
+        int32_t raw = dot_int4_planes(voc_pos + base, voc_neg + base, s_ap, s_an, wpr_ro);
+        int32_t lg = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(voc_scale[v])) >> 8)
+                   + static_cast<int32_t>(voc_bias_q8[v]);
+        s_buf.i[v] = lg;
+        if (lg > loc_max || (lg == loc_max && static_cast<uint32_t>(v) < loc_id)) {
+            loc_max = lg;
+            loc_id = static_cast<uint32_t>(v);
         }
-        int32_t raw = ag - dg;
-        s_cell_sc[tid] = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(cent_scale[tid])) >> 8)
-                       + static_cast<int32_t>(cell_bias_q8[tid]);
     }
+    s_max_l[tid] = loc_max;
+    s_max_id[tid] = loc_id;
     __syncthreads();
 
-    int target_tok = static_cast<int>(targets[n]) % vocab_size;
-    int target_cell = target_tok / tokens_per_cell;
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (tid < stride) {
+            int32_t other_l = s_max_l[tid + stride];
+            uint32_t other_id = s_max_id[tid + stride];
+            if (other_l > s_max_l[tid] || (other_l == s_max_l[tid] && other_id < s_max_id[tid])) {
+                s_max_l[tid] = other_l;
+                s_max_id[tid] = other_id;
+            }
+        }
+        __syncthreads();
+    }
+
+    int32_t max_lg = s_max_l[0];
+    uint32_t best_tok = s_max_id[0];
+    if (tid == 0 && out_pred_tok != nullptr) {
+        out_pred_tok[n] = best_tok;
+    }
+
     bool active = (loss_mask[n] != 0);
-
-    if (tid == 0) {
-        int c0 = 0, c1 = 1;
-        int32_t m0 = -2147483647 - 1, m1 = -2147483647 - 1;
-        for (int c = 0; c < E8_CELLS; ++c) {
-            int32_t sc = s_cell_sc[c];
-            if (sc > m0) {
-                m1 = m0; c1 = c0;
-                m0 = sc; c0 = c;
-            } else if (sc > m1) {
-                m1 = sc; c1 = c;
-            }
-        }
-        s_top_cells[0] = c0;
-        s_top_cells[1] = c1;
-        if (target_cell == c0) {
-            s_num_eval_cells = 2;
-            s_target_cell_slot = 0;
-        } else if (target_cell == c1) {
-            s_num_eval_cells = 2;
-            s_target_cell_slot = 1;
-        } else {
-            s_top_cells[2] = target_cell;
-            s_num_eval_cells = 3;
-            s_target_cell_slot = 2;
-        }
-
-        if (active && accum_loss != nullptr) {
-            float max_f = static_cast<float>(m0) * READOUT_LOGIT_SCALE;
-            float sum_e = 0.0f;
-            for (int c = 0; c < E8_CELLS; ++c) {
-                float e = expf(static_cast<float>(s_cell_sc[c]) * READOUT_LOGIT_SCALE - max_f);
-                s_cell_prob[c] = e;
-                sum_e += e;
-            }
-            float inv = 1.0f / fmaxf(sum_e, 1e-8f);
-            for (int c = 0; c < E8_CELLS; ++c) s_cell_prob[c] *= inv;
-            float p_tc = fmaxf(s_cell_prob[target_cell], 1e-7f);
-            atomicAdd(&accum_loss[0], -logf(p_tc));
-            atomicAdd(&accum_loss[2], 1.0f);
-            if (target_cell == c0 || target_cell == c1) {
-                atomicAdd(&accum_loss[3], 1.0f);
-            }
-        }
-    }
-    __syncthreads();
-
-    // Stage 2: Score deduplicated cells + learned vocab bias
-    int num_eval_cells = s_num_eval_cells;
-    int total_cands = num_eval_cells * tokens_per_cell;
-    if (total_cands > 384) total_cands = 384;
-
-    for (int idx = tid; idx < total_cands; idx += 256) {
-        int slot_c = idx / tokens_per_cell;
-        int local = idx % tokens_per_cell;
-        int cell_idx = s_top_cells[slot_c];
-        int row = cell_idx * tokens_per_cell + local;
-        int base = row * wpr_d;
-        int32_t ag = 0, dg = 0;
-        for (int w = 0; w < wpr_d; ++w) {
-            uint64_t wp = voc_pos[base + w];
-            uint64_t wn = voc_neg[base + w];
-            ag += __popcll(wp & s_ap[w]) + __popcll(wn & s_an[w]);
-            dg += __popcll(wp & s_an[w]) + __popcll(wn & s_ap[w]);
-        }
-        int32_t raw = ag - dg;
-        s_cand_logits[idx] = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(voc_scale[row])) >> 8)
-                           + static_cast<int32_t>(voc_bias_q8[row]);
-        s_cand_ids[idx] = static_cast<uint32_t>(row);
-    }
-    __syncthreads();
-
-    if (tid == 0) {
-        int serve_cands = 2 * tokens_per_cell;
-        if (serve_cands > total_cands) serve_cands = total_cands;
-        uint32_t best_tok = 0;
-        int32_t best_l = -2147483647 - 1;
-        for (int i = 0; i < serve_cands; ++i) {
-            if (s_cand_logits[i] > best_l) {
-                best_l = s_cand_logits[i];
-                best_tok = s_cand_ids[i];
-            }
-        }
-        if (out_pred_tok != nullptr) out_pred_tok[n] = best_tok;
-
-        if (active) {
-            if (accum_loss != nullptr && static_cast<int>(best_tok) == target_tok) {
-                atomicAdd(&accum_loss[4], 1.0f);
-            }
-            // Exact normalized within-cell log-loss: -log P(target_tok | target_cell, x)
-            int tc_start = s_target_cell_slot * tokens_per_cell;
-            int tc_end = tc_start + tokens_per_cell;
-            float max_wc = -1e30f;
-            int target_wc_pos = -1;
-            for (int i = tc_start; i < tc_end; ++i) {
-                float lf = static_cast<float>(s_cand_logits[i]) * READOUT_LOGIT_SCALE;
-                if (lf > max_wc) max_wc = lf;
-                if (static_cast<int>(s_cand_ids[i]) == target_tok) target_wc_pos = i;
-            }
-            float sum_wc = 0.0f;
-            for (int i = tc_start; i < tc_end; ++i) {
-                sum_wc += expf(static_cast<float>(s_cand_logits[i]) * READOUT_LOGIT_SCALE - max_wc);
-            }
-            if (target_wc_pos >= 0 && accum_loss != nullptr) {
-                float p_wc = expf(static_cast<float>(s_cand_logits[target_wc_pos]) * READOUT_LOGIT_SCALE - max_wc)
-                    / fmaxf(sum_wc, 1e-8f);
-                atomicAdd(&accum_loss[1], -logf(fmaxf(p_wc, 1e-7f)));
-            }
-
-            // Discriminative distribution over all deduplicated admitted cells
-            float max_l = -1e30f;
-            for (int i = 0; i < total_cands; ++i) {
-                float lf = static_cast<float>(s_cand_logits[i]) * READOUT_LOGIT_SCALE;
-                if (lf > max_l) max_l = lf;
-            }
-            float sum_e = 0.0f;
-            for (int i = 0; i < total_cands; ++i) {
-                float e = expf(static_cast<float>(s_cand_logits[i]) * READOUT_LOGIT_SCALE - max_l);
-                s_cand_prob[i] = e;
-                sum_e += e;
-            }
-            float inv = 1.0f / fmaxf(sum_e, 1e-8f);
-            for (int i = 0; i < total_cands; ++i) s_cand_prob[i] *= inv;
-        }
-    }
-    __syncthreads();
-
-    if (d_carrier_out == nullptr) return;
     if (!active) {
-        float* d_out = d_carrier_out + static_cast<size_t>(n) * d_model;
-        for (int i = tid; i < d_model; i += 256) {
-            d_out[i] = 0.0f;
+        if (d_logits_out != nullptr) {
+            float* dl = d_logits_out + static_cast<size_t>(n) * vocab_size;
+            for (int v = tid; v < vocab_size; v += 256) dl[v] = 0.0f;
+        }
+        if (d_ro_act_out != nullptr && tid < ro_dim) {
+            d_ro_act_out[static_cast<size_t>(n) * ro_dim + tid] = 0.0f;
         }
         return;
     }
 
-    // Backward pass: Stage-1 centroid + bias gradients
-    {
-        float d_sc = s_cell_prob[tid] - (tid == target_cell ? 1.0f : 0.0f);
-        if (fabsf(d_sc) > 5e-4f) {
-            if (grad_cell_bias != nullptr) {
-                atomicAdd(&grad_cell_bias[tid], d_sc);
-            }
-            float sc_scale = static_cast<float>(cent_scale[tid]) * (1.0f / 256.0f);
-            float* g_row = grad_cent + static_cast<size_t>(tid) * d_model;
-            int base = tid * wpr_d;
-            for (int i = 0; i < d_model; ++i) {
-                atomicAdd(&g_row[i], d_sc * s_act[i]);
-                int w = i >> 6;
-                int bit = i & 63;
-                float wt = static_cast<float>(static_cast<int>((cent_pos[base + w] >> bit) & 1ULL)
-                                            - static_cast<int>((cent_neg[base + w] >> bit) & 1ULL));
-                atomicAdd(&s_dact[i], d_sc * wt * sc_scale * READOUT_LOGIT_SCALE);
-            }
-        }
-    }
+    int target_tok = static_cast<int>(targets[n]) % vocab_size;
+    float max_f = static_cast<float>(max_lg) * READOUT_LOGIT_SCALE;
 
-    // Stage-2 vocab + bias gradients
-    for (int idx = tid; idx < total_cands; idx += 256) {
-        int row = static_cast<int>(s_cand_ids[idx]);
-        float d_lg = s_cand_prob[idx] - (row == target_tok ? 1.0f : 0.0f);
-        if (fabsf(d_lg) > 5e-4f) {
-            if (grad_voc_bias != nullptr) {
-                atomicAdd(&grad_voc_bias[row], d_lg);
-            }
-            float sc_scale = static_cast<float>(voc_scale[row]) * (1.0f / 256.0f);
-            float* g_row = grad_voc + static_cast<size_t>(row) * d_model;
-            int base = row * wpr_d;
-            for (int i = 0; i < d_model; ++i) {
-                atomicAdd(&g_row[i], d_lg * s_act[i]);
-                int w = i >> 6;
-                int bit = i & 63;
-                float wt = static_cast<float>(static_cast<int>((voc_pos[base + w] >> bit) & 1ULL)
-                                            - static_cast<int>((voc_neg[base + w] >> bit) & 1ULL));
-                atomicAdd(&s_dact[i], d_lg * wt * sc_scale * READOUT_LOGIT_SCALE);
-            }
+    float loc_sum = 0.0f;
+    for (int v = tid; v < vocab_size; v += 256) {
+        loc_sum += expf(static_cast<float>(s_buf.i[v]) * READOUT_LOGIT_SCALE - max_f);
+    }
+    s_sum_e[tid] = loc_sum;
+    __syncthreads();
+    for (int stride = 128; stride > 0; stride >>= 1) {
+        if (tid < stride) s_sum_e[tid] += s_sum_e[tid + stride];
+        __syncthreads();
+    }
+    float inv_sum = 1.0f / fmaxf(s_sum_e[0], 1e-8f);
+
+    if (tid == 0 && accum_loss != nullptr) {
+        float p_tgt = expf(static_cast<float>(s_buf.i[target_tok]) * READOUT_LOGIT_SCALE - max_f) * inv_sum;
+        atomicAdd(&accum_loss[0], -logf(fmaxf(p_tgt, 1e-7f)));
+        atomicAdd(&accum_loss[1], 1.0f);
+        if (static_cast<int>(best_tok) == target_tok) {
+            atomicAdd(&accum_loss[2], 1.0f);
         }
     }
     __syncthreads();
 
-    float* d_out = d_carrier_out + static_cast<size_t>(n) * d_model;
-    for (int i = tid; i < d_model; i += 256) {
-        d_out[i] = fminf(fmaxf(s_dact[i], -4.0f), 4.0f);
+    if (d_logits_out == nullptr) return;
+
+    float* dl = d_logits_out + static_cast<size_t>(n) * vocab_size;
+    for (int v = tid; v < vocab_size; v += 256) {
+        float p = expf(static_cast<float>(s_buf.i[v]) * READOUT_LOGIT_SCALE - max_f) * inv_sum;
+        float g = p - (v == target_tok ? 1.0f : 0.0f);
+        dl[v] = g;
+        float sc = static_cast<float>(voc_scale[v]) * (1.0f / 256.0f) * READOUT_LOGIT_SCALE * 3.0f;
+        s_buf.f[v] = g * sc;
+    }
+    __syncthreads();
+
+    // Exact ZERO-ATOMIC d_ro_act reduction: each thread j < ro_dim owns one output feature!
+    if (d_ro_act_out != nullptr && tid < ro_dim) {
+        int w = tid >> 6;
+        int bit = tid & 63;
+        float acc = 0.0f;
+        for (int v = 0; v < vocab_size; ++v) {
+            float gsc = s_buf.f[v];
+            int base = v * wpr_ro + w;
+            int wt = static_cast<int>((voc_pos[base] >> bit) & 1ULL)
+                   - static_cast<int>((voc_neg[base] >> bit) & 1ULL);
+            if (wt != 0) acc += gsc * static_cast<float>(wt);
+        }
+        d_ro_act_out[static_cast<size_t>(n) * ro_dim + tid] = fminf(fmaxf(acc, -4.0f), 4.0f);
     }
 }
 
-/// 6a. Shared Expert Backward: computes `d_shared_hidden[N, s_inter]` and adds shared expert d_in
-/// into `d_shared_din[N, d_model]` with ZERO global atomics!
+/// 5c. Coalesced ZERO-ATOMIC gradient reduction for `vocab_rows` [vocab * ro_dim] & `vocab_bias_q8` [vocab]!
+/// Launch: grid=(vocab, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void full_readout_grad_voc_kernel(
+    const float* __restrict__ d_logits,    // [N * vocab]
+    const int8_t* __restrict__ ro_act_i8,  // [N * ro_dim] in {-7..+7}
+    float* __restrict__ grad_voc,          // [vocab * ro_dim]
+    float* __restrict__ grad_voc_bias,     // [vocab]
+    int32_t N,
+    int32_t ro_dim,
+    int32_t vocab_size
+) {
+    int v = blockIdx.x;
+    if (v >= vocab_size) return;
+
+    int j = threadIdx.x;
+    if (j < ro_dim) {
+        float acc = 0.0f;
+        float b_acc = 0.0f;
+        for (int n = 0; n < N; ++n) {
+            float g = d_logits[static_cast<size_t>(n) * vocab_size + v];
+            if (g == 0.0f) continue;
+            if (j == 0) b_acc += g;
+            acc += g * (static_cast<float>(ro_act_i8[static_cast<size_t>(n) * ro_dim + j]) * (1.0f / 3.0f));
+        }
+        grad_voc[static_cast<size_t>(v) * ro_dim + j] = acc;
+        if (j == 0) {
+            grad_voc_bias[v] = b_acc;
+        }
+    }
+}
+
+/// 5d. Readout Bottleneck Backward: d_carrier[N, d_model] from d_ro_act[N, ro_dim] (normalized by 1/sqrt(ro_dim)!)
+/// Launch: grid=(N, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void ro_proj_bwd_dcarrier_kernel(
+    const float* __restrict__ d_ro_act,    // [N * ro_dim]
+    const uint64_t* __restrict__ ro_pos,   // [ro_dim * wpr_d]
+    const uint64_t* __restrict__ ro_neg,   // [ro_dim * wpr_d]
+    const int16_t* __restrict__ ro_scale,  // [ro_dim]
+    float* __restrict__ d_carrier_out,     // [N * d_model]
+    int32_t N,
+    int32_t d_model,
+    int32_t ro_dim
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+    int wpr_d = d_model >> 6;
+    __shared__ float s_dro[256];
+    if (threadIdx.x < ro_dim) {
+        s_dro[threadIdx.x] = d_ro_act[static_cast<size_t>(n) * ro_dim + threadIdx.x]
+                           * (static_cast<float>(ro_scale[threadIdx.x]) * (1.0f / 256.0f));
+    }
+    __syncthreads();
+
+    float inv_sqrt = rsqrtf(static_cast<float>(ro_dim));
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        int w = j >> 6;
+        int bit = j & 63;
+        float acc = 0.0f;
+        for (int r = 0; r < ro_dim; ++r) {
+            int base = r * wpr_d + w;
+            int wt = static_cast<int>((ro_pos[base] >> bit) & 1ULL)
+                   - static_cast<int>((ro_neg[base] >> bit) & 1ULL);
+            if (wt != 0) acc += s_dro[r] * static_cast<float>(wt);
+        }
+        d_carrier_out[static_cast<size_t>(n) * d_model + j] = fminf(fmaxf(acc * inv_sqrt, -4.0f), 4.0f);
+    }
+}
+
+/// 5e. Coalesced ZERO-ATOMIC gradient for `ro_proj` [ro_dim * d_model]
+/// Launch: grid=(ro_dim, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void ro_proj_grad_kernel(
+    const float* __restrict__ d_ro_act,      // [N * ro_dim]
+    const int8_t* __restrict__ act_i8,       // [N * d_model] in {-7..+7}
+    float* __restrict__ grad_ro_proj,        // [ro_dim * d_model]
+    int32_t N,
+    int32_t d_model,
+    int32_t ro_dim
+) {
+    int r = blockIdx.x;
+    if (r >= ro_dim) return;
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        float acc = 0.0f;
+        for (int n = 0; n < N; ++n) {
+            float g = d_ro_act[static_cast<size_t>(n) * ro_dim + r];
+            if (g == 0.0f) continue;
+            acc += g * (static_cast<float>(act_i8[static_cast<size_t>(n) * d_model + j]) * (1.0f / 3.0f));
+        }
+        grad_ro_proj[static_cast<size_t>(r) * d_model + j] = acc;
+    }
+}
+
+/// 5f. Exact Centered-RMSNorm Backward Projection (zero DC gradient, zero radial carrier inflation!)
+/// Maps g = dL/d(normed) -> dL/d(vecs) = ((g - mean(g)) - dot(g - mean(g), y)/d * y) * clamp(256/rms, 0.25, 2.0)
+/// Launch: grid=(N, 1, 1), block=(256, 1, 1) (supports dim <= 512).
+extern "C" __global__ __launch_bounds__(256, 2) void centered_rmsnorm_bwd_kernel(
+    const int32_t* __restrict__ vecs,   // [N * dim]
+    float* __restrict__ d_vec,          // [N * dim] (in-place)
+    int32_t N,
+    int32_t dim
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+
+    __shared__ float s_red[256];
+    __shared__ float s_y[512];
+    __shared__ float s_g[512];
+
+    const int32_t* v_ptr = vecs + static_cast<size_t>(n) * dim;
+    float* g_ptr = d_vec + static_cast<size_t>(n) * dim;
+    float inv_d = 1.0f / static_cast<float>(dim);
+
+    float loc_v = 0.0f;
+    float loc_g = 0.0f;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        loc_v += static_cast<float>(v_ptr[i]);
+        float gi = g_ptr[i];
+        s_g[i] = gi;
+        loc_g += gi;
+    }
+    s_red[threadIdx.x] = loc_v;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float mean_v = s_red[0] * inv_d;
+    __syncthreads();
+
+    s_red[threadIdx.x] = loc_g;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float mean_g = s_red[0] * inv_d;
+    __syncthreads();
+
+    float loc_sq = 0.0f;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        float c = static_cast<float>(v_ptr[i]) - mean_v;
+        s_y[i] = c;
+        loc_sq += c * c;
+    }
+    s_red[threadIdx.x] = loc_sq;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float rms = sqrtf(s_red[0] * inv_d + 64.0f);
+    float inv_rms = 1.0f / fmaxf(rms, 1.0f);
+    __syncthreads();
+
+    float loc_dot = 0.0f;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        float yi = s_y[i] * inv_rms;
+        s_y[i] = yi;
+        float gc = s_g[i] - mean_g;
+        s_g[i] = gc;
+        loc_dot += gc * yi;
+    }
+    s_red[threadIdx.x] = loc_dot;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float dot_gy = s_red[0] * inv_d;
+    float scale = fminf(fmaxf(256.0f * inv_rms, 0.25f), 2.0f);
+
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        float proj = (s_g[i] - dot_gy * s_y[i]) * scale;
+        g_ptr[i] = fminf(fmaxf(proj, -4.0f), 4.0f);
+    }
+}
+
+/// 6a. Shared Expert Backward: properly normalized by 1/sqrt(d) & 1/sqrt(s_inter) (ZERO gradient explosion!)
 /// Launch: grid=(N, 1, 1), block=(256, 1, 1).
 extern "C" __global__ __launch_bounds__(256, 2) void shared_expert_bwd_dcarrier_kernel(
-    const int32_t* __restrict__ saved_shared_hidden, // [N * s_inter]
-    const uint64_t* __restrict__ shared_up_pos,      // [s_inter * wpr_d]
-    const uint64_t* __restrict__ shared_up_neg,      // [s_inter * wpr_d]
-    const int16_t* __restrict__ shared_up_scale,     // [s_inter]
-    const uint64_t* __restrict__ shared_dn_pos,      // [d_model * wpr_sh]
-    const uint64_t* __restrict__ shared_dn_neg,      // [d_model * wpr_sh]
-    const int16_t* __restrict__ shared_dn_scale,     // [d_model]
-    const float* __restrict__ d_carrier,             // [N * d_model]
-    float* __restrict__ d_shared_hidden,             // [N * s_inter]
-    float* __restrict__ d_shared_din,                // [N * d_model]
+    const int32_t* __restrict__ saved_shared_hidden,
+    const uint64_t* __restrict__ shared_up_pos,
+    const uint64_t* __restrict__ shared_up_neg,
+    const int16_t* __restrict__ shared_up_scale,
+    const uint64_t* __restrict__ shared_dn_pos,
+    const uint64_t* __restrict__ shared_dn_neg,
+    const int16_t* __restrict__ shared_dn_scale,
+    const float* __restrict__ d_carrier,
+    float* __restrict__ d_shared_hidden,
+    float* __restrict__ d_shared_din,
     int32_t N,
     int32_t d_model,
     int32_t s_inter
@@ -859,6 +1019,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void shared_expert_bwd_dcarrier_
 
     int wpr_d = d_model >> 6;
     int wpr_sh = s_inter >> 6;
+    float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
+    float inv_sqrt_s = rsqrtf(static_cast<float>(s_inter));
 
     __shared__ float s_dc[512];
     __shared__ float s_dhid[256];
@@ -876,10 +1038,13 @@ extern "C" __global__ __launch_bounds__(256, 2) void shared_expert_bwd_dcarrier_
             int bit = r & 63;
             for (int i = 0; i < d_model; ++i) {
                 int base = i * wpr_sh + w;
-                float wt = static_cast<float>(static_cast<int>((shared_dn_pos[base] >> bit) & 1ULL)
-                                            - static_cast<int>((shared_dn_neg[base] >> bit) & 1ULL));
-                dhr += s_dc[i] * (static_cast<float>(shared_dn_scale[i]) * (1.0f / 256.0f)) * wt;
+                int wt = static_cast<int>((shared_dn_pos[base] >> bit) & 1ULL)
+                       - static_cast<int>((shared_dn_neg[base] >> bit) & 1ULL);
+                if (wt != 0) {
+                    dhr += s_dc[i] * (static_cast<float>(shared_dn_scale[i]) * (1.0f / 256.0f)) * static_cast<float>(wt);
+                }
             }
+            dhr *= inv_sqrt_d;
         }
         s_dhid[r] = dhr;
         d_shared_hidden[static_cast<size_t>(n) * s_inter + r] = dhr;
@@ -893,87 +1058,79 @@ extern "C" __global__ __launch_bounds__(256, 2) void shared_expert_bwd_dcarrier_
         for (int r = 0; r < s_inter; ++r) {
             if (s_dhid[r] == 0.0f) continue;
             int base = r * wpr_d + w;
-            float wt = static_cast<float>(static_cast<int>((shared_up_pos[base] >> bit) & 1ULL)
-                                        - static_cast<int>((shared_up_neg[base] >> bit) & 1ULL));
-            acc += s_dhid[r] * (static_cast<float>(shared_up_scale[r]) * (1.0f / 256.0f)) * wt;
+            int wt = static_cast<int>((shared_up_pos[base] >> bit) & 1ULL)
+                   - static_cast<int>((shared_up_neg[base] >> bit) & 1ULL);
+            if (wt != 0) {
+                acc += s_dhid[r] * (static_cast<float>(shared_up_scale[r]) * (1.0f / 256.0f)) * static_cast<float>(wt);
+            }
         }
-        d_shared_din[static_cast<size_t>(n) * d_model + j] = acc;
+        d_shared_din[static_cast<size_t>(n) * d_model + j] = acc * inv_sqrt_s;
     }
 }
 
-/// 6b. Coalesced zero-atomic gradient reduction for `shared_up` [s_inter * d_model]
-/// Launch: grid=(s_inter, 1, 1), block=(256, 1, 1).
+/// 6b. Coalesced zero-atomic gradient for `shared_up` [s_inter * d_model]
 extern "C" __global__ __launch_bounds__(256, 2) void shared_expert_grad_up_kernel(
-    const float* __restrict__ d_shared_hidden, // [N * s_inter]
-    const uint64_t* __restrict__ act_pos,      // [N * wpr_d]
-    const uint64_t* __restrict__ act_neg,      // [N * wpr_d]
-    float* __restrict__ grad_shared_up,        // [s_inter * d_model]
+    const float* __restrict__ d_shared_hidden,
+    const int8_t* __restrict__ act_i8,
+    float* __restrict__ grad_shared_up,
     int32_t N,
     int32_t d_model,
     int32_t s_inter
 ) {
     int r = blockIdx.x;
     if (r >= s_inter) return;
-    int wpr_d = d_model >> 6;
-
     for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
-        int w = j >> 6;
-        int bit = j & 63;
         float acc = 0.0f;
         for (int n = 0; n < N; ++n) {
             float g = d_shared_hidden[static_cast<size_t>(n) * s_inter + r];
             if (g == 0.0f) continue;
-            uint64_t ap = act_pos[static_cast<size_t>(n) * wpr_d + w];
-            uint64_t an = act_neg[static_cast<size_t>(n) * wpr_d + w];
-            float a = static_cast<float>(static_cast<int>((ap >> bit) & 1ULL) - static_cast<int>((an >> bit) & 1ULL));
-            acc += g * a;
+            acc += g * (static_cast<float>(act_i8[static_cast<size_t>(n) * d_model + j]) * (1.0f / 3.0f));
         }
         grad_shared_up[static_cast<size_t>(r) * d_model + j] = acc;
     }
 }
 
-/// 6c. Coalesced zero-atomic gradient reduction for `shared_down` [d_model * s_inter]
-/// Launch: grid=(d_model, 1, 1), block=(256, 1, 1).
+/// 6c. Coalesced zero-atomic gradient for `shared_down` [d_model * s_inter]
 extern "C" __global__ __launch_bounds__(256, 2) void shared_expert_grad_down_kernel(
-    const float* __restrict__ d_carrier,             // [N * d_model]
-    const int32_t* __restrict__ saved_shared_hidden, // [N * s_inter]
-    float* __restrict__ grad_shared_down,            // [d_model * s_inter]
+    const float* __restrict__ d_carrier,
+    const int32_t* __restrict__ saved_shared_hidden,
+    float* __restrict__ grad_shared_down,
     int32_t N,
     int32_t d_model,
     int32_t s_inter
 ) {
     int i = blockIdx.x;
     if (i >= d_model) return;
-
     for (int r = threadIdx.x; r < s_inter; r += blockDim.x) {
         float acc = 0.0f;
         for (int n = 0; n < N; ++n) {
-            if (saved_shared_hidden[static_cast<size_t>(n) * s_inter + r] > 0) {
-                acc += d_carrier[static_cast<size_t>(n) * d_model + i];
+            int32_t hv = saved_shared_hidden[static_cast<size_t>(n) * s_inter + r];
+            if (hv > 0) {
+                float hq = fminf(static_cast<float>((hv * 3 + 128) >> 8), 7.0f) * (1.0f / 3.0f);
+                acc += d_carrier[static_cast<size_t>(n) * d_model + i] * hq;
             }
         }
         grad_shared_down[static_cast<size_t>(i) * s_inter + r] = acc;
     }
 }
 
-/// 7. Exact STE Backward through Top-2 H4 2-Bit Sparse Experts + Merge Shared Expert d_in
+/// 7. Normalized STE Backward through Top-2 H4 2-Bit Sparse Experts + Merge Shared Expert d_in
 /// Launch: grid=(N, 1, 1), block=(256, 1, 1).
 extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_bwd_kernel(
-    const uint64_t* __restrict__ act_pos,     // [N * wpr_d]
-    const uint64_t* __restrict__ act_neg,     // [N * wpr_d]
-    const int32_t* __restrict__ saved_hidden, // [N * 2 * inter]
-    const uint32_t* __restrict__ expert_ids,  // [N * 2]
-    const int32_t* __restrict__ expert_w_q15, // [N * 2]
-    const uint64_t* __restrict__ up_pos,      // [num_experts * inter * wpr_d]
-    const uint64_t* __restrict__ up_neg,      // [num_experts * inter * wpr_d]
-    const int16_t* __restrict__ up_scale,     // [num_experts * inter]
-    const uint64_t* __restrict__ down_pos,    // [num_experts * d_model * wpr_h]
-    const uint64_t* __restrict__ down_neg,    // [num_experts * d_model * wpr_h]
-    const int16_t* __restrict__ down_scale,   // [num_experts * d_model]
-    const float* __restrict__ d_shared_din,   // [N * d_model] (nullable)
-    float* __restrict__ d_carrier,            // [N * d_model] (residual gradient updated in-place)
-    float* __restrict__ grad_up,              // [num_experts * inter * d_model]
-    float* __restrict__ grad_down,            // [num_experts * d_model * inter]
+    const int8_t* __restrict__ act_i8,
+    const int32_t* __restrict__ saved_hidden,
+    const uint32_t* __restrict__ expert_ids,
+    const int32_t* __restrict__ expert_w_q15,
+    const uint64_t* __restrict__ up_pos,
+    const uint64_t* __restrict__ up_neg,
+    const int16_t* __restrict__ up_scale,
+    const uint64_t* __restrict__ down_pos,
+    const uint64_t* __restrict__ down_neg,
+    const int16_t* __restrict__ down_scale,
+    const float* __restrict__ d_shared_din,
+    float* __restrict__ d_carrier,
+    float* __restrict__ grad_up,
+    float* __restrict__ grad_down,
     int32_t N,
     int32_t d_model,
     int32_t inter
@@ -983,19 +1140,17 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_bwd_kerne
 
     int wpr_d = d_model >> 6;
     int wpr_h = inter >> 6;
+    float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
+    float inv_sqrt_h = rsqrtf(static_cast<float>(inter));
 
     __shared__ float s_act[512];
     __shared__ float s_dc[512];
-    __shared__ float s_dhid[512];
-    __shared__ float s_hbin[512];
+    __shared__ float s_dhid[256];
+    __shared__ float s_hq[256];
     __shared__ float s_din[512];
 
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
-        int w = i >> 6;
-        int bit = i & 63;
-        uint64_t ap = act_pos[static_cast<size_t>(n) * wpr_d + w];
-        uint64_t an = act_neg[static_cast<size_t>(n) * wpr_d + w];
-        s_act[i] = static_cast<float>(static_cast<int>((ap >> bit) & 1ULL) - static_cast<int>((an >> bit) & 1ULL));
+        s_act[i] = static_cast<float>(act_i8[static_cast<size_t>(n) * d_model + i]) * (1.0f / 3.0f);
         s_dc[i] = d_carrier[static_cast<size_t>(n) * d_model + i];
         s_din[i] = (d_shared_din != nullptr) ? d_shared_din[static_cast<size_t>(n) * d_model + i] : 0.0f;
     }
@@ -1016,31 +1171,34 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_bwd_kerne
 
         for (int r = threadIdx.x; r < inter; r += blockDim.x) {
             int32_t hv = saved_hidden[(static_cast<size_t>(n) * 2 + k) * inter + r];
-            s_hbin[r] = (hv > 0) ? 1.0f : 0.0f;
             if (hv <= 0) {
+                s_hq[r] = 0.0f;
                 s_dhid[r] = 0.0f;
             } else {
+                s_hq[r] = fminf(static_cast<float>((hv * 3 + 128) >> 8), 7.0f) * (1.0f / 3.0f);
                 float acc = 0.0f;
                 int w = r >> 6;
                 int bit = r & 63;
                 for (int i = 0; i < d_model; ++i) {
                     int base = i * wpr_h + w;
-                    float wt = static_cast<float>(static_cast<int>((edown_p[base] >> bit) & 1ULL)
-                                                - static_cast<int>((edown_n[base] >> bit) & 1ULL));
-                    acc += s_dc[i] * (static_cast<float>(edown_s[i]) * (1.0f / 256.0f)) * wt;
+                    int wt = static_cast<int>((edown_p[base] >> bit) & 1ULL)
+                           - static_cast<int>((edown_n[base] >> bit) & 1ULL);
+                    if (wt != 0) {
+                        acc += s_dc[i] * (static_cast<float>(edown_s[i]) * (1.0f / 256.0f)) * static_cast<float>(wt);
+                    }
                 }
-                s_dhid[r] = acc * wf;
+                s_dhid[r] = acc * wf * inv_sqrt_d;
             }
         }
         __syncthreads();
 
         for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
             float g = s_dc[i] * wf;
-            if (fabsf(g) > 1e-3f) {
+            if (fabsf(g) > 5e-4f) {
                 float* row_gd = g_down + static_cast<size_t>(i) * inter;
                 for (int r = 0; r < inter; ++r) {
-                    if (s_hbin[r] > 0.0f) {
-                        atomicAdd(&row_gd[r], g);
+                    if (s_hq[r] > 0.0f) {
+                        atomicAdd(&row_gd[r], g * s_hq[r]);
                     }
                 }
             }
@@ -1048,7 +1206,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_bwd_kerne
 
         for (int r = threadIdx.x; r < inter; r += blockDim.x) {
             float g = s_dhid[r];
-            if (fabsf(g) > 1e-3f) {
+            if (fabsf(g) > 5e-4f) {
                 float* row_gu = g_up + static_cast<size_t>(r) * d_model;
                 for (int j = 0; j < d_model; ++j) {
                     if (s_act[j] != 0.0f) {
@@ -1065,34 +1223,38 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_bwd_kerne
             for (int r = 0; r < inter; ++r) {
                 if (s_dhid[r] == 0.0f) continue;
                 int base = r * wpr_d + w;
-                float wt = static_cast<float>(static_cast<int>((eup_p[base] >> bit) & 1ULL)
-                                            - static_cast<int>((eup_n[base] >> bit) & 1ULL));
-                acc += s_dhid[r] * (static_cast<float>(eup_s[r]) * (1.0f / 256.0f)) * wt;
+                int wt = static_cast<int>((eup_p[base] >> bit) & 1ULL)
+                       - static_cast<int>((eup_n[base] >> bit) & 1ULL);
+                if (wt != 0) {
+                    acc += s_dhid[r] * (static_cast<float>(eup_s[r]) * (1.0f / 256.0f)) * static_cast<float>(wt);
+                }
             }
-            s_din[j] += acc;
+            s_din[j] += acc * inv_sqrt_h;
         }
         __syncthreads();
     }
 
-    // Clean residual gradient merge (healthy gradient flow across all 6-8 blocks)
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
         d_carrier[static_cast<size_t>(n) * d_model + i] =
-            fminf(fmaxf(s_dc[i] + s_din[i] * 0.5f, -4.0f), 4.0f);
+            fminf(fmaxf(s_dc[i] + s_din[i] * 0.25f, -4.0f), 4.0f);
     }
 }
 
-/// 8. Exact BPTT Backward through L=4 Spherical Harmonic Associative Memory Mixer
-/// Launch: grid=(B, 1, 1), block=(min(d_model, 256), 1, 1) with strided dim loop.
+/// 8. Exact BPTT Backward through 4-Tap Causal Shift-Conv + 4-Mode L=4 Spherical Harmonic Mixer
+/// Launch: grid=(B, 1, 1), block=(min(d_model, 256), 1, 1).
 extern "C" __global__ __launch_bounds__(256, 2) void hopf_sh_seq_bwd_kernel(
     const int32_t* __restrict__ saved_normed,   // [B * T * d_model]
-    const int16_t* __restrict__ saved_kq_sh,    // [B * T * num_heads * 16]
+    const uint8_t* __restrict__ speaker_mask,   // [B * T] (exact U(1) sign for odd SH modes!)
+    const int16_t* __restrict__ saved_kq_sh,    // [B * T * num_heads * 8]
     const int16_t* __restrict__ saved_sh_basis, // [B * T * 25]
-    const int16_t* __restrict__ saved_hmem,     // [B * T * d_model * 8]
+    const int16_t* __restrict__ saved_hmem,     // [B * T * d_model * 4]
+    const int16_t* __restrict__ w_conv,         // [4 * d_model] Q10
     const int16_t* __restrict__ w_sh_out,       // [d_model] Q10
     float* __restrict__ d_carrier,              // [B * T * d_model] (in/out)
+    float* __restrict__ grad_w_conv,            // [4 * d_model]
     float* __restrict__ grad_w_sh_out,          // [d_model]
-    float* __restrict__ grad_w_sh_q,            // [num_heads * 8 * 25]
-    float* __restrict__ grad_w_sh_k,            // [num_heads * 8 * 25]
+    float* __restrict__ grad_w_sh_q,            // [num_heads * 4 * 25]
+    float* __restrict__ grad_w_sh_k,            // [num_heads * 4 * 25]
     int32_t B,
     int32_t T,
     int32_t d_model,
@@ -1105,38 +1267,55 @@ extern "C" __global__ __launch_bounds__(256, 2) void hopf_sh_seq_bwd_kernel(
 
     for (int dim = threadIdx.x; dim < d_model; dim += blockDim.x) {
         int head = dim / d_head;
-        float decay_f = static_cast<float>(HEAD_DECAY_Q8[head & 7]) * (1.0f / 256.0f);
+        int64_t decay_q8 = HEAD_DECAY_Q8[head & 7];
+        float decay_f = static_cast<float>(decay_q8) * (1.0f / 256.0f);
+        float alpha_f = static_cast<float>(256 - decay_q8) * (1.0f / 256.0f);
         float wout_f = static_cast<float>(w_sh_out[dim]) * (1.0f / 1024.0f);
+        float wc0 = static_cast<float>(w_conv[dim]) * (1.0f / 1024.0f);
+        float wc1 = static_cast<float>(w_conv[d_model + dim]) * (1.0f / 1024.0f);
+        float wc2 = static_cast<float>(w_conv[2 * d_model + dim]) * (1.0f / 1024.0f);
+        float wc3 = static_cast<float>(w_conv[3 * d_model + dim]) * (1.0f / 1024.0f);
 
-        float dhmem[SH_MODES];
-        for (int m = 0; m < SH_MODES; ++m) {
-            dhmem[m] = 0.0f;
-        }
-
+        float dhmem[SH_MODES] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float gw_c0 = 0.0f, gw_c1 = 0.0f, gw_c2 = 0.0f, gw_c3 = 0.0f;
+        float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
         float g_wout_acc = 0.0f;
 
         for (int t = T - 1; t >= 0; --t) {
             size_t tok_idx = static_cast<size_t>(b) * T + t;
             float val = static_cast<float>(saved_normed[tok_idx * d_model + dim]) * (1.0f / 256.0f);
-            const int16_t* kq = saved_kq_sh + (tok_idx * num_heads + head) * 16;
+            float u1_sign_f = (speaker_mask[tok_idx] == 0) ? 1.0f : -1.0f;
+            const int16_t* kq = saved_kq_sh + (tok_idx * num_heads + head) * 8;
             const int16_t* shb = saved_sh_basis + tok_idx * SH_L4_COUNT;
             const int16_t* hm_ptr = saved_hmem + (tok_idx * d_model + dim) * SH_MODES;
             float dc = d_carrier[tok_idx * d_model + dim];
+
+            // 4-tap shift-conv weight gradients + exact lagged input gradient
+            gw_c0 += dc * val;
+            if (t >= 1) gw_c1 += dc * (static_cast<float>(saved_normed[(tok_idx - 1) * d_model + dim]) * (1.0f / 256.0f));
+            if (t >= 2) gw_c2 += dc * (static_cast<float>(saved_normed[(tok_idx - 2) * d_model + dim]) * (1.0f / 256.0f));
+            if (t >= 3) gw_c3 += dc * (static_cast<float>(saved_normed[(tok_idx - 3) * d_model + dim]) * (1.0f / 256.0f));
+
+            float d_from_conv = dc * wc0 + d_lag1;
+            d_lag1 = d_lag2 + dc * wc1;
+            d_lag2 = d_lag3 + dc * wc2;
+            d_lag3 = dc * wc3;
 
             float acc_read = 0.0f;
             float d_val = 0.0f;
             #pragma unroll 1
             for (int m = 0; m < SH_MODES; ++m) {
                 float km = static_cast<float>(kq[m]) * (1.0f / 256.0f);
-                float qm = static_cast<float>(kq[8 + m]) * (1.0f / 256.0f);
-                float hm = static_cast<float>(hm_ptr[m]) * (1.0f / 256.0f);
+                float qm = static_cast<float>(kq[4 + m]) * (1.0f / 256.0f);
+                float hm = static_cast<float>(hm_ptr[m]) * (1.0f / 4096.0f);
+                float ps = (m & 1) ? u1_sign_f : 1.0f;
                 acc_read += qm * hm;
 
-                float d_qm = dc * wout_f * hm;
+                float d_qm = dc * wout_f * hm * ps;
                 dhmem[m] = fminf(fmaxf(dhmem[m] + dc * wout_f * qm, -4.0f), 4.0f);
 
-                float d_km = dhmem[m] * val;
-                d_val += dhmem[m] * km;
+                float d_km = dhmem[m] * alpha_f * val * ps;
+                d_val += dhmem[m] * alpha_f * km;
 
                 if ((dim % d_head) == (t % d_head)) {
                     int w_off = (head * SH_MODES + m) * SH_L4_COUNT;
@@ -1147,35 +1326,38 @@ extern "C" __global__ __launch_bounds__(256, 2) void hopf_sh_seq_bwd_kernel(
                         atomicAdd(&grad_w_sh_k[w_off + j], d_km * sj);
                     }
                 }
-
                 dhmem[m] *= decay_f;
             }
             g_wout_acc += dc * acc_read;
-            d_carrier[tok_idx * d_model + dim] = fminf(fmaxf(dc + d_val * 0.5f, -4.0f), 4.0f);
+            d_carrier[tok_idx * d_model + dim] = fminf(fmaxf(dc + d_from_conv * 0.5f + d_val * 0.5f, -4.0f), 4.0f);
         }
 
+        atomicAdd(&grad_w_conv[dim], gw_c0);
+        atomicAdd(&grad_w_conv[d_model + dim], gw_c1);
+        atomicAdd(&grad_w_conv[2 * d_model + dim], gw_c2);
+        atomicAdd(&grad_w_conv[3 * d_model + dim], gw_c3);
         atomicAdd(&grad_w_sh_out[dim], g_wout_acc);
     }
 }
 
-/// 9. Sparse-Safe AdamW + AbsMean Per-Row 2-Bit (pos, neg) + row_scale_q15 Commit.
-/// Skips unvisited rows (zero gradient) so rare tokens and inactive experts never decay!
-/// Launch: grid=(rows, 1, 1), block=(256, 1, 1).
+/// 9. Sparse-Safe AdamW + AbsMean Per-Row 2-Bit (pos, neg) + row_scale_q15 Commit (gamma * 512).
+/// Skips unvisited rows (zero gradient) so inactive experts never decay!
 extern "C" __global__ __launch_bounds__(256, 2) void adamw_ste_commit_2bit_kernel(
-    float* __restrict__ shadow,       // [rows * cols]
-    float* __restrict__ m_buf,        // [rows * cols]
-    float* __restrict__ v_buf,        // [rows * cols]
-    const float* __restrict__ grad,   // [rows * cols]
-    uint64_t* __restrict__ w_pos,     // [rows * (cols/64)]
-    uint64_t* __restrict__ w_neg,     // [rows * (cols/64)]
-    int16_t* __restrict__ row_scale,  // [rows] Q15
+    float* __restrict__ shadow,
+    float* __restrict__ m_buf,
+    float* __restrict__ v_buf,
+    const float* __restrict__ grad,
+    uint64_t* __restrict__ w_pos,
+    uint64_t* __restrict__ w_neg,
+    int16_t* __restrict__ row_scale,
     int32_t rows,
     int32_t cols,
     float lr,
     float inv_tokens,
     float weight_decay,
     float bc1_inv,
-    float bc2_inv
+    float bc2_inv,
+    int32_t max_row_scale
 ) {
     int r = blockIdx.x;
     if (r >= rows) return;
@@ -1186,7 +1368,6 @@ extern "C" __global__ __launch_bounds__(256, 2) void adamw_ste_commit_2bit_kerne
     float* v_row = v_buf + static_cast<size_t>(r) * cols;
     const float* g_row = grad + static_cast<size_t>(r) * cols;
 
-    // Sparse-row check: skip completely untouched rows
     float local_g = 0.0f;
     for (int c = threadIdx.x; c < cols; c += blockDim.x) {
         local_g += fabsf(g_row[c]);
@@ -1199,6 +1380,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void adamw_ste_commit_2bit_kerne
     }
     if (s_red[0] == 0.0f) return;
 
+    float max_w = fminf(4.0f, static_cast<float>(max_row_scale) / 256.0f);
     float local_abs = 0.0f;
     for (int c = threadIdx.x; c < cols; c += blockDim.x) {
         float g = fminf(fmaxf(g_row[c] * inv_tokens, -2.0f), 2.0f);
@@ -1208,7 +1390,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void adamw_ste_commit_2bit_kerne
         v_row[c] = v;
         float step = (m * bc1_inv) / (sqrtf(v * bc2_inv) + 1e-6f);
         float w = s_row[c] * (1.0f - lr * weight_decay) - lr * step;
-        w = fminf(fmaxf(w, -2.0f), 2.0f);
+        w = fminf(fmaxf(w, -max_w), max_w);
         s_row[c] = w;
         local_abs += fabsf(w);
     }
@@ -1223,8 +1405,8 @@ extern "C" __global__ __launch_bounds__(256, 2) void adamw_ste_commit_2bit_kerne
     float half_g = 0.5f * gamma;
 
     if (threadIdx.x == 0) {
-        int32_t sc_q15 = static_cast<int32_t>(lrintf(gamma * 2048.0f));
-        row_scale[r] = static_cast<int16_t>(clamp_i32(sc_q15, 64, 16384));
+        int32_t sc_q15 = static_cast<int32_t>(lrintf(gamma * 512.0f));
+        row_scale[r] = static_cast<int16_t>(clamp_i32(sc_q15, 16, max_row_scale));
     }
 
     int wpr = cols >> 6;
@@ -1242,11 +1424,11 @@ extern "C" __global__ __launch_bounds__(256, 2) void adamw_ste_commit_2bit_kerne
     }
 }
 
-/// 10. Embedding gradient scatter from d_carrier[N, d_model] into grad_embed[vocab, d_model]
+/// 10. Embedding gradient scatter
 extern "C" __global__ __launch_bounds__(256, 2) void embed_bwd_scatter_kernel(
-    const uint16_t* __restrict__ tokens,   // [N]
-    const float* __restrict__ d_carrier,   // [N * d_model]
-    float* __restrict__ grad_embed,        // [vocab * d_model]
+    const uint16_t* __restrict__ tokens,
+    const float* __restrict__ d_carrier,
+    float* __restrict__ grad_embed,
     int32_t N,
     int32_t d_model,
     int32_t vocab_size
@@ -1261,7 +1443,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void embed_bwd_scatter_kernel(
     }
 }
 
-/// 11. Sparse-Safe AdamW + Exact i16 Commit (embeddings, biases, w_sh_out, w_sh_q, w_sh_k)
+/// 11. Sparse-Safe AdamW + Exact i16 Commit (embeddings, biases, w_conv, w_sh_out, w_sh_q, w_sh_k)
 extern "C" __global__ __launch_bounds__(256, 2) void adamw_commit_i16_kernel(
     float* __restrict__ shadow,
     float* __restrict__ m_buf,

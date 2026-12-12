@@ -1,22 +1,29 @@
 /**
- * Pure-Integer UORL v2/v3 `.uor-lut` Binary Loader & Bit-Exact Browser CPU Evaluator (Zero WebGPU).
+ * Pure-Integer UORL v2/v3/v4 `.uor-lut` Binary Loader & Bit-Exact Browser CPU Evaluator (Zero WebGPU).
  *
  * Parses trained `.uor-lut` weights exported by `uor-r4-cuda-train --gate1` (RTX 4090)
- * and runs the exact integer forward graph (Hopf S^3 -> S^2 x S^1 + L=4 Spherical Harmonics
- * + Always-On Shared 2-Bit Expert + H4 120-Icosian Top-2 2-bit bit-plane experts
- * + 256-cell E8 CSR readout with learned Q8 biases) directly on CPU.
+ * and runs the exact integer forward graph directly on CPU:
+ * - UORL v4 (Gate 1 v5): 4-tap causal integer shift-conv + Hopf S^3 -> S^2 x S^1 + L=4 Spherical Harmonics
+ *   + 3-plane signed-magnitude INT4 bit-sliced activations ({-7..+7}) x 2-bit ternary weights ({-1,0,+1})
+ *   + Always-On Shared Expert + H4 120-Icosian Top-2 Experts + Exact Full-4096 Readout (zero cell-miss).
+ * - UORL v2/v3: Backwards-compatible legacy loader for earlier `.uor-lut` artifacts.
  */
 
 export const UORL_V2_VERSION = 2;
 export const UORL_V3_VERSION = 3;
+export const UORL_V4_VERSION = 4;
 export const UORL_HEADER_BYTES_V2 = 64;
 export const SH_MODES = 8;
+export const SH_MODES_V4 = 4;
+export const CONV_TAPS_V4 = 4;
+export const ACT_PLANES_V4 = 3;
 export const SH_L4_COUNT = 25;
 export const E8_CELLS = 256;
 export const Q30_ONE = 1 << 30;
 export const Q15_ONE = 1 << 15;
 
-const HEAD_DECAY_Q8 = [192n, 224n, 240n, 248n, 252n, 254n, 255n, 255n];
+const HEAD_DECAY_Q8_V2 = [192n, 224n, 240n, 248n, 252n, 254n, 255n, 255n];
+const HEAD_DECAY_Q8_V4 = [128n, 160n, 192n, 208n, 224n, 236n, 244n, 250n];
 const MASK_U64 = (1n << 64n) - 1n;
 
 export interface UorlV2Header {
@@ -30,6 +37,8 @@ export interface UorlV2Header {
   numHeads: number;
   vocabSize: number;
   csrTopCells: number;
+  roDim: number;
+  shModes: number;
   trainSteps: number;
   valBpb: number;
   valBpbX1000: number;
@@ -48,6 +57,7 @@ export interface TernaryBitPlaneMatrixU32 {
 }
 
 export interface LearnedBlockV2 {
+  wConv: Int16Array;
   wRotor: Int16Array;
   wShK: Int16Array;
   wShQ: Int16Array;
@@ -65,6 +75,7 @@ export interface UorlV2Model {
   embedQ8: Int16Array;
   blocks: LearnedBlockV2[];
   cellCentroids: TernaryBitPlaneMatrixU32;
+  roProj: TernaryBitPlaneMatrixU32;
   vocabRows: TernaryBitPlaneMatrixU32;
   cellBiasQ8: Int16Array;
   vocabBiasQ8: Int16Array;
@@ -139,16 +150,20 @@ export function parseUorlV2Header(buffer: ArrayBuffer | Uint8Array): UorlV2Heade
   }
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const version = dv.getUint32(4, true);
-  if (version !== UORL_V2_VERSION && version !== UORL_V3_VERSION) {
+  if (version !== UORL_V2_VERSION && version !== UORL_V3_VERSION && version !== UORL_V4_VERSION) {
     throw new Error(
-      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION} or v${UORL_V3_VERSION})`
+      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION}, v${UORL_V3_VERSION}, or v${UORL_V4_VERSION})`
     );
   }
   const valBpbX1000 = dv.getUint32(44, true);
   const lo = BigInt(dv.getUint32(48, true));
   const hi = BigInt(dv.getUint32(52, true));
   const parityChecksum = lo | (hi << 32n);
+  const slot36 = dv.getUint32(36, true);
   const sharedInter = version >= UORL_V3_VERSION ? dv.getUint32(56, true) : 0;
+  const roDim = version >= UORL_V4_VERSION ? slot36 : 0;
+  const csrTopCells = version >= UORL_V4_VERSION ? 0 : slot36;
+  const shModes = version >= UORL_V4_VERSION ? dv.getUint32(60, true) || SH_MODES_V4 : SH_MODES;
 
   return {
     version,
@@ -160,7 +175,9 @@ export function parseUorlV2Header(buffer: ArrayBuffer | Uint8Array): UorlV2Heade
     topK: dv.getUint32(24, true),
     numHeads: dv.getUint32(28, true),
     vocabSize: dv.getUint32(32, true),
-    csrTopCells: dv.getUint32(36, true),
+    csrTopCells,
+    roDim,
+    shModes,
     trainSteps: dv.getUint32(40, true),
     valBpbX1000,
     valBpb: valBpbX1000 / 1000,
@@ -217,15 +234,27 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const cursor = { pos: UORL_HEADER_BYTES_V2 };
 
-  const { version, numBlocks, dModel, expertInter, sharedInter, numExperts, numHeads, vocabSize } =
-    header;
+  const {
+    version,
+    numBlocks,
+    dModel,
+    expertInter,
+    sharedInter,
+    numExperts,
+    numHeads,
+    vocabSize,
+    roDim,
+    shModes,
+  } = header;
+  const isV4 = version >= UORL_V4_VERSION;
   const embedQ8 = readI16Array(dv, cursor, vocabSize * dModel);
 
   const blocks: LearnedBlockV2[] = [];
   for (let b = 0; b < numBlocks; b++) {
+    const wConv = isV4 ? readI16Array(dv, cursor, CONV_TAPS_V4 * dModel) : new Int16Array(0);
     const wRotor = readI16Array(dv, cursor, 4 * dModel);
-    const wShK = readI16Array(dv, cursor, numHeads * SH_MODES * SH_L4_COUNT);
-    const wShQ = readI16Array(dv, cursor, numHeads * SH_MODES * SH_L4_COUNT);
+    const wShK = readI16Array(dv, cursor, numHeads * shModes * SH_L4_COUNT);
+    const wShQ = readI16Array(dv, cursor, numHeads * shModes * SH_L4_COUNT);
     const wShOut = readI16Array(dv, cursor, dModel);
     const routerBias = readI16Array(dv, cursor, numExperts);
     const sharedUp =
@@ -243,6 +272,7 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
       expertsDown.push(readBitPlaneMatrix(dv, cursor, dModel, expertInter));
     }
     blocks.push({
+      wConv,
       wRotor,
       wShK,
       wShQ,
@@ -255,12 +285,27 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
     });
   }
 
-  const cellCentroids = readBitPlaneMatrix(dv, cursor, E8_CELLS, dModel);
-  const vocabRows = readBitPlaneMatrix(dv, cursor, vocabSize, dModel);
-  const cellBiasQ8 =
-    version >= UORL_V3_VERSION ? readI16Array(dv, cursor, E8_CELLS) : new Int16Array(E8_CELLS);
-  const vocabBiasQ8 =
-    version >= UORL_V3_VERSION ? readI16Array(dv, cursor, vocabSize) : new Int16Array(vocabSize);
+  let cellCentroids: TernaryBitPlaneMatrixU32;
+  let roProj: TernaryBitPlaneMatrixU32;
+  let vocabRows: TernaryBitPlaneMatrixU32;
+  let cellBiasQ8: Int16Array;
+  let vocabBiasQ8: Int16Array;
+
+  if (isV4) {
+    cellCentroids = emptyBitPlaneMatrix(0, dModel);
+    roProj = readBitPlaneMatrix(dv, cursor, roDim, dModel);
+    vocabRows = readBitPlaneMatrix(dv, cursor, vocabSize, roDim);
+    cellBiasQ8 = new Int16Array(0);
+    vocabBiasQ8 = readI16Array(dv, cursor, vocabSize);
+  } else {
+    cellCentroids = readBitPlaneMatrix(dv, cursor, E8_CELLS, dModel);
+    roProj = emptyBitPlaneMatrix(0, dModel);
+    vocabRows = readBitPlaneMatrix(dv, cursor, vocabSize, dModel);
+    cellBiasQ8 =
+      version >= UORL_V3_VERSION ? readI16Array(dv, cursor, E8_CELLS) : new Int16Array(E8_CELLS);
+    vocabBiasQ8 =
+      version >= UORL_V3_VERSION ? readI16Array(dv, cursor, vocabSize) : new Int16Array(vocabSize);
+  }
 
   return {
     header,
@@ -268,30 +313,47 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
     embedQ8,
     blocks,
     cellCentroids,
+    roProj,
     vocabRows,
     cellBiasQ8,
     vocabBiasQ8,
   };
 }
 
-function rmsNormQ8(x: Int32Array, out: Int32Array, useReciprocal: boolean): void {
+function rmsNormQ8(
+  x: Int32Array,
+  out: Int32Array,
+  useReciprocal: boolean,
+  centered = false
+): void {
   const n = x.length;
+  const denom = BigInt(Math.max(1, n));
+  let mean = 0n;
+  if (centered) {
+    let sum = 0n;
+    for (let i = 0; i < n; i++) {
+      sum += BigInt(x[i]);
+    }
+    mean = sum / denom;
+  }
   let sumSq = 0n;
   for (let i = 0; i < n; i++) {
-    const v = BigInt(x[i]);
+    const v = BigInt(x[i]) - mean;
     sumSq += v * v;
   }
-  const meanSq = sumSq / BigInt(Math.max(1, n)) + 64n;
+  const meanSq = sumSq / denom + 64n;
   let rms = isqrtBigInt(meanSq);
   if (rms < 1n) rms = 1n;
   if (useReciprocal) {
     const invRmsQ24 = (256n << 16n) / rms;
     for (let i = 0; i < n; i++) {
-      out[i] = clampI32((BigInt(x[i]) * invRmsQ24) >> 16n, -2048, 2047);
+      const c = BigInt(x[i]) - mean;
+      out[i] = clampI32((c * invRmsQ24) >> 16n, -2048, 2047);
     }
   } else {
     for (let i = 0; i < n; i++) {
-      out[i] = clampI32((BigInt(x[i]) * 256n) / rms, -2048, 2047);
+      const c = BigInt(x[i]) - mean;
+      out[i] = clampI32((c * 256n) / rms, -2048, 2047);
     }
   }
 }
@@ -342,6 +404,114 @@ function dotBitPlaneRowU32(
   return agree - disagree;
 }
 
+/** UORL v4: 3-plane signed-magnitude INT4 {-7..+7} bit-plane encoder (zero float, zero div). */
+function encodeInt4BitPlaneU32(
+  act: Int32Array,
+  len: number,
+  outPos: Uint32Array,
+  outNeg: Uint32Array
+): void {
+  const u32PerRow = Math.ceil(len / 64) * 2;
+  outPos.fill(0);
+  outNeg.fill(0);
+  for (let i = 0; i < len; i++) {
+    const v = act[i];
+    const absV = v < 0 ? -v : v;
+    const mag = Math.min(7, (absV * 3 + 128) >> 8);
+    if (mag > 0) {
+      const wi = i >>> 5;
+      const bit = 1 << (i & 31);
+      if (v > 0) {
+        if ((mag & 1) !== 0) outPos[wi] |= bit;
+        if ((mag & 2) !== 0) outPos[u32PerRow + wi] |= bit;
+        if ((mag & 4) !== 0) outPos[2 * u32PerRow + wi] |= bit;
+      } else {
+        if ((mag & 1) !== 0) outNeg[wi] |= bit;
+        if ((mag & 2) !== 0) outNeg[u32PerRow + wi] |= bit;
+        if ((mag & 4) !== 0) outNeg[2 * u32PerRow + wi] |= bit;
+      }
+    }
+  }
+}
+
+/** UORL v4: 3-plane unsigned UINT4 {0..7} bit-plane encoder for ReLU hidden states. */
+function encodeUint4BitPlaneU32(act: Int32Array, len: number, outPos: Uint32Array): void {
+  const u32PerRow = Math.ceil(len / 64) * 2;
+  outPos.fill(0);
+  for (let i = 0; i < len; i++) {
+    const v = act[i];
+    if (v > 0) {
+      const mag = Math.min(7, (v * 3 + 128) >> 8);
+      if (mag > 0) {
+        const wi = i >>> 5;
+        const bit = 1 << (i & 31);
+        if ((mag & 1) !== 0) outPos[wi] |= bit;
+        if ((mag & 2) !== 0) outPos[u32PerRow + wi] |= bit;
+        if ((mag & 4) !== 0) outPos[2 * u32PerRow + wi] |= bit;
+      }
+    }
+  }
+}
+
+/** UORL v4: Pure bitwise AND + POPCNT + shift dot product (ternary weight . 3-plane INT4). */
+function dotBitPlaneInt4RowU32(
+  mat: TernaryBitPlaneMatrixU32,
+  row: number,
+  actPos: Uint32Array,
+  actNeg: Uint32Array
+): number {
+  const u32PerRow = mat.wordsPerRow * 2;
+  const base = row * u32PerRow;
+  const p1Off = u32PerRow;
+  const p2Off = u32PerRow * 2;
+  let r0 = 0;
+  let r1 = 0;
+  let r2 = 0;
+  for (let w = 0; w < u32PerRow; w++) {
+    const wp = mat.posU32[base + w];
+    const wn = mat.negU32[base + w];
+
+    const ap0 = actPos[w];
+    const an0 = actNeg[w];
+    r0 += popcnt32(wp & ap0) + popcnt32(wn & an0) - popcnt32(wp & an0) - popcnt32(wn & ap0);
+
+    const ap1 = actPos[p1Off + w];
+    const an1 = actNeg[p1Off + w];
+    r1 += popcnt32(wp & ap1) + popcnt32(wn & an1) - popcnt32(wp & an1) - popcnt32(wn & ap1);
+
+    const ap2 = actPos[p2Off + w];
+    const an2 = actNeg[p2Off + w];
+    r2 += popcnt32(wp & ap2) + popcnt32(wn & an2) - popcnt32(wp & an2) - popcnt32(wn & ap2);
+  }
+  return r0 + (r1 << 1) + (r2 << 2);
+}
+
+/** UORL v4: Pure bitwise AND + POPCNT + shift dot product for non-negative ReLU states. */
+function dotBitPlaneUint4RowU32(
+  mat: TernaryBitPlaneMatrixU32,
+  row: number,
+  actPos: Uint32Array
+): number {
+  const u32PerRow = mat.wordsPerRow * 2;
+  const base = row * u32PerRow;
+  const p1Off = u32PerRow;
+  const p2Off = u32PerRow * 2;
+  let r0 = 0;
+  let r1 = 0;
+  let r2 = 0;
+  for (let w = 0; w < u32PerRow; w++) {
+    const wp = mat.posU32[base + w];
+    const wn = mat.negU32[base + w];
+    const ap0 = actPos[w];
+    const ap1 = actPos[p1Off + w];
+    const ap2 = actPos[p2Off + w];
+    r0 += popcnt32(wp & ap0) - popcnt32(wn & ap0);
+    r1 += popcnt32(wp & ap1) - popcnt32(wn & ap1);
+    r2 += popcnt32(wp & ap2) - popcnt32(wn & ap2);
+  }
+  return r0 + (r1 << 1) + (r2 << 2);
+}
+
 function evalSphericalHarmonicsL4Q15(bx: number, by: number, bz: number, out: Int16Array): void {
   const x = BigInt(bx >> 15);
   const y = BigInt(by >> 15);
@@ -389,46 +559,60 @@ function evalSphericalHarmonicsL4Q15(bx: number, by: number, bz: number, out: In
 export class UorlV2RuntimeState {
   s3States: Int32Array[];
   cl06Frames: Uint8Array;
+  convHist: Int32Array[];
   harmonicMem: Int32Array[];
   carrier: Int32Array;
   normed: Int32Array;
   hidden: Int32Array;
   sharedHidden: Int32Array;
   expertOut: Int32Array;
+  roVec: Int32Array;
+  roNormed: Int32Array;
   actPos: Uint32Array;
   actNeg: Uint32Array;
   hidPos: Uint32Array;
   hidNeg: Uint32Array;
   shidPos: Uint32Array;
   shidNeg: Uint32Array;
+  roPos: Uint32Array;
+  roNeg: Uint32Array;
   shBasis: Int16Array;
 
   constructor(header: UorlV2Header) {
     const nb = header.numBlocks;
     const d = header.dModel;
-    const inter = header.expertInter;
+    const inter = Math.max(1, header.expertInter);
     const sInter = Math.max(1, header.sharedInter);
+    const roDim = Math.max(1, header.roDim || d);
+    const shm = Math.max(1, header.shModes);
+    const planes = header.version >= UORL_V4_VERSION ? ACT_PLANES_V4 : 1;
+
     this.s3States = Array.from({ length: nb }, () => new Int32Array([Q30_ONE, 0, 0, 0]));
     this.cl06Frames = new Uint8Array(nb);
-    this.harmonicMem = Array.from({ length: nb }, () => new Int32Array(d * SH_MODES));
+    this.convHist = Array.from({ length: nb }, () => new Int32Array(3 * d));
+    this.harmonicMem = Array.from({ length: nb }, () => new Int32Array(d * shm));
     this.carrier = new Int32Array(d);
     this.normed = new Int32Array(d);
     this.hidden = new Int32Array(inter);
     this.sharedHidden = new Int32Array(sInter);
     this.expertOut = new Int32Array(d);
-    this.actPos = new Uint32Array(Math.ceil(d / 64) * 2);
-    this.actNeg = new Uint32Array(Math.ceil(d / 64) * 2);
-    this.hidPos = new Uint32Array(Math.ceil(inter / 64) * 2);
-    this.hidNeg = new Uint32Array(Math.ceil(inter / 64) * 2);
-    this.shidPos = new Uint32Array(Math.ceil(sInter / 64) * 2);
-    this.shidNeg = new Uint32Array(Math.ceil(sInter / 64) * 2);
+    this.roVec = new Int32Array(roDim);
+    this.roNormed = new Int32Array(roDim);
+    this.actPos = new Uint32Array(planes * Math.ceil(d / 64) * 2);
+    this.actNeg = new Uint32Array(planes * Math.ceil(d / 64) * 2);
+    this.hidPos = new Uint32Array(planes * Math.ceil(inter / 64) * 2);
+    this.hidNeg = new Uint32Array(planes * Math.ceil(inter / 64) * 2);
+    this.shidPos = new Uint32Array(planes * Math.ceil(sInter / 64) * 2);
+    this.shidNeg = new Uint32Array(planes * Math.ceil(sInter / 64) * 2);
+    this.roPos = new Uint32Array(planes * Math.ceil(roDim / 64) * 2);
+    this.roNeg = new Uint32Array(planes * Math.ceil(roDim / 64) * 2);
     this.shBasis = new Int16Array(SH_L4_COUNT);
   }
 }
 
 /**
  * Bit-identical integer forward step matching `uor_r4_core::model::forward_step_exact`
- * AND the RTX 4090 SM_89 CUDA forward kernels (supports both UORL v2 and UORL v3)!
+ * AND the RTX 4090 SM_89 CUDA forward kernels (supports UORL v2, v3, and v4!).
  */
 export function forwardStepExactUorlV2(
   model: UorlV2Model,
@@ -436,9 +620,19 @@ export function forwardStepExactUorlV2(
   tokenId: number,
   speakerIsAssistant: boolean
 ): number {
-  const { version, dModel: d, numHeads: nh, vocabSize: vocab, numExperts: ne } = model.header;
+  const {
+    version,
+    dModel: d,
+    numHeads: nh,
+    vocabSize: vocab,
+    numExperts: ne,
+    shModes: shm,
+    roDim,
+  } = model.header;
+  const isV4 = version >= UORL_V4_VERSION;
   const useReciprocalRms = version >= UORL_V3_VERSION;
-  const dHead = Math.trunc(d / nh);
+  const headDecays = isV4 ? HEAD_DECAY_Q8_V4 : HEAD_DECAY_Q8_V2;
+  const dHead = Math.trunc(d / Math.max(1, nh));
   const tid = ((tokenId % vocab) + vocab) % vocab;
   const u1Sign = speakerIsAssistant ? -1n : 1n;
 
@@ -447,13 +641,13 @@ export function forwardStepExactUorlV2(
     state.carrier[i] = model.embedQ8[embBase + i];
   }
 
-  const kSh = new BigInt64Array(SH_MODES);
-  const qSh = new BigInt64Array(SH_MODES);
+  const kSh = new BigInt64Array(shm);
+  const qSh = new BigInt64Array(shm);
   const dqRaw = [0n, 0n, 0n, 0n];
 
   for (let b = 0; b < model.blocks.length; b++) {
     const blk = model.blocks[b];
-    rmsNormQ8(state.carrier, state.normed, useReciprocalRms);
+    rmsNormQ8(state.carrier, state.normed, useReciprocalRms, isV4);
 
     for (let c = 0; c < 4; c++) {
       const row = c * d;
@@ -506,10 +700,11 @@ export function forwardStepExactUorlV2(
 
     evalSphericalHarmonicsL4Q15(bx, by, bz, state.shBasis);
     const hmem = state.harmonicMem[b];
+    const chist = state.convHist[b];
     for (let h = 0; h < nh; h++) {
-      const decay = HEAD_DECAY_Q8[h & 7];
-      for (let m = 0; m < SH_MODES; m++) {
-        const wOff = (h * SH_MODES + m) * SH_L4_COUNT;
+      const decay = headDecays[h & 7];
+      for (let m = 0; m < shm; m++) {
+        const wOff = (h * shm + m) * SH_L4_COUNT;
         let ks = 0n;
         let qs = 0n;
         for (let j = 0; j < SH_L4_COUNT; j++) {
@@ -526,21 +721,45 @@ export function forwardStepExactUorlV2(
       for (let c = 0; c < dHead; c++) {
         const dim = cStart + c;
         const val = BigInt(state.normed[dim]);
-        const memBase = dim * SH_MODES;
-        let acc = 0n;
-        for (let m = 0; m < SH_MODES; m++) {
-          const prev = BigInt(hmem[memBase + m]);
-          const next = clampBig(((prev * decay) >> 8n) + ((kSh[m] * val) >> 8n), -32767n, 32767n);
-          hmem[memBase + m] = Number(next);
-          acc += (qSh[m] * next) >> 8n;
+        let convOut = 0;
+        if (isV4) {
+          const h1 = BigInt(chist[dim]);
+          const h2 = BigInt(chist[d + dim]);
+          const h3 = BigInt(chist[2 * d + dim]);
+          const convAcc =
+            val * BigInt(blk.wConv[dim]) +
+            h1 * BigInt(blk.wConv[d + dim]) +
+            h2 * BigInt(blk.wConv[2 * d + dim]) +
+            h3 * BigInt(blk.wConv[3 * d + dim]);
+          convOut = clampI32(convAcc >> 10n, -512, 512);
+          chist[2 * d + dim] = Number(h2);
+          chist[d + dim] = Number(h1);
+          chist[dim] = Number(val);
         }
-        const mixOut = clampI32((acc * BigInt(blk.wShOut[dim])) >> 10n, -4096, 4096);
-        state.carrier[dim] = clampI32(BigInt(state.carrier[dim] + mixOut), -32767, 32767);
+        const memBase = dim * shm;
+        let acc = 0n;
+        for (let m = 0; m < shm; m++) {
+          const prev = BigInt(hmem[memBase + m]);
+          if (isV4) {
+            const alpha = 256n - decay;
+            const inp = (kSh[m] * val) >> 4n;
+            const next = clampBig((prev * decay + inp * alpha) >> 8n, -32767n, 32767n);
+            hmem[memBase + m] = Number(next);
+            acc += (qSh[m] * next) >> 12n;
+          } else {
+            const next = clampBig(((prev * decay) >> 8n) + ((kSh[m] * val) >> 8n), -32767n, 32767n);
+            hmem[memBase + m] = Number(next);
+            acc += (qSh[m] * next) >> 8n;
+          }
+        }
+        const mixLim = isV4 ? 512 : 4096;
+        const mixOut = clampI32((acc * BigInt(blk.wShOut[dim])) >> 10n, -mixLim, mixLim);
+        state.carrier[dim] = clampI32(BigInt(state.carrier[dim] + convOut + mixOut), -32767, 32767);
       }
     }
 
-    // Shared Always-On 2-Bit Expert + H4 120-Icosian Top-2 Routing with learned router_bias
-    rmsNormQ8(state.carrier, state.normed, useReciprocalRms);
+    // Shared Always-On Expert + H4 120-Icosian Top-2 Routing with learned router_bias
+    rmsNormQ8(state.carrier, state.normed, useReciprocalRms, isV4);
     const abs0 = ra < 0n ? -ra : ra;
     const abs1 = rb < 0n ? -rb : rb;
     const abs2 = rc < 0n ? -rc : rc;
@@ -593,52 +812,116 @@ export function forwardStepExactUorlV2(
     const eIds = [best0, best1];
     const eW = [w0, Q15_ONE - w0];
 
-    encodeBitPlaneU32(state.normed, d, state.actPos, state.actNeg);
     state.expertOut.fill(0);
 
-    // Always-on dense cross-channel 2-bit shared expert (UORL v3)
-    const sInter = blk.sharedUp.rows;
-    if (sInter > 0) {
-      for (let r = 0; r < sInter; r++) {
-        const raw = dotBitPlaneRowU32(blk.sharedUp, r, state.actPos, state.actNeg);
-        state.sharedHidden[r] =
-          raw > 0
-            ? clampI32((BigInt(raw) * BigInt(blk.sharedUp.rowScaleQ15[r])) >> 8n, 0, 4096)
-            : 0;
+    if (isV4) {
+      encodeInt4BitPlaneU32(state.normed, d, state.actPos, state.actNeg);
+      const sInter = blk.sharedUp.rows;
+      if (sInter > 0) {
+        for (let r = 0; r < sInter; r++) {
+          const raw = dotBitPlaneInt4RowU32(blk.sharedUp, r, state.actPos, state.actNeg);
+          state.sharedHidden[r] =
+            raw > 0
+              ? clampI32((BigInt(raw) * BigInt(blk.sharedUp.rowScaleQ15[r])) >> 6n, 0, 4096)
+              : 0;
+        }
+        encodeUint4BitPlaneU32(state.sharedHidden, sInter, state.shidPos);
+        for (let i = 0; i < d; i++) {
+          const raw = dotBitPlaneUint4RowU32(blk.sharedDown, i, state.shidPos);
+          state.expertOut[i] += Number((BigInt(raw) * BigInt(blk.sharedDown.rowScaleQ15[i])) >> 8n);
+        }
       }
-      encodeBitPlaneU32(state.sharedHidden, sInter, state.shidPos, state.shidNeg);
-      for (let i = 0; i < d; i++) {
-        const raw = dotBitPlaneRowU32(blk.sharedDown, i, state.shidPos, state.shidNeg);
-        state.expertOut[i] += Number((BigInt(raw) * BigInt(blk.sharedDown.rowScaleQ15[i])) >> 8n);
+      for (let k = 0; k < 2; k++) {
+        const eid = eIds[k];
+        const wQ15 = BigInt(eW[k]);
+        const up = blk.expertsUp[eid];
+        const down = blk.expertsDown[eid];
+        for (let r = 0; r < up.rows; r++) {
+          const raw = dotBitPlaneInt4RowU32(up, r, state.actPos, state.actNeg);
+          state.hidden[r] =
+            raw > 0 ? clampI32((BigInt(raw) * BigInt(up.rowScaleQ15[r])) >> 6n, 0, 4096) : 0;
+        }
+        encodeUint4BitPlaneU32(state.hidden, up.rows, state.hidPos);
+        for (let i = 0; i < down.rows; i++) {
+          const raw = dotBitPlaneUint4RowU32(down, i, state.hidPos);
+          const scaled = (BigInt(raw) * BigInt(down.rowScaleQ15[i])) >> 8n;
+          state.expertOut[i] += Number((scaled * wQ15) >> 15n);
+        }
       }
-    }
-
-    // Top-2 H4 120-Icosian sparse 2-bit experts
-    for (let k = 0; k < 2; k++) {
-      const eid = eIds[k];
-      const wQ15 = BigInt(eW[k]);
-      const up = blk.expertsUp[eid];
-      const down = blk.expertsDown[eid];
-      for (let r = 0; r < up.rows; r++) {
-        const raw = dotBitPlaneRowU32(up, r, state.actPos, state.actNeg);
-        state.hidden[r] =
-          raw > 0 ? clampI32((BigInt(raw) * BigInt(up.rowScaleQ15[r])) >> 8n, 0, 4096) : 0;
+    } else {
+      encodeBitPlaneU32(state.normed, d, state.actPos, state.actNeg);
+      const sInter = blk.sharedUp.rows;
+      if (sInter > 0) {
+        for (let r = 0; r < sInter; r++) {
+          const raw = dotBitPlaneRowU32(blk.sharedUp, r, state.actPos, state.actNeg);
+          state.sharedHidden[r] =
+            raw > 0
+              ? clampI32((BigInt(raw) * BigInt(blk.sharedUp.rowScaleQ15[r])) >> 8n, 0, 4096)
+              : 0;
+        }
+        encodeBitPlaneU32(state.sharedHidden, sInter, state.shidPos, state.shidNeg);
+        for (let i = 0; i < d; i++) {
+          const raw = dotBitPlaneRowU32(blk.sharedDown, i, state.shidPos, state.shidNeg);
+          state.expertOut[i] += Number((BigInt(raw) * BigInt(blk.sharedDown.rowScaleQ15[i])) >> 8n);
+        }
       }
-      encodeBitPlaneU32(state.hidden, up.rows, state.hidPos, state.hidNeg);
-      for (let i = 0; i < down.rows; i++) {
-        const raw = dotBitPlaneRowU32(down, i, state.hidPos, state.hidNeg);
-        const scaled = (BigInt(raw) * BigInt(down.rowScaleQ15[i])) >> 8n;
-        state.expertOut[i] += Number((scaled * wQ15) >> 15n);
+      for (let k = 0; k < 2; k++) {
+        const eid = eIds[k];
+        const wQ15 = BigInt(eW[k]);
+        const up = blk.expertsUp[eid];
+        const down = blk.expertsDown[eid];
+        for (let r = 0; r < up.rows; r++) {
+          const raw = dotBitPlaneRowU32(up, r, state.actPos, state.actNeg);
+          state.hidden[r] =
+            raw > 0 ? clampI32((BigInt(raw) * BigInt(up.rowScaleQ15[r])) >> 8n, 0, 4096) : 0;
+        }
+        encodeBitPlaneU32(state.hidden, up.rows, state.hidPos, state.hidNeg);
+        for (let i = 0; i < down.rows; i++) {
+          const raw = dotBitPlaneRowU32(down, i, state.hidPos, state.hidNeg);
+          const scaled = (BigInt(raw) * BigInt(down.rowScaleQ15[i])) >> 8n;
+          state.expertOut[i] += Number((scaled * wQ15) >> 15n);
+        }
       }
     }
 
     for (let i = 0; i < d; i++) {
-      state.carrier[i] = clampI32(BigInt(state.carrier[i] + state.expertOut[i]), -32767, 32767);
+      const expVal = isV4 ? Math.max(-512, Math.min(512, state.expertOut[i])) : state.expertOut[i];
+      state.carrier[i] = clampI32(BigInt(state.carrier[i] + expVal), -32767, 32767);
     }
   }
 
-  // Final RMSNorm + 256-cell E8 CSR Two-Stage Readout with learned Q8 biases
-  rmsNormQ8(state.carrier, state.normed, useReciprocalRms);
+  // Final RMSNorm + Readout
+  rmsNormQ8(state.carrier, state.normed, useReciprocalRms, isV4);
+
+  if (isV4) {
+    encodeInt4BitPlaneU32(state.normed, d, state.actPos, state.actNeg);
+    for (let r = 0; r < roDim; r++) {
+      const raw = dotBitPlaneInt4RowU32(model.roProj, r, state.actPos, state.actNeg);
+      state.roVec[r] = clampI32(
+        (BigInt(raw) * BigInt(model.roProj.rowScaleQ15[r])) >> 8n,
+        -4096,
+        4096
+      );
+    }
+    rmsNormQ8(state.roVec, state.roNormed, true, true);
+    encodeInt4BitPlaneU32(state.roNormed, roDim, state.roPos, state.roNeg);
+
+    let bestTok = 0;
+    let bestLogit = -2147483648;
+    for (let row = 0; row < vocab; row++) {
+      const raw = dotBitPlaneInt4RowU32(model.vocabRows, row, state.roPos, state.roNeg);
+      const logit =
+        Number((BigInt(raw) * BigInt(model.vocabRows.rowScaleQ15[row])) >> 8n) +
+        model.vocabBiasQ8[row];
+      if (logit > bestLogit) {
+        bestLogit = logit;
+        bestTok = row;
+      }
+    }
+    return bestTok;
+  }
+
+  // Legacy UORL v2/v3 256-cell E8 CSR Two-Stage Readout
   encodeBitPlaneU32(state.normed, d, state.actPos, state.actNeg);
 
   let topC0 = 0;
@@ -695,7 +978,8 @@ export function verifyLoadedUorlV2Model(
   const tLen = 32;
   const sampleTokenIds: number[] = [];
 
-  let checksum = 0x554f_524c_0002_0000n;
+  let checksum =
+    header.version >= UORL_V4_VERSION ? 0x554f_524c_0004_0000n : 0x554f_524c_0002_0000n;
   const t0 = performance.now();
   for (let t = 0; t < tLen; t++) {
     const tok = (t * 173 + 29) % header.vocabSize;

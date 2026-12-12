@@ -34,7 +34,7 @@ fn main() {
         println!(
             "=== UOR-R4 Gate 1 Trained CPU Serve Verification (UORL v{}) ===\n\
              File={} ({:.2} MB) | loaded in {:.1} ms\n\
-             Config: blocks={} d={} shared_inter={} expert_inter={} experts={} top_k={} vocab={} | train_steps={} | val_est_BPB={:.3}",
+             Config: blocks={} d={} shared={} expert={} experts={} top_k={} ro_dim={} sh_modes={} vocab={} | train_steps={} | val_BPB={:.3}",
             hdr.version,
             uorl_path,
             (file_bytes as f64) / (1024.0 * 1024.0),
@@ -45,16 +45,18 @@ fn main() {
             hdr.expert_inter,
             hdr.num_experts,
             hdr.top_k,
+            hdr.ro_dim,
+            hdr.sh_modes,
             hdr.vocab_size,
             hdr.train_steps,
             (hdr.val_bpb_x1000 as f64) / 1000.0
         );
 
-        // 1. Cross-architecture (GPU -> x86/ARM) exact parity checksum check
+        // 1. Cross-architecture (GPU -> x86/ARM) exact parity checksum check (UORL v4)
         let t_len = 32usize;
         let vocab = hdr.vocab_size as usize;
         let mut p_state = UorlV2State::new(hdr);
-        let mut parity_chk: u64 = 0x554F_524C_0002_0000;
+        let mut parity_chk: u64 = 0x554F_524C_0004_0000;
         for t in 0..t_len {
             let tok = ((t * 173 + 29) % vocab) as u32;
             let phase = if (t & 1) == 0 {
@@ -96,9 +98,10 @@ fn main() {
             } else {
                 SpeakerPhase::Assistant
             };
-            let (p, _, _) = forward_step_exact(&model, &mut st_1t, tok, phase, false);
+            let (p, logit, _) = forward_step_exact(&model, &mut st_1t, tok, phase, false);
             tok = p;
-            chk_1t = chk_1t.wrapping_mul(6364136223846793005).wrapping_add(tok as u64);
+            let mix = ((p as u64) << 32) ^ (logit as u32 as u64);
+            chk_1t = chk_1t.wrapping_mul(6364136223846793005).wrapping_add(mix);
         }
         let secs_1t = t0.elapsed().as_secs_f64().max(1e-9);
         let tps_1t = (tokens as f64) / secs_1t;
@@ -130,9 +133,10 @@ fn main() {
                     } else {
                         SpeakerPhase::Assistant
                     };
-                    let (p, _, _) = forward_step_exact(&m_arc, &mut st, t, phase, false);
+                    let (p, logit, _) = forward_step_exact(&m_arc, &mut st, t, phase, false);
                     t = p;
-                    c = c.wrapping_mul(6364136223846793005).wrapping_add(t as u64);
+                    let mix = ((p as u64) << 32) ^ (logit as u32 as u64);
+                    c = c.wrapping_mul(6364136223846793005).wrapping_add(mix);
                 }
                 c
             }));
@@ -151,34 +155,42 @@ fn main() {
             (total_toks / secs_all) / tps_1t.max(1e-9)
         );
 
-        // 4. HARD RUNG 1 GATE: Recall (64..4,096 tokens) + Zero Cross-Speaker Leakage
+        // 4. HARD RUNG 1 GATE (L-009 + L-010): store=OFF control vs store=ON emitted-token recall
         let rung1 = run_rung1_recall_suite(&model);
-        print!("  [RUNG 1 CPU RECALL]         ");
+        print!("  [RUNG 1 CPU EMIT (L9/L10)]  ");
         for r in &rung1 {
             print!(
-                "L={}: {:.0}% (asst={:.0}%, leaks={}, U1={}) | ",
-                r.seq_len, r.recall_pct, r.assistant_recall_pct, r.cross_speaker_leaks, r.u1_isolation_ok
+                "L={}: OFF={:.0}% -> ON={:.0}% (asst={:.0}%, leaks={}, U1={}) | ",
+                r.seq_len,
+                r.no_mem_recall_pct,
+                r.mem_recall_pct,
+                r.assistant_recall_pct,
+                r.cross_speaker_leaks,
+                r.u1_isolation_ok
             );
         }
         println!();
         for r in &rung1 {
             assert!(
-                r.recall_pct >= 100.0 && r.u1_isolation_ok && r.cross_speaker_leaks == 0,
-                "CRITICAL: Rung 1 hard gate failed at L={} (recall={:.0}%, leaks={}, U1={})",
+                r.mem_recall_pct >= 100.0 && r.u1_isolation_ok && r.cross_speaker_leaks == 0,
+                "CRITICAL: Rung 1 hard gate failed at L={} (OFF={:.0}%, ON={:.0}%, leaks={}, U1={})",
                 r.seq_len,
-                r.recall_pct,
+                r.no_mem_recall_pct,
+                r.mem_recall_pct,
                 r.cross_speaker_leaks,
                 r.u1_isolation_ok
             );
         }
-        println!("  [RUNG 1 HARD GATE]          PASS (100% recall & 0 leaks across 64..4,096 tok)");
+        println!(
+            "  [RUNG 1 HARD GATE]          PASS (L-009 emitted-token recall 100% vs L-010 store=OFF control, 0 leaks)"
+        );
 
-        // 5. Autoregressive sample generation on CPU (Greedy + Rep-Penalty)
+        // 5. Autoregressive sample generation on CPU (pure LM backbone: Greedy + Rep-Penalty)
         let mut gen_st = UorlV2State::new(hdr);
         let mut g_tok = 1u32 % hdr.vocab_size;
         let mut gen_ids = Vec::with_capacity(gen_tokens);
         for _ in 0..gen_tokens {
-            let (p, _, _) = forward_step_exact(&model, &mut gen_st, g_tok, SpeakerPhase::Assistant, true);
+            let (p, _, _) = forward_step_exact(&model, &mut gen_st, g_tok, SpeakerPhase::Assistant, false);
             gen_ids.push(p);
             g_tok = p;
         }
@@ -193,7 +205,7 @@ fn main() {
                 &mut rep_st,
                 r_tok,
                 SpeakerPhase::Assistant,
-                true,
+                false,
                 &rep_ids[win..],
                 32,
             );

@@ -297,11 +297,20 @@ impl TernaryBitPlaneMatrix {
         let mut neg_bits = vec![0u64; total_words];
         let row_scale_q15 = vec![2048i16; rows];
 
+        #[inline(always)]
+        fn splitmix64_mix(mut z: u64) -> u64 {
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^ (z >> 31)
+        }
+
         for i in 0..total_words {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let p = seed;
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let n = seed & !p; // Strictly disjoint pos/neg -> {-1, 0, +1}
+            seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mask = splitmix64_mix(seed); // 50% nonzero, full 64-bit avalanche
+            seed = seed.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let sign = splitmix64_mix(seed); // 50% +1, 50% -1 uncorrelated on ALL 64 bit lanes!
+            let p = mask & sign;
+            let n = mask & !sign; // Strictly disjoint pos/neg -> {-1, 0, +1} with 25% / 50% / 25%
             pos_bits[i] = p;
             neg_bits[i] = n;
         }
@@ -462,6 +471,43 @@ impl ExactCliffordObjectStore {
         } else {
             None
         }
+    }
+
+    /// Exact-addressed Clifford recall for logit injection (L-009):
+    /// requires BOTH orthogonal U(1) speaker-phase coherence (`speaker_dot > 0`, zero crosstalk)
+    /// AND exact Theorem 4.1 64-bit sign-code match (`hamming == 64`), using Hopf S^2 geodesic
+    /// similarity + recency to break ties. Returns `None` if no exact same-speaker binding exists.
+    pub fn recall_exact(
+        &self,
+        query_sign_64: u64,
+        query_hopf: HopfFiberPointQ30,
+        required_speaker: SpeakerPhase,
+    ) -> Option<CliffordObjectSlot> {
+        let req_u1 = required_speaker.u1_phasor_q30();
+        let mut best_slot: Option<CliffordObjectSlot> = None;
+        let mut best_s2 = i32::MIN;
+
+        for s in &self.slots {
+            if !s.occupied || s.sign_code_64 != query_sign_64 {
+                continue;
+            }
+            let s_u1 = s.speaker.u1_phasor_q30();
+            let speaker_dot = (((req_u1[0] as i64) * (s_u1[0] as i64)
+                + (req_u1[1] as i64) * (s_u1[1] as i64))
+                >> 30) as i32;
+            if speaker_dot <= 0 {
+                continue;
+            }
+            let s2_dot = (((query_hopf.base_s2[0] >> 15) as i64 * (s.hopf.base_s2[0] >> 15) as i64
+                + (query_hopf.base_s2[1] >> 15) as i64 * (s.hopf.base_s2[1] >> 15) as i64
+                + (query_hopf.base_s2[2] >> 15) as i64 * (s.hopf.base_s2[2] >> 15) as i64)
+                >> 15) as i32;
+            if s2_dot >= best_s2 {
+                best_s2 = s2_dot;
+                best_slot = Some(*s);
+            }
+        }
+        best_slot
     }
 }
 

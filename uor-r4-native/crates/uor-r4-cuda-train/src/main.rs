@@ -537,6 +537,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut eval_every: Option<usize> = None;
     let mut is_gate1 = false;
     let mut smoke_test = false;
+    let mut diag_bigram = false;
+    let mut freeze_blocks = false;
     let mut tokens_path: Option<String> = None;
     let mut mask_path: Option<String> = None;
     let mut tokenizer_path: Option<String> = None;
@@ -552,6 +554,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--smoke-test" => {
                 is_gate1 = true;
                 smoke_test = true;
+                i += 1;
+            }
+            "--diag-bigram" => {
+                is_gate1 = true;
+                diag_bigram = true;
+                i += 1;
+            }
+            "--freeze-blocks" => {
+                is_gate1 = true;
+                freeze_blocks = true;
                 i += 1;
             }
             "--tier" if i + 1 < args.len() => {
@@ -606,13 +618,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if is_gate1 {
         let default_batch = if smoke_test {
             4
+        } else if diag_bigram {
+            32
         } else if cfg.d_model == 512 {
-            16
+            32
         } else {
             32
         };
         let default_steps = if smoke_test {
             20
+        } else if diag_bigram || freeze_blocks {
+            500
         } else if cfg.d_model == 512 {
             2000
         } else {
@@ -622,12 +638,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let eff_eval_every = eval_every.unwrap_or_else(|| {
             if smoke_test {
                 10
+            } else if diag_bigram || freeze_blocks {
+                250
             } else {
                 (eff_steps / 4).max(100)
             }
         });
         let eff_out = out_path.unwrap_or_else(|| {
-            if smoke_test {
+            if diag_bigram {
+                format!("{}-bigram.uor-lut", cfg.name)
+            } else if freeze_blocks {
+                format!("{}-frozen.uor-lut", cfg.name)
+            } else if smoke_test {
                 format!("{}-smoke.uor-lut", cfg.name)
             } else {
                 format!("{}-gate1.uor-lut", cfg.name)
@@ -636,6 +658,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let gcfg = gate1::Gate1Config {
             tier: cfg,
             smoke_test,
+            diag_bigram,
+            freeze_blocks,
             tokens_path,
             mask_path,
             tokenizer_path,
