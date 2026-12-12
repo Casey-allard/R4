@@ -182,17 +182,21 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
   },
   {
     name: 'linux_exec',
-    label: 'Run Linux Command',
+    label: 'Run Linux / MVM Command',
     category: 'shell',
     description:
-      'Execute a real persistent bash command in the workspace mini-Linux environment (node, npm, npx, python3, git, curl, wget with outbound internet for installing packages and running tools).',
+      'Execute a real client-side command inside the bundled browser Linux 6.18.7 (v86 + /workspace 9p + browser fetch NIC) or RV64IMAC MVM (uor_r4_mvm WebAssembly microVM with C99 cc, jq, POSIX shell, and client-side networking). Zero server shells.',
     requiresReviewInSafeMode: true,
-    sampleArgs: { command: 'uname -a && node -v && ls -la' },
+    sampleArgs: { command: 'uname -a && ls -la /workspace' },
     parameters: {
       type: 'object',
       properties: {
-        command: { type: 'string', description: 'Shell command to execute in mini-Linux' },
-        cwd: { type: 'string', description: 'Optional relative working directory' },
+        command: { type: 'string', description: 'Shell command to execute in browser Linux 6.18.7 or RV64IMAC MVM' },
+        cwd: { type: 'string', description: 'Optional working directory (default /workspace)' },
+        engine: {
+          type: 'string',
+          description: 'Optional VM engine: "linux-v86" (real x86 Linux 6.18.7) or "mvm-rv64" (RV64IMAC MVM)',
+        },
       },
       required: ['command'],
     },
@@ -793,6 +797,8 @@ const TOOL_NAME_ALIASES: Record<string, AgentToolName> = {
   run_shell: 'linux_exec',
   run_command: 'linux_exec',
   shell_exec: 'linux_exec',
+  mvm_exec: 'linux_exec',
+  mvm: 'linux_exec',
   bash: 'linux_exec',
   sh: 'linux_exec',
   shell: 'linux_exec',

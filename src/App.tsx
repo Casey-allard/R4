@@ -40,7 +40,7 @@ import {
 } from './engine/telemetry';
 import { SovereignUorR4Engine } from './engine/sovereignModel';
 import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './engine/browserIndexedDbFs';
-import { GLOBAL_WASM_SHELL } from './engine/wasmBrowserShell';
+import { GLOBAL_VM_ROUTER, type BrowserVmEngineId } from './engine/browserVmRouter';
 import { validateUor4HeaderBytes } from './engine/uorBinaryExport';
 import {
   ConvertedModelStatus,
@@ -2333,7 +2333,14 @@ export default function App() {
 
         if (call.name === 'linux_exec') {
           const command = String(call.arguments.command ?? '').trim();
-          const cwd = typeof call.arguments.cwd === 'string' ? call.arguments.cwd : '.';
+          const cwd = typeof call.arguments.cwd === 'string' ? call.arguments.cwd : '/workspace';
+          const rawEngine = typeof call.arguments.engine === 'string' ? call.arguments.engine.trim() : '';
+          const requestedEngine: BrowserVmEngineId | undefined =
+            rawEngine === 'mvm-rv64' || rawEngine === 'mvm'
+              ? 'mvm-rv64'
+              : rawEngine === 'linux-v86' || rawEngine === 'linux'
+                ? 'linux-v86'
+                : undefined;
           if (!command) {
             return {
               log: {
@@ -2346,21 +2353,23 @@ export default function App() {
             };
           }
           await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
-          const wasmRes = await GLOBAL_WASM_SHELL.exec(command, {
+          const vmRes = await GLOBAL_VM_ROUTER.exec(command, {
             cwd,
-            sessionId: 'wasm-1',
+            engine: requestedEngine,
+            echoToTerminal: true,
           });
-          const exitCode = wasmRes.exitCode;
-          const resolvedCwd = wasmRes.relCwd || cwd;
+          const exitCode = vmRes.exitCode;
+          const resolvedCwd = vmRes.cwd || cwd;
           const ok = exitCode === 0;
-          const body = [wasmRes.stdout, wasmRes.stderr].filter(Boolean).join('\n').trim();
-          const outText = `[wasm:${wasmRes.engine}] [cwd: ${resolvedCwd}] [exit: ${exitCode}]${body ? `\n${body}` : ''}`;
+          const body = [vmRes.stdout, vmRes.stderr].filter(Boolean).join('\n').trim();
+          const outText = `[${vmRes.runtimeLabel}] [cwd: ${resolvedCwd}] [exit: ${exitCode}]${body ? `\n${body}` : ''}`;
           setAgentExecMirror({
             id: Date.now(),
             command,
             cwd: resolvedCwd,
             output: body,
             exitCode,
+            engine: vmRes.engine,
           });
           const synced = await refreshWorkspaceFiles();
           return {
@@ -4116,23 +4125,24 @@ export default function App() {
             allowOnlineTools,
             execLinux: async (command) => {
               await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
-              const wasmRes = await GLOBAL_WASM_SHELL.exec(command, {
-                cwd: '.',
-                sessionId: 'wasm-1',
+              const vmRes = await GLOBAL_VM_ROUTER.exec(command, {
+                cwd: '/workspace',
+                echoToTerminal: true,
               });
-              const body = [wasmRes.stdout, wasmRes.stderr].filter(Boolean).join('\n').trim();
+              const body = [vmRes.stdout, vmRes.stderr].filter(Boolean).join('\n').trim();
               setAgentExecMirror({
                 id: Date.now(),
                 command,
-                cwd: wasmRes.relCwd || '.',
+                cwd: vmRes.cwd || '/workspace',
                 output: body,
-                exitCode: wasmRes.exitCode,
+                exitCode: vmRes.exitCode,
+                engine: vmRes.engine,
               });
               void refreshWorkspaceFiles();
               return {
-                stdout: wasmRes.stdout,
-                stderr: wasmRes.stderr,
-                exitCode: wasmRes.exitCode,
+                stdout: vmRes.stdout,
+                stderr: vmRes.stderr,
+                exitCode: vmRes.exitCode,
                 mode: 'browser-virtual-shell' as const,
               };
             },
