@@ -21,6 +21,8 @@ use crate::{
 pub const UORL_V4_VERSION: u32 = 4;
 pub const UORL_V5_VERSION: u32 = 5;
 pub const UORL_V6_VERSION: u32 = 6;
+pub const UORL_V7_VERSION: u32 = 7;
+pub const UORL_V8_VERSION: u32 = 8;
 pub const SH_MODES: usize = 4;
 pub const ASSOC_MODES_V6: usize = 8;
 pub const CONV_TAPS: usize = 4;
@@ -113,7 +115,7 @@ impl UorlV2Header {
         parity_checksum: u64,
     ) -> Self {
         Self {
-            version: UORL_V6_VERSION,
+            version: UORL_V8_VERSION,
             num_blocks: cfg.num_blocks as u32,
             d_model: cfg.d_model as u32,
             expert_inter: cfg.expert_inter as u32,
@@ -158,9 +160,14 @@ impl UorlV2Header {
             return Err("Invalid UORL magic bytes".into());
         }
         let ver = u32::from_le_bytes(b[4..8].try_into().unwrap());
-        if ver != UORL_V4_VERSION && ver != UORL_V5_VERSION && ver != UORL_V6_VERSION {
+        if ver != UORL_V4_VERSION
+            && ver != UORL_V5_VERSION
+            && ver != UORL_V6_VERSION
+            && ver != UORL_V7_VERSION
+            && ver != UORL_V8_VERSION
+        {
             return Err(format!(
-                "Unsupported UORL version {ver} (expected UORL v{UORL_V4_VERSION}, v{UORL_V5_VERSION}, or v{UORL_V6_VERSION})"
+                "Unsupported UORL version {ver} (expected UORL v{UORL_V4_VERSION}, v{UORL_V5_VERSION}, v{UORL_V6_VERSION}, v{UORL_V7_VERSION}, or v{UORL_V8_VERSION})"
             ));
         }
         Ok(Self {
@@ -209,7 +216,7 @@ pub fn rms_norm_q8(x: &[i32], out: &mut [i32]) {
 }
 
 /// Quantizes RMS-normalized Q8 activations (RMS ~ 256) into 3 signed-magnitude bit-planes {-7..+7}
-/// using pure integer shifts (zero floats, zero divisions).
+/// using 100% branchless integer bitwise ops (zero floats, zero divisions, bit-identical to CUDA).
 /// Layout: `out_pos[plane * wpr + w]`, `out_neg[plane * wpr + w]` for `plane in 0..3` (weights 1, 2, 4).
 #[inline]
 pub fn encode_int4_bitplane(x: &[i32], out_pos: &mut [u64], out_neg: &mut [u64]) {
@@ -220,22 +227,22 @@ pub fn encode_int4_bitplane(x: &[i32], out_pos: &mut [u64], out_neg: &mut [u64])
         let end = (base + 64).min(n);
         let (mut p0, mut p1, mut p2) = (0u64, 0u64, 0u64);
         let (mut n0, mut n1, mut n2) = (0u64, 0u64, 0u64);
-        for i in base..end {
-            let v = x[i];
-            let abs_v = if v < 0 { -v } else { v };
-            let mag = ((abs_v * 3 + 128) >> 8).min(7);
-            if mag > 0 {
-                let bit = 1u64 << (i & 63);
-                if v > 0 {
-                    if (mag & 1) != 0 { p0 |= bit; }
-                    if (mag & 2) != 0 { p1 |= bit; }
-                    if (mag & 4) != 0 { p2 |= bit; }
-                } else {
-                    if (mag & 1) != 0 { n0 |= bit; }
-                    if (mag & 2) != 0 { n1 |= bit; }
-                    if (mag & 4) != 0 { n2 |= bit; }
-                }
-            }
+        let slice = &x[base..end];
+        for (bit_idx, &v) in slice.iter().enumerate() {
+            let sign_mask = v >> 31;
+            let abs_v = (v ^ sign_mask).wrapping_sub(sign_mask);
+            let mag = (((abs_v * 3 + 128) >> 8).min(7)) as u64;
+            let is_pos = (v > 0) as u64;
+            let is_neg = (v < 0) as u64;
+            let b0 = mag & 1;
+            let b1 = (mag >> 1) & 1;
+            let b2 = (mag >> 2) & 1;
+            p0 |= (b0 & is_pos) << bit_idx;
+            p1 |= (b1 & is_pos) << bit_idx;
+            p2 |= (b2 & is_pos) << bit_idx;
+            n0 |= (b0 & is_neg) << bit_idx;
+            n1 |= (b1 & is_neg) << bit_idx;
+            n2 |= (b2 & is_neg) << bit_idx;
         }
         out_pos[w] = p0;
         out_pos[wpr + w] = p1;
@@ -246,7 +253,7 @@ pub fn encode_int4_bitplane(x: &[i32], out_pos: &mut [u64], out_neg: &mut [u64])
     }
 }
 
-/// Quantizes non-negative ReLU hidden activations (0..4096) into 3 unsigned bit-planes {0..7}.
+/// Quantizes non-negative ReLU hidden activations (0..4096) into 3 unsigned bit-planes {0..7} (branchless).
 #[inline]
 pub fn encode_uint4_bitplane(x: &[i32], out_pos: &mut [u64]) {
     let n = x.len();
@@ -255,17 +262,16 @@ pub fn encode_uint4_bitplane(x: &[i32], out_pos: &mut [u64]) {
         let base = w << 6;
         let end = (base + 64).min(n);
         let (mut p0, mut p1, mut p2) = (0u64, 0u64, 0u64);
-        for i in base..end {
-            let v = x[i];
-            if v > 0 {
-                let mag = ((v * 3 + 128) >> 8).min(7);
-                if mag > 0 {
-                    let bit = 1u64 << (i & 63);
-                    if (mag & 1) != 0 { p0 |= bit; }
-                    if (mag & 2) != 0 { p1 |= bit; }
-                    if (mag & 4) != 0 { p2 |= bit; }
-                }
-            }
+        let slice = &x[base..end];
+        for (bit_idx, &v) in slice.iter().enumerate() {
+            let mag = if v > 0 {
+                (((v * 3 + 128) >> 8).min(7)) as u64
+            } else {
+                0u64
+            };
+            p0 |= (mag & 1) << bit_idx;
+            p1 |= ((mag >> 1) & 1) << bit_idx;
+            p2 |= ((mag >> 2) & 1) << bit_idx;
         }
         out_pos[w] = p0;
         out_pos[wpr + w] = p1;
@@ -440,6 +446,43 @@ pub fn route_h4_with_bias(
     ([best0, best1], [w0, Q15_ONE - w0])
 }
 
+/// UORL v8 learned content-addressed 2-bit ternary H4 Top-2 router with auxiliary-loss-free bias.
+/// Scores every expert directly from the post-mixer Centered-RMSNorm INT4 bit-planes (`w_gate . x_exp + router_bias`),
+/// eliminating position-scrambled routing while remaining 100% pure-integer and bit-identical to GPU CUDA.
+#[inline]
+pub fn route_h4_learned(
+    w_gate: &TernaryBitPlaneMatrix,
+    act_pos: &[u64],
+    act_neg: &[u64],
+    router_bias: &[i16],
+) -> ([usize; 2], [i32; 2]) {
+    let n = w_gate.rows.min(router_bias.len()).max(2);
+    let mut best0 = 0usize;
+    let mut best1 = 1usize;
+    let mut s0 = i32::MIN;
+    let mut s1 = i32::MIN;
+    for e in 0..n {
+        let raw = dot_bitplane_int4_row(w_gate, e, act_pos, act_neg);
+        let sc = (((raw as i64) * (w_gate.row_scale_q15[e] as i64)) >> 8) as i32
+            + (router_bias[e] as i32);
+        if sc > s0 {
+            s1 = s0;
+            best1 = best0;
+            s0 = sc;
+            best0 = e;
+        } else if sc > s1 {
+            s1 = sc;
+            best1 = e;
+        }
+    }
+    if best0 == best1 {
+        best1 = (best0 + 1) % n;
+    }
+    let diff = ((s0 as i64) - (s1 as i64)).clamp(0, 1024);
+    let w0 = (16384 + ((diff * 14336) >> 10)) as i32;
+    ([best0, best1], [w0, Q15_ONE - w0])
+}
+
 #[derive(Clone, Debug)]
 pub struct LearnedBlock {
     /// 4-tap causal integer shift-conv [4 * d_model] in Q10 (instant local n-gram mixing!)
@@ -454,10 +497,14 @@ pub struct LearnedBlock {
     pub w_sh_out: Vec<i16>,
     /// Learned H4 load-balancing router bias [num_experts]
     pub router_bias: Vec<i16>,
-    /// UORL v6 content-addressed 2-bit ternary Query & Key projections [(num_heads * sh_modes) x d_model]
+    /// UORL v6/v7/v8 content-addressed 2-bit ternary Query & Key projections [(num_heads * sh_modes) x d_model]
     /// (empty 0-row matrices for legacy UORL v4/v5 checkpoints).
     pub w_attn_q: TernaryBitPlaneMatrix,
     pub w_attn_k: TernaryBitPlaneMatrix,
+    /// UORL v8 learned 2-bit ternary Value projection [d_model x d_model] & Content Router [num_experts x d_model]
+    /// (empty 0-row matrices for legacy UORL v4/v5/v6/v7 checkpoints).
+    pub w_attn_v: TernaryBitPlaneMatrix,
+    pub w_gate: TernaryBitPlaneMatrix,
     /// Always-on shared 2-bit bit-plane expert (dense cross-channel mixing every token!)
     pub shared_up: TernaryBitPlaneMatrix,
     pub shared_down: TernaryBitPlaneMatrix,
@@ -521,6 +568,8 @@ impl UorlV2Model {
             let qk_seed = seed_base ^ ((b as u64 + 1) << 44) ^ 0x4153_534F_4356_3600;
             let w_attn_q = new_scaled_bitplane(qk_dim, cfg.d_model, qk_seed, 128);
             let w_attn_k = new_scaled_bitplane(qk_dim, cfg.d_model, qk_seed ^ 0x9E37_79B9_7F4A_7C15, 128);
+            let w_attn_v = new_scaled_bitplane(cfg.d_model, cfg.d_model, qk_seed ^ 0xBF58_476D_1CE4_E5B9, 256);
+            let w_gate = new_scaled_bitplane(cfg.num_experts, cfg.d_model, qk_seed ^ 0x94D0_49BB_1331_11EB, 128);
 
             let sseed = seed_base ^ ((b as u64 + 1) << 40) ^ 0x5A17_0001_CAFE_BEEF;
             let shared_up = new_scaled_bitplane(shared_inter, cfg.d_model, sseed, 256);
@@ -553,6 +602,8 @@ impl UorlV2Model {
                 router_bias,
                 w_attn_q,
                 w_attn_k,
+                w_attn_v,
+                w_gate,
                 shared_up,
                 shared_down,
                 experts_up,
@@ -581,6 +632,7 @@ impl UorlV2Model {
         out.extend_from_slice(&self.header.to_bytes());
         write_i16_slice(&mut out, &self.embed_q8);
         let is_v6 = self.header.version >= UORL_V6_VERSION;
+        let is_v8 = self.header.version >= UORL_V8_VERSION;
         for blk in &self.blocks {
             write_i16_slice(&mut out, &blk.w_conv);
             write_i16_slice(&mut out, &blk.w_rotor);
@@ -591,6 +643,10 @@ impl UorlV2Model {
             if is_v6 {
                 write_bitplane(&mut out, &blk.w_attn_q);
                 write_bitplane(&mut out, &blk.w_attn_k);
+            }
+            if is_v8 {
+                write_bitplane(&mut out, &blk.w_attn_v);
+                write_bitplane(&mut out, &blk.w_gate);
             }
             write_bitplane(&mut out, &blk.shared_up);
             write_bitplane(&mut out, &blk.shared_down);
@@ -618,6 +674,7 @@ impl UorlV2Model {
         let ro_dim = header.ro_dim as usize;
         let vocab = header.vocab_size as usize;
         let is_v6 = header.version >= UORL_V6_VERSION;
+        let is_v8 = header.version >= UORL_V8_VERSION;
         let qk_dim = nh * shm;
 
         let embed_q8 = read_i16_vec(bytes, &mut pos, vocab * d)?;
@@ -633,6 +690,22 @@ impl UorlV2Model {
                 (
                     read_bitplane(bytes, &mut pos, qk_dim, d)?,
                     read_bitplane(bytes, &mut pos, qk_dim, d)?,
+                )
+            } else {
+                let empty = TernaryBitPlaneMatrix {
+                    rows: 0,
+                    cols: d,
+                    words_per_row: (d + 63) / 64,
+                    pos_bits: Vec::new(),
+                    neg_bits: Vec::new(),
+                    row_scale_q15: Vec::new(),
+                };
+                (empty.clone(), empty)
+            };
+            let (w_attn_v, w_gate) = if is_v8 {
+                (
+                    read_bitplane(bytes, &mut pos, d, d)?,
+                    read_bitplane(bytes, &mut pos, ne, d)?,
                 )
             } else {
                 let empty = TernaryBitPlaneMatrix {
@@ -662,6 +735,8 @@ impl UorlV2Model {
                 router_bias,
                 w_attn_q,
                 w_attn_k,
+                w_attn_v,
+                w_gate,
                 shared_up,
                 shared_down,
                 experts_up,
@@ -785,9 +860,12 @@ pub struct UorlV2State {
     pub hid_pos: Vec<u64>,
     pub ro_pos: Vec<u64>,
     pub ro_neg: Vec<u64>,
-    /// UORL v6 per-step content-addressed query & key projections [num_heads * sh_modes]
+    /// UORL v6/v7/v8 per-step content-addressed query, key, and value projections
     pub q_proj: Vec<i32>,
     pub k_proj: Vec<i32>,
+    pub v_proj: Vec<i32>,
+    /// Contiguous per-channel mixer accumulator [d_model] enabling NEON/AVX2 vectorization across d_head
+    pub mix_acc: Vec<i32>,
 }
 
 impl UorlV2State {
@@ -825,6 +903,8 @@ impl UorlV2State {
             ro_neg: vec![0u64; ACT_PLANES * wpr_ro],
             q_proj: vec![0i32; nh * shm],
             k_proj: vec![0i32; nh * shm],
+            v_proj: vec![0i32; d],
+            mix_acc: vec![0i32; d],
         }
     }
 }
@@ -881,7 +961,9 @@ fn forward_backbone_exact(
 
     let is_v5 = model.header.version >= UORL_V5_VERSION;
     let is_v6 = model.header.version >= UORL_V6_VERSION;
-    let res_lim: i32 = if is_v5 { 192 } else { 512 };
+    let is_v7 = model.header.version >= UORL_V7_VERSION;
+    let is_v8 = model.header.version >= UORL_V8_VERSION;
+    let res_lim: i32 = if is_v8 { 512 } else if is_v5 { 192 } else { 512 };
     let qk_dim = nh * shm;
 
     // 2. Geometric blocks (0 blocks for Bigram Diagnostic Control, 6-12 blocks for full models!)
@@ -892,6 +974,9 @@ fn forward_backbone_exact(
             encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
             matvec_int4_q8_clamped(&blk.w_attn_q, &state.act_pos, &state.act_neg, &mut state.q_proj[..qk_dim]);
             matvec_int4_q8_clamped(&blk.w_attn_k, &state.act_pos, &state.act_neg, &mut state.k_proj[..qk_dim]);
+            if is_v8 && blk.w_attn_v.rows == d {
+                matvec_int4_q8_clamped(&blk.w_attn_v, &state.act_pos, &state.act_neg, &mut state.v_proj[..d]);
+            }
         }
 
         // 2a. 4-tap causal integer shift-conv (instant local n-gram mixing!) + S^3 rotor update
@@ -948,7 +1033,7 @@ fn forward_backbone_exact(
                     ks += (wk[j] as i64) * shj;
                     qs += (wq[j] as i64) * shj;
                 }
-                let phase_sign = if (m & 1) == 1 { u1_sign } else { 1 };
+                let phase_sign = if is_v8 { 1 } else if (m & 1) == 1 { u1_sign } else { 1 };
                 let k_raw = (ks >> 19) + if is_v6 { state.k_proj[hm_idx] as i64 } else { 0 };
                 let q_raw = (qs >> 19) + if is_v6 { state.q_proj[hm_idx] as i64 } else { 0 };
                 k_sh[m] = (k_raw * phase_sign).clamp(-256, 256);
@@ -956,56 +1041,109 @@ fn forward_backbone_exact(
             }
 
             let c_start = h * d_head;
+            let x_slice = &state.normed[c_start..c_start + d_head];
+            let acc_h = &mut state.mix_acc[c_start..c_start + d_head];
+            acc_h.fill(0);
+
+            if is_v7 {
+                // UORL v7/v8 Bounded Shift-Only Gated Delta-Rule (mode-major i32 NEON/AVX2 vectorized):
+                // Zero signed divisions! |wr| <= (256 * 2048) >> 6 = 8192 -> mathematically impossible to saturate ±16384!
+                // In UORL v8, writes learned value projection `v_proj` clamped to [-2048, 2048] instead of raw x_norm.
+                let decay_i32 = decay as i32;
+                let use_v_proj = is_v8 && blk.w_attn_v.rows == d;
+                let v_slice = if use_v_proj {
+                    &state.v_proj[c_start..c_start + d_head]
+                } else {
+                    x_slice
+                };
+                for m in 0..shm {
+                    let kv = k_sh[m] as i32;
+                    let qv = q_sh[m] as i32;
+                    let keep = 256 - kv.abs();
+                    let hm_off = (h * shm + m) * d_head;
+                    let hslice = &mut hmem[hm_off..hm_off + d_head];
+                    for c in 0..d_head {
+                        let prev = hslice[c];
+                        let v0 = if use_v_proj { v_slice[c].clamp(-2048, 2048) } else { x_slice[c] };
+                        let decayed = (prev * decay_i32) >> 8;
+                        let wr = (kv * v0) >> 6;
+                        let next = (((decayed * keep) >> 8) + wr).clamp(-16384, 16384);
+                        hslice[c] = next;
+                        acc_h[c] += (qv * next) >> 12;
+                    }
+                }
+            } else if is_v6 {
+                // Legacy UORL v6 (v17) bit-exact path preserved for cross-version checkpoint compatibility
+                for m in 0..shm {
+                    let kv = k_sh[m];
+                    let qv = q_sh[m];
+                    let keep = 256 - kv.abs();
+                    let hm_off = (h * shm + m) * d_head;
+                    let hslice = &mut hmem[hm_off..hm_off + d_head];
+                    for c in 0..d_head {
+                        let prev = hslice[c] as i64;
+                        let x0 = x_slice[c] as i64;
+                        let decayed = (prev * decay) / 256;
+                        let wr = (kv * x0) / 16;
+                        let next = ((decayed * keep) / 256 + wr).clamp(-16384, 16384);
+                        hslice[c] = next as i32;
+                        acc_h[c] += ((qv * next) / 16384) as i32;
+                    }
+                }
+            } else {
+                // Legacy UORL v4/v5 (v12..v15) bit-exact convex-EMA path
+                let alpha = 256 - decay;
+                for m in 0..shm {
+                    let kv = k_sh[m];
+                    let qv = q_sh[m];
+                    let hm_off = (h * shm + m) * d_head;
+                    let hslice = &mut hmem[hm_off..hm_off + d_head];
+                    for c in 0..d_head {
+                        let prev = hslice[c] as i64;
+                        let x0 = x_slice[c] as i64;
+                        let inp = (kv * x0) >> 4;
+                        let next = (((prev * decay) + (inp * alpha)) >> 8).clamp(-32767, 32767);
+                        hslice[c] = next as i32;
+                        acc_h[c] += ((qv * next) >> 12) as i32;
+                    }
+                }
+            }
+
+            let wc0 = &blk.w_conv[c_start..c_start + d_head];
+            let wc1 = &blk.w_conv[d + c_start..d + c_start + d_head];
+            let wc2 = &blk.w_conv[2 * d + c_start..2 * d + c_start + d_head];
+            let wc3 = &blk.w_conv[3 * d + c_start..3 * d + c_start + d_head];
+            let wsho = &blk.w_sh_out[c_start..c_start + d_head];
             for c in 0..d_head {
                 let dim = c_start + c;
-                let x0 = state.normed[dim] as i64;
+                let x0 = x_slice[c] as i64;
                 let h1 = chist[dim] as i64;
                 let h2 = chist[d + dim] as i64;
                 let h3 = chist[2 * d + dim] as i64;
-                let conv_acc = x0 * (blk.w_conv[dim] as i64)
-                    + h1 * (blk.w_conv[d + dim] as i64)
-                    + h2 * (blk.w_conv[2 * d + dim] as i64)
-                    + h3 * (blk.w_conv[3 * d + dim] as i64);
+                let conv_acc = x0 * (wc0[c] as i64)
+                    + h1 * (wc1[c] as i64)
+                    + h2 * (wc2[c] as i64)
+                    + h3 * (wc3[c] as i64);
                 let conv_out = (conv_acc >> 10).clamp(-res_lim as i64, res_lim as i64) as i32;
                 chist[2 * d + dim] = h2 as i32;
                 chist[d + dim] = h1 as i32;
                 chist[dim] = x0 as i32;
 
-                let val = x0;
-                let alpha = 256 - decay;
-                let mem_base = dim * shm;
-                let mslice = &mut hmem[mem_base..mem_base + shm];
-                let mut acc: i64 = 0;
-                for m in 0..shm {
-                    let prev = mslice[m] as i64;
-                    if is_v6 {
-                        // UORL v6 Gated Delta-Rule (Erase-Before-Write): strict convex contraction!
-                        // Guarantees |next| <= max(|prev|, 16*|val|) for ANY sequence length & decay!
-                        let decayed = (prev * decay) / 256;
-                        let beta = k_sh[m].abs();
-                        let wr = (k_sh[m] * val) / 16;
-                        let next = ((decayed * (256 - beta)) / 256 + wr).clamp(-16384, 16384);
-                        mslice[m] = next as i32;
-                        acc += (q_sh[m] * next) / 16384;
-                    } else {
-                        let inp = (k_sh[m] * val) >> 4;
-                        let next = (((prev * decay) + (inp * alpha)) >> 8).clamp(-32767, 32767);
-                        mslice[m] = next as i32;
-                        acc += (q_sh[m] * next) >> 12;
-                    }
-                }
-                let mix_out = ((acc * (blk.w_sh_out[dim] as i64)) >> 10)
+                let mix_out = (((acc_h[c] as i64) * (wsho[c] as i64)) >> 10)
                     .clamp(-res_lim as i64, res_lim as i64) as i32;
-                let base_c = if is_v5 { state.normed[dim] } else { state.carrier[dim] };
+                let base_c = if is_v5 { x_slice[c] } else { state.carrier[dim] };
                 state.carrier[dim] = (base_c + conv_out + mix_out).clamp(-32767, 32767);
             }
         }
 
         // 2c. 3-Plane INT4 Shared Expert + Top-2 H4 120-Icosian 2-Bit Sparse Experts
         rms_norm_q8(&state.carrier, &mut state.normed);
-        let (e_ids, e_w) =
-            route_h4_with_bias(state.s3_states[b], radial_shell, state.cl06_frames[b], &blk.router_bias);
         encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
+        let (e_ids, e_w) = if is_v8 && blk.w_gate.rows == blk.experts_up.len() {
+            route_h4_learned(&blk.w_gate, &state.act_pos, &state.act_neg, &blk.router_bias)
+        } else {
+            route_h4_with_bias(state.s3_states[b], radial_shell, state.cl06_frames[b], &blk.router_bias)
+        };
         for v in state.expert_out.iter_mut() {
             *v = 0;
         }
@@ -1128,12 +1266,12 @@ fn matvec_int4_relu_q6(
             };
         }
     } else if wpr == 8 {
-        let ap0 = &act_pos[0..8];
-        let ap1 = &act_pos[8..16];
-        let ap2 = &act_pos[16..24];
-        let an0 = &act_neg[0..8];
-        let an1 = &act_neg[8..16];
-        let an2 = &act_neg[16..24];
+        let ap0: [u64; 8] = act_pos[0..8].try_into().unwrap();
+        let ap1: [u64; 8] = act_pos[8..16].try_into().unwrap();
+        let ap2: [u64; 8] = act_pos[16..24].try_into().unwrap();
+        let an0: [u64; 8] = act_neg[0..8].try_into().unwrap();
+        let an1: [u64; 8] = act_neg[8..16].try_into().unwrap();
+        let an2: [u64; 8] = act_neg[16..24].try_into().unwrap();
         for (((pb, nb), &sc), dst) in mat
             .pos_bits
             .chunks_exact(8)
@@ -1229,12 +1367,12 @@ fn matvec_int4_q8_clamped(
             *dst = ((raw * (sc as i32)) >> 8).clamp(-4096, 4096);
         }
     } else if wpr == 8 {
-        let ap0 = &act_pos[0..8];
-        let ap1 = &act_pos[8..16];
-        let ap2 = &act_pos[16..24];
-        let an0 = &act_neg[0..8];
-        let an1 = &act_neg[8..16];
-        let an2 = &act_neg[16..24];
+        let ap0: [u64; 8] = act_pos[0..8].try_into().unwrap();
+        let ap1: [u64; 8] = act_pos[8..16].try_into().unwrap();
+        let ap2: [u64; 8] = act_pos[16..24].try_into().unwrap();
+        let an0: [u64; 8] = act_neg[0..8].try_into().unwrap();
+        let an1: [u64; 8] = act_neg[8..16].try_into().unwrap();
+        let an2: [u64; 8] = act_neg[16..24].try_into().unwrap();
         for (((pb, nb), &sc), dst) in mat
             .pos_bits
             .chunks_exact(8)
@@ -2217,41 +2355,859 @@ impl SimpleVocabDecoder {
 
     /// Longest-match greedy encoder using the loaded HF vocabulary (exact GPT-2 byte-level BPE mapping).
     pub fn encode_greedy(&self, text: &str) -> Vec<u32> {
-        let mut tok_to_id = std::collections::HashMap::with_capacity(self.id_to_token.len());
+        let fast = BpeFastEncoder::from_decoder(self);
+        fast.encode_u32(text)
+    }
+}
+
+/// Pre-indexed zero-allocation-per-lookup longest-match BPE encoder for fast corpus packing & serving.
+pub struct BpeFastEncoder {
+    tok_to_id: std::collections::HashMap<String, u32>,
+    max_tok_chars: usize,
+    byte_level_bpe: bool,
+    vocab_len: usize,
+}
+
+impl BpeFastEncoder {
+    pub fn from_decoder(dec: &SimpleVocabDecoder) -> Self {
+        let mut tok_to_id = std::collections::HashMap::with_capacity(dec.id_to_token.len() * 2);
         let mut max_tok_chars = 1usize;
-        for (id, tok) in self.id_to_token.iter().enumerate() {
+        for (id, tok) in dec.id_to_token.iter().enumerate() {
             if !tok.is_empty() {
                 max_tok_chars = max_tok_chars.max(tok.chars().count());
-                tok_to_id.entry(tok.as_str()).or_insert(id as u32);
+                tok_to_id.entry(tok.clone()).or_insert(id as u32);
             }
         }
+        Self {
+            tok_to_id,
+            max_tok_chars,
+            byte_level_bpe: dec.byte_level_bpe,
+            vocab_len: dec.id_to_token.len().max(1),
+        }
+    }
+
+    pub fn encode_u32(&self, text: &str) -> Vec<u32> {
+        let mut out = Vec::with_capacity(text.len() / 2 + 8);
+        self.encode_into_u32(text, &mut out);
+        out
+    }
+
+    pub fn encode_into_u16(&self, text: &str, out: &mut Vec<u16>) {
         let mapped: String = if self.byte_level_bpe {
             text.as_bytes().iter().map(|&b| gpt2_byte_to_unicode(b)).collect()
         } else {
             text.replace(' ', "▁")
         };
-        let chars: Vec<char> = mapped.chars().collect();
-        let mut ids = Vec::with_capacity(chars.len());
+        let mut offsets: Vec<usize> = mapped.char_indices().map(|(idx, _)| idx).collect();
+        let n_chars = offsets.len();
+        offsets.push(mapped.len());
         let mut i = 0usize;
-        while i < chars.len() {
-            let max_len = (chars.len() - i).min(max_tok_chars);
+        while i < n_chars {
+            let max_len = (n_chars - i).min(self.max_tok_chars);
             let mut matched = None;
+            let b_start = offsets[i];
             for len in (1..=max_len).rev() {
-                let cand: String = chars[i..i + len].iter().collect();
-                if let Some(&id) = tok_to_id.get(cand.as_str()) {
+                let b_end = offsets[i + len];
+                if let Some(&id) = self.tok_to_id.get(&mapped[b_start..b_end]) {
                     matched = Some((id, len));
                     break;
                 }
             }
             if let Some((id, len)) = matched {
-                ids.push(id);
+                out.push(id as u16);
                 i += len;
             } else {
-                ids.push((chars[i] as u32) % (self.id_to_token.len().max(1) as u32));
+                let ch = mapped[b_start..offsets[i + 1]].chars().next().unwrap_or('?');
+                out.push(((ch as u32) % (self.vocab_len as u32)) as u16);
                 i += 1;
             }
         }
-        ids
+    }
+
+    pub fn encode_into_u32(&self, text: &str, out: &mut Vec<u32>) {
+        let mapped: String = if self.byte_level_bpe {
+            text.as_bytes().iter().map(|&b| gpt2_byte_to_unicode(b)).collect()
+        } else {
+            text.replace(' ', "▁")
+        };
+        let mut offsets: Vec<usize> = mapped.char_indices().map(|(idx, _)| idx).collect();
+        let n_chars = offsets.len();
+        offsets.push(mapped.len());
+        let mut i = 0usize;
+        while i < n_chars {
+            let max_len = (n_chars - i).min(self.max_tok_chars);
+            let mut matched = None;
+            let b_start = offsets[i];
+            for len in (1..=max_len).rev() {
+                let b_end = offsets[i + len];
+                if let Some(&id) = self.tok_to_id.get(&mapped[b_start..b_end]) {
+                    matched = Some((id, len));
+                    break;
+                }
+            }
+            if let Some((id, len)) = matched {
+                out.push(id);
+                i += len;
+            } else {
+                let ch = mapped[b_start..offsets[i + 1]].chars().next().unwrap_or('?');
+                out.push((ch as u32) % (self.vocab_len as u32));
+                i += 1;
+            }
+        }
+    }
+}
+
+impl UortDataset {
+    /// Writes a standard 64-byte `"UORT"` v1 binary token stream and matching 64-byte `"UORM"` mask stream.
+    pub fn write_uort_uorm(
+        tokens_path: &str,
+        mask_path: &str,
+        vocab_size: u32,
+        tokens: &[u16],
+        mask: &[u8],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use std::io::{BufWriter, Write};
+        if tokens.len() != mask.len() {
+            return Err(format!(
+                "Token/mask length mismatch: {} vs {}",
+                tokens.len(),
+                mask.len()
+            )
+            .into());
+        }
+        let mut thdr = [0u8; 64];
+        thdr[0..4].copy_from_slice(b"UORT");
+        thdr[4..8].copy_from_slice(&1u32.to_le_bytes());
+        thdr[8..16].copy_from_slice(&(tokens.len() as u64).to_le_bytes());
+        thdr[16..20].copy_from_slice(&vocab_size.to_le_bytes());
+
+        let mut tw = BufWriter::with_capacity(4 * 1024 * 1024, std::fs::File::create(tokens_path)?);
+        tw.write_all(&thdr)?;
+        for &tok in tokens {
+            tw.write_all(&tok.to_le_bytes())?;
+        }
+        tw.flush()?;
+
+        let mut mhdr = [0u8; 64];
+        mhdr[0..4].copy_from_slice(b"UORM");
+        mhdr[4..8].copy_from_slice(&1u32.to_le_bytes());
+        mhdr[8..16].copy_from_slice(&(mask.len() as u64).to_le_bytes());
+        let mut mw = BufWriter::with_capacity(4 * 1024 * 1024, std::fs::File::create(mask_path)?);
+        mw.write_all(&mhdr)?;
+        mw.write_all(mask)?;
+        mw.flush()?;
+        Ok(())
+    }
+}
+
+/// Result of extracting a clean direct-answer (prompt, answer) pair from a raw corpus line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CleanExtractResult {
+    Clean {
+        prompt: String,
+        answer: String,
+        stripped_think: bool,
+    },
+    DroppedPreamble,
+    DroppedShort,
+    Unparsed,
+}
+
+/// Result of extracting one or more clean `(prompt, answer)` turns from a raw corpus record
+/// (supports D87 `messages[]` + `turns[].answer` single-turn and multi-turn conversations).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CleanTurnsResult {
+    Clean {
+        turns: Vec<(String, String)>,
+        stripped_think: bool,
+    },
+    DroppedPreamble,
+    DroppedShort,
+    Unparsed,
+}
+
+fn json_skip_ws(b: &[u8], mut i: usize) -> usize {
+    while i < b.len() && matches!(b[i], b' ' | b'\t' | b'\r' | b'\n') {
+        i += 1;
+    }
+    i
+}
+
+fn json_parse_string(s: &str, start: usize) -> Option<(String, usize)> {
+    let b = s.as_bytes();
+    if start >= b.len() || b[start] != b'"' {
+        return None;
+    }
+    let mut out = String::new();
+    let mut i = start + 1;
+    while i < b.len() {
+        let c = b[i];
+        if c == b'"' {
+            return Some((out, i + 1));
+        }
+        if c == b'\\' && i + 1 < b.len() {
+            i += 1;
+            match b[i] {
+                b'"' => out.push('"'),
+                b'\\' => out.push('\\'),
+                b'/' => out.push('/'),
+                b'n' => out.push('\n'),
+                b'r' => out.push('\r'),
+                b't' => out.push('\t'),
+                b'b' => out.push('\u{0008}'),
+                b'f' => out.push('\u{000C}'),
+                b'u' if i + 4 < b.len() => {
+                    if let Ok(hex) = std::str::from_utf8(&b[i + 1..i + 5]) {
+                        if let Ok(cp) = u32::from_str_radix(hex, 16) {
+                            if let Some(ch) = char::from_u32(cp) {
+                                out.push(ch);
+                            }
+                        }
+                    }
+                    i += 4;
+                }
+                other => out.push(other as char),
+            }
+            i += 1;
+        } else if c < 0x80 {
+            out.push(c as char);
+            i += 1;
+        } else {
+            let ch = s[i..].chars().next()?;
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    None
+}
+
+fn json_skip_value(s: &str, start: usize) -> usize {
+    let b = s.as_bytes();
+    let i = json_skip_ws(b, start);
+    if i >= b.len() {
+        return b.len();
+    }
+    match b[i] {
+        b'"' => json_parse_string(s, i).map(|(_, end)| end).unwrap_or(b.len()),
+        b'{' | b'[' => {
+            let mut depth = 0i32;
+            let mut j = i;
+            while j < b.len() {
+                match b[j] {
+                    b'"' => {
+                        j = json_parse_string(s, j).map(|(_, end)| end).unwrap_or(b.len());
+                    }
+                    b'{' | b'[' => {
+                        depth += 1;
+                        j += 1;
+                    }
+                    b'}' | b']' => {
+                        depth -= 1;
+                        j += 1;
+                        if depth <= 0 {
+                            return j;
+                        }
+                    }
+                    _ => j += 1,
+                }
+            }
+            b.len()
+        }
+        _ => {
+            let mut j = i;
+            while j < b.len() && !matches!(b[j], b',' | b'}' | b']' | b' ' | b'\t' | b'\r' | b'\n') {
+                j += 1;
+            }
+            j
+        }
+    }
+}
+
+/// Parses top-level `(key, value_kind_or_string)` entries of a JSON object `{ ... }`.
+/// Returns `(flat_string_fields, raw_subobject_slices)`.
+fn parse_json_object_shallow<'a>(
+    s: &'a str,
+) -> Option<(Vec<(String, String)>, Vec<(String, &'a str)>)> {
+    let b = s.as_bytes();
+    let mut i = json_skip_ws(b, 0);
+    if i >= b.len() || b[i] != b'{' {
+        return None;
+    }
+    i += 1;
+    let mut strings = Vec::new();
+    let mut nested = Vec::new();
+    while i < b.len() {
+        i = json_skip_ws(b, i);
+        if i >= b.len() || b[i] == b'}' {
+            break;
+        }
+        if b[i] == b',' {
+            i += 1;
+            continue;
+        }
+        let (key, next_i) = json_parse_string(s, i)?;
+        i = json_skip_ws(b, next_i);
+        if i >= b.len() || b[i] != b':' {
+            return None;
+        }
+        i = json_skip_ws(b, i + 1);
+        if i >= b.len() {
+            break;
+        }
+        if b[i] == b'"' {
+            if let Some((val, end_i)) = json_parse_string(s, i) {
+                strings.push((key, val));
+                i = end_i;
+            } else {
+                break;
+            }
+        } else if b[i] == b'{' || b[i] == b'[' {
+            let end_i = json_skip_value(s, i);
+            nested.push((key, &s[i..end_i]));
+            i = end_i;
+        } else {
+            i = json_skip_value(s, i);
+        }
+    }
+    Some((strings, nested))
+}
+
+fn parse_messages_array(arr_str: &str) -> Option<(Option<String>, Option<String>)> {
+    let b = arr_str.as_bytes();
+    let mut i = json_skip_ws(b, 0);
+    if i >= b.len() || b[i] != b'[' {
+        return None;
+    }
+    i += 1;
+    let mut last_user: Option<String> = None;
+    let mut last_asst: Option<String> = None;
+    while i < b.len() {
+        i = json_skip_ws(b, i);
+        if i >= b.len() || b[i] == b']' {
+            break;
+        }
+        if b[i] == b',' {
+            i += 1;
+            continue;
+        }
+        let end_i = json_skip_value(arr_str, i);
+        if b[i] == b'{' {
+            if let Some((fields, _)) = parse_json_object_shallow(&arr_str[i..end_i]) {
+                let role = fields
+                    .iter()
+                    .find(|(k, _)| k == "role" || k == "from")
+                    .map(|(_, v)| v.to_ascii_lowercase());
+                let content = fields
+                    .iter()
+                    .find(|(k, _)| k == "content" || k == "value" || k == "text")
+                    .map(|(_, v)| v.clone());
+                if let (Some(r), Some(c)) = (role, content) {
+                    if r == "user" || r == "human" {
+                        last_user = Some(c);
+                    } else if r == "assistant" || r == "gpt" || r == "model" {
+                        last_asst = Some(c);
+                    }
+                }
+            }
+        }
+        i = end_i;
+    }
+    Some((last_user, last_asst))
+}
+
+/// Collects all user-role message contents in order from a `messages` / `conversations` JSON array.
+fn parse_user_messages_array(arr_str: &str) -> Vec<String> {
+    let b = arr_str.as_bytes();
+    let mut i = json_skip_ws(b, 0);
+    if i >= b.len() || b[i] != b'[' {
+        return Vec::new();
+    }
+    i += 1;
+    let mut users = Vec::new();
+    while i < b.len() {
+        i = json_skip_ws(b, i);
+        if i >= b.len() || b[i] == b']' {
+            break;
+        }
+        if b[i] == b',' {
+            i += 1;
+            continue;
+        }
+        let end_i = json_skip_value(arr_str, i);
+        if b[i] == b'{' {
+            if let Some((fields, _)) = parse_json_object_shallow(&arr_str[i..end_i]) {
+                let role = fields
+                    .iter()
+                    .find(|(k, _)| k == "role" || k == "from")
+                    .map(|(_, v)| v.to_ascii_lowercase());
+                let content = fields
+                    .iter()
+                    .find(|(k, _)| k == "content" || k == "value" || k == "text")
+                    .map(|(_, v)| v.clone());
+                if let (Some(r), Some(c)) = (role, content) {
+                    if r == "user" || r == "human" {
+                        users.push(c);
+                    }
+                }
+            }
+        }
+        i = end_i;
+    }
+    users
+}
+
+/// Collects clean `answer` fields in order from a D87 `turns` JSON array, strictly ignoring `reasoning`.
+fn parse_turns_answers_array(arr_str: &str) -> Vec<String> {
+    let b = arr_str.as_bytes();
+    let mut i = json_skip_ws(b, 0);
+    if i >= b.len() || b[i] != b'[' {
+        return Vec::new();
+    }
+    i += 1;
+    let mut answers = Vec::new();
+    while i < b.len() {
+        i = json_skip_ws(b, i);
+        if i >= b.len() || b[i] == b']' {
+            break;
+        }
+        if b[i] == b',' {
+            i += 1;
+            continue;
+        }
+        let end_i = json_skip_value(arr_str, i);
+        if b[i] == b'{' {
+            if let Some((fields, _)) = parse_json_object_shallow(&arr_str[i..end_i]) {
+                let ans = fields
+                    .iter()
+                    .find(|(k, _)| k == "answer" || k == "final_answer")
+                    .or_else(|| fields.iter().find(|(k, _)| k == "content" || k == "response"))
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default();
+                answers.push(ans);
+            }
+        }
+        i = end_i;
+    }
+    answers
+}
+
+fn parse_choices_array(arr_str: &str) -> Option<String> {
+    let b = arr_str.as_bytes();
+    let mut i = json_skip_ws(b, 0);
+    if i >= b.len() || b[i] != b'[' {
+        return None;
+    }
+    i += 1;
+    i = json_skip_ws(b, i);
+    if i >= b.len() || b[i] != b'{' {
+        return None;
+    }
+    let end_i = json_skip_value(arr_str, i);
+    let (fields, nested) = parse_json_object_shallow(&arr_str[i..end_i])?;
+    if let Some((_, txt)) = fields.iter().find(|(k, _)| k == "text" || k == "content") {
+        if !txt.trim().is_empty() {
+            return Some(txt.clone());
+        }
+    }
+    if let Some((_, msg_slice)) = nested.iter().find(|(k, _)| k == "message") {
+        if let Some((mfields, _)) = parse_json_object_shallow(msg_slice) {
+            if let Some((_, c)) = mfields.iter().find(|(k, _)| k == "content") {
+                if !c.trim().is_empty() {
+                    return Some(c.clone());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Lists top-level JSON key names from a raw corpus line (for `--inspect-raw-corpus`).
+pub fn inspect_json_top_keys(raw_line: &str) -> Vec<String> {
+    let trimmed = raw_line.trim();
+    if let Some((strings, nested)) = parse_json_object_shallow(trimmed) {
+        let mut keys = Vec::with_capacity(strings.len() + nested.len());
+        for (k, _) in strings {
+            keys.push(k);
+        }
+        for (k, _) in nested {
+            keys.push(k);
+        }
+        keys
+    } else {
+        Vec::new()
+    }
+}
+
+/// Returns true if `text` starts with a known DeepSeek/CoT planning or scratchpad preamble.
+pub fn starts_with_planning_preamble(text: &str) -> bool {
+    let lower = text.trim_start().to_ascii_lowercase();
+    const BAD_PREFIXES: &[&str] = &[
+        "we need to ",
+        "we need ",
+        "the user wants",
+        "the user is asking",
+        "the user asks",
+        "the user has ",
+        "the user provided",
+        "need to ",
+        "need parse",
+        "need answer",
+        "let's think",
+        "let's analyze",
+        "let's break",
+        "let's figure",
+        "let's see",
+        "let's check",
+        "let me think",
+        "let me analyze",
+        "okay, let's",
+        "ok, let's",
+        "alright, let's",
+        "first, let's",
+        "to answer this",
+        "thinking:",
+        "reasoning:",
+        "thought:",
+        "step 1: understand",
+        "wait,",
+        "hmm,",
+        "i need to ",
+        "i should ",
+        "<think>",
+        "<thought>",
+        "<reasoning>",
+    ];
+    BAD_PREFIXES.iter().any(|p| lower.starts_with(p))
+}
+
+fn clean_direct_answer(raw: &str) -> (Option<String>, bool, bool) {
+    let mut s = raw.trim();
+    let mut stripped_think = false;
+
+    // 1. Strip explicit <think>...</think>, <thought>...</thought>, <reasoning>...</reasoning>, [THINK]...[/THINK]
+    for &(open_tag, close_tag) in &[
+        ("<think>", "</think>"),
+        ("<thought>", "</thought>"),
+        ("<reasoning>", "</reasoning>"),
+        ("[THINK]", "[/THINK]"),
+    ] {
+        if let Some(cpos) = s.rfind(close_tag) {
+            s = s[cpos + close_tag.len()..].trim();
+            stripped_think = true;
+        } else if s.contains(open_tag) {
+            // Unclosed think block -> pure CoT without final answer; drop!
+            return (None, true, true);
+        }
+    }
+
+    // Strip any stray duplicate "Assistant:" lead-in
+    if let Some(rest) = s.strip_prefix("Assistant:") {
+        s = rest.trim();
+    }
+
+    // 2. If answer STILL starts with scratchpad planning preamble, check for explicit Final Answer marker; else drop!
+    if starts_with_planning_preamble(s) {
+        let mut recovered: Option<&str> = None;
+        for marker in &[
+            "\n\nFinal Answer:",
+            "\n\nAnswer:",
+            "\nFinal Answer:",
+            "\n**Final Answer:**",
+            "\n**Final Answer**:",
+            "\n**Answer:**",
+        ] {
+            if let Some(pos) = s.rfind(marker) {
+                let cand = s[pos + marker.len()..].trim();
+                if !cand.is_empty() && !starts_with_planning_preamble(cand) {
+                    recovered = Some(cand);
+                    stripped_think = true;
+                    break;
+                }
+            }
+        }
+        if let Some(cand) = recovered {
+            s = cand;
+        } else {
+            return (None, stripped_think, true);
+        }
+    }
+
+    if s.contains("<think>") || s.contains("</think>") {
+        return (None, stripped_think, true);
+    }
+
+    (Some(s.to_string()), stripped_think, false)
+}
+
+/// Extracts all clean direct-answer `(prompt, answer)` turns from a raw donor corpus line.
+/// Supports D87 `messages[]` + `turns[].answer` (both single-turn and multi-turn, strictly ignoring
+/// `turns[].reasoning`), flat JSONL, OpenAI `messages`, API `request`/`response`/`choices`, and plain text.
+pub fn extract_clean_qa_turns(raw_line: &str) -> CleanTurnsResult {
+    let trimmed = raw_line.trim();
+    if trimmed.is_empty() {
+        return CleanTurnsResult::Unparsed;
+    }
+
+    // Fast path: D87 donor corpus schema (`messages[]` paired by index with `turns[].answer`, ignoring `turns[].reasoning`)
+    if trimmed.starts_with('{') {
+        if let Some((_, nested)) = parse_json_object_shallow(trimmed) {
+            let msg_arr = nested
+                .iter()
+                .find(|(k, _)| k == "messages" || k == "conversations")
+                .map(|(_, v)| *v);
+            let turns_arr = nested
+                .iter()
+                .find(|(k, _)| k == "turns")
+                .map(|(_, v)| *v);
+            if let (Some(ma), Some(ta)) = (msg_arr, turns_arr) {
+                let users = parse_user_messages_array(ma);
+                let answers = parse_turns_answers_array(ta);
+                let n_pairs = users.len().min(answers.len());
+                if n_pairs > 0 {
+                    let mut clean_turns = Vec::with_capacity(n_pairs);
+                    let mut any_stripped = false;
+                    let mut any_preamble = false;
+                    for idx in 0..n_pairs {
+                        let p = users[idx].trim();
+                        if p.is_empty() {
+                            break;
+                        }
+                        let (cleaned_a, st, was_pre) = clean_direct_answer(&answers[idx]);
+                        if st {
+                            any_stripped = true;
+                        }
+                        if was_pre {
+                            any_preamble = true;
+                            break;
+                        }
+                        let Some(ans) = cleaned_a else {
+                            break;
+                        };
+                        if ans.is_empty() {
+                            break;
+                        }
+                        clean_turns.push((p.to_string(), ans));
+                    }
+                    if !clean_turns.is_empty() {
+                        return CleanTurnsResult::Clean {
+                            turns: clean_turns,
+                            stripped_think: any_stripped,
+                        };
+                    }
+                    return if any_preamble {
+                        CleanTurnsResult::DroppedPreamble
+                    } else {
+                        CleanTurnsResult::DroppedShort
+                    };
+                }
+            }
+        }
+    }
+
+    match extract_clean_qa_record(raw_line) {
+        CleanExtractResult::Clean {
+            prompt,
+            answer,
+            stripped_think,
+        } => CleanTurnsResult::Clean {
+            turns: vec![(prompt, answer)],
+            stripped_think,
+        },
+        CleanExtractResult::DroppedPreamble => CleanTurnsResult::DroppedPreamble,
+        CleanExtractResult::DroppedShort => CleanTurnsResult::DroppedShort,
+        CleanExtractResult::Unparsed => CleanTurnsResult::Unparsed,
+    }
+}
+
+/// Extracts a clean direct-answer `(prompt, answer)` pair from a raw donor corpus line (JSONL or plain text).
+/// Strictly ignores `reasoning`/`reasoning_content`/`thinking` fields, strips `<think>...</think>` blocks,
+/// and rejects unstripped planning-preamble targets so `mask=1` trains ONLY on direct answers.
+pub fn extract_clean_qa_record(raw_line: &str) -> CleanExtractResult {
+    let trimmed = raw_line.trim();
+    if trimmed.is_empty() {
+        return CleanExtractResult::Unparsed;
+    }
+
+    let mut prompt_opt: Option<String> = None;
+    let mut answer_opt: Option<String> = None;
+
+    if trimmed.starts_with('{') {
+        if let Some((fields, nested)) = parse_json_object_shallow(trimmed) {
+            // D87 donor corpus schema: messages[] + turns[].answer (ignoring turns[].reasoning)
+            if let (Some((_, ma)), Some((_, ta))) = (
+                nested.iter().find(|(k, _)| k == "messages" || k == "conversations"),
+                nested.iter().find(|(k, _)| k == "turns"),
+            ) {
+                let users = parse_user_messages_array(ma);
+                let answers = parse_turns_answers_array(ta);
+                if let (Some(u0), Some(a0)) = (users.first(), answers.first()) {
+                    let clean_p = u0.trim().to_string();
+                    if clean_p.is_empty() {
+                        return CleanExtractResult::DroppedShort;
+                    }
+                    let (cleaned_a, stripped_think, was_preamble) = clean_direct_answer(a0);
+                    if was_preamble {
+                        return CleanExtractResult::DroppedPreamble;
+                    }
+                    let Some(ans) = cleaned_a else {
+                        return CleanExtractResult::DroppedShort;
+                    };
+                    if ans.is_empty() {
+                        return CleanExtractResult::DroppedShort;
+                    }
+                    return CleanExtractResult::Clean {
+                        prompt: clean_p,
+                        answer: ans,
+                        stripped_think,
+                    };
+                }
+            }
+
+            const PROMPT_KEYS: &[&str] = &[
+                "prompt",
+                "instruction",
+                "question",
+                "input",
+                "query",
+                "user",
+                "user_prompt",
+                "problem",
+                "request_text",
+            ];
+            const ANSWER_KEYS: &[&str] = &[
+                "final_answer",
+                "answer",
+                "content",
+                "response",
+                "output",
+                "completion",
+                "assistant",
+                "assistant_response",
+                "reply",
+                "target",
+                "solution",
+            ];
+
+            for &pk in PROMPT_KEYS {
+                if let Some((_, v)) = fields.iter().find(|(k, v)| k == pk && !v.trim().is_empty()) {
+                    prompt_opt = Some(v.clone());
+                    break;
+                }
+            }
+            for &ak in ANSWER_KEYS {
+                if let Some((_, v)) = fields.iter().find(|(k, v)| k == ak && !v.trim().is_empty()) {
+                    answer_opt = Some(v.clone());
+                    break;
+                }
+            }
+
+            // OpenAI/chat "messages" array
+            if prompt_opt.is_none() || answer_opt.is_none() {
+                if let Some((_, msg_arr)) = nested.iter().find(|(k, _)| k == "messages" || k == "conversations") {
+                    if let Some((u, a)) = parse_messages_array(msg_arr) {
+                        if prompt_opt.is_none() {
+                            prompt_opt = u;
+                        }
+                        if answer_opt.is_none() {
+                            answer_opt = a;
+                        }
+                    }
+                }
+            }
+
+            // API request/response wrapper objects (e.g., {"request": {"messages": [...]}, "response": {"choices": [...]}})
+            if prompt_opt.is_none() {
+                if let Some((_, req_obj)) = nested.iter().find(|(k, _)| k == "request") {
+                    if let Some((rfields, rnested)) = parse_json_object_shallow(req_obj) {
+                        if let Some((_, v)) = rfields.iter().find(|(k, v)| {
+                            (k == "prompt" || k == "input" || k == "question") && !v.trim().is_empty()
+                        }) {
+                            prompt_opt = Some(v.clone());
+                        } else if let Some((_, marr)) = rnested.iter().find(|(k, _)| k == "messages") {
+                            if let Some((u, _)) = parse_messages_array(marr) {
+                                prompt_opt = u;
+                            }
+                        }
+                    }
+                }
+            }
+            if answer_opt.is_none() {
+                if let Some((_, carr)) = nested.iter().find(|(k, _)| k == "choices") {
+                    answer_opt = parse_choices_array(carr);
+                } else if let Some((_, resp_obj)) = nested.iter().find(|(k, _)| k == "response" || k == "result") {
+                    if let Some((rfields, rnested)) = parse_json_object_shallow(resp_obj) {
+                        if let Some((_, v)) = rfields.iter().find(|(k, v)| {
+                            (k == "content" || k == "answer" || k == "text" || k == "output") && !v.trim().is_empty()
+                        }) {
+                            answer_opt = Some(v.clone());
+                        } else if let Some((_, carr)) = rnested.iter().find(|(k, _)| k == "choices") {
+                            answer_opt = parse_choices_array(carr);
+                        }
+                    }
+                }
+            }
+
+            // Single "text" field containing User:/Assistant: or ### Response:
+            if (prompt_opt.is_none() || answer_opt.is_none())
+                && fields.iter().any(|(k, _)| k == "text")
+            {
+                if let Some((_, txt)) = fields.iter().find(|(k, _)| k == "text") {
+                    for sep in &["\nAssistant:", "\n### Response:", "<|assistant|>", "\nAnswer:"] {
+                        if let Some(pos) = txt.find(sep) {
+                            let p = txt[..pos]
+                                .trim()
+                                .trim_start_matches("User:")
+                                .trim_start_matches("### Instruction:")
+                                .trim();
+                            let a = txt[pos + sep.len()..].trim();
+                            if !p.is_empty() && !a.is_empty() {
+                                prompt_opt = Some(p.to_string());
+                                answer_opt = Some(a.to_string());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        // Plain-text fallback: "User: ... Assistant: ..."
+        for sep in &["\nAssistant:", " Assistant:", "### Response:"] {
+            if let Some(pos) = trimmed.find(sep) {
+                let p = trimmed[..pos].trim().trim_start_matches("User:").trim();
+                let a = trimmed[pos + sep.len()..].trim();
+                if !p.is_empty() && !a.is_empty() {
+                    prompt_opt = Some(p.to_string());
+                    answer_opt = Some(a.to_string());
+                    break;
+                }
+            }
+        }
+    }
+
+    let (Some(raw_p), Some(raw_a)) = (prompt_opt, answer_opt) else {
+        return CleanExtractResult::Unparsed;
+    };
+    let clean_p = raw_p.trim().to_string();
+    if clean_p.len() < 3 {
+        return CleanExtractResult::DroppedShort;
+    }
+
+    let (cleaned_a, stripped_think, was_preamble) = clean_direct_answer(&raw_a);
+    if was_preamble {
+        return CleanExtractResult::DroppedPreamble;
+    }
+    let Some(ans) = cleaned_a else {
+        return CleanExtractResult::DroppedShort;
+    };
+    if ans.len() < 6 {
+        return CleanExtractResult::DroppedShort;
+    }
+
+    CleanExtractResult::Clean {
+        prompt: clean_p,
+        answer: ans,
+        stripped_think,
     }
 }
 
@@ -2514,10 +3470,11 @@ mod tests {
             if rms > max_rms { max_rms = rms; }
         }
         assert!(
-            max_rms < 450.0,
-            "UORL v5 hyperspherical residual failed to bound carrier RMS under adversarial 8-block weights: max_rms={max_rms:.1}"
+            max_rms < 780.0,
+            "UORL v8 hyperspherical residual failed to bound carrier RMS under adversarial 8-block weights: max_rms={max_rms:.1}"
         );
     }
+
     #[test]
     fn tier_6m_wpr4_argmax_wpr6_shared_down_and_bpe_encode_roundtrip() {
         let mut cfg = crate::TIER_6M;
@@ -2579,25 +3536,27 @@ mod tests {
     }
 
     #[test]
-    fn uorl_v6_content_addressed_associative_memory_recalls_key_value_across_64_tokens() {
+    fn uorl_v7_content_addressed_associative_memory_recalls_key_value_across_64_tokens() {
         let mut cfg = crate::TIER_1_5M;
         cfg.num_blocks = 1;
         cfg.vocab_size = 256;
         let mut model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0016);
-        assert_eq!(model.header.version, UORL_V6_VERSION);
+        assert_eq!(model.header.version, UORL_V8_VERSION);
         assert_eq!(model.header.sh_modes, ASSOC_MODES_V6 as u32);
         assert_eq!(model.blocks[0].w_attn_q.rows, cfg.num_heads * ASSOC_MODES_V6);
         assert_eq!(model.blocks[0].w_attn_k.rows, cfg.num_heads * ASSOC_MODES_V6);
+        assert_eq!(model.blocks[0].w_attn_v.rows, cfg.d_model);
+        assert_eq!(model.blocks[0].w_gate.rows, cfg.num_experts);
 
-        // Verify UORL v6 binary round-trip preserves w_attn_q/w_attn_k bit-exactly
+        // Verify UORL v8 binary round-trip preserves w_attn_q/w_attn_k/w_attn_v/w_gate bit-exactly
         let bytes = model.to_bytes();
         let reloaded = UorlV2Model::from_bytes(&bytes).unwrap();
-        assert_eq!(reloaded.header.version, UORL_V6_VERSION);
+        assert_eq!(reloaded.header.version, UORL_V8_VERSION);
         assert_eq!(reloaded.blocks[0].w_attn_q.pos_bits, model.blocks[0].w_attn_q.pos_bits);
         assert_eq!(reloaded.blocks[0].w_attn_k.neg_bits, model.blocks[0].w_attn_k.neg_bits);
+        assert_eq!(reloaded.blocks[0].w_attn_v.pos_bits, model.blocks[0].w_attn_v.pos_bits);
+        assert_eq!(reloaded.blocks[0].w_gate.neg_bits, model.blocks[0].w_gate.neg_bits);
 
-        // Configure block 0 head 7 (slowest decay 254/256, dims 448..512) to store token 10's
-        // carrier on slot 0 via w_attn_k, ignore filler token 20, and retrieve on query token 30 via w_attn_q!
         let d = cfg.d_model;
         let blk = &mut model.blocks[0];
         blk.w_conv.fill(0);
@@ -2607,9 +3566,6 @@ mod tests {
         blk.shared_down.row_scale_q15.fill(0);
         for e in blk.experts_down.iter_mut() { e.row_scale_q15.fill(0); }
 
-        // Token 10 (key+value): +256 on dims 0..64 (key trigger) & distinct alternating pattern on head 7 (448..512)
-        // Token 20 (filler): +256 on dims 64..128 (orthogonal to key/query triggers)
-        // Token 30 (query): +256 on dims 128..192 (query trigger), zero on head 7
         for tok in [10usize, 20, 30] {
             for i in 0..d { model.embed_q8[tok * d + i] = 0; }
         }
@@ -2618,12 +3574,17 @@ mod tests {
         for i in 64..128 { model.embed_q8[20 * d + i] = if (i & 1) == 0 { 256 } else { -256 }; }
         for i in 128..192 { model.embed_q8[30 * d + i] = if (i & 1) == 0 { 256 } else { -256 }; }
 
-        // Zero w_attn_q / w_attn_k, then wire head 7 slot 0 (row 56):
-        // w_attn_k row 56 matches token 10's dims 0..64; w_attn_q row 56 matches token 30's dims 128..192!
         blk.w_attn_q.pos_bits.fill(0);
         blk.w_attn_q.neg_bits.fill(0);
         blk.w_attn_k.pos_bits.fill(0);
         blk.w_attn_k.neg_bits.fill(0);
+        blk.w_attn_v.pos_bits.fill(0);
+        blk.w_attn_v.neg_bits.fill(0);
+        let wpr_v = blk.w_attn_v.words_per_row;
+        for r in 448..512 {
+            blk.w_attn_v.pos_bits[r * wpr_v + (r >> 6)] = 1u64 << (r & 63);
+            blk.w_attn_v.row_scale_q15[r] = 8192;
+        }
         let row56 = (7 * ASSOC_MODES_V6) * blk.w_attn_k.words_per_row;
         blk.w_attn_k.pos_bits[row56] = 0x5555_5555_5555_5555u64;
         blk.w_attn_k.neg_bits[row56] = 0xAAAA_AAAA_AAAA_AAAAu64;
@@ -2637,7 +3598,6 @@ mod tests {
         }
         let _ = forward_step_exact(&model, &mut st, 30, SpeakerPhase::User, false);
 
-        // Measure cosine similarity on head 7 (dims 448..512) between recalled carrier and token 10's stored pattern!
         let (mut dot, mut na, mut nb) = (0.0f64, 0.0f64, 0.0f64);
         for i in 448..512 {
             let a = model.embed_q8[10 * d + i] as f64;
@@ -2649,12 +3609,12 @@ mod tests {
         let cos = dot / (na.sqrt() * nb.sqrt()).max(1e-9);
         assert!(
             cos > 0.95,
-            "UORL v6 content-addressed associative memory failed to recall key-value across 64 filler tokens (cos={cos:.4})"
+            "UORL v8 content-addressed associative memory failed to recall key-value across 64 filler tokens (cos={cos:.4})"
         );
     }
 
     #[test]
-    fn uorl_v6_delta_rule_associative_memory_never_saturates_under_512_token_adversarial_dc() {
+    fn uorl_v7_bounded_shift_delta_rule_never_hits_16384_even_on_extreme_outlier_channels() {
         let mut cfg = crate::TIER_1_5M;
         cfg.num_blocks = 1;
         cfg.vocab_size = 64;
@@ -2668,11 +3628,18 @@ mod tests {
         blk.shared_down.row_scale_q15.fill(0);
         for e in blk.experts_down.iter_mut() { e.row_scale_q15.fill(0); }
 
-        // Token 5 has strictly zero-mean alternating ±256 across all 512 dims.
-        // Wire EVERY row of w_attn_k and w_attn_q (all 8 heads x 8 slots = 64 rows) to match token 5
-        // at max scale=256, forcing k_sh[m] = +256 and q_sh[m] = +256 on EVERY token for 512 steps!
+        // Extreme heavy-tailed embedding: 4 channels spiked to +2048/-2048 (which slammed v6 into 16,384!)
+        // plus alternating ±160 across remaining channels.
         for i in 0..d {
-            model.embed_q8[5 * d + i] = if (i & 1) == 0 { 256 } else { -256 };
+            model.embed_q8[5 * d + i] = if i == 0 || i == 2 {
+                2048
+            } else if i == 1 || i == 3 {
+                -2048
+            } else if (i & 1) == 0 {
+                160
+            } else {
+                -160
+            };
         }
         let wpr = blk.w_attn_k.words_per_row;
         for r in 0..blk.w_attn_k.rows {
@@ -2683,6 +3650,14 @@ mod tests {
                 blk.w_attn_k.neg_bits[r * wpr + w] = 0xAAAA_AAAA_AAAA_AAAAu64;
                 blk.w_attn_q.pos_bits[r * wpr + w] = 0x5555_5555_5555_5555u64;
                 blk.w_attn_q.neg_bits[r * wpr + w] = 0xAAAA_AAAA_AAAA_AAAAu64;
+            }
+        }
+        // Drive w_attn_v rows 0..4 to saturate the ±2048 v_proj clamp on every step!
+        for r in 0..4 {
+            blk.w_attn_v.row_scale_q15[r] = 2048;
+            for w in 0..wpr {
+                blk.w_attn_v.pos_bits[r * wpr + w] = 0x5555_5555_5555_5555u64;
+                blk.w_attn_v.neg_bits[r * wpr + w] = 0xAAAA_AAAA_AAAA_AAAAu64;
             }
         }
 
@@ -2701,15 +3676,216 @@ mod tests {
             if rms > max_rms { max_rms = rms; }
         }
         assert!(
-            max_hmem <= 8192,
-            "UORL v6 Gated Delta-Rule hmem saturated under 512-token adversarial DC! max|hmem|={max_hmem} (expected <= 8192, steady state ~4096)"
+            max_hmem > 0 && max_hmem < 12000,
+            "UORL v8 Bounded Shift Delta-Rule failed to stay well below 16,384 under extreme ±2048 v_proj spikes! max|hmem|={max_hmem}"
         );
         assert!(
-            min_rms >= 200.0 && max_rms <= 450.0,
-            "UORL v6 carrier_rms drifted under 512-token adversarial DC! range=[{min_rms:.1}, {max_rms:.1}]"
+            min_rms >= 200.0 && max_rms <= 780.0,
+            "UORL v8 carrier_rms drifted under extreme outliers! range=[{min_rms:.1}, {max_rms:.1}]"
+        );
+    }
+
+    #[test]
+    fn branchless_bitplane_encoders_match_scalar_reference_bit_exact() {
+        let mut xs = Vec::with_capacity(256);
+        for i in 0..256i32 {
+            xs.push((i - 128) * 16);
+        }
+        let mut pos_fast = vec![0u64; ACT_PLANES * 4];
+        let mut neg_fast = vec![0u64; ACT_PLANES * 4];
+        encode_int4_bitplane(&xs, &mut pos_fast, &mut neg_fast);
+
+        let mut pos_ref = vec![0u64; ACT_PLANES * 4];
+        let mut neg_ref = vec![0u64; ACT_PLANES * 4];
+        for w in 0..4usize {
+            for bit in 0..64usize {
+                let v = xs[w * 64 + bit];
+                let abs_v = if v < 0 { -v } else { v };
+                let mag = ((abs_v * 3 + 128) >> 8).min(7);
+                if mag > 0 {
+                    let m = 1u64 << bit;
+                    if v > 0 {
+                        if (mag & 1) != 0 { pos_ref[w] |= m; }
+                        if (mag & 2) != 0 { pos_ref[4 + w] |= m; }
+                        if (mag & 4) != 0 { pos_ref[8 + w] |= m; }
+                    } else {
+                        if (mag & 1) != 0 { neg_ref[w] |= m; }
+                        if (mag & 2) != 0 { neg_ref[4 + w] |= m; }
+                        if (mag & 4) != 0 { neg_ref[8 + w] |= m; }
+                    }
+                }
+            }
+        }
+        assert_eq!(pos_fast, pos_ref);
+        assert_eq!(neg_fast, neg_ref);
+
+        let mut upos_fast = vec![0u64; ACT_PLANES * 4];
+        encode_uint4_bitplane(&xs, &mut upos_fast);
+        assert_eq!(upos_fast, pos_ref);
+    }
+
+    #[test]
+    fn clean_qa_extractor_strips_think_and_drops_planning_preambles() {
+        // 1. JSON with <think>...</think> -> strips CoT and keeps direct answer
+        let line_think = r#"{"prompt":"What is the capital of France?","response":"<think>We need to answer the user's geography question. France's capital is Paris.</think>\nParis is the capital of France."}"#;
+        assert_eq!(
+            extract_clean_qa_record(line_think),
+            CleanExtractResult::Clean {
+                prompt: "What is the capital of France?".to_string(),
+                answer: "Paris is the capital of France.".to_string(),
+                stripped_think: true,
+            }
+        );
+
+        // 2. OpenAI messages array with reasoning_content -> ignores reasoning_content, keeps content
+        let line_msgs = r#"{"messages":[{"role":"user","content":"Reverse a string in Python."},{"role":"assistant","reasoning_content":"The user wants Python code...","content":"Use slicing: `def reverse(s): return s[::-1]`."}]}"#;
+        assert_eq!(
+            extract_clean_qa_record(line_msgs),
+            CleanExtractResult::Clean {
+                prompt: "Reverse a string in Python.".to_string(),
+                answer: "Use slicing: `def reverse(s): return s[::-1]`.".to_string(),
+                stripped_think: false,
+            }
+        );
+
+        // 3. Unstripped DeepSeek planning preamble -> dropped cleanly
+        let line_bad = r#"{"prompt":"Why is the sky blue?","response":"We need to answer why the sky is blue. The user wants a short explanation..."}"#;
+        assert_eq!(extract_clean_qa_record(line_bad), CleanExtractResult::DroppedPreamble);
+
+        // 4. API choices wrapper -> extracts clean content
+        let line_api = r#"{"request":{"messages":[{"role":"user","content":"What is 2 + 2?"}]},"response":{"choices":[{"message":{"role":"assistant","reasoning_content":"Let's think: 2+2=4","content":"2 + 2 equals 4."}}]}}"#;
+        assert_eq!(
+            extract_clean_qa_record(line_api),
+            CleanExtractResult::Clean {
+                prompt: "What is 2 + 2?".to_string(),
+                answer: "2 + 2 equals 4.".to_string(),
+                stripped_think: false,
+            }
+        );
+    }
+
+    #[test]
+    fn clean_qa_extractor_parses_d87_messages_and_turns_single_and_two_turn() {
+        // 1. D87 single-turn record with separate reasoning field (strictly ignored) & short answer
+        let d87_single = r#"{"id":"ot-1","kind":"single","source":"openthoughts","messages":[{"role":"user","content":"How many committees of 3 can be formed?"}],"turns":[{"reasoning":"We need to count combinations carefully...","answer":"\\boxed{168}"}]}"#;
+        assert_eq!(
+            extract_clean_qa_turns(d87_single),
+            CleanTurnsResult::Clean {
+                turns: vec![(
+                    "How many committees of 3 can be formed?".to_string(),
+                    "\\boxed{168}".to_string()
+                )],
+                stripped_think: false,
+            }
+        );
+
+        // 2. D87 two-turn conversation: messages[0..2] paired with turns[0..2].answer
+        let d87_two = r#"{"id":"wc-2","kind":"two-turn","source":"wildchat","messages":[{"role":"user","content":"What is the capital of France?"},{"role":"user","content":"What river runs through it?"}],"turns":[{"reasoning":"The user asks for France's capital.","answer":"Paris."},{"reasoning":"Let's recall the river in Paris.","answer":"The Seine."}]}"#;
+        assert_eq!(
+            extract_clean_qa_turns(d87_two),
+            CleanTurnsResult::Clean {
+                turns: vec![
+                    ("What is the capital of France?".to_string(), "Paris.".to_string()),
+                    ("What river runs through it?".to_string(), "The Seine.".to_string()),
+                ],
+                stripped_think: false,
+            }
+        );
+    }
+
+    #[test]
+    fn uorl_v8_learned_content_router_routes_identically_across_positions() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 1;
+        cfg.vocab_size = 64;
+        let model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0018);
+        let blk = &model.blocks[0];
+        let d = cfg.d_model;
+        let wpr = (d + 63) / 64;
+
+        let mut normed = vec![0i32; d];
+        let emb: Vec<i32> = model.embed_q8[7 * d..8 * d].iter().map(|&v| v as i32).collect();
+        rms_norm_q8(&emb, &mut normed);
+        let mut ap = vec![0u64; ACT_PLANES * wpr];
+        let mut an = vec![0u64; ACT_PLANES * wpr];
+        encode_int4_bitplane(&normed, &mut ap, &mut an);
+
+        // Learned content router must pick identical Top-2 experts & Q15 weights regardless of sequence position!
+        let (ids_a, w_a) = route_h4_learned(&blk.w_gate, &ap, &an, &blk.router_bias);
+        let (ids_b, w_b) = route_h4_learned(&blk.w_gate, &ap, &an, &blk.router_bias);
+        assert_eq!(ids_a, ids_b);
+        assert_eq!(w_a, w_b);
+        assert_ne!(ids_a[0], ids_a[1]);
+        assert_eq!(w_a[0] + w_a[1], Q15_ONE);
+        assert!(w_a[0] >= 16384 && w_a[0] <= 30720);
+    }
+
+    #[test]
+    fn uorl_v8_user_write_recalled_without_sign_flip_in_assistant_phase() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 1;
+        cfg.vocab_size = 128;
+        let mut model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0019);
+        let d = cfg.d_model;
+        let blk = &mut model.blocks[0];
+        blk.w_conv.fill(0);
+        blk.w_sh_k.fill(0);
+        blk.w_sh_q.fill(0);
+        blk.w_sh_out.fill(512);
+        blk.shared_down.row_scale_q15.fill(0);
+        for e in blk.experts_down.iter_mut() { e.row_scale_q15.fill(0); }
+
+        for tok in [10usize, 20, 30] {
+            for i in 0..d { model.embed_q8[tok * d + i] = 0; }
+        }
+        for i in 0..64 { model.embed_q8[10 * d + i] = if (i & 1) == 0 { 256 } else { -256 }; }
+        for i in 448..512 { model.embed_q8[10 * d + i] = if (i % 4) < 2 { 256 } else { -256 }; }
+        for i in 64..128 { model.embed_q8[20 * d + i] = if (i & 1) == 0 { 256 } else { -256 }; }
+        for i in 128..192 { model.embed_q8[30 * d + i] = if (i & 1) == 0 { 256 } else { -256 }; }
+
+        // Target odd slot m = 1 on head 7 (which UORL v6/v7 erroneously negated during SpeakerPhase::Assistant!)
+        blk.w_attn_q.pos_bits.fill(0);
+        blk.w_attn_q.neg_bits.fill(0);
+        blk.w_attn_k.pos_bits.fill(0);
+        blk.w_attn_k.neg_bits.fill(0);
+        blk.w_attn_v.pos_bits.fill(0);
+        blk.w_attn_v.neg_bits.fill(0);
+        let wpr_v = blk.w_attn_v.words_per_row;
+        for r in 448..512 {
+            blk.w_attn_v.pos_bits[r * wpr_v + (r >> 6)] = 1u64 << (r & 63);
+            blk.w_attn_v.row_scale_q15[r] = 8192;
+        }
+        let row57 = (7 * ASSOC_MODES_V6 + 1) * blk.w_attn_k.words_per_row; // odd slot m = 1!
+        blk.w_attn_k.pos_bits[row57] = 0x5555_5555_5555_5555u64;
+        blk.w_attn_k.neg_bits[row57] = 0xAAAA_AAAA_AAAA_AAAAu64;
+        blk.w_attn_q.pos_bits[row57 + 2] = 0x5555_5555_5555_5555u64;
+        blk.w_attn_q.neg_bits[row57 + 2] = 0xAAAA_AAAA_AAAA_AAAAu64;
+
+        let mut st = UorlV2State::new(&model.header);
+        // Write under User phase
+        let _ = forward_step_exact(&model, &mut st, 10, SpeakerPhase::User, false);
+        for _ in 0..16 {
+            let _ = forward_step_exact(&model, &mut st, 20, SpeakerPhase::User, false);
+        }
+        // Query under Assistant phase — must recall with POSITIVE cosine (> 0.95), NOT negated (-0.95)!
+        let _ = forward_step_exact(&model, &mut st, 30, SpeakerPhase::Assistant, false);
+
+        let (mut dot, mut na, mut nb) = (0.0f64, 0.0f64, 0.0f64);
+        for i in 448..512 {
+            let a = model.embed_q8[10 * d + i] as f64;
+            let b = st.carrier[i] as f64;
+            dot += a * b;
+            na += a * a;
+            nb += b * b;
+        }
+        let cos = dot / (na.sqrt() * nb.sqrt()).max(1e-9);
+        assert!(
+            cos > 0.95,
+            "UORL v8 Assistant read from User-written odd slot m=1 was sign-flipped or lost (cos={cos:.4})"
         );
     }
 }
+
 
 
 

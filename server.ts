@@ -326,7 +326,7 @@ async function startServer() {
         res.status(404).json({ error: 'uor-r4-native workspace not found' });
         return;
       }
-      for (const scriptName of ['run_gate0.sh', 'run_gate1.sh', 'run_gate2b.sh', 'run_gate2c.sh']) {
+      for (const scriptName of ['run_gate0.sh', 'run_gate1.sh', 'run_gate2b.sh', 'run_gate2c.sh', 'run_gate2d.sh', 'run_gate2e.sh']) {
         const scriptPath = path.join(nativeDir, scriptName);
         if (fs.existsSync(scriptPath)) {
           try {
@@ -348,6 +348,8 @@ async function startServer() {
           '--exclude=uor-r4-native/gate1-out',
           '--exclude=uor-r4-native/gate2b-out',
           '--exclude=uor-r4-native/gate2c-out',
+          '--exclude=uor-r4-native/gate2d-out',
+          '--exclude=uor-r4-native/gate2e-out',
           '--exclude=uor-r4-native/*.uor-lut',
           'uor-r4-native',
         ],

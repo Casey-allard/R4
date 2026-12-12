@@ -3,12 +3,18 @@ fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn main() {
+    use std::collections::BTreeMap;
     use std::env;
+    use std::fs::{self, File};
+    use std::io::{BufRead, BufReader};
+    use std::path::{Path, PathBuf};
+    use std::process::{Command, Stdio};
     use std::sync::{Arc, Barrier};
     use std::thread;
     use std::time::Instant;
     use uor_r4_core::model::{
-        forward_step_exact, forward_step_with_rep_penalty, run_rung1_recall_suite,
+        extract_clean_qa_turns, forward_step_exact, forward_step_with_rep_penalty,
+        inspect_json_top_keys, run_rung1_recall_suite, BpeFastEncoder, CleanTurnsResult,
         SimpleVocabDecoder, UorlV2Model, UorlV2State, UortDataset,
     };
     use uor_r4_core::{SpeakerPhase, TIER_1_5M, TIER_256K, TIER_6M};
@@ -53,11 +59,15 @@ fn main() {
             (hdr.val_bpb_x1000 as f64) / 1000.0
         );
 
-        // 1. Cross-architecture (GPU -> x86/ARM) exact parity checksum check (UORL v4/v5/v6)
+        // 1. Cross-architecture (GPU -> x86/ARM) exact parity checksum check (UORL v4/v5/v6/v7/v8)
         let t_len = 32usize;
         let vocab = hdr.vocab_size as usize;
         let mut p_state = UorlV2State::new(hdr);
-        let mut parity_chk: u64 = if hdr.version >= 6 {
+        let mut parity_chk: u64 = if hdr.version >= 8 {
+            0x554F_524C_0008_0000
+        } else if hdr.version >= 7 {
+            0x554F_524C_0007_0000
+        } else if hdr.version >= 6 {
             0x554F_524C_0006_0000
         } else if hdr.version >= 5 {
             0x554F_524C_0005_0000
@@ -242,9 +252,12 @@ fn main() {
                             nxt = p;
                         }
                         let mut pout = Vec::with_capacity(gen_tokens);
-                        for _ in 0..gen_tokens {
+                        for gi in 0..gen_tokens {
                             pout.push(nxt);
                             rec.push(nxt);
+                            if (gi + 1) % 8 == 0 && dec.decode(&pout).contains("\nUser:") {
+                                break;
+                            }
                             let ws = rec.len().saturating_sub(24);
                             let (p, _, _) = forward_step_with_rep_penalty(
                                 &model,
@@ -257,10 +270,15 @@ fn main() {
                             );
                             nxt = p;
                         }
+                        let full_out = dec.decode(&pout);
+                        let trimmed = match full_out.find("\nUser:") {
+                            Some(idx) => &full_out[..idx],
+                            None => full_out.as_str(),
+                        };
                         println!(
                             "  [CPU PROMPT]                {} => {}",
                             ptxt.replace('\n', "\\n"),
-                            dec.decode(&pout).replace('\n', "\\n")
+                            trimmed.replace('\n', "\\n")
                         );
                     }
                 }
@@ -355,6 +373,539 @@ fn main() {
         }
     }
 
+    fn truncate_chars(s: &str, max_chars: usize) -> String {
+        let mut out = String::new();
+        for (idx, ch) in s.chars().enumerate() {
+            if idx >= max_chars {
+                out.push_str("...");
+                break;
+            }
+            out.push(ch);
+        }
+        out.replace('\n', "\\n").replace('\r', "")
+    }
+
+    fn collect_shards_rec(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = fs::read_dir(dir) else {
+            return;
+        };
+        let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|x| x.path())).collect();
+        entries.sort();
+        for p in entries {
+            let fname = p
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if fname.starts_with('.') {
+                continue;
+            }
+            if p.is_dir() {
+                if matches!(
+                    fname.as_str(),
+                    "inputs" | "meta" | "metadata" | "target" | ".git" | "logs"
+                ) {
+                    continue;
+                }
+                collect_shards_rec(&p, out);
+            } else if p.is_file() {
+                if fname.starts_with("counts")
+                    || fname.starts_with("rate")
+                    || fname.contains("receipt")
+                    || fname.contains("merkle")
+                    || fname.contains("manifest")
+                    || fname.contains("sha256")
+                    || fname.contains("checksum")
+                    || fname.contains("readme")
+                    || fname.contains("license")
+                    || fname.contains("tokenizer")
+                    || fname.contains("vocab")
+                    || fname.contains("config")
+                    || fname.contains("index")
+                    || fname.contains("metrics")
+                    || fname.contains("dropped")
+                    || fname.contains("segments")
+                    || fname.contains("bank")
+                {
+                    continue;
+                }
+                let ext = p
+                    .extension()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if matches!(
+                    ext.as_str(),
+                    "zst" | "jsonl" | "ndjson" | "txt" | "json" | "log" | "tsv"
+                ) {
+                    out.push(p);
+                }
+            }
+        }
+    }
+
+    fn collect_corpus_shards(root_spec: &str) -> Vec<PathBuf> {
+        let mut shards = Vec::new();
+        for part in root_spec.split(',') {
+            let trimmed = part.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let p = Path::new(trimmed);
+            if p.is_file() {
+                shards.push(p.to_path_buf());
+            } else if p.is_dir() {
+                collect_shards_rec(p, &mut shards);
+            } else {
+                eprintln!("WARNING: corpus path does not exist: {trimmed}");
+            }
+        }
+        shards.sort();
+        shards.dedup();
+        shards
+    }
+
+    /// Streams lines read-only from either a `.zst` compressed shard (via `zstd -dc`) or a plain text/JSONL file.
+    /// Callback returns `true` to continue reading or `false` to stop early.
+    fn for_each_shard_line<F>(path: &Path, mut cb: F) -> Result<(), String>
+    where
+        F: FnMut(&str) -> bool,
+    {
+        let is_zst = path
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|e| e.eq_ignore_ascii_case("zst"))
+            .unwrap_or(false);
+        if is_zst {
+            let mut child = Command::new("zstd")
+                .args(["-dc", "--no-progress"])
+                .arg(path)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("Failed to spawn `zstd -dc` for {}: {e}", path.display()))?;
+            let stdout = child
+                .stdout
+                .take()
+                .ok_or_else(|| format!("Missing stdout pipe from zstd for {}", path.display()))?;
+            let mut reader = BufReader::with_capacity(1024 * 1024, stdout);
+            let mut line = String::with_capacity(4096);
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if !cb(&line) {
+                            let _ = child.kill();
+                            break;
+                        }
+                    }
+                    Err(e) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(format!("Read error streaming {}: {e}", path.display()));
+                    }
+                }
+            }
+            let _ = child.wait();
+            Ok(())
+        } else {
+            let f = File::open(path)
+                .map_err(|e| format!("Failed to open {}: {e}", path.display()))?;
+            let mut reader = BufReader::with_capacity(1024 * 1024, f);
+            let mut line = String::with_capacity(4096);
+            loop {
+                line.clear();
+                match reader.read_line(&mut line) {
+                    Ok(0) => break,
+                    Ok(_) => {
+                        if !cb(&line) {
+                            break;
+                        }
+                    }
+                    Err(e) => return Err(format!("Read error reading {}: {e}", path.display())),
+                }
+            }
+            Ok(())
+        }
+    }
+
+    fn run_inspect_raw_corpus(root_spec: &str) {
+        let shards = collect_corpus_shards(root_spec);
+        let total_bytes: u64 = shards
+            .iter()
+            .filter_map(|p| fs::metadata(p).ok().map(|m| m.len()))
+            .sum();
+        println!(
+            "=== UOR-R4 Raw Donor Corpus Inspection (Pure Rust, Read-Only, Plain + .zst) ===\n\
+             Root={} | Shards={} | TotalSize={:.2} MB",
+            root_spec,
+            shards.len(),
+            (total_bytes as f64) / (1024.0 * 1024.0)
+        );
+        if shards.is_empty() {
+            eprintln!("ERROR: No shard files found under {root_spec}");
+            std::process::exit(2);
+        }
+        for (idx, p) in shards.iter().take(5).enumerate() {
+            let sz = fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+            println!(
+                "  [SHARD {}] {} ({:.2} MB)",
+                idx + 1,
+                p.display(),
+                (sz as f64) / (1024.0 * 1024.0)
+            );
+        }
+
+        // Sample evenly across up to 20 shards (100 non-empty lines/shard = up to 2,000 records)
+        let shard_step = (shards.len() / 20).max(1);
+        let mut key_counts: BTreeMap<String, usize> = BTreeMap::new();
+        let mut scanned = 0usize;
+        let mut kept_convs = 0usize;
+        let mut kept_turns = 0usize;
+        let mut multi_turn_convs = 0usize;
+        let mut stripped_think = 0usize;
+        let mut dropped_preamble = 0usize;
+        let mut dropped_short = 0usize;
+        let mut unparsed = 0usize;
+        let mut clean_samples: Vec<(String, Vec<(String, String)>, bool)> = Vec::new();
+        let mut fail_samples: Vec<(String, String)> = Vec::new();
+
+        for sp in shards.iter().step_by(shard_step).take(20) {
+            let shard_label = sp
+                .file_name()
+                .and_then(|s| s.to_str())
+                .unwrap_or("?")
+                .to_string();
+            let mut per_shard = 0usize;
+            if let Err(e) = for_each_shard_line(sp, |line| {
+                let t = line.trim();
+                if t.is_empty() {
+                    return true;
+                }
+                scanned += 1;
+                per_shard += 1;
+                for k in inspect_json_top_keys(t) {
+                    *key_counts.entry(k).or_insert(0) += 1;
+                }
+                match extract_clean_qa_turns(t) {
+                    CleanTurnsResult::Clean {
+                        turns,
+                        stripped_think: st,
+                    } => {
+                        kept_convs += 1;
+                        kept_turns += turns.len();
+                        if turns.len() > 1 {
+                            multi_turn_convs += 1;
+                        }
+                        if st {
+                            stripped_think += 1;
+                        }
+                        if clean_samples.len() < 3 {
+                            clean_samples.push((shard_label.clone(), turns, st));
+                        }
+                    }
+                    CleanTurnsResult::DroppedPreamble => {
+                        dropped_preamble += 1;
+                        if fail_samples.len() < 3 {
+                            fail_samples.push(("DroppedPreamble".to_string(), truncate_chars(t, 220)));
+                        }
+                    }
+                    CleanTurnsResult::DroppedShort => {
+                        dropped_short += 1;
+                    }
+                    CleanTurnsResult::Unparsed => {
+                        unparsed += 1;
+                        if fail_samples.len() < 3 {
+                            fail_samples.push(("Unparsed".to_string(), truncate_chars(t, 220)));
+                        }
+                    }
+                }
+                per_shard < 100 && scanned < 2000
+            }) {
+                eprintln!("WARNING: {e}");
+            }
+            if scanned >= 2000 {
+                break;
+            }
+        }
+
+        let mut sorted_keys: Vec<(String, usize)> = key_counts.into_iter().collect();
+        sorted_keys.sort_by(|a, b| b.1.cmp(&a.1));
+        print!("  [TOP JSON KEYS] ");
+        for (k, c) in sorted_keys.iter().take(12) {
+            print!("{k}={c} ");
+        }
+        println!();
+        println!(
+            "  [SAMPLE STATS (n={})] kept_convs={} ({:.1}%, turns={}, multi_turn={}, stripped_think={}) | dropped_preamble={} | dropped_short={} | unparsed={}",
+            scanned,
+            kept_convs,
+            (kept_convs as f64) * 100.0 / (scanned.max(1) as f64),
+            kept_turns,
+            multi_turn_convs,
+            stripped_think,
+            dropped_preamble,
+            dropped_short,
+            unparsed
+        );
+        for (idx, (sh, turns, st)) in clean_samples.iter().enumerate() {
+            println!(
+                "  [CLEAN SAMPLE #{} ({}, turns={}, stripped_think={})]",
+                idx + 1,
+                sh,
+                turns.len(),
+                st
+            );
+            for (ti, (p, a)) in turns.iter().enumerate() {
+                println!(
+                    "    [Turn {}] User: {}\n             Assistant: {}",
+                    ti + 1,
+                    truncate_chars(p, 160),
+                    truncate_chars(a, 200)
+                );
+            }
+        }
+        for (idx, (reason, raw)) in fail_samples.iter().enumerate() {
+            println!("  [REJECT SAMPLE #{} ({})] {}", idx + 1, reason, raw);
+        }
+        if kept_convs == 0 {
+            eprintln!("ERROR: Inspection kept 0 clean conversations!");
+            std::process::exit(2);
+        }
+    }
+
+    fn run_pack_clean_corpus(
+        root_spec: &str,
+        tokenizer_path: &str,
+        out_dir: &str,
+        max_records: Option<usize>,
+    ) {
+        let t0 = Instant::now();
+        let shards = collect_corpus_shards(root_spec);
+        if shards.is_empty() {
+            eprintln!("ERROR: No shard files found under {root_spec}");
+            std::process::exit(2);
+        }
+        let dec = match SimpleVocabDecoder::load_hf_json(tokenizer_path, 4096) {
+            Ok(d) => d,
+            Err(e) => {
+                eprintln!("ERROR loading tokenizer {tokenizer_path}: {e}");
+                std::process::exit(1);
+            }
+        };
+        let encoder = BpeFastEncoder::from_decoder(&dec);
+
+        println!(
+            "=== UOR-R4 Clean Direct-Answer Corpus Packer (Pure Rust, Read-Only Source, Plain + .zst) ===\n\
+             Source={} ({} shards) | Tokenizer={} | OutDir={} | MaxRecords={}",
+            root_spec,
+            shards.len(),
+            tokenizer_path,
+            out_dir,
+            max_records
+                .map(|m| m.to_string())
+                .unwrap_or_else(|| "ALL".to_string())
+        );
+
+        let mut convs: Vec<Vec<(String, String)>> = Vec::new();
+        let mut total_lines = 0usize;
+        let mut total_turns = 0usize;
+        let mut multi_turn_convs = 0usize;
+        let mut stripped_think = 0usize;
+        let mut dropped_preamble = 0usize;
+        let mut dropped_short = 0usize;
+        let mut unparsed = 0usize;
+        let mut sample_unparsed: Vec<String> = Vec::new();
+        let mut reached_limit = false;
+
+        for (s_idx, sp) in shards.iter().enumerate() {
+            if let Err(e) = for_each_shard_line(sp, |line| {
+                let t = line.trim();
+                if t.is_empty() {
+                    return true;
+                }
+                total_lines += 1;
+                match extract_clean_qa_turns(t) {
+                    CleanTurnsResult::Clean {
+                        turns,
+                        stripped_think: st,
+                    } => {
+                        if st {
+                            stripped_think += 1;
+                        }
+                        if turns.len() > 1 {
+                            multi_turn_convs += 1;
+                        }
+                        total_turns += turns.len();
+                        convs.push(turns);
+                        if let Some(lim) = max_records {
+                            if convs.len() >= lim {
+                                reached_limit = true;
+                                return false;
+                            }
+                        }
+                    }
+                    CleanTurnsResult::DroppedPreamble => dropped_preamble += 1,
+                    CleanTurnsResult::DroppedShort => dropped_short += 1,
+                    CleanTurnsResult::Unparsed => {
+                        unparsed += 1;
+                        if sample_unparsed.len() < 3 {
+                            sample_unparsed.push(truncate_chars(t, 220));
+                        }
+                    }
+                }
+                true
+            }) {
+                eprintln!("ERROR streaming shard {}: {e}", sp.display());
+                std::process::exit(2);
+            }
+            if (s_idx + 1) % 25 == 0 || s_idx + 1 == shards.len() || reached_limit {
+                println!(
+                    "  [SCAN {}/{}] lines={} | kept_convs={} (turns={}, multi_turn={}, stripped_think={}) | dropped_preamble={} | dropped_short={} | unparsed={} | {:.1}s",
+                    s_idx + 1,
+                    shards.len(),
+                    total_lines,
+                    convs.len(),
+                    total_turns,
+                    multi_turn_convs,
+                    stripped_think,
+                    dropped_preamble,
+                    dropped_short,
+                    unparsed,
+                    t0.elapsed().as_secs_f64()
+                );
+            }
+            if reached_limit {
+                break;
+            }
+        }
+
+        let min_required = max_records.map(|m| m.min(1000)).unwrap_or(1000);
+        if convs.len() < min_required {
+            eprintln!(
+                "ERROR: Only {} clean conversations extracted (required >= {}). Stopping safely so GPU training does not run on an unparsed schema!",
+                convs.len(),
+                min_required
+            );
+            for (idx, u) in sample_unparsed.iter().enumerate() {
+                eprintln!("  [UNPARSED SAMPLE #{}] {}", idx + 1, u);
+            }
+            std::process::exit(2);
+        }
+
+        // Deterministic splitmix64 Fisher-Yates shuffle so train & held-out val share identical distribution
+        let mut rng: u64 = 0x554F_524C_2026_0018;
+        for idx in (1..convs.len()).rev() {
+            rng = rng.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = rng;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^= z >> 31;
+            let j = (z as usize) % (idx + 1);
+            convs.swap(idx, j);
+        }
+
+        // Deterministic multi-threaded BPE encoding across all CPU cores (bit-identical regardless of core count)
+        let t_enc = Instant::now();
+        let n_workers = thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .min(convs.len().max(1));
+        let chunk_sz = (convs.len() + n_workers - 1) / n_workers;
+        println!(
+            "  [ENCODE] Encoding {} conversations ({} turns) across {} CPU threads...",
+            convs.len(),
+            total_turns,
+            n_workers
+        );
+
+        let chunk_results: Vec<(Vec<u16>, Vec<u8>)> = thread::scope(|s| {
+            let mut handles = Vec::with_capacity(n_workers);
+            for chunk in convs.chunks(chunk_sz) {
+                let enc_ref = &encoder;
+                handles.push(s.spawn(move || {
+                    let mut loc_toks: Vec<u16> = Vec::with_capacity(chunk.len().saturating_mul(256));
+                    let mut loc_mask: Vec<u8> = Vec::with_capacity(chunk.len().saturating_mul(256));
+                    let mut p_buf = String::with_capacity(512);
+                    let mut a_buf = String::with_capacity(1024);
+                    for turns in chunk {
+                        for (prompt, answer) in turns {
+                            p_buf.clear();
+                            p_buf.push_str("User: ");
+                            p_buf.push_str(prompt.trim());
+                            p_buf.push_str("\nAssistant:");
+                            let before_p = loc_toks.len();
+                            enc_ref.encode_into_u16(&p_buf, &mut loc_toks);
+                            let p_toks = loc_toks.len() - before_p;
+                            loc_mask.resize(loc_mask.len() + p_toks, 0u8);
+
+                            a_buf.clear();
+                            a_buf.push(' ');
+                            a_buf.push_str(answer.trim());
+                            a_buf.push_str("\n\n");
+                            let before_a = loc_toks.len();
+                            enc_ref.encode_into_u16(&a_buf, &mut loc_toks);
+                            let a_toks = loc_toks.len() - before_a;
+                            loc_mask.resize(loc_mask.len() + a_toks, 1u8);
+                        }
+                    }
+                    (loc_toks, loc_mask)
+                }));
+            }
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("BPE encoder worker panicked"))
+                .collect()
+        });
+
+        let total_tok_len: usize = chunk_results.iter().map(|(t, _)| t.len()).sum();
+        let mut tokens: Vec<u16> = Vec::with_capacity(total_tok_len);
+        let mut mask: Vec<u8> = Vec::with_capacity(total_tok_len);
+        for (lt, lm) in chunk_results {
+            tokens.extend_from_slice(&lt);
+            mask.extend_from_slice(&lm);
+        }
+        println!(
+            "  [ENCODE DONE] total_tokens={:.2}M in {:.1}s ({:.2}M tok/s)",
+            (tokens.len() as f64) / 1e6,
+            t_enc.elapsed().as_secs_f64(),
+            (tokens.len() as f64) / (t_enc.elapsed().as_secs_f64().max(1e-6) * 1e6)
+        );
+
+        if let Err(e) = fs::create_dir_all(out_dir) {
+            eprintln!("ERROR creating output dir {out_dir}: {e}");
+            std::process::exit(1);
+        }
+        let tok_out = format!("{}/train.tokens.u16", out_dir.trim_end_matches('/'));
+        let mask_out = format!("{}/train.mask.u8", out_dir.trim_end_matches('/'));
+        if let Err(e) = UortDataset::write_uort_uorm(&tok_out, &mask_out, 4096, &tokens, &mask) {
+            eprintln!("ERROR writing UORT/UORM files to {out_dir}: {e}");
+            std::process::exit(1);
+        }
+
+        let mask1 = mask.iter().filter(|&&m| m != 0).count();
+        println!(
+            "PACK CLEAN CORPUS COMPLETE | shards={} | lines={} | kept_convs={} (turns={}, multi_turn={}, stripped_think={}) | dropped_preamble={} | dropped_short={} | unparsed={} | total_tokens={} ({:.2}M) | mask1={:.2}% | avg_toks/conv={:.1} | elapsed={:.1}s\n  Tokens: {}\n  Mask:   {}",
+            shards.len(),
+            total_lines,
+            convs.len(),
+            total_turns,
+            multi_turn_convs,
+            stripped_think,
+            dropped_preamble,
+            dropped_short,
+            unparsed,
+            tokens.len(),
+            (tokens.len() as f64) / 1e6,
+            (mask1 as f64) * 100.0 / (tokens.len().max(1) as f64),
+            (tokens.len() as f64) / (convs.len().max(1) as f64),
+            t0.elapsed().as_secs_f64(),
+            tok_out,
+            mask_out
+        );
+    }
+
     fn run_sequence_1t(model: &mut NativeHopfServeModel, tokens: usize) -> (u64, f64) {
         let mut tok = 101u32;
         for _ in 0..64 {
@@ -404,6 +955,10 @@ fn main() {
     let mut full_bank = true;
     let mut load_uorl: Option<String> = None;
     let mut peek_corpus: Option<String> = None;
+    let mut inspect_raw_corpus: Option<String> = None;
+    let mut pack_clean_corpus: Option<String> = None;
+    let mut out_dir: Option<String> = None;
+    let mut max_records: Option<usize> = None;
     let mut mask_path: Option<String> = None;
     let mut tokenizer_path: Option<String> = None;
     let mut prompt_text: Option<String> = None;
@@ -420,6 +975,22 @@ fn main() {
             }
             "--peek-corpus" if i + 1 < args.len() => {
                 peek_corpus = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--inspect-raw-corpus" if i + 1 < args.len() => {
+                inspect_raw_corpus = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--pack-clean-corpus" if i + 1 < args.len() => {
+                pack_clean_corpus = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--out-dir" if i + 1 < args.len() => {
+                out_dir = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--max-records" if i + 1 < args.len() => {
+                max_records = args[i + 1].parse().ok();
                 i += 2;
             }
             "--mask" if i + 1 < args.len() => {
@@ -456,6 +1027,24 @@ fn main() {
             }
             _ => i += 1,
         }
+    }
+
+    if let Some(raw_spec) = inspect_raw_corpus {
+        run_inspect_raw_corpus(&raw_spec);
+        return;
+    }
+
+    if let Some(raw_spec) = pack_clean_corpus {
+        let Some(tp) = tokenizer_path.as_deref() else {
+            eprintln!("ERROR: --pack-clean-corpus requires --tokenizer <tokenizer.json>");
+            std::process::exit(2);
+        };
+        let Some(od) = out_dir.as_deref() else {
+            eprintln!("ERROR: --pack-clean-corpus requires --out-dir <output_dir>");
+            std::process::exit(2);
+        };
+        run_pack_clean_corpus(&raw_spec, tp, od, max_records);
+        return;
     }
 
     if let Some(tokens_path) = peek_corpus {
