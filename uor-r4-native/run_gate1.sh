@@ -20,8 +20,8 @@ SKIP_256K="${SKIP_256K:-0}"
 BATCH_256K="${BATCH_256K:-32}"
 BATCH_1_5M="${BATCH_1_5M:-32}"
 SEQ_LEN="${SEQ_LEN:-256}"
-LR_256K="${LR_256K:-0.010}"
-LR_1_5M="${LR_1_5M:-0.008}"
+LR_256K="${LR_256K:-0.005}"
+LR_1_5M="${LR_1_5M:-0.004}"
 
 OUT_DIR="${OUT_DIR:-./gate1-out}"
 mkdir -p "$OUT_DIR"
@@ -61,7 +61,7 @@ if ! command -v nvcc >/dev/null 2>&1; then
 fi
 
 echo ""
-echo "[1/7] Building pure-Rust + CUDA SM_89 release binaries & running core unit tests (UORL v4, zero cudarc, zero NVRTC)..."
+echo "[1/7] Building pure-Rust + CUDA SM_89 release binaries & running core unit tests (UORL v5 Hyperspherical Residual, zero cudarc, zero NVRTC)..."
 cargo build --release -p uor-r4-core -p uor-r4-cpu-serve -p uor-r4-cuda-train
 cargo test --release -p uor-r4-core
 
@@ -149,6 +149,6 @@ sha256sum "$OUT_DIR"/*.uor-lut
 
 echo ""
 echo "========================================================================"
-echo "GATE 2A (v13, UORL v4) COMPLETE! (1-Pass Norm + Unrolled CPU Readout + Best-Val 12k-Step 1.5m)"
+echo "GATE 2A.2 (v14, UORL v5) COMPLETE! (Hyperspherical Residual + BitNet LR/Scale Discipline + 12k-Step 1.5m)"
 echo "Copy $OUT_DIR/*.uor-lut back to your Apple M1 laptop to test local CPU & Studio serving."
 echo "========================================================================"

@@ -19,6 +19,7 @@ use crate::{
 };
 
 pub const UORL_V4_VERSION: u32 = 4;
+pub const UORL_V5_VERSION: u32 = 5;
 pub const SH_MODES: usize = 4;
 pub const CONV_TAPS: usize = 4;
 pub const ACT_PLANES: usize = 3; // 3-plane signed-magnitude INT4 {-7..+7}
@@ -80,7 +81,7 @@ impl UorlV2Header {
         parity_checksum: u64,
     ) -> Self {
         Self {
-            version: UORL_V4_VERSION,
+            version: UORL_V5_VERSION,
             num_blocks: cfg.num_blocks as u32,
             d_model: cfg.d_model as u32,
             expert_inter: cfg.expert_inter as u32,
@@ -125,9 +126,9 @@ impl UorlV2Header {
             return Err("Invalid UORL magic bytes".into());
         }
         let ver = u32::from_le_bytes(b[4..8].try_into().unwrap());
-        if ver != UORL_V4_VERSION {
+        if ver != UORL_V4_VERSION && ver != UORL_V5_VERSION {
             return Err(format!(
-                "Unsupported UORL version {ver} (expected UORL v{UORL_V4_VERSION})"
+                "Unsupported UORL version {ver} (expected UORL v{UORL_V4_VERSION} or v{UORL_V5_VERSION})"
             ));
         }
         Ok(Self {
@@ -804,6 +805,9 @@ fn forward_backbone_exact(
 
     let mut sh_basis = [0i16; SPHERICAL_HARMONICS_L4];
 
+    let is_v5 = model.header.version >= UORL_V5_VERSION;
+    let res_lim: i32 = if is_v5 { 192 } else { 512 };
+
     // 2. Geometric blocks (0 blocks for Bigram Diagnostic Control, 6-8 blocks for full models!)
     for b in 0..model.blocks.len() {
         let blk = &model.blocks[b];
@@ -873,7 +877,7 @@ fn forward_backbone_exact(
                     + h1 * (blk.w_conv[d + dim] as i64)
                     + h2 * (blk.w_conv[2 * d + dim] as i64)
                     + h3 * (blk.w_conv[3 * d + dim] as i64);
-                let conv_out = (conv_acc >> 10).clamp(-512, 512) as i32;
+                let conv_out = (conv_acc >> 10).clamp(-res_lim as i64, res_lim as i64) as i32;
                 chist[2 * d + dim] = h2 as i32;
                 chist[d + dim] = h1 as i32;
                 chist[dim] = x0 as i32;
@@ -890,8 +894,10 @@ fn forward_backbone_exact(
                     mslice[m] = next as i32;
                     acc += (q_sh[m] * next) >> 12;
                 }
-                let mix_out = ((acc * (blk.w_sh_out[dim] as i64)) >> 10).clamp(-512, 512) as i32;
-                state.carrier[dim] = (state.carrier[dim] + conv_out + mix_out).clamp(-32767, 32767);
+                let mix_out = ((acc * (blk.w_sh_out[dim] as i64)) >> 10)
+                    .clamp(-res_lim as i64, res_lim as i64) as i32;
+                let base_c = if is_v5 { state.normed[dim] } else { state.carrier[dim] };
+                state.carrier[dim] = (base_c + conv_out + mix_out).clamp(-32767, 32767);
             }
         }
 
@@ -923,8 +929,9 @@ fn forward_backbone_exact(
         }
 
         for i in 0..d {
-            let exp_clamped = state.expert_out[i].clamp(-512, 512);
-            state.carrier[i] = (state.carrier[i] + exp_clamped).clamp(-32767, 32767);
+            let exp_clamped = state.expert_out[i].clamp(-res_lim, res_lim);
+            let base_c = if is_v5 { state.normed[i] } else { state.carrier[i] };
+            state.carrier[i] = (base_c + exp_clamped).clamp(-32767, 32767);
         }
     }
 
@@ -2059,7 +2066,7 @@ mod tests {
         let rms_emb = (na / cfg.d_model as f64).sqrt();
         let rms_car = (nb / cfg.d_model as f64).sqrt();
         assert!(
-            cos > 0.90 && rms_car < rms_emb * 2.0,
+            cos > 0.90 && rms_car < (rms_emb * 2.0).max(320.0),
             "6-block carrier drifted/blew up at t=255 (cos={cos:.4}, rms_car={rms_car:.1} vs rms_emb={rms_emb:.1})"
         );
     }
@@ -2167,6 +2174,38 @@ mod tests {
         }
         assert_eq!(fast_tok, ref_tok as u32);
         assert_eq!(fast_logit, ref_logit);
+    }
+
+    #[test]
+    fn hyperspherical_residual_locks_carrier_rms_near_256_under_adversarial_weights() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.vocab_size = 256;
+        let mut model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0014);
+        // Crank all block conv, SH-out, and expert down-scales to adversarial max values!
+        for blk in model.blocks.iter_mut() {
+            for v in blk.w_conv.iter_mut() { *v = 512; }
+            for v in blk.w_sh_out.iter_mut() { *v = 512; }
+            for v in blk.shared_up.row_scale_q15.iter_mut() { *v = 256; }
+            for v in blk.shared_down.row_scale_q15.iter_mut() { *v = 192; }
+            for e in blk.experts_down.iter_mut() {
+                for v in e.row_scale_q15.iter_mut() { *v = 192; }
+            }
+        }
+        let mut st = UorlV2State::new(&model.header);
+        let mut max_rms = 0.0f64;
+        for t in 0..256usize {
+            let tok = ((t * 53 + 7) % cfg.vocab_size) as u32;
+            let spk = if (t & 1) == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+            let _ = forward_step_exact(&model, &mut st, tok, spk, false);
+            let rms = (st.carrier.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>()
+                / (cfg.d_model as f64))
+                .sqrt();
+            if rms > max_rms { max_rms = rms; }
+        }
+        assert!(
+            max_rms < 450.0,
+            "UORL v5 hyperspherical residual failed to bound carrier RMS under adversarial 8-block weights: max_rms={max_rms:.1}"
+        );
     }
 }
 

@@ -371,7 +371,7 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
         int64_t x0 = x_norm;
         int64_t conv_acc = x0 * wc0 + static_cast<int64_t>(c_h1) * wc1
                          + static_cast<int64_t>(c_h2) * wc2 + static_cast<int64_t>(c_h3) * wc3;
-        int32_t conv_out = clamp_i32(conv_acc >> 10, -512, 512);
+        int32_t conv_out = clamp_i32(conv_acc >> 10, -192, 192);
         c_h3 = c_h2;
         c_h2 = c_h1;
         c_h1 = x_norm;
@@ -389,18 +389,22 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_fwd_kernel(
             }
             acc += (qv * next) >> 12;
         }
-        int32_t mix_out = clamp_i32((acc * static_cast<int64_t>(w_sh_out[dim])) >> 10, -512, 512);
-        c_ptr[dim] = clamp_i32(static_cast<int64_t>(x_val) + static_cast<int64_t>(conv_out) + static_cast<int64_t>(mix_out), -32767, 32767);
+        int32_t mix_out = clamp_i32((acc * static_cast<int64_t>(w_sh_out[dim])) >> 10, -192, 192);
+        // UORL v5 Hyperspherical Residual: add bounded update to x_norm (RMS=256, mean=0) so carrier_rms NEVER drifts!
+        c_ptr[dim] = clamp_i32(static_cast<int64_t>(x_norm) + static_cast<int64_t>(conv_out) + static_cast<int64_t>(mix_out), -32767, 32767);
     }
 }
 
-/// 3. Exact Reciprocal Q8 RMSNorm + 3-Plane Signed-Magnitude INT4 ({-7..+7}) Bit-Plane Packing.
+/// 3. Exact Centered Q8 RMSNorm + 3-Plane Signed-Magnitude INT4 ({-7..+7}) Bit-Plane Packing.
+/// When `overwrite_vecs != 0`, writes `xn` back into `vecs` in-place (for UORL v5 Hyperspherical Residual).
 /// Launch: grid=(N, 1, 1), block=(256, 1, 1) (supports arbitrary power-of-2 or multiple-of-64 dim <= 512).
 extern "C" __global__ __launch_bounds__(256, 2) void pack_rms_int4_kernel(
-    const int32_t* __restrict__ vecs,    // [N * dim]
+    int32_t* vecs,                       // [N * dim] (in-place overwritten with xn when overwrite_vecs != 0)
     uint64_t* __restrict__ act_pos,      // [N * 3 * (dim/64)]
     uint64_t* __restrict__ act_neg,      // [N * 3 * (dim/64)]
     int8_t* __restrict__ act_i8,         // [N * dim] (nullable: exact {-7..+7} for fast backward!)
+    int32_t* __restrict__ normed_out,    // [N * dim] (nullable: saved Centered-RMSNorm vector for tangent backward)
+    int32_t overwrite_vecs,              // 1 = project vecs onto RMS=256 sphere in-place before experts
     int32_t N,
     int32_t dim
 ) {
@@ -410,7 +414,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void pack_rms_int4_kernel(
     __shared__ int64_t sh_red[256];
     __shared__ int8_t sh_q[512];
 
-    const int32_t* v_ptr = vecs + static_cast<size_t>(n) * dim;
+    int32_t* v_ptr = vecs + static_cast<size_t>(n) * dim;
     int64_t local_sum = 0;
     for (int i = threadIdx.x; i < dim; i += blockDim.x) {
         local_sum += static_cast<int64_t>(v_ptr[i]);
@@ -443,6 +447,12 @@ extern "C" __global__ __launch_bounds__(256, 2) void pack_rms_int4_kernel(
     for (int i = threadIdx.x; i < dim; i += blockDim.x) {
         int64_t xc = static_cast<int64_t>(v_ptr[i]) - mean_val;
         int32_t xn = clamp_i32((xc * inv_rms_q24) >> 16, -2048, 2047);
+        if (normed_out != nullptr) {
+            normed_out[static_cast<size_t>(n) * dim + i] = xn;
+        }
+        if (overwrite_vecs != 0) {
+            v_ptr[i] = xn;
+        }
         int32_t abs_v = xn < 0 ? -xn : xn;
         int32_t mag = (abs_v * 3 + 128) >> 8;
         if (mag > 7) mag = 7;
@@ -638,7 +648,7 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_kerne
 
     int32_t* c_ptr = carriers + static_cast<size_t>(n) * d_model;
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
-        int32_t exp_clamped = clamp_i32(static_cast<int64_t>(s_exp_out[i]), -512, 512);
+        int32_t exp_clamped = clamp_i32(static_cast<int64_t>(s_exp_out[i]), -192, 192);
         c_ptr[i] = clamp_i32(static_cast<int64_t>(c_ptr[i]) + static_cast<int64_t>(exp_clamped), -32767, 32767);
     }
 }

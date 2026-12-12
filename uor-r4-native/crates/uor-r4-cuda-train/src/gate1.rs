@@ -133,6 +133,7 @@ struct GpuBlock<'a> {
     down_v: DeviceBuf<'a, f32>,
 
     saved_normed: DeviceBuf<'a, i32>,
+    saved_exp_normed: DeviceBuf<'a, i32>,
     saved_kq_sh: DeviceBuf<'a, i16>,
     saved_sh_basis: DeviceBuf<'a, i16>,
     saved_hmem: DeviceBuf<'a, i16>,
@@ -399,6 +400,8 @@ fn run_eval_pass(
     let mut inter_i32 = cfg.expert_inter as i32;
     let mut ro_i32 = ro_dim as i32;
     let mut vocab_i32 = cfg.vocab_size as i32;
+    let mut ov_yes = 1i32;
+    let mut ov_no = 0i32;
 
     let stride = (val_tokens.len().saturating_sub(seq_len + 2)) / eval_batches.max(1);
     for eb in 0..eval_batches {
@@ -462,6 +465,8 @@ fn run_eval_pass(
                 gb.saved_act_pos.as_param(),
                 gb.saved_act_neg.as_param(),
                 null_param(&null_ptr),
+                null_param(&null_ptr),
+                arg_ptr(&mut ov_yes),
                 arg_ptr(&mut n_i32),
                 arg_ptr(&mut d_i32),
             ];
@@ -504,6 +509,8 @@ fn run_eval_pass(
             d_final_act_pos.as_param(),
             d_final_act_neg.as_param(),
             null_param(&null_ptr),
+            null_param(&null_ptr),
+            arg_ptr(&mut ov_no),
             arg_ptr(&mut n_i32),
             arg_ptr(&mut d_i32),
         ];
@@ -531,6 +538,8 @@ fn run_eval_pass(
             d_ro_act_pos.as_param(),
             d_ro_act_neg.as_param(),
             null_param(&null_ptr),
+            null_param(&null_ptr),
+            arg_ptr(&mut ov_no),
             arg_ptr(&mut n_i32),
             arg_ptr(&mut ro_i32),
         ];
@@ -631,6 +640,8 @@ fn verify_full_model_gpu_cpu_parity(
     let mut inter_i32 = cfg.expert_inter as i32;
     let mut ro_i32 = ro_dim as i32;
     let mut vocab_i32 = cfg.vocab_size as i32;
+    let mut ov_yes = 1i32;
+    let mut ov_no = 0i32;
 
     let mut emb_params = [
         d_toks.as_param(),
@@ -676,6 +687,8 @@ fn verify_full_model_gpu_cpu_parity(
             d_ap.as_param(),
             d_an.as_param(),
             null_param(&null_ptr),
+            null_param(&null_ptr),
+            arg_ptr(&mut ov_yes),
             arg_ptr(&mut n_i32),
             arg_ptr(&mut d_i32),
         ];
@@ -718,6 +731,8 @@ fn verify_full_model_gpu_cpu_parity(
         d_ap.as_param(),
         d_an.as_param(),
         null_param(&null_ptr),
+        null_param(&null_ptr),
+        arg_ptr(&mut ov_no),
         arg_ptr(&mut n_i32),
         arg_ptr(&mut d_i32),
     ];
@@ -745,6 +760,8 @@ fn verify_full_model_gpu_cpu_parity(
         d_rap.as_param(),
         d_ran.as_param(),
         null_param(&null_ptr),
+        null_param(&null_ptr),
+        arg_ptr(&mut ov_no),
         arg_ptr(&mut n_i32),
         arg_ptr(&mut ro_i32),
     ];
@@ -778,7 +795,7 @@ fn verify_full_model_gpu_cpu_parity(
     let gpu_carriers = drv.dtoh_copy(&d_carriers)?;
 
     let mut cpu_state = UorlV2State::new(&reloaded_cpu_model.header);
-    let mut checksum: u64 = 0x554F_524C_0004_0000;
+    let mut checksum: u64 = 0x554F_524C_0005_0000;
     for t in 0..t_len {
         let phase = if test_spk[t] == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
         let (cpu_pred, _, _) =
@@ -866,7 +883,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
     println!(
         "============================================================================\n\
-         UOR-R4 Gate 2A (v13) Native Trainer (Pure Rust + CUDA SM_89, UORL v4, Best-Val Checkpointing + Rung 3 Suite)\n\
+         UOR-R4 Gate 2A.2 (v14) Native Trainer (Pure Rust + CUDA SM_89, UORL v5 Hyperspherical Residual + BitNet Scale Discipline)\n\
          Mode={} | Tier={} | blocks={} d={} ro_dim={} shared={} expert={} experts={} vocab={}\n\
          Batch={} x Seq={} ({} tok/step) | Steps={} | EvalEvery={} | Peak AdamW LR={:.4} | Out={}\n\
          ============================================================================",
@@ -1044,6 +1061,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             down_v: drv.alloc_zeros::<f32>(dn_sh.len())?,
 
             saved_normed: drv.alloc_zeros::<i32>(n_tok * d)?,
+            saved_exp_normed: drv.alloc_zeros::<i32>(n_tok * d)?,
             saved_kq_sh: drv.alloc_zeros::<i16>(n_tok * nh * 8)?,
             saved_sh_basis: drv.alloc_zeros::<i16>(n_tok * SPHERICAL_HARMONICS_L4)?,
             saved_hmem: drv.alloc_zeros::<i16>(n_tok * d * SH_MODES)?,
@@ -1145,6 +1163,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut sh_out_len_i32 = d as i32;
     let mut sh_kq_len_i32 = (nh * SH_MODES * SPHERICAL_HARMONICS_L4) as i32;
     let mut emb_len_i32 = (vocab * d) as i32;
+    let null_ptr: CUdeviceptr = 0;
+    let mut ov_yes = 1i32;
+    let mut ov_no = 0i32;
 
     let t_train_start = Instant::now();
     let mut last_log_time = Instant::now();
@@ -1219,6 +1240,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 gb.saved_act_pos.as_param(),
                 gb.saved_act_neg.as_param(),
                 gb.saved_act_i8.as_param(),
+                gb.saved_exp_normed.as_param(),
+                arg_ptr(&mut ov_yes),
                 arg_ptr(&mut n_i32),
                 arg_ptr(&mut d_i32),
             ];
@@ -1262,6 +1285,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             d_final_act_pos.as_param(),
             d_final_act_neg.as_param(),
             d_final_act_i8.as_param(),
+            null_param(&null_ptr),
+            arg_ptr(&mut ov_no),
             arg_ptr(&mut n_i32),
             arg_ptr(&mut d_i32),
         ];
@@ -1289,6 +1314,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             d_ro_act_pos.as_param(),
             d_ro_act_neg.as_param(),
             d_ro_act_i8.as_param(),
+            null_param(&null_ptr),
+            arg_ptr(&mut ov_no),
             arg_ptr(&mut n_i32),
             arg_ptr(&mut ro_i32),
         ];
@@ -1380,13 +1407,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             drv.launch(kernels.ro_proj_grad, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut ro_g_params)?;
         }
 
-        // Linear warmup + cosine schedule for AdamW
+        // Linear warmup + cosine schedule (0.03 floor prevents late-step BitNet STE bit-flip thrashing!)
         let lr_step = if step <= warmup_steps {
             gcfg.lr * (step as f32) / (warmup_steps as f32)
         } else {
             let prog = ((step - warmup_steps) as f32) / ((gcfg.steps - warmup_steps).max(1) as f32);
             let cos_m = 0.5 * (1.0 + (std::f32::consts::PI * prog).cos());
-            gcfg.lr * (0.1 + 0.9 * cos_m)
+            gcfg.lr * (0.03 + 0.97 * cos_m)
         };
         let mut lr_arg = lr_step;
         let mut lr_bias_arg = lr_step * 2.0;
@@ -1395,14 +1422,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         } else {
             ((step as f32) / 200.0f32).min(1.0f32)
         };
-        let mut lr_block_arg = lr_step * 0.15 * block_ramp;
+        let mut lr_block_arg = lr_step * 0.35 * block_ramp;
         let mut inv_tok_arg = 1.0f32 / (active_tokens as f32);
-        let mut wd_arg = 0.01f32;
+        let mut wd_arg = 0.05f32;
         let mut wd_zero = 0.0f32;
         let mut bc1_inv = 1.0f32 / (1.0f32 - 0.9f32.powi(step as i32)).max(1e-6);
         let mut bc2_inv = 1.0f32 / (1.0f32 - 0.999f32.powi(step as i32)).max(1e-6);
-        let mut max_scale_full = 2048i32;
-        let mut max_scale_down = 128i32;
+        let mut max_scale_voc = 384i32;
+        let mut max_scale_ro = 256i32;
+        let mut max_scale_up = 256i32;
+        let mut max_scale_down = 192i32;
 
         // Commit vocab_rows, vocab_bias_q8, and ro_proj
         let mut voc_ste_params = [
@@ -1420,7 +1449,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             arg_ptr(&mut wd_arg),
             arg_ptr(&mut bc1_inv),
             arg_ptr(&mut bc2_inv),
-            arg_ptr(&mut max_scale_full),
+            arg_ptr(&mut max_scale_voc),
         ];
         unsafe {
             drv.launch(kernels.adamw_ste_2bit, (vocab as u32, 1, 1), (256, 1, 1), 0, &mut voc_ste_params)?;
@@ -1462,7 +1491,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             arg_ptr(&mut wd_arg),
             arg_ptr(&mut bc1_inv),
             arg_ptr(&mut bc2_inv),
-            arg_ptr(&mut max_scale_full),
+            arg_ptr(&mut max_scale_ro),
         ];
         unsafe {
             drv.launch(kernels.adamw_ste_2bit, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut ro_ste_params)?;
@@ -1543,6 +1572,17 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 drv.launch(kernels.experts_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ebwd_params)?;
             }
 
+            // UORL v5 hypersphere-tangent backward through mid-block Centered-RMSNorm
+            let mut exp_norm_bwd_params = [
+                gb.saved_exp_normed.as_param(),
+                d_dcarrier.as_param(),
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut d_i32),
+            ];
+            unsafe {
+                drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut exp_norm_bwd_params)?;
+            }
+
             if !gcfg.freeze_blocks {
                 let mut sh_up_ste = [
                     gb.shared_up_shadow.as_param(),
@@ -1559,7 +1599,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut wd_arg),
                     arg_ptr(&mut bc1_inv),
                     arg_ptr(&mut bc2_inv),
-                    arg_ptr(&mut max_scale_full),
+                    arg_ptr(&mut max_scale_up),
                 ];
                 unsafe {
                     drv.launch(kernels.adamw_ste_2bit, (s_inter as u32, 1, 1), (256, 1, 1), 0, &mut sh_up_ste)?;
@@ -1602,7 +1642,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut wd_arg),
                     arg_ptr(&mut bc1_inv),
                     arg_ptr(&mut bc2_inv),
-                    arg_ptr(&mut max_scale_full),
+                    arg_ptr(&mut max_scale_up),
                 ];
                 unsafe {
                     drv.launch(kernels.adamw_ste_2bit, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut up_ste_params)?;
@@ -1652,9 +1692,20 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 drv.launch(kernels.hopf_sh_bwd, (gcfg.batch as u32, 1, 1), (d.min(256) as u32, 1, 1), 0, &mut sh_bwd_params)?;
             }
 
+            // UORL v5 hypersphere-tangent backward through pre-block Centered-RMSNorm (keeps embed_rms steady!)
+            let mut sh_norm_bwd_params = [
+                gb.saved_normed.as_param(),
+                d_dcarrier.as_param(),
+                arg_ptr(&mut n_i32),
+                arg_ptr(&mut d_i32),
+            ];
+            unsafe {
+                drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut sh_norm_bwd_params)?;
+            }
+
             if !gcfg.freeze_blocks {
                 let mut sc_q10 = 1024.0f32;
-                let mut max_q10 = 256i32;
+                let mut max_q10 = 512i32;
                 let mut conv_params = [
                     gb.w_conv_shadow.as_param(),
                     gb.w_conv_m.as_param(),
@@ -1862,13 +1913,17 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let last_b = &gpu_blocks[nb - 1];
                 let wc_h = drv.dtoh_copy(&last_b.w_conv)?;
                 let wsh_h = drv.dtoh_copy(&last_b.w_sh_out)?;
+                let sup_h = drv.dtoh_copy(&last_b.shared_up_scale)?;
                 let sdn_h = drv.dtoh_copy(&last_b.shared_dn_scale)?;
+                let voc_h = drv.dtoh_copy(&d_voc_scale)?;
                 let max_wc = wc_h.iter().map(|&x| (x as i32).abs()).max().unwrap_or(0) as f64 / 1024.0;
                 let max_wsh = wsh_h.iter().map(|&x| (x as i32).abs()).max().unwrap_or(0) as f64 / 1024.0;
+                let avg_sup = sup_h.iter().map(|&x| x as f64).sum::<f64>() / (sup_h.len().max(1) as f64);
                 let avg_sdn = sdn_h.iter().map(|&x| x as f64).sum::<f64>() / (sdn_h.len().max(1) as f64);
+                let avg_voc = voc_h.iter().map(|&x| x as f64).sum::<f64>() / (voc_h.len().max(1) as f64);
                 println!(
-                    "[XRAY  step={:4}] embed_rms={:.1} | carrier_rms={:.1} | carrier_mean={:+.1} | b{}_max|w_conv|={:.3} | b{}_max|w_sh_out|={:.3} | b{}_avg_shared_dn_scale={:.1}",
-                    step, emb_rms, car_rms, car_mean, nb - 1, max_wc, nb - 1, max_wsh, nb - 1, avg_sdn
+                    "[XRAY  step={:4}] embed_rms={:.1} | carrier_rms={:.1} | carrier_mean={:+.1} | b{}_max|w_conv|={:.3} | b{}_max|w_sh_out|={:.3} | b{}_up_sc={:.1} | b{}_dn_sc={:.1} | voc_sc={:.1}",
+                    step, emb_rms, car_rms, car_mean, nb - 1, max_wc, nb - 1, max_wsh, nb - 1, avg_sup, nb - 1, avg_sdn, avg_voc
                 );
             }
             if !gcfg.smoke_test && !gcfg.diag_bigram && !gcfg.freeze_blocks && step >= 500 && step == gcfg.eval_every {
@@ -1938,7 +1993,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             let b_reloaded = UorlV2Model::load_file(&gcfg.out_path)?;
             // Verify disk-reloaded 32-step parity checksum matches GPU-verified header bit-exact!
             let mut st_chk = UorlV2State::new(&b_reloaded.header);
-            let mut disk_chk: u64 = 0x554F_524C_0004_0000;
+            let mut disk_chk: u64 = 0x554F_524C_0005_0000;
             for t in 0..32usize {
                 let tok = ((t * 173 + 29) % vocab) as u32;
                 let phase = if (t & 1) == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
@@ -1952,7 +2007,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 ).into());
             }
             println!(
-                "[FULL-MODEL PARITY] BEST-VAL CHECKPOINT (step={}/{}, val_NLL={:.4} vs final={:.4}) GPU == CPU == Disk-Reloaded UORL v4 `.uor-lut`: BIT-EXACT | checksum=0x{:016x} | size={:.2} MB ({} bytes)",
+                "[FULL-MODEL PARITY] BEST-VAL CHECKPOINT (step={}/{}, val_NLL={:.4} vs final={:.4}) GPU == CPU == Disk-Reloaded UORL v5 `.uor-lut`: BIT-EXACT | checksum=0x{:016x} | size={:.2} MB ({} bytes)",
                 b_step, gcfg.steps, b_val.nll, last_val.nll, disk_chk, (b_bytes as f64) / (1024.0 * 1024.0), b_bytes
             );
             (b_step, b_val, b_reloaded, disk_chk, b_bytes)
@@ -1973,7 +2028,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             exported.header.parity_checksum = parity_checksum;
             let final_bytes = exported.save_file(&gcfg.out_path)?;
             println!(
-                "[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v4 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x {} dims) | checksum=0x{:016x} | size={:.2} MB ({} bytes)",
+                "[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v5 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x {} dims) | checksum=0x{:016x} | size={:.2} MB ({} bytes)",
                 d, parity_checksum, (final_bytes as f64) / (1024.0 * 1024.0), bytes_written
             );
             (gcfg.steps, last_val, reloaded, parity_checksum, final_bytes)
@@ -2098,7 +2153,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     } else {
         println!(
-            "GATE 2A COMPLETE | tier={} | best_step={}/{} | val_NLL={:.4} | val_BPT={:.3} | est_BPB={:.3} (Uni={:.3}, Bi={:.3}) | Serve_Top1={:.2}% (Bi={:.2}%) | rung1=100% | parity=0x{:016x} | file={}",
+            "GATE 2A.2 COMPLETE | tier={} | best_step={}/{} | val_NLL={:.4} | val_BPT={:.3} | est_BPB={:.3} (Uni={:.3}, Bi={:.3}) | Serve_Top1={:.2}% (Bi={:.2}%) | rung1=100% | parity=0x{:016x} | file={}",
             cfg.name, exported_step, gcfg.steps, exported_val.nll, exported_val.bpt, final_bpb,
             ngram_base.unigram_bpb, ngram_base.bigram_bpb,
             exported_val.top1_tok_acc_pct, ngram_base.bigram_top1_pct,

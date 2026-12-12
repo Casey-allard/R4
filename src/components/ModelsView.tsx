@@ -131,18 +131,17 @@ export function ModelsView({
   const [uorlGenResult, setUorlGenResult] = useState<UorlLocalGenResult | null>(null);
 
   const claudeGate1Prompt = [
-    'Studio shipped **Gate 2A (v13, UORL v4)** — our first step toward frontier-class speed + intelligence after v12’s clean Rung 2 pass (`2.412 BPB` on `256k`, `2.340 BPB` still dropping fast on `1.5m`):',
-    '- **1. Bit-Exact CPU Speedup (`model.rs` — zero retraining required, 100% compatible with v12 `.uor-lut` files!):** Single-pass algebraically bit-exact Centered-RMSNorm, register-hoisted `wpr == 8` (`1.5m` up/ro_proj) & `wpr == 3` (`1.5m` shared_down), and 4-row unrolled `argmax_vocab_rows_int4` for both `wpr == 2` (`256k`) and `wpr == 3` (`1.5m`). Plus 2 new unit tests (**10/10** core tests total).',
-    '- **2. GPU-Parity-Verified Best-Val Checkpointing + 12,000-Step `1.5m` Scaling Run (~98.3M tokens):** `gate1.rs` automatically snapshots & GPU==CPU parity-verifies every new best validation checkpoint (so we never lose a mid-run optimum) and prints a **Rung 3 4-prompt rep-penalty evaluation suite** (64 tokens/prompt across 4 quarters of validation).',
-    '- **3. Interactive Local Browser CPU Runner in Studio:** Load any trained `.uor-lut` + optional `tokenizer.json` directly in Studio’s Models tab to test prompts with Rep-Penalty on browser CPU (zero WebGPU).',
+    'Studio shipped **Gate 2A.2 (v14, UORL v5)** — fixing the post-step-3,000 turnover from v13 (`2.280 est_BPB` peak at step 3,000 before `carrier_rms` climbed to `4,061` and late-step BitNet STE thrashing degraded val BPB):',
+    '- **1. UORL v5 Hyperspherical Residual (GPU + Rust CPU + Browser CPU bit-exact, zero extra serve-time ops, 100% backwards-compatible with v12/v13 UORL v4 `.uor-lut` files!):** Both sub-layers (`hopf_sh` and `experts`) add clamped updates (`±192`) directly onto `x_norm` (`RMS = 256, mean = 0`) instead of unnormalized `carrier`, mathematically locking `carrier_rms` near `~256–320` forever across 8+ blocks. Added inter-block hypersphere-tangent `centered_rmsnorm_bwd` after both `experts_bwd` and `hopf_sh_bwd` so `embed_rms` stays steady. Plus 11th core unit test `hyperspherical_residual_locks_carrier_rms_near_256_under_adversarial_weights`.',
+    '- **2. Calibrated BitNet 1.58-Bit LR & Scale Discipline:** `peak_lr = 0.004` (`1.5m`) / `0.005` (`256k`), cosine floor `0.03` (decaying cleanly to `0.00012` to eliminate late-step STE bit-flip thrashing), `block_lr = 0.35 * lr_step * block_ramp`, `weight_decay = 0.05`, and calibrated per-layer `max_row_scale` (`up=256`, `down=192`, `ro=256`, `voc=384`) + `w_conv`/`w_sh_out` `max_q10=512`. Expanded `[XRAY]` now prints `b7_up_sc`, `b7_dn_sc`, and `voc_sc`.',
     '',
-    'Expected `uor-r4-native-gate1.tar.gz` sha256: `6e7df23e78dc34a1482322d573bbe5e97301df2d7ab55ed9455022aaff0a2935`',
+    'Expected `uor-r4-native-gate1.tar.gz` sha256: `dde39b9b1454a7622d4bcc9ded5a0bbdad72c36bd68b252d0a174837daa0174a`',
     '',
     'Please execute these 4 steps cleanly:',
-    '1. **Verify + Build + Instant v12-vs-v13 M1 Speed A/B:** Verify the sha256 of `uor-r4-native-gate1.tar.gz` on this laptop matches `6e7df23e…2935`, extract into a fresh `~/gate2a-v13` on the M1, run `cargo test --release -p uor-r4-core` (expect **10/10 pass**), and build `RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve`. Before touching `wick`, benchmark the new v13 `uor-r4-cpu-serve` on our EXISTING v12 `.uor-lut` files (`256k` and `1.5m`) so we verify identical parity checksums (`0x4c951e4933e4d738` & `0x596d47262f8c67f0`) and measure the exact 1T & 8T M1 speedup!',
-    '2. **Read-Only Audit of the ~1B DeepSeek Corpus + Disk/VRAM on `wick`:** While SSH’d into `wick`, run a quick read-only inspection (modify nothing!) to locate the user’s ~1B DeepSeek 4.1 Flash corpus folder, list its filenames/sizes/subfolders, check file formats/headers (e.g., `.bin`, `.uort`, `.jsonl`, `.parquet`, tokenizer files), and report `df -h` + `nvidia-smi` so Studio can design **Gate 2B** (32k vocab + 2-stage shortlist readout) and **Gate 3** (Qwen3-30B-A3B / Qwen3-14B FP8 Top-K KL distillation) to plug straight into it.',
-    '3. **Run Gate 2A (v13) on `wick`:** Copy the tarball to `wick:~/gate2a-v13`, verify the sha256 matches `6e7df23e…2935`, extract fresh, confirm the 4090 is idle (`nvidia-smi`), and run `SKIP_256K=1 ./run_gate1.sh 2>&1 | tee gate2a-run.log` inside `~/gate2a-v13/uor-r4-native` (this runs unit tests, both smoke tests, both step `[3/7]` controls, and the full **12,000-step / ~98.3M-token `1.5m`** scaling run with best-val checkpointing and Rung 3 4-prompt eval; drop `SKIP_256K=1` if you also want to re-run `256k`).',
-    '4. **Copy & Serve on M1 + Report:** Once `run_gate1.sh` exits 0, copy `gate1-out/uor-hopf-1.5m-gate1.uor-lut` back to this M1 and run `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-1.5m-gate1.uor-lut --tokenizer tokenizer.json --tokens 1024 --gen-tokens 64`. Same strict rule: do NOT silently patch any Rust/CUDA files on any compile, test, parity, control, health gate, or Rung 1 failure — stop immediately and send exact logs. Report: (a) 10/10 unit tests + v12-vs-v13 M1 1T/8T speedup A/B, (b) read-only inventory of the ~1B DeepSeek corpus folder & free disk on `wick`, (c) `1.5m` 12k-step val + `[XRAY]` curve (best step, NLL, est_BPB vs Bigram `2.769`, Serve_Top1), 3-way parity checksum, Rung 1 recall/leaks, `wick` & M1 1T/8T tok/s, and all 4 `[RUNG 3 PROMPT]` decoded outputs.',
+    '1. **Verify + Build + Backwards-Compat Check on M1:** Verify `uor-r4-native-gate1.tar.gz` sha256 matches `dde39b9b…174a`, extract fresh into `~/gate2a2-v14` on the M1, run `cargo test --release -p uor-r4-core` (expect **11/11 pass**, including `hyperspherical_residual_locks_carrier_rms_near_256_under_adversarial_weights`), build `RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve`, and verify v14 `uor-r4-cpu-serve` still loads and matches v13’s `uor-hopf-1.5m-gate1.uor-lut` bit-exact (`0xff0ce5ef2a37e137`).',
+    '2. **Read-Only Inventory of the ~1B DeepSeek 4.1 Flash Corpus on `wick`:** While SSH’d into `wick`, run a read-only inspection (modify nothing!) to locate the user’s ~1B DeepSeek 4.1 Flash corpus directory, list its full path, subfolders, file sizes, formats/headers (`.uort`/`.u16`/`.bin`/`.jsonl`/`.parquet` + tokenizer files), and `df -h` so Studio can build **Gate 2B** (32k vocab + 2-stage shortlist readout) straight onto it.',
+    '3. **Run Gate 2A.2 (v14) on `wick` SSD:** Copy the tarball into `/mnt/nvme2tb/claude/uor-native/runs/gate2a2-v14`, verify sha256 matches `dde39b9b…174a`, extract fresh, confirm the 4090 is idle (`nvidia-smi`), and run `source /mnt/nvme2tb/claude/uor-native/env.sh && SKIP_256K=1 ./run_gate1.sh 2>&1 | tee gate2a2-run.log` inside `/mnt/nvme2tb/claude/uor-native/runs/gate2a2-v14/uor-r4-native`.',
+    '4. **Watch `[XRAY]`, Copy & Serve on M1, and Report:** Watch `[XRAY]` through all 12,000 steps — `carrier_rms` should stay locked near `~256–320` all the way to step 12,000, `embed_rms` steady, `b7_up_sc`/`b7_dn_sc`/`voc_sc` bounded, and `est_BPB` monotonically beating v13’s `2.280`! Once `run_gate1.sh` exits 0, copy `gate1-out/uor-hopf-1.5m-gate1.uor-lut` to M1 and run `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-1.5m-gate1.uor-lut --tokenizer tokenizer.json --tokens 1024 --gen-tokens 64`. Strict rule: never patch Rust/CUDA files on any compile, test, parity, control, health gate, or Rung 1 failure — stop immediately and send exact logs. Report: (a) 11/11 unit tests + v13 backwards-compat check, (b) read-only 1B DeepSeek corpus inventory & `df -h`, (c) full 12k-step val + `[XRAY]` curve (best step, NLL, est_BPB vs Bigram `2.769` and v13 `2.280`, Serve_Top1), 3-way parity checksum, Rung 1 recall/leaks, `wick` & M1 1T/8T tok/s, and all 4 `[RUNG 3 PROMPT]` decoded outputs.',
   ].join('\n');
 
   const handleCopyClaudePrompt = async () => {
@@ -991,10 +990,10 @@ export function ModelsView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-white">
-                  Native Hopf S³ + Spherical Harmonics · Gate 2A Trainer &amp; Local CPU Runner (Zero WebGPU)
+                  Native Hopf S³ + Spherical Harmonics · Gate 2A.2 Trainer &amp; Local CPU Runner (Zero WebGPU)
                 </h3>
                 <p className="mt-0.5 text-xs text-[#8B92A0]">
-                  Pure Rust + CUDA SM_89 Gate 2A (v13, UORL v4) bundle with hoisted bit-exact CPU serve, best-val checkpointing, 12k-step 1.5m scaling, and local browser CPU prompt verification.
+                  Pure Rust + CUDA SM_89 Gate 2A.2 (v14, UORL v5) bundle with hyperspherical residual normalization, calibrated BitNet STE scales, 12k-step 1.5m scaling, and local browser CPU prompt verification.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1018,7 +1017,7 @@ export function ModelsView({
                   ) : (
                     <Copy className="h-3.5 w-3.5 text-[#8B92A0]" />
                   )}
-                  <span>{copiedClaudePrompt ? 'Copied Gate 2A Prompt' : 'Copy Claude Gate 2A Prompt'}</span>
+                  <span>{copiedClaudePrompt ? 'Copied Gate 2A.2 Prompt' : 'Copy Claude Gate 2A.2 Prompt'}</span>
                 </button>
                 <button
                   type="button"

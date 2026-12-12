@@ -52,11 +52,15 @@ fn main() {
             (hdr.val_bpb_x1000 as f64) / 1000.0
         );
 
-        // 1. Cross-architecture (GPU -> x86/ARM) exact parity checksum check (UORL v4)
+        // 1. Cross-architecture (GPU -> x86/ARM) exact parity checksum check (UORL v4/v5)
         let t_len = 32usize;
         let vocab = hdr.vocab_size as usize;
         let mut p_state = UorlV2State::new(hdr);
-        let mut parity_chk: u64 = 0x554F_524C_0004_0000;
+        let mut parity_chk: u64 = if hdr.version >= 5 {
+            0x554F_524C_0005_0000
+        } else {
+            0x554F_524C_0004_0000
+        };
         for t in 0..t_len {
             let tok = ((t * 173 + 29) % vocab) as u32;
             let phase = if (t & 1) == 0 {

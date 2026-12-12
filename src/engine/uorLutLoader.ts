@@ -12,6 +12,7 @@
 export const UORL_V2_VERSION = 2;
 export const UORL_V3_VERSION = 3;
 export const UORL_V4_VERSION = 4;
+export const UORL_V5_VERSION = 5;
 export const UORL_HEADER_BYTES_V2 = 64;
 export const SH_MODES = 8;
 export const SH_MODES_V4 = 4;
@@ -150,9 +151,14 @@ export function parseUorlV2Header(buffer: ArrayBuffer | Uint8Array): UorlV2Heade
   }
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const version = dv.getUint32(4, true);
-  if (version !== UORL_V2_VERSION && version !== UORL_V3_VERSION && version !== UORL_V4_VERSION) {
+  if (
+    version !== UORL_V2_VERSION &&
+    version !== UORL_V3_VERSION &&
+    version !== UORL_V4_VERSION &&
+    version !== UORL_V5_VERSION
+  ) {
     throw new Error(
-      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION}, v${UORL_V3_VERSION}, or v${UORL_V4_VERSION})`
+      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION}, v${UORL_V3_VERSION}, v${UORL_V4_VERSION}, or v${UORL_V5_VERSION})`
     );
   }
   const valBpbX1000 = dv.getUint32(44, true);
@@ -630,6 +636,8 @@ export function forwardStepExactUorlV2(
     roDim,
   } = model.header;
   const isV4 = version >= UORL_V4_VERSION;
+  const isV5 = version >= UORL_V5_VERSION;
+  const resLim = isV5 ? 192 : 512;
   const useReciprocalRms = version >= UORL_V3_VERSION;
   const headDecays = isV4 ? HEAD_DECAY_Q8_V4 : HEAD_DECAY_Q8_V2;
   const dHead = Math.trunc(d / Math.max(1, nh));
@@ -731,7 +739,7 @@ export function forwardStepExactUorlV2(
             h1 * BigInt(blk.wConv[d + dim]) +
             h2 * BigInt(blk.wConv[2 * d + dim]) +
             h3 * BigInt(blk.wConv[3 * d + dim]);
-          convOut = clampI32(convAcc >> 10n, -512, 512);
+          convOut = clampI32(convAcc >> 10n, -resLim, resLim);
           chist[2 * d + dim] = Number(h2);
           chist[d + dim] = Number(h1);
           chist[dim] = Number(val);
@@ -752,9 +760,10 @@ export function forwardStepExactUorlV2(
             acc += (qSh[m] * next) >> 8n;
           }
         }
-        const mixLim = isV4 ? 512 : 4096;
+        const mixLim = isV4 ? resLim : 4096;
         const mixOut = clampI32((acc * BigInt(blk.wShOut[dim])) >> 10n, -mixLim, mixLim);
-        state.carrier[dim] = clampI32(BigInt(state.carrier[dim] + convOut + mixOut), -32767, 32767);
+        const baseVal = isV5 ? state.normed[dim] : state.carrier[dim];
+        state.carrier[dim] = clampI32(BigInt(baseVal + convOut + mixOut), -32767, 32767);
       }
     }
 
@@ -885,8 +894,9 @@ export function forwardStepExactUorlV2(
     }
 
     for (let i = 0; i < d; i++) {
-      const expVal = isV4 ? Math.max(-512, Math.min(512, state.expertOut[i])) : state.expertOut[i];
-      state.carrier[i] = clampI32(BigInt(state.carrier[i] + expVal), -32767, 32767);
+      const expVal = isV4 ? Math.max(-resLim, Math.min(resLim, state.expertOut[i])) : state.expertOut[i];
+      const baseExp = isV5 ? state.normed[i] : state.carrier[i];
+      state.carrier[i] = clampI32(BigInt(baseExp + expVal), -32767, 32767);
     }
   }
 
@@ -979,7 +989,11 @@ export function verifyLoadedUorlV2Model(
   const sampleTokenIds: number[] = [];
 
   let checksum =
-    header.version >= UORL_V4_VERSION ? 0x554f_524c_0004_0000n : 0x554f_524c_0002_0000n;
+    header.version >= UORL_V5_VERSION
+      ? 0x554f_524c_0005_0000n
+      : header.version >= UORL_V4_VERSION
+        ? 0x554f_524c_0004_0000n
+        : 0x554f_524c_0002_0000n;
   const t0 = performance.now();
   for (let t = 0; t < tLen; t++) {
     const tok = (t * 173 + 29) % header.vocabSize;

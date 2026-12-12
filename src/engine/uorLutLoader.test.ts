@@ -10,6 +10,7 @@ import {
   UORL_V2_VERSION,
   UORL_V3_VERSION,
   UORL_V4_VERSION,
+  UORL_V5_VERSION,
   UorlV2RuntimeState,
   decodeIdsHfBpe,
   encodeTextGreedyHfBpe,
@@ -333,5 +334,53 @@ test('UORL v4 rep-penalty sampler breaks greedy token loops and HF BPE codec rou
   const ids = encodeTextGreedyHfBpe(tok, 'Hello world');
   assert.equal(decodeIdsHfBpe(tok, ids), 'Hello world');
 });
+
+test('UORL v5 hyperspherical residual validates parity and locks carrier RMS near 256 across 8 adversarial blocks', () => {
+  const bytes0 = buildMinimalSyntheticUorlBytes(UORL_V5_VERSION, 0n, 8, false);
+  const hdr = parseUorlV2Header(bytes0);
+  assert.equal(hdr.version, UORL_V5_VERSION);
+  assert.equal(hdr.numBlocks, 8);
+
+  const model0 = parseUorlV2Model(bytes0);
+  const rep0 = verifyLoadedUorlV2Model(model0, 'synthetic-v5.uor-lut');
+  assert.equal(rep0.parityMatchesGpuHeader, true);
+  const stampedChecksum = BigInt(rep0.computedParityHex);
+
+  const bytes1 = buildMinimalSyntheticUorlBytes(UORL_V5_VERSION, stampedChecksum, 8, false);
+  const rep1 = verifyLoadedUorlV2Model(parseUorlV2Model(bytes1), 'stamped-v5.uor-lut');
+  assert.equal(rep1.parityMatchesGpuHeader, true);
+  assert.equal(rep1.computedParityHex, rep1.header.parityChecksumHex);
+
+  const bytesBad = buildMinimalSyntheticUorlBytes(UORL_V5_VERSION, stampedChecksum ^ 1n, 8, false);
+  const repBad = verifyLoadedUorlV2Model(parseUorlV2Model(bytesBad), 'tampered-v5.uor-lut');
+  assert.equal(repBad.parityMatchesGpuHeader, false);
+
+  // Adversarially inflate every block's conv/sh_out/expert scales and confirm carrier_rms stays locked!
+  for (const blk of model0.blocks) {
+    blk.wConv.fill(512);
+    blk.wShOut.fill(512);
+    blk.sharedDown.rowScaleQ15.fill(512);
+    for (const dn of blk.expertsDown) {
+      dn.rowScaleQ15.fill(512);
+    }
+  }
+  const state = new UorlV2RuntimeState(model0.header);
+  const d = model0.header.dModel;
+  let maxCarrierRms = 0;
+  for (let t = 0; t < 64; t++) {
+    forwardStepExactUorlV2(model0, state, (t * 29 + 7) % model0.header.vocabSize, (t & 1) === 1);
+    let sumSq = 0;
+    for (let i = 0; i < d; i++) {
+      sumSq += state.carrier[i] * state.carrier[i];
+    }
+    const rms = Math.sqrt(sumSq / d);
+    if (rms > maxCarrierRms) maxCarrierRms = rms;
+  }
+  assert.ok(
+    maxCarrierRms >= 140 && maxCarrierRms <= 450,
+    `Expected UORL v5 hyperspherical residual to lock carrier RMS near 256 (<= 450), got max=${maxCarrierRms.toFixed(1)}`
+  );
+});
+
 
 
