@@ -30,7 +30,7 @@ const ENDPOINTS = [
   {
     method: 'POST',
     path: '/api/v1/chat/completions',
-    summary: 'Free, no-auth OpenAI Chat Completions serving your loaded UOR-R4 model (JSON + SSE).',
+    summary: 'OpenAI Chat Completions serving the stateless 4D Hopf D11 engine (JSON + SSE).',
   },
   {
     method: 'POST',
@@ -40,7 +40,7 @@ const ENDPOINTS = [
   {
     method: 'GET',
     path: '/api/v1/models',
-    summary: 'List the currently loaded UOR-R4 model and built-in 4D Hopf runtime.',
+    summary: 'List built-in 4D Hopf runtime models (no server-side bridge or shell).',
   },
   {
     method: 'GET',

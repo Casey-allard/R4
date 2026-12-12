@@ -16,7 +16,6 @@ import {
   createResponsesStreamFormatter,
   normalizeChatCompletionsRequest,
   normalizeResponsesApiRequest,
-  shouldRouteToBrowserBridge,
   type NormalizedInferenceRequest,
   type UorAuditMetadata,
 } from './src/engine/openaiResponsesApi.ts';
@@ -31,45 +30,12 @@ import {
   isAllowedRequestOrigin,
   renderOAuthCallbackHtml,
   saveOAuthSession,
-  setSessionActiveRepo,
 } from './server/oauthHelpers.ts';
-import {
-  completeSandboxedInput,
-  getMiniLinuxInfo,
-  resetMiniLinuxSession,
-  runSandboxedShell,
-  safeResolveWorkspacePath,
-  spawnSandboxedShell,
-} from './server/terminalShell.ts';
-import { attachPtyWebSocketServer } from './server/ptyTerminal.ts';
 
 const execFileAsync = promisify(execFile);
 
 const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
-const WORKSPACE_ROOT = '/tmp/uor-r4-workspace';
-
-// --- Sandboxed Local Linux Workspace Helpers ---
-
-function ensureWorkspaceSeeded(): void {
-  fs.mkdirSync(WORKSPACE_ROOT, { recursive: true });
-  for (const file of INITIAL_WORKSPACE_FILES) {
-    const abs = safeResolvePath(file.path);
-    if (!fs.existsSync(abs)) {
-      fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, file.content, 'utf8');
-    }
-  }
-}
-
-function safeResolvePath(relPath: string): string {
-  const cleaned = String(relPath || '.').replace(/^\/+/, '');
-  const resolved = path.resolve(WORKSPACE_ROOT, cleaned);
-  if (resolved !== WORKSPACE_ROOT && !resolved.startsWith(WORKSPACE_ROOT + path.sep)) {
-    throw new Error(`Path escapes Linux workspace sandbox: ${relPath}`);
-  }
-  return resolved;
-}
 
 function inferLanguage(filePath: string): 'typescript' | 'rust' | 'markdown' | 'json' {
   if (filePath.endsWith('.rs')) return 'rust';
@@ -78,78 +44,14 @@ function inferLanguage(filePath: string): 'typescript' | 'rust' | 'markdown' | '
   return 'typescript';
 }
 
-function isBinaryWorkspaceBuffer(buf: Buffer): boolean {
-  const len = Math.min(buf.length, 4096);
-  for (let i = 0; i < len; i++) {
-    if (buf[i] === 0) return true;
-  }
-  return false;
-}
-
-function walkWorkspaceFiles(dir = WORKSPACE_ROOT): {
-  path: string;
-  language: 'typescript' | 'rust' | 'markdown' | 'json';
-  content: string;
-  sizeBytes: number;
-}[] {
-  const results: {
-    path: string;
-    language: 'typescript' | 'rust' | 'markdown' | 'json';
-    content: string;
-    sizeBytes: number;
-  }[] = [];
-
-  if (!fs.existsSync(dir)) return results;
-
-  const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
-  for (const entry of entries) {
-    if (entry.name === '.git' || entry.name === 'node_modules' || entry.name === '.linux') continue;
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) {
-      results.push(...walkWorkspaceFiles(full));
-    } else if (entry.isFile()) {
-      const stat = fs.statSync(full);
-      if (stat.size > 256 * 1024) continue;
-      const rawBuf = fs.readFileSync(full);
-      if (isBinaryWorkspaceBuffer(rawBuf)) continue;
-      const rel = path.relative(WORKSPACE_ROOT, full).replace(/\\/g, '/');
-      results.push({
-        path: rel,
-        language: inferLanguage(rel),
-        content: rawBuf.toString('utf8'),
-        sizeBytes: stat.size,
-      });
-    }
-  }
-  return results;
-}
-
-async function runLinuxCommand(
-  command: string,
-  relCwd = '.',
-  sessionId = 'pty-1'
-): Promise<{ stdout: string; stderr: string; exitCode: number; cwd: string; sessionId?: string }> {
-  ensureWorkspaceSeeded();
-  return runSandboxedShell({
-    workspaceRoot: WORKSPACE_ROOT,
-    command,
-    relCwd,
-    sessionId,
-    timeoutMs: 60000,
-    maxBytes: 128 * 1024,
-  });
-}
-
 async function startServer() {
-  ensureWorkspaceSeeded();
-
   const app = express();
   // CRITICAL: Reverse proxy terminates TLS and forwards X-Forwarded-Proto: https.
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
 
-  // --- GitHub OAuth 2.0 + Sandboxed Git Pull/Status/Push ---
+  // --- GitHub OAuth 2.0 (Pure HTTPS API, zero server-side shell/git subprocesses) ---
   const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
   const GITHUB_TOKEN_URL = 'https://github.com/login/oauth/access_token';
   const GITHUB_OAUTH_SCOPE = 'repo read:user';
@@ -168,19 +70,6 @@ async function startServer() {
     path: '/auth/callback',
   };
 
-  function getGitHubAuthEnv(accessToken: string, extra?: Record<string, string>): NodeJS.ProcessEnv {
-    const basic = Buffer.from(`x-access-token:${accessToken}`, 'utf8').toString('base64');
-    return {
-      PATH: process.env['PATH'] ?? '/usr/local/bin:/usr/bin:/bin',
-      HOME: WORKSPACE_ROOT,
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_CONFIG_COUNT: '1',
-      GIT_CONFIG_KEY_0: 'http.https://github.com/.extraheader',
-      GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${basic}`,
-      ...extra,
-    };
-  }
-
   function sanitizeGitError(err: unknown): string {
     const raw =
       err && typeof err === 'object' && 'stderr' in err && typeof (err as { stderr?: unknown }).stderr === 'string'
@@ -193,26 +82,6 @@ async function startServer() {
       .replace(/gh[pousr]_[A-Za-z0-9_]+/g, '[REDACTED]')
       .trim()
       .slice(0, 400);
-  }
-
-  function validateGitHubSlug(raw: unknown): string | null {
-    const clean = String(raw ?? '')
-      .trim()
-      .replace(/^https?:\/\/github\.com\//i, '')
-      .replace(/\.git$/, '')
-      .replace(/\/+$/, '');
-    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(clean)) return null;
-    if (clean.includes('..')) return null;
-    return clean;
-  }
-
-  function validateGitBranch(raw: unknown): string | null {
-    const b = String(raw ?? '').trim();
-    if (!b) return null;
-    if (b.startsWith('-') || b.includes('..') || !/^[A-Za-z0-9._/-]{1,120}$/.test(b)) {
-      return null;
-    }
-    return b;
   }
 
   // 1. Authorization URL + browser-bound CSRF state nonce cookie
@@ -405,304 +274,8 @@ async function startServer() {
     }
   });
 
-  // 6. Real Git Pull / Clone into local Linux workspace using ephemeral OAuth header
-  app.post('/api/github/pull', async (req, res) => {
-    if (!isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({
-        ok: false,
-        error: 'GitHub is not connected. Open Settings > GitHub to sign in first.',
-      });
-      return;
-    }
-
-    const requestedRepo = validateGitHubSlug(req.body?.repo || session.activeRepo?.repo);
-    if (!requestedRepo) {
-      res.status(400).json({
-        ok: false,
-        error: 'Valid GitHub repository slug (owner/repo) is required.',
-      });
-      return;
-    }
-    const requestedBranch = req.body?.branch ? validateGitBranch(req.body.branch) : null;
-    if (req.body?.branch && !requestedBranch) {
-      res.status(400).json({ ok: false, error: 'Invalid git branch name.' });
-      return;
-    }
-
-    try {
-      const repoName = requestedRepo.split('/')[1].replace(/[^A-Za-z0-9_.-]/g, '_');
-      const relDir = `repos/${repoName}`;
-      const absDir = safeResolvePath(relDir);
-      const gitUrl = `https://github.com/${requestedRepo}.git`;
-      const env = getGitHubAuthEnv(session.accessToken);
-
-      if (fs.existsSync(path.join(absDir, '.git'))) {
-        if (requestedBranch) {
-          await execFileAsync('git', ['fetch', 'origin', requestedBranch], {
-            cwd: absDir,
-            env,
-            timeout: 30000,
-            maxBuffer: 1024 * 1024,
-          });
-          await execFileAsync('git', ['checkout', requestedBranch], {
-            cwd: absDir,
-            env,
-            timeout: 15000,
-          }).catch(async () => {
-            await execFileAsync('git', ['checkout', '-b', requestedBranch, `origin/${requestedBranch}`], {
-              cwd: absDir,
-              env,
-              timeout: 15000,
-            });
-          });
-          await execFileAsync('git', ['pull', '--ff-only', 'origin', requestedBranch], {
-            cwd: absDir,
-            env,
-            timeout: 30000,
-            maxBuffer: 1024 * 1024,
-          });
-        } else {
-          await execFileAsync('git', ['pull', '--ff-only'], {
-            cwd: absDir,
-            env,
-            timeout: 30000,
-            maxBuffer: 1024 * 1024,
-          });
-        }
-      } else {
-        fs.rmSync(absDir, { recursive: true, force: true });
-        fs.mkdirSync(path.dirname(absDir), { recursive: true });
-        const cloneArgs = ['clone', '--depth', '50'];
-        if (requestedBranch) {
-          cloneArgs.push('--branch', requestedBranch);
-        }
-        cloneArgs.push(gitUrl, absDir);
-        await execFileAsync('git', cloneArgs, {
-          cwd: WORKSPACE_ROOT,
-          env,
-          timeout: 45000,
-          maxBuffer: 2 * 1024 * 1024,
-        });
-      }
-
-      const { stdout: branchOut } = await execFileAsync(
-        'git',
-        ['rev-parse', '--abbrev-ref', 'HEAD'],
-        { cwd: absDir, env, timeout: 5000 }
-      );
-      const activeBranch = branchOut.trim() || requestedBranch || 'main';
-      const activeRepo = {
-        repo: requestedRepo,
-        branch: activeBranch,
-        dir: relDir,
-        lastSyncedAt: new Date().toISOString(),
-      };
-      setSessionActiveRepo(sid, activeRepo);
-
-      res.json({
-        ok: true,
-        ...activeRepo,
-        files: walkWorkspaceFiles(),
-        summary: `Pulled ${requestedRepo} (${activeBranch}) into ${relDir}/ in the local Linux workspace.`,
-      });
-    } catch (err) {
-      res.status(400).json({
-        ok: false,
-        error: `Git pull failed: ${sanitizeGitError(err)}`,
-      });
-    }
-  });
-
-  // 7. Git Status for active linked repository
-  app.get('/api/github/status', async (req, res) => {
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({ ok: false, error: 'GitHub is not connected.' });
-      return;
-    }
-
-    const relDir =
-      typeof req.query['dir'] === 'string' && req.query['dir'].trim()
-        ? req.query['dir'].trim()
-        : session.activeRepo?.dir;
-    if (!relDir) {
-      res.json({
-        ok: true,
-        connected: true,
-        repo: null,
-        branch: null,
-        dir: null,
-        clean: true,
-        changes: [],
-        summary: 'GitHub is connected, but no repository has been pulled into the workspace yet.',
-      });
-      return;
-    }
-
-    try {
-      const absDir = safeResolvePath(relDir);
-      if (!fs.existsSync(path.join(absDir, '.git'))) {
-        res.status(404).json({ ok: false, error: `No git repository found at ${relDir}.` });
-        return;
-      }
-      const { stdout: branchOut } = await execFileAsync(
-        'git',
-        ['rev-parse', '--abbrev-ref', 'HEAD'],
-        { cwd: absDir, timeout: 5000 }
-      );
-      const { stdout: statusOut } = await execFileAsync('git', ['status', '--porcelain'], {
-        cwd: absDir,
-        timeout: 5000,
-      });
-      const changes = statusOut
-        .split('\n')
-        .filter((line) => line.trim().length > 0)
-        .map((line) => ({
-          status: line.slice(0, 2).trim() || 'M',
-          path: line.slice(3).trim(),
-        }));
-      const branch = branchOut.trim() || session.activeRepo?.branch || 'main';
-      res.json({
-        ok: true,
-        connected: true,
-        repo: session.activeRepo?.repo ?? relDir,
-        branch,
-        dir: relDir,
-        clean: changes.length === 0,
-        changes,
-        summary:
-          changes.length === 0
-            ? `${session.activeRepo?.repo ?? relDir} (${branch}) has a clean working tree.`
-            : `${session.activeRepo?.repo ?? relDir} (${branch}) has ${changes.length} pending change(s).`,
-      });
-    } catch (err) {
-      res.status(400).json({ ok: false, error: sanitizeGitError(err) });
-    }
-  });
-
-  // 8. Stage, Commit & Push local Linux workspace edits back to GitHub
-  app.post('/api/github/push', async (req, res) => {
-    if (!isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-    const session = getOAuthSession(sid);
-    if (!session) {
-      res.status(401).json({
-        ok: false,
-        error: 'GitHub is not connected. Open Settings > GitHub to sign in first.',
-      });
-      return;
-    }
-
-    const commitMsg = String(req.body?.message ?? '').trim().slice(0, 300);
-    if (!commitMsg) {
-      res.status(400).json({ ok: false, error: 'A commit message is required.' });
-      return;
-    }
-    const relDir =
-      typeof req.body?.dir === 'string' && req.body.dir.trim()
-        ? req.body.dir.trim()
-        : session.activeRepo?.dir;
-    if (!relDir) {
-      res.status(400).json({
-        ok: false,
-        error: 'No GitHub repository has been pulled into the workspace yet.',
-      });
-      return;
-    }
-
-    const requestedBranch = req.body?.branch ? validateGitBranch(req.body.branch) : null;
-    if (req.body?.branch && !requestedBranch) {
-      res.status(400).json({ ok: false, error: 'Invalid git branch name.' });
-      return;
-    }
-
-    try {
-      const absDir = safeResolvePath(relDir);
-      if (!fs.existsSync(path.join(absDir, '.git'))) {
-        res.status(404).json({ ok: false, error: `No git repository found at ${relDir}.` });
-        return;
-      }
-
-      const env = getGitHubAuthEnv(session.accessToken, {
-        GIT_AUTHOR_NAME: session.user.name || session.user.login,
-        GIT_AUTHOR_EMAIL: session.user.email,
-        GIT_COMMITTER_NAME: session.user.name || session.user.login,
-        GIT_COMMITTER_EMAIL: session.user.email,
-      });
-
-      const { stdout: branchOut } = await execFileAsync(
-        'git',
-        ['rev-parse', '--abbrev-ref', 'HEAD'],
-        { cwd: absDir, env, timeout: 5000 }
-      );
-      const targetBranch = requestedBranch || branchOut.trim() || session.activeRepo?.branch || 'main';
-
-      await execFileAsync('git', ['add', '-A'], { cwd: absDir, env, timeout: 10000 });
-      const { stdout: statusOut } = await execFileAsync('git', ['status', '--porcelain'], {
-        cwd: absDir,
-        env,
-        timeout: 5000,
-      });
-
-      let committed = false;
-      if (statusOut.trim().length > 0) {
-        await execFileAsync('git', ['commit', '-m', commitMsg], {
-          cwd: absDir,
-          env,
-          timeout: 15000,
-        });
-        committed = true;
-      }
-
-      await execFileAsync('git', ['push', 'origin', `HEAD:${targetBranch}`], {
-        cwd: absDir,
-        env,
-        timeout: 45000,
-        maxBuffer: 1024 * 1024,
-      });
-
-      const { stdout: hashOut } = await execFileAsync('git', ['rev-parse', '--short', 'HEAD'], {
-        cwd: absDir,
-        env,
-        timeout: 5000,
-      });
-      const commitHash = hashOut.trim();
-      const repoLabel = session.activeRepo?.repo ?? relDir;
-      if (session.activeRepo) {
-        setSessionActiveRepo(sid, {
-          ...session.activeRepo,
-          branch: targetBranch,
-          lastSyncedAt: new Date().toISOString(),
-        });
-      }
-
-      res.json({
-        ok: true,
-        repo: repoLabel,
-        branch: targetBranch,
-        commitHash,
-        committed,
-        summary: committed
-          ? `Committed (${commitHash}) and pushed to ${repoLabel} (${targetBranch}).`
-          : `Pushed existing HEAD (${commitHash}) to ${repoLabel} (${targetBranch}).`,
-      });
-    } catch (err) {
-      res.status(400).json({
-        ok: false,
-        error: `Git push failed: ${sanitizeGitError(err)}`,
-      });
-    }
-  });
+  // Server-side git pull/status/push subprocess routes are removed;
+  // repositories are imported statelessly via /api/net/github-clone into browser IndexedDB VFS.
 
   // --- UOR-R4 API Harness Runtime & Trace Ring Buffer ---
   const serverStartedAt = Date.now();
@@ -727,42 +300,8 @@ async function startServer() {
     }
   }
 
-  // UOR-R4 API harness is free and open for local & external tools (no auth, password, or key required).
-
-  interface LoadedBrowserModelBridge {
-    clientId: string;
-    modelId: string;
-    numPlanes: number;
-    backend: string;
-    res: express.Response;
-    keepAlive: ReturnType<typeof setInterval>;
-    connectedAt: number;
-  }
-
-  interface PendingBridgeJob {
-    resolve: (val: { text: string; tokens: number; tokPerSec: number }) => void;
-    reject: (err: Error) => void;
-    onDelta?: (piece: string) => void;
-    onHeartbeat?: () => void;
-    timer: ReturnType<typeof setTimeout>;
-    disconnectTimer?: ReturnType<typeof setTimeout>;
-    lastActivityAt: number;
-  }
-
-  let activeBrowserBridge: LoadedBrowserModelBridge | null = null;
-  const pendingBridgeJobs = new Map<string, PendingBridgeJob>();
-
-  function refreshPendingJobActivity(job: PendingBridgeJob) {
-    job.lastActivityAt = Date.now();
-    if (job.disconnectTimer) {
-      clearTimeout(job.disconnectTimer);
-      job.disconnectTimer = undefined;
-    }
-    job.onHeartbeat?.();
-  }
-
   function getHarnessModels() {
-    const base = [
+    return [
       {
         id: 'uor-r4-hopf-local',
         object: 'model',
@@ -777,27 +316,6 @@ async function startServer() {
         },
       },
     ];
-    if (activeBrowserBridge) {
-      return [
-        {
-          id: activeBrowserBridge.modelId,
-          object: 'model',
-          created: Math.floor(activeBrowserBridge.connectedAt / 1000),
-          owned_by: 'uor-r4-loaded',
-          capabilities: {
-            hopf_4d: true,
-            live_loaded: true,
-            zero_float_d11: true,
-            zero_softmax_tsallis16: true,
-            backend: activeBrowserBridge.backend,
-            num_planes: activeBrowserBridge.numPlanes,
-            streaming: true,
-          },
-        },
-        ...base,
-      ];
-    }
-    return base;
   }
 
   // Downloadable pure Rust + CUDA Gate 0 & Gate 1 workspace bundle
@@ -854,155 +372,7 @@ async function startServer() {
     }
   });
 
-  // Live SSE bridge connecting a browser-loaded .uor-r4 model (Qwen2.5 / Gemma-4) to /api/v1/chat/completions
-  app.get('/api/v1/bridge/stream', (req, res) => {
-    const rawModel = typeof req.query.model === 'string' ? req.query.model.trim() : '';
-    if (!rawModel || !/^[A-Za-z0-9_.:/@-]{2,120}$/.test(rawModel)) {
-      res.status(400).json({ error: { message: 'Valid model query parameter is required.' } });
-      return;
-    }
-    const numPlanes = Number(req.query.planes) === 3 ? 3 : 1;
-    const backend =
-      typeof req.query.backend === 'string' && /^[A-Za-z0-9_-]{2,40}$/.test(req.query.backend)
-        ? req.query.backend
-        : 'wasm-popcnt-4x';
-
-    if (activeBrowserBridge) {
-      clearInterval(activeBrowserBridge.keepAlive);
-      try {
-        activeBrowserBridge.res.end();
-      } catch {
-        // Ignore
-      }
-      activeBrowserBridge = null;
-    }
-
-    const clientId = crypto.randomBytes(6).toString('hex');
-    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-    res.setHeader('Cache-Control', 'no-cache, no-transform');
-    res.setHeader('Connection', 'keep-alive');
-    res.setHeader('X-Accel-Buffering', 'no');
-    res.flushHeaders?.();
-    res.write(`event: ready\ndata: ${JSON.stringify({ clientId, modelId: rawModel })}\n\n`);
-
-    const keepAlive = setInterval(() => {
-      try {
-        if (!res.writableEnded && !res.destroyed) {
-          res.write(': ping\n\n');
-        }
-      } catch {
-        clearInterval(keepAlive);
-      }
-    }, 10000);
-
-    activeBrowserBridge = {
-      clientId,
-      modelId: rawModel,
-      numPlanes,
-      backend,
-      res,
-      keepAlive,
-      connectedAt: Date.now(),
-    };
-
-    // Browser reconnected: cancel any pending disconnect grace timers on in-flight jobs
-    for (const job of pendingBridgeJobs.values()) {
-      if (job.disconnectTimer) {
-        clearTimeout(job.disconnectTimer);
-        job.disconnectTimer = undefined;
-      }
-    }
-
-    req.on('close', () => {
-      clearInterval(keepAlive);
-      if (activeBrowserBridge?.clientId === clientId) {
-        activeBrowserBridge = null;
-        // Do NOT kill in-flight jobs immediately on an EventSource reconnect or proxy blink:
-        // the browser Web Worker posts chunks/completion over separate HTTP POSTs.
-        // Only abort if neither reconnect nor chunk/progress heartbeat arrives within 45s.
-        for (const [jobId, job] of pendingBridgeJobs.entries()) {
-          if (job.disconnectTimer) clearTimeout(job.disconnectTimer);
-          job.disconnectTimer = setTimeout(() => {
-            const current = pendingBridgeJobs.get(jobId);
-            if (!current) return;
-            const recentlyActive = Date.now() - current.lastActivityAt < 40000;
-            if (activeBrowserBridge || recentlyActive) {
-              current.disconnectTimer = undefined;
-              return;
-            }
-            clearTimeout(current.timer);
-            pendingBridgeJobs.delete(jobId);
-            current.reject(new Error('Loaded browser model disconnected before completing the request.'));
-          }, 45000);
-        }
-      }
-    });
-  });
-
-  app.post('/api/v1/bridge/progress', (req, res) => {
-    const body = req.body as { jobId?: unknown };
-    if (typeof body.jobId !== 'string') {
-      res.status(400).json({ ok: false });
-      return;
-    }
-    const job = pendingBridgeJobs.get(body.jobId);
-    if (job) {
-      refreshPendingJobActivity(job);
-    }
-    res.json({ ok: true });
-  });
-
-  app.post('/api/v1/bridge/chunk', (req, res) => {
-    const body = req.body as { jobId?: unknown; delta?: unknown };
-    if (typeof body.jobId !== 'string' || typeof body.delta !== 'string') {
-      res.status(400).json({ ok: false });
-      return;
-    }
-    const job = pendingBridgeJobs.get(body.jobId);
-    if (job) {
-      refreshPendingJobActivity(job);
-      if (job.onDelta) {
-        job.onDelta(body.delta);
-      }
-    }
-    res.json({ ok: true });
-  });
-
-  app.post('/api/v1/bridge/complete', (req, res) => {
-    const body = req.body as {
-      jobId?: unknown;
-      text?: unknown;
-      tokens?: unknown;
-      tokPerSec?: unknown;
-      error?: unknown;
-    };
-    if (typeof body.jobId !== 'string') {
-      res.status(400).json({ ok: false });
-      return;
-    }
-    const job = pendingBridgeJobs.get(body.jobId);
-    if (!job) {
-      res.json({ ok: false });
-      return;
-    }
-    clearTimeout(job.timer);
-    if (job.disconnectTimer) clearTimeout(job.disconnectTimer);
-    pendingBridgeJobs.delete(body.jobId);
-    if (typeof body.error === 'string' && body.error.trim().length > 0) {
-      job.reject(new Error(body.error.trim()));
-    } else {
-      job.resolve({
-        text: typeof body.text === 'string' ? body.text : '',
-        tokens: typeof body.tokens === 'number' && Number.isFinite(body.tokens) ? body.tokens : 1,
-        tokPerSec:
-          typeof body.tokPerSec === 'number' && Number.isFinite(body.tokPerSec) ? body.tokPerSec : 0,
-      });
-    }
-    res.json({ ok: true });
-  });
-
-  // Scoped CORS for the intentionally keyless OpenAI-compatible gateway routes only
-  // (excludes /api/v1/bridge/*, /api/workspace/*, /api/linux/*, and /api/auth/*).
+  // Scoped CORS for the OpenAI-compatible deterministic D11 gateway routes only.
   const PUBLIC_OPENAI_V1_PATHS = new Set([
     '/api/v1/health',
     '/api/v1/models',
@@ -1036,8 +406,9 @@ async function startServer() {
       ok: true,
       harness: 'uor-r4-studio',
       authRequired: false,
-      loadedModel: activeBrowserBridge ? activeBrowserBridge.modelId : null,
-      defaultModel: activeBrowserBridge ? activeBrowserBridge.modelId : 'uor-r4-hopf-local',
+      loadedModel: null,
+      defaultModel: 'uor-r4-hopf-local',
+      serverShellDisabled: true,
       tracesRecorded: serverTraces.length,
       uptimeSec: Math.round((Date.now() - serverStartedAt) / 1000),
       endpoints: [
@@ -1105,84 +476,8 @@ async function startServer() {
     trace: OtelUorTrace;
     audit: UorAuditMetadata;
   }> => {
-    const useLoadedBrowserModel = shouldRouteToBrowserBridge(
-      activeBrowserBridge?.modelId,
-      normalized.requestedModel
-    );
-
-    if (
-      useLoadedBrowserModel &&
-      activeBrowserBridge &&
-      !activeBrowserBridge.res.writableEnded &&
-      !activeBrowserBridge.res.destroyed
-    ) {
-      const bridge = activeBrowserBridge;
-      const jobId = `job-${crypto.randomBytes(8).toString('hex')}`;
-      callbacks?.onStartStream?.(bridge.modelId);
-
-      const result = await new Promise<{ text: string; tokens: number; tokPerSec: number }>(
-        (resolve, reject) => {
-          const timer = setTimeout(() => {
-            const current = pendingBridgeJobs.get(jobId);
-            if (current?.disconnectTimer) clearTimeout(current.disconnectTimer);
-            pendingBridgeJobs.delete(jobId);
-            reject(new Error('Loaded browser model timed out after 180 seconds.'));
-          }, 180000);
-          pendingBridgeJobs.set(jobId, {
-            resolve,
-            reject,
-            onDelta: callbacks?.onDelta,
-            onHeartbeat: callbacks?.onHeartbeat,
-            timer,
-            lastActivityAt: Date.now(),
-          });
-          try {
-            bridge.res.write(
-              `event: completion\ndata: ${JSON.stringify({
-                jobId,
-                messages: normalized.turns,
-                maxTokens: normalized.maxTokens,
-              })}\n\n`
-            );
-          } catch (writeErr) {
-            clearTimeout(timer);
-            pendingBridgeJobs.delete(jobId);
-            reject(
-              writeErr instanceof Error
-                ? writeErr
-                : new Error('Failed to dispatch job to loaded browser model.')
-            );
-          }
-        }
-      );
-
-      const auditStep = harnessRuntime.runD11ForwardPass(result.text.slice(0, 256) || 'ok');
-      const trace = auditStep.trace;
-      recordServerTrace(trace, 'api', bridge.modelId);
-      const promptTokens = Math.max(1, Math.ceil(normalized.lastUserPrompt.length / 4));
-      const completionTokens = Math.max(1, result.tokens);
-
-      return {
-        modelId: bridge.modelId,
-        text: result.text,
-        promptTokens,
-        completionTokens,
-        trace,
-        audit: {
-          trace_id: trace.traceId,
-          root_kappa: trace.rootKappa,
-          duration_us: trace.totalDurationUs,
-          cl06_frame: auditStep.cl06Frame,
-          radial_shell: auditStep.lastHopfFrame.radialShell,
-          zero_floats: true,
-          zero_matmul: true,
-          zero_softmax: true,
-        },
-      };
-    }
-
     const fallbackModelId = normalized.requestedModel || 'uor-r4-hopf-local';
-    const workspaceFiles = walkWorkspaceFiles().map((f) => ({
+    const workspaceFiles = INITIAL_WORKSPACE_FILES.map((f) => ({
       path: f.path,
       language: f.language,
       content: f.content,
@@ -1273,7 +568,7 @@ async function startServer() {
       const normalized = parsed.value;
       const completionId = `chatcmpl-uor-${crypto.randomBytes(8).toString('hex')}`;
       const created = Math.floor(Date.now() / 1000);
-      let streamModel = activeBrowserBridge?.modelId || normalized.requestedModel || 'uor-r4-hopf-local';
+      let streamModel = normalized.requestedModel || 'uor-r4-hopf-local';
       let sseKeepAlive: ReturnType<typeof setInterval> | null = null;
 
       try {
@@ -1514,201 +809,9 @@ async function startServer() {
     }
   });
 
-  // --- Local Linux Workspace Sandbox API ---
-
-  app.get('/api/workspace/files', (_req, res) => {
-    try {
-      ensureWorkspaceSeeded();
-      res.json({ root: WORKSPACE_ROOT, files: walkWorkspaceFiles() });
-    } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to list files' });
-    }
-  });
-
-  app.post('/api/workspace/write', (req, res) => {
-    try {
-      const { path: relPath, content } = req.body as { path?: string; content?: string };
-      if (!relPath || typeof content !== 'string') {
-        res.status(400).json({ error: 'path and content are required' });
-        return;
-      }
-      const abs = safeResolvePath(relPath);
-      fs.mkdirSync(path.dirname(abs), { recursive: true });
-      fs.writeFileSync(abs, content, 'utf8');
-      res.json({ ok: true, path: relPath, files: walkWorkspaceFiles() });
-    } catch (err: unknown) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Write failed' });
-    }
-  });
-
-  app.post('/api/workspace/delete', (req, res) => {
-    try {
-      const { path: relPath } = req.body as { path?: string };
-      if (!relPath || typeof relPath !== 'string') {
-        res.status(400).json({ error: 'path is required' });
-        return;
-      }
-      const abs = safeResolvePath(relPath);
-      if (abs === WORKSPACE_ROOT) {
-        res.status(400).json({ error: 'Cannot delete workspace root' });
-        return;
-      }
-      if (!fs.existsSync(abs) || !fs.statSync(abs).isFile()) {
-        res.status(404).json({ error: `File not found: ${relPath}` });
-        return;
-      }
-      fs.unlinkSync(abs);
-      res.json({ ok: true, path: relPath, files: walkWorkspaceFiles() });
-    } catch (err: unknown) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Delete failed' });
-    }
-  });
-
-  app.get('/api/linux/info', (_req, res) => {
-    try {
-      ensureWorkspaceSeeded();
-      res.json(getMiniLinuxInfo(WORKSPACE_ROOT));
-    } catch (err: unknown) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to read Linux info' });
-    }
-  });
-
-  app.post('/api/linux/session/reset', (req, res) => {
-    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    try {
-      ensureWorkspaceSeeded();
-      const { sessionId } = req.body as { sessionId?: string };
-      resetMiniLinuxSession(WORKSPACE_ROOT, typeof sessionId === 'string' ? sessionId : 'default');
-      res.json({ ok: true });
-    } catch (err: unknown) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Session reset failed' });
-    }
-  });
-
-  app.post('/api/linux/exec', async (req, res) => {
-    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    try {
-      const { command, cwd, sessionId } = req.body as {
-        command?: string;
-        cwd?: string;
-        sessionId?: string;
-      };
-      if (!command || typeof command !== 'string') {
-        res.status(400).json({ error: 'command is required' });
-        return;
-      }
-      const result = await runLinuxCommand(
-        command,
-        cwd || '.',
-        typeof sessionId === 'string' && sessionId.trim() ? sessionId : 'pty-1'
-      );
-      res.json(result);
-    } catch (err: unknown) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Execution failed' });
-    }
-  });
-
-  app.post('/api/linux/exec-stream', (req, res) => {
-    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    try {
-      ensureWorkspaceSeeded();
-      const {
-        command,
-        cwd: relCwd,
-        sessionId,
-      } = req.body as { command?: string; cwd?: string; sessionId?: string };
-      if (!command || typeof command !== 'string') {
-        res.status(400).json({ error: 'command is required' });
-        return;
-      }
-      const cwd = safeResolveWorkspacePath(WORKSPACE_ROOT, relCwd || '.');
-      if (!fs.existsSync(cwd)) {
-        res.status(400).json({ error: `Working directory does not exist: ${relCwd || '.'}` });
-        return;
-      }
-
-      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
-      res.setHeader('Cache-Control', 'no-cache, no-transform');
-      res.setHeader('Connection', 'keep-alive');
-      res.setHeader('X-Accel-Buffering', 'no');
-      res.flushHeaders?.();
-
-      const sendEvent = (event: string, data: Record<string, unknown>) => {
-        if (!res.writableEnded) {
-          res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-        }
-      };
-
-      const handle = spawnSandboxedShell(
-        {
-          workspaceRoot: WORKSPACE_ROOT,
-          command,
-          relCwd: relCwd || '.',
-          sessionId: typeof sessionId === 'string' && sessionId.trim() ? sessionId : 'default',
-          timeoutMs: 90000,
-          maxBytes: 128 * 1024,
-        },
-        {
-          onStdout: (chunk) => sendEvent('stdout', { chunk }),
-          onStderr: (chunk) => sendEvent('stderr', { chunk }),
-          onDone: ({ exitCode, cwd: nextCwd }) => {
-            sendEvent('done', { exitCode, cwd: nextCwd });
-            if (!res.writableEnded) {
-              res.end();
-            }
-          },
-        }
-      );
-
-      // CRITICAL: Listen on `res.on('close')` (NOT `req.on('close')`, which fires immediately
-      // in Node 16+ once express.json() finishes reading the POST body) so we only kill the
-      // child process if the client actually disconnects before the response finishes.
-      res.on('close', () => {
-        if (!res.writableEnded) {
-          handle.cancel();
-        }
-      });
-    } catch (err: unknown) {
-      if (!res.headersSent) {
-        res.status(400).json({ error: err instanceof Error ? err.message : 'Execution failed' });
-      } else {
-        res.end();
-      }
-    }
-  });
-
-  app.post('/api/linux/complete', (req, res) => {
-    if (req.headers.origin && !isAllowedRequestOrigin(req.headers.origin, req.headers.host, req.headers['x-forwarded-host'])) {
-      res.status(403).json({ error: 'Forbidden origin' });
-      return;
-    }
-    try {
-      ensureWorkspaceSeeded();
-      const { line, cursorPos, cwd: relCwd } = req.body as {
-        line?: string;
-        cursorPos?: number;
-        cwd?: string;
-      };
-      const result = completeSandboxedInput({
-        workspaceRoot: WORKSPACE_ROOT,
-        relCwd: typeof relCwd === 'string' && relCwd ? relCwd : '.',
-        line: typeof line === 'string' ? line : '',
-        cursorPos: typeof cursorPos === 'number' ? cursorPos : undefined,
-      });
-      res.json(result);
-    } catch (err: unknown) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Completion failed' });
-    }
-  });
+  // Server-side workspace disk (/api/workspace/*) and shell/terminal (/api/linux/*) routes
+  // have been completely removed. All shell execution and workspace persistence run 100%
+  // client-side in WebAssembly (QuickJS-Wasm + WASI Preview 1) and browser IndexedDB.
 
   // --- Optional Online-Only Utility Endpoints (Strictly Opt-In, Zero Cloud LLMs) ---
 
@@ -1999,6 +1102,11 @@ async function startServer() {
         .slice(0, limit);
 
       const downloaded: string[] = [];
+      const fetchedFiles: Array<{
+        path: string;
+        language: 'typescript' | 'rust' | 'markdown' | 'json';
+        content: string;
+      }> = [];
       for (const item of candidates) {
         try {
           const rawUrl = `https://raw.githubusercontent.com/${clean}/${encodeURIComponent(branch)}/${item.path
@@ -2006,16 +1114,21 @@ async function startServer() {
             .map(encodeURIComponent)
             .join('/')}`;
           const fileResp = await fetch(rawUrl, {
-            headers: { 'User-Agent': 'UOR-R4-Sovereign-Studio/1.0' },
+            headers: {
+              'User-Agent': 'UOR-R4-Sovereign-Studio/1.0',
+              ...(oauthSession?.accessToken ? { Authorization: `Bearer ${oauthSession.accessToken}` } : {}),
+            },
             signal: AbortSignal.timeout(6000),
           });
           if (!fileResp.ok) continue;
           const text = await fileResp.text();
           const relPath = `${targetRoot}/${item.path}`;
-          const abs = safeResolvePath(relPath);
-          fs.mkdirSync(path.dirname(abs), { recursive: true });
-          fs.writeFileSync(abs, text, 'utf8');
           downloaded.push(relPath);
+          fetchedFiles.push({
+            path: relPath,
+            language: inferLanguage(relPath),
+            content: text,
+          });
         } catch {
           // Skip individual file fetch timeouts cleanly
         }
@@ -2024,12 +1137,13 @@ async function startServer() {
       res.json({
         ok: downloaded.length > 0,
         repo: meta.full_name ?? clean,
+        branch,
         targetDir: targetRoot,
         downloaded,
-        files: walkWorkspaceFiles(),
+        files: fetchedFiles,
         summary:
           downloaded.length > 0
-            ? `Cloned ${downloaded.length} files from github.com/${meta.full_name ?? clean} into ${targetRoot}/.`
+            ? `Fetched ${downloaded.length} files from github.com/${meta.full_name ?? clean} (${branch}) for client-side IndexedDB workspace import.`
             : `Connected ${clean} but found no eligible text source files under 64 KB.`,
       });
     } catch (err: unknown) {
@@ -2037,6 +1151,7 @@ async function startServer() {
         ok: false,
         repo: String(req.body?.repo ?? ''),
         downloaded: [],
+        files: [],
         summary: `GitHub clone failed: ${err instanceof Error ? err.message : 'network unreachable'}`,
       });
     }
@@ -2079,15 +1194,8 @@ async function startServer() {
   }
 
   const httpServer = http.createServer(app);
-  attachPtyWebSocketServer({
-    server: httpServer,
-    workspaceRoot: WORKSPACE_ROOT,
-    ensureWorkspaceSeeded,
-    isAllowedOrigin: isAllowedRequestOrigin,
-  });
-
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`[UOR-R4 Sovereign Studio] Listening on http://0.0.0.0:${PORT} (Linux workspace: ${WORKSPACE_ROOT})`);
+    console.log(`[UOR-R4 Sovereign Studio] Listening on http://0.0.0.0:${PORT} (Client-side Wasm shell; server shell disabled)`);
   });
 }
 

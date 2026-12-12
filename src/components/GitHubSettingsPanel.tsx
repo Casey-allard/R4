@@ -108,26 +108,10 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
   }, []);
 
   const loadGitStatus = useCallback(async () => {
-    if (!connection.connected || !connection.activeRepo) {
-      setGitChanges([]);
-      return;
-    }
-    setLoadingGitStatus(true);
-    try {
-      const resp = await fetch('/api/github/status', { credentials: 'include' });
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        changes?: Array<{ status: string; path: string }>;
-      };
-      if (resp.ok && data.ok) {
-        setGitChanges(data.changes ?? []);
-      }
-    } catch {
-      // Ignore transient status fetch errors
-    } finally {
-      setLoadingGitStatus(false);
-    }
-  }, [connection.connected, connection.activeRepo]);
+    // Server-side git subprocesses are disabled; imported files live in client-side IndexedDB VFS.
+    setGitChanges([]);
+    setLoadingGitStatus(false);
+  }, []);
 
   useEffect(() => {
     if (connection.connected) {
@@ -295,7 +279,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 GitHub OAuth &amp; Workspace Sync
               </div>
               <div className="text-[11px] text-[#8d94a3]">
-                Pull repos into the local Linux sandbox, let the Agent edit &amp; test, and push back behind the scenes.
+                Import repositories via GitHub HTTPS API directly into your browser&apos;s IndexedDB workspace (no server-side git shell).
               </div>
             </div>
           </div>
@@ -471,7 +455,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
           <div className="rounded-lg border border-[#22252d] bg-[#12141a] p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="text-[12px] font-medium text-[#f3f4f6]">
-                Pull a Repository into the Local Linux Workspace
+                Import a Repository into the Browser IndexedDB Workspace
               </div>
               <button
                 type="button"

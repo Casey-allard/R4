@@ -38,10 +38,9 @@ import {
   TokenAuditRecord,
   tokenizeTextForAudit,
 } from './engine/telemetry';
-import {
-  runVirtualBrowserShell,
-  SovereignUorR4Engine,
-} from './engine/sovereignModel';
+import { SovereignUorR4Engine } from './engine/sovereignModel';
+import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './engine/browserIndexedDbFs';
+import { GLOBAL_WASM_SHELL } from './engine/wasmBrowserShell';
 import { validateUor4HeaderBytes } from './engine/uorBinaryExport';
 import {
   ConvertedModelStatus,
@@ -830,28 +829,29 @@ export default function App() {
     }
   }, [discoverEndpointProfileById]);
 
-  // Bootstrap workspace files and initial 4D Hopf state
+  // Bootstrap workspace files from browser IndexedDB VFS and initial 4D Hopf state
   useEffect(() => {
     let active = true;
     const bootstrap = async () => {
       let loadedFiles: WorkspaceFile[] = INITIAL_WORKSPACE_FILES.map((f) => ({ ...f }));
       try {
-        const wsRes = await fetch('/api/workspace/files').catch(() => null);
-        if (wsRes && wsRes.ok) {
-          const data = (await wsRes.json()) as { files?: WorkspaceFile[] };
-          if (Array.isArray(data.files) && data.files.length > 0) {
-            loadedFiles = data.files;
-            if (active) setFiles(loadedFiles);
+        await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
+        const vfsFiles = GLOBAL_BROWSER_FS.listWorkspaceFiles();
+        if (vfsFiles.length > 0) {
+          loadedFiles = vfsFiles;
+          if (active) {
+            setFiles(loadedFiles);
+            filesRef.current = loadedFiles;
           }
         }
       } catch {
-        // Offline fallback
+        // In-memory seed fallback
       }
       if (!active) return;
 
       GLOBAL_UOR_RUNTIME.indexWorkspace(loadedFiles);
       const bootReport = GLOBAL_UOR_RUNTIME.runD11ForwardPass(
-        'Initialize UOR-R4 4D Hopf manifold and local workspace'
+        'Initialize UOR-R4 4D Hopf manifold and client-side WebAssembly workspace'
       );
       const initialBench = GLOBAL_UOR_RUNTIME.runThroughputBenchmark(10000);
       setManifold(bootReport.manifold);
@@ -890,130 +890,7 @@ export default function App() {
     };
   }, []);
 
-  const bridgeGenConfigRef = useRef({
-    temperature: generationSettings.temperature,
-    topP: generationSettings.topP,
-    maxOutputTokens,
-    preserve4DFiber,
-    useSparsemax,
-    useSpeculativeD11,
-  });
-  bridgeGenConfigRef.current = {
-    temperature: generationSettings.temperature,
-    topP: generationSettings.topP,
-    maxOutputTokens,
-    preserve4DFiber,
-    useSparsemax,
-    useSpeculativeD11,
-  };
-
-  const bridgeModelId = convertedStatus.loaded ? convertedStatus.config?.modelId ?? '' : '';
-  const bridgeNumPlanes = convertedStatus.config?.numPlanes ?? 1;
-  const bridgeBackend = convertedStatus.backend ?? 'wasm-popcnt-4x';
-
-  // Automatically expose any loaded browser .uor-r4 model (Qwen2.5 / Gemma-4) on /api/v1/chat/completions & /api/v1/responses
-  useEffect(() => {
-    if (!bridgeModelId) return;
-    const qs = new URLSearchParams({
-      model: bridgeModelId,
-      planes: String(bridgeNumPlanes),
-      backend: bridgeBackend,
-    });
-    const es = new EventSource(`/api/v1/bridge/stream?${qs.toString()}`);
-
-    const handleCompletion: EventListener = (rawEv: Event) => {
-      const ev = rawEv as MessageEvent<string>;
-      let jobId = '';
-      let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-      (async () => {
-        try {
-          const payload = JSON.parse(ev.data) as {
-            jobId: string;
-            messages: ChatTurnMessage[];
-            maxTokens?: number;
-          };
-          jobId = payload.jobId;
-          const genCfg = bridgeGenConfigRef.current;
-          let lastHeartbeatAt = 0;
-          const sendProgressHeartbeat = () => {
-            const now = Date.now();
-            if (now - lastHeartbeatAt < 2000) return;
-            lastHeartbeatAt = now;
-            fetch('/api/v1/bridge/progress', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ jobId }),
-            }).catch(() => {});
-          };
-          sendProgressHeartbeat();
-          heartbeatTimer = setInterval(sendProgressHeartbeat, 10000);
-
-          const result = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(payload.messages, {
-            maxNewTokens: payload.maxTokens ?? resolveLocalMaxNewTokens(genCfg.maxOutputTokens, 2048),
-            temperature: genCfg.temperature,
-            topP: genCfg.topP,
-            useEpanechnikovSparsemax: genCfg.useSparsemax,
-            preserve4DHopfFiber: genCfg.preserve4DFiber,
-            useSpeculativeD11: genCfg.useSpeculativeD11,
-            onPrefill: () => {
-              sendProgressHeartbeat();
-            },
-            onToken: (tokEv) => {
-              fetch('/api/v1/bridge/chunk', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ jobId, delta: tokEv.piece }),
-              }).catch(() => {});
-              setManifold((prev) => ({
-                ...prev,
-                s3: tokEv.hopf.q,
-                baseS2: tokEv.hopf.base,
-                fiberU1: [tokEv.hopf.fiberCos, tokEv.hopf.fiberSin],
-                fiberPhaseRad: Math.atan2(tokEv.hopf.fiberSin, tokEv.hopf.fiberCos),
-                radialShell: tokEv.radialShell,
-                cl06Frame: tokEv.cl06Frame,
-                tokensPerSec: Math.round(tokEv.tokensPerSec),
-                stepCount: prev.stepCount + 1,
-              }));
-              setPulseCounter((c) => c + 1);
-            },
-          });
-          await fetch('/api/v1/bridge/complete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              jobId,
-              text: result.text,
-              tokens: result.generatedTokens,
-              tokPerSec: result.tokensPerSec,
-            }),
-          });
-        } catch (err) {
-          if (jobId) {
-            fetch('/api/v1/bridge/complete', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                jobId,
-                error: err instanceof Error ? err.message : 'Loaded model inference failed',
-              }),
-            }).catch(() => {});
-          }
-        } finally {
-          if (heartbeatTimer !== null) {
-            clearInterval(heartbeatTimer);
-            heartbeatTimer = null;
-          }
-        }
-      })();
-    };
-
-    es.addEventListener('completion', handleCompletion);
-    return () => {
-      es.removeEventListener('completion', handleCompletion);
-      es.close();
-    };
-  }, [bridgeModelId, bridgeNumPlanes, bridgeBackend]);
+  // Server-side API bridge (/api/v1/bridge/*) removed: browser-loaded .uor-r4 models run strictly locally inside the browser Web Worker.
 
   const isGeneratingRef = useRef(isGenerating);
   isGeneratingRef.current = isGenerating;
@@ -1215,11 +1092,11 @@ export default function App() {
   }, [harnessTarget, convertedStatus]);
 
   const syncFileToLinuxWorkspace = useCallback((path: string, content: string) => {
-    fetch('/api/workspace/write', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path, content }),
-    }).catch(() => {});
+    try {
+      GLOBAL_BROWSER_FS.writeTextFile(path, content, WORKSPACE_MOUNT);
+    } catch {
+      // Ignore invalid path
+    }
     if (localFolderHandleRef.current) {
       writeLocalPcFile(localFolderHandleRef.current, path, content).catch(() => {});
     }
@@ -1247,13 +1124,13 @@ export default function App() {
   }, [refreshGitHubStatus]);
 
   const handlePullGitHubRepo = useCallback(
-    async (repo: string, branch?: string): Promise<{ ok: boolean; message: string }> => {
+    async (repo: string, _branch?: string): Promise<{ ok: boolean; message: string }> => {
       try {
-        const resp = await fetch('/api/github/pull', {
+        const resp = await fetch('/api/net/github-clone', {
           method: 'POST',
           credentials: 'include',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ repo, ...(branch ? { branch } : {}) }),
+          body: JSON.stringify({ repo, maxFiles: 20 }),
         });
         const data = (await resp.json()) as {
           ok?: boolean;
@@ -1262,53 +1139,41 @@ export default function App() {
           error?: string;
         };
         if (!resp.ok || !data.ok) {
-          return { ok: false, message: data.error || `Git pull failed (HTTP ${resp.status}).` };
+          return {
+            ok: false,
+            message: data.error || data.summary || `GitHub import failed (HTTP ${resp.status}).`,
+          };
         }
         if (Array.isArray(data.files) && data.files.length > 0) {
-          setFiles(data.files);
-          filesRef.current = data.files;
-          GLOBAL_UOR_RUNTIME.indexWorkspace(data.files);
+          for (const f of data.files) {
+            GLOBAL_BROWSER_FS.writeTextFile(f.path, f.content, WORKSPACE_MOUNT, true);
+          }
+          const merged = GLOBAL_BROWSER_FS.listWorkspaceFiles();
+          setFiles(merged);
+          filesRef.current = merged;
+          GLOBAL_UOR_RUNTIME.indexWorkspace(merged);
           setCliffordVersion((v) => v + 1);
         }
-        await refreshGitHubStatus();
-        return { ok: true, message: data.summary || `Pulled ${repo} into workspace.` };
+        return { ok: true, message: data.summary || `Imported ${repo} into browser IndexedDB workspace.` };
       } catch (err) {
         return {
           ok: false,
-          message: err instanceof Error ? err.message : 'GitHub pull request failed.',
+          message: err instanceof Error ? err.message : 'GitHub import request failed.',
         };
       }
     },
-    [refreshGitHubStatus]
+    []
   );
 
   const handlePushGitHubRepo = useCallback(
-    async (message: string, branch?: string): Promise<{ ok: boolean; message: string }> => {
-      try {
-        const resp = await fetch('/api/github/push', {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message, ...(branch ? { branch } : {}) }),
-        });
-        const data = (await resp.json()) as {
-          ok?: boolean;
-          summary?: string;
-          error?: string;
-        };
-        if (!resp.ok || !data.ok) {
-          return { ok: false, message: data.error || `Git push failed (HTTP ${resp.status}).` };
-        }
-        await refreshGitHubStatus();
-        return { ok: true, message: data.summary || 'Committed and pushed to GitHub.' };
-      } catch (err) {
-        return {
-          ok: false,
-          message: err instanceof Error ? err.message : 'GitHub push request failed.',
-        };
-      }
+    async (_message: string, _branch?: string): Promise<{ ok: boolean; message: string }> => {
+      return {
+        ok: false,
+        message:
+          'Server-side git push is disabled (no hosted shell). Download modified files or mount a local folder to commit & push with your local git CLI.',
+      };
     },
-    [refreshGitHubStatus]
+    []
   );
 
   const applyLocalFolderSession = useCallback((session: LocalFolderSession) => {
@@ -1338,14 +1203,8 @@ export default function App() {
         session.mode === 'direct-disk' ? ' · live PC disk sync' : ''
       }).`
     );
-    // Mirror readable files into the local Linux sandbox so tools & terminal see them immediately
-    for (const f of wsFiles.slice(0, 80)) {
-      fetch('/api/workspace/write', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: f.path, content: f.content }),
-      }).catch(() => {});
-    }
+    // Mirror readable files into the client-side IndexedDB VFS so Wasm shell & AI tools see them immediately
+    GLOBAL_BROWSER_FS.replaceWorkspaceFiles(wsFiles);
   }, []);
 
   const handleOpenLocalFolder = useCallback(() => {
@@ -1430,11 +1289,7 @@ export default function App() {
           }
 
           for (const f of added) {
-            fetch('/api/workspace/write', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ path: f.path, content: f.content }),
-            }).catch(() => {});
+            GLOBAL_BROWSER_FS.writeTextFile(f.path, f.content, WORKSPACE_MOUNT);
           }
 
           const warnSuffix =
@@ -1561,17 +1416,17 @@ export default function App() {
   const refreshWorkspaceFiles = useCallback(async (): Promise<WorkspaceFile[] | null> => {
     if (localFolderHandleRef.current) return null;
     try {
-      const wsRes = await fetch('/api/workspace/files');
-      if (!wsRes.ok) return null;
-      const data = (await wsRes.json()) as { files?: WorkspaceFile[] };
-      if (Array.isArray(data.files) && data.files.length > 0) {
-        setFiles(data.files);
-        GLOBAL_UOR_RUNTIME.indexWorkspace(data.files);
+      await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
+      const vfsFiles = GLOBAL_BROWSER_FS.listWorkspaceFiles();
+      if (vfsFiles.length > 0) {
+        setFiles(vfsFiles);
+        filesRef.current = vfsFiles;
+        GLOBAL_UOR_RUNTIME.indexWorkspace(vfsFiles);
         setCliffordVersion((v) => v + 1);
-        return data.files;
+        return vfsFiles;
       }
     } catch {
-      // Offline fallback
+      // Ignore VFS error
     }
     return null;
   }, []);
@@ -2347,11 +2202,7 @@ export default function App() {
             f.path === targetPath ? { ...f, content: applied.nextContent, modified: true } : f
           );
           handleChangeFileContent(targetPath, applied.nextContent, { forceSnapshot: true });
-          await fetch('/api/workspace/write', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: targetPath, content: applied.nextContent }),
-          }).catch(() => {});
+          GLOBAL_BROWSER_FS.writeTextFile(targetPath, applied.nextContent, WORKSPACE_MOUNT);
           const origLines = found.content.split('\n').length;
           const nextLines = applied.nextContent.split('\n').length;
           const edit: ProposedCodeEdit = {
@@ -2406,11 +2257,7 @@ export default function App() {
             ? workingFiles.map((f) => (f.path === targetPath ? { ...f, content, modified: true } : f))
             : [...workingFiles, { path: targetPath, language, content, modified: true }];
           handleChangeFileContent(targetPath, content, { forceSnapshot: true });
-          await fetch('/api/workspace/write', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: targetPath, content }),
-          }).catch(() => {});
+          GLOBAL_BROWSER_FS.writeTextFile(targetPath, content, WORKSPACE_MOUNT);
           const origLines = existing ? existing.content.split('\n').length : 0;
           const nextLines = content.split('\n').length;
           const edit: ProposedCodeEdit = {
@@ -2462,11 +2309,11 @@ export default function App() {
           }
           GLOBAL_UOR_RUNTIME.indexWorkspace(nextFiles);
           setCliffordVersion((v) => v + 1);
-          await fetch('/api/workspace/delete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ path: targetPath }),
-          }).catch(() => {});
+          GLOBAL_BROWSER_FS.remove(targetPath, {
+            recursive: false,
+            force: true,
+            cwd: WORKSPACE_MOUNT,
+          });
           if (localFolderHandleRef.current) {
             deleteLocalPcFile(localFolderHandleRef.current, targetPath).catch(() => {});
           }
@@ -2475,7 +2322,7 @@ export default function App() {
               name: call.name,
               args: argsObj,
               output: existed
-                ? `Deleted ${targetPath} from sandbox workspace.`
+                ? `Deleted ${targetPath} from browser IndexedDB workspace.`
                 : `File not present in workspace (${targetPath}).`,
               ok: existed,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
@@ -2498,51 +2345,24 @@ export default function App() {
               },
             };
           }
-          let outText = '';
-          let ok = true;
-          let exitCode = 0;
-          let resolvedCwd = cwd;
-          let refreshedFiles: WorkspaceFile[] | undefined;
-          try {
-            const res = await fetch('/api/linux/exec', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ command, cwd, sessionId: 'pty-1' }),
-            });
-            const data = (await res.json().catch(() => ({}))) as {
-              stdout?: string;
-              stderr?: string;
-              exitCode?: number;
-              cwd?: string;
-              error?: string;
-            };
-            if (res.ok) {
-              exitCode = data.exitCode ?? 0;
-              resolvedCwd = data.cwd || cwd;
-              ok = exitCode === 0;
-              const body = [data.stdout, data.stderr].filter(Boolean).join('\n').trim();
-              outText = `[cwd: ${resolvedCwd}] [exit: ${exitCode}]${body ? `\n${body}` : ''}`;
-              setAgentExecMirror({
-                id: Date.now(),
-                command,
-                cwd: resolvedCwd,
-                output: body,
-                exitCode,
-              });
-              const synced = await refreshWorkspaceFiles();
-              if (synced) refreshedFiles = synced;
-            } else {
-              ok = false;
-              exitCode = data.exitCode ?? 1;
-              outText = `[cwd: ${resolvedCwd}] [exit: ${exitCode}]\n${data.error || `Terminal request failed (HTTP ${res.status})`}`;
-            }
-          } catch {
-            const virt = runVirtualBrowserShell(command, workingFiles);
-            exitCode = virt.exitCode;
-            ok = exitCode === 0;
-            const body = [virt.stdout, virt.stderr].filter(Boolean).join('\n').trim();
-            outText = `[cwd: ${resolvedCwd}] [exit: ${exitCode}] [offline-fallback]${body ? `\n${body}` : ''}`;
-          }
+          await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
+          const wasmRes = await GLOBAL_WASM_SHELL.exec(command, {
+            cwd,
+            sessionId: 'wasm-1',
+          });
+          const exitCode = wasmRes.exitCode;
+          const resolvedCwd = wasmRes.relCwd || cwd;
+          const ok = exitCode === 0;
+          const body = [wasmRes.stdout, wasmRes.stderr].filter(Boolean).join('\n').trim();
+          const outText = `[wasm:${wasmRes.engine}] [cwd: ${resolvedCwd}] [exit: ${exitCode}]${body ? `\n${body}` : ''}`;
+          setAgentExecMirror({
+            id: Date.now(),
+            command,
+            cwd: resolvedCwd,
+            output: body,
+            exitCode,
+          });
+          const synced = await refreshWorkspaceFiles();
           return {
             log: {
               name: call.name,
@@ -2551,7 +2371,7 @@ export default function App() {
               ok,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
-            nextFiles: refreshedFiles,
+            nextFiles: synced ?? undefined,
           };
         }
 
@@ -2728,12 +2548,11 @@ export default function App() {
 
         if (call.name === 'github_pull') {
           const repo = String(call.arguments.repo ?? githubConnection.activeRepo?.repo ?? '').trim();
-          const branch = typeof call.arguments.branch === 'string' ? call.arguments.branch.trim() : undefined;
-          const res = await fetch('/api/github/pull', {
+          const res = await fetch('/api/net/github-clone', {
             method: 'POST',
             credentials: 'include',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ repo, ...(branch ? { branch } : {}) }),
+            body: JSON.stringify({ repo, maxFiles: 20 }),
           });
           const data = (await res.json()) as {
             ok?: boolean;
@@ -2743,20 +2562,22 @@ export default function App() {
           };
           let nextFiles = workingFiles;
           if (res.ok && data.ok && Array.isArray(data.files) && data.files.length > 0) {
-            nextFiles = data.files;
+            for (const f of data.files) {
+              GLOBAL_BROWSER_FS.writeTextFile(f.path, f.content, WORKSPACE_MOUNT, true);
+            }
+            nextFiles = GLOBAL_BROWSER_FS.listWorkspaceFiles();
             setFiles(nextFiles);
             filesRef.current = nextFiles;
             GLOBAL_UOR_RUNTIME.indexWorkspace(nextFiles);
             setCliffordVersion((v) => v + 1);
-            void refreshGitHubStatus();
           }
           return {
             log: {
               name: call.name,
               args: argsObj,
               output: data.ok
-                ? data.summary ?? `Pulled ${repo}.`
-                : data.error ?? `GitHub pull failed (HTTP ${res.status}).`,
+                ? data.summary ?? `Imported ${repo} into browser IndexedDB workspace.`
+                : data.error ?? data.summary ?? `GitHub import failed (HTTP ${res.status}).`,
               ok: Boolean(res.ok && data.ok),
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
@@ -2765,65 +2586,26 @@ export default function App() {
         }
 
         if (call.name === 'github_status') {
-          const dirParam =
-            typeof call.arguments.dir === 'string' && call.arguments.dir.trim()
-              ? `?dir=${encodeURIComponent(call.arguments.dir.trim())}`
-              : '';
-          const res = await fetch(`/api/github/status${dirParam}`, { credentials: 'include' });
-          const data = (await res.json()) as {
-            ok?: boolean;
-            summary?: string;
-            changes?: Array<{ status: string; path: string }>;
-            error?: string;
-          };
-          const changeLines = (data.changes ?? [])
-            .slice(0, 20)
-            .map((c) => `${c.status} ${c.path}`)
-            .join('\n');
-          const out = data.ok
-            ? [data.summary ?? '', changeLines].filter(Boolean).join('\n')
-            : data.error ?? `Git status failed (HTTP ${res.status}).`;
+          const stats = GLOBAL_BROWSER_FS.getStorageStats();
           return {
             log: {
               name: call.name,
               args: argsObj,
-              output: out,
-              ok: Boolean(res.ok && data.ok),
+              output: `Client-side IndexedDB VFS active (${stats.fileCount} files). Server-side git status is disabled.`,
+              ok: true,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
           };
         }
 
         if (call.name === 'github_push') {
-          const message = String(call.arguments.message ?? '').trim();
-          const branch = typeof call.arguments.branch === 'string' ? call.arguments.branch.trim() : undefined;
-          const dir = typeof call.arguments.dir === 'string' ? call.arguments.dir.trim() : undefined;
-          const res = await fetch('/api/github/push', {
-            method: 'POST',
-            credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              message,
-              ...(branch ? { branch } : {}),
-              ...(dir ? { dir } : {}),
-            }),
-          });
-          const data = (await res.json()) as {
-            ok?: boolean;
-            summary?: string;
-            error?: string;
-          };
-          if (res.ok && data.ok) {
-            void refreshGitHubStatus();
-          }
           return {
             log: {
               name: call.name,
               args: argsObj,
-              output: data.ok
-                ? data.summary ?? 'Committed and pushed to GitHub.'
-                : data.error ?? `GitHub push failed (HTTP ${res.status}).`,
-              ok: Boolean(res.ok && data.ok),
+              output:
+                'Server-side git push is disabled because no hosted shell runs on the server. Download or mount a local folder to push with local git.',
+              ok: false,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
           };
@@ -4332,41 +4114,27 @@ export default function App() {
           files,
           {
             allowOnlineTools,
-            execLinux: async (command, currentFiles) => {
-              try {
-                const res = await fetch('/api/linux/exec', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ command, cwd: '.', sessionId: 'pty-1' }),
-                });
-                if (res.ok) {
-                  const data = (await res.json()) as {
-                    stdout?: string;
-                    stderr?: string;
-                    exitCode?: number;
-                    cwd?: string;
-                  };
-                  const body = [data.stdout, data.stderr].filter(Boolean).join('\n').trim();
-                  setAgentExecMirror({
-                    id: Date.now(),
-                    command,
-                    cwd: data.cwd || '.',
-                    output: body,
-                    exitCode: data.exitCode ?? 0,
-                  });
-                  void refreshWorkspaceFiles();
-                  return {
-                    stdout: data.stdout ?? '',
-                    stderr: data.stderr ?? '',
-                    exitCode: data.exitCode ?? 0,
-                    mode: 'linux-sandbox' as const,
-                  };
-                }
-              } catch {
-                // Offline fallback
-              }
-              const virt = runVirtualBrowserShell(command, currentFiles);
-              return { ...virt, mode: 'browser-virtual-shell' as const };
+            execLinux: async (command) => {
+              await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
+              const wasmRes = await GLOBAL_WASM_SHELL.exec(command, {
+                cwd: '.',
+                sessionId: 'wasm-1',
+              });
+              const body = [wasmRes.stdout, wasmRes.stderr].filter(Boolean).join('\n').trim();
+              setAgentExecMirror({
+                id: Date.now(),
+                command,
+                cwd: wasmRes.relCwd || '.',
+                output: body,
+                exitCode: wasmRes.exitCode,
+              });
+              void refreshWorkspaceFiles();
+              return {
+                stdout: wasmRes.stdout,
+                stderr: wasmRes.stderr,
+                exitCode: wasmRes.exitCode,
+                mode: 'browser-virtual-shell' as const,
+              };
             },
             webSearch: async (query) => {
               try {

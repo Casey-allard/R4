@@ -3,7 +3,8 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import {
-  Globe,
+  Cpu,
+  Database,
   Maximize2,
   Minimize2,
   Plus,
@@ -12,6 +13,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { GLOBAL_BROWSER_FS } from '../engine/browserIndexedDbFs';
+import { GLOBAL_WASM_SHELL } from '../engine/wasmBrowserShell';
 
 export interface QueuedTerminalCommand {
   readonly id: number;
@@ -33,19 +36,6 @@ interface WorkspaceTerminalDrawerProps {
   queuedCommand?: QueuedTerminalCommand | null;
   onConsumeQueuedCommand?: () => void;
   agentExecMirror?: AgentTerminalMirrorEvent | null;
-}
-
-interface MiniLinuxInfo {
-  readonly os: string;
-  readonly kernel: string;
-  readonly arch: string;
-  readonly shell: string;
-  readonly nodeVersion: string | null;
-  readonly npmVersion: string | null;
-  readonly pythonVersion: string | null;
-  readonly gitVersion: string | null;
-  readonly curlAvailable: boolean;
-  readonly internetEnabled: boolean;
 }
 
 interface TerminalTab {
@@ -79,29 +69,26 @@ const XTERM_THEME = {
   brightWhite: '#FFFFFF',
 };
 
-function buildPtyWsUrl(sessionId: string, cols: number, rows: number): string {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${window.location.host}/api/linux/pty?sessionId=${encodeURIComponent(sessionId)}&cols=${cols}&rows=${rows}`;
-}
-
-function formatHttpPrompt(relCwd: string): string {
-  const display = !relCwd || relCwd === '.' ? '~' : `~/${relCwd.replace(/^\.\/+/, '')}`;
-  return `\x1b[38;5;78muor@linux\x1b[0m \x1b[38;5;111m${display}\x1b[0m $ `;
+function formatWasmPrompt(relCwd: string): string {
+  const display =
+    !relCwd || relCwd === '.' || relCwd === '/workspace'
+      ? '~'
+      : relCwd.startsWith('/')
+        ? relCwd
+        : `~/${relCwd.replace(/^\.\/+/, '')}`;
+  return `\x1b[38;5;78muor@wasm\x1b[0m \x1b[38;5;111m${display}\x1b[0m $ `;
 }
 
 function normalizeXtermNewlines(text: string): string {
   return text.replace(/\r?\n/g, '\r\n');
 }
 
-type TerminalConnStatus = 'connecting' | 'connected' | 'http-fallback' | 'disconnected';
-
-interface PtyTabPaneProps {
+interface WasmTabPaneProps {
   tabId: string;
   active: boolean;
   open: boolean;
   heightTrigger: number;
   onWorkspaceMayHaveChanged?: () => void;
-  onTransportChange?: (tabId: string, mode: 'pty' | 'http') => void;
   onRegisterActions: (
     tabId: string,
     actions: {
@@ -115,189 +102,158 @@ interface PtyTabPaneProps {
   ) => void;
 }
 
-function PtyTabPane({
+function WasmTabPane({
   tabId,
   active,
   open,
   heightTrigger,
   onWorkspaceMayHaveChanged,
-  onTransportChange,
   onRegisterActions,
-}: PtyTabPaneProps) {
+}: WasmTabPaneProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
-  const wsReadyRef = useRef(false);
-  const modeRef = useRef<'ws' | 'http'>('ws');
   const unmountedRef = useRef(false);
-  const pendingWritesRef = useRef<string[]>([]);
   const onWorkspaceRef = useRef(onWorkspaceMayHaveChanged);
   onWorkspaceRef.current = onWorkspaceMayHaveChanged;
-  const onTransportRef = useRef(onTransportChange);
-  onTransportRef.current = onTransportChange;
 
-  // HTTP SSE fallback interactive shell state
-  const httpCwdRef = useRef('.');
-  const httpLineRef = useRef('');
-  const httpHistoryRef = useRef<string[]>([]);
-  const httpHistoryIdxRef = useRef(-1);
-  const httpRunningRef = useRef(false);
-  const httpAbortRef = useRef<AbortController | null>(null);
-  const httpFallbackInFlightRef = useRef(false);
+  const cwdRef = useRef('.');
+  const lineRef = useRef('');
+  const cursorRef = useRef(0);
+  const historyRef = useRef<string[]>([]);
+  const historyIdxRef = useRef(-1);
+  const runningRef = useRef(false);
 
-  const [connStatus, setConnStatus] = useState<TerminalConnStatus>('connecting');
-  const [disconnectReason, setDisconnectReason] = useState<string>('PTY disconnected');
-
-  const writeHttpPrompt = useCallback((term: XTerm) => {
-    term.write(formatHttpPrompt(httpCwdRef.current));
+  const writePrompt = useCallback((term: XTerm) => {
+    term.write(formatWasmPrompt(cwdRef.current));
   }, []);
 
-  const runHttpCommand = useCallback(
+  const redrawLine = useCallback((term: XTerm, nextLine: string, nextCursor: number) => {
+    const prevLine = lineRef.current;
+    const prevCursor = cursorRef.current;
+    // Move cursor back to start of input line, erase to end of line, rewrite, position cursor
+    if (prevCursor > 0) {
+      term.write(`\x1b[${prevCursor}D`);
+    }
+    term.write('\x1b[K');
+    term.write(nextLine);
+    const tail = nextLine.length - nextCursor;
+    if (tail > 0) {
+      term.write(`\x1b[${tail}D`);
+    }
+    lineRef.current = nextLine;
+    cursorRef.current = nextCursor;
+    void prevLine;
+  }, []);
+
+  const runWasmCommand = useCallback(
     async (term: XTerm, rawCommand: string) => {
       const cmd = rawCommand.trim();
       if (!cmd) {
-        writeHttpPrompt(term);
-        return;
-      }
-      if (cmd === 'clear') {
-        term.clear();
-        writeHttpPrompt(term);
+        writePrompt(term);
         return;
       }
 
-      if (httpHistoryRef.current[httpHistoryRef.current.length - 1] !== cmd) {
-        httpHistoryRef.current.push(cmd);
-        if (httpHistoryRef.current.length > 200) httpHistoryRef.current.shift();
+      if (historyRef.current[historyRef.current.length - 1] !== cmd) {
+        historyRef.current.push(cmd);
+        if (historyRef.current.length > 250) historyRef.current.shift();
       }
-      httpHistoryIdxRef.current = -1;
-      httpRunningRef.current = true;
+      historyIdxRef.current = -1;
+      runningRef.current = true;
 
-      const controller = new AbortController();
-      httpAbortRef.current = controller;
-
-      let wroteAny = false;
-      let endedWithNewline = true;
       try {
-        const resp = await fetch('/api/linux/exec-stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            command: cmd,
-            cwd: httpCwdRef.current,
-            sessionId: tabId,
-          }),
-          signal: controller.signal,
-        });
+        await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
+        const result = await GLOBAL_WASM_SHELL.exec(cmd, { sessionId: tabId });
+        if (unmountedRef.current) return;
 
-        if (!resp.ok || !resp.body) {
-          let errMsg = `HTTP ${resp.status}`;
-          try {
-            const j = (await resp.json()) as { error?: string };
-            if (j?.error) errMsg = j.error;
-          } catch {
-            // ignore non-json error body
-          }
-          term.writeln(`\x1b[38;5;203m[shell error: ${errMsg}]\x1b[0m`);
+        cwdRef.current = result.relCwd;
+
+        if (result.cleared) {
+          term.clear();
+          writePrompt(term);
           return;
         }
 
-        const reader = resp.body.getReader();
-        const decoder = new TextDecoder();
-        let sseBuf = '';
-        let currentEvent = 'message';
-
-        const dispatchSseBlock = (block: string) => {
-          const lines = block.split('\n');
-          let evName = currentEvent;
-          const dataLines: string[] = [];
-          for (const line of lines) {
-            if (line.startsWith('event:')) {
-              evName = line.slice(6).trim();
-            } else if (line.startsWith('data:')) {
-              dataLines.push(line.slice(5).trimStart());
-            }
-          }
-          if (dataLines.length === 0) return;
-          try {
-            const payload = JSON.parse(dataLines.join('\n')) as {
-              chunk?: string;
-              cwd?: string;
-              exitCode?: number;
-            };
-            if ((evName === 'stdout' || evName === 'stderr') && typeof payload.chunk === 'string') {
-              wroteAny = true;
-              endedWithNewline = payload.chunk.endsWith('\n');
-              term.write(normalizeXtermNewlines(payload.chunk));
-            } else if (evName === 'done' && typeof payload.cwd === 'string') {
-              httpCwdRef.current = payload.cwd;
-            }
-          } catch {
-            // Ignore malformed SSE frame
-          }
-          currentEvent = 'message';
-        };
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          sseBuf += decoder.decode(value, { stream: true });
-          let sep = sseBuf.indexOf('\n\n');
-          while (sep !== -1) {
-            const block = sseBuf.slice(0, sep);
-            sseBuf = sseBuf.slice(sep + 2);
-            if (block.trim()) dispatchSseBlock(block);
-            sep = sseBuf.indexOf('\n\n');
-          }
+        if (result.stdout) {
+          term.write(normalizeXtermNewlines(result.stdout));
+          if (!result.stdout.endsWith('\n')) term.write('\r\n');
         }
-        if (sseBuf.trim()) dispatchSseBlock(sseBuf);
-        if (wroteAny && !endedWithNewline) {
-          term.write('\r\n');
+        if (result.stderr) {
+          term.write(`\x1b[38;5;203m${normalizeXtermNewlines(result.stderr)}\x1b[0m`);
+          if (!result.stderr.endsWith('\n')) term.write('\r\n');
         }
         onWorkspaceRef.current?.();
       } catch (err) {
-        if (controller.signal.aborted) {
-          term.write('^C\r\n');
-        } else {
-          const msg = err instanceof Error ? err.message : 'Request failed';
-          term.writeln(`\x1b[38;5;203m[connection error: ${msg}]\x1b[0m`);
-        }
+        const msg = err instanceof Error ? err.message : String(err);
+        term.writeln(`\x1b[38;5;203m[wasm shell error: ${msg}]\x1b[0m`);
       } finally {
-        httpRunningRef.current = false;
-        if (httpAbortRef.current === controller) {
-          httpAbortRef.current = null;
-        }
+        runningRef.current = false;
         if (!unmountedRef.current) {
-          writeHttpPrompt(term);
+          writePrompt(term);
         }
       }
     },
-    [tabId, writeHttpPrompt]
+    [tabId, writePrompt]
   );
 
-  const handleHttpData = useCallback(
+  const handleTerminalData = useCallback(
     (term: XTerm, data: string) => {
-      // Handle ANSI escape sequences (arrow up/down history)
+      // Handle ANSI escape sequences (arrows, Home, End, Delete)
       if (data === '\x1b[A' || data === '\x1b[B') {
-        if (httpRunningRef.current) return;
-        const hist = httpHistoryRef.current;
+        if (runningRef.current) return;
+        const hist = historyRef.current;
         if (hist.length === 0) return;
-        let nextIdx = httpHistoryIdxRef.current;
+        let nextIdx = historyIdxRef.current;
         if (data === '\x1b[A') {
           nextIdx = nextIdx === -1 ? hist.length - 1 : Math.max(0, nextIdx - 1);
         } else {
           if (nextIdx === -1) return;
           nextIdx = nextIdx >= hist.length - 1 ? -1 : nextIdx + 1;
         }
-        httpHistoryIdxRef.current = nextIdx;
+        historyIdxRef.current = nextIdx;
         const nextLine = nextIdx === -1 ? '' : hist[nextIdx];
-        // Erase currently typed characters cleanly
-        const prevLen = httpLineRef.current.length;
-        if (prevLen > 0) {
-          term.write('\b \b'.repeat(prevLen));
+        redrawLine(term, nextLine, nextLine.length);
+        return;
+      }
+
+      if (data === '\x1b[D') {
+        // Left arrow
+        if (!runningRef.current && cursorRef.current > 0) {
+          cursorRef.current -= 1;
+          term.write('\x1b[D');
         }
-        httpLineRef.current = nextLine;
-        term.write(nextLine);
+        return;
+      }
+      if (data === '\x1b[C') {
+        // Right arrow
+        if (!runningRef.current && cursorRef.current < lineRef.current.length) {
+          cursorRef.current += 1;
+          term.write('\x1b[C');
+        }
+        return;
+      }
+      if (data === '\x1b[H' || data === '\x1bOH') {
+        if (!runningRef.current && cursorRef.current > 0) {
+          term.write(`\x1b[${cursorRef.current}D`);
+          cursorRef.current = 0;
+        }
+        return;
+      }
+      if (data === '\x1b[F' || data === '\x1bOF') {
+        if (!runningRef.current && cursorRef.current < lineRef.current.length) {
+          term.write(`\x1b[${lineRef.current.length - cursorRef.current}C`);
+          cursorRef.current = lineRef.current.length;
+        }
+        return;
+      }
+      if (data === '\x1b[3~') {
+        // Forward Delete
+        if (!runningRef.current && cursorRef.current < lineRef.current.length) {
+          const next =
+            lineRef.current.slice(0, cursorRef.current) +
+            lineRef.current.slice(cursorRef.current + 1);
+          redrawLine(term, next, cursorRef.current);
+        }
         return;
       }
 
@@ -305,255 +261,104 @@ function PtyTabPane({
 
       for (const ch of data) {
         if (ch === '\x03') {
-          if (httpRunningRef.current) {
-            httpAbortRef.current?.abort();
-          } else {
-            httpLineRef.current = '';
-            term.write('^C\r\n');
-            writeHttpPrompt(term);
-          }
+          // Ctrl+C
+          lineRef.current = '';
+          cursorRef.current = 0;
+          term.write('^C\r\n');
+          if (!runningRef.current) writePrompt(term);
           continue;
         }
         if (ch === '\x0c') {
-          if (!httpRunningRef.current) {
+          // Ctrl+L
+          if (!runningRef.current) {
             term.clear();
-            writeHttpPrompt(term);
-            term.write(httpLineRef.current);
+            writePrompt(term);
+            term.write(lineRef.current);
+            const tail = lineRef.current.length - cursorRef.current;
+            if (tail > 0) term.write(`\x1b[${tail}D`);
           }
           continue;
         }
-        if (httpRunningRef.current) continue;
+        if (runningRef.current) continue;
 
-        if (ch === '\x15') {
-          // Ctrl+U clear current input line
-          if (httpLineRef.current.length > 0) {
-            term.write('\b \b'.repeat(httpLineRef.current.length));
-            httpLineRef.current = '';
+        if (ch === '\x01') {
+          // Ctrl+A (Home)
+          if (cursorRef.current > 0) {
+            term.write(`\x1b[${cursorRef.current}D`);
+            cursorRef.current = 0;
           }
+          continue;
+        }
+        if (ch === '\x05') {
+          // Ctrl+E (End)
+          if (cursorRef.current < lineRef.current.length) {
+            term.write(`\x1b[${lineRef.current.length - cursorRef.current}C`);
+            cursorRef.current = lineRef.current.length;
+          }
+          continue;
+        }
+        if (ch === '\x15') {
+          // Ctrl+U clear input line
+          redrawLine(term, '', 0);
+          continue;
+        }
+        if (ch === '\x0b') {
+          // Ctrl+K kill to end of line
+          redrawLine(term, lineRef.current.slice(0, cursorRef.current), cursorRef.current);
           continue;
         }
         if (ch === '\r' || ch === '\n') {
-          const line = httpLineRef.current;
-          httpLineRef.current = '';
+          const line = lineRef.current;
+          lineRef.current = '';
+          cursorRef.current = 0;
           term.write('\r\n');
-          void runHttpCommand(term, line);
+          void runWasmCommand(term, line);
           continue;
         }
         if (ch === '\x7f' || ch === '\b') {
-          if (httpLineRef.current.length > 0) {
-            httpLineRef.current = httpLineRef.current.slice(0, -1);
-            term.write('\b \b');
+          if (cursorRef.current > 0) {
+            const next =
+              lineRef.current.slice(0, cursorRef.current - 1) +
+              lineRef.current.slice(cursorRef.current);
+            redrawLine(term, next, cursorRef.current - 1);
           }
           continue;
         }
         if (ch === '\t') {
-          const snapshotLine = httpLineRef.current;
-          void fetch('/api/linux/complete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              line: snapshotLine,
-              cursorPos: snapshotLine.length,
-              cwd: httpCwdRef.current,
-            }),
-          })
-            .then((r) => (r.ok ? r.json() : null))
-            .then(
-              (
-                res: {
-                  replaceStart?: number;
-                  commonPrefix?: string;
-                  matches?: Array<{ value: string; display: string }>;
-                } | null
-              ) => {
-                if (!res || !Array.isArray(res.matches) || res.matches.length === 0) return;
-                if (httpLineRef.current !== snapshotLine || httpRunningRef.current) return;
-                const start = Math.max(0, res.replaceStart ?? snapshotLine.length);
-                const replacement =
-                  res.matches.length === 1
-                    ? res.matches[0].value
-                    : res.commonPrefix || snapshotLine.slice(start);
-                const updated = `${snapshotLine.slice(0, start)}${replacement}`;
-                if (updated !== snapshotLine) {
-                  term.write('\b \b'.repeat(snapshotLine.length));
-                  httpLineRef.current = updated;
-                  term.write(updated);
-                } else if (res.matches.length > 1) {
-                  term.write('\r\n');
-                  term.writeln(res.matches.slice(0, 24).map((m) => m.display).join('  '));
-                  writeHttpPrompt(term);
-                  term.write(httpLineRef.current);
-                }
-              }
-            )
-            .catch(() => {});
+          const snapshotLine = lineRef.current;
+          const res = GLOBAL_WASM_SHELL.complete(snapshotLine, cursorRef.current, tabId);
+          if (res.matches.length === 0) continue;
+          const start = Math.max(0, res.replaceStart);
+          const replacement =
+            res.matches.length === 1
+              ? res.matches[0].value
+              : res.commonPrefix || snapshotLine.slice(start, cursorRef.current);
+          const before = snapshotLine.slice(0, start);
+          const after = snapshotLine.slice(cursorRef.current);
+          const updated = `${before}${replacement}${after}`;
+          const nextCursor = before.length + replacement.length;
+          if (updated !== snapshotLine) {
+            redrawLine(term, updated, nextCursor);
+          } else if (res.matches.length > 1) {
+            term.write('\r\n');
+            term.writeln(res.matches.slice(0, 24).map((m) => m.display).join('  '));
+            writePrompt(term);
+            term.write(lineRef.current);
+            const tail = lineRef.current.length - cursorRef.current;
+            if (tail > 0) term.write(`\x1b[${tail}D`);
+          }
           continue;
         }
         if (ch >= ' ') {
-          httpLineRef.current += ch;
-          term.write(ch);
+          const next =
+            lineRef.current.slice(0, cursorRef.current) +
+            ch +
+            lineRef.current.slice(cursorRef.current);
+          redrawLine(term, next, cursorRef.current + 1);
         }
       }
     },
-    [runHttpCommand, writeHttpPrompt]
-  );
-
-  const activateHttpFallback = useCallback(
-    async (term: XTerm) => {
-      if (httpFallbackInFlightRef.current || unmountedRef.current) return;
-      httpFallbackInFlightRef.current = true;
-      try {
-        const resp = await fetch('/api/linux/info', {
-          signal: AbortSignal.timeout(4000),
-        });
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`);
-        }
-        const info = (await resp.json()) as { os?: string };
-        if (!info || !info.os) {
-          throw new Error('Unexpected response');
-        }
-        if (unmountedRef.current) return;
-
-        modeRef.current = 'http';
-        onTransportRef.current?.(tabId, 'http');
-        setConnStatus('http-fallback');
-        term.writeln(
-          '\x1b[38;5;244m[Connected via HTTP streaming shell — WebSocket PTY unavailable on this host]\x1b[0m'
-        );
-
-        if (pendingWritesRef.current.length > 0) {
-          const queued = pendingWritesRef.current.splice(0).join('');
-          const firstCmd = queued.replace(/[\r\n]+$/, '').trim();
-          if (firstCmd) {
-            writeHttpPrompt(term);
-            term.write(`${firstCmd}\r\n`);
-            void runHttpCommand(term, firstCmd);
-            return;
-          }
-        }
-        writeHttpPrompt(term);
-      } catch {
-        if (unmountedRef.current) return;
-        setDisconnectReason('Terminal backend unavailable (static host or server offline)');
-        setConnStatus('disconnected');
-      } finally {
-        httpFallbackInFlightRef.current = false;
-      }
-    },
-    [runHttpCommand, tabId, writeHttpPrompt]
-  );
-
-  const sendRaw = useCallback(
-    (data: string) => {
-      if (modeRef.current === 'http') {
-        if (termRef.current) {
-          handleHttpData(termRef.current, data);
-        }
-        return;
-      }
-      const ws = wsRef.current;
-      if (ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'input', data }));
-      } else {
-        pendingWritesRef.current.push(data);
-      }
-    },
-    [handleHttpData]
-  );
-
-  const connectWs = useCallback(
-    (term: XTerm, fit: FitAddon) => {
-      if (wsRef.current) {
-        try {
-          wsRef.current.close();
-        } catch {
-          // ignore
-        }
-      }
-      modeRef.current = 'ws';
-      wsReadyRef.current = false;
-      setDisconnectReason('PTY disconnected');
-      setConnStatus('connecting');
-      const cols = Math.max(40, term.cols || 100);
-      const rows = Math.max(8, term.rows || 18);
-      let ws: WebSocket;
-      try {
-        ws = new WebSocket(buildPtyWsUrl(tabId, cols, rows));
-      } catch {
-        void activateHttpFallback(term);
-        return;
-      }
-      wsRef.current = ws;
-
-      const triggerFallbackIfNeverReady = () => {
-        if (wsRef.current !== ws || unmountedRef.current) return;
-        if (!wsReadyRef.current) {
-          void activateHttpFallback(term);
-        } else {
-          setDisconnectReason('PTY disconnected');
-          setConnStatus('disconnected');
-        }
-      };
-
-      ws.onopen = () => {
-        if (wsRef.current !== ws) return;
-        try {
-          fit.fit();
-          ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
-        } catch {
-          // ignore
-        }
-      };
-
-      ws.onmessage = (ev) => {
-        if (wsRef.current !== ws) return;
-        try {
-          const msg = JSON.parse(String(ev.data)) as {
-            type?: string;
-            data?: string;
-            code?: number;
-          };
-          if (msg.type === 'ready') {
-            wsReadyRef.current = true;
-            modeRef.current = 'ws';
-            onTransportRef.current?.(tabId, 'pty');
-            setConnStatus('connected');
-            if (pendingWritesRef.current.length > 0) {
-              const queued = pendingWritesRef.current.splice(0);
-              for (const chunk of queued) {
-                ws.send(JSON.stringify({ type: 'input', data: chunk }));
-              }
-            }
-          } else if (msg.type === 'output' && typeof msg.data === 'string') {
-            if (!wsReadyRef.current) {
-              wsReadyRef.current = true;
-              setConnStatus('connected');
-            }
-            term.write(msg.data);
-          } else if (msg.type === 'fs_hint') {
-            onWorkspaceRef.current?.();
-          } else if (msg.type === 'exit') {
-            term.writeln(
-              `\r\n\x1b[38;5;244m[bash exited with code ${msg.code ?? 0} — click Reset to restart PTY]\x1b[0m`
-            );
-            setDisconnectReason('PTY session exited');
-            setConnStatus('disconnected');
-          }
-        } catch {
-          // ignore
-        }
-      };
-
-      ws.onclose = () => {
-        triggerFallbackIfNeverReady();
-      };
-
-      ws.onerror = () => {
-        triggerFallbackIfNeverReady();
-      };
-    },
-    [activateHttpFallback, tabId]
+    [redrawLine, runWasmCommand, tabId, writePrompt]
   );
 
   useEffect(() => {
@@ -587,14 +392,7 @@ function PtyTabPane({
     });
 
     const dataDisposable = term.onData((data) => {
-      sendRaw(data);
-    });
-
-    const resizeDisposable = term.onResize(({ cols, rows }) => {
-      const ws = wsRef.current;
-      if (modeRef.current === 'ws' && ws && ws.readyState === WebSocket.OPEN) {
-        ws.send(JSON.stringify({ type: 'resize', cols, rows }));
-      }
+      handleTerminalData(term, data);
     });
 
     try {
@@ -603,7 +401,18 @@ function PtyTabPane({
       // ignore initial hidden fit
     }
 
-    connectWs(term, fit);
+    const session = GLOBAL_WASM_SHELL.getOrCreateSession(tabId);
+    cwdRef.current = GLOBAL_WASM_SHELL.getRelativeCwd(session.cwd);
+    const storageLabel = GLOBAL_BROWSER_FS.isIndexedDbBacked()
+      ? 'IndexedDB + In-Memory VFS'
+      : 'In-Memory VFS';
+    term.writeln(
+      `\x1b[38;5;244m[Client-Side WebAssembly Shell · QuickJS-Wasm + WASI Preview 1 · ${storageLabel} · 0 Server Shells]\x1b[0m`
+    );
+    term.writeln(
+      `\x1b[38;5;244m[Type 'help', 'ls', 'node -e "console.log(6*7)"', or 'wasm --self-test']\x1b[0m`
+    );
+    writePrompt(term);
 
     const observer = new ResizeObserver(() => {
       if (!el.offsetWidth || !el.offsetHeight) return;
@@ -618,67 +427,50 @@ function PtyTabPane({
     onRegisterActions(tabId, {
       sendCommand: (cmd: string) => {
         const clean = cmd.trim();
-        if (!clean) return;
-        if (modeRef.current === 'http') {
-          if (httpRunningRef.current) return;
-          httpLineRef.current = '';
-          term.write(`${clean}\r\n`);
-          void runHttpCommand(term, clean);
-        } else {
-          sendRaw(`${clean}\r`);
-        }
+        if (!clean || runningRef.current) return;
+        redrawLine(term, clean, clean.length);
+        lineRef.current = '';
+        cursorRef.current = 0;
+        term.write('\r\n');
+        void runWasmCommand(term, clean);
         term.focus();
       },
       clear: () => {
         term.clear();
-        if (modeRef.current === 'http' && !httpRunningRef.current) {
-          writeHttpPrompt(term);
-          term.write(httpLineRef.current);
+        if (!runningRef.current) {
+          writePrompt(term);
+          term.write(lineRef.current);
+          const tail = lineRef.current.length - cursorRef.current;
+          if (tail > 0) term.write(`\x1b[${tail}D`);
         }
         term.focus();
       },
       mirrorAgentExec: (ev: AgentTerminalMirrorEvent) => {
         if (ev.cwd) {
-          httpCwdRef.current = ev.cwd;
+          cwdRef.current = ev.cwd;
         }
         const cwdLabel = !ev.cwd || ev.cwd === '.' ? '~' : `~/${ev.cwd.replace(/^\.\/+/, '')}`;
-        term.write(`\r\n\x1b[38;5;111m[agent ${cwdLabel}]\x1b[0m $ ${ev.command}\r\n`);
+        term.write(`\r\n\x1b[38;5;111m[agent wasm ${cwdLabel}]\x1b[0m $ ${ev.command}\r\n`);
         if (ev.output.trim()) {
           term.write(`${normalizeXtermNewlines(ev.output.trim())}\r\n`);
         }
         if (ev.exitCode !== 0) {
           term.write(`\x1b[38;5;203m[exit ${ev.exitCode}]\x1b[0m\r\n`);
         }
-        if (modeRef.current === 'http') {
-          writeHttpPrompt(term);
+        writePrompt(term);
+        if (lineRef.current) {
+          term.write(lineRef.current);
         }
       },
       reset: () => {
+        GLOBAL_WASM_SHELL.resetSession(tabId);
+        cwdRef.current = '.';
+        lineRef.current = '';
+        cursorRef.current = 0;
+        historyIdxRef.current = -1;
         term.reset();
-        if (modeRef.current === 'http') {
-          httpAbortRef.current?.abort();
-          httpCwdRef.current = '.';
-          httpLineRef.current = '';
-          void fetch('/api/linux/session/reset', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sessionId: tabId }),
-          })
-            .catch(() => {})
-            .finally(() => {
-              if (!unmountedRef.current) {
-                writeHttpPrompt(term);
-              }
-            });
-          term.focus();
-          return;
-        }
-        const ws = wsRef.current;
-        if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify({ type: 'reset' }));
-        } else {
-          connectWs(term, fit);
-        }
+        term.writeln('\x1b[38;5;244m[Wasm shell session reset — IndexedDB workspace preserved]\x1b[0m');
+        writePrompt(term);
         term.focus();
       },
       focus: () => {
@@ -695,24 +487,14 @@ function PtyTabPane({
 
     return () => {
       unmountedRef.current = true;
-      httpAbortRef.current?.abort();
       onRegisterActions(tabId, null);
       observer.disconnect();
       dataDisposable.dispose();
-      resizeDisposable.dispose();
-      if (wsRef.current) {
-        try {
-          wsRef.current.close();
-        } catch {
-          // ignore
-        }
-        wsRef.current = null;
-      }
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [connectWs, onRegisterActions, runHttpCommand, sendRaw, tabId, writeHttpPrompt]);
+  }, [handleTerminalData, onRegisterActions, redrawLine, runWasmCommand, tabId, writePrompt]);
 
   useEffect(() => {
     if (!open || !active) return;
@@ -730,30 +512,14 @@ function PtyTabPane({
   return (
     <div
       className={`relative h-full w-full ${active ? 'block' : 'hidden'}`}
-      data-testid={active ? 'pty-active-pane' : undefined}
-      data-pty-status={connStatus}
+      data-testid={active ? 'wasm-terminal-active-pane' : undefined}
+      data-wasm-runtime="quickjs-wasi"
     >
       <div
         ref={containerRef}
         className="h-full w-full px-2.5 py-2"
         onClick={() => termRef.current?.focus()}
       />
-      {connStatus === 'disconnected' && (
-        <div className="pointer-events-auto absolute right-3 bottom-3 flex items-center gap-2 rounded-md border border-[#3B2A2E] bg-[#1A1216]/95 px-2.5 py-1 text-[11px] text-[#FCA5A5] shadow-md">
-          <span>{disconnectReason}</span>
-          <button
-            type="button"
-            onClick={() => {
-              if (termRef.current && fitRef.current) {
-                connectWs(termRef.current, fitRef.current);
-              }
-            }}
-            className="rounded border border-[#3A4766] bg-[#162034] px-2 py-0.5 text-[10.5px] font-medium text-[#93C5FD] hover:text-white"
-          >
-            Reconnect
-          </button>
-        </div>
-      )}
     </div>
   );
 }
@@ -766,13 +532,11 @@ export function WorkspaceTerminalDrawer({
   onConsumeQueuedCommand,
   agentExecMirror,
 }: WorkspaceTerminalDrawerProps) {
-  const [tabs, setTabs] = useState<TerminalTab[]>([{ id: 'pty-1', label: 'bash' }]);
-  const [activeTabId, setActiveTabId] = useState<string>('pty-1');
-  const [transportByTab, setTransportByTab] = useState<Record<string, 'pty' | 'http'>>({});
+  const [tabs, setTabs] = useState<TerminalTab[]>([{ id: 'wasm-1', label: 'wasm-sh' }]);
+  const [activeTabId, setActiveTabId] = useState<string>('wasm-1');
   const [expanded, setExpanded] = useState(false);
   const [customHeight, setCustomHeight] = useState<number | null>(null);
   const [heightTrigger, setHeightTrigger] = useState(0);
-  const [linuxInfo, setLinuxInfo] = useState<MiniLinuxInfo | null>(null);
   const [hasEverOpened, setHasEverOpened] = useState(open);
 
   const tabCounterRef = useRef(1);
@@ -795,25 +559,15 @@ export function WorkspaceTerminalDrawer({
     if (open) setHasEverOpened(true);
   }, [open]);
 
-  // Mirror agent linux_exec runs directly into the shared pty-1 terminal buffer
+  // Mirror AI agent shell runs directly into the active client-side Wasm terminal tab
   useEffect(() => {
     if (!agentExecMirror || agentExecMirror.id === lastMirroredIdRef.current) return;
     lastMirroredIdRef.current = agentExecMirror.id;
-    const actions = actionsByTabRef.current['pty-1'] ?? actionsByTabRef.current[activeTabId];
+    const actions = actionsByTabRef.current['wasm-1'] ?? actionsByTabRef.current[activeTabId];
     if (actions) {
       actions.mirrorAgentExec(agentExecMirror);
     }
   }, [activeTabId, agentExecMirror]);
-
-  useEffect(() => {
-    if (!open || linuxInfo) return;
-    fetch('/api/linux/info')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((info: MiniLinuxInfo | null) => {
-        if (info && info.os) setLinuxInfo(info);
-      })
-      .catch(() => {});
-  }, [open, linuxInfo]);
 
   const registerTabActions = useCallback(
     (
@@ -836,7 +590,7 @@ export function WorkspaceTerminalDrawer({
     []
   );
 
-  // Execute external "Run in Terminal" commands directly inside the active live PTY
+  // Execute external "Run in Terminal" commands directly inside the active client-side Wasm tab
   useEffect(() => {
     if (!open || !queuedCommand) return;
     const cmd = queuedCommand.command.trim();
@@ -850,7 +604,7 @@ export function WorkspaceTerminalDrawer({
         actions.sendCommand(cmd);
         onConsumeQueuedCommand?.();
       }
-    }, 90);
+    }, 60);
     return () => window.clearTimeout(timer);
   }, [activeTabId, onConsumeQueuedCommand, open, queuedCommand]);
 
@@ -858,7 +612,7 @@ export function WorkspaceTerminalDrawer({
     if (tabs.length >= MAX_TABS) return;
     tabCounterRef.current += 1;
     const idx = tabCounterRef.current;
-    const next: TerminalTab = { id: `pty-${idx}`, label: `bash ${idx}` };
+    const next: TerminalTab = { id: `wasm-${idx}`, label: `wasm-sh ${idx}` };
     setTabs((prev) => [...prev, next]);
     setActiveTabId(next.id);
   };
@@ -902,7 +656,7 @@ export function WorkspaceTerminalDrawer({
 
   return (
     <section
-      aria-label="Workspace Mini-Linux PTY Terminal"
+      aria-label="Client-Side WebAssembly Terminal"
       data-testid="workspace-terminal-drawer"
       className={`${
         open ? 'flex' : 'hidden'
@@ -918,7 +672,7 @@ export function WorkspaceTerminalDrawer({
         className="h-1 w-full shrink-0 cursor-row-resize bg-transparent transition-colors hover:bg-[#4F8BFF]/50"
       />
 
-      {/* Native-style Multi-Tab Mini-Linux PTY Titlebar */}
+      {/* Multi-Tab Client-Side WebAssembly Shell Titlebar */}
       <div className="flex h-8 shrink-0 items-center justify-between gap-2 border-b border-[#191E2A] bg-[#0D1017] px-2.5 text-[11px]">
         <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto">
           {tabs.map((tab) => {
@@ -961,36 +715,29 @@ export function WorkspaceTerminalDrawer({
               type="button"
               data-testid="terminal-new-tab"
               onClick={handleAddTab}
-              title="New Mini-Linux PTY tab"
+              title="New client-side Wasm shell tab"
               className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#7D8596] transition-colors hover:bg-[#171C28] hover:text-white"
             >
               <Plus className="h-3 w-3" />
             </button>
           )}
 
-          <span className="hidden truncate font-mono text-[10px] text-[#64748B] md:inline">
-            · {transportByTab[activeTabId] === 'http' ? 'HTTP Stream' : 'PTY'} ·{' '}
-            {linuxInfo ? `${linuxInfo.os} ${linuxInfo.arch}` : 'Linux'}
-            {linuxInfo?.nodeVersion ? ` · node ${linuxInfo.nodeVersion}` : ''}
-            {linuxInfo?.pythonVersion ? ` · py ${linuxInfo.pythonVersion}` : ''}
+          <span className="hidden items-center gap-1.5 truncate font-mono text-[10px] text-[#7D8596] md:inline-flex">
+            <span>·</span>
+            <Cpu className="h-2.5 w-2.5 text-[#60A5FA]" />
+            <span>QuickJS-Wasm + WASI</span>
+            <span>·</span>
+            <Database className="h-2.5 w-2.5 text-[#4ADE80]" />
+            <span>IndexedDB VFS · Local Browser Only</span>
           </span>
-          {linuxInfo?.internetEnabled && (
-            <span
-              title="Outbound internet enabled (npm, pip, curl, git)"
-              className="hidden items-center gap-1 font-mono text-[10px] text-[#4ADE80] lg:inline-flex"
-            >
-              <Globe className="h-2.5 w-2.5" />
-              <span>Net</span>
-            </span>
-          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => actionsByTabRef.current[activeTabId]?.reset()}
-            title="Restart bash session"
-            aria-label="Restart PTY session"
+            title="Reset shell session"
+            aria-label="Reset shell session"
             className="rounded p-1 text-[#7D8596] transition-colors hover:bg-[#171C28] hover:text-white"
           >
             <RotateCcw className="h-3 w-3" />
@@ -1029,19 +776,16 @@ export function WorkspaceTerminalDrawer({
         </div>
       </div>
 
-      {/* Live Interactive xterm.js PTY / HTTP Stream Viewport */}
+      {/* Live Interactive xterm.js Client-Side WebAssembly Viewport */}
       <div className="min-h-0 flex-1 overflow-hidden bg-[#080A0F]">
         {tabs.map((tab) => (
-          <PtyTabPane
+          <WasmTabPane
             key={tab.id}
             tabId={tab.id}
             active={tab.id === activeTabId}
             open={open}
             heightTrigger={heightTrigger}
             onWorkspaceMayHaveChanged={onWorkspaceMayHaveChanged}
-            onTransportChange={(id, mode) =>
-              setTransportByTab((prev) => (prev[id] === mode ? prev : { ...prev, [id]: mode }))
-            }
             onRegisterActions={registerTabActions}
           />
         ))}
