@@ -11,8 +11,8 @@ import {
   normalizeHuggingFaceUrl,
   parseUorlV9Model,
   UORL_V9_VERSION,
-} from './uorLutWasmEngine';
-import { Q15_ONE } from './uorLutLoader';
+} from './uorLutWasmEngine.ts';
+import { Q15_ONE } from './uorLutLoader.ts';
 
 function popcnt32Ref(x: number): number {
   x = x - ((x >>> 1) & 0x55555555);

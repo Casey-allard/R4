@@ -3,11 +3,11 @@ import test from 'node:test';
 import {
   createDeterministicUorlV9Package,
   UorlV9WasmRunner,
-} from './uorLutWasmEngine';
+} from './uorLutWasmEngine.ts';
 import {
   generateNativeUorlReply,
-  NativeUorlLoadedSession,
-} from './nativeUorlChat';
+  type NativeUorlLoadedSession,
+} from './nativeUorlChat.ts';
 
 test('generateNativeUorlReply streams real tokens and OTel trace from UORL v9 WASM SIMD128 binary', async () => {
   const pkg = createDeterministicUorlV9Package();
