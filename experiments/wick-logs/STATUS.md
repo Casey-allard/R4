@@ -63,7 +63,7 @@ The val slice is 4,284 held-out tokens. It is not committed because it is corpus
 
 - **Tokenizer: PASS.** Studio's BPE matches all 4,284 trainer ids, and the round trip is exact.
 - **Parity checksum: FAIL.** Studio computes `0x6d8d99e558598fa7`; the header and the trainer's GPU==CPU==disk parity both give `0xa1a7e4159a9e058b`.
-- **Greedy: FAIL in 5 of 5 cases.** In every case the first generated token matches; that step still runs in the User phase. Every later token, all in the Assistant phase, diverges. Studio then repeats id 223 (a space), and id 15 in the raw-prompt case. Ids for both sides are in `contract-report.txt`.
+- **Greedy: FAIL in 5 of 5 cases.** In every case the first generated token matches; that step still runs in the User phase. In the 4 chat-template cases every later token diverges. In the raw-prompt case the second token, the first in the Assistant phase, also matches, and the divergence starts at the third. Studio then repeats id 223 (a space), and id 15 in the raw-prompt case. Ids for both sides are in `contract-report.txt`.
 
 ## Not yet done
 
