@@ -1231,6 +1231,7 @@ export function detectUnfinishedMultiStepReply(params: {
 
 export type ChatModelTarget =
   | { kind: 'hopf-local' }
+  | { kind: 'native-uorl'; modelName: string; version: number }
   | { kind: 'converted-local' }
   | { kind: 'browser-endpoint'; model: string; endpointId?: string; baseUrl?: string };
 
@@ -1250,19 +1251,38 @@ export function buildAvailableChatModels(params: {
   readonly convertedLoaded: boolean;
   readonly convertedModelId: string | null;
   readonly convertedBackend: string | null;
+  readonly nativeUorlModel?: {
+    readonly filename: string;
+    readonly version: number;
+    readonly backend: string;
+  } | null;
   readonly endpointProfiles?: readonly EndpointProfile[];
   readonly endpointBaseUrl?: string;
   readonly endpointModels?: readonly string[];
 }): AvailableChatModelOption[] {
   const list: AvailableChatModelOption[] = [];
 
+  if (params.nativeUorlModel) {
+    list.push({
+      id: `native-uorl:${params.nativeUorlModel.filename}`,
+      label: params.nativeUorlModel.filename,
+      subtitle: `UORL v${params.nativeUorlModel.version} · ${params.nativeUorlModel.backend}`,
+      group: 'local',
+      target: {
+        kind: 'native-uorl',
+        modelName: params.nativeUorlModel.filename,
+        version: params.nativeUorlModel.version,
+      },
+    });
+  }
+
   if (params.convertedLoaded && params.convertedModelId) {
     const shortName = params.convertedModelId.split('/').pop() ?? params.convertedModelId;
     const backendLabel =
       params.convertedBackend === 'webgpu-popcnt'
-        ? 'Loaded · WebGPU'
+        ? 'Loaded · WebGPU (FP16/F32 · Tsallis-16)'
         : params.convertedBackend === 'wasm-popcnt-4x'
-          ? 'Loaded · WASM'
+          ? 'Loaded · WASM (Tsallis-16)'
           : 'Loaded · Browser';
     list.push({
       id: `converted:${params.convertedModelId}`,
@@ -1276,7 +1296,7 @@ export function buildAvailableChatModels(params: {
   list.push({
     id: 'local:hopf',
     label: '4D Hopf Local',
-    subtitle: 'Built-in · Browser',
+    subtitle: 'Workspace Agent · D11 Routing Kernel',
     group: 'local',
     target: { kind: 'hopf-local' },
   });

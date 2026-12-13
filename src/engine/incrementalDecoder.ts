@@ -297,11 +297,8 @@ export function tiledTsallis256AttentionRef(params: {
       let w = 0;
       if (useSparsemax) {
         if (d > -16.0) {
-          let u = Math.min(1.0, Math.max(0.0, 1.0 + d * 0.00390625));
-          u = u * u;
-          u = u * u;
-          u = u * u;
-          u = u * u;
+          // Exact Tsallis-16: u = clamp(1 + d / 16, 0, 1), w = u^16
+          let u = Math.min(1.0, Math.max(0.0, 1.0 + d * 0.0625));
           u = u * u;
           u = u * u;
           u = u * u;

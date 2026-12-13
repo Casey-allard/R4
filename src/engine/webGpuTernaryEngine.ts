@@ -742,11 +742,8 @@ fn main(
       let d = dot * cfg.attnScale - maxScore;
       if (step.useSparsemax != 0u) {
         if (d > -16.0) {
-          var u = clamp(1.0 + d * 0.00390625, 0.0, 1.0);
-          u = u * u;
-          u = u * u;
-          u = u * u;
-          u = u * u;
+          // Exact Tsallis-16: u = clamp(1 + d / 16, 0, 1), w = u^16 (matches qat_gemma4_uor_r4.py)
+          var u = clamp(1.0 + d * 0.0625, 0.0, 1.0);
           u = u * u;
           u = u * u;
           u = u * u;
@@ -1810,11 +1807,8 @@ fn main(
       let d = dot * cfg.attnScale - maxScore;
       if (step.useSparsemax != 0u) {
         if (d > -16.0) {
-          var u = clamp(1.0 + d * 0.00390625, 0.0, 1.0);
-          u = u * u;
-          u = u * u;
-          u = u * u;
-          u = u * u;
+          // Exact Tsallis-16: u = clamp(1 + d / 16, 0, 1), w = u^16 (matches qat_gemma4_uor_r4.py)
+          var u = clamp(1.0 + d * 0.0625, 0.0, 1.0);
           u = u * u;
           u = u * u;
           u = u * u;

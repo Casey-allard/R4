@@ -15,8 +15,13 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
-echo "=== [1/4] Rust Workspace Tests (v2-v8 compat + UORL v9 invariants) ==="
-cargo test --workspace
+echo "=== [1/4] Rust Tests (v2-v8 compat + UORL v9 invariants) ==="
+if command -v nvcc >/dev/null 2>&1; then
+  cargo test --workspace
+else
+  echo "  (nvcc not found on host — running CPU crate tests only: uor-r4-core, uor-r4-cpu-serve)"
+  cargo test -p uor-r4-core -p uor-r4-cpu-serve
+fi
 
 echo "=== [2/4] UORL v9 Mathematical Gate Proof (Gradcheck + Pure-Neural Recall + 32-QA Lie Growth) ==="
 g++ -O3 -std=c++17 verify_v9_math.cpp -o /tmp/uor_verify_v9_math

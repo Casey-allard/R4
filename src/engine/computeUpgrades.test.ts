@@ -139,8 +139,8 @@ test('tiledTsallis256AttentionRef matches full-buffer Tsallis-256 attention beyo
   for (let t = 0; t < seqLen; t++) {
     const d = scores[t] - maxScore;
     if (d > -16) {
-      let u = Math.min(1, Math.max(0, 1 + d / 256));
-      for (let p = 0; p < 8; p++) u *= u;
+      let u = Math.min(1, Math.max(0, 1 + d / 16));
+      for (let p = 0; p < 4; p++) u *= u;
       weights[t] = u;
       sumW += u;
     }

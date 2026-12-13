@@ -718,18 +718,14 @@ export function epanechnikovSparsemaxAttention(
       outWeights[i] = 0;
       continue;
     }
-    let u = 1 + d * 0.00390625;
+    let u = 1 + d * 0.0625;
     if (u <= 0) {
       outWeights[i] = 0;
       continue;
     }
     if (u > 1) u = 1;
 
-    // 8 algebraic squarings: u -> u^2 -> u^4 -> u^8 -> u^16 -> u^32 -> u^64 -> u^128 -> u^256
-    u *= u;
-    u *= u;
-    u *= u;
-    u *= u;
+    // Exact Tsallis-16: 4 algebraic squarings (u -> u^2 -> u^4 -> u^8 -> u^16, matches qat_gemma4_uor_r4.py)
     u *= u;
     u *= u;
     u *= u;

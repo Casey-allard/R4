@@ -50,6 +50,10 @@ import {
   ConvertedModelStatus,
   GLOBAL_CONVERTED_MODEL_CLIENT,
 } from './engine/convertedModelClient';
+import {
+  generateNativeUorlReply,
+  NativeUorlLoadedSession,
+} from './engine/nativeUorlChat';
 import { ConversionProgressEvent } from './engine/safetensorsConverter';
 import { TernaryPlaneMode } from './engine/ternaryBitPlaneKernel';
 import { ChatTurnMessage } from './engine/bpeTokenizer';
@@ -425,6 +429,9 @@ export default function App() {
   const [convertedStatus, setConvertedStatus] = useState<ConvertedModelStatus>(() =>
     GLOBAL_CONVERTED_MODEL_CLIENT.getStatus()
   );
+  const [activeNativeUorl, setActiveNativeUorl] = useState<NativeUorlLoadedSession | null>(null);
+  const nativeUorlAbortRef = useRef<AbortController | null>(null);
+  const [storageQuotaWarning, setStorageQuotaWarning] = useState<string | null>(null);
   const [convertProgress, setConvertProgress] = useState<ConversionProgressEvent | null>(null);
   const [isConvertingModel, setIsConvertingModel] = useState<boolean>(false);
   const [convertError, setConvertError] = useState<string | null>(null);
@@ -712,10 +719,20 @@ export default function App() {
 
   const recordTraceToServer = useCallback((trace: OtelUorTrace | undefined) => {
     if (!trace) return;
+    const redactedTrace: OtelUorTrace = {
+      ...trace,
+      promptSummary: '[redacted]',
+      provenance: trace.provenance
+        ? { ...trace.provenance, promptText: '[redacted]' }
+        : undefined,
+    };
     fetch('/api/v1/traces', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trace }),
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'uor-r4-studio',
+      },
+      body: JSON.stringify({ trace: redactedTrace }),
     }).catch(() => {});
   }, []);
 
@@ -1038,8 +1055,12 @@ export default function App() {
       try {
         window.localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(updated.slice(0, 16)));
         window.localStorage.setItem(STORAGE_MESSAGES_KEY, JSON.stringify(compact));
-      } catch {
-        // Ignore storage quota errors
+      } catch (err) {
+        const msg =
+          err instanceof Error && err.name === 'QuotaExceededError'
+            ? 'Browser localStorage quota reached — older conversation history could not be saved locally. Export or delete old sessions to free space.'
+            : 'Unable to persist conversation history to localStorage in this browser context.';
+        setStorageQuotaWarning(msg);
       }
       return updated.slice(0, 16);
     });
@@ -1048,8 +1069,12 @@ export default function App() {
   useEffect(() => {
     try {
       window.localStorage.setItem(STORAGE_ARTIFACTS_KEY, JSON.stringify(artifacts.slice(0, 20)));
-    } catch {
-      // Ignore
+    } catch (err) {
+      if (err instanceof Error && err.name === 'QuotaExceededError') {
+        setStorageQuotaWarning(
+          'Browser localStorage quota reached — recent artifacts could not be saved locally. Clear old artifacts to free space.'
+        );
+      }
     }
   }, [artifacts]);
 
@@ -1089,11 +1114,31 @@ export default function App() {
 
   const activeModelLabel = useMemo(() => {
     if (harnessTarget.kind === 'browser-endpoint') return harnessTarget.model;
+    if (harnessTarget.kind === 'native-uorl') {
+      return activeNativeUorl?.filename ?? harnessTarget.modelName;
+    }
     if (harnessTarget.kind === 'converted-local' && convertedStatus.loaded && convertedStatus.config) {
       return convertedStatus.config.modelId.split('/').pop() ?? convertedStatus.config.modelId;
     }
     return '4D Hopf Local';
-  }, [harnessTarget, convertedStatus]);
+  }, [harnessTarget, convertedStatus, activeNativeUorl]);
+
+  const handleNativeUorlLoaded = useCallback(
+    (session: NativeUorlLoadedSession, openInChat?: boolean) => {
+      setActiveNativeUorl(session);
+      if (openInChat) {
+        setHarnessTarget({
+          kind: 'native-uorl',
+          modelName: session.filename,
+          version: session.version,
+        });
+        setSettingsOpen(false);
+        setCenterView('agent');
+        setMobilePane('main');
+      }
+    },
+    []
+  );
 
   const syncFileToLinuxWorkspace = useCallback((path: string, content: string) => {
     try {
@@ -1133,7 +1178,10 @@ export default function App() {
         const resp = await fetch('/api/net/github-clone', {
           method: 'POST',
           credentials: 'include',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'uor-r4-studio',
+          },
           body: JSON.stringify({ repo, maxFiles: 20 }),
         });
         const data = (await resp.json()) as {
@@ -1900,6 +1948,10 @@ export default function App() {
 
   const handleStopGenerating = useCallback(() => {
     GLOBAL_CONVERTED_MODEL_CLIENT.abort();
+    if (nativeUorlAbortRef.current) {
+      nativeUorlAbortRef.current.abort();
+      nativeUorlAbortRef.current = null;
+    }
     if (approvalResolverRef.current) {
       const resolve = approvalResolverRef.current;
       approvalResolverRef.current = null;
@@ -2453,7 +2505,10 @@ export default function App() {
           const query = String(call.arguments.query ?? '').trim();
           const res = await fetch('/api/net/search', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'uor-r4-studio',
+            },
             body: JSON.stringify({ query }),
           });
           if (!res.ok) throw new Error(`Search HTTP ${res.status}`);
@@ -2483,7 +2538,10 @@ export default function App() {
           const repo = String(call.arguments.repo ?? '').trim();
           const res = await fetch('/api/net/github', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'uor-r4-studio',
+            },
             body: JSON.stringify({ repo }),
           });
           if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
@@ -2514,7 +2572,10 @@ export default function App() {
           const maxFiles = Number(call.arguments.maxFiles ?? 12) || 12;
           const res = await fetch('/api/net/github-clone', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'uor-r4-studio',
+            },
             body: JSON.stringify({ repo, maxFiles }),
           });
           if (!res.ok) throw new Error(`Clone HTTP ${res.status}`);
@@ -2568,7 +2629,10 @@ export default function App() {
           const res = await fetch('/api/net/github-clone', {
             method: 'POST',
             credentials: 'include',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'uor-r4-studio',
+            },
             body: JSON.stringify({ repo, maxFiles: 20 }),
           });
           const data = (await res.json()) as {
@@ -2737,6 +2801,7 @@ export default function App() {
       const userMsgId = `u-${Date.now()}`;
       const assistantMsgId = `a-${Date.now() + 1}`;
       const isBrowserEndpoint = harnessTarget.kind === 'browser-endpoint';
+      const isNativeUorl = harnessTarget.kind === 'native-uorl';
       const useConverted =
         harnessTarget.kind === 'converted-local' &&
         Boolean(convertedStatus.loaded && convertedStatus.config);
@@ -2760,9 +2825,11 @@ export default function App() {
         mode: effectiveMode,
         engineLabel: isBrowserEndpoint
           ? harnessTarget.model
-          : useConverted
-            ? 'converted-uor-r4'
-            : '4d-hopf-local',
+          : isNativeUorl
+            ? `uorl-v${activeNativeUorl?.version ?? harnessTarget.version}`
+            : useConverted
+              ? 'converted-uor-r4'
+              : '4d-hopf-local',
         thoughtText: '',
         liveTokens: [],
         toolCalls: [],
@@ -2804,6 +2871,79 @@ export default function App() {
       }
 
       const attached = files.filter((f) => attachedPaths.includes(f.path));
+
+      // Path 0a: Native UOR-R4 `.uor-lut` (v2–v9) browser binary execution (real tokens + measured tok/s)
+      if (isNativeUorl) {
+        const abortController = new AbortController();
+        nativeUorlAbortRef.current = abortController;
+        try {
+          if (!activeNativeUorl) {
+            throw new Error(
+              'No native `.uor-lut` model is currently loaded. Open Settings → Models to load or boot a `.uor-lut` binary.'
+            );
+          }
+          setActiveStreamPhase('streaming');
+          let streamedText = '';
+          const maxTokensNum =
+            maxOutputTokens === 'auto'
+              ? 128
+              : Math.min(256, Math.max(16, Number(maxOutputTokens) || 64));
+          const nativeResult = await generateNativeUorlReply(activeNativeUorl, text, {
+            maxNewTokens: maxTokensNum,
+            signal: abortController.signal,
+            onToken: (piece, stats) => {
+              streamedText += piece;
+              updateAssistant((msg) => ({
+                ...msg,
+                content: streamedText,
+                streamPhase: 'streaming',
+                streamStats: {
+                  elapsedMs: Math.max(1, Math.round(stats.elapsedMs)),
+                  streamedTokens: stats.tokensGenerated,
+                  streamTokPerSec: stats.tokensPerSec,
+                  d11IngestTokPerSec: stats.tokensPerSec,
+                  d11ComputeUs: Math.round(stats.elapsedMs * 1000),
+                  modelName: activeNativeUorl.filename,
+                },
+              }));
+            },
+          });
+
+          recordFullTurnTrace(nativeResult.trace);
+          recordTraceToServer(nativeResult.trace);
+          updateAssistant((msg) => ({
+            ...msg,
+            content: nativeResult.text,
+            engineLabel: nativeResult.backendLabel,
+            isStreaming: false,
+            streamPhase: 'done',
+            streamStats: {
+              elapsedMs: Math.max(1, Math.round(nativeResult.elapsedMs)),
+              streamedTokens: nativeResult.completionTokens,
+              streamTokPerSec: nativeResult.tokensPerSec,
+              d11IngestTokPerSec: nativeResult.tokensPerSec,
+              d11ComputeUs: Math.round(nativeResult.elapsedMs * 1000),
+              modelName: activeNativeUorl.filename,
+            },
+          }));
+          setPulseCounter((c) => c + 1);
+          setActiveStreamPhase('done');
+        } catch (err: unknown) {
+          const message = err instanceof Error ? err.message : 'Native UORL inference error.';
+          updateAssistant((msg) => ({
+            ...msg,
+            content: message,
+            isError: true,
+            isStreaming: false,
+            streamPhase: 'done',
+          }));
+          setActiveStreamPhase('done');
+        } finally {
+          nativeUorlAbortRef.current = null;
+          setIsGenerating(false);
+        }
+        return;
+      }
 
       // Path 0: Direct browser fetch to user's saved keyless OpenAI-compatible endpoint WITH full multi-round non-Google tool calling
       if (isBrowserEndpoint) {
@@ -4158,7 +4298,10 @@ export default function App() {
               try {
                 const res = await fetch('/api/net/search', {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'uor-r4-studio',
+                  },
                   body: JSON.stringify({ query }),
                 });
                 if (res.ok) {
@@ -4177,7 +4320,10 @@ export default function App() {
               try {
                 const res = await fetch('/api/net/github', {
                   method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'uor-r4-studio',
+                  },
                   body: JSON.stringify({ repo: repoSpec }),
                 });
                 if (res.ok) {
@@ -4206,7 +4352,7 @@ export default function App() {
               if (act.action === 'run_d11_benchmark') {
                 const bench = GLOBAL_UOR_RUNTIME.runThroughputBenchmark(act.steps ?? 25000);
                 setBenchmarkResult(bench);
-                return `Measured **${bench.tokensPerSec.toLocaleString()} tok/s** (${bench.latencyUsPerToken} µs/tok · 0 floats · 0 MatMul · 0 Softmax).`;
+                return `Measured **${bench.tokensPerSec.toLocaleString()} tok/s** (${bench.latencyUsPerToken} µs/tok · D11 integer routing kernel).`;
               }
               return `Completed ${act.action}`;
             },
@@ -4399,6 +4545,7 @@ export default function App() {
       activeFile,
       activeMcpTools,
       activeModelLabel,
+      activeNativeUorl,
       activeSkillsContext,
       allowOnlineTools,
       attachedPaths,
@@ -4421,6 +4568,7 @@ export default function App() {
       messages,
       preserve4DFiber,
       projectRulesContext,
+      recordFullTurnTrace,
       recordTraceToServer,
       syncFileToLinuxWorkspace,
       thinkingBudget,
@@ -4644,6 +4792,17 @@ export default function App() {
       onAbortConvert={handleAbortConvert}
       harnessTarget={harnessTarget}
       onChangeHarnessTarget={setHarnessTarget}
+      nativeUorlModel={
+        activeNativeUorl
+          ? {
+              filename: activeNativeUorl.filename,
+              version: activeNativeUorl.version,
+              backend: activeNativeUorl.wasmSimdEnabled
+                ? 'WASM SIMD128'
+                : `UORL v${activeNativeUorl.version}`,
+            }
+          : null
+      }
       endpointProfiles={endpointProfiles}
       pendingApproval={pendingApproval}
       onResolveApproval={handleResolveApproval}
@@ -4839,6 +4998,23 @@ export default function App() {
           </button>
         </div>
       </header>
+
+      {storageQuotaWarning && (
+        <div
+          role="alert"
+          data-testid="storage-quota-warning"
+          className="relative z-20 flex items-center justify-between gap-3 border-b border-[#5C3C12] bg-[#1E160B] px-4 py-1.5 text-xs text-[#FCD34D]"
+        >
+          <span>{storageQuotaWarning}</span>
+          <button
+            type="button"
+            onClick={() => setStorageQuotaWarning(null)}
+            className="shrink-0 rounded border border-[#5C3C12] px-2 py-0.5 text-[11px] text-[#FDE68A] hover:bg-[#2C1F0E]"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Main Antigravity Workspace Shell */}
       <main className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
@@ -5177,6 +5353,8 @@ export default function App() {
         benchmarkResult={benchmarkResult}
         radialReport={radialReport}
         onRunBenchmark={handleRunBenchmark}
+        activeNativeUorl={activeNativeUorl}
+        onNativeUorlLoaded={handleNativeUorlLoaded}
         endpointProfiles={endpointProfiles}
         onAddEndpointProfile={handleAddEndpointProfile}
         onRemoveEndpointProfile={handleRemoveEndpointProfile}

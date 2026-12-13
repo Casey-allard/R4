@@ -47,6 +47,7 @@ import {
   isUorlV9Buffer,
   parseUorlV9Model,
 } from '../engine/uorLutWasmEngine';
+import { NativeUorlLoadedSession } from '../engine/nativeUorlChat';
 
 import {
   DEFAULT_GENERATION_SETTINGS,
@@ -90,6 +91,8 @@ interface ModelsViewProps {
   benchmarkResult: D11BenchmarkResult | null;
   radialReport: RadialComparisonReport;
   onRunBenchmark: (tokenCount: number) => void;
+  activeNativeUorl?: NativeUorlLoadedSession | null;
+  onNativeUorlLoaded?: (session: NativeUorlLoadedSession, openInChat?: boolean) => void;
 }
 
 export function ModelsView({
@@ -118,6 +121,8 @@ export function ModelsView({
   benchmarkResult,
   radialReport,
   onRunBenchmark,
+  activeNativeUorl,
+  onNativeUorlLoaded,
 }: ModelsViewProps) {
   const [numPlanes, setNumPlanes] = useState<TernaryPlaneMode>(3);
   const [isDragging, setIsDragging] = useState(false);
@@ -169,6 +174,10 @@ export function ModelsView({
     }
   };
 
+  const [latestNativeSession, setLatestNativeSession] = useState<NativeUorlLoadedSession | null>(
+    activeNativeUorl ?? null
+  );
+
   const loadUorlBytes = (buf: ArrayBuffer | Uint8Array, sourceLabel: string) => {
     setUorlError(null);
     setUorlGenResult(null);
@@ -181,14 +190,30 @@ export function ModelsView({
       setUorlV9SourceLabel(sourceLabel);
       setUorlModel(null);
       setUorlReport(null);
+      let parsedTok: SimpleHfBpeTokenizer | null = null;
       if (v9.embeddedTokenizerJson) {
         try {
-          setUorlTokenizer(parseHfTokenizerJson(v9.embeddedTokenizerJson, v9.header.vocabSize));
+          parsedTok = parseHfTokenizerJson(v9.embeddedTokenizerJson, v9.header.vocabSize);
+          setUorlTokenizer(parsedTok);
           setUorlTokenizerName('embedded inside .uor-lut v9');
         } catch {
-          // Keep optional if minimal demo tokenizer
+          parsedTok = null;
         }
       }
+      const session: NativeUorlLoadedSession = {
+        id: `uorl-v9:${sourceLabel}`,
+        filename: sourceLabel,
+        version: v9.header.version,
+        fileBytes: v9.fileBytes,
+        archSummary: `Nested S³ Hopf (L≤${v9.header.maxL}) · Cl+(0,6) · Kuramoto · Sparsemax`,
+        zeroSoftmax: true,
+        wasmSimdEnabled: runner.wasm.simdEnabled,
+        tokenizer: parsedTok,
+        v9Model: v9,
+        v9Runner: runner,
+      };
+      setLatestNativeSession(session);
+      onNativeUorlLoaded?.(session, false);
       return;
     }
     const model = parseUorlV2Model(buf);
@@ -198,6 +223,19 @@ export function ModelsView({
     setUorlV9SourceLabel(null);
     setUorlModel(model);
     setUorlReport(report);
+    const session: NativeUorlLoadedSession = {
+      id: `uorl-v${model.header.version}:${sourceLabel}`,
+      filename: sourceLabel,
+      version: model.header.version,
+      fileBytes: buf.byteLength,
+      archSummary: `${report.tierLabel} · ${model.header.numBlocks} blocks · ${model.header.numExperts} H4 experts`,
+      zeroSoftmax: true,
+      wasmSimdEnabled: false,
+      tokenizer: uorlTokenizer,
+      v2Model: model,
+    };
+    setLatestNativeSession(session);
+    onNativeUorlLoaded?.(session, false);
   };
 
   const handleUorLutFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -1026,14 +1064,14 @@ export function ModelsView({
                 className="flex items-center gap-1.5 rounded-md border border-[#2B354A] bg-[#161B26] px-3.5 py-1.5 text-xs font-medium text-[#E2E6EE] transition-colors hover:border-[#4F8BFF] hover:text-white whitespace-nowrap"
               >
                 <Play className="h-3.5 w-3.5 text-[#7AA8FF]" />
-                <span>Run 25K Speed Check</span>
+                <span>Run D11 Kernel Benchmark</span>
               </button>
             </div>
           </div>
 
           <div className="grid grid-cols-1 divide-y divide-[#1E222C] rounded-lg border border-[#222632] bg-[#12151C] sm:grid-cols-3 sm:divide-x sm:divide-y-0">
             <div className="px-4 py-3.5">
-              <div className="text-xs text-[#8B92A0]">D11 Draft Kernel</div>
+              <div className="text-xs text-[#8B92A0]">D11 Routing Kernel (Measured)</div>
               <div
                 data-testid="benchmark-tok-per-sec"
                 className="mt-1 font-mono text-lg font-semibold tabular-nums text-white"
@@ -1041,7 +1079,7 @@ export function ModelsView({
                 {benchmarkResult ? `${benchmarkResult.tokensPerSec.toLocaleString()} tok/s` : '—'}
               </div>
               <div className="mt-0.5 font-mono text-[11px] tabular-nums text-[#7A8499]">
-                {benchmarkResult ? `${benchmarkResult.latencyUsPerToken} µs/tok` : 'Run check to measure'}
+                {benchmarkResult ? `${benchmarkResult.latencyUsPerToken} µs/tok (draft routing only)` : 'Run benchmark to measure'}
               </div>
             </div>
 
@@ -1056,12 +1094,26 @@ export function ModelsView({
             </div>
 
             <div className="px-4 py-3.5">
-              <div className="text-xs text-[#8B92A0]">UOR-R4 Arithmetic</div>
-              <div className="mt-1 font-mono text-lg font-semibold tabular-nums text-[#7AA8FF]">
-                0 / 0 / 0
+              <div className="text-xs text-[#8B92A0]">Active Runtime Precision</div>
+              <div className="mt-1 font-mono text-sm font-semibold text-[#7AA8FF]">
+                {status.loaded
+                  ? status.backend === 'webgpu-popcnt'
+                    ? 'WebGPU FP16/F32 + Ternary'
+                    : 'WASM + Ternary'
+                  : latestNativeSession
+                    ? `UORL v${latestNativeSession.version} Bit-Plane`
+                    : 'D11 Integer Draft'}
               </div>
               <div className="mt-0.5 font-mono text-[11px] text-[#7A8499]">
-                0 floats · 0 MatMul · 0 Softmax
+                {status.loaded
+                  ? useSparsemax
+                    ? 'Tsallis-16 (0 Softmax · FP activations)'
+                    : 'Softmax A/B (FP activations)'
+                  : latestNativeSession
+                    ? latestNativeSession.wasmSimdEnabled
+                      ? 'WASM SIMD128 · 0 Softmax · 0 exp()'
+                      : 'Integer Bit-Plane · 0 Softmax'
+                    : '0 floats in D11 routing kernel'}
               </div>
             </div>
           </div>
@@ -1194,6 +1246,21 @@ export function ModelsView({
                 <div className="mt-1 font-mono text-[11px] text-[#8B92A0]">
                   Nested S³ (Micro→Meso→Macro, L≤{uorlV9Model.header.maxL}) · Cl+(0,6)=f{uorlV9Bench.lastCl06Frame} · Kuramoto lock=0x{uorlV9Bench.lastKuramotoLockBits.toString(16)} · Sparsemax support k={uorlV9Bench.lastSparsemaxSupport}/{uorlV9Model.header.windowSlots} · Embedded Tokenizer: {uorlV9Model.embeddedTokenizerJson ? 'YES' : 'NO'}
                 </div>
+                {latestNativeSession && onNativeUorlLoaded && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#1D2434] pt-2.5">
+                    <span className="text-[11px] text-[#9BA3B4]">
+                      Registered in Studio Chat switcher as a live local `.uor-lut` lane.
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="use-native-uorl-in-chat"
+                      onClick={() => onNativeUorlLoaded(latestNativeSession, true)}
+                      className="rounded-md bg-[#4F8BFF] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] whitespace-nowrap"
+                    >
+                      Use in Live Chat →
+                    </button>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1230,6 +1297,26 @@ export function ModelsView({
                 <div className="mt-0.5 font-mono text-[11px] text-[#64748B]">
                   {uorlReport.header.numBlocks} blocks · d={uorlReport.header.dModel} · inter={uorlReport.header.expertInter} · {uorlReport.header.numExperts} H4 experts (top-{uorlReport.header.topK}) · vocab={uorlReport.header.vocabSize}
                 </div>
+                {latestNativeSession && onNativeUorlLoaded && (
+                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#1D2434] pt-2.5">
+                    <span className="text-[11px] text-[#9BA3B4]">
+                      Ready for live Studio Chat (UORL v{uorlReport.header.version} bit-exact).
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="use-native-uorl-in-chat"
+                      onClick={() =>
+                        onNativeUorlLoaded(
+                          { ...latestNativeSession, tokenizer: uorlTokenizer ?? latestNativeSession.tokenizer },
+                          true
+                        )
+                      }
+                      className="rounded-md bg-[#4F8BFF] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] whitespace-nowrap"
+                    >
+                      Use in Live Chat →
+                    </button>
+                  </div>
+                )}
 
                 {uorlModel && (
                   <div className="mt-3 border-t border-[#1D2434] pt-3">

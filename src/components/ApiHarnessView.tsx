@@ -93,7 +93,9 @@ export function ApiHarnessView({
   const hostedModel = loadedModelId || health?.loadedModel || 'uor-r4-hopf-local';
 
   const fetchHealth = () => {
-    fetch('/api/v1/health')
+    fetch('/api/v1/health', {
+      headers: { 'X-Requested-With': 'uor-r4-studio' },
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: HarnessHealth | null) => {
         if (data) setHealth(data);
@@ -123,6 +125,7 @@ export function ApiHarnessView({
   const snippets: Record<'curl' | 'typescript' | 'python', string> = {
     curl: `curl -X POST "${baseUrl}/chat/completions" \\
   -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer $STUDIO_API_KEY" \\
   -d '{
     "model": "${hostedModel}",
     "messages": [
@@ -133,7 +136,7 @@ export function ApiHarnessView({
 
 const client = new OpenAI({
   baseURL: '${baseUrl}',
-  apiKey: 'not-required',
+  apiKey: process.env.STUDIO_API_KEY,
 });
 
 const response = await client.chat.completions.create({
@@ -141,16 +144,17 @@ const response = await client.chat.completions.create({
   messages: [{ role: 'user', content: 'Inspect the Hopf radial shell invariants.' }],
 });
 console.log(response.choices[0].message.content);`,
-    python: `from openai import OpenAI
+    python: `import os
+from openai import OpenAI
 
 client = OpenAI(
     base_url="${baseUrl}",
-    api_key="not-required",
+    api_key=os.environ["STUDIO_API_KEY"],
 )
 
 resp = client.chat.completions.create(
     model="${hostedModel}",
-    messages=[{"role": "user", "content": "Explain UOR-R4 Tsallis-16 attention."}],
+    messages=[{"role": "user", "content": "Explain UOR-R4 Sparsemax attention."}],
 )
 print(resp.choices[0].message.content)`,
   };
@@ -164,7 +168,10 @@ print(resp.choices[0].message.content)`,
     try {
       const res = await fetch('/api/v1/chat/completions', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'uor-r4-studio',
+        },
         body: JSON.stringify({
           model: hostedModel,
           stream: streamTest,
@@ -214,7 +221,7 @@ print(resp.choices[0].message.content)`,
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-white">API Harness</h1>
             <p className="mt-1 text-sm text-[#8B92A0]">
-              Free, zero-auth OpenAI-compatible gateway automatically hosting your loaded UOR-R4 model, plus saved local browser endpoints.
+              Authenticated OpenAI-compatible gateway (requires <span className="font-mono text-[#C5CBD6]">STUDIO_API_KEY</span> for external callers; prompts are never logged publicly), plus saved local browser endpoints.
             </p>
           </div>
           <button
@@ -239,7 +246,7 @@ print(resp.choices[0].message.content)`,
               {hostedModel}
             </div>
             <div className="mt-0.5 text-[11px] text-[#6D7483]">
-              Free · OpenAI v1 · no auth required
+              OpenAI v1 · Auth required · Prompts redacted
             </div>
           </div>
           <div className="px-4 py-3.5">

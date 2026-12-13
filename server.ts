@@ -10,6 +10,9 @@ import { promisify } from 'node:util';
 import { INITIAL_WORKSPACE_FILES } from './src/data/workspaceSeed.ts';
 import { UorR4D11Runtime } from './src/engine/d11Runtime.ts';
 import { SovereignUorR4Engine } from './src/engine/sovereignModel.ts';
+import { createDeterministicUorlV9Package, UorlV9WasmRunner } from './src/engine/uorLutWasmEngine.ts';
+import { generateNativeUorlReply, type NativeUorlLoadedSession } from './src/engine/nativeUorlChat.ts';
+import { parseHfTokenizerJson, type SimpleHfBpeTokenizer } from './src/engine/uorLutLoader.ts';
 import type { OtelUorTrace } from './src/engine/telemetry.ts';
 import {
   buildResponsesApiPayload,
@@ -277,12 +280,130 @@ async function startServer() {
   // Server-side git pull/status/push subprocess routes are removed;
   // repositories are imported statelessly via /api/net/github-clone into browser IndexedDB VFS.
 
-  // --- UOR-R4 API Harness Runtime & Trace Ring Buffer ---
+  // --- Server-Side Access Control (Closes public prompt log & open proxy routes) ---
+  function timingSafeMatchesSecret(candidate: string, expected: string): boolean {
+    const a = crypto.createHash('sha256').update(candidate, 'utf8').digest();
+    const b = crypto.createHash('sha256').update(expected, 'utf8').digest();
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  function extractOriginFromRequest(req: express.Request): string | undefined {
+    if (typeof req.headers.origin === 'string' && req.headers.origin.trim()) {
+      return req.headers.origin.trim();
+    }
+    if (typeof req.headers.referer === 'string' && req.headers.referer.trim()) {
+      try {
+        return new URL(req.headers.referer).origin;
+      } catch {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  function isAuthorizedStudioRequest(req: express.Request): boolean {
+    const configuredKey = (process.env['STUDIO_API_KEY'] || '').trim();
+    const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
+    if (configuredKey && authHeader.toLowerCase().startsWith('bearer ')) {
+      const token = authHeader.slice(7).trim();
+      if (token && timingSafeMatchesSecret(token, configuredKey)) {
+        return true;
+      }
+    }
+    // Same-origin Studio UI browser calls carry explicit custom header + verified Origin/Referer matching Host
+    const studioHeader = req.headers['x-requested-with'];
+    if (studioHeader === 'uor-r4-studio') {
+      const origin = extractOriginFromRequest(req);
+      if (isAllowedRequestOrigin(origin, req.headers.host, req.headers['x-forwarded-host'])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function requireStudioAccess(req: express.Request, res: express.Response, next: express.NextFunction): void {
+    if (!isAuthorizedStudioRequest(req)) {
+      res.status(401).json({
+        error: {
+          message:
+            'Authentication required. Set STUDIO_API_KEY in Settings > Secrets and pass Authorization: Bearer <STUDIO_API_KEY>, or call from the same-origin Studio UI.',
+          type: 'authentication_error',
+        },
+      });
+      return;
+    }
+    next();
+  }
+
+  // --- UOR-R4 API Harness Runtime & Redacted Trace Ring Buffer (NEVER logs raw user prompts) ---
   const serverStartedAt = Date.now();
   const harnessRuntime = new UorR4D11Runtime();
   const harnessModel = new SovereignUorR4Engine(harnessRuntime);
+
+  // Boot native UORL v9 WASM SIMD128 reference package so /api/v1/chat/completions can serve real .uor-lut inference
+  let nativeV9Session: NativeUorlLoadedSession | null = null;
+  try {
+    const pkg = createDeterministicUorlV9Package();
+    const runner = new UorlV9WasmRunner(pkg.model);
+    let tokenizer: SimpleHfBpeTokenizer | null = null;
+    if (pkg.model.embeddedTokenizerJson) {
+      try {
+        tokenizer = parseHfTokenizerJson(pkg.model.embeddedTokenizerJson, pkg.model.header.vocabSize);
+      } catch {
+        tokenizer = null;
+      }
+    }
+    nativeV9Session = {
+      id: 'uor-r4-uorl-v9',
+      filename: 'uor-r4-v9-simd128-ref.uor-lut',
+      version: pkg.model.header.version,
+      fileBytes: pkg.bytes.byteLength,
+      archSummary: 'Nested S^3 Hopf + Cl+(0,6) + Kuramoto + Exact Sparsemax (WASM SIMD128)',
+      zeroSoftmax: true,
+      wasmSimdEnabled: runner.wasm.simdEnabled,
+      tokenizer,
+      v9Model: pkg.model,
+      v9Runner: runner,
+    };
+  } catch {
+    nativeV9Session = null;
+  }
+
   const MAX_SERVER_TRACES = 100;
   const serverTraces: Array<OtelUorTrace & { source: 'api' | 'studio'; model: string; createdAt: number }> = [];
+
+  function sanitizeTraceForServer(trace: OtelUorTrace): OtelUorTrace {
+    const traceId = String(trace.traceId || 'trace-unknown').slice(0, 80);
+    return {
+      traceId,
+      createdAtIso: typeof trace.createdAtIso === 'string' ? trace.createdAtIso : new Date().toISOString(),
+      promptSummary: '[redacted]',
+      rootUorAddress: String(trace.rootUorAddress || 'uor://r4/redacted').slice(0, 120),
+      rootKappa: String(trace.rootKappa || '0x0000').slice(0, 40),
+      totalDurationUs: Number(trace.totalDurationUs) || 0,
+      floatOps: 0,
+      matmulOps: 0,
+      softmaxOps: 0,
+      modelId: trace.modelId ? String(trace.modelId).slice(0, 80) : undefined,
+      backend: trace.backend ? String(trace.backend).slice(0, 80) : undefined,
+      spans: Array.isArray(trace.spans)
+        ? trace.spans.slice(0, 16).map((s) => ({
+            traceId,
+            spanId: String(s.spanId || 'span').slice(0, 80),
+            parentSpanId: s.parentSpanId ? String(s.parentSpanId).slice(0, 80) : null,
+            name: String(s.name || 'span').slice(0, 80),
+            stage: s.stage || 'root',
+            uorAddress: String(s.uorAddress || 'uor://r4/redacted').slice(0, 120),
+            kappaDigest: String(s.kappaDigest || '0x0000').slice(0, 40),
+            startOffsetUs: Number(s.startOffsetUs) || 0,
+            durationUs: Number(s.durationUs) || 0,
+            status: s.status === 'DEGRADED' || s.status === 'ERROR' ? s.status : 'OK',
+            attributes: s.attributes ?? {},
+            events: [],
+          }))
+        : [],
+    };
+  }
 
   function recordServerTrace(
     trace: OtelUorTrace,
@@ -290,7 +411,7 @@ async function startServer() {
     modelName: string
   ): void {
     serverTraces.unshift({
-      ...trace,
+      ...sanitizeTraceForServer(trace),
       source,
       model: modelName,
       createdAt: Date.now(),
@@ -301,7 +422,7 @@ async function startServer() {
   }
 
   function getHarnessModels() {
-    return [
+    const models = [
       {
         id: 'uor-r4-hopf-local',
         object: 'model',
@@ -309,13 +430,27 @@ async function startServer() {
         owned_by: 'uor-r4-studio',
         capabilities: {
           hopf_4d: true,
-          zero_float_d11: true,
-          zero_softmax_tsallis16: true,
+          d11_routing_kernel: true,
           otel_uor_audit: true,
           streaming: true,
         },
       },
     ];
+    if (nativeV9Session) {
+      models.unshift({
+        id: 'uor-r4-uorl-v9',
+        object: 'model',
+        created: 1733600000,
+        owned_by: 'uor-r4-studio',
+        capabilities: {
+          hopf_4d: true,
+          d11_routing_kernel: false,
+          otel_uor_audit: true,
+          streaming: true,
+        },
+      });
+    }
+    return models;
   }
 
   // Downloadable pure Rust + CUDA Gate 0 & Gate 1 workspace bundle
@@ -374,28 +509,19 @@ async function startServer() {
     }
   });
 
-  // Scoped CORS for the OpenAI-compatible deterministic D11 gateway routes only.
-  const PUBLIC_OPENAI_V1_PATHS = new Set([
-    '/api/v1/health',
-    '/api/v1/models',
-    '/api/v1/chat/completions',
-    '/api/v1/responses',
-    '/api/v1/traces',
-  ]);
-
+  // Strictly same-origin CORS (never wildcard '*') for authenticated /api/v1 endpoints.
   app.use('/api/v1', (req, res, next) => {
-    const cleanPath = (req.baseUrl + req.path).replace(/\/+$/, '');
-    if (!PUBLIC_OPENAI_V1_PATHS.has(cleanPath)) {
-      next();
-      return;
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin : undefined;
+    if (origin && isAllowedRequestOrigin(origin, req.headers.host, req.headers['x-forwarded-host'])) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
+      res.setHeader(
+        'Access-Control-Expose-Headers',
+        'X-UOR-Trace-Id, X-UOR-Root-Kappa, X-UOR-Zero-Float'
+      );
     }
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Requested-With');
-    res.setHeader(
-      'Access-Control-Expose-Headers',
-      'X-UOR-Trace-Id, X-UOR-Root-Kappa, X-UOR-Zero-Float'
-    );
     if (req.method === 'OPTIONS') {
       res.status(204).end();
       return;
@@ -404,43 +530,47 @@ async function startServer() {
   });
 
   app.get('/api/v1/health', (_req, res) => {
+    const apiKeyConfigured = Boolean((process.env['STUDIO_API_KEY'] || '').trim());
     res.json({
       ok: true,
       harness: 'uor-r4-studio',
-      authRequired: false,
-      loadedModel: null,
-      defaultModel: 'uor-r4-hopf-local',
+      authRequired: true,
+      apiKeyConfigured,
+      promptLoggingEnabled: false,
+      loadedModel: nativeV9Session ? nativeV9Session.id : null,
+      defaultModel: nativeV9Session ? nativeV9Session.id : 'uor-r4-hopf-local',
       serverShellDisabled: true,
       tracesRecorded: serverTraces.length,
       uptimeSec: Math.round((Date.now() - serverStartedAt) / 1000),
       endpoints: [
         'GET /api/v1/health',
-        'GET /api/v1/models',
-        'POST /api/v1/chat/completions',
-        'POST /api/v1/responses',
-        'GET /api/v1/traces',
+        'GET /api/v1/models (auth required)',
+        'POST /api/v1/chat/completions (auth required)',
+        'POST /api/v1/responses (auth required)',
+        'GET /api/v1/traces (auth required · prompts redacted)',
       ],
     });
   });
 
-  app.get('/api/v1/models', (_req, res) => {
+  app.get('/api/v1/models', requireStudioAccess, (_req, res) => {
     res.json({
       object: 'list',
       data: getHarnessModels(),
     });
   });
 
-  app.get('/api/v1/traces', (req, res) => {
+  app.get('/api/v1/traces', requireStudioAccess, (req, res) => {
     const rawLimit = Number(req.query.limit);
     const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, Math.floor(rawLimit))) : 30;
     res.json({
       object: 'list',
+      promptLoggingEnabled: false,
       count: serverTraces.length,
       data: serverTraces.slice(0, limit),
     });
   });
 
-  app.post('/api/v1/traces', (req, res) => {
+  app.post('/api/v1/traces', requireStudioAccess, (req, res) => {
     const body = req.body as {
       trace?: OtelUorTrace;
       model?: string;
@@ -478,7 +608,39 @@ async function startServer() {
     trace: OtelUorTrace;
     audit: UorAuditMetadata;
   }> => {
-    const fallbackModelId = normalized.requestedModel || 'uor-r4-hopf-local';
+    const requested = (normalized.requestedModel || '').trim();
+    if (
+      nativeV9Session &&
+      (requested === 'uor-r4-uorl-v9' || requested.endsWith('.uor-lut'))
+    ) {
+      callbacks?.onStartStream?.(nativeV9Session.id);
+      const nativeRes = await generateNativeUorlReply(nativeV9Session, normalized.lastUserPrompt, {
+        maxNewTokens: Math.min(128, Math.max(16, normalized.maxTokens ?? 48)),
+        onToken: (piece) => {
+          callbacks?.onDelta?.(piece);
+        },
+      });
+      recordServerTrace(nativeRes.trace, 'api', nativeV9Session.id);
+      return {
+        modelId: nativeV9Session.id,
+        text: nativeRes.text,
+        promptTokens: nativeRes.promptTokens,
+        completionTokens: nativeRes.completionTokens,
+        trace: nativeRes.trace,
+        audit: {
+          trace_id: nativeRes.trace.traceId,
+          root_kappa: nativeRes.trace.rootKappa,
+          duration_us: nativeRes.trace.totalDurationUs,
+          cl06_frame: nativeRes.cl06Frame,
+          radial_shell: 0,
+          zero_floats: true,
+          zero_matmul: true,
+          zero_softmax: true,
+        },
+      };
+    }
+
+    const fallbackModelId = requested || 'uor-r4-hopf-local';
     const workspaceFiles = INITIAL_WORKSPACE_FILES.map((f) => ({
       path: f.path,
       language: f.language,
@@ -557,7 +719,7 @@ async function startServer() {
     };
   };
 
-  app.post('/api/v1/chat/completions', async (req, res) => {
+  app.post('/api/v1/chat/completions', requireStudioAccess, async (req, res) => {
     try {
       const parsed = normalizeChatCompletionsRequest(req.body);
       if (!parsed.ok) {
@@ -688,7 +850,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/v1/responses', async (req, res) => {
+  app.post('/api/v1/responses', requireStudioAccess, async (req, res) => {
     try {
       const parsed = normalizeResponsesApiRequest(req.body);
       if (!parsed.ok) {
@@ -817,7 +979,7 @@ async function startServer() {
 
   // --- Optional Online-Only Utility Endpoints (Strictly Opt-In, Zero Cloud LLMs) ---
 
-  app.post('/api/net/search', async (req, res) => {
+  app.post('/api/net/search', requireStudioAccess, async (req, res) => {
     try {
       const { query } = req.body as { query?: string };
       const q = String(query ?? '').trim().slice(0, 300);
@@ -922,7 +1084,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/net/github', async (req, res) => {
+  app.post('/api/net/github', requireStudioAccess, async (req, res) => {
     try {
       const { repo } = req.body as { repo?: string };
       const clean = String(repo ?? '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '');
@@ -1016,7 +1178,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/net/github-clone', async (req, res) => {
+  app.post('/api/net/github-clone', requireStudioAccess, async (req, res) => {
     try {
       const { repo, maxFiles } = req.body as { repo?: string; maxFiles?: number };
       const clean = String(repo ?? '')

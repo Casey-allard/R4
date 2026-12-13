@@ -109,7 +109,9 @@ export function TracesView({
   const [copiedOtlp, setCopiedOtlp] = useState(false);
 
   const refreshServerTraces = () => {
-    fetch('/api/v1/traces?limit=40')
+    fetch('/api/v1/traces?limit=40', {
+      headers: { 'X-Requested-With': 'uor-r4-studio' },
+    })
       .then((r) => (r.ok ? r.json() : null))
       .then((data: { data?: ServerTraceEntry[] } | null) => {
         if (data && Array.isArray(data.data)) {
@@ -415,7 +417,11 @@ export function TracesView({
               {activeTrace ? formatDuration(activeTrace.totalDurationUs) : 'Ready'}
             </div>
             <div className="mt-0.5 font-mono text-[10.5px] text-[#7A8499]">
-              0 floats · 0 MatMul · 0 Softmax
+              {activeTrace?.backend
+                ? activeTrace.backend
+                : activeTrace
+                  ? `${activeTrace.tokens?.length ?? 0} tok · ${activeTrace.spans.length} spans`
+                  : 'No active trace'}
             </div>
           </div>
         </div>

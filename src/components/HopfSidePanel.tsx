@@ -427,7 +427,7 @@ export function HopfSidePanel({
               <div>
                 <div className="text-xs font-medium text-white">256-Cell CSR Admittance</div>
                 <div className="text-[11px] text-[#7D8596]">
-                  Z/256Z sparse integer serving · 0 Softmax
+                  Z/256Z sparse CSR admittance grid (routing telemetry)
                 </div>
               </div>
               <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-[#60A5FA]">
@@ -491,7 +491,7 @@ export function HopfSidePanel({
                       : recentSet.has(hoveredCell)
                         ? 'Recent trail cell'
                         : 'Pruned (0 ops)'
-                    : `${scanReduction}× fewer ops · 0 floats`}
+                    : `${scanReduction}× fewer grid cells scanned`}
                 </span>
               </div>
 

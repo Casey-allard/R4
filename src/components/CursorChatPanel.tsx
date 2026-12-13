@@ -151,6 +151,11 @@ interface CursorChatPanelProps {
   onAbortConvert: () => void;
   harnessTarget: HarnessTarget;
   onChangeHarnessTarget: (target: HarnessTarget) => void;
+  nativeUorlModel?: {
+    readonly filename: string;
+    readonly version: number;
+    readonly backend: string;
+  } | null;
   endpointProfiles: readonly EndpointProfile[];
   pendingApproval: PendingToolApproval | null;
   onResolveApproval: (approved: boolean) => void;
@@ -583,6 +588,7 @@ export function CursorChatPanel({
   onAbortConvert,
   harnessTarget,
   onChangeHarnessTarget,
+  nativeUorlModel,
   endpointProfiles,
   pendingApproval,
   onResolveApproval,
@@ -933,9 +939,10 @@ export function CursorChatPanel({
         convertedLoaded: Boolean(convertedStatus.loaded && convertedStatus.config),
         convertedModelId: convertedStatus.config?.modelId ?? null,
         convertedBackend: convertedStatus.backend ?? null,
+        nativeUorlModel: nativeUorlModel ?? null,
         endpointProfiles,
       }),
-    [convertedStatus, endpointProfiles]
+    [convertedStatus, nativeUorlModel, endpointProfiles]
   );
 
   const localModels = availableModels.filter((m) => m.group === 'local');
@@ -943,6 +950,7 @@ export function CursorChatPanel({
 
   const activeTargetLabel = useMemo(() => {
     if (harnessTarget.kind === 'browser-endpoint') return harnessTarget.model;
+    if (harnessTarget.kind === 'native-uorl') return harnessTarget.modelName;
     if (harnessTarget.kind === 'converted-local' && convertedStatus.loaded && convertedStatus.config) {
       return convertedStatus.config.modelId.split('/').pop() ?? convertedStatus.config.modelId;
     }
@@ -1082,13 +1090,15 @@ export function CursorChatPanel({
                   What shall we build?
                 </h1>
                 <p className="text-xs leading-relaxed text-[#949CAE]">
-                  {harnessTarget.kind === 'converted-local' &&
-                  convertedStatus.loaded &&
-                  convertedStatus.config
-                    ? `${activeTargetLabel} running locally in your browser with silent Linux sandbox execution and live 4D Hopf tracing.`
-                    : harnessTarget.kind === 'browser-endpoint'
-                      ? `Connected directly from your browser to ${activeTargetLabel} with live 4D Hopf tracing and local OpenTelemetry audit logs.`
-                      : '4D Hopf Local runs workspace tools, real Linux commands, artifacts, and Hopf/Clifford math locally at 0 floats. Load or upload a .uor-r4 model for open-ended coding & chat.'}
+                  {harnessTarget.kind === 'native-uorl'
+                    ? `${activeTargetLabel} (UORL v${harnessTarget.version}) running directly in your browser on real loaded .uor-lut weights with 0 Softmax.`
+                    : harnessTarget.kind === 'converted-local' &&
+                        convertedStatus.loaded &&
+                        convertedStatus.config
+                      ? `${activeTargetLabel} running locally in your browser (WebGPU/WASM Tsallis-16) with Linux sandbox tools and live 4D Hopf tracing.`
+                      : harnessTarget.kind === 'browser-endpoint'
+                        ? `Connected directly from your browser to ${activeTargetLabel} with live 4D Hopf tracing and local OpenTelemetry audit logs.`
+                        : '4D Hopf Local runs workspace tools, client-side Linux commands, and D11 routing locally. Load a .uor-lut (v2–v9) or .uor-r4 model in Settings → Models for neural chat.'}
                 </p>
                 {harnessTarget.kind === 'hopf-local' && (
                   <div className="pt-1">

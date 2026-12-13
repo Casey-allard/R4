@@ -38,6 +38,7 @@ import {
   SkillAddon,
 } from '../engine/pluginMarketplace';
 import { ModelsView } from './ModelsView';
+import { NativeUorlLoadedSession } from '../engine/nativeUorlChat';
 import { ApiHarnessView } from './ApiHarnessView';
 import {
   GitHubConnectionState,
@@ -99,6 +100,8 @@ interface SettingsModalProps {
   benchmarkResult: D11BenchmarkResult | null;
   radialReport: RadialComparisonReport;
   onRunBenchmark: (tokenCount: number) => void;
+  activeNativeUorl?: NativeUorlLoadedSession | null;
+  onNativeUorlLoaded?: (session: NativeUorlLoadedSession, openInChat?: boolean) => void;
   // API Harness tab
   endpointProfiles: readonly EndpointProfile[];
   onAddEndpointProfile: (name: string, baseUrl: string) => Promise<void>;
@@ -196,6 +199,8 @@ export function SettingsModal({
   benchmarkResult,
   radialReport,
   onRunBenchmark,
+  activeNativeUorl,
+  onNativeUorlLoaded,
   endpointProfiles,
   onAddEndpointProfile,
   onRemoveEndpointProfile,
@@ -773,6 +778,8 @@ export function SettingsModal({
                 benchmarkResult={benchmarkResult}
                 radialReport={radialReport}
                 onRunBenchmark={onRunBenchmark}
+                activeNativeUorl={activeNativeUorl}
+                onNativeUorlLoaded={onNativeUorlLoaded}
               />
             )}
 

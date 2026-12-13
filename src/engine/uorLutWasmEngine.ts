@@ -7,7 +7,7 @@
  * Bit-aligned with `uor-r4-native/crates/uor-r4-core/src/v9.rs`.
  */
 
-import { Q15_ONE, Q30_ONE, UORL_HEADER_BYTES_V2 } from './uorLutLoader';
+import { Q15_ONE, Q30_ONE, UORL_HEADER_BYTES_V2 } from './uorLutLoader.ts';
 
 export const UORL_V9_VERSION = 9;
 export const V9_EXT_HEADER_BYTES = 32;
