@@ -1,0 +1,27 @@
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=64 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=4 x Seq=64 (256 tok/step) | Steps=20 | EvalEvery=10 | Peak AdamW LR=0.0080 | Out=/mnt/nvme2tb/claude/uor-native/carrier-ab-out/smoke_main.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[VAL step=   0] NLL=8.5358 (Uniform=8.318) | BPT=12.315 | est_BPB=4.926 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=false | norm_true_scale=false
+[P0] turn_aligned=false | clip_norm=0 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=5
+[TRAIN step=   1/20] NLL=8.4900 | BPT=12.248 | Top1=0.00% | H4_alive=92.6/120 | lr=0.00160 | 7613 tok/s
+[P0    step=   1] route_entropy mean=0.9050 min_block_step=0.8863 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=NaN max=0.0000 clipped=0/0 steps
+[TRAIN step=   5/20] NLL=8.1462 | BPT=11.752 | Top1=0.00% | lr=0.00800 | 9073 tok/s
+[TRAIN step=  10/20] NLL=7.6949 | BPT=11.101 | Top1=13.46% | lr=0.00606 | 9190 tok/s
+[VAL   step=  10/20] NLL=7.6184 | BPT=10.991 | est_BPB=4.396 (vs Uni=+1.656, Bi=+4.156) | Serve_Top1=13.94% (n=416)
+[TRAIN step=  15/20] NLL=7.1016 | BPT=10.245 | Top1=53.37% | lr=0.00218 | 8248 tok/s
+[TRAIN step=  20/20] NLL=6.7516 | BPT=9.741 | Top1=67.79% | H4_alive=85.4/120 | lr=0.00024 | 8623 tok/s
+[P0    step=  20] route_entropy mean=0.8732 min_block_step=0.8549 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=NaN max=0.0000 clipped=0/0 steps
+[VAL   step=  20/20] NLL=7.0184 | BPT=10.125 | est_BPB=4.050 (vs Uni=+1.310, Bi=+3.810) | Serve_Top1=47.84% (n=416)
+[DONE TRAIN] 20 steps (0.01M tokens, next_cursor=5120) in 0.6s (8535 train tok/s) | train NLL 8.4900 -> 6.7516 | val NLL 8.5358 -> 7.0184
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 512 dims) | checksum=0x4106a71ca06459e9 | size=76.19 MB (79889600 bytes)
+[RUNG 1 L-009/L-010] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | 
+[RUNG 1 HARD GATE] PASS (emitted-token recall 100% with store=ON vs store=OFF control, 0 leaks at 64..4096!)
+[SAMPLE GREEDY IDS]  [2451, 176, 240, 174, 144, 158, 200, 211, 195, 232, 139, 252, 65, 112, 176, 240, 155, 268, 81, 128, 192, 608, 187, 144]
+[SAMPLE REP-PEN IDS] [2451, 176, 240, 174, 187, 3855, 168, 81, 128, 255, 512, 77, 88, 76, 1942, 120, 184, 61, 3861, 1917, 125, 44, 12, 576]
+GATE 2E SMOKE-TEST PASS | tier=uor-hopf-6m | val_NLL 8.5358 -> 7.0184 | rung1=100% | full_model_parity=BIT-EXACT | file=/mnt/nvme2tb/claude/uor-native/carrier-ab-out/smoke_main.uor-lut
