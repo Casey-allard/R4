@@ -1,0 +1,11 @@
+=== gradcheck: exact+norm outside tolerance on 1 check (saturated b0 k slope 0.131 corr 0.89); B/C held
+=== sat_ckpt start 21:44:46
+=== sat_ckpt exit=0 end 21:45:12
+=== ARM A_v19 start 21:45:12
+=== ARM A_v19 exit=0 end 21:55:30
+V19_ONLY_DONE
+=== ARM B_exact start 21:55:39 flags: --carrier-exact-bwd
+=== ARM B_exact exit=0 end 22:06:05
+=== ARM C_exact_norm start 22:06:05 flags: --carrier-exact-bwd --norm-true-scale
+=== ARM C_exact_norm exit=0 end 22:16:25
+AB_DONE

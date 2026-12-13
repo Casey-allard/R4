@@ -85,3 +85,26 @@ The arms are v19 ternary, E8 two-level share-half (2.75 bpw) and Hopf 2I one-lev
 ## Not yet done
 
 - The bake-off results.
+
+## Carrier-gradient fix: gradient check and 1,000-step A/B (13 Dec, R4 main b8d8ea0 = deb3435 code)
+
+Logs: `carrier-ab/`. Run on wick from a fresh clone of main.
+
+- **v19 smoke hash with no new flag:** `c4390e50…f04d2`, the same as before. The bake-off and carrier-fix merges leave v19 byte-identical.
+- **Gradient check (`gradcheck.log`): one entry outside tolerance.** Saturated block-0 k in the exact+norm arm: slope 0.131 against 0.125 wanted, correlation 0.89 against 0.90 required. Every other exact+norm entry passed. Saturated input carrier: v19 1.739 (corr 0.86), exact+norm 1.021 (corr 1.00). Saturated b0 `w_conv`: v19 6.22, exact+norm 0.95. Studio and Casey judged the k entry to be finite-difference noise: k is stepped by 32 across the `sign(k)`/`|k|` corner and the ±256 clamp. On that call, arms B and C ran.
+- **v19 control checkpoint (step 4,000 best-val), 20 steps (`sat_ckpt.log`):**
+  - Forward clamps barely saturate: conv 0.2–0.8% per block, mix about 0.
+  - The per-channel conv gain `1+sum(wc)` already reaches 1.8–2.1 at its maximum.
+  - The true mid-norm scale averages up to 1.19 (range 0.96–1.50), against about 1 in the v19 backward.
+
+| Arm | Flags | Val NLL 250 / 500 / 750 / 1000 | Carrier-gradient RMS b11 → b0 at step 1000 | ±4 hits (all steps) | Fuse hits |
+|---|---|---|---|---|---|
+| A | none (v19) | 4.5952 / 3.8449 / 3.5470 / 3.3833 | 0.0410 → 0.0532 (1.30×, ~1.024 per block) | embedding: 2 elements at step 1000 | — |
+| B | `--carrier-exact-bwd` | 4.5836 / 3.8102 / 3.4937 / **3.3333** | 0.0414 → 0.0657 (1.59×, ~1.043 per block) | 0 | 0 at every step |
+| C | `--carrier-exact-bwd --norm-true-scale` | 4.5888 / 3.8137 / 3.5047 / 3.3421 | 0.0415 → 0.0392 (0.94×, ~0.995 per block) | 0 | 0 at every step |
+
+- **Arm A reproduces** the paired run's v19 (3.3864 at step 1000) within the float-atomic spread.
+- **B, as predicted, raises the per-block gain** (1.043 against A's 1.024). C brings it below 1.
+- **Both fix arms beat A on validation at step 1000:** B by 0.050 and C by 0.041. Top-block `max|w_conv|` at step 1000 was A 0.333, B 0.264 and C 0.236.
+- **Speed:** all three arms ran at 18k–28k tok/s.
+- **Next:** a 7,000-step run with C's flags and `--weight-code e8` (`runs/stab7k` on wick).
