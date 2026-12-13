@@ -623,6 +623,7 @@ export class UorlV2RuntimeState {
   shBasis: Int16Array;
   qProj: Int32Array;
   kProj: Int32Array;
+  vProj: Int32Array;
 
   constructor(header: UorlV2Header) {
     const nb = header.numBlocks;
@@ -656,6 +657,7 @@ export class UorlV2RuntimeState {
     this.shBasis = new Int16Array(SH_L4_COUNT);
     this.qProj = new Int32Array(nh * shm);
     this.kProj = new Int32Array(nh * shm);
+    this.vProj = new Int32Array(d);
   }
 }
 
@@ -681,7 +683,9 @@ export function forwardStepExactUorlV2(
   const isV4 = version >= UORL_V4_VERSION;
   const isV5 = version >= UORL_V5_VERSION;
   const isV6 = version >= UORL_V6_VERSION;
-  const resLim = isV5 ? 192 : 512;
+  const isV7 = version >= UORL_V7_VERSION;
+  const isV8 = version >= UORL_V8_VERSION;
+  const resLim = isV8 ? 512 : isV5 ? 192 : 512;
   const useReciprocalRms = version >= UORL_V3_VERSION;
   const headDecays = isV6 ? HEAD_DECAY_Q8_V6 : isV4 ? HEAD_DECAY_Q8_V4 : HEAD_DECAY_Q8_V2;
   const dHead = Math.trunc(d / Math.max(1, nh));
@@ -696,14 +700,14 @@ export function forwardStepExactUorlV2(
   const kSh = new BigInt64Array(shm);
   const qSh = new BigInt64Array(shm);
   const dqRaw = [0n, 0n, 0n, 0n];
+  const qkRows = nh * shm;
 
   for (let b = 0; b < model.blocks.length; b++) {
     const blk = model.blocks[b];
     rmsNormQ8(state.carrier, state.normed, useReciprocalRms, isV4);
 
-    if (isV6) {
+    if (isV6 && blk.wAttnQ.rows === qkRows) {
       encodeInt4BitPlaneU32(state.normed, d, state.actPos, state.actNeg);
-      const qkRows = nh * shm;
       for (let r = 0; r < qkRows; r++) {
         const rawQ = dotBitPlaneInt4RowU32(blk.wAttnQ, r, state.actPos, state.actNeg);
         state.qProj[r] = clampI32(
@@ -717,6 +721,16 @@ export function forwardStepExactUorlV2(
           -4096,
           4096
         );
+      }
+      if (isV8 && blk.wAttnV && blk.wAttnV.rows === d) {
+        for (let r = 0; r < d; r++) {
+          const rawV = dotBitPlaneInt4RowU32(blk.wAttnV, r, state.actPos, state.actNeg);
+          state.vProj[r] = clampI32(
+            (BigInt(rawV) * BigInt(blk.wAttnV.rowScaleQ15[r])) >> 8n,
+            -4096,
+            4096
+          );
+        }
       }
     }
 
@@ -784,17 +798,19 @@ export function forwardStepExactUorlV2(
           ks += BigInt(blk.wShK[wOff + j]) * shj;
           qs += BigInt(blk.wShQ[wOff + j]) * shj;
         }
-        const ps = (m & 1) === 1 ? u1Sign : 1n;
+        const ps = isV8 ? 1n : (m & 1) === 1 ? u1Sign : 1n;
         const kRaw = (ks >> 19n) + (isV6 ? BigInt(state.kProj[h * shm + m]) : 0n);
         const qRaw = (qs >> 19n) + (isV6 ? BigInt(state.qProj[h * shm + m]) : 0n);
         kSh[m] = clampBig(kRaw * ps, -256n, 256n);
         qSh[m] = clampBig(qRaw * ps, -256n, 256n);
       }
 
+      const useVProj = isV8 && blk.wAttnV !== undefined && blk.wAttnV.rows === d;
       const cStart = h * dHead;
       for (let c = 0; c < dHead; c++) {
         const dim = cStart + c;
         const val = BigInt(state.normed[dim]);
+        const v0 = useVProj ? BigInt(Math.max(-2048, Math.min(2048, state.vProj[dim]))) : val;
         let convOut = 0;
         if (isV4) {
           const h1 = BigInt(chist[dim]);
@@ -814,8 +830,18 @@ export function forwardStepExactUorlV2(
         let acc = 0n;
         for (let m = 0; m < shm; m++) {
           const prev = BigInt(hmem[memBase + m]);
-          if (isV6) {
-            // UORL v6 Gated Delta-Rule (Erase-Before-Write): bit-identical to Rust model.rs & CUDA!
+          if (isV7) {
+            // UORL v7/v8 Bounded Shift-Only Gated Delta-Rule (zero divisions, bit-identical to Rust & CUDA!)
+            const kv = kSh[m];
+            const qv = qSh[m];
+            const keep = 256n - (kv < 0n ? -kv : kv);
+            const decayed = (prev * decay) >> 8n;
+            const wr = (kv * v0) >> 6n;
+            const next = clampBig(((decayed * keep) >> 8n) + wr, -16384n, 16384n);
+            hmem[memBase + m] = Number(next);
+            acc += (qv * next) >> 12n;
+          } else if (isV6) {
+            // Legacy UORL v6 Gated Delta-Rule (Erase-Before-Write): bit-identical to Rust model.rs & CUDA!
             const decayed = (prev * decay) / 256n;
             const beta = kSh[m] < 0n ? -kSh[m] : kSh[m];
             const wr = (kSh[m] * val) / 16n;
@@ -841,64 +867,96 @@ export function forwardStepExactUorlV2(
       }
     }
 
-    // Shared Always-On Expert + H4 120-Icosian Top-2 Routing with learned router_bias
+    // Shared Always-On Expert + H4 120-Icosian Top-2 Routing (UORL v8 learned wGate or v2-v7 geometric H4)
     rmsNormQ8(state.carrier, state.normed, useReciprocalRms, isV4);
-    const abs0 = ra < 0n ? -ra : ra;
-    const abs1 = rb < 0n ? -rb : rb;
-    const abs2 = rc < 0n ? -rc : rc;
-    const abs3 = rd < 0n ? -rd : rd;
-    const signBits =
-      (r0 < 0 ? 1 : 0) | ((r1 < 0 ? 1 : 0) << 1) | ((r2 < 0 ? 1 : 0) << 2) | ((r3 < 0 ? 1 : 0) << 3);
-    let dom = 0;
-    let maxA = abs0;
-    if (abs1 > maxA) {
-      maxA = abs1;
-      dom = 1;
-    }
-    if (abs2 > maxA) {
-      maxA = abs2;
-      dom = 2;
-    }
-    if (abs3 > maxA) {
-      maxA = abs3;
-      dom = 3;
+    if (isV4) {
+      encodeInt4BitPlaneU32(state.normed, d, state.actPos, state.actNeg);
     }
 
-    const cl06 = state.cl06Frames[b];
-    const base0 = (dom * 30 + (signBits ^ (radialShell & 15)) + cl06) % ne;
-    const base1 = (base0 + 1 + ((cl06 * 7 + radialShell) % (ne - 1))) % ne;
-    let sumA = abs0 + abs1 + abs2 + abs3;
-    if (sumA < 1n) sumA = 1n;
-    const baseW0 = clampI32((maxA * 24576n) / sumA + 8192n, 16384, 28672);
-
-    let best0 = base0;
-    let best1 = base1;
-    let s0 = -2147483648;
-    let s1 = -2147483648;
-    for (let off = 0; off < 8; off++) {
-      const eid = (base0 + off * 15) % ne;
-      const gbonus = off === 0 ? 1024 : off === 1 ? 512 : 256 - off * 32;
-      const sc = gbonus + blk.routerBias[eid];
-      if (sc > s0) {
-        s1 = s0;
-        best1 = best0;
-        s0 = sc;
-        best0 = eid;
-      } else if (sc > s1 && eid !== best0) {
-        s1 = sc;
-        best1 = eid;
+    let eIds: [number, number];
+    let eW: [number, number];
+    if (isV8 && blk.wGate && blk.wGate.rows === blk.expertsUp.length) {
+      const n = Math.max(2, Math.min(blk.wGate.rows, blk.routerBias.length));
+      let best0 = 0;
+      let best1 = 1;
+      let s0 = -2147483648;
+      let s1 = -2147483648;
+      for (let e = 0; e < n; e++) {
+        const raw = dotBitPlaneInt4RowU32(blk.wGate, e, state.actPos, state.actNeg);
+        const sc =
+          Number((BigInt(raw) * BigInt(blk.wGate.rowScaleQ15[e])) >> 8n) + blk.routerBias[e];
+        if (sc > s0) {
+          s1 = s0;
+          best1 = best0;
+          s0 = sc;
+          best0 = e;
+        } else if (sc > s1) {
+          s1 = sc;
+          best1 = e;
+        }
       }
+      if (best0 === best1) best1 = (best0 + 1) % n;
+      const diff = clampBig(BigInt(s0) - BigInt(s1), 0n, 1024n);
+      const w0 = 16384 + Number((diff * 14336n) >> 10n);
+      eIds = [best0, best1];
+      eW = [w0, Q15_ONE - w0];
+    } else {
+      const abs0 = ra < 0n ? -ra : ra;
+      const abs1 = rb < 0n ? -rb : rb;
+      const abs2 = rc < 0n ? -rc : rc;
+      const abs3 = rd < 0n ? -rd : rd;
+      const signBits =
+        (r0 < 0 ? 1 : 0) | ((r1 < 0 ? 1 : 0) << 1) | ((r2 < 0 ? 1 : 0) << 2) | ((r3 < 0 ? 1 : 0) << 3);
+      let dom = 0;
+      let maxA = abs0;
+      if (abs1 > maxA) {
+        maxA = abs1;
+        dom = 1;
+      }
+      if (abs2 > maxA) {
+        maxA = abs2;
+        dom = 2;
+      }
+      if (abs3 > maxA) {
+        maxA = abs3;
+        dom = 3;
+      }
+
+      const cl06 = state.cl06Frames[b];
+      const base0 = (dom * 30 + (signBits ^ (radialShell & 15)) + cl06) % ne;
+      const base1 = (base0 + 1 + ((cl06 * 7 + radialShell) % (ne - 1))) % ne;
+      let sumA = abs0 + abs1 + abs2 + abs3;
+      if (sumA < 1n) sumA = 1n;
+      const baseW0 = clampI32((maxA * 24576n) / sumA + 8192n, 16384, 28672);
+
+      let best0 = base0;
+      let best1 = base1;
+      let s0 = -2147483648;
+      let s1 = -2147483648;
+      for (let off = 0; off < 8; off++) {
+        const eid = (base0 + off * 15) % ne;
+        const gbonus = off === 0 ? 1024 : off === 1 ? 512 : 256 - off * 32;
+        const sc = gbonus + blk.routerBias[eid];
+        if (sc > s0) {
+          s1 = s0;
+          best1 = best0;
+          s0 = sc;
+          best0 = eid;
+        } else if (sc > s1 && eid !== best0) {
+          s1 = sc;
+          best1 = eid;
+        }
+      }
+      if (best0 === best1) best1 = (best0 + 1) % ne;
+      const diff = Math.max(0, Math.min(4096, s0 - s1));
+      const w0 = Math.max(16384, Math.min(28672, Math.trunc((baseW0 + (diff << 1)) / 2) + 8192));
+      eIds = [best0, best1];
+      eW = [w0, Q15_ONE - w0];
     }
-    if (best0 === best1) best1 = (best0 + 1) % ne;
-    const diff = Math.max(0, Math.min(4096, s0 - s1));
-    const w0 = Math.max(16384, Math.min(28672, Math.trunc((baseW0 + (diff << 1)) / 2) + 8192));
-    const eIds = [best0, best1];
-    const eW = [w0, Q15_ONE - w0];
 
     state.expertOut.fill(0);
 
     if (isV4) {
-      encodeInt4BitPlaneU32(state.normed, d, state.actPos, state.actNeg);
       const sInter = blk.sharedUp.rows;
       if (sInter > 0) {
         for (let r = 0; r < sInter; r++) {
@@ -1063,13 +1121,17 @@ export function verifyLoadedUorlV2Model(
   const sampleTokenIds: number[] = [];
 
   let checksum =
-    header.version >= UORL_V6_VERSION
-      ? 0x554f_524c_0006_0000n
-      : header.version >= UORL_V5_VERSION
-        ? 0x554f_524c_0005_0000n
-        : header.version >= UORL_V4_VERSION
-          ? 0x554f_524c_0004_0000n
-          : 0x554f_524c_0002_0000n;
+    header.version >= UORL_V8_VERSION
+      ? 0x554f_524c_0008_0000n
+      : header.version >= UORL_V7_VERSION
+        ? 0x554f_524c_0007_0000n
+        : header.version >= UORL_V6_VERSION
+          ? 0x554f_524c_0006_0000n
+          : header.version >= UORL_V5_VERSION
+            ? 0x554f_524c_0005_0000n
+            : header.version >= UORL_V4_VERSION
+              ? 0x554f_524c_0004_0000n
+              : 0x554f_524c_0002_0000n;
   const t0 = performance.now();
   for (let t = 0; t < tLen; t++) {
     const tok = (t * 173 + 29) % header.vocabSize;

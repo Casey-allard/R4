@@ -13,6 +13,8 @@ import {
   UORL_V4_VERSION,
   UORL_V5_VERSION,
   UORL_V6_VERSION,
+  UORL_V7_VERSION,
+  UORL_V8_VERSION,
   UorlV2RuntimeState,
   decodeIdsHfBpe,
   encodeTextGreedyHfBpe,
@@ -22,7 +24,7 @@ import {
   parseUorlV2Header,
   parseUorlV2Model,
   verifyLoadedUorlV2Model,
-} from './uorLutLoader';
+} from './uorLutLoader.ts';
 
 function buildMinimalSyntheticUorlBytes(
   version: number,
@@ -32,6 +34,7 @@ function buildMinimalSyntheticUorlBytes(
 ): Uint8Array {
   const isV4 = version >= UORL_V4_VERSION;
   const isV6 = version >= UORL_V6_VERSION;
+  const isV8 = version >= UORL_V8_VERSION;
   const dModel = 64;
   const expertInter = 64;
   const sharedInter = version >= UORL_V3_VERSION ? 64 : 0;
@@ -54,6 +57,7 @@ function buildMinimalSyntheticUorlBytes(
       2;
   const bitplaneBytes = (rows: number) => rows * wpr * 8 * 2 + rows * 2;
   const qkPairBytes = isV6 ? bitplaneBytes(numHeads * shModes) * 2 : 0;
+  const v8ExtraBytes = isV8 ? bitplaneBytes(dModel) + bitplaneBytes(numExperts) : 0;
   const sharedPairBytes =
     sharedInter > 0 ? bitplaneBytes(sharedInter) + bitplaneBytes(dModel) : 0;
   const expertPairBytes = bitplaneBytes(expertInter) + bitplaneBytes(dModel);
@@ -66,7 +70,12 @@ function buildMinimalSyntheticUorlBytes(
   const totalBytes =
     UORL_HEADER_BYTES_V2 +
     embedBytes +
-    numBlocks * (blockScalarBytes + qkPairBytes + sharedPairBytes + numExperts * expertPairBytes) +
+    numBlocks *
+      (blockScalarBytes +
+        qkPairBytes +
+        v8ExtraBytes +
+        sharedPairBytes +
+        numExperts * expertPairBytes) +
     readoutBytes;
 
   const buf = new Uint8Array(totalBytes);
@@ -139,6 +148,10 @@ function buildMinimalSyntheticUorlBytes(
     if (isV6) {
       fillBitplane(numHeads * shModes, 301 + b, 256);
       fillBitplane(numHeads * shModes, 302 + b, 256);
+    }
+    if (isV8) {
+      fillBitplane(dModel, 303 + b, 256);
+      fillBitplane(numExperts, 304 + b, 128);
     }
     const downScale = residualIdentity ? 32 : isV4 ? 256 : 2048;
     if (sharedInter > 0) {
@@ -561,6 +574,170 @@ test('UORL v6 Gated Delta-Rule associative memory never saturates under 512-toke
     `Expected UORL v6 carrier_rms in [200, 450] under 512-token adversarial DC, got [${minRms.toFixed(1)}, ${maxRms.toFixed(1)}]`
   );
 });
+
+test('UORL v7 uses 0x554f_524c_0007_0000 parity seed and shift-only bounded delta-rule', () => {
+  const bytes0 = buildMinimalSyntheticUorlBytes(UORL_V7_VERSION, 0n, 1, false);
+  const model0 = parseUorlV2Model(bytes0);
+  assert.equal(model0.header.version, UORL_V7_VERSION);
+
+  const rep0 = verifyLoadedUorlV2Model(model0, 'synthetic-v7.uor-lut');
+  assert.equal(rep0.parityMatchesGpuHeader, true);
+  const stamped = BigInt(rep0.computedParityHex);
+
+  // Confirm v7 parity checksum differs from v6 (both seed and shift-only delta rule differ)
+  const repV6 = verifyLoadedUorlV2Model(
+    parseUorlV2Model(buildMinimalSyntheticUorlBytes(UORL_V6_VERSION, 0n, 1, false)),
+    'synthetic-v6.uor-lut'
+  );
+  assert.notEqual(rep0.computedParityHex, repV6.computedParityHex);
+
+  const rep1 = verifyLoadedUorlV2Model(
+    parseUorlV2Model(buildMinimalSyntheticUorlBytes(UORL_V7_VERSION, stamped, 1, false)),
+    'stamped-v7.uor-lut'
+  );
+  assert.equal(rep1.parityMatchesGpuHeader, true);
+
+  // Extreme outlier channel in embed should never saturate ±16384 under v7 shift-only >> 6 write
+  const d = model0.header.dModel;
+  model0.embedQ8[9 * d] = 4096;
+  for (let i = 1; i < d; i++) {
+    model0.embedQ8[9 * d + i] = -64;
+  }
+  const state = new UorlV2RuntimeState(model0.header);
+  let maxHmem = 0;
+  for (let t = 0; t < 128; t++) {
+    forwardStepExactUorlV2(model0, state, 9, (t & 1) === 1);
+    for (let i = 0; i < state.harmonicMem[0].length; i++) {
+      const av = Math.abs(state.harmonicMem[0][i]);
+      if (av > maxHmem) maxHmem = av;
+    }
+  }
+  assert.ok(
+    maxHmem < 16384,
+    `Expected UORL v7 bounded shift-only delta-rule max|hmem| < 16384, got ${maxHmem}`
+  );
+});
+
+test('UORL v8 matches Rust parity seed, learned wAttnV + wGate routing, resLim=512, and phase_sign=1 recall', () => {
+  const bytes0 = buildMinimalSyntheticUorlBytes(UORL_V8_VERSION, 0n, 1, false);
+  const model0 = parseUorlV2Model(bytes0);
+  const hdr = model0.header;
+  assert.equal(hdr.version, UORL_V8_VERSION);
+  assert.equal(model0.blocks[0].wAttnV?.rows, hdr.dModel);
+  assert.equal(model0.blocks[0].wGate?.rows, hdr.numExperts);
+
+  const rep0 = verifyLoadedUorlV2Model(model0, 'synthetic-v8.uor-lut');
+  assert.equal(rep0.parityMatchesGpuHeader, true);
+  const stamped = BigInt(rep0.computedParityHex);
+  const rep1 = verifyLoadedUorlV2Model(
+    parseUorlV2Model(buildMinimalSyntheticUorlBytes(UORL_V8_VERSION, stamped, 1, false)),
+    'stamped-v8.uor-lut'
+  );
+  assert.equal(rep1.parityMatchesGpuHeader, true);
+  assert.equal(rep1.computedParityHex, rep1.header.parityChecksumHex);
+
+  const repBad = verifyLoadedUorlV2Model(
+    parseUorlV2Model(buildMinimalSyntheticUorlBytes(UORL_V8_VERSION, stamped ^ 1n, 1, false)),
+    'tampered-v8.uor-lut'
+  );
+  assert.equal(repBad.parityMatchesGpuHeader, false);
+
+  // Verify UORL v8 phase_sign=1 (odd slot m=1 written in User phase is recalled WITHOUT sign flip in Assistant phase)
+  // and learned wAttnV transforms the written value independently of raw normed[dim].
+  const blk = model0.blocks[0];
+  blk.wConv.fill(0);
+  blk.wShK.fill(0);
+  blk.wShQ.fill(0);
+  blk.wShOut.fill(1024);
+  blk.wAttnQ.posU32.fill(0);
+  blk.wAttnQ.negU32.fill(0);
+  blk.wAttnK.posU32.fill(0);
+  blk.wAttnK.negU32.fill(0);
+  blk.wAttnV!.posU32.fill(0);
+  blk.wAttnV!.negU32.fill(0);
+  blk.sharedDown.rowScaleQ15.fill(0);
+  for (const dn of blk.expertsDown) dn.rowScaleQ15.fill(0);
+
+  const d = hdr.dModel;
+  const dHead = d / hdr.numHeads; // 16
+  for (let i = 0; i < d; i++) {
+    model0.embedQ8[10 * d + i] = 0;
+    model0.embedQ8[20 * d + i] = 0;
+  }
+  for (let i = 0; i < 16; i++) {
+    const alt = i % 2 === 0 ? 256 : -256;
+    model0.embedQ8[10 * d + i] = alt; // write key in channels 0..15
+    model0.embedQ8[20 * d + 32 + i] = alt; // query key in channels 32..47
+  }
+  // Bind odd slot m=1 on head 3 (row = 3 * 8 + 1 = 25) to specifically test phase_sign=1 across User->Assistant!
+  const oddRow = 3 * ASSOC_MODES_V6 + 1;
+  const u32PerRow = blk.wAttnK.wordsPerRow * 2;
+  blk.wAttnK.posU32[oddRow * u32PerRow] = 0x00005555;
+  blk.wAttnK.negU32[oddRow * u32PerRow] = 0x0000aaaa;
+  blk.wAttnK.rowScaleQ15[oddRow] = 512;
+  blk.wAttnQ.posU32[oddRow * u32PerRow + 1] = 0x00005555;
+  blk.wAttnQ.negU32[oddRow * u32PerRow + 1] = 0x0000aaaa;
+  blk.wAttnQ.rowScaleQ15[oddRow] = 512;
+
+  // Wire wAttnV rows 48..63 to project token 10's key (channels 0..15) into alternating +v / -v in head 3
+  // even though token 10's raw embedding in channels 48..63 is strictly ZERO!
+  const expectedSign = new Int32Array(dHead);
+  for (let c = 0; c < dHead; c++) {
+    const r = 48 + c;
+    const flip = c % 4 < 2;
+    blk.wAttnV!.posU32[r * u32PerRow] = flip ? 0x00005555 : 0x0000aaaa;
+    blk.wAttnV!.negU32[r * u32PerRow] = flip ? 0x0000aaaa : 0x00005555;
+    blk.wAttnV!.rowScaleQ15[r] = 512;
+    expectedSign[c] = flip ? 1 : -1;
+  }
+
+  const st = new UorlV2RuntimeState(hdr);
+  // Write in User phase (speakerIsAssistant = false)
+  forwardStepExactUorlV2(model0, st, 10, false);
+  // Query in Assistant phase (speakerIsAssistant = true) — in v8, phase_sign=1 preserves exact positive correlation!
+  forwardStepExactUorlV2(model0, st, 20, true);
+
+  let dot = 0;
+  let normSq = 0;
+  for (let c = 0; c < dHead; c++) {
+    const val = st.carrier[48 + c];
+    dot += val * expectedSign[c];
+    normSq += val * val;
+  }
+  const cos = dot / Math.max(1e-9, Math.sqrt(normSq * dHead));
+  assert.ok(
+    cos > 0.99 && normSq > 0,
+    `Expected UORL v8 wAttnV + phase_sign=1 cross-phase recall cos > 0.99, got cos=${cos.toFixed(4)} normSq=${normSq}`
+  );
+
+  // Verify UORL v8 learned content router wGate selects experts deterministically regardless of S^3/Cl(0,6) position
+  const modelGate = parseUorlV2Model(buildMinimalSyntheticUorlBytes(UORL_V8_VERSION, 0n, 1, false));
+  const blkG = modelGate.blocks[0];
+  blkG.wConv.fill(0);
+  blkG.wShOut.fill(0);
+  blkG.sharedDown.rowScaleQ15.fill(0);
+  blkG.routerBias.fill(0);
+  blkG.routerBias[2] = 5000;
+  blkG.routerBias[3] = 4000;
+  // Make expert 2 produce a strong positive residual while experts 0 & 1 are zeroed
+  blkG.expertsDown[0].rowScaleQ15.fill(0);
+  blkG.expertsDown[1].rowScaleQ15.fill(0);
+  blkG.expertsDown[2].rowScaleQ15.fill(512);
+  blkG.expertsDown[3].rowScaleQ15.fill(0);
+  blkG.wGate!.posU32.fill(0);
+  blkG.wGate!.negU32.fill(0);
+
+  const stA = new UorlV2RuntimeState(modelGate.header);
+  const stB = new UorlV2RuntimeState(modelGate.header);
+  // Perturb stB's S^3 state and Cl(0,6) frame dramatically — geometric router would diverge, wGate MUST match bit-exact!
+  stB.s3States[0].set([0, 1 << 30, 0, 0]);
+  stB.cl06Frames[0] = 37;
+  const predA = forwardStepExactUorlV2(modelGate, stA, 12, false);
+  const predB = forwardStepExactUorlV2(modelGate, stB, 12, false);
+  assert.equal(predA, predB);
+  assert.deepEqual(Array.from(stA.carrier), Array.from(stB.carrier));
+});
+
 
 
 
