@@ -12,6 +12,7 @@
 
 mod cuda_driver;
 mod gate1;
+mod gradcheck;
 
 use cuda_driver::{CUmodule, CudaDriver};
 use std::env;
@@ -555,6 +556,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut diag_every: usize = 0;
     let mut stop_at_step: usize = 0;
     let mut weight_code: i32 = 0;
+    // P1 carrier-gradient fix options; all off reproduces v19/P0.
+    let mut carrier_exact_bwd = false;
+    let mut norm_true_scale = false;
+    let mut grad_check = false;
 
     let mut i = 1;
     while i < args.len() {
@@ -667,6 +672,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 i += 2;
             }
+            "--carrier-exact-bwd" => {
+                carrier_exact_bwd = true;
+                i += 1;
+            }
+            "--norm-true-scale" => {
+                norm_true_scale = true;
+                i += 1;
+            }
+            "--grad-check" => {
+                grad_check = true;
+                i += 1;
+            }
             _ => i += 1,
         }
     }
@@ -676,6 +693,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "1.5m" | "tier2" => TIER_1_5M,
         _ => TIER_256K,
     };
+
+    if grad_check {
+        return gradcheck::run_grad_check(cfg);
+    }
 
     if is_gate1 {
         let default_batch = if smoke_test {
@@ -740,6 +761,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             diag_every,
             stop_at_step,
             weight_code,
+            carrier_exact_bwd,
+            norm_true_scale,
         };
         gate1::run_gate1(gcfg)
     } else {

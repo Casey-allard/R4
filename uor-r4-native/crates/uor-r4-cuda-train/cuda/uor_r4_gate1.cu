@@ -1481,6 +1481,406 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_bwd_kernel(
     atomicAdd(&grad_w_sh_out[dim], g_wout_acc);
 }
 
+/// ---------------------------------------------------------------------------------------------
+/// P1 carrier-gradient fix (all OFF by default; v19/P0 runs never launch these kernels).
+///
+/// Units (checked against hopf_sh_seq_fwd_kernel): carrier and x_norm are Q8 (256 = 1.0), w_conv and
+/// w_sh_out are Q10, q/k are Q8 (clamped to +-256 = +-1.0), hmem is Q10 (wr = (kv*v0)>>6 = 1024*k_f*v_f),
+/// so (qv*next)>>12 = 64*q_f*hm_f and mix_out/256 = 0.25*wout_f*sum(q_f*hm_f): the 0.25 factor is exact,
+/// and conv_out/256 = sum_k wc_k*x_{t-k}: the conv path enters d_carrier with factor 1.0 (v19 used 0.5).
+/// ---------------------------------------------------------------------------------------------
+
+/// 7b. P1 (--carrier-exact-bwd): exact backward of hopf_sh_seq_fwd_kernel's carrier update.
+/// Same inputs/outputs as hopf_sh_seq_bwd_kernel (which stays the v19 path), except:
+///   (1) the conv path enters d_carrier with factor 1.0 instead of 0.5;
+///   (2) zero derivative where a forward clamp saturates, recomputed bit-exactly from the saved buffers:
+///       conv_out +-512 and mix_out +-512 (both the d_carrier path and the w_conv / w_sh_out gradients),
+///       v0 +-2048 (d_v), and k/q +-256 (d_k / d_q; a saved |k| or |q| of 256 counts as saturated);
+///   (3) the w_sh_out gradient uses the integer memory read acc = sum((qv*next)>>12) the forward used;
+///   (4) the +-4 clamps on dhmem, d_v, d_q/d_k and d_carrier stay as fuses; when fuse_counts != nullptr,
+///       counts of values that exceeded +-4 are added to fuse_counts[slot*4 + {0: dhmem, 1: d_v, 2: d_q/d_k,
+///       3: d_carrier}].
+/// The 1/sqrt(d_head) on d_q/d_k is kept as in v19 (not an exact factor; see carrier-grad.md).
+/// Launch: grid=(B, 1, 1), block=(d_model, 1, 1).
+extern "C" __global__ __launch_bounds__(512, 2) void hopf_sh_seq_bwd_exact_kernel(
+    const int32_t* __restrict__ saved_normed,   // [B * T * d_model]
+    const int32_t* __restrict__ saved_v_proj,   // [B * T * d_model] (v_in before the +-2048 clamp)
+    const int16_t* __restrict__ saved_kq_sh,    // [B * T * num_heads * 16]
+    const int16_t* __restrict__ saved_sh_basis, // [B * T * 25]
+    const int16_t* __restrict__ saved_hmem,     // [B * T * d_model * 8]
+    const int16_t* __restrict__ w_conv,         // [4 * d_model] Q10
+    const int16_t* __restrict__ w_sh_out,       // [d_model] Q10
+    float* __restrict__ d_carrier,              // [B * T * d_model] (in/out)
+    float* __restrict__ d_q_out,                // [B * T * num_heads * 8]
+    float* __restrict__ d_k_out,                // [B * T * num_heads * 8]
+    float* __restrict__ d_v_out,                // [B * T * d_model]
+    float* __restrict__ grad_w_conv,            // [4 * d_model]
+    float* __restrict__ grad_w_sh_out,          // [d_model]
+    float* __restrict__ grad_w_sh_q,            // [num_heads * 8 * 25]
+    float* __restrict__ grad_w_sh_k,            // [num_heads * 8 * 25]
+    uint32_t* __restrict__ fuse_counts,         // [num_slots * 4] (nullable)
+    int32_t slot,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    int b = blockIdx.x;
+    int dim = threadIdx.x;
+    if (b >= B || dim >= d_model) return;
+
+    __shared__ float sh_dq[16 * SH_MODES];
+    __shared__ float sh_dk[16 * SH_MODES];
+
+    int d_head = d_model / num_heads;
+    int head = dim / d_head;
+    int warp_id = dim >> 5;
+    int lane = dim & 31;
+    int warps_per_head = d_head >> 5;
+    int total_modes = num_heads * SH_MODES;
+    float inv_sqrt_dh = rsqrtf(static_cast<float>(d_head));
+
+    int decay_idx = (num_heads <= 4) ? ((head * 2 + 1) & 7) : (head & 7);
+    int64_t decay_q8 = HEAD_DECAY_Q8_V6[decay_idx];
+    float decay_f = static_cast<float>(decay_q8) * (1.0f / 256.0f);
+    const int64_t wc0_i = w_conv[dim];
+    const int64_t wc1_i = w_conv[d_model + dim];
+    const int64_t wc2_i = w_conv[2 * d_model + dim];
+    const int64_t wc3_i = w_conv[3 * d_model + dim];
+    const int64_t wout_i = w_sh_out[dim];
+    float wout_f = static_cast<float>(wout_i) * (1.0f / 1024.0f);
+    float wc0 = static_cast<float>(wc0_i) * (1.0f / 1024.0f);
+    float wc1 = static_cast<float>(wc1_i) * (1.0f / 1024.0f);
+    float wc2 = static_cast<float>(wc2_i) * (1.0f / 1024.0f);
+    float wc3 = static_cast<float>(wc3_i) * (1.0f / 1024.0f);
+
+    float dhmem[SH_MODES] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    float gw_c0 = 0.0f, gw_c1 = 0.0f, gw_c2 = 0.0f, gw_c3 = 0.0f;
+    float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
+    float g_wout_acc = 0.0f;
+    uint32_t n_fuse_hm = 0, n_fuse_v = 0, n_fuse_qk = 0, n_fuse_dc = 0;
+
+    for (int t = T - 1; t >= 0; --t) {
+        size_t tok_idx = static_cast<size_t>(b) * T + t;
+        const int64_t x0_i = saved_normed[tok_idx * d_model + dim];
+        const int64_t x1_i = (t >= 1) ? static_cast<int64_t>(saved_normed[(tok_idx - 1) * d_model + dim]) : 0;
+        const int64_t x2_i = (t >= 2) ? static_cast<int64_t>(saved_normed[(tok_idx - 2) * d_model + dim]) : 0;
+        const int64_t x3_i = (t >= 3) ? static_cast<int64_t>(saved_normed[(tok_idx - 3) * d_model + dim]) : 0;
+        const int32_t v_raw = saved_v_proj[tok_idx * d_model + dim];
+        float val_v = fminf(fmaxf(static_cast<float>(v_raw) * (1.0f / 256.0f), -8.0f), 8.0f);
+        const int16_t* kq = saved_kq_sh + (tok_idx * num_heads + head) * (2 * SH_MODES);
+        const int16_t* hm_ptr = saved_hmem + (tok_idx * d_model + dim) * SH_MODES;
+        float dc = d_carrier[tok_idx * d_model + dim];
+
+        // Forward clamps, recomputed with the forward's integer arithmetic.
+        const int64_t conv_raw = (x0_i * wc0_i + x1_i * wc1_i + x2_i * wc2_i + x3_i * wc3_i) >> 10;
+        const bool conv_live = (conv_raw >= -512) && (conv_raw <= 512);
+        int64_t acc_i = 0;
+        for (int m = 0; m < SH_MODES; ++m) {
+            acc_i += (static_cast<int64_t>(kq[SH_MODES + m]) * static_cast<int64_t>(hm_ptr[m])) >> 12;
+        }
+        const int64_t mix_raw = (acc_i * wout_i) >> 10;
+        const bool mix_live = (mix_raw >= -512) && (mix_raw <= 512);
+        const bool v_live = (v_raw >= -2048) && (v_raw <= 2048);
+        const float dcc = conv_live ? dc : 0.0f;   // gradient through conv_out
+        const float dcm = mix_live ? dc : 0.0f;    // gradient through mix_out
+
+        // 4-tap shift-conv: weight gradients + lagged input gradient, through conv_out only.
+        gw_c0 += dcc * (static_cast<float>(x0_i) * (1.0f / 256.0f));
+        gw_c1 += dcc * (static_cast<float>(x1_i) * (1.0f / 256.0f));
+        gw_c2 += dcc * (static_cast<float>(x2_i) * (1.0f / 256.0f));
+        gw_c3 += dcc * (static_cast<float>(x3_i) * (1.0f / 256.0f));
+        float d_from_conv = dcc * wc0 + d_lag1;
+        d_lag1 = d_lag2 + dcc * wc1;
+        d_lag2 = d_lag3 + dcc * wc2;
+        d_lag3 = dcc * wc3;
+
+        float d_val_v = 0.0f;
+        #pragma unroll 1
+        for (int m = 0; m < SH_MODES; ++m) {
+            float km = static_cast<float>(kq[m]) * (1.0f / 256.0f);
+            float qm = static_cast<float>(kq[SH_MODES + m]) * (1.0f / 256.0f);
+            float hm = static_cast<float>(hm_ptr[m]) * (1.0f / 1024.0f);
+
+            float d_acc = dcm * wout_f * 0.25f;
+            float d_qm = d_acc * hm;
+            float dh = dhmem[m] + d_acc * qm;
+            if (fabsf(dh) > 4.0f) ++n_fuse_hm;
+            dhmem[m] = fminf(fmaxf(dh, -4.0f), 4.0f);
+
+            float hm_prev = (t > 0)
+                ? (static_cast<float>(saved_hmem[((tok_idx - 1) * d_model + dim) * SH_MODES + m]) * (1.0f / 1024.0f))
+                : 0.0f;
+            float dec_f = decay_f * hm_prev;
+            float k_sign = (km > 0.0f) ? 1.0f : ((km < 0.0f) ? -1.0f : 0.0f);
+            float d_km = dhmem[m] * (val_v - k_sign * dec_f);
+            d_val_v += dhmem[m] * km;
+            dhmem[m] *= decay_f * (1.0f - fabsf(km));
+
+            for (int off = 16; off > 0; off >>= 1) {
+                d_qm += __shfl_down_sync(0xFFFFFFFFU, d_qm, off);
+                d_km += __shfl_down_sync(0xFFFFFFFFU, d_km, off);
+            }
+            if (lane == 0) {
+                sh_dq[warp_id * SH_MODES + m] = d_qm;
+                sh_dk[warp_id * SH_MODES + m] = d_km;
+            }
+        }
+        __syncthreads();
+
+        if (dim < total_modes) {
+            int h = dim / SH_MODES;
+            int m = dim % SH_MODES;
+            float sum_dq = 0.0f;
+            float sum_dk = 0.0f;
+            for (int w = 0; w < warps_per_head; ++w) {
+                sum_dq += sh_dq[(h * warps_per_head + w) * SH_MODES + m];
+                sum_dk += sh_dk[(h * warps_per_head + w) * SH_MODES + m];
+            }
+            const int16_t* kq_h = saved_kq_sh + (tok_idx * num_heads + h) * (2 * SH_MODES);
+            const int32_t k_sat = kq_h[m] < 0 ? -kq_h[m] : kq_h[m];
+            const int32_t q_sat = kq_h[SH_MODES + m] < 0 ? -kq_h[SH_MODES + m] : kq_h[SH_MODES + m];
+            float dq_raw = sum_dq * inv_sqrt_dh;
+            float dk_raw = sum_dk * inv_sqrt_dh;
+            if (fabsf(dq_raw) > 4.0f) ++n_fuse_qk;
+            if (fabsf(dk_raw) > 4.0f) ++n_fuse_qk;
+            float dq_h = (q_sat < 256) ? fminf(fmaxf(dq_raw, -4.0f), 4.0f) : 0.0f;
+            float dk_h = (k_sat < 256) ? fminf(fmaxf(dk_raw, -4.0f), 4.0f) : 0.0f;
+            d_q_out[tok_idx * total_modes + dim] = dq_h;
+            d_k_out[tok_idx * total_modes + dim] = dk_h;
+
+            const int16_t* shb = saved_sh_basis + tok_idx * SH_L4_COUNT;
+            int w_off = dim * SH_L4_COUNT;
+            #pragma unroll 1
+            for (int j = 0; j < SH_L4_COUNT; ++j) {
+                float sj = static_cast<float>(shb[j]) * (1.0f / 32768.0f);
+                atomicAdd(&grad_w_sh_q[w_off + j], dq_h * sj);
+                atomicAdd(&grad_w_sh_k[w_off + j], dk_h * sj);
+            }
+        }
+        __syncthreads();
+
+        // d mix_f / d wout_f = acc_i / 256 (the integer read the forward used; = 0.25*sum(q_f*hm_f) without floors)
+        g_wout_acc += dcm * (static_cast<float>(acc_i) * (1.0f / 256.0f));
+        float dv = v_live ? d_val_v : 0.0f;
+        if (fabsf(dv) > 4.0f) ++n_fuse_v;
+        d_v_out[tok_idx * d_model + dim] = fminf(fmaxf(dv, -4.0f), 4.0f);
+        float dcar = dc + d_from_conv;
+        if (fabsf(dcar) > 4.0f) ++n_fuse_dc;
+        d_carrier[tok_idx * d_model + dim] = fminf(fmaxf(dcar, -4.0f), 4.0f);
+    }
+
+    atomicAdd(&grad_w_conv[dim], gw_c0);
+    atomicAdd(&grad_w_conv[d_model + dim], gw_c1);
+    atomicAdd(&grad_w_conv[2 * d_model + dim], gw_c2);
+    atomicAdd(&grad_w_conv[3 * d_model + dim], gw_c3);
+    atomicAdd(&grad_w_sh_out[dim], g_wout_acc);
+    if (fuse_counts != nullptr) {
+        uint32_t* fc = fuse_counts + slot * 4;
+        if (n_fuse_hm) atomicAdd(&fc[0], n_fuse_hm);
+        if (n_fuse_v) atomicAdd(&fc[1], n_fuse_v);
+        if (n_fuse_qk) atomicAdd(&fc[2], n_fuse_qk);
+        if (n_fuse_dc) atomicAdd(&fc[3], n_fuse_dc);
+    }
+}
+
+/// 7c. P1 diag (read-only): how often hopf_sh_seq_fwd_kernel's clamps saturate, recomputed from the saved
+/// forward buffers. Adds to counts[slot*HOPF_CLAMP_STATS + i]:
+///   0: conv_out outside +-512   1: mix_out outside +-512   2: v_in outside +-2048
+///   3: |k| == 256 (saturated)   4: |q| == 256 (saturated)  5: x_norm at the +-2048 pack clamp
+/// Elements: 0-2, 5 over B*T*d_model; 3-4 over B*T*num_heads*8.
+/// Launch: grid=(B, 1, 1), block=(d_model, 1, 1).
+static constexpr int HOPF_CLAMP_STATS = 6;
+extern "C" __global__ __launch_bounds__(512, 2) void hopf_clamp_stats_kernel(
+    const int32_t* __restrict__ saved_normed,   // [B * T * d_model]
+    const int32_t* __restrict__ saved_v_proj,   // [B * T * d_model]
+    const int16_t* __restrict__ saved_kq_sh,    // [B * T * num_heads * 16]
+    const int16_t* __restrict__ saved_hmem,     // [B * T * d_model * 8]
+    const int16_t* __restrict__ w_conv,         // [4 * d_model] Q10
+    const int16_t* __restrict__ w_sh_out,       // [d_model] Q10
+    unsigned long long* __restrict__ counts,    // [num_slots * HOPF_CLAMP_STATS]
+    int32_t slot,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    int b = blockIdx.x;
+    int dim = threadIdx.x;
+    if (b >= B || dim >= d_model) return;
+    int d_head = d_model / num_heads;
+    int head = dim / d_head;
+    int total_modes = num_heads * SH_MODES;
+    const int64_t wc0_i = w_conv[dim];
+    const int64_t wc1_i = w_conv[d_model + dim];
+    const int64_t wc2_i = w_conv[2 * d_model + dim];
+    const int64_t wc3_i = w_conv[3 * d_model + dim];
+    const int64_t wout_i = w_sh_out[dim];
+    unsigned long long c[HOPF_CLAMP_STATS] = {0ULL, 0ULL, 0ULL, 0ULL, 0ULL, 0ULL};
+    int64_t h1 = 0, h2 = 0, h3 = 0;
+    for (int t = 0; t < T; ++t) {
+        size_t tok_idx = static_cast<size_t>(b) * T + t;
+        int64_t x0 = saved_normed[tok_idx * d_model + dim];
+        int64_t conv_raw = (x0 * wc0_i + h1 * wc1_i + h2 * wc2_i + h3 * wc3_i) >> 10;
+        h3 = h2;
+        h2 = h1;
+        h1 = x0;
+        if (conv_raw > 512 || conv_raw < -512) ++c[0];
+        const int16_t* kq = saved_kq_sh + (tok_idx * num_heads + head) * (2 * SH_MODES);
+        const int16_t* hm_ptr = saved_hmem + (tok_idx * d_model + dim) * SH_MODES;
+        int64_t acc = 0;
+        for (int m = 0; m < SH_MODES; ++m) {
+            acc += (static_cast<int64_t>(kq[SH_MODES + m]) * static_cast<int64_t>(hm_ptr[m])) >> 12;
+        }
+        int64_t mix_raw = (acc * wout_i) >> 10;
+        if (mix_raw > 512 || mix_raw < -512) ++c[1];
+        int32_t v = saved_v_proj[tok_idx * d_model + dim];
+        if (v > 2048 || v < -2048) ++c[2];
+        if (x0 >= 2047 || x0 <= -2048) ++c[5];
+        if (dim < total_modes) {
+            int h = dim / SH_MODES;
+            int m = dim % SH_MODES;
+            const int16_t* kq_h = saved_kq_sh + (tok_idx * num_heads + h) * (2 * SH_MODES);
+            if (kq_h[m] >= 256 || kq_h[m] <= -256) ++c[3];
+            if (kq_h[SH_MODES + m] >= 256 || kq_h[SH_MODES + m] <= -256) ++c[4];
+        }
+    }
+    unsigned long long* out = counts + slot * HOPF_CLAMP_STATS;
+    for (int i = 0; i < HOPF_CLAMP_STATS; ++i) {
+        if (c[i]) atomicAdd(&out[i], c[i]);
+    }
+}
+
+/// 3c. P1 (--norm-true-scale, and diag steps): stores, per row, the centered RMS that pack_rms_int4_kernel
+/// divides by (same integer math: truncating mean, +64, isqrt), before the pack overwrites the row or the
+/// next kernel replaces it. Launch: grid=(N, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void row_rms_q8_kernel(
+    const int32_t* __restrict__ vecs,   // [N * dim]
+    float* __restrict__ out_rms,        // [N]
+    int32_t N,
+    int32_t dim
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+    __shared__ int64_t sh_red[256];
+    const int32_t* v_ptr = vecs + static_cast<size_t>(n) * dim;
+    int64_t local_sum = 0;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) local_sum += static_cast<int64_t>(v_ptr[i]);
+    sh_red[threadIdx.x] = local_sum;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) sh_red[threadIdx.x] += sh_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    int64_t mean_val = sh_red[0] / dim;
+    __syncthreads();
+    int64_t local_sq = 0;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        int64_t xc = static_cast<int64_t>(v_ptr[i]) - mean_val;
+        local_sq += xc * xc;
+    }
+    sh_red[threadIdx.x] = local_sq;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) sh_red[threadIdx.x] += sh_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        int64_t mean_sq = (sh_red[0] / dim) + 64;
+        int64_t rms = static_cast<int64_t>(isqrt_u64_dev(static_cast<uint64_t>(mean_sq)));
+        if (rms < 1) rms = 1;
+        out_rms[n] = static_cast<float>(rms);
+    }
+}
+
+/// 5b. P1 (--norm-true-scale): centered_rmsnorm_bwd_kernel with the exact Jacobian scale 256 / rms(input).
+/// v19 passes the normed OUTPUT as `vecs` (the input was overwritten), so its scale 256/rms(vecs) is ~1 for
+/// every norm whatever the input RMS. Here the direction still comes from `vecs` (same as the input's), and
+/// the scale from in_rms (row_rms_q8_kernel on the input). The scale is fused to [1/16, 16]; the output keeps
+/// the v19 +-4 clamp. Launch: grid=(N, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void centered_rmsnorm_bwd_inscale_kernel(
+    const int32_t* __restrict__ vecs,   // [N * dim] (normed output or input: only its direction is used)
+    const float* __restrict__ in_rms,   // [N] centered RMS of the norm's input (Q8 units)
+    float* __restrict__ d_vec,          // [N * dim] (in-place)
+    int32_t N,
+    int32_t dim
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+
+    __shared__ float s_red[256];
+    __shared__ float s_y[512];
+    __shared__ float s_g[512];
+
+    const int32_t* v_ptr = vecs + static_cast<size_t>(n) * dim;
+    float* g_ptr = d_vec + static_cast<size_t>(n) * dim;
+    float inv_d = 1.0f / static_cast<float>(dim);
+
+    float loc_v = 0.0f;
+    float loc_g = 0.0f;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        loc_v += static_cast<float>(v_ptr[i]);
+        float gi = g_ptr[i];
+        s_g[i] = gi;
+        loc_g += gi;
+    }
+    s_red[threadIdx.x] = loc_v;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float mean_v = s_red[0] * inv_d;
+    __syncthreads();
+
+    s_red[threadIdx.x] = loc_g;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float mean_g = s_red[0] * inv_d;
+    __syncthreads();
+
+    float loc_sq = 0.0f;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        float c = static_cast<float>(v_ptr[i]) - mean_v;
+        s_y[i] = c;
+        loc_sq += c * c;
+    }
+    s_red[threadIdx.x] = loc_sq;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float rms = sqrtf(s_red[0] * inv_d + 64.0f);
+    float inv_rms = 1.0f / fmaxf(rms, 1.0f);
+    __syncthreads();
+
+    float loc_dot = 0.0f;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        float yi = s_y[i] * inv_rms;
+        s_y[i] = yi;
+        float gc = s_g[i] - mean_g;
+        s_g[i] = gc;
+        loc_dot += gc * yi;
+    }
+    s_red[threadIdx.x] = loc_dot;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float dot_gy = s_red[0] * inv_d;
+    float scale = fminf(fmaxf(256.0f / fmaxf(in_rms[n], 1.0f), 0.0625f), 16.0f);
+
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        float proj = (s_g[i] - dot_gy * s_y[i]) * scale;
+        g_ptr[i] = fminf(fmaxf(proj, -4.0f), 4.0f);
+    }
+}
+
 /// 8b. Fused Backward through 2-Bit Ternary W_q & W_k into d_carrier (adds 0.25 * (W_q^T dq + W_k^T dk) / sqrt(qk_dim))
 /// Launch: grid=(N, 1, 1), block=(256, 1, 1).
 extern "C" __global__ __launch_bounds__(256, 2) void qk_proj_bwd_add_dcarrier_kernel(
