@@ -46,7 +46,7 @@ All of these are on wick under `/mnt/nvme2tb/claude/uor-native`; none are on Git
 | v19 measure-only, 4000 steps | `diag-4000/diag.log` | Grad norm 5–8. The AdamW ±2 clamp never fired. `down` and `up` hold 70–95% of norm². The carrier gradient reaches 4.0 at the embedding input. |
 | P0 ablation: 6 arms, 1000 steps, B24 L256 | `ablation/*.log` | The cause is turn-aligned batching: grad norm 117 (max 430), val 4.127 against base 3.709. EMA router: 3.704, healthy. Clip 1.0: 3.898. |
 | Turn-alignment check (CPU) | `turnstat/turnstat_summary.txt` | Turn-aligned rows have 16% fewer active targets (141 against 168): about 1.09× more noise, so masking is not the cause. All rows start with "User:" (tokens 55, 2728, 28). |
-| Paired v19 vs `--router-ema`, B24 L512, to step 7000, clip off | `pair7k/` | v19 control: **collapsed** (C1 and C2 both fired). The EMA arm started on its own at 17:04 UTC. Interim: the EMA arm **also collapses**: val 2.7881 at step 4000, then 3.0979 at 5000. It is still running to step 7000; its full log will be added when it finishes. |
+| Paired v19 vs `--router-ema`, B24 L512, to step 7000, clip off | `pair7k/` | v19 control: **collapsed** (C1 and C2 both fired). The EMA arm started on its own at 17:04 UTC. The EMA arm ran 17:04 to 18:30 UTC and **also collapsed**. Val 2.7881 (best) at step 4000, 3.0979 at 5000, 3.1403 at 6000 and 3.1110 at 7000; the v19 control was 2.9799 at 7000. Active experts fell to 108.6 at step 5200. The collapse starts at step 4300 (block 1, 35.7%) against 4400 for v19. With EMA, block 0's content range already passes 1024 before the collapse (1165 at step 3500), on fewer than 4% of tokens. In the collapsed block 1, 97–99% of tokens pass 1024 from step 4600. The carrier clamp count again rises first: at the embedding input, 46 at step 3500, 609 at 4000 and 2,556 at 4400. The grad norm peaks at 600 at step 5200. |
 
 ### v19 control in the paired run: order of events
 
@@ -67,5 +67,4 @@ The val slice is 4,284 held-out tokens. It is not committed because it is corpus
 
 ## Not yet done
 
-- The EMA arm of the paired run (running on wick).
 - The 1,000-step code bake-off: v19 ternary, E8 two-level (2.75 bpw) and Hopf 2I one-level (3.00 bpw). It waits for the paired run to finish.

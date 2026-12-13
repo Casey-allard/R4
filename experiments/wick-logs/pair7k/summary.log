@@ -3,3 +3,5 @@
 === RULE v19_control C1(val+0.10)=1 C2(alive<110)=1
 === v19 COLLAPSED: starting EMA arm
 === ARM ema start 17:04:49 flags: --router-ema
+=== ARM ema exit=0 end 18:30:11
+PAIR_DONE
