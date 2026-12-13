@@ -41,6 +41,21 @@ pub struct Gate1Config {
     pub seq_len: usize,
     pub lr: f32,
     pub eval_every: usize,
+    /// P0: rows start at turn starts drawn from a global shuffle (false = v19 sequential cursor).
+    pub turn_aligned: bool,
+    /// P0: global gradient-norm clip threshold (0 = off, v19 behaviour).
+    pub clip_norm: f32,
+    /// P0: linear warmup as a fraction of steps (0 = v19 rule, steps/20 clamped to 5..=150).
+    pub warmup_frac: f32,
+    /// P0: router-bias update every step from an EMA of expert load (false = v19 every-20-step rule).
+    pub router_ema: bool,
+    /// Training log interval (0 = v19 default: 5 in smoke tests, else 100).
+    pub log_every: usize,
+    /// P0 diagnostics (read-only): per-tensor gradient breakdown, carrier-gradient size and router
+    /// score/bias stats every N steps (0 = off). Needs clip_norm > 0 for the per-tensor norms.
+    pub diag_every: usize,
+    /// Stop the loop after this step while keeping the LR schedule of `steps` (0 = run all steps).
+    pub stop_at_step: usize,
 }
 
 #[inline]
@@ -205,6 +220,199 @@ struct Gate1Kernels {
     adamw_ste_2bit: CUfunction,
     embed_bwd: CUfunction,
     adamw_i16: CUfunction,
+    grad_sumsq: CUfunction,
+    grad_absmax: CUfunction,
+    router_stats: CUfunction,
+}
+
+/// P0: per-block gradient buffers (v19 shared one set across blocks and committed each block
+/// inside the reverse pass, which makes a global gradient norm impossible).
+struct BlockGrads<'a> {
+    wq: DeviceBuf<'a, f32>,
+    wk: DeviceBuf<'a, f32>,
+    wv: DeviceBuf<'a, f32>,
+    wgate: DeviceBuf<'a, f32>,
+    shared_up: DeviceBuf<'a, f32>,
+    shared_dn: DeviceBuf<'a, f32>,
+    up: DeviceBuf<'a, f32>,
+    down: DeviceBuf<'a, f32>,
+    w_conv: DeviceBuf<'a, f32>,
+    sh_out: DeviceBuf<'a, f32>,
+    sh_q: DeviceBuf<'a, f32>,
+    sh_k: DeviceBuf<'a, f32>,
+}
+
+/// CTAs per gradient buffer in the sum-of-squares reduction (one partial per CTA).
+const NORM_GRID: usize = 64;
+/// P0 router: EMA decay of per-step expert load (about a 10-step memory).
+const ROUTER_EMA_DECAY: f32 = 0.9;
+/// P0 router: bias step per training step. 0.2/step equals v19's average rate (4 per 20 steps).
+const ROUTER_GAMMA: f32 = 0.2;
+
+/// Writes NORM_GRID partial sums of (g*scale)^2 for one gradient buffer into slot `*slot`.
+fn launch_sumsq(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    g: &mut DeviceBuf<'_, f32>,
+    scale: f32,
+    partials: &mut DeviceBuf<'_, f32>,
+    slot: &mut i32,
+) -> Result<(), String> {
+    let mut n_i = g.len as i32;
+    let mut sc = scale;
+    let mut sl = *slot;
+    let mut p = [g.as_param(), arg_ptr(&mut n_i), arg_ptr(&mut sc), partials.as_param(), arg_ptr(&mut sl)];
+    unsafe {
+        drv.launch(k.grad_sumsq, (NORM_GRID as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+    }
+    *slot += 1;
+    Ok(())
+}
+
+/// P0 diag slot names, in launch_sumsq order: 4 readout/embed slots, then 12 per block.
+const DIAG_HEAD_NAMES: [&str; 4] = ["voc", "voc_bias", "ro", "embed"];
+const DIAG_BLOCK_NAMES: [&str; 12] =
+    ["shared_up", "shared_dn", "wgate", "up", "down", "wq", "wk", "wv", "w_conv", "sh_out", "sh_q", "sh_k"];
+
+/// P0 diag (read-only): NORM_GRID partial max |g*scale| and counts of |g*scale| > thresh into slot `slot`.
+fn launch_absmax(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    g: &mut DeviceBuf<'_, f32>,
+    scale: f32,
+    thresh: f32,
+    pmax: &mut DeviceBuf<'_, f32>,
+    pcnt: &mut DeviceBuf<'_, u32>,
+    slot: i32,
+) -> Result<(), String> {
+    let mut n_i = g.len as i32;
+    let mut sc = scale;
+    let mut th = thresh;
+    let mut sl = slot;
+    let mut p = [g.as_param(), arg_ptr(&mut n_i), arg_ptr(&mut sc), arg_ptr(&mut th), pmax.as_param(), pcnt.as_param(), arg_ptr(&mut sl)];
+    unsafe {
+        drv.launch(k.grad_absmax, (NORM_GRID as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+    }
+    Ok(())
+}
+
+/// Reduces NORM_GRID partials of slot `s`: (sum of squares, max, count).
+fn diag_slot(sq: &[f32], mx: &[f32], ct: &[u32], s: usize) -> (f64, f32, u64) {
+    let r = s * NORM_GRID..(s + 1) * NORM_GRID;
+    (
+        sq[r.clone()].iter().map(|&v| v as f64).sum(),
+        mx[r.clone()].iter().cloned().fold(0.0f32, f32::max),
+        ct[r].iter().map(|&v| v as u64).sum(),
+    )
+}
+
+#[inline]
+fn splitmix64(state: &mut u64) -> u64 {
+    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    let mut z = *state;
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
+/// P0: turn starts in the packed corpus. The packer writes each turn as
+/// "User: <prompt>\nAssistant:" (mask 0) then " <answer>\n\n" (mask 1), so a turn starts
+/// exactly where the mask goes 1 -> 0 (or at index 0). Conversation boundaries are NOT
+/// marked separately: consecutive turns of one conversation and the first turn of the next
+/// (shuffled) conversation look the same. Only starts with a full window after them are kept.
+fn find_turn_starts(mask: &[u8], seq_len: usize) -> Vec<u32> {
+    let limit = mask.len().saturating_sub(seq_len + 2);
+    let mut starts = Vec::new();
+    for i in 0..limit {
+        if mask[i] == 0 && (i == 0 || mask[i - 1] != 0) {
+            starts.push(i as u32);
+        }
+    }
+    starts
+}
+
+/// P0: minimum assistant (loss) targets a turn-aligned window must contain.
+const MIN_ANSWER_TARGETS: usize = 16;
+
+/// Keeps only turn starts whose prompt leaves at least MIN_ANSWER_TARGETS answer targets in
+/// the window. Targets are mask[off+1..=off+L]; a window whose prompt fills it has no loss
+/// tokens and trains nothing.
+fn filter_starts_with_answer_room(mask: &[u8], starts: &[u32], seq_len: usize) -> Vec<u32> {
+    let last_ok = seq_len + 1 - MIN_ANSWER_TARGETS; // first answer token at offset <= this
+    starts
+        .iter()
+        .copied()
+        .filter(|&s| {
+            let s = s as usize;
+            mask[s + 1..=s + last_ok].iter().any(|&m| m != 0)
+        })
+        .collect()
+}
+
+/// Prints turn-length statistics so the window length can be judged against the data.
+fn report_turn_stats(mask: &[u8], starts: &[u32], seq_len: usize) {
+    if starts.len() < 2 {
+        println!("[TURNS] fewer than 2 turn starts found");
+        return;
+    }
+    let mut turn_len: Vec<u32> = starts.windows(2).map(|w| w[1] - w[0]).collect();
+    let mut prompt_len: Vec<u32> = Vec::with_capacity(starts.len());
+    for w in starts.windows(2) {
+        let (a, b) = (w[0] as usize, w[1] as usize);
+        let p = mask[a..b].iter().position(|&m| m != 0).unwrap_or(b - a);
+        prompt_len.push(p as u32);
+    }
+    let over = turn_len.iter().filter(|&&l| (l as usize) > seq_len).count();
+    let prompt_over = prompt_len.iter().filter(|&&l| (l as usize) >= seq_len).count();
+    turn_len.sort_unstable();
+    prompt_len.sort_unstable();
+    let q = |v: &Vec<u32>, f: f64| v[((v.len() - 1) as f64 * f) as usize];
+    println!(
+        "[TURNS] {} turn starts | turn tokens p10/p50/p90/p99 = {}/{}/{}/{} | prompt tokens p50/p90 = {}/{} | turns longer than L={}: {:.1}% | prompts filling the whole window: {:.2}%",
+        starts.len(),
+        q(&turn_len, 0.10), q(&turn_len, 0.50), q(&turn_len, 0.90), q(&turn_len, 0.99),
+        q(&prompt_len, 0.50), q(&prompt_len, 0.90),
+        seq_len,
+        100.0 * over as f64 / turn_len.len() as f64,
+        100.0 * prompt_over as f64 / prompt_len.len() as f64
+    );
+}
+
+/// P0: each row is one window that begins at a turn start ("User: ..."), drawn from a global
+/// shuffle of all turn starts (without replacement; reshuffled when exhausted). The recurrent
+/// state (conv history, delta-rule memory, S^3 carrier) is reset at every row start by the
+/// forward and backward kernels, so every row starts a turn from a fresh state.
+fn fill_batch_turn_aligned(
+    tokens: &[u16],
+    mask: &[u8],
+    order: &mut Vec<u32>,
+    pos: &mut usize,
+    rng: &mut u64,
+    b_size: usize,
+    seq_len: usize,
+    out_in: &mut [u16],
+    out_tgt: &mut [u16],
+    out_mask: &mut [u8],
+    out_spk: &mut [u8],
+) {
+    for b in 0..b_size {
+        if *pos >= order.len() {
+            for i in (1..order.len()).rev() {
+                let j = (splitmix64(rng) % ((i + 1) as u64)) as usize;
+                order.swap(i, j);
+            }
+            *pos = 0;
+        }
+        let off = order[*pos] as usize;
+        *pos += 1;
+        let dst_base = b * seq_len;
+        for t in 0..seq_len {
+            out_in[dst_base + t] = tokens[off + t];
+            out_tgt[dst_base + t] = tokens[off + t + 1];
+            out_mask[dst_base + t] = mask[off + t + 1];
+            out_spk[dst_base + t] = if mask[off + t] != 0 { 1 } else { 0 };
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -460,6 +668,7 @@ fn run_eval_pass(
     d_voc_neg: &mut DeviceBuf<'_, u64>,
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
+    turn_starts: Option<&[u32]>,
 ) -> Result<EvalMetrics, String> {
     let n_tok = b_size * seq_len;
     let mut h_in = vec![0u16; n_tok];
@@ -486,17 +695,33 @@ fn run_eval_pass(
 
     let stride = (val_tokens.len().saturating_sub(seq_len + 2)) / eval_batches.max(1);
     for eb in 0..eval_batches {
-        fill_batch_from_slice(
-            val_tokens,
-            val_mask,
-            eb.saturating_mul(stride.max(1)),
-            b_size,
-            seq_len,
-            &mut h_in,
-            &mut h_tgt,
-            &mut h_msk,
-            &mut h_spk,
-        );
+        if let Some(starts) = turn_starts {
+            // P0 turn-aligned val: rows begin at held-out turn starts, evenly spaced, fixed set.
+            let n_rows = eval_batches * b_size;
+            let t_stride = (starts.len() / n_rows.max(1)).max(1);
+            for b in 0..b_size {
+                let off = starts[((eb * b_size + b) * t_stride) % starts.len()] as usize;
+                let dst = b * seq_len;
+                for t in 0..seq_len {
+                    h_in[dst + t] = val_tokens[off + t];
+                    h_tgt[dst + t] = val_tokens[off + t + 1];
+                    h_msk[dst + t] = val_mask[off + t + 1];
+                    h_spk[dst + t] = if val_mask[off + t] != 0 { 1 } else { 0 };
+                }
+            }
+        } else {
+            fill_batch_from_slice(
+                val_tokens,
+                val_mask,
+                eb.saturating_mul(stride.max(1)),
+                b_size,
+                seq_len,
+                &mut h_in,
+                &mut h_tgt,
+                &mut h_msk,
+                &mut h_spk,
+            );
+        }
         drv.htod_copy_into(&h_in, d_tokens)?;
         drv.htod_copy_into(&h_tgt, d_targets)?;
         drv.htod_copy_into(&h_msk, d_mask)?;
@@ -1188,6 +1413,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         adamw_ste_2bit: drv.get_function(module, "adamw_ste_commit_2bit_kernel")?,
         embed_bwd: drv.get_function(module, "embed_bwd_scatter_kernel")?,
         adamw_i16: drv.get_function(module, "adamw_commit_i16_kernel")?,
+        grad_sumsq: drv.get_function(module, "grad_sumsq_partial_kernel")?,
+        grad_absmax: drv.get_function(module, "grad_absmax_partial_kernel")?,
+        router_stats: drv.get_function(module, "router_score_stats_kernel")?,
     };
 
     let qk_dim = nh * ASSOC_MODES_V6;
@@ -1380,18 +1608,46 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_pred_tok = drv.alloc_zeros::<u32>(n_tok)?;
     let mut d_accum_loss = drv.alloc_zeros::<f32>(3)?;
 
-    let mut d_grad_wq = drv.alloc_zeros::<f32>(qk_dim * d)?;
-    let mut d_grad_wk = drv.alloc_zeros::<f32>(qk_dim * d)?;
-    let mut d_grad_wv = drv.alloc_zeros::<f32>(d * d)?;
-    let mut d_grad_wgate = drv.alloc_zeros::<f32>(ne * d)?;
-    let mut d_grad_shared_up = drv.alloc_zeros::<f32>(s_inter * d)?;
-    let mut d_grad_shared_dn = drv.alloc_zeros::<f32>(d * s_inter)?;
-    let mut d_grad_up = drv.alloc_zeros::<f32>(ne * inter * d)?;
-    let mut d_grad_down = drv.alloc_zeros::<f32>(ne * d * inter)?;
-    let mut d_grad_w_conv = drv.alloc_zeros::<f32>(CONV_TAPS * d)?;
-    let mut d_grad_sh_out = drv.alloc_zeros::<f32>(d)?;
-    let mut d_grad_sh_q = drv.alloc_zeros::<f32>(qk_dim * SPHERICAL_HARMONICS_L4)?;
-    let mut d_grad_sh_k = drv.alloc_zeros::<f32>(qk_dim * SPHERICAL_HARMONICS_L4)?;
+    // P0: one gradient set per block, so every gradient exists before any commit (global clip).
+    let mut blk_grads: Vec<BlockGrads<'_>> = Vec::with_capacity(nb);
+    for _ in 0..nb {
+        blk_grads.push(BlockGrads {
+            wq: drv.alloc_zeros::<f32>(qk_dim * d)?,
+            wk: drv.alloc_zeros::<f32>(qk_dim * d)?,
+            wv: drv.alloc_zeros::<f32>(d * d)?,
+            wgate: drv.alloc_zeros::<f32>(ne * d)?,
+            shared_up: drv.alloc_zeros::<f32>(s_inter * d)?,
+            shared_dn: drv.alloc_zeros::<f32>(d * s_inter)?,
+            up: drv.alloc_zeros::<f32>(ne * inter * d)?,
+            down: drv.alloc_zeros::<f32>(ne * d * inter)?,
+            w_conv: drv.alloc_zeros::<f32>(CONV_TAPS * d)?,
+            sh_out: drv.alloc_zeros::<f32>(d)?,
+            sh_q: drv.alloc_zeros::<f32>(qk_dim * SPHERICAL_HARMONICS_L4)?,
+            sh_k: drv.alloc_zeros::<f32>(qk_dim * SPHERICAL_HARMONICS_L4)?,
+        });
+    }
+    let mut d_norm_partials = drv.alloc_zeros::<f32>((4 + 12 * nb.max(1)) * NORM_GRID)?;
+    let mut clip_hits = 0usize;
+    let mut gnorm_sum = 0.0f64;
+    let mut gnorm_max = 0.0f64;
+    let mut gnorm_n = 0usize;
+    // P0 diagnostics buffers (read-only measurements; nothing here feeds the update).
+    let n_slots = 4 + 12 * nb.max(1);
+    let mut d_diag_max = drv.alloc_zeros::<f32>(n_slots * NORM_GRID)?;
+    let mut d_diag_cnt = drv.alloc_zeros::<u32>(n_slots * NORM_GRID)?;
+    let mut d_car_sq = drv.alloc_zeros::<f32>((nb + 1) * NORM_GRID)?;
+    let mut d_car_max = drv.alloc_zeros::<f32>((nb + 1) * NORM_GRID)?;
+    let mut d_car_cnt = drv.alloc_zeros::<u32>((nb + 1) * NORM_GRID)?;
+    let mut d_router_stats: Vec<DeviceBuf<'_, u64>> =
+        (0..nb).map(|_| drv.alloc_zeros::<u64>(5)).collect::<Result<_, _>>()?;
+    if gcfg.diag_every > 0 {
+        if gcfg.clip_norm <= 0.0 {
+            return Err("--diag-every needs --clip-norm > 0 (use 1e30 to measure without clipping)".into());
+        }
+        if !gcfg.router_ema && gcfg.diag_every % 20 != 0 {
+            return Err("--diag-every must be a multiple of 20 with the v19 router rule".into());
+        }
+    }
 
     let eval_batches = if gcfg.smoke_test {
         2
@@ -1406,7 +1662,38 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
         &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
         &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+        None,
     )?;
+    // P0: held-out turn-aligned val set (same filter as training rows); None when turn_aligned is off.
+    let val_turn_starts: Option<Vec<u32>> = if gcfg.turn_aligned {
+        let all = find_turn_starts(val_mask, gcfg.seq_len);
+        let kept = filter_starts_with_answer_room(val_mask, &all, gcfg.seq_len);
+        println!(
+            "[VALT] held-out turn starts: {} found, {} with >= {} answer targets in L={} (rows used: {})",
+            all.len(), kept.len(), MIN_ANSWER_TARGETS, gcfg.seq_len, eval_batches * gcfg.batch
+        );
+        if kept.len() < eval_batches * gcfg.batch {
+            return Err(format!("turn-aligned val: only {} usable held-out turn starts", kept.len()).into());
+        }
+        Some(kept)
+    } else {
+        None
+    };
+    let mut best_valt_nll = f64::INFINITY;
+    if let Some(ref vs) = val_turn_starts {
+        let vt = run_eval_pass(
+            &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
+            &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+            &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
+            &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
+            &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+            Some(vs),
+        )?;
+        println!(
+            "[VALT step=   0] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={})",
+            vt.nll, vt.nll.exp(), vt.top1_tok_acc_pct, vt.count
+        );
+    }
     println!(
         "[VAL step=   0] NLL={:.4} (Uniform={:.3}) | BPT={:.3} | est_BPB={:.3} | Serve_Top1={:.2}%",
         val_init.nll,
@@ -1473,15 +1760,76 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut last_val = val_init;
     let mut best_val_nll = f64::INFINITY;
     let mut best_ckpt: Option<(usize, EvalMetrics, UorlV2Model)> = None;
-    let warmup_steps = (gcfg.steps / 20).clamp(5, 150);
-    let log_every = if gcfg.smoke_test { 5 } else { 100 };
+    let warmup_steps = if gcfg.warmup_frac > 0.0 {
+        (((gcfg.steps as f64) * (gcfg.warmup_frac as f64)).round() as usize).max(1)
+    } else {
+        (gcfg.steps / 20).clamp(5, 150)
+    };
+    let log_every = if gcfg.log_every > 0 {
+        gcfg.log_every
+    } else if gcfg.smoke_test {
+        5
+    } else {
+        100
+    };
+
+    // P0 batching: global shuffle over turn starts.
+    let mut turn_order: Vec<u32> = if gcfg.turn_aligned {
+        let all = find_turn_starts(train_mask, gcfg.seq_len);
+        report_turn_stats(train_mask, &all, gcfg.seq_len);
+        let s = filter_starts_with_answer_room(train_mask, &all, gcfg.seq_len);
+        println!(
+            "[TURNS] kept {} of {} train turn starts ({:.1}%) with >= {} answer targets in L={}",
+            s.len(), all.len(), 100.0 * s.len() as f64 / all.len().max(1) as f64, MIN_ANSWER_TARGETS, gcfg.seq_len
+        );
+        if s.len() < gcfg.batch {
+            return Err(format!("turn-aligned batching: only {} turn starts found", s.len()).into());
+        }
+        s
+    } else {
+        Vec::new()
+    };
+    let mut turn_pos = turn_order.len(); // forces the first shuffle
+    let mut turn_rng: u64 = 0x5EED_0000_0000_0001 ^ (gcfg.start_cursor as u64);
+
+    // P0 router: per-block EMA of per-step expert load and a float bias (rounded to i16 for the GPU).
+    let mut load_ema: Vec<Vec<f32>> = vec![vec![0.0f32; ne]; nb];
+    let mut bias_f: Vec<Vec<f32>> = gpu_blocks
+        .iter()
+        .map(|gb| gb.router_bias_host.iter().map(|&b| b as f32).collect())
+        .collect();
+    let mut ent_sum = 0.0f64;
+    let mut ent_min = f64::INFINITY;
+    let mut ent_n = 0usize;
+    println!(
+        "[P0] turn_aligned={} | clip_norm={} | warmup_steps={} ({}) | router_ema={} | log_every={}",
+        gcfg.turn_aligned,
+        gcfg.clip_norm,
+        warmup_steps,
+        if gcfg.warmup_frac > 0.0 { format!("{:.1}% of steps", gcfg.warmup_frac * 100.0) } else { "v19 rule".to_string() },
+        gcfg.router_ema,
+        log_every
+    );
 
     for step in 1..=gcfg.steps {
-        fill_batch_from_slice(
-            train_tokens, train_mask, cursor, gcfg.batch, gcfg.seq_len,
-            &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk,
-        );
-        cursor = (cursor + n_tok) % train_tokens.len().saturating_sub(gcfg.seq_len + 2).max(1);
+        let diag_now = gcfg.diag_every > 0 && step % gcfg.diag_every == 0;
+        if diag_now {
+            for rs in d_router_stats.iter_mut() {
+                drv.zero_buf(rs)?;
+            }
+        }
+        if gcfg.turn_aligned {
+            fill_batch_turn_aligned(
+                train_tokens, train_mask, &mut turn_order, &mut turn_pos, &mut turn_rng,
+                gcfg.batch, gcfg.seq_len, &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk,
+            );
+        } else {
+            fill_batch_from_slice(
+                train_tokens, train_mask, cursor, gcfg.batch, gcfg.seq_len,
+                &mut h_in, &mut h_tgt, &mut h_msk, &mut h_spk,
+            );
+            cursor = (cursor + n_tok) % train_tokens.len().saturating_sub(gcfg.seq_len + 2).max(1);
+        }
         let active_tokens = h_msk.iter().filter(|&&m| m != 0).count().max(1);
 
         drv.htod_copy_into(&h_in, &mut d_tokens)?;
@@ -1504,7 +1852,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             drv.launch(kernels.embed_fwd, (n_tok as u32, 1, 1), (d.min(256) as u32, 1, 1), 0, &mut emb_params)?;
         }
 
-        for gb in gpu_blocks.iter_mut() {
+        for (fbi, gb) in gpu_blocks.iter_mut().enumerate() {
             drv.zero_buf(&mut gb.expert_hits)?;
 
             let mut pre_pack_params = [
@@ -1608,6 +1956,24 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             ];
             unsafe {
                 drv.launch(kernels.h4_router_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut router_params)?;
+            }
+            if diag_now {
+                // Read-only: same scores as the router, reduced into per-block stats.
+                let mut rs_params = [
+                    gb.saved_act_pos.as_param(),
+                    gb.saved_act_neg.as_param(),
+                    gb.wgate_pos.as_param(),
+                    gb.wgate_neg.as_param(),
+                    gb.wgate_scale.as_param(),
+                    gb.router_bias.as_param(),
+                    arg_ptr(&mut n_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut ne_i32),
+                    d_router_stats[fbi].as_param(),
+                ];
+                unsafe {
+                    drv.launch(kernels.router_stats, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rs_params)?;
+                }
             }
 
             let mut exp_params = [
@@ -1794,78 +2160,27 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         let mut max_scale_up = 256i32;
         let mut max_scale_down = 192i32;
 
-        // Commit vocab_rows, vocab_bias_q8, and ro_proj
-        let mut voc_ste_params = [
-            d_voc_shadow.as_param(),
-            d_voc_m.as_param(),
-            d_voc_v.as_param(),
-            d_grad_voc.as_param(),
-            d_voc_pos.as_param(),
-            d_voc_neg.as_param(),
-            d_voc_scale.as_param(),
-            arg_ptr(&mut vocab_i32),
-            arg_ptr(&mut ro_i32),
-            arg_ptr(&mut lr_arg),
-            arg_ptr(&mut inv_tok_arg),
-            arg_ptr(&mut wd_arg),
-            arg_ptr(&mut bc1_inv),
-            arg_ptr(&mut bc2_inv),
-            arg_ptr(&mut max_scale_voc),
-        ];
-        unsafe {
-            drv.launch(kernels.adamw_ste_2bit, (vocab as u32, 1, 1), (256, 1, 1), 0, &mut voc_ste_params)?;
-        }
 
-        let mut sc_bias = 32.0f32;
-        let mut max_bias = 512i32;
-        let mut vb_params = [
-            d_voc_bias_shadow.as_param(),
-            d_voc_bias_m.as_param(),
-            d_voc_bias_v.as_param(),
-            d_grad_voc_bias.as_param(),
-            d_voc_bias.as_param(),
-            arg_ptr(&mut vocab_i32),
-            arg_ptr(&mut lr_bias_arg),
-            arg_ptr(&mut inv_tok_arg),
-            arg_ptr(&mut wd_zero),
-            arg_ptr(&mut bc1_inv),
-            arg_ptr(&mut bc2_inv),
-            arg_ptr(&mut sc_bias),
-            arg_ptr(&mut max_bias),
-        ];
-        unsafe {
-            drv.launch(kernels.adamw_i16, (((vocab + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut vb_params)?;
-        }
-
-        let mut ro_ste_params = [
-            d_ro_shadow.as_param(),
-            d_ro_m.as_param(),
-            d_ro_v.as_param(),
-            d_grad_ro.as_param(),
-            d_ro_pos.as_param(),
-            d_ro_neg.as_param(),
-            d_ro_scale.as_param(),
-            arg_ptr(&mut ro_i32),
-            arg_ptr(&mut d_i32),
-            arg_ptr(&mut lr_arg),
-            arg_ptr(&mut inv_tok_arg),
-            arg_ptr(&mut wd_arg),
-            arg_ptr(&mut bc1_inv),
-            arg_ptr(&mut bc2_inv),
-            arg_ptr(&mut max_scale_ro),
-        ];
-        unsafe {
-            drv.launch(kernels.adamw_ste_2bit, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut ro_ste_params)?;
-        }
-
-        // --- REVERSE BACKPROP THROUGH GEOMETRIC BLOCKS ---
-        for gb in gpu_blocks.iter_mut().rev() {
-            drv.zero_buf(&mut d_grad_up)?;
-            drv.zero_buf(&mut d_grad_down)?;
-            drv.zero_buf(&mut d_grad_w_conv)?;
-            drv.zero_buf(&mut d_grad_sh_out)?;
-            drv.zero_buf(&mut d_grad_sh_q)?;
-            drv.zero_buf(&mut d_grad_sh_k)?;
+        // --- REVERSE BACKPROP THROUGH GEOMETRIC BLOCKS (gradients only; commits are deferred) ---
+        for (bi, gb) in gpu_blocks.iter_mut().enumerate().rev() {
+            let BlockGrads {
+                wq: d_grad_wq, wk: d_grad_wk, wv: d_grad_wv, wgate: d_grad_wgate,
+                shared_up: d_grad_shared_up, shared_dn: d_grad_shared_dn,
+                up: d_grad_up, down: d_grad_down, w_conv: d_grad_w_conv,
+                sh_out: d_grad_sh_out, sh_q: d_grad_sh_q, sh_k: d_grad_sh_k,
+            } = &mut blk_grads[bi];
+            if diag_now {
+                // Read-only: size of the carrier gradient arriving at this block's output.
+                let mut sl = bi as i32;
+                launch_sumsq(&drv, &kernels, &mut d_dcarrier, 1.0, &mut d_car_sq, &mut sl)?;
+                launch_absmax(&drv, &kernels, &mut d_dcarrier, 1.0, 3.999, &mut d_car_max, &mut d_car_cnt, bi as i32)?;
+            }
+            drv.zero_buf(d_grad_up)?;
+            drv.zero_buf(d_grad_down)?;
+            drv.zero_buf(d_grad_w_conv)?;
+            drv.zero_buf(d_grad_sh_out)?;
+            drv.zero_buf(d_grad_sh_q)?;
+            drv.zero_buf(d_grad_sh_k)?;
 
             let mut sh_dc_params = [
                 gb.saved_shared_hidden.as_param(),
@@ -1959,112 +2274,6 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     drv.launch(kernels.h4_router_grad, (ne as u32, 1, 1), (256, 1, 1), 0, &mut rgrad_params)?;
                 }
 
-                let mut sh_up_ste = [
-                    gb.shared_up_shadow.as_param(),
-                    gb.shared_up_m.as_param(),
-                    gb.shared_up_v.as_param(),
-                    d_grad_shared_up.as_param(),
-                    gb.shared_up_pos.as_param(),
-                    gb.shared_up_neg.as_param(),
-                    gb.shared_up_scale.as_param(),
-                    arg_ptr(&mut sinter_i32),
-                    arg_ptr(&mut d_i32),
-                    arg_ptr(&mut lr_block_arg),
-                    arg_ptr(&mut inv_tok_arg),
-                    arg_ptr(&mut wd_arg),
-                    arg_ptr(&mut bc1_inv),
-                    arg_ptr(&mut bc2_inv),
-                    arg_ptr(&mut max_scale_up),
-                ];
-                unsafe {
-                    drv.launch(kernels.adamw_ste_2bit, (s_inter as u32, 1, 1), (256, 1, 1), 0, &mut sh_up_ste)?;
-                }
-
-                let mut sh_dn_ste = [
-                    gb.shared_dn_shadow.as_param(),
-                    gb.shared_dn_m.as_param(),
-                    gb.shared_dn_v.as_param(),
-                    d_grad_shared_dn.as_param(),
-                    gb.shared_dn_pos.as_param(),
-                    gb.shared_dn_neg.as_param(),
-                    gb.shared_dn_scale.as_param(),
-                    arg_ptr(&mut d_i32),
-                    arg_ptr(&mut sinter_i32),
-                    arg_ptr(&mut lr_block_arg),
-                    arg_ptr(&mut inv_tok_arg),
-                    arg_ptr(&mut wd_arg),
-                    arg_ptr(&mut bc1_inv),
-                    arg_ptr(&mut bc2_inv),
-                    arg_ptr(&mut max_scale_down),
-                ];
-                unsafe {
-                    drv.launch(kernels.adamw_ste_2bit, (d as u32, 1, 1), (256, 1, 1), 0, &mut sh_dn_ste)?;
-                }
-
-                let mut inv_exp_tok = ((ne as f32) / 2.0).sqrt() / (active_tokens as f32);
-                let mut max_scale_gate = 512i32;
-                let mut wgate_ste_params = [
-                    gb.wgate_shadow.as_param(),
-                    gb.wgate_m.as_param(),
-                    gb.wgate_v.as_param(),
-                    d_grad_wgate.as_param(),
-                    gb.wgate_pos.as_param(),
-                    gb.wgate_neg.as_param(),
-                    gb.wgate_scale.as_param(),
-                    arg_ptr(&mut ne_i32),
-                    arg_ptr(&mut d_i32),
-                    arg_ptr(&mut lr_block_arg),
-                    arg_ptr(&mut inv_exp_tok),
-                    arg_ptr(&mut wd_arg),
-                    arg_ptr(&mut bc1_inv),
-                    arg_ptr(&mut bc2_inv),
-                    arg_ptr(&mut max_scale_gate),
-                ];
-                unsafe {
-                    drv.launch(kernels.adamw_ste_2bit, (ne as u32, 1, 1), (256, 1, 1), 0, &mut wgate_ste_params)?;
-                }
-
-                let mut up_ste_params = [
-                    gb.up_shadow.as_param(),
-                    gb.up_m.as_param(),
-                    gb.up_v.as_param(),
-                    d_grad_up.as_param(),
-                    gb.up_pos.as_param(),
-                    gb.up_neg.as_param(),
-                    gb.up_scale.as_param(),
-                    arg_ptr(&mut up_total_rows),
-                    arg_ptr(&mut d_i32),
-                    arg_ptr(&mut lr_block_arg),
-                    arg_ptr(&mut inv_exp_tok),
-                    arg_ptr(&mut wd_arg),
-                    arg_ptr(&mut bc1_inv),
-                    arg_ptr(&mut bc2_inv),
-                    arg_ptr(&mut max_scale_up),
-                ];
-                unsafe {
-                    drv.launch(kernels.adamw_ste_2bit, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut up_ste_params)?;
-                }
-
-                let mut dn_ste_params = [
-                    gb.down_shadow.as_param(),
-                    gb.down_m.as_param(),
-                    gb.down_v.as_param(),
-                    d_grad_down.as_param(),
-                    gb.down_pos.as_param(),
-                    gb.down_neg.as_param(),
-                    gb.down_scale.as_param(),
-                    arg_ptr(&mut down_total_rows),
-                    arg_ptr(&mut inter_i32),
-                    arg_ptr(&mut lr_block_arg),
-                    arg_ptr(&mut inv_exp_tok),
-                    arg_ptr(&mut wd_arg),
-                    arg_ptr(&mut bc1_inv),
-                    arg_ptr(&mut bc2_inv),
-                    arg_ptr(&mut max_scale_down),
-                ];
-                unsafe {
-                    drv.launch(kernels.adamw_ste_2bit, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut dn_ste_params)?;
-                }
             }
 
             let mut sh_bwd_params = [
@@ -2172,6 +2381,342 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     drv.launch(kernels.ro_proj_grad, (d as u32, 1, 1), (256, 1, 1), 0, &mut wv_g_params)?;
                 }
 
+            }
+        }
+
+        if diag_now {
+            // Read-only: carrier gradient reaching the embedding (slot nb).
+            let mut sl = nb as i32;
+            launch_sumsq(&drv, &kernels, &mut d_dcarrier, 1.0, &mut d_car_sq, &mut sl)?;
+            launch_absmax(&drv, &kernels, &mut d_dcarrier, 1.0, 3.999, &mut d_car_max, &mut d_car_cnt, nb as i32)?;
+        }
+        // --- EMBEDDING BACKWARD + SPARSE-SAFE ADAMW COMMIT ---
+        let mut ebwd_sc_params = [
+            d_tokens.as_param(),
+            d_dcarrier.as_param(),
+            d_grad_embed.as_param(),
+            arg_ptr(&mut n_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut vocab_i32),
+        ];
+        unsafe {
+            drv.launch(kernels.embed_bwd, (n_tok as u32, 1, 1), (d.min(256) as u32, 1, 1), 0, &mut ebwd_sc_params)?;
+        }
+
+
+        // --- P0: every gradient is computed above; no weight has been committed yet this step. ---
+        // Global gradient-norm clip: norm over the effective gradients (raw * per-group 1/tokens)
+        // of every parameter group that is committed below. Deterministic: per-CTA partials,
+        // summed on the host in a fixed order.
+        let mut inv_exp_tok = ((ne as f32) / 2.0).sqrt() / (active_tokens as f32);
+        let mut clip_scale = 1.0f32;
+        if gcfg.clip_norm > 0.0 {
+            let it = inv_tok_arg;
+            let ie = inv_exp_tok;
+            let mut slot = 0i32;
+            launch_sumsq(&drv, &kernels, &mut d_grad_voc, it, &mut d_norm_partials, &mut slot)?;
+            launch_sumsq(&drv, &kernels, &mut d_grad_voc_bias, it, &mut d_norm_partials, &mut slot)?;
+            launch_sumsq(&drv, &kernels, &mut d_grad_ro, it, &mut d_norm_partials, &mut slot)?;
+            launch_sumsq(&drv, &kernels, &mut d_grad_embed, it, &mut d_norm_partials, &mut slot)?;
+            if !gcfg.freeze_blocks {
+                for bg in blk_grads.iter_mut() {
+                    launch_sumsq(&drv, &kernels, &mut bg.shared_up, it, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.shared_dn, it, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.wgate, ie, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.up, ie, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.down, ie, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.wq, it, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.wk, it, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.wv, it, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.w_conv, it, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.sh_out, it, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.sh_q, it, &mut d_norm_partials, &mut slot)?;
+                    launch_sumsq(&drv, &kernels, &mut bg.sh_k, it, &mut d_norm_partials, &mut slot)?;
+                }
+            }
+            let parts = drv.dtoh_copy_prefix(&d_norm_partials, (slot as usize) * NORM_GRID)?;
+            let gnorm = parts.iter().map(|&v| v as f64).sum::<f64>().sqrt();
+            if !gnorm.is_finite() {
+                return Err(format!("Non-finite global grad norm at step {step}").into());
+            }
+            if gnorm > gcfg.clip_norm as f64 {
+                clip_scale = (gcfg.clip_norm as f64 / gnorm) as f32;
+                clip_hits += 1;
+            }
+            gnorm_sum += gnorm;
+            gnorm_max = gnorm_max.max(gnorm);
+            gnorm_n += 1;
+
+            if diag_now {
+                // Read-only breakdown. Same buffers, scales and slot order as the norm above, so
+                // each value is exactly what the AdamW kernel sees before its per-element +-2 clamp.
+                let mut lens: Vec<usize> = Vec::with_capacity(slot as usize);
+                let mut s = 0i32;
+                for (b, sc) in [(&mut d_grad_voc, it), (&mut d_grad_voc_bias, it), (&mut d_grad_ro, it), (&mut d_grad_embed, it)] {
+                    lens.push(b.len);
+                    launch_absmax(&drv, &kernels, b, sc, 2.0, &mut d_diag_max, &mut d_diag_cnt, s)?;
+                    s += 1;
+                }
+                if !gcfg.freeze_blocks {
+                    for bg in blk_grads.iter_mut() {
+                        let list = [
+                            (&mut bg.shared_up, it), (&mut bg.shared_dn, it), (&mut bg.wgate, ie),
+                            (&mut bg.up, ie), (&mut bg.down, ie), (&mut bg.wq, it), (&mut bg.wk, it),
+                            (&mut bg.wv, it), (&mut bg.w_conv, it), (&mut bg.sh_out, it),
+                            (&mut bg.sh_q, it), (&mut bg.sh_k, it),
+                        ];
+                        for (b, sc) in list {
+                            lens.push(b.len);
+                            launch_absmax(&drv, &kernels, b, sc, 2.0, &mut d_diag_max, &mut d_diag_cnt, s)?;
+                            s += 1;
+                        }
+                    }
+                }
+                let ns = s as usize;
+                let mx = drv.dtoh_copy_prefix(&d_diag_max, ns * NORM_GRID)?;
+                let ct = drv.dtoh_copy_prefix(&d_diag_cnt, ns * NORM_GRID)?;
+                let name_of = |s: usize| -> String {
+                    if s < 4 { DIAG_HEAD_NAMES[s].to_string() } else { format!("b{}.{}", (s - 4) / 12, DIAG_BLOCK_NAMES[(s - 4) % 12]) }
+                };
+                let total_sq: f64 = parts.iter().map(|&v| v as f64).sum();
+                let mut rows: Vec<(usize, f64, f32, u64)> = (0..ns)
+                    .map(|s| { let (sq, m, c) = diag_slot(&parts, &mx, &ct, s); (s, sq, m, c) })
+                    .collect();
+                let clamp_total: u64 = rows.iter().map(|r| r.3).sum();
+                let elem_total: usize = lens.iter().sum();
+                println!(
+                    "[DIAG  step={:5}] grad_norm={:.4} (after the per-group 1/active_tokens scale, before AdamW's per-element +-2 clamp; no clip applied) | elements AdamW clamps at +-2: {} of {} ({:.4}%)",
+                    step, gnorm, clamp_total, elem_total, 100.0 * clamp_total as f64 / elem_total.max(1) as f64
+                );
+                // By tensor type, summed over blocks.
+                let mut types: Vec<(String, f64, f32, u64, usize)> = Vec::new();
+                for &(s, sq, m, c) in &rows {
+                    let t = if s < 4 { DIAG_HEAD_NAMES[s] } else { DIAG_BLOCK_NAMES[(s - 4) % 12] };
+                    match types.iter_mut().find(|x| x.0 == t) {
+                        Some(x) => { x.1 += sq; x.2 = x.2.max(m); x.3 += c; x.4 += lens[s]; }
+                        None => types.push((t.to_string(), sq, m, c, lens[s])),
+                    }
+                }
+                types.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                let fmt_t = |x: &(String, f64, f32, u64, usize)| {
+                    format!("{} {:.1}% norm={:.3} max|g|={:.3} clamped={}/{}", x.0, 100.0 * x.1 / total_sq.max(1e-30), x.1.sqrt(), x.2, x.3, x.4)
+                };
+                println!(
+                    "[DIAG  step={:5}] top tensor types by share of norm^2: {} || {} || {}",
+                    step,
+                    types.get(0).map(fmt_t).unwrap_or_default(),
+                    types.get(1).map(fmt_t).unwrap_or_default(),
+                    types.get(2).map(fmt_t).unwrap_or_default()
+                );
+                rows.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+                let fmt_r = |r: &(usize, f64, f32, u64)| {
+                    format!("{} {:.1}% norm={:.3} max|g|={:.3} clamped={}/{}", name_of(r.0), 100.0 * r.1 / total_sq.max(1e-30), r.1.sqrt(), r.2, r.3, lens[r.0])
+                };
+                println!(
+                    "[DIAG  step={:5}] top single tensors: {} || {} || {}",
+                    step,
+                    rows.get(0).map(fmt_r).unwrap_or_default(),
+                    rows.get(1).map(fmt_r).unwrap_or_default(),
+                    rows.get(2).map(fmt_r).unwrap_or_default()
+                );
+                // Carrier (activation) gradient d_dcarrier entering each block's output, then the embedding.
+                let csq = drv.dtoh_copy(&d_car_sq)?;
+                let cmx = drv.dtoh_copy(&d_car_max)?;
+                let cct = drv.dtoh_copy(&d_car_cnt)?;
+                let n_el = (n_tok * d) as f64;
+                let mut parts_c = Vec::with_capacity(nb + 1);
+                for k in (0..=nb).rev() {
+                    let (sq, m, c) = diag_slot(&csq, &cmx, &cct, k);
+                    let label = if k == nb { "into_embed".to_string() } else { format!("b{}", k) };
+                    parts_c.push(format!("{} rms={:.3e} max={:.3e} >3.999:{}", label, (sq / n_el).sqrt(), m, c));
+                }
+                // Order: slot nb is measured last (after block 0), so print blocks nb-1..0 then embed.
+                let mut ordered: Vec<String> = parts_c[1..].to_vec();
+                ordered.push(parts_c[0].clone());
+                println!("[DIAG  step={:5}] carrier grad d_dcarrier (raw, per element; block output, last block first): {}", step, ordered.join(" | "));
+            }
+        }
+        inv_tok_arg *= clip_scale;
+        inv_exp_tok *= clip_scale;
+
+        // Commit vocab_rows, vocab_bias_q8, and ro_proj
+        let mut voc_ste_params = [
+            d_voc_shadow.as_param(),
+            d_voc_m.as_param(),
+            d_voc_v.as_param(),
+            d_grad_voc.as_param(),
+            d_voc_pos.as_param(),
+            d_voc_neg.as_param(),
+            d_voc_scale.as_param(),
+            arg_ptr(&mut vocab_i32),
+            arg_ptr(&mut ro_i32),
+            arg_ptr(&mut lr_arg),
+            arg_ptr(&mut inv_tok_arg),
+            arg_ptr(&mut wd_arg),
+            arg_ptr(&mut bc1_inv),
+            arg_ptr(&mut bc2_inv),
+            arg_ptr(&mut max_scale_voc),
+        ];
+        unsafe {
+            drv.launch(kernels.adamw_ste_2bit, (vocab as u32, 1, 1), (256, 1, 1), 0, &mut voc_ste_params)?;
+        }
+
+        let mut sc_bias = 32.0f32;
+        let mut max_bias = 512i32;
+        let mut vb_params = [
+            d_voc_bias_shadow.as_param(),
+            d_voc_bias_m.as_param(),
+            d_voc_bias_v.as_param(),
+            d_grad_voc_bias.as_param(),
+            d_voc_bias.as_param(),
+            arg_ptr(&mut vocab_i32),
+            arg_ptr(&mut lr_bias_arg),
+            arg_ptr(&mut inv_tok_arg),
+            arg_ptr(&mut wd_zero),
+            arg_ptr(&mut bc1_inv),
+            arg_ptr(&mut bc2_inv),
+            arg_ptr(&mut sc_bias),
+            arg_ptr(&mut max_bias),
+        ];
+        unsafe {
+            drv.launch(kernels.adamw_i16, (((vocab + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut vb_params)?;
+        }
+
+        let mut ro_ste_params = [
+            d_ro_shadow.as_param(),
+            d_ro_m.as_param(),
+            d_ro_v.as_param(),
+            d_grad_ro.as_param(),
+            d_ro_pos.as_param(),
+            d_ro_neg.as_param(),
+            d_ro_scale.as_param(),
+            arg_ptr(&mut ro_i32),
+            arg_ptr(&mut d_i32),
+            arg_ptr(&mut lr_arg),
+            arg_ptr(&mut inv_tok_arg),
+            arg_ptr(&mut wd_arg),
+            arg_ptr(&mut bc1_inv),
+            arg_ptr(&mut bc2_inv),
+            arg_ptr(&mut max_scale_ro),
+        ];
+        unsafe {
+            drv.launch(kernels.adamw_ste_2bit, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut ro_ste_params)?;
+        }
+
+        // Block commits (deferred from the reverse pass; same kernels, same arguments, same order).
+        if !gcfg.freeze_blocks {
+            for (bi, gb) in gpu_blocks.iter_mut().enumerate().rev() {
+                let BlockGrads {
+                    wq: d_grad_wq, wk: d_grad_wk, wv: d_grad_wv, wgate: d_grad_wgate,
+                    shared_up: d_grad_shared_up, shared_dn: d_grad_shared_dn,
+                    up: d_grad_up, down: d_grad_down, w_conv: d_grad_w_conv,
+                    sh_out: d_grad_sh_out, sh_q: d_grad_sh_q, sh_k: d_grad_sh_k,
+                } = &mut blk_grads[bi];
+                let mut sh_up_ste = [
+                    gb.shared_up_shadow.as_param(),
+                    gb.shared_up_m.as_param(),
+                    gb.shared_up_v.as_param(),
+                    d_grad_shared_up.as_param(),
+                    gb.shared_up_pos.as_param(),
+                    gb.shared_up_neg.as_param(),
+                    gb.shared_up_scale.as_param(),
+                    arg_ptr(&mut sinter_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut lr_block_arg),
+                    arg_ptr(&mut inv_tok_arg),
+                    arg_ptr(&mut wd_arg),
+                    arg_ptr(&mut bc1_inv),
+                    arg_ptr(&mut bc2_inv),
+                    arg_ptr(&mut max_scale_up),
+                ];
+                unsafe {
+                    drv.launch(kernels.adamw_ste_2bit, (s_inter as u32, 1, 1), (256, 1, 1), 0, &mut sh_up_ste)?;
+                }
+
+                let mut sh_dn_ste = [
+                    gb.shared_dn_shadow.as_param(),
+                    gb.shared_dn_m.as_param(),
+                    gb.shared_dn_v.as_param(),
+                    d_grad_shared_dn.as_param(),
+                    gb.shared_dn_pos.as_param(),
+                    gb.shared_dn_neg.as_param(),
+                    gb.shared_dn_scale.as_param(),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut sinter_i32),
+                    arg_ptr(&mut lr_block_arg),
+                    arg_ptr(&mut inv_tok_arg),
+                    arg_ptr(&mut wd_arg),
+                    arg_ptr(&mut bc1_inv),
+                    arg_ptr(&mut bc2_inv),
+                    arg_ptr(&mut max_scale_down),
+                ];
+                unsafe {
+                    drv.launch(kernels.adamw_ste_2bit, (d as u32, 1, 1), (256, 1, 1), 0, &mut sh_dn_ste)?;
+                }
+
+                let mut max_scale_gate = 512i32;
+                let mut wgate_ste_params = [
+                    gb.wgate_shadow.as_param(),
+                    gb.wgate_m.as_param(),
+                    gb.wgate_v.as_param(),
+                    d_grad_wgate.as_param(),
+                    gb.wgate_pos.as_param(),
+                    gb.wgate_neg.as_param(),
+                    gb.wgate_scale.as_param(),
+                    arg_ptr(&mut ne_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut lr_block_arg),
+                    arg_ptr(&mut inv_exp_tok),
+                    arg_ptr(&mut wd_arg),
+                    arg_ptr(&mut bc1_inv),
+                    arg_ptr(&mut bc2_inv),
+                    arg_ptr(&mut max_scale_gate),
+                ];
+                unsafe {
+                    drv.launch(kernels.adamw_ste_2bit, (ne as u32, 1, 1), (256, 1, 1), 0, &mut wgate_ste_params)?;
+                }
+
+                let mut up_ste_params = [
+                    gb.up_shadow.as_param(),
+                    gb.up_m.as_param(),
+                    gb.up_v.as_param(),
+                    d_grad_up.as_param(),
+                    gb.up_pos.as_param(),
+                    gb.up_neg.as_param(),
+                    gb.up_scale.as_param(),
+                    arg_ptr(&mut up_total_rows),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut lr_block_arg),
+                    arg_ptr(&mut inv_exp_tok),
+                    arg_ptr(&mut wd_arg),
+                    arg_ptr(&mut bc1_inv),
+                    arg_ptr(&mut bc2_inv),
+                    arg_ptr(&mut max_scale_up),
+                ];
+                unsafe {
+                    drv.launch(kernels.adamw_ste_2bit, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut up_ste_params)?;
+                }
+
+                let mut dn_ste_params = [
+                    gb.down_shadow.as_param(),
+                    gb.down_m.as_param(),
+                    gb.down_v.as_param(),
+                    d_grad_down.as_param(),
+                    gb.down_pos.as_param(),
+                    gb.down_neg.as_param(),
+                    gb.down_scale.as_param(),
+                    arg_ptr(&mut down_total_rows),
+                    arg_ptr(&mut inter_i32),
+                    arg_ptr(&mut lr_block_arg),
+                    arg_ptr(&mut inv_exp_tok),
+                    arg_ptr(&mut wd_arg),
+                    arg_ptr(&mut bc1_inv),
+                    arg_ptr(&mut bc2_inv),
+                    arg_ptr(&mut max_scale_down),
+                ];
+                unsafe {
+                    drv.launch(kernels.adamw_ste_2bit, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut dn_ste_params)?;
+                }
                 let mut max_scale_qk = 256i32;
                 let mut wq_ste_params = [
                     gb.wq_shadow.as_param(),
@@ -2320,19 +2865,6 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
 
-        // --- EMBEDDING BACKWARD + SPARSE-SAFE ADAMW COMMIT ---
-        let mut ebwd_sc_params = [
-            d_tokens.as_param(),
-            d_dcarrier.as_param(),
-            d_grad_embed.as_param(),
-            arg_ptr(&mut n_i32),
-            arg_ptr(&mut d_i32),
-            arg_ptr(&mut vocab_i32),
-        ];
-        unsafe {
-            drv.launch(kernels.embed_bwd, (n_tok as u32, 1, 1), (d.min(256) as u32, 1, 1), 0, &mut ebwd_sc_params)?;
-        }
-
         let mut sc_q8 = 256.0f32;
         let mut max_q8 = 1024i32;
         let mut emb_commit_params = [
@@ -2354,22 +2886,79 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             drv.launch(kernels.adamw_i16, ((((vocab * d) + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut emb_commit_params)?;
         }
 
-        // Auxiliary-loss-free H4 load balancing every 20 steps
-        if nb > 0 && !gcfg.freeze_blocks && (step % 20 == 0 || step == 1) {
+        // Auxiliary-loss-free H4 load balancing. v19: every 20 steps, +-4 from that one step's
+        // hits. P0 (router_ema): every step, +-ROUTER_GAMMA from an EMA of per-step hits, with
+        // the same +-15% dead band; the float bias is rounded to the i16 the GPU reads.
+        let router_every = if gcfg.router_ema { 1 } else { 20 };
+        if nb > 0 && !gcfg.freeze_blocks && (step % router_every == 0 || step == 1) {
             drv.synchronize()?;
             let target_hits = ((n_tok * 2) as f32) / (ne as f32);
+            let mut router_diag: Vec<(f64, String)> = Vec::new();
             let mut total_alive = 0usize;
-            for gb in gpu_blocks.iter_mut() {
+            for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
                 let hits = drv.dtoh_copy(&gb.expert_hits)?;
+                if diag_now {
+                    // Read-only: bias as used in this step's forward (before this step's update).
+                    let st = drv.dtoh_copy(&d_router_stats[bi])?;
+                    let tot_h: u64 = hits.iter().take(ne).map(|&h| h as u64).sum();
+                    let (top_e, top_h) = hits.iter().take(ne).enumerate().max_by_key(|(_, &h)| h).map(|(e, &h)| (e, h)).unwrap_or((0, 0));
+                    let share = top_h as f64 / tot_h.max(1) as f64;
+                    let sat_hi = gb.router_bias_host.iter().take(ne).filter(|&&b| b >= 512).count();
+                    let sat_lo = gb.router_bias_host.iter().take(ne).filter(|&&b| b <= -512).count();
+                    let max_b = gb.router_bias_host.iter().take(ne).map(|&b| (b as i32).abs()).max().unwrap_or(0);
+                    router_diag.push((share, format!(
+                        "b{} top_expert=e{} share={:.1}% (uniform {:.2}%) bias_at_+512={} at_-512={} max|bias|={} | max|content|={} max|score|={} token content range mean={:.0} max={} tokens_range>1024={:.1}%",
+                        bi, top_e, 100.0 * share, 100.0 / ne as f64, sat_hi, sat_lo, max_b, st[0], st[1],
+                        st[3] as f64 / n_tok.max(1) as f64, st[2], 100.0 * st[4] as f64 / n_tok.max(1) as f64
+                    )));
+                }
+                // Router-balance entropy of this step's routing, normalised so 1.0 = uniform.
+                let tot: f64 = hits.iter().take(ne).map(|&h| h as f64).sum();
+                if tot > 0.0 {
+                    let h_nat: f64 = hits
+                        .iter()
+                        .take(ne)
+                        .filter(|&&h| h > 0)
+                        .map(|&h| {
+                            let p = h as f64 / tot;
+                            -p * p.ln()
+                        })
+                        .sum();
+                    let h_norm = h_nat / (ne as f64).ln();
+                    ent_sum += h_norm;
+                    ent_min = ent_min.min(h_norm);
+                    ent_n += 1;
+                }
                 let mut alive = 0usize;
                 for e in 0..ne {
                     let h = hits[e] as f32;
                     if h > 0.0 { alive += 1; }
-                    let delta = if h > target_hits * 1.15 { -4i32 } else if h < target_hits * 0.85 { 4i32 } else { 0i32 };
-                    gb.router_bias_host[e] = ((gb.router_bias_host[e] as i32) + delta).clamp(-512, 512) as i16;
+                    if gcfg.router_ema {
+                        let le = &mut load_ema[bi][e];
+                        *le = if step == 1 { h } else { ROUTER_EMA_DECAY * *le + (1.0 - ROUTER_EMA_DECAY) * h };
+                        let delta = if *le > target_hits * 1.15 {
+                            -ROUTER_GAMMA
+                        } else if *le < target_hits * 0.85 {
+                            ROUTER_GAMMA
+                        } else {
+                            0.0
+                        };
+                        let bf = &mut bias_f[bi][e];
+                        *bf = (*bf + delta).clamp(-512.0, 512.0);
+                        gb.router_bias_host[e] = bf.round() as i16;
+                    } else {
+                        let delta = if h > target_hits * 1.15 { -4i32 } else if h < target_hits * 0.85 { 4i32 } else { 0i32 };
+                        gb.router_bias_host[e] = ((gb.router_bias_host[e] as i32) + delta).clamp(-512, 512) as i16;
+                    }
                 }
                 total_alive += alive;
                 drv.htod_copy_into(&gb.router_bias_host, &mut gb.router_bias)?;
+            }
+            if diag_now {
+                router_diag.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+                for (_, line) in &router_diag {
+                    println!("[DIAG  step={:5}] router {}", step, line);
+                }
             }
 
             if step == 1 || step % log_every == 0 || step == gcfg.steps {
@@ -2391,6 +2980,26 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     "[TRAIN step={:4}/{}] NLL={:.4} | BPT={:.3} | Top1={:.2}% | H4_alive={:.1}/{} | lr={:.5} | {:.0} tok/s",
                     step, gcfg.steps, nll, nll / LN_2, (acc[2] as f64) * 100.0 / cnt, avg_alive, ne, lr_step, tps
                 );
+                // P0 window stats since the last log line.
+                println!(
+                    "[P0    step={:4}] route_entropy mean={:.4} min_block_step={:.4} (1.0=uniform over {} experts, {} samples) | grad_norm mean={:.4} max={:.4} clipped={}/{} steps",
+                    step,
+                    if ent_n > 0 { ent_sum / ent_n as f64 } else { f64::NAN },
+                    ent_min,
+                    ne,
+                    ent_n,
+                    if gnorm_n > 0 { gnorm_sum / gnorm_n as f64 } else { f64::NAN },
+                    gnorm_max,
+                    clip_hits,
+                    gnorm_n
+                );
+                ent_sum = 0.0;
+                ent_min = f64::INFINITY;
+                ent_n = 0;
+                gnorm_sum = 0.0;
+                gnorm_max = 0.0;
+                gnorm_n = 0;
+                clip_hits = 0;
             }
         } else if step == 1 || step % log_every == 0 || step == gcfg.steps {
             drv.synchronize()?;
@@ -2420,6 +3029,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
                 &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                None,
             )?;
             let val_bpb = last_val.bpt / avg_bytes_per_tok;
             println!(
@@ -2428,6 +3038,26 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 val_bpb - ngram_base.unigram_bpb, val_bpb - ngram_base.bigram_bpb,
                 last_val.top1_tok_acc_pct, last_val.count
             );
+            // P0: turn-aligned held-out metric; when present it selects the best checkpoint.
+            let mut valt_improved = false;
+            if let Some(ref vs) = val_turn_starts {
+                let vt = run_eval_pass(
+                    &drv, &kernels, cfg, s_inter, ro_dim, val_tokens, val_mask, eval_batches, gcfg.batch, gcfg.seq_len,
+                    &mut d_tokens, &mut d_targets, &mut d_mask, &mut d_spk, &mut d_carriers, &mut d_q_proj, &mut d_k_proj,
+                    &mut d_final_act_pos, &mut d_final_act_neg, &mut d_ro_vec, &mut d_ro_act_pos, &mut d_ro_act_neg,
+                    &mut d_pred_tok, &mut d_accum_loss, &mut d_embed_q8, &mut gpu_blocks,
+                    &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                    Some(vs),
+                )?;
+                println!(
+                    "[VALT  step={:4}/{}] turn-aligned NLL={:.4} | PPL={:.2} | Serve_Top1={:.2}% (n={:.0})",
+                    step, gcfg.steps, vt.nll, vt.nll.exp(), vt.top1_tok_acc_pct, vt.count
+                );
+                if vt.nll < best_valt_nll {
+                    best_valt_nll = vt.nll;
+                    valt_improved = true;
+                }
+            }
             if nb > 0 && !gcfg.smoke_test {
                 let emb_host = drv.dtoh_copy(&d_embed_q8)?;
                 let emb_rms = (emb_host.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>()
@@ -2488,8 +3118,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     ).into());
                 }
             }
-            if !gcfg.smoke_test && !gcfg.diag_bigram && !gcfg.freeze_blocks && last_val.nll < best_val_nll {
-                best_val_nll = last_val.nll;
+            let improved = if val_turn_starts.is_some() { valt_improved } else { last_val.nll < best_val_nll };
+            if !gcfg.smoke_test && !gcfg.diag_bigram && !gcfg.freeze_blocks && improved {
+                best_val_nll = best_val_nll.min(last_val.nll);
                 let cand_bpb_x1000 = (val_bpb * 1000.0).round().clamp(0.0, 65000.0) as u32;
                 let mut cand = download_model_from_gpu(
                     &drv, cfg, s_inter, ro_dim, &d_embed_q8, &gpu_blocks,
@@ -2507,6 +3138,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 );
                 best_ckpt = Some((step, last_val, cand));
             }
+        }
+        if gcfg.stop_at_step > 0 && step >= gcfg.stop_at_step {
+            println!("[STOP  step={:5}/{}] --stop-at-step reached (LR schedule kept for {} steps)", step, gcfg.steps, gcfg.steps);
+            break;
         }
     }
 

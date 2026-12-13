@@ -1702,3 +1702,123 @@ extern "C" __global__ __launch_bounds__(256, 2) void adamw_commit_i16_kernel(
     int32_t q = static_cast<int32_t>(lrintf(w * scale_to_i16));
     out_i16[idx] = static_cast<int16_t>(clamp_i32(q, -max_abs_i16, max_abs_i16));
 }
+
+// P0: deterministic per-CTA partial sums of (g*scale)^2 for the global gradient-norm clip.
+// partial[slot * gridDim.x + blockIdx.x] receives this CTA's sum; the host adds them in order.
+extern "C" __global__ __launch_bounds__(256) void grad_sumsq_partial_kernel(
+    const float* __restrict__ g,
+    int32_t n,
+    float scale,
+    float* __restrict__ partial,
+    int32_t slot
+) {
+    __shared__ float s_red[256];
+    float acc = 0.0f;
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
+        float v = g[i] * scale;
+        acc += v * v;
+    }
+    s_red[threadIdx.x] = acc;
+    __syncthreads();
+    for (int st = 128; st > 0; st >>= 1) {
+        if (threadIdx.x < st) s_red[threadIdx.x] += s_red[threadIdx.x + st];
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) partial[static_cast<size_t>(slot) * gridDim.x + blockIdx.x] = s_red[0];
+}
+
+/// P0 diagnostics (read-only). Per grid block: max |g*scale| and the count of |g*scale| > thresh.
+/// Launch: grid=(NORM_GRID,1,1), block=(256,1,1). Writes pmax/pcnt[slot*gridDim.x + blockIdx.x].
+extern "C" __global__ __launch_bounds__(256) void grad_absmax_partial_kernel(
+    const float* __restrict__ g,
+    int32_t n,
+    float scale,
+    float thresh,
+    float* __restrict__ pmax,
+    uint32_t* __restrict__ pcnt,
+    int32_t slot
+) {
+    __shared__ float s_max[256];
+    __shared__ uint32_t s_cnt[256];
+    float m = 0.0f;
+    uint32_t c = 0;
+    for (int i = blockIdx.x * blockDim.x + threadIdx.x; i < n; i += gridDim.x * blockDim.x) {
+        float a = fabsf(g[i] * scale);
+        m = fmaxf(m, a);
+        if (a > thresh) c++;
+    }
+    s_max[threadIdx.x] = m;
+    s_cnt[threadIdx.x] = c;
+    __syncthreads();
+    for (int st = 128; st > 0; st >>= 1) {
+        if (threadIdx.x < st) {
+            s_max[threadIdx.x] = fmaxf(s_max[threadIdx.x], s_max[threadIdx.x + st]);
+            s_cnt[threadIdx.x] += s_cnt[threadIdx.x + st];
+        }
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        size_t o = static_cast<size_t>(slot) * gridDim.x + blockIdx.x;
+        pmax[o] = s_max[0];
+        pcnt[o] = s_cnt[0];
+    }
+}
+
+/// P0 diagnostics (read-only). Recomputes the router scores of h4_content_router_fwd_kernel
+/// (content = (dot * wg_scale) >> 8, score = content + router_bias) and accumulates:
+/// stats[0] max |content|, stats[1] max |score|, stats[2] max per-token content range
+/// (max_e content - min_e content), stats[3] sum of per-token content ranges,
+/// stats[4] tokens whose content range exceeds 1024 (the full +-512 bias swing).
+/// Launch: grid=(N,1,1), block=(256,1,1); num_experts <= 256.
+extern "C" __global__ __launch_bounds__(256, 2) void router_score_stats_kernel(
+    const uint64_t* __restrict__ act_pos,
+    const uint64_t* __restrict__ act_neg,
+    const uint64_t* __restrict__ wg_pos,
+    const uint64_t* __restrict__ wg_neg,
+    const int16_t* __restrict__ wg_scale,
+    const int16_t* __restrict__ router_bias,
+    int32_t N,
+    int32_t d_model,
+    int32_t num_experts,
+    unsigned long long* __restrict__ stats
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+    int wpr_d = d_model >> 6;
+    __shared__ uint64_t s_ap[24];
+    __shared__ uint64_t s_an[24];
+    __shared__ int32_t s_c[256];
+    __shared__ int32_t s_s[256];
+    int total_ap = ACT_PLANES * wpr_d;
+    if (threadIdx.x < total_ap) {
+        size_t off = static_cast<size_t>(n) * total_ap + threadIdx.x;
+        s_ap[threadIdx.x] = act_pos[off];
+        s_an[threadIdx.x] = act_neg[off];
+    }
+    __syncthreads();
+    for (int e = threadIdx.x; e < num_experts; e += blockDim.x) {
+        int base = e * wpr_d;
+        int32_t raw = dot_int4_planes(wg_pos + base, wg_neg + base, s_ap, s_an, wpr_d);
+        int32_t c = static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(wg_scale[e])) >> 8);
+        s_c[e] = c;
+        s_s[e] = c + static_cast<int32_t>(router_bias[e]);
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        int64_t cmax = -(1LL << 62), cmin = (1LL << 62), amax = 0, smax = 0;
+        for (int e = 0; e < num_experts; ++e) {
+            int64_t c = s_c[e];
+            int64_t s = s_s[e];
+            if (c > cmax) cmax = c;
+            if (c < cmin) cmin = c;
+            if ((c < 0 ? -c : c) > amax) amax = (c < 0 ? -c : c);
+            if ((s < 0 ? -s : s) > smax) smax = (s < 0 ? -s : s);
+        }
+        unsigned long long range = static_cast<unsigned long long>(cmax - cmin);
+        atomicMax(&stats[0], static_cast<unsigned long long>(amax));
+        atomicMax(&stats[1], static_cast<unsigned long long>(smax));
+        atomicMax(&stats[2], range);
+        atomicAdd(&stats[3], range);
+        if (range > 1024ULL) atomicAdd(&stats[4], 1ULL);
+    }
+}
