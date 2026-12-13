@@ -7,7 +7,9 @@ Branch `wick-p0-diag`. Main is not touched.
 | Path | What it is |
 |---|---|
 | `uor-r4-native/crates/uor-r4-cuda-train/{src/gate1.rs,src/main.rs,cuda/uor_r4_gate1.cu}` | v19 trainer plus P0 options and read-only diagnostics. Applied as one patch to main's v19 files, which were byte-identical to the v19 base. |
+| `uor-r4-native/crates/uor-r4-cuda-train/{cuda/uor_r4_gate1.cu,src/gate1.rs,src/main.rs,build.rs}` (bake-off) | `--weight-code ternary\|e8\|hopf`. Adds three new kernels and leaves the ternary kernels unchanged: a forward and a backward for the routed experts that read a dequantized f32 copy of the code, and an AdamW commit that runs the same update and then quantizes each 64-weight group with Studio's `weight_codes_ste.cuh`. Code arms skip the ternary export and parity, and print `[BAKEOFF]` lines. |
 | `uor-r4-native/run_p0.sh`, `launch*.sh`, `run_ablate.sh`, `run_pair7k.sh` | The scripts that ran on wick. |
+| `uor-r4-native/run_bakeoff.sh` | The 3-arm bake-off script. |
 | `experiments/wick-logs/turnstat/turnstat.rs` | A read-only scan of the corpus mask and tokens. |
 
 The P0 options all default to off. With them off, the smoke test is byte-identical to v19: its `.uor-lut` sha256 is `c4390e50…f04d2`. The options:
@@ -65,6 +67,21 @@ The val slice is 4,284 held-out tokens. It is not committed because it is corpus
 - **Parity checksum: FAIL.** Studio computes `0x6d8d99e558598fa7`; the header and the trainer's GPU==CPU==disk parity both give `0xa1a7e4159a9e058b`.
 - **Greedy: FAIL in 5 of 5 cases.** In every case the first generated token matches; that step still runs in the User phase. In the 4 chat-template cases every later token diverges. In the raw-prompt case the second token, the first in the Assistant phase, also matches, and the divergence starts at the third. Studio then repeats id 223 (a space), and id 15 in the raw-prompt case. Ids for both sides are in `contract-report.txt`.
 
+## Contract re-run on Studio `86d9219` (v7/v8 parity fixes): PASS
+
+Same inputs. `rerun-86d9219/` has the log and report.
+
+- **`v19_control` (v8):** 5 of 5 suite tests pass. The checksum matches `0xa1a7e4159a9e058b`, all 5 greedy prompts match character for character, and the tokenizer matches 4,284 of 4,284 tokens.
+- **EMA arm best checkpoint (v8)** and **v18.1 (v7, 1.5m tier):** `contract-ref` built a reference greedy log for each, and the suite passes on both (`ema-report.txt`, `v18.1-report.txt`).
+
+## Rule 4 weight-code bake-off (running on wick)
+
+The arms are v19 ternary, E8 two-level share-half (2.75 bpw) and Hopf 2I one-level (3.00 bpw), each for 1,000 steps with the same settings as the paired run. Only the routed-expert up/down weights change code; they are about 97% of all weights. Every other matrix stays ternary in all arms.
+
+- **Pre-registered rule:** lowest val NLL at step 1000 wins if it leads the next arm by at least 0.02. Otherwise it is a tie.
+- **Build check:** the ternary arm must reproduce the paired run's v19 val at step 1000 (3.3864).
+- **20-step check:** both code arms ran, at 18k–19k tok/s against about 28k for ternary. On the same weights, the reconstruction error (rel. squared) was 0.120 for E8, 0.102 for Hopf and 0.249 for the v19 ternary rule.
+
 ## Not yet done
 
-- The 1,000-step code bake-off: v19 ternary, E8 two-level (2.75 bpw) and Hopf 2I one-level (3.00 bpw). It waits for the paired run to finish.
+- The bake-off results.

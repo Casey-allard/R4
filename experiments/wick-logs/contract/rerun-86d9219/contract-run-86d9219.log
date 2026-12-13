@@ -1,0 +1,13 @@
+✔ WO-04: sha256HexSync matches Node crypto SHA-256 byte-for-byte (1.245209ms)
+✔ WO-04: UORL v9 package manifest SHA-256 passes intact and fails on 1-byte tamper (19.196917ms)
+✔ WO-04: Studio greedy reply matches trainer reference character-for-character on UORL v9 (61.21425ms)
+✔ WO-04: Browser BPE encoding matches reference .uort token stream byte-for-byte (0.542625ms)
+✔ WO-04 (optional live checkpoint hook): validates real v18.1/v19 .uor-lut when UOR_CONTRACT_MODEL is set (5670.35875ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5874.711708
