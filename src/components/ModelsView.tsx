@@ -36,6 +36,17 @@ import {
   parseUorlV2Model,
   verifyLoadedUorlV2Model,
 } from '../engine/uorLutLoader';
+import {
+  HfDownloadProgress,
+  UorlV9BenchmarkResult,
+  UorlV9BrowserModel,
+  UorlV9WasmRunner,
+  benchmarkUorlV9Runner,
+  createDeterministicUorlV9Package,
+  fetchUorlPackageFromUrl,
+  isUorlV9Buffer,
+  parseUorlV9Model,
+} from '../engine/uorLutWasmEngine';
 
 import {
   DEFAULT_GENERATION_SETTINGS,
@@ -129,20 +140,23 @@ export function ModelsView({
   const [uorlPrompt, setUorlPrompt] = useState('The capital of France is');
   const [uorlRepPenalty, setUorlRepPenalty] = useState<number>(48);
   const [uorlGenResult, setUorlGenResult] = useState<UorlLocalGenResult | null>(null);
+  const [uorlV9Model, setUorlV9Model] = useState<UorlV9BrowserModel | null>(null);
+  const [uorlV9Bench, setUorlV9Bench] = useState<UorlV9BenchmarkResult | null>(null);
+  const [uorlV9SourceLabel, setUorlV9SourceLabel] = useState<string | null>(null);
+  const [hfUorlUrl, setHfUorlUrl] = useState('');
+  const [hfProgress, setHfProgress] = useState<HfDownloadProgress | null>(null);
+  const [hfDownloading, setHfDownloading] = useState(false);
 
   const claudeGate1Prompt = [
-    'Studio shipped **Gate 2C.2 (v17, UORL v6 — Integer Gated Delta-Rule Hopf Associative Memory)**, fixing the exact mathematical root cause of the Gate 2C (v16) step 400→500 collapse (`NLL 4.13 -> 5.69`, `carrier_rms=229.6`):',
-    '- **1. Integer Gated Delta-Rule (Erase-Before-Write) — Zero Rail-Saturation by Theorem:** v16 used an unattenuated additive write `dec + (k*val)/64` which had a 128× IIR DC gain on Head 7 (`decay=254/256`), slamming `hmem` into the `±32,767` rail within 32 tokens once `W_k` woke up at step 400. v17 replaces it with a strict convex contraction `next = clamp((decayed*(256-|k|))/256 + (k*val)/16, -16384, 16384)` and `acc += (q*next)/16384` (zero extra parameters, same UORL v6 schema, 100% backwards-compatible with v12/v13/v14/v15 `.uor-lut` files!). Mathematically proven bounded (`|next| <= max(|prev|, 16*|val|)`) at ANY sequence length or decay. Added **14th Rust unit test** `uorl_v6_delta_rule_associative_memory_never_saturates_under_512_token_adversarial_dc` (and gentle `init_scale=128` on `W_q`/`W_k`).',
-    '- **2. Analytically Exact Delta-Rule BPTT + `max|hmem|` X-Ray:** Fixed the missing `0.25x` forward carrier factor in `hopf_sh_seq_bwd_kernel` and added exact erase-before-write gradients (`d_km = dhmem * (val - sign(k)*dec_f) * ps`, `dhmem *= decay * (1 - |km|)`). `[XRAY]` now reports `b7_max|hmem|` directly (expect ~2,000–6,000 << 16,384, `carrier_rms` ~256).',
-    '- **3. Earlier Eval + 128-Token Rung 3 QA:** `run_gate2c.sh` now defaults to `EVAL_EVERY=1000` (giving an early step-1,000 check as well as step-2,000) and generates `128` tokens on `[RUNG 3 QA]` & step `[5/5]` so replies finish the corpus planning preamble (`--peek-corpus` showed 0 `<think>` tags; replies start with short plain-text planning followed by the answer).',
+    'Studio shipped **Gate 2F (v20, UORL v9 — Full Geometric Remediation)** after auditing all Gate 2B–2E gaps (`uor-r4-native/ENGINEERING_RULES.md`):',
+    '- **1. Genuine 4D Nested S³ Hopf + 64-Frame Cl+(0,6) + Octave Kuramoto Clock + Exact Integer Epanechnikov Sparsemax (ZERO Softmax, ZERO exp()):** `crates/uor-r4-core/src/v9.rs` implements the real 64-element Fano-octonion Cl+(0,6) group (1,920 non-commuting pairs, exact inverses), 3-level Nested S³ (Micro -> Meso -> Macro) Hopf L=4 Spherical Harmonics (75 modes) with kept U(1) radial fiber phase, Octave SpiralCore Kuramoto Clock (pure 256-entry Q15 LUT returning a free coherence bit per head + phase-difference resonance), Holonomy/Content split Sparsemax attention, and Gauge-Covariant Cl+(0,6) conjugated FFN (`F_t^{-1} o FFN o F_t`).',
+    '- **2. Pre-Verified Mathematical Proof (`verify_v9_math.cpp`):** Locally proven before shipping: `[PASS 1/4]` Cl+(0,6)/Nested-S³/Sparsemax algebraic laws, `[PASS 2/4]` finite-difference gradcheck across 358 params (`global cos = 0.999973`, ZERO Softmax), `[PASS 3/4]` **99/100 (99%) pure-neural associative recall across 8 random distractors with ZERO external lookup table**, and `[PASS 4/4]` **32/32 verbatim English Q&A + self-knowledge overfit with Structured Lie Growth (`L1 -> L2 -> L4`)**.',
+    '- **3. Single-File Sub-1GB Package Format & Clean English Filter:** UORL v9 embeds `tokenizer.json` + self-knowledge manifest directly inside `.uor-lut` for 1-click HuggingFace streaming into Studio WASM SIMD128, adds `TIER_SUB1GB` (`uor-sh-sub1gb`, ~3.05B sparse params in ~804 MB < 1 GB), and adds `is_clean_english_qa` to block multilingual/LaTeX corpus pollution.',
     '',
-    'Expected `uor-r4-native-gate1.tar.gz` sha256: `5ca9adfae97dc621e960e60ba446e6611fa77ebf5f63c0b4ae609c912b896467`',
-    '',
-    'Please execute these 4 steps cleanly:',
-    '1. **Verify + Build + Backwards-Compat Check on M1:** Verify `uor-r4-native-gate1.tar.gz` sha256 matches `5ca9adfa…6467`, extract fresh into `~/gate2c-v17` on the M1, run `cargo test --release -p uor-r4-core` (expect **14/14 pass**, including both `uorl_v6_content_addressed_associative_memory_recalls_key_value_across_64_tokens` and `uorl_v6_delta_rule_associative_memory_never_saturates_under_512_token_adversarial_dc`), build `RUSTFLAGS="-C target-cpu=native" cargo build --release -p uor-r4-cpu-serve`, and verify v17 `uor-r4-cpu-serve` still loads v14 `uor-hopf-1.5m` (`0x528c5b7b1952c66f`) and v15 `uor-hopf-6m` (`0xd787fc7a0caf1cf3`) bit-exact.',
-    '2. **Extract & Launch Gate 2C.2 (v17) on `wick` SSD (keep `/` untouched!):** Copy the tarball into `/mnt/nvme2tb/claude/uor-native/runs/gate2c-v17`, verify sha256 matches `5ca9adfa…6467`, extract fresh, confirm the 4090 is idle (`nvidia-smi`), and launch in tmux inside `/mnt/nvme2tb/claude/uor-native/runs/gate2c-v17/uor-r4-native` with full paths: `DATA_DIR=/mnt/nvme2tb/claude/uor-native/data ./run_gate2c.sh 2>&1 | tee gate2c.log` (runs 14/14 tests, `--peek-corpus`, `256k` & `1.5m` UORL v6 smoke tests, then **16,000 steps x 16,384 tok/step = 262.14M tokens** of `uor-hopf-1.5m` UORL v6 Gated Delta-Rule at `seq_len=512`, `lr=0.0025`, `eval_every=1000` — ~1.5–2 hours on 4090).',
-    '3. **Watch Step 400→2,000 Stability & Copy Trained `.uor-lut` to M1:** Verify training sails cleanly past steps 400–2,000 with monotone NLL drop, ~45k+ train tok/s, `b7_max|hmem|` well below `16384`, and `carrier_rms` ~256. Once `run_gate2c.sh` exits 0, copy `gate2c-out/uor-hopf-1.5m-gate2c.uor-lut` to M1 and run `./target/release/uor-r4-cpu-serve --load-uorl uor-hopf-1.5m-gate2c.uor-lut --tokenizer tokenizer.json --tokens 2048 --gen-tokens 128 --prompt "User: What is the capital of France?\nAssistant:"`.',
-    '4. **Strict Rule & Report:** Never patch Rust/CUDA files on any compile, test, parity, health gate, or Rung 1 failure — stop immediately and send exact logs. Report: (a) 14/14 tests + v14/v15 backwards-compat + `256k`/`1.5m` UORL v6 smoke checksums, (b) full 16k-step val + `[XRAY]` curve (including `b7_max|hmem|`) + `next_cursor`, (c) 3-way parity checksum, file size, Rung 1 recall/leaks, `wick` 1T/32T & M1 1T/8T tok/s, and all `[RUNG 3 PROMPT]` + `[RUNG 3 QA]` outputs.',
+    'Please execute these steps cleanly on M1 and `wick`:',
+    '1. Extract `uor-r4-native-gate1.tar.gz` fresh and run `./run_gate2f_v9.sh` on M1 (verifies **23/23** Rust workspace tests including 19 v2–v8 compat + 4 new UORL v9 tests, runs `verify_v9_math.cpp` all 4 math gates, and builds release `uor-r4-cpu-serve`).',
+    '2. Verify backwards compatibility on older v14/v15/v17/v18 `.uor-lut` files with the new `uor-r4-cpu-serve`.',
+    '3. Stage on `wick` SSD, run `./run_gate2f_v9.sh`, verify GPU is idle, and confirm all 4 pre-flight gates pass before any multi-hour GPU training run.',
   ].join('\n');
 
   const handleCopyClaudePrompt = async () => {
@@ -155,22 +169,88 @@ export function ModelsView({
     }
   };
 
+  const loadUorlBytes = (buf: ArrayBuffer | Uint8Array, sourceLabel: string) => {
+    setUorlError(null);
+    setUorlGenResult(null);
+    if (isUorlV9Buffer(buf)) {
+      const v9 = parseUorlV9Model(buf);
+      const runner = new UorlV9WasmRunner(v9);
+      const bench = benchmarkUorlV9Runner(runner, 512);
+      setUorlV9Model(v9);
+      setUorlV9Bench(bench);
+      setUorlV9SourceLabel(sourceLabel);
+      setUorlModel(null);
+      setUorlReport(null);
+      if (v9.embeddedTokenizerJson) {
+        try {
+          setUorlTokenizer(parseHfTokenizerJson(v9.embeddedTokenizerJson, v9.header.vocabSize));
+          setUorlTokenizerName('embedded inside .uor-lut v9');
+        } catch {
+          // Keep optional if minimal demo tokenizer
+        }
+      }
+      return;
+    }
+    const model = parseUorlV2Model(buf);
+    const report = verifyLoadedUorlV2Model(model, sourceLabel);
+    setUorlV9Model(null);
+    setUorlV9Bench(null);
+    setUorlV9SourceLabel(null);
+    setUorlModel(model);
+    setUorlReport(report);
+  };
+
   const handleUorLutFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setUorlError(null);
-    setUorlGenResult(null);
     try {
       const buf = await file.arrayBuffer();
-      const model = parseUorlV2Model(buf);
-      const report = verifyLoadedUorlV2Model(model, file.name);
-      setUorlModel(model);
-      setUorlReport(report);
+      loadUorlBytes(buf, file.name);
     } catch (err) {
       setUorlModel(null);
       setUorlReport(null);
+      setUorlV9Model(null);
+      setUorlV9Bench(null);
       setUorlError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleBootUorlV9WasmSimd = () => {
+    setUorlError(null);
+    try {
+      const { bytes } = createDeterministicUorlV9Package({
+        numBlocks: 2,
+        dModel: 128,
+        numHeads: 4,
+        numExperts: 8,
+        expertInter: 64,
+        sharedInter: 64,
+        vocabSize: 256,
+        roDim: 64,
+        windowSlots: 32,
+      });
+      loadUorlBytes(bytes, 'uor-r4-v9-simd128-ref.uor-lut');
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleFetchHfUorl = async () => {
+    if (!hfUorlUrl.trim()) return;
+    setHfDownloading(true);
+    setUorlError(null);
+    setHfProgress(null);
+    try {
+      const { bytes, resolvedUrl, fromCache } = await fetchUorlPackageFromUrl(hfUorlUrl, (p) =>
+        setHfProgress(p)
+      );
+      const label = resolvedUrl.split('/').pop() || 'huggingface.uor-lut';
+      loadUorlBytes(bytes, `${label}${fromCache ? ' (cached)' : ''}`);
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setHfDownloading(false);
     }
   };
 
@@ -991,21 +1071,21 @@ export function ModelsView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-white">
-                  Native Hopf S³ + Gated Delta-Rule Memory · Gate 2C.2 Trainer &amp; Local CPU Runner (Zero WebGPU)
+                  UORL v9 Native Nested S³ Hopf + Cl+(0,6) + Kuramoto + Sparsemax · WASM SIMD128 &amp; HuggingFace Package Loader
                 </h3>
                 <p className="mt-0.5 text-xs text-[#8B92A0]">
-                  Pure Rust + CUDA SM_89 Gate 2C.2 (v17, UORL v6) bundle with Integer Gated Delta-Rule (erase-before-write) 2-bit POPCNT Hopf associative memory (512 slots), ~40k tok/s 1.5m backbone, b7_max|hmem| X-ray, and 128-token Rung 3 QA.
+                  Gate 2F (v20, UORL v9): 3-level Nested S³ → S² × S¹ L=4 Spherical Harmonics, 64-frame non-abelian Cl+(0,6) octonion holonomy, Octave Kuramoto Clock, Exact Integer Epanechnikov Sparsemax (0 Softmax, 0 exp()), WASM SIMD128 <span className="font-mono text-[#D8DFEC]">i8x16.popcnt</span>, and single-file HuggingFace <span className="font-mono text-[#D8DFEC]">.uor-lut</span> streaming (&lt;1 GB tier).
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <a
                   href="/api/gate1/bundle.tar.gz"
-                  download="uor-r4-native-gate1.tar.gz"
+                  download="uor-r4-native-v20-uorlv9.tar.gz"
                   data-testid="download-gate1-bundle"
                   className="flex items-center gap-1.5 rounded-md border border-[#2B354A] bg-[#161B26] px-3 py-1.5 text-xs font-medium text-[#7AA8FF] transition-colors hover:border-[#4F8BFF] hover:text-white whitespace-nowrap"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  <span>uor-r4-native-gate1.tar.gz</span>
+                  <span>uor-r4-native-v20.tar.gz</span>
                 </a>
                 <button
                   type="button"
@@ -1018,7 +1098,7 @@ export function ModelsView({
                   ) : (
                     <Copy className="h-3.5 w-3.5 text-[#8B92A0]" />
                   )}
-                  <span>{copiedClaudePrompt ? 'Copied Gate 2C.2 Prompt' : 'Copy Claude Gate 2C.2 Prompt'}</span>
+                  <span>{copiedClaudePrompt ? 'Copied UORL v9 Prompt' : 'Copy Claude UORL v9 Prompt'}</span>
                 </button>
                 <button
                   type="button"
@@ -1027,7 +1107,16 @@ export function ModelsView({
                   className="flex items-center gap-1.5 rounded-md border border-[#2B354A] bg-[#161B26] px-3 py-1.5 text-xs font-medium text-[#D8DFEC] transition-colors hover:border-[#4F8BFF] hover:text-white whitespace-nowrap"
                 >
                   <Upload className="h-3.5 w-3.5 text-[#7AA8FF]" />
-                  <span>Load .uor-lut</span>
+                  <span>Load .uor-lut (v2–v9)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBootUorlV9WasmSimd}
+                  data-testid="run-uorlv9-wasm-simd"
+                  className="flex items-center gap-1.5 rounded-md bg-[#4F8BFF] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] whitespace-nowrap"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  <span>Run UORL v9 WASM SIMD128</span>
                 </button>
                 <button
                   type="button"
@@ -1041,10 +1130,72 @@ export function ModelsView({
                   ) : (
                     <Play className="h-3.5 w-3.5 text-[#4ADE80]" />
                   )}
-                  <span>{runningGate0 ? 'Measuring CPU...' : 'Run Gate 0 CPU Benchmark'}</span>
+                  <span>{runningGate0 ? 'Measuring CPU...' : 'Gate 0 Multi-Core'}</span>
                 </button>
               </div>
             </div>
+
+            {/* Single-File HuggingFace `.uor-lut` Streaming Bar */}
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[#1D2434] pt-3">
+              <div className="relative min-w-[240px] flex-1">
+                <Link2 className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+                <input
+                  type="text"
+                  data-testid="hf-uorl-url-input"
+                  value={hfUorlUrl}
+                  onChange={(e) => setHfUorlUrl(e.target.value)}
+                  placeholder="hf://org/repo/model.uor-lut or https://huggingface.co/.../resolve/main/model.uor-lut"
+                  className="w-full rounded-md border border-[#252D3F] bg-[#0D1017] py-1.5 pl-8 pr-3 font-mono text-xs text-white placeholder-[#64748B] focus:border-[#4F8BFF] focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                disabled={hfDownloading || !hfUorlUrl.trim()}
+                onClick={handleFetchHfUorl}
+                data-testid="stream-hf-uorl-btn"
+                className="flex items-center gap-1.5 rounded-md border border-[#2B354A] bg-[#161B26] px-3 py-1.5 text-xs font-medium text-[#D8DFEC] transition-colors hover:border-[#4F8BFF] hover:text-white disabled:opacity-50 whitespace-nowrap"
+              >
+                {hfDownloading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#7AA8FF]" />
+                ) : (
+                  <CloudDownload className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                )}
+                <span>{hfDownloading ? 'Streaming...' : 'Stream .uor-lut from HuggingFace'}</span>
+              </button>
+            </div>
+
+            {hfProgress && (
+              <div className="mt-2 font-mono text-[11px] text-[#A2AAB9]">
+                {hfProgress.fromCache
+                  ? `Loaded from IndexedDB cache (${(hfProgress.loadedBytes / (1024 * 1024)).toFixed(2)} MB)`
+                  : `Downloading: ${(hfProgress.loadedBytes / (1024 * 1024)).toFixed(2)} MB${hfProgress.totalBytes > 0 ? ` / ${(hfProgress.totalBytes / (1024 * 1024)).toFixed(2)} MB (${hfProgress.percent}%)` : ''} · ${hfProgress.mbPerSec} MB/s`}
+              </div>
+            )}
+
+            {uorlV9Model && uorlV9Bench && (
+              <div
+                data-testid="uorlv9-simd-result"
+                className="mt-3 rounded-md border border-[#24324A] bg-[#0D1017] p-3"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-xs font-medium text-white">
+                    {uorlV9SourceLabel} · UORL v{uorlV9Model.header.version} ({uorlV9Bench.fileKb} KB)
+                  </span>
+                  <span className="font-mono text-[11px] text-[#4ADE80]">
+                    WASM SIMD128 ({uorlV9Bench.simdEnabled ? 'i8x16.popcnt ACTIVE' : 'SWAR'}) · 0 Softmax · 0 exp()
+                  </span>
+                </div>
+                <div className="mt-1.5 font-mono text-xs tabular-nums text-[#E2E8F0]">
+                  1-Thread: <span className="text-[#7AA8FF]">{uorlV9Bench.singleThreadTokensPerSec.toLocaleString()} tok/s</span> ·{' '}
+                  {uorlV9Bench.hardwareThreads}-Core Parallel Est:{' '}
+                  <span className="text-[#4ADE80]">{uorlV9Bench.estimatedMultiCoreTokensPerSec.toLocaleString()} tok/s</span> ·{' '}
+                  Kernel: {uorlV9Bench.kernelBitplaneGopsPerSec} Gops/s ({uorlV9Bench.elapsedMs} ms / {uorlV9Bench.tokensEvaluated} tok)
+                </div>
+                <div className="mt-1 font-mono text-[11px] text-[#8B92A0]">
+                  Nested S³ (Micro→Meso→Macro, L≤{uorlV9Model.header.maxL}) · Cl+(0,6)=f{uorlV9Bench.lastCl06Frame} · Kuramoto lock=0x{uorlV9Bench.lastKuramotoLockBits.toString(16)} · Sparsemax support k={uorlV9Bench.lastSparsemaxSupport}/{uorlV9Model.header.windowSlots} · Embedded Tokenizer: {uorlV9Model.embeddedTokenizerJson ? 'YES' : 'NO'}
+                </div>
+              </div>
+            )}
 
             {uorlError && (
               <div className="mt-3 rounded-md border border-[#5B262C] bg-[#1E1114] px-3 py-2 font-mono text-xs text-[#FCA5A5]">

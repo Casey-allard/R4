@@ -5,6 +5,7 @@
 //! - `uor-r4-cuda-train` (RTX 4090 SM_89 Rust + CUDA Tensor Core native training)
 
 pub mod model;
+pub mod v9;
 
 pub const UORL_MAGIC: [u8; 4] = *b"UORL";
 pub const UORL_VERSION: u32 = 1;
@@ -93,6 +94,22 @@ pub const TIER_6M: TierConfig = TierConfig {
     vocab_size: 4096,
     csr_top_cells: 2,
     clifford_slots: 2048,
+};
+
+/// UORL v9 Sub-1GB Frontier Target Tier (~3.05B total sparse 2-bit/SH parameters in ~804 MB < 1 GB!).
+/// Fits in a single fast HuggingFace `.uor-lut` download with embedded tokenizer & self-knowledge manifest.
+pub const TIER_SUB1GB: TierConfig = TierConfig {
+    name: "uor-sh-sub1gb",
+    num_blocks: 32,
+    d_model: 1024,
+    expert_inter: 384,
+    num_experts: H4_ICOSIANS,
+    top_k: 2,
+    num_heads: 16,
+    radial_shells: 4,
+    vocab_size: 32_768,
+    csr_top_cells: 2,
+    clifford_slots: 4096,
 };
 
 impl TierConfig {

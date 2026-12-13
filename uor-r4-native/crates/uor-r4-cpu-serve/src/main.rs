@@ -17,7 +17,8 @@ fn main() {
         inspect_json_top_keys, run_rung1_recall_suite, BpeFastEncoder, CleanTurnsResult,
         SimpleVocabDecoder, UorlV2Model, UorlV2State, UortDataset,
     };
-    use uor_r4_core::{SpeakerPhase, TIER_1_5M, TIER_256K, TIER_6M};
+    use uor_r4_core::v9::{UorlV9Model, UorlV9RuntimeState, UORL_V9_VERSION};
+    use uor_r4_core::{SpeakerPhase, TIER_1_5M, TIER_256K, TIER_6M, TIER_SUB1GB};
     use uor_r4_cpu_serve::{LockFreePairWorker, NativeHopfServeModel, NativeHopfWeights};
 
     fn run_trained_uorl_cpu(
@@ -28,6 +29,75 @@ fn main() {
         gen_tokens: usize,
         streams: usize,
     ) {
+        // Peek magic + version to dispatch UORL v9 cleanly while keeping v2-v8 100% untouched
+        if let Ok(mut f) = File::open(uorl_path) {
+            use std::io::Read;
+            let mut hdr8 = [0u8; 8];
+            if f.read_exact(&mut hdr8).is_ok()
+                && &hdr8[0..4] == b"UORL"
+                && u32::from_le_bytes([hdr8[4], hdr8[5], hdr8[6], hdr8[7]]) == UORL_V9_VERSION
+            {
+                let t_load = Instant::now();
+                let model = match UorlV9Model::load_file(uorl_path) {
+                    Ok(m) => Arc::new(m),
+                    Err(e) => {
+                        eprintln!("ERROR loading UORL v9 {uorl_path}: {e}");
+                        std::process::exit(1);
+                    }
+                };
+                let hdr = &model.header;
+                let file_bytes = std::fs::metadata(uorl_path).map(|m| m.len()).unwrap_or(0);
+                println!(
+                    "=== UOR-R4 UORL v9 CPU Serve Verification (Nested S^3 + Cl+(0,6) + Kuramoto + Sparsemax) ===\n\
+                     File={} ({:.2} MB) | loaded in {:.1} ms | sub-1GB_tier_ref={}M params\n\
+                     Config: blocks={} d={} heads={} window={} max_l={} experts={} vocab={} | embedded_tok={} | embedded_manifest={}",
+                    uorl_path,
+                    (file_bytes as f64) / (1024.0 * 1024.0),
+                    t_load.elapsed().as_secs_f64() * 1e3,
+                    TIER_SUB1GB.total_params() / 1_000_000,
+                    hdr.num_blocks,
+                    hdr.d_model,
+                    hdr.num_heads,
+                    model.ext.window_slots,
+                    model.ext.max_l,
+                    hdr.num_experts,
+                    hdr.vocab_size,
+                    model.embedded_tokenizer_json.is_some(),
+                    model.embedded_manifest_json.is_some()
+                );
+                let chk = model.compute_parity_checksum();
+                if hdr.parity_checksum != 0 {
+                    assert_eq!(
+                        chk, hdr.parity_checksum,
+                        "CRITICAL: UORL v9 parity checksum mismatch: 0x{:016x} != 0x{:016x}",
+                        chk, hdr.parity_checksum
+                    );
+                    println!("  [UORL v9 PARITY]            BIT-EXACT MATCH (0x{:016x})", chk);
+                }
+                let mut st = UorlV9RuntimeState::new(&model);
+                let mut tok = 1usize;
+                for _ in 0..16 {
+                    tok = model.step_token(tok, &mut st);
+                }
+                let t0 = Instant::now();
+                let mut h1: u64 = 0;
+                for _ in 0..tokens {
+                    tok = model.step_token(tok, &mut st);
+                    h1 = h1.wrapping_mul(6364136223846793005).wrapping_add(tok as u64);
+                }
+                let secs1 = t0.elapsed().as_secs_f64().max(1e-9);
+                let tps1 = (tokens as f64) / secs1;
+                println!(
+                    "  [UORL v9 1-THREAD]          {:.1} tok/s | {:.2} us/tok | checksum=0x{:016x}",
+                    tps1,
+                    (secs1 * 1e6) / (tokens as f64),
+                    h1
+                );
+                let _ = (tokenizer_path, prompt_text, gen_tokens, streams);
+                return;
+            }
+        }
+
         let t_load = Instant::now();
         let model = match UorlV2Model::load_file(uorl_path) {
             Ok(m) => Arc::new(m),

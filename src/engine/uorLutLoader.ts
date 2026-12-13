@@ -14,6 +14,8 @@ export const UORL_V3_VERSION = 3;
 export const UORL_V4_VERSION = 4;
 export const UORL_V5_VERSION = 5;
 export const UORL_V6_VERSION = 6;
+export const UORL_V7_VERSION = 7;
+export const UORL_V8_VERSION = 8;
 export const UORL_HEADER_BYTES_V2 = 64;
 export const SH_MODES = 8;
 export const SH_MODES_V4 = 4;
@@ -69,6 +71,8 @@ export interface LearnedBlockV2 {
   routerBias: Int16Array;
   wAttnQ: TernaryBitPlaneMatrixU32;
   wAttnK: TernaryBitPlaneMatrixU32;
+  wAttnV?: TernaryBitPlaneMatrixU32;
+  wGate?: TernaryBitPlaneMatrixU32;
   sharedUp: TernaryBitPlaneMatrixU32;
   sharedDown: TernaryBitPlaneMatrixU32;
   expertsUp: TernaryBitPlaneMatrixU32[];
@@ -161,10 +165,12 @@ export function parseUorlV2Header(buffer: ArrayBuffer | Uint8Array): UorlV2Heade
     version !== UORL_V3_VERSION &&
     version !== UORL_V4_VERSION &&
     version !== UORL_V5_VERSION &&
-    version !== UORL_V6_VERSION
+    version !== UORL_V6_VERSION &&
+    version !== UORL_V7_VERSION &&
+    version !== UORL_V8_VERSION
   ) {
     throw new Error(
-      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION}–v${UORL_V6_VERSION})`
+      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION}–v${UORL_V8_VERSION}; use parseUorlV9Model for v9)`
     );
   }
   const valBpbX1000 = dv.getUint32(44, true);
@@ -283,6 +289,14 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
       version >= UORL_V6_VERSION
         ? readBitPlaneMatrix(dv, cursor, qkRows, dModel)
         : emptyBitPlaneMatrix(0, dModel);
+    const wAttnV =
+      version >= UORL_V8_VERSION
+        ? readBitPlaneMatrix(dv, cursor, dModel, dModel)
+        : undefined;
+    const wGate =
+      version >= UORL_V8_VERSION
+        ? readBitPlaneMatrix(dv, cursor, numExperts, dModel)
+        : undefined;
     const sharedUp =
       version >= UORL_V3_VERSION && sharedInter > 0
         ? readBitPlaneMatrix(dv, cursor, sharedInter, dModel)
@@ -306,6 +320,8 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
       routerBias,
       wAttnQ,
       wAttnK,
+      wAttnV,
+      wGate,
       sharedUp,
       sharedDown,
       expertsUp,
