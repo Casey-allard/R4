@@ -1,0 +1,116 @@
+<figure id="fig-read-03">
+  <svg viewBox="0 0 940 440" role="img" aria-label="Softmax gives gradient to every score at every gap and sharpness; sparsemax gives none once a wrong read is sharp; argmax gives none; a hinge gives a constant push until the margin is met.">
+    <text x="70" y="20" font-size="14" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Two candidates: gradient on the gold score</text>
+    <rect x="70" y="50" width="138.75" height="310" rx="0" style="fill:var(--panel)"/>
+    <rect x="301.25" y="50" width="138.75" height="310" rx="0" style="fill:var(--panel)"/>
+    <text x="139.38" y="42" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">read is wrong</text>
+    <text x="370.62" y="42" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">read is sharp</text>
+    <line x1="70" y1="360" x2="440" y2="360" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="364" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">−1</text>
+    <line x1="70" y1="282.5" x2="440" y2="282.5" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="286.5" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">−0.75</text>
+    <line x1="70" y1="205" x2="440" y2="205" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="209" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">−0.5</text>
+    <line x1="70" y1="127.5" x2="440" y2="127.5" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="131.5" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">−0.25</text>
+    <line x1="70" y1="50" x2="440" y2="50" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="54" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">0</text>
+    <line x1="70" y1="360" x2="70" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="70" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">−4</text>
+    <line x1="116.25" y1="360" x2="116.25" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="116.25" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">−3</text>
+    <line x1="162.5" y1="360" x2="162.5" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="162.5" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">−2</text>
+    <line x1="208.75" y1="360" x2="208.75" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="208.75" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">−1</text>
+    <line x1="255" y1="360" x2="255" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="255" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <line x1="301.25" y1="360" x2="301.25" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="301.25" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1</text>
+    <line x1="347.5" y1="360" x2="347.5" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="347.5" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">2</text>
+    <line x1="393.75" y1="360" x2="393.75" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="393.75" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">3</text>
+    <line x1="440" y1="360" x2="440" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="440" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">4</text>
+    <line x1="70" y1="360" x2="440" y2="360" stroke-width="1" style="stroke:currentColor"/>
+    <text x="255" y="404" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">score gap Δ = z_gold − z_other</text>
+    <text x="16" y="205" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor" transform="rotate(-90 16 205.0)">∂L/∂z_gold</text>
+    <polyline points="70,50 440,50" stroke-width="7" style="fill:none;stroke:var(--c3);stroke-opacity:0.55"/>
+    <polyline points="70,354.42 72.31,354.14 74.62,353.85 76.94,353.54 79.25,353.22 81.56,352.88 83.87,352.52 86.19,352.15 88.5,351.75 90.81,351.34 93.12,350.91 95.44,350.46 97.75,349.99 100.06,349.49 102.38,348.97 104.69,348.43 107,347.86 109.31,347.26 111.62,346.64 113.94,345.98 116.25,345.3 118.56,344.58 120.88,343.83 123.19,343.05 125.5,342.23 127.81,341.37 130.12,340.48 132.44,339.54 134.75,338.57 137.06,337.55 139.38,336.48 141.69,335.37 144,334.22 146.31,333.01 148.62,331.75 150.94,330.44 153.25,329.08 155.56,327.66 157.88,326.18 160.19,324.64 162.5,323.05 164.81,321.39 167.12,319.67 169.44,317.88 171.75,316.03 174.06,314.1 176.38,312.11 178.69,310.06 181,307.93 183.31,305.72 185.62,303.45 187.94,301.1 190.25,298.68 192.56,296.18 194.88,293.61 197.19,290.96 199.5,288.24 201.81,285.45 204.12,282.58 206.44,279.64 208.75,276.63 211.06,273.55 213.38,270.39 215.69,267.18 218,263.89 220.31,260.55 222.62,257.14 224.94,253.67 227.25,250.15 229.56,246.58 231.88,242.96 234.19,239.3 236.5,235.59 238.81,231.85 241.12,228.08 243.44,224.28 245.75,220.45 248.06,216.6 250.38,212.74 252.69,208.88 255,205 257.31,201.12 259.62,197.26 261.94,193.4 264.25,189.55 266.56,185.72 268.88,181.92 271.19,178.15 273.5,174.41 275.81,170.7 278.12,167.04 280.44,163.42 282.75,159.85 285.06,156.33 287.38,152.86 289.69,149.45 292,146.11 294.31,142.82 296.62,139.61 298.94,136.45 301.25,133.37 303.56,130.36 305.88,127.42 308.19,124.55 310.5,121.76 312.81,119.04 315.12,116.39 317.44,113.82 319.75,111.32 322.06,108.9 324.38,106.55 326.69,104.28 329,102.07 331.31,99.94 333.62,97.89 335.94,95.9 338.25,93.97 340.56,92.12 342.88,90.33 345.19,88.61 347.5,86.95 349.81,85.36 352.12,83.82 354.44,82.34 356.75,80.92 359.06,79.56 361.38,78.25 363.69,76.99 366,75.78 368.31,74.63 370.62,73.52 372.94,72.45 375.25,71.43 377.56,70.46 379.88,69.52 382.19,68.63 384.5,67.77 386.81,66.95 389.12,66.17 391.44,65.42 393.75,64.7 396.06,64.02 398.38,63.36 400.69,62.74 403,62.14 405.31,61.57 407.62,61.03 409.94,60.51 412.25,60.01 414.56,59.54 416.88,59.09 419.19,58.66 421.5,58.25 423.81,57.85 426.12,57.48 428.44,57.12 430.75,56.78 433.06,56.46 435.38,56.15 437.69,55.86 440,55.58" stroke-width="2" style="fill:none;stroke:var(--muted)"/>
+    <polyline points="70,356.92 72.31,356.71 74.62,356.49 76.94,356.26 79.25,356 81.56,355.74 83.87,355.46 86.19,355.15 88.5,354.84 90.81,354.5 93.12,354.14 95.44,353.76 97.75,353.36 100.06,352.94 102.38,352.49 104.69,352.01 107,351.51 109.31,350.98 111.62,350.42 113.94,349.83 116.25,349.21 118.56,348.55 120.88,347.85 123.19,347.12 125.5,346.35 127.81,345.54 130.12,344.69 132.44,343.79 134.75,342.84 137.06,341.85 139.38,340.81 141.69,339.72 144,338.57 146.31,337.37 148.62,336.11 150.94,334.8 153.25,333.42 155.56,331.98 157.88,330.47 160.19,328.9 162.5,327.26 164.81,325.56 167.12,323.78 169.44,321.93 171.75,320 174.06,318 176.38,315.92 178.69,313.77 181,311.54 183.31,309.23 185.62,306.83 187.94,304.36 190.25,301.82 192.56,299.18 194.88,296.48 197.19,293.69 199.5,290.82 201.81,287.88 204.12,284.86 206.44,281.77 208.75,278.6 211.06,275.36 213.38,272.06 215.69,268.69 218,265.26 220.31,261.77 222.62,258.22 224.94,254.62 227.25,250.97 229.56,247.28 231.88,243.54 234.19,239.77 236.5,235.97 238.81,232.14 241.12,228.29 243.44,224.42 245.75,220.55 248.06,216.66 250.38,212.77 252.69,208.88 255,205 257.31,201.12 259.62,197.23 261.94,193.34 264.25,189.45 266.56,185.58 268.88,181.71 271.19,177.86 273.5,174.03 275.81,170.23 278.12,166.46 280.44,162.72 282.75,159.03 285.06,155.38 287.38,151.78 289.69,148.23 292,144.74 294.31,141.31 296.62,137.94 298.94,134.64 301.25,131.4 303.56,128.23 305.88,125.14 308.19,122.12 310.5,119.18 312.81,116.31 315.12,113.52 317.44,110.82 319.75,108.18 322.06,105.64 324.38,103.17 326.69,100.77 329,98.46 331.31,96.23 333.62,94.08 335.94,92 338.25,90 340.56,88.07 342.88,86.22 345.19,84.44 347.5,82.74 349.81,81.1 352.12,79.53 354.44,78.02 356.75,76.58 359.06,75.2 361.38,73.89 363.69,72.63 366,71.43 368.31,70.28 370.62,69.19 372.94,68.15 375.25,67.16 377.56,66.21 379.88,65.31 382.19,64.46 384.5,63.65 386.81,62.88 389.12,62.15 391.44,61.45 393.75,60.79 396.06,60.17 398.38,59.58 400.69,59.02 403,58.49 405.31,57.99 407.62,57.51 409.94,57.06 412.25,56.64 414.56,56.24 416.88,55.86 419.19,55.5 421.5,55.16 423.81,54.85 426.12,54.54 428.44,54.26 430.75,54 433.06,53.74 435.38,53.51 437.69,53.29 440,53.08" stroke-width="2" style="fill:none;stroke:var(--c2)" stroke-dasharray="6 4"/>
+    <polyline points="70,360 301.25,360 301.25,50 440,50" stroke-width="2" style="fill:none;stroke:var(--c1)"/>
+    <polyline points="70,50 211.06,50 211.06,205 301.25,205 301.25,50 440,50" stroke-width="2" style="fill:none;stroke:var(--accent)"/>
+    <line x1="74.62" y1="294" x2="93.12" y2="294" stroke-width="2" style="stroke:var(--muted)"/>
+    <text x="97.75" y="298" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">softmax CE</text>
+    <line x1="74.62" y1="272.3" x2="93.12" y2="272.3" stroke-width="2" style="stroke:var(--c2)" stroke-dasharray="6 4"/>
+    <text x="97.75" y="276.3" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Tsallis-16</text>
+    <text x="257.31" y="223.6" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">sparsemax</text>
+    <text x="74.62" y="70.15" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">no gradient while wrong</text>
+    <text x="435.38" y="70.15" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">argmax / top-k</text>
+    <text x="148.62" y="349.15" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">hinge (γ = 1)</text>
+    <text x="540" y="20" font-size="14" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">A wrong read sharpening</text>
+    <line x1="540" y1="360" x2="910" y2="360" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="532" y="364" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">0</text>
+    <line x1="540" y1="321.25" x2="910" y2="321.25" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="532" y="325.25" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1</text>
+    <line x1="540" y1="282.5" x2="910" y2="282.5" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="532" y="286.5" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2</text>
+    <line x1="540" y1="243.75" x2="910" y2="243.75" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="532" y="247.75" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">3</text>
+    <line x1="540" y1="205" x2="910" y2="205" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="532" y="209" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">4</text>
+    <line x1="540" y1="166.25" x2="910" y2="166.25" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="532" y="170.25" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">5</text>
+    <line x1="540" y1="127.5" x2="910" y2="127.5" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="532" y="131.5" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">6</text>
+    <line x1="540" y1="88.75" x2="910" y2="88.75" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="532" y="92.75" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">7</text>
+    <line x1="540" y1="50" x2="910" y2="50" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="532" y="54" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">8</text>
+    <line x1="540" y1="360" x2="540" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="540" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <line x1="632.5" y1="360" x2="632.5" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="632.5" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">4</text>
+    <line x1="725" y1="360" x2="725" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="725" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">8</text>
+    <line x1="817.5" y1="360" x2="817.5" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="817.5" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">12</text>
+    <line x1="910" y1="360" x2="910" y2="365" stroke-width="1" style="stroke:currentColor"/>
+    <text x="910" y="380" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16</text>
+    <line x1="540" y1="360" x2="910" y2="360" stroke-width="1" style="stroke:currentColor"/>
+    <text x="725" y="404" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">sharpness β</text>
+    <text x="498" y="205" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor" transform="rotate(-90 498 205.0)">scores receiving gradient</text>
+    <line x1="540" y1="360" x2="910" y2="360" stroke-width="7" style="stroke:var(--c3);stroke-opacity:0.55"/>
+    <line x1="551.56" y1="50" x2="910" y2="50" stroke-width="2" style="stroke:var(--muted)"/>
+    <polyline points="551.56,127.5 563.12,127.5 563.12,205 574.69,205 574.69,243.75 586.25,243.75 586.25,282.5 597.81,282.5 597.81,282.5 609.38,282.5 609.38,282.5 620.94,282.5 620.94,282.5 632.5,282.5 632.5,282.5 644.06,282.5 644.06,282.5 655.39,282.5 655.39,282.5 655.86,282.5 655.86,360 678.75,360 678.75,360 701.88,360 701.88,360 725,360 725,360 771.25,360 771.25,360 817.5,360 817.5,360 863.75,360 863.75,360 910,360 910,360" stroke-width="2" style="fill:none;stroke:var(--accent)"/>
+    <circle cx="551.56" cy="127.5" r="4" style="fill:var(--accent)"/>
+    <circle cx="563.12" cy="205" r="4" style="fill:var(--accent)"/>
+    <circle cx="574.69" cy="243.75" r="4" style="fill:var(--accent)"/>
+    <circle cx="586.25" cy="282.5" r="4" style="fill:var(--accent)"/>
+    <circle cx="597.81" cy="282.5" r="4" style="fill:var(--accent)"/>
+    <circle cx="609.38" cy="282.5" r="4" style="fill:var(--accent)"/>
+    <circle cx="620.94" cy="282.5" r="4" style="fill:var(--accent)"/>
+    <circle cx="632.5" cy="282.5" r="4" style="fill:var(--accent)"/>
+    <circle cx="644.06" cy="282.5" r="4" style="fill:var(--accent)"/>
+    <circle cx="655.39" cy="282.5" r="4" style="fill:var(--accent)"/>
+    <circle cx="655.86" cy="360" r="4" style="fill:var(--accent)"/>
+    <circle cx="678.75" cy="360" r="4" style="fill:var(--accent)"/>
+    <circle cx="701.88" cy="360" r="4" style="fill:var(--accent)"/>
+    <circle cx="725" cy="360" r="4" style="fill:var(--accent)"/>
+    <circle cx="771.25" cy="360" r="4" style="fill:var(--accent)"/>
+    <circle cx="817.5" cy="360" r="4" style="fill:var(--accent)"/>
+    <circle cx="863.75" cy="360" r="4" style="fill:var(--accent)"/>
+    <circle cx="910" cy="360" r="4" style="fill:var(--accent)"/>
+    <text x="905.38" y="66" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">softmax: all 8</text>
+    <rect x="637.12" y="80.56" width="268.25" height="20" rx="3" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="771.25" y="94.56" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">scores: distractor 1.0, gold 0.8, six others 0.6 … 0.0</text>
+    <text x="586.25" y="265.06" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">sparsemax</text>
+    <line x1="669.5" y1="238" x2="657.48" y2="321.25" stroke-width="1" style="stroke:currentColor"/>
+    <text x="669.5" y="228.25" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">gold leaves the support</text>
+    <text x="905.38" y="350" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">argmax</text>
+    <text x="905.38" y="292.19" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">integer Hamming scores differ by ≥ 2:</text>
+    <text x="905.38" y="308.19" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">always at the right edge</text>
+  </svg>
+  <figcaption><b>Figure R 03.</b> Softmax and Tsallis-16 push the gold score up at every gap and every sharpness; sparsemax gives gradient only inside |Δ| &lt; 1 and, once a wrong read's gap reaches 1, gives none to any score; argmax gives none anywhere; a margin hinge gives −1 until the margin is met. Analytic, computed from READ-MATH Props 5.1–5.2; the NCQ audit measured the same zero on 22,528 W_Q/W_K coordinates [L-READ-19; L-READ-21].</figcaption>
+</figure>

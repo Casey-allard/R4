@@ -1,0 +1,235 @@
+<figure id="fig-uor-02">
+  <svg viewBox="0 0 860 822" role="img" aria-label="Dependency matrix: 23 of 28 UOR ecosystem components have no reference in Casey-allard/R4; uor-r4 has 9 real and 8 vendored dependencies">
+<text x="10.0" y="30.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Layer</text>
+<text x="128.0" y="30.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Component</text>
+<text x="415.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">Casey-allard/R4</text>
+<text x="585.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">uor-r4</text>
+<text x="755.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">lexlean-r4</text>
+<line x1="10.0" y1="43.0" x2="840.0" y2="43.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="61.0" font-size="12" font-family="inherit" fill="currentColor">uor-foundation 0.5.2</text>
+<rect x="333.0" y="47.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="61.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="47.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="61.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · rev 51c0138</text>
+<rect x="673.0" y="47.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="61.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="84.0" font-size="12" font-family="inherit" fill="currentColor">ring ops (neg, bnot)</text>
+<rect x="333.0" y="70.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="70.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="585.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="673.0" y="70.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="73.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Vocabulary</text>
+<line x1="10.0" y1="95.0" x2="840.0" y2="95.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="113.0" font-size="12" font-family="inherit" fill="currentColor">uor-addr</text>
+<rect x="333.0" y="99.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="113.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="99.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="113.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · 0.2.0 ×2</text>
+<rect x="673.0" y="99.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="113.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="136.0" font-size="12" font-family="inherit" fill="currentColor">kappa-registry</text>
+<rect x="333.0" y="122.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="136.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="122.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="136.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · κ pins</text>
+<rect x="673.0" y="122.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="136.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="125.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Identity</text>
+<line x1="10.0" y1="147.0" x2="840.0" y2="147.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="165.0" font-size="12" font-family="inherit" fill="currentColor">verify_trace</text>
+<rect x="333.0" y="151.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="165.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="151.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="165.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · 1 test</text>
+<rect x="673.0" y="151.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="165.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="188.0" font-size="12" font-family="inherit" fill="currentColor">LexLean</text>
+<rect x="333.0" y="174.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="188.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="174.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="188.0" font-size="12" font-family="inherit" fill="currentColor">vendored · admission code</text>
+<rect x="673.0" y="174.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="681.0" y="188.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · toolchain</text>
+<text x="128.0" y="211.0" font-size="12" font-family="inherit" fill="currentColor">PrismPM</text>
+<rect x="333.0" y="197.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="211.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="197.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="211.0" font-size="12" font-family="inherit" fill="currentColor">vendored · .holo code</text>
+<rect x="673.0" y="197.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="681.0" y="211.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · toolchain</text>
+<text x="128.0" y="234.0" font-size="12" font-family="inherit" fill="currentColor">prism-code</text>
+<rect x="333.0" y="220.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="234.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="220.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="234.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · npx 0.11.1</text>
+<rect x="673.0" y="220.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="234.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="10.0" y="200.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Verification</text>
+<line x1="10.0" y1="245.0" x2="840.0" y2="245.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="263.0" font-size="12" font-family="inherit" fill="currentColor">uor-matmul</text>
+<rect x="333.0" y="249.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="263.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="249.0" width="164.0" height="20.0" rx="3" style="fill:var(--accent);fill-opacity:0.28" />
+<text x="511.0" y="263.0" font-size="12" font-family="inherit" fill="currentColor">removed · D29, 19 Oct</text>
+<line x1="509.0" y1="259.0" x2="654.1" y2="259.0" stroke-width="1.4" style="stroke:var(--accent)" />
+<rect x="673.0" y="249.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="263.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="286.0" font-size="12" font-family="inherit" fill="currentColor">verdant-engine</text>
+<rect x="333.0" y="272.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="286.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="272.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="286.0" font-size="12" font-family="inherit" fill="currentColor">vendored · constants</text>
+<rect x="673.0" y="272.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="286.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="309.0" font-size="12" font-family="inherit" fill="currentColor">vTensor</text>
+<rect x="333.0" y="295.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="309.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="295.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="309.0" font-size="12" font-family="inherit" fill="currentColor">docs · quarantined</text>
+<rect x="673.0" y="295.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="309.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="10.0" y="286.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Kernels</text>
+<line x1="10.0" y1="320.0" x2="840.0" y2="320.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="338.0" font-size="12" font-family="inherit" fill="currentColor">UOR Atlas / UTQC / TF1</text>
+<rect x="333.0" y="324.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="338.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="324.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="338.0" font-size="12" font-family="inherit" fill="currentColor">docs · 13 files</text>
+<rect x="673.0" y="324.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="338.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="361.0" font-size="12" font-family="inherit" fill="currentColor">f1</text>
+<rect x="333.0" y="347.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="361.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="347.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="361.0" font-size="12" font-family="inherit" fill="currentColor">docs · 2 mentions</text>
+<rect x="673.0" y="347.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="361.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="350.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Mathematics</text>
+<line x1="10.0" y1="372.0" x2="840.0" y2="372.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="390.0" font-size="12" font-family="inherit" fill="currentColor">afflom/stitch</text>
+<rect x="333.0" y="376.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="341.0" y="390.0" font-size="12" font-family="inherit" fill="currentColor">vendored · 5 bins</text>
+<rect x="503.0" y="376.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="390.0" font-size="12" font-family="inherit" fill="currentColor">vendored · 2-of-3 packs</text>
+<rect x="673.0" y="376.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="681.0" y="390.0" font-size="12" font-family="inherit" fill="currentColor">vendored · re-impl.</text>
+<text x="128.0" y="413.0" font-size="12" font-family="inherit" fill="currentColor">afflom/vRAM</text>
+<rect x="333.0" y="399.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="413.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="399.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="413.0" font-size="12" font-family="inherit" fill="currentColor">vendored · port, fallback</text>
+<rect x="673.0" y="399.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="413.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="436.0" font-size="12" font-family="inherit" fill="currentColor">VerdantUI</text>
+<rect x="333.0" y="422.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="341.0" y="436.0" font-size="12" font-family="inherit" fill="currentColor">docs · comment</text>
+<rect x="503.0" y="422.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="436.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<rect x="673.0" y="422.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="436.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="459.0" font-size="12" font-family="inherit" fill="currentColor">SpiralCore library</text>
+<rect x="333.0" y="445.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="459.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="445.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.18;stroke:var(--c1);stroke-width:2" />
+<text x="511.0" y="459.0" font-size="12" font-family="inherit" fill="currentColor">origin · exported</text>
+<rect x="673.0" y="445.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="459.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="482.0" font-size="12" font-family="inherit" fill="currentColor">UOROBJ01 object store</text>
+<rect x="333.0" y="468.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="482.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="468.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="482.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · unwired</text>
+<rect x="673.0" y="468.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="482.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="505.0" font-size="12" font-family="inherit" fill="currentColor">UOR Containers (afflom)</text>
+<rect x="333.0" y="491.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="505.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="491.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="585.0" y="505.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="673.0" y="491.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="505.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="528.0" font-size="12" font-family="inherit" fill="currentColor">uor-hologram 0.12.1</text>
+<rect x="333.0" y="514.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="528.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="514.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="528.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · Cargo dep</text>
+<rect x="673.0" y="514.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="528.0" font-size="12" font-family="inherit" fill="currentColor">docs · reverse use</text>
+<text x="128.0" y="551.0" font-size="12" font-family="inherit" fill="currentColor">holohub / hologram-compute</text>
+<rect x="333.0" y="537.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="551.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="537.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="585.0" y="551.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="673.0" y="537.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="551.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="463.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Distribution,</text>
+<text x="10.0" y="478.5" font-size="12" font-family="inherit" style="fill:var(--muted)">memory</text>
+<line x1="10.0" y1="562.0" x2="840.0" y2="562.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="580.0" font-size="12" font-family="inherit" fill="currentColor">v86 + Linux 6.18.7</text>
+<rect x="333.0" y="566.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="341.0" y="580.0" font-size="12" font-family="inherit" fill="currentColor">vendored · Linux guest</text>
+<rect x="503.0" y="566.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="580.0" font-size="12" font-family="inherit" fill="currentColor">vendored · Linux guest</text>
+<rect x="673.0" y="566.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="580.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="603.0" font-size="12" font-family="inherit" fill="currentColor">RV64 uor-r4-mvm</text>
+<rect x="333.0" y="589.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="341.0" y="603.0" font-size="12" font-family="inherit" fill="currentColor">vendored · built wasm</text>
+<rect x="503.0" y="589.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="603.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · crate</text>
+<rect x="673.0" y="589.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.18;stroke:var(--c1);stroke-width:2" />
+<text x="681.0" y="603.0" font-size="12" font-family="inherit" fill="currentColor">origin</text>
+<text x="128.0" y="626.0" font-size="12" font-family="inherit" fill="currentColor">tinylabscom/mvm</text>
+<rect x="333.0" y="612.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="626.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="612.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="626.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<rect x="673.0" y="612.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="626.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="10.0" y="603.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Execution</text>
+<line x1="10.0" y1="637.0" x2="840.0" y2="637.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="655.0" font-size="12" font-family="inherit" fill="currentColor">verdant-studio</text>
+<rect x="333.0" y="641.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="655.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="641.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="655.0" font-size="12" font-family="inherit" fill="currentColor">vendored · core.wasm</text>
+<rect x="673.0" y="641.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="655.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="678.0" font-size="12" font-family="inherit" fill="currentColor">Foundry</text>
+<rect x="333.0" y="664.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="678.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="664.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="678.0" font-size="12" font-family="inherit" fill="currentColor">vendored · ea917b8</text>
+<rect x="673.0" y="664.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="678.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="701.0" font-size="12" font-family="inherit" fill="currentColor">UORust / prism-devrel</text>
+<rect x="333.0" y="687.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="701.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="687.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="701.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<rect x="673.0" y="687.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="701.0" font-size="12" font-family="inherit" fill="currentColor">docs · lift idea</text>
+<text x="128.0" y="724.0" font-size="12" font-family="inherit" fill="currentColor">loopback /v1 API</text>
+<rect x="333.0" y="710.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="341.0" y="724.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · Node</text>
+<rect x="503.0" y="710.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="724.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · native</text>
+<rect x="673.0" y="710.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="724.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="682.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Products,</text>
+<text x="10.0" y="697.5" font-size="12" font-family="inherit" style="fill:var(--muted)">tooling</text>
+<line x1="10.0" y1="736.0" x2="840.0" y2="736.0" stroke-width="1.2" style="stroke:currentColor" />
+<text x="128.0" y="754.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Count of 28</text>
+<text x="338.0" y="754.0" font-size="12" font-family="inherit" fill="currentColor">real 1, vendored 3, docs 1</text>
+<text x="338.0" y="770.0" font-size="12" font-family="inherit" style="fill:var(--accent)">none 23</text>
+<text x="508.0" y="754.0" font-size="12" font-family="inherit" fill="currentColor">real 9, vendored 8, origin 1</text>
+<text x="508.0" y="770.0" font-size="12" font-family="inherit" fill="currentColor">removed 1, docs 6, none 3</text>
+<text x="678.0" y="754.0" font-size="12" font-family="inherit" fill="currentColor">real 2, vendored 1, origin 1</text>
+<text x="678.0" y="770.0" font-size="12" font-family="inherit" fill="currentColor">docs 10, none 14</text>
+<text x="10.0" y="794.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Cell: dependency kind · short note. Real = in a manifest or an invoked toolchain on a built path;</text>
+<text x="10.0" y="810.0" font-size="12" font-family="inherit" style="fill:var(--muted)">vendored = copied source or binary; origin = written here, vendored elsewhere; docs = named in docs or comments only.</text>
+  </svg>
+  <figcaption><b>Figure U 02.</b> Who depends on what. 23 of 28 ecosystem components have no reference at all in Casey-allard/R4; uor-r4 holds 9 real and 8 vendored dependencies, one removed; lexlean-r4 depends really only on the LexLean and PrismPM toolchain. Measured from manifests, vendored directories and provenance files. Source: [L-ECOSYSTEM §3.3], census of 13 Dec 2026; uor-ecosystem-f1f2-depmatrix.csv.</figcaption>
+</figure>

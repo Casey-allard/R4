@@ -1,0 +1,114 @@
+<figure id="fig-process-04">
+  <svg viewBox="0 0 960 520" role="img" aria-label="The nine-step Loop Kit unit as a cycle, with what each step did well and the measured leak at each step; no step read a served reply">
+    <defs><marker id="process-04-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <text x="20" y="24" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">One unit = one fresh headless session</text>
+    <circle cx="610" cy="20" r="4" style="fill:var(--c1)"/>
+    <text x="619" y="24" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">what worked</text>
+    <circle cx="715" cy="20" r="4" style="fill:var(--accent)"/>
+    <text x="724" y="24" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">where it leaked (measured)</text>
+    <g><title>ORDER: item scope globs, done-when, stop rules copied into a fresh headless session. Worked: scope and stop rules written before work. Leak: orders inherited item scope; no served-output check required  [L-PROCESS-12]</title><rect x="20" y="170" width="150" height="60" rx="4" style="fill:var(--panel);stroke:currentColor"/></g>
+    <text x="95" y="191" font-size="14" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">ORDER</text>
+    <text x="95" y="209" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">scope, done-when,</text>
+    <text x="95" y="223" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">stop rules</text>
+    <g><title>cancel probe: run first; classed instrument or mechanism. Worked: separates broken tool from failed mechanism (D31). Leak: probe classes skewed to tooling 36 instrument / 7 mechanism of 43 [L-PROCESS-13]</title><rect x="206" y="170" width="150" height="60" rx="4" style="fill:var(--panel);stroke:currentColor"/></g>
+    <text x="281" y="191" font-size="14" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">cancel probe</text>
+    <text x="281" y="209" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">instrument or</text>
+    <text x="281" y="223" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">mechanism?</text>
+    <g><title>SHEET + FIT: pre-registration sheet reviewed for TEST FITNESS before GPU. Worked: bars written before numbers. Leak: reviewer from author&#x27;s lab rarely said NOT_FIT FIT 293 / NOT_FIT 8 of 313 [L-PROCESS-16]</title><rect x="392" y="170" width="150" height="60" rx="4" style="fill:var(--panel);stroke:currentColor"/></g>
+    <text x="467" y="191" font-size="14" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">SHEET + FIT</text>
+    <text x="467" y="209" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">pre-register,</text>
+    <text x="467" y="223" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">review fitness</text>
+    <g><title>work: code or run on pod / wick. Worked: n/a. Leak: lines could absorb variants under D22 Gate 0 to 0n (10 variants) [L-PROCESS-13]</title><rect x="578" y="170" width="150" height="60" rx="4" style="fill:var(--panel);stroke:currentColor"/></g>
+    <text x="653" y="191" font-size="14" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">work</text>
+    <text x="653" y="209" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">code or run</text>
+    <g><title>gates: planted-fault gates must turn red on a declared break. Worked: gates proven failable. Leak: all gates guard tooling or records 12 of 12 process-only; 0 capability [L-PROCESS-19]</title><rect x="764" y="170" width="150" height="60" rx="4" style="fill:var(--panel);stroke:currentColor"/></g>
+    <text x="839" y="191" font-size="14" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">gates</text>
+    <text x="839" y="209" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">planted-fault gates</text>
+    <g><title>REPORT: negatives listed first. Worked: negatives recorded. Leak: results share of weekly records fell 78% to 11% (12-18 Oct) [L-PROCESS-12]</title><rect x="764" y="330" width="150" height="60" rx="4" style="fill:var(--panel);stroke:currentColor"/></g>
+    <text x="839" y="351" font-size="14" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">REPORT</text>
+    <text x="839" y="369" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">negatives first</text>
+    <g><title>review: fresh-context review (D46 cross-vendor; D66 same lab). Worked: caught trainer/server mismatch (claude-384). Leak: same-vendor review missed dense loops claude-448 breach found post hoc by Codex [L-PROCESS-14; L-PROCESS-15]</title><rect x="578" y="330" width="150" height="60" rx="4" style="fill:var(--panel);stroke:currentColor"/></g>
+    <text x="653" y="351" font-size="14" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">review</text>
+    <text x="653" y="369" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">fresh-context</text>
+    <text x="653" y="383" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">review</text>
+    <g><title>queue: next unit or repair unit lab-(n+1). Worked: records stopped drifting (L-001). Leak: repair chains and review rounds up to 7 rounds on one unit; 48 DeepSeek repair units [L-PROCESS-12]</title><rect x="392" y="330" width="150" height="60" rx="4" style="fill:var(--panel);stroke:currentColor"/></g>
+    <text x="467" y="351" font-size="14" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">queue</text>
+    <text x="467" y="369" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">next or repair</text>
+    <text x="467" y="383" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">unit</text>
+    <g><title>verify on main + render: STATE/HANDOFF rendered from committed inputs. Worked: status pages consistent. Leak: status files passed what bars failed milestones.json M2 512/512 vs blind 51/128 [L-PROCESS-05; L-PROCESS-10]</title><rect x="206" y="330" width="150" height="60" rx="4" style="fill:var(--panel);stroke:currentColor"/></g>
+    <text x="281" y="351" font-size="14" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">verify + render</text>
+    <text x="281" y="369" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">render STATE</text>
+    <text x="281" y="383" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">from main</text>
+    <line x1="172" y1="200" x2="203" y2="200" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#process-04-arrow)"/>
+    <text x="188" y="164" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">copies to</text>
+    <line x1="358" y1="200" x2="389" y2="200" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#process-04-arrow)"/>
+    <text x="374" y="164" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">classes</text>
+    <line x1="544" y1="200" x2="575" y2="200" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#process-04-arrow)"/>
+    <text x="560" y="164" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">releases</text>
+    <line x1="730" y1="200" x2="761" y2="200" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#process-04-arrow)"/>
+    <text x="746" y="164" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">produces</text>
+    <line x1="839" y1="232" x2="839" y2="327" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#process-04-arrow)"/>
+    <text x="846" y="284" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">passes</text>
+    <line x1="762" y1="360" x2="731" y2="360" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#process-04-arrow)"/>
+    <text x="746" y="324" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">records</text>
+    <line x1="576" y1="360" x2="545" y2="360" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#process-04-arrow)"/>
+    <text x="560" y="324" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">approves</text>
+    <line x1="390" y1="360" x2="359" y2="360" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#process-04-arrow)"/>
+    <text x="374" y="324" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">schedules</text>
+    <polyline points="204,360 95,360 95,233" fill="none" style="stroke:currentColor" stroke-width="1.2" marker-end="url(#process-04-arrow)"/>
+    <text x="102" y="290" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">renders</text>
+    <text x="102" y="304" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">next unit</text>
+    <rect x="600" y="252" width="200" height="44" rx="4" style="fill:none;stroke:var(--accent);stroke-dasharray:5 4" stroke-width="1.5"/>
+    <text x="700" y="270" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">missing step:</text>
+    <text x="700" y="285" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">read a served reply</text>
+    <line x1="653" y1="232" x2="653" y2="251" stroke-width="1" style="stroke:var(--accent)"/>
+    <line x1="36" y1="56" x2="36" y2="170" stroke-width="1" style="stroke:var(--line)"/>
+    <circle cx="36" cy="56" r="4" style="fill:var(--c1)"/>
+    <text x="45" y="60" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">stop rules written</text>
+    <text x="45" y="74" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">first</text>
+    <line x1="222" y1="56" x2="222" y2="170" stroke-width="1" style="stroke:var(--line)"/>
+    <circle cx="222" cy="56" r="4" style="fill:var(--c1)"/>
+    <text x="231" y="60" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D31: tool vs mechanism</text>
+    <circle cx="222" cy="86" r="4" style="fill:var(--accent)"/>
+    <text x="231" y="90" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">36 instrument / 7</text>
+    <text x="231" y="104" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">mechanism</text>
+    <line x1="408" y1="56" x2="408" y2="170" stroke-width="1" style="stroke:var(--line)"/>
+    <circle cx="408" cy="56" r="4" style="fill:var(--accent)"/>
+    <text x="417" y="60" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">293 FIT / 8 NOT_FIT of</text>
+    <text x="417" y="74" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">313</text>
+    <line x1="594" y1="56" x2="594" y2="170" stroke-width="1" style="stroke:var(--line)"/>
+    <circle cx="594" cy="56" r="4" style="fill:var(--accent)"/>
+    <text x="603" y="60" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Gate 0 → 0n: 10</text>
+    <text x="603" y="74" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">variants</text>
+    <line x1="780" y1="56" x2="780" y2="170" stroke-width="1" style="stroke:var(--line)"/>
+    <circle cx="780" cy="56" r="4" style="fill:var(--c1)"/>
+    <text x="789" y="60" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">proven failable</text>
+    <circle cx="780" cy="86" r="4" style="fill:var(--accent)"/>
+    <text x="789" y="90" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">12 of 12 guard</text>
+    <text x="789" y="104" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">tooling, 0 capability</text>
+    <line x1="780" y1="390" x2="780" y2="464" stroke-width="1" style="stroke:var(--line)"/>
+    <circle cx="780" cy="412" r="4" style="fill:var(--c1)"/>
+    <text x="789" y="416" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">negatives recorded</text>
+    <circle cx="780" cy="442" r="4" style="fill:var(--accent)"/>
+    <text x="789" y="446" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">results 78 % → 11 % of</text>
+    <text x="789" y="460" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">records</text>
+    <line x1="594" y1="390" x2="594" y2="478" stroke-width="1" style="stroke:var(--line)"/>
+    <circle cx="594" cy="412" r="4" style="fill:var(--c1)"/>
+    <text x="603" y="416" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">caught trainer/server</text>
+    <text x="603" y="430" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">mismatch (claude-384)</text>
+    <circle cx="594" cy="456" r="4" style="fill:var(--accent)"/>
+    <text x="603" y="460" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">dense loops missed</text>
+    <text x="603" y="474" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">(claude-448)</text>
+    <line x1="408" y1="390" x2="408" y2="464" stroke-width="1" style="stroke:var(--line)"/>
+    <circle cx="408" cy="412" r="4" style="fill:var(--c1)"/>
+    <text x="417" y="416" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">records stopped</text>
+    <text x="417" y="430" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">drifting</text>
+    <circle cx="408" cy="456" r="4" style="fill:var(--accent)"/>
+    <text x="417" y="460" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">up to 7 review rounds</text>
+    <line x1="222" y1="390" x2="222" y2="434" stroke-width="1" style="stroke:var(--line)"/>
+    <circle cx="222" cy="412" r="4" style="fill:var(--accent)"/>
+    <text x="231" y="416" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">status file M2 512/512</text>
+    <text x="231" y="430" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">vs blind 51/128</text>
+  </svg>
+  <figcaption><b>Figure P 04.</b> The Loop Kit unit (adopted 20 Oct 2026, D43–D59) and where it leaked. It kept records consistent across five vendors; it had no step that read the served model's output, and its gates and reviews rarely blocked. Leak figures are measured counts from the loop records. Sources: [L-PROCESS-12; L-PROCESS-13; L-PROCESS-14; L-PROCESS-16; L-PROCESS-19].</figcaption>
+</figure>

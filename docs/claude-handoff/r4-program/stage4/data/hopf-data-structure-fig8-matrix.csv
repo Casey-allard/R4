@@ -1,0 +1,23 @@
+piece,section,built,measured,headline_result,baseline,untested_gap,status_colour,sources
+Gain-shape blocks x_b = r_b u_b,1.1,partly (claude-536 Hopf-grid weight code 8 Dec; 11 Oct icosian labs implicitly),yes (synthetic; weights),600-cell gain-shape MSE 0.107 @1.98 b/dim; shape-only 0.177,scalar Lloyd-Max 0.1175,gain-kept codebook contest (D5 dropped the gain),measured-positive,L-GEOMETRY-21; L-GEOMETRY-27
+Hopf chart (h delta psi) as router,1.2 / 2.1,yes (Python; CORDIC Rust; Q30 Rust; CUDA; TS),yes,PTB PPL Hopf 164.54 vs permuted 164.41 vs untrained gate 152.26 vs dense 135.14,label-permuted partition (same partition),matched random partition + trained learned gate,measured-null (invalid control),L-GEOMETRY-01; L-GEOMETRY-03; L-GEOMETRY-04
+Hopf chart as quantization grid,1.6 / 2.4,yes (claude-536 hopf.rs),yes,rel. MSE 0.135 / 0.039 / 0.011 at 2/3/4 b/w,rotated scalar 0.115 / 0.034 / 0.0095,—,measured-negative,L-GEOMETRY-21; L-GEOMETRY-33
+Kept fibre (exact Hopf map + fibre phase),1.2 / 2.2,yes (hopf_metric.rs; R4 hopf_project_q30),no (telemetry only),—,—,retained-fibre test pre-registered FIT 25 Oct; never run,built-untested,L-GEOMETRY-07
+Block score identity q.k = sum |q||k| Re(q^-1 k),1.4,math only,verified numerically,exact,—,—,verified-math,L-GEOMETRY-20
+2I snap of shapes (600-cell code),1.4 / 1.6,yes (snap kernels; FBS icosian snap),yes (synthetic),mean 14.75 deg; max 22.24 deg; chordal MSE 0.0705,k-means-120 0.0720; random 0.105,—,measured-positive (synthetic),L-GEOMETRY-18; L-GEOMETRY-20
+Score as 9-entry class-table lookup (Role 2),1.4 / 2.5,no (specified only),sandbox only,Z[phi] LUT scorer recall@10 0.483,float 0.482,any model scoring attention/readout through the class table,specified-untested,L-GEOMETRY-20; L-READ-27
+Learned class table = S3 harmonic filter,1.5,no,no,—,—,never proposed in repos,untested (new),this chapter §1.5
+S2 spherical harmonics (R4 hmem; SH mixers),1.3 / 2.8,yes,partly,dyadic SH mixer 5.917 vs box 5.948 vs control 6.103 (inside noise vs box); R4 hmem no ablation,8-tap box; Walsh all-+1,memory-on vs memory-off at equal data,measured-weak,L-GEOMETRY-11; L-GEOMETRY-12; L-READ-23
+S3 harmonics / Wigner D / characters,1.3 / 1.5,no,no,—,—,all of it,untested,ledger C8
+Quaternion (Hamilton-block) weights,2.3,yes,yes,Q256 1.4959 BPB,D152 dense equal params 1.5136,larger scale,measured-positive,L-GEOMETRY-15
+Icosian single snap (weights),2.3,yes,yes,+0.141 post-hoc; +0.103 / +0.140 STE,Q256c 1.4944,—,measured-negative,L-GEOMETRY-19
+Icosian pair + 2-bit mantissa (weights),2.3,yes,yes,1.5148 BPB (~19-20 bits/quaternion),D152 1.5136,served table kernel; larger scale; no-softmax model,measured-positive,L-GEOMETRY-19
+Icosian activation snap,2.3,yes,yes,+0.0196 post-hoc; +0.0231 STE,QM2 1.5148,soft-to-hard schedule,measured-mixed,L-GEOMETRY-19
+Icosian table-lookup product kernel (serving),1.8 / 2.3,no,no,—,—,tok/s and energy of exact x exact block products,specified-untested,L-GEOMETRY-19
+E8 = H4 + phi H4 (icosian E8),1.7,math only,verified,240 roots; profile 1/56/126/56/1,—,bridge to D8-coset E8 with actions,verified-math,L-GEOMETRY-25
+E8 lattice weight codes (B3 E8P),2.6,yes (defective encoder),yes,+3.69 to +11.60 nats,RTN-4 +0.071,E8 weight code with a correct nearest-point encoder,measured-invalid,L-GEOMETRY-26
+E8 kernels (uor-matmul E8_I8; hologram e8cb),2.6,yes,kernel speed only,2.6-7.2x own AVX2; 2.16x i8 DRAM-bound,own kernels,any quantized model,built-untested (model),L-GEOMETRY-26
+Ternary bit-plane popcount,2.7,yes,yes,D97 1014-1094 tok/s; R4 10.4-10.7k tok/s 1 core,float trainer,—,shipped (no geometry),L-GEOMETRY-30; L-MODELS-28
+STE / QAT,2.7,yes,yes,4-bit S1 +0.0106 nats; QM2 dense-level; coarse grids fail,float models,—,measured-mixed,L-GEOMETRY-31
+R4 S3 rotor (w_rotor),2.8,yes,no ablation,untrained; |q| drifts to 1.01-1.04 @1024 tokens (sim),—,trained + renormalised rotor vs off,built-defective,L-GEOMETRY-08
+R4 icosian / Hopf-MoE routers,2.8,yes,use only,alive experts 118-120/120 (use not usefulness),—,Hopf vs matched random partition,built-hashed,L-GEOMETRY-09; L-GEOMETRY-10

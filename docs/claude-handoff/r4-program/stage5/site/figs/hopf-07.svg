@@ -1,0 +1,109 @@
+<figure id="fig-hopf-07">
+  <svg viewBox="0 0 960 610" role="img" aria-label="In R4 v8 the S³ rotor input is never trained and the quaternion state is never renormalised, so |q| drifts above 1 (to 1.04–1.40 after 16,384 tokens in simulation); only the spherical-harmonic weights learn." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="hopf-07-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 Z" style="fill:currentColor"/></marker></defs>
+<text x="30" y="30" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">R4 (UORL v8) geometry path, read at Casey-allard/R4@7252cc3</text>
+<text x="30" y="47" font-size="12" font-family="inherit" style="fill:var(--muted)">integer, bit-exact; teal boxes learn, the vermilion box does not</text>
+<rect x="30" y="87" width="156" height="50" rx="5" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+<text x="108" y="107" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">carrier x</text>
+<text x="108" y="124" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">INT4 activations</text>
+<rect x="212" y="87" width="156" height="50" rx="5" style="fill:var(--panel);stroke:var(--accent);stroke-width:2"/>
+<text x="290" y="107" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">rotor input</text>
+<text x="290" y="124" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">w_rotor·x ≫ 10, +4096</text>
+<rect x="394" y="87" width="156" height="50" rx="5" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+<text x="472" y="107" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">normalise</text>
+<text x="472" y="124" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">dq = dq_raw / |dq_raw|</text>
+<rect x="576" y="87" width="156" height="50" rx="5" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+<text x="654" y="107" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">S³ product</text>
+<text x="654" y="124" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">q_b ← q_b ⊗ dq (Q30)</text>
+<rect x="758" y="87" width="156" height="50" rx="5" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+<text x="836" y="107" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">hopf_project_q30</text>
+<text x="836" y="124" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">base on S², phase arg z₁</text>
+<line x1="186" y1="112" x2="210" y2="112" stroke="currentColor" stroke-width="1.2" marker-end="url(#hopf-07-arr)"/>
+<line x1="368" y1="112" x2="392" y2="112" stroke="currentColor" stroke-width="1.2" marker-end="url(#hopf-07-arr)"/>
+<line x1="550" y1="112" x2="574" y2="112" stroke="currentColor" stroke-width="1.2" marker-end="url(#hopf-07-arr)"/>
+<line x1="732" y1="112" x2="756" y2="112" stroke="currentColor" stroke-width="1.2" marker-end="url(#hopf-07-arr)"/>
+<text x="290" y="154" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--accent)">not trained</text>
+<text x="290" y="168" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">no gradient, no optimizer</text>
+<text x="290" y="182" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">random init next_i16(64)</text>
+<text x="654" y="154" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">never renormalised</text>
+<text x="654" y="168" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">≫30 truncation: |q| drifts</text>
+<text x="836" y="154" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">north chart only</text>
+<text x="836" y="168" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">(1, 0) when z₁ = 0</text>
+<rect x="758" y="237" width="156" height="50" rx="5" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+<text x="836" y="257" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">25 real Y_l^m</text>
+<text x="836" y="274" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">l ≤ 4, Q15 polynomials</text>
+<rect x="576" y="237" width="156" height="50" rx="5" style="fill:var(--c1);fill-opacity:0.18;stroke:var(--c1);stroke-width:1.5"/>
+<text x="654" y="257" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">SH keys</text>
+<text x="654" y="274" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">k_m = w_sh_k·Y + k_proj</text>
+<rect x="394" y="237" width="156" height="50" rx="5" style="fill:var(--c1);fill-opacity:0.18;stroke:var(--c1);stroke-width:1.5"/>
+<text x="472" y="257" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">memory update</text>
+<text x="472" y="274" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">M ← decay·M + k_m v</text>
+<rect x="212" y="237" width="156" height="50" rx="5" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+<text x="290" y="257" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">read</text>
+<text x="290" y="274" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">Σ_m q_m M_m</text>
+<path d="M836,182 V235.0" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#hopf-07-arr)"/>
+<line x1="758" y1="262" x2="734" y2="262" stroke="currentColor" stroke-width="1.2" marker-end="url(#hopf-07-arr)"/>
+<line x1="576" y1="262" x2="552" y2="262" stroke="currentColor" stroke-width="1.2" marker-end="url(#hopf-07-arr)"/>
+<line x1="394" y1="262" x2="370" y2="262" stroke="currentColor" stroke-width="1.2" marker-end="url(#hopf-07-arr)"/>
+<text x="654" y="304" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">8 scalar modes per head</text>
+<text x="472" y="304" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">gated linear attention,</text>
+<text x="472" y="318" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">rank ≤ 8, half-life 1–88 tokens;</text>
+<text x="472" y="332" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">not a delta rule</text>
+<text x="290" y="304" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">no memory-on vs</text>
+<text x="290" y="318" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">memory-off ablation</text>
+<rect x="30" y="385" width="156" height="50" rx="5" style="fill:none;stroke:var(--muted);stroke-width:1.2;stroke-dasharray:5 3"/>
+<text x="108" y="405" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">v2–v7 router</text>
+<text x="108" y="422" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">index mod 120 from q</text>
+<text x="108" y="452" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">(dom·30 + signs⊕shell + frame)</text>
+<text x="108" y="466" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">a hash: no icosian computed;</text>
+<text x="108" y="480" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">replaced by a learned gate in v8</text>
+<rect x="252" y="385" width="156" height="50" rx="5" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+<text x="330" y="405" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">object store</text>
+<text x="330" y="422" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">key holds S³ state</text>
+<text x="330" y="452" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">exact hit adds +2048</text>
+<text x="330" y="466" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">to a logit: a hash table</text>
+<text x="30" y="366" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Also keyed by the S³ state</text>
+<text x="550" y="368" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Drift off S³: |q| vs tokens (simulated v8 integer arithmetic)</text>
+<line x1="590" y1="543" x2="860" y2="543" style="stroke:var(--line)" stroke-width="1"/>
+<text x="584" y="547" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1.0</text>
+<line x1="590" y1="509" x2="860" y2="509" style="stroke:var(--line)" stroke-width="1"/>
+<text x="584" y="513" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1.1</text>
+<line x1="590" y1="475" x2="860" y2="475" style="stroke:var(--line)" stroke-width="1"/>
+<text x="584" y="479" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1.2</text>
+<line x1="590" y1="441" x2="860" y2="441" style="stroke:var(--line)" stroke-width="1"/>
+<text x="584" y="445" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1.3</text>
+<line x1="590" y1="407" x2="860" y2="407" style="stroke:var(--line)" stroke-width="1"/>
+<text x="584" y="411" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1.4</text>
+<text x="590" y="576" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">64</text>
+<text x="698" y="576" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1K</text>
+<text x="752" y="576" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">4K</text>
+<text x="806" y="576" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16K</text>
+<text x="860" y="576" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">64K</text>
+<text x="725" y="592" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">tokens (log scale)</text>
+<line x1="590" y1="543" x2="860" y2="543" style="stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="594" y="557" font-size="11" font-family="inherit" style="fill:var(--muted)">unit S³, |q| = 1</text>
+<polyline points="590,542.6 698,535 752,526.3 806,406.9 860,463.6" style="fill:none;stroke:var(--c1);stroke-width:2;stroke-linejoin:round;stroke-linecap:round"/>
+<circle cx="590" cy="542.6" r="4" style="fill:var(--c1);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="698" cy="535" r="4" style="fill:var(--c1);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="752" cy="526.3" r="4" style="fill:var(--c1);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="806" cy="406.9" r="4" style="fill:var(--c1);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="860" cy="463.6" r="4" style="fill:var(--c1);stroke:var(--panel);stroke-width:1.5"/>
+<text x="868" y="467.6" font-size="11" font-family="inherit" fill="currentColor">spread 50</text>
+<polyline points="590,541.5 698,528 752,538.3 806,521.6 860,502.5" style="fill:none;stroke:var(--c2);stroke-width:2;stroke-linejoin:round;stroke-linecap:round"/>
+<circle cx="590" cy="541.5" r="4" style="fill:var(--c2);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="698" cy="528" r="4" style="fill:var(--c2);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="752" cy="538.3" r="4" style="fill:var(--c2);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="806" cy="521.6" r="4" style="fill:var(--c2);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="860" cy="502.5" r="4" style="fill:var(--c2);stroke:var(--panel);stroke-width:1.5"/>
+<text x="868" y="506.5" font-size="11" font-family="inherit" fill="currentColor">spread 300</text>
+<polyline points="590,540.4 698,539.3 752,535.2 806,530.9 860,530.4" style="fill:none;stroke:var(--c3);stroke-width:2;stroke-linejoin:round;stroke-linecap:round"/>
+<circle cx="590" cy="540.4" r="4" style="fill:var(--c3);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="698" cy="539.3" r="4" style="fill:var(--c3);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="752" cy="535.2" r="4" style="fill:var(--c3);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="806" cy="530.9" r="4" style="fill:var(--c3);stroke:var(--panel);stroke-width:1.5"/>
+<circle cx="860" cy="530.4" r="4" style="fill:var(--c3);stroke:var(--panel);stroke-width:1.5"/>
+<text x="868" y="534.4" font-size="11" font-family="inherit" fill="currentColor">spread 2000</text>
+<text x="798" y="404.9" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor">1.40</text>
+</svg>
+  <figcaption><b>Figure H 07.</b> What R4's geometry does today. The rotor weights w_rotor receive no gradient, the S³ state is never renormalised and the Hopf projection uses one chart; the learnable path is the harmonic weights over a basis evaluated at a frozen, drifting point. The earlier icosian router and the object store are hashes keyed by that state. Inset: |q| for three rotor-input spreads, simulating the exact v8 integer arithmetic (rerun of the ledger's geom5.py); since |π(q)| = |q|², the base point leaves S² by the square [L-GEOMETRY-08; L-GEOMETRY-10; L-GEOMETRY-11; L-READ-23; L-MODELS-28].</figcaption>
+</figure>

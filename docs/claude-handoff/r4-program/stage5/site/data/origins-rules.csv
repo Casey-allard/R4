@@ -1,0 +1,24 @@
+rule,start,end,state,change_decision,note
+softmax (training),2026-07-01,2026-10-12,allowed,D3,offline training unrestricted
+softmax (training),2026-10-12,2026-12-07,banned,D23,"'no softmax anywhere ever no matter what'"
+softmax (training),2026-12-07,2026-12-13,allowed,D97,training-only softmax cross-entropy
+matmul/GEMM (training),2026-07-01,2026-10-12,allowed,D3,
+matmul/GEMM (training),2026-10-12,2026-12-07,banned,D25,"incl. handwritten dense contractions"
+matmul/GEMM (training),2026-12-07,2026-12-13,allowed,D97,vendor GEMM and tensor cores
+float (training),2026-07-01,2026-10-12,allowed,D3,
+float (training),2026-10-12,2026-10-13,limited,D25,scalar float only
+float (training),2026-10-13,2026-10-18,banned,D32,discrete substrate
+float (training),2026-10-18,2026-11-13,limited,D37,offline float allowed
+float (training),2026-11-13,2026-12-07,banned,D85,one integer state by default
+float (training),2026-12-07,2026-12-13,allowed,D97,
+float (serving),2026-07-01,2026-09-27,none,,
+float (serving),2026-09-27,2026-11-22,banned,D11,R1 no float/libm
+float (serving),2026-11-22,2026-12-13,limited,D90,Studio-only Qwen3 exemption (integer-quantized)
+integer multiply/divide (serving),2026-07-01,2026-09-19,none,,
+integer multiply/divide (serving),2026-09-19,2026-10-28,banned,D0-a,multiplier-free kernels
+integer multiply/divide (serving),2026-10-28,2026-12-13,allowed,D80/D81,
+dense matmul (serving),2026-07-01,2026-07-18,allowed,,
+dense matmul (serving),2026-07-18,2026-09-19,banned,charter v0 (doc claim),aspiration
+dense matmul (serving),2026-09-19,2026-10-12,limited,D0-b/D5,additive <=4-bit maps; per-token sparsity
+dense matmul (serving),2026-10-12,2026-11-30,banned,D25,
+dense matmul (serving),2026-11-30,2026-12-13,limited,D94,bounded integer dots in routing / KV / heads

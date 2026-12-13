@@ -1,0 +1,6 @@
+series,value,denominator,note,source
+milestones.json M2 headline,512,512,"reader A, stands apart from the model (D92)",docs/program/POSTMORTEM-M2.md:25
+registered M2 bar (blind),52,128,"newly drawn sealed panel",CHARTER 4.8; POSTMORTEM-M2
+best blind result,51,128,claude-468 via claude-469,claude-469 REPORT
+T9 model v0 dev panel,437,512,"panel built by the training generator",uor-r4-archive (L-MODELS-08)
+T9 model v0 fresh panel,0,128,fresh draw,uor-r4-archive (L-MODELS-08)

@@ -1,0 +1,85 @@
+<figure id="fig-hopf-05">
+  <svg viewBox="0 0 960 520" role="img" aria-label="Coding each quaternion weight as two icosians and a 2-bit mantissa reaches 1.5148 BPB, level with a dense model of equal parameters (1.5136), at 19–20 bits per quaternion instead of 128." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="hopf-05-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 Z" style="fill:var(--muted)"/></marker></defs>
+<text x="30" y="30" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Held-out bits per byte (lower is better), quaternion-structured model</text>
+<text x="30" y="47" font-size="12" font-family="inherit" style="fill:var(--muted)">11 Oct 2026 · width 256 · ~2.1 M params · softmax still at runtime · 2–3 seeds per arm</text>
+<line x1="360" y1="100" x2="360" y2="458" style="stroke:var(--line)" stroke-width="1"/>
+<text x="360" y="476" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1.40</text>
+<line x1="433.1" y1="100" x2="433.1" y2="458" style="stroke:var(--line)" stroke-width="1"/>
+<text x="433.1" y="476" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1.45</text>
+<line x1="506.2" y1="100" x2="506.2" y2="458" style="stroke:var(--line)" stroke-width="1"/>
+<text x="506.2" y="476" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1.50</text>
+<line x1="579.2" y1="100" x2="579.2" y2="458" style="stroke:var(--line)" stroke-width="1"/>
+<text x="579.2" y="476" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1.55</text>
+<line x1="652.3" y1="100" x2="652.3" y2="458" style="stroke:var(--line)" stroke-width="1"/>
+<text x="652.3" y="476" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1.60</text>
+<line x1="725.4" y1="100" x2="725.4" y2="458" style="stroke:var(--line)" stroke-width="1"/>
+<text x="725.4" y="476" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1.65</text>
+<text x="550" y="496" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">held-out BPB</text>
+<line x1="371.4" y1="66" x2="371.4" y2="458" style="stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="375.4" y="70" font-size="11" font-family="inherit" style="fill:var(--muted)">dense, equal width 1.4078</text>
+<line x1="498" y1="82" x2="498" y2="458" style="stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="502" y="86" font-size="11" font-family="inherit" style="fill:var(--muted)">float quaternion 1.4944</text>
+<line x1="526" y1="98" x2="526" y2="458" style="stroke:currentColor" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="530" y="102" font-size="11" font-family="inherit" font-weight="600" fill="currentColor">dense, equal parameters 1.5136</text>
+<text x="820" y="94" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Δ vs float</text>
+<text x="820" y="107" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">quaternion</text>
+<text x="905" y="94" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">bits per</text>
+<text x="905" y="107" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">quaternion</text>
+<text x="346" y="117" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">Q256c</text>
+<text x="346" y="131" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">float quaternion weights</text>
+<circle cx="498" cy="122" r="5" style="fill:var(--c1);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="126" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">0</text>
+<text x="905" y="126" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">128</text>
+<text x="346" y="153" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">QSe</text>
+<text x="346" y="167" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">one icosian, 2^e norm, STE</text>
+<circle cx="702.6" cy="158" r="5" style="fill:var(--c1);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="162" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+0.140</text>
+<text x="905" y="162" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">10</text>
+<text x="346" y="189" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">Q256-W</text>
+<text x="346" y="203" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">one icosian, f32 norm, post-hoc</text>
+<circle cx="706.2" cy="194" r="5" style="fill:var(--c1);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="198" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+0.141*</text>
+<text x="905" y="198" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">7+32</text>
+<text x="346" y="225" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">QSf</text>
+<text x="346" y="239" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">one icosian, f32 norm, STE</text>
+<circle cx="648.8" cy="230" r="5" style="fill:var(--c1);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="234" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+0.103</text>
+<text x="905" y="234" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">7+32</text>
+<text x="346" y="261" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">QP</text>
+<text x="346" y="275" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">icosian pair, 2^e norm, STE</text>
+<circle cx="601.4" cy="266" r="5" style="fill:var(--c1);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="270" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+0.071</text>
+<text x="905" y="270" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">17-18</text>
+<text x="346" y="297" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">QPf</text>
+<text x="346" y="311" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">icosian pair, f32 norm, STE</text>
+<circle cx="521.5" cy="302" r="5" style="fill:var(--c1);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="306" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+0.016</text>
+<text x="905" y="306" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">14+32</text>
+<text x="346" y="333" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">QM1</text>
+<text x="346" y="347" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">pair + 1-bit mantissa, STE</text>
+<circle cx="551.8" cy="338" r="5" style="fill:var(--c1);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="342" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+0.037</text>
+<text x="905" y="342" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">18-19</text>
+<text x="346" y="369" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">QM2</text>
+<text x="346" y="383" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">pair + 2-bit mantissa, STE</text>
+<circle cx="527.8" cy="374" r="6.5" style="fill:var(--accent);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="378" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">+0.020</text>
+<text x="905" y="378" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">19-20</text>
+<text x="346" y="405" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">QM2g-post</text>
+<text x="346" y="419" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">QM2 + activations snapped post-hoc</text>
+<circle cx="556.3" cy="410" r="5" style="fill:var(--c1);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="414" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+0.040</text>
+<text x="905" y="414" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">19-20 w+a</text>
+<text x="346" y="441" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">QA</text>
+<text x="346" y="455" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">QM2 + activation snap trained in</text>
+<circle cx="561.5" cy="446" r="5" style="fill:var(--c1);stroke:var(--panel);stroke-width:2"/>
+<text x="820" y="450" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+0.043</text>
+<text x="905" y="450" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">19-20 w+a</text>
+<text x="613.4" y="262" font-size="11" font-family="inherit" style="fill:var(--muted)">+ second icosian</text>
+<text x="613.4" y="275" font-size="11" font-family="inherit" style="fill:var(--muted)">angle 14.75° → 4.73°</text>
+<text x="541.8" y="378" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">1.5148 vs 1.5136: level with dense</text>
+<text x="541.8" y="392" font-size="12" font-family="inherit" fill="currentColor">at ≈ 5 bits per weight</text>
+</svg>
+  <figcaption><b>Figure H 05.</b> The icosian ladder (measured, 11 Oct 2026). One icosian per quaternion weight costs +0.10 to +0.14 BPB; adding a second icosian on the residual and a 2-bit mantissa (QM2) reaches 1.5148 BPB, level with the dense model of equal parameter count (D152, 1.5136) at 19–20 bits per quaternion instead of 128. Dots are seed means; *post-hoc snap measured against its own float base Q256 (1.4959); noise 0.0012–0.0041. No scalar-quantized arm at equal bits was run; the line stopped with the float-training bans of 12–13 Oct, and the table kernel was never built [L-GEOMETRY-15; L-GEOMETRY-19]. Data: stage4/data/hopf-data-structure-fig4-icosian-ladder.csv (UOR-Foundation/uor-r4@55cbc3b24 archive/labs/*-2026-10-11).</figcaption>
+</figure>

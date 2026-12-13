@@ -1,0 +1,15 @@
+agent,role,start,end,lane,note,source
+ChatGPT (GPT-4 to GPT-5.3),calculator / co-author / advisor,2023-12-01,2026-05-31,origin,Zenodo co-author; leader/worker protocol Feb 2026,L-PROCESS-17; L-PROCESS-29
+Claude Opus 4.6 (IDE),AI-Research executor,2026-03-01,2026-05-08,origin,INC-0154..0161,L-PROCESS-17
+Claude Cowork tasks,S0-S4 autonomous issue owner,2026-08-19,2026-08-25,pre-loop,~60 PRs,timeline §4.2
+Codex "Astra" (GPT-6),master session,2026-09-12,2026-09-19,pre-loop,T11 core; D8 ladder,timeline §4.2
+Antigravity (Gemini),lab,2026-09-17,2026-11-28,pre-loop+loop,M1 close; Studio; Butterfly V4,timeline §4.2
+DeepSeek / OpenCode / Kimi,added to harness,2026-09-18,2026-09-23,pre-loop,,timeline §4.2
+Claude cloud lab track,first-principles review + red team,2026-09-25,2026-09-28,review,$731 desktop session,L-PROCESS-31
+Five registered loop labs,loop units,2026-10-20,2026-12-07,loop,1688 units,stage1/uor-r4-loop.md
+OpenCode (wick),side executor,2026-10-15,2026-11-30,loop,shared DeepSeek API balance (month-level dates),L-PROCESS-17
+Fable 5.2,handoff after 9 Nov stop,2026-11-10,2026-11-14,review,"The engine is on track. The model is not.",L-PROCESS-31
+Claude program PM,portfolio and kill criteria,2026-12-05,2026-12-12,pm,,L-PROCESS-17
+Google AI Studio (Gemini),code designer of Casey-allard/R4,2026-12-08,2026-12-12,R4,Claude runs bundles; no review record,L-PROCESS-07; L-PROCESS-17
+r4-engine bot,lexlean-r4 autonomous engine,2026-11-05,2026-12-02,bot,619 commits,L-PROCESS-30
+r30-engine bot,rule30 autonomous engine,2026-11-01,2026-11-02,bot,11 ticks all 0 proved,L-PROCESS-30

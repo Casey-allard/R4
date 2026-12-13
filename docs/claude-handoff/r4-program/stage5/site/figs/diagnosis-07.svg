@@ -1,0 +1,89 @@
+<figure id="fig-diagnosis-07">
+  <svg viewBox="0 0 960 506" role="img" aria-label="C4 gap waterfall: lifting the 8-rival kernel cap removed 1.065 bits; geometry levers contributed zero">
+    <text x="8" y="22" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Gap to matched transformer (rank-code bits)</text>
+    <line x1="70" y1="400" x2="780" y2="400" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="404" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.0</text>
+    <line x1="70" y1="317.5" x2="780" y2="317.5" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="321.5" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.5</text>
+    <line x1="70" y1="235" x2="780" y2="235" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="239" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1.0</text>
+    <line x1="70" y1="152.5" x2="780" y2="152.5" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="156.5" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1.5</text>
+    <line x1="70" y1="70" x2="780" y2="70" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="74" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">2.0</text>
+    <line x1="70" y1="400" x2="780" y2="400" stroke-width="1" style="stroke:currentColor"/>
+    <rect x="82" y="96.07" width="56" height="303.93" rx="2" style="fill:var(--muted);fill-opacity:0.45;stroke:var(--accent);stroke-width:2"/>
+    <text x="110" y="89.07" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1.842</text>
+    <rect x="162" y="96.07" width="56" height="22.44" rx="2" style="fill:var(--muted)"/>
+    <text x="190" y="89.07" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">−0.136</text>
+    <line x1="138" y1="96.07" x2="162" y2="96.07" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="242" y="118.51" width="56" height="175.73" rx="2" style="fill:var(--accent)"/>
+    <text x="270" y="111.51" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">−1.065</text>
+    <line x1="218" y1="118.51" x2="242" y2="118.51" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="322" y="294.24" width="56" height="53.46" rx="2" style="fill:var(--accent)"/>
+    <text x="350" y="287.24" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">−0.324</text>
+    <line x1="298" y1="294.24" x2="322" y2="294.24" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="402" y="347.69" width="56" height="7.1" rx="2" style="fill:var(--muted)"/>
+    <text x="430" y="340.69" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">−0.043</text>
+    <line x1="378" y1="347.69" x2="402" y2="347.69" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="482" y="342.75" width="56" height="12.05" rx="2" style="fill:var(--panel);stroke:var(--muted);stroke-dasharray:3 2"/>
+    <text x="510" y="335.75" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">+0.073</text>
+    <line x1="458" y1="354.79" x2="482" y2="354.79" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="562" y="342.75" width="56" height="9.07" rx="2" style="fill:var(--muted)"/>
+    <text x="590" y="335.75" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">−0.055</text>
+    <line x1="538" y1="342.75" x2="562" y2="342.75" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="642" y="351.82" width="56" height="48.18" rx="2" style="fill:var(--c1)"/>
+    <text x="670" y="344.82" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">0.292</text>
+    <line x1="618" y1="351.82" x2="642" y2="351.82" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="722" y="349.82" width="56" height="4" rx="1" style="fill:none;stroke:currentColor;stroke-dasharray:3 2"/>
+    <text x="750" y="342.82" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">0.000</text>
+    <line x1="698" y1="351.82" x2="722" y2="351.82" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <text x="110" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">start</text>
+    <text x="110" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">8 rivals</text>
+    <text x="190" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">lr 3e-3</text>
+    <text x="190" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">hyperparam.</text>
+    <text x="270" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">64 rivals</text>
+    <text x="270" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">cap lifted</text>
+    <text x="350" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">256 rivals</text>
+    <text x="350" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">pure tail</text>
+    <text x="430" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">two-term</text>
+    <text x="430" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">head term</text>
+    <text x="510" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">2 seeds</text>
+    <text x="510" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">re-baseline</text>
+    <text x="590" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">cosine</text>
+    <text x="590" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">schedule</text>
+    <text x="670" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">final gap</text>
+    <text x="670" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">2 seeds</text>
+    <text x="750" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">geometry</text>
+    <text x="750" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">levers</text>
+    <text x="78" y="72.07" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--accent)">kernel cap: top8_positions</text>
+    <polyline points="242,98.51 242,92.51 378,92.51 378,98.51" fill="none" stroke-width="1.5" style="stroke:var(--accent)"/>
+    <text x="272" y="70.51" font-size="13" font-family="inherit" text-anchor="start" font-weight="700" style="fill:var(--accent)">kernel cap lifted</text>
+    <text x="272" y="85.51" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--accent)">−1.065 (8→64), −1.389 (8→256, pure tail)</text>
+    <text x="430" y="380.79" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">top-1 15.7% → 18.1%</text>
+    <text x="670" y="311.82" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">top-1 18.2%</text>
+    <text x="670" y="326.82" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">vs 22.35%</text>
+    <text x="718" y="285.82" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">SH mix, octonion kernel,</text>
+    <text x="718" y="300.82" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Walsh butterfly, CD transport,</text>
+    <text x="718" y="315.82" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">e-means: zero or less</text>
+    <rect x="800" y="56" width="158" height="184" rx="4" style="fill:var(--panel)"/>
+    <text x="808" y="74" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Gap vs training steps</text>
+    <line x1="830" y1="200" x2="944" y2="200" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="830" y1="90" x2="830" y2="200" stroke-width="1" style="stroke:currentColor"/>
+    <text x="826" y="204" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.0</text>
+    <text x="826" y="149" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.2</text>
+    <text x="826" y="94" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.4</text>
+    <line x1="850" y1="129.88" x2="924" y2="125.47" stroke-width="2" style="stroke:var(--c1)"/>
+    <circle cx="850" cy="129.88" r="4.5" style="fill:var(--c1)"/>
+    <text x="850" y="120.88" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">0.255</text>
+    <text x="850" y="216" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">4,096</text>
+    <circle cx="924" cy="125.47" r="4.5" style="fill:var(--c1)"/>
+    <text x="924" y="116.47" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">0.271</text>
+    <text x="924" y="216" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">12,288</text>
+    <text x="887" y="232" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">flat in budget</text>
+    <text x="8" y="462" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">The headline “1.71 bits” is after the learning-rate change; the first run was 1.842. The document’s summary credits the cap with −1.07;</text>
+    <text x="8" y="478" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">its table gives −1.065 (8→64) and −1.389 (8→256, pure tail). The 2-seed re-baseline compares with the transformer mean 4.4106.</text>
+    <text x="8" y="494" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Geometric stack 3.23 M parameters, 97.3% in the readout table; 37.7 M tokens.</text>
+  </svg>
+  <figcaption><b>Figure D 07.</b> The only matched comparison of a native geometric stack with a transformer (27–28 Nov). Most of the apparent method deficit was a kernel limit in the objective (8 rivals, −1.065 bits when lifted to 64); the rest closed through a learning rate, a head term and a schedule to a final 0.292 bits, while the geometry levers moved the ranking “by zero or less”. Measured gaps from UOR-Foundation/uor-r4 BLOCKERS-2026-11-27.md (L-PROCESS-11, L-MODELS-20; diagnosis-fig7-c4.csv, diagnosis-fig7-budget.csv).</figcaption>
+</figure>

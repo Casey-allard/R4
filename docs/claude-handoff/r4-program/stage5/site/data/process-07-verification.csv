@@ -1,0 +1,9 @@
+rung,level,artefact,claimed_language,what_is_checked,volume,volume_unit,ci_status,source
+1,stated not built,uor-addr Lean,theorems,69 theorems + 1 axiom stated; lake build UorAddr fails in 2 files,70,statements,not built,L-PROCESS-25
+2,cited source absent,uor-matmul ledger (UorMatMul.lean / TF1),some-true upstream,21 claims cite files not found in 38 checkouts,21,claims,source missing,L-PROCESS-25
+3,closed instance checks,lexlean-r4 tests/lexlean controls,proved / verified,f(literal) = literal by rfl or decide; 1 parametrised,15432,theorems,Lean not run since 3 Nov,L-PROCESS-23
+3,closed instance checks,lexlean-r4 frontier.toml,proved,377 of 378 claims proved by rfl on stem-hash numbers,378,claims,Lean not run since 3 Nov,L-PROCESS-23
+4,structural replay,uor-framework verify_trace,certificate replay,well-formedness; fingerprint copied not recomputed,1,uses in uor-r4 (a test),passes forged fingerprints,L-PROCESS-24
+5,quantified lemmas,uor-r4 formal/ + formal-mathlib/,machine-checked read maths,"sign-code inner product, sparsemax threshold, Chernoff/union bounds (some Part)",9,files (725 lines),builds; no sorry,L-PROCESS-22
+6,constructive claim register,rule30 frontier.toml,proved / refuted / observed / open,"78 proved, 17 refuted, 11 observed, 9 open; Classical.choice rejected",115,claims,kernel-checked,L-PROCESS-26
+7,bit-exact recomputation,R4 parity gates (also D85 replay; NCQ frozen replay),bit-exact,integer forward recomputed on GPU and CPU; checksums equal across 3 machines,3,machines per gate,passes every gate from Gate 1 v2,L-PROCESS-07; L-PROCESS-33

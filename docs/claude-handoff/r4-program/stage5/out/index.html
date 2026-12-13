@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R4 programme thesis</title>
+<meta name="claude:search" content="A research thesis that audits a three-year programme to build a language model on Hopf fibration and spherical-harmonic geometry, prime routing and integer serving. Readers move through chapters on origins, the UOR ecosystem, routing, the S3 data structure, memory reads, every model line, research process and a diagnosis, with diagrams and charts, plus appendices: mechanism ledger, results, contradictions, timeline, glossary. Resembles a long-form research report or science-fair board.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&family=IBM+Plex+Mono&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0f1517);--ink:light-dark(#161c1e,#e7ecec);--sub:light-dark(#4d5a5e,#a9b6b9);
+--accent:light-dark(#d93a1f,#ff6a4d);--c1:light-dark(#0d5c63,#58b8c2);--c2:light-dark(#79bdb1,#5fa99c);--c3:light-dark(#c3911f,#e0b54f);
+--muted:light-dark(#8d989c,#7d8a8e);--panel:light-dark(#eef3f3,#1a2326);--line:light-dark(#d3dbdd,#2d3a3e);
+--deep:#0b3a3f;--deep-ink:#eef6f5}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Inter,system-ui,sans-serif;overflow-x:clip}
+a{color:var(--c1)}a:hover{color:var(--accent)}
+h1,h2,h3,h4{font-family:"Space Grotesk",Inter,sans-serif;line-height:1.12;letter-spacing:-0.01em}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line)}
+.bar{display:flex;align-items:center;gap:18px;padding:10px max(4vw,16px)}
+.brand{font:700 17px "Space Grotesk",sans-serif;color:var(--ink);text-decoration:none;white-space:nowrap}
+.brand span{color:var(--accent)}
+nav.scroll{display:flex;gap:4px;overflow-x:auto;scrollbar-width:thin;flex:1}
+nav a{flex:none;padding:8px 10px;border-radius:6px;color:var(--sub);text-decoration:none;font-size:14.5px;white-space:nowrap}
+nav a.on{background:var(--panel);color:var(--ink);font-weight:600}
+nav a:hover{color:var(--ink)}
+nav i{flex:none;align-self:center;width:1px;height:20px;background:var(--line);margin:0 8px}
+.hero{background:var(--deep);color:var(--deep-ink);--panel:#123f45;--line:#2b5b61;--muted:#8fb3b3;--c1:#7fd0d8;--c2:#6fbfb2;--c3:#f0c35a;--accent:#ff7a5c;--ink:var(--deep-ink)}
+.hero .in{max-width:1240px;margin:0 auto;padding:clamp(28px,5vw,64px) max(4vw,16px);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(20px,4vw,56px);align-items:center}
+.hero h1{font-size:clamp(32px,4.6vw,52px);margin:0 0 14px;line-height:1.05}
+.hero p{margin:0 0 14px;max-width:62ch;color:#cfe2e0}
+.hero .lead{font-size:18px;color:var(--deep-ink)}
+.nums{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px;margin-top:22px}
+.nums b{display:block;font:700 clamp(26px,3vw,36px) "Space Grotesk",sans-serif;color:#fff}
+.nums b em{font-style:normal;color:var(--accent)}
+.nums span{font-size:14px;color:#b9d3d0}
+.hero figure{margin:0}.hero figcaption{display:none}
+.hero svg{width:100%;height:auto;color:var(--deep-ink)}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px);display:grid;grid-template-columns:220px minmax(0,1fr);gap:48px}
+aside{position:sticky;top:72px;align-self:start;max-height:calc(100vh - 90px);overflow:auto;padding:28px 0;font-size:14px}
+aside b{display:block;font:600 13px Inter,sans-serif;color:var(--sub);margin-bottom:8px}
+aside a{display:block;padding:5px 0 5px 10px;border-left:2px solid var(--line);color:var(--sub);text-decoration:none}
+aside a:hover{color:var(--ink);border-color:var(--accent)}
+article{padding:28px 0 48px;max-width:820px}
+article h1{font-size:clamp(30px,4vw,44px);margin:.2em 0 .6em}
+article h2{font-size:clamp(23px,2.6vw,29px);margin:2em 0 .6em;padding-top:.6em;border-top:1px solid var(--line)}
+article h3{font-size:20px;margin:1.6em 0 .5em}
+article p,article li{max-width:72ch}
+article p:first-of-type strong:first-child{color:var(--accent)}
+article figure{margin:2em 0;max-width:900px}
+article figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:14px;color:var(--sub);margin-top:8px;max-width:80ch}
+figcaption b{color:var(--ink)}
+.tbl{overflow-x:auto;margin:1.2em 0;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:14.5px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:var(--panel);font-weight:600;white-space:nowrap}
+tr:last-child td{border-bottom:0}
+code{font:14px "IBM Plex Mono",monospace;background:var(--panel);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+pre{overflow-x:auto;background:var(--panel);padding:12px;border-radius:8px}pre code{padding:0;background:none}
+blockquote{margin:1em 0;padding:4px 16px;border-left:3px solid var(--c2);color:var(--sub)}
+a.cite{text-decoration:none;font-size:.92em;border-bottom:1px dotted var(--c1)}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding:4px 0}
+.pn{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:48px;padding-top:20px;border-top:1px solid var(--line)}
+.pn a{display:block;padding:14px 16px;border:1px solid var(--line);border-radius:8px;text-decoration:none;color:var(--ink)}
+.pn a small{display:block;color:var(--sub);font-size:13px}
+.pn a:last-child{text-align:right}
+.pn a:hover{border-color:var(--accent)}
+.load{color:var(--sub);padding:40px 0}
+:target{scroll-margin-top:80px}
+.flash{animation:fl 1.6s ease-out}@keyframes fl{from{background:color-mix(in srgb,var(--c3) 35%,transparent)}to{background:transparent}}
+@media(prefers-reduced-motion:reduce){.flash{animation:none}}
+@media(max-width:1000px){.wrap{grid-template-columns:minmax(0,1fr);gap:0}aside{display:none}}
+@media(max-width:800px){.hero .in{grid-template-columns:minmax(0,1fr)}.brand{display:none}}
+@media(max-width:600px){table{font-size:13px}}
+</style>
+</head>
+<body>
+<header><div class="bar"><a class="brand" href="#intro">R4 <span>·</span> thesis</a><nav class="scroll" id="nav"></nav></div></header>
+<section class="hero" id="hero" hidden><div class="in">
+<div>
+<h1>R4 and the UOR programme</h1>
+<p class="lead">Three years of work built bit-exact integer serving several times over, but no native model that answers a question. Exact addresses worked whenever they were given; no model learned to form one.</p>
+<p>A read-only audit of 39 repositories, 37,234 documents, 87 working sessions and the idea archive from December 2023 to 12 December 2026, written as a navigable thesis.</p>
+<div class="nums">
+<div><b>166</b><span>mechanisms audited against code and results</span></div>
+<div><b>33 <em>of 64</em></b><span>failures were instrument or process failures</span></div>
+<div><b>1.5148 <em>vs</em> 1.5136</b><span>bits/byte: icosian weight code vs dense, dropped for a rule</span></div>
+<div><b>2.160</b><span>bits/byte: best native model, R4 v18.1 (bigram 3.117)</span></div>
+</div>
+</div>
+<div id="heroFig"></div>
+</div></section>
+<div class="wrap">
+<aside id="toc"></aside>
+<article id="main"><p class="load">Loading the thesis…</p></article>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js"></script>
+<script>
+{
+const NAV=[['intro','Overview'],['origins','Origins'],['uor','UOR ecosystem'],['router','Prime router'],['hopf','Hopf & S³'],['read','The read problem'],['models','Model lines'],['process','Process'],['diagnosis','Diagnosis'],null,['ledger','Ledger'],['results','Results'],['contradictions','Contradictions'],['timeline','Timeline'],['glossary','Glossary'],['questions','Questions'],['sources','Sources']];
+const main=document.getElementById('main'),toc=document.getElementById('toc'),nav=document.getElementById('nav'),hero=document.getElementById('hero');
+let meta=null,cur=null;const cache={};
+nav.innerHTML=NAV.map(n=>n?`<a href="#${n[0]}" data-p="${n[0]}">${n[1]}</a>`:'<i></i>').join('');
+const pages=NAV.filter(Boolean).map(n=>n[0]);
+async function getPage(p){if(cache[p])return cache[p];const r=await fetch(`ch/${p}.html`);if(!r.ok)throw new Error(r.status);return cache[p]=await r.text();}
+function math(root){if(!window.katex)return;for(const el of root.querySelectorAll('.math')){try{katex.render(el.textContent,el,{displayMode:el.classList.contains('display'),throwOnError:false,output:'html'})}catch(e){}}}
+function tables(root){for(const t of root.querySelectorAll('table')){if(t.parentElement.classList.contains('tbl'))continue;const d=document.createElement('div');d.className='tbl';t.before(d);d.append(t)}}
+function buildToc(){const hs=[...main.querySelectorAll('h2')];if(!hs.length){toc.innerHTML='';return}
+toc.innerHTML='<b>On this page</b>'+hs.map((h,i)=>{if(!h.id)h.id='s-'+i;return `<a href="#${h.id}" data-s="${h.id}">${h.textContent.replace(/[<>&]/g,'')}</a>`}).join('');}
+toc.addEventListener('click',e=>{const a=e.target.closest('a');if(!a)return;e.preventDefault();const el=document.getElementById(a.dataset.s);if(el)el.scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});});
+function pn(p){const i=pages.indexOf(p),a=pages[i-1],b=pages[i+1],t=x=>meta.titles[x];return `<div class="pn">${a?`<a href="#${a}"><small>Previous</small>${t(a)}</a>`:'<span></span>'}${b?`<a href="#${b}"><small>Next</small>${t(b)}</a>`:'<span></span>'}</div>`}
+async function show(p,target){
+ if(p!==cur){main.innerHTML='<p class="load">Loading…</p>';
+  let h;try{h=await getPage(p)}catch(e){main.innerHTML='<p class="load">This chapter could not be loaded. Try reloading the page.</p>';return}
+  main.innerHTML=h+pn(p);cur=p;math(main);tables(main);buildToc();
+  hero.hidden=p!=='intro';
+  for(const a of nav.querySelectorAll('a'))a.classList.toggle('on',a.dataset.p===p);
+  const on=nav.querySelector('a.on');if(on)on.scrollIntoView({block:'nearest',inline:'nearest'});
+  if(!target)window.scrollTo(0,p==='intro'?0:0);}
+ if(target){const el=document.getElementById(target);if(el){el.scrollIntoView();const row=el.closest('tr')||el.parentElement;if(row){row.classList.remove('flash');void row.offsetWidth;row.classList.add('flash')}}}
+}
+function route(){const h=decodeURIComponent(location.hash.slice(1))||'intro';
+ if(pages.includes(h))return show(h,null);
+ const pg=meta.anchors[h];if(pg)return show(pg,h);
+ if(cur&&document.getElementById(h))return show(cur,h);
+ return show('intro',null);}
+fetch('meta.json').then(r=>r.json()).then(m=>{meta=m;window.addEventListener('hashchange',route);route();
+ fetch('hero.svg').then(r=>r.ok?r.text():'').then(t=>{document.getElementById('heroFig').innerHTML=t});
+}).catch(()=>{main.innerHTML='<p class="load">The thesis index could not be loaded. Try reloading the page.</p>'});
+}
+</script>
+</body>
+</html>

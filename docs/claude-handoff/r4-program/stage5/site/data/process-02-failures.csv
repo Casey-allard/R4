@@ -1,0 +1,65 @@
+fid,date,failure,primary,secondary,era,source
+F01,Mar 2026,COL_PERM control: dims selected by the test statistic (INC-0142/0143),I,,E1 origin-May 2026,early-routing-08
+F02,Mar 2026,"Hardware proxy (LRU misses, eff_cost) measures input anisotropy, not routing (INC-0165)",I,,E1 origin-May 2026,early-routing-gapfill-09
+F03,26 Mar 2026,Fixed Hopf routing = random sector permutation (164.54 vs 164.41 PPL; learned 152.26) yet KEEP,F,P,E1 origin-May 2026,INC-0171
+F04,26 Mar 2026,"INC-0172 killed as ""wrong baseline"" when stronger baseline tightened the claim; ""8% cost"" claim kept",P,,E1 origin-May 2026,AIR DECISIONS:4270-4300
+F05,Feb–Apr 2026,"Zeta-zero alignment ≈ random γ; prime-transport ""trivial carrier"" (9 Apr)",F,,E1 origin-May 2026,prime-analysis-04/06; early-routing-13
+F06,2023–Mar 2026,"AI co-author over-claims (RH ""solved""); synthesis layer re-amplifies superseded headlines",P,,E1 origin-May 2026,s2-origin; prime-analysis-40
+F07,≤31 Jul 2026,Names before structure: Spin(4)/Hopf module unused by routing; three unconnected coordinate systems,F,,E1 origin-May 2026,s2-origin (31 Jul audit)
+F08,≤8 Sep 2026,"Qualification code asserted constants (3500 mW, literal true, 40/60 split); alpha withdrawn",I,P,E2 Jul-Sep 2026,recovery-2026-09-08
+F09,Aug–Oct 2026,"Seven instruments that could not fail (silent skip, tail split, degenerate arm, constant vs itself, all-zero rows, identical triples)",I,,E2 Jul-Sep 2026,RESEARCH-2026-10-20:2912
+F10,22 Aug 2026,Teacher-forced gates promoted a lane that made free-running generation worse (#840),T,I,E2 Jul-Sep 2026,uor-r4-archive-11
+F11,21–22 Aug 2026,Reference-to-deployed lowering lost most effects (10/10→1/10; +56.2→+28.45‰),T,,E2 Jul-Sep 2026,s2-aug-sep-cowork
+F12,21 Aug 2026,Re-rank-only lanes bounded by top-8 base candidates (45/45 answers outside),I,F,E2 Jul-Sep 2026,s2-aug-sep-cowork
+F13,22 Aug 2026,"W(3,3) geometric planning = randomized controls (#845)",F,,E2 Jul-Sep 2026,uor-r4-archive-11
+F14,Aug–Sep 2026,"Agent velocity beyond steering: 107 PRs/7 days, median merge 1.8 min, 45% corrective",P,,E2 Jul-Sep 2026,uor-r4-gapfill-17
+F15,8 Oct 2026,"Plan A dialogue fine-tune dev NLL 0.09 with wrong replies (""3 x 9 = 128"")",D,P,E3 Oct-mid-Nov 2026,s2-sep-oct
+F16,9 Oct 2026,"48 PRs in 8 h, headline unmoved (D21 trigger)",P,,E3 Oct-mid-Nov 2026,D21
+F17,10 Oct 2026,Mechanisms closed on solver tolerance and 40-row panels (D22 audit),I,,E3 Oct-mid-Nov 2026,D22
+F18,10–12 Oct 2026,Softmax-free reads lost; D23 banned softmax before a softmax-free learning signal existed (starling deactivated),R,,E3 Oct-mid-Nov 2026,s2-sep-oct
+F19,11 Oct 2026,"Geometry audit: geometric ops 0.05% of arithmetic, 0% addressed store",F,,E3 Oct-mid-Nov 2026,#2186
+F20,≤12 Oct 2026,L-017 geometric mechanism fixed by distilling from softmax,P,R,E3 Oct-mid-Nov 2026,L-017
+F21,13–18 Oct 2026,D32 float/learning ban removed gradients; reversed by D37 after five days,R,,E3 Oct-mid-Nov 2026,D32/D37
+F22,11 Oct 2026,D11 served 1.20–1.24 BPB vs ≤0.90 bar; metric then pivoted to tok/s (no BPB for later models),T,P,E3 Oct-mid-Nov 2026,uor-r4-labs-29
+F23,Oct 2026,L-014 12× speed-up from a pod binary without the change; L-010 memory gain without no-memory control,I,,E3 Oct-mid-Nov 2026,lessons
+F24,13–15 Oct 2026,Harness `--repo` ran zero rules; unrunnable checks reported PASS,I,,E3 Oct-mid-Nov 2026,uor-r4-labs-36
+F25,Sep–Oct 2026,"Multiplier-free serving: integer path 4.31× worse energy; ~5,000× below bandwidth per value until D80/D81",R,S,E3 Oct-mid-Nov 2026,energy-qualification; pipeline-map
+F26,23–25 Oct 2026,Loop overhead: 70 PRs closed no issue; 125/264 sessions on infra; 25/30 CI failures records gates,P,,E3 Oct-mid-Nov 2026,D65/D76/D77
+F27,30 Oct 2026,"M1 closed on a template reader (62.5% verbatim TRAIN replies; reply-only control 8,089 vs 8,822)",P,D,E3 Oct-mid-Nov 2026,D83; claude-201
+F28,27 Oct 2026,"Served decoder 345 vs evaluated 7,813; identical runs 745–3,845; scorer drift 2,237",T,I,E3 Oct-mid-Nov 2026,pipeline map #3334
+F29,≤3 Nov 2026,QAT stand-in missing PRODUCT_EXP=-32 (gradient wrong 8.6×),T,I,E3 Oct-mid-Nov 2026,#3587
+F30,3 Nov 2026,"lexlean-r4 conformance gate stopped running Lean; later ""verified"" claims unchecked",I,P,E3 Oct-mid-Nov 2026,5022f737
+F31,3–4 Nov 2026,"lexlean-r4 hard-coded chat intercepts; 170 ms ""training""",P,,E3 Oct-mid-Nov 2026,lexlean-r4-19
+F32,5 Nov–2 Dec 2026,"lexlean-r4 engine: 377 rfl ""proofs"", self-improvement = canned reply rows",P,I,E3 Oct-mid-Nov 2026,lexlean-r4-31
+F33,Oct–Nov 2026,"LexLean ""proved"" = rfl/decide on literals (~99% of controls)",I,P,E3 Oct-mid-Nov 2026,lexlean-r4-03
+F34,1–17 Nov 2026,"CPU program: 224 units, no model result",P,,E3 Oct-mid-Nov 2026,uor-r4-loop-26
+F35,9 Nov 2026,0/256 complete replies: no meaning-keyed read; every read keyed on token identity,F,,E4 Nov 2026,s2-oct-nov; claude-345
+F36,10 Nov 2026,"Capacity in the token table (1,048,576 of 1,112,576 values); 1.1M-value model vs 3.8B targets",S,,E4 Nov 2026,claude-345; pipeline-map
+F37,15 Nov 2026,V2(b) read selects 504/512 but payload diluted (|p|/|x| 0.026): learned but not used,D,T,E4 Nov 2026,REPORTs 386/387
+F38,10–16 Nov 2026,"Exact replies inflated by lookup tables (pair experts, pair rows, turn memory)",P,,E4 Nov 2026,uor-r4-loop-13
+F39,16 Nov 2026,D87 donor corpus (~$854) lacked told-fact dialogues: cannot teach the M2 read,D,,E4 Nov 2026,claude-446
+F40,18–25 Nov 2026,L-025: 5.3-h run with a readout known defective; top-1 parity hid a 2.63-bit deficit,I,,E4 Nov 2026,L-025
+F41,18 Nov 2026,Geometric layer ~200× a dense layer in training cost,S,R,E4 Nov 2026,COSTS.md
+F42,≤27 Nov 2026,8-rival kernel cap blinded the objective past rank 8 (1.07 bits); inverted two-term; DEV leak,I,,E4 Nov 2026,BLOCKERS-2026-11-27
+F43,13 Oct–27 Nov 2026,"D28 ban removed the external yardstick; 22 Nov ""method is the limit"" was objective",R,I,E4 Nov 2026,D28; r4labs-17
+F44,28 Nov 2026,"Residual 0.25–0.35-bit gap to a matched transformer; geometry contributed ""zero or less""",F,S,E4 Nov 2026,BLOCKERS
+F45,29 Nov 2026,Butterfly V4: S³ state forgets past ~10 tokens; PKM deadweight; coarse head collapse,F,,E4 Nov 2026,s2-nov-dec X-ray
+F46,29 Nov 2026,claude-448 two dense hand loops (§3.3) missed by in-unit review; $108.59 on arms with no recall data,P,D,E4 Nov 2026,s2-nov-dec
+F47,30 Nov 2026,Butterfly 0/256: no recall training data and no addressable memory,D,F,E4 Nov 2026,s2-nov-dec
+F48,30 Nov 2026,Gate 0: nokv also 20/20 (memorisation),I,,E4 Nov 2026,claude-457
+F49,30 Nov 2026,"Gate 0b/0d: training spans reproduced, held-out not (0/64)",D,,E4 Nov 2026,claude-458/462
+F50,1–4 Dec 2026,"Dev panel tuned after reading; blind collapse 105→51, 60→15, 72→7",P,,E5 Dec 2026 + cross-cutting,claude-468…484
+F51,≤4 Dec 2026,"milestones.json M2 512/512 ""passed"" vs blind 52/128 never met",P,,E5 Dec 2026 + cross-cutting,POSTMORTEM-M2
+F52,5 Dec 2026,Path A Stage 2 624‰ vs 800‰; V4 trunk 1.66× the D87 count reference,F,,E5 Dec 2026 + cross-cutting,claude-488/500
+F53,6 Dec 2026,Six layers lose to no layers on the 2^22 row table; gap to 3-token count table flat 250M→735M,F,S,E5 Dec 2026 + cross-cutting,claude-522/523
+F54,22 Oct–7 Dec 2026,Default path oscillated D73 float/export → D85 native-only → D97 float training,R,,E5 Dec 2026 + cross-cutting,DECISIONS
+F55,7 Dec 2026,"D97 MatMul-free LM: TinyStories coherent, chat 0/8",S,D,E5 Dec 2026 + cross-cutting,claude-534
+F56,≤8 Dec 2026,"Hopf-MoE reference B1: trained on prompts only, 0 assistant turns (B2–B6)",D,I,E5 Dec 2026 + cross-cutting,PARITY-SPEC
+F57,8 Dec 2026,Qwen3.6-35B post-hoc ternary rounding G0 0.517 vs 0.05,T,,E5 Dec 2026 + cross-cutting,claude-536
+F58,Dec 2026,R4 Rung 1 unfailable; est_BPB not comparable across corpora; Gemma QAT causal-mask leak,I,,E5 Dec 2026 + cross-cutting,r4-12
+F59,Oct–Dec 2026,"Lexical ratchets pass a quantized softmax transformer (float_ops=0, matmul_ops=0)",I,R,E5 Dec 2026 + cross-cutting,lexlean-r4-37; uor-r4-code-27
+F60,Jul–Dec 2026,verify_trace passthrough; uor-addr Lean does not build; UorMatMul.lean/TF1 missing,I,P,E5 Dec 2026 + cross-cutting,uor-core-05/16
+F61,Oct–Dec 2026,D22 no terminal status: Gate 0 → 0n variants; lines ended only by owner fiat,R,P,E5 Dec 2026 + cross-cutting,uor-r4-loop-03
+F62,24 Oct–6 Dec 2026,D65–D69: labs acted on owner silence; coordinator relay approvals,P,,E5 Dec 2026 + cross-cutting,uor-r4-loop-06
+F63,Oct–Nov 2026,"Harness measured presence (2,545/2,691 heartbeats); arena 5 rows; no science lessons",P,,E5 Dec 2026 + cross-cutting,uor-r4-gapfill-13/14
+F64,Oct–Dec 2026,Pre-registration rarely blocked (FIT ≈94%); sheets amended mid-line,P,,E5 Dec 2026 + cross-cutting,uor-r4-gapfill-15

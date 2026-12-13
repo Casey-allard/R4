@@ -1,0 +1,84 @@
+<figure id="fig-origins-07">
+  <svg viewBox="0 0 960 330" role="img" aria-label="State strips for six rules; training bans span 12 October to 7 December and are reversed on 7 December, while serving bans persist." font-family="inherit">
+    <line x1="230" y1="46" x2="230" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="363.4" y1="46" x2="363.4" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="496.8" y1="46" x2="496.8" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="625.9" y1="46" x2="625.9" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="759.3" y1="46" x2="759.3" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="888.4" y1="46" x2="888.4" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="10" y1="158" x2="940" y2="158" style="stroke:var(--line);stroke-width:1"/>
+    <text x="10" y="107" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">training</text>
+    <text x="10" y="225" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">serving</text>
+    <text x="220" y="67" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">softmax</text>
+    <g><title>softmax: allowed from 2026-07-01 to 2026-10-12 (D3); offline training unrestricted</title><rect x="230" y="50" width="442.2" height="26" style="fill:var(--c2)"/></g>
+    <g><title>softmax: banned from 2026-10-12 to 2026-12-07 (D23); &#x27;no softmax anywhere ever no matter what&#x27;</title><rect x="674.2" y="50" width="239" height="26" style="fill:var(--c1)"/></g>
+    <text x="673.2" y="43" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D23</text>
+    <g><title>softmax: allowed from 2026-12-07 to 2026-12-13 (D97); training-only softmax cross-entropy</title><rect x="915.2" y="50" width="24.8" height="26" style="fill:var(--c2)"/></g>
+    <text x="914.2" y="43" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D97</text>
+    <text x="220" y="103" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">matmul / GEMM</text>
+    <g><title>matmul / GEMM: allowed from 2026-07-01 to 2026-10-12 (D3)</title><rect x="230" y="86" width="442.2" height="26" style="fill:var(--c2)"/></g>
+    <g><title>matmul / GEMM: banned from 2026-10-12 to 2026-12-07 (D25); incl. handwritten dense contractions</title><rect x="674.2" y="86" width="239" height="26" style="fill:var(--c1)"/></g>
+    <text x="673.2" y="84" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D25</text>
+    <g><title>matmul / GEMM: allowed from 2026-12-07 to 2026-12-13 (D97); vendor GEMM and tensor cores</title><rect x="915.2" y="86" width="24.8" height="26" style="fill:var(--c2)"/></g>
+    <text x="914.2" y="84" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D97</text>
+    <text x="220" y="139" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">float</text>
+    <g><title>float: allowed from 2026-07-01 to 2026-10-12 (D3)</title><rect x="230" y="122" width="442.2" height="26" style="fill:var(--c2)"/></g>
+    <g><title>float: limited from 2026-10-12 to 2026-10-13 (D25); scalar float only</title><rect x="674.2" y="122" width="2.3" height="26" style="fill:var(--c3)"/></g>
+    <g><title>float: banned from 2026-10-13 to 2026-10-18 (D32); discrete substrate</title><rect x="678.5" y="122" width="19.5" height="26" style="fill:var(--c1)"/></g>
+    <text x="664" y="120" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">D32</text>
+    <line x1="666" y1="116" x2="676.5" y2="121" style="stroke:currentColor;stroke-width:0.75"/>
+    <g><title>float: limited from 2026-10-18 to 2026-11-13 (D37); offline float allowed</title><rect x="700" y="122" width="109.9" height="26" style="fill:var(--c3)"/></g>
+    <text x="700" y="120" font-size="12" font-family="inherit" fill="currentColor">D37</text>
+    <g><title>float: banned from 2026-11-13 to 2026-12-07 (D85); one integer state by default</title><rect x="811.9" y="122" width="101.3" height="26" style="fill:var(--c1)"/></g>
+    <text x="810.9" y="120" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D85</text>
+    <g><title>float: allowed from 2026-12-07 to 2026-12-13 (D97)</title><rect x="915.2" y="122" width="24.8" height="26" style="fill:var(--c2)"/></g>
+    <text x="914.2" y="120" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D97</text>
+    <text x="220" y="185" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">dense matmul</text>
+    <g><title>dense matmul: allowed from 2026-07-01 to 2026-07-18</title><rect x="230" y="168" width="72.2" height="26" style="fill:var(--c2)"/></g>
+    <g><title>dense matmul: banned from 2026-07-18 to 2026-09-19 (charter v0 (doc claim)); aspiration</title><rect x="304.2" y="168" width="269" height="26" style="fill:var(--c1);stroke:currentColor;stroke-width:1;stroke-dasharray:3 2" opacity="0.5"/></g>
+    <text x="303.2" y="166" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">charter v0</text>
+    <g><title>dense matmul: limited from 2026-09-19 to 2026-10-12 (D0-b/D5); additive &lt;=4-bit maps; per-token sparsity</title><rect x="575.2" y="168" width="97" height="26" style="fill:var(--c3)"/></g>
+    <text x="574.2" y="166" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D0-b/D5</text>
+    <g><title>dense matmul: banned from 2026-10-12 to 2026-11-30 (D25)</title><rect x="674.2" y="168" width="208.9" height="26" style="fill:var(--c1)"/></g>
+    <text x="673.2" y="166" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D25</text>
+    <g><title>dense matmul: limited from 2026-11-30 to 2026-12-13 (D94); bounded integer dots in routing / KV / heads</title><rect x="885.1" y="168" width="54.9" height="26" style="fill:var(--c3)"/></g>
+    <text x="884.1" y="166" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D94</text>
+    <text x="220" y="221" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">float</text>
+    <g><title>float: none from 2026-07-01 to 2026-09-27</title><rect x="230" y="204" width="377.7" height="26" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/></g>
+    <g><title>float: banned from 2026-09-27 to 2026-11-22 (D11); R1 no float/libm</title><rect x="609.7" y="204" width="238.9" height="26" style="fill:var(--c1)"/></g>
+    <text x="608.7" y="202" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D11</text>
+    <g><title>float: limited from 2026-11-22 to 2026-12-13 (D90); Studio-only Qwen3 exemption (integer-quantized)</title><rect x="850.6" y="204" width="89.4" height="26" style="fill:var(--c3)"/></g>
+    <text x="849.6" y="202" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D90</text>
+    <text x="220" y="257" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">integer multiply/divide</text>
+    <g><title>integer multiply/divide: none from 2026-07-01 to 2026-09-19</title><rect x="230" y="240" width="343.2" height="26" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/></g>
+    <g><title>integer multiply/divide: banned from 2026-09-19 to 2026-10-28 (D0-a); multiplier-free kernels</title><rect x="575.2" y="240" width="165.9" height="26" style="fill:var(--c1)"/></g>
+    <text x="574.2" y="238" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D0-a</text>
+    <g><title>integer multiply/divide: allowed from 2026-10-28 to 2026-12-13 (D80/D81)</title><rect x="743.1" y="240" width="196.9" height="26" style="fill:var(--c2)"/></g>
+    <text x="742.1" y="238" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D80/D81</text>
+    <rect x="673.2" y="46" width="241" height="106" rx="2" style="fill:none;stroke:var(--accent);stroke-width:2"/>
+    <text x="655" y="38" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">training bans 12 Oct → 7 Dec: 56 days, reversed by D97</text>
+    <line x1="230" y1="278" x2="940" y2="278" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="230" y1="278" x2="230" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="230" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jul</text>
+    <line x1="363.4" y1="278" x2="363.4" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="363.4" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Aug</text>
+    <line x1="496.8" y1="278" x2="496.8" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="496.8" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Sep</text>
+    <line x1="625.9" y1="278" x2="625.9" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="625.9" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Oct</text>
+    <line x1="759.3" y1="278" x2="759.3" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="759.3" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Nov</text>
+    <line x1="888.4" y1="278" x2="888.4" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="888.4" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Dec</text>
+    <text x="940" y="300" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2026</text>
+    <rect x="740" y="10" width="10" height="10" rx="2" style="fill:var(--c1)"/>
+    <text x="754" y="19" font-size="12" font-family="inherit" fill="currentColor">banned</text>
+    <rect x="830" y="10" width="10" height="10" rx="2" style="fill:var(--c3)"/>
+    <text x="844" y="19" font-size="12" font-family="inherit" fill="currentColor">limited</text>
+    <rect x="740" y="24" width="10" height="10" rx="2" style="fill:var(--c2)"/>
+    <text x="754" y="33" font-size="12" font-family="inherit" fill="currentColor">allowed</text>
+    <rect x="830" y="24" width="10" height="10" rx="2" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <text x="844" y="33" font-size="12" font-family="inherit" fill="currentColor">no rule</text>
+  </svg>
+  <figcaption><b>Figure O 07.</b> The main rules, July–December 2026. Training-side bans on softmax, GEMM and float (12 Oct → 7 Dec, outlined in vermilion) were reversed by D97. Serving rules held: no dense matmul and no float, apart from the D90 Studio exemption for an external model. Integer multiply/divide came back with D80/D81 after 39 days. The July charter row (faded, dashed) is a doc claim. Sources: stage2/timeline.md §3.1 via site/data/origins-rules.csv; L-PROCESS-02, L-PROCESS-03.</figcaption>
+</figure>

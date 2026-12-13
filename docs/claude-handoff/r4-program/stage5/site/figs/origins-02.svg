@@ -1,0 +1,157 @@
+<figure id="fig-origins-02">
+  <svg viewBox="0 0 960 560" role="img" aria-label="Weekly commits: lineage repos peak at 1,409 in early November; ecosystem repos peak above 3,000 in November and December." font-family="inherit">
+    <line x1="80" y1="300" x2="926" y2="300" style="stroke:var(--line);stroke-width:0"/>
+    <text x="74" y="304" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0</text>
+    <line x1="80" y1="213.3" x2="926" y2="213.3" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="217.3" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">500</text>
+    <line x1="80" y1="126.7" x2="926" y2="126.7" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="130.7" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1,000</text>
+    <line x1="80" y1="40" x2="926" y2="40" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="44" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1,500</text>
+    <line x1="80" y1="500" x2="926" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="504" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0</text>
+    <line x1="80" y1="454.3" x2="926" y2="454.3" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="458.3" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1,000</text>
+    <line x1="80" y1="408.6" x2="926" y2="408.6" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="412.6" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">2,000</text>
+    <line x1="80" y1="362.9" x2="926" y2="362.9" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="366.9" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">3,000</text>
+    <text x="22" y="170" font-size="12" font-family="inherit" fill="currentColor" text-anchor="middle" transform="rotate(-90 22 170)">commits per week</text>
+    <text x="22" y="420" font-size="12" font-family="inherit" fill="currentColor" text-anchor="middle" transform="rotate(-90 22 420)">commits per week</text>
+    <line x1="736" y1="40" x2="736" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="756.5" y1="40" x2="756.5" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="818" y1="40" x2="818" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="879.5" y1="40" x2="879.5" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="900" y1="40" x2="900" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="30" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">era</text>
+    <text x="129.8" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E3</text>
+    <text x="233.8" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E4</text>
+    <text x="330.4" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E5</text>
+    <text x="484.1" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E6</text>
+    <text x="615.9" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E7</text>
+    <text x="652.5" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E8</text>
+    <text x="702.3" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E9</text>
+    <text x="746.2" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E10</text>
+    <text x="772.6" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E11</text>
+    <text x="813.6" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E12</text>
+    <text x="856.1" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E13</text>
+    <text x="883.9" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">14</text>
+    <text x="898.5" y="18" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">15</text>
+    <text x="907.3" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16</text>
+    <text x="914.6" y="18" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">17</text>
+    <text x="86" y="58" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Casey&#x27;s lineage repos</text>
+    <rect x="86" y="70" width="10" height="10" rx="2" style="fill:var(--c1)"/>
+    <text x="100" y="79" font-size="12" font-family="inherit" fill="currentColor">uor-r4</text>
+    <rect x="166" y="70" width="10" height="10" rx="2" style="fill:var(--c2)"/>
+    <text x="180" y="79" font-size="12" font-family="inherit" fill="currentColor">R4-Labs mirror + lexlean-r4</text>
+    <rect x="346" y="70" width="10" height="10" rx="2" style="fill:var(--c3)"/>
+    <text x="360" y="79" font-size="12" font-family="inherit" fill="currentColor">early lineage repos</text>
+    <rect x="486" y="70" width="10" height="10" rx="2" style="fill:var(--muted)"/>
+    <text x="500" y="79" font-size="12" font-family="inherit" fill="currentColor">side repos</text>
+    <rect x="576" y="70" width="10" height="10" rx="2" style="fill:var(--accent)"/>
+    <text x="590" y="79" font-size="12" font-family="inherit" fill="currentColor">Casey-allard/R4</text>
+    <text x="86" y="98" font-size="12" font-family="inherit" style="fill:var(--muted)">early lineage = AI-Research, angular-routing, prime-router, Prime-Analysis</text>
+    <text x="86" y="114" font-size="12" font-family="inherit" style="fill:var(--muted)">side repos = wasm-chat, SpiralCore, shannon</text>
+    <g><title>early lineage repos week of 2026-03-02: 8</title><path d="M80,300 V299.3 Q80,298.6 80.7,298.6 H96.3 Q97,298.6 97,299.3 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-03-09: 44</title><path d="M100.5,300 V294.4 Q100.5,292.4 102.5,292.4 H115.5 Q117.5,292.4 117.5,294.4 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-03-16: 10</title><path d="M121,300 V299.1 Q121,298.3 121.9,298.3 H137.1 Q138,298.3 138,299.1 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-03-23: 16</title><path d="M141.5,300 V298.6 Q141.5,297.2 142.9,297.2 H157.1 Q158.5,297.2 158.5,298.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-03-30: 10</title><path d="M162,300 V299.1 Q162,298.3 162.9,298.3 H178.1 Q179,298.3 179,299.1 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-04-06: 20</title><path d="M182.5,300 V298.3 Q182.5,296.5 184.2,296.5 H197.8 Q199.5,296.5 199.5,298.3 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-04-13: 1</title><path d="M203,300 V299.6 Q203,299.2 203.4,299.2 H219.6 Q220,299.2 220,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-04-27: 3</title><path d="M244,300 V299.6 Q244,299.2 244.4,299.2 H260.6 Q261,299.2 261,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-05-04: 2</title><path d="M264.5,300 V299.6 Q264.5,299.2 264.9,299.2 H281.1 Q281.5,299.2 281.5,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-05-18: 21</title><path d="M305.5,300 V298.2 Q305.5,296.4 307.3,296.4 H320.7 Q322.5,296.4 322.5,298.2 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-05-25: 1</title><path d="M326,300 V299.6 Q326,299.2 326.4,299.2 H342.6 Q343,299.2 343,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>uor-r4 week of 2026-06-08: 36</title><rect x="367" y="293.8" width="17" height="6.2" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-06-08: 5</title><path d="M367,291.8 V291.4 Q367,291 367.4,291 H383.6 Q384,291 384,291.4 V291.8 Z" style="fill:var(--c2)"/></g>
+    <g><title>early lineage repos week of 2026-06-29: 27</title><path d="M428.5,300 V297.3 Q428.5,295.3 430.5,295.3 H443.5 Q445.5,295.3 445.5,297.3 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-07-06: 3</title><path d="M449,300 V299.6 Q449,299.2 449.4,299.2 H465.6 Q466,299.2 466,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>uor-r4 week of 2026-07-13: 18</title><rect x="469.5" y="296.9" width="17" height="3.1" style="fill:var(--c1)"/></g>
+    <g><title>early lineage repos week of 2026-07-13: 1</title><path d="M469.5,294.9 V294.5 Q469.5,294.1 469.9,294.1 H486.1 Q486.5,294.1 486.5,294.5 V294.9 Z" style="fill:var(--c3)"/></g>
+    <g><title>uor-r4 week of 2026-07-20: 296</title><path d="M490,300 V250.7 Q490,248.7 492,248.7 H505 Q507,248.7 507,250.7 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-07-27: 77</title><path d="M510.5,300 V288.7 Q510.5,286.7 512.5,286.7 H525.5 Q527.5,286.7 527.5,288.7 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-08-03: 151</title><path d="M531,300 V275.8 Q531,273.8 533,273.8 H546 Q548,273.8 548,275.8 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-08-10: 111</title><path d="M551.5,300 V282.8 Q551.5,280.8 553.5,280.8 H566.5 Q568.5,280.8 568.5,282.8 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-08-17: 116</title><path d="M572,300 V281.9 Q572,279.9 574,279.9 H587 Q589,279.9 589,281.9 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-08-24: 51</title><rect x="592.5" y="291.2" width="17" height="8.8" style="fill:var(--c1)"/></g>
+    <g><title>side repos week of 2026-08-24: 91</title><path d="M592.5,289.2 V277.4 Q592.5,275.4 594.5,275.4 H607.5 Q609.5,275.4 609.5,277.4 V289.2 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-08-31: 98</title><rect x="613" y="283" width="17" height="17" style="fill:var(--c1)"/></g>
+    <g><title>side repos week of 2026-08-31: 168</title><path d="M613,281 V255.9 Q613,253.9 615,253.9 H628 Q630,253.9 630,255.9 V281 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-09-07: 102</title><path d="M633.5,300 V284.3 Q633.5,282.3 635.5,282.3 H648.5 Q650.5,282.3 650.5,284.3 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-09-14: 56</title><path d="M654,300 V292.3 Q654,290.3 656,290.3 H669 Q671,290.3 671,292.3 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-09-21: 105</title><path d="M674.5,300 V283.8 Q674.5,281.8 676.5,281.8 H689.5 Q691.5,281.8 691.5,283.8 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-09-28: 231</title><path d="M695,300 V262 Q695,260 697,260 H710 Q712,260 712,262 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-10-05: 468</title><path d="M715.5,300 V220.9 Q715.5,218.9 717.5,218.9 H730.5 Q732.5,218.9 732.5,220.9 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-10-12: 487</title><path d="M736,300 V217.6 Q736,215.6 738,215.6 H751 Q753,215.6 753,217.6 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-10-19: 470</title><rect x="756.5" y="218.5" width="17" height="81.5" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-10-19: 189</title><path d="M756.5,216.5 V187.8 Q756.5,185.8 758.5,185.8 H771.5 Q773.5,185.8 773.5,187.8 V216.5 Z" style="fill:var(--c2)"/></g>
+    <g><title>uor-r4 week of 2026-10-26: 273</title><rect x="777" y="252.7" width="17" height="47.3" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-10-26: 102</title><rect x="777" y="235" width="17" height="15.7" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-10-26: 193</title><path d="M777,233 V203.5 Q777,201.5 779,201.5 H792 Q794,201.5 794,203.5 V233 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-02: 529</title><rect x="797.5" y="208.3" width="17" height="91.7" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-02: 403</title><rect x="797.5" y="138.5" width="17" height="67.9" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-02: 477</title><path d="M797.5,136.5 V57.8 Q797.5,55.8 799.5,55.8 H812.5 Q814.5,55.8 814.5,57.8 V136.5 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-09: 232</title><rect x="818" y="259.8" width="17" height="40.2" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-09: 252</title><rect x="818" y="216.1" width="17" height="41.7" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-09: 726</title><path d="M818,214.1 V92.3 Q818,90.3 820,90.3 H833 Q835,90.3 835,92.3 V214.1 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-16: 187</title><rect x="838.5" y="267.6" width="17" height="32.4" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-16: 442</title><rect x="838.5" y="191" width="17" height="74.6" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-16: 63</title><path d="M838.5,189 V182.1 Q838.5,180.1 840.5,180.1 H853.5 Q855.5,180.1 855.5,182.1 V189 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-23: 215</title><rect x="859" y="262.7" width="17" height="37.3" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-23: 446</title><rect x="859" y="185.4" width="17" height="75.3" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-23: 32</title><path d="M859,183.4 V181.7 Q859,179.9 860.8,179.9 H874.2 Q876,179.9 876,181.7 V183.4 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-30: 507</title><rect x="879.5" y="212.1" width="17" height="87.9" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-30: 68</title><rect x="879.5" y="200.3" width="17" height="9.8" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-30: 88</title><path d="M879.5,198.3 V187.1 Q879.5,185.1 881.5,185.1 H894.5 Q896.5,185.1 896.5,187.1 V198.3 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-12-07: 85</title><rect x="900" y="285.3" width="17" height="14.7" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-12-07: 1</title><rect x="900" y="282.5" width="17" height="0.8" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-12-07: 167</title><rect x="900" y="256.1" width="17" height="26.9" style="fill:var(--muted)"/></g>
+    <g><title>Casey-allard/R4 week of 2026-12-07: 35</title><path d="M900,254.1 V252.1 Q900,250.1 902,250.1 H915 Q917,250.1 917,252.1 V254.1 Z" style="fill:var(--accent)"/></g>
+    <rect x="898" y="247.1" width="21" height="52.9" style="fill:none;stroke:currentColor;stroke-width:1;stroke-dasharray:3 2"/>
+    <text x="919" y="316" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">partial week</text>
+    <text x="498.5" y="243.7" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">296</text>
+    <text x="806" y="50.8" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">1,409</text>
+    <text x="888" y="172" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-r4 507</text>
+    <path d="M367,290 V286 H449 V290" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <text x="408" y="280" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-r4 silent 17 Jun–12 Jul</text>
+    <text x="733" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 733 44)">D23/D25</text>
+    <text x="753.5" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 753.5 44)">D42 charter</text>
+    <text x="833" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 833 44)">stop</text>
+    <text x="876.5" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 876.5 44)">D94</text>
+    <text x="897" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 897 44)">D97</text>
+    <text x="86" y="352" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">UOR ecosystem repos</text>
+    <polyline points="88.5,497.3 109,496.9 129.5,497.9 150,499.6 170.5,499.1 191,500 211.5,500 232,500 252.5,497.3 273,494.4 293.5,482 314,490.3 334.5,486.3 355,473.2 375.5,489.7 396,485.2 416.5,497.2 437,494.6 457.5,492.1 478,498.1 498.5,495.5 519,492 539.5,495.2 560,486.3 580.5,491.9 601,493.3 621.5,491.8 642,498.3 662.5,490 683,492.2 703.5,488.3 724,483.8 744.5,490.6 765,491.7 785.5,488.9 806,488.8 826.5,484.1 847,486.1 867.5,495.1 888,493 908.5,496.2" style="fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <polyline points="88.5,496.9 109,499.3 129.5,497.2 150,496.4 170.5,495.8 191,498.6 211.5,497.1 232,498.9 252.5,497.7 273,498.6 293.5,498.8 314,495.5 334.5,494.2 355,492 375.5,479.2 396,485.6 416.5,492.6 437,498.6 457.5,495 478,491.3 498.5,484.7 519,490.7 539.5,493.2 560,494.4 580.5,494.6 601,496.7 621.5,498.2 642,497.7 662.5,487.2 683,490.5 703.5,485.3 724,479.7 744.5,462.3 765,438.7 785.5,459.8 806,471.8 826.5,359 847,400.4 867.5,361.6 888,371.6 908.5,357.4" style="fill:none;stroke:var(--c1);stroke-width:2;stroke-linejoin:round"/>
+    <circle cx="826.5" cy="359" r="3" style="fill:var(--c1)"/>
+    <circle cx="908.5" cy="357.4" r="3" style="fill:var(--c1)"/>
+    <text x="826.5" y="352" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">3,084</text>
+    <text x="912" y="350.4" font-size="12" font-family="inherit" fill="currentColor">3,120</text>
+    <text x="818" y="375" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">ecosystem total</text>
+    <text x="362" y="462" font-size="12" font-family="inherit" fill="currentColor">tinylabscom/mvm</text>
+    <line x1="80" y1="500" x2="926" y2="500" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="80" y1="300" x2="926" y2="300" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="88.5" y1="500" x2="88.5" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="88.5" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Mar</text>
+    <line x1="191" y1="500" x2="191" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="191" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Apr</text>
+    <line x1="273" y1="500" x2="273" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="273" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">May</text>
+    <line x1="355" y1="500" x2="355" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="355" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jun</text>
+    <line x1="457.5" y1="500" x2="457.5" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="457.5" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jul</text>
+    <line x1="539.5" y1="500" x2="539.5" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="539.5" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Aug</text>
+    <line x1="642" y1="500" x2="642" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="642" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Sep</text>
+    <line x1="724" y1="500" x2="724" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="724" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Oct</text>
+    <line x1="806" y1="500" x2="806" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="806" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Nov</text>
+    <line x1="908.5" y1="500" x2="908.5" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="908.5" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Dec</text>
+    <text x="503" y="545" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">ISO week (Monday)</text>
+  </svg>
+  <figcaption><b>Figure O 02.</b> Commits per ISO week, March–December 2026. Top: Casey's lineage repos, with mirrors counted only for unique commits. Bottom: the UOR ecosystem total and MVM, on their own scale. uor-r4 bursts in the week of 20 July (296) after a month's silence and peaks on 2 November; the ecosystem peaks in November–December. The 7 December week is partial (outlined). Source: stage2/activity.csv via site/data/origins-commits-week.csv (verified from git logs of 38 repos).</figcaption>
+</figure>

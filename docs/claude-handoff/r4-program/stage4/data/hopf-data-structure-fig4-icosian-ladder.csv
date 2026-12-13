@@ -1,0 +1,13 @@
+arm,description,heldout_BPB_mean,delta_vs_Q256c,bits_per_quaternion_weight,seeds,source (UOR-Foundation/uor-r4@55cbc3b24 archive/labs/<lab>-2026-10-11)
+Q256c,float quaternion weights (CUDA),1.4944,0.0,128,2,icosian-qat README
+D152,"dense, equal total parameters",1.5136,0.0192,n/a (dense f32),2,quaternion-weights README
+QSe,one icosian + 2^e norm (STE),1.6344,0.14,10,3,icosian-qat README
+Q256-W,"one icosian + f32 norm, post-hoc snap",1.6369,0.141,7+32,3,icosian-qat README
+QSf,one icosian + f32 norm (STE),1.5976,0.103,7+32,2,icosian-qat README
+QP,icosian pair + 2^e norm (STE),1.5652,0.071,17-18,3,icosian-pair README
+QPf,icosian pair + f32 norm (STE),1.5105,0.016,14+32,2,icosian-pair README
+QM1,icosian pair + 1-bit mantissa (STE),1.5312,0.037,18-19,3,icosian-mantissa README
+QM2,icosian pair + 2-bit mantissa (STE),1.5148,0.02,19-20,3,icosian-mantissa README
+QM2g-post,QM2 + activations snapped post-hoc,1.5343,0.0399,19-20 (w and a),3,activation-snap README
+QA,QM2 + activation snap trained in (STE),1.5379,0.0435,19-20 (w and a),3,activation-snap README
+D256,"dense, equal width (4x map weights)",1.4078,-0.0866,n/a (dense f32),2,quaternion-weights README

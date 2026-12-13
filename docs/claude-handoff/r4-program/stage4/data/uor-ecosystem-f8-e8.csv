@@ -1,0 +1,15 @@
+panel,object,count,note,source
+Atlas,E8 roots,240,2x-scaled integer coordinates,L-ECOSYSTEM-15
+Atlas,classes R/+-1,120,"class graph srg(120,56,28,24)",L-ECOSYSTEM-15; C13
+Atlas,D4 blocks,3150,,L-ECOSYSTEM-15
+Atlas,frames,1575,,L-ECOSYSTEM-15
+Atlas,48-class AtlasInstances,75600,one Aut-orbit,L-ECOSYSTEM-15; C14
+Atlas,|Aut| = |W(E8)|/2,348364800,75600 x 4608 = 348364800,L-ECOSYSTEM-15; C14
+Atlas,stabiliser,4608,,L-ECOSYSTEM-15
+Atlas,belt (defined),12288,12288 = 96 x 128 = 48 x 256 from O=8 T=3; a definition not an E8 invariant,L-ECOSYSTEM-15
+codebook-true,E8 shell norm 0,1,,L-ECOSYSTEM-12
+codebook-true,E8 shell norm 2,240,,L-ECOSYSTEM-12
+codebook-true,E8 shell norm 4,2160,,L-ECOSYSTEM-12
+codebook-uor-matmul,kept norm 0,1,code 0 = origin,L-ECOSYSTEM-12; C11
+codebook-uor-matmul,kept norm 2,240,,L-ECOSYSTEM-12; C11
+codebook-uor-matmul,kept norm 4,15,first 15 by sort order; not closed under negation,L-ECOSYSTEM-12; C11

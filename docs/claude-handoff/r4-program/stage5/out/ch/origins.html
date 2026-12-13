@@ -1,0 +1,1508 @@
+<h1 id="origins-and-the-arc-of-the-programme">Origins and the arc of the programme</h1>
+<p><strong>In brief.</strong> The programme ran for just over three years, from a December 2023 question about how to draw spherical harmonics to a from-scratch Rust and CUDA language model training on 12 December 2026. It passed through eighteen eras (E0–E17). Each one had a clear goal, built real mechanisms, and ended on a measured result, most often a null or a component that worked alone and did nothing once assembled. Three ideas survived every era: structure appears at discrete phase shifts where a group acts (spherical harmonics, then Hopf, then S³ rotors); primes give exact, collision-free identities (prime router, then UOR content addressing); and serving should be integer, cheap and bit-exact (D11, M1, then R4's <code>.uor-lut</code>). By December the engineering half was solved several times over: bit-exact integer serving at 1k–77k tokens/s on one core. The language half, a model that answers a question it was not trained on verbatim, was not reached in any era, and the record shows why. The bottleneck each time was data, objective and address formation, not a missing geometric object.</p>
+<h2 id="how-to-read-this-chapter">How to read this chapter</h2>
+<p>The eras come from the Stage 2 master timeline (<code>stage2/timeline.md</code> §1). Its event table numbers 145 dated events; this chapter cites them as <strong>[timeline #NN]</strong>. Ledger ids such as [<a class="cite" href="#L-ROUTING-08">L-ROUTING-08</a>] link to the mechanism appendix, where each entry carries its sources, re-checks and verdicts. Evidence classes follow the timeline. A <em>verified log</em> (VL) is a dated primary record: a commit, a transcript timestamp, a decision row or a lab REPORT. A <em>doc claim</em> (DC) is a document's own statement. <em>Inferred</em> (INF) marks a reading made by this audit. Numbers are quoted with their baseline wherever the source gives one.</p>
+<p>The arc falls into four parts:</p>
+<ul>
+<li><strong>Part I, before the router</strong> (E0–E2, Dec 2023 → Feb 2026): mathematics without a model.</li>
+<li><strong>Part II, the router</strong> (E3–E5, Mar → Jun 2026): geometry applied to LLM routing, then the prime router, then the UOR community.</li>
+<li><strong>Part III, uor-r4</strong> (E6–E16, Jun → Dec 2026): a multi-agent laboratory trying to build a transformerless, matmul-free language model under rules that tightened and then reversed.</li>
+<li><strong>Part IV, the clean repo</strong> (E17, from 11 Dec 2026): Casey-allard/R4, designed by Google AI Studio and trained on wick.</li>
+</ul>
+<p>The time axis is very uneven. 94 of the 145 events fall on or after 1 August 2026, and the uor-r4 repository alone holds 4,901 commits [timeline §6 F-T1; <code>site/data/origins-commits-week.csv</code>]. Figure O 01 shows the whole arc with a broken time scale.</p>
+<figure id="fig-origins-01">
+  <svg viewBox="0 0 960 660" role="img" aria-label="Timeline of 18 eras from Dec 2023 to Dec 2026; nearly every model line ends falsified or partial, and the native R4 line is still running." font-family="inherit">
+    <rect x="150.7" y="60" width="9.9" height="555" style="fill:var(--panel)"/>
+    <rect x="292.7" y="60" width="14.6" height="555" style="fill:var(--panel)"/>
+    <rect x="350.5" y="60" width="47.1" height="555" style="fill:var(--panel)"/>
+    <rect x="434.4" y="60" width="96.7" height="555" style="fill:var(--panel)"/>
+    <rect x="569.4" y="60" width="36.7" height="555" style="fill:var(--panel)"/>
+    <rect x="683" y="60" width="23.4" height="555" style="fill:var(--panel)"/>
+    <rect x="743.1" y="60" width="56.8" height="555" style="fill:var(--panel)"/>
+    <rect x="840" y="60" width="49.9" height="555" style="fill:var(--panel)"/>
+    <rect x="908.7" y="60" width="18.8" height="555" style="fill:var(--panel)"/>
+    <text x="155.6" y="40" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">0</text>
+    <text x="226.6" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E1</text>
+    <text x="300" y="40" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2</text>
+    <text x="328.9" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E3</text>
+    <text x="374.1" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E4</text>
+    <text x="416" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E5</text>
+    <text x="482.8" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E6</text>
+    <text x="550.2" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E7</text>
+    <text x="587.8" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E8</text>
+    <text x="644.5" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E9</text>
+    <text x="694.7" y="40" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">10</text>
+    <text x="724.8" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E11</text>
+    <text x="771.5" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E12</text>
+    <text x="820" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E13</text>
+    <text x="865" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">E14</text>
+    <text x="899.3" y="40" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">15</text>
+    <text x="918.1" y="52" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">16</text>
+    <text x="933.8" y="40" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">17</text>
+    <text x="228.7" y="20" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">I before the router</text>
+    <path d="M151.5,31 V27 H305.8 V31" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <text x="370.9" y="20" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">II router</text>
+    <path d="M308.8,31 V27 H432.9 V31" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <text x="681" y="20" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">III uor-r4</text>
+    <path d="M435.9,31 V27 H926 V31" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <text x="940" y="20" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">IV R4</text>
+    <path d="M929,31 V27 H938.5 V31" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <line x1="158.4" y1="60" x2="158.4" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="224" y1="60" x2="224" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="289.4" y1="60" x2="289.4" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="300" y1="60" x2="300" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="345.4" y1="60" x2="345.4" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="383.6" y1="60" x2="383.6" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="423" y1="60" x2="423" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="461.2" y1="60" x2="461.2" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="500.6" y1="60" x2="500.6" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="540" y1="60" x2="540" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="646.2" y1="60" x2="646.2" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="749.8" y1="60" x2="749.8" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="864.8" y1="60" x2="864.8" y2="615" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="10" y1="120" x2="940" y2="120" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="10" y1="172" x2="940" y2="172" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="10" y1="380" x2="940" y2="380" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="10" y1="412" x2="940" y2="412" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="10" y1="445" x2="940" y2="445" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="10" y1="478" x2="940" y2="478" style="stroke:var(--line);stroke-width:1"/>
+    <text x="10" y="89" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Foundations</text>
+    <text x="140" y="89" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">math</text>
+    <text x="140" y="109" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">formal</text>
+    <text x="10" y="139" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Routing</text>
+    <text x="140" y="139" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">route</text>
+    <text x="140" y="159" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">prime</text>
+    <text x="10" y="194" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Model lines</text>
+    <text x="140" y="194" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">table</text>
+    <text x="140" y="219" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">read</text>
+    <text x="140" y="244" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">stack</text>
+    <text x="140" y="269" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">discrete</text>
+    <text x="140" y="294" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">serving</text>
+    <text x="140" y="319" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">butterfly</text>
+    <text x="140" y="344" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">ternary</text>
+    <text x="140" y="369" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">R4 native</text>
+    <text x="10" y="394" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Early lines</text>
+    <text x="140" y="406" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">math, route, prime</text>
+    <text x="10" y="429" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Product</text>
+    <text x="140" y="441" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">studio</text>
+    <text x="10" y="459" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Ecosystem</text>
+    <text x="140" y="471" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor, people</text>
+    <text x="10" y="494" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Rules</text>
+    <text x="140" y="506" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">decisions</text>
+    <line x1="308.5" y1="140" x2="308.5" y2="529" style="stroke:var(--muted);stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="311.5" y="540" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">router idea</text>
+    <line x1="337.8" y1="140" x2="337.8" y2="569" style="stroke:var(--muted);stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="337.8" y="580" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf = permuted</text>
+    <line x1="355.6" y1="160" x2="355.6" y2="529" style="stroke:var(--muted);stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="351.6" y="540" font-size="12" font-family="inherit" fill="currentColor">trivial carrier</text>
+    <line x1="527.3" y1="195" x2="527.3" y2="569" style="stroke:var(--muted);stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="527.3" y="580" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">limiter is the representation</text>
+    <line x1="683" y1="500" x2="683" y2="529" style="stroke:var(--muted);stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="683" y="540" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">rule freeze</text>
+    <line x1="743.1" y1="270" x2="743.1" y2="569" style="stroke:var(--muted);stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="743.1" y="580" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">M1 closes</text>
+    <line x1="776.5" y1="500" x2="776.5" y2="529" style="stroke:var(--muted);stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="770.5" y="540" font-size="12" font-family="inherit" fill="currentColor">0/256 replies; stop</text>
+    <line x1="902.4" y1="500" x2="902.4" y2="569" style="stroke:var(--muted);stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="902.4" y="580" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D97</text>
+    <circle cx="150.7" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="157.5" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="159" cy="82" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="160.6" cy="88" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="172.2" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="185.5" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="192.7" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="221.1" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="257.9" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="261.8" cy="82" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="283" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="291.2" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="294.6" cy="82" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="296.1" cy="88" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="297.7" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="298.7" cy="82" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="298.9" cy="88" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="383.6" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="462.4" cy="85" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="297.8" cy="105" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="299.3" cy="102" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="456.1" cy="105" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="713" cy="105" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="756.5" cy="105" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="871.1" cy="105" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="927.5" cy="105" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="308.5" cy="135" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="309.8" cy="132" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="311.1" cy="138" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="312.4" cy="135" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="317.4" cy="135" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="321.3" cy="132" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="322.5" cy="138" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="337.8" cy="135" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="339.1" cy="132" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="356.9" cy="135" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="407.7" cy="135" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="499.3" cy="135" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="527.3" cy="135" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="201.4" cy="155" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="350.5" cy="155" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="355.6" cy="155" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="393.8" cy="155" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="411.6" cy="155" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="412.8" cy="152" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="433.2" cy="155" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="434.4" cy="152" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="495.5" cy="155" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="559.4" cy="155" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="689.7" cy="155" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="537.5" cy="430" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="799.9" cy="430" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="820" cy="430" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="826.6" cy="430" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="858.5" cy="430" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="297.7" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="344.2" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="401.4" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="429.4" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="466.2" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="484" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="586.1" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="689.7" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="729.8" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="927.5" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <circle cx="933.7" cy="460" r="3.5" style="fill:var(--c1)"/>
+    <line x1="482.8" y1="488" x2="482.8" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="523.5" y1="488" x2="523.5" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="524.7" y1="488" x2="524.7" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="569.4" y1="488" x2="569.4" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="599.5" y1="488" x2="599.5" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="606.1" y1="488" x2="606.1" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="619.5" y1="488" x2="619.5" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="622.8" y1="488" x2="622.8" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="626.2" y1="488" x2="626.2" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="632.9" y1="488" x2="632.9" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="652.9" y1="488" x2="652.9" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="673" y1="488" x2="673" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="683" y1="488" x2="683" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="686.3" y1="488" x2="686.3" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="703" y1="488" x2="703" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="706.4" y1="488" x2="706.4" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="709.7" y1="488" x2="709.7" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="723.1" y1="488" x2="723.1" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="726.4" y1="488" x2="726.4" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="736.4" y1="488" x2="736.4" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="739.8" y1="488" x2="739.8" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="776.5" y1="488" x2="776.5" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="789.9" y1="488" x2="789.9" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="813.3" y1="488" x2="813.3" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="823.3" y1="488" x2="823.3" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="840" y1="488" x2="840" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="858.5" y1="488" x2="858.5" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="864.8" y1="488" x2="864.8" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="896.1" y1="488" x2="896.1" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="902.4" y1="488" x2="902.4" y2="502" style="stroke:currentColor;stroke-width:1"/>
+    <text x="689.3" y="510" font-size="12" font-family="inherit" fill="currentColor" transform="rotate(40 689.3 510)">D32</text>
+    <text x="607.1" y="485" font-size="12" font-family="inherit" fill="currentColor" transform="rotate(-40 607.1 485)">D0</text>
+    <text x="633.9" y="485" font-size="12" font-family="inherit" fill="currentColor" transform="rotate(-40 633.9 485)">D11</text>
+    <text x="684" y="485" font-size="12" font-family="inherit" fill="currentColor" transform="rotate(-40 684 485)">D23/D25</text>
+    <text x="704" y="485" font-size="12" font-family="inherit" fill="currentColor" transform="rotate(-40 704 485)">D37</text>
+    <text x="737.4" y="485" font-size="12" font-family="inherit" fill="currentColor" transform="rotate(-40 737.4 485)">D80</text>
+    <text x="790.9" y="485" font-size="12" font-family="inherit" fill="currentColor" transform="rotate(-40 790.9 485)">D85</text>
+    <text x="859.5" y="485" font-size="12" font-family="inherit" fill="currentColor" transform="rotate(-40 859.5 485)">D94</text>
+    <text x="903.4" y="485" font-size="12" font-family="inherit" fill="currentColor" transform="rotate(-40 903.4 485)">D97</text>
+    <g><title>Golden Harmonics predictor: no test, no testable prediction</title><rect x="150.7" y="390" width="9.9" height="10" rx="2" style="fill:var(--panel);stroke:currentColor;stroke-width:1"/></g>
+    <g><title>psi Hilbert-phase predictor: falsified, dAUC +0.0012 vs AR(40), n.s.</title><rect x="296.9" y="390" width="4" height="10" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>Hopf-sector MoE gate (INC-0171): falsified, 164.54 = permuted 164.41 PPL</title><rect x="317.4" y="390" width="20.4" height="10" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>Prime transport: falsified, trivial carrier</title><rect x="350.5" y="390" width="5.1" height="10" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>Prime-router zeta-prime engine: falsified, voice from backend LLM</title><rect x="411.6" y="390" width="83.9" height="10" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>TLA / R4G1 teacher tables: partial, 77,342 tok/s at 31.7% agreement</title><rect x="434.4" y="185" width="96.7" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <g><title>R4-softmax teacher #1017: partial, only readable prose; parked</title><rect x="531.1" y="210" width="8.9" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <g><title>Native T9/T11: falsified, transfer FAIL 2,016/2,304</title><rect x="552.7" y="258.5" width="53.4" height="6" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>D8 ladder / geometric stack + icosian QAT: partial, 1.998 vs 2.011 nats; geometry 0.05% of ops</title><rect x="622.8" y="235" width="56.8" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <g><title>D11 integer serving engine: passed own bar, bit-exact integer serving (live)</title><rect x="632.9" y="285" width="300.8" height="10" rx="2" style="fill:var(--c1)"/></g>
+    <g><title>Discrete K16/A8 learner: falsified, 463 vs unigram 1,226</title><rect x="683" y="258.5" width="22.4" height="6" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>M1 19-table trunk (UORLUT01): passed own bar, 7,002 vs T2 6,300</title><rect x="707.4" y="258.5" width="35.7" height="6" rx="2" style="fill:var(--c1)"/></g>
+    <g><title>One-model FBS trunk: falsified, 0/256 complete replies</title><rect x="733.1" y="235" width="73.5" height="10" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>lexlean-r4 models (parallel): partial, Lean kernel off the gate from 3 Nov</title><rect x="713" y="265.5" width="158.1" height="6" rx="2" style="fill:var(--c2)" opacity="0.5"/></g>
+    <g><title>M2 readers A/C: falsified, dropped by D92</title><rect x="816.6" y="210" width="41.9" height="10" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>Count model / context rows: partial, reference bar V4 could not beat (1.66x)</title><rect x="799.9" y="185" width="96.2" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <g><title>Matched stack vs transformer: partial, 0.292 bits behind after objective fix</title><rect x="820" y="235" width="20" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <g><title>Butterfly V4 (UORBFY04): falsified, 0/256 told facts</title><rect x="796.6" y="310" width="105.8" height="10" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>D97 MatMul-free LM: falsified, chat 0/8 (TinyStories coherent)</title><rect x="900.4" y="340.5" width="4" height="6" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>Hopf-MoE 403M: stopped, reference trained on prompts only (B1)</title><rect x="889.9" y="333.5" width="17.8" height="6" rx="2" style="fill:var(--panel);stroke:currentColor;stroke-width:1"/></g>
+    <g><title>Qwen3.6-35B ternary conversion: falsified, G0 0.517 vs bar 0.05</title><rect x="906.7" y="340.5" width="4" height="6" rx="2" style="fill:var(--muted)"/></g>
+    <g><title>Gemma-4 E4B QAT: partial, 6/8 probes; on HF</title><rect x="909.7" y="333.5" width="17.8" height="6" rx="2" style="fill:var(--c2)"/></g>
+    <g><title>R4 native UORL v2-v8: running, v12 2.412 vs 2.769 BPB; Rung 3 not passed</title><rect x="927.5" y="360" width="6.2" height="10" rx="2" style="fill:var(--accent)"/></g>
+    <circle cx="933.7" cy="365" r="6.5" style="fill:none;stroke:var(--accent);stroke-width:1.5"/>
+    <text x="430.4" y="194" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">TLA tables</text>
+    <text x="499.5" y="399" font-size="12" font-family="inherit" fill="currentColor">prime-router engine</text>
+    <text x="628.9" y="294" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">D11 serving</text>
+    <text x="725.2" y="255.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">M1</text>
+    <text x="769.9" y="232" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">one model</text>
+    <text x="792.6" y="319" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Butterfly V4</text>
+    <line x1="150" y1="617" x2="300" y2="617" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="306" y1="617" x2="540" y2="617" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="546" y1="617" x2="840" y2="617" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="846" y1="617" x2="940" y2="617" style="stroke:currentColor;stroke-width:1"/>
+    <polyline points="300,617 302,613 304,621 306,617" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <polyline points="540,617 542,613 544,621 546,617" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <polyline points="840,617 842,613 844,621 846,617" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <line x1="158.4" y1="617" x2="158.4" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="158.4" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2024</text>
+    <line x1="224" y1="617" x2="224" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="224" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2025</text>
+    <line x1="289.4" y1="617" x2="289.4" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="292.4" y="634" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">2026</text>
+    <line x1="300" y1="617" x2="300" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="302" y="634" font-size="12" font-family="inherit" fill="currentColor">Mar</text>
+    <line x1="345.4" y1="617" x2="345.4" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="345.4" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Apr</text>
+    <line x1="383.6" y1="617" x2="383.6" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="383.6" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">May</text>
+    <line x1="423" y1="617" x2="423" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="423" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jun</text>
+    <line x1="461.2" y1="617" x2="461.2" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="461.2" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jul</text>
+    <line x1="500.6" y1="617" x2="500.6" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="500.6" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Aug</text>
+    <line x1="540" y1="617" x2="540" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="540" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Sep</text>
+    <line x1="646.2" y1="617" x2="646.2" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="646.2" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Oct</text>
+    <line x1="749.8" y1="617" x2="749.8" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="749.8" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Nov</text>
+    <line x1="864.8" y1="617" x2="864.8" y2="622" style="stroke:currentColor;stroke-width:1"/>
+    <text x="864.8" y="634" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Dec</text>
+    <text x="303" y="650" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">scale changes</text>
+  </svg>
+  <figcaption><b>Figure O 01.</b> The programme's eighteen eras (E0–E17) from Golden Harmonics (Nov 2023) to the native R4 line (Dec 2026), with dated events by lane, model-line spans coloured by outcome (teal passed its own bar, sea glass partial, grey falsified, outlined stopped or untested, vermilion still running), and decision ticks. The time axis is broken: 2023–Feb 2026 is compressed, and the final fortnight is expanded. Sources: stage2/timeline.csv (145 events), site/data/origins-eras.csv and origins-lines.csv (verified logs except PA-D8, a doc claim).</figcaption>
+</figure>
+
+<h2 id="part-i.-before-the-router-december-2023-february-2026">Part I. Before the router (December 2023 – February 2026)</h2>
+<h3 id="e0-golden-harmonics-nov-2023-jan-2024">E0 Golden Harmonics (Nov 2023 → Jan 2024)</h3>
+<ul>
+<li><strong>Goal.</strong> A physics picture, not a data structure. In "Golden Harmonics", each degree <span class="math inline">l = 0,\dots,5</span> of the spherical harmonics <span class="math inline">Y_l^m</span> marks a symmetry-breaking epoch of an <span class="math inline">\mathfrak{so}(10)</span> model, and the golden ratio <span class="math inline">\varphi</span> sets the schedule [<a class="cite" href="#timeline-01">timeline #1</a>, #3; <a class="cite" href="#L-GEOMETRY-13">L-GEOMETRY-13</a>].</li>
+<li><strong>Mechanisms.</strong> Visualisation only. On 27 December 2023 Casey asked how to show "the evolution of spherical harmonics from l=0 to l=10" in Python, Wolfram and Desmos, and five more visualisation chats followed [<a class="cite" href="#timeline-02">timeline #2</a>; s2-origin §4].</li>
+<li><strong>Results.</strong> No testable model [<a class="cite" href="#L-MODELS-01">L-MODELS-01</a>]. What lasts is a fixed intuition: <em>structure appears at discrete phase shifts where a Lie group grows</em>. Every later stage carries it, from "weights that fold into Lie groups" (3 Mar 2026) to R4's <span class="math inline">L = 4</span> spherical-harmonic memory (12 Dec 2026) [s2-origin §5; <a class="cite" href="#L-READ-23">L-READ-23</a>].</li>
+<li><strong>Why it ended.</strong> Nine days after the so(10) chat, the primes replaced cosmology as the object of study [<a class="cite" href="#timeline-04">timeline #4</a>].</li>
+</ul>
+<h3 id="e1-primes-as-angular-elements-zeta-zeros-as-referee-jan-2024-jan-2026">E1 Primes as angular elements; zeta zeros as referee (Jan 2024 → Jan 2026)</h3>
+<ul>
+<li><strong>Goal.</strong> Find geometric or harmonic structure in the primes. On 13 January 2024 Casey proposed treating primes as "dimensional/angular elements" described by spherical harmonics, and noted that divisor counts peak next to primes [<a class="cite" href="#timeline-04">timeline #4</a>].</li>
+<li><strong>Mechanisms.</strong> A two-year empirical search with ChatGPT as calculator and co-author:
+<ul>
+<li>3-D complex-polar "pulsar maps", the ancestor of the M-CPPV spiral (<span class="math inline">r = 1/\text{gap}</span>, <span class="math inline">\theta = 2\pi p/\varphi</span>) (Mar 2024);</li>
+<li>"Prime Patterns in 4D" (May 2024);</li>
+<li>SUSY / so(10) spin models (Jul 2024);</li>
+<li>the 6k±1 "Casey sieve" (Aug 2024), later the ancestor of Hex-Hive addressing;</li>
+<li>a twin-prime proof sprint (Dec 2024);</li>
+<li>the "Structured Rattling" paper on modular resonance (Jul 2025) [<a class="cite" href="#timeline-05">timeline #5</a>–#10; <a class="cite" href="#L-MODELS-01">L-MODELS-01</a>; <a class="cite" href="#L-PROCESS-29">L-PROCESS-29</a>].</li>
+</ul></li>
+<li><strong>Zeta zeros as yardstick.</strong> From July 2024 ("compare wavefunction peaks with zeta zeros") a prime model counted as good if it reproduced the Riemann zeros, and the Riemann Hypothesis became the stated prize [<a class="cite" href="#timeline-07">timeline #7</a>].</li>
+<li><strong>Results.</strong> Stage 1 reads most of the visual structure as artefacts of the plotting rule. The golden spiral, for example, is the irrational-rotation artefact of <span class="math inline">\theta = 2\pi p/\varphi</span> (INF; [s2-origin §6]). Casey caught errors himself: "you missed sieving 91" (Dec 2024). In July 2025 he rejected a zeta match as "a red herring" [<a class="cite" href="#timeline-09">timeline #9</a>, #11].</li>
+<li><strong>Why it ended.</strong> On 26 November 2025 he asked for the first time whether the work "would be of value to AI researchers" [<a class="cite" href="#timeline-12">timeline #12</a>]. On 30 January 2026 he restarted the prime research with the AI as executor rather than co-author [<a class="cite" href="#timeline-14">timeline #14</a>].</li>
+</ul>
+<h3 id="e2-the-ψ-programme-its-nulls-and-r4-ℝ⁴-ℂ²-jan-feb-2026">E2 The ψ programme, its nulls, and "R4" = ℝ⁴ ≅ ℂ² (Jan → Feb 2026)</h3>
+<ul>
+<li><strong>Goal.</strong> Test rigorously whether the phase of <span class="math inline">\psi(x) - x</span> predicts primes, and formalise a bridge to RH in Lean.</li>
+<li><strong>Mechanisms.</strong> A leader/worker protocol of roughly 90 chats in four days [<a class="cite" href="#L-PROCESS-29">L-PROCESS-29</a>]:
+<ul>
+<li>a ψ pipeline locked by SHA1 fingerprints;</li>
+<li>Hilbert-transform phase features of <span class="math inline">\psi(x)-x</span>;</li>
+<li>"phase transport" against an AR(40) baseline;</li>
+<li>a Lean RH chain with obligations O1–O5 [<a class="cite" href="#timeline-18">timeline #18</a>–#21; <a class="cite" href="#L-MODELS-01">L-MODELS-01</a>].</li>
+</ul></li>
+<li><strong>The first "R4".</strong> On 7 February 2026, working in a mod-30030 character embedding, Casey said "consider all the way up to R^4". He asked for the tangent "flips" to be done "in 4d polar space" [<a class="cite" href="#timeline-15">timeline #15</a>]. On 16 February <code>conjecture_r4_candidate</code> embedded <span class="math inline">n \mapsto n^{\rho}</span> in <span class="math inline">\mathbb{C}^2 \cong \mathbb{R}^4</span> and tracked the precession and nutation of a "spinning top", a metaphor from an 11 January gyroscope chat [<a class="cite" href="#timeline-13">timeline #13</a>, #16; <a class="cite" href="#L-ROUTING-34">L-ROUTING-34</a>]. The same day, independently, Alex Flom made his first commit to UOR-Foundation/uor-framework [<a class="cite" href="#timeline-17">timeline #17</a>].</li>
+<li><strong>Results.</strong> Nulls throughout:
+<ul>
+<li>zeta-peak gammas were no better than random <span class="math inline">\gamma</span> (<span class="math inline">p \approx 0.62</span>);</li>
+<li>phase transport added <span class="math inline">\Delta\text{AUC} = +0.0012</span> over AR(40), not significant, recorded as "phase information marginal";</li>
+<li>numerology was banned [<a class="cite" href="#timeline-19">timeline #19</a>, #20];</li>
+<li>the Lean chain was audited as "not 100 % closed": a non-circular K1 provider was missing [<a class="cite" href="#timeline-21">timeline #21</a>].</li>
+</ul></li>
+<li><strong>Why it ended.</strong> The nulls closed the prime-prediction thread. On 21 March Casey stated the lesson himself: every prime below <span class="math inline">\sqrt{n}</span> must be considered, "There is no cheat. Divisor landscape is wheel effects too" [timeline E2 row; s2-origin §4]. The ℝ⁴ idea moved on to routing.</li>
+</ul>
+<figure id="fig-origins-03">
+  <svg viewBox="0 0 960 540" role="img" aria-label="Idea genealogy from spherical harmonics in 2023 to the R4 native line in 2026; Hopf, SH memory and integer serving survive, while zeta, ψ and prime transport were dropped." font-family="inherit">
+    <defs><marker id="origins-03-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" style="fill:currentColor"/></marker><marker id="origins-03-arrowa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" style="fill:var(--accent)"/></marker></defs>
+    <text x="70" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">2023</text>
+    <text x="200" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">2024–25</text>
+    <text x="330" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Feb 2026</text>
+    <text x="460" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Mar 2026</text>
+    <text x="590" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Apr–May 2026</text>
+    <text x="720" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Jun–Sep 2026</text>
+    <text x="870" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Dec 2026</text>
+    <path d="M70,130 L70,188" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M131,200 L141,165" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M200,190 L200,248" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M150,190 C118,250 118,330 150,368" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M260,270 L269,270" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M278,250 L278,172" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M390,258 C399,232 396,195 406,172" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M390,150 L399,150" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M505,170 L505,228" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M460,292 L460,328" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M260,395 L528,395" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M520,360 L531,383" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M640,370 L640,282" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M640,100 L640,238" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M650,472 C656,440 655,380 664,352" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M650,270 C662,280 652,322 659,330" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M720,370 L720,408" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M780,430 C806,400 806,250 782,224" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M780,226 C795,226 795,247 808,247" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-03-arrowa)"/>
+    <path d="M520,236 C560,196 640,186 720,188 S800,212 808,236" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-03-arrowa)"/>
+    <path d="M70,70 C250,8 900,8 905,228" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-03-arrowa)"/>
+    <rect x="-11.9" y="141" width="77.9" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="64" y="152" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">gives the</text>
+    <text x="64" y="165" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">picture for</text>
+    <rect x="68.8" y="161" width="64.5" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="101" y="172" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">lends its</text>
+    <text x="101" y="185" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">lens to</text>
+    <rect x="140.9" y="213" width="118.2" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="200" y="224" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">is judged against</text>
+    <rect x="32.3" y="289" width="91.4" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="78" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">is counted by</text>
+    <rect x="185.7" y="313" width="158.6" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="265" y="324" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">is tested rigorously in</text>
+    <rect x="282" y="201" width="77.9" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="284" y="212" font-size="12" font-family="inherit" fill="currentColor">embeds n in</text>
+    <rect x="275.5" y="227" width="125" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="338" y="238" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">null pushes toward</text>
+    <rect x="319.1" y="111" width="151.8" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="395" y="122" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">names the 4-D space of</text>
+    <rect x="414.3" y="195" width="91.4" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="460" y="206" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">picks a</text>
+    <text x="460" y="219" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">coordinate in</text>
+    <rect x="357.9" y="303" width="98.1" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="454" y="314" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">is measured in</text>
+    <rect x="369.5" y="388" width="51" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="395" y="399" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">becomes</text>
+    <rect x="527.5" y="341" width="125" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="590" y="352" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">null hands over to</text>
+    <rect x="546.6" y="307" width="91.4" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="636" y="318" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">survives as</text>
+    <text x="636" y="331" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">identities in</text>
+    <rect x="611.1" y="129" width="57.8" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="640" y="140" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">reframes</text>
+    <rect x="612.4" y="433" width="37.6" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="648" y="444" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">hosts</text>
+    <rect x="670.3" y="279" width="91.4" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="716" y="290" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">is rebased as</text>
+    <rect x="724" y="382" width="44.3" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="726" y="393" font-size="12" font-family="inherit" fill="currentColor">adopts</text>
+    <rect x="776.5" y="327" width="51" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="802" y="338" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">defines</text>
+    <rect x="807" y="193" width="77.9" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="846" y="204" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">serves as</text>
+    <text x="846" y="217" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">.uor-lut in</text>
+    <rect x="647.4" y="159" width="145.1" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="720" y="170" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">returns as S³ rotor +</text>
+    <text x="720" y="183" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf projection in</text>
+    <rect x="685.4" y="43" width="239.2" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="805" y="54" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">returns as L = 4 SH memory (12 Dec)</text>
+    <rect x="10" y="70" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="70" y="87.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">spherical</text>
+    <text x="70" y="100.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">harmonics</text>
+    <text x="70" y="124" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">27 Dec 2023</text>
+    <rect x="10" y="190" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="70" y="214" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Golden Harmonics</text>
+    <text x="70" y="244" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">4 Jan 2024</text>
+    <rect x="140" y="130" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="200" y="154" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">primes as angles</text>
+    <text x="200" y="184" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">13 Jan 2024</text>
+    <rect x="140" y="250" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="200" y="267.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">zeta zeros</text>
+    <text x="200" y="280.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">as referee</text>
+    <text x="200" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10 Jul 2024</text>
+    <rect x="140" y="370" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="200" y="394" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">6k±1 sieve</text>
+    <text x="200" y="424" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">28 Aug 2024</text>
+    <rect x="270" y="130" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="330" y="154" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">R4 = ℝ⁴ ≅ ℂ²</text>
+    <text x="330" y="184" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16 Feb 2026</text>
+    <rect x="270" y="250" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="330" y="267.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">ψ phase</text>
+    <text x="330" y="280.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">programme</text>
+    <text x="330" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">22 Feb 2026</text>
+    <rect x="400" y="130" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="460" y="147.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">geometric</text>
+    <text x="460" y="160.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">router idea</text>
+    <text x="460" y="184" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">3 Mar 2026</text>
+    <rect x="400" y="230" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="460" y="247.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf base</text>
+    <text x="460" y="260.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+ fibre α</text>
+    <text x="460" y="284" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10 Mar 2026</text>
+    <rect x="400" y="330" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="460" y="347.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">AMR: K^0.572;</text>
+    <text x="460" y="360.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Hopf = permuted</text>
+    <text x="460" y="384" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">26 Mar 2026</text>
+    <rect x="530" y="60" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="590" y="77.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">“Riemannian”</text>
+    <text x="590" y="90.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">reading</text>
+    <text x="590" y="114" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10 Apr 2026</text>
+    <rect x="530" y="240" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="590" y="264" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">prime router</text>
+    <text x="590" y="294" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">23 May 2026</text>
+    <rect x="530" y="370" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="590" y="394" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">prime transport</text>
+    <text x="590" y="424" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">9 Apr 2026</text>
+    <rect x="530" y="460" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+    <text x="590" y="484" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">UOR framework</text>
+    <text x="590" y="514" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">15 May 2026</text>
+    <rect x="660" y="200" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+    <text x="720" y="217.5" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">integer serving</text>
+    <text x="720" y="230.5" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">+ QAT</text>
+    <text x="720" y="254" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">27 Sep 2026</text>
+    <rect x="660" y="310" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="720" y="334" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-r4</text>
+    <text x="720" y="364" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10 Jun 2026</text>
+    <rect x="660" y="410" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="720" y="427.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">no-attention</text>
+    <text x="720" y="440.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">goal, bans</text>
+    <text x="720" y="464" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">19 Jul 2026</text>
+    <rect x="810" y="230" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--accent);stroke-width:2"/>
+    <text x="870" y="254" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">R4 native line</text>
+    <text x="870" y="284" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">11 Dec 2026</text>
+    <rect x="20" y="505" width="24" height="14" rx="3" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+    <text x="50" y="516" font-size="12" font-family="inherit" fill="currentColor">kept</text>
+    <rect x="96.9" y="505" width="24" height="14" rx="3" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="126.9" y="516" font-size="12" font-family="inherit" fill="currentColor">transformed</text>
+    <rect x="220.8" y="505" width="24" height="14" rx="3" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="250.8" y="516" font-size="12" font-family="inherit" fill="currentColor">dropped</text>
+  </svg>
+  <figcaption><b>Figure O 03.</b> Genealogy of the programme's ideas (solid teal outline kept, thin teal transformed, dashed grey dropped; arrows labelled with how one idea led to the next). Spherical harmonics (Dec 2023) lent their lens to primes (Jan 2024), which were judged against zeta zeros until the February 2026 nulls. ℝ⁴ ≅ ℂ² and the 3 March router idea led to Hopf routing (10 Mar), then prime identities and UOR. Three threads reach the R4 native line (vermilion): the S³ rotor with Hopf projection, the SH memory and integer serving. Sources: stage2/timeline.md events #2–#143; L-READ-23, L-GEOMETRY-08 (verified logs; the PA-D8 date is a doc claim).</figcaption>
+</figure>
+
+<h2 id="part-ii.-the-router-march-june-2026">Part II. The router (March – June 2026)</h2>
+<h3 id="e3-angular-hopf-routing-and-the-k0.572-law-mar-2026">E3 Angular / Hopf routing and the <span class="math inline">K^{0.572}</span> law (Mar 2026)</h3>
+<ul>
+<li><strong>Goal.</strong> A geometric router for LLMs: "geometry as architecture routing structure itself".</li>
+<li><strong>The idea's birth.</strong> It came in one ChatGPT session on 3 March 2026 that began as a history of AI [<a class="cite" href="#timeline-22">timeline #22</a>]. In under 24 hours it moved through:
+<ul>
+<li>"a weighted 4d matrix … reduced or increased in attention like a fractal";</li>
+<li>spherical harmonics and so(10) "weights that fold into Lie groups";</li>
+<li>"E8 as quantization";</li>
+<li>"geometry as architecture routing structure itself".</li>
+</ul>
+On 4 March Casey chose "the hyperbolic route" and ran <code>hyperbolic_router_so8.py</code> on his MacBook. The AI-Research repository began on 5–6 March, with ChatGPT as advisor and Claude Opus 4.6 in the IDE as executor [<a class="cite" href="#timeline-23">timeline #23</a>–#25].</li>
+<li><strong>Mechanisms.</strong>
+<ul>
+<li>A hyperbolic <span class="math inline">B^4</span> shell/sector router [<a class="cite" href="#L-ROUTING-01">L-ROUTING-01</a>].</li>
+<li><strong>Hopf</strong> (10 Mar, RR-060/062): the base point <span class="math inline">(\eta,\delta)</span> of the Hopf map <span class="math inline">S^3 \to S^2</span> gives a coarse sector, and the fibre phase <span class="math inline">\alpha</span> gives a cheap intra-sector coordinate [<a class="cite" href="#timeline-26">timeline #26</a>; <a class="cite" href="#L-ROUTING-02">L-ROUTING-02</a>; <a class="cite" href="#L-GEOMETRY-01">L-GEOMETRY-01</a>].</li>
+<li>Shells were declared a dead end (13 Mar) and the "Levi-Civita" correction term was demoted [<a class="cite" href="#L-ROUTING-05">L-ROUTING-05</a>; <a class="cite" href="#L-GEOMETRY-02">L-GEOMETRY-02</a>].</li>
+<li>The kill ladder (increments with stated kill conditions) became doctrine [<a class="cite" href="#L-PROCESS-01">L-PROCESS-01</a>].</li>
+</ul></li>
+<li><strong>Results.</strong>
+<ul>
+<li><strong>The occupancy law.</strong> Effective buckets <span class="math inline">= \exp H(p)</span> over <span class="math inline">K</span> sectors fit <span class="math inline">2.957\,K^{0.572}</span> (<span class="math inline">R^2 = 0.963</span>, <span class="math inline">K = 25</span>–<span class="math inline">400</span>) on the original dimensions, against <span class="math inline">1.664\,K^{0.814}</span> for the column-permuted control. It was frozen on 14 March [<a class="cite" href="#timeline-28">timeline #28</a>; <a class="cite" href="#L-ROUTING-04">L-ROUTING-04</a>]. This is a property of the inputs' correlations, not a compute cost. A re-check over <span class="math inline">K</span> up to 5,000 gives exponent 0.657 [<a class="cite" href="#L-ROUTING-04">L-ROUTING-04</a> re-check].</li>
+<li><strong>The decisive language-model test</strong> (INC-0171, 26 Mar, two seeds on PTB). The fixed Hopf MoE gate reached 164.54 perplexity and a randomly permuted fixed gate 164.41, against 152.26 for the baseline [<a class="cite" href="#L-ROUTING-08">L-ROUTING-08</a>]. The "learned" baseline gate was never trained, so the result supports only the narrowed claim: Hopf routing is no better than a random permutation [contradiction <a class="cite" href="#C-01">C-01</a>].</li>
+</ul></li>
+<li><strong>Why it ended.</strong> The experiments were declared complete for publication on 26 March, and the Angular Manifold Routing preprint followed on 27 March (Zenodo 10.5281/zenodo.19243034) [<a class="cite" href="#timeline-29">timeline #29</a>, #30]. The null pushed the search toward prime structure.</li>
+</ul>
+<p>On 31 March Casey described feeling shut out of recognition for the work and considered stopping. He continued [<a class="cite" href="#timeline-31">timeline #31</a>].</p>
+<h3 id="e4-prime-transport-the-riemannian-reading-and-the-preprints-apr-may-2026">E4 Prime transport, the "Riemannian" reading, and the preprints (Apr → May 2026)</h3>
+<ul>
+<li><strong>Goal.</strong> Route by prime-wheel structure instead of angles.</li>
+<li><strong>Mechanisms.</strong> 6k±1 orbits, a CRT fibre phase, a <code>base_gap</code> router with fallback [<a class="cite" href="#L-ROUTING-10">L-ROUTING-10</a>; <a class="cite" href="#L-ROUTING-11">L-ROUTING-11</a>].</li>
+<li><strong>Results.</strong> On 5 April prime transport beat angular Hopf on its own traces and Hopf was demoted to a baseline. On 9 April a carrier-versus-computation probe reclassified it as a "TRIVIAL CARRIER": it carries the answer, it does not compute it [<a class="cite" href="#timeline-32">timeline #32</a>, #33; <a class="cite" href="#L-ROUTING-10">L-ROUTING-10</a>].</li>
+<li><strong>The "Riemannian" reading.</strong> On 10 April Casey wrote that LLMs use "euclidean matrix multiplication linear lattices. What if we promoted them to riemannian through the 2i complex plane? That's the idea my router is based on" [<a class="cite" href="#timeline-34">timeline #34</a>]. It is a retrospective interpretation attached to a name that came from <span class="math inline">\mathbb{R}^4 \cong \mathbb{C}^2</span>. No code ever implemented a Riemannian transport [<a class="cite" href="#L-ROUTING-34">L-ROUTING-34</a>].</li>
+<li><strong>Preprints.</strong> Four speculative Zenodo papers followed: Universal Closure Regimes v2 (1 May), MRS Mersenne (3 May), Canonical Explorations (6 May) and Topological Phase Transport (9 May) [<a class="cite" href="#timeline-35">timeline #35</a>, #36].</li>
+<li><strong>Why it ended.</strong> Static Hopf gating was formally abandoned for "R⁴ tangent-space" transport. The source dates this only to May (PA-D8) [<a class="cite" href="#timeline-38">timeline #38</a>], although the substance dates from 26 March–5 April [contradiction <a class="cite" href="#T-13">T-13</a>]. The work turned to productisation.</li>
+</ul>
+<h3 id="e5-the-prime-router-uor-and-alex-floms-group-may-jun-2026">E5 The prime router; UOR and Alex Flom's group (May → Jun 2026)</h3>
+<ul>
+<li><strong>Goal.</strong> A product demo: "R4 Prime Router — Evolving Hypersphere Brain World Model" (prime-router README, 23 May) [<a class="cite" href="#timeline-39">timeline #39</a>].</li>
+<li><strong>Mechanisms.</strong>
+<ul>
+<li>Prime-indexed zeta-oscillator word vectors <span class="math inline">v_k = \sin(\gamma_k \ln p)</span> [<a class="cite" href="#L-ROUTING-12">L-ROUTING-12</a>];</li>
+<li>product-of-primes retrieval keys [<a class="cite" href="#L-ROUTING-13">L-ROUTING-13</a>];</li>
+<li>an <span class="math inline">S^3</span> session state with window ("expert") routing [<a class="cite" href="#L-ROUTING-14">L-ROUTING-14</a>];</li>
+<li>an Ollama/Gemma voice;</li>
+<li>6k±1 Hex-Hive addressing with a "collision-avoidance theorem" (Zenodo, 24 May) [<a class="cite" href="#L-ROUTING-15">L-ROUTING-15</a>].</li>
+</ul></li>
+<li><strong>Results.</strong> The language came from the backend LLM. uor-r4's claim register later graded the geometric-context claim "some-true" (28 Jul) [<a class="cite" href="#timeline-50">timeline #50</a>; <a class="cite" href="#L-MODELS-03">L-MODELS-03</a>]. The "zero-weight" description was wrong: the engine used GloVe dimensions and trigram transitions [contradiction <a class="cite" href="#C-09">C-09</a>]. The lasting contribution is the role later written down in uor-r4: primes are exact <em>identities</em>, not carriers of meaning. On 5 September a direction review put it as "exact addressing, not semantic distance" [<a class="cite" href="#timeline-61">timeline #61</a>].</li>
+<li><strong>UOR enters.</strong> No UOR or Flom mention appears in the sampled chats up to 2 May [s2-origin §5]. Then, in quick succession:
+<ul>
+<li>Casey's calendar shows him organising the "UOR Biweekly Community Call" from 15 May [<a class="cite" href="#timeline-37">timeline #37</a>];</li>
+<li>Maura Clark's first uor-addr commit is dated 12 May [s2-origin §4];</li>
+<li>Alex Flom's PR #1 to prime-router (V&amp;V tests and CI) landed on 23 May, the first Flom/UOR touch in git [<a class="cite" href="#timeline-39">timeline #39</a>];</li>
+<li>Flom's F1 repository ("𝔽₁-square RH research base", 6 Jun) made the shared ground explicit: the Riemann Hypothesis [<a class="cite" href="#timeline-41">timeline #41</a>; <a class="cite" href="#L-ECOSYSTEM-18">L-ECOSYSTEM-18</a>].</li>
+</ul></li>
+<li><strong>Why it ended.</strong> On 9–10 June uor-r4 was created: "Integrate official uor-addr", "integrate R4 prime router dual-engine chat", "Rebase project under official UOR framework and Prism model standards" [<a class="cite" href="#timeline-42">timeline #42</a>, #43].</li>
+</ul>
+<p>The word "R4" itself changed meaning several times along the way (Figure O 06). As a later audit found, the router code meanwhile used an unstructured <code>R4Vector</code>, while the structured quaternion module with a Spin(4) action sat unused [<a class="cite" href="#timeline-51">timeline #51</a>].</p>
+<figure id="fig-origins-06">
+  <svg viewBox="0 0 960 360" role="img" aria-label="Timeline of the word R4 in 2026: mathematics in February, interpretations in April and May, names from May; a July audit found them unconnected in code." font-family="inherit">
+    <line x1="60" y1="180" x2="900" y2="180" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="60" y1="176" x2="60" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="60" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Feb</text>
+    <line x1="134.7" y1="176" x2="134.7" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="134.7" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Mar</text>
+    <line x1="217.3" y1="176" x2="217.3" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="217.3" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Apr</text>
+    <line x1="297.3" y1="176" x2="297.3" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="297.3" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">May</text>
+    <line x1="380" y1="176" x2="380" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="380" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jun</text>
+    <line x1="460" y1="176" x2="460" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="460" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jul</text>
+    <line x1="542.7" y1="176" x2="542.7" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="542.7" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Aug</text>
+    <line x1="625.3" y1="176" x2="625.3" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="625.3" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Sep</text>
+    <line x1="705.3" y1="176" x2="705.3" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="705.3" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Oct</text>
+    <line x1="788" y1="176" x2="788" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="788" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Nov</text>
+    <line x1="868" y1="176" x2="868" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="868" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Dec</text>
+    <text x="54" y="184" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2026</text>
+    <line x1="76" y1="174" x2="76" y2="108" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="1" y="60" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="1" y="60" width="4" height="48" style="fill:var(--c1)"/>
+    <text x="13" y="75" font-size="12" font-family="inherit" style="fill:var(--muted)">7 Feb</text>
+    <text x="13" y="89" font-size="12" font-family="inherit" fill="currentColor">ℝ⁴: ‘all the way</text>
+    <text x="13" y="102" font-size="12" font-family="inherit" fill="currentColor">up to R^4’</text>
+    <line x1="100" y1="186" x2="100" y2="230" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="25" y="230" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="25" y="230" width="4" height="48" style="fill:var(--c1)"/>
+    <text x="37" y="245" font-size="12" font-family="inherit" style="fill:var(--muted)">16 Feb</text>
+    <text x="37" y="263" font-size="12" font-family="inherit" fill="currentColor">ℂ² ≅ ℝ⁴ spinning top</text>
+    <line x1="241.3" y1="174" x2="241.3" y2="108" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="166.3" y="60" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="166.3" y="60" width="4" height="48" style="fill:var(--c3)"/>
+    <text x="178.3" y="75" font-size="12" font-family="inherit" style="fill:var(--muted)">10 Apr</text>
+    <text x="178.3" y="93" font-size="12" font-family="inherit" fill="currentColor">‘Riemannian’ via 2i</text>
+    <line x1="348" y1="186" x2="348" y2="230" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="273" y="230" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="273" y="230" width="4" height="48" style="fill:var(--c3)"/>
+    <text x="285" y="245" font-size="12" font-family="inherit" style="fill:var(--muted)">20 May</text>
+    <text x="285" y="259" font-size="12" font-family="inherit" fill="currentColor">R⁴ tangent-space</text>
+    <text x="285" y="272" font-size="12" font-family="inherit" fill="currentColor">router (month only)</text>
+    <line x1="356" y1="174" x2="388" y2="108" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="380" y="60" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="380" y="60" width="4" height="48" style="fill:var(--c2)"/>
+    <text x="392" y="75" font-size="12" font-family="inherit" style="fill:var(--muted)">23 May</text>
+    <text x="392" y="89" font-size="12" font-family="inherit" fill="currentColor">product:</text>
+    <text x="392" y="102" font-size="12" font-family="inherit" fill="currentColor">R4 Prime Router</text>
+    <line x1="401.3" y1="186" x2="438" y2="230" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="430" y="230" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="430" y="230" width="4" height="48" style="fill:var(--c2)"/>
+    <text x="442" y="245" font-size="12" font-family="inherit" style="fill:var(--muted)">9 Jun</text>
+    <text x="442" y="263" font-size="12" font-family="inherit" fill="currentColor">repo: uor-r4</text>
+    <line x1="540" y1="174" x2="553" y2="108" style="stroke:var(--accent);stroke-width:1"/>
+    <rect x="545" y="60" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--accent);stroke-width:2"/>
+    <rect x="545" y="60" width="4" height="48" style="fill:var(--accent)"/>
+    <text x="557" y="75" font-size="12" font-family="inherit" style="fill:var(--muted)">31 Jul</text>
+    <text x="557" y="89" font-size="12" font-family="inherit" fill="currentColor">audit: R4Vector ≠</text>
+    <text x="557" y="102" font-size="12" font-family="inherit" fill="currentColor">Spin(4) module</text>
+    <line x1="886.7" y1="186" x2="886.7" y2="230" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="750" y="230" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="750" y="230" width="4" height="48" style="fill:var(--c2)"/>
+    <text x="762" y="245" font-size="12" font-family="inherit" style="fill:var(--muted)">8 Dec</text>
+    <text x="762" y="263" font-size="12" font-family="inherit" fill="currentColor">repo: Casey-allard/R4</text>
+    <circle cx="76" cy="180" r="6" style="fill:var(--c1)"/>
+    <circle cx="100" cy="180" r="6" style="fill:var(--c1)"/>
+    <circle cx="241.3" cy="180" r="6" style="fill:var(--c3)"/>
+    <circle cx="348" cy="180" r="6" style="fill:var(--c3)"/>
+    <circle cx="356" cy="180" r="6" style="fill:var(--c2)"/>
+    <circle cx="401.3" cy="180" r="6" style="fill:var(--c2)"/>
+    <circle cx="540" cy="180" r="6" style="fill:var(--accent)"/>
+    <circle cx="886.7" cy="180" r="6" style="fill:var(--c2)"/>
+    <rect x="700" y="60" width="200" height="80" rx="4" style="fill:none;stroke:var(--line);stroke-width:1;stroke-dasharray:4 3"/>
+    <text x="710" y="78" font-size="12" font-family="inherit" fill="currentColor">In the UOR ecosystem:</text>
+    <text x="710" y="92" font-size="12" font-family="inherit" fill="currentColor">‘Prism R4’ route policy</text>
+    <text x="710" y="106" font-size="12" font-family="inherit" fill="currentColor">chooses which engine and</text>
+    <text x="710" y="120" font-size="12" font-family="inherit" fill="currentColor">weights answer</text>
+    <text x="710" y="134" font-size="12" font-family="inherit" style="fill:var(--muted)">[L-ROUTING-33]</text>
+    <circle cx="66" cy="330" r="6" style="fill:var(--c1)"/>
+    <text x="76" y="334" font-size="12" font-family="inherit" fill="currentColor">mathematics</text>
+    <circle cx="179.9" cy="330" r="6" style="fill:var(--c3)"/>
+    <text x="189.9" y="334" font-size="12" font-family="inherit" fill="currentColor">interpretation</text>
+    <circle cx="314" cy="330" r="6" style="fill:var(--c2)"/>
+    <text x="324" y="334" font-size="12" font-family="inherit" fill="currentColor">name</text>
+    <circle cx="380.9" cy="330" r="6" style="fill:var(--accent)"/>
+    <text x="390.9" y="334" font-size="12" font-family="inherit" fill="currentColor">audit</text>
+  </svg>
+  <figcaption><b>Figure O 06.</b> Meanings of ‘R4’ in 2026. It began as the space ℝ⁴ ≅ ℂ² in prime work (7–16 Feb). It was reinterpreted as ‘Riemannian’ (10 Apr) and as a tangent-space router (May), then became a product and repo name. A 31 July audit (vermilion) found the router's <code>R4Vector</code> unstructured, while a Spin(4) quaternion module sat unused. Sources: stage2/timeline.md #15, #16, #34, #38 (doc claim, month only), #39, #42, #51, #137; L-ROUTING-34, L-ROUTING-33.</figcaption>
+</figure>
+
+<h2 id="part-iii.-uor-r4-june-december-2026">Part III. uor-r4 (June – December 2026)</h2>
+<p>uor-r4 is where most of the programme's effort went: 4,901 commits on UOR-Foundation/uor-r4 alone, roughly 540 Claude loop units, and agents from five vendors. Its own <code>docs/research/history.md</code> names phases A–H; Stage 2 splits the late-November–December bucket where the record shows distinct pivots [timeline §1]. Figure O 02 shows the commit rhythm. One feature is the near-silence from mid-June to mid-July: 36 commits in the week of 8 June, then nothing until the week of 13 July, then the 296-commit burst of the week of 20 July [<code>origins-commits-week.csv</code>].</p>
+<figure id="fig-origins-02">
+  <svg viewBox="0 0 960 560" role="img" aria-label="Weekly commits: lineage repos peak at 1,409 in early November; ecosystem repos peak above 3,000 in November and December." font-family="inherit">
+    <line x1="80" y1="300" x2="926" y2="300" style="stroke:var(--line);stroke-width:0"/>
+    <text x="74" y="304" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0</text>
+    <line x1="80" y1="213.3" x2="926" y2="213.3" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="217.3" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">500</text>
+    <line x1="80" y1="126.7" x2="926" y2="126.7" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="130.7" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1,000</text>
+    <line x1="80" y1="40" x2="926" y2="40" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="44" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1,500</text>
+    <line x1="80" y1="500" x2="926" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="504" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0</text>
+    <line x1="80" y1="454.3" x2="926" y2="454.3" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="458.3" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1,000</text>
+    <line x1="80" y1="408.6" x2="926" y2="408.6" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="412.6" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">2,000</text>
+    <line x1="80" y1="362.9" x2="926" y2="362.9" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="366.9" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">3,000</text>
+    <text x="22" y="170" font-size="12" font-family="inherit" fill="currentColor" text-anchor="middle" transform="rotate(-90 22 170)">commits per week</text>
+    <text x="22" y="420" font-size="12" font-family="inherit" fill="currentColor" text-anchor="middle" transform="rotate(-90 22 420)">commits per week</text>
+    <line x1="736" y1="40" x2="736" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="756.5" y1="40" x2="756.5" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="818" y1="40" x2="818" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="879.5" y1="40" x2="879.5" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <line x1="900" y1="40" x2="900" y2="500" style="stroke:var(--line);stroke-width:1"/>
+    <text x="74" y="30" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">era</text>
+    <text x="129.8" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E3</text>
+    <text x="233.8" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E4</text>
+    <text x="330.4" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E5</text>
+    <text x="484.1" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E6</text>
+    <text x="615.9" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E7</text>
+    <text x="652.5" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E8</text>
+    <text x="702.3" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E9</text>
+    <text x="746.2" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E10</text>
+    <text x="772.6" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E11</text>
+    <text x="813.6" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E12</text>
+    <text x="856.1" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E13</text>
+    <text x="883.9" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">14</text>
+    <text x="898.5" y="18" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">15</text>
+    <text x="907.3" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16</text>
+    <text x="914.6" y="18" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">17</text>
+    <text x="86" y="58" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Casey&#x27;s lineage repos</text>
+    <rect x="86" y="70" width="10" height="10" rx="2" style="fill:var(--c1)"/>
+    <text x="100" y="79" font-size="12" font-family="inherit" fill="currentColor">uor-r4</text>
+    <rect x="166" y="70" width="10" height="10" rx="2" style="fill:var(--c2)"/>
+    <text x="180" y="79" font-size="12" font-family="inherit" fill="currentColor">R4-Labs mirror + lexlean-r4</text>
+    <rect x="346" y="70" width="10" height="10" rx="2" style="fill:var(--c3)"/>
+    <text x="360" y="79" font-size="12" font-family="inherit" fill="currentColor">early lineage repos</text>
+    <rect x="486" y="70" width="10" height="10" rx="2" style="fill:var(--muted)"/>
+    <text x="500" y="79" font-size="12" font-family="inherit" fill="currentColor">side repos</text>
+    <rect x="576" y="70" width="10" height="10" rx="2" style="fill:var(--accent)"/>
+    <text x="590" y="79" font-size="12" font-family="inherit" fill="currentColor">Casey-allard/R4</text>
+    <text x="86" y="98" font-size="12" font-family="inherit" style="fill:var(--muted)">early lineage = AI-Research, angular-routing, prime-router, Prime-Analysis</text>
+    <text x="86" y="114" font-size="12" font-family="inherit" style="fill:var(--muted)">side repos = wasm-chat, SpiralCore, shannon</text>
+    <g><title>early lineage repos week of 2026-03-02: 8</title><path d="M80,300 V299.3 Q80,298.6 80.7,298.6 H96.3 Q97,298.6 97,299.3 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-03-09: 44</title><path d="M100.5,300 V294.4 Q100.5,292.4 102.5,292.4 H115.5 Q117.5,292.4 117.5,294.4 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-03-16: 10</title><path d="M121,300 V299.1 Q121,298.3 121.9,298.3 H137.1 Q138,298.3 138,299.1 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-03-23: 16</title><path d="M141.5,300 V298.6 Q141.5,297.2 142.9,297.2 H157.1 Q158.5,297.2 158.5,298.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-03-30: 10</title><path d="M162,300 V299.1 Q162,298.3 162.9,298.3 H178.1 Q179,298.3 179,299.1 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-04-06: 20</title><path d="M182.5,300 V298.3 Q182.5,296.5 184.2,296.5 H197.8 Q199.5,296.5 199.5,298.3 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-04-13: 1</title><path d="M203,300 V299.6 Q203,299.2 203.4,299.2 H219.6 Q220,299.2 220,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-04-27: 3</title><path d="M244,300 V299.6 Q244,299.2 244.4,299.2 H260.6 Q261,299.2 261,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-05-04: 2</title><path d="M264.5,300 V299.6 Q264.5,299.2 264.9,299.2 H281.1 Q281.5,299.2 281.5,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-05-18: 21</title><path d="M305.5,300 V298.2 Q305.5,296.4 307.3,296.4 H320.7 Q322.5,296.4 322.5,298.2 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-05-25: 1</title><path d="M326,300 V299.6 Q326,299.2 326.4,299.2 H342.6 Q343,299.2 343,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>uor-r4 week of 2026-06-08: 36</title><rect x="367" y="293.8" width="17" height="6.2" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-06-08: 5</title><path d="M367,291.8 V291.4 Q367,291 367.4,291 H383.6 Q384,291 384,291.4 V291.8 Z" style="fill:var(--c2)"/></g>
+    <g><title>early lineage repos week of 2026-06-29: 27</title><path d="M428.5,300 V297.3 Q428.5,295.3 430.5,295.3 H443.5 Q445.5,295.3 445.5,297.3 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>early lineage repos week of 2026-07-06: 3</title><path d="M449,300 V299.6 Q449,299.2 449.4,299.2 H465.6 Q466,299.2 466,299.6 V300 Z" style="fill:var(--c3)"/></g>
+    <g><title>uor-r4 week of 2026-07-13: 18</title><rect x="469.5" y="296.9" width="17" height="3.1" style="fill:var(--c1)"/></g>
+    <g><title>early lineage repos week of 2026-07-13: 1</title><path d="M469.5,294.9 V294.5 Q469.5,294.1 469.9,294.1 H486.1 Q486.5,294.1 486.5,294.5 V294.9 Z" style="fill:var(--c3)"/></g>
+    <g><title>uor-r4 week of 2026-07-20: 296</title><path d="M490,300 V250.7 Q490,248.7 492,248.7 H505 Q507,248.7 507,250.7 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-07-27: 77</title><path d="M510.5,300 V288.7 Q510.5,286.7 512.5,286.7 H525.5 Q527.5,286.7 527.5,288.7 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-08-03: 151</title><path d="M531,300 V275.8 Q531,273.8 533,273.8 H546 Q548,273.8 548,275.8 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-08-10: 111</title><path d="M551.5,300 V282.8 Q551.5,280.8 553.5,280.8 H566.5 Q568.5,280.8 568.5,282.8 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-08-17: 116</title><path d="M572,300 V281.9 Q572,279.9 574,279.9 H587 Q589,279.9 589,281.9 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-08-24: 51</title><rect x="592.5" y="291.2" width="17" height="8.8" style="fill:var(--c1)"/></g>
+    <g><title>side repos week of 2026-08-24: 91</title><path d="M592.5,289.2 V277.4 Q592.5,275.4 594.5,275.4 H607.5 Q609.5,275.4 609.5,277.4 V289.2 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-08-31: 98</title><rect x="613" y="283" width="17" height="17" style="fill:var(--c1)"/></g>
+    <g><title>side repos week of 2026-08-31: 168</title><path d="M613,281 V255.9 Q613,253.9 615,253.9 H628 Q630,253.9 630,255.9 V281 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-09-07: 102</title><path d="M633.5,300 V284.3 Q633.5,282.3 635.5,282.3 H648.5 Q650.5,282.3 650.5,284.3 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-09-14: 56</title><path d="M654,300 V292.3 Q654,290.3 656,290.3 H669 Q671,290.3 671,292.3 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-09-21: 105</title><path d="M674.5,300 V283.8 Q674.5,281.8 676.5,281.8 H689.5 Q691.5,281.8 691.5,283.8 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-09-28: 231</title><path d="M695,300 V262 Q695,260 697,260 H710 Q712,260 712,262 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-10-05: 468</title><path d="M715.5,300 V220.9 Q715.5,218.9 717.5,218.9 H730.5 Q732.5,218.9 732.5,220.9 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-10-12: 487</title><path d="M736,300 V217.6 Q736,215.6 738,215.6 H751 Q753,215.6 753,217.6 V300 Z" style="fill:var(--c1)"/></g>
+    <g><title>uor-r4 week of 2026-10-19: 470</title><rect x="756.5" y="218.5" width="17" height="81.5" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-10-19: 189</title><path d="M756.5,216.5 V187.8 Q756.5,185.8 758.5,185.8 H771.5 Q773.5,185.8 773.5,187.8 V216.5 Z" style="fill:var(--c2)"/></g>
+    <g><title>uor-r4 week of 2026-10-26: 273</title><rect x="777" y="252.7" width="17" height="47.3" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-10-26: 102</title><rect x="777" y="235" width="17" height="15.7" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-10-26: 193</title><path d="M777,233 V203.5 Q777,201.5 779,201.5 H792 Q794,201.5 794,203.5 V233 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-02: 529</title><rect x="797.5" y="208.3" width="17" height="91.7" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-02: 403</title><rect x="797.5" y="138.5" width="17" height="67.9" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-02: 477</title><path d="M797.5,136.5 V57.8 Q797.5,55.8 799.5,55.8 H812.5 Q814.5,55.8 814.5,57.8 V136.5 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-09: 232</title><rect x="818" y="259.8" width="17" height="40.2" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-09: 252</title><rect x="818" y="216.1" width="17" height="41.7" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-09: 726</title><path d="M818,214.1 V92.3 Q818,90.3 820,90.3 H833 Q835,90.3 835,92.3 V214.1 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-16: 187</title><rect x="838.5" y="267.6" width="17" height="32.4" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-16: 442</title><rect x="838.5" y="191" width="17" height="74.6" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-16: 63</title><path d="M838.5,189 V182.1 Q838.5,180.1 840.5,180.1 H853.5 Q855.5,180.1 855.5,182.1 V189 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-23: 215</title><rect x="859" y="262.7" width="17" height="37.3" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-23: 446</title><rect x="859" y="185.4" width="17" height="75.3" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-23: 32</title><path d="M859,183.4 V181.7 Q859,179.9 860.8,179.9 H874.2 Q876,179.9 876,181.7 V183.4 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-11-30: 507</title><rect x="879.5" y="212.1" width="17" height="87.9" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-11-30: 68</title><rect x="879.5" y="200.3" width="17" height="9.8" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-11-30: 88</title><path d="M879.5,198.3 V187.1 Q879.5,185.1 881.5,185.1 H894.5 Q896.5,185.1 896.5,187.1 V198.3 Z" style="fill:var(--muted)"/></g>
+    <g><title>uor-r4 week of 2026-12-07: 85</title><rect x="900" y="285.3" width="17" height="14.7" style="fill:var(--c1)"/></g>
+    <g><title>R4-Labs mirror + lexlean-r4 week of 2026-12-07: 1</title><rect x="900" y="282.5" width="17" height="0.8" style="fill:var(--c2)"/></g>
+    <g><title>side repos week of 2026-12-07: 167</title><rect x="900" y="256.1" width="17" height="26.9" style="fill:var(--muted)"/></g>
+    <g><title>Casey-allard/R4 week of 2026-12-07: 35</title><path d="M900,254.1 V252.1 Q900,250.1 902,250.1 H915 Q917,250.1 917,252.1 V254.1 Z" style="fill:var(--accent)"/></g>
+    <rect x="898" y="247.1" width="21" height="52.9" style="fill:none;stroke:currentColor;stroke-width:1;stroke-dasharray:3 2"/>
+    <text x="919" y="316" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">partial week</text>
+    <text x="498.5" y="243.7" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">296</text>
+    <text x="806" y="50.8" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">1,409</text>
+    <text x="888" y="172" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-r4 507</text>
+    <path d="M367,290 V286 H449 V290" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <text x="408" y="280" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-r4 silent 17 Jun–12 Jul</text>
+    <text x="733" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 733 44)">D23/D25</text>
+    <text x="753.5" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 753.5 44)">D42 charter</text>
+    <text x="833" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 833 44)">stop</text>
+    <text x="876.5" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 876.5 44)">D94</text>
+    <text x="897" y="44" font-size="12" font-family="inherit" fill="currentColor" text-anchor="end" transform="rotate(-90 897 44)">D97</text>
+    <text x="86" y="352" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">UOR ecosystem repos</text>
+    <polyline points="88.5,497.3 109,496.9 129.5,497.9 150,499.6 170.5,499.1 191,500 211.5,500 232,500 252.5,497.3 273,494.4 293.5,482 314,490.3 334.5,486.3 355,473.2 375.5,489.7 396,485.2 416.5,497.2 437,494.6 457.5,492.1 478,498.1 498.5,495.5 519,492 539.5,495.2 560,486.3 580.5,491.9 601,493.3 621.5,491.8 642,498.3 662.5,490 683,492.2 703.5,488.3 724,483.8 744.5,490.6 765,491.7 785.5,488.9 806,488.8 826.5,484.1 847,486.1 867.5,495.1 888,493 908.5,496.2" style="fill:none;stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <polyline points="88.5,496.9 109,499.3 129.5,497.2 150,496.4 170.5,495.8 191,498.6 211.5,497.1 232,498.9 252.5,497.7 273,498.6 293.5,498.8 314,495.5 334.5,494.2 355,492 375.5,479.2 396,485.6 416.5,492.6 437,498.6 457.5,495 478,491.3 498.5,484.7 519,490.7 539.5,493.2 560,494.4 580.5,494.6 601,496.7 621.5,498.2 642,497.7 662.5,487.2 683,490.5 703.5,485.3 724,479.7 744.5,462.3 765,438.7 785.5,459.8 806,471.8 826.5,359 847,400.4 867.5,361.6 888,371.6 908.5,357.4" style="fill:none;stroke:var(--c1);stroke-width:2;stroke-linejoin:round"/>
+    <circle cx="826.5" cy="359" r="3" style="fill:var(--c1)"/>
+    <circle cx="908.5" cy="357.4" r="3" style="fill:var(--c1)"/>
+    <text x="826.5" y="352" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">3,084</text>
+    <text x="912" y="350.4" font-size="12" font-family="inherit" fill="currentColor">3,120</text>
+    <text x="818" y="375" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">ecosystem total</text>
+    <text x="362" y="462" font-size="12" font-family="inherit" fill="currentColor">tinylabscom/mvm</text>
+    <line x1="80" y1="500" x2="926" y2="500" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="80" y1="300" x2="926" y2="300" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="88.5" y1="500" x2="88.5" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="88.5" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Mar</text>
+    <line x1="191" y1="500" x2="191" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="191" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Apr</text>
+    <line x1="273" y1="500" x2="273" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="273" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">May</text>
+    <line x1="355" y1="500" x2="355" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="355" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jun</text>
+    <line x1="457.5" y1="500" x2="457.5" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="457.5" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jul</text>
+    <line x1="539.5" y1="500" x2="539.5" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="539.5" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Aug</text>
+    <line x1="642" y1="500" x2="642" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="642" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Sep</text>
+    <line x1="724" y1="500" x2="724" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="724" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Oct</text>
+    <line x1="806" y1="500" x2="806" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="806" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Nov</text>
+    <line x1="908.5" y1="500" x2="908.5" y2="505" style="stroke:currentColor;stroke-width:1"/>
+    <text x="908.5" y="520" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Dec</text>
+    <text x="503" y="545" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">ISO week (Monday)</text>
+  </svg>
+  <figcaption><b>Figure O 02.</b> Commits per ISO week, March–December 2026. Top: Casey's lineage repos, with mirrors counted only for unique commits. Bottom: the UOR ecosystem total and MVM, on their own scale. uor-r4 bursts in the week of 20 July (296) after a month's silence and peaks on 2 November; the ecosystem peaks in November–December. The 7 December week is partial (outlined). Source: stage2/activity.csv via site/data/origins-commits-week.csv (verified from git logs of 38 repos).</figcaption>
+</figure>
+
+<h3 id="e6-phase-a-compile-a-teacher-into-integer-tables-10-jun-25-aug">E6 Phase A: compile a teacher into integer tables (10 Jun → 25 Aug)</h3>
+<ul>
+<li><strong>Goal.</strong> Transformerless, multiply-free serving by distilling a teacher into integer tables. An 18 July "charter v0" (a doc claim from the claude.ai project) listed no transformer, softmax, MoE, sparse routing or serving matmul. Ari's 19 July note "Replacing Transformer Attention with UOR Geometric Routing" set the transformer-replacement goal [<a class="cite" href="#timeline-47">timeline #47</a>, #48; <a class="cite" href="#L-PROCESS-03">L-PROCESS-03</a>].</li>
+<li><strong>Mechanisms.</strong>
+<ul>
+<li>The UorR4Router Rust port;</li>
+<li>the T1/TLA table-native kernel and the R4G1 holographic graph compiler with certificates [<a class="cite" href="#L-MODELS-05">L-MODELS-05</a>; <a class="cite" href="#L-MODELS-06">L-MODELS-06</a>];</li>
+<li>the governed S0–S4 stages run by Claude Cowork tasks, about 60 PRs in four days (19–22 Aug) [<a class="cite" href="#L-PROCESS-08">L-PROCESS-08</a>].</li>
+</ul></li>
+<li><strong>Results.</strong>
+<ul>
+<li>TLA served 77,342 tokens/s on one thread (llama.cpp q8_0: 344) at 31.7 % teacher agreement. Live generation was prompt-invariant [<a class="cite" href="#L-MODELS-05">L-MODELS-05</a>].</li>
+<li>The skip-mix lane was promoted as RF-31 at +28.45 ‰ teacher-forced, but made free-running generation worse. The agents concluded in writing that "the limiter is the representation" [<a class="cite" href="#timeline-55">timeline #55</a>].</li>
+<li>The W(3,3) planning geometry showed no advantage over goal-distance search; it landed on its own randomised controls [<a class="cite" href="#timeline-56">timeline #56</a>].</li>
+</ul></li>
+<li><strong>Why it ended.</strong> Teacher-forced gains never became self-written text. On 25 August the programme recentred on an end-to-end geometric causal decoder [<a class="cite" href="#timeline-57">timeline #57</a>].</li>
+</ul>
+<h3 id="e7-phase-b-the-geometric-causal-decoder-25-aug-8-sep">E7 Phase B: the geometric causal decoder (25 Aug → 8 Sep)</h3>
+<ul>
+<li><strong>Goal.</strong> Build the missing causal geometric attention.</li>
+<li><strong>Mechanisms.</strong> #969, causal least-cost path attention on <span class="math inline">S^3</span> over the 120 roots of the binary icosahedral group 2I [<a class="cite" href="#L-READ-02">L-READ-02</a>]. In parallel, an R4-softmax / HELM-D / Lorentz transformer family (#1002–#1019) [<a class="cite" href="#L-MODELS-07">L-MODELS-07</a>].</li>
+<li><strong>Results.</strong>
+<ul>
+<li>#969: witnesses 2/2, transfer 0/6. Its verdict ("PROCEED_TO_I1") was about fixture determinism, not capability [contradiction <a class="cite" href="#C-14">C-14</a>].</li>
+<li>The float R4-softmax transformer #1017 is "the only thing that ever wrote readable prose": softmax attention reproduced in R4 frames, carrying no meaning of its own [timeline E7 row; <a class="cite" href="#L-MODELS-07">L-MODELS-07</a>].</li>
+</ul></li>
+<li><strong>Why it ended.</strong> #1017 was parked on 1–4 September after a gate miss and an 8-hour MPS ceiling, and the owner pivoted to a native model [<a class="cite" href="#timeline-60">timeline #60</a>]. On 8 September honesty pass #1198 withdrew several claims: the alpha scorecard, a hard-coded 3,500 mW energy figure, a security PASS, and "&gt;260×" speed claims [<a class="cite" href="#timeline-62">timeline #62</a>; <a class="cite" href="#L-PROCESS-20">L-PROCESS-20</a>].</li>
+</ul>
+<h3 id="e8-phase-c-native-t9t11-and-the-agent-lab-8-19-sep">E8 Phase C: native T9/T11 and the agent lab (8 → 19 Sep)</h3>
+<ul>
+<li><strong>Goal.</strong> A native Rust learner with exact, prime-addressed memory.</li>
+<li><strong>Mechanisms.</strong> T9 signed-H4 selectors and exact copy/add operators, then the shared geometric core T11. Codex "Astra" ran the master session, and Antigravity, DeepSeek, OpenCode and Kimi joined the harness: the multi-vendor "agent lab" [<a class="cite" href="#timeline-63">timeline #63</a>; <a class="cite" href="#L-MODELS-08">L-MODELS-08</a>; <a class="cite" href="#L-MODELS-09">L-MODELS-09</a>; <a class="cite" href="#L-PROCESS-17">L-PROCESS-17</a>].</li>
+<li><strong>Results.</strong> Prose 0/5. PR #1279 failed transfer at 2,016/2,304 [<a class="cite" href="#timeline-63">timeline #63</a>].</li>
+<li><strong>Why it ended.</strong> Seven audits on 16–17 September proposed a written definition of "no matmul" (D0) and signed experiment cards. Casey handed the repository to Antigravity [<a class="cite" href="#timeline-65">timeline #65</a>]. The 25 September Stuck-Point Review found two things. The evaluator was unprotected: every agent pushed with the owner's token. And an n-gram plus cache scored 2.392 nats against #1017's 1.574 [<a class="cite" href="#timeline-69">timeline #69</a>].</li>
+</ul>
+<h3 id="e9-phase-d-the-d-ladder-and-the-learned-geometric-stack-19-sep-11-oct">E9 Phase D: the D-ladder and the learned geometric stack (19 Sep → 11 Oct)</h3>
+<ul>
+<li><strong>Goal.</strong> Train a real geometric stack and serve it without multipliers.</li>
+<li><strong>Rules defined.</strong> D0-a ("no matmul at serving" read as multiplier-free, signed 19 Sep), D3 (offline training unrestricted), D5 (per-token sparsity) and D11 (one native integer serving contract: no float, no integer multiply or divide, no transformer; 27 Sep) [<a class="cite" href="#timeline-66">timeline #66</a>–#70; <a class="cite" href="#L-PROCESS-02">L-PROCESS-02</a>; <a class="cite" href="#L-MODELS-12">L-MODELS-12</a>].</li>
+<li><strong>Mechanisms.</strong> The D8 ladder: a Candle reference, then a joint learner, then QAT, then integer export [<a class="cite" href="#L-MODELS-10">L-MODELS-10</a>]. Quaternion- and icosian-valued weights [<a class="cite" href="#L-GEOMETRY-15">L-GEOMETRY-15</a>; <a class="cite" href="#L-GEOMETRY-19">L-GEOMETRY-19</a>]. The starling read [<a class="cite" href="#L-READ-10">L-READ-10</a>]. A float "Plan A" base [<a class="cite" href="#timeline-76">timeline #76</a>].</li>
+<li><strong>Results.</strong>
+<ul>
+<li>A capacity-matched geometric stack reached 1.998 nats against a 7M transformer's 2.011. 4-bit QAT export stayed within 0.0106 nats of float [timeline E9 row; <a class="cite" href="#L-MODELS-11">L-MODELS-11</a>].</li>
+<li>But geometric operations were 0.05 % of the stack's arithmetic, so the parity was that of a dense model [contradiction <a class="cite" href="#C-30">C-30</a>]. Quaternion-valued weights helped (−0.018 BPB). Icosian snapping cost +0.141, and the like-for-like QAT arm recovered only part of it [<a class="cite" href="#L-GEOMETRY-19">L-GEOMETRY-19</a>; contradiction <a class="cite" href="#C-17">C-17</a>].</li>
+<li>Every softmax-free read lost to softmax (0.886838 BPB): rank +0.040, Hamming-rank +0.259, learned rank table +0.0185 [<a class="cite" href="#L-READ-09">L-READ-09</a>].</li>
+<li>Plan A fine-tuned to dev NLL 0.092, yet replied "3 × 9 = 128" [<a class="cite" href="#timeline-76">timeline #76</a>].</li>
+</ul></li>
+<li><strong>Why it ended.</strong> Casey asked why the project "keeps becoming matrix wrappers with 1–2 % gains" [s2-sep-oct narrative]. The answer, 0.05 % geometry, led directly to the bans.</li>
+</ul>
+<h3 id="e10-phase-e-the-rule-freeze-12-19-oct">E10 Phase E: the rule freeze (12 → 19 Oct)</h3>
+<ul>
+<li><strong>Goal.</strong> Force geometry by banning the alternatives.</li>
+<li><strong>Rules.</strong> D23 on 12 October: "no softmax anywhere ever no matter what", including the cross-entropy loss, teachers and sampling. D25: no matmul/GEMM in training or serving, plus no sigmoid, tanh or softplus. On 13 October came D27–D32: Rust only, no transformer comparisons, presence bans on banned kernels, no wrapper laundering, and no float even in learning. The rules changed four times in one day, which left no legal training configuration [<a class="cite" href="#timeline-82">timeline #82</a>–#84; <a class="cite" href="#L-PROCESS-03">L-PROCESS-03</a>].</li>
+<li><strong>Mechanisms.</strong> SpiralCore BFS + FBS replaced the dense quaternion contraction (#2279) [<a class="cite" href="#L-ROUTING-24">L-ROUTING-24</a>]. A zeta exception to D32 admitted complex floats for zeta zeros [<a class="cite" href="#timeline-86">timeline #86</a>]. Discrete K16/A8 training doses were tried [<a class="cite" href="#L-ROUTING-22">L-ROUTING-22</a>].</li>
+<li><strong>Results.</strong> Five discrete training efforts, no KEEP. The best discrete top-1 was 463 of 14,287 against a unigram's 1,226 [<a class="cite" href="#timeline-89">timeline #89</a>].</li>
+<li><strong>Why it ended.</strong> D37 re-allowed scalar float in offline training on 18 October. Casey gave the governing reason for all bans: "ban expensive operations", in service of fast local AI [<a class="cite" href="#timeline-88">timeline #88</a>].</li>
+</ul>
+<h3 id="e11-charter-loop-and-m1-19-30-oct">E11 Charter, loop and M1 (19 → 30 Oct)</h3>
+<ul>
+<li><strong>Goal.</strong> Close milestone M1 (a next-token bar) inside a re-normalised charter (D42).</li>
+<li><strong>Mechanisms.</strong>
+<ul>
+<li>Ron Brazil's Loop Kit (D43–D59): one unit per fresh session and cross-vendor review of the exact head commit [<a class="cite" href="#L-PROCESS-12">L-PROCESS-12</a>; <a class="cite" href="#L-PROCESS-14">L-PROCESS-14</a>].</li>
+<li>A 19-table discrete trunk, <code>UORLUT01</code> [<a class="cite" href="#L-MODELS-13">L-MODELS-13</a>].</li>
+<li>D80/D81 allowed integer multiply and divide in serving (28 Oct). Throughput went from 270 to 4,829 tokens/s, about 11× from exact kernels and about 1.6× from hardware multiply/divide [contradiction <a class="cite" href="#C-25">C-25</a>].</li>
+</ul></li>
+<li><strong>Results.</strong> M1 closed: DEV 7,002/14,287 against the bigram T2's 6,300 and the unigram's 1,226, at 11,026 tokens/s on an Apple M1. The lab close was 26 October and D83 followed on 30 October [<a class="cite" href="#L-MODELS-13">L-MODELS-13</a>; contradiction <a class="cite" href="#T-01">T-01</a>]. Its own limitation note says 62.5 % of the held-out references are verbatim TRAIN replies [<a class="cite" href="#timeline-101">timeline #101</a>].</li>
+<li><strong>Why it ended.</strong> It closed on its bar. The next goal, grounded replies, needed a model that chooses what to read. Within the period, 70 PRs merged with no issue closed, and Casey cut the governance back (D65–D79, "reign in the project sprawl") [<a class="cite" href="#timeline-93">timeline #93</a>, #94].</li>
+</ul>
+<h3 id="e12-one-model-end-to-end-fable-d85-29-oct-16-nov">E12 One model end to end; Fable; D85 (29 Oct → 16 Nov)</h3>
+<ul>
+<li><strong>Goal.</strong> "token → vector → vector → integer → token": one model from first trained token to last emitted word [<a class="cite" href="#timeline-100">timeline #100</a>].</li>
+<li><strong>Mechanisms.</strong> An in-space float trunk; Hamming, Flock and copy reads; turn memory; pair rows keyed by prime products [<a class="cite" href="#L-MODELS-14">L-MODELS-14</a>; <a class="cite" href="#L-READ-12">L-READ-12</a>; <a class="cite" href="#L-ROUTING-25">L-ROUTING-25</a>].</li>
+<li><strong>Results.</strong> About 450 PRs. The served model produced 0 complete replies out of 256 on 9 November; Casey called it "testing for the tests again" [<a class="cite" href="#timeline-106">timeline #106</a>].</li>
+<li><strong>Diagnosis</strong> (handed to Fable 5.2 on 10 November after compute was stopped). "The engine is on track. The model is not." 94 % of learned values were the token table, and no mechanism chose what to read by meaning [<a class="cite" href="#timeline-107">timeline #107</a>]. A follow-up showed the Flock read picking the asked fact 504/512 times while its payload barely moved the prediction (<span class="math inline">R_\text{ask} \le 0.023</span>) [<a class="cite" href="#timeline-110">timeline #110</a>].</li>
+<li><strong>D85</strong> (13 Nov). One integer state, bit-identical in training and serving: "I thought we were training directly to vector space …" [<a class="cite" href="#timeline-108">timeline #108</a>].</li>
+<li><strong>Why it ended.</strong> The work pivoted to data (D86–D89) [<a class="cite" href="#timeline-111">timeline #111</a>].</li>
+</ul>
+<h3 id="e13-m2-readers-the-count-model-and-the-studio-exemptions-16-28-nov">E13 M2 readers, the count model and the Studio exemptions (16 → 28 Nov)</h3>
+<ul>
+<li><strong>Goal.</strong> Grounded replies (M2), and a 1B-parameter-equivalent model trained on wick and served on the M1.</li>
+<li><strong>Mechanisms.</strong>
+<ul>
+<li>The D87 corpus: 1.0096B kept tokens from DeepSeek V4.1 Flash [<a class="cite" href="#timeline-111">timeline #111</a>].</li>
+<li>M2 question readers A/C [<a class="cite" href="#L-READ-16">L-READ-16</a>].</li>
+<li>A written-state count model [<a class="cite" href="#L-MODELS-23">L-MODELS-23</a>].</li>
+<li>D90/D91 exempted the Studio to serve an external integer-quantized Qwen3, while the transformer product path was archived [<a class="cite" href="#timeline-116">timeline #116</a>, #119; <a class="cite" href="#L-MODELS-17">L-MODELS-17</a>].</li>
+</ul></li>
+<li><strong>Results.</strong>
+<ul>
+<li>The readers moved development panels, not the milestone. The D87 corpus held no told-fact dialogues [<a class="cite" href="#timeline-115">timeline #115</a>].</li>
+<li>A matched comparison put the geometric stack 2.80 rank-bits behind a transformer at about 6.3M parameters (22 Nov). After fixing the objective, learning rate and schedule, the gap was 0.292 bits; "geometry moved ranking by zero" (28 Nov). The two figures differ in metric, scale and objective [contradiction <a class="cite" href="#C-26">C-26</a>; <a class="cite" href="#L-MODELS-20">L-MODELS-20</a>].</li>
+</ul></li>
+<li><strong>Why it ended.</strong> "No milestone has moved" (20 Nov) [<a class="cite" href="#timeline-114">timeline #114</a>]. On 28 November GitHub hid the UOR-Foundation organisation, and the work moved to R4-Laboratories until it was published back on 1 December [<a class="cite" href="#timeline-121">timeline #121</a>, #127].</li>
+</ul>
+<h3 id="e14-butterfly-v4-and-gate-0-28-nov-5-dec">E14 Butterfly V4 and Gate 0 (28 Nov → 5 Dec)</h3>
+<ul>
+<li><strong>Goal.</strong> Make Antigravity's integer <span class="math inline">S^3</span>-carry rotor LM (UORBFY04) answer facts it is told [<a class="cite" href="#L-MODELS-22">L-MODELS-22</a>].</li>
+<li><strong>Mechanisms.</strong>
+<ul>
+<li>D94 allowed bounded integer dot products in routing, KV reads and output heads, and froze pods until Gate 0 [<a class="cite" href="#timeline-124">timeline #124</a>].</li>
+<li>An in-context KV read and an integer pointer copy [<a class="cite" href="#L-READ-18">L-READ-18</a>].</li>
+<li>Path A, causal integer sparsemax attention in the trunk [<a class="cite" href="#L-READ-20">L-READ-20</a>].</li>
+</ul></li>
+<li><strong>Results.</strong>
+<ul>
+<li>Five training arms on 737.5M tokens cost $108.59 and gave 0/256 told facts. Codex also found two dense hand loops that broke the no-matmul rule [<a class="cite" href="#timeline-123">timeline #123</a>].</li>
+<li>Gate 0 failed instructively: the no-KV ablation also scored 20/20, so the gate measured memorisation. Gate 0c passed for templated values (59/64) and failed for novel ones (0/64) [<a class="cite" href="#timeline-125">timeline #125</a>].</li>
+<li>A 105/128 dev panel collapsed on blind sealed panels to 51, 15, 22 and 7 [<a class="cite" href="#timeline-129">timeline #129</a>; <a class="cite" href="#L-PROCESS-10">L-PROCESS-10</a>].</li>
+</ul></li>
+<li><strong>Why it ended.</strong> Four negative M2 gates; the Path A stage-2 gate was not met (624 vs 800 ‰) [<a class="cite" href="#timeline-130">timeline #130</a>].</li>
+</ul>
+<h3 id="e15-the-goal-lock-trunk-spec-and-d97-5-7-dec">E15 The goal lock, TRUNK-SPEC and D97 (5 → 7 Dec)</h3>
+<ul>
+<li><strong>Goal lock</strong> (6 Dec): "a frontier geometric languagemodel that can run locally on a laptop … we need a working model first" [<a class="cite" href="#timeline-131">timeline #131</a>].</li>
+<li><strong>TRUNK-SPEC finding.</strong> "Every address the model had to learn failed; every address that was given worked." Six layers lost to no layers on a <span class="math inline">2^{22}</span>-row table, and the attention trunk scored 0/8 on everyday prompts [<a class="cite" href="#timeline-132">timeline #132</a>; <a class="cite" href="#L-READ-21">L-READ-21</a>]. The second half of the sentence holds for lookups only: 7 of 11 given-address reads passed, while the prime-zeta P8 codebook and this row trunk failed (Figure D 02).</li>
+<li><strong>D97</strong> (7 Dec). Training may use float, GEMM and softmax cross-entropy, while the served model keeps every serving rule. Casey: "I feel like this is giving up, but sure yes lets do it" [<a class="cite" href="#timeline-133">timeline #133</a>; <a class="cite" href="#L-PROCESS-03">L-PROCESS-03</a>].</li>
+<li><strong>Result under D97.</strong> A MatMul-free LM (float trainer, integer AND/popcount server) was coherent on TinyStories but scored 0/8 on chat [<a class="cite" href="#timeline-134">timeline #134</a>; <a class="cite" href="#L-MODELS-24">L-MODELS-24</a>; contradiction <a class="cite" href="#C-27">C-27</a>].</li>
+<li><strong>Why it ended.</strong> D97 returned training to its 19 September position, and the search for a fast path to a working model began.</li>
+</ul>
+<h3 id="e16-hopf-moe-and-the-conversion-detours-8-11-dec">E16 Hopf-MoE and the conversion detours (8 → 11 Dec)</h3>
+<ul>
+<li><strong>Goal.</strong> The fastest path to a working local model.</li>
+<li><strong>Mechanisms and results.</strong>
+<ul>
+<li><strong>Hopf-MoE.</strong> A Rust/CUDA port of Casey's 380M Hopf-MoE trainer found six bugs in the Python reference. The key one, B1: it trained on prompts only. The port ran at 4,050–4,180 tokens/s against 2,670 [<a class="cite" href="#timeline-135">timeline #135</a>; <a class="cite" href="#L-MODELS-25">L-MODELS-25</a>; <a class="cite" href="#L-ROUTING-29">L-ROUTING-29</a>].</li>
+<li><strong>Qwen3.6-35B-A3B ternary conversion.</strong> Failed gate G0 at 0.517 against a bar of 0.05: "ternary rounding of trained weights is the failure" [<a class="cite" href="#timeline-136">timeline #136</a>; <a class="cite" href="#L-MODELS-26">L-MODELS-26</a>].</li>
+<li><strong>Gemma-4 E4B 1.58-bit QAT.</strong> 8,000 steps over about 42 hours on wick, including a caught causal-mask leak in its Tsallis-16 attention. After a KL recovery pass it passed 6/8 probes and was uploaded to Hugging Face [<a class="cite" href="#timeline-138">timeline #138</a>, #139; <a class="cite" href="#L-MODELS-27">L-MODELS-27</a>; <a class="cite" href="#L-READ-25">L-READ-25</a>].</li>
+</ul></li>
+<li><strong>Why it ended.</strong> "None of these choices are good – what happened to the turboquant 4d idea?" (8 Dec) [timeline E16 row; <a class="cite" href="#L-GEOMETRY-33">L-GEOMETRY-33</a>]. On 11 December Casey switched to a native line.</li>
+</ul>
+<h2 id="part-iv.-the-clean-repository-casey-allardr4-e17-11-dec-running">Part IV. The clean repository: Casey-allard/R4 (E17, 11 Dec → running)</h2>
+<p>Casey created Casey-allard/R4 on 8 December ("Initialize UOR-R4 Studio"). All of its code is written by Google AI Studio / Gemini, and Claude runs the bundles on wick under the rule "never patch, send logs back" [<a class="cite" href="#timeline-137">timeline #137</a>]. On 11 December the brief became "100% native UOR-R4 architecture (pure Rust + CUDA, zero Python/PyTorch, zero dense MatMul, zero Softmax)" [<a class="cite" href="#timeline-140">timeline #140</a>].</p>
+<ul>
+<li><strong>Mechanisms</strong> (UORL v2–v8):
+<ul>
+<li>ternary weights served by bit-plane popcount GEMV against INT4 activations [<a class="cite" href="#L-GEOMETRY-30">L-GEOMETRY-30</a>];</li>
+<li>an <span class="math inline">S^3</span> rotor state with Hopf projection [<a class="cite" href="#L-GEOMETRY-08">L-GEOMETRY-08</a>];</li>
+<li>an <span class="math inline">L = 4</span> spherical-harmonic memory [<a class="cite" href="#L-READ-23">L-READ-23</a>];</li>
+<li>H4 "120-icosian" top-2 experts, hashed and then learned in v8 [<a class="cite" href="#L-ROUTING-27">L-ROUTING-27</a>];</li>
+<li>an integer associative memory with a gated, shift-bounded "delta" update in v17–v18, which is strictly a diagonal gated linear attention rather than a delta rule [<a class="cite" href="#L-READ-23">L-READ-23</a>; contradiction <a class="cite" href="#C-11">C-11</a>];</li>
+<li>an exact Clifford object store [<a class="cite" href="#L-READ-24">L-READ-24</a>].</li>
+</ul>
+This is the first time spherical harmonics enter a model's code in the whole record [contradiction <a class="cite" href="#C-44">C-44</a>].</li>
+<li><strong>Results</strong> (all verified logs) [<a class="cite" href="#L-MODELS-28">L-MODELS-28</a>; <a class="cite" href="#L-PROCESS-07">L-PROCESS-07</a>]:
+<ul>
+<li>v12 was the first model to beat a bigram table: 2.412 BPB against 2.769, top-1 30.0 % against 20.3 %.</li>
+<li>v14 reached 2.104 with a hyperspherical residual.</li>
+<li>v17 reached 1.995, on a corpus later found to be DeepSeek <em>reasoning</em> text.</li>
+<li>v18.1 reached 2.160 against a clean-corpus bigram at 3.117 (BPB values on different corpora are not comparable).</li>
+<li>v19 (6m tier, UORL v8) was at 2.629 at step 1,000 when the session ended.</li>
+<li>Bit-exact parity GPU = x86 = M1 held in every round.</li>
+<li>Rung 1 recall is unfailable because the hash store is added straight to the logits.</li>
+<li><strong>Rung 3, answering a question, never passed.</strong></li>
+</ul></li>
+<li><strong>In parallel.</strong> On 11–13 December Hologram's trial lifted 0/2 R4 kernels through UORust. Hologram then wrote its own Qwen3 forward pass in LexLean, now "Hologram's engine" [<a class="cite" href="#timeline-141">timeline #141</a>, #144; <a class="cite" href="#L-MODELS-19">L-MODELS-19</a>].</li>
+</ul>
+<h2 id="parallel-tracks">Parallel tracks</h2>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Track</th>
+<th>Dates</th>
+<th>What it did</th>
+<th>How it ended or stands</th>
+<th>Sources</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>lexlean-r4</td>
+<td>21 Oct → 2 Dec</td>
+<td>A full-scope LexLean port of the M1 model. Its Studio later served UORGLLM and Qwen3 "Holo" runtimes (UORR4V13)</td>
+<td>The conformance gate stopped running the Lean kernel on 3 Nov. The autonomous engine stopped at tick 375 on 2 Dec</td>
+<td>[<a class="cite" href="#timeline-92">timeline #92</a>, #104, #128; <a class="cite" href="#L-PROCESS-23">L-PROCESS-23</a>; <a class="cite" href="#L-MODELS-15">L-MODELS-15</a>; <a class="cite" href="#L-MODELS-17">L-MODELS-17</a>]</td>
+</tr>
+<tr class="even">
+<td>SpiralCore</td>
+<td>supplied 13 Sep; R4-Laboratories/SpiralCore 26 Oct → 25 Nov</td>
+<td>E8-orbit / Cl(0,6) signed-permutation machinery; FBS binder; transfer library</td>
+<td>BFS + FBS became transport in the FBS trunk ("a transport, not a router"); later used for MVM networking</td>
+<td>[<a class="cite" href="#timeline-64">timeline #64</a>, #85, #97; <a class="cite" href="#L-GEOMETRY-24">L-GEOMETRY-24</a>; <a class="cite" href="#L-ROUTING-24">L-ROUTING-24</a>; <a class="cite" href="#L-ECOSYSTEM-25">L-ECOSYSTEM-25</a>]</td>
+</tr>
+<tr class="odd">
+<td>UOR framework</td>
+<td>16 Feb → ongoing</td>
+<td>uor-framework, uor-addr (κ-labels), PRISM, lexlean, prismpm, UORust, foundry, f1</td>
+<td>Live, and the real shared identity layer; in R4 it serves addressing and provenance, not prediction</td>
+<td>[<a class="cite" href="#L-ECOSYSTEM-01">L-ECOSYSTEM-01</a>; <a class="cite" href="#L-ECOSYSTEM-03">L-ECOSYSTEM-03</a>; <a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>; <a class="cite" href="#L-ROUTING-31">L-ROUTING-31</a>]</td>
+</tr>
+<tr class="even">
+<td>Hologram</td>
+<td>Mar → ongoing</td>
+<td>hologram-compute LUT engine (Ari); R4 kernel trial 11–13 Dec</td>
+<td>Its own exact-integer Q8_0 engine</td>
+<td>[<a class="cite" href="#L-ECOSYSTEM-26">L-ECOSYSTEM-26</a>; <a class="cite" href="#L-MODELS-19">L-MODELS-19</a>]</td>
+</tr>
+<tr class="odd">
+<td>shannon</td>
+<td>26 Nov →</td>
+<td>Lean C₇ capacity work, adjacent to the model line</td>
+<td>Forensic reset 11 Dec</td>
+<td>[<a class="cite" href="#timeline-142">timeline #142</a>; s2-origin §7]</td>
+</tr>
+</tbody>
+</table>
+<h2 id="people-and-agents-over-time">People and agents over time</h2>
+<p>The record is a collaboration between one owner and a changing cast of people and AI agents. Names and roles only, as the timeline records them [timeline §4; <a class="cite" href="#L-PROCESS-17">L-PROCESS-17</a>].</p>
+<ul>
+<li><strong>Casey Allard</strong>: owner, researcher and decision-maker throughout. Organiser of the UOR community call from 15 May 2026.</li>
+<li><strong>Alex Flom</strong>: UOR-Foundation lead (uor-framework, f1, lexlean, prismpm, UORust). First PR to Casey's code on 23 May 2026.</li>
+<li><strong>Ari</strong>: Hologram Technologies. Author of the 19 July note on replacing attention with UOR geometric routing.</li>
+<li><strong>Others named in the record:</strong>
+<ul>
+<li>Maura Clark (uor-addr);</li>
+<li>Adam / 0DX (a July PRISM call);</li>
+<li>Wil Dahn (W(3,3) geometry);</li>
+<li>the SpiralCore/FBS authors;</li>
+<li>Mark / N3mesis (an octonion proposal, rejected);</li>
+<li>Ron Brazil (the Loop Kit);</li>
+<li>Oliver Beavers (recipient of the November diagnosis);</li>
+<li>humuhumu33 (the Hologram trial).</li>
+</ul></li>
+<li><strong>AI agents, roughly in order of arrival:</strong>
+<ul>
+<li>ChatGPT (2023–May 2026, co-author then advisor);</li>
+<li>Claude Opus 4.6 in the IDE (AI-Research executor);</li>
+<li>Gemini/NotebookLM (July decks);</li>
+<li>claude.ai audits;</li>
+<li>Claude Cowork tasks (S0–S4);</li>
+<li>Codex "Astra";</li>
+<li>Antigravity (repo owner 17 Sep → 29 Nov, M1 close, Butterfly V4);</li>
+<li>DeepSeek, OpenCode and Kimi (labs; Kimi as PM from 12 Oct);</li>
+<li>Claude Code labs and loop units;</li>
+<li>Fable 5.2 (10–14 Nov handoff);</li>
+<li>Google AI Studio (all R4 code from 8 Dec).</li>
+</ul></li>
+</ul>
+<figure id="fig-origins-04">
+  <svg viewBox="0 0 960 620" role="img" aria-label="Gantt chart of people and AI agents: one owner throughout, collaborators from May 2026, many agents in parallel from September 2026." font-family="inherit">
+    <rect x="605" y="40" width="115" height="535" style="fill:var(--panel)"/>
+    <line x1="235.6" y1="40" x2="235.6" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="279.3" y1="40" x2="279.3" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="323" y1="40" x2="323" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="330" y1="40" x2="330" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="410.3" y1="40" x2="410.3" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="484.5" y1="40" x2="484.5" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="560" y1="40" x2="560" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="674.9" y1="40" x2="674.9" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="787.5" y1="40" x2="787.5" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="896.4" y1="40" x2="896.4" y2="575" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="608" y="16" font-size="12" font-family="inherit" fill="currentColor">agents multiply;</text>
+    <text x="608" y="30" font-size="12" font-family="inherit" fill="currentColor">evaluator unprotected (25 Sep)</text>
+    <line x1="885" y1="48" x2="885" y2="575" style="stroke:currentColor;stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="889" y="44" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">repo hidden → R4-Labs</text>
+    <line x1="921.8" y1="34" x2="921.8" y2="575" style="stroke:currentColor;stroke-width:0.75;stroke-dasharray:2 2"/>
+    <text x="938" y="30" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">AI Studio designs R4</text>
+    <text x="10" y="46" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">People</text>
+    <text x="10" y="300" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">AI agents</text>
+    <line x1="10" y1="286" x2="940" y2="286" style="stroke:var(--line);stroke-width:1"/>
+    <text x="220" y="64" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Casey Allard</text>
+    <g><title>Casey Allard: owner, researcher and decision-maker throughout (2023-11-19 to 2026-12-12)</title><rect x="230.5" y="55" width="705.9" height="10" rx="2" style="fill:var(--c1)"/></g>
+    <text x="220" y="84" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Alex Flom</text>
+    <g><title>Alex Flom: UOR-Foundation lead: uor-framework, f1, lexlean, prismpm, UORust; first PR to Casey&#x27;s code 23 May (2026-02-16 to 2026-12-12)</title><rect x="328.4" y="75" width="608" height="10" rx="2" style="fill:var(--c1)"/></g>
+    <text x="220" y="104" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Ari</text>
+    <g><title>Ari: Hologram Technologies; note &#x27;Replacing Transformer Attention with UOR Geometric Routing&#x27; (19 Jul) (2026-03-05 to 2026-12-12)</title><rect x="340.9" y="95" width="595.5" height="10" rx="2" style="fill:var(--c1)"/></g>
+    <text x="220" y="124" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Maura Clark</text>
+    <g><title>Maura Clark: uor-addr first commit (2026-05-12 to 2026-05-12)</title><polygon points="423.7,114.3 429.4,120 423.7,125.7 418,120" style="fill:var(--c1)"/></g>
+    <text x="220" y="144" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Adam (0DX)</text>
+    <g><title>Adam (0DX): DTR &lt;&gt; PRISM call on R4 Prime (2026-07-02 to 2026-07-02)</title><polygon points="485.7,134.3 491.4,140 485.7,145.7 480,140" style="fill:var(--c1)"/></g>
+    <text x="220" y="164" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Wil Dahn</text>
+    <g><title>Wil Dahn: source of the W(3 (2026-07-05 to 2026-08-22)</title><rect x="489.4" y="155" width="58.4" height="10" rx="2" style="fill:var(--c1)"/></g>
+    <text x="220" y="184" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">SpiralCore / FBS authors</text>
+    <g><title>SpiralCore / FBS authors: references supplied (SpiralCore v68; Atomic Ternary FBS r3.1) (2026-09-13 to 2026-09-13)</title><polygon points="609.6,174.3 615.3,180 609.6,185.7 603.9,180" style="fill:var(--c1)"/></g>
+    <text x="220" y="204" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Mark (N3mesis)</text>
+    <g><title>Mark (N3mesis): octonion-substrate proposal (rejected) (2026-10-09 to 2026-10-09)</title><polygon points="704,194.3 709.7,200 704,205.7 698.3,200" style="fill:var(--c1)"/></g>
+    <text x="220" y="224" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Ron Brazil</text>
+    <g><title>Ron Brazil: author of the Loop Kit (D43-D59) (2026-10-20 to 2026-10-20)</title><polygon points="743.9,214.3 749.6,220 743.9,225.7 738.2,220" style="fill:var(--c1)"/></g>
+    <text x="220" y="244" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Oliver Beavers</text>
+    <g><title>Oliver Beavers: recipient of &#x27;Research Diagnosis and Lawful Experiments&#x27; (2026-11-10 to 2026-11-10)</title><polygon points="820.2,234.3 825.9,240 820.2,245.7 814.5,240" style="fill:var(--c1)"/></g>
+    <text x="220" y="264" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">humuhumu33</text>
+    <g><title>humuhumu33: Hologram developer; ran the R4 kernel trial (2026-11-15 to 2026-12-12)</title><rect x="838.3" y="255" width="98.1" height="10" rx="2" style="fill:var(--c1)"/></g>
+    <text x="220" y="318" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">ChatGPT</text>
+    <g><title>ChatGPT: calculator and co-author (2024-25), then advisor to the IDE executor; 3 Mar 2026 router chat (2023-12-05 to 2026-05-02)</title><rect x="232.4" y="309" width="179.1" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="338" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Claude Opus 4.6 (IDE)</text>
+    <g><title>Claude Opus 4.6 (IDE): executor of AI-Research increments (2026-03-05 to 2026-05-08)</title><rect x="340.9" y="329" width="77.9" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="358" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Gemini / NotebookLM</text>
+    <g><title>Gemini / NotebookLM: decks and videos (2026-07-05 to 2026-07-28)</title><rect x="489.4" y="349" width="28" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="378" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Claude (claude.ai audits)</text>
+    <g><title>Claude (claude.ai audits): audits: &#x27;R4 means two things&#x27; (31 Jul) (2026-07-28 to 2026-09-18)</title><rect x="517.4" y="369" width="110.3" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="398" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Claude Cowork tasks</text>
+    <g><title>Claude Cowork tasks: autonomous owner of #820 S0-S4, ~60 PRs (2026-08-19 to 2026-08-22)</title><rect x="544" y="389" width="4" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="418" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Codex “Astra”, returned</text>
+    <g><title>Codex &#x27;Astra&#x27; / Codex: master session, T11 core, D8 ladder; left for lexlean-r4 (2026-09-12 to 2026-10-26)</title><rect x="605.9" y="409" width="159.8" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="438" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Antigravity (Gemini)</text>
+    <g><title>Antigravity (Gemini): repo owner from 17 Sep; M1 close; Studio; Butterfly V4 author (2026-09-17 to 2026-11-29)</title><rect x="624.1" y="429" width="265.1" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="458" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">DeepSeek lab</text>
+    <g><title>DeepSeek lab: labs, peer audits, CPU training program (2026-09-18 to 2026-11-17)</title><rect x="627.7" y="449" width="217.9" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="478" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Kimi</text>
+    <g><title>Kimi: lab; stood down 30 Sep; PM from 12 Oct (2026-09-18 to 2026-11-12)</title><rect x="627.7" y="469" width="199.7" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="498" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Claude Code (labs / loop)</text>
+    <g><title>Claude Code (labs / loop): 540 loop units: Plan A, one model, M2 readers, Gate 0, Hopf-MoE port, R4 runner (2026-10-01 to 2026-12-12)</title><rect x="674.9" y="489" width="261.5" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="518" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Fable 5.2</text>
+    <g><title>Fable 5.2: handoff owner after the 9 Nov stop (2026-11-10 to 2026-11-14)</title><rect x="820.2" y="509" width="14.5" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <g><title>Codex (returned): 363 loop units: count model, M2 readers, V4 studies (2026-11-11 to 2026-12-02)</title><rect x="823.8" y="409" width="76.3" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <text x="220" y="538" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Google AI Studio / Gemini</text>
+    <g><title>Google AI Studio / Gemini: author of all Casey-allard/R4 code; Claude runs bundles (2026-12-08 to 2026-12-12)</title><rect x="921.8" y="529" width="14.6" height="10" rx="2" style="fill:var(--c2)"/></g>
+    <line x1="767.7" y1="414" x2="821.8" y2="414" style="stroke:currentColor;stroke-width:1;stroke-dasharray:1 3"/>
+    <text x="794.8" y="406" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">away (lexlean-r4)</text>
+    <line x1="230" y1="575" x2="330" y2="575" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="336" y1="575" x2="560" y2="575" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="566" y1="575" x2="940" y2="575" style="stroke:currentColor;stroke-width:1"/>
+    <polyline points="330,575 332,571 334,579 336,575" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <polyline points="560,575 562,571 564,579 566,575" style="fill:none;stroke:currentColor;stroke-width:1"/>
+    <line x1="235.6" y1="575" x2="235.6" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="235.6" y="595" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2024</text>
+    <line x1="279.3" y1="575" x2="279.3" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="279.3" y="595" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2025</text>
+    <line x1="323" y1="575" x2="323" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="321" y="595" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2026</text>
+    <line x1="330" y1="575" x2="330" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="337" y="595" font-size="12" font-family="inherit" fill="currentColor">Mar</text>
+    <line x1="410.3" y1="575" x2="410.3" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="410.3" y="595" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">May</text>
+    <line x1="484.5" y1="575" x2="484.5" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="484.5" y="595" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jul</text>
+    <line x1="560" y1="575" x2="560" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="560" y="595" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Sep</text>
+    <line x1="674.9" y1="575" x2="674.9" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="674.9" y="595" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Oct</text>
+    <line x1="787.5" y1="575" x2="787.5" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="787.5" y="595" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Nov</text>
+    <line x1="896.4" y1="575" x2="896.4" y2="580" style="stroke:currentColor;stroke-width:1"/>
+    <text x="896.4" y="595" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Dec</text>
+    <text x="333" y="611" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">scale changes</text>
+  </svg>
+  <figcaption><b>Figure O 04.</b> People (teal) and AI agents (sea glass) in the record, names and roles only; diamonds mark a single dated appearance, and the time axis is broken. ChatGPT carried the solo period to May 2026. The UOR community joined from May. Five vendors' agents ran in parallel from September, and Google AI Studio has written all R4 code since 8 December. Source: stage2/timeline.md §4 via site/data/origins-people.csv (dates are first and last appearance in the record, verified logs).</figcaption>
+</figure>
+
+<p>The pattern in Figure O 04 is plain. Agents multiplied in September–October, while the shared evaluator stayed unprotected [<a class="cite" href="#timeline-69">timeline #69</a>]. In the same weeks the owner's attention went increasingly to governance: D21 three negatives force a pivot, D65 a single-lab rule, D77 one plan [<a class="cite" href="#L-PROCESS-13">L-PROCESS-13</a>; <a class="cite" href="#timeline-93">timeline #93</a>, #94].</p>
+<h2 id="the-rule-chain-in-brief">The rule chain in brief</h2>
+<p>A later chapter treats the rules in depth. In outline (Figure O 07, [timeline §3; <a class="cite" href="#L-PROCESS-03">L-PROCESS-03</a>]):</p>
+<ul>
+<li><strong>Softmax.</strong> Banned for training by D23 on 12 October and re-allowed for training by D97 on 7 December: 56 days.</li>
+<li><strong>Matmul/GEMM in training.</strong> Banned by D25 on 12 October and re-allowed by D97.</li>
+<li><strong>Float in training.</strong> Passed through six states: allowed (D3) → scalar only (D25) → banned (D32) → offline allowed (D37) → default integer (D85) → allowed (D97).</li>
+<li><strong>Integer multiply/divide in serving.</strong> Banned by D0-a and D11 for 39 days, then allowed by D80/D81.</li>
+<li><strong>Bounded integer dot products.</strong> Implicitly banned by D25/D30 and allowed by D94 after 49 days.</li>
+<li><strong>No dense matmul and no softmax at serving.</strong> Survived every reversal and is R4's serving rule today.</li>
+</ul>
+<p>The timeline's reading separates two purposes the rules mixed (INF) [timeline §3.2 "Reading"]. <em>Cost</em> rules belong to serving: "eliminate wasted compute" (D0), "ban expensive operations" (D37). <em>Purity</em> rules were applied to training, where BitNet b1.58 and MatMul-free LM impose no such constraint. Each purity rule was reversed once its cost became visible.</p>
+<figure id="fig-origins-07">
+  <svg viewBox="0 0 960 330" role="img" aria-label="State strips for six rules; training bans span 12 October to 7 December and are reversed on 7 December, while serving bans persist." font-family="inherit">
+    <line x1="230" y1="46" x2="230" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="363.4" y1="46" x2="363.4" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="496.8" y1="46" x2="496.8" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="625.9" y1="46" x2="625.9" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="759.3" y1="46" x2="759.3" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="888.4" y1="46" x2="888.4" y2="278" style="stroke:var(--line);stroke-width:0.75"/>
+    <line x1="10" y1="158" x2="940" y2="158" style="stroke:var(--line);stroke-width:1"/>
+    <text x="10" y="107" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">training</text>
+    <text x="10" y="225" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">serving</text>
+    <text x="220" y="67" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">softmax</text>
+    <g><title>softmax: allowed from 2026-07-01 to 2026-10-12 (D3); offline training unrestricted</title><rect x="230" y="50" width="442.2" height="26" style="fill:var(--c2)"/></g>
+    <g><title>softmax: banned from 2026-10-12 to 2026-12-07 (D23); &#x27;no softmax anywhere ever no matter what&#x27;</title><rect x="674.2" y="50" width="239" height="26" style="fill:var(--c1)"/></g>
+    <text x="673.2" y="43" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D23</text>
+    <g><title>softmax: allowed from 2026-12-07 to 2026-12-13 (D97); training-only softmax cross-entropy</title><rect x="915.2" y="50" width="24.8" height="26" style="fill:var(--c2)"/></g>
+    <text x="914.2" y="43" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D97</text>
+    <text x="220" y="103" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">matmul / GEMM</text>
+    <g><title>matmul / GEMM: allowed from 2026-07-01 to 2026-10-12 (D3)</title><rect x="230" y="86" width="442.2" height="26" style="fill:var(--c2)"/></g>
+    <g><title>matmul / GEMM: banned from 2026-10-12 to 2026-12-07 (D25); incl. handwritten dense contractions</title><rect x="674.2" y="86" width="239" height="26" style="fill:var(--c1)"/></g>
+    <text x="673.2" y="84" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D25</text>
+    <g><title>matmul / GEMM: allowed from 2026-12-07 to 2026-12-13 (D97); vendor GEMM and tensor cores</title><rect x="915.2" y="86" width="24.8" height="26" style="fill:var(--c2)"/></g>
+    <text x="914.2" y="84" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D97</text>
+    <text x="220" y="139" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">float</text>
+    <g><title>float: allowed from 2026-07-01 to 2026-10-12 (D3)</title><rect x="230" y="122" width="442.2" height="26" style="fill:var(--c2)"/></g>
+    <g><title>float: limited from 2026-10-12 to 2026-10-13 (D25); scalar float only</title><rect x="674.2" y="122" width="2.3" height="26" style="fill:var(--c3)"/></g>
+    <g><title>float: banned from 2026-10-13 to 2026-10-18 (D32); discrete substrate</title><rect x="678.5" y="122" width="19.5" height="26" style="fill:var(--c1)"/></g>
+    <text x="664" y="120" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">D32</text>
+    <line x1="666" y1="116" x2="676.5" y2="121" style="stroke:currentColor;stroke-width:0.75"/>
+    <g><title>float: limited from 2026-10-18 to 2026-11-13 (D37); offline float allowed</title><rect x="700" y="122" width="109.9" height="26" style="fill:var(--c3)"/></g>
+    <text x="700" y="120" font-size="12" font-family="inherit" fill="currentColor">D37</text>
+    <g><title>float: banned from 2026-11-13 to 2026-12-07 (D85); one integer state by default</title><rect x="811.9" y="122" width="101.3" height="26" style="fill:var(--c1)"/></g>
+    <text x="810.9" y="120" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D85</text>
+    <g><title>float: allowed from 2026-12-07 to 2026-12-13 (D97)</title><rect x="915.2" y="122" width="24.8" height="26" style="fill:var(--c2)"/></g>
+    <text x="914.2" y="120" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D97</text>
+    <text x="220" y="185" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">dense matmul</text>
+    <g><title>dense matmul: allowed from 2026-07-01 to 2026-07-18</title><rect x="230" y="168" width="72.2" height="26" style="fill:var(--c2)"/></g>
+    <g><title>dense matmul: banned from 2026-07-18 to 2026-09-19 (charter v0 (doc claim)); aspiration</title><rect x="304.2" y="168" width="269" height="26" style="fill:var(--c1);stroke:currentColor;stroke-width:1;stroke-dasharray:3 2" opacity="0.5"/></g>
+    <text x="303.2" y="166" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">charter v0</text>
+    <g><title>dense matmul: limited from 2026-09-19 to 2026-10-12 (D0-b/D5); additive &lt;=4-bit maps; per-token sparsity</title><rect x="575.2" y="168" width="97" height="26" style="fill:var(--c3)"/></g>
+    <text x="574.2" y="166" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D0-b/D5</text>
+    <g><title>dense matmul: banned from 2026-10-12 to 2026-11-30 (D25)</title><rect x="674.2" y="168" width="208.9" height="26" style="fill:var(--c1)"/></g>
+    <text x="673.2" y="166" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D25</text>
+    <g><title>dense matmul: limited from 2026-11-30 to 2026-12-13 (D94); bounded integer dots in routing / KV / heads</title><rect x="885.1" y="168" width="54.9" height="26" style="fill:var(--c3)"/></g>
+    <text x="884.1" y="166" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D94</text>
+    <text x="220" y="221" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">float</text>
+    <g><title>float: none from 2026-07-01 to 2026-09-27</title><rect x="230" y="204" width="377.7" height="26" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/></g>
+    <g><title>float: banned from 2026-09-27 to 2026-11-22 (D11); R1 no float/libm</title><rect x="609.7" y="204" width="238.9" height="26" style="fill:var(--c1)"/></g>
+    <text x="608.7" y="202" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D11</text>
+    <g><title>float: limited from 2026-11-22 to 2026-12-13 (D90); Studio-only Qwen3 exemption (integer-quantized)</title><rect x="850.6" y="204" width="89.4" height="26" style="fill:var(--c3)"/></g>
+    <text x="849.6" y="202" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D90</text>
+    <text x="220" y="257" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">integer multiply/divide</text>
+    <g><title>integer multiply/divide: none from 2026-07-01 to 2026-09-19</title><rect x="230" y="240" width="343.2" height="26" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/></g>
+    <g><title>integer multiply/divide: banned from 2026-09-19 to 2026-10-28 (D0-a); multiplier-free kernels</title><rect x="575.2" y="240" width="165.9" height="26" style="fill:var(--c1)"/></g>
+    <text x="574.2" y="238" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D0-a</text>
+    <g><title>integer multiply/divide: allowed from 2026-10-28 to 2026-12-13 (D80/D81)</title><rect x="743.1" y="240" width="196.9" height="26" style="fill:var(--c2)"/></g>
+    <text x="742.1" y="238" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D80/D81</text>
+    <rect x="673.2" y="46" width="241" height="106" rx="2" style="fill:none;stroke:var(--accent);stroke-width:2"/>
+    <text x="655" y="38" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">training bans 12 Oct → 7 Dec: 56 days, reversed by D97</text>
+    <line x1="230" y1="278" x2="940" y2="278" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="230" y1="278" x2="230" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="230" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jul</text>
+    <line x1="363.4" y1="278" x2="363.4" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="363.4" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Aug</text>
+    <line x1="496.8" y1="278" x2="496.8" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="496.8" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Sep</text>
+    <line x1="625.9" y1="278" x2="625.9" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="625.9" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Oct</text>
+    <line x1="759.3" y1="278" x2="759.3" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="759.3" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Nov</text>
+    <line x1="888.4" y1="278" x2="888.4" y2="283" style="stroke:currentColor;stroke-width:1"/>
+    <text x="888.4" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Dec</text>
+    <text x="940" y="300" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2026</text>
+    <rect x="740" y="10" width="10" height="10" rx="2" style="fill:var(--c1)"/>
+    <text x="754" y="19" font-size="12" font-family="inherit" fill="currentColor">banned</text>
+    <rect x="830" y="10" width="10" height="10" rx="2" style="fill:var(--c3)"/>
+    <text x="844" y="19" font-size="12" font-family="inherit" fill="currentColor">limited</text>
+    <rect x="740" y="24" width="10" height="10" rx="2" style="fill:var(--c2)"/>
+    <text x="754" y="33" font-size="12" font-family="inherit" fill="currentColor">allowed</text>
+    <rect x="830" y="24" width="10" height="10" rx="2" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <text x="844" y="33" font-size="12" font-family="inherit" fill="currentColor">no rule</text>
+  </svg>
+  <figcaption><b>Figure O 07.</b> The main rules, July–December 2026. Training-side bans on softmax, GEMM and float (12 Oct → 7 Dec, outlined in vermilion) were reversed by D97. Serving rules held: no dense matmul and no float, apart from the D90 Studio exemption for an external model. Integer multiply/divide came back with D80/D81 after 39 days. The July charter row (faded, dashed) is a doc claim. Sources: stage2/timeline.md §3.1 via site/data/origins-rules.csv; L-PROCESS-02, L-PROCESS-03.</figcaption>
+</figure>
+
+<h2 id="model-lines-as-a-family">Model lines as a family</h2>
+<p>Figure O 05 draws the model lines as a phylogeny. Each track is a family (math, Hopf routing, primes, tables, reads, learned stack, discrete, integer serving, ternary). Each edge says whether code or only an idea was carried forward. The terminal nodes carry their decisive numbers. Three observations follow from the record:</p>
+<ol type="1">
+<li><strong>Every family converges on R4.</strong> The S³ rotor descends from the Hopf line through the Hopf-MoE and Butterfly V4. The SH and associative memories descend from the reads. The <code>.uor-lut</code> serving descends from D11 and M1. Ternary training descends from D97 and the conversions [<a class="cite" href="#L-MODELS-28">L-MODELS-28</a>].</li>
+<li><strong>The lines that passed their own bars are the engineering lines:</strong> D11 integer serving and M1. Every line asked to produce language from geometry either failed or matched a dense model whose geometry did no measurable work [<a class="cite" href="#L-MODELS-11">L-MODELS-11</a>; <a class="cite" href="#L-MODELS-20">L-MODELS-20</a>].</li>
+<li><strong>The prime line ends where it is strongest, as exact identity.</strong> It gives set algebra through gcd composition and collision-free keys [<a class="cite" href="#L-ROUTING-13">L-ROUTING-13</a>]. The live, shared form of that role is UOR's κ-labels [<a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>].</li>
+</ol>
+<figure id="fig-origins-05">
+  <svg viewBox="0 0 960 640" role="img" aria-label="Family tree of model lines from Golden Harmonics to R4; most nodes are falsified or partial, and all families feed the running R4 native line." font-family="inherit">
+    <defs><marker id="origins-05-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" style="fill:currentColor"/></marker><marker id="origins-05-arrowa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" style="fill:var(--accent)"/></marker></defs>
+    <line x1="70" y1="46" x2="70" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="70" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E0</text>
+    <line x1="119" y1="46" x2="119" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="119" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E1</text>
+    <line x1="168" y1="46" x2="168" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="168" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E2</text>
+    <line x1="217" y1="46" x2="217" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="217" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E3</text>
+    <line x1="266" y1="46" x2="266" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="266" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E4</text>
+    <line x1="315" y1="46" x2="315" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="315" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E5</text>
+    <line x1="364" y1="46" x2="364" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="364" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E6</text>
+    <line x1="413" y1="46" x2="413" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="413" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E7</text>
+    <line x1="462" y1="46" x2="462" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="462" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E8</text>
+    <line x1="511" y1="46" x2="511" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="511" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E9</text>
+    <line x1="560" y1="46" x2="560" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="560" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E10</text>
+    <line x1="609" y1="46" x2="609" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="609" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E11</text>
+    <line x1="658" y1="46" x2="658" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="658" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E12</text>
+    <line x1="707" y1="46" x2="707" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="707" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E13</text>
+    <line x1="756" y1="46" x2="756" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="756" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E14</text>
+    <line x1="805" y1="46" x2="805" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="805" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E15</text>
+    <line x1="854" y1="46" x2="854" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="854" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E16</text>
+    <line x1="903" y1="46" x2="903" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="903" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E17</text>
+    <text x="10" y="84" font-size="12" font-family="inherit" fill="currentColor">math</text>
+    <text x="10" y="144" font-size="12" font-family="inherit" fill="currentColor">Hopf route</text>
+    <text x="10" y="204" font-size="12" font-family="inherit" fill="currentColor">prime</text>
+    <text x="10" y="264" font-size="12" font-family="inherit" fill="currentColor">table</text>
+    <text x="10" y="324" font-size="12" font-family="inherit" fill="currentColor">read</text>
+    <text x="10" y="384" font-size="12" font-family="inherit" fill="currentColor">stack</text>
+    <text x="10" y="444" font-size="12" font-family="inherit" fill="currentColor">discrete</text>
+    <text x="10" y="504" font-size="12" font-family="inherit" fill="currentColor">serving</text>
+    <text x="10" y="564" font-size="12" font-family="inherit" fill="currentColor">ternary</text>
+    <path d="M77,80 L161,80" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M175,80 L183,80" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M197,80 C203.5,80 203.5,140 210,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M224,140 L357,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M371,140 L847,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M861,140 L896,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M126,200 L259,200" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M273,200 L308,200" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M175,80 C241.5,80 241.5,200 308,200" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M322,200 L553,200" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M567,200 L651,200" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M322,200 C339.5,200 339.5,260 357,260" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M371,260 L700,260" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M714,260 L798,260" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M420,320 L428,320" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M442,320 L504,320" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,320 L700,320" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M714,320 L749,320" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M763,320 L896,320" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M442,320 C448.5,320 448.5,380 455,380" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M469,380 L504,380" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,380 L651,380" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M665,380 L700,380" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M567,440 L602,440" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M616,440 L651,440" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,380 C535.5,380 535.5,440 553,440" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,500 C560,500 560,440 602,440" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M616,440 C682.5,440 682.5,500 749,500" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M763,500 C829.5,500 829.5,140 896,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,380 C658,380 658,560 798,560" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M812,560 L847,560" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M861,560 L896,560" style="fill:none;stroke:var(--accent);stroke-width:1.4;stroke-dasharray:4 3" marker-end="url(#origins-05-arrowa)"/>
+    <path d="M518,500 C560,528 700,532 800,532 S885,545 896,557" style="fill:none;stroke:var(--accent);stroke-width:1.4;stroke-dasharray:4 3" marker-end="url(#origins-05-arrowa)"/>
+    <path d="M910,143 C957,250 957,470 911,555" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-05-arrowa)"/>
+    <path d="M903,327 L903,549" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-05-arrowa)"/>
+    <g><title>Golden Harmonics (E0): no test; no prediction</title><circle cx="70" cy="80" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>psi Hilbert phase (E2): falsified; +0.0012 AUC n.s.</title><circle cx="168" cy="80" r="7" style="fill:var(--muted)"/></g>
+    <g><title>R4 spinning top (E2): no test; name only</title><circle cx="190" cy="80" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>Hopf MoE gate (E3): falsified; 164.54 = 164.41 PPL</title><circle cx="217" cy="140" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Hopf sector transport (E6): falsified; parked D72</title><circle cx="364" cy="140" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Hopf-MoE S3 bias (E16): stopped; untested vs shuffled q</title><circle cx="854" cy="140" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>R4 S3 rotor + Hopf proj. (E17): running; untrained / unablated</title><circle cx="903" cy="140" r="7" style="fill:var(--c3);stroke:currentColor;stroke-width:1.5"/></g>
+    <g><title>6k+-1 sieve (E1): no test; wheel</title><circle cx="119" cy="200" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>Prime transport (E4): falsified; trivial carrier</title><circle cx="266" cy="200" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Prime router engine (E5): falsified; voice from backend LLM</title><circle cx="315" cy="200" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Prime-zeta codebook (E10): falsified; = random code (D22)</title><circle cx="560" cy="200" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Prime-product pair rows (E12): partial; 423 -&gt; 524 exact</title><circle cx="658" cy="200" r="7" style="fill:var(--c2)"/></g>
+    <g><title>TLA / R4G1 tables (E6): partial; 77k tok/s at 31.7%</title><circle cx="364" cy="260" r="7" style="fill:var(--c2)"/></g>
+    <g><title>Count model (E13): partial; reference bar</title><circle cx="707" cy="260" r="7" style="fill:var(--c2)"/></g>
+    <g><title>Context rows (TRUNK-SPEC) (E15): falsified; learned addresses fail</title><circle cx="805" cy="260" r="7" style="fill:var(--muted)"/></g>
+    <g><title>2I path attention #969 (E7): falsified; transfer 0/6</title><circle cx="413" cy="320" r="7" style="fill:var(--muted)"/></g>
+    <g><title>R4-softmax #1017 (E7): partial; only readable prose</title><circle cx="435" cy="320" r="7" style="fill:var(--c2)"/></g>
+    <g><title>Starling read (E9): partial; needs softmax gradient</title><circle cx="511" cy="320" r="7" style="fill:var(--c2)"/></g>
+    <g><title>M2 readers A/C (E13): falsified; dropped D92</title><circle cx="707" cy="320" r="7" style="fill:var(--muted)"/></g>
+    <g><title>KV read / Gate 0 (E14): falsified; no-KV also 20/20</title><circle cx="756" cy="320" r="7" style="fill:var(--muted)"/></g>
+    <g><title>R4 SH memory + assoc. memory (E17): running; Rung 3 not passed</title><circle cx="903" cy="320" r="7" style="fill:var(--c3);stroke:currentColor;stroke-width:1.5"/></g>
+    <g><title>Native T9/T11 (E8): falsified; 2,016/2,304 FAIL</title><circle cx="462" cy="380" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Geometric stack + icosian QAT (E9): partial; 1.998 vs 2.011 nats</title><circle cx="511" cy="380" r="7" style="fill:var(--c2)"/></g>
+    <g><title>One-model FBS trunk (E12): falsified; 0/256</title><circle cx="658" cy="380" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Matched vs transformer (E13): partial; 0.292 bits behind</title><circle cx="707" cy="380" r="7" style="fill:var(--c2)"/></g>
+    <g><title>SpiralCore BFS + FBS (E10): partial; transport not router</title><circle cx="560" cy="440" r="7" style="fill:var(--c2)"/></g>
+    <g><title>M1 19-table trunk (E11): passed own bar; 7,002 vs 6,300</title><circle cx="609" cy="440" r="7" style="fill:var(--c1)"/></g>
+    <g><title>D85 native Q31 (E12): stopped; one integer state</title><circle cx="658" cy="440" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>D11 integer serving (E9): passed own bar; bit-exact (live)</title><circle cx="511" cy="500" r="7" style="fill:var(--c1)"/></g>
+    <g><title>Butterfly V4 (E14): falsified; 0/256 told facts</title><circle cx="756" cy="500" r="7" style="fill:var(--muted)"/></g>
+    <g><title>D97 MatMul-free LM (E15): falsified; chat 0/8</title><circle cx="805" cy="560" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Qwen / Gemma conversions (E16): partial; G0 FAIL; Gemma 6/8</title><circle cx="854" cy="560" r="7" style="fill:var(--c2)"/></g>
+    <g><title>R4 native UORL v8 (E17): running; 2.412 vs 2.769 BPB (v12)</title><circle cx="903" cy="560" r="7" style="fill:var(--c3);stroke:currentColor;stroke-width:1.5"/></g>
+    <circle cx="903" cy="560" r="10" style="fill:none;stroke:var(--accent);stroke-width:2"/>
+    <text x="70" y="55" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Golden</text>
+    <text x="70" y="68" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Harmonics</text>
+    <text x="70" y="101" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">no prediction</text>
+    <text x="172" y="55" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">psi Hilbert</text>
+    <text x="172" y="68" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">phase</text>
+    <text x="172" y="114" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">+0.0012 AUC n.s.</text>
+    <text x="186" y="68" font-size="12" font-family="inherit" fill="currentColor">R4 spinning top</text>
+    <text x="186" y="101" font-size="12" font-family="inherit" style="fill:var(--muted)">name only</text>
+    <text x="217" y="128" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf MoE gate</text>
+    <text x="217" y="161" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">164.54 = 164.41 PPL</text>
+    <text x="364" y="128" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf sector transport</text>
+    <text x="364" y="161" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">parked D72</text>
+    <text x="860" y="128" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Hopf-MoE S3 bias</text>
+    <text x="860" y="174" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">untested vs shuffled q</text>
+    <text x="930" y="115" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">R4 S3 rotor +</text>
+    <text x="930" y="128" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Hopf proj.</text>
+    <text x="896" y="161" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">untrained / unablated</text>
+    <text x="119" y="188" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">6k±1 sieve</text>
+    <text x="119" y="221" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">wheel</text>
+    <text x="272" y="188" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Prime transport</text>
+    <text x="272" y="221" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">trivial carrier</text>
+    <text x="309" y="188" font-size="12" font-family="inherit" fill="currentColor">Prime router engine</text>
+    <text x="309" y="221" font-size="12" font-family="inherit" style="fill:var(--muted)">voice from backend LLM</text>
+    <text x="560" y="188" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Prime-zeta codebook</text>
+    <text x="560" y="221" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">= random code (D22)</text>
+    <text x="652" y="188" font-size="12" font-family="inherit" fill="currentColor">Prime-product pair rows</text>
+    <text x="652" y="221" font-size="12" font-family="inherit" style="fill:var(--muted)">423 → 524 exact</text>
+    <text x="364" y="248" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">TLA / R4G1 tables</text>
+    <text x="364" y="281" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">77k tok/s at 31.7%</text>
+    <text x="713" y="248" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Count model</text>
+    <text x="713" y="281" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">reference bar</text>
+    <text x="799" y="235" font-size="12" font-family="inherit" fill="currentColor">Context rows</text>
+    <text x="799" y="248" font-size="12" font-family="inherit" fill="currentColor">(TRUNK-SPEC)</text>
+    <text x="799" y="281" font-size="12" font-family="inherit" style="fill:var(--muted)">learned addresses fail</text>
+    <text x="419" y="295" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">2I path</text>
+    <text x="419" y="308" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">attention #969</text>
+    <text x="419" y="341" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">transfer 0/6</text>
+    <text x="429" y="295" font-size="12" font-family="inherit" fill="currentColor">R4-softmax</text>
+    <text x="429" y="308" font-size="12" font-family="inherit" fill="currentColor">#1017</text>
+    <text x="429" y="341" font-size="12" font-family="inherit" style="fill:var(--muted)">only readable</text>
+    <text x="429" y="354" font-size="12" font-family="inherit" style="fill:var(--muted)">prose</text>
+    <text x="505" y="295" font-size="12" font-family="inherit" fill="currentColor">Starling read</text>
+    <text x="505" y="308" font-size="12" font-family="inherit" style="fill:var(--muted)">needs softmax gradient</text>
+    <text x="713" y="295" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">M2 readers A/C</text>
+    <text x="713" y="341" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">dropped D92</text>
+    <text x="750" y="295" font-size="12" font-family="inherit" fill="currentColor">KV read /</text>
+    <text x="750" y="308" font-size="12" font-family="inherit" fill="currentColor">Gate 0</text>
+    <text x="750" y="341" font-size="12" font-family="inherit" style="fill:var(--muted)">no-KV also</text>
+    <text x="750" y="354" font-size="12" font-family="inherit" style="fill:var(--muted)">20/20</text>
+    <text x="928" y="295" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">R4 SH memory +</text>
+    <text x="928" y="308" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">assoc. memory</text>
+    <text x="896" y="341" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">Rung 3</text>
+    <text x="896" y="354" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">not passed</text>
+    <text x="468" y="368" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Native T9/T11</text>
+    <text x="468" y="401" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2,016/2,304 FAIL</text>
+    <text x="505" y="401" font-size="12" font-family="inherit" fill="currentColor">Geometric stack +</text>
+    <text x="505" y="414" font-size="12" font-family="inherit" fill="currentColor">icosian QAT</text>
+    <text x="505" y="368" font-size="12" font-family="inherit" style="fill:var(--muted)">1.998 vs 2.011 nats</text>
+    <text x="664" y="355" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">One-model FBS trunk</text>
+    <text x="664" y="401" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">0/256</text>
+    <text x="701" y="368" font-size="12" font-family="inherit" fill="currentColor">Matched vs transformer</text>
+    <text x="701" y="401" font-size="12" font-family="inherit" style="fill:var(--muted)">0.292 bits behind</text>
+    <text x="566" y="461" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">SpiralCore BFS + FBS</text>
+    <text x="566" y="428" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">transport not router</text>
+    <text x="603" y="428" font-size="12" font-family="inherit" fill="currentColor">M1 19-table trunk</text>
+    <text x="603" y="461" font-size="12" font-family="inherit" style="fill:var(--muted)">7,002 vs 6,300</text>
+    <text x="652" y="415" font-size="12" font-family="inherit" fill="currentColor">D85 native Q31</text>
+    <text x="652" y="474" font-size="12" font-family="inherit" style="fill:var(--muted)">one integer state</text>
+    <text x="511" y="488" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D11 integer serving</text>
+    <text x="511" y="521" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">bit-exact (live)</text>
+    <text x="756" y="488" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Butterfly V4</text>
+    <text x="762" y="521" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">0/256 told facts</text>
+    <text x="811" y="548" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">D97 MatMul-free LM</text>
+    <text x="799" y="594" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">chat 0/8</text>
+    <text x="854" y="535" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Qwen / Gemma</text>
+    <text x="854" y="548" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">conversions</text>
+    <text x="840" y="581" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">G0 FAIL; Gemma 6/8</text>
+    <text x="956" y="581" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">R4 native UORL v8</text>
+    <text x="956" y="594" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2.412 vs 2.769 BPB (v12)</text>
+    <text x="952" y="634" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">running: Rung 3 not passed</text>
+    <line x1="768.5" y1="638" x2="952" y2="638" style="stroke:var(--accent);stroke-width:2"/>
+    <circle cx="16" cy="611" r="6" style="fill:var(--c1)"/>
+    <text x="26" y="615" font-size="12" font-family="inherit" fill="currentColor">passed own bar</text>
+    <circle cx="144.1" cy="611" r="6" style="fill:var(--c2)"/>
+    <text x="154.1" y="615" font-size="12" font-family="inherit" fill="currentColor">partial</text>
+    <circle cx="225.1" cy="611" r="6" style="fill:var(--muted)"/>
+    <text x="235.1" y="615" font-size="12" font-family="inherit" fill="currentColor">falsified</text>
+    <circle cx="319.6" cy="611" r="6" style="fill:var(--c3);stroke:currentColor;stroke-width:1.5"/>
+    <text x="329.6" y="615" font-size="12" font-family="inherit" fill="currentColor">running</text>
+    <circle cx="400.6" cy="611" r="6" style="fill:none;stroke:var(--muted);stroke-width:1.5"/>
+    <text x="410.6" y="615" font-size="12" font-family="inherit" fill="currentColor">no test / stopped</text>
+    <line x1="542.9" y1="611" x2="568.9" y2="611" style="stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7"/>
+    <text x="573.9" y="615" font-size="12" font-family="inherit" fill="currentColor">code reused</text>
+    <line x1="665.8" y1="611" x2="691.8" y2="611" style="stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3"/>
+    <text x="696.8" y="615" font-size="12" font-family="inherit" fill="currentColor">idea only</text>
+  </svg>
+  <figcaption><b>Figure O 05.</b> Model lines as a family tree. Each track is a mechanism family, each node a line placed in its era and labelled with its decisive number, each edge code reuse (solid) or idea only (dashed). Only the engineering lines (D11 serving, M1) passed their own bars. Every family converges on the native R4 line (vermilion), which is still running. Sources: site/data/origins-family.csv from stage2/timeline.md §6 F-T4 and ledger entries L-MODELS-01…28, L-ROUTING-08/10/18/21/25/29, L-READ-02/10/16/18/21/23 (verified logs).</figcaption>
+</figure>
+
+<h2 id="reading-the-arc">Reading the arc</h2>
+<p>The eras read as a sequence of failures. Read across, they show a small number of recurring causes, each stated by the programme's own sources:</p>
+<ol type="1">
+<li><strong>Component passes, assembly fails.</strong>
+<ul>
+<li>Flock picks the right fact 504/512 times; the payload does not reach the prediction [<a class="cite" href="#timeline-110">timeline #110</a>].</li>
+<li>The copy pointer copies; the question does not choose [<a class="cite" href="#L-READ-18">L-READ-18</a>].</li>
+<li>Teacher-forced tables gain +28.45 ‰; free-running generation regresses [<a class="cite" href="#timeline-55">timeline #55</a>].</li>
+<li>The November diagnosis document states the pattern directly: question-carry 466–512/512 on synthetic tasks, 0/256 complete replies [s2-origin §4].</li>
+</ul></li>
+<li><strong>Address formation, not address lookup, was the bottleneck.</strong> "Every address that was given worked; every address the model had to learn failed" [<a class="cite" href="#timeline-132">timeline #132</a>; <a class="cite" href="#L-ROUTING-26">L-ROUTING-26</a>]; the first half holds for lookups (7 of 11 given-address reads passed; the prime-zeta P8 codebook and the six-layer row trunk failed [<a class="cite" href="#L-READ-22">L-READ-22</a>; <a class="cite" href="#L-READ-21">L-READ-21</a>]). Primes, κ-labels, E8 cells and Hopf sectors are all excellent <em>given</em> addresses. The open problem was always a learned map from a question to the right address. That needs a full-support gradient, which the softmax ban removed (READ-MATH Prop 5.1) [<a class="cite" href="#L-READ-21">L-READ-21</a>].</li>
+<li><strong>Name before structure.</strong> "R4", "Hopf", "Riemannian" and "prime" were attached to code before the code carried the corresponding group action [<a class="cite" href="#timeline-51">timeline #51</a>; <a class="cite" href="#L-ROUTING-34">L-ROUTING-34</a>]. Hopf in particular was used as a binning, a telemetry and a hash. It was never tested as a computation; the decisive retained-fibre test (#2825) is still unrun [<a class="cite" href="#L-ROUTING-18">L-ROUTING-18</a>; <a class="cite" href="#L-GEOMETRY-07">L-GEOMETRY-07</a>].</li>
+<li><strong>Instruments that measured side mechanisms.</strong>
+<ul>
+<li>Gate 0 measured memorisation [<a class="cite" href="#timeline-125">timeline #125</a>].</li>
+<li>Rung 1 measures a hash table [<a class="cite" href="#L-PROCESS-07">L-PROCESS-07</a>].</li>
+<li>The M2 headline of 512/512 came from a lookup apart from the model [contradiction <a class="cite" href="#C-15">C-15</a>].</li>
+<li>Dev panels collapsed on blind panels [<a class="cite" href="#L-PROCESS-10">L-PROCESS-10</a>].</li>
+</ul></li>
+<li><strong>Data and objective.</strong> The donor corpus held no told-fact dialogues [<a class="cite" href="#timeline-115">timeline #115</a>]. The Hopf-MoE reference never saw an assistant turn [<a class="cite" href="#timeline-135">timeline #135</a>]. R4 v16/v17 trained on reasoning text [<a class="cite" href="#L-MODELS-28">L-MODELS-28</a>]. The matched-transformer gap closed from 2.80 to 0.292 bits by fixing the objective, not the geometry [contradiction <a class="cite" href="#C-26">C-26</a>].</li>
+</ol>
+<p>Against these, the programme's strengths are as real as its nulls:</p>
+<ul>
+<li>honest kill ladders from March;</li>
+<li>the honesty pass of 8 September;</li>
+<li>sealed blind panels;</li>
+<li>bit-exact integer serving from September on;</li>
+<li>4-bit QAT export within 0.0106 nats of float;</li>
+<li>a shared, tested content-addressing layer in UOR [<a class="cite" href="#L-PROCESS-01">L-PROCESS-01</a>; <a class="cite" href="#L-PROCESS-20">L-PROCESS-20</a>; <a class="cite" href="#L-MODELS-12">L-MODELS-12</a>; <a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>].</li>
+</ul>
+<p>The arc, read fairly, is a long removal of wrong answers to one question: which geometric structure carries meaning? The R4 line inherits a sharp version of that question. Nobody has yet trained its geometric part (the rotor and the Hopf projection) and then ablated it to show what that part contributes [<a class="cite" href="#L-ROUTING-27">L-ROUTING-27</a>].</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>The programme is about three years old (Nov/Dec 2023 → Dec 2026). Routing for LLMs began only on 3 March 2026, and 94 of 145 dated events fall after 1 August 2026 [contradiction <a class="cite" href="#T-09">T-09</a>].</li>
+<li>Spherical harmonics came first, as physics (Dec 2023). Primes came through that lens (Jan 2024). Zeta zeros served as referee (Jul 2024) until the February 2026 nulls. Hopf entered on 10 March 2026, UOR in May, and the clean R4 repo on 8–11 December.</li>
+<li>"R4" began as <span class="math inline">\mathbb{R}^4 \cong \mathbb{C}^2</span> in prime work (7–16 Feb 2026). "Riemannian" is a later reading (10 Apr) that no code implements [<a class="cite" href="#L-ROUTING-34">L-ROUTING-34</a>].</li>
+<li>Hopf routing's one controlled LM test is a null: 164.54 versus a permuted 164.41 perplexity [<a class="cite" href="#L-ROUTING-08">L-ROUTING-08</a>]. The <span class="math inline">K^{0.572}</span> law describes occupancy, not compute [<a class="cite" href="#L-ROUTING-04">L-ROUTING-04</a>].</li>
+<li>The engineering goals were met repeatedly: TLA 77k tokens/s, D11, M1 at 11k tokens/s on an M1, bit-exact R4 parity. No era produced a model that answers a new question.</li>
+<li>The binding constraint across eras was address formation, data and objective, not a missing geometric object [<a class="cite" href="#L-ROUTING-26">L-ROUTING-26</a>; <a class="cite" href="#L-READ-21">L-READ-21</a>].</li>
+<li>The training-side bans (12 Oct → 7 Dec) were reversed by D97, which returned training to its 19 September position. The serving bans survive into R4.</li>
+<li>The prime router's lasting role is exact identity and set algebra, which UOR's κ-labels already provide as a live shared layer [<a class="cite" href="#L-ROUTING-13">L-ROUTING-13</a>; <a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>].</li>
+</ul>
+<h2 id="open-questions-for-casey">Open questions for Casey</h2>
+<ol type="1">
+<li>Was the 18 July "charter v0" a written document, and where is it? The answer decides whether the no-softmax rule dates from July or from D23 [timeline §7 Q1].</li>
+<li>What happened between 17 June and 13 July, when uor-r4 has no commits? Was the work on Drive and NotebookLM decks, or somewhere else?</li>
+<li>Should the thesis date the M1 close to 26 October (lab) or 30 October (D83)?</li>
+<li>Do you read 12 October → 7 December as a cost decision that overshot, or a purity decision rationalised later?</li>
+<li>Is Hopf-MoE still a candidate line after the 8 December evening brief stopped it, or has R4 native superseded it?</li>
+<li>Which weights do you consider "the R4 studio weights we go with" today: R4 native v17/v19, the Gemma-4 QAT upload, or none yet?</li>
+<li>For Golden Harmonics and the 2024–2025 prime work, is there material outside the Drive chat export and Prime-Analysis (e.g. the local drive) that should be on this timeline? About a third of the 452 catalogued chat titles were not read [s2-origin §8].</li>
+</ol>

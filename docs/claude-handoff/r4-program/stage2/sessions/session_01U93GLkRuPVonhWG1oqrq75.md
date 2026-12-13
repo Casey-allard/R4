@@ -1,0 +1,2 @@
+# Port uor-hygiene from bash to uor-harness (session_01U93GLkRuPVonhWG1oqrq75)
+- Dates 2026-10-20 to 2026-10-22. Coverage: newest page. PR #2815 merged `39908364d`: `uor-harness hygiene` (hygiene.rs) carries all six rules of the bash script plus guards (keep branches with open PRs, locked worktrees, `.keep-local`, failed git status, fail-closed when ps/pgrep/lsof cannot run, GIT_* dropped). Dry run matches bash line for line; 36/36 hygiene tests; two review rounds. Motivation inferred: laptop disk pressure from many worktrees/build folders.

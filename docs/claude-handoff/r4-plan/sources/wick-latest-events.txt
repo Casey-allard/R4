@@ -1,0 +1,705 @@
+--- 2026-12-12T23:27:43.110298Z user TOOLRESULT
+5e675e79751b85cb6b3bfd43c05325805c200d88b916daec8ef08e78eb6c9048  /mnt/nvme2tb/claude/uor-native/runs/gate2d-v18.1/uor-r4-native/gate2d-out/uor-hopf-1.5m-gate2d.uor-lut
+exit=0
+=== UOR-R4 Gate 1 Trained CPU Serve Verification (UORL v7) ===
+ [GPU == CPU PARITY] BIT-EXACT MATCH (0xf27a9a4c0914ae64)
+ [TRAINED 1-THREAD CPU] 7483.8 tok/s | 133.62 us/tok | checksum=0x7a8217259044d805
+ [TRAINED 32T ALL-CORE] 129212.8 tok/s | 17.27x vs 1T | BIT-EXACT
+ [RUNG 1 CPU EMIT (L9/L10)] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | 
+ [RUNG 1 HARD GATE] PASS (L-009 emitted-token recall 100% vs L-010 store=OFF control, 0 leaks)
+
+--- 2026-12-12T23:27:43.110298Z assistant TOOLUSE
+{"command": "ssh wick 'grep -E \"1-THREAD CPU|ALL-CORE\" /mnt/nvme2tb/claude/uor-native/runs/gate2d-v18.1/uor-r4-native/gate2d.log | sed \"s/  */ /g\"; cd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native && ./target/release/uor-r4-cpu-serve --load-uorl /mnt/nvme2tb/claude/uor-native/runs/gate2d-v18.1/uor-r4-native/gate2d-out/uor-hopf-1.5m-gate2d.uor-lut --tokenizer /mnt/nvme2tb/claude/uor-native/data/tokenizer.json --tokens 256 --gen-tokens 0 > v18.1-compat.tok256.v19serve.log 2>&1; grep -E \"PARITY|1-THREAD CPU|ALL-CORE|HARD GATE\" v18.1-compat.tok256.v19serve.log | sed \"s/  */ /
+
+--- 2026-12-12T23:27:56.249702Z user TOOLRESULT
+ [TRAINED 1-THREAD CPU] 10713.0 tok/s | 93.34 us/tok | checksum=0x1c352a27af85ba2c
+ [TRAINED 32T ALL-CORE] 174116.2 tok/s | 16.25x vs 1T | BIT-EXACT
+ [TRAINED 1-THREAD CPU] 10440.2 tok/s | 95.78 us/tok | checksum=0xe05293a11e2546e6
+ [TRAINED 32T ALL-CORE] 147496.6 tok/s | 14.13x vs 1T | BIT-EXACT
+ [TRAINED 1-THREAD CPU] 10675.1 tok/s | 93.68 us/tok | checksum=0xe05293a11e2546e6
+ [TRAINED 32T ALL-CORE] 172296.1 tok/s | 16.14x vs 1T | BIT-EXACT
+ [GPU == CPU PARITY] BIT-EXACT MATCH (0xf27a9a4c0914ae64)
+ [TRAINED 1-THREAD CPU] 9093.5 tok/s | 109.97 us/tok | checksum=0xe05293a11e2546e6
+ [TRAINED 32T ALL-CORE] 128970.0 tok/s | 14.18x vs 1T | BIT-EXACT
+ [RUNG 1 HARD GATE] PASS (L-009 emitted-token recall 100% vs L-010 store=OFF control, 0 leaks)
+
+--- 2026-12-12T23:27:56.249702Z assistant TOOLUSE
+{"command": "ssh wick 'cd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native && uptime && ./target/release/uor-r4-cpu-serve --load-uorl /mnt/nvme2tb/claude/uor-native/runs/gate2d-v18.1/uor-r4-native/gate2d-out/uor-hopf-1.5m-gate2d.uor-lut --tokenizer /mnt/nvme2tb/claude/uor-native/data/tokenizer.json --tokens 256 --gen-tokens 0 2>&1 | tee v18.1-compat.tok256.rerun.v19serve.log | grep -E \"1-THREAD CPU|ALL-CORE\" | sed \"s/  */ /g\"'", "description": "Re-run the matched v18.1 serve once for speed", "timeout": 300000}
+
+--- 2026-12-12T23:28:09.983058Z user TOOLRESULT
+ 18:27:53 up 2 days, 13:17,  5 users,  load average: 3.90, 2.92, 2.08
+ [TRAINED 1-THREAD CPU] 7717.8 tok/s | 129.57 us/tok | checksum=0xe05293a11e2546e6
+ [TRAINED 32T ALL-CORE] 127196.0 tok/s | 16.48x vs 1T | BIT-EXACT
+
+--- 2026-12-12T23:28:09.983058Z assistant TOOLUSE
+{"advance": true}
+
+--- 2026-12-12T23:28:09.983058Z user TOOLRESULT
+Plan updated: step 7 of 7 is in progress.
+
+--- 2026-12-12T23:28:09.983058Z assistant TOOLUSE
+{"command": "ssh wick 'cd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native && cat > launch.sh <<\"EOF\"\n#!/usr/bin/env bash\ncd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native\nexport PATH=\"$HOME/.cargo/bin:/usr/local/cuda/bin:$PATH\"\nTIER=6m DATA_DIR=/mnt/nvme2tb/claude/uor-native/data CLEAN_DIR=/mnt/nvme2tb/claude/uor-native/data/clean_direct TOKENIZER_PATH=/mnt/nvme2tb/claude/uor-native/data/tokenizer.json OUT_DIR=/mnt/nvme2tb/claude/uor-native/gate2e-out STEPS_6M=20000 BATCH_SIZE=24 SEQ_LEN=512 LR_6M=0.0020 EVAL_EVERY=1000 ./run_gate2e.sh 2>&1 | tee /mnt/nvme2tb
+
+--- 2026-12-12T23:28:38.254434Z user TOOLRESULT
+#!/usr/bin/env bash
+cd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native
+export PATH="$HOME/.cargo/bin:/usr/local/cuda/bin:$PATH"
+TIER=6m DATA_DIR=/mnt/nvme2tb/claude/uor-native/data CLEAN_DIR=/mnt/nvme2tb/claude/uor-native/data/clean_direct TOKENIZER_PATH=/mnt/nvme2tb/claude/uor-native/data/tokenizer.json OUT_DIR=/mnt/nvme2tb/claude/uor-native/gate2e-out STEPS_6M=20000 BATCH_SIZE=24 SEQ_LEN=512 LR_6M=0.0020 EVAL_EVERY=1000 ./run_gate2e.sh 2>&1 | tee /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/gate2e.log
+echo "EXIT=${PIPESTATUS[0]}" | tee -a /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/gate2e.log
+0
+gate2e: 1 windows (created Sat Dec 12 18:28:09 2026)
+[DONE TRAIN] 20 steps (0.01M tokens, next_cursor=5120) in 0.3s (14975 train tok/s) | train NLL 8.4591 -> 7.1961 | val NLL 8.4695 -> 7.3299
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 512 dims) | checksum=0x8d30470dce610fb5 | size=36.53 MB (38308032 bytes)
+[RUNG 1 L-009/L-010] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | 
+[RUNG 1 HARD GATE] PASS (emitted-token recall 100% with store=ON vs store=OFF control, 0 leaks at 64..4096!)
+[SAMPLE GREEDY IDS]  [3471, 822, 3103, 3709, 2030, 129, 44, 77, 91, 204, 96, 160, 128, 255, 144, 208, 3807,
+
+--- 2026-12-12T23:28:38.254434Z assistant TOOLUSE
+{"command": "L=/mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/gate2e.log; until ssh wick \"grep -qE 'VAL +step= *1000/|^EXIT=' $L\"; do sleep 30; done; sleep 120; ssh wick \"grep -E 'SMOKE-TEST PASS|FULL-MODEL PARITY|^EXIT=|ERROR|CRITICAL|panicked|NaN' $L | head -20; echo ---; grep -nE 'step= *1000/' $L | head; echo ---; awk '/step= *1000\\\\//{f=1} f' $L | head -60; echo ---; nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader\"", "description": "Watcher 1: wait for the step-1,000 eval and its QA samples", "run_in_background": true}
+
+--- 2026-12-12T23:28:38.418849Z user TOOLRESULT
+Command running in background with ID: b0leckqmw. Output is being written to: /private/tmp/claude-501/-Users-casey-allard-uor-r4/20b533e2-2b41-4187-905f-efbeaa3dd683/tasks/b0leckqmw.output. You will be notified when it completes — do not poll that file or sleep while waiting. Read the file only if the user asks for progress, or if you need a line it prints before you can go on, such as a server's ready line or port.
+
+--- 2026-12-12T23:28:39.827609Z assistant TOOLUSE
+{"command": "L=/mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/gate2e.log; until ssh wick \"grep -q '^EXIT=' $L\"; do sleep 120; done; ssh wick \"tail -120 $L; echo ---; ls -la /mnt/nvme2tb/claude/uor-native/gate2e-out/\"", "description": "Watcher 2: wait for the run's final EXIT line", "run_in_background": true}
+
+--- 2026-12-12T23:28:39.957697Z user TOOLRESULT
+Command running in background with ID: b83jra33m. Output is being written to: /private/tmp/claude-501/-Users-casey-allard-uor-r4/20b533e2-2b41-4187-905f-efbeaa3dd683/tasks/b83jra33m.output. You will be notified when it completes — do not poll that file or sleep while waiting. Read the file only if the user asks for progress, or if you need a line it prints before you can go on, such as a server's ready line or port.
+
+--- 2026-12-12T23:28:51.428852Z assistant TEXT
+Both watchers are armed. A quick look now confirms the training phase has started, and gives the 256k parity checksum and first-step speed:
+
+--- 2026-12-12T23:28:51.428852Z assistant TOOLUSE
+{"command": "ssh wick 'L=/mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/gate2e.log; grep -E \"SMOKE-TEST PASS|FULL-MODEL PARITY|\\[OK\\]|Reusing|peek|<think>|User:|\\[5/6\\]\" $L | cut -c1-220; echo ---; tail -8 $L | cut -c1-260; nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader'", "description": "Read smoke results and first training lines from the log"}
+
+--- 2026-12-12T23:28:51.428852Z user TOOLRESULT
+[2/6] Reusing existing clean direct-answer corpus at /mnt/nvme2tb/claude/uor-native/data/clean_direct (set FORCE_REPACK=1 to rebuild)
+[3/6] VERIFYING CLEAN CORPUS FORMAT (--peek-corpus, Must Show User:/Assistant: & 0 <think>)
+  [TAG COUNTS in 262144 tok] <think>=0 | </think>=0 | User:=206 | Assistant:=205 | <|=0 | ###=163
+    [PROMPT mask=0] User: On a scale from 1 to 10, how sure are you that computational irreducibility is true?\nAssistant:
+    [PROMPT mask=0]  answer.\n\nUser: Given a complex number $z$ satisfying $(z-2)i=1+i$ (where $i$ is the imaginary unit), find $|z|$.\nAssistant:
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 256 dims) | checksum=0xc8e4cbffd7ec249e | size=8.52 MB (8932224 bytes)
+GATE 2E SMOKE-TEST PASS | tier=uor-hopf-256k | val_NLL 8.3979 -> 7.6391 | rung1=100% | full_model_parity=BIT-EXACT | file=/mnt/nvme2tb/claude/uor-native/gate2e-out/smoke-256k.uor-lut
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 512 dims) | checksum=0x8d30470dce610fb5 | size=36.53 MB (38308032 bytes)
+GATE 2E SMOKE-TEST PASS | tier=uor-hopf-1.5m | val_NLL 8.4695 -> 7.3299 | rung1=100% | full_model_parity=BIT-EXACT | file=/mnt/nvme2tb/claude/uor-native/gate2e-out/smoke-1.5m.uor-lut
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 512 dims) | checksum=0x4106a71ca06459e9 | size=76.19 MB (79889600 bytes)
+GATE
+
+--- 2026-12-12T23:28:51.428852Z assistant TOOLUSE
+{"recap": "Gate 2E (v19) is training the 6m model on wick in tmux session gate2e. The M1 and wick each passed 19/19 tests. All older files and all three smoke tests are bit-exact. Two watchers are armed: one reports the step-1,000 eval, the other the final EXIT. Nothing was patched or uploaded."}
+
+--- 2026-12-12T23:28:51.428852Z user TOOLRESULT
+Nothing is pending, so the app draws no box; the recap is the session's status. Your closing message is your answer to the user: write it now, as the last thing you say this turn.
+
+--- 2026-12-12T23:29:06.208717Z assistant TEXT
+# Gate 2E (v19) is training on wick
+
+Every pre-flight check passed and the 6m run is training. Nothing failed, I changed no files, and I uploaded nothing.
+
+## Step 1: checks on the M1
+- **Tarball:** the sha256 `de0d1157…0e67` and the 110,919-byte size both match.
+- **Tests:** 19/19 pass, including `uorl_v8_learned_content_router_routes_identically_across_positions` and `uorl_v8_user_write_recalled_without_sign_flip_in_assistant_phase`.
+- **Build:** `uor-r4-cpu-serve` built with `target-cpu=native`.
+- **Older files:** the v19 binary loads all three bit-exactly. Rung 1 passes at L = 64 to 4,096 with 0 leaks, and each file's output checksum matches its own earlier log.
+
+| File | Format | Parity | 1-thread tok/s (v18 binary → v19) | 8-thread tok/s |
+|---|---|---|---|---|
+| v14 1.5m | v5 | `0x528c5b7b1952c66f` ✔ | 4,168 → 4,082 | 17.2k |
+| v15 6m | v5 | `0xd787fc7a0caf1cf3` ✔ | 1,967 → 1,951 | 8.0k |
+| v17 1.5m | v6 | `0x035f56f68afc6563` ✔ | 3,058 → 3,067 | 12.7k |
+
+The v14 file's first v19 run read 2,930 tok/s while the M1 was busy (load average 4.7). Two re-runs gave 4,082 and 4,067, so the drop came from the load, not the binary.
+
+## Step 2: wick
+- **Before launch:** the GPU was idle (0%, 4 MiB, no processes) and no tmux sessions were running. `clean_direct/` and `tokenizer.json` were present. The tarball's sha matched on wick.
+- **Output paths:**
+  - In `run_gate2e.sh`, packing is skipped because both clean files exist, and every smoke and model write goes to `$OUT_DIR`.
+  - In the Rust source, the model writer only writes to `--out`. The pack writers are skipped. The `*.gate0.uor-lut` writer only runs in `--gate0` mode, which this script doesn't use.
+- **Build and tests:** clean build, 19/19 tests pass.
+- **v18.1 file under the v19 binary:** reads bit-exactly. Parity is `0xf27a9a4c0914ae64` ✔, Rung 1 passes, and with `--tokens 256` the output checksum `0xe05293a11e2546e6` is identical to v18.1's own runs.
+- **Speed note:** that same file measured lower than in v18.1:
+
+  | | v18.1 binary | v19 binary |
+  |---|---|---|
+  | 1 thread | 10.4–10.7k tok/s | 7.7–9.1k tok/s |
+  | 32 threads | 147–174k tok/s | 127–129k tok/s |
+
+  wick had a load average of 3.9 with 5 users logged in, so I can't tell whether the v19 binary is a little slower or the machine was just busy. The outputs are identical, so I didn't treat this as a reason to stop.
+
+## Launch
+- **Launcher:** the run started in tmux session `gate2e` through `/mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/launch.sh`. It sets every variable you listed with the full path written out, writes the log to `gate2e.log` in the same folder, and appends `EXIT=` at the end.
+- **Corpus check:** `<think>` 0, `<|` 0, `User:` 206, `Assistant:` 205. These are the same as Gate 2D.1.
+- **Smoke tests:** all three passed bit-exact with no NaNs, and Rung 1 was at 100%.
+
+  | Tier | Parity checksum | Size |
+  |---|---|---|
+  | 256k | `0xc8e4cbffd7ec249e` | 8.52 MB |
+  | 1.5m | `0x8d30470dce610fb5` | 36.53 MB |
+  | 6m | `0x4106a71ca06459e9` | 76.19 MB |
+
+- **Training so far:**
+  - Data split: 747.1M train tokens, 2M val tokens.
+  - Step 0: val NLL 8.450, carrier_rms 256.4.
+  - Step 1: H4_alive is 120/120 and speed is 19.8k tok/s. Speed at step 1 is still warming up.
+  - The GPU is at 100% using 7.26 GB.
+
+`★ Insight ─────────────────────────────────────`
+- **Two checks, two questions.** The parity hash shows that the GPU, CPU and reloaded file give the same activations. The output checksum (`0xe05293…`) hashes the tokens the model actually generates. Because the second matches across v18.1 and v19, the new v8 router code changes nothing when it reads a v7 file. That's a stronger result than the parity hash alone.
+- **Why the speed numbers are hard to trust.** A 1-thread speed can move 30% from load on other cores alone. Each speed run is short (tenths of a second), so one busy moment shifts the result. To settle the wick speed question you'd run v18.1 and v19 back to back on an idle machine. The bit-identical outputs already show that correctness is not affected.
+- **This run uses about a third of the corpus, like Gate 2D.1.** 20,000 steps of 24 × 512 tokens is 246M tokens, about 33% of the 747M in the train split. That matters for reading the result: if Rung 3 still fails, the cause could be the architecture or too few tokens seen.
+`─────────────────────────────────────────────────`
+
+## Watchers
+- **Watcher 1** (`b0leckqmw`) fires two minutes after the step-1,000 eval, or on an early `EXIT=`. It will report:
+  - val NLL, BPB and Top-1, plus tok/s and VRAM;
+  - the XRAY lines (`carrier_rms`, `b11_max|hmem|`, `w_conv`, `w_sh_out`, `v/g_sc`, alive H4 experts);
+  - both Rung 3 QA samples, greedy and repetition-penalty.
+- **Watcher 2** (`b83jra33m`) fires on the final `EXIT=`. It will report the step-20,000 metrics, the 1-thread and 32-thread CPU serve results, all 3 Rung 3 replies and the file sha256.
+
+Nothing goes to Hugging Face unless Rung 3 passes cleanly.
+
+--- 2026-12-12T23:40:53.934286Z user
+<task-notification>
+<task-id>b0leckqmw</task-id>
+<tool-use-id>toolu_01WTpA99hmVmiCGtm3MeqAEr</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-casey-allard-uor-r4/20b533e2-2b41-4187-905f-efbeaa3dd683/tasks/b0leckqmw.output</output-file>
+<status>completed</status>
+<summary>Background command "Watcher 1: wait for the step-1,000 eval and its QA samples" completed (exit code 0)</summary>
+</task-notification>
+
+--- 2026-12-12T23:40:53.934286Z assistant TOOLUSE
+{"command": "cat /private/tmp/claude-501/-Users-casey-allard-uor-r4/20b533e2-2b41-4187-905f-efbeaa3dd683/tasks/b0leckqmw.output | cut -c1-600", "description": "Read watcher 1 output"}
+
+--- 2026-12-12T23:40:53.934286Z user TOOLRESULT
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 256 dims) | checksum=0xc8e4cbffd7ec249e | size=8.52 MB (8932224 bytes)
+GATE 2E SMOKE-TEST PASS | tier=uor-hopf-256k | val_NLL 8.3979 -> 7.6391 | rung1=100% | full_model_parity=BIT-EXACT | file=/mnt/nvme2tb/claude/uor-native/gate2e-out/smoke-256k.uor-lut
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 512 dims) | checksum=0x8d30470dce610fb5 | size=36.53 MB (38308032 bytes)
+GATE 2E SMOKE-TEST PASS | tier=uor-hopf-1.5m | val_NLL 8.4695 -> 7.3299 | rung1=100% | full_model_parity=BIT-EXACT | file=/mnt/nvme2tb/claude/uor-native/gate2e-out/smoke-1.5m.uor-lut
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 512 dims) | checksum=0x4106a71ca06459e9 | size=76.19 MB (79889600 bytes)
+GATE 2E SMOKE-TEST PASS | tier=uor-hopf-6m | val_NLL 8.5358 -> 7.0184 | rung1=100% | full_model_parity=BIT-EXACT | file=/mnt/nvme2tb/claude/uor-native/gate2e-out/smoke-6m.uor-lut
+[OK] All 3 tiers (256k, 1.5m, 6m) UORL v8 smoke-tests passed with 0 NaNs, BIT-EXACT GPU==CPU parity, and L-009/L-010 Rung 1!
+---
+160:[TRAIN step=1000/20000] NLL=3.6461 | BPT=5.260 | Top1=30.78% | H4_alive=120.0/120 | lr=0.00199 | 18415 tok/s
+161:[VAL   step=1000/20000] NLL=3.3847 | BPT=4.883 | est_BPB=2.629 (vs Uni=-2.080, Bi=-0.488) | Serve_Top1=34.97% (n=63836)
+163:[BEST  step=1000/20000] New best val NLL=3.3847 (e
+
+--- 2026-12-12T23:40:53.934286Z assistant TEXT
+The step-1,000 eval printed, but there are no `[RUNG 3 QA GREEDY]` or `[RUNG 3 QA REP-PEN]` lines anywhere near it. Checking whether the trainer prints them at a different interval:
+
+--- 2026-12-12T23:40:53.934286Z assistant TOOLUSE
+{"command": "ssh wick 'grep -c \"RUNG 3\" /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/gate2e.log; grep -E \"TRAIN step=|VAL \" /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/gate2e.log | tail -2'; cd ~/gate2e-v19/uor-r4-native/crates && grep -n \"RUNG 3\\|QA GREEDY\\|QA REP-PEN\\|SAMPLE GREEDY\" uor-r4-cuda-train/src/*.rs | head", "description": "Look for Rung 3 QA sample output in the log and trainer source"}
+
+--- 2026-12-12T23:40:53.934286Z user TOOLRESULT
+0
+[VAL   step=1000/20000] NLL=3.3847 | BPT=4.883 | est_BPB=2.629 (vs Uni=-2.080, Bi=-0.488) | Serve_Top1=34.97% (n=63836)
+[TRAIN step=1100/20000] NLL=3.2426 | BPT=4.678 | Top1=38.98% | H4_alive=120.0/120 | lr=0.00199 | 18071 tok/s
+uor-r4-cuda-train/src/gate1.rs:2655:        println!("[SAMPLE GREEDY]  {}", dec.decode(&greedy_ids).replace('\n', "\\n"));
+uor-r4-cuda-train/src/gate1.rs:2685:                    "[RUNG 3 PROMPT {}/4] {} => {}",
+uor-r4-cuda-train/src/gate1.rs:2725:                    "[RUNG 3 QA GREEDY {}/3] {} => {}",
+uor-r4-cuda-train/src/gate1.rs:2759:                    "[RUNG 3 QA REP-PEN {}/3] {} => {}",
+uor-r4-cuda-train/src/gate1.rs:2767:        println!("[SAMPLE GREEDY IDS]  {:?}", &greedy_ids[..greedy_ids.len().min(24)]);
+Shell cwd was reset to /Users/casey.allard/uor-r4/.claude/worktrees/claude-536-moe-convert
+
+--- 2026-12-12T23:40:53.934286Z assistant TOOLUSE
+{"command": "cd ~/gate2e-v19/uor-r4-native/crates/uor-r4-cuda-train/src && awk 'NR>=2600 && NR<=2660' gate1.rs | grep -n \"fn \\|if \\|SAMPLE\" | head -20; grep -n \"fn print_samples\\|print_samples(\\|fn .*sample\" gate1.rs | head", "description": "Find when the trainer prints its sample and QA lines"}
+
+--- 2026-12-12T23:40:53.934286Z user TOOLRESULT
+5:        if r.mem_recall_pct < 100.0 || !r.u1_isolation_ok || r.cross_speaker_leaks > 0 {
+54:    if let Some(ref dec) = decoder {
+55:        println!("[SAMPLE PROMPT]  {}", dec.decode(&prompt_ids).replace('\n', "\\n"));
+56:        println!("[SAMPLE GREEDY]  {}", dec.decode(&greedy_ids).replace('\n', "\\n"));
+57:        println!("[SAMPLE REP-PEN] {}", dec.decode(&rep_ids).replace('\n', "\\n"));
+59:        if !gcfg.smoke_test {
+Shell cwd was reset to /Users/casey.allard/uor-r4/.claude/worktrees/claude-536-moe-convert
+
+--- 2026-12-12T23:41:04.946592Z assistant TOOLUSE
+{"command": "cd ~/gate2e-v19/uor-r4-native/crates/uor-r4-cuda-train/src && grep -n \"DONE TRAIN\\|FULL-MODEL PARITY\\|\\[VAL   step\\|\\[XRAY  step\" gate1.rs | head", "description": "Locate where samples print relative to the training loop"}
+
+--- 2026-12-12T23:41:04.946592Z user TOOLRESULT
+1020:                        "FULL-MODEL PARITY FAILURE at step t={t}, dim={idx}: CPU carrier={} vs GPU carrier={}",
+1028:                "FULL-MODEL PARITY FAILURE at step t={t}: CPU pred={} vs GPU pred={}",
+1429:            "[XRAY  step=   0] embed_rms={:.1} | carrier_rms={:.1} | carrier_mean={:+.1}",
+2426:                "[VAL   step={:4}/{}] NLL={:.4} | BPT={:.3} | est_BPB={:.3} (vs Uni={:+.3}, Bi={:+.3}) | Serve_Top1={:.2}% (n={:.0})",
+2479:                    "[XRAY  step={:4}] embed_rms={:.1} | carrier_rms={:.1} | carrier_mean={:+.1} | b{}_max|hmem|={} (sat={:.2}%) | b{}_max|w_conv|={:.3} | b{}_max|w_sh_out|={:.3} | b{}_q/k_sc={:.1}/{:.1} | b{}_v/g_sc={:.1}/{:.1} | b{}_up_sc={:.1} | b{}_dn_sc={:.1} | voc_sc={:.1}",
+2517:        "[DONE TRAIN] {} steps ({:.2}M tokens, next_cursor={}) in {:.1}s ({:.0} train tok/s) | train NLL {:.4} -> {:.4} | val NLL {:.4} -> {:.4}",
+2564:                "[FULL-MODEL PARITY] BEST-VAL CHECKPOINT (step={}/{}, val_NLL={:.4} vs final={:.4}) GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT | checksum=0x{:016x} | size={:.2} MB ({} bytes)",
+2585:                "[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x {} dims) | checksum=0x{:016x} | size={:.2} MB ({} bytes)",
+Shell cwd was reset to /Users/casey.allard/uor-r4/.claude/worktrees/claude-536-moe-convert
+
+--- 2026-12-12T23:41:04.946592Z assistant TOOLUSE
+{"recap": "Gate 2E reached step 1,000 with val NLL 3.385 (BPB 2.629), below the bigram baseline and ahead of Gate 2D.1 at the same step. The trainer prints Rung 3 QA samples only after training ends, so the step-1,000 report has none. Watcher 2 is still armed for the final EXIT, about 3.7 hours out."}
+
+--- 2026-12-12T23:41:04.946592Z user TOOLRESULT
+Nothing is pending, so the app draws no box; the recap is the session's status. Your closing message is your answer to the user: write it now, as the last thing you say this turn.
+
+--- 2026-12-12T23:41:11.628465Z assistant TEXT
+# Gate 2E at step 1,000: healthy, but no QA samples yet
+
+**Missing from this report:** the `[RUNG 3 QA GREEDY]` and `[RUNG 3 QA REP-PEN]` samples. The trainer doesn't print them at evals. In `gate1.rs` the sample and QA printing (lines 2,655–2,759) runs only after `[DONE TRAIN]` (line 2,517), so they first appear when training finishes. Watcher 2 will collect them then. I didn't change anything to get them sooner.
+
+## Smoke tests (all passed, 0 NaNs, Rung 1 at 100%)
+| Tier | GPU == CPU == Disk parity | Size |
+|---|---|---|
+| 256k | `0xc8e4cbffd7ec249e` | 8.52 MB |
+| 1.5m | `0x8d30470dce610fb5` | 36.53 MB |
+| 6m | `0x4106a71ca06459e9` | 76.19 MB |
+
+## Step 1,000 (6m tier) against Gate 2D.1 (1.5m) at the same step
+| | Gate 2E | Gate 2D.1 |
+|---|---|---|
+| Val NLL | **3.3847** | 3.4589 |
+| est_BPB | **2.629** | 2.687 |
+| Serve top-1 | **34.97%** | 33.53% |
+| Vs bigram | −0.488 NLL | −0.554 |
+| Train tok/s | 18.1–18.4k | ~59k |
+| VRAM | 7.26 GB (Studio estimated ~6.94 GB) | — |
+
+The step-1,000 checkpoint is the best so far, with parity checksum `0xb3a17387262f5e73`.
+
+**XRAY at step 1,000:**
+- carrier_rms 255.0, embed_rms 145.2
+- **b11_max|hmem| 526, sat 0.00%**
+- b11_max|w_conv| 0.337
+- **b11_max|w_sh_out| 0.600**
+- b11 q/k_sc 67.6/64.0; v/g_sc 126.8/87.5; up/dn_sc 139.0/25.5; voc_sc 125.6
+- **H4_alive 120.0/120**
+
+## Timing
+At about 18k tok/s, 20,000 steps of 12,288 tokens take roughly 3.7 hours. The run should end around 22:15–22:30 wick time, followed by the three CPU serves. Watcher 2 (`b83jra33m`) is still armed for `EXIT=`.
+
+`★ Insight ─────────────────────────────────────`
+- **`w_sh_out` = 0.600 shows the raised cap is being used.** In Gate 2D.1 this weight sat at exactly 0.500, the old `max_q10 = 512` ceiling, from step 2,000 to the end. Now it has already gone above that bound. Last round I guessed that this weight was pinned at a clamp; this is consistent with that guess.
+- **hmem is about 10× smaller and still not saturating.** Block-7 hmem was ~5,500 in v18.1. Block-11 hmem here is 526. The new learned V projection clamps v0 to ±2048 before the `>>6` write. So the write size now depends on a trained projection, not on the raw carrier value.
+- **All 120 experts are alive.** With learned content routing, a common failure is a few experts taking every token. The aux-loss-free `router_bias` is meant to prevent that, and at step 1,000 no expert has dropped out. It's worth watching at later evals.
+`─────────────────────────────────────────────────`
+
+Nothing has been patched or uploaded, and the donor corpus was only read.
+
+--- 2026-12-13T03:39:10.872924Z user
+<task-notification>
+<task-id>b83jra33m</task-id>
+<tool-use-id>toolu_01LrAQbhbJbqK5nxszS2T8uZ</tool-use-id>
+<output-file>/private/tmp/claude-501/-Users-casey-allard-uor-r4/20b533e2-2b41-4187-905f-efbeaa3dd683/tasks/b83jra33m.output</output-file>
+<status>completed</status>
+<summary>Background command "Watcher 2: wait for the run's final EXIT line" completed (exit code 0)</summary>
+</task-notification>
+
+--- 2026-12-13T03:39:24.291156Z user
+This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.
+
+<system-reminder>
+<tools-used-before-summary>Agent, Bash, Edit, EnterWorktree, ExitWorktree, Read, ReadMcpResourceTool, SendMessage, SendUserFile, TaskStop, ToolSearch, Write, mcp__266ab964-2ceb-4cf0-9a28-692c9968f8b1__hf_whoami, mcp__266ab964-2ceb-4cf0-9a28-692c9968f8b1__hub_repo_details, mcp__94ed5e34-18e8-493f-9b07-5b8402a4da73__firecrawl_scrape, mcp__94ed5e34-18e8-493f-9b07-5b8402a4da73__firecrawl_search, mcp__ccd_pr__get_status, mcp__ccd_turn__update_plan, mcp__ccd_turn__wrap_up</tools-used-before-summary>
+</system-reminder>
+Summary:
+1. Primary Request and Intent
+
+**Earlier work, finished: the Gemma-4 detour**
+- Phase 1 trained `google/gemma-4-E4B-it` with 1.58-bit QAT. The KL-recovery `.bin` and its D11 JSON are on HF at `caseyallard/gemma-4-E4B-it-uor-r4-kl`.
+- Phase 2 is on hold. Studio rules, verbatim:
+  - "Do NOT rewrite this trainer in Rust."
+  - "Do NOT modify its quantization math (ste_quantize_z256) or UOR4 v3 binary layout (export_gemma4_uor_r4_v3)"
+  - "Do NOT invent a new checkpoint format or alter the UOR4 v3 header/packing."
+  - "Do NOT start Phase 2 (Geometric Upcycling) until Phase 1's .uor-r4.bin is running cleanly in UOR-R4 Studio."
+  - "Please keep gemma4-e4b-uor-r4-kl-recovery.uor-r4.bin and its D11 draft JSON intact"
+
+**Native UOR-R4 Gate rounds: the procedure for each relayed Studio tarball**
+1. Verify the sha256 and size.
+2. Extract into a fresh folder on the M1.
+3. Run `~/.cargo/bin/cargo test --release -p uor-r4-core`.
+4. Build `uor-r4-cpu-serve` with `RUSTFLAGS="-C target-cpu=native"`.
+5. Load the older `.uor-lut` files and check they are bit-exact.
+6. scp the tarball to wick under `/mnt/nvme2tb/claude/uor-native/runs/<name>`, verify the sha, and extract it.
+7. Check that the GPU is idle.
+8. Build and test on wick.
+9. Launch in tmux through a `launch.sh` with full paths written out; it appends `EXIT=` to the log.
+10. Arm watchers, then report.
+
+**Security, safety and process rules (verbatim):**
+- "Strict rule: never patch Rust/CUDA files on any compile, test, parity, health gate, or Rung 1 failure — stop immediately and send exact logs."
+- "Same strict rule: do NOT silently patch any Rust/CUDA files if a compile, unit test, parity, `--diag-bigram`, `--freeze-blocks`, early-stop health gate, Rung 1 gate, NaN, or runtime error happens — stop immediately and send me the exact error / `[XRAY]` / log tail for Studio."
+- "IMPORTANT RULE: Do NOT start any training run and do NOT silently patch the Rust or CUDA files if a compile or parity error occurs. Stop immediately and send me the full terminal output / traceback so I can hand it straight to Studio."
+- Corpus checks are read-only: "(modify nothing!)". Keep `/mnt/plexpool/uor-r4-corpus/m2-donor-corpus-2026-11-16/` strictly read-only.
+- "can you please move this workflow to mnt/nvme2tb so we have room and its on an ssd too (next time we break, don't interrupt this run)"
+- "Do NOT publish the intermediate v14 checkpoint to Hugging Face yet; we will publish once Gate 2B/Gate 3 passes Rung 3 Q&A." Nothing goes to HF until Rung 3 passes.
+- v19 says: "Do not upload to Hugging Face unless Rung 3 passes cleanly."
+- The D87 corpus is protected: never move, delete or recompress it.
+- Keep `/` on wick untouched; it is 95% full.
+
+**Current request: Gate 2E (v19, UORL v8, tier 6m)**
+- Tarball: `/Users/casey.allard/Downloads/uor-r4-native-gate1 (20).tar.gz`, sha `de0d1157d94987ca65480710ba3545fd451e1ea76dc74f5e96b1cdfa77bb0e67`, 110,919 bytes. The paste also gave a download URL; I used the attached local file instead.
+- **Step 1 (M1):**
+  - Run the tests; expect 19/19, including the two `uorl_v8_*` tests.
+  - Build cpu-serve.
+  - Verify v14 (v5), v15 (v5) and v17 (v6) `.uor-lut` files load bit-exactly: same parity, Rung 1 at 100%, 0 leaks, and 1T/8T tok/s intact.
+- **Step 2 (wick):**
+  - Confirm the GPU is idle, no tmux session is running, and `clean_direct/{train.tokens.u16,train.mask.u8}` exist. Do NOT repack or touch the donor corpus.
+  - Copy the tarball, verify its sha, and extract it fresh on `/mnt/nvme2tb/claude/`.
+  - Verify `run_gate2e.sh` writes only under `OUT_DIR` and skips packing.
+  - Verify v19 cpu-serve reads the Gate 2D.1 v7 file bit-exactly (`0xf27a9a4c0914ae64`).
+  - Launch through a launch script with full paths: `TIER=6m`, `DATA_DIR=/mnt/nvme2tb/claude/uor-native/data`, `CLEAN_DIR=/mnt/nvme2tb/claude/uor-native/data/clean_direct`, `TOKENIZER_PATH=/mnt/nvme2tb/claude/uor-native/data/tokenizer.json`, `OUT_DIR=/mnt/nvme2tb/claude/uor-native/gate2e-out`, `STEPS_6M=20000`, `BATCH_SIZE=24`, `SEQ_LEN=512`, `LR_6M=0.0020`, `EVAL_EVERY=1000`.
+- **Watcher 1:** fires once the 3 smoke tests pass and the step-1,000 eval prints. It reports:
+  - smoke parity checksums, VRAM, tok/s;
+  - val_NLL, BPB and Top-1;
+  - XRAY: `carrier_rms`, `b11_max|hmem|`, `b11_max|w_conv|`, `b11_max|w_sh_out|`, `b11_v/g_sc`, alive H4 experts;
+  - both `[RUNG 3 QA GREEDY]` and `[RUNG 3 QA REP-PEN]` samples.
+- **Watcher 2:** fires on the final `EXIT=`. It reports the full step-20,000 metrics, the 1T/32T CPU serve verification, all 3 Rung 3 QA replies and the file SHA-256. No HF upload unless Rung 3 passes cleanly.
+
+2. Key Technical Concepts
+- **Stack:** UOR-R4 Native is pure Rust plus CUDA SM_89. It uses:
+  - ternary/INT4 bit-planes;
+  - a Hopf S³→S²×S¹ map;
+  - H4 with 120 experts, top-2 routing;
+  - an Exact Clifford Object Store.
+- **UORL v8 (v19) changes:**
+  - a learned 2-bit ternary content-addressed H4 router (`w_gate`, router_bias clamped to [-512, 512], aux-loss-free);
+  - a learned V-projection `w_attn_v` in the 8-slot gated delta-rule memory: `v0` clamped to ±2048, `wr=(kv*v0)>>6`;
+  - the `w_conv`/`w_sh_out` cap raised from 0.500 to 2.000, and residual clamps from ±192 to ±512;
+  - the u1_sign odd-slot negation removed, and the SpeakerPhase off-by-one fixed.
+- **Tier 6m:** 12 blocks, d=512, shared=384, expert=192, ro_dim=256. The file is about 76 MB.
+- **Clean corpus:**
+  - 747,085,238 train tokens and 2M held-out val tokens.
+  - Peek: `<think>` 0, `<|` 0, `User:` 206, `Assistant:` 205.
+- **Baselines:**
+
+  | Model | NLL | BPB | Top-1 |
+  |---|---|---|---|
+  | Uniform | 8.318 | 6.462 | — |
+  | Unigram | 6.063 | 4.710 | — |
+  | Bigram | 4.013 | 3.117 | 21.01% |
+
+- **Two kinds of checksum:** the parity checksum covers GPU vs CPU vs disk activations. The output token checksum is a separate, stronger check of the tokens actually generated.
+- **Sample timing:** the trainer prints Rung 3 QA samples only after `[DONE TRAIN]`, at about `gate1.rs:2655–2767`. The VAL line is at `gate1.rs:2426` and XRAY at `2479`, so no samples appear at per-eval steps.
+
+3. Files and Code Sections
+
+**M1:**
+- `~/gate2e-v19/uor-r4-native/` holds the extracted v19 tree:
+  - tests pass 19/19;
+  - `target/release/uor-r4-cpu-serve` is built (741,216 bytes);
+  - `compat/` holds copies of tokenizer.json, `uor-hopf-1.5m-gate1.uor-lut` (v14), `uor-hopf-6m-gate2b.uor-lut` (v15) and `uor-hopf-1.5m-gate2c.uor-lut` (v17), plus the `*.v19serve.log` and `uor-hopf-1.5m-gate1.v19serve.rerun{1,2}.log` files.
+- Older references: `~/gate2d-v18/uor-r4-native/compat/*.v18serve.log` and `~/gate2c-v16/uor-r4-native/compat/*.serve.log`.
+- cpu-serve flags: `--load-uorl`, `--tokenizer`, `--prompt`, `--tier`, `--tokens`, `--gen-tokens`, `--streams`, `--peek-corpus`, `--mask`, `--inspect-raw-corpus`, `--pack-clean-corpus`, `--out-dir`, `--max-records`, `--compact-bank`.
+- File-write audit of the v19 source:
+  - `cpu-serve/main.rs:876` runs `create_dir_all(out_dir)`, used only for pack.
+  - `core/model.rs:761` `save_file(path)` writes to `--out`.
+  - `core/model.rs:2484/2495` are the pack writers for tokens and mask; packing is skipped.
+  - `cuda-train/main.rs:525` writes `{name}.gate0.uor-lut`, only in `--gate0` mode, which is not used.
+
+**wick:**
+- Run folder: `/mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/`. It is built, tests pass 19/19, and it contains:
+  - `v18.1-compat.v19serve.log`, `v18.1-compat.tok256.v19serve.log` and `v18.1-compat.tok256.rerun.v19serve.log`;
+  - `launch.sh`;
+  - `gate2e.log`, the live log.
+- The tarball was copied to `runs/gate2e-v19.tar.gz`, then extracted, and the tarball removed.
+
+**`launch.sh`, written by me:**
+```
+#!/usr/bin/env bash
+cd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native
+export PATH="$HOME/.cargo/bin:/usr/local/cuda/bin:$PATH"
+TIER=6m DATA_DIR=/mnt/nvme2tb/claude/uor-native/data CLEAN_DIR=/mnt/nvme2tb/claude/uor-native/data/clean_direct TOKENIZER_PATH=/mnt/nvme2tb/claude/uor-native/data/tokenizer.json OUT_DIR=/mnt/nvme2tb/claude/uor-native/gate2e-out STEPS_6M=20000 BATCH_SIZE=24 SEQ_LEN=512 LR_6M=0.0020 EVAL_EVERY=1000 ./run_gate2e.sh 2>&1 | tee /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/gate2e.log
+echo "EXIT=${PIPESTATUS[0]}" | tee -a /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native/gate2e.log
+```
+
+**`run_gate2e.sh` (Studio's, unmodified):**
+- `[1/6]` builds and runs the tests.
+- `[2/6]` packs only if `FORCE_REPACK=1` or the clean files are missing; here it printed "Reusing existing clean direct-answer corpus".
+- `[3/6]` runs the peek.
+- `[4/6]` runs the smoke tests for 256k, 1.5m and 6m into `$OUT_DIR`, then removes their files.
+- `[5/6]` trains `--gate1` into `$OUT_DIR/uor-hopf-6m-gate2e.uor-lut`.
+- `[6/6]` runs 3 cpu-serve QA prompts (France, Python reverse, sky blue), then `ls` and `sha256sum` of `$OUT_DIR/*.uor-lut`.
+- Output goes to `/mnt/nvme2tb/claude/uor-native/gate2e-out/`. The Gate 2D.1 checkpoint is still at `runs/gate2d-v18.1/uor-r4-native/gate2d-out/uor-hopf-1.5m-gate2d.uor-lut`, sha `5e675e79751b85cb6b3bfd43c05325805c200d88b916daec8ef08e78eb6c9048`.
+
+I modified NO Studio Rust or CUDA files.
+
+4. Errors and fixes
+- **Earlier rounds:**
+  - v15: an empty `$N` in the tmux command gave EXIT=2. Fixed with literal-path `launch.sh` files.
+  - v16: the health gate failed. Reported, not patched.
+  - v17: the M1 prompt needs `$'…\nAssistant:'` quoting.
+  - v18: kept_clean=0, so the run was not launched. Studio fixed it.
+  - v18.1: the rate-file filter bug was reported, not patched.
+- **This round, step-1,000 QA samples:** Watcher 1 fired, but `grep -c "RUNG 3"` in the log returned 0. The source shows the QA samples print only after training ends. This is not an error; I'll report it.
+- **This round, speed readings:**
+  - M1, v14 file: the first 1T run read 2,930 tok/s while the M1 load average was 4.7. Two re-runs gave 4,082 and 4,067, matching v18's 4,168, so the drop was load noise.
+  - wick, v18.1 file under v19: 1T read 7.5k, 9.1k and 7.7k tok/s against 10.4–10.7k in v18.1, and 32T read 127–129k against 147–174k. Load average was 3.9 with 5 users. Outputs are bit-identical, so I couldn't separate noise from a real slowdown. I flagged it and did not stop.
+
+5. Problem Solving / every check run in v19
+
+**M1:**
+- sha and size OK.
+- 19/19 tests pass, including `uorl_v8_learned_content_router_routes_identically_across_positions` and `uorl_v8_user_write_recalled_without_sign_flip_in_assistant_phase`.
+- cpu-serve built.
+- Backward compatibility, all with Rung 1 PASS and 0 leaks:
+
+  | File | Parity | Output checksum | 1T tok/s | 8T tok/s |
+  |---|---|---|---|---|
+  | v14 1.5m-gate1 (v5) | `0x528c5b7b1952c66f` | `0xa86ce25d15dc9f4f` | 4,082 / 4,067 (re-runs) | 17.2k / 17.6k |
+  | v15 6m-gate2b (v5) | `0xd787fc7a0caf1cf3` | `0xf4b95a146156849a` | 1,951 | 8,004 |
+  | v17 1.5m-gate2c (v6) | `0x035f56f68afc6563` | `0x7966887d58f09ad1` | 3,067 | 12,687 |
+
+**wick pre-flight:**
+- GPU 0%, 4 MiB, no compute apps, no tmux.
+- `clean_direct` files present: 1,498,170,540 and 749,085,302 bytes.
+- tokenizer.json present.
+- `gate2e-out` was absent before the run.
+- nvme2tb 1.4 TB free; `/` at 95%.
+- sha matched on wick. Build clean, 19/19 tests pass.
+- v18.1 file under v19:
+  - parity `0xf27a9a4c0914ae64` matches;
+  - with `--tokens 256 --gen-tokens 0`, the output checksum `0xe05293a11e2546e6` is identical to v18.1's own runs;
+  - Rung 1 PASS.
+
+**Launch:** tmux session `gate2e` created at 18:28:09. Smoke tests, all PASS with 0 NaNs, bit-exact, Rung 1 at 100%:
+
+| Tier | Parity checksum | Size | val NLL |
+|---|---|---|---|
+| 256k | `0xc8e4cbffd7ec249e` | 8.52 MB | 8.398→7.639 |
+| 1.5m | `0x8d30470dce610fb5` | 36.53 MB | 8.470→7.330 |
+| 6m | `0x4106a71ca06459e9` | 76.19 MB | 8.536→7.018 |
+
+**Training:**
+- Step 0: val NLL 8.4502, carrier_rms 256.4.
+- Step 1: H4_alive 120/120 at 19,846 tok/s.
+- VRAM 7,264 MiB, GPU at 100%.
+
+**Watcher 1 results, step 1,000:**
+- Train NLL 3.6461, Top-1 30.78%, H4_alive 120.0/120, 18,415 tok/s.
+- **VAL:**
+  - NLL 3.3847, BPT 4.883;
+  - est_BPB 2.629, which is 2.080 below unigram and 0.488 below bigram;
+  - Serve_Top1 34.97% (n=63,836).
+- **XRAY:**
+  - embed_rms 145.2, carrier_rms 255.0, carrier_mean -2.8;
+  - `b11_max|hmem|` = 526 with sat 0.00%;
+  - `b11_max|w_conv|` = 0.337, `b11_max|w_sh_out|` = 0.600;
+  - q/k_sc 67.6/64.0, v/g_sc 126.8/87.5, up_sc 139.0, dn_sc 25.5, voc_sc 125.6.
+- **BEST:** new best at step 1,000, GPU==CPU parity `0xb3a17387262f5e73`, cursor 12,288,000.
+- Step 1,100: train NLL 3.2426, Top-1 38.98%, 18,071 tok/s.
+- **Gate 2D.1 at its own step 1,000, for comparison:** val NLL 3.4589, BPB 2.687, Top-1 33.53%, hmem 5,551. So v19 is ahead at the same step.
+- `w_sh_out` at 0.600 is above the old 0.500 cap, so the raised cap is being used.
+- **ETA:** 20,000 × 12,288 = 245.76M tokens at about 18k tok/s is about 3.8 h. The run should finish around 22:15–22:30 local time.
+- **NO Rung 3 QA GREEDY/REP-PEN lines at step 1,000:** in v19's `gate1.rs` they print only after `[DONE TRAIN]`, at lines 2685, 2725 and 2759.
+
+6. All user messages
+- **Earlier rounds:**
+  - Gemma install, recovery and upload;
+  - Gate 0 and Gate 1 v1–v13;
+  - the corpus audit "(modify nothing!)";
+  - SKIP_256K;
+  - the move to nvme2tb;
+  - v14, v15 (no HF publish), v16, v17, v18 and v18.1.
+  - All carried the strict no-patch rules quoted above.
+- **Latest user message:** the attachment `@"/Users/casey.allard/Downloads/uor-r4-native-gate1 (20).tar.gz"` with pasted Gate 2E (v19) instructions, as described in section 1.
+- Every later turn was a system watcher notification, not user input.
+
+7. Pending Tasks
+- Write the Watcher 1 report to the user. wrap_up was already called with this recap: "Gate 2E reached step 1,000 with val NLL 3.385 (BPB 2.629), below the bigram baseline and ahead of Gate 2D.1 at the same step. The trainer prints Rung 3 QA samples only after training ends, so the step-1,000 report has none. Watcher 2 is still armed for the final EXIT, about 3.7 hours out." The closing text message has not been written yet.
+- Watcher 2 (`b83jra33m`) is still running. It polls every 120 s for `^EXIT=` in gate2e.log, then prints `tail -120` of the log and `ls -la` of gate2e-out.
+- When it fires, report:
+  - EXIT, the final step-20,000 val NLL/BPB/Top-1 and the BEST line;
+  - parity, 1T and 32T CPU tok/s, Rung 1;
+  - all 3 Rung 3 QA replies, both GREEDY and REP-PEN, plus the RUNG 3 PROMPT lines;
+  - the file sha256.
+- Report failures first.
+- Do not patch anything, do not upload to HF unless Rung 3 passes cleanly, and do not touch the donor corpus. If any compile, parity, NaN or runtime error appears, stop and send the exact log.
+
+8. Current Work
+- Watcher 1 fired at step 1,000. I read its output and checked the trainer source. QA samples come only at the end of training; `grep -c "RUNG 3"` gave 0, and they are at `gate1.rs` lines 2685/2725/2759, after `[DONE TRAIN]` at 2517.
+- I called wrap_up with the recap above.
+- The final step is the closing message to the user. It reports:
+  - the smoke parity checksums (256k `0xc8e4cbffd7ec249e`, 1.5m `0x8d30470dce610fb5`, 6m `0x4106a71ca06459e9`);
+  - VRAM 7,264 MiB and 18.0–18.4k tok/s;
+  - val NLL 3.3847, BPB 2.629, Top-1 34.97%;
+  - XRAY: carrier_rms 255.0, b11 hmem 526 (sat 0.00%), w_conv 0.337, w_sh_out 0.600, v/g_sc 126.8/87.5, H4_alive 120/120;
+  - BEST parity `0xb3a17387262f5e73`;
+  - that the QA samples will appear only at the end of training, so Watcher 2 will capture them;
+  - the ETA of about 3.7 h.
+
+9. Optional Next Step
+- Write the closing text report on Watcher 1, as described in section 8.
+- Then wait for Watcher 2 (`b83jra33m`). When it fires, report per the user's instruction: "Watcher 2: final `EXIT=` line with full step-20,000 metrics, 1T/32T CPU serve verification, all 3 Rung 3 QA replies, and file SHA-256. Do not upload to Hugging Face unless Rung 3 passes cleanly."
+- Start no new runs and patch nothing.
+
+If you need specific details from before compaction (like exact code snippets, error messages, or content you generated), read the full transcript at: /Users/casey.allard/.claude/projects/-Users-casey-allard-uor-r4/20b533e2-2b41-4187-905f-efbeaa3dd683.jsonl
+Continue the conversation from where it left off without asking the user any further questions. Resume directly — do not acknowledge the summary, do not recap what was happening, do not preface with "I'll continue" or similar. Pick up the last task as if the break never happened.
+
+The messages after this summary are the most recent messages from before compaction, kept verbatim. The summary was written without seeing them, so something it says has not happened yet may already have happened in them.
+
+--- 2026-12-13T03:39:28.093167Z assistant TOOLUSE
+{"command": "cat /private/tmp/claude-501/-Users-casey-allard-uor-r4/20b533e2-2b41-4187-905f-efbeaa3dd683/tasks/b83jra33m.output | head -200", "description": "Read Watcher 2 output"}
+
+--- 2026-12-13T03:39:28.093167Z user TOOLRESULT
+[TRAIN step=15300/20000] NLL=3.4143 | BPT=4.926 | Top1=33.49% | H4_alive=118.0/120 | lr=0.00032 | 15570 tok/s
+[TRAIN step=15400/20000] NLL=3.1176 | BPT=4.498 | Top1=39.17% | H4_alive=118.4/120 | lr=0.00031 | 15739 tok/s
+[TRAIN step=15500/20000] NLL=2.9776 | BPT=4.296 | Top1=39.42% | H4_alive=117.0/120 | lr=0.00030 | 15885 tok/s
+[TRAIN step=15600/20000] NLL=2.9997 | BPT=4.328 | Top1=38.17% | H4_alive=117.2/120 | lr=0.00029 | 16018 tok/s
+[TRAIN step=15700/20000] NLL=3.5578 | BPT=5.133 | Top1=32.90% | H4_alive=116.9/120 | lr=0.00028 | 15863 tok/s
+[TRAIN step=15800/20000] NLL=2.9963 | BPT=4.323 | Top1=37.36% | H4_alive=116.7/120 | lr=0.00027 | 15830 tok/s
+[TRAIN step=15900/20000] NLL=2.9179 | BPT=4.210 | Top1=39.80% | H4_alive=117.3/120 | lr=0.00026 | 15933 tok/s
+[TRAIN step=16000/20000] NLL=3.0368 | BPT=4.381 | Top1=37.32% | H4_alive=117.6/120 | lr=0.00025 | 15759 tok/s
+[VAL   step=16000/20000] NLL=2.9212 | BPT=4.214 | est_BPB=2.269 (vs Uni=-2.440, Bi=-0.848) | Serve_Top1=39.75% (n=63836)
+[XRAY  step=16000] embed_rms=124.4 | carrier_rms=244.1 | carrier_mean=-2.9 | b11_max|hmem|=2374 (sat=0.00%) | b11_max|w_conv|=2.000 | b11_max|w_sh_out|=2.000 | b11_q/k_sc=125.8/53.3 | b11_v/g_sc=119.6/200.9 | b11_up_sc=132.3 | b11_dn_sc=67.6 | voc_sc=162.6
+[TRAIN step=16100/20000] NLL=3.2354 | BPT=4.668 | Top1=37.20% | H4_alive=117.2/120 | lr=0.00024 | 16036 tok/s
+[TRAIN step=16200/20000] NLL=3.1016 | BPT=4.475 | Top1=38.66% | H4_alive=117.3/120 | lr=0.00023 | 15711 tok/s
+[TRAIN step=16300/2000
+
+--- 2026-12-13T03:39:28.093167Z assistant TOOLUSE
+{"items": [{"content": "Read Watcher 2 output", "status": "in_progress"}, {"content": "Pull final metrics, serve checks and QA replies", "status": "pending"}, {"content": "Report Gate 2E result", "status": "pending"}], "scope": "continuation"}
+
+--- 2026-12-13T03:39:28.196115Z user TOOLRESULT
+Plan shown (3 steps).
+
+--- 2026-12-13T03:39:39.936911Z assistant TOOLUSE
+{"command": "ssh wick 'cd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native && grep -E \"^\\[VAL|NEW BEST|BEST\" gate2e.log | head -60; grep -E \"^\\[XRAY  step=(2000|3000|4000|5000|8000|12000)\\]\" gate2e.log; grep -ciE \"nan|error|panic\" gate2e.log; nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader; tmux ls 2>&1'", "description": "Pull the val curve, best lines and GPU state from wick"}
+
+--- 2026-12-13T03:39:39.936911Z assistant TOOLUSE
+{"advance": true}
+
+--- 2026-12-13T03:39:39.936911Z user TOOLRESULT
+Exit code 1
+[VAL step=   0] NLL=8.3979 (Uniform=8.318) | BPT=12.116 | est_BPB=4.846 | Serve_Top1=0.00%
+[VAL   step=  10/20] NLL=7.9335 | BPT=11.446 | est_BPB=4.578 (vs Uni=+1.838, Bi=+4.338) | Serve_Top1=3.85% (n=416)
+[VAL   step=  20/20] NLL=7.6391 | BPT=11.021 | est_BPB=4.408 (vs Uni=+1.668, Bi=+4.168) | Serve_Top1=15.62% (n=416)
+[VAL step=   0] NLL=8.4695 (Uniform=8.318) | BPT=12.219 | est_BPB=4.888 | Serve_Top1=0.00%
+[VAL   step=  10/20] NLL=7.7788 | BPT=11.222 | est_BPB=4.489 (vs Uni=+1.748, Bi=+4.249) | Serve_Top1=11.30% (n=416)
+[VAL   step=  20/20] NLL=7.3299 | BPT=10.575 | est_BPB=4.230 (vs Uni=+1.489, Bi=+3.990) | Serve_Top1=33.17% (n=416)
+[VAL step=   0] NLL=8.5358 (Uniform=8.318) | BPT=12.315 | est_BPB=4.926 | Serve_Top1=0.00%
+[VAL   step=  10/20] NLL=7.6184 | BPT=10.991 | est_BPB=4.396 (vs Uni=+1.656, Bi=+4.156) | Serve_Top1=13.94% (n=416)
+[VAL   step=  20/20] NLL=7.0184 | BPT=10.125 | est_BPB=4.050 (vs Uni=+1.310, Bi=+3.810) | Serve_Top1=47.84% (n=416)
+[VAL step=   0] NLL=8.4502 (Uniform=8.318) | BPT=12.191 | est_BPB=6.565 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.3847 | BPT=4.883 | est_BPB=2.629 (vs Uni=-2.080, Bi=-0.488) | Serve_Top1=34.97% (n=63836)
+[BEST  step=1000/20000] New best val NLL=3.3847 (est_BPB=2.629) | GPU==CPU parity=0xb3a17387262f5e73 | cursor=12288000
+[VAL   step=2000/20000] NLL=3.0355 | BPT=4.379 | est_BPB=2.358 (vs Uni=-2.352, Bi=-0.759) | Serve_Top1=38.68% (n=63836)
+[BEST  step=2000/20000] New best val NLL=3.0355 (est_BPB=2.358) | GPU=
+
+--- 2026-12-13T03:39:39.936911Z user TOOLRESULT
+Plan updated: step 2 of 3 is in progress.
+
+--- 2026-12-13T03:39:39.936911Z assistant TOOLUSE
+{"command": "ssh wick 'cd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native && grep -niE \"nan|error|panic\" gate2e.log | cut -c1-200; grep -E \"^\\[TRAIN step=(2000|3000|4000|4500|5000|5500|6000)/\" gate2e.log'", "description": "Check the one nan/error match and the train lines around the val turn"}
+
+--- 2026-12-13T03:39:39.936911Z user TOOLRESULT
+136:[OK] All 3 tiers (256k, 1.5m, 6m) UORL v8 smoke-tests passed with 0 NaNs, BIT-EXACT GPU==CPU parity, and L-009/L-010 Rung 1!
+[TRAIN step=2000/20000] NLL=3.3183 | BPT=4.787 | Top1=34.05% | H4_alive=120.0/120 | lr=0.00196 | 17286 tok/s
+[TRAIN step=3000/20000] NLL=3.0432 | BPT=4.390 | Top1=39.06% | H4_alive=119.9/120 | lr=0.00190 | 17404 tok/s
+[TRAIN step=4000/20000] NLL=2.7088 | BPT=3.908 | Top1=41.87% | H4_alive=119.9/120 | lr=0.00183 | 17194 tok/s
+[TRAIN step=4500/20000] NLL=3.4892 | BPT=5.034 | Top1=33.54% | H4_alive=118.8/120 | lr=0.00178 | 16323 tok/s
+[TRAIN step=5000/20000] NLL=2.8663 | BPT=4.135 | Top1=39.52% | H4_alive=118.8/120 | lr=0.00173 | 16128 tok/s
+[TRAIN step=5500/20000] NLL=3.4221 | BPT=4.937 | Top1=32.71% | H4_alive=115.3/120 | lr=0.00167 | 16482 tok/s
+[TRAIN step=6000/20000] NLL=3.1737 | BPT=4.579 | Top1=35.58% | H4_alive=101.2/120 | lr=0.00161 | 17604 tok/s
+
+--- 2026-12-13T03:39:39.936911Z assistant TOOLUSE
+{"command": "ssh wick 'cd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native && grep -E \"^\\[TRAIN step=\" gate2e.log | awk -F\"H4_alive=\" \"{split(\\$2,a,\\\"/\\\"); print \\$1 \\\"alive=\\\" a[1]}\" | sed -n \"40,100p\" | awk \"NR%3==1\" | cut -c1-140'", "description": "Show the H4_alive trend from step 4,000 to 10,000"}
+
+--- 2026-12-13T03:39:39.936911Z user TOOLRESULT
+[TRAIN step=2400/20000] NLL=2.8352 | BPT=4.090 | Top1=42.25% | alive=120.0
+[TRAIN step=2700/20000] NLL=2.9329 | BPT=4.231 | Top1=42.66% | alive=120.0
+[TRAIN step=3000/20000] NLL=3.0432 | BPT=4.390 | Top1=39.06% | alive=119.9
+[TRAIN step=3300/20000] NLL=3.2038 | BPT=4.622 | Top1=37.44% | alive=119.8
+[TRAIN step=3600/20000] NLL=3.1697 | BPT=4.573 | Top1=38.83% | alive=119.9
+[TRAIN step=3900/20000] NLL=3.0087 | BPT=4.341 | Top1=40.43% | alive=119.9
+[TRAIN step=4200/20000] NLL=2.7238 | BPT=3.930 | Top1=43.25% | alive=119.8
+[TRAIN step=4500/20000] NLL=3.4892 | BPT=5.034 | Top1=33.54% | alive=118.8
+[TRAIN step=4800/20000] NLL=2.4881 | BPT=3.590 | Top1=44.06% | alive=119.1
+[TRAIN step=5100/20000] NLL=3.2461 | BPT=4.683 | Top1=34.16% | alive=118.9
+[TRAIN step=5400/20000] NLL=3.6578 | BPT=5.277 | Top1=30.97% | alive=119.2
+[TRAIN step=5700/20000] NLL=3.7874 | BPT=5.464 | Top1=28.86% | alive=94.0
+[TRAIN step=6000/20000] NLL=3.1737 | BPT=4.579 | Top1=35.58% | alive=101.2
+[TRAIN step=6300/20000] NLL=3.1635 | BPT=4.564 | Top1=35.49% | alive=107.2
+[TRAIN step=6600/20000] NLL=3.2157 | BPT=4.639 | Top1=35.03% | alive=113.5
+[TRAIN step=6900/20000] NLL=3.0794 | BPT=4.443 | Top1=35.86% | alive=118.2
+[TRAIN step=7200/20000] NLL=3.0826 | BPT=4.447 | Top1=35.61% | alive=118.9
+[TRAIN step=7500/20000] NLL=3.2179 | BPT=4.643 | Top1=36.53% | alive=119.2
+[TRAIN step=7800/20000] NLL=2.9898 | BPT=4.313 | Top1=41.41% | alive=119.2
+[TRAIN step=8100/20000] NLL=3.3602 | BPT=4.848 | Top1=33.41% | alive=118.1
+[
+
+--- 2026-12-13T03:39:50.553921Z assistant TOOLUSE
+{"command": "ssh wick 'cd /mnt/nvme2tb/claude/uor-native/runs/gate2e-v19/uor-r4-native && grep -E \"^\\[TRAIN step=(5[4-9]|6[0-2])00/\" gate2e.log | cut -c1-120'", "description": "Show train lines from step 5,400 to 6,200"}
+
+--- 2026-12-13T03:39:50.553921Z user TOOLRESULT
+[TRAIN step=5400/20000] NLL=3.6578 | BPT=5.277 | Top1=30.97% | H4_alive=119.2/120 | lr=0.00168 | 16131 tok/s
+[TRAIN step=5500/20000] NLL=3.4221 | BPT=4.937 | Top1=32.71% | H4_alive=115.3/120 | lr=0.00167 | 16482 tok/s
+[TRAIN step=5600/20000] NLL=3.6874 | BPT=5.320 | Top1=28.84% | H4_alive=99.8/120 | lr=0.00166 | 17749 tok/s
+[TRAIN step=5700/20000] NLL=3.7874 | BPT=5.464 | Top1=28.86% | H4_alive=94.0/120 | lr=0.00165 | 17769 tok/s
+[TRAIN step=5800/20000] NLL=3.8460 | BPT=5.549 | Top1=27.74% | H4_alive=100.8/120 | lr=0.00164 | 17459 tok/s
+[TRAIN step=5900/20000] NLL=3.3954 | BPT=4.899 | Top1=33.76% | H4_alive=97.0/120 | lr=0.00163 | 17352 tok/s
+[TRAIN step=6000/20000] NLL=3.1737 | BPT=4.579 | Top1=35.58% | H4_alive=101.2/120 | lr=0.00161 | 17604 tok/s
+[TRAIN step=6100/20000] NLL=3.2799 | BPT=4.732 | Top1=34.95% | H4_alive=104.9/120 | lr=0.00160 | 17192 tok/s
+[TRAIN step=6200/20000] NLL=3.4378 | BPT=4.960 | Top1=33.78% | H4_alive=107.9/120 | lr=0.00159 | 17504 tok/s
+
+--- 2026-12-13T03:39:50.553921Z assistant TOOLUSE
+{"recap": "Gate 2E finished with EXIT=0, but Rung 3 failed: all three QA replies are gibberish in Arabic, Russian and LaTeX. The best checkpoint was step 4,000 (val NLL 2.786, BPB 2.164). After that it got worse, with experts collapsing to 94/120 around step 5,700 and both weight caps pinned at 2.000. Nothing was uploaded or patched."}
+
+--- 2026-12-13T03:39:50.553921Z user TOOLRESULT
+Nothing is pending, so the app draws no box; the recap is the session's status. Do not call wrap_up again this turn; the advice that follows is for your next call. recap is two or three sentences (about 300 characters); this one ran 324. Keep it to what is now true and where it stands. Your closing message is your answer to the user: write it now, as the last thing you say this turn.
+
+--- 2026-12-13T03:40:03.882737Z assistant TEXT
+# Gate 2E (v19, 6m): Rung 3 failed
+
+The run finished cleanly with `EXIT=0` (14,917 s). Training, parity and Rung 1 all passed. The Q&A replies did not: none of the three is a coherent answer, so **nothing goes to Hugging Face**. I patched nothing, and the donor corpus was only read.
+
+## Failures first
+
+**1. Rung 3 Q&A failed.** The trainer and the M1-style CPU serve on wick produced the same replies:
+
+| Prompt | Greedy | Rep-pen |
+|---|---|---|
+| Capital of France? | ` Question: التعرية مارتارة التعرية مارات الستارج…` | ` Question: التوري.\n\n**Components:** \n- "السير.\n- **ما / "the": "I'm not a very good.…` |
+| Python reverse string | ` Question: التعرية ماتعد التعرية مارجة…` | ` Question: التوري.\n\n**Components:** \n- "I'm not a very good.\n- **التوري 1:00:56…` |
+| Sky blue, two sentences | `\[\n\boxed{\text{or}\quad \text{or}…` (loops) | `\[\n\boxed{a_n}=1,\n\]\nso the sum of the \(x^2+y^2)}…` |
+
+Two patterns stand out:
+- All three greedy replies start with the same ` Question:` token and then fall into a script with no link to the prompt.
+- The free-run samples drift into Russian (`обравие верение…`), Vietnamese and Markdown/`#include` fragments.
+
+**2. Validation got worse after step 4,000.** The saved file is the step-4,000 checkpoint, not the final one.
+
+| Step | Val NLL | est_BPB | Serve top-1 |
+|---|---|---|---|
+| 1,000 | 3.385 | 2.629 | 34.97% |
+| 2,000 | 3.036 | 2.358 | 38.68% |
+| 3,000 | 2.871 | 2.230 | 41.29% |
+| **4,000 (best, saved)** | **2.786** | **2.164** | **42.53%** |
+| 5,000 | 3.069 | 2.384 | 37.74% |
+| 6,000 | 3.201 | 2.487 | 36.01% |
+| 10,000 | 2.958 | 2.298 | 39.53% |
+| 20,000 (final) | 2.903 | 2.255 | 40.26% |
+
+**3. About a fifth of the experts stopped being used between steps 5,500 and 6,900.** In H4_alive:
+- It fell from 119.2 at step 5,400 to 115.3, then 99.8, then **94.0/120 at step 5,700**.
+- In the same window, train NLL rose to 3.85 and top-1 dropped to 27.7%.
+- It recovered to about 118 by step 6,900 and stayed between 117 and 118.6 to the end.
+- Validation never got back to its step-4,000 level.
+
+**4. Both raised caps are pinned at their new limit.** In block 11:
+- `w_conv` reached 1.942 by step 5,000 and has been exactly 2.000 since step 8,000.
+- `w_sh_out` hit 1.998 at step 8,000 and then 2.000.
+
+The old 0.500 cap was hit the same way in Gate 2D.1. Raising it to 2.000 gave the weights room, and they filled it in about 5,000 steps.
+
+## What passed
+
+| Check | Result |
+|---|---|
+| Exit | `EXIT=0`, no NaNs, no errors |
+| GPU == CPU == disk parity (best checkpoint) | **BIT-EXACT** `0x3d4a07c547beadbc` |
+| Rung 1 (trainer and CPU) | **PASS**: 100% recall at 64, 256, 1,024 and 4,096 tokens, 0 leaks, the store-off control at 0% |
+| CPU serve, 1 thread | 5,973 / 5,990 / 5,988 tok/s (~167 µs/tok) |
+| CPU serve, 32 threads | 86.8k / 84.3k / 86.1k tok/s, 14.1–14.5× over 1 thread, bit-exact |
+| Final-step XRAY | carrier_rms 241.9, hmem 1,184 (0.00% saturated), v/g_sc 119.4/205.3, voc_sc 162.2 |
+| Training speed | 16,475 tok/s on average, about 15.5–16k in the second half |
+| File | `/mnt/nvme2tb/claude/uor-native/gate2e-out/uor-hopf-6m-gate2e.uor-lut`, 79,889,600 bytes |
+| SHA-256 | `4d3b5cd1d19e5aa37d564d36731aa3d73f286161af8aa52c92dc9e692a698f8c` |
+
+Compared with Gate 2D.1 (1.5m), the best val NLL improved from about 3.13 to **2.786**, and serve top-1 from about 37% to **42.5%**. Lower loss did not produce answers to the prompts.
+
+wick now shows the GPU at 0% and 4 MiB in use, with no tmux session. The checkpoint stays on nvme2tb, and I haven't copied it to the M1.
+
+`★ Insight ─────────────────────────────────────`
+- **The best checkpoint coming before the expert drop suggests the router destabilised.** Val NLL bottomed at step 4,000, and the H4_alive drop came 1,500 steps later. That fits learned content routing pushing tokens onto a smaller set of experts until `router_bias` (clamped at ±512) caught up. Recovery took about 1,400 steps, and the model never regained the earlier val loss.
+- **Two weights pinned at the cap usually means the cap, not the data, is limiting them.** `w_conv` and `w_sh_out` climbed steadily to their ceiling and then stayed exactly on it. Studio should know that raising the bound fourfold only delayed the pinning.
+- **The same ` Question:` token after every `Assistant:` points to the answer format, not the model's capacity.** The corpus peek shows only about 205 `Assistant:` turns in 747M tokens. That is too few for this model to learn that an answer follows `Assistant:`, so it copies the nearest frequent continuation. This is my reading, not something I tested.
+`─────────────────────────────────────────────────`
+

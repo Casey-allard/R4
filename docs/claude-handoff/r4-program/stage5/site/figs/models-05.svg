@@ -1,0 +1,96 @@
+<figure id="fig-models-05">
+  <svg viewBox="0 0 960 620" role="img" aria-label="Mechanism of the D11 integer serving pipeline: 4-bit weights packed in a UORLUT01 container and table lookups in place of multiplies, which cost 4.3 times the energy of float; speed rose from 270 to about 4,828 tokens per second." font-family="inherit">
+    <defs><marker id="models-05-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <text x="20" y="26" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="bold">Offline</text>
+    <rect x="20" y="40" width="170" height="80" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="105" y="76.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">Float or QAT training</text>
+    <text x="105" y="92.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">D8 recipe: STE</text>
+    <rect x="250" y="40" width="180" height="80" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="340" y="69" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">4-bit groups of 32</text>
+    <text x="340" y="85" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">q in [−8, 7]</text>
+    <text x="340" y="100" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">scale (16+m)·2^(e−4)</text>
+    <rect x="490" y="40" width="190" height="80" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="585" y="61.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">UORLUT01 container</text>
+    <text x="585" y="77.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">magic + JSON header</text>
+    <text x="585" y="92.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">64-byte aligned sections</text>
+    <text x="585" y="107.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">hashed on read</text>
+    <line x1="190" y1="80" x2="248" y2="80" stroke="currentColor" stroke-width="1.5" marker-end="url(#models-05-arrow)"/>
+    <text x="219" y="74" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor" font-style="italic">quantise</text>
+    <line x1="430" y1="80" x2="488" y2="80" stroke="currentColor" stroke-width="1.5" marker-end="url(#models-05-arrow)"/>
+    <text x="459" y="74" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor" font-style="italic">pack</text>
+    <rect x="705" y="40" width="240" height="46" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="825" y="59.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">Engine = float to ~1e-6</text>
+    <text x="825" y="75.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">the gap is the model</text>
+    <rect x="705" y="96" width="240" height="52" rx="4" style="fill:var(--panel);stroke:var(--accent)" stroke-width="1.5"/>
+    <text x="825" y="118.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">0.00413 vs 0.00096 J/token</text>
+    <text x="825" y="134.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">4.3× more energy, 2.6× slower than float</text>
+    <text x="20" y="176" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="bold">Per token, per layer</text>
+    <rect x="20" y="192" width="145" height="78" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="92.5" y="220" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">Integer</text>
+    <text x="92.5" y="236" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">activations x</text>
+    <text x="92.5" y="252" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">x = 256·x_h + x_l</text>
+    <rect x="225" y="192" width="145" height="78" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="297.5" y="212.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">Build tables</text>
+    <text x="297.5" y="228.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">T_j[u] = u·x_j</text>
+    <text x="297.5" y="243.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16 entries</text>
+    <text x="297.5" y="258.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">additions only</text>
+    <rect x="430" y="192" width="145" height="78" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="502.5" y="220" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">Gather</text>
+    <text x="502.5" y="236" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">T_j[q_ij]</text>
+    <text x="502.5" y="252" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">vpshufb / tbl</text>
+    <rect x="635" y="192" width="145" height="78" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="707.5" y="220" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">Scale and</text>
+    <text x="707.5" y="236" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">accumulate</text>
+    <text x="707.5" y="252" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">y_i = Σ s_g T_j[q_ij]</text>
+    <line x1="165" y1="231" x2="223" y2="231" stroke="currentColor" stroke-width="1.5" marker-end="url(#models-05-arrow)"/>
+    <text x="194" y="225" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor" font-style="italic">tabulate</text>
+    <line x1="370" y1="231" x2="428" y2="231" stroke="currentColor" stroke-width="1.5" marker-end="url(#models-05-arrow)"/>
+    <text x="399" y="225" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor" font-style="italic">look up</text>
+    <line x1="575" y1="231" x2="633" y2="231" stroke="currentColor" stroke-width="1.5" marker-end="url(#models-05-arrow)"/>
+    <text x="604" y="225" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor" font-style="italic">sum, shift</text>
+    <rect x="635" y="320" width="145" height="78" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="707.5" y="340.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">Integer</text>
+    <text x="707.5" y="356.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">RMSNorm</text>
+    <text x="707.5" y="372.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">isqrt; division</text>
+    <text x="707.5" y="387.5" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">restored D81</text>
+    <line x1="707.5" y1="270" x2="707.5" y2="318" stroke="currentColor" stroke-width="1.5" marker-end="url(#models-05-arrow)"/>
+    <text x="715.5" y="299" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor" font-style="italic">normalise</text>
+    <path d="M635,359.0 H102.5 Q92.5,359.0 92.5,349.0 V272" stroke="currentColor" style="fill:none" stroke-width="1.5" marker-end="url(#models-05-arrow)"/>
+    <text x="363.75" y="353" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor" font-style="italic">next layer</text>
+    <rect x="850" y="329" width="95" height="60" rx="4" stroke="currentColor" style="fill:var(--panel)" stroke-width="1"/>
+    <text x="897.5" y="355.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">Readout</text>
+    <text x="897.5" y="371.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">argmax</text>
+    <line x1="780" y1="359" x2="848" y2="359" stroke="currentColor" stroke-width="1.5" marker-end="url(#models-05-arrow)"/>
+    <text x="814" y="339" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor" font-style="italic">after last</text>
+    <text x="814" y="352" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor" font-style="italic">layer</text>
+    <line x1="897.5" y1="389" x2="897.5" y2="421" stroke="currentColor" stroke-width="1.5" marker-end="url(#models-05-arrow)"/>
+    <text x="897.5" y="436" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor" font-weight="bold">token</text>
+    <line x1="585" y1="120" x2="520" y2="190" stroke="currentColor" stroke-width="1.5" stroke-dasharray="4 3" marker-end="url(#models-05-arrow)"/>
+    <text x="560" y="158" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor" font-style="italic">load codes</text>
+    <text x="222" y="440" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">y_i = Σ_j s_g · q_ij · x_j</text>
+    <text x="275" y="440" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)" font-style="italic">evaluated as</text>
+    <text x="328" y="440" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor">Σ_j s_g · T_j[q_ij]</text>
+    <text x="600" y="480" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="bold">Served tok/s, Apple M1</text>
+    <text x="600" y="504" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">table products</text>
+    <rect x="600" y="509" width="12.96" height="12" rx="2" style="fill:var(--muted)"/>
+    <text x="618.96" y="519" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">270</text>
+    <text x="600" y="538" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">exact kernels</text>
+    <rect x="600" y="543" width="146.06" height="12" rx="2" style="fill:var(--c1)"/>
+    <text x="752.06" y="553" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">3,042–3,044</text>
+    <text x="600" y="572" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">hardware mul/div</text>
+    <rect x="600" y="577" width="231.74" height="12" rx="2" style="fill:var(--c1)"/>
+    <text x="837.74" y="587" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">4,827–4,829</text>
+    <line x1="600" y1="506" x2="600" y2="596" style="stroke:var(--muted)" stroke-width="1"/>
+    <line x1="600" y1="596" x2="600" y2="600" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="600" y="612" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <line x1="720" y1="596" x2="720" y2="600" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="720" y="612" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">2,500</text>
+    <line x1="840" y1="596" x2="840" y2="600" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="840" y="612" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">5,000</text>
+    <path d="M930,515 H935 V549 H930" stroke="currentColor" style="fill:none" stroke-width="1"/>
+    <text x="927" y="538" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor">×11 kernels</text>
+    <path d="M930,549 H935 V583 H930" stroke="currentColor" style="fill:none" stroke-width="1"/>
+    <text x="927" y="572" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor">×1.6 mul/div (D80/D81)</text>
+  </svg>
+  <figcaption><b>Figure M 05.</b> The D11 serving path: 4-bit group-coded weights in a hashed <code>UORLUT01</code> container, and per-activation 16-entry tables that replace multiplies in each projection. The engine reproduces float to about 1e-6, but table emulation cost 4.3× the energy of the float parent; speed rose about 11× through exact kernels and a further 1.6× once D80/D81 allowed hardware multiply and divide. Source: [L-MODELS-12; MECH-core-06; MECH-uor-r4-code-02, -26; uor-r4 lut-serving.md:80 and pipeline-map.md:400, RECHECKED].</figcaption>
+</figure>

@@ -1,0 +1,143 @@
+<figure id="fig-process-03">
+  <svg viewBox="0 0 940 620" role="img" aria-label="Loop units by lab and week (1,688 in total, 19 Oct to 7 Dec 2026) and the roster of agents from December 2023 to December 2026">
+    <text x="20" y="22" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Loop units by lab, 1,688 in total</text>
+    <text x="20" y="44" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">loop units per week</text>
+    <line x1="114" y1="320" x2="760" y2="320" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="110" y="324" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">0</text>
+    <line x1="114" y1="260" x2="760" y2="260" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="110" y="264" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">100</text>
+    <line x1="114" y1="200" x2="760" y2="200" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="110" y="204" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">200</text>
+    <line x1="114" y1="140" x2="760" y2="140" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="110" y="144" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">300</text>
+    <line x1="114" y1="80" x2="760" y2="80" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="110" y="84" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">400</text>
+    <rect x="120" y="251.6" width="60" height="66.4" style="fill:var(--c1)"><title>claude, week of 2026-10-19: 114 units</title></rect>
+    <rect x="120" y="205.4" width="60" height="44.2" style="fill:var(--c3)"><title>deepseek, week of 2026-10-19: 77 units</title></rect>
+    <rect x="120" y="179" width="60" height="24.4" style="fill:var(--muted)"><title>kimi, week of 2026-10-19: 44 units</title></rect>
+    <rect x="120" y="114.2" width="60" height="62.8" style="fill:var(--panel);stroke:currentColor" stroke-width="1"><title>antigravity, week of 2026-10-19: 108 units</title></rect>
+    <text x="150" y="109.2" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">343</text>
+    <text x="150" y="336" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">19 Oct</text>
+    <rect x="202" y="237.8" width="60" height="80.2" style="fill:var(--c1)"><title>claude, week of 2026-10-26: 137 units</title></rect>
+    <rect x="202" y="227" width="60" height="8.8" style="fill:var(--c3)"><title>deepseek, week of 2026-10-26: 18 units</title></rect>
+    <rect x="202" y="205.4" width="60" height="19.6" style="fill:var(--muted)"><title>kimi, week of 2026-10-26: 36 units</title></rect>
+    <rect x="202" y="186.8" width="60" height="16.6" style="fill:var(--panel);stroke:currentColor" stroke-width="1"><title>antigravity, week of 2026-10-26: 31 units</title></rect>
+    <text x="232" y="181.8" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">222</text>
+    <text x="232" y="336" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">26 Oct</text>
+    <rect x="284" y="272" width="60" height="46" style="fill:var(--c1)"><title>claude, week of 2026-11-02: 80 units</title></rect>
+    <rect x="284" y="107.6" width="60" height="162.4" style="fill:var(--c3)"><title>deepseek, week of 2026-11-02: 274 units</title></rect>
+    <rect x="284" y="77.6" width="60" height="28" style="fill:var(--muted)"><title>kimi, week of 2026-11-02: 50 units</title></rect>
+    <text x="314" y="72.6" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">404</text>
+    <text x="314" y="336" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">2 Nov</text>
+    <rect x="366" y="281.6" width="60" height="36.4" style="fill:var(--c1)"><title>claude, week of 2026-11-09: 64 units</title></rect>
+    <rect x="366" y="262.4" width="60" height="17.2" style="fill:var(--c2)"><title>codex, week of 2026-11-09: 32 units</title></rect>
+    <rect x="366" y="243.2" width="60" height="17.2" style="fill:var(--c3)"><title>deepseek, week of 2026-11-09: 32 units</title></rect>
+    <rect x="366" y="224" width="60" height="17.2" style="fill:var(--muted)"><title>kimi, week of 2026-11-09: 32 units</title></rect>
+    <text x="396" y="219" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">160</text>
+    <text x="396" y="336" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">9 Nov</text>
+    <rect x="448" y="293" width="60" height="25" style="fill:var(--c1)"><title>claude, week of 2026-11-16: 45 units</title></rect>
+    <rect x="448" y="206" width="60" height="85" style="fill:var(--c2)"><title>codex, week of 2026-11-16: 145 units</title></rect>
+    <rect x="448" y="201.2" width="60" height="2.8" style="fill:var(--c3)"><title>deepseek, week of 2026-11-16: 8 units</title></rect>
+    <rect x="448" y="198.2" width="60" height="3" style="fill:var(--panel);stroke:currentColor" stroke-width="1"><title>antigravity, week of 2026-11-16: 5 units</title></rect>
+    <text x="478" y="193.2" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">203</text>
+    <text x="478" y="336" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16 Nov</text>
+    <rect x="530" y="316.4" width="60" height="1.6" style="fill:var(--c1)"><title>claude, week of 2026-11-23: 6 units</title></rect>
+    <rect x="530" y="214.4" width="60" height="100" style="fill:var(--c2)"><title>codex, week of 2026-11-23: 170 units</title></rect>
+    <rect x="530" y="175.4" width="60" height="37" style="fill:var(--panel);stroke:currentColor" stroke-width="1"><title>antigravity, week of 2026-11-23: 65 units</title></rect>
+    <text x="560" y="170.4" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">241</text>
+    <text x="560" y="336" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">23 Nov</text>
+    <rect x="612" y="264.2" width="60" height="53.8" style="fill:var(--c1)"><title>claude, week of 2026-11-30: 93 units</title></rect>
+    <rect x="612" y="254.6" width="60" height="7.6" style="fill:var(--c2)"><title>codex, week of 2026-11-30: 16 units</title></rect>
+    <rect x="612" y="251.6" width="60" height="3" style="fill:currentColor"><title>ncq, week of 2026-11-30: 5 units</title></rect>
+    <text x="642" y="246.6" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">114</text>
+    <text x="642" y="336" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">30 Nov</text>
+    <rect x="694" y="319.4" width="60" height="0.8" style="fill:var(--c1)"><title>claude, week of 2026-12-07: 1 units</title></rect>
+    <text x="724" y="314.4" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">1</text>
+    <text x="724" y="336" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">7 Dec</text>
+    <line x1="114" y1="320" x2="760" y2="320" stroke-width="1" style="stroke:currentColor"/>
+    <rect x="782" y="86" width="12" height="12" style="fill:var(--c1)"/>
+    <text x="800" y="96" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Claude 540</text>
+    <rect x="782" y="108" width="12" height="12" style="fill:var(--c3)"/>
+    <text x="800" y="118" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">DeepSeek 409</text>
+    <rect x="782" y="130" width="12" height="12" style="fill:var(--c2)"/>
+    <text x="800" y="140" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Codex 363</text>
+    <rect x="782" y="152" width="12" height="12" style="fill:var(--panel);stroke:currentColor" stroke-width="1"/>
+    <text x="800" y="162" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Antigravity 209</text>
+    <rect x="782" y="174" width="12" height="12" style="fill:var(--muted)"/>
+    <text x="800" y="184" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Kimi 162</text>
+    <rect x="782" y="196" width="12" height="12" style="fill:currentColor"/>
+    <text x="800" y="206" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">NCQ 5</text>
+    <text x="352" y="104" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">DeepSeek CPU</text>
+    <text x="352" y="118" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">programme (274)</text>
+    <line x1="350" y1="112" x2="336" y2="140" stroke-width="1" style="stroke:currentColor"/>
+    <text x="232" y="146" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">M1 closed</text>
+    <text x="232" y="160" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">30 Oct</text>
+    <line x1="232" y1="164" x2="232" y2="172" stroke-width="1" style="stroke:currentColor"/>
+    <text x="396" y="176" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">owner stops</text>
+    <text x="396" y="190" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">compute 10 Nov</text>
+    <line x1="396" y1="194" x2="396" y2="206" stroke-width="1" style="stroke:currentColor"/>
+    <text x="642" y="206" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Gate 0,</text>
+    <text x="642" y="220" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">blind panels</text>
+    <line x1="642" y1="224" x2="642" y2="234" stroke-width="1" style="stroke:currentColor"/>
+    <text x="724" y="264" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">training</text>
+    <text x="724" y="278" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">stopped 6 Dec</text>
+    <line x1="724" y1="282" x2="724" y2="300" stroke-width="1" style="stroke:currentColor"/>
+    <text x="20" y="358" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Roster of agents and bots, Dec 2023 to Dec 2026</text>
+    <line x1="140" y1="386" x2="140" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="140" y="376" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Dec 2023</text>
+    <line x1="189.69" y1="386" x2="189.69" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="189.69" y="388" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Jul 2024</text>
+    <line x1="232.62" y1="386" x2="232.62" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="232.62" y="376" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Jan 2025</text>
+    <line x1="274.85" y1="386" x2="274.85" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="274.85" y="388" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Jul 2025</text>
+    <line x1="317.77" y1="386" x2="317.77" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="317.77" y="376" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Jan 2026</text>
+    <line x1="370" y1="386" x2="370" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="373" y="388" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Jul</text>
+    <line x1="463.17" y1="386" x2="463.17" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="466.17" y="388" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Aug</text>
+    <line x1="556.34" y1="386" x2="556.34" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="559.34" y="388" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Sep</text>
+    <line x1="646.5" y1="386" x2="646.5" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="649.5" y="388" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Oct</text>
+    <line x1="739.67" y1="386" x2="739.67" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="742.67" y="388" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Nov</text>
+    <line x1="829.84" y1="386" x2="829.84" y2="609" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="832.84" y="388" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Dec</text>
+    <line x1="140" y1="392" x2="362" y2="392" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="368" y1="392" x2="920" y2="392" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="360" y1="397" x2="364" y2="387" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="365" y1="397" x2="369" y2="387" stroke-width="1" style="stroke:currentColor"/>
+    <text x="132" y="410" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">ChatGPT</text>
+    <rect x="140" y="401" width="212.77" height="10" rx="2" style="fill:var(--c1)"><title>ChatGPT (GPT-4 to GPT-5.3): calculator / co-author / advisor, 2023-12-01 to 2026-05-31. Zenodo co-author; leader/worker protocol Feb 2026</title></rect>
+    <text x="132" y="425" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Claude IDE</text>
+    <rect x="331.54" y="416" width="15.86" height="10" rx="2" style="fill:var(--c1)"><title>Claude Opus 4.6 (IDE): AI-Research executor, 2026-03-01 to 2026-05-08. INC-0154..0161</title></rect>
+    <text x="132" y="440" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Claude Cowork</text>
+    <rect x="517.27" y="431" width="18.03" height="10" rx="2" style="fill:var(--c1)"><title>Claude Cowork tasks: S0-S4 autonomous issue owner, 2026-08-19 to 2026-08-25. ~60 PRs</title></rect>
+    <text x="132" y="455" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Codex Astra</text>
+    <rect x="589.4" y="446" width="21.04" height="10" rx="2" style="fill:var(--c1)"><title>Codex &quot;Astra&quot; (GPT-6): master session, 2026-09-12 to 2026-09-19. T11 core; D8 ladder</title></rect>
+    <text x="132" y="470" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Antigravity</text>
+    <rect x="604.43" y="461" width="216.39" height="10" rx="2" style="fill:var(--c1)"><title>Antigravity (Gemini): lab, 2026-09-17 to 2026-11-28. M1 close; Studio; Butterfly V4</title></rect>
+    <text x="132" y="485" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">DeepSeek, Kimi join</text>
+    <rect x="607.43" y="476" width="15.03" height="10" rx="2" style="fill:var(--c1)"><title>DeepSeek / OpenCode / Kimi: added to harness, 2026-09-18 to 2026-09-23. </title></rect>
+    <text x="132" y="500" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Claude cloud review</text>
+    <rect x="628.47" y="491" width="9.02" height="10" rx="2" style="fill:var(--c2)"><title>Claude cloud lab track: first-principles review + red team, 2026-09-25 to 2026-09-28. $731 desktop session</title></rect>
+    <text x="132" y="515" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">5 loop labs</text>
+    <rect x="703.61" y="506" width="144.26" height="10" rx="2" style="fill:var(--c1)"><title>Five registered loop labs: loop units, 2026-10-20 to 2026-12-07. 1688 units</title></rect>
+    <text x="132" y="530" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">OpenCode</text>
+    <rect x="688.58" y="521" width="138.25" height="10" rx="2" style="fill:none;stroke:var(--c1);stroke-dasharray:3 2" stroke-width="1.5"><title>OpenCode (wick): side executor, 2026-10-15 to 2026-11-30. shared DeepSeek API balance (month-level dates)</title></rect>
+    <text x="132" y="545" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Fable 5.2</text>
+    <rect x="766.72" y="536" width="12.02" height="10" rx="2" style="fill:var(--c2)"><title>Fable 5.2: handoff after 9 Nov stop, 2026-11-10 to 2026-11-14. The engine is on track. The model is not.</title></rect>
+    <text x="132" y="560" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Claude PM</text>
+    <rect x="841.86" y="551" width="21.04" height="10" rx="2" style="fill:var(--c2)"><title>Claude program PM: portfolio and kill criteria, 2026-12-05 to 2026-12-12. </title></rect>
+    <text x="132" y="575" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">AI Studio (R4 author)</text>
+    <rect x="850.87" y="566" width="12.02" height="10" rx="2" style="fill:var(--accent)"><title>Google AI Studio (Gemini): code designer of Casey-allard/R4, 2026-12-08 to 2026-12-12. Claude runs bundles; no review record</title></rect>
+    <text x="844.87" y="575" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">authors code, no review record</text>
+    <text x="132" y="590" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">r4-engine bot</text>
+    <rect x="751.69" y="581" width="81.15" height="10" rx="2" style="fill:var(--muted)"><title>r4-engine bot: lexlean-r4 autonomous engine, 2026-11-05 to 2026-12-02. 619 commits</title></rect>
+    <text x="132" y="605" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">r30-engine bot</text>
+    <rect x="739.67" y="596" width="4" height="10" rx="2" style="fill:var(--muted)"><title>r30-engine bot: rule30 autonomous engine, 2026-11-01 to 2026-11-02. 11 ticks all 0 proved</title></rect>
+  </svg>
+  <figcaption><b>Figure P 03.</b> Who did the work. Top: 1,688 loop units by lab and week, 19 Oct – 7 Dec 2026 (measured counts); DeepSeek's November peak is the CPU programme, which produced no model result. Bottom: the wider roster from the ChatGPT era to the Gemini-authored R4 repo (time axis compressed before July 2026; teal = tools the owner drove, sea glass = review and hand-off roles, grey = bots, dashed = month-level dates). Sources: uor-r4 <code>docs/loop/tasks/</code> counts [stage1 uor-r4-loop, loop statistics; L-PROCESS-17].</figcaption>
+</figure>

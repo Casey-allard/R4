@@ -1,0 +1,95 @@
+<figure id="fig-origins-06">
+  <svg viewBox="0 0 960 360" role="img" aria-label="Timeline of the word R4 in 2026: mathematics in February, interpretations in April and May, names from May; a July audit found them unconnected in code." font-family="inherit">
+    <line x1="60" y1="180" x2="900" y2="180" style="stroke:currentColor;stroke-width:1"/>
+    <line x1="60" y1="176" x2="60" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="60" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Feb</text>
+    <line x1="134.7" y1="176" x2="134.7" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="134.7" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Mar</text>
+    <line x1="217.3" y1="176" x2="217.3" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="217.3" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Apr</text>
+    <line x1="297.3" y1="176" x2="297.3" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="297.3" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">May</text>
+    <line x1="380" y1="176" x2="380" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="380" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jun</text>
+    <line x1="460" y1="176" x2="460" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="460" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Jul</text>
+    <line x1="542.7" y1="176" x2="542.7" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="542.7" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Aug</text>
+    <line x1="625.3" y1="176" x2="625.3" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="625.3" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Sep</text>
+    <line x1="705.3" y1="176" x2="705.3" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="705.3" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Oct</text>
+    <line x1="788" y1="176" x2="788" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="788" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Nov</text>
+    <line x1="868" y1="176" x2="868" y2="184" style="stroke:currentColor;stroke-width:1"/>
+    <text x="868" y="200" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Dec</text>
+    <text x="54" y="184" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2026</text>
+    <line x1="76" y1="174" x2="76" y2="108" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="1" y="60" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="1" y="60" width="4" height="48" style="fill:var(--c1)"/>
+    <text x="13" y="75" font-size="12" font-family="inherit" style="fill:var(--muted)">7 Feb</text>
+    <text x="13" y="89" font-size="12" font-family="inherit" fill="currentColor">ℝ⁴: ‘all the way</text>
+    <text x="13" y="102" font-size="12" font-family="inherit" fill="currentColor">up to R^4’</text>
+    <line x1="100" y1="186" x2="100" y2="230" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="25" y="230" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="25" y="230" width="4" height="48" style="fill:var(--c1)"/>
+    <text x="37" y="245" font-size="12" font-family="inherit" style="fill:var(--muted)">16 Feb</text>
+    <text x="37" y="263" font-size="12" font-family="inherit" fill="currentColor">ℂ² ≅ ℝ⁴ spinning top</text>
+    <line x1="241.3" y1="174" x2="241.3" y2="108" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="166.3" y="60" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="166.3" y="60" width="4" height="48" style="fill:var(--c3)"/>
+    <text x="178.3" y="75" font-size="12" font-family="inherit" style="fill:var(--muted)">10 Apr</text>
+    <text x="178.3" y="93" font-size="12" font-family="inherit" fill="currentColor">‘Riemannian’ via 2i</text>
+    <line x1="348" y1="186" x2="348" y2="230" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="273" y="230" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="273" y="230" width="4" height="48" style="fill:var(--c3)"/>
+    <text x="285" y="245" font-size="12" font-family="inherit" style="fill:var(--muted)">20 May</text>
+    <text x="285" y="259" font-size="12" font-family="inherit" fill="currentColor">R⁴ tangent-space</text>
+    <text x="285" y="272" font-size="12" font-family="inherit" fill="currentColor">router (month only)</text>
+    <line x1="356" y1="174" x2="388" y2="108" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="380" y="60" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="380" y="60" width="4" height="48" style="fill:var(--c2)"/>
+    <text x="392" y="75" font-size="12" font-family="inherit" style="fill:var(--muted)">23 May</text>
+    <text x="392" y="89" font-size="12" font-family="inherit" fill="currentColor">product:</text>
+    <text x="392" y="102" font-size="12" font-family="inherit" fill="currentColor">R4 Prime Router</text>
+    <line x1="401.3" y1="186" x2="438" y2="230" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="430" y="230" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="430" y="230" width="4" height="48" style="fill:var(--c2)"/>
+    <text x="442" y="245" font-size="12" font-family="inherit" style="fill:var(--muted)">9 Jun</text>
+    <text x="442" y="263" font-size="12" font-family="inherit" fill="currentColor">repo: uor-r4</text>
+    <line x1="540" y1="174" x2="553" y2="108" style="stroke:var(--accent);stroke-width:1"/>
+    <rect x="545" y="60" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--accent);stroke-width:2"/>
+    <rect x="545" y="60" width="4" height="48" style="fill:var(--accent)"/>
+    <text x="557" y="75" font-size="12" font-family="inherit" style="fill:var(--muted)">31 Jul</text>
+    <text x="557" y="89" font-size="12" font-family="inherit" fill="currentColor">audit: R4Vector ≠</text>
+    <text x="557" y="102" font-size="12" font-family="inherit" fill="currentColor">Spin(4) module</text>
+    <line x1="886.7" y1="186" x2="886.7" y2="230" style="stroke:currentColor;stroke-width:1"/>
+    <rect x="750" y="230" width="150" height="48" rx="4" style="fill:var(--panel);stroke:var(--line);stroke-width:1"/>
+    <rect x="750" y="230" width="4" height="48" style="fill:var(--c2)"/>
+    <text x="762" y="245" font-size="12" font-family="inherit" style="fill:var(--muted)">8 Dec</text>
+    <text x="762" y="263" font-size="12" font-family="inherit" fill="currentColor">repo: Casey-allard/R4</text>
+    <circle cx="76" cy="180" r="6" style="fill:var(--c1)"/>
+    <circle cx="100" cy="180" r="6" style="fill:var(--c1)"/>
+    <circle cx="241.3" cy="180" r="6" style="fill:var(--c3)"/>
+    <circle cx="348" cy="180" r="6" style="fill:var(--c3)"/>
+    <circle cx="356" cy="180" r="6" style="fill:var(--c2)"/>
+    <circle cx="401.3" cy="180" r="6" style="fill:var(--c2)"/>
+    <circle cx="540" cy="180" r="6" style="fill:var(--accent)"/>
+    <circle cx="886.7" cy="180" r="6" style="fill:var(--c2)"/>
+    <rect x="700" y="60" width="200" height="80" rx="4" style="fill:none;stroke:var(--line);stroke-width:1;stroke-dasharray:4 3"/>
+    <text x="710" y="78" font-size="12" font-family="inherit" fill="currentColor">In the UOR ecosystem:</text>
+    <text x="710" y="92" font-size="12" font-family="inherit" fill="currentColor">‘Prism R4’ route policy</text>
+    <text x="710" y="106" font-size="12" font-family="inherit" fill="currentColor">chooses which engine and</text>
+    <text x="710" y="120" font-size="12" font-family="inherit" fill="currentColor">weights answer</text>
+    <text x="710" y="134" font-size="12" font-family="inherit" style="fill:var(--muted)">[L-ROUTING-33]</text>
+    <circle cx="66" cy="330" r="6" style="fill:var(--c1)"/>
+    <text x="76" y="334" font-size="12" font-family="inherit" fill="currentColor">mathematics</text>
+    <circle cx="179.9" cy="330" r="6" style="fill:var(--c3)"/>
+    <text x="189.9" y="334" font-size="12" font-family="inherit" fill="currentColor">interpretation</text>
+    <circle cx="314" cy="330" r="6" style="fill:var(--c2)"/>
+    <text x="324" y="334" font-size="12" font-family="inherit" fill="currentColor">name</text>
+    <circle cx="380.9" cy="330" r="6" style="fill:var(--accent)"/>
+    <text x="390.9" y="334" font-size="12" font-family="inherit" fill="currentColor">audit</text>
+  </svg>
+  <figcaption><b>Figure O 06.</b> Meanings of ‘R4’ in 2026. It began as the space ℝ⁴ ≅ ℂ² in prime work (7–16 Feb). It was reinterpreted as ‘Riemannian’ (10 Apr) and as a tangent-space router (May), then became a product and repo name. A 31 July audit (vermilion) found the router's <code>R4Vector</code> unstructured, while a Spin(4) quaternion module sat unused. Sources: stage2/timeline.md #15, #16, #34, #38 (doc claim, month only), #39, #42, #51, #137; L-ROUTING-34, L-ROUTING-33.</figcaption>
+</figure>

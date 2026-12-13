@@ -1,0 +1,25 @@
+actor,kind,start,end,role,source
+Casey Allard,person,2023-11-19,2026-12-12,"owner, researcher and decision-maker throughout",timeline s4.1
+ChatGPT,agent,2023-12-05,2026-05-02,"calculator and co-author (2024-25), then advisor to the IDE executor; 3 Mar 2026 router chat",timeline s4.2
+Alex Flom,person,2026-02-16,2026-12-12,"UOR-Foundation lead: uor-framework, f1, lexlean, prismpm, UORust; first PR to Casey's code 23 May",timeline s4.1
+Ari,person,2026-03-05,2026-12-12,"Hologram Technologies; note 'Replacing Transformer Attention with UOR Geometric Routing' (19 Jul)",timeline s4.1
+Claude Opus 4.6 (IDE),agent,2026-03-05,2026-05-08,executor of AI-Research increments,timeline s4.2
+Maura Clark,person,2026-05-12,2026-05-12,uor-addr first commit,timeline s4.1
+Adam (0DX),person,2026-07-02,2026-07-02,DTR <> PRISM call on R4 Prime,timeline s4.1
+Wil Dahn,person,2026-07-05,2026-08-22,source of the W(3,3) geometry tested in #845,timeline s4.1
+Gemini / NotebookLM,agent,2026-07-05,2026-07-28,decks and videos,timeline s4.2
+Claude (claude.ai audits),agent,2026-07-28,2026-09-18,"audits: 'R4 means two things' (31 Jul)",timeline s4.2
+Claude Cowork tasks,agent,2026-08-19,2026-08-22,"autonomous owner of #820 S0-S4, ~60 PRs",timeline s4.2
+Codex 'Astra' / Codex,agent,2026-09-12,2026-10-26,"master session, T11 core, D8 ladder; left for lexlean-r4",timeline s4.2
+Codex (returned),agent,2026-11-11,2026-12-02,"363 loop units: count model, M2 readers, V4 studies",timeline s4.2
+SpiralCore / FBS authors,person,2026-09-13,2026-09-13,references supplied (SpiralCore v68; Atomic Ternary FBS r3.1),timeline s4.1
+Antigravity (Gemini),agent,2026-09-17,2026-11-29,"repo owner from 17 Sep; M1 close; Studio; Butterfly V4 author",timeline s4.2
+DeepSeek lab,agent,2026-09-18,2026-11-17,"labs, peer audits, CPU training program",timeline s4.2
+Kimi,agent,2026-09-18,2026-11-12,"lab; stood down 30 Sep; PM from 12 Oct",timeline s4.2
+Claude Code (labs / loop),agent,2026-10-01,2026-12-12,"540 loop units: Plan A, one model, M2 readers, Gate 0, Hopf-MoE port, R4 runner",timeline s4.2
+Mark (N3mesis),person,2026-10-09,2026-10-09,octonion-substrate proposal (rejected),timeline s4.1
+Ron Brazil,person,2026-10-20,2026-10-20,author of the Loop Kit (D43-D59),timeline s4.1
+Fable 5.2,agent,2026-11-10,2026-11-14,handoff owner after the 9 Nov stop,timeline s4.2
+Oliver Beavers,person,2026-11-10,2026-11-10,recipient of 'Research Diagnosis and Lawful Experiments',timeline s4.1
+humuhumu33,person,2026-11-15,2026-12-12,Hologram developer; ran the R4 kernel trial,timeline s4.1
+Google AI Studio / Gemini,agent,2026-12-08,2026-12-12,author of all Casey-allard/R4 code; Claude runs bundles,timeline s4.2

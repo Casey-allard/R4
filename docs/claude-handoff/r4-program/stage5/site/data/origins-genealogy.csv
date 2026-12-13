@@ -1,0 +1,40 @@
+kind,id,label,date,status,from,to,verb,source
+node,SH,Spherical harmonics (Y_lm l=0..10),2023-12-27,transformed,,,,timeline #2
+node,GH,Golden Harmonics so(10),2024-01-04,dropped,,,,timeline #3
+node,PRIME,Primes as angular elements,2024-01-13,transformed,,,,timeline #4
+node,SIEVE,6k+-1 Casey sieve,2024-08-28,transformed,,,,timeline #8
+node,ZETA,Zeta zeros as referee,2024-07-10,dropped,,,,timeline #7
+node,PSI,psi Hilbert-phase programme,2026-02-22,dropped,,,,timeline #19-20
+node,RFOUR,R4 = R^4 = C^2 spinning top,2026-02-16,transformed,,,,timeline #16
+node,ROUTER,Geometric router idea (E8 as quantization),2026-03-03,transformed,,,,timeline #22
+node,HOPF,Hopf base (eta delta) + fibre alpha,2026-03-10,transformed,,,,timeline #26
+node,AMR,AMR: K^0.572 law; Hopf = permuted,2026-03-26,dropped,,,,timeline #28-29
+node,PT,Prime transport (trivial carrier),2026-04-09,dropped,,,,timeline #32-33
+node,RIEM,Riemannian '2i' reading,2026-04-10,transformed,,,,timeline #34
+node,PR,Prime router (prime identities),2026-05-23,transformed,,,,timeline #39
+node,UOR,UOR framework (Flom),2026-05-15,kept,,,,timeline #17 #37
+node,UORR4,uor-r4: router rebased under UOR,2026-06-10,transformed,,,,timeline #42-43
+node,BANS,No attention / no matmul goal,2026-07-19,transformed,,,,timeline #47-48
+node,QAT,Integer serving + QAT,2026-09-27,kept,,,,timeline #70 #79
+node,R4,Casey-allard/R4 native line,2026-12-11,kept,,,,timeline #140 #143
+edge,,,,,SH,GH,gives the picture for,timeline #3
+edge,,,,,GH,PRIME,lends its lens to,timeline #4
+edge,,,,,PRIME,ZETA,is judged against,timeline #7
+edge,,,,,PRIME,SIEVE,is counted by,timeline #8
+edge,,,,,ZETA,PSI,is tested rigorously in,timeline #19
+edge,,,,,PSI,RFOUR,embeds n in,timeline #15-16
+edge,,,,,PSI,ROUTER,null pushes toward,timeline #22
+edge,,,,,RFOUR,ROUTER,names the 4-D space of,timeline #22
+edge,,,,,ROUTER,HOPF,picks a coordinate in,timeline #26
+edge,,,,,HOPF,AMR,is measured in,timeline #29
+edge,,,,,SIEVE,PT,becomes,timeline #32
+edge,,,,,AMR,PT,null hands over to,timeline #32
+edge,,,,,PT,PR,survives as identities in,timeline #39
+edge,,,,,RIEM,PR,reframes,timeline #34 #38
+edge,,,,,UOR,UORR4,hosts,timeline #43
+edge,,,,,PR,UORR4,is rebased as,timeline #43
+edge,,,,,UORR4,BANS,adopts,timeline #47
+edge,,,,,BANS,QAT,defines,timeline #70
+edge,,,,,QAT,R4,serves as .uor-lut in,timeline #140
+edge,,,,,HOPF,R4,returns as S3 rotor + Hopf projection in,timeline #140; L-GEOMETRY-08
+edge,,,,,SH,R4,returns as L=4 SH memory in,L-READ-23

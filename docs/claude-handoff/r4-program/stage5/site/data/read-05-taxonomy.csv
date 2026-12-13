@@ -1,0 +1,29 @@
+label,ledger_id,date_2026,address_class,outcome,metric,value,baseline_or_bar,note,source
+Softmax attention #1014,L-READ-01,30 Aug,learned_softmax,pass,attention-off penalty,+2.677 nats,ablation,load-bearing; #1017 1.573 nats vs KN5+cache 2.392,archive/r4_softmax_end_to_end_attention_1014_raw.json
+Read binding (aux loss),L-READ-07,10-11 Oct,learned_softmax,pass,wrong-value reads /120,47 -> 30,own ablation (3 seeds),on a softmax read,archive/labs A/read-binding
+Starling (distilled),L-READ-10,12 Oct,teacher,partial,recall,0.780 (5/5 seeds),softmax read; scratch at chance,needs softmax teacher; 2x budget,archive/labs A/starling-*
+#969 S3 path attention,L-READ-02,28 Aug,given,fail,transfer beyond fixture,0/6,fixture,token%120 placement,archive/local_geometric_attention_969.md
+KVAR overwrite store,L-READ-05,24 Sep,given,partial,held-out acc,0.8235 / 0.7157,exact table 1.0000,learned part added nothing,integration/kvar-recall-result-2026-09-24.md
+Probe addressing,L-READ-08,Nov,given,pass,served top-1 / recall,17.2% / 93.1%,dense 18.1% / 14.1%,near-copy queries only,labs native_vector_writer
+Object-store oracle,L-READ-13,Oct-Nov,given,pass,recall,80/80,no memory 0/80,true address supplied,docs/mechanisms/exact-memory.md
+Turn memory,L-READ-13,14 Nov,given,pass,exact replies /2218 removed,377-441 -> 171-211,with vs without,lexical table,session 014aP9Y7y
+Pair rows (p_a*p_b),L-READ-14,Nov,given,pass,exact replies /2218,423 -> 524,without rows,style not facts (0-1/34),loop claude-384
+Cl(0 6) slot memory,L-READ-15,Nov,given,pass,unseen recombinations,40/40,pair table 0/40,tagger forms address; learned vocab 0/40,R4L 78129b8c4
+Reader A,L-READ-16,Nov,given,pass,m2-reply512 complete,512/512,bar,outside the model,milestones.json
+Clifford store,L-READ-24,11-12 Dec,given,pass,Rung 1 recall,100%,store off 0%,unfailable once built,R4 gate logs; lib.rs:494-506
+Prime-zeta P8,L-READ-22,25 Oct,given,fail,admission vs injective nulls,122/173; 122/179,nulls Q0 Q1,zeros buy resolution not meaning,loop claude-112
+Row trunk (6 layers),L-READ-21,6 Dec,given,fail,vs zero layers,worse,count table,depth hurts,loop claude-522
+D20 geometric MQAR,L-READ-03,6 Oct,learned_hard,inconclusive,acc 3 seeds,0.0073 / 0.9995 / 1.0000,C6 attention 0.253,1 seed in 3 collapses,archive/labs/d20-run-2026-10-06/d20-run-report.md
+A1 integrated attention,L-READ-04,24 Sep,learned_hard,fail,correct source first,0/28,-,positive-only alignment collapse,KB doc 12
+AERM triggers,L-READ-06,28 Sep,learned_hard,fail,held-out fires,0/826,margin 0.30,,d2-aerm-probe
+Pointer key,L-READ-07,Oct,learned_hard,fail,memory /40,19-23,bar 25; control 22,recency prior,labs pointer-key
+Rank / Hamming-rank read,L-READ-09,10 Oct,learned_hard,fail,dBPB vs softmax,+0.040 / +0.259,bar 0.01,,archive/labs A/softmax-free-read
+Flock-g selection,L-READ-10,15 Nov,learned_hard,fail,picks asked / R_ask,504/512 / <=0.023,bar 0.90,selects but payload unused,one-model-end-to-end/claude-386/REPORT.md
+One-model reads,L-READ-12,4-8 Nov,learned_hard,fail,m2-fresh256 complete,0/256,bar 104,current-token keys,loop claude-326
+Gate 0c pointer copy,L-READ-18,30 Nov,learned_hard,pass,novel one-word facts,59/64,nokv 0/64; ablated 0/64,copy only: one candidate value,end-to-end-integration/claude-459/REPORT.md
+KV read sealed pairs,L-READ-18,1-4 Dec,learned_hard,fail,sealed pairs /128 best,51,bar 52; dev 105,choosing,claude-469..484
+Path A sparsemax,L-READ-20,3 Dec,learned_hard,fail,h_last probe,624 permille,gate 800; perm max 501,,loop claude-488
+Tsallis-16 attention,L-READ-25,Dec,near_softmax,untested,held-out eval,none,-,float softmax approximant,crates/uor-r4-hopf-train/src/model.rs:54-61
+R4 SH memory (hmem),L-READ-23,12 Dec,learned_gated_linear,untested,recall test or ablation,none,-,arithmetic bounded only,Casey-allard/R4 model.rs:1012-1108
+600-cell q/k snap,L-READ-27,proposed Sep,teacher,untested,run on #1017 q/k,never run,-,D8 Rung 0.5,KB doc 12; GH#1456
+Hinge sign keys (H-C),L-READ-21,proposed 6 Dec,learned_hinge,untested,harness H-C,never run,-,Norouzi-style margin,docs/program/READ-MATH.md §5

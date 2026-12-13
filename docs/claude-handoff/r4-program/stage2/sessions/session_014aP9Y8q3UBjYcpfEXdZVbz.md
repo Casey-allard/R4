@@ -1,0 +1,5 @@
+# V2(a): port three vector-native reads behind flags (session_014aP9Y8q3UBjYcpfEXdZVbz)
+- Date 2026-11-14/15. Unit claude-381, PR #3978 (queued 00:54Z 15 Nov; merged `cb91a1baa`). Parent: end-to-end gaps session. Coverage: newest page incl. compaction summary.
+- Flags `--starling-read lorentz|l2`, `--prime-route-read 1`, `--state-flock-read K`; margin-hinge credit against every earlier position; float reference only (D85). Flags off byte-identical (20 steps, 7 checkpoint files). 11 CUDA tests on wick RTX 4090. Smokes 256 steps no NaN, 1.23-1.37x step time.
+- Negatives: Starling reads never read at starting offset 2.5; at credit weight 1 all four reads score dev top-1 4-10 of 14,287 vs flags-off 88 at step 256; Lorentz uses hyperboloid chord instead of arccosh because vendored candle refuses GPU `log`. Open: prime-route memory use, f32 Lorentz precision, payload-factor gradient untested.
+- Mechanisms: Starling (Lorentz/hyperbolic) read, prime-route geometric attention, state-keyed Flock read. Stage 1 uor-r4-code.md.

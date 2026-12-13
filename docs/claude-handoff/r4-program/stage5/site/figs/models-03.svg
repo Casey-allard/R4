@@ -1,0 +1,152 @@
+<figure id="fig-models-03">
+  <svg viewBox="0 0 960 640" role="img" aria-label="R4 gate rounds: validation bits per byte fell from above the unigram to 2.160 on the clean answers-only corpus, beating its bigram, with lines broken where the corpus changes." font-family="inherit">
+    <rect x="81" y="40" width="522" height="380" style="fill:var(--panel)"/>
+    <rect x="603" y="40" width="174" height="380" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="777" y="40" width="116" height="380" style="fill:var(--panel)"/>
+    <text x="342" y="54" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">slice256m</text>
+    <text x="690" y="54" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">full2b (reasoning field)</text>
+    <text x="835" y="54" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">clean_direct</text>
+    <text x="835" y="68" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">(answers only)</text>
+    <line x1="81" y1="398.82" x2="893" y2="398.82" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="74" y="402.82" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">2.0</text>
+    <line x1="81" y1="292.94" x2="893" y2="292.94" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="74" y="296.94" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">3.0</text>
+    <line x1="81" y1="187.06" x2="893" y2="187.06" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="74" y="191.06" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">4.0</text>
+    <line x1="81" y1="81.18" x2="893" y2="81.18" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="74" y="85.18" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">5.0</text>
+    <text x="26" y="240" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor" transform="rotate(-90 26 240)">Validation bits per byte (lower is better)</text>
+    <line x1="81" y1="317.4" x2="603" y2="317.4" style="stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="85" y="330.4" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">bigram 2.769</text>
+    <line x1="81" y1="167.58" x2="603" y2="167.58" style="stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="2 3"/>
+    <text x="85" y="180.58" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">unigram 4.184</text>
+    <line x1="777" y1="280.55" x2="893" y2="280.55" style="stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="781" y="293.55" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">bigram 3.117</text>
+    <line x1="777" y1="111.88" x2="893" y2="111.88" style="stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="2 3"/>
+    <text x="781" y="124.88" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">unigram 4.710</text>
+    <text x="680" y="356.47" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)" font-style="italic">no baseline reported</text>
+    <rect x="105.5" y="151.85" width="9" height="9" style="fill:var(--c1)"/>
+    <text x="119" y="160.35" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">256k</text>
+    <circle cx="110" cy="81.18" r="5" style="fill:var(--c1)"/>
+    <text x="119" y="85.18" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">1.5m</text>
+    <rect x="163.5" y="142.85" width="9" height="9" style="fill:var(--c1)"/>
+    <circle cx="168" cy="142.27" r="5" style="fill:var(--c1)"/>
+    <rect x="221.5" y="172.5" width="9" height="9" style="fill:var(--c1)"/>
+    <circle cx="226" cy="181.98" r="5" style="fill:var(--c1)"/>
+    <polygon points="226,300.54 231,309.54 221,309.54" style="fill:var(--muted)"/>
+    <text x="234" y="309.54" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">0-block</text>
+    <rect x="279.5" y="162.86" width="9" height="9" style="fill:var(--c1)"/>
+    <circle cx="284" cy="170.65" r="5" style="fill:var(--c1)"/>
+    <polygon points="284,299.27 289,308.27 279,308.27" style="fill:var(--muted)"/>
+    <polygon points="342,248.55 347,257.55 337,257.55" style="fill:var(--muted)"/>
+    <text x="333" y="257.55" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">frozen blocks</text>
+    <polygon points="342,299.16 347,308.16 337,308.16" style="fill:var(--muted)"/>
+    <rect x="395.5" y="195.9" width="9" height="9" style="fill:var(--c1)"/>
+    <rect x="453.5" y="350.7" width="9" height="9" style="fill:var(--c1)"/>
+    <circle cx="458" cy="362.82" r="5" style="fill:var(--c1)"/>
+    <circle cx="574" cy="387.81" r="5" style="fill:var(--c1)"/>
+    <polygon points="632,375.51 637,380.51 632,385.51 627,380.51" style="fill:var(--c1)"/>
+    <text x="641" y="384.51" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">6m</text>
+    <circle cx="690" cy="230.47" r="5" style="fill:var(--panel);stroke:var(--accent)" stroke-width="2"/>
+    <circle cx="748" cy="399.35" r="5" style="fill:var(--c1)"/>
+    <circle cx="806" cy="381.88" r="7" style="fill:var(--accent)"/>
+    <polygon points="864,327.22 869,332.22 864,337.22 859,332.22" style="fill:var(--panel);stroke:var(--c1)" stroke-width="2"/>
+    <line x1="516" y1="369.18" x2="516" y2="287.12" style="stroke:var(--c1)" stroke-width="2"/>
+    <circle cx="516" cy="369.18" r="5" style="fill:var(--c1)"/>
+    <circle cx="516" cy="287.12" r="5" style="fill:var(--c1)"/>
+    <text x="507" y="384.18" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor">turnover</text>
+    <polyline points="110,81.18 168,142.27 226,181.98 284,170.65 458,362.82 516,287.12 574,387.81" style="fill:none;stroke:var(--c1);stroke-opacity:0.5" stroke-width="1.5"/>
+    <polyline points="690,230.47 748,399.35" style="fill:none;stroke:var(--c1);stroke-opacity:0.5" stroke-width="1.5"/>
+    <circle cx="110" cy="81.18" r="5" style="fill:var(--c1)"/>
+    <circle cx="168" cy="142.27" r="5" style="fill:var(--c1)"/>
+    <circle cx="226" cy="181.98" r="5" style="fill:var(--c1)"/>
+    <circle cx="284" cy="170.65" r="5" style="fill:var(--c1)"/>
+    <circle cx="458" cy="362.82" r="5" style="fill:var(--c1)"/>
+    <circle cx="574" cy="387.81" r="5" style="fill:var(--c1)"/>
+    <circle cx="748" cy="399.35" r="5" style="fill:var(--c1)"/>
+    <text x="818" y="379.88" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="bold">2.160 BPB,</text>
+    <text x="818" y="393.88" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="bold">42.35% top-1</text>
+    <text x="873" y="336.22" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">running,</text>
+    <text x="873" y="349.22" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">step 1k</text>
+    <text x="110" y="66" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">E8 cell hit 15.7%</text>
+    <text x="168" y="118" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">step-0 NLL 23.6</text>
+    <line x1="168" y1="122" x2="168" y2="134.27" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="226" y="96" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">blocks worse than 0-block</text>
+    <line x1="226" y1="100" x2="226" y2="169" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="352" y="228" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">+0.25 init bias found</text>
+    <line x1="350" y1="231" x2="342" y2="245.55" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="400" y="176" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">carrier ×180</text>
+    <line x1="400" y1="180" x2="400" y2="192.4" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="458" y="300" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">first bigram beat</text>
+    <line x1="458" y1="304" x2="458" y2="347.2" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="574" y="262" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">hyperspherical residual</text>
+    <line x1="574" y1="266" x2="574" y2="379.81" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="690" y="206" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">memory collapse</text>
+    <line x1="690" y1="210" x2="690" y2="222.47" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="754" y="312" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">reasoning-field</text>
+    <text x="754" y="325" font-size="11" font-family="inherit" text-anchor="start" fill="currentColor">corpus</text>
+    <line x1="751" y1="308" x2="748" y2="391.35" style="stroke:var(--muted)" stroke-width="1"/>
+    <text x="806" y="350" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">Rung 3 fails</text>
+    <line x1="806" y1="354" x2="806" y2="373.88" style="stroke:var(--muted)" stroke-width="1"/>
+    <line x1="81" y1="420" x2="893" y2="420" stroke="currentColor" stroke-width="1"/>
+    <text x="110" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v2</text>
+    <text x="114" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 114 450)">G1 v3</text>
+    <text x="168" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v3</text>
+    <text x="172" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 172 450)">G1 v4</text>
+    <text x="226" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v4</text>
+    <text x="230" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 230 450)">G1 v7</text>
+    <text x="284" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v4</text>
+    <text x="288" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 288 450)">G1 v8</text>
+    <text x="342" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v4</text>
+    <text x="346" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 346 450)">G1 v9</text>
+    <text x="400" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v4</text>
+    <text x="404" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 404 450)">G1 v11</text>
+    <text x="458" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v4</text>
+    <text x="462" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 462 450)">G1 v12</text>
+    <text x="516" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v4</text>
+    <text x="520" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 520 450)">G2A v13</text>
+    <text x="574" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v5</text>
+    <text x="578" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 578 450)">G2A.2 v14</text>
+    <text x="632" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v5</text>
+    <text x="636" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 636 450)">G2B v15</text>
+    <text x="690" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v6</text>
+    <text x="694" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 694 450)">G2C v16</text>
+    <text x="748" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v6</text>
+    <text x="752" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 752 450)">G2C.2 v17</text>
+    <text x="806" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v7</text>
+    <text x="810" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 810 450)">G2D.1 v18.1</text>
+    <text x="864" y="436" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">v8</text>
+    <text x="868" y="450" font-size="11" font-family="inherit" text-anchor="end" fill="currentColor" transform="rotate(-35 868 450)">G2E v19</text>
+    <text x="26" y="570" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor" transform="rotate(-90 26 570)">Top-1 %</text>
+    <line x1="81" y1="620" x2="893" y2="620" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="74" y="624" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0</text>
+    <line x1="81" y1="570" x2="893" y2="570" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="74" y="574" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">25</text>
+    <line x1="81" y1="520" x2="893" y2="520" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="74" y="524" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">50</text>
+    <rect x="101" y="616.38" width="18" height="3.62" rx="2" style="fill:var(--c1)"/>
+    <rect x="159" y="613.88" width="18" height="6.12" rx="2" style="fill:var(--c1)"/>
+    <rect x="217" y="608.94" width="18" height="11.06" rx="2" style="fill:var(--c1)"/>
+    <rect x="275" y="609.7" width="18" height="10.3" rx="2" style="fill:var(--c1)"/>
+    <rect x="391" y="606.08" width="18" height="13.92" rx="2" style="fill:var(--c1)"/>
+    <rect x="449" y="559.96" width="18" height="60.04" rx="2" style="fill:var(--c1)"/>
+    <text x="458" y="555.96" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">30.02</text>
+    <rect x="507" y="553.98" width="18" height="66.02" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <rect x="507" y="584.06" width="18" height="35.94" rx="2" style="fill:var(--c1)"/>
+    <text x="516" y="549.98" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">33.01</text>
+    <rect x="565" y="546.64" width="18" height="73.36" rx="2" style="fill:var(--c1)"/>
+    <text x="574" y="542.64" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">36.68</text>
+    <rect x="681" y="603.92" width="18" height="16.08" rx="2" style="fill:var(--c1)"/>
+    <rect x="739" y="549.08" width="18" height="70.92" rx="2" style="fill:var(--c1)"/>
+    <text x="748" y="545.08" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">35.46</text>
+    <rect x="797" y="535.3" width="18" height="84.7" rx="2" style="fill:var(--accent)"/>
+    <text x="806" y="531.3" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">42.35</text>
+    <rect x="855" y="550.06" width="18" height="69.94" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="864" y="546.06" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">34.97</text>
+    <line x1="81" y1="579.38" x2="603" y2="579.38" style="stroke:var(--muted)" stroke-width="2"/>
+    <text x="84" y="575.38" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">bigram 20.31</text>
+    <line x1="777" y1="577.98" x2="893" y2="577.98" style="stroke:var(--muted)" stroke-width="2"/>
+    <text x="958" y="581.98" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">bigram 21.01</text>
+  </svg>
+  <figcaption><b>Figure M 03.</b> R4 validation bits per byte at each gate round, 11–12 Dec 2026. Blocks were worse than a 0-block bigram readout until five day-one bugs were fixed; v12 first beat the bigram and v18.1 reached 2.160 BPB on the clean answers-only corpus. BPB is not comparable across the three corpora (2.083, 2.286 and 1.857 bytes per token), so lines break at band edges; v15's 2.173 is a Studio-brief claim, the rest are trainer logs (VERIFIED-LOG). Hollow bars are v13's best step and the running v19; v12's top-1 bar is the 256k tier. Source: [stage1 r4 §4a; L-MODELS-28].</figcaption>
+</figure>

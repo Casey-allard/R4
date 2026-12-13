@@ -1,0 +1,25 @@
+mechanism,ledger_id,date_2026,address_class,metric,value,baseline_or_bar,fair_test_outcome,source
+#1014 softmax attention,L-READ-01,30 Aug,teacher_softmax,attention-off penalty (nats),+2.677,ablation,pass,archive/r4_softmax_end_to_end_attention_1014_raw.json
+read binding (aux loss on softmax read),L-READ-07,10-11 Oct,teacher_softmax,wrong-value /120,47 -> 30,own ablation,pass,archive/labs/A/read-binding
+starling (light distillation),L-READ-10,12 Oct,teacher_softmax,recall,0.780 (5/5 seeds),softmax-level at ~69 candidates; needs teacher; 2x budget,partial,archive/labs/A/starling-*
+#969 path attention (token%120),L-READ-02,Aug,given,transfer,0/6,fixture,fail,archive/local_geometric_attention_969.md
+KVAR,L-READ-05,24 Sep,given,held-out acc,0.8235 / 0.7157,exact table 1.0000,partial,kvar-recall-result
+probe addressing (centroid cells),L-READ-08,Nov,given,served top-1 / recall,17.2% / 93.1%,dense 18.1%,pass,uor-r4 labs native_vector_writer
+object-store oracle (true address),L-READ-13,Oct-Nov,given,recall,80/80,no-memory 0/80,pass,uor-r4 core exact-memory
+turn memory removal,L-READ-13,14 Nov,given,exact replies /2218,377-441 -> 171-211 without,no turn memory,pass,session 014aP9Y7y
+pair rows (prime product p_a*p_b),L-READ-14,Nov,given,exact replies /2218,423 -> 524; 409 -> 516,without rows,pass (style; facts 0-1/34),loop claude-384
+Cl(0 6) slot memory (tagger address),L-READ-15,Nov,given,unseen recombinations,40/40,pair table 0/40,pass,R4L 78129b8c4
+zeta ring routing (planted),L-READ-22,Nov,given,acc K=500,0.988,bijection 0.042,pass,R4L a4a62b7e3
+prime-zeta P8 codebook,L-READ-22,25 Oct,given,admission b/c vs nulls,122/173 and 122/179,injective nulls,fail,docs/labs/r-prime-zeta-vs-nulls/README.md
+R4 Clifford store (hash),L-READ-24,11-12 Dec,given,Rung 1 recall,100%,store off 0%,pass (unfailable),R4 gate logs
+D20 geometric MQAR (hard),L-READ-03,6 Oct,learned_hard,acc (3 seeds),0.0073 / 0.9995 / 1.0000,C6 attention 0.253,inconclusive,archive/labs/d20-run report
+A1 (positive-only),L-READ-04,24 Sep,learned_hard,correct source first,0/28,-,fail,kb doc 12
+AERM triggers,L-READ-06,28 Sep,learned_hard,held-out fires,0/826,margin 0.30,fail,d2-aerm-probe
+pointer key,L-READ-07,Oct,learned_hard,memory /40,19-23,bar 25; control 22,fail,labs
+rank / Hamming-rank read,L-READ-09,10 Oct,learned_hard,dBPB vs softmax,+0.040 / +0.259,bar 0.01,fail,archive/labs/A/softmax-free-read
+Flock-g selection (V2b),L-READ-10,15 Nov,learned_hard,picks asked fact / R_ask,504/512 / <=0.023,bar 0.90,fail (selects but answer unused),one-model-end-to-end/claude-386/REPORT.md
+one-model reads (current-token keys),L-READ-12,4-8 Nov,learned_hard,m2-fresh256 complete,0/256,bar 104,fail,claude-326
+Gate 0c pointer copy (sparsemax),L-READ-18,30 Nov,learned_hard,held-out one-word facts,59/64,nokv 0/64,pass (copy; one fact; non-selective),end-to-end-integration/claude-459/REPORT.md
+KV read sealed panels (sparsemax),L-READ-18,1-4 Dec,learned_hard,sealed pairs /128 (best),51,bar 52; dev 105,fail,claude-469..484
+Path A (integer sparsemax),L-READ-20,3 Dec,learned_hard,h_last probe,624 permille,gate 800; permuted max 501,fail,claude-488
+row trunk 6 layers (n-gram codes),L-READ-21,6 Dec,given,vs 0 layers,worse,count table,fail,claude-522

@@ -1,0 +1,9 @@
+step,geometric_bits,transformer_bits,gap_bits,lever,note,source
+start (8 rivals; lr 1e-3),6.2706,4.4285,1.842,-,true start; the doc's headline "1.71" is after the LR change,BLOCKERS-2026-11-27.md (first table; ledger-process re-check 5)
+lr 3e-3 (8 rivals = kernel cap),6.1346,4.4285,1.706,hyperparameter,,BLOCKERS-2026-11-27.md:408
+64 rivals,5.0697,4.4285,0.641,objective (kernel cap lifted),-1.065 bits vs 8 rivals,BLOCKERS-2026-11-27.md:319-326
+256 rivals (pure tail),4.7451,4.4285,0.317,objective (kernel cap lifted),-1.389 bits vs 8 rivals; top-1 falls to 15.7%,BLOCKERS-2026-11-27.md:410
+two-term (tail + 1/8 head; 1 seed),4.7026,4.4285,0.274,objective (head term),top-1 back to 18.1%,BLOCKERS-2026-11-27.md:411
+two-term linear decay (2 seeds),4.7577,4.4106,0.347,re-baseline (2 seeds each side),+/-0.055 vs +/-0.018,BLOCKERS-2026-11-27.md:~505
+two-term cosine decay (2 seeds; final),4.7028,4.4106,0.292,schedule,+/-0.026; top-1 18.2% vs 22.35%,BLOCKERS-2026-11-27.md:~506-508; JOURNAL.md:44
+geometry levers (SH mix; octonion kernel; Walsh butterfly; CD transport; e-means),,,0.000,geometry,"moved the model's ranking by zero or less",BLOCKERS-2026-11-27.md:523

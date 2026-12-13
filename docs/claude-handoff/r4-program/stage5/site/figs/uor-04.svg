@@ -1,0 +1,124 @@
+<figure id="fig-uor-04">
+  <svg viewBox="0 0 940 490" role="img" aria-label="neg and bnot are two reflections of the 16-point ring whose composite is the successor; they generate the dihedral group of order 32, not all functions">
+<defs>
+<marker id="uor-04-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+<marker id="uor-04-arrowa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--accent)"/></marker>
+</defs>
+<text x="230.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">The ring Z/16 (n = 4): additive view</text>
+<circle cx="230" cy="250" r="150" style="fill:none;stroke:var(--line)" stroke-width="1.2"/>
+<line x1="230.0" y1="70.0" x2="230.0" y2="430.0" stroke-width="1.8" style="stroke:var(--c1)" />
+<line x1="194.9" y1="73.5" x2="265.1" y2="426.5" stroke-width="1.8" style="stroke:var(--c2);stroke-dasharray:6 4" />
+<text x="236.0" y="68.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--c1)">neg(x) = −x</text>
+<text x="188.1" y="65.5" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" style="fill:var(--c2)">bnot(x) = 15 − x = x XOR 1111</text>
+<circle cx="230.0" cy="100.0" r="3.5" style="fill:currentColor"/>
+<text x="230.0" y="89.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">0</text>
+<circle cx="287.4" cy="111.4" r="3.5" style="fill:currentColor"/>
+<text x="293.1" y="101.6" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">1</text>
+<circle cx="336.1" cy="143.9" r="3.5" style="fill:currentColor"/>
+<text x="346.7" y="137.3" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2</text>
+<circle cx="368.6" cy="192.6" r="5" style="fill:var(--accent)"/>
+<text x="382.4" y="190.9" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">3</text>
+<circle cx="380.0" cy="250.0" r="5" style="fill:var(--accent)"/>
+<text x="395.0" y="254.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">4</text>
+<circle cx="368.6" cy="307.4" r="3.5" style="fill:currentColor"/>
+<text x="382.4" y="317.1" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">5</text>
+<circle cx="336.1" cy="356.1" r="3.5" style="fill:currentColor"/>
+<text x="346.7" y="370.7" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">6</text>
+<circle cx="287.4" cy="388.6" r="3.5" style="fill:currentColor"/>
+<text x="293.1" y="406.4" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">7</text>
+<circle cx="230.0" cy="400.0" r="3.5" style="fill:currentColor"/>
+<text x="230.0" y="419.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">8</text>
+<circle cx="172.6" cy="388.6" r="3.5" style="fill:currentColor"/>
+<text x="166.9" y="406.4" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">9</text>
+<circle cx="123.9" cy="356.1" r="3.5" style="fill:currentColor"/>
+<text x="113.3" y="370.7" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">10</text>
+<circle cx="91.4" cy="307.4" r="3.5" style="fill:currentColor"/>
+<text x="77.6" y="317.1" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">11</text>
+<circle cx="80.0" cy="250.0" r="5" style="fill:var(--accent)"/>
+<text x="65.0" y="254.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">12</text>
+<circle cx="91.4" cy="192.6" r="3.5" style="fill:currentColor"/>
+<text x="77.6" y="190.9" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">13</text>
+<circle cx="123.9" cy="143.9" r="3.5" style="fill:currentColor"/>
+<text x="113.3" y="137.3" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">14</text>
+<circle cx="172.6" cy="111.4" r="3.5" style="fill:currentColor"/>
+<text x="166.9" y="101.6" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">15</text>
+<path d="M362.1,195.3 Q250.0,130.0 87.0,250.0" stroke-width="1.8" style="fill:none;stroke:var(--c2)" marker-end="url(#uor-04-arrow)"/>
+<text x="264.0" y="180.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--c2)">bnot</text>
+<path d="M87.0,250.0 Q230.0,320.0 373.0,250.0" stroke-width="1.8" style="fill:none;stroke:var(--c1)" marker-end="url(#uor-04-arrow)"/>
+<text x="290.0" y="290.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--c1)">neg</text>
+<text x="310.0" y="458.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">3 → 12 → 4: neg ∘ bnot = succ</text>
+<path d="M221.2,282.8 A34,34 0 0 1 198.1,261.6" stroke-width="1.3" style="fill:none;stroke:currentColor" marker-end="url(#uor-04-arrow)"/>
+<text x="12.0" y="422.0" font-size="12" font-family="inherit" style="fill:var(--muted)">arc at centre: rotation</text>
+<text x="12.0" y="437.0" font-size="12" font-family="inherit" style="fill:var(--muted)">by one step = two reflections</text>
+<text x="12.0" y="452.0" font-size="12" font-family="inherit" style="fill:var(--muted)">meeting at π/16</text>
+<text x="640.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">The same 16 values as the 4-cube: Boolean view, no carries</text>
+<line x1="599.0" y1="194.0" x2="677.0" y2="194.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="194.0" x2="599.0" y2="272.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="194.0" x2="633.0" y2="168.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="194.0" x2="569.0" y2="154.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="194.0" x2="677.0" y2="272.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="194.0" x2="711.0" y2="168.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="194.0" x2="647.0" y2="154.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="272.0" x2="677.0" y2="272.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="272.0" x2="633.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="272.0" x2="569.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="272.0" x2="711.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="272.0" x2="647.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="168.0" x2="711.0" y2="168.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="168.0" x2="633.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="168.0" x2="603.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="711.0" y1="168.0" x2="711.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="711.0" y1="168.0" x2="681.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="246.0" x2="711.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="246.0" x2="603.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="711.0" y1="246.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="154.0" x2="647.0" y2="154.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="154.0" x2="569.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="154.0" x2="603.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="647.0" y1="154.0" x2="647.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="647.0" y1="154.0" x2="681.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="232.0" x2="647.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="232.0" x2="603.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="647.0" y1="232.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="603.0" y1="128.0" x2="681.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="603.0" y1="128.0" x2="603.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="681.0" y1="128.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="603.0" y1="206.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="194.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="677.0" y1="194.0" x2="603.0" y2="206.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="599.0" y1="272.0" x2="681.0" y2="128.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="677.0" y1="272.0" x2="603.0" y2="128.0" stroke-width="1.6" style="stroke:var(--accent);stroke-dasharray:3 3" />
+<line x1="633.0" y1="168.0" x2="647.0" y2="232.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="711.0" y1="168.0" x2="569.0" y2="232.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="633.0" y1="246.0" x2="647.0" y2="154.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="711.0" y1="246.0" x2="569.0" y2="154.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<circle cx="599.0" cy="194.0" r="3.2" style="fill:currentColor"/>
+<circle cx="677.0" cy="194.0" r="3.2" style="fill:currentColor"/>
+<circle cx="599.0" cy="272.0" r="3.2" style="fill:currentColor"/>
+<circle cx="677.0" cy="272.0" r="5" style="fill:var(--accent)"/>
+<circle cx="633.0" cy="168.0" r="3.2" style="fill:currentColor"/>
+<circle cx="711.0" cy="168.0" r="3.2" style="fill:currentColor"/>
+<circle cx="633.0" cy="246.0" r="3.2" style="fill:currentColor"/>
+<circle cx="711.0" cy="246.0" r="3.2" style="fill:currentColor"/>
+<circle cx="569.0" cy="154.0" r="3.2" style="fill:currentColor"/>
+<circle cx="647.0" cy="154.0" r="3.2" style="fill:currentColor"/>
+<circle cx="569.0" cy="232.0" r="3.2" style="fill:currentColor"/>
+<circle cx="647.0" cy="232.0" r="3.2" style="fill:currentColor"/>
+<circle cx="603.0" cy="128.0" r="5" style="fill:var(--accent)"/>
+<circle cx="681.0" cy="128.0" r="3.2" style="fill:currentColor"/>
+<circle cx="603.0" cy="206.0" r="3.2" style="fill:currentColor"/>
+<circle cx="681.0" cy="206.0" r="3.2" style="fill:currentColor"/>
+<text x="591.0" y="208.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0 = 0000</text>
+<text x="689.0" y="200.0" font-size="12" font-family="inherit" fill="currentColor">15 = 1111</text>
+<text x="685.0" y="288.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">3 = 0011</text>
+<text x="595.0" y="122.0" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">12 = 1100</text>
+<text x="780.0" y="204.0" font-size="12" font-family="inherit" style="fill:var(--c2)">bnot = point reflection</text>
+<text x="780.0" y="220.0" font-size="12" font-family="inherit" style="fill:var(--c2)">through the centre</text>
+<rect x="470.0" y="330.0" width="450.0" height="112.0" rx="6" style="fill:var(--panel);stroke:currentColor" />
+<text x="484.0" y="354.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">⟨neg, bnot⟩ = dihedral group of the 2ⁿ-gon</text>
+<text x="484.0" y="374.0" font-size="12" font-family="inherit" fill="currentColor">its 2ⁿ⁺¹ elements are the affine maps x ↦ ±x + c</text>
+<text x="484.0" y="394.0" font-size="12" font-family="inherit" fill="currentColor">n = 4: 32 maps;  n = 8: 512 maps (enumerated [C12])</text>
+<text x="484.0" y="418.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--accent)">not every function: 256²⁵⁶ functions exist for n = 8</text>
+  </svg>
+  <figcaption><b>Figure U 04.</b> Two reflections of the byte ring, drawn for n = 4: neg reflects through the axis through 0 and 8, bnot through the axis half a step away, so their composite is a rotation by one step (the critical identity neg∘bnot = succ). They generate the dihedral group, the 2ⁿ⁺¹ affine maps x ↦ ±x + c, which links the Boolean and additive views of the same bytes but is not a basis for arbitrary computation. Group orders recomputed by enumeration for this figure (32 for n = 4, 512 for n = 8). Sources: [L-ECOSYSTEM-02; C12].</figcaption>
+</figure>

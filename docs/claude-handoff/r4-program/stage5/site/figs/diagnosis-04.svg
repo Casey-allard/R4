@@ -1,0 +1,165 @@
+<figure id="fig-diagnosis-04">
+  <svg viewBox="0 0 960 674" role="img" aria-label="Operation bans over July to December 2026: training-side bans lasted 56 days and float training changed status four times">
+    <text x="8" y="48" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Measurements</text>
+    <line x1="244" y1="44" x2="892" y2="44" stroke-width="1" style="stroke:var(--line)"/>
+    <polygon points="595.66,38 601.66,44 595.66,50 589.66,44" fill="currentColor"/>
+    <text x="586.66" y="26" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">integer path 4.31× worse energy</text>
+    <polygon points="643.07,38 649.07,44 643.07,50 637.07,44" fill="currentColor"/>
+    <text x="634.07" y="48" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">softmax-free reads +0.04 to +0.26 BPB</text>
+    <polygon points="647.02,38 653.02,44 647.02,50 641.02,44" fill="currentColor"/>
+    <text x="656.02" y="74" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">geometric ops 0.05%</text>
+    <polygon points="714.2,38 720.2,44 714.2,50 708.2,44" fill="currentColor"/>
+    <text x="723.2" y="26" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">270 → 3,042 → 4,829 tok/s</text>
+    <polygon points="832.73,38 838.73,44 832.73,50 826.73,44" fill="currentColor"/>
+    <text x="823.73" y="48" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">C4: 8-rival kernel cap</text>
+    <text x="823.73" y="61" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">(−1.065 bits at 64 rivals)</text>
+    <rect x="650.98" y="96" width="221.27" height="460" rx="0" style="fill:var(--muted);fill-opacity:0.12;stroke:var(--muted);stroke-dasharray:4 3"/>
+    <line x1="244" y1="96" x2="244" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="247" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Jul</text>
+    <line x1="366.49" y1="96" x2="366.49" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="369.49" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Aug</text>
+    <line x1="488.98" y1="96" x2="488.98" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="491.98" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Sep</text>
+    <line x1="607.51" y1="96" x2="607.51" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="610.51" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Oct</text>
+    <line x1="730" y1="96" x2="730" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="733" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Nov</text>
+    <line x1="848.54" y1="96" x2="848.54" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="851.54" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Dec</text>
+    <text x="761.61" y="594" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">training-side bans: 12 Oct – 7 Dec, 56 days</text>
+    <text x="956" y="90" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">reversals</text>
+    <text x="8" y="136" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Softmax in serving</text>
+    <rect x="244.5" y="122" width="66.17" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="311.67" y="122" width="247.93" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="315.17" y="136" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">charter</text>
+    <rect x="560.6" y="122" width="89.88" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="564.1" y="136" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D0</text>
+    <rect x="651.48" y="122" width="161" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="136" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D23</text>
+    <rect x="813.48" y="122" width="30.61" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="813.48" y1="121" x2="813.48" y2="117" stroke-width="1" style="stroke:currentColor"/>
+    <text x="812.98" y="117" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D90/91</text>
+    <rect x="845.09" y="122" width="46.41" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="848.59" y="136" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D94</text>
+    <text x="8" y="174" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Softmax in training</text>
+    <text x="956" y="174" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">1</text>
+    <rect x="244.5" y="160" width="405.98" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="248" y="174" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D3</text>
+    <rect x="651.48" y="160" width="220.27" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="174" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D23</text>
+    <rect x="872.74" y="160" width="18.76" height="20" rx="2" style="fill:var(--c1)"/>
+    <line x1="872.74" y1="159" x2="872.74" y2="155" stroke-width="1" style="stroke:currentColor"/>
+    <text x="872.24" y="155" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D97</text>
+    <text x="8" y="212" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Dense matmul in serving</text>
+    <rect x="244.5" y="198" width="66.17" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="311.67" y="198" width="247.93" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="315.17" y="212" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">charter</text>
+    <rect x="560.6" y="198" width="89.88" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="564.1" y="212" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D0</text>
+    <rect x="651.48" y="198" width="161" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="212" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D25/29</text>
+    <rect x="813.48" y="198" width="30.61" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="813.48" y1="197" x2="813.48" y2="193" stroke-width="1" style="stroke:currentColor"/>
+    <text x="812.98" y="193" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D90/91</text>
+    <rect x="845.09" y="198" width="46.41" height="20" rx="2" style="fill:var(--accent)"/>
+    <line x1="845.09" y1="197" x2="845.09" y2="193" stroke-width="1" style="stroke:currentColor"/>
+    <text x="858.98" y="193" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D94/97</text>
+    <text x="8" y="250" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Matmul/GEMM in training</text>
+    <text x="956" y="250" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">1</text>
+    <rect x="244.5" y="236" width="405.98" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="248" y="250" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D3</text>
+    <rect x="651.48" y="236" width="220.27" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="250" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D25</text>
+    <rect x="872.74" y="236" width="18.76" height="20" rx="2" style="fill:var(--c1)"/>
+    <line x1="872.74" y1="235" x2="872.74" y2="231" stroke-width="1" style="stroke:currentColor"/>
+    <text x="872.24" y="231" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D97</text>
+    <text x="8" y="288" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Float in serving</text>
+    <rect x="244.5" y="274" width="346.71" height="20" rx="2" style="fill:var(--panel)"/>
+    <rect x="592.21" y="274" width="220.27" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="595.71" y="288" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D11</text>
+    <rect x="813.48" y="274" width="30.61" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="813.48" y1="273" x2="813.48" y2="269" stroke-width="1" style="stroke:currentColor"/>
+    <text x="812.98" y="269" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D90/91</text>
+    <rect x="845.09" y="274" width="46.41" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="848.59" y="288" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D94</text>
+    <text x="8" y="326" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Float in training</text>
+    <text x="956" y="326" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">4</text>
+    <rect x="244.5" y="312" width="405.98" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="248" y="326" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D3</text>
+    <rect x="651.48" y="312" width="2.95" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="651.48" y1="311" x2="651.48" y2="307" stroke-width="1" style="stroke:currentColor"/>
+    <text x="650.98" y="307" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D25</text>
+    <rect x="655.43" y="312" width="18.76" height="20" rx="2" style="fill:var(--accent)"/>
+    <line x1="655.43" y1="311" x2="655.43" y2="307" stroke-width="1" style="stroke:currentColor"/>
+    <text x="675.98" y="307" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D32</text>
+    <rect x="675.18" y="312" width="101.73" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="678.68" y="326" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D37</text>
+    <rect x="777.91" y="312" width="93.83" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="781.41" y="326" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D85</text>
+    <rect x="872.74" y="312" width="18.76" height="20" rx="2" style="fill:var(--c1)"/>
+    <line x1="872.74" y1="311" x2="872.74" y2="307" stroke-width="1" style="stroke:currentColor"/>
+    <text x="872.24" y="307" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D97</text>
+    <text x="8" y="364" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Int multiply/divide in serving</text>
+    <text x="956" y="364" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">1</text>
+    <rect x="244.5" y="350" width="315.1" height="20" rx="2" style="fill:var(--panel)"/>
+    <rect x="560.6" y="350" width="153.1" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="564.1" y="364" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D0</text>
+    <rect x="714.7" y="350" width="176.8" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="718.2" y="364" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D80/81</text>
+    <text x="8" y="402" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Bounded int dot products in serving</text>
+    <text x="956" y="402" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">1</text>
+    <rect x="244.5" y="388" width="315.1" height="20" rx="2" style="fill:var(--panel)"/>
+    <rect x="560.6" y="388" width="89.88" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="564.1" y="402" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D0</text>
+    <rect x="651.48" y="388" width="192.61" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="402" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D25/30</text>
+    <rect x="845.09" y="388" width="46.41" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="848.59" y="402" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D94</text>
+    <text x="8" y="440" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Transformer in product</text>
+    <rect x="244.5" y="426" width="66.17" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="311.67" y="426" width="366.46" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="315.17" y="440" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">charter</text>
+    <rect x="679.13" y="426" width="34.56" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="682.63" y="440" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D41</text>
+    <rect x="714.7" y="426" width="97.78" height="20" rx="2" style="fill:var(--accent)"/>
+    <rect x="813.48" y="426" width="74.07" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="816.98" y="440" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D90/91</text>
+    <rect x="888.55" y="426" width="2.95" height="20" rx="2" style="fill:var(--accent)"/>
+    <line x1="888.55" y1="425" x2="888.55" y2="421" stroke-width="1" style="stroke:currentColor"/>
+    <text x="888.05" y="421" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">R4</text>
+    <text x="8" y="478" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Transformer comparisons</text>
+    <rect x="244.5" y="464" width="409.93" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="248" y="478" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D20</text>
+    <rect x="655.43" y="464" width="236.07" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="658.93" y="478" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D28</text>
+    <text x="8" y="516" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">CPU model compute</text>
+    <rect x="244.5" y="502" width="405.98" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="651.48" y="502" width="26.66" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="516" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D24</text>
+    <rect x="679.13" y="502" width="50.37" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="682.63" y="516" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D42</text>
+    <rect x="730.5" y="502" width="161" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="734" y="516" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D84</text>
+    <text x="8" y="554" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Python</text>
+    <rect x="244.5" y="540" width="409.93" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="655.43" y="540" width="216.32" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="658.93" y="554" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D27/30</text>
+    <rect x="872.74" y="540" width="14.8" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="872.74" y1="539" x2="872.74" y2="535" stroke-width="1" style="stroke:currentColor"/>
+    <text x="872.24" y="535" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D97</text>
+    <rect x="888.55" y="540" width="2.95" height="20" rx="2" style="fill:var(--accent)"/>
+    <line x1="888.55" y1="539" x2="888.55" y2="535" stroke-width="1" style="stroke:currentColor"/>
+    <text x="897.24" y="535" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">R4</text>
+    <rect x="244" y="608" width="14" height="12" rx="2" style="fill:var(--c1)"/>
+    <text x="264" y="618" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">allowed</text>
+    <rect x="394" y="608" width="14" height="12" rx="2" style="fill:var(--c3)"/>
+    <text x="414" y="618" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">limited / exempted</text>
+    <rect x="544" y="608" width="14" height="12" rx="2" style="fill:var(--accent)"/>
+    <text x="564" y="618" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">banned</text>
+    <rect x="694" y="608" width="14" height="12" rx="2" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="714" y="618" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">no rule</text>
+    <text x="8" y="644" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">D37, 18 Oct: “my goal with all of these bans is to ban expensive operations”</text>
+    <text x="8" y="662" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">D97, 7 Dec: “I feel like this is giving up, but sure yes lets do it”</text>
+  </svg>
+  <figcaption><b>Figure D 04.</b> The legality of each operation from 1 July to 12 December 2026, with the decision that set each state. Bans arrived before the measurements that would justify or refute them; float training changed status four times; the rules tied to a measured cost (D80, D97) are the ones that moved the work forward. Recorded decisions and measurements (uor-r4 DECISIONS; stage2 timeline §3; diagnosis-fig4-rules.csv, diagnosis-fig4-events.csv).</figcaption>
+</figure>

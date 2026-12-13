@@ -1,0 +1,4048 @@
+<h1 id="appendix-sources-and-coverage">Appendix: sources and coverage</h1>
+<p>What the audit read, how, and how much. This is a read-only audit as of 12–13 Dec 2026: repositories were cloned with full history and read at a fixed head commit; nothing was pushed, posted or run except the auditors' own analysis scripts, which re-implement formulas and never import project code.</p>
+<h2 id="at-a-glance">At a glance</h2>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>source</th>
+<th>count</th>
+<th>how it was covered</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Git repositories</td>
+<td>39 (infra 8, research 8, framework 7, lineage-adjacent 7, product 3, historical 3, related 2, infra-metadata 1)</td>
+<td>full-history checkouts; per-repo metadata in <code>stage0/repos.tsv</code>; split into Stage 1 slices (18 files including gap-fill passes)</td>
+</tr>
+<tr class="even">
+<td>Documentation files indexed</td>
+<td>37,234</td>
+<td><code>stage0/docs-index.tsv</code> is the coverage checklist; each Stage 1 file reports read fully / skimmed / sampled / not read for its slice (below)</td>
+</tr>
+<tr class="odd">
+<td>External references</td>
+<td>5,179</td>
+<td><code>stage0/references.tsv</code> (papers, URLs, repos, by mention count); central references followed where a mechanism depended on them</td>
+</tr>
+<tr class="even">
+<td>Agent sessions</td>
+<td>87 (claude_code_cli 52, cowork (MacBook Pro) 27, desktop_app (cloud) 6, channel thread (Uor R4 project; found via search_sessions only) 1, channel session (Uor R4 project; found via search_sessions only) 1)</td>
+<td>listed in <code>stage0/sessions.tsv</code> (R4-relevant: R4 64, R4 (central) 7, no 4, R4 (likely) 3, infra 2, unknown 2, R4 (tooling) 2, adjacent (math) 1, R4 (infra) 1, unclear 1); 81 per-session notes in <code>stage2/sessions/</code></td>
+</tr>
+<tr class="odd">
+<td>ChatGPT archive (2023–26)</td>
+<td>452 chat titles catalogued on Google Drive</td>
+<td>Stage 2 <code>s2-origin.md</code>: 30 chats read by user-turn extraction plus keyword grep; about one a month sampled for 2024–25; dense reading for Jan–Apr 2026; several large chats not read (listed in its coverage section below)</td>
+</tr>
+<tr class="even">
+<td>Older claude.ai project <code>uor-r4</code></td>
+<td>25 knowledge files, 3 chats</td>
+<td>Stage 1 <code>knowledge-bases</code>: verdict-bearing docs read fully or by section, 12 docs not read (covered via doc 12 or out of scope), all 3 chats read in part (docs <code>claude/00</code>–<code>13e</code>, 16–25 Sep 2026)</td>
+</tr>
+<tr class="odd">
+<td>Hugging Face, Zenodo, published pages, Drive, Calendar</td>
+<td>see the Stage 0 manifest below</td>
+<td>titles, ids and gists listed in Stage 0; papers and preprints read by the groups whose mechanisms they describe</td>
+</tr>
+</tbody>
+</table>
+<h2 id="repositories">Repositories</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>repository</th>
+<th>group</th>
+<th>head</th>
+<th>commits (all refs)</th>
+<th>first → last commit</th>
+<th>docs indexed</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Casey-allard/R4</td>
+<td>product</td>
+<td><code>7252cc3840</code></td>
+<td>35</td>
+<td>2026-12-08 → 2026-12-12</td>
+<td>1</td>
+</tr>
+<tr class="even">
+<td>UOR-Foundation/uor-r4</td>
+<td>product</td>
+<td><code>55cbc3b24c</code></td>
+<td>4901</td>
+<td>2026-06-09 → 2026-12-12</td>
+<td>13,130</td>
+</tr>
+<tr class="odd">
+<td>Casey-allard/lexlean-r4</td>
+<td>product</td>
+<td><code>fee82f8a21</code></td>
+<td>1174</td>
+<td>2026-10-21 → 2026-12-02</td>
+<td>1,358</td>
+</tr>
+<tr class="even">
+<td>R4-Laboratories/SpiralCore</td>
+<td>related</td>
+<td><code>eae2160e5a</code></td>
+<td>1475</td>
+<td>2026-10-25 → 2026-11-25</td>
+<td>8,887</td>
+</tr>
+<tr class="odd">
+<td>Casey-allard/shannon</td>
+<td>related</td>
+<td><code>5f7bb755a7</code></td>
+<td>271</td>
+<td>2026-11-27 → 2026-12-12</td>
+<td>1,926</td>
+</tr>
+<tr class="even">
+<td>Casey-allard/prime-router</td>
+<td>historical</td>
+<td><code>c99589b2ef</code></td>
+<td>22</td>
+<td>2026-05-23 → 2026-05-28</td>
+<td>3</td>
+</tr>
+<tr class="odd">
+<td>Casey-allard/AI-Research</td>
+<td>historical</td>
+<td><code>0e8a4f5a29</code></td>
+<td>107</td>
+<td>2026-03-06 → 2026-05-08</td>
+<td>1,253</td>
+</tr>
+<tr class="even">
+<td>Casey-allard/Prime-Analysis</td>
+<td>historical</td>
+<td><code>8a37b28e5f</code></td>
+<td>31</td>
+<td>2026-07-02 → 2026-07-13</td>
+<td>3,944</td>
+</tr>
+<tr class="odd">
+<td>UOR-Foundation/uor-matmul</td>
+<td>framework</td>
+<td><code>e295635885</code></td>
+<td>215</td>
+<td>2026-07-24 → 2026-12-11</td>
+<td>23</td>
+</tr>
+<tr class="even">
+<td>UOR-Foundation/uor-framework</td>
+<td>framework</td>
+<td><code>c513e31de4</code></td>
+<td>242</td>
+<td>2026-02-16 → 2026-12-11</td>
+<td>101</td>
+</tr>
+<tr class="odd">
+<td>UOR-Foundation/uor-addr</td>
+<td>framework</td>
+<td><code>4ce8ebb0c1</code></td>
+<td>122</td>
+<td>2026-05-12 → 2026-12-10</td>
+<td>24</td>
+</tr>
+<tr class="even">
+<td>UOR-Foundation/UORust</td>
+<td>framework</td>
+<td><code>ce49d41ff6</code></td>
+<td>2050</td>
+<td>2026-11-11 → 2026-12-09</td>
+<td>155</td>
+</tr>
+<tr class="odd">
+<td>UOR-Foundation/prismpm</td>
+<td>framework</td>
+<td><code>df42915163</code></td>
+<td>4105</td>
+<td>2026-08-29 → 2026-12-11</td>
+<td>1,454</td>
+</tr>
+<tr class="even">
+<td>UOR-Foundation/lexlean</td>
+<td>framework</td>
+<td><code>8d3ab0a55a</code></td>
+<td>4672</td>
+<td>2026-08-15 → 2026-11-26</td>
+<td>1,480</td>
+</tr>
+<tr class="odd">
+<td>UOR-Foundation/prism-devrel</td>
+<td>framework</td>
+<td><code>dbd4e76d13</code></td>
+<td>226</td>
+<td>2026-11-11 → 2026-12-11</td>
+<td>54</td>
+</tr>
+<tr class="even">
+<td>afflom/containers</td>
+<td>infra</td>
+<td><code>b859324443</code></td>
+<td>73</td>
+<td>2026-12-08 → 2026-12-09</td>
+<td>13</td>
+</tr>
+<tr class="odd">
+<td>afflom/VerdantUI</td>
+<td>infra</td>
+<td><code>b1bd7ff148</code></td>
+<td>340</td>
+<td>2026-11-24 → 2026-12-06</td>
+<td>28</td>
+</tr>
+<tr class="even">
+<td>afflom/verdant-engine</td>
+<td>infra</td>
+<td><code>8b0e70a799</code></td>
+<td>331</td>
+<td>2026-11-14 → 2026-11-29</td>
+<td>455</td>
+</tr>
+<tr class="odd">
+<td>afflom/stitch</td>
+<td>infra</td>
+<td><code>1607d53dfc</code></td>
+<td>65</td>
+<td>2026-11-09 → 2026-11-14</td>
+<td>80</td>
+</tr>
+<tr class="even">
+<td>tinylabscom/mvm</td>
+<td>infra</td>
+<td><code>22a97f5861</code></td>
+<td>7034</td>
+<td>2026-05-07 → 2026-12-08</td>
+<td>397</td>
+</tr>
+<tr class="odd">
+<td>afflom/verdant-studio</td>
+<td>infra</td>
+<td><code>9feafc209c</code></td>
+<td>665</td>
+<td>2026-11-23 → 2026-12-08</td>
+<td>612</td>
+</tr>
+<tr class="even">
+<td>afflom/vTensor</td>
+<td>infra</td>
+<td><code>280a1a43a8</code></td>
+<td>908</td>
+<td>2026-07-28 → 2026-11-25</td>
+<td>162</td>
+</tr>
+<tr class="odd">
+<td>afflom/vRAM</td>
+<td>infra</td>
+<td><code>f3a121d091</code></td>
+<td>53</td>
+<td>2026-11-23 → 2026-11-24</td>
+<td>106</td>
+</tr>
+<tr class="even">
+<td>open-telemetry/opentelemetry-operator</td>
+<td>infra-metadata</td>
+<td><code>316b75c4a0</code></td>
+<td>3487</td>
+<td>2019-08-28 → 2026-12-12</td>
+<td>0</td>
+</tr>
+<tr class="odd">
+<td>afflom/rule30</td>
+<td>research</td>
+<td><code>cf8b9926c9</code></td>
+<td>187</td>
+<td>2026-10-27 → 2026-11-16</td>
+<td>196</td>
+</tr>
+<tr class="even">
+<td>Hologram-Technologies/Hologram</td>
+<td>research</td>
+<td><code>4a2a365697</code></td>
+<td>3177</td>
+<td>2026-11-20 → 2026-12-13</td>
+<td>702</td>
+</tr>
+<tr class="odd">
+<td>UOR-Foundation/foundry</td>
+<td>research</td>
+<td><code>a2fb25db4d</code></td>
+<td>1111</td>
+<td>2026-09-10 → 2026-12-07</td>
+<td>314</td>
+</tr>
+<tr class="even">
+<td>UOR-Foundation/mnist</td>
+<td>research</td>
+<td><code>515f75f9f0</code></td>
+<td>44</td>
+<td>2026-10-13 → 2026-10-14</td>
+<td>20</td>
+</tr>
+<tr class="odd">
+<td>UOR-Foundation/f1</td>
+<td>research</td>
+<td><code>f05853629d</code></td>
+<td>1648</td>
+<td>2026-06-06 → 2026-12-11</td>
+<td>17</td>
+</tr>
+<tr class="even">
+<td>markrnd87-cmd/UOR-ASD-STE100</td>
+<td>research</td>
+<td><code>4fb58e3b15</code></td>
+<td>2</td>
+<td>2026-12-11 → 2026-12-11</td>
+<td>2</td>
+</tr>
+<tr class="odd">
+<td>MythologIQ-Labs-LLC/qortara-logic-plugin</td>
+<td>research</td>
+<td><code>dff5191ea3</code></td>
+<td>118</td>
+<td>2026-11-10 → 2026-12-08</td>
+<td>60</td>
+</tr>
+<tr class="even">
+<td>helixprojectai-code/sigmatics</td>
+<td>research</td>
+<td><code>2a17c22c72</code></td>
+<td>29</td>
+<td>2025-10-21 → 2025-11-07</td>
+<td>11</td>
+</tr>
+<tr class="odd">
+<td>R4-Laboratories/uor-r4</td>
+<td>lineage-adjacent</td>
+<td><code>a291c68736</code></td>
+<td>5044</td>
+<td>2026-06-09 → 2026-12-01</td>
+<td>18</td>
+</tr>
+<tr class="even">
+<td>R4-Laboratories/uor-r4-fork-20261128</td>
+<td>lineage-adjacent</td>
+<td><code>67b224ffe5</code></td>
+<td>3755</td>
+<td>2026-06-09 → 2026-11-28</td>
+<td>0</td>
+</tr>
+<tr class="odd">
+<td>Casey-allard/uor-r4</td>
+<td>lineage-adjacent</td>
+<td><code>67b224ffe5</code></td>
+<td>3762</td>
+<td>2026-06-09 → 2026-11-28</td>
+<td>0</td>
+</tr>
+<tr class="even">
+<td>Casey-allard/uor-r4-wasm-chat</td>
+<td>lineage-adjacent</td>
+<td><code>5a10305126</code></td>
+<td>259</td>
+<td>2026-08-30 → 2026-09-02</td>
+<td>15</td>
+</tr>
+<tr class="odd">
+<td>Casey-allard/angular-routing</td>
+<td>lineage-adjacent</td>
+<td><code>f1e7834aaa</code></td>
+<td>7</td>
+<td>2026-03-29 → 2026-05-09</td>
+<td>7</td>
+</tr>
+<tr class="even">
+<td>afflom/WASM-GEMM-GNAF</td>
+<td>lineage-adjacent</td>
+<td><code>917306fd2b</code></td>
+<td>17</td>
+<td>2026-08-11 → 2026-08-16</td>
+<td>10</td>
+</tr>
+<tr class="odd">
+<td>Hologram-Technologies/hologram-compute</td>
+<td>lineage-adjacent</td>
+<td><code>ce754f7af3</code></td>
+<td>2066</td>
+<td>2026-03-05 → 2026-12-12</td>
+<td>216</td>
+</tr>
+</tbody>
+</table>
+<p>Documentation files by kind: md 20,275, txt 10,165, lex.tex 4,682, tex 780, result-json 659, pdf 477, report-json 96, mdx 35, special 26, adoc 22, html 15, rst 1.</p>
+<h2 id="non-repository-sources-stage-0-manifest">Non-repository sources (Stage 0 manifest)</h2>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Source</th>
+<th>Items listed</th>
+<th>R4/UOR-relevant</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Claude Code sessions (CLI + desktop)</td>
+<td>58</td>
+<td>49</td>
+<td>9 Sep → 12 Dec 2026; no older page returned</td>
+</tr>
+<tr class="even">
+<td>Cowork tasks</td>
+<td>27</td>
+<td>26</td>
+<td>19 Aug → 25 Sep 2026 (MacBook Pro bound)</td>
+</tr>
+<tr class="odd">
+<td>Channel sessions (Uor R4 project)</td>
+<td>2</td>
+<td>2</td>
+<td>not in list_sessions; found only via search_sessions</td>
+</tr>
+<tr class="even">
+<td>claude.ai project <code>uor-r4</code> (claude_proj_011CexBAK6CnhNUZ3fUNdDBD)</td>
+<td>25 files, 3 chats</td>
+<td>all</td>
+<td>knowledge docs <code>claude/00</code>–<code>13e</code> (16–25 Sep)</td>
+</tr>
+<tr class="odd">
+<td>Other claude.ai projects</td>
+<td>1 (How to use Claude)</td>
+<td>0</td>
+<td>ignore</td>
+</tr>
+<tr class="even">
+<td>claude.ai chats (recent_chats)</td>
+<td>13</td>
+<td>9</td>
+<td>22 Feb → 2 Dec 2026; list looks incomplete (see failures)</td>
+</tr>
+<tr class="odd">
+<td>Hugging Face (caseyallard)</td>
+<td>9 models, 5 datasets, 0 spaces</td>
+<td>all</td>
+<td>no org memberships; HOLOGRAMTECH org noted separately</td>
+</tr>
+<tr class="even">
+<td>Zenodo (Casey's records)</td>
+<td>23</td>
+<td>~20</td>
+<td>7 preprints/papers, 15 GitHub source snapshots, 1 software deposit; + SpiralCore (Matthew Wood)</td>
+</tr>
+<tr class="odd">
+<td>Published pages</td>
+<td>20 checked</td>
+<td>—</td>
+<td>16 live, 3 x 404, 1 not reachable as page (R4 GitHub Pages)</td>
+</tr>
+<tr class="even">
+<td>Google Drive</td>
+<td>~160 docs/media + ≥99 chat-export files + 200+ slide JPEGs</td>
+<td>most</td>
+<td>searches paginated and not exhausted (see failures)</td>
+</tr>
+<tr class="odd">
+<td>Google Calendar</td>
+<td>2 recurring series, 6 one-offs</td>
+<td>all</td>
+<td>titles/cadence only</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h3 id="failures-and-gaps-in-source-listing">Failures and gaps in source listing</h3>
+<ol type="1">
+<li><strong>Zenodo</strong>: <code>curl</code> to zenodo.org refused by the agent proxy (host not allowed); WebFetch of the API refused (robots disallow); the Zenodo search page scrape returned a validation error. Worked through Firecrawl Alexandria provider <code>zenodo-org</code> (search_records, record). Name query total 23, fully listed.</li>
+<li><strong>Published pages</strong>: <code>curl</code> to every github.io / netlify / ai.studio host refused by the proxy; WebFetch and Firecrawl used instead. <code>uor-r4.ai.studio</code> and <code>/uor-r4/studio/</code> are JS shells, so only metadata titles were read. 404s: casey-allard.github.io/R4/, hologram-technologies.github.io/holospace/, afflom.github.io/prism-devrel/.</li>
+<li><strong>Drive</strong>: every query hit the 100-result page limit with further pages; build-artifact clutter dominates. Listing the chat-export folder by <code>parentId</code> returned only 5 rows per page even with pageSize 1000, so its full count was not taken. The slide-JPEG query (200 rows) also has more pages. A later stage should page these out (or ask Casey for the folder names).</li>
+<li><strong>Claude Code sessions</strong>: CLI list starts 9 Sep 2026; sessions from Jul–Aug 2026 (seen referenced in chats) are not listed. Channel/thread sessions of the "Uor R4" project are not in <code>list_sessions</code>; only 2 surfaced via search. <code>list_events</code> gives newest-first, so session opening requests were not captured; <code>get_session</code> metadata substituted for 5 central sessions (the 6th, Loopkit, not fetched).</li>
+<li><strong>claude.ai chats</strong>: <code>recent_chats</code> returned 13 chats and nothing before 22 Feb 2026; chats inside the older <code>uor-r4</code> project (3) are not in that list, so the list is not complete.</li>
+<li><strong>Hugging Face</strong>: private store subprefixes were listed one level only (sizes not summed). HOLOGRAMTECH ownership not confirmed.</li>
+<li><strong>Not attempted</strong>: Gmail, Slack, Notion, Wispr Flow meeting notes (not in the brief).</li>
+</ol>
+<h2 id="coverage-by-stage-file">Coverage by stage file</h2>
+<p>Each stage file closes its own slice with a coverage section. They are reproduced here unchanged so a reader can see, for any folder, what was read fully, skimmed, sampled or not read, and why.</p>
+<h3 id="stage1early-routing-gapfill.md">stage1/early-routing-gapfill.md</h3>
+<p><em>Section: 9. Coverage table</em></p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>item</th>
+<th>read fully</th>
+<th>key sections / scripted</th>
+<th>not read</th>
+<th>reason</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>DECISIONS.md (209 entries)</td>
+<td>~70 entries (governance, INC-0001…0012, controls, deep math review, 0035–0039 decisions, 0054–0058, course correction, state hardening, all of 0139–0173)</td>
+<td>all 209 parsed into Appendix A</td>
+<td>INC-0013…0034 and 0040…0134 bodies beyond Decision/Key-read blocks</td>
+<td>budget; these are config/artifact listings and operating-point numbers captured in the table</td>
+</tr>
+<tr class="even">
+<td>CURRENT_DIRECTION.md</td>
+<td>first revision, RR-060 diff, final head/Queue Reset/Routes/Mechanistic Reading/Resume Rule</td>
+<td>numstat of all 16 revisions</td>
+<td>~950 lines of the final "Latest Update" log (lines ~60–1160) and Canonical Artifacts list</td>
+<td>duplicates DECISIONS.md entries in reverse order</td>
+</tr>
+<tr class="odd">
+<td>25 assigned increments</td>
+<td>25</td>
+<td>—</td>
+<td>0</td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>MUDBench (51 indexed docs)</td>
+<td>3 (charter head, README head, GEOMETRIC_ROUTED_PROMPT_ENGINE head)</td>
+<td>2 (PROMPT_ENGINE_EVALUATION_NOTE head, PRIME_TRANSPORT_BACKBONE_NOTE)</td>
+<td>~46 product specs</td>
+<td>briefed to purpose/status only</td>
+</tr>
+</tbody>
+</table>
+<h3 id="stage1early-routing.md">stage1/early-routing.md</h3>
+<p><em>Section: 9. Coverage table (docs-index slice: AIR 1,253; AR 7; PR 3; WC 15)</em></p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>folder</th>
+<th>docs</th>
+<th>read fully</th>
+<th>key sections</th>
+<th>scripted / sampled</th>
+<th>not read</th>
+<th>reason / method</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>AIR <code>router-research/docs/research/increments/</code></td>
+<td>172 (INC-0053 has no file)</td>
+<td>7 (0001, 0060, 0142, 0171, 0172, 0173, 0110 main body)</td>
+<td>10 (0140, 0141, 0144, 0147, 0160, 0162, 0163, 0165, 0168, 0169 via tracker)</td>
+<td>all 172 parsed by <code>inc_table.py</code> (Appendix A)</td>
+<td>0</td>
+<td>direction changers 0011, 0026, 0050, 0054–0059, 0063–0065, 0097, 0099, 0135–0139, 0145–0146, 0148, 0155–0156, 0166–0167, 0170 known only via KILL_LIST_TRACKER/LEARNED_KNOWLEDGE summaries and the script extract — not read in full (budget)</td>
+</tr>
+<tr class="even">
+<td>AIR <code>docs/research/prime_transport_*</code> + <code>router_native*</code></td>
+<td>271</td>
+<td>3 (canonical_framework, vs_angular_hopf_head_to_head, routing_decision)</td>
+<td>7 (router_native demo, design_synthesis_v1, reintegration_v1, r4_restoration, r4_retest, carrier_vs_computation, train_free)</td>
+<td>all 271 tabulated by <code>pt_table.py</code> (Appendix B)</td>
+<td>~260 beyond the excerpt</td>
+<td>versioned series (v1…v33) of near-identical structure</td>
+</tr>
+<tr class="odd">
+<td>AIR other <code>docs/research/*.md</code></td>
+<td>37</td>
+<td>3 (KILL_LIST_TRACKER, LEARNED_KNOWLEDGE, MATH_CONTRACT)</td>
+<td>0</td>
+<td>—</td>
+<td>34 (CURRENT_DIRECTION 92 KB, OPEN_QUESTIONS, ACTIVE_STATE, PAPER_SKELETON, PUBLICATION_<em>, MATH_REVIEW_</em>, CTRL_0001–0003 …)</td>
+<td>budget; content summarised in tracker/LEARNED_KNOWLEDGE</td>
+</tr>
+<tr class="even">
+<td>AIR <code>docs/governance/</code></td>
+<td>267</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>267</td>
+<td>auto-generated gate notes per run</td>
+</tr>
+<tr class="odd">
+<td>AIR <code>docs/reports/</code></td>
+<td>94</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>94</td>
+<td>per-increment reports that duplicate INC files</td>
+</tr>
+<tr class="even">
+<td>AIR <code>docs/DECISIONS.md</code></td>
+<td>1 (245 KB)</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>1</td>
+<td>budget; decisions taken from INC files and commits instead</td>
+</tr>
+<tr class="odd">
+<td>AIR other <code>docs/*</code> (agents, context, contracts, pipelines, program, routes, PROJECT_CONTEXT …)</td>
+<td>44</td>
+<td>0</td>
+<td>1 (PROJECT_CONTEXT)</td>
+<td>0</td>
+<td>43</td>
+<td>agent/process scaffolding</td>
+</tr>
+<tr class="even">
+<td>AIR <code>router-research/*.md</code> (theory corpus, EVIDENCE_SUMMARY …)</td>
+<td>25</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>25</td>
+<td>equations consolidated in MATH_CONTRACT (read)</td>
+</tr>
+<tr class="odd">
+<td>AIR <code>router-research/papers</code>, <code>results</code></td>
+<td>13</td>
+<td>0</td>
+<td>0</td>
+<td>3 results JSONs read (not in index)</td>
+<td>13</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>AIR <code>ai-router/paper1_*</code> (9 rebuild folders)</td>
+<td>~180 tex/md</td>
+<td>1 equivalent (AR <code>release_bundle/main.tex</code>, final)</td>
+<td>0</td>
+<td>0</td>
+<td>~179</td>
+<td>successive rebuilds of the same paper</td>
+</tr>
+<tr class="odd">
+<td>AIR <code>ai-router/preprints</code></td>
+<td>29 (incl. jpg/png/docx)</td>
+<td>0</td>
+<td>9 PDFs (title/abstract/claims)</td>
+<td>all PDFs converted with pdftotext; explainers sampled (v3, Document1)</td>
+<td>images, docx</td>
+<td>explainers are restatements</td>
+</tr>
+<tr class="even">
+<td>AIR <code>ai-router/submit</code>, root notes (<code>claims_to_evidence_table.md</code>, <code>paper1_*.md</code>, AGENTS, CLAUDE)</td>
+<td>23</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>23</td>
+<td>duplicates / agent instructions</td>
+</tr>
+<tr class="odd">
+<td>AIR <code>deepermath</code></td>
+<td>5</td>
+<td>0</td>
+<td>2 PDFs (Zenodo 20045543, 20091456)</td>
+<td>2 PDFs titles only</td>
+<td>1 md (7.md)</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>AIR root (<code>prime_research_summary.md</code>, notes, prompt_contract_v1–4, PROJECT_MAP, README, dependancys, main.pdf, 1608.04200v2.pdf)</td>
+<td>~35</td>
+<td>1 (prime_research_summary)</td>
+<td>0</td>
+<td>0</td>
+<td>~34</td>
+<td>short CSV notes / external paper</td>
+</tr>
+<tr class="odd">
+<td>AIR <code>MUDBench</code></td>
+<td>51</td>
+<td>0</td>
+<td>0</td>
+<td>listing only</td>
+<td>51</td>
+<td>outside emphasis; MUDBench is its own thread</td>
+</tr>
+<tr class="even">
+<td>AIR <code>SkyNetwork-MUDBench Proposal</code></td>
+<td>3</td>
+<td>0</td>
+<td>0</td>
+<td>listing</td>
+<td>3</td>
+<td>business proposal</td>
+</tr>
+<tr class="odd">
+<td>AIR <code>ramsey</code></td>
+<td>8</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>8</td>
+<td>unrelated (Ramsey numbers)</td>
+</tr>
+<tr class="even">
+<td>AR (angular-routing)</td>
+<td>7</td>
+<td>2 (README, bundle README)</td>
+<td>3 (main.pdf/tex, final.pdf)</td>
+<td>—</td>
+<td>1 (zip)</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>PR (prime-router)</td>
+<td>3</td>
+<td>1 (README)</td>
+<td>2 (report .md/.pdf: theorem, Table 6, Table 8, §6)</td>
+<td>code read at cited lines</td>
+<td>0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>WC (uor-r4-wasm-chat)</td>
+<td>15</td>
+<td>1 (GEOMETRIC_MATHEMATICS)</td>
+<td>2 (README, RESEARCH_PAPER)</td>
+<td>benchmark JSON + producer read</td>
+<td>12 (ARCHITECTURE, API_REFERENCE, harness, server, pkg README dup, figures, paper tex/pdf, skill file)</td>
+<td>product docs</td>
+</tr>
+</tbody>
+</table>
+<p>Approximate totals over 1,278 indexed docs: read fully ≈ 19; key sections ≈ 40; scripted/tabulated ≈ 445 (both appendices); not read ≈ 770 (mostly generated gate notes, per-increment reports, paper rebuilds, MUDBench).</p>
+<h3 id="stage1hologram-research.md">stage1/hologram-research.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<p>Slice size 1,187 indexed docs (Hologram 702, hologram-compute 216, rule30 196, qortara 60, sigmatics 11, STE100 2). The R4-relevant content of Hologram is mostly <em>code and commit messages</em>, not indexed docs; the 91 trial commit bodies were read in full and the trial code read at both main and branch head.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Repo / folder</th>
+<th>Indexed</th>
+<th>Read fully</th>
+<th>Skimmed / grep-sampled</th>
+<th>Not read</th>
+<th>Reason for not read</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Hologram (root)</td>
+<td>13</td>
+<td>1 (README)</td>
+<td>2 (AGENTS, cursor prompts by grep)</td>
+<td>10</td>
+<td>template/governance boilerplate</td>
+</tr>
+<tr class="even">
+<td>Hologram kernels-trial (+ branch-only <code>engine/</code>, bridge, tools, workflow)</td>
+<td>25 (+~120 unindexed)</td>
+<td>8 (DotI4, Proofs.DotI4, Softmax, SoftmaxProofs head, lexlean.toml, r4-kernels, r4-kernels-wasm, differential.mjs) + r4-engine lib/config/state, transformers.mjs, engine/README, bridge compute/exact, workflow (849 lines, scanned)</td>
+<td>17 (rest via 91 commit bodies)</td>
+<td>0</td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>Hologram docs/</td>
+<td>67</td>
+<td>1 (Q-COMPUTE §1–2, §5.1)</td>
+<td>4 (HOLOHUB-WORDS, STRUCTURAL-ADDRESS, AGENTS-INSIDE, CURSOR-PARITY by grep)</td>
+<td>62</td>
+<td>IDE/product docs (Cursor parity, Kubernetes, speech, Tauri, GitHub apps); grep for qwen/bitnet/R4/holohub/engine found no other model content</td>
+</tr>
+<tr class="even">
+<td>Hologram feature apps (agent, app, hub, runtime, names, net, ui, voice, way, words, work, fleet, home, skill, shell, plugins, dashboard, deploy, mcp, payments, bench, desktop-tauri, features, tools)</td>
+<td>524</td>
+<td>0</td>
+<td>~12 by grep (agent/BRIEF, agent/model/ids.toml, hub dashboard Page.lex.tex, ui AiSettings)</td>
+<td>~512</td>
+<td>Prism app models and READMEs of IDE features; grepped for model/R4/holohub terms only</td>
+</tr>
+<tr class="odd">
+<td>Hologram <em>/.agents, </em>/.claude</td>
+<td>100</td>
+<td>0</td>
+<td>100 checked by md5: 10 unique files × 10 identical copies</td>
+<td>—</td>
+<td>Prism skill references, duplicated</td>
+</tr>
+<tr class="even">
+<td>hologram-compute root</td>
+<td>5</td>
+<td>0</td>
+<td>README (LUT, matmul, quant sections fully)</td>
+<td>4</td>
+<td>CONFORMANCE/VERIFICATION/CHANGELOG/BENCHMARKS (numbers taken via Q-COMPUTE's citations)</td>
+</tr>
+<tr class="odd">
+<td>hologram-compute specs/plans</td>
+<td>41</td>
+<td>1 (077 §5 item 6)</td>
+<td>2 (008, 006) + titles of all</td>
+<td>38</td>
+<td>engine-internal sprint plans</td>
+</tr>
+<tr class="even">
+<td>hologram-compute specs/adrs, docs, specs/docs</td>
+<td>41</td>
+<td>1 (docs/numerics/w8a8.md relevant §)</td>
+<td>4 (ADR-043, hologram-ai-handoff, transformer-benchmark-spec, lut-ring.mdx)</td>
+<td>36</td>
+<td>architecture ADRs unrelated to quantization</td>
+</tr>
+<tr class="odd">
+<td>hologram-compute specs/holospaces, refactor, archived-sprints, prompts, SPRINT</td>
+<td>77</td>
+<td>0</td>
+<td>titles only</td>
+<td>77</td>
+<td>arc42 substrate/container specs; no ML content (Nov–Dec work is LexLean Linux units)</td>
+</tr>
+<tr class="even">
+<td>hologram-compute crates, sdk, site, spaces, vv, api, features, .github</td>
+<td>52</td>
+<td>0</td>
+<td>vv/kernel README head; code read for quant_tier.rs, dtype_id.rs</td>
+<td>~50</td>
+<td>per-crate READMEs</td>
+</tr>
+<tr class="odd">
+<td>rule30</td>
+<td>196</td>
+<td>1 (README head)</td>
+<td>frontier.toml (scripted counts + head), STRATEGY.md (outline, §§Pipeline–UOR invariants), engine.py docstring, Engine.lex.tex learn rules, engine.toml (scripted)</td>
+<td>~190</td>
+<td>162 <code>rule30-api/src/*.lex.tex</code> (LexLean API modules) and paper/kit TeX mirrors: mathematics of Rule 30, outside the model programme</td>
+</tr>
+<tr class="even">
+<td>sigmatics</td>
+<td>11</td>
+<td>1 (formal spec §1–4)</td>
+<td>README, CSV (scripted)</td>
+<td>9</td>
+<td>field guide, posters, parser test vectors</td>
+</tr>
+<tr class="odd">
+<td>qortara-logic-plugin</td>
+<td>60</td>
+<td>0</td>
+<td>README, skill/reference names</td>
+<td>59</td>
+<td>closed-engine product docs</td>
+</tr>
+<tr class="even">
+<td>UOR-ASD-STE100</td>
+<td>2</td>
+<td>0</td>
+<td>README §1–2, <code>prismRepoFiles.ts</code> grep</td>
+<td>1</td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>holohub.io</td>
+<td>—</td>
+<td>home + /app (scrape)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>HF HOLOGRAMTECH</td>
+<td>17 models, 4 spaces</td>
+<td>2 cards (q-ternary-bonsai-1.7b, q-bitnet-2b)</td>
+<td>4 repo details; full listing</td>
+<td>13 cards</td>
+<td>names/tags show base models; no R4/UOR content expected</td>
+</tr>
+</tbody>
+</table>
+<p>Not reached: CI run logs of <code>r4-kernel-lift.yml</code> (GitHub API 403 for this session), so every trial result is a commit-message claim except where code makes the claim true by construction.</p>
+<h3 id="stage1infra.md">stage1/infra.md</h3>
+<p><em>Section: 9. Coverage table (docs-index slice: 1,853 files)</em></p>
+<p>"Read" = read in full or all sections relevant to mechanisms; "skimmed" = headings and key passages; "sampled" = a few files opened, the rest characterized by name/script; "not read" with reason.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Repo</th>
+<th>Folder (files)</th>
+<th>Read</th>
+<th>Skimmed</th>
+<th>Sampled</th>
+<th>Not read / reason</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>verdant-studio (612)</td>
+<td>root docs (10)</td>
+<td>README</td>
+<td>AGENTS/CLAUDE/CONFORMANCE (names)</td>
+<td>—</td>
+<td>7 governance boilerplate (template policy files shared across repos)</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>docs/ (6)</td>
+<td>owner-decisions.md, verdant-studio-plan.md (first sections)</td>
+<td>—</td>
+<td>—</td>
+<td>catalog.md, matrix.md, model.md, README: generated views of registers</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>app/src (530; 463 Catalog <code>.lex.tex</code>)</td>
+<td>—</td>
+<td>—</td>
+<td>names listed; Catalog characterized by script</td>
+<td>standard encodings (Apple HIG, ACES…) irrelevant to R4</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>authorities, studio, stdlib, certified-*, readers, skills, forge, features (66)</td>
+<td>—</td>
+<td>certified lib.rs size/hash</td>
+<td>—</td>
+<td>66: pinned third-party standards, generated code, agent skills</td>
+</tr>
+<tr class="odd">
+<td>verdant-engine (455)</td>
+<td>root docs (9)</td>
+<td>README</td>
+<td>—</td>
+<td>—</td>
+<td>CONFORMANCE/ENGINE-VERIFICATION/AGENTS: generated or policy</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>model/charter.md (1)</td>
+<td>—</td>
+<td>headings</td>
+<td>—</td>
+<td>body: product governance, not mechanisms</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>app/src (72)</td>
+<td>F64Quotient (head), Tensor (kernel/LOD specs)</td>
+<td>—</td>
+<td>file list</td>
+<td>70 other models: names only</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>generated/tensor-execution (240), tensor-quotient (81), tensor-encoding (39)</td>
+<td>result.json ×3, quotient-kernel.lock</td>
+<td>1 certificate (R4.lex.tex)</td>
+<td>package list scripted</td>
+<td>~355 near-identical certificate <code>.lex.tex</code>; characterized by script (roots, statuses, axioms)</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>site/docs, identity, frame, templates, tests, features (13)</td>
+<td>identity/PROTOCOL.md (first sections)</td>
+<td>—</td>
+<td>—</td>
+<td>site docs: DevRel pages</td>
+</tr>
+<tr class="even">
+<td>VerdantUI (28)</td>
+<td>root (4)</td>
+<td>CHANGELOG (head)</td>
+<td>CONFORMANCE (grep)</td>
+<td>—</td>
+<td>AGENTS, VERIFICATION: policy</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>docs (3), features (2)</td>
+<td>owner-decisions.md; github-removal-checklist.md (head)</td>
+<td>—</td>
+<td>—</td>
+<td>product-lifecycle.md, paired-chat-push.md: messaging product</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>app/src (19 <code>.lex.tex</code>)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>Prism models of the messaging product</td>
+</tr>
+<tr class="odd">
+<td>vTensor (162)</td>
+<td>root (9)</td>
+<td>README (first ~300 lines), BURNDOWN (head)</td>
+<td>—</td>
+<td>—</td>
+<td>VERIFICATION/CONFORMANCE/TEMPLATE-*: policy and generated</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>app/src (46)</td>
+<td>—</td>
+<td>—</td>
+<td>names</td>
+<td>GGML op models; behaviour covered via README evidence table</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>generated/* (106)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>certificate trees like VE's; not opened</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>identity, crates, frame, features (5)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>same Prism-id/frame boilerplate as VE</td>
+</tr>
+<tr class="odd">
+<td>vRAM (106)</td>
+<td>root (10)</td>
+<td>README</td>
+<td>—</td>
+<td>—</td>
+<td>policy files</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>device/*.md (4), docs (5)</td>
+<td>DESIGN, CAPACITY (first 60 lines), OPTIMIZER (first 50)</td>
+<td>device-verification.md (sections list + VR-28…31), README</td>
+<td>—</td>
+<td>brand.md, product-presentation.md, model-facets.md</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>device/proof (48)</td>
+<td>runtime/Laws.lean</td>
+<td>—</td>
+<td>proof tree listed</td>
+<td>certificate bundles</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>app/src (37)</td>
+<td>—</td>
+<td>—</td>
+<td>names</td>
+<td>policy models</td>
+</tr>
+<tr class="odd">
+<td>containers (13)</td>
+<td>root (2), media (10), platform (1)</td>
+<td>README; media/uor-containers.md (head); otel.md</td>
+<td>object-space-resolver.md (grep)</td>
+<td>SPECIFICATION.md (grep)</td>
+<td>access-control, client, distribution, guest-network, namespace, release-authority, run (spec sections duplicated in SPECIFICATION.md)</td>
+</tr>
+<tr class="even">
+<td>stitch (80)</td>
+<td>root, docs (27), product (1)</td>
+<td>README; uor-primitives (first 60 lines); vendor-provenance (first 80); legacy-benchmarks (tables); prism-id; THIRD_PARTY_NOTICES</td>
+<td>channel-flow, relay-framing, prism-id-threat-model, guest-browser-qualification, native-build-diagnosis (heads)</td>
+<td>—</td>
+<td>15 docs: operator/reader experience, dns-client, recovery, lifecycle, standards, browser-authority, etc.</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>app/src (39)</td>
+<td>—</td>
+<td>Fragments.lex.tex</td>
+<td>names</td>
+<td>Stitch/Product models</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>docs/evidence (14 txt), tests/browser (1)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>run logs</td>
+</tr>
+<tr class="odd">
+<td>tinylabscom/mvm (397)</td>
+<td>root (6)</td>
+<td>README (first 80 lines)</td>
+<td>CHANGELOG (grep UOR)</td>
+<td>—</td>
+<td>AGENTS/CLAUDE/GEMINI/SECURITY</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>specs/adrs (18)</td>
+<td>—</td>
+<td>049, 057 (heads), 062 §8</td>
+<td>list</td>
+<td>15 ADRs: security posture, builders, mailbox internals</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>specs/contracts (33)</td>
+<td>—</td>
+<td>studio-telemetry, host-interface (heads)</td>
+<td>list</td>
+<td>31 contracts</td>
+</tr>
+<tr class="even">
+<td></td>
+<td>.trail/learnings (43)</td>
+<td>—</td>
+<td>—</td>
+<td>names; 1 opened</td>
+<td>session notes (ops)</td>
+</tr>
+<tr class="odd">
+<td></td>
+<td>public/src (175), crates/*, examples, nix, xtask, tests, web (122)</td>
+<td>—</td>
+<td>workload_address.rs (code)</td>
+<td>—</td>
+<td>product website and per-crate READMEs: native VMM internals irrelevant to R4</td>
+</tr>
+<tr class="even">
+<td>opentelemetry-operator</td>
+<td>(metadata only)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>grep of R4 and U4 for references (none)</td>
+</tr>
+</tbody>
+</table>
+<p>Totals (approx.): read ≈ 40; skimmed ≈ 30; sampled/characterized by script ≈ 1,280 (certificate trees, catalogs, model files by name); not read ≈ 500 (mostly mvm website/crates, policy boilerplate, product-model <code>.lex.tex</code>).</p>
+<h3 id="stage1knowledge-bases.md">stage1/knowledge-bases.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Count</th>
+<th>Read fully</th>
+<th>Skimmed / targeted</th>
+<th>Not read</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>claude.ai <code>uor-r4</code> docs</td>
+<td>25</td>
+<td>00, 12 (most), 04 §1–6</td>
+<td>01 (headings), 02 (headings), 03 §0, §2, §3; 05 lessons; 06 §2, §5, §8; 08 §1–4, §6; 12a §1; 12b §0, §4; 12e bottom line, tables; 13 §0–1</td>
+<td>07, 09, 10, 11, 12c, 12d (covered via 12 §4), 12f, 13a–13e</td>
+<td>fetched whole to disk; budget limited deep reads to the verdict-bearing sections; unread ones are source/red-team/tooling docs whose conclusions 12/13 incorporate</td>
+</tr>
+<tr class="even">
+<td>claude.ai project chats</td>
+<td>3</td>
+<td>99f21db4 (2 msgs)</td>
+<td>b325bc6e (last 4 of 13), dff0ff6e (3 of 4)</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Zenodo papers</td>
+<td>7</td>
+<td>Z5, Z7 abstract</td>
+<td>Z1 (abstract, key numbers), Z2, Z4 (via doc 06), Z6 (§2, §6)</td>
+<td>Z3 (no local copy; doc 06 + metadata only)</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Google Drive</td>
+<td>~4 targeted items</td>
+<td>—</td>
+<td>—</td>
+<td>Research Diagnosis docx (10 Nov), Flom Atlas/LexLean docs (21 &amp; 23 Oct), Aug audit/roadmap, chat-export archive</td>
+<td>ran out of budget; titles/ids recorded below for a follow-up pass; earliest-history (2023–2026) timeline therefore NOT built from primary chat exports</td>
+</tr>
+<tr class="odd">
+<td>Recent chats</td>
+<td>1 excerpt</td>
+<td>—</td>
+<td>"Understanding NANDA" excerpt, "JEPA and matrix multiplication" summary</td>
+<td>others in sources.md</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Drive ids for follow-up: <code>1quNN9Q-vzACcbTeUiklhjbEW179ZK50J</code> (UOR_R4_Research_Diagnosis_and_Lawful_Experiments.docx, 10 Nov), <code>1emYMyRFbu72PZdupxTZg7tS9MbGboySfg_gtEvkZSDU</code> (Transport-Optimal Inference with LexLean and the UOR Atlas, Flom, 21 Oct), <code>1fWoTxmJ4uOtqy7U8stLpVs9LjweL5nWQ</code> (Meaning Over the UOR Atlas and Intent in PrismPM, Flom, 23 Oct); slide set "The_High_Dimensional_Atlas" (21 JPEGs, Jul). A query for chat files created before Jun 2025 returned nothing; the chat-export folder must be located by folder id.</p>
+<h3 id="stage1lexlean-r4.md">stage1/lexlean-r4.md</h3>
+<p><em>Section: 9. Coverage table (stage0 <code>docs-index.tsv</code> slice: 1,358 entries)</em></p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder (kind)</th>
+<th>Items</th>
+<th>Read fully</th>
+<th>Skimmed</th>
+<th>Scripted / sampled</th>
+<th>Not read</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>top-level <code>*.md</code></td>
+<td>9</td>
+<td>3 (README, GAP_ANALYSIS, AGENTS)</td>
+<td>2 (OVERHAUL-VERIFICATION, TEST_READY)</td>
+<td>0</td>
+<td>4 (CONFORMANCE, VERIFICATION, TEMPLATE-CONTRACT, TEMPLATE-VERIFICATION)</td>
+<td>CONFORMANCE is generated from <code>model/ids.toml</code>, which was parsed; the TEMPLATE-* and VERIFICATION files are byte-locked template policy</td>
+</tr>
+<tr class="even">
+<td><code>docs/*.md</code></td>
+<td>31</td>
+<td>1 (GEOMETRY)</td>
+<td>12 (OBJECTIVE, BINDER, ADMISSION, ROUTE, LEARNING, FLOCK, PREDICTION, EVIDENCE, UPSTREAM, BLAKE3 by grep, CONTINUATION lines 1–260 plus outline, ARCHITECTURE_OVERHAUL headings)</td>
+<td>0</td>
+<td>18 (HASH, HASH-WIRE, HASH-NAT, OBJECT, WORDS, TOKENIZER, TOKENIZER-KERNEL, JSON, JSON-NUMBER, SNAPSHOT-JSON, SNAPSHOT_PARAMETERS, CODEBOOK-WORDS, CONFIGURATION, ENGINE, GEOMETRY-VERIFICATION, ATTESTATION, LANGUAGE-MIGRATION, VERIFICATION)</td>
+<td>Unread docs cover infrastructure slices whose control counts were scripted; time budget</td>
+</tr>
+<tr class="odd">
+<td><code>docs/specs</code></td>
+<td>26</td>
+<td>0</td>
+<td>3 (lexlean-r4-design first 80 lines, evidence-design, codebook-design by grep)</td>
+<td>0</td>
+<td>23</td>
+<td>Specs of slices; the slices themselves were scripted</td>
+</tr>
+<tr class="even">
+<td><code>docs/plans</code></td>
+<td>5</td>
+<td>0</td>
+<td>2 (2026-11-10 head; 2026-11-14 headings)</td>
+<td>0</td>
+<td>3 (2026-10-21 plan 84 KB, 2026-10-26 memory observation, 2026-11-13)</td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td><code>docs/superpowers</code></td>
+<td>5</td>
+<td>0</td>
+<td>1 (2026-11-20 roadmap head)</td>
+<td>0</td>
+<td>4</td>
+<td>Wave plans; content duplicated in commit history</td>
+</tr>
+<tr class="even">
+<td><code>docs/audit</code></td>
+<td>2</td>
+<td>0</td>
+<td>1 (2026-11-14 architecture audit, first 120 lines)</td>
+<td>0</td>
+<td>1 (v12 verification)</td>
+<td>v12 numbers taken from the receipt JSON instead</td>
+</tr>
+<tr class="odd">
+<td><code>docs/reports</code></td>
+<td>1</td>
+<td>0</td>
+<td>1 (headings)</td>
+<td>0</td>
+<td>0</td>
+<td>500B report</td>
+</tr>
+<tr class="even">
+<td><code>docs/continuation</code> txt</td>
+<td>326</td>
+<td>0</td>
+<td>0</td>
+<td>326 classified by <code>inventory.json</code> (311 json receipts/proposals, 6 mjs, 3 md, 2 txt, 1 lean, 1 toml; purposes: 307 raw text/receipt, 11 plan, 6 inert source)</td>
+<td>326 contents</td>
+<td>Hash-named, gzip/inert historical archives of the Oct proof campaign; READMEs say "inert historical provenance"</td>
+</tr>
+<tr class="odd">
+<td><code>docs/continuation</code> md</td>
+<td>38</td>
+<td>4 (product-, earlier-, large-history READMEs; 2026-10-26 draft-disposition)</td>
+<td>0</td>
+<td>0</td>
+<td>34</td>
+<td>Per-run RESULTS pages; their headline numbers are summarised in CONTINUATION, which was read</td>
+</tr>
+<tr class="even">
+<td><code>docs/continuation</code> lex.tex</td>
+<td>19</td>
+<td>0</td>
+<td>0</td>
+<td>19 parsed (462 theorems)</td>
+<td>0</td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td><code>docs/continuation</code> json</td>
+<td>2</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>2</td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td><code>src/R4</code> lex.tex</td>
+<td>183</td>
+<td>2 (Configuration head, RatchetGen87)</td>
+<td>8 (definition lists)</td>
+<td>183 parsed</td>
+<td>0</td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td><code>tests/lexlean</code> lex.tex</td>
+<td>332</td>
+<td>1 (RatchetGen87Controls)</td>
+<td>2 (Admission sample, FrontierTheorems F378)</td>
+<td>332 parsed</td>
+<td>0</td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td><code>tests/fixtures</code> lex.tex</td>
+<td>251</td>
+<td>0</td>
+<td>0</td>
+<td>251 parsed (826 theorems; quantified listed)</td>
+<td>0</td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td><code>tests/fixtures</code> md</td>
+<td>124</td>
+<td>0</td>
+<td>0</td>
+<td>0</td>
+<td>124</td>
+<td>Per-fixture RESULTS/README of the Object/BLAKE3 campaign. Fixture types (53 dirs): object 25, blake3 10, object257 7, hash 3, snapshot 2, language 2, tokenizer/prediction/evidence/codebook 1 each. Files: 1,918 json, 583 tex, 125 md, 82 toml, 70 mjs, 65 gz, 63 lock, 58 lean, 35 py (<code>derive-expected.py</code> per BLAKE3 round), 8 rs</td>
+</tr>
+<tr class="even">
+<td><code>tests/e2e</code>, <code>relay</code>, <code>gpu</code>, <code>features</code> README</td>
+<td>4</td>
+<td>0</td>
+<td>1 (gpu README §1–3)</td>
+<td>0</td>
+<td>3</td>
+<td>e2e harness names listed (42 files)</td>
+</tr>
+</tbody>
+</table>
+<p>Non-doc items covered beyond the index: 8 GPU receipts (all fields dumped), <code>gpu/served-s1.header.json</code>, <code>gpu/weights/manifest.json</code>, <code>model/ids.toml</code>, <code>model/ratchet.toml</code>, <code>frontier.toml</code> (claim counts, tail), <code>.github/workflows/engine.yml</code>, key Rust modules (headers and targeted ranges), branches <code>wasm-v13-foundry</code> and <code>weights-*</code> (ls-tree). <strong>Not covered:</strong> <code>CONFORMANCE.md</code> body; most <code>xtask/src/*.rs</code> (only engine.rs and dual_surface_ratchet.rs ranges read); <code>crates/wasm/src/assistant.rs</code>, <code>api.rs</code>, <code>wasm_ast_eval.rs</code>, <code>otel.rs</code> bodies; <code>public/app.js</code> beyond defaults; the GitHub Actions run history (API refused).</p>
+<h3 id="stage1prime-analysis.md">stage1/prime-analysis.md</h3>
+<p><em>Section: 9. Coverage table (docs-index slice: 3,944 files)</em></p>
+<p>"Other-repo copy" = byte-identical to a file in AI-Research, prime-router, angular-routing, uor-framework or uor-addr checkouts (classified by hash, not re-read; owned by those groups).</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder</th>
+<th>Total</th>
+<th>Other-repo copy</th>
+<th>Intra dup</th>
+<th>Unique</th>
+<th>Read fully</th>
+<th>Skimmed / extracted</th>
+<th>Sampled</th>
+<th>Not read (reason)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>research/*.md</code> top + README</td>
+<td>32</td>
+<td>0</td>
+<td>0</td>
+<td>32</td>
+<td>9 (routing ×3, H4×H4, W(3,3), spec, roadmap, synthesis, topological rh)</td>
+<td>23 (all, scripted claim extraction; mostly overlapping NotebookLM guides)</td>
+<td>—</td>
+<td>0</td>
+</tr>
+<tr class="even">
+<td><code>research/*.csv</code> (not in index)</td>
+<td>2</td>
+<td>—</td>
+<td>—</td>
+<td>2</td>
+<td>2</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td><code>research/slides</code></td>
+<td>37</td>
+<td>0</td>
+<td>0</td>
+<td>37</td>
+<td>37 (image wrappers; 6 slide images viewed)</td>
+<td>—</td>
+<td>—</td>
+<td>remaining ~690 slide JPGs (not docs)</td>
+</tr>
+<tr class="even">
+<td><code>ai-benchmarking/agent-world-models</code></td>
+<td>10</td>
+<td>0</td>
+<td>0</td>
+<td>10</td>
+<td>7 (handoff, protocol, tree, chronicle, 2 histories, README)</td>
+<td>1 (FOUR_SUBAGENT_PAPER)</td>
+<td>—</td>
+<td>2 (UAR review PDF, cloud-architect doc: unrelated to primes)</td>
+</tr>
+<tr class="odd">
+<td><code>ai-benchmarking/mudbench-*</code></td>
+<td>55</td>
+<td>54</td>
+<td>1</td>
+<td>0</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>55 (AI-Research copies)</td>
+</tr>
+<tr class="even">
+<td><code>published-manuscripts/authored-papers</code></td>
+<td>45</td>
+<td>31</td>
+<td>3</td>
+<td>11</td>
+<td>2 (iso_symmetry_preprint, Riemannian md)</td>
+<td>4 (TOE.tex, golden_harmonics_summary.tex, main.tex, riemannian_complex_euclidean.tex)</td>
+<td>—</td>
+<td>31 copies; Twin-prime PDF and figure PDFs (first page only)</td>
+</tr>
+<tr class="odd">
+<td><code>published-manuscripts/research-history-exports</code></td>
+<td>23</td>
+<td>10</td>
+<td>0</td>
+<td>13</td>
+<td>1 (refocused RH paper, intro)</td>
+<td>13 PDFs (title/abstract extraction; 2 abstracts read in full), dependancys.md header, deep-research-report outline</td>
+<td>—</td>
+<td>2409.12990 (third-party)</td>
+</tr>
+<tr class="even">
+<td><code>published-manuscripts/universal-closure-preprint</code></td>
+<td>3</td>
+<td>1</td>
+<td>0</td>
+<td>2</td>
+<td>1 (document.tex abstract + §6)</td>
+<td>—</td>
+<td>—</td>
+<td>PDF build</td>
+</tr>
+<tr class="odd">
+<td><code>published-manuscripts</code> top</td>
+<td>4</td>
+<td>0</td>
+<td>2</td>
+<td>2</td>
+<td>4</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td><code>routing-infrastructure/ai-router</code></td>
+<td>1,153</td>
+<td>1,145</td>
+<td>1</td>
+<td>7</td>
+<td>7 (README, router-research README/AGENTS/DECISIONS/PLAN/PROJECT_CONTEXT/IMPLEMENT)</td>
+<td>—</td>
+<td>—</td>
+<td>1,145 copies (AI-Research group)</td>
+</tr>
+<tr class="odd">
+<td><code>routing-infrastructure/r4-prime-router-wasm</code></td>
+<td>109</td>
+<td>86</td>
+<td>0</td>
+<td>23</td>
+<td>1 (README) + <code>src/lib.rs</code> code read</td>
+<td>22 UOR standards snapshots (titles only)</td>
+<td>—</td>
+<td>86 copies of UOR-Framework/uor-addr (uor-framework group)</td>
+</tr>
+<tr class="even">
+<td><code>TM/prime-number-theory</code></td>
+<td>903</td>
+<td>874</td>
+<td>3</td>
+<td>26</td>
+<td>2 (README, Mersenne preprint)</td>
+<td>6 PDFs (first pages), <code>scripts/primes.py</code>, <code>attempts/*</code> headers</td>
+<td>—</td>
+<td>874 AI-Research copies; duplicate Prime_Emergence (1)…(5) PDFs</td>
+</tr>
+<tr class="odd">
+<td><code>TM/formal-math-lean/output</code></td>
+<td>1,182</td>
+<td>0</td>
+<td>18</td>
+<td>1,164</td>
+<td>8 (final attempt, closure audit, blocker status, a1 note, conjecture_r4, channel ablation, explicit-formula ×5)</td>
+<td>all, scripted gate tally</td>
+<td>~1 per family across 60 families</td>
+<td>rest of the 1,182 (near-identical generated reports; family exemplars read)</td>
+</tr>
+<tr class="even">
+<td><code>TM/formal-math-lean/external</code></td>
+<td>227</td>
+<td>0</td>
+<td>85</td>
+<td>142</td>
+<td>3 (Lean-RH README, riemann README, RH_PROOF_ROADMAP head)</td>
+<td>—</td>
+<td>—</td>
+<td>~220 third-party manuscript/backup copies (Washburn)</td>
+</tr>
+<tr class="odd">
+<td><code>TM/formal-math-lean</code> data/formal/vendor</td>
+<td>14</td>
+<td>0</td>
+<td>0</td>
+<td>14</td>
+<td>1 (formal/lean/README)</td>
+<td>12 arXiv-scan notes (titles)</td>
+<td>—</td>
+<td>vendor README</td>
+</tr>
+<tr class="even">
+<td><code>TM/geometric-routing-hopf</code></td>
+<td>82</td>
+<td>64</td>
+<td>1</td>
+<td>17</td>
+<td>3 (Prime R4 Router Research Report §1–8, Hex Hashing PDF, prompt engine)</td>
+<td>6 PDFs (first page + dates), 3 UMHT tex abstracts</td>
+<td>—</td>
+<td>64 MUDBench/AI-Research copies; 5 personal/unrelated PDFs (yoga nidra, CIA RDP, bivacuum, TPCP2024, IMG scan)</td>
+</tr>
+<tr class="odd">
+<td><code>TM/golden-harmonics</code></td>
+<td>29</td>
+<td>0</td>
+<td>6</td>
+<td>23</td>
+<td>—</td>
+<td>3 PDFs (first page + dates), <code>sh.py</code></td>
+<td>—</td>
+<td>~20 PDFs (ChatGPT transcripts, third-party papers: no routing or prime result)</td>
+</tr>
+<tr class="even">
+<td><code>TM/theoretical-physics-uor</code></td>
+<td>24</td>
+<td>0</td>
+<td>11</td>
+<td>13</td>
+<td>1 (UOR at Layer2)</td>
+<td>1 (UOR-ADDR-1 vs Voudons, first page)</td>
+<td>—</td>
+<td>22 (physics speculation, duplicates, a provisional-patent PDF and concept notes not needed for the number-theory slice; flagged for the UOR-ecosystem group)</td>
+</tr>
+<tr class="odd">
+<td><code>TM/ramsey-divisor-study</code></td>
+<td>9</td>
+<td>8</td>
+<td>0</td>
+<td>1</td>
+<td>1 (README)</td>
+<td>—</td>
+<td>—</td>
+<td>8 AI-Research copies</td>
+</tr>
+<tr class="even">
+<td><code>TM</code> top</td>
+<td>1</td>
+<td>0</td>
+<td>0</td>
+<td>1</td>
+<td>1</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>Totals: 3,944 docs; 2,273 other-repo copies (classified, not re-read); 131 intra duplicates; 1,540 unique, of which ≈ 95 read fully, ≈ 70 skimmed/extracted, the 1,182 formal-math-lean reports scripted + family-sampled, and ≈ 190 unique files not read (third-party papers, personal documents, golden-harmonics/physics PDFs, Washburn backups), each with the reason above.</p>
+<h3 id="stage1prism-lexlean.md">stage1/prism-lexlean.md</h3>
+<p><em>Section: 9. Coverage table (against stage0 <code>docs-index.tsv</code>)</em></p>
+<p>Legend: R = read fully, S = skimmed (headers, summaries, measurement tables), C = characterised by script/listing (counts, declaration names, proof-form classification), N = not read.</p>
+<p><strong>UOR-Foundation/lexlean — 1,480 docs (1,192 <code>.lex.tex</code>, 224 <code>.tex</code>, 54 <code>.md</code>, 10 result JSON)</strong></p>
+<table>
+<colgroup>
+<col style="width: 11%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 11%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder</th>
+<th style="text-align: right;">Docs</th>
+<th style="text-align: right;">R</th>
+<th style="text-align: right;">S</th>
+<th style="text-align: right;">C</th>
+<th style="text-align: right;">N</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>top-level (README, SPEC, VERIFICATION, CONFORMANCE, CHANGELOG, ERRORS, AGENTS…)</td>
+<td style="text-align: right;">~10</td>
+<td style="text-align: right;">1 (README)</td>
+<td style="text-align: right;">2 (SPEC §17.17 + section index, CHANGELOG headings)</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">~7</td>
+<td>SPEC 1.03 MB, VERIFICATION 0.99 MB, CONFORMANCE 0.26 MB: generated/normative registers, sampled only via README capability table</td>
+</tr>
+<tr class="even">
+<td>tests/negative</td>
+<td style="text-align: right;">345</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">345</td>
+<td style="text-align: right;">0</td>
+<td>one-diagnostic refusal fixtures; characterised by directory names (e.g. <code>native-decide</code>, <code>raw-lean-declaration</code>, <code>atlas-level-conflation</code>)</td>
+</tr>
+<tr class="odd">
+<td>bootstrap/expected</td>
+<td style="text-align: right;">236</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">236</td>
+<td style="text-align: right;">0</td>
+<td>generated (155.7 MB): modules, maps, coverage, 65 preservation certificates R0–R64, <code>compiler-input.json</code>, <code>process.json</code>; sizes listed by script</td>
+</tr>
+<tr class="even">
+<td>examples/uor-atlas (src 86 + expected 86 + 2 md)</td>
+<td style="text-align: right;">174</td>
+<td style="text-align: right;">2 (README, MIGRATION)</td>
+<td style="text-align: right;">3 rendered modules sampled (Scales.tex S37/S38/S43, CensusComplete.tex T22)</td>
+<td style="text-align: right;">172</td>
+<td style="text-align: right;">0</td>
+<td>all 86 sources parsed by <code>atlas_decls.py</code>; handwritten predecessor (67 Lean files at 599ec9552, not in docs-index) read via module headers and targeted sections</td>
+</tr>
+<tr class="odd">
+<td>examples/production-coverage</td>
+<td style="text-align: right;">157</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">157</td>
+<td style="text-align: right;">0</td>
+<td>generated production probes; included in theorem classification</td>
+</tr>
+<tr class="even">
+<td>stdlib/expected</td>
+<td style="text-align: right;">136</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">136</td>
+<td style="text-align: right;">0</td>
+<td>generated; classified</td>
+</tr>
+<tr class="odd">
+<td>examples/models</td>
+<td style="text-align: right;">46</td>
+<td style="text-align: right;">2 (README, Recognizer.lex.tex)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">44</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>examples/reasoning, helpdesk, production, semantic-1.1, small examples</td>
+<td style="text-align: right;">~170</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">README table</td>
+<td style="text-align: right;">all</td>
+<td style="text-align: right;">0</td>
+<td>classified via expected Lean</td>
+</tr>
+<tr class="odd">
+<td>compiler/src, compiler/expected, compiler/proofs</td>
+<td style="text-align: right;">73</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1 (library.toml)</td>
+<td style="text-align: right;">73</td>
+<td style="text-align: right;">0</td>
+<td>proof library declaration counts by regex</td>
+</tr>
+<tr class="even">
+<td>bootstrap/src + bootstrap/*.md</td>
+<td style="text-align: right;">36</td>
+<td style="text-align: right;">1 (README head)</td>
+<td style="text-align: right;">1 (PERFORMANCE.md tables)</td>
+<td style="text-align: right;">34</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>language/preservation-1.2, runtime-1.2, rust-runtime-1.2</td>
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">0</td>
+<td>declaration/policy counts</td>
+</tr>
+<tr class="even">
+<td>docs/proposals</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">5 (summary, decision table, measurement sections)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>tests/* other (fixtures, tooling, packages, preservation-certificates…)</td>
+<td style="text-align: right;">~40</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">~40</td>
+<td>conformance fixtures; not needed for mechanisms</td>
+</tr>
+<tr class="even">
+<td>stdlib/src</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p><strong>UOR-Foundation/prismpm — 1,454 docs (775 <code>.md</code>, 598 <code>.lex.tex</code>, 60 <code>.tex</code>)</strong></p>
+<table>
+<colgroup>
+<col style="width: 11%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 11%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder</th>
+<th style="text-align: right;">Docs</th>
+<th style="text-align: right;">R</th>
+<th style="text-align: right;">S</th>
+<th style="text-align: right;">C</th>
+<th style="text-align: right;">N</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>standards/oracles</td>
+<td style="text-align: right;">463</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">463</td>
+<td style="text-align: right;">0</td>
+<td>third-party standards (SPDX 289, OpenID suite 88, in-toto 28, CloudEvents 20, OCI 19, AsyncAPI 16, …); characterised via <code>standards.lock</code> (47 authorities)</td>
+</tr>
+<tr class="even">
+<td>tests/golden</td>
+<td style="text-align: right;">175</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">175</td>
+<td style="text-align: right;">0</td>
+<td>generated stdlib build goldens; Lean classified</td>
+</tr>
+<tr class="odd">
+<td>stdlib/src</td>
+<td style="text-align: right;">151</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">151</td>
+<td style="text-align: right;">0</td>
+<td>proof-form counts</td>
+</tr>
+<tr class="even">
+<td>tests/fixtures, tests/negative, tests/browser-*</td>
+<td style="text-align: right;">~280</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">listing</td>
+<td style="text-align: right;">~280</td>
+<td>fixture corpora; not read</td>
+</tr>
+<tr class="odd">
+<td>sdk/npm</td>
+<td style="text-align: right;">116</td>
+<td style="text-align: right;">1 (prism-code README head)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">115</td>
+<td>package docs/changelogs not needed beyond README</td>
+</tr>
+<tr class="even">
+<td>docs/proposals</td>
+<td style="text-align: right;">64</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">9 (632 + RESULTS, canonical-serverless-build, fast-verified-builds, 266, 269, lovable study, …)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">55</td>
+<td>titles listed in report; remaining are product/packaging designs</td>
+</tr>
+<tr class="odd">
+<td>docs/adr</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3 (007, 017, list)</td>
+<td style="text-align: right;">17 titles</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>docs/site, docs/release</td>
+<td style="text-align: right;">~40</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">~40</td>
+<td>generated site pages</td>
+</tr>
+<tr class="odd">
+<td>prism-factory</td>
+<td style="text-align: right;">~20</td>
+<td style="text-align: right;">1 (README head)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">~19</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>top-level (README, RELEASE-STATUS, SPEC, AGENTS, …)</td>
+<td style="text-align: right;">~20</td>
+<td style="text-align: right;">1 (README)</td>
+<td style="text-align: right;">1 (RELEASE-STATUS first 60 lines)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">~18</td>
+<td>SPEC 379 KB not read</td>
+</tr>
+<tr class="odd">
+<td>examples, skills, bindings, factory, scripts, others</td>
+<td style="text-align: right;">~100</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">~100</td>
+<td>not needed for R4-relevant mechanisms</td>
+</tr>
+</tbody>
+</table>
+<p><strong>UOR-Foundation/foundry — 314 docs (173 <code>.lex.tex</code>, 140 <code>.md</code>)</strong></p>
+<table>
+<colgroup>
+<col style="width: 11%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 11%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder</th>
+<th style="text-align: right;">Docs</th>
+<th style="text-align: right;">R</th>
+<th style="text-align: right;">S</th>
+<th style="text-align: right;">C</th>
+<th style="text-align: right;">N</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>verification</td>
+<td style="text-align: right;">95</td>
+<td style="text-align: right;">1 (mcp-agent-bridge head)</td>
+<td style="text-align: right;">1 (semantic-routing-model)</td>
+<td style="text-align: right;">95 names listed</td>
+<td style="text-align: right;">~93</td>
+<td>per-feature evidence notes; titles listed</td>
+</tr>
+<tr class="even">
+<td>v2/serverless-prove</td>
+<td style="text-align: right;">59</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1 (REPORT)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">58</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>app/src</td>
+<td style="text-align: right;">49</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3 (PrismR4, PrismR4Proofs, ToolGrant/Proofs)</td>
+<td style="text-align: right;">49 (proof forms)</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>v2/hosted-check, reuse, probe-payment, in-tab-*, build-speed, loop, probe</td>
+<td style="text-align: right;">~70</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3 (v2 README, in-tab-kernel REPORT, ELABORATOR head, build-speed head)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">~67</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>studio (README, src, tools, telemetry, shell, experience)</td>
+<td style="text-align: right;">~30</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1 (README)</td>
+<td style="text-align: right;">src listed</td>
+<td style="text-align: right;">~29</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>top-level (README, CONFORMANCE, TEMPLATE-*, AGENTS…)</td>
+<td style="text-align: right;">~10</td>
+<td style="text-align: right;">1 (README)</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">~9</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>Approximate totals: of 3,248 slice docs, ~10 read fully, ~35 skimmed, ~2,500 characterised by script, ~700 not read (fixtures, third-party/generated site pages, product proposals unrelated to R4). Generated expected outputs were never read line by line, per the brief.</p>
+<h3 id="stage1r4.md">stage1/r4.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Count</th>
+<th>Read fully</th>
+<th>Skimmed / grepped</th>
+<th>Not read</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>docs-index slice (uor-r4-native/README.md)</td>
+<td>1</td>
+<td>0</td>
+<td>0</td>
+<td>1</td>
+<td>Only doc in repo; claims superseded by session logs (budget).</td>
+</tr>
+<tr class="even">
+<td>Commits</td>
+<td>35</td>
+<td>35 messages + stats</td>
+<td>8 model commits via <code>git show</code>/grep</td>
+<td>–</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>uor-r4-core lib.rs, model.rs</td>
+<td>2</td>
+<td>forward path, versions, Hopf/SH/router/readout sections</td>
+<td>rest</td>
+<td>–</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>uor-r4-cuda-train (gate1.rs, .cu, driver, main)</td>
+<td>5</td>
+<td>–</td>
+<td>grepped (rotor, params)</td>
+<td>bodies</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>uor-r4-cpu-serve</td>
+<td>2</td>
+<td>–</td>
+<td>via session logs</td>
+<td>code</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>run_gate*.sh</td>
+<td>6</td>
+<td>–</td>
+<td>via session (steps relayed)</td>
+<td>–</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>scripts/*.py</td>
+<td>2</td>
+<td>headers, quantizer</td>
+<td>function list</td>
+<td>bodies</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>src/engine/*.ts (≈70 files)</td>
+<td>–</td>
+<td>–</td>
+<td>headers of d11Runtime, convertedUorR4Model, ternaryCore; names</td>
+<td>most</td>
+<td>Studio engines out of native-line focus</td>
+</tr>
+<tr class="odd">
+<td>src/components, server.ts, server/, public/</td>
+<td>–</td>
+<td>–</td>
+<td>file list, commit messages</td>
+<td>code</td>
+<td>UI/infra</td>
+</tr>
+<tr class="even">
+<td>Session pages</td>
+<td>38 (≈2.1 MB text)</td>
+<td>all human turns; 90 assistant reports by script digest</td>
+<td>tool results by grep</td>
+<td>events before 12-08 16:14 (summaries only)</td>
+<td>raw saved in /home/user/scripts/r4/session</td>
+</tr>
+</tbody>
+</table>
+<h3 id="stage1r4labs-fork.md">stage1/r4labs-fork.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<table>
+<colgroup>
+<col style="width: 13%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 13%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder / set</th>
+<th style="text-align: right;">Items</th>
+<th style="text-align: right;">Read fully</th>
+<th style="text-align: right;">Skimmed</th>
+<th style="text-align: right;">Not read</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>docs-index slice (branch-only docs)</td>
+<td style="text-align: right;">18</td>
+<td style="text-align: right;">18</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td>13 ncq REPORTs, chatgpt ORDER+REPORT, codex-4421 ORDER/SHEET/DECISION</td>
+</tr>
+<tr class="even">
+<td>Branches</td>
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">26 (ledger)</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td>log + landed test for all; docs of landed branches left to uor-r4 group</td>
+</tr>
+<tr class="odd">
+<td>read-binding-hinge commit messages</td>
+<td style="text-align: right;">298</td>
+<td style="text-align: right;">~20 bodies</td>
+<td style="text-align: right;">298 subjects</td>
+<td style="text-align: right;">—</td>
+<td>content in UOR #4381</td>
+</tr>
+<tr class="even">
+<td>orderfree-client-state-21 commit messages</td>
+<td style="text-align: right;">368</td>
+<td style="text-align: right;">0 bodies</td>
+<td style="text-align: right;">368 subjects (sampled)</td>
+<td style="text-align: right;">—</td>
+<td>content in UOR #4139; summarised from PR #7</td>
+</tr>
+<tr class="odd">
+<td>PRs</td>
+<td style="text-align: right;">109</td>
+<td style="text-align: right;">~22 bodies (excerpts)</td>
+<td style="text-align: right;">109 titles/states</td>
+<td style="text-align: right;">—</td>
+<td>via Firecrawl GitHub provider</td>
+</tr>
+<tr class="even">
+<td>Issues</td>
+<td style="text-align: right;">166</td>
+<td style="text-align: right;">1 (#24 header)</td>
+<td style="text-align: right;">166 titles</td>
+<td style="text-align: right;">165 bodies</td>
+<td>copies of UOR issues; owned by uor-r4 group</td>
+</tr>
+<tr class="odd">
+<td>Casey-allard/uor-r4, uor-r4-fork-20261128</td>
+<td style="text-align: right;">2 repos</td>
+<td style="text-align: right;">diff only</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td>only gh-pages builds + June copilot branch differ</td>
+</tr>
+</tbody>
+</table>
+<h3 id="stage1spiralcore.md">stage1/spiralcore.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<p>docs-index slice: SpiralCore 8,887; shannon 1,926.</p>
+<table>
+<colgroup>
+<col style="width: 11%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 15%" />
+<col style="width: 11%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder</th>
+<th style="text-align: right;">Count</th>
+<th style="text-align: right;">Read fully</th>
+<th style="text-align: right;">Skimmed (title + opening + status lines, scripted <code>heads.py</code>)</th>
+<th style="text-align: right;">Sampled</th>
+<th style="text-align: right;">Not read</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>SC root (README, PROVENANCE, AGENTS, LICENSING, CONTRIBUTING)</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>SC docs/network</td>
+<td style="text-align: right;">8,608</td>
+<td style="text-align: right;">3 (<code>optimization-ledger.md</code> head + table, <code>broad-wan</code> head, <code>cpu-conscious</code> via evidence)</td>
+<td style="text-align: right;">~60 top-level result/decision docs by title</td>
+<td style="text-align: right;">~8 evidence READMEs/JSON spot-checked (2049 checkpoint, cpu-conscious analysis)</td>
+<td style="text-align: right;">~8,540 raw evidence files</td>
+<td>Scripted census (<code>net.tsv</code>): 7,519 txt (receipts: tcpdump stats, build/rustc identities, plans, run ids), 601 md, 408 json; 126 evidence dirs dated 28 Oct–25 Nov; per-folder counts/bytes computed. Raw logs not read individually: near-identical receipts; headline numbers cross-checked in 3 places.</td>
+</tr>
+<tr class="odd">
+<td>SC docs (non-network: specs 44, plans 58, api 18, labs 13, loop 13, harness 3, research 3, mechanisms 2, geometry 1, other 5)</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">8 (geometry, both mechanisms, spiralcore-v1 parts, shared-runtime spec, K16, M6 head, ari plan)</td>
+<td style="text-align: right;">152</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>SC archive (labs 50, history 8, catalog, mechanisms)</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">3 (live review, independent review §0, attention record headers)</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>SC projects/spiralcore</td>
+<td style="text-align: right;">23</td>
+<td style="text-align: right;">2 (README, PROTOTYPE_RESULTS parts)</td>
+<td style="text-align: right;">21</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>SC crates docs</td>
+<td style="text-align: right;">13</td>
+<td style="text-align: right;">2 (object-store README, PROTOCOL)</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0</td>
+<td>Code read: <code>spiralcore_operator.rs</code> (key ranges), <code>discrete.cu</code> header/kernel list, <code>build.rs</code> ranges, <code>spiralcore_fbs.rs</code> header</td>
+</tr>
+<tr class="odd">
+<td>SC tools</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>SC references (PDFs)</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2 (first page: Johnson 2025, Test6)</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">8</td>
+<td>PySR, Maxwell-demon, Dedekind, WOOT PDFs: external background, not mechanisms</td>
+</tr>
+<tr class="odd">
+<td>shannon README, RESULTS, notes</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">3 (README dashboard, RESULTS head, ORIGINAL_REQUEST)</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>shannon papers (paper, arxiv_paper_c7_lower{,_v2})</td>
+<td style="text-align: right;">9</td>
+<td style="text-align: right;">1 (v2 abstract + refs)</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">8</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>shannon docs, search, external</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2 (BREAKTHROUGHS, LEAN_VERIFICATION by grep)</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">18</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>shannon research/</td>
+<td style="text-align: right;">1,890</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1,890</td>
+<td>Out of scope per brief (mechanism level); campaign logs/reports of agent stages</td>
+</tr>
+<tr class="odd">
+<td>shannon Lean (not in docs-index)</td>
+<td style="text-align: right;">59 files</td>
+<td style="text-align: right;">1 (Wave26Lower key ranges) + Defs ranges</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">all 59 scanned for escapes</td>
+<td style="text-align: right;">—</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Uploads</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">Lean (read), PDF v4 (pdftotext + grep)</td>
+<td style="text-align: right;">4 HTML via survey + live pages</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">spectral PDF (survey only)</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Sites</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">4 (WebFetch, 13 Dec)</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<p>The spectral-property upload (Phys.org on Aponte et al., <em>Mathematics</em> 2026, DOI 10.3390/math14040593) is not a mechanism; the survey's assessment stands (property (ωπ) is vacuous in finite dimensions; relevant only to an infinite-dimensional formulation on L²(S³)/monopole harmonics).</p>
+<h3 id="stage1uor-core.md">stage1/uor-core.md</h3>
+<p><em>Section: 9. Coverage table (docs-index.tsv slice: 404 files)</em></p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Repo / folder</th>
+<th>Indexed</th>
+<th>Read fully</th>
+<th>Skimmed</th>
+<th>Sampled</th>
+<th>Not read</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>uor-framework root (README, CHANGELOG, CLAUDE, AGENTS, governance)</td>
+<td>13</td>
+<td>1 (README)</td>
+<td>3 (CHANGELOG headings + 0.5.2 entry; CLAUDE counts; theory_deferred)</td>
+<td>—</td>
+<td>9</td>
+<td>governance/boilerplate files (CODE_OF_CONDUCT, SECURITY, MAINTAINERS…) not read: no mechanism content</td>
+</tr>
+<tr class="even">
+<td>uor-framework docs/content/concepts + guides</td>
+<td>44</td>
+<td>12 (overview, content-addressing, addressing, canonical-form, grounded-wrapper, certify-trait, critical-identity, inhabitance, evaluation, cohomology, sheaf-semantics, implementing-prism, observables)</td>
+<td>—</td>
+<td>—</td>
+<td>31</td>
+<td>remaining concept pages are generated-vocabulary explanations of the same ontology; sampled set covers every layer named in the brief</td>
+</tr>
+<tr class="odd">
+<td>uor-framework docs/orphan-closure, conformance/standards, website/content, crate READMEs</td>
+<td>43</td>
+<td>2 (theory_deferred, website prism.md)</td>
+<td>—</td>
+<td>—</td>
+<td>41</td>
+<td>orphan-closure = codegen classification plans; standards = W3C/RDF conformance notes; website = duplicates of concepts</td>
+</tr>
+<tr class="even">
+<td>uor-addr</td>
+<td>24</td>
+<td>2 (README, docs/realizations.md)</td>
+<td>2 (VERIFICATION.md §2.6/§Lean; module docs of hash/gguf/onnx/safetensors/cbor/composition — code docs)</td>
+<td>—</td>
+<td>20</td>
+<td>ARCHITECTURE/CONFORMANCE/STANDARDS/ANALYSIS not read in full (time); binding READMEs not read</td>
+</tr>
+<tr class="odd">
+<td>uor-matmul</td>
+<td>23</td>
+<td>2 (README, model/authorities.toml)</td>
+<td>2 (ANALYSIS.md headings + adversarial-review section; MEASUREMENT-LOG headings)</td>
+<td>—</td>
+<td>19</td>
+<td>ARCHITECTURE, CONFORMANCE (generated from ledger, counted instead), VERIFICATION, VALIDATION, REPORT.{md,html,pdf} not read (numbers taken from README, which cites them)</td>
+</tr>
+<tr class="even">
+<td>UORust</td>
+<td>155</td>
+<td>0</td>
+<td>2 (README to Architecture; frontier.toml header)</td>
+<td>1 (docs/plans listing)</td>
+<td>152</td>
+<td>62 docs/plans are agent remediation plans/audits; 30 vendored crate docs under crates/uorust; 6 prism-factory/certified (5.3 MB generated); app/src .lex.tex model — not mechanism-bearing for R4</td>
+</tr>
+<tr class="odd">
+<td>prism-devrel</td>
+<td>54</td>
+<td>0</td>
+<td>1 (README head)</td>
+<td>—</td>
+<td>53</td>
+<td>26 app/src .lex.tex (2.2 MB model source); builder assets; low R4 relevance</td>
+</tr>
+<tr class="even">
+<td>mnist</td>
+<td>20</td>
+<td>3 (README, head-to-head, rendering)</td>
+<td>—</td>
+<td>—</td>
+<td>17</td>
+<td>11 .lex.tex model sources (Image0 1.3 MB is the decided forward pass); template contract files</td>
+</tr>
+<tr class="odd">
+<td>f1</td>
+<td>17</td>
+<td>1 (README)</td>
+<td>1 (characteristic_1_constructions.md §0–§4)</td>
+<td>2 (outlines of f1_square_intersection_theory.md, missing_object_over_Q.md)</td>
+<td>13</td>
+<td>CHANGELOG 657 KB and ROADMAP 47 KB not read; governance files</td>
+</tr>
+<tr class="even">
+<td>WASM-GEMM-GNAF</td>
+<td>10</td>
+<td>1 (README)</td>
+<td>1 (UOR-GNAF authority abstract + outline)</td>
+<td>1 (CONFORMANCE inventory line)</td>
+<td>7</td>
+<td>SPEC.md 190 KB, CERTIFICATION.md 22 KB not read in full</td>
+</tr>
+<tr class="odd">
+<td>uor.foundation, /llms.txt</td>
+<td>2 pages</td>
+<td>2</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>WebFetch 2026-12-13; /llms-full.txt not fetched</td>
+</tr>
+<tr class="even">
+<td><strong>Total</strong></td>
+<td><strong>404 (+2 web)</strong></td>
+<td><strong>≈26</strong></td>
+<td><strong>≈15</strong></td>
+<td><strong>≈5</strong></td>
+<td><strong>≈358</strong></td>
+<td>Lean corpora (uor-framework, uor-addr, mnist, f1, GNAF) were audited entirely by script; R4 usage claims were checked by grep over uor-r4 crates and manifests rather than via docs</td>
+</tr>
+</tbody>
+</table>
+<h3 id="stage1uor-r4-archive.md">stage1/uor-r4-archive.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<p>Docs-index slice ≈3,940 doc files; on disk 7,748 files (incl. JSON/patches/code). Counts by folder:</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder</th>
+<th>Files</th>
+<th>Read fully</th>
+<th>Section/skimmed</th>
+<th>Scripted only (index/catalog/title)</th>
+<th>Not read, reason</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>archive/*.md</code> root</td>
+<td>346</td>
+<td>4</td>
+<td>6 (RESEARCH, catalog, debanding, free-running, hopf, recovery spot-checks)</td>
+<td>346 (index + catalog outcome/one-liner for 331)</td>
+<td>per-record bodies beyond those: covered via RESEARCH/LEDGER syntheses</td>
+</tr>
+<tr class="even">
+<td><code>archive/*.json</code> result/raw files (~200)</td>
+<td>~200</td>
+<td>0</td>
+<td>0</td>
+<td>listed</td>
+<td>machine evidence; numbers taken from their record docs</td>
+</tr>
+<tr class="odd">
+<td><code>archive/integration/</code></td>
+<td>472</td>
+<td>1 (stuck-point)</td>
+<td>3 (DEC heads, LEDGER, 06-external-corpus)</td>
+<td>472 (index + catalog)</td>
+<td>~60 DeepSeek prompt/review docs (Sep 19–22) titles only</td>
+</tr>
+<tr class="even">
+<td><code>archive/history/github-archive-2026-10-15/</code></td>
+<td>2,497</td>
+<td>8 PR bodies</td>
+<td>—</td>
+<td>2,495 (gh.tsv: number, type, state, dates, title)</td>
+<td>JSON mirror; mega-issues #820/#973/#2029 (1–2 MB) grep only</td>
+</tr>
+<tr class="odd">
+<td><code>archive/history/</code> other (branch-archive 222, d29-excluded 14, current-state/roadmap/project-track snapshots 6)</td>
+<td>245</td>
+<td>0</td>
+<td>0</td>
+<td>titles/grep</td>
+<td>superseded snapshots; current-state-2026-10-03…13 (972 KB) grep only</td>
+</tr>
+<tr class="even">
+<td><code>archive/evidence/</code></td>
+<td>1,012</td>
+<td>0</td>
+<td>0</td>
+<td>listed</td>
+<td>run artifacts (geometric-stack-cycle4 206, native-lorentz-packet 105, external-codex-audit 23…)</td>
+</tr>
+<tr class="odd">
+<td><code>archive/handoff/</code></td>
+<td>291</td>
+<td>0</td>
+<td>0</td>
+<td>grep (Zenodo, stuck)</td>
+<td>cloud sandbox hand-off (cloud-20260928); not read — time</td>
+</tr>
+<tr class="even">
+<td><code>archive/lab-state-20261009/</code></td>
+<td>405</td>
+<td>0</td>
+<td>0</td>
+<td>listed</td>
+<td>lab records JSON; not read</td>
+</tr>
+<tr class="odd">
+<td><code>archive/vendor-snapshots/</code></td>
+<td>1,122</td>
+<td>0</td>
+<td>0</td>
+<td>grep</td>
+<td>vendored UOR standards/UOR-Framework sources (other groups)</td>
+</tr>
+<tr class="even">
+<td><code>archive/web-studio-preact-2026-11/</code></td>
+<td>220</td>
+<td>0</td>
+<td>0</td>
+<td>listed</td>
+<td>superseded Studio source</td>
+</tr>
+<tr class="odd">
+<td><code>archive/catalog/</code> + <code>catalog.jsonl</code></td>
+<td>21</td>
+<td>catalog.jsonl (machine-read all 1,176)</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td><code>archive/research/</code>, <code>mechanisms/</code>, <code>program/</code>, <code>front/</code>, <code>harness/</code>, small folders</td>
+<td>~200</td>
+<td>0</td>
+<td>0</td>
+<td>index; <code>research/external-literature-reconnaissance-2026-10.md</code> grep</td>
+<td>not read — budget</td>
+</tr>
+<tr class="odd">
+<td><code>projects/</code></td>
+<td>624</td>
+<td>0</td>
+<td>5 READMEs (head)</td>
+<td>listed</td>
+<td>code trees (riemann-lean Lean, spiralcore v68, gnaf) not read</td>
+</tr>
+<tr class="even">
+<td><code>bake-off/</code></td>
+<td>8</td>
+<td>0</td>
+<td>0</td>
+<td>listed</td>
+<td>reply-control-v3 fixtures</td>
+</tr>
+</tbody>
+</table>
+<p>Estimated: ~0.5% read fully, ~2% read by section, ~100% indexed by script. The syntheses read (RESEARCH, LEDGER, DEC, catalog) themselves cite the per-record files; individual numbers taken from them are marked DOC-CLAIM. A Stage-3 reconciler should open <code>archive/handoff/cloud-20260928/sandbox/reports/{audit,math,quant}.md</code>, <code>archive/integration/model-direction-2026-09.md</code>, <code>repo-review-direction-2026-09-23.md</code>, <code>archive/MODEL_LIFECYCLE.md</code>, <code>archive/project_baseline_audit_2026_08_18.md</code> and <code>archive/research/barrier-assessment-2026-10-05/</code> next.</p>
+<h3 id="stage1uor-r4-code.md">stage1/uor-r4-code.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<p>Docs-index slice for this group (72 files under crates/xtask/src-tauri/web/tools/scripts/tests/third_party/data):</p>
+<table>
+<colgroup>
+<col style="width: 13%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 13%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder</th>
+<th style="text-align: right;">Files</th>
+<th style="text-align: right;">Read fully</th>
+<th style="text-align: right;">Skimmed</th>
+<th style="text-align: right;">Not read</th>
+<th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>crates/*/README.md (+object-store PROTOCOL, fixtures README, lut UOR-PATCH)</td>
+<td style="text-align: right;">27</td>
+<td style="text-align: right;">8 (core, integer, discrete, tokenizer, mvm, object-store, lut, native-vector)</td>
+<td style="text-align: right;">9 (router, cpu-train, wasm-router, + headers of others)</td>
+<td style="text-align: right;">10 (api, claim-wording, float-train, graph-compiler/format, harness, pod-provider, proof-model, training (43 KB), vision, object-store PROTOCOL/fixtures, wasm-router openai profile)</td>
+<td>time; historical/peripheral lines; code read instead</td>
+</tr>
+<tr class="even">
+<td>third_party/* (README, UOR-PATCH, UPSTREAM)</td>
+<td style="text-align: right;">15</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">8 (all UOR-PATCH + UPSTREAM, first 8 lines)</td>
+<td style="text-align: right;">7 (upstream READMEs)</td>
+<td>upstream boilerplate</td>
+</tr>
+<tr class="odd">
+<td>tools/*</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3 (lab-runner, uor-knowledge, r4-softmax-trainer heads)</td>
+<td style="text-align: right;">4 (licenses/NOTICEs, 60 KB softmax-trainer README body)</td>
+<td>historical</td>
+</tr>
+<tr class="even">
+<td>web/** (README, relay, Lex/TeX specs)</td>
+<td style="text-align: right;">23</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2 (lock file lines, worker headers)</td>
+<td style="text-align: right;">21 (Foundry/Prism Lex specs, identity protocol, relay README)</td>
+<td>Foundry/Prism group; brief says summarise</td>
+</tr>
+<tr class="odd">
+<td>data/panels/README.md</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>scripts/baselines/README.md</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>tests/e2e/reports/e2e_results.json</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">summary fields</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">records</td>
+<td>historical suite</td>
+</tr>
+</tbody>
+</table>
+<p>Code: per-crate LoC/test counts for all 36 crate dirs (script); Cargo.toml for all crates (script <code>/home/user/scripts/uor-r4-code/deps.py</code>); read at cited ranges: discrete_d11.rs, stack/{mod,kernels,session,dialogue_memory}.rs, butterfly_rotor{,<em>v4}.rs, butterfly</em>{kvread,attn}.rs, butterfly_v4_chat.rs, wasm_bindgen_exports.rs, uor-chat{,-entry}.rs, loopback.rs, ternary-serve lib, ste-train model/main, hopf-train model/export/config/ops/tests, hopf_metric.rs, octonion.rs, cayley_dickson.rs, sh_mix.rs, harmonic_mix.rs (core + float-train), prime_read.rs, zeta_zeros.rs, b3_e8_codecs.rs head, lattice_table.rs head, tokenizer lib/dialogue, router lib (UOR uses), wasm-router tless_uor.rs, harness ratchet.rs, xtask file list + kappa/stack_audit heads, simd lib head, src-tauri imports. NOT read: uor-r4-training (405k) and uor-r4-core historical tree (438k) beyond greps; graph-* crates; harness beyond ratchet; cpu-train/float-train bodies beyond cited lines; web/studio JS beyond worker headers; scripts/*.py bodies; CUDA kernels (<code>discrete.cu</code>, <code>hopf-train/*.cu</code>) not read.</p>
+<h3 id="stage1uor-r4-core-docs.md">stage1/uor-r4-core-docs.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<p>Counts are files on disk in the slice (find, 13 Dec). "Read" = full or nearly full; "skimmed" = section extraction or table scrape; "sampled" = grep or head only. | Folder | Files | Read | Skimmed | Sampled | Not read | Reason | |---|---|---|---|---|---|---| | root <em>.md + CITATION.cff | 14 | CHARTER (§1–4, + full git log -p of +/− lines), STATUS | STATE, HANDOFF | PLAN (grep) | README, ROADMAP, AGENTS, CONFORMANCE, CONTRIBUTING, CONTRIBUTORS, MAINTAINERS, SECURITY, CITATION | context budget; milestone ladder taken from STATE (rendered from milestones.json) | | docs/ top | 19 | geometric_intelligence_programme (stub), monograph (to §13) | — | — | MEMORY, formal_vocabulary (61 KB), CONFIGURATION, scaling_law, others | budget | | docs/decisions | 2 | owner-decisions.json | — | — | README | — | | docs/integration | 5 | DECISIONS.md (index + D43–D97 table) | — | — | current-state.md (641 KB, retired running log), project-track, NOW, vtensor | current-state superseded by notebooks (D42 Q4) | | docs/rules | 3 | — | — | changes.md (grep D95–D97) | README, decision-map | budget | | docs/program | 11 | POSTMORTEM-M2, TRUNK-SPEC §1–3 | OPERATING-MODEL (rung table), DECISION-LOG | — | READ-MATH, READ-SURVEY, ARCHITECTURE-GAP-ANALYSIS, TRUNK-PLAN, panels, STATUS, README | READ-MATH covered via formal/ README mapping | | docs/mechanisms | 43 | README (board) | 28 full pages | — | 15 redirect stubs (~0.7 KB, no headings) | stubs | | docs/geometry | 8 | README, hopf-observation, e8-h4-600-cell | — | — | golden-integers, primes-and-zeta, quaternions, spiralcore, vsa-and-hamming | covered via mechanism pages | | docs/research | 57 | history.md | JOURNAL (top list, 3 sections) | PI-review PI-SYNTHESIS/DECISION (grep SH) | findings, open-questions, cpu-training-program, lines/</em> (19), notebooks/* (13, ~1.2 MB), Cursor reports/notes (8, ~570 KB, Studio UX), other reviews, roadmaps | budget; notebooks are run logs owned with docs/loop | | docs/reference | 12 | — | — | ADR 0001–0007 status lines; ADR 0005 SH grep | specs, storage, ADR bodies | budget | | docs/cards | 6 | butterfly-v4, path-a, ncq-001s | — | — | README, m2, m4 | — | | docs/plans | 4 | — | — | path-to-chat (grep) | 3 | — | | docs/model, compute, products, superpowers, transformerless, start, telemetry, wasm-serving, contributing, ops, reviews, harness (398), roadmap (159), figures (93) | ~770 | — | — | — | all | budget; harness/roadmap are generated task and item records; figures are SVG/PNG; superpowers are Studio plans | | formal/, formal-mathlib/ | 21 | READMEs, all .lean scripted (VERIFIED-CODE) | — | — | lake files | — | | rules/ | 2 | both (git hooks) | — | — | — | — | | conformance/ | 52 | — | — | — | all | budget | Net: about 25 documents read substantially, 35 by section extraction and ~10 sampled, against about 1,200 files in the slice. The decision, charter, mechanism, history, formal and post-mortem material — the stated emphasis — is covered. The breadth (notebooks, harness, roadmap, products, model docs, conformance) is not. A second pass should prioritise docs/model/pipeline-map.md and STACK-CONTRACT.md, READ-MATH, ARCHITECTURE-GAP-ANALYSIS, docs/research/findings.md and the notebooks.</p>
+<h3 id="stage1uor-r4-gapfill.md">stage1/uor-r4-gapfill.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<p>docs-index slice counts (UOR-Foundation/uor-r4 rows): docs/harness 358, docs/roadmap 158, archive/lab-state-20261009 124, archive/evidence 92, archive/handoff 55, docs/superpowers 34, docs/transformerless 14, docs/compute 12, docs/start 10, root 8, docs/model 8, docs/products 6, conformance 2.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder</th>
+<th>In slice (files on disk)</th>
+<th>Read fully</th>
+<th>Skimmed / sections</th>
+<th>Scripted / sampled</th>
+<th>Not read, reason</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>root (8 named files)</td>
+<td>8</td>
+<td>README, ROADMAP, AGENTS, HANDOFF, STATUS</td>
+<td>STATE (milestones, notebook rows), PLAN (Goal, Premises, Owner directions), CONFORMANCE (head)</td>
+<td>CONFORMANCE IDs (script)</td>
+<td>PLAN "path to M1"/"Approved sequences" tables (covered by core-docs/loop)</td>
+</tr>
+<tr class="even">
+<td>docs/products</td>
+<td>8</td>
+<td>README, language-model</td>
+<td>web-client (design, today, missing, privacy), desktop-client (goals → open questions), releases (pipeline → checksums), harness-parity</td>
+<td>—</td>
+<td>2 SVGs (figures)</td>
+</tr>
+<tr class="odd">
+<td>docs/compute</td>
+<td>12</td>
+<td>pods-quickstart, cuda-training</td>
+<td>bf16 phase1, phase2b, step profile, energy v3, ladder runbook (heads)</td>
+<td>—</td>
+<td>bf16 parity-gate, phase2 design/handoff, phase2b gates (gate texts; outcomes in reports)</td>
+</tr>
+<tr class="even">
+<td>docs/model</td>
+<td>8</td>
+<td>—</td>
+<td>pipeline-map (router, scale arithmetic, gaps, order), STACK-CONTRACT (head + contract list)</td>
+<td>—</td>
+<td>architecture, data-and-tokenizer (1 grep), gpu-and-cuda, native-space-state-contract, serving-and-export, training — overlap with code/core-docs groups; budget</td>
+</tr>
+<tr class="odd">
+<td>docs/start</td>
+<td>10</td>
+<td>—</td>
+<td>where-were-going (head)</td>
+<td>—</td>
+<td>FILEMAP, ONBOARDING, PROMPTS, faq, glossary (37 KB), repository-layout, transformer-vs-geometry, what-is, where-we-are — onboarding restatements of STATE/README</td>
+</tr>
+<tr class="even">
+<td>docs/transformerless</td>
+<td>15</td>
+<td>—</td>
+<td>TRANSFORMERLESS (head)</td>
+<td>—</td>
+<td>rest: R4G1/TLA specs (BASELINE, R4G1, PROOF, GLOSSARY 73 KB, THREAT_MODEL…), mechanism covered by MECH-uor-r4-archive-04/05, MECH-core-01, MECH-uor-r4-code-24</td>
+</tr>
+<tr class="odd">
+<td>docs/superpowers</td>
+<td>34</td>
+<td>—</td>
+<td>—</td>
+<td>listed (titles, sizes, dates)</td>
+<td>bodies: Studio implementation plans/specs; product trajectory taken from web-client.md and harness-parity.md</td>
+</tr>
+<tr class="even">
+<td>docs/harness root (20)</td>
+<td>20</td>
+<td>README (≈60%), LESSONS</td>
+<td>pm-rules (R1–R13 headings, R9, R12), labs.json, roles.json, arena.json</td>
+<td>gates.json, milestones.json keys, ledger census</td>
+<td>ARENA.md, BOOTSTRAP, ONBOARD-PROMPT, STATE-FORMATS, owner-paths, rule-sources, research-data, native-space, d59, branches, claims (registry data; low research content)</td>
+</tr>
+<tr class="odd">
+<td>docs/harness/mistakes</td>
+<td>26</td>
+<td>7 "What happened" (L-001, 004, 008, 014, 017, 020, 025)</td>
+<td>all 25 front matters</td>
+<td>—</td>
+<td>README</td>
+</tr>
+<tr class="even">
+<td>docs/harness/prep</td>
+<td>314</td>
+<td>1 (m2-donor-corpus, cost lines)</td>
+<td>d41-donor-throughput (grep)</td>
+<td>all 313: month, verdict, topic (script)</td>
+<td>311 bodies (experiment details owned by loop/labs groups)</td>
+</tr>
+<tr class="odd">
+<td>docs/harness/skills, panels, ledger, presence, onboarding</td>
+<td>38</td>
+<td>cost-and-compute-admission SKILL</td>
+<td>skills README</td>
+<td>ledger (script), panels (names)</td>
+<td>9 other SKILL bodies, panel JSON contents, onboarding</td>
+</tr>
+<tr class="even">
+<td>docs/roadmap</td>
+<td>159</td>
+<td>hopf-retained-fibre-test item</td>
+<td>—</td>
+<td>all 156 items front matter (script → <code>roadmap.tsv</code>)</td>
+<td>item bodies (155); README/issues.json/records rendered from them</td>
+</tr>
+<tr class="odd">
+<td>conformance</td>
+<td>52</td>
+<td>—</td>
+<td>—</td>
+<td>features list, ID census</td>
+<td>33 <code>.feature</code>, stack TOMLs (rendered into STACK-CONTRACT)</td>
+</tr>
+<tr class="even">
+<td>archive/handoff</td>
+<td>291</td>
+<td>HANDOFF.md, CONTEXT.md, FINAL_committed §§0–2,5–8,11,App A; LAB_BRIEF (head)</td>
+<td>7 lab reports (verdict sections)</td>
+<td>file listing</td>
+<td>wave-1 reports bodies (arch, audit, lit, math, physics, quant, redteam, verify, geoattn_lit, statetrack), REVIEW_DRAFT (near-duplicate of FINAL), draft sections, experiment code (pylib vendored) — key numbers are reproduced in FINAL</td>
+</tr>
+<tr class="odd">
+<td>archive/lab-state-20261009</td>
+<td>405</td>
+<td>—</td>
+<td>—</td>
+<td>listing by type/folder</td>
+<td>all records (JSON lab state, handoffs, reviews); time budget</td>
+</tr>
+<tr class="even">
+<td>archive/evidence</td>
+<td>1,012</td>
+<td>energy-qualification-20260928.md</td>
+<td>4 JSON (b1 lanes, b1 closure, b3 E8P, addressing contest)</td>
+<td>top-level listing</td>
+<td>~1,000 run artifacts (owned with their record docs by the archive group)</td>
+</tr>
+<tr class="odd">
+<td>docs/labs/compute.md, COSTS.md (extra)</td>
+<td>2</td>
+<td>COSTS (to "M2 landed"), compute.md (cadence, policy, Vast, caps, validation)</td>
+<td>—</td>
+<td>—</td>
+<td>compute.md identity/placement detail</td>
+</tr>
+</tbody>
+</table>
+<p>Net: ~25 documents read in full or near full, ~30 by section, ~700 files covered by script (prep, roadmap, ledger, conformance), ~1,500 files not opened (lab-state records, evidence artifacts, superpowers bodies, model/start/transformerless restatements). Stage-3 reconcilers should open next: <code>archive/handoff/cloud-20260928/sandbox/reports/{quant,math,physics,statetrack,audit}.md</code> (the primary numbers behind MECH-20…23), <code>docs/model/native-space-state-contract.md</code>, <code>docs/start/glossary.md</code>, and <code>archive/lab-state-20261009/records/handoffs/</code>.</p>
+<h3 id="stage1uor-r4-labs.md">stage1/uor-r4-labs.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<p>Docs-index slice: 1,215 doc files (<code>docs/labs</code> + <code>archive/labs</code>). Every lab unit (604) and every <code>.md</code> (817) passed through the inventory script (title/question/result/verdict/metrics extracted). Reading depth by class:</p>
+<table>
+<colgroup>
+<col style="width: 13%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 18%" />
+<col style="width: 13%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Class</th>
+<th style="text-align: right;">Units</th>
+<th style="text-align: right;">Read fully</th>
+<th style="text-align: right;">Skimmed (README head + result/verdict lines)</th>
+<th style="text-align: right;">Sampled / scripted only</th>
+<th>Reason</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>docs/labs: one-model-end-to-end top-level reports (34 md)</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">BLOCKERS, ARM-D, ARM-E, LEVERS, TERNARY-CORE-PLAN, PROBE-scaling, HANDOFF-BACKEND (7)</td>
+<td style="text-align: right;">ZETA-RING §1-3, GO-FORWARD §1/§4 (2)</td>
+<td style="text-align: right;">25 other md by title + script extraction; 150+ json/evidence files not opened</td>
+<td>time; result-bearing files prioritised</td>
+</tr>
+<tr class="even">
+<td>docs/labs: M1 chain + r-* research items (~45)</td>
+<td style="text-align: right;">45</td>
+<td style="text-align: right;">r-prime-zeta §5, m1-close verdict block, hopf-moe PARITY-SPEC</td>
+<td style="text-align: right;">~40 by headline/verdict lines</td>
+<td style="text-align: right;">instrument code not read</td>
+<td>pre-registration boilerplate repetitive</td>
+</tr>
+<tr class="odd">
+<td>docs/labs: attention/K16/A8/admission custody, consumer verifiers, configs, runbooks (~45)</td>
+<td style="text-align: right;">45</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">README verdict lines for ~12</td>
+<td style="text-align: right;">rest by title</td>
+<td>custody/process records</td>
+</tr>
+<tr class="even">
+<td>docs/labs: cpu-training-pilot (30 folders, 1,000+ files)</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">README first lines for 10</td>
+<td style="text-align: right;">evidence JSON/ledgers not opened; 17 folders hold only resource-ledger.json</td>
+<td>near-identical evidence</td>
+</tr>
+<tr class="odd">
+<td>docs/labs: question-causal-state (373 files, 53 md)</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">4 READMEs</td>
+<td style="text-align: right;">49 md by title</td>
+<td>scripted serving patches</td>
+</tr>
+<tr class="even">
+<td>docs/labs: docs-sync/front-door/wording/spiralcore-wire/object-store/pod/hygiene one-pagers (~70)</td>
+<td style="text-align: right;">70</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">title only</td>
+<td>documentation maintenance, no measurements</td>
+</tr>
+<tr class="odd">
+<td>docs/labs: course-correction (9 md)</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">README</td>
+<td style="text-align: right;">mechanism-census timeline + sections C/D</td>
+<td style="text-align: right;">other 4 audits by title</td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>docs/labs: top-level protocol/process md (14)</td>
+<td style="text-align: right;">14</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">README.md head</td>
+<td style="text-align: right;">titles</td>
+<td>process</td>
+</tr>
+<tr class="odd">
+<td>archive/labs: model/mechanism experiments (144)</td>
+<td style="text-align: right;">144</td>
+<td style="text-align: right;">d20-run-report (verdict sections), e8-orbit-memory, icosian-pair, icosian-mantissa, activation-snap result sections, one-model-end-to-end-out-of-charter README</td>
+<td style="text-align: right;">~40 by Result/Decision lines (quaternion, icosian-qat, starling-<em>, read-binding-</em>, ptr-addr, softmax-free, vsa-*, spiralcore reviews, context-curve, tokens-per-second, d11-serving, chat-served-gap, lab-pivot, softsort)</td>
+<td style="text-align: right;">~100 by title (titles state results)</td>
+<td>titles in this tree are result sentences</td>
+</tr>
+<tr class="even">
+<td>archive/labs: K16/attention/admission/counterfactual custody (54)</td>
+<td style="text-align: right;">54</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">title only</td>
+<td>custody; outcomes summarised in docs/labs records</td>
+</tr>
+<tr class="odd">
+<td>archive/labs: harness/tooling/object-store/D30 port (176)</td>
+<td style="text-align: right;">176</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">title only</td>
+<td>infrastructure; no model measurements</td>
+</tr>
+</tbody>
+</table>
+<p>Scripted outputs (for Stage 2/3 reuse): <code>/home/user/scripts/uor-r4-labs/out/labs.tsv</code> (604 units, with folder date, verdict-word counts and metric snippets) and <code>md-files.tsv</code> (817 md).</p>
+<h3 id="stage1uor-r4-loop.md">stage1/uor-r4-loop.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<p><code>docs-index.tsv</code> slice: 7,111 files under <code>UOR-Foundation/uor-r4 docs/loop/</code>. A further 16,769 non-doc files (json, sh, jq, rs, lock, sha256, log) are outside the index.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+<col style="width: 14%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Folder / kind</th>
+<th>Count</th>
+<th>Read fully</th>
+<th>Large part</th>
+<th>Lead and verdict by script</th>
+<th>Parsed only</th>
+<th>Not read</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>README.md</code>, <code>PUBLISH-2026-12-01.md</code>, <code>templates/</code></td>
+<td>5</td>
+<td>3 (PUBLISH, REPORT template, ORDER sample)</td>
+<td>README about 60%</td>
+<td></td>
+<td></td>
+<td>PICKUP, ORDER templates</td>
+</tr>
+<tr class="even">
+<td><code>tasks/*/*/REPORT.md</code></td>
+<td>1,670</td>
+<td>about 6 (antigravity-63; claude-384 about 70%; claude-534, 468, 490, codex-home21 leads in depth)</td>
+<td>about 15</td>
+<td>about 75 (reading list, 700-char leads)</td>
+<td>all 1,670 (H1, refs, lead, did-not-work)</td>
+<td>the body text of about 1,575</td>
+</tr>
+<tr class="odd">
+<td><code>tasks/*/*/ORDER.md</code></td>
+<td>1,662</td>
+<td>1 (antigravity-63)</td>
+<td></td>
+<td></td>
+<td>all (H1, goal, probe class)</td>
+<td>the body text</td>
+</tr>
+<tr class="even">
+<td>ASSESSMENT / DECISION / other md (FIT, SHEET, RESTORE, REPLAY, PRE-RUN, …)</td>
+<td>about 2,385</td>
+<td>0</td>
+<td>2 (claude-326, claude-201 assessments, heads)</td>
+<td></td>
+<td>counted by name</td>
+<td>the rest. Sheets and FITs are the harness agent's subject</td>
+</tr>
+<tr class="odd">
+<td>txt (logs, evidence)</td>
+<td>1,232</td>
+<td>0</td>
+<td></td>
+<td></td>
+<td></td>
+<td>all. Logs; the numbers are taken from the REPORTs that cite them</td>
+</tr>
+<tr class="even">
+<td>result-json</td>
+<td>166</td>
+<td>0</td>
+<td></td>
+<td></td>
+<td></td>
+<td>all (same reason)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Heuristic check.</strong> In a random sample of 10 from each class, the <code>negative</code> label fitted about 7/10 and <code>positive</code> about 3–4/10. <code>positive</code> often fires on instrument passes or verdict words in negative reports. Use the TSV's outcome column to find candidates, then read the REPORT.</p>
+<p><strong>Not done.</strong> I did not verify any number by re-running, and did not open the evidence files. I did not read the 13 SpiralCore <code>docs/loop</code> records (indexed under R4-Laboratories/SpiralCore) or <code>docs/harness</code>.</p>
+<h3 id="stage2s2-aug-sep-cowork.md">stage2/s2-aug-sep-cowork.md</h3>
+<p><em>Section: Coverage</em></p>
+<ul>
+<li>Read fully: session_01YL491ouDiGHTMk1Z6LmRK1 (single page). Not achieved: 3–4 August tasks read fully — only the newest page of each was read (context budget).</li>
+<li>Partly (newest page, ~35–70 events, final report + Casey's messages on that page): the other 21 August tasks; 011b3GEB, 01PdcSiF, 018jzJYg.</li>
+<li>Not read: 01Rcdpt4tQ7mHXtnWjuJJM8S, 01HyHbCfcMkc4Xjnb1zUjnya (metadata from sessions.tsv only).</li>
+<li>No list_events failures; Cowork tasks were readable.</li>
+</ul>
+<h3 id="stage2s2-nov-dec.md">stage2/s2-nov-dec.md</h3>
+<p><em>Section: Coverage</em></p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>session</th>
+<th>pages read</th>
+<th>method</th>
+<th>status</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>session_014aP9Y949katcsLjewz4pUQ (RH review)</td>
+<td>1/1</td>
+<td>full</td>
+<td>FULL</td>
+</tr>
+<tr class="even">
+<td>session_014aP9Y7ax7X4mA681MCxSA9 (M2 TRAIN)</td>
+<td>3 newest</td>
+<td>+ relay summary + PR #4136 commit body</td>
+<td>PARTIAL</td>
+</tr>
+<tr class="odd">
+<td>session_014aP9Y8746n94no1g8RUaGA (Fix main)</td>
+<td>3/3</td>
+<td>full</td>
+<td>FULL</td>
+</tr>
+<tr class="even">
+<td>session_014aP9Y7BtXzvGr2gN4KoY7a (V2(b) 27 Nov)</td>
+<td>2/2</td>
+<td>full (incl. copied compaction summary)</td>
+<td>FULL</td>
+</tr>
+<tr class="odd">
+<td>session_014aP9Y7XQ3DitL62j72bhtp (xray)</td>
+<td>5 newest</td>
+<td>+ 2 compaction summaries (all user msgs)</td>
+<td>PARTIAL, summary-complete</td>
+</tr>
+<tr class="even">
+<td>session_014aP9Y8uZa1nWShHEefxzxZ (xray fork)</td>
+<td>4 newest</td>
+<td>+ compaction summary (all user msgs)</td>
+<td>PARTIAL, summary-complete</td>
+</tr>
+<tr class="odd">
+<td>session_014aP9Y8gAAwVcFebM8ZbQ4p (xray cloud)</td>
+<td>2/2</td>
+<td>full</td>
+<td>FULL</td>
+</tr>
+<tr class="even">
+<td>session_014aP9Y6MuGetVuzE1RYXKip (M2 reader)</td>
+<td>2 newest</td>
+<td>+ compaction summary (all user msgs)</td>
+<td>PARTIAL, summary-complete</td>
+</tr>
+<tr class="odd">
+<td>session_014aP9Y6UsDKhYz5sS8HmYcf (Run Butterfly V4)</td>
+<td>1 newest</td>
+<td>+ compaction summary</td>
+<td>PARTIAL, summary-complete</td>
+</tr>
+<tr class="even">
+<td>session_014aP9Y6p77AbeobExKx3jCE (D92/Gate 0)</td>
+<td>3 newest</td>
+<td>+ one segment summary; arc from git REPORTs</td>
+<td>PARTIAL</td>
+</tr>
+<tr class="odd">
+<td>session_014aP9Y6M5evq9C7tkRc7wn1 (Butterfly browser)</td>
+<td>4 (first 26 min unread)</td>
+<td>—</td>
+<td>PARTIAL</td>
+</tr>
+<tr class="even">
+<td>session_014aP9YAosKnH6GsSoHw1MDj early part</td>
+<td>3 (15:33–16:14Z)</td>
+<td>+ compaction summary + PARITY-SPEC.md</td>
+<td>PARTIAL, summary-complete</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>Failures: none of the list_events calls failed; long sessions (5–20 h, ≈5–20 min per 100-event page) were not paged to their start for budget reasons; compaction summaries and merged-commit evidence used instead. Raw pages: /home/user/scripts/stage2/s2-nov-dec/<session_id>/.</li>
+</ul>
+<h3 id="stage2s2-oct-nov.md">stage2/s2-oct-nov.md</h3>
+<p><em>Section: Coverage</em></p>
+<ul>
+<li>Read (newest transcript page incl. final report or compaction summary): 20 sessions — Loopkit (2 pages), handoff (2 pages, thin), end-to-end gaps, docs audit, 93 pages, docs site, V2(a), V2(b), W2, bench feed, pipeline map, 10x fix, scorer timer, red panel, reorg 1, reorg 2, retire Python, hygiene, Q8.</li>
+<li>Reconstructed from repo records only (transcript not read, context budget): V3, D41 pilot, DeepSeek corpus, throughput probe; most of the handoff session (units claude-345-374).</li>
+<li>Skipped per brief: Free local disk (title only), two storage-cleanup sessions (noted).</li>
+<li>Failed/limits: no call errors; the limit was size. Pages hold ~100 events (2-5 minutes of activity) with very sparse human text, <code>result</code> events carry empty text, and traversal is sequential, so multi-day sessions (Loopkit 24 Oct-10 Nov; handoff 10-14 Nov; reorganization 19-24 Oct) could not be read from the start. Their initial prompts and mid-session Casey messages were not seen except as quoted in PLAN.md/DECISIONS.md and compaction summaries.</li>
+</ul>
+<h3 id="stage2s2-origin.md">stage2/s2-origin.md</h3>
+<p><em>Section: 8. Coverage</em></p>
+<ul>
+<li>Drive chat archive: 452 titles catalogued (incomplete, see §3); 30 chats read by user-turn extraction plus keyword grep; ~1 per month sampled for 2024–2025 where research chats exist (none relevant found Jan, Apr–Jun, Oct 2025 beyond titles); dense reading for Jan–Apr 2026. Not read: 2026-04-07 sigma-family-bottleneck-analysis (3.4 MB), 2026-02-12 prime-numbers-and-geometry (1.8 MB), most of the ~90 Feb 2026 ψ-programme chats (Stage 1 prime-analysis covers their repo records), 2024 Apr–Jul large chats beyond the samples.</li>
+<li>Drive documents: 8 read in part (§3); deck PDFs/videos and the 27 Jun Formalization Manual by title only.</li>
+<li>claude.ai chats: excerpts via search_sessions for "Understanding NANDA", "Gemini export takeout packages", "JEPA and matrix multiplication", "Anthropic fellowship application", "Is 2.06 a mathematical constant?"; the 22 Feb 2026 "Riemann zeta zeros and prime number structure in higher dimensions" chat returned no excerpt (<strong>failed</strong>). The three uor-r4 project chats are already summarised in stage1/knowledge-bases.md §A.12 and were not re-read.</li>
+<li>Git: first/last commits and keyword first-mentions for 8 repos; Casey's first commits in 6 UOR-Foundation repos (none found under his name).</li>
+<li>Failures: Drive parentId listing pages broken (same page returned); fullText search for "UOR"/"Flom" in the archive returned only false positives (verified locally); blobless clones prevent <code>git grep</code> on old blobs in AI-Research/Prime-Analysis.</li>
+</ul>
+<h3 id="stage2s2-sep-oct.md">stage2/s2-sep-oct.md</h3>
+<p><em>Section: Coverage</em></p>
+<ul>
+<li>Read fully: 1 (session_01PsbnQ).</li>
+<li>Read partly: 1 (session_01SRHX — newest user/tool page, 8–9 Oct).</li>
+<li>Metadata + repo records only: 10 (019PH, 01KgNd, 01Rqap, 013aLw, 01DYuN, 01BBJ, 01W9kR, 01Fsrt, 013YBEj, 019K59).</li>
+<li>Not read: 4 (01Lo4DH, 014YDY8, 013xN1, 019XkA [personal, skipped by instruction]).</li>
+<li>Why: transcripts arrive inline, ~15k tokens per 100 events; the central sessions hold 0.68–0.94 M tokens of context each; result events carry no text. Owner words were recovered from the 15 Oct GitHub mirror and the decision record instead. Session↔︎decision attribution is by timestamp and "relayed from Claude's session" wording (INFERRED).</li>
+<li>Failures: none of the list_events calls failed; coverage was limited by size.</li>
+</ul>
+<h3 id="stage2timeline.md">stage2/timeline.md</h3>
+<p><em>Section: 7. Coverage and open questions</em></p>
+<p><strong>Coverage.</strong> Read fully: the five Stage 2 period summaries; the decision/pivot sections of all 14 Stage 1 files named in the brief; uor-r4-labs §2 and keyword-sampled §10 (360 rows; K16, icosian, starling, M1, BLOCKERS rows read); uor-r4-loop statistics and §5; r4 §4a/§5. Per-session notes in <code>stage2/sessions/</code> were used through the period summaries that cite them, not re-read individually. <code>uor-r4-loop-tasks.tsv</code> (847 KB) was used through the loop statistics computed in stage1/uor-r4-loop.md, not re-scripted. Git: all 38 bare clones scanned with <code>git log --all</code> (author dates; open-telemetry excluded as metadata-only). No tool failures.</p>
+<p><strong>Limits.</strong> Events Jan–May 2026 rest on one agent's sampling of the ChatGPT archive (catalogue incomplete); June–mid-July 2026 is thin (no sessions; uor-r4 nearly idle by commits); September sessions were read partially by Stage 2. Owner words after 9 Oct are often recovered from decision records because agents post as the shared <code>Casey-allard</code> login.</p>
+<p><strong>Open questions for Casey.</strong> 1. Was the 18 Jul "charter v0" a written document (where?), or is it the claude.ai project's summary of intentions? It decides whether no-softmax dates from July or from D23. 2. Do you see 12 Oct → 7 Dec as a cost decision that overshot or as a purity decision that was later rationalised? The thesis currently presents both purposes (§3 Reading). 3. What happened in uor-r4 between 17 Jun and 13 Jul (no commits)? Was work on Drive / NotebookLM decks, or elsewhere? 4. Should the thesis treat the M1 close as 26 Oct (lab) or 30 Oct (D83)? 5. Is Hopf-MoE (8 Dec) still a candidate line after the Studio brief that stopped it the same evening, or is it superseded by the R4 native line? 6. Which model line do you consider the "R4 studio weights we go with": R4 native v17/v19, the Gemma-4 QAT upload, or none yet?</p>
+<h3 id="stage3ledger-ecosystem.md">stage3/ledger-ecosystem.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<ul>
+<li>Stage 1 entries enumerated: 533; assigned to this theme: 112 (§2). Read in full: uor-core (all 22 entries, sections 1–8), infra (all 38), prism-lexlean entries 11–17 and 23–28 plus the narrative (others by heading and summary), spiralcore entries 13–27 plus narrative, hologram-research entries 04, 06–08, 17–21; single entries from uor-r4-code (21, 23, 30, 31), r4 (23), lexlean-r4 (05, 33, 34), uor-r4-gapfill (04), early-routing (21 + narrative), prime-analysis (31), r4labs-fork (25). Skimmed by heading: prism-lexlean 01–10, 18–22; hologram-research 01–03, 05, 09–16, 22–26.</li>
+<li>Stage 2: s2-origin, s2-sep-oct, s2-oct-nov, s2-nov-dec, s2-aug-sep-cowork grepped for ecosystem events (dates in §3.2). Session notes not read individually.</li>
+<li>Survey notes: 00-plan, 01, 02, 03, 04, 05 grepped for API, licence and ecosystem leads.</li>
+<li>Checkouts: rechecks in §5 (22). Reference census over R4, uor-r4 and lexlean-r4 by <code>depmatrix.sh</code> (all tracked files). LICENSE files and manifest licence fields read for all 38 checkouts.</li>
+<li>Not done: building or running any project code; GitHub API (UTQC, TF1 search beyond checkouts); per-file reading of the 8,608 SpiralCore network docs (relied on the spiralcore group's census).</li>
+</ul>
+<h3 id="stage3ledger-geometry.md">stage3/ledger-geometry.md</h3>
+<p><em>Section: Coverage</em></p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Source set</th>
+<th>Items</th>
+<th>Read fully</th>
+<th>Skimmed</th>
+<th>Not read</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Stage 1 MECH entries with ≥3 theme keywords</td>
+<td>126</td>
+<td>95 (selected, full text)</td>
+<td>31 (headings + keyword lines; outside theme on reading: harness, tokenizer, roadmap, MUDBench, Atlas-unrelated)</td>
+<td>0</td>
+</tr>
+<tr class="even">
+<td>Stage 1 other theme references (search for S²×S¹, Hopf, icosian, TurboQuant, HQMQ, QAT)</td>
+<td>all 18 files grepped</td>
+<td>hits read</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr class="odd">
+<td>Stage 2 period summaries</td>
+<td>5</td>
+<td>s2-origin, s2-oct-nov, s2-nov-dec theme rows</td>
+<td>s2-sep-oct, s2-aug-sep</td>
+<td>session files (81) not read individually; relied on period summaries</td>
+</tr>
+<tr class="even">
+<td>Survey notes</td>
+<td>01, 05 relevant sections</td>
+<td>read</td>
+<td>02, 06</td>
+<td>03, 04</td>
+</tr>
+<tr class="odd">
+<td>Checkouts</td>
+<td>R4, UOR-Foundation/uor-r4, uor-matmul</td>
+<td>cited files opened (≈20 files)</td>
+<td>—</td>
+<td>hologram-compute, AIR, prime-router code (relied on Stage 1 VERIFIED-CODE)</td>
+</tr>
+<tr class="even">
+<td>External</td>
+<td>HQMQ paper</td>
+<td>read (AI report)</td>
+<td>—</td>
+<td>TurboQuant, PolarQuant, QuIP#, Parzanchevski–Sarnak (cited by sources; not opened)</td>
+</tr>
+</tbody>
+</table>
+<p>Not re-verified (left at Stage 1 class): AMR footprint law, INC-0171 code-level gate bug (AIR checkout not opened by me), Hopf-MoE parity gates, D97 server speeds, Gemma QAT logs, golden-gate counts, review sandbox numbers other than those recomputed.</p>
+<h3 id="stage3ledger-models.md">stage3/ledger-models.md</h3>
+<p><em>Section: Coverage</em></p>
+<table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Source set</th>
+<th>Treatment</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Stage 1 r4.md</td>
+<td>read fully (§1–5 and all entries)</td>
+</tr>
+<tr class="even">
+<td>Stage 1 uor-r4-code, -archive, -labs, -loop, -core-docs</td>
+<td>all model-line entries read (code 03/04/07/10/11/12/24/29/34; archive 04/05/15/19–25; labs 01/06–08/10/11/20/29/30; loop 07/12/16/20/21/23/25; core 01/04/05/06/30/32–34); other entries by heading only (mechanisms owned by other themes)</td>
+</tr>
+<tr class="odd">
+<td>Stage 1 lexlean-r4</td>
+<td>entries 19, 20, 25–27, 29, 30 read; rest by heading</td>
+</tr>
+<tr class="even">
+<td>Stage 1 early-routing, knowledge-bases, prime-analysis, hologram-research, r4labs-fork, uor-r4-gapfill</td>
+<td>model-relevant entries read (er 11/12/17/19/22; kb 07/09; pa 03/14/16/30; hr 09–11; r4l 17/22/24; gf 10/11/27); rest by heading</td>
+</tr>
+<tr class="odd">
+<td>Stage 1 spiralcore, infra, uor-core, prism-lexlean, early-routing-gapfill</td>
+<td>headings only (no model lines; mechanisms feed L-13/L-14 via other themes)</td>
+</tr>
+<tr class="even">
+<td>Stage 2</td>
+<td>s2-nov-dec grepped for Qwen/speed rows; other period files and session notes not read (covered via Stage 1)</td>
+</tr>
+<tr class="odd">
+<td>Checkouts</td>
+<td>21 re-checks across R4, UOR-Foundation/uor-r4, lexlean-r4, uor-r4-wasm-chat, AI-Research</td>
+</tr>
+<tr class="even">
+<td>Not re-checked</td>
+<td>DOC-CLAIM numbers in uor-r4 archive (T9, D8, geometric stack, icosian), Gemma probe counts, R4 serving tok/s (session logs), Hologram engine speed</td>
+</tr>
+</tbody>
+</table>
+<h3 id="stage3ledger-process.md">stage3/ledger-process.md</h3>
+<p><em>Section: Coverage</em></p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Item</th>
+<th>Count</th>
+<th>Read fully</th>
+<th>Skimmed</th>
+<th>Not read</th>
+<th>Notes</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Stage 1 MECH entries in theme (crosswalk)</td>
+<td>≈70</td>
+<td>≈70 (extracted by script, <code>/home/user/scripts/stage3-process/batch1-5.md</code>)</td>
+<td>—</td>
+<td>—</td>
+<td>process entries from all 18 Stage 1 files enumerated by <code>grep '^### MECH'</code> and title</td>
+</tr>
+<tr class="even">
+<td>Stage 1 entries outside theme cited as evidence</td>
+<td>≈25</td>
+<td>sampled for numbers</td>
+<td>—</td>
+<td>—</td>
+<td>model/read entries owned by ledger-models / ledger-read</td>
+</tr>
+<tr class="odd">
+<td>Stage 2 period summaries</td>
+<td>5</td>
+<td>5</td>
+<td>—</td>
+<td>—</td>
+<td>s2-origin read to §8; others full</td>
+</tr>
+<tr class="even">
+<td>Stage 2 session notes</td>
+<td>81</td>
+<td>0</td>
+<td>—</td>
+<td>81</td>
+<td>period summaries used instead (context budget)</td>
+</tr>
+<tr class="odd">
+<td>uor-r4 DECISIONS.md (index) and archive D21/D22/D23/D28/D37</td>
+<td>1 + 5</td>
+<td>index rows D43–D97; 5 archive entries</td>
+<td>D0–D42 summaries</td>
+<td>other archive long-form entries</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>CHARTER.md</td>
+<td>1</td>
+<td>1</td>
+<td>—</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td>Checkout files opened for re-checks</td>
+<td>26 claims</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td>see Re-check log</td>
+</tr>
+<tr class="even">
+<td><code>docs/loop/tasks</code> REPORTs</td>
+<td>1,688 runs</td>
+<td>9 (claude-400, 457, 458, 459, 462, 469, 473, 476, 478, 484 headers)</td>
+<td>—</td>
+<td>rest</td>
+<td>counts by script</td>
+</tr>
+<tr class="odd">
+<td><code>docs/harness/prep</code> sheets</td>
+<td>313</td>
+<td>0</td>
+<td>verdict lines by script</td>
+<td>—</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>Lessons L-001…L-025</td>
+<td>25</td>
+<td>0</td>
+<td>guard lines by script</td>
+<td>—</td>
+<td>Stage 1 summaries used</td>
+</tr>
+<tr class="odd">
+<td>AIR DECISIONS.md / increments</td>
+<td>4,344 lines / 172</td>
+<td>INC-0169…0173 region; INC-0171 file</td>
+<td>—</td>
+<td>rest</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<h3 id="stage3ledger-read.md">stage3/ledger-read.md</h3>
+<p><em>Section: 9. Coverage</em></p>
+<ul>
+<li>Stage 1: all 20 files scanned by script (533 MECH headers; 149 keyword hits). Read in full: ~75 entries listed in §2, plus KB §A.5–A.11 and uor-r4-loop §§2,6. Hits judged out of theme (κ addressing of artifacts, MoE routing, FBS spec text, process): not merged.</li>
+<li>Stage 2: s2-oct-nov.md (V0–V2 summary), sessions 014aP9Y7y (V-roadmap), 014aP9Y7ax, 014aP9YAos (Tsallis kernel) — read the relevant lines only; other period files not read for this theme.</li>
+<li>Checkouts opened: R4 model.rs (1000–1110, 1730–1800), lib.rs (494–506); uor-r4 butterfly_kvread.rs (160–200), hopf-train model.rs (50–62), READ-MATH.md (§§0–3, 5 in full), TRUNK-SPEC.md, ARCHITECTURE-GAP-ANALYSIS.md:46, exact-memory.md (grep), 13 loop REPORTs (326, 386, 466, 469–484, 488), d20-run-report.md, #1014 raw JSON. Not opened: doc 12/12b originals (relied on KB summary), labs <code>A/starling-*</code>, <code>A/read-binding*</code>, R4L NCQ REPORTs, lexlean-r4 Lean sources.</li>
+</ul>
+<h3 id="stage3ledger-routing.md">stage3/ledger-routing.md</h3>
+<p><em>Section: 10. Coverage</em></p>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Input</th>
+<th>Items</th>
+<th>Read fully</th>
+<th>Skimmed</th>
+<th>Not read</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Stage 1 entries in theme (crosswalk)</td>
+<td>132</td>
+<td>132 (extracted by <code>extract.py</code> and read in full)</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr class="even">
+<td>Stage 1 entries judged out of theme</td>
+<td>~14 near-theme</td>
+<td>headers and bodies scanned</td>
+<td>—</td>
+<td>the other ~410 entries by header only (<code>grep '^### MECH'</code>)</td>
+</tr>
+<tr class="odd">
+<td>Stage 1 narrative / results / pivots sections</td>
+<td>17 files</td>
+<td>—</td>
+<td>grep for routing terms</td>
+<td>full narratives not re-read (entries carry the content)</td>
+</tr>
+<tr class="even">
+<td>Stage 2</td>
+<td>s2-origin, s2-oct-nov, s2-nov-dec, s2-aug-sep (grep), 1 session note</td>
+<td>s2-origin §5–6</td>
+<td>other periods by grep</td>
+<td>80 session notes (only 3 matched routing terms)</td>
+</tr>
+<tr class="odd">
+<td>Survey notes</td>
+<td>00, 01, 06</td>
+<td>—</td>
+<td>grep</td>
+<td>02–05 except grep hits</td>
+</tr>
+<tr class="even">
+<td>Checkouts</td>
+<td>AI-Research, prime-router, Prime-Analysis (wasm router), UOR-Foundation/uor-r4, Casey-allard/R4</td>
+<td>the cited files at the cited lines (§5)</td>
+<td>—</td>
+<td>lexlean-r4, R4L, SpiralCore, Hologram, uor-addr, uor-matmul code not re-opened (their claims rest on Stage 1)</td>
+</tr>
+<tr class="odd">
+<td>User memory</td>
+<td><code>r4-prime-router</code> note</td>
+<td>read (framing only)</td>
+<td>—</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>Limits: R4L (R4-Laboratories/uor-r4) ring-routing numbers, the sandbox exp2 and cloud-review numbers, and INC-0144/0147 are DOC-CLAIM here; I did not re-open those files. The window-routing replication is my reimplementation, not a run of prime-router.</p>
+<h3 id="stage3questions.md">stage3/questions.md</h3>
+<p><em>Section: Coverage check</em></p>
+<p>Every question in the inputs is assigned to one of Q1–Q34 above (226 → 34). Largest merges: Q4 (9 sources on the untrained geometry), Q1 (8 on "prime router"), Q30 (24 missing-source requests), Q32 (22 unmeasured numbers). The four questions asked independently by the most groups — what "prime router" means, whether <code>w_rotor</code> should learn, the kept-fibre test, and D95/D96 — are Q1, Q4, Q6 and Q19.</p>
+<h2 id="stage-files-for-anyone-continuing-the-work">Stage files, for anyone continuing the work</h2>
+<p>All under <code>/mnt/project-files/r4-program/</code>. Read <code>PIPELINE.md</code> first (layout and the mechanism-entry schema).</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>path</th>
+<th>lines</th>
+<th>what it holds</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>00-index.md</code></td>
+<td>19</td>
+<td>survey index (12 Dec)</td>
+</tr>
+<tr class="even">
+<td><code>00-plan.md</code></td>
+<td>162</td>
+<td>audit plan (12 Dec)</td>
+</tr>
+<tr class="odd">
+<td><code>01-uor-r4.md</code></td>
+<td>779</td>
+<td>survey-level note (12 Dec; leads only)</td>
+</tr>
+<tr class="even">
+<td><code>02-r4-lexlean-studio.md</code></td>
+<td>267</td>
+<td>survey-level note (12 Dec; leads only)</td>
+</tr>
+<tr class="odd">
+<td><code>03-uor-frameworks.md</code></td>
+<td>187</td>
+<td>survey-level note (12 Dec; leads only)</td>
+</tr>
+<tr class="even">
+<td><code>04-infra.md</code></td>
+<td>183</td>
+<td>survey-level note (12 Dec; leads only)</td>
+</tr>
+<tr class="odd">
+<td><code>05-spiralcore-networking.md</code></td>
+<td>343</td>
+<td>survey-level note (12 Dec; leads only)</td>
+</tr>
+<tr class="even">
+<td><code>06-history-and-research.md</code></td>
+<td>239</td>
+<td>survey-level note (12 Dec; leads only)</td>
+</tr>
+<tr class="odd">
+<td><code>PIPELINE.md</code></td>
+<td>37</td>
+<td>stage layout and the mechanism entry schema</td>
+</tr>
+<tr class="even">
+<td><code>stage0/docs-index.tsv</code></td>
+<td>37235</td>
+<td>every documentation file (coverage checklist)</td>
+</tr>
+<tr class="odd">
+<td><code>stage0/references.md</code></td>
+<td>481</td>
+<td>external references, summarised</td>
+</tr>
+<tr class="even">
+<td><code>stage0/references.tsv</code></td>
+<td>5180</td>
+<td>external references</td>
+</tr>
+<tr class="odd">
+<td><code>stage0/repos.md</code></td>
+<td>1078</td>
+<td>repository manifest and per-repo blocks</td>
+</tr>
+<tr class="even">
+<td><code>stage0/repos.tsv</code></td>
+<td>40</td>
+<td>per-repo metadata</td>
+</tr>
+<tr class="odd">
+<td><code>stage0/sessions.tsv</code></td>
+<td>88</td>
+<td>agent sessions list</td>
+</tr>
+<tr class="even">
+<td><code>stage0/sources.md</code></td>
+<td>289</td>
+<td>non-repo sources manifest</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/BRIEF.md</code></td>
+<td>29</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="even">
+<td><code>stage1/early-routing-gapfill.md</code></td>
+<td>539</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/early-routing.md</code></td>
+<td>905</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="even">
+<td><code>stage1/hologram-research.md</code></td>
+<td>415</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/infra.md</code></td>
+<td>562</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="even">
+<td><code>stage1/knowledge-bases.md</code></td>
+<td>335</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/lexlean-r4.md</code></td>
+<td>527</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="even">
+<td><code>stage1/prime-analysis.md</code></td>
+<td>488</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/prism-lexlean.md</code></td>
+<td>421</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="even">
+<td><code>stage1/r4.md</code></td>
+<td>277</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/r4labs-fork.md</code></td>
+<td>327</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="even">
+<td><code>stage1/spiralcore.md</code></td>
+<td>523</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/uor-core.md</code></td>
+<td>377</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="even">
+<td><code>stage1/uor-r4-archive.md</code></td>
+<td>370</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/uor-r4-code.md</code></td>
+<td>398</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="even">
+<td><code>stage1/uor-r4-core-docs.md</code></td>
+<td>462</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/uor-r4-gapfill.md</code></td>
+<td>585</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="even">
+<td><code>stage1/uor-r4-labs.md</code></td>
+<td>744</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage1/uor-r4-loop-tasks.tsv</code></td>
+<td>1689</td>
+<td></td>
+</tr>
+<tr class="even">
+<td><code>stage1/uor-r4-loop.md</code></td>
+<td>561</td>
+<td>Stage 1 deep read of one slice (mechanism entries, results, coverage)</td>
+</tr>
+<tr class="odd">
+<td><code>stage2/BRIEF.md</code></td>
+<td>21</td>
+<td>brief given to that stage's agents</td>
+</tr>
+<tr class="even">
+<td><code>stage2/activity.csv</code></td>
+<td>334</td>
+<td>commits per ISO week per repo</td>
+</tr>
+<tr class="odd">
+<td><code>stage2/s2-aug-sep-cowork.md</code></td>
+<td>62</td>
+<td>Stage 2 period summary</td>
+</tr>
+<tr class="even">
+<td><code>stage2/s2-nov-dec.md</code></td>
+<td>73</td>
+<td>Stage 2 period summary</td>
+</tr>
+<tr class="odd">
+<td><code>stage2/s2-oct-nov.md</code></td>
+<td>68</td>
+<td>Stage 2 period summary</td>
+</tr>
+<tr class="even">
+<td><code>stage2/s2-origin.md</code></td>
+<td>144</td>
+<td>Stage 2 period summary</td>
+</tr>
+<tr class="odd">
+<td><code>stage2/s2-sep-oct.md</code></td>
+<td>61</td>
+<td>Stage 2 period summary</td>
+</tr>
+<tr class="even">
+<td><code>stage2/timeline.csv</code></td>
+<td>146</td>
+<td>timeline events, one row each</td>
+</tr>
+<tr class="odd">
+<td><code>stage2/timeline.md</code></td>
+<td>375</td>
+<td>master timeline (145 events)</td>
+</tr>
+<tr class="even">
+<td><code>stage3/BRIEF.md</code></td>
+<td>17</td>
+<td>brief given to that stage's agents</td>
+</tr>
+<tr class="odd">
+<td><code>stage3/contradictions.md</code></td>
+<td>149</td>
+<td>contradictions register (96)</td>
+</tr>
+<tr class="even">
+<td><code>stage3/figures.md</code></td>
+<td>118</td>
+<td>figure register</td>
+</tr>
+<tr class="odd">
+<td><code>stage3/glossary.md</code></td>
+<td>369</td>
+<td>merged glossary</td>
+</tr>
+<tr class="even">
+<td><code>stage3/ledger-ecosystem.md</code></td>
+<td>698</td>
+<td>Stage 3 theme ledger (full canonical entries)</td>
+</tr>
+<tr class="odd">
+<td><code>stage3/ledger-geometry.md</code></td>
+<td>551</td>
+<td>Stage 3 theme ledger (full canonical entries)</td>
+</tr>
+<tr class="even">
+<td><code>stage3/ledger-models.md</code></td>
+<td>470</td>
+<td>Stage 3 theme ledger (full canonical entries)</td>
+</tr>
+<tr class="odd">
+<td><code>stage3/ledger-process.md</code></td>
+<td>719</td>
+<td>Stage 3 theme ledger (full canonical entries)</td>
+</tr>
+<tr class="even">
+<td><code>stage3/ledger-read.md</code></td>
+<td>368</td>
+<td>Stage 3 theme ledger (full canonical entries)</td>
+</tr>
+<tr class="odd">
+<td><code>stage3/ledger-routing.md</code></td>
+<td>576</td>
+<td>Stage 3 theme ledger (full canonical entries)</td>
+</tr>
+<tr class="even">
+<td><code>stage3/ledger.md</code></td>
+<td>280</td>
+<td>master mechanism index (192 → 166)</td>
+</tr>
+<tr class="odd">
+<td><code>stage3/questions.md</code></td>
+<td>131</td>
+<td>the 34 ranked questions</td>
+</tr>
+<tr class="even">
+<td><code>stage3/results.csv</code></td>
+<td>180</td>
+<td>reconciled results</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/BRIEF.md</code></td>
+<td>12</td>
+<td>brief given to that stage's agents</td>
+</tr>
+<tr class="even">
+<td><code>stage4/concepts/diagnosis.md</code></td>
+<td>327</td>
+<td>Stage 4 concept chapter draft</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/concepts/hopf-data-structure.md</code></td>
+<td>333</td>
+<td>Stage 4 concept chapter draft</td>
+</tr>
+<tr class="even">
+<td><code>stage4/concepts/prime-router.md</code></td>
+<td>284</td>
+<td>Stage 4 concept chapter draft</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/concepts/uor-ecosystem.md</code></td>
+<td>316</td>
+<td>Stage 4 concept chapter draft</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/diagnosis-fig1-failures.csv</code></td>
+<td>65</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/diagnosis-fig1-matrix.csv</code></td>
+<td>36</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/diagnosis-fig2-addresses.csv</code></td>
+<td>25</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/diagnosis-fig3-devblind.csv</code></td>
+<td>6</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/diagnosis-fig3-headline.csv</code></td>
+<td>6</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/diagnosis-fig4-events.csv</code></td>
+<td>9</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/diagnosis-fig4-rules.csv</code></td>
+<td>52</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/diagnosis-fig5-scoreboard.csv</code></td>
+<td>20</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/diagnosis-fig6-gaps.csv</code></td>
+<td>11</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/diagnosis-fig7-budget.csv</code></td>
+<td>3</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/diagnosis-fig7-c4.csv</code></td>
+<td>9</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/hopf-data-structure-fig1-fibres.csv</code></td>
+<td>4706</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/hopf-data-structure-fig2-gainshape-example.csv</code></td>
+<td>13</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/hopf-data-structure-fig3-2I-hopf-image.csv</code></td>
+<td>31</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/hopf-data-structure-fig3-classes.csv</code></td>
+<td>10</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/hopf-data-structure-fig4-icosian-ladder.csv</code></td>
+<td>13</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/hopf-data-structure-fig6-quantizers.csv</code></td>
+<td>8</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/hopf-data-structure-fig6b-filter-examples.csv</code></td>
+<td>5</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/hopf-data-structure-fig7-characters.csv</code></td>
+<td>10</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/hopf-data-structure-fig8-matrix.csv</code></td>
+<td>23</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/prime-router-fig1-timeline.csv</code></td>
+<td>30</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/prime-router-fig2-key-width.csv</code></td>
+<td>13</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/prime-router-fig4-inc0171.csv</code></td>
+<td>18</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/prime-router-fig5-occupancy.csv</code></td>
+<td>11</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/prime-router-fig6-results-vs-controls.csv</code></td>
+<td>20</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/uor-ecosystem-f1f2-depmatrix.csv</code></td>
+<td>29</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/uor-ecosystem-f3-request-flow.csv</code></td>
+<td>23</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/uor-ecosystem-f5-hash-schemes.csv</code></td>
+<td>8</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/uor-ecosystem-f7-timeline.csv</code></td>
+<td>26</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage4/data/uor-ecosystem-f7b-tropical.csv</code></td>
+<td>4</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="even">
+<td><code>stage4/data/uor-ecosystem-f8-e8.csv</code></td>
+<td>15</td>
+<td>figure data extracted by Stage 4</td>
+</tr>
+<tr class="odd">
+<td><code>stage5/FIGURE-STYLE.md</code></td>
+<td>34</td>
+<td>site and figure conventions</td>
+</tr>
+<tr class="even">
+<td><code>stage5/specs/models.md</code></td>
+<td>171</td>
+<td>Stage 5 figure specs</td>
+</tr>
+<tr class="odd">
+<td><code>stage5/specs/origins.md</code></td>
+<td>423</td>
+<td>Stage 5 figure specs</td>
+</tr>
+<tr class="even">
+<td><code>stage5/specs/process.md</code></td>
+<td>138</td>
+<td>Stage 5 figure specs</td>
+</tr>
+<tr class="odd">
+<td><code>stage5/specs/read.md</code></td>
+<td>111</td>
+<td>Stage 5 figure specs</td>
+</tr>
+<tr class="even">
+<td><code>stage2/sessions/</code></td>
+<td>81 files</td>
+<td>per-session notes</td>
+</tr>
+<tr class="odd">
+<td><code>stage5/site/</code></td>
+<td>—</td>
+<td>this thesis: <code>index.html</code>, chapters in <code>ch/</code>, figures in <code>figs/</code>, data in <code>data/</code></td>
+</tr>
+</tbody>
+</table>

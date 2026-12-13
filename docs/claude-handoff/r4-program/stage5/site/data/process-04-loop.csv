@@ -1,0 +1,10 @@
+step_order,step,what_happens,what_worked,leak_point,leak_number,source
+1,ORDER,"item scope globs, done-when, stop rules copied into a fresh headless session",scope and stop rules written before work,orders inherited item scope; no served-output check required,,L-PROCESS-12
+2,cancel probe,run first; classed instrument or mechanism,separates broken tool from failed mechanism (D31),probe classes skewed to tooling,36 instrument / 7 mechanism of 43,L-PROCESS-13
+3,SHEET + FIT,pre-registration sheet reviewed for TEST FITNESS before GPU,bars written before numbers,reviewer from author's lab rarely said NOT_FIT,FIT 293 / NOT_FIT 8 of 313,L-PROCESS-16
+4,work,code or run on pod / wick,,lines could absorb variants under D22,Gate 0 to 0n (10 variants),L-PROCESS-13
+5,gates,planted-fault gates must turn red on a declared break,gates proven failable,all gates guard tooling or records,12 of 12 process-only; 0 capability,L-PROCESS-19
+6,REPORT,negatives listed first,negatives recorded,results share of weekly records fell,78% to 11% (12-18 Oct),L-PROCESS-12
+7,review,fresh-context review (D46 cross-vendor; D66 same lab),caught trainer/server mismatch (claude-384),same-vendor review missed dense loops,claude-448 breach found post hoc by Codex,L-PROCESS-14; L-PROCESS-15
+8,queue,next unit or repair unit lab-(n+1),records stopped drifting (L-001),repair chains and review rounds,up to 7 rounds on one unit; 48 DeepSeek repair units,L-PROCESS-12
+9,verify on main + render,STATE/HANDOFF rendered from committed inputs,status pages consistent,status files passed what bars failed,milestones.json M2 512/512 vs blind 51/128,L-PROCESS-05; L-PROCESS-10

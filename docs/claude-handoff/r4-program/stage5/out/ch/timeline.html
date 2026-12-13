@@ -1,0 +1,2501 @@
+<h1 id="appendix-master-timeline-dec-2023-12-dec-2026">Appendix: master timeline (Dec 2023 → 12 Dec 2026)</h1>
+<p>The Stage 2 master timeline (<code>stage2/timeline.md</code>, 13 Dec 2026), unchanged except for anchors. Chapters cite its dated events as [timeline #NN] (§2) and its sections as [timeline §n]. The disagreements in §5 were merged into the <a href="#contradictions">contradictions register</a> (kind T and others); chapters cite them by register id.</p>
+<p>Status: complete (13 Dec 2026). Companion files: <code>stage2/timeline.csv</code> (145 dated events, one row each, same as §2), <code>stage2/activity.csv</code> (commits per ISO week per repo, 38 repos), generator scripts <code>/home/user/scripts/s2-timeline/{events.py,activity.py}</code>.</p>
+<p>Evidence classes: <strong>VL</strong> = VERIFIED-LOG (a dated primary record: commit, transcript timestamp, decision row, lab REPORT), <strong>DC</strong> = DOC-CLAIM (a document's own statement, or an undated/month-only claim), <strong>INF</strong> = inferred here. Dates are UTC where a time exists. Sources are cited as the Stage 1 / Stage 2 file that holds the primary pointer (commit, PR, session id); those files carry the full citations.</p>
+<p>Method: (1) read the five Stage 2 period summaries and the per-session notes they index; (2) pulled every dated decision and pivot from the Stage 1 files named in the brief (uor-r4-core-docs §5 D0–D97, uor-r4-archive §5, uor-r4-labs §10, uor-r4-loop §5 + loop statistics, r4 §4a/§5, early-routing(-gapfill) §5, prime-analysis §5, lexlean-r4 §5, spiralcore §5, hologram-research §5, r4labs-fork §5, knowledge-bases §5, uor-r4-gapfill §5); (3) computed commit activity from all 38 bare clones (<code>git log --all</code>, author date, ISO week); (4) merged and deduplicated into one event list, keeping the earliest primary record per event and noting conflicts in §5.</p>
+<hr />
+<p><a id="timeline-s1"></a></p>
+<h2 id="eras">1. Eras</h2>
+<p>Eighteen eras, E0–E17, in sequence. Eras E6–E17 are the uor-r4 "phases" (the repo's own <code>docs/research/history.md</code> names A–H; the later eras split its "late Nov–Dec" bucket where the record shows distinct pivots). Four parallel tracks ran beside them and are listed after the table.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Era</th>
+<th>Dates</th>
+<th>Goal</th>
+<th>Main mechanisms</th>
+<th>Outcome</th>
+<th>Why it ended</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>E0 Golden Harmonics</strong></td>
+<td>Nov 2023 → Jan 2024</td>
+<td>A physics picture: symmetry breaking at each degree l of Y_lm, scheduled by φ</td>
+<td>so(10) model, Y_lm for l = 0…5 as epochs; "spin is time is entropy"</td>
+<td>No testable model; the lasting idea is "structure appears at discrete phase shifts where a Lie group grows"</td>
+<td>Primes replaced cosmology as the object (13 Jan 2024)</td>
+</tr>
+<tr class="even">
+<td><strong>E1 Prime-pattern search</strong></td>
+<td>Jan 2024 → Dec 2025</td>
+<td>Find geometric/harmonic structure in the primes; zeta zeros as referee</td>
+<td>M-CPPV polar spirals, 4-D projections, SUSY/so(10) prime models, 6k±1 "Casey sieve", modular rattling, resonance fields</td>
+<td>Mostly plotting artefacts read as arithmetic structure (Stage 1 MECH-prime-analysis-13/16, INF); Casey himself rejects zeta matches ("red herring", 31 Jul 2025)</td>
+<td>Turned toward AI (26 Nov 2025) and toward a rigorous restart with the AI as executor (30 Jan 2026)</td>
+</tr>
+<tr class="odd">
+<td><strong>E2 ψ/zeta and Lean RH programme</strong></td>
+<td>19 Jan → 25 Feb 2026</td>
+<td>Test whether ψ(x)−x phase predicts primes; formalise an RH bridge</td>
+<td>SHA1-locked ψ pipeline, Hilbert phase, phase transport vs AR(40), Lean O1–O5 chain; first "R4" = ℝ⁴ ≅ ℂ² spinning-top embedding (16 Feb)</td>
+<td>Nulls: zeta peaks ≈ random γ; transport +0.0012 AUC n.s.; Lean chain "not 100 % closed"</td>
+<td>The nulls (PA-D3/D4) and the 3 Mar turn to routing; Casey 21 Mar: "There is no cheat. Divisor landscape is wheel effects too"</td>
+</tr>
+<tr class="even">
+<td><strong>E3 Angular / Hopf routing</strong></td>
+<td>2 Mar → 29 Mar 2026</td>
+<td>A geometric router for LLMs: "geometry as architecture routing structure itself"</td>
+<td>Hyperbolic B⁴ shell/sector router, H⁴×H⁴ field, Hopf base (η,δ) + fibre phase α, occupancy law eff_b = 2.957·K^0.572, kill ladder</td>
+<td>AMR preprint (27 Mar); its own LM test is a null: fixed Hopf gate 164.54 PPL ≈ permuted 164.41 vs learned 152.26</td>
+<td>Experiments declared complete for publication (26 Mar); the null pushed the search to prime transport</td>
+</tr>
+<tr class="odd">
+<td><strong>E4 Prime transport and preprints</strong></td>
+<td>5 Apr → 9 May 2026</td>
+<td>Route by prime-wheel structure instead of angles</td>
+<td>6k±1 orbits, CRT fibre phase, base_gap + fallback router, Riemannian "2i" framing</td>
+<td>Beat angular Hopf on its own traces (5 Apr) but reclassified "TRIVIAL CARRIER" (9 Apr); four speculative Zenodo papers (Z2–Z5)</td>
+<td>Static Hopf gating formally abandoned (May, PA-D8); productisation as the prime router</td>
+</tr>
+<tr class="even">
+<td><strong>E5 Prime router and UOR join</strong></td>
+<td>12 May → 9 Jun 2026</td>
+<td>A product demo: "R4 Prime Router — Evolving Hypersphere Brain World Model"</td>
+<td>prime-indexed zeta-oscillator word vectors, prime-product retrieval, S³ session state, Ollama/Gemma voice; uor-addr identity</td>
+<td>Language came from the backend LLM (claim later registered "some-true"); Hex-Hive report Z6; Alex Flom's PR #1 (23 May)</td>
+<td>Rebased under the UOR framework as uor-r4 (9–10 Jun)</td>
+</tr>
+<tr class="odd">
+<td><strong>E6 uor-r4 Phase A: compile a teacher into tables</strong></td>
+<td>10 Jun → 25 Aug 2026</td>
+<td>Transformerless, multiply-free serving by distilling a teacher into integer tables</td>
+<td>UorR4Router Rust port; T1/TLA table-native kernel; R4G1 graph compiler + certificates; S0–S4 governed stages; skip-mix RF-31</td>
+<td>77k tok/s at 31.7 % teacher agreement; teacher-forced +28.45‰ but free-running regresses ("the limiter is the representation"); W(3,3) geometry no advantage</td>
+<td>Teacher-forced gains never became self-written text (history.md Phase A)</td>
+</tr>
+<tr class="even">
+<td><strong>E7 Phase B: geometric causal decoder</strong></td>
+<td>25 Aug → 8 Sep 2026</td>
+<td>Build the missing causal geometric attention</td>
+<td>#969 S³ least-cost path attention over 2I (120 roots); R4-softmax / HELM-D / Lorentz transformer family (#1002–#1019)</td>
+<td>Witnesses 2/2, transfer 0/6; the float R4-softmax transformer #1017 is "the only thing that ever wrote readable prose" — softmax attention reproduced in R4 frames "but carried no meaning of its own"</td>
+<td>Owner pivot to a native model (1–4 Sep); honesty pass #1198 (8 Sep) withdrew inflated claims</td>
+</tr>
+<tr class="odd">
+<td><strong>E8 Phase C: native T9/T11 + multi-agent labs</strong></td>
+<td>8 Sep → 19 Sep 2026</td>
+<td>A native Rust learner with exact prime-addressed memory</td>
+<td>T9 signed-H4 selectors, exact copy/add operators; T11 shared geometric core; Codex "Astra", Antigravity join</td>
+<td>Prose 0/5; transfer FAIL 2,016/2,304</td>
+<td>Seven audits (16–17 Sep) and the Stuck-Point Review: no credit path from language to context</td>
+</tr>
+<tr class="even">
+<td><strong>E9 Phase D: D-ladder and learned geometric stack</strong></td>
+<td>19 Sep → 11 Oct 2026</td>
+<td>Train a real geometric stack, serve it multiplier-free</td>
+<td>D0–D22; D8 ladder (Candle reference → joint learner → QAT → integer export); D11 integer serving; quaternion/icosian weights; starling read; float Plan A</td>
+<td>Capacity-matched stack ≈ 7M transformer (1.998 vs 2.011 nats); QAT 4-bit within 0.0106 nats; but geometric ops 0.05 % of arithmetic, energy 4.3× worse than float, M2 437/512 → 0/128 fresh</td>
+<td>Casey's "why the project keeps becoming matrix wrappers with 1–2 % gains" → the bans</td>
+</tr>
+<tr class="odd">
+<td><strong>E10 Phase E: rule freeze / lawful operators</strong></td>
+<td>12 Oct → 19 Oct 2026</td>
+<td>Force geometry by banning the alternatives</td>
+<td>D23 no softmax anywhere; D25 no matmul in training; D29/D30 presence bans; D32 no float incl. learning; SpiralCore BFS + FBS; prime-zeta codebook; K16/A8 discrete doses</td>
+<td>Five discrete training efforts, no KEEP; best top-1 463 vs unigram 1,226</td>
+<td>Rules changed four times in one day and left no legal training configuration; D37 re-allowed offline float (18 Oct); charter re-normalised (D42)</td>
+</tr>
+<tr class="even">
+<td><strong>E11 Phase F–G: charter, loop, M1</strong></td>
+<td>19 Oct → 30 Oct 2026</td>
+<td>Close M1 (a next-token bar) inside the charter</td>
+<td>Loop Kit (one unit per session, cross-vendor review); 19-table discrete trunk UORLUT01; D80/D81 integer multiply/divide; exact memory</td>
+<td>M1 complete (D83): DEV 7,002/14,287 vs T2 6,300; 11k tok/s on Apple M1 — but 62.5 % of held-out references are verbatim TRAIN replies</td>
+<td>Closed on its bar; the next goal (grounded replies) needed a different model</td>
+</tr>
+<tr class="odd">
+<td><strong>E12 Phase H: one model end-to-end, Fable, D85</strong></td>
+<td>29 Oct → 18 Nov 2026</td>
+<td>"token → vector → vector → integer → token": one model from first trained token to last emitted word</td>
+<td>In-space float trunk, Hamming/Flock/copy reads, turn memory, pair experts/rows, CPU training program (D84), E8 address memory, native Q31 one state (D85)</td>
+<td>~450 PRs; served model 0/256 complete replies (9 Nov); "no mechanism chooses what to read by meaning"; 94 % of learned values = token table; Flock picks the fact 504/512 but the payload is unused</td>
+<td>Casey stopped compute (10 Nov), Fable handoff; pivot to data (D86–D89)</td>
+</tr>
+<tr class="even">
+<td><strong>E13 M2 readers, count model, exemptions</strong></td>
+<td>16 Nov → 29 Nov 2026</td>
+<td>Grounded replies (M2); a 1B-param-equivalent model on wick served on the M1</td>
+<td>D87 DeepSeek 1B-token corpus; M2 question readers A/C; written-state count model; Studio Qwen3 exemption (D90/D91); matched-transformer benchmark</td>
+<td>Readers raise dev panels, not the milestone; scaling probe 2.80 bits / 31× behind a transformer; gap closed to 0.292 bits by fixing the objective, not geometry</td>
+<td>"no milestone has moved" (20 Nov); move to Butterfly V4 and the R4-Laboratories fork (28 Nov)</td>
+</tr>
+<tr class="odd">
+<td><strong>E14 Butterfly V4 and Gate 0</strong></td>
+<td>28 Nov → 5 Dec 2026</td>
+<td>Make the integer S³-carry rotor LM answer told facts</td>
+<td>UORBFY04; D94 bounded integer dots; in-context KV read, integer pointer copy; Path A integer sparsemax</td>
+<td>0/256 told facts; Gate 0 measured memorisation (no-KV also 20/20); 0c copies templated values 59/64, novel 0/64; dev 105/128 → blind 7–51/128</td>
+<td>Four negative M2 gates (lesson L-008) → write-time slots and count-model gate</td>
+</tr>
+<tr class="even">
+<td><strong>E15 Goal lock, TRUNK-SPEC, D97</strong></td>
+<td>5 Dec → 7 Dec 2026</td>
+<td>Get "a working model first"</td>
+<td>Context rows (computed-address row memory = count tables), D97 float training + integer ternary serving, MatMul-free LM</td>
+<td>"every address the model had to learn failed; every address that was given worked"; MatMul-free LM coherent on TinyStories, chat 0/8</td>
+<td>D97 returns training to the D0 position; the work moves to Hopf-MoE and to a clean repo</td>
+</tr>
+<tr class="odd">
+<td><strong>E16 Hopf-MoE and conversion detours</strong></td>
+<td>8 Dec → 11 Dec 2026</td>
+<td>Fastest path to a working local model</td>
+<td>Rust/CUDA port of Casey's Hopf-MoE 380M trainer; Qwen3.6-35B ternary conversion; Gemma-4 E4B 1.58-bit QAT (in R4)</td>
+<td>Hopf-MoE reference trained on prompts only (B1); Qwen ternary G0 0.517 vs 0.05 FAIL; Gemma 6/8 probes, uploaded to HF</td>
+<td>"none of these choices are good – what happened to the turboquant 4d idea?" (8 Dec); switch to native (11 Dec)</td>
+</tr>
+<tr class="even">
+<td><strong>E17 R4 clean repo native line</strong></td>
+<td>11 Dec → 12 Dec 2026 (running)</td>
+<td>A from-scratch Rust + CUDA geometric LM, bit-exact train = serve, <code>.uor-lut</code> weights</td>
+<td>ternary popcount GEMV × INT4, S³ rotor + Hopf projection, L=4 SH memory, H4 icosian top-2 experts, integer associative memory with delta rule</td>
+<td>First bigram-beating model (v12, 2.412 vs 2.769 BPB); v17 1.995; v18.1 2.160 on answer-only corpus; parity gates always pass; <strong>Rung 3 (answer a question) never passes</strong></td>
+<td>Still running (Gate 2E v19)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Parallel tracks (not eras):</strong> - <strong>LexLean-r4</strong> (21 Oct → 2 Dec): Lean/LexLean port of the M1 model, then a Studio that served UORGLLM/Qwen3 "Holo" runtimes; conformance stopped running the Lean kernel on 3 Nov; autonomous engine stopped at tick 375 (2 Dec). - <strong>SpiralCore</strong> (supplied 13 Sep; R4-Laboratories/SpiralCore 26 Oct → 25 Nov): E8 orbit / Cl(0,6) signed-permutation machinery, FBS binder; later an MVM networking contribution for Ari. - <strong>UOR framework / Hologram</strong> (16 Feb → ongoing): uor-framework, uor-addr, prism/prismpm, lexlean, UORust, foundry; Hologram's R4 kernel trial (11–13 Dec) ended with Hologram's own engine. - <strong>shannon</strong> (26 Nov →): Lean C₇ capacity, adjacent.</p>
+<p><a id="timeline-s2"></a></p>
+<h2 id="master-dated-event-table-deduplicated">2. Master dated event table (deduplicated)</h2>
+<p>One row per event; where several sources record the same event, the earliest primary record is kept and the others are noted in §5. Lanes: math (number theory / SH physics), route (angular/Hopf routing), prime (prime router, prime/zeta identity), table (teacher tables, count tables, context rows), stack (learned float geometric stack, QAT, quaternion/icosian weights), discrete (discrete integer learner, M1, D11 serving, D85), read (reads, attention, memory), butterfly (Butterfly V4), ternary (D97, MatMul-free, Hopf-MoE, conversions), r4native (Casey-allard/R4), studio, formal (Lean/LexLean), gov (rules, process), uor (ecosystem, collaborators), people.</p>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+<col style="width: 11%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>Date</th>
+<th>Era</th>
+<th>Lane</th>
+<th>Event</th>
+<th>Model line / mechanism</th>
+<th>Decision</th>
+<th>Source</th>
+<th>Ev.</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="timeline-01"></a>1</td>
+<td>2023-11-19</td>
+<td>E0</td>
+<td>math</td>
+<td>Golden Harmonics PDFs (phi + Y_lm as cosmological epochs), oldest programme material</td>
+<td>Golden Harmonics (MECH-prime-analysis-16)</td>
+<td>—</td>
+<td>Prime-Analysis TM/golden-harmonics (file dates); s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-02"></a>2</td>
+<td>2023-12-27</td>
+<td>E0</td>
+<td>math</td>
+<td>Spherical harmonics enter: Casey asks how to show Y_lm evolution l=0..10 (visualisation only)</td>
+<td>spherical harmonics</td>
+<td>—</td>
+<td>chat export 2023-12-27; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-03"></a>3</td>
+<td>2024-01-04</td>
+<td>E0</td>
+<td>math</td>
+<td>Golden Harmonics as so(10) physics: one symmetry break per degree l=0..5; "spin is time is entropy"</td>
+<td>Golden Harmonics</td>
+<td>—</td>
+<td>chat 2024-01-04; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-04"></a>4</td>
+<td>2024-01-13</td>
+<td>E1</td>
+<td>math</td>
+<td>Primes enter through spherical harmonics ("primes are dimensional/angular elements"); divisor counts peak near primes</td>
+<td>prime-as-angle</td>
+<td>—</td>
+<td>chat 2024-01-13; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-05"></a>5</td>
+<td>2024-03-18</td>
+<td>E1</td>
+<td>math</td>
+<td>Prime "pulsar map" in 3-D complex polar coordinates; ancestor of M-CPPV (r=1/gap, theta=2<em>pi</em>p/phi)</td>
+<td>M-CPPV (MECH-prime-analysis-13)</td>
+<td>—</td>
+<td>chat 2024-03-18; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-06"></a>6</td>
+<td>2024-05-31</td>
+<td>E1</td>
+<td>math</td>
+<td>"Prime Patterns in 4D": 4-D projections enter</td>
+<td>4-D projections</td>
+<td>—</td>
+<td>chat 2024-05-31; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-07"></a>7</td>
+<td>2024-07-10</td>
+<td>E1</td>
+<td>math</td>
+<td>SUSY/so(10) prime models; zeta zeros become the validation target</td>
+<td>zeta-as-referee</td>
+<td>—</td>
+<td>chat 2024-07-10; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-08"></a>8</td>
+<td>2024-08-28</td>
+<td>E1</td>
+<td>prime</td>
+<td>"Casey sieve": 6k+-1 wheel generator, ancestor of Hex-Hive addressing</td>
+<td>6k+-1 wheel</td>
+<td>—</td>
+<td>chat 2024-08-28; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-09"></a>9</td>
+<td>2024-12-16</td>
+<td>E1</td>
+<td>math</td>
+<td>Twin-prime "proof" sprint; Casey catches AI error ("you missed sieving 91")</td>
+<td>twin-prime / modular anchors</td>
+<td>—</td>
+<td>chats 2024-12-16..30; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-10"></a>10</td>
+<td>2025-07-09</td>
+<td>E1</td>
+<td>math</td>
+<td>"Structured Rattling" paper (Casey + ChatGPT co-author): modular prime rattling, resonance energy fields</td>
+<td>prime rattling (MECH-prime-analysis-15)</td>
+<td>—</td>
+<td>Prime-Analysis TM/prime-number-theory; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-11"></a>11</td>
+<td>2025-07-31</td>
+<td>E1</td>
+<td>math</td>
+<td>Casey rejects a zeta match as "a red herring"</td>
+<td>zeta-as-referee</td>
+<td>—</td>
+<td>chat 2025-07-30; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-12"></a>12</td>
+<td>2025-11-26</td>
+<td>E1</td>
+<td>math</td>
+<td>First bridge primes -&gt; AI: "would my work be of value to AI researchers?"</td>
+<td>-</td>
+<td>—</td>
+<td>chat 2025-11-26; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-13"></a>13</td>
+<td>2026-01-11</td>
+<td>E1</td>
+<td>math</td>
+<td>Gyroscope-on-magnet chat: origin of the "spinning top" metaphor</td>
+<td>-</td>
+<td>—</td>
+<td>chat 2026-01-11; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-14"></a>14</td>
+<td>2026-01-30</td>
+<td>E2</td>
+<td>math</td>
+<td>Prime research restarts with the AI as executor (274 turns to 22 Feb)</td>
+<td>leader/worker protocol (MECH-prime-analysis-11)</td>
+<td>—</td>
+<td>chat 2026-01-30; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-15"></a>15</td>
+<td>2026-02-07</td>
+<td>E2</td>
+<td>math</td>
+<td>"consider all the way up to R^4": tangent flips in 4-D polar space; mod-30030 character embedding</td>
+<td>R4 = R^4 = C^2</td>
+<td>—</td>
+<td>chat 2026-02-06; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-16"></a>16</td>
+<td>2026-02-16</td>
+<td>E2</td>
+<td>math</td>
+<td>First "R4" artefact conjecture_r4_candidate: n -&gt; n^rho in C<sup>2=R</sup>4, precession/nutation, zeta spectral score</td>
+<td>R4 spinning top (MECH-prime-analysis-17)</td>
+<td>—</td>
+<td>Prime-Analysis FML/output/conjecture_r4_candidate.md</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-17"></a>17</td>
+<td>2026-02-16</td>
+<td>E2</td>
+<td>uor</td>
+<td>Alex Flom's first commit to UOR-Foundation/uor-framework (independent of Casey)</td>
+<td>UOR framework</td>
+<td>—</td>
+<td>uor-framework git</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-18"></a>18</td>
+<td>2026-02-17</td>
+<td>E2</td>
+<td>formal</td>
+<td>Lean RH bridge frozen: "RH not fully proved"</td>
+<td>Lean RH bridge O1-O5 (MECH-prime-analysis-18)</td>
+<td>PA-D1</td>
+<td>prime-analysis.md s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-19"></a>19</td>
+<td>2026-02-22</td>
+<td>E2</td>
+<td>math</td>
+<td>psi pipeline locked by SHA1 fingerprints; zeta-peak gammas no better than random</td>
+<td>psi Hilbert-phase (MECH-prime-analysis-01..04)</td>
+<td>PA-D2/PA-D3</td>
+<td>prime-analysis.md s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-20"></a>20</td>
+<td>2026-02-23</td>
+<td>E2</td>
+<td>math</td>
+<td>Phase transport ΔAUC +0.0012 over AR(40), not significant: "phase information marginal"; numerology banned</td>
+<td>phase transport (MECH-prime-analysis-06)</td>
+<td>PA-D4</td>
+<td>prime-analysis.md s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-21"></a>21</td>
+<td>2026-02-25</td>
+<td>E2</td>
+<td>formal</td>
+<td>Closure audit: Lean chain "not 100% closed" (non-circular K1 provider missing)</td>
+<td>Lean RH bridge</td>
+<td>PA-D5</td>
+<td>prime-analysis.md s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-22"></a>22</td>
+<td>2026-03-03</td>
+<td>E3</td>
+<td>route</td>
+<td>Birth of the LLM router idea in one ChatGPT session: "weighted 4d matrix", SH/so(10) "weights that fold into Lie groups", E8 as quantization, "geometry as architecture routing structure"</td>
+<td>geometric router concept</td>
+<td>—</td>
+<td>chat 2026-03-02 (03 Mar 01:26-23:34); s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-23"></a>23</td>
+<td>2026-03-04</td>
+<td>E3</td>
+<td>route</td>
+<td>"I definitely want to go the hyperbolic route"; hyperbolic_router_so8.py run on MacBook</td>
+<td>hyperbolic router</td>
+<td>—</td>
+<td>chat 2026-03-02; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-24"></a>24</td>
+<td>2026-03-05</td>
+<td>E3</td>
+<td>route</td>
+<td>AI-Research INC-0001; k-means R0 yardstick; speed + automation first</td>
+<td>routing harness</td>
+<td>PA-D6</td>
+<td>early-routing-gapfill s5.1</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-25"></a>25</td>
+<td>2026-03-06</td>
+<td>E3</td>
+<td>route</td>
+<td>AI-Research repo "Initialize router research program"; phase4d R5B provisional leader</td>
+<td>hyperbolic shell/sector router (MECH-early-routing-01)</td>
+<td>—</td>
+<td>AI-Research c4f4449; early-routing s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-26"></a>26</td>
+<td>2026-03-10</td>
+<td>E3</td>
+<td>route</td>
+<td>Hopf enters: RR-060 H4/Hopf diagnostics, RR-062 Hopf-base angular law; math contract H4xH4 with Hopf (eta,delta,alpha); kill ladder becomes doctrine</td>
+<td>Hopf-base sector law (MECH-early-routing-02)</td>
+<td>—</td>
+<td>AI-Research c8ff882, b42133d</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-27"></a>27</td>
+<td>2026-03-13</td>
+<td>E3</td>
+<td>route</td>
+<td>Shells declared dead end; raw fibre alpha carries the discrimination, Levi-Civita term demoted; PPMI-SVD proxy adopted</td>
+<td>fibre phase alpha (MECH-early-routing-03)</td>
+<td>—</td>
+<td>DECISIONS INC-0141/0147; early-routing-gapfill</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-28"></a>28</td>
+<td>2026-03-14</td>
+<td>E3</td>
+<td>route</td>
+<td>Law eff_buckets = 2.957*K^0.572 frozen; shells excluded</td>
+<td>occupancy law (MECH-early-routing-05)</td>
+<td>—</td>
+<td>INC-0169</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-29"></a>29</td>
+<td>2026-03-26</td>
+<td>E3</td>
+<td>route</td>
+<td>INC-0171: fixed Hopf MoE gate 164.54 PPL ~ permuted 164.41 vs learned 152.26; KEEP as paper claim; INC-0172 KILL; "Stage 7 COMPLETE"</td>
+<td>fixed Hopf MoE gate (MECH-early-routing-11)</td>
+<td>—</td>
+<td>INC-0171/0172</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-30"></a>30</td>
+<td>2026-03-27</td>
+<td>E3</td>
+<td>route</td>
+<td>Zenodo Z1 Angular Manifold Routing (10.5281/zenodo.19243034)</td>
+<td>AMR paper</td>
+<td>—</td>
+<td>Zenodo; knowledge-bases B</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-31"></a>31</td>
+<td>2026-03-31</td>
+<td>E3</td>
+<td>people</td>
+<td>Casey describes feeling gatekept and his work taken; considers quitting; continues</td>
+<td>-</td>
+<td>—</td>
+<td>chat 2026-03-31; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-32"></a>32</td>
+<td>2026-04-05</td>
+<td>E4</td>
+<td>prime</td>
+<td>Prime-transport base_gap+fallback becomes lead routing candidate; angular Hopf demoted to baseline; AI-Research monorepo</td>
+<td>prime-tuplet transport (MECH-early-routing-13/14)</td>
+<td>—</td>
+<td>prime_transport_routing_decision.md</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-33"></a>33</td>
+<td>2026-04-09</td>
+<td>E4</td>
+<td>prime</td>
+<td>Prime transport reclassified "TRIVIAL CARRIER"</td>
+<td>carrier-vs-computation probe (MECH-early-routing-16)</td>
+<td>—</td>
+<td>prime_transport_carrier_vs_computation_probe_v1.md</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-34"></a>34</td>
+<td>2026-04-10</td>
+<td>E4</td>
+<td>route</td>
+<td>"Riemannian" reading of the router: promote Euclidean matmul lattices "to riemannian through the 2i complex plane"</td>
+<td>Riemannian framing</td>
+<td>—</td>
+<td>chat 2026-04-10; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-35"></a>35</td>
+<td>2026-05-01</td>
+<td>E4</td>
+<td>math</td>
+<td>Zenodo Z2 Universal Closure Regimes v2; second angular-routing preprint (30 Apr)</td>
+<td>-</td>
+<td>—</td>
+<td>Zenodo 19935276; angular-routing 546de08</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-36"></a>36</td>
+<td>2026-05-09</td>
+<td>E4</td>
+<td>prime</td>
+<td>Zenodo Z3-Z5 (MRS Mersenne 3 May, Canonical Explorations 6 May, Topological Phase Transport 9 May)</td>
+<td>MRS (MECH-prime-analysis-21)</td>
+<td>—</td>
+<td>Zenodo; knowledge-bases B</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-37"></a>37</td>
+<td>2026-05-15</td>
+<td>E5</td>
+<td>uor</td>
+<td>"UOR Biweekly Community Call" series begins (Casey organiser)</td>
+<td>-</td>
+<td>—</td>
+<td>calendar (sources.md); s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-38"></a>38</td>
+<td>2026-05-20</td>
+<td>E5</td>
+<td>route</td>
+<td>Static Hopf gating abandoned for tangent-space / Riemannian-complex transport ("R4 tangent space")</td>
+<td>R4 tangent-space router</td>
+<td>PA-D8</td>
+<td>prime-analysis.md s5 (month only)</td>
+<td>DC</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-39"></a>39</td>
+<td>2026-05-23</td>
+<td>E5</td>
+<td>prime</td>
+<td>prime-router repo: "R4 Prime Router - Evolving Hypersphere Brain World Model"; Alex Flom PR #1 adds V&amp;V tests/CI (first Flom/UOR touch in git)</td>
+<td>prime-zeta word vectors + S3 session state (MECH-early-routing-17/18)</td>
+<td>—</td>
+<td>prime-router 29d02d1, 93136ec</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-40"></a>40</td>
+<td>2026-05-24</td>
+<td>E5</td>
+<td>prime</td>
+<td>Zenodo Z6 Hex-Hive / Prime R4 Router Research Report, collision-avoidance theorem</td>
+<td>Hex-Hive 6k+-1 (MECH-prime-analysis-27)</td>
+<td>—</td>
+<td>Zenodo 20370068</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-41"></a>41</td>
+<td>2026-06-06</td>
+<td>E5</td>
+<td>uor</td>
+<td>Flom's F1 repo "F1-square RH research base": shared RH interest</td>
+<td>F1</td>
+<td>—</td>
+<td>UOR-Foundation/f1 git</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-42"></a>42</td>
+<td>2026-06-09</td>
+<td>E5</td>
+<td>prime</td>
+<td>uor-r4 created: uor-addr integration, "R4 prime router dual-engine chat" (Rust/WASM dashboard, zeta_zeros.rs, WebLLM Gemma fallback)</td>
+<td>prime router dashboard</td>
+<td>—</td>
+<td>uor-r4 1cf03c36b, 3e5c2d7be; r4labs-fork</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-43"></a>43</td>
+<td>2026-06-10</td>
+<td>E6</td>
+<td>prime</td>
+<td>"Rebase project under official UOR framework and Prism model standards"; PR #1 "R4 prime router" first Rust import (UorR4Router)</td>
+<td>UorR4Router (MECH-uor-r4-archive-03)</td>
+<td>—</td>
+<td>uor-r4 git; uor-r4-archive s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-44"></a>44</td>
+<td>2026-06-27</td>
+<td>E6</td>
+<td>formal</td>
+<td>"Formalization Manual of Alex Flom's F1 Terminology" (R4 router + Lean RH)</td>
+<td>-</td>
+<td>—</td>
+<td>Drive (title)</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-45"></a>45</td>
+<td>2026-07-02</td>
+<td>E6</td>
+<td>math</td>
+<td>Prime-Analysis archive published ("concluding elements of the R4 Prime Router studies"), 2 Jul-13 Jul</td>
+<td>-</td>
+<td>PA-D10</td>
+<td>Prime-Analysis git</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-46"></a>46</td>
+<td>2026-07-05</td>
+<td>E6</td>
+<td>uor</td>
+<td>NotebookLM-style decks: "R4 Tangent Space Router", UOR E8 box, Wil Dahn W(3,3), Spin(4), S3-&gt;S2 Hopf, Gemma as "natural-language de-virtualizer"</td>
+<td>-</td>
+<td>—</td>
+<td>Drive docs</td>
+<td>DC</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-47"></a>47</td>
+<td>2026-07-18</td>
+<td>E6</td>
+<td>gov</td>
+<td>uor-r4 charter: Rust, no transformer / softmax / MoE / sparse routing / serving matmul (Python prime router retired)</td>
+<td>charter v0</td>
+<td>C-0</td>
+<td>knowledge-bases s5 (doc 12a)</td>
+<td>DC</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-48"></a>48</td>
+<td>2026-07-19</td>
+<td>E6</td>
+<td>uor</td>
+<td>Ari's note "Replacing Transformer Attention with UOR Geometric Routing" (CID + R4 coordinate + graded routing + witness)</td>
+<td>-</td>
+<td>—</td>
+<td>Drive (owner Ari)</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-49"></a>49</td>
+<td>2026-07-20</td>
+<td>E6</td>
+<td>table</td>
+<td>Week of 20 Jul: 296 uor-r4 commits (largest burst before Oct) - TLA/R4G1 table-native kernel line</td>
+<td>T1/TLA/R4G1 (MECH-uor-r4-archive-04/05)</td>
+<td>—</td>
+<td>activity.csv</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-50"></a>50</td>
+<td>2026-07-28</td>
+<td>E6</td>
+<td>prime</td>
+<td>Claim register #273: geometric-context claim "some-true" (language came from the backend LLM)</td>
+<td>prime router S3 state (MECH-uor-r4-archive-01)</td>
+<td>—</td>
+<td>uor-r4-archive s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-51"></a>51</td>
+<td>2026-07-31</td>
+<td>E6</td>
+<td>route</td>
+<td>Claude audit: "R4" means two things (unstructured R4Vector vs unused Spin(4) quaternion module); three unconnected coordinate systems</td>
+<td>-</td>
+<td>—</td>
+<td>claude.ai "Understanding NANDA"; s2-origin</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-52"></a>52</td>
+<td>2026-08-19</td>
+<td>E6</td>
+<td>gov</td>
+<td>v0.1 epics closed; #820 R4 Intelligence programme (F0 + S0-S7) live; 22 Cowork autonomous tasks start (~60 PRs in 4 days)</td>
+<td>governed programme</td>
+<td>—</td>
+<td>session_01AiFsqu; s2-aug-sep-cowork</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-53"></a>53</td>
+<td>2026-08-20</td>
+<td>E6</td>
+<td>gov</td>
+<td>ADR-0001 one normative R4G1 scorer; S0 PROMOTE; Casey isolates uor-matmul WIP on a fork ("I want to prove it works first")</td>
+<td>R4G1 scorer</td>
+<td>—</td>
+<td>sessions 01Vcu5hj, 01CzwF9P, 01F1Ahmw</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-54"></a>54</td>
+<td>2026-08-21</td>
+<td>E6</td>
+<td>table</td>
+<td>S1 segment lane REVISE (ceiling +17.5 per-mille &lt; 20 floor); deployed lane 1/10 vs reference 10/10</td>
+<td>segment lane</td>
+<td>—</td>
+<td>sessions 01JNGVP6, 01N5x99j</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-55"></a>55</td>
+<td>2026-08-22</td>
+<td>E6</td>
+<td>table</td>
+<td>Skip-mix lane promoted RF-31 (+28.45 per-mille teacher-forced) but free-running regresses (cycling 710-&gt;1000 per-mille): "the limiter is the representation"</td>
+<td>skip-mix / RF-31 (MECH-uor-r4-archive-12)</td>
+<td>—</td>
+<td>sessions 01VZ3jnC, 018jYv6Q, 01DBLnc6</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-56"></a>56</td>
+<td>2026-08-22</td>
+<td>E6</td>
+<td>route</td>
+<td>#845 W(3,3)/GQ(3,3) planning geometry: NO GEOMETRIC ADVANTAGE vs goal-distance beam (equals randomized controls)</td>
+<td>W(3,3) geometry</td>
+<td>—</td>
+<td>session 01Kt3WVm</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-57"></a>57</td>
+<td>2026-08-25</td>
+<td>E7</td>
+<td>read</td>
+<td>S0-S4 closed; #948 recentre on "end-to-end uor-matmul geometric causal decoder"</td>
+<td>geometric causal decoder</td>
+<td>—</td>
+<td>uor-r4-archive s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-58"></a>58</td>
+<td>2026-08-27</td>
+<td>E7</td>
+<td>read</td>
+<td>#969 causal S3 least-cost path attention over the 2I 120-root codebook; witnesses 2/2, transfer 0/6</td>
+<td>S3 path attention (MECH-uor-r4-archive-14)</td>
+<td>—</td>
+<td>uor-r4-archive s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-59"></a>59</td>
+<td>2026-08-30</td>
+<td>E7</td>
+<td>studio</td>
+<td>uor-r4-wasm-chat studio v1-&gt;v3.3.7 in 4 days (VSA + CORDIC Hopf + E8 snap around transformer weights)</td>
+<td>wasm-chat (MECH-early-routing-22)</td>
+<td>—</td>
+<td>WC tags</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-60"></a>60</td>
+<td>2026-09-01</td>
+<td>E7</td>
+<td>read</td>
+<td>#1014/#1017 float R4-softmax transformer: the only thing that ever wrote readable prose; parked 1-4 Sep (gate miss, 8-h MPS ceiling); owner pivots to native model</td>
+<td>R4-softmax family (MECH-uor-r4-archive-15)</td>
+<td>—</td>
+<td>uor-r4-archive; knowledge-bases s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-61"></a>61</td>
+<td>2026-09-05</td>
+<td>E7</td>
+<td>prime</td>
+<td>Direction review: "Prime/UOR identity is exact addressing, not semantic distance"</td>
+<td>prime identity</td>
+<td>—</td>
+<td>uor-r4-archive s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-62"></a>62</td>
+<td>2026-09-08</td>
+<td>E8</td>
+<td>gov</td>
+<td>Honesty pass #1198 withdraws alpha scorecard, energy (3500 mW hard-coded), security PASS, &gt;260x claims</td>
+<td>-</td>
+<td>—</td>
+<td>uor-r4-archive s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-63"></a>63</td>
+<td>2026-09-12</td>
+<td>E8</td>
+<td>discrete</td>
+<td>Codex "Astra" master session; owner adopts shared-core T11 sequence; Hamming pivot; PR #1279 FAIL transfer 2,016/2,304</td>
+<td>native T9/T11 (MECH-uor-r4-archive-19/21)</td>
+<td>—</td>
+<td>session 011b3GEB; knowledge-bases s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-64"></a>64</td>
+<td>2026-09-13</td>
+<td>E8</td>
+<td>uor</td>
+<td>SpiralCore v68 HTML and Atomic Ternary FBS r3.1 PDF supplied to uor-r4 as references</td>
+<td>SpiralCore/FBS</td>
+<td>—</td>
+<td>spiralcore.md s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-65"></a>65</td>
+<td>2026-09-17</td>
+<td>E8</td>
+<td>gov</td>
+<td>Seven audits + execution plan (D0 "what does no-matmul ban", cards P1-P6); Casey hands repo to Antigravity</td>
+<td>-</td>
+<td>—</td>
+<td>session 011b3GEB</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-66"></a>66</td>
+<td>2026-09-19</td>
+<td>E9</td>
+<td>gov</td>
+<td>D0-a "no matmul at serving" multiplier-free reading, then D0-b additive &lt;=4-bit maps; D1-D3 falsify-first, ablation not verdict, offline matmul training allowed</td>
+<td>serving arithmetic</td>
+<td>D0-D3</td>
+<td>DECISIONS-2026-10-19; uor-r4-core-docs s5.1</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-67"></a>67</td>
+<td>2026-09-23</td>
+<td>E9</td>
+<td>gov</td>
+<td>#1370 terminal goal: "geometry replaces floating-point matrix multiplication"</td>
+<td>-</td>
+<td>—</td>
+<td>uor-r4-archive s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-68"></a>68</td>
+<td>2026-09-24</td>
+<td>E9</td>
+<td>gov</td>
+<td>D4-D8: D5 per-token sparsity terminal invariant; D6 long-range objective; D7 replaced same day by D8 ladder (reference -&gt; joint learner -&gt; QAT -&gt; integer export); Candle autodiff</td>
+<td>D8 ladder (MECH-uor-r4-archive-22)</td>
+<td>D4-D8</td>
+<td>uor-r4-archive s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-69"></a>69</td>
+<td>2026-09-25</td>
+<td>E9</td>
+<td>gov</td>
+<td>Stuck-Point Review: evaluator unprotected (agents push with Casey's token); n-gram+cache 2.392 vs #1017 1.574 nats</td>
+<td>-</td>
+<td>D9</td>
+<td>session 01PdcSiF</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-70"></a>70</td>
+<td>2026-09-27</td>
+<td>E9</td>
+<td>discrete</td>
+<td>D11 one native multiplier-free transformerless integer serving contract R1-R5 (no float, no integer multiply/divide, no transformer)</td>
+<td>D11 integer serving (MECH-core-06)</td>
+<td>D11</td>
+<td>DECISIONS-2026-10-19</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-71"></a>71</td>
+<td>2026-09-28</td>
+<td>E9</td>
+<td>stack</td>
+<td>D12 gates promote, never kill; B1 2I serving claim retired; cloud track stood down; $731 review data rescued to orphan branch</td>
+<td>rrarra stack, 2I lanes</td>
+<td>D12</td>
+<td>uor-r4-gapfill s5; session 018jzJYg</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-72"></a>72</td>
+<td>2026-09-29</td>
+<td>E9</td>
+<td>stack</td>
+<td>Owner calls spherical harmonics "the big Lie group win" (never implemented)</td>
+<td>spherical harmonics</td>
+<td>—</td>
+<td>uor-r4-core-docs s2</td>
+<td>DC</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-73"></a>73</td>
+<td>2026-10-01</td>
+<td>E9</td>
+<td>read</td>
+<td>D19 grounded conversation and durable memory first</td>
+<td>object store</td>
+<td>D19</td>
+<td>uor-r4-archive s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-74"></a>74</td>
+<td>2026-10-03</td>
+<td>E9</td>
+<td>gov</td>
+<td>Transformer comparisons discontinued (owner direction on #820)</td>
+<td>-</td>
+<td>—</td>
+<td>uor-r4-gapfill s5</td>
+<td>DC</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-75"></a>75</td>
+<td>2026-10-06</td>
+<td>E9</td>
+<td>read</td>
+<td>D20 matched MQAR control: geometric read bimodal (0.007/0.9995/1.0) vs control 0.253 - inconclusive</td>
+<td>geometric read (MECH-uor-r4-labs-26)</td>
+<td>D20</td>
+<td>labs d20-run-2026-10-06</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-76"></a>76</td>
+<td>2026-10-08</td>
+<td>E9</td>
+<td>stack</td>
+<td>Plan A float pretrain NLL 2.0732; AF B8 fine-tune dev NLL 0.092 yet replies wrong ("3 x 9 = 128")</td>
+<td>float stack</td>
+<td>—</td>
+<td>session_01SRHX</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-77"></a>77</td>
+<td>2026-10-09</td>
+<td>E9</td>
+<td>gov</td>
+<td>"origin/main is the source of truth"; D21 three negatives force a pivot (48 PRs in 8 h, headline unmoved)</td>
+<td>-</td>
+<td>D21</td>
+<td>session_01SRHX; #2135</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-78"></a>78</td>
+<td>2026-10-10</td>
+<td>E9</td>
+<td>read</td>
+<td>Softmax-free reads REJECT (+0.040 / +0.259 / +0.0185 BPB vs softmax 0.886838); D22 "a negative closes a configuration, never a mechanism"; 3-hourly lab audit</td>
+<td>rank/Hamming reads (MECH-uor-r4-labs-25)</td>
+<td>D22</td>
+<td>#2150, #2160, #2165</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-79"></a>79</td>
+<td>2026-10-11</td>
+<td>E9</td>
+<td>stack</td>
+<td>Geometry audit: geometric ops 0.05% of arithmetic; quaternion-valued weights KEEP (-0.018 BPB); icosian snap +0.141, QAT does not recover; icosian pair + 2-bit mantissa ~ dense</td>
+<td>quaternion/icosian weights (MECH-uor-r4-labs-19/20)</td>
+<td>—</td>
+<td>#2186; labs 2026-10-11</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-80"></a>80</td>
+<td>2026-10-11</td>
+<td>E9</td>
+<td>read</td>
+<td>Starling read: addresses learn but readout needs a softmax gradient; "adopt the spiralcore mechanism mechanics ... through all paths"</td>
+<td>starling read (MECH-uor-r4-labs-24)</td>
+<td>—</td>
+<td>labs starling-*; #2032</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-81"></a>81</td>
+<td>2026-10-12</td>
+<td>E10</td>
+<td>read</td>
+<td>Starling with light distillation 0.780 recall 5/5 seeds; dense bootstrap = softmax on 3/5 seeds - same morning as D23</td>
+<td>starling read</td>
+<td>—</td>
+<td>labs starling-recall / -bootstrap</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-82"></a>82</td>
+<td>2026-10-12</td>
+<td>E10</td>
+<td>gov</td>
+<td>D23 "no softmax anywhere ever no matter what" (incl. CE, teachers, sampling); D24 no CPU model compute; Kimi rejoins</td>
+<td>softmax ban</td>
+<td>D23/D24</td>
+<td>#2251, #2252</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-83"></a>83</td>
+<td>2026-10-12</td>
+<td>E10</td>
+<td>gov</td>
+<td>D25 no matmul/GEMM in training or serving; sigmoid/tanh/softplus banned; Kimi appointed PM</td>
+<td>matmul ban (training)</td>
+<td>D25</td>
+<td>#2263; #2029</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-84"></a>84</td>
+<td>2026-10-13</td>
+<td>E10</td>
+<td>gov</td>
+<td>Rule freeze (rules changed 4x on 12 Oct; no legal training config); D26 Vast.ai; D27 Rust first; D28 no transformer comparisons; D29 presence counts, NVRTC banned; D30 no wrapper laundering; D31; D32 discrete substrate, no float incl. learning</td>
+<td>discrete substrate</td>
+<td>D26-D32</td>
+<td>#2261-#2369</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-85"></a>85</td>
+<td>2026-10-13</td>
+<td>E10</td>
+<td>stack</td>
+<td>PR #2279 SpiralCore BFS + FBS replaces the dense quaternion contraction (owner request)</td>
+<td>SpiralCore/FBS projection (MECH-spiralcore-04)</td>
+<td>—</td>
+<td>#2279; spiralcore.md</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-86"></a>86</td>
+<td>2026-10-14</td>
+<td>E10</td>
+<td>prime</td>
+<td>Zeta exception to D32 (complex floats for zeta zeros / prime log-phases); prime-zeta complex routing pre-registered</td>
+<td>prime-zeta codebook (MECH-core-08)</td>
+<td>—</td>
+<td>CHARTER:36; labs 2026-10-14</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-87"></a>87</td>
+<td>2026-10-14</td>
+<td>E10</td>
+<td>uor</td>
+<td>SpiralCore attention: NOT YET PROMOTED (review REVISE)</td>
+<td>SpiralCore attention (MECH-spiralcore-11)</td>
+<td>—</td>
+<td>spiralcore.md s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-88"></a>88</td>
+<td>2026-10-18</td>
+<td>E10</td>
+<td>gov</td>
+<td>D37 "scalar float is allowed in offline training only"; bans are to "ban expensive operations"; D38 D5 split; D39 M1 closing bar / K16 gate</td>
+<td>float offline</td>
+<td>D37/D38/D39</td>
+<td>DECISIONS:1742</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-89"></a>89</td>
+<td>2026-10-19</td>
+<td>E10</td>
+<td>discrete</td>
+<td>K16 outcome call: OCCUPANCY_COLLAPSE, no KEEP; best discrete top-1 463 vs unigram 1,226</td>
+<td>K16 redirect (MECH-uor-r4-labs-14)</td>
+<td>—</td>
+<td>labs k16-outcome-call</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-90"></a>90</td>
+<td>2026-10-19</td>
+<td>E11</td>
+<td>gov</td>
+<td>D42 charter adopted (M1 bar: integer top-1 via D11 beats unigram 1,226 and T2 6,300 of 14,287); D41 donor exception (gpt-oss-120b, hard targets)</td>
+<td>charter</td>
+<td>D41/D42</td>
+<td>DECISIONS.md</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-91"></a>91</td>
+<td>2026-10-20</td>
+<td>E11</td>
+<td>gov</td>
+<td>D43-D59 the loop (Ron Brazil's Loop Kit): one unit per fresh session, cross-vendor exact-head review; Python harness retired</td>
+<td>loop (MECH-uor-r4-loop-01)</td>
+<td>D43-D59</td>
+<td>DECISIONS.md; sessions 01U93G, 01NisM</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-92"></a>92</td>
+<td>2026-10-21</td>
+<td>E11</td>
+<td>formal</td>
+<td>lexlean-r4 started: full-scope LexLean port of uor-r4 approved</td>
+<td>LexLean pipeline (MECH-lexlean-r4-01)</td>
+<td>—</td>
+<td>lexlean-r4 design spec</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-93"></a>93</td>
+<td>2026-10-24</td>
+<td>E11</td>
+<td>gov</td>
+<td>70 PRs merged, no issue closed -&gt; D65 single-lab rule, D66-D71 "nothing waits on my decision"; D72 Hopf split (kept fibre READY, sector routing PARKED); D73; D74</td>
+<td>-</td>
+<td>D65-D74</td>
+<td>DECISIONS.md</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-94"></a>94</td>
+<td>2026-10-25</td>
+<td>E11</td>
+<td>gov</td>
+<td>D76 "dont let us get locked down in CI hell"; D77 PLAN.md one plan ("reign in the project sprawl"); D78 exact solve closed; D79 M1 closes without trunk</td>
+<td>-</td>
+<td>D76-D79</td>
+<td>DECISIONS.md</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-95"></a>95</td>
+<td>2026-10-25</td>
+<td>E11</td>
+<td>discrete</td>
+<td>W2: trained 16-bit address key loses to fixed lists (7,262 vs 6,300 with previous-token table)</td>
+<td>address code (MECH-core-09)</td>
+<td>—</td>
+<td>session_01GE6dZ5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-96"></a>96</td>
+<td>2026-10-26</td>
+<td>E11</td>
+<td>discrete</td>
+<td>m1-close-saved-model CLOSED_PASS (five bars): 19-table UORLUT01 DEV 7,002/14,287 vs T2 6,300; 11,026 tok/s on Apple M1</td>
+<td>M1 discrete trunk (MECH-uor-r4-labs-11)</td>
+<td>—</td>
+<td>labs m1-close-saved-model</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-97"></a>97</td>
+<td>2026-10-26</td>
+<td>E11</td>
+<td>uor</td>
+<td>SpiralCore exported to R4-Laboratories/SpiralCore (public); Codex leaves to work on lexlean-r4</td>
+<td>SpiralCore library</td>
+<td>—</td>
+<td>spiralcore.md s5; uor-r4-loop</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-98"></a>98</td>
+<td>2026-10-27</td>
+<td>E11</td>
+<td>discrete</td>
+<td>Pipeline map: served decoder 345 vs evaluated 7,813; five identical runs 745-3,845 ("refocus ... first trained token to last emitted word")</td>
+<td>-</td>
+<td>—</td>
+<td>session_014aP9Y7qk6c</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-99"></a>99</td>
+<td>2026-10-28</td>
+<td>E11</td>
+<td>discrete</td>
+<td>D80 integer multiply, D81 integer divide allowed in serving (serving 270 -&gt; 4,829 tok/s); "I don't care what we serve as long as it is cheap"</td>
+<td>D11 serving</td>
+<td>D80/D81</td>
+<td>DECISIONS.md; PLAN.md</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-100"></a>100</td>
+<td>2026-10-29</td>
+<td>E12</td>
+<td>gov</td>
+<td>"normalize the mechanisms so they ALL LINE UP ... token -&gt; vector -&gt; vector -&gt; integer -&gt; token"; one-model-end-to-end order; D82 bar (f)</td>
+<td>one model end to end (MECH-uor-r4-loop-12)</td>
+<td>D82</td>
+<td>PLAN.md</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-101"></a>101</td>
+<td>2026-10-30</td>
+<td>E11</td>
+<td>discrete</td>
+<td>D83 M1 complete: six bars both seeds (DEV 7,002/7,001; p-f 7,850/7,872); limitation: 0.625 of p-f references are verbatim TRAIN replies</td>
+<td>M1 discrete trunk</td>
+<td>D83</td>
+<td>DECISIONS.md</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-102"></a>102</td>
+<td>2026-11-01</td>
+<td>E12</td>
+<td>discrete</td>
+<td>D84 CPU training program (DeepSeek lane; 225 units, no model result)</td>
+<td>CPU training (MECH-uor-r4-loop-26)</td>
+<td>D84</td>
+<td>DECISIONS.md; uor-r4-loop</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-103"></a>103</td>
+<td>2026-11-03</td>
+<td>E12</td>
+<td>stack</td>
+<td>Train-as-served 10x fault: QAT stand-in omitted PRODUCT_EXP=-32 (gradient 8.6x wrong)</td>
+<td>QAT stand-in</td>
+<td>—</td>
+<td>session_014aP9Y6SaJN</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-104"></a>104</td>
+<td>2026-11-03</td>
+<td>E12</td>
+<td>formal</td>
+<td>lexlean-r4 conformance stops running the Lean kernel (lock check only)</td>
+<td>conformance gate (MECH-lexlean-r4-04)</td>
+<td>—</td>
+<td>lexlean-r4 5022f737</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-105"></a>105</td>
+<td>2026-11-06</td>
+<td>E12</td>
+<td>discrete</td>
+<td>Trunk beats T2 on human held-out text at seed 1 (~16,000 rows); "Yes, one track"</td>
+<td>in-space trunk</td>
+<td>—</td>
+<td>session_01CxjRmm; claude-375</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-106"></a>106</td>
+<td>2026-11-09</td>
+<td>E12</td>
+<td>gov</td>
+<td>"testing for the tests again ... ARE WE ON THE RIGHT TRACK OR NOT???"; served model 0/256 complete replies; ~450 PRs since 29 Oct</td>
+<td>-</td>
+<td>—</td>
+<td>session_01CxjRmm</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-107"></a>107</td>
+<td>2026-11-10</td>
+<td>E12</td>
+<td>read</td>
+<td>Compute stopped; handoff to Fable 5.2: "The engine is on track. The model is not." 94% of learned values are the token table; E8 address memory design</td>
+<td>E8 address memory</td>
+<td>—</td>
+<td>claude-345 DESIGN.md</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-108"></a>108</td>
+<td>2026-11-13</td>
+<td>E12</td>
+<td>discrete</td>
+<td>D85 native default: one integer state, bit-identical train and serve ("I thought we were training directly to vector space...")</td>
+<td>native Q31 (MECH-core-31)</td>
+<td>D85</td>
+<td>DECISIONS.md</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-109"></a>109</td>
+<td>2026-11-14</td>
+<td>E12</td>
+<td>read</td>
+<td>Mechanism audit #3969: 12 core modules off the served path; V0: vector state gives ~half of exact replies, facts from exact turn table</td>
+<td>one-vector roadmap V0-V5</td>
+<td>—</td>
+<td>claude-376; #3969</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-110"></a>110</td>
+<td>2026-11-15</td>
+<td>E12</td>
+<td>read</td>
+<td>V2(b): Flock-g picks the asked fact 504/512 but R_ask &lt;=0.023 ("learned but not used"); payload diluted 0.026</td>
+<td>Flock read (MECH-core-13)</td>
+<td>—</td>
+<td>claude-386/387</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-111"></a>111</td>
+<td>2026-11-16</td>
+<td>E13</td>
+<td>table</td>
+<td>D86-D89 donor corpus: gpt-oss-20b pilot -&gt; DeepSeek V4.1 Flash 1.0096B kept tokens; written-state count model track opens; goal: 1B-param-equivalent model on wick served on M1</td>
+<td>D87 corpus (MECH-uor-r4-loop-17); count model (MECH-uor-r4-loop-16)</td>
+<td>D86-D89</td>
+<td>DECISIONS.md; claude-400/409</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-112"></a>112</td>
+<td>2026-11-16</td>
+<td>E13</td>
+<td>read</td>
+<td>V3 pair rows served as integer rows (423-&gt;524 exact); "do we have attention working in vectorspace yet?"</td>
+<td>pair rows (MECH-uor-r4-loop-13)</td>
+<td>—</td>
+<td>claude-384; PLAN.md</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-113"></a>113</td>
+<td>2026-11-16</td>
+<td>E13</td>
+<td>studio</td>
+<td>lexlean-r4 v0.13.0: Qwen3 GPTQ int4 "Holo" runtime (UORR4V13) plus native Q31</td>
+<td>UORR4V13 (MECH-lexlean-r4-27)</td>
+<td>—</td>
+<td>lexlean-r4 ffc2be8e</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-114"></a>114</td>
+<td>2026-11-20</td>
+<td>E13</td>
+<td>gov</td>
+<td>"no milestone has moved", "dont get lost in mechanisms", "you have already lost the plot again"</td>
+<td>-</td>
+<td>—</td>
+<td>session_014aP9Y7BtXz (summary)</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-115"></a>115</td>
+<td>2026-11-21</td>
+<td>E13</td>
+<td>read</td>
+<td>M2 reader line on PR #4136 (claude-443..447): ~95 owner chip answers; claude-446: D87 has no told-fact dialogues</td>
+<td>M2 readers (MECH-uor-r4-loop-18)</td>
+<td>—</td>
+<td>session_014aP9Y7ax7X</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-116"></a>116</td>
+<td>2026-11-22</td>
+<td>E13</td>
+<td>studio</td>
+<td>D90 Studio-only exemption: external pure-integer Qwen3-0.6B (UORR4V13); transformer product path archived ("kill it ... return to r4")</td>
+<td>Studio exemption (MECH-uor-r4-loop-30)</td>
+<td>D90</td>
+<td>DECISIONS:294; R4L c33f27796</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-117"></a>117</td>
+<td>2026-11-22</td>
+<td>E13</td>
+<td>stack</td>
+<td>One-day scaling probe: no-matmul stack 2.80 rank-bits worse and 31x slower than a matched transformer at ~6.3M</td>
+<td>matched comparator (MECH-uor-r4-labs-01/06)</td>
+<td>—</td>
+<td>labs one-model-end-to-end</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-118"></a>118</td>
+<td>2026-11-23</td>
+<td>E13</td>
+<td>gov</td>
+<td>LM-track stop rule withdrawn: "we are not giving up on the geometric language model track no matter what"</td>
+<td>-</td>
+<td>—</td>
+<td>R4L 54330ff73</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-119"></a>119</td>
+<td>2026-11-24</td>
+<td>E13</td>
+<td>studio</td>
+<td>D91 extends the exemption to Qwen3-1.7B</td>
+<td>Studio exemption</td>
+<td>D91</td>
+<td>DECISIONS:295</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-120"></a>120</td>
+<td>2026-11-28</td>
+<td>E13</td>
+<td>stack</td>
+<td>BLOCKERS session: matched-transformer gap 1.71 -&gt; 0.292 rank-bits by objective (rival cap 8-&gt;256), LR, schedule; geometry moved ranking by zero; 44M dense ternary core 5.4984 "not usable"</td>
+<td>rival-margin hinge (MECH-uor-r4-labs-02); ternary core (MECH-uor-r4-labs-08)</td>
+<td>—</td>
+<td>labs one-model-end-to-end</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-121"></a>121</td>
+<td>2026-11-28</td>
+<td>E14</td>
+<td>gov</td>
+<td>GitHub hides UOR-Foundation; uor-r4 copied to R4-Laboratories (working home 28 Nov-1 Dec)</td>
+<td>-</td>
+<td>—</td>
+<td>r4labs-fork; R4L PR #1</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-122"></a>122</td>
+<td>2026-11-29</td>
+<td>E14</td>
+<td>butterfly</td>
+<td>Antigravity -&gt; Claude handoff of Butterfly V4 (UORBFY04, S3-carry rotor LM): X-ray finds S3 forgets past ~10 tokens</td>
+<td>Butterfly V4 (MECH-uor-r4-loop-20)</td>
+<td>—</td>
+<td>session_014aP9Y8gAAw</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-123"></a>123</td>
+<td>2026-11-29</td>
+<td>E14</td>
+<td>butterfly</td>
+<td>claude-448: five arms on 737.5M tokens ($108.59): chat ~1.86-1.90 BPB, 0/256, two dense hand loops found; Casey: "TRAIN AND SERVER YOUR ALTERNATIVES"</td>
+<td>Butterfly V4</td>
+<td>—</td>
+<td>session_014aP9Y7XQ3D</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-124"></a>124</td>
+<td>2026-11-30</td>
+<td>E14</td>
+<td>gov</td>
+<td>D92 "Drop the reader line"; D93 "Yes, all labs"; D94 bounded integer dot products allowed (routing, KV reads, hierarchical heads); freeze until Gate 0</td>
+<td>bounded dots</td>
+<td>D92/D93/D94</td>
+<td>DECISIONS:296-298</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-125"></a>125</td>
+<td>2026-11-30</td>
+<td>E14</td>
+<td>read</td>
+<td>Gate 0 FAILED (no-KV ablation also 20/20 = memorisation); 0b FAILED; 0c PASSED (copy pointer, 59/64 templated, 0/64 novel); 0d FAILED</td>
+<td>in-context KV read (MECH-uor-r4-loop-21)</td>
+<td>—</td>
+<td>claude-457..462 REPORTs; r4labs-fork</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-126"></a>126</td>
+<td>2026-11-30</td>
+<td>E14</td>
+<td>studio</td>
+<td>Butterfly V4 runs in the Studio with 15/15 byte parity (claude-460)</td>
+<td>Studio</td>
+<td>—</td>
+<td>session_014aP9Y6UsDK</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-127"></a>127</td>
+<td>2026-12-01</td>
+<td>E14</td>
+<td>gov</td>
+<td>89 R4L merges published back to UOR-Foundation/uor-r4; loop repointed</td>
+<td>-</td>
+<td>—</td>
+<td>UOR f148a8b01 PUBLISH-2026-12-01.md</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-128"></a>128</td>
+<td>2026-12-02</td>
+<td>E14</td>
+<td>formal</td>
+<td>lexlean-r4 autonomous engine stops after tick 375</td>
+<td>homeostasis engine (MECH-lexlean-r4-31)</td>
+<td>—</td>
+<td>lexlean-r4 fee82f8</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-129"></a>129</td>
+<td>2026-12-04</td>
+<td>E14</td>
+<td>read</td>
+<td>claude-468 dev panel 105/128 collapses on blind sealed panels (51, 15, 22, 7); Path A in-trunk integer sparsemax attention merged</td>
+<td>Path A (MECH-uor-r4-loop-22)</td>
+<td>—</td>
+<td>claude-468..485</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-130"></a>130</td>
+<td>2026-12-05</td>
+<td>E15</td>
+<td>table</td>
+<td>Path A stage-2 gate not met (624 vs 800 per-mille); V4 trunk 1.66x behind D87 count reference; pivot after four negative M2 gates; D95/D96 proposed (pods; quaternion block products allowed)</td>
+<td>count model; Path A</td>
+<td>D95/D96</td>
+<td>DECISION-LOG; owner-decisions.json</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-131"></a>131</td>
+<td>2026-12-06</td>
+<td>E15</td>
+<td>gov</td>
+<td>GOAL LOCK: "a frontier geometric languagemodel that can run locally on a laptop ... we need a working model first"; "if we haven't solved attention or prediction then why ... are we spending days training"</td>
+<td>-</td>
+<td>—</td>
+<td>OPERATING-MODEL.md; PLAN.md:53</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-132"></a>132</td>
+<td>2026-12-06</td>
+<td>E15</td>
+<td>table</td>
+<td>TRUNK-SPEC: "every address the model had to learn failed; every address that was given worked"; six layers lose to no layers on 2^22 row table; attention trunk 0/8 everyday prompts; training stop 21:36Z</td>
+<td>context rows (MECH-core-36)</td>
+<td>—</td>
+<td>claude-521..531</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-133"></a>133</td>
+<td>2026-12-07</td>
+<td>E15</td>
+<td>ternary</td>
+<td>D97: training may use float/GEMM/softmax CE; served model keeps every serving rule ("I feel like this is giving up, but sure yes lets do it")</td>
+<td>D97 ternary (MECH-uor-r4-loop-25)</td>
+<td>D97</td>
+<td>git d01d5c4e</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-134"></a>134</td>
+<td>2026-12-07</td>
+<td>E15</td>
+<td>ternary</td>
+<td>claude-534 MatMul-free LM (float trainer, integer XOR/popcount server): TinyStories coherent, chat 0/8</td>
+<td>MatMul-free LM</td>
+<td>—</td>
+<td>git 4cc40b64</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-135"></a>135</td>
+<td>2026-12-08</td>
+<td>E16</td>
+<td>ternary</td>
+<td>Rust/CUDA port of Casey's train_uor_r4_gpu.py Hopf-MoE 380M: six reference bugs (B1 trains on prompts only); 2,670 -&gt; 4,050-4,180 tok/s; PR #4632</td>
+<td>Hopf-MoE (MECH-uor-r4-labs-10)</td>
+<td>—</td>
+<td>session_014aP9YAosKn; PARITY-SPEC.md</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-136"></a>136</td>
+<td>2026-12-08</td>
+<td>E16</td>
+<td>ternary</td>
+<td>Qwen3.6-35B-A3B served-ternary conversion: G0 0.517 vs 0.05 FAIL ("ternary rounding of trained weights is the failure")</td>
+<td>ternary conversion (MECH-r4-24)</td>
+<td>—</td>
+<td>git a4f0f0fd..0922b69d</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-137"></a>137</td>
+<td>2026-12-08</td>
+<td>E16</td>
+<td>r4native</td>
+<td>Casey-allard/R4 created ("Initialize UOR-R4 Studio"); code by Google AI Studio/Gemini, run by Claude under "never patch, send logs back"; Hopf-MoE work stopped 19:22</td>
+<td>R4 Studio (MECH-r4-23)</td>
+<td>—</td>
+<td>R4 9ea0bcd; r4.md s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-138"></a>138</td>
+<td>2026-12-08</td>
+<td>E16</td>
+<td>ternary</td>
+<td>Gemma-4 E4B 1.58-bit QAT detour starts (8,000 steps ~42 h; Tsallis-16 causal leak caught)</td>
+<td>Gemma QAT (MECH-r4-19)</td>
+<td>—</td>
+<td>r4.md s4b</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-139"></a>139</td>
+<td>2026-12-11</td>
+<td>E16</td>
+<td>ternary</td>
+<td>Gemma QAT after KL pass 6/8 probes; uploaded to HF</td>
+<td>Gemma QAT</td>
+<td>—</td>
+<td>r4.md s4b</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-140"></a>140</td>
+<td>2026-12-11</td>
+<td>E17</td>
+<td>r4native</td>
+<td>Switch to "100% native UOR-R4 ... zero dense MatMul, zero Softmax"; Gate 0 bit-exact CUDA/CPU/WASM parity</td>
+<td>R4 native (MECH-r4-13)</td>
+<td>—</td>
+<td>r4.md s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-141"></a>141</td>
+<td>2026-12-11</td>
+<td>E17</td>
+<td>uor</td>
+<td>Hologram R4 kernel trial: UORust lifts 0/2 R4 kernels; Hologram writes its own Qwen3 forward in LexLean</td>
+<td>R4 kernel lift (MECH-hologram-research-01)</td>
+<td>—</td>
+<td>hologram-research s5</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-142"></a>142</td>
+<td>2026-12-11</td>
+<td>E17</td>
+<td>formal</td>
+<td>shannon forensic reset (kill-switches and micro-caps abolished)</td>
+<td>shannon C7</td>
+<td>—</td>
+<td>spiralcore.md s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-143"></a>143</td>
+<td>2026-12-12</td>
+<td>E17</td>
+<td>r4native</td>
+<td>Gate 1 v12 first model to beat bigram (2.412 vs 2.769 BPB); v14 hyperspherical residual 2.104; v17 1.995; v18.1 answer-only corpus 2.160; Rung 3 never passes</td>
+<td>R4 native (MECH-r4-02..06)</td>
+<td>—</td>
+<td>r4.md s4a</td>
+<td>VL</td>
+</tr>
+<tr class="even">
+<td><a id="timeline-144"></a>144</td>
+<td>2026-12-12</td>
+<td>E17</td>
+<td>uor</td>
+<td>Hologram renames the trial model "Hologram's engine" (exact-integer Q8_0 GGUF)</td>
+<td>-</td>
+<td>—</td>
+<td>hologram-research s5</td>
+<td>VL</td>
+</tr>
+<tr class="odd">
+<td><a id="timeline-145"></a>145</td>
+<td>2026-12-12</td>
+<td>E17</td>
+<td>r4native</td>
+<td>Gate 2E v19 (6m, UORL v8) training at session end: step 1000 2.629 BPB</td>
+<td>R4 native</td>
+<td>—</td>
+<td>r4.md s4a</td>
+<td>VL</td>
+</tr>
+</tbody>
+</table>
+<p><a id="timeline-s3"></a></p>
+<h2 id="decision-chain-how-each-rule-was-introduced-and-reversed">3. Decision chain: how each rule was introduced and reversed</h2>
+<p>Primary sources: <code>uor-r4@55cbc3b24 docs/integration/DECISIONS.md</code>, <code>archive/integration/DECISIONS-2026-10-19.md</code> (D0–D41 full text), <code>docs/rules/changes.md</code>, <code>PLAN.md</code> owner-directions table, <code>docs/decisions/owner-decisions.json</code> (as extracted in stage1/uor-r4-core-docs §5.1, uor-r4-archive §5, uor-r4-loop §5). S = serving rule, T = training rule.</p>
+<h3 id="rule-state-matrix-feeds-the-rules-over-time-chart">3.1 Rule-state matrix (feeds the rules-over-time chart)</h3>
+<p>Cell codes: <strong>A</strong> allowed, <strong>B</strong> banned, <strong>L</strong> limited/allowed with conditions, <strong>–</strong> not yet a rule.</p>
+<table>
+<colgroup>
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+<col style="width: 8%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>From (date, decision)</th>
+<th>softmax S</th>
+<th>softmax T</th>
+<th>dense matmul S</th>
+<th>matmul/GEMM T</th>
+<th>float S</th>
+<th>float T</th>
+<th>int multiply/divide S</th>
+<th>bounded int dots S</th>
+<th>transformer</th>
+<th>CPU compute</th>
+<th>Python</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Mar–Jun 2026 (AI-Research, prime-router)</td>
+<td>A</td>
+<td>A</td>
+<td>A</td>
+<td>A</td>
+<td>A</td>
+<td>A</td>
+<td>A</td>
+<td>A</td>
+<td>A (backend LLM voice)</td>
+<td>A</td>
+<td>A</td>
+</tr>
+<tr class="even">
+<td>18 Jul (uor-r4 charter v0, DC)</td>
+<td>B (DC)</td>
+<td>–</td>
+<td>B</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>–</td>
+<td>B</td>
+<td>A</td>
+<td>A→Rust</td>
+</tr>
+<tr class="odd">
+<td>19 Sep (D0-a/D0-b, D3)</td>
+<td>A in practice (softmax read served)</td>
+<td>A</td>
+<td>L (additive ≤4-bit maps, no multiplier)</td>
+<td>A (D3 offline unrestricted)</td>
+<td>–</td>
+<td>A</td>
+<td>B (multiplier-free)</td>
+<td>L</td>
+<td>B</td>
+<td>A</td>
+<td>A</td>
+</tr>
+<tr class="even">
+<td>24 Sep (D5)</td>
+<td>A</td>
+<td>A</td>
+<td>L (+ per-token sparsity is terminal)</td>
+<td>A</td>
+<td>–</td>
+<td>A</td>
+<td>B</td>
+<td>L</td>
+<td>B</td>
+<td>A</td>
+<td>A</td>
+</tr>
+<tr class="odd">
+<td>27 Sep (D11)</td>
+<td>A</td>
+<td>A</td>
+<td>L (R3: dense not the end state)</td>
+<td>A</td>
+<td><strong>B</strong> (R1)</td>
+<td>A</td>
+<td><strong>B</strong> (R2: tables, shift-add)</td>
+<td>L</td>
+<td><strong>B</strong> (R4)</td>
+<td>A</td>
+<td>A</td>
+</tr>
+<tr class="even">
+<td>12 Oct (D23, D24, D25)</td>
+<td><strong>B</strong></td>
+<td><strong>B</strong></td>
+<td><strong>B</strong></td>
+<td><strong>B</strong></td>
+<td>B</td>
+<td>L (scalar float only)</td>
+<td>B</td>
+<td>B (handwritten contraction ≠ geometry)</td>
+<td>B</td>
+<td><strong>B</strong> (D24)</td>
+<td>A</td>
+</tr>
+<tr class="odd">
+<td>13 Oct (D27–D32)</td>
+<td>B (+ presence ban D29)</td>
+<td>B</td>
+<td>B (+ presence, NVRTC)</td>
+<td>B</td>
+<td>B</td>
+<td><strong>B</strong> (D32; 14 Oct zeta exception)</td>
+<td>B</td>
+<td>B</td>
+<td>B (+ no comparisons D28)</td>
+<td>B</td>
+<td><strong>B</strong> (Rust only D27/D30)</td>
+</tr>
+<tr class="even">
+<td>18 Oct (D37)</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td><strong>L</strong> (offline float; export gap reported)</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+</tr>
+<tr class="odd">
+<td>19 Oct (D41, D42)</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>L</td>
+<td>B</td>
+<td>B</td>
+<td>L (donor gpt-oss-120b, hard targets only)</td>
+<td>L (research only)</td>
+<td>B</td>
+</tr>
+<tr class="even">
+<td>28 Oct (D80, D81)</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>L</td>
+<td><strong>A</strong> (multiply, then divide)</td>
+<td>B</td>
+<td>B</td>
+<td>L</td>
+<td>B</td>
+</tr>
+<tr class="odd">
+<td>1 Nov (D84)</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>L</td>
+<td>A</td>
+<td>B</td>
+<td>B</td>
+<td><strong>A</strong> (CPU training program)</td>
+<td>B</td>
+</tr>
+<tr class="even">
+<td>13 Nov (D85)</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td><strong>B by default</strong> (one integer state; float = reference)</td>
+<td>A</td>
+<td>B</td>
+<td>B</td>
+<td>A</td>
+<td>B</td>
+</tr>
+<tr class="odd">
+<td>22 Nov (D90/D91)</td>
+<td>L (Studio-only Qwen3 exemption)</td>
+<td>B</td>
+<td>L (Studio only)</td>
+<td>B</td>
+<td>L (Studio only, integer-quantized)</td>
+<td>B</td>
+<td>A</td>
+<td>B</td>
+<td><strong>L</strong> (Studio-only external Qwen3)</td>
+<td>A</td>
+<td>B</td>
+</tr>
+<tr class="even">
+<td>30 Nov (D94)</td>
+<td>B (use integer sparsemax/entmax/top-k)</td>
+<td>B</td>
+<td>B (MMA/tensor cores still banned)</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>A</td>
+<td><strong>A</strong> (routing, KV reads, hierarchical heads)</td>
+<td>L</td>
+<td>A</td>
+<td>B</td>
+</tr>
+<tr class="odd">
+<td>5 Dec (D96 proposed)</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>B</td>
+<td>A</td>
+<td>A (+ per-block quaternion / Cayley–Dickson products)</td>
+<td>L</td>
+<td>A</td>
+<td>B</td>
+</tr>
+<tr class="even">
+<td>7 Dec (D97)</td>
+<td>B</td>
+<td><strong>A</strong> (softmax CE, training-only code)</td>
+<td>B (ternary XOR/popcount "is not a matmul")</td>
+<td><strong>A</strong> (vendor GEMM, tensor cores)</td>
+<td>B</td>
+<td><strong>A</strong></td>
+<td>A</td>
+<td>A</td>
+<td>L</td>
+<td>A</td>
+<td>L (Python reference trainers ported, R4 Gemma QAT in Python)</td>
+</tr>
+<tr class="odd">
+<td>11 Dec (R4 native)</td>
+<td>B ("zero Softmax")</td>
+<td>(float AdamW+STE)</td>
+<td>B ("zero dense MatMul"; ternary popcount GEMV)</td>
+<td>float training</td>
+<td>B</td>
+<td>A</td>
+<td>A</td>
+<td>A</td>
+<td>B (after Gemma detour 8–11 Dec)</td>
+<td>A</td>
+<td>B (pure Rust + CUDA)</td>
+</tr>
+</tbody>
+</table>
+<h3 id="chains-rule-by-rule">3.2 Chains, rule by rule</h3>
+<p><strong>No softmax.</strong> 1. <em>Introduced (claimed)</em> 18 Jul 2026 in the uor-r4 charter v0 ("no transformer, softmax, MoE, sparse routing or serving matmul"; knowledge-bases, DC). In practice the Oct float stack served a softmax read under D11 (0.886838 BPB; labs era 1), so the July ban did not bind serving. 2. <em>Tested</em> 10 Oct: every softmax-free read lost (rank +0.040, Hamming-rank +0.259, learned rank table +0.0185 BPB; #2150/#2160). 11–12 Oct: the starling read learned selection but needed a softmax gradient; with a training-only surrogate or distillation it matched softmax on some seeds. 3. <em>Made absolute</em> 12 Oct 12:17Z, <strong>D23</strong> (#2251): "no softmax anywhere ever no matter what" — including log-softmax inside cross-entropy, teachers and sampling. Stated trigger: the 11 Oct geometry audit ("why the project keeps becoming matrix wrappers with 1–2 % gains"; geometric ops 0.05 % of arithmetic). Same day <strong>D25</strong> extended it to sigmoid/tanh/softplus. <strong>D29</strong> (13 Oct): banned kernels may not even exist in a compiled module. 4. <em>Exempted</em> 22/24 Nov <strong>D90/D91</strong>: the Studio may serve an external integer-quantized Qwen3 (integer softmax/SiLU inside) "until native M4+". 5. <em>Narrowed</em> 30 Nov <strong>D94</strong>: still no softmax, but "use exact integer sparsemax, entmax15, or top-k routing" (Path A integer sparsemax merged 4 Dec). 6. <em>Reversed for training</em> 7 Dec <strong>D97</strong>: training-only code may use "standard losses incl. softmax cross-entropy"; serving stays softmax-free. Reason quoted from the decision card: "Every published ternary, matmul-free model that works (MatMul-free LM arXiv 2406.02528, BitNet) trains in float and rounds to ternary, then runs with no matmul." Casey: "I feel like this is giving up, but sure yes lets do it." Duration of the training-side ban: 12 Oct → 7 Dec (56 days).</p>
+<p><strong>No matmul.</strong> 1. <em>Introduced</em> 18 Jul charter v0 (serving; DC). Origin of the goal: Ari's 19 Jul note "Replacing Transformer Attention with UOR Geometric Routing" and Casey's 10 Apr framing ("LLMs use euclidean matrix multiplication linear lattices. What if we promoted them to riemannian…"). 2. <em>Defined</em> 19 Sep <strong>D0-a</strong> (signed by Casey): serving executes no multiplier, no float, no dense contraction touching every parameter per token; table reads of learned values and bit-serial LUT accumulation allowed; "offline training unrestricted" (<strong>D3</strong>). Reason: "The project's objective is to eliminate <em>wasted compute</em>." Same day <strong>D0-b</strong> admitted additive ≤4-bit linear maps as a stepping stone. 3. <em>Sharpened</em> 24 Sep <strong>D5</strong>: "if serving touches all entries of a learned weight store per token, it is a matrix product regardless of the opcode used" — the per-token sparsity invariant. 27 Sep <strong>D11</strong> R3: dense per-token access not the end state. 4. <em>Extended to training</em> 12 Oct <strong>D25</strong>: "No dense matrix multiplication/GEMM in training or serving. Replacing a library call with a handwritten dense matrix contraction is not a geometric replacement" (Casey on #2263: "no matmul at all anywhere, same with softmax - there is a ternary alternative with xor that may work"). 13 Oct <strong>D29/D30</strong>: presence counts (no cuBLAS/cuDNN/MMA in any loaded module; NVRTC banned); no wrapper laundering. 13 Oct PR #2279 replaced the dense quaternion contraction with SpiralCore BFS + FBS. 5. <em>Loosened for geometry</em> 30 Nov <strong>D94</strong>: bounded integer dot products allowed in routing, in-context KV reads and hierarchical output heads (the Butterfly V4 head already contained two dense hand loops, found by Codex on 29 Nov; the alternative "replace both dense loops before any fit" was turned down). 5 Dec <strong>D96</strong> (proposed): per-block quaternion / Cayley–Dickson products are geometry, not GEMM. 6. <em>Reversed for training</em> 7 Dec <strong>D97</strong>: vendor GEMM and tensor cores allowed in training-only code; a served ternary layer run as XOR/popcount or integer add/sub "is not a matmul". The serving rule survives in R4 (11 Dec: "zero dense MatMul", ternary bit-plane popcount GEMV).</p>
+<p><strong>No float.</strong> 1. <em>Serving</em>: 27 Sep <strong>D11</strong> R1 "no float/libm" in the runtime (owner brief "no transformer, no matrix multiplication and no floating point in the runtime"); never reversed for native serving (D80/D81 explicitly "hold on floats"); exempted only for the Studio Qwen3 line by D90/D91 (integer-quantized, <code>compute_float_ops == 0</code>). 2. <em>Training</em>: allowed by D3 (19 Sep); D25 (12 Oct) kept scalar float legal in offline GPU learning; <strong>banned</strong> 13 Oct by <strong>D32</strong>: "ternary and e8 hamming distances or discrete hamming distances, or quaternions — we do not want floating point"; "spiralcore preserves the e8 geometry through transport". Reason: the owner asked "why the learning path uses gradients instead of the project's own vector/spinor/flock/FBS geometry". 14 Oct zeta exception (complex floats for zeta zeros and prime log-phases, host side): "the bans target expensive operations, not geometry". 3. <em>Re-allowed offline</em> 18 Oct <strong>D37</strong>: "I'm revising D32: scalar float is allowed in offline training only"; reason given for all bans: "my goal with all of these bans is to ban expensive operations … fast local ai that can train fast and run fast and reach almost frontier level capability … we just need to stitch the right ones together". 24 Oct <strong>D73</strong>: a float-trained model counts once exported to D11. 4. <em>Re-banned by default</em> 13 Nov <strong>D85</strong>: one persistent integer state through training and serving, "instead of an F32 master model or an export gap"; float only as reference. Reason: "I thought we were training directly to vector space, carrying the same space, and serving the same space with identical attention mechanisms in training and serving." 5. <em>Reversed</em> 7 Dec <strong>D97</strong>: float training allowed as a second path beside D85. Float training then used in Hopf-MoE (8 Dec), Gemma QAT (8–11 Dec) and R4 native (AdamW + STE on ternary weights, 11–12 Dec).</p>
+<p><strong>Integer multiply / divide (serving).</strong> 1. <em>Banned</em> 19 Sep <strong>D0-a</strong> (multiplier-free kernels) and 27 Sep <strong>D11</strong> R2: "no integer multiply/divide instruction (product or quarter-square tables, signed permutations, ℤ[φ] shift-add)". 2. <em>Reversed</em> 28 Oct <strong>D80</strong> (multiply) and <strong>D81</strong> (divide). Casey: "ok I think the integer serving for determinism that gets us out of matmul is a worthy goal, unless the other mechanism is just ridiculously faster…", "sounds like reverse d11 is the answer", "allow divide, hold on floats for now". Effect: six exact units made serving 11.3× faster; Stage 1 records 270 → 4,829 tok/s. §3.9 "multiplier-free kernels" became "integer kernels". Duration of the ban: 39 days.</p>
+<p><strong>Bounded dot products.</strong> 1. <em>Precursor</em>: D0-b (19 Sep) allowed bounded ≤4-bit linear maps without a multiplier; D5 (24 Sep) required per-token sparsity, i.e. routing that selects rows. 2. <em>Banned implicitly</em> 12 Oct <strong>D25</strong> (handwritten dense contractions are not geometry) and <strong>D30</strong> (no wrapper laundering). 3. <em>Allowed</em> 30 Nov <strong>D94</strong>: "Bounded integer dot products are permitted in routing, dynamic in-context associative/KV reads, and hierarchical output heads (incl. <code>block_head_dots_64</code>, <code>block_pkm_head_route</code>…)", with MMA/tensor cores still banned, plus a freeze until Gate 0. Proposed extension 5 Dec D96 (quaternion block products). Duration of the implicit ban: 49 days.</p>
+<p><strong>Float training</strong> (summarised): allowed (19 Sep, D3) → scalar only (12 Oct, D25) → banned (13 Oct, D32) → offline allowed (18 Oct, D37) → default integer (13 Nov, D85) → allowed with GEMM and softmax CE (7 Dec, D97). Net: the programme returned on 7 Dec to its 19 Sep position after ~8 weeks under training-side bans that BitNet b1.58 and MatMul-free LM do not observe (uor-r4-core-docs §5.1 reading, INF).</p>
+<p><strong>Related rules.</strong> No transformer: charter v0 (18 Jul) → D11 R4 (27 Sep) → D28 no transformer comparisons (owner direction 3 Oct, recorded 13 Oct) → D41 donor exception (19 Oct) → matched-transformer benchmark run anyway (22–28 Nov, under the "BLOCKERS" work) → product path killed (22 Nov) while D90 admitted Qwen3 in the Studio (22 Nov) → Gemma-4 QAT conversion in R4 (8–11 Dec) → R4 native (11 Dec). No CPU: D24 (12 Oct, "host runs gave wrong timing/evidence") → scoped to research by D42 (19 Oct) → D84 CPU training program (1 Nov). Rust only: D27/D30 (13 Oct) → Python reference trainers again in December (Casey's <code>train_uor_r4_gpu.py</code>, Gemma QAT) → R4 native pure Rust + CUDA (11 Dec).</p>
+<p><strong>Reading (INF).</strong> Two different purposes drove the rules and were never separated: <em>cost</em> (D0 "eliminate wasted compute"; D37 "ban expensive operations"; D80 "unless the other mechanism is just ridiculously faster") and <em>purity</em> (D25 "not a geometric replacement"; D32 "we do not want floating point"; D85 "the same space … identical attention mechanisms"). Cost rules belong to serving; purity rules were applied to training, where the published matmul-free models put no such constraint. Each purity rule was reversed once its cost became visible: D32 in 5 days, the integer-multiply ban in 39, the training-side GEMM/softmax bans in 56.</p>
+<p><a id="timeline-s4"></a></p>
+<h2 id="people-and-agents-over-time-names-and-roles-only">4. People and agents over time (names and roles only)</h2>
+<h3 id="people">4.1 People</h3>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Period</th>
+<th>Person</th>
+<th>Role in the record</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Dec 2023 →</td>
+<td>Casey Allard</td>
+<td>Owner, researcher, decision-maker throughout; organiser of the UOR community call from 15 May 2026</td>
+<td>all</td>
+</tr>
+<tr class="even">
+<td>16 Feb 2026 →</td>
+<td>Alex (Alexander) Flom</td>
+<td>UOR-Foundation lead: uor-framework, F1 (𝔽₁ RH base), lexlean, prismpm, UORust, rule30; first PR to Casey's code 23 May 2026; LexLean/UOR Atlas papers Oct 2026; Hologram co-author</td>
+<td>s2-origin; hologram-research</td>
+</tr>
+<tr class="odd">
+<td>5 Mar 2026 →</td>
+<td>Ari</td>
+<td>Hologram Technologies (hologram-compute LUT engine); author of "Replacing Transformer Attention with UOR Geometric Routing" (19 Jul); MVM networking work SpiralCore delivered for (Nov)</td>
+<td>hologram-research; s2-origin; spiralcore</td>
+</tr>
+<tr class="even">
+<td>12 May 2026 →</td>
+<td>Maura Clark</td>
+<td>uor-addr first commit (UOR content addressing)</td>
+<td>s2-origin</td>
+</tr>
+<tr class="odd">
+<td>2 Jul 2026</td>
+<td>Adam (0DX)</td>
+<td>"DTR &lt;&gt; PRISM BTC Deep Dive [W33, R4 Prime]" call</td>
+<td>s2-origin (calendar)</td>
+</tr>
+<tr class="even">
+<td>Jul 2026</td>
+<td>Wil Dahn</td>
+<td>Source of the W(3,3) geometry used in the decks and tested in #845 (22 Aug)</td>
+<td>s2-origin; s2-aug-sep-cowork</td>
+</tr>
+<tr class="odd">
+<td>13 Sep 2026</td>
+<td>SpiralCore / FBS authors (external)</td>
+<td>SpiralCore v68 and Atomic Ternary FBS r3.1 supplied as references</td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>9 Oct 2026</td>
+<td>Mark (N3mesis)</td>
+<td>Octonion-substrate proposal (rejected: fails alternativity)</td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>12 Oct 2026</td>
+<td>(attribution session)</td>
+<td>A session titled "Wil Dahn and John Haines attributions"; John Haines's role is not recorded in the programme sources</td>
+<td>sessions.tsv</td>
+</tr>
+<tr class="even">
+<td>18 Oct 2026</td>
+<td>outside contributor (#2657)</td>
+<td>Proposed the D5-a / D5-b split adopted as D38</td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="odd">
+<td>20 Oct 2026</td>
+<td>Ron Brazil</td>
+<td>Author of the Loop Kit adopted as D43–D59</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>10 Nov 2026</td>
+<td>Oliver Beavers</td>
+<td>Recipient of the "Research Diagnosis and Lawful Experiments" document</td>
+<td>s2-origin</td>
+</tr>
+<tr class="odd">
+<td>Nov–Dec 2026</td>
+<td>humuhumu33</td>
+<td>Hologram developer; ran the 11–13 Dec R4 kernel trial</td>
+<td>hologram-research</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ai-agents-and-tools">4.2 AI agents and tools</h3>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Period</th>
+<th>Agent</th>
+<th>Role</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Dec 2023 → May 2026</td>
+<td>ChatGPT (GPT-4 in 2024; GPT-5.3 in 2026)</td>
+<td>Calculator, co-author of 2024–25 papers, then "advisor" to the IDE executor; the 3 Mar 2026 router-birth chat</td>
+<td>s2-origin</td>
+</tr>
+<tr class="even">
+<td>Mar 2026</td>
+<td>Claude Opus 4.6 in the IDE</td>
+<td>Executor of AI-Research increments (INC-0154…0161 etc.)</td>
+<td>s2-origin</td>
+</tr>
+<tr class="odd">
+<td>Jul 2026</td>
+<td>Gemini / NotebookLM</td>
+<td>Decks and videos ("R⁴ Tangent Space Router"); 28 Jul takeout</td>
+<td>s2-origin</td>
+</tr>
+<tr class="even">
+<td>Jul 2026 →</td>
+<td>Claude (claude.ai chats)</td>
+<td>Audits: 31 Jul "R4 means two things"; 18 Sep framing</td>
+<td>s2-origin</td>
+</tr>
+<tr class="odd">
+<td>19–22 Aug 2026</td>
+<td>Claude Cowork tasks</td>
+<td>Autonomous issue owner for #820 S0–S4 (~60 PRs)</td>
+<td>s2-aug-sep-cowork</td>
+</tr>
+<tr class="even">
+<td>Sep 2026</td>
+<td>Codex "Astra" (GPT-6)</td>
+<td>Master session, T11 shared core, D8 Candle ladder</td>
+<td>s2-aug-sep-cowork; uor-r4-archive</td>
+</tr>
+<tr class="odd">
+<td>17 Sep → 28 Nov 2026</td>
+<td>Antigravity (Gemini)</td>
+<td>Repo handed to it 17 Sep; M1 close (antigravity-110, 26–30 Oct); Studio and D90/D91 Qwen exemption; Butterfly V4 author; handoff to Claude 29 Nov</td>
+<td>s2-aug-sep-cowork; uor-r4-loop; s2-nov-dec</td>
+</tr>
+<tr class="even">
+<td>18–23 Sep 2026</td>
+<td>DeepSeek, OpenCode, Kimi</td>
+<td>Added to the harness</td>
+<td>s2-aug-sep-cowork</td>
+</tr>
+<tr class="odd">
+<td>Oct 2026</td>
+<td>DeepSeek lab</td>
+<td>33 PRs in 8 h (D21); peer-audits Claude; CPU training program (274 units in week of 2 Nov; last 17 Nov)</td>
+<td>s2-sep-oct; uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>30 Sep / 12 Oct → 12 Nov 2026</td>
+<td>Kimi</td>
+<td>Stood down 30 Sep, re-joined 12 Oct as fourth lab, appointed PM replacing Codex coordination; 162 units (80 Studio)</td>
+<td>s2-sep-oct; uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>Oct 2026 →</td>
+<td>Claude Code (labs, loop units claude-NNN)</td>
+<td>Ran throughout (540 loop units); Plan A; Loop Kit; one model end-to-end; M2 readers; Gate 0; Hopf-MoE port; R4 runner</td>
+<td>s2-sep-oct … s2-nov-dec; uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>26 Oct / 11 Nov → 2 Dec 2026</td>
+<td>Codex</td>
+<td>Left 26 Oct to work on lexlean-r4; re-registered 11 Nov; 363 units (count model, M2 readers, native V4 studies, NCQ line)</td>
+<td>uor-r4-loop; r4labs-fork</td>
+</tr>
+<tr class="odd">
+<td>10 → 14 Nov 2026</td>
+<td>Fable 5.2</td>
+<td>Handoff owner after the 9 Nov stop: "The engine is on track. The model is not." (claude-345)</td>
+<td>s2-oct-nov</td>
+</tr>
+<tr class="even">
+<td>29 Nov 2026</td>
+<td>ChatGPT (via PR)</td>
+<td>D85 joint-capacity witness (R4L PR #245, unmerged)</td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="odd">
+<td>8 Dec 2026 →</td>
+<td>Google AI Studio / Gemini ("Studio")</td>
+<td>Author of all Casey-allard/R4 code (Gemma QAT, native Rust+CUDA gates); Claude runs bundles, "never patch, send logs back"</td>
+<td>r4.md</td>
+</tr>
+<tr class="even">
+<td>11–13 Dec 2026</td>
+<td>Claude Opus 5.5 / Fable 5.2 (in Hologram)</td>
+<td>Co-authors of the Hologram R4 kernel trial commits</td>
+<td>hologram-research</td>
+</tr>
+</tbody>
+</table>
+<p><a id="timeline-s5"></a></p>
+<h2 id="where-the-timeline-sources-disagree">5. Where the timeline sources disagree</h2>
+<table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>Topic</th>
+<th>Source A</th>
+<th>Source B</th>
+<th>Resolution used here</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td>M1 close date</td>
+<td>26 Oct: <code>docs/labs/m1-close-saved-model</code> CLOSED_PASS on five bars (uor-r4-labs §4, §10)</td>
+<td>30 Oct: D83 "M1 complete", six bars incl. held-out-phrasing bar (f) from D82 (uor-r4-core-docs, uor-r4-loop)</td>
+<td>Both kept: lab close 26 Oct, milestone declared 30 Oct after bar (f)</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td>When uor-r4 became Rust</td>
+<td>10 Jun: PR #1 "R4 prime router", first Rust import (uor-r4-archive)</td>
+<td>18 Jul: "migrate to uor-r4 Rust; no-matmul/no-transformer charter" (knowledge-bases, from the claude.ai project doc 12a)</td>
+<td>Rust import 10 Jun; charter and the migration burst (296 commits, week of 20 Jul in activity.csv) in mid-July</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td>When softmax/matmul were first banned</td>
+<td>18 Jul charter v0 lists no softmax and no serving matmul (knowledge-bases, DC)</td>
+<td>D0 (19 Sep) is the first written definition; the Oct float stack served a softmax read until D23 (12 Oct)</td>
+<td>The July charter is treated as aspiration (DC); D0 / D23 / D25 as the binding rules</td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td>D23 date</td>
+<td>"~Oct 11" (uor-r4-core-docs §5.1)</td>
+<td>12 Oct 12:17Z, #2251 (s2-sep-oct, uor-r4-archive)</td>
+<td>12 Oct (primary GitHub record)</td>
+</tr>
+<tr class="odd">
+<td>5</td>
+<td>D0</td>
+<td>16–17 Sep: D0 proposed by the Claude audit ("what does no-matmul ban"), cards P1–P6 (s2-aug-sep-cowork, knowledge-bases)</td>
+<td>19 Sep: D0-a signed by Casey (DECISIONS-2026-10-19)</td>
+<td>Proposed 16–17 Sep, adopted 19 Sep</td>
+</tr>
+<tr class="even">
+<td>6</td>
+<td>Transformer comparisons stopped</td>
+<td>3 Oct, owner direction on #820 (uor-r4-gapfill, ladder-runbook)</td>
+<td>13 Oct, D28 (uor-r4-archive)</td>
+<td>Direction 3 Oct, recorded as D28 13 Oct; note the 22–28 Nov matched-transformer benchmark ran despite it</td>
+</tr>
+<tr class="odd">
+<td>7</td>
+<td>uor-r4 founding date</td>
+<td>9 Jun first commits (repos.tsv, r4labs-fork)</td>
+<td>10 Jun PR #1 (uor-r4-archive); "Jun 9–10 prime-router webapp" (knowledge-bases)</td>
+<td>9 Jun founding, 10 Jun first Rust PR and UOR rebase</td>
+</tr>
+<tr class="even">
+<td>8</td>
+<td>Length of the programme</td>
+<td>"two-year developmental history" (20 Aug 2026 AI-written audit, DC)</td>
+<td>Casey: "almost 3 years of research"; earliest dated material 19 Nov 2023 / 27 Dec 2023</td>
+<td>~3 years (Nov 2023 → Dec 2026); routing-for-LLMs began only 3 Mar 2026</td>
+</tr>
+<tr class="odd">
+<td>9</td>
+<td>First "R4"</td>
+<td>16 Feb 2026 <code>conjecture_r4_candidate</code> (ℝ⁴ ≅ ℂ² prime embedding)</td>
+<td>9 Jun 2026 first "R4" in a commit message; 23 May "R4 Prime Router" name; "Riemannian" reading 10 Apr</td>
+<td>All kept as stages of one word: ℝ⁴ (Feb) → R⁴ tangent space (May) → product name (May–Jun)</td>
+</tr>
+<tr class="even">
+<td>10</td>
+<td>AMR headline</td>
+<td>"fixed geometric routing replaces learned gating (top-1, no aux loss) at 8 % PPL cost" (INC-0172 reframe, 26 Mar)</td>
+<td>Re-audit 20 Oct: untrained gate, Hopf ≈ permuted, eff_b ≠ work; "headline unsupported" (uor-r4-archive §10)</td>
+<td>Event table records the measured null (INC-0171) and the paper separately</td>
+</tr>
+<tr class="odd">
+<td>11</td>
+<td>Why the repo moved to R4-Laboratories</td>
+<td>s2-nov-dec: "work moves ≤28 Nov", cause asked as an open question</td>
+<td>r4labs-fork: GitHub hid the UOR-Foundation organization on 28 Nov; no PR could merge; published back 1 Dec</td>
+<td>r4labs-fork answers s2-nov-dec's question</td>
+</tr>
+<tr class="even">
+<td>12</td>
+<td>Hopf-MoE status on 8 Dec</td>
+<td>knowledge-bases: "8 Dec charter reinterpreted; Hopf-MoE 380m main-line"</td>
+<td>r4.md: 8 Dec 19:22 Studio brief "STOP all current work on the 300M/403M scratch Hopf-MoE model, the Rust trainer…"</td>
+<td>Both true the same day: main line in the morning (port, PR #4632), stopped in the evening for Gemma QAT</td>
+</tr>
+<tr class="odd">
+<td>13</td>
+<td>Best discrete top-1 under the freeze</td>
+<td>463 (K16; uor-r4-core-docs)</td>
+<td>"65 and 463 of 14,287" (uor-r4-archive)</td>
+<td>463 as best; 65 an earlier arm</td>
+</tr>
+<tr class="even">
+<td>14</td>
+<td>Serving speed-up from D80/D81</td>
+<td>"six exact units made serving 11.3× faster" (s2-oct-nov)</td>
+<td>270 → 4,829 tok/s, ≈17.9× (uor-r4-core-docs)</td>
+<td>Different baselines/configurations; both recorded</td>
+</tr>
+<tr class="odd">
+<td>15</td>
+<td>Spherical harmonics in the model</td>
+<td>Casey 29 Sep: "the big Lie group win"; the thesis brief calls Hopf + SH "our data structure"</td>
+<td>uor-r4 has no SH implementation; PI review 16 Nov deferred l ≥ 2; first SH memory is R4's L = 4 "harmonic_mem" (12 Dec) and the causal dyadic SH time mixer (Nov, −0.186 at n = 512)</td>
+<td>SH entered code only in Nov–Dec 2026</td>
+</tr>
+<tr class="even">
+<td>16</td>
+<td>Static Hopf gating abandoned</td>
+<td>May 2026 (PA-D8, month only, from a PDF)</td>
+<td>26 Mar INC-0171 already showed Hopf ≈ permuted; 5 Apr Hopf demoted to baseline</td>
+<td>Placed at 20 May in the CSV with DC; the substance dates from 26 Mar–5 Apr</td>
+</tr>
+<tr class="odd">
+<td>17</td>
+<td>Lab activity vs commit activity</td>
+<td>Loop units peak in the week of 2 Nov (404, DeepSeek CPU program)</td>
+<td>uor-r4 commits peak in weeks of 2 Nov (529) and 12 Oct (487); all-repo commits peak week of 9 Nov (4,111, driven by UOR framework/Hologram repos)</td>
+<td>Charts should plot uor-r4 separately from ecosystem repos</td>
+</tr>
+<tr class="even">
+<td>18</td>
+<td>Codex presence</td>
+<td>s2-aug-sep-cowork: Codex "Astra" master session 12–14 Sep</td>
+<td>uor-r4-loop: Codex absent from loop until 14 Nov (left 26 Oct, re-registered 11 Nov)</td>
+<td>Both: Codex worked pre-loop (Sep), left the loop 26 Oct, returned 11 Nov</td>
+</tr>
+</tbody>
+</table>
+<p><a id="timeline-s6"></a></p>
+<h2 id="figure-specifications-for-the-thesis">6. Figure specifications for the thesis</h2>
+<h3 id="f-t1.-swimlane-timeline-1-dec-2023-12-dec-2026">F-T1. Swimlane timeline (1 Dec 2023 → 12 Dec 2026)</h3>
+<ul>
+<li>Data: <code>timeline.csv</code> (date, era, lane, event, model_line, decision). Eras E0–E17 as background bands (alternating light fills), labelled at the top.</li>
+<li>X axis: time, <strong>broken scale</strong>: Dec 2023–Feb 2026 compressed to ~20 % of width (sparse, E0–E2), Mar–Aug 2026 ~30 %, Sep–Dec 2026 ~50 % (density: 94 of 145 events fall on or after 1 Aug 2026). Mark the break with a zig-zag.</li>
+<li>Lanes (top to bottom, grouped): <em>Foundations</em> — math, formal; <em>Routing</em> — route, prime; <em>Model lines</em> — table, stack, discrete, read, butterfly, ternary, r4native; <em>Product</em> — studio; <em>Ecosystem</em> — uor, people; <em>Rules</em> — gov.</li>
+<li>Marks: a dot per event, coloured by lane; bars for each model line's active span (from the era table and the loop's "longest-running lines" table: e.g. table E6, stack E9–E13, discrete E10–E12, read E9–E15, butterfly 15 Nov–7 Dec, ternary 7–11 Dec, r4native 11–12 Dec); outcome glyph at bar end (✕ falsified / ◐ partial / ● passed own bar). Decision ids annotated on the gov lane as vertical ticks, with D23/D25/D32/D37/D80/D85/D94/D97 labelled.</li>
+<li>Callouts (≤8): 3 Mar router birth; 26 Mar Hopf ≈ permuted; 9 Apr trivial carrier; 22 Aug "limiter is the representation"; 12–13 Oct rule freeze; 30 Oct M1; 9 Nov 0/256 stop; 7 Dec D97.</li>
+</ul>
+<h3 id="f-t2.-commits-per-week">F-T2. Commits per week</h3>
+<ul>
+<li>Data: <code>activity.csv</code> (week, repo, group, commits, commits_unique). Use <code>commits_unique</code> (mirror repos R4-Laboratories/uor-r4, R4-Laboratories/uor-r4-fork-20261128 and Casey-allard/uor-r4 count only commits absent from UOR-Foundation/uor-r4). Exclude open-telemetry (metadata only; already excluded) and show tinylabscom/mvm only as a faint ecosystem series.</li>
+<li>Panel A (stacked bars, Mar–Dec 2026): Casey's lineage repos — AI-Research, angular-routing, prime-router, Prime-Analysis, uor-r4 (UOR-F), R4-Laboratories/uor-r4 unique, lexlean-r4, R4, shannon, SpiralCore.</li>
+<li>Panel B (line, same x): UOR ecosystem total (uor-framework, uor-addr, uor-matmul, lexlean, prismpm, UORust, prism-devrel, foundry, f1, Hologram, hologram-compute, afflom/*).</li>
+<li>Overlay: era bands; vertical lines at D23/D25 (12 Oct), D42 (19 Oct), 9 Nov stop, D94 (30 Nov), D97 (7 Dec).</li>
+<li>Expected shape (from the data): uor-r4 burst week of 20 Jul (296), quiet Aug–Sep (51–231/week), peaks weeks of 12 Oct (487), 2 Nov (529), 30 Nov (507); all-repo peak week of 9 Nov (4,111). Note the June–mid-July gap in uor-r4 (36 commits in the week of 8 Jun, then 0 until the week of 13 Jul).</li>
+<li>Optional Panel C: loop units per lab per week (uor-r4-loop statistics table: claude/codex/deepseek/kimi/antigravity/ncq, weeks of 19 Oct → 7 Dec).</li>
+</ul>
+<h3 id="f-t3.-rules-over-time">F-T3. Rules over time</h3>
+<ul>
+<li>Data: §3.1 matrix. Rows = rules (softmax S, softmax T, dense matmul S, matmul/GEMM T, float S, float T, int multiply/divide S, bounded int dots S, transformer, CPU, Python). X = time, 1 Jul → 12 Dec 2026, linear.</li>
+<li>Encoding: a horizontal band per rule, filled red (banned), amber (limited/exempted), green (allowed), grey (no rule). Change points labelled with the decision id; hover/footnote gives the quoted reason.</li>
+<li>Highlight the "training-side ban window" 12 Oct → 7 Dec as a hatched region spanning the T rows, annotated "56 days; reversed by D97: 'I feel like this is giving up'".</li>
+<li>Small multiples beneath: one sparkline per rule showing number of reversals (softmax T 1, matmul T 1, float T 4, int multiply 1, bounded dots 1).</li>
+</ul>
+<h3 id="f-t4.-model-lines-family-tree">F-T4. Model lines family tree</h3>
+<ul>
+<li>Nodes = model lines/mechanism families; edges = "descends from / reuses idea of" (solid = code or artefact reused, dashed = idea only). Node colour = outcome (falsified / partial / passed own bar / running); node size ∝ number of events or loop units.</li>
+<li>Proposed tree (left = older):
+<ul>
+<li>Golden Harmonics (E0) ⇢ prime-as-angle / M-CPPV (E1) ⇢ R4 spinning top ℝ⁴ (E2) ⇢ (name) R4 router.</li>
+<li>ψ/zeta Hilbert phase (E2) ⇢ zeta-phase prime word vectors (E5) → prime-zeta codebook (E10, lost to random nulls) → prime-product pair rows (E12).</li>
+<li>Hyperbolic router (E3) → Hopf-base sector router + fibre α (E3) → fixed Hopf MoE gate / AMR (E3, null) ⇢ Hopf sector transport #303/#306 (E6, dead) ⇢ Hopf kept-fibre telemetry (E11, never tested) ⇢ Hopf-MoE golden-hash bias (E16) ⇢ R4 S³ rotor + Hopf projection (E17).</li>
+<li>6k±1 Casey sieve (E1) ⇢ prime transport (E4, trivial carrier) ⇢ Hex-Hive (E5) → prime router S³ session state (E5) → UorR4Router (E6).</li>
+<li>Teacher → T1/TLA/R4G1 tables (E6) ⇢ skip-mix RF-31 (E6) ⇢ count tables / written-state count model (E13) → context rows / TRUNK-SPEC (E15).</li>
+<li>2I S³ path attention #969 (E7) ⇢ R4-softmax transformer #1017 (E7, only prose) ⇢ T9/T11 native (E8) → Candle D8 geometric stack (E9) → quaternion/icosian weights + QAT (E9) → FBS float trunk (E11–E12) → one-model in-space trunk (E12) → matched-transformer benchmark (E13).</li>
+<li>SpiralCore/FBS (E8 supplied) → SpiralCore BFS+FBS projection (E10) → integer FBS discrete learning → M1 19-table trunk UORLUT01 (E11, passed) → D85 native Q31 (E12) → LexLean-r4 port (parallel).</li>
+<li>D11 integer serving (E9) → UORLUT01 serving (E11) → Studio parity engines (E14) → R4 <code>.uor-lut</code> (E17).</li>
+<li>Reads: softmax read (E9) → starling (E9–E10) → Flock / Relation / Hamming (E12) → M2 readers A/C (E13, dropped) → KV read / pointer copy, Gate 0 (E14) → Path A integer sparsemax (E14) → R4 integer associative memory with delta rule (E17).</li>
+<li>Butterfly V4 (antigravity, E13–E14) ⇢ R4 S³ rotor (E17).</li>
+<li>Ternary: ternary/XOR assessment (E10) → dense ternary core 44M (E13) → D97 MatMul-free LM (E15) → Hopf-MoE ternary (E16) → Qwen3.6 / Gemma-4 conversions (E16) → R4 ternary bit-plane popcount (E17).</li>
+<li>External: Qwen3 Holo UORR4V13 (lexlean-r4, E13) → D90 Studio exemption → Hologram engine (12 Dec).</li>
+</ul></li>
+<li>Layout: time on x (era columns), families as horizontal tracks so that the tree reads as a swimlane-aligned phylogeny; label each terminal node with its decisive number (e.g. "Hopf 164.54 ≈ permuted 164.41", "M1 7,002 vs 6,300", "0/256", "2.412 vs 2.769 BPB").</li>
+</ul>
+<p><a id="timeline-s7"></a></p>
+<h2 id="coverage-and-open-questions">7. Coverage and open questions</h2>
+<p><strong>Coverage.</strong> Read fully: the five Stage 2 period summaries; the decision/pivot sections of all 14 Stage 1 files named in the brief; uor-r4-labs §2 and keyword-sampled §10 (360 rows; K16, icosian, starling, M1, BLOCKERS rows read); uor-r4-loop statistics and §5; r4 §4a/§5. Per-session notes in <code>stage2/sessions/</code> were used through the period summaries that cite them, not re-read individually. <code>uor-r4-loop-tasks.tsv</code> (847 KB) was used through the loop statistics computed in stage1/uor-r4-loop.md, not re-scripted. Git: all 38 bare clones scanned with <code>git log --all</code> (author dates; open-telemetry excluded as metadata-only). No tool failures.</p>
+<p><strong>Limits.</strong> Events Jan–May 2026 rest on one agent's sampling of the ChatGPT archive (catalogue incomplete); June–mid-July 2026 is thin (no sessions; uor-r4 nearly idle by commits); September sessions were read partially by Stage 2. Owner words after 9 Oct are often recovered from decision records because agents post as the shared <code>Casey-allard</code> login.</p>
+<p><strong>Open questions for Casey.</strong> 1. Was the 18 Jul "charter v0" a written document (where?), or is it the claude.ai project's summary of intentions? It decides whether no-softmax dates from July or from D23. 2. Do you see 12 Oct → 7 Dec as a cost decision that overshot or as a purity decision that was later rationalised? The thesis currently presents both purposes (§3 Reading). 3. What happened in uor-r4 between 17 Jun and 13 Jul (no commits)? Was work on Drive / NotebookLM decks, or elsewhere? 4. Should the thesis treat the M1 close as 26 Oct (lab) or 30 Oct (D83)? 5. Is Hopf-MoE (8 Dec) still a candidate line after the Studio brief that stopped it the same evening, or is it superseded by the R4 native line? 6. Which model line do you consider the "R4 studio weights we go with": R4 native v17/v19, the Gemma-4 QAT upload, or none yet?</p>

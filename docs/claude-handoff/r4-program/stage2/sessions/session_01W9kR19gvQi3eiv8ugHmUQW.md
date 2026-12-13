@@ -1,0 +1,5 @@
+# SpiralCore attention adversarial review — session_01W9kR19gvQi3eiv8ugHmUQW
+- Dates: 2026-10-14 18:06Z → 10-15. Origin: claude_code_cli, uor-r4 main, model claude-fable-5-1, effort max; context 743k/1M.
+- Coverage: transcript NOT READ; post_turn_summary + decision record. Summary: "Casey's seed-2 re-issue decision relayed to Kimi on #2028; no compute or GO yet; main's test suite needs a one-line fix first".
+- Decisions in window: D34 (14 Oct) — owner accepts the revised attention/memory sequence "from Claude's artifact": reranker-first relational read plus a separate D19 object-store crate. D35 (15 Oct, "delivered in Kimi's session via Claude relay") — seed-2 packet re-issue required before any seed-2 GO; registered seed-2 held for the admission iteration; "No seed-2 GO is implied: that remains the owner's explicit decision."
+- Mechanisms: SpiralCore/FBS attention path (spiralcore.md), reranker relational read (MECH-core). The adversarial review is the likely origin of the "reranker-first" revision (INFERRED from D34 wording).

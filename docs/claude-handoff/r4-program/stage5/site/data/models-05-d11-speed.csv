@@ -1,0 +1,4 @@
+stage,tok_s,cause,hardware,source
+table products everywhere,270,per-product table emulation,Apple M1,pipeline-map.md:400 (R-071)
+exact structured kernels,3043,"claude-164 to 169 (3,042-3,044)",Apple M1,pipeline-map.md:400 (R-071)
+hardware mul/div,4828,"D80/D81, claude-177 (4,827-4,829)",Apple M1,pipeline-map.md:400 (R-066)

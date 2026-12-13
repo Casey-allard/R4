@@ -1,0 +1,6 @@
+model,checkpoint,dev_pairs_m2fresh256_of128,blind_sealed_pairs_of128,role_swapped_complete,bar_of128,blind_report,controls_nokv_nomemory_ablated
+claude-468,s5000,105,51,28,52,claude-469,0/0/0
+claude-471,s5000,60,15,98,52,claude-473,0/0/0
+claude-474,s2000,56,22,86,52,claude-476,0/0/0
+claude-477,s5000,72,7,94,52,claude-478,0/0/0
+claude-483,s100,,21,62,52,claude-484,0/0/0

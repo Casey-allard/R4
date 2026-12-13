@@ -1,0 +1,3 @@
+# Docs site: page freshness and mdBook 0.5 upgrade (session_014aP9Y7vdnswomz4H7aidPt)
+- Date 2026-11-14. Units claude-377/378: #3971 registered item docs-site-freshness (#3972); #3975 merged `a70d6189d`. Coverage: newest page.
+- Freshness records on 97 pages; `cargo xtask book-fresh`; staged banners; mdBook 0.5.4 + mdbook-mermaid 0.17.1 under Casey's verbatim "All of it (Recommended)". 104 pages: 2 fresh, 93 unchecked. 241 xtask tests. Three page-reading subagents "each ran out of context after 0-2 pages". Six pages found wrong (e.g. gpu-and-cuda says 718 lines, file has 749). Slip: queued before reading CI (flaky m6 rustc-verifier temp-dir clash).

@@ -1,0 +1,30 @@
+date,lane,event,meaning_of_router,verdict,source
+2023-12-27,origin,Spherical harmonics visualisation chats (l=0..10),none (physics picture),context,stage2/s2-origin.md §4
+2024-01-04,origin,Golden Harmonics: Y_lm degrees as so(10) symmetry-breaking epochs,none,speculative,stage2/s2-origin.md §4; L-GEOMETRY-13
+2024-01-13,origin,Primes as dimensional/angular elements described by spherical harmonics,none,speculative,chat 2024-01-13_prime-number-patterns (s2-origin)
+2024-07-10,origin,Zeta zeros enter as the validation target,none,later null,chat 2024-07-10_prime-number-susy-model (s2-origin)
+2024-08-28,origin,Casey sieve (6k±1 wheel),none,later Hex-Hive,s2-origin §4
+2026-02-07,origin,"consider all the way up to R^4" (mod-30030 character embedding),none,context,chat 2026-02-06_prime-structure-research (s2-origin)
+2026-02-16,origin,conjecture_r4_candidate: n -> C^2 = R^4 spinning top,R4 = R^4,IID-shuffle null; abandoned,MECH-prime-analysis-17
+2026-02-23,origin,psi(x)-x Hilbert-phase programme closes: zeros p~0.62 vs random; transport +0.0012 AUC n.s.,none,null,MECH-prime-analysis-04/06; PA-D3/D4
+2026-03-03,compute,LLM router idea: "geometry as architecture routing structure itself",router of compute,idea,chat 2026-03-02_ai-development-milestones (s2-origin)
+2026-03-06,compute,AI-Research repo; hyperbolic shell/sector router,router of memory buckets,contradicted vs k-means,L-ROUTING-01
+2026-03-10,compute,Hopf enters: RR-060/RR-062 Hopf-base angular law,router of memory buckets,occupancy only,L-ROUTING-02; AI-Research c8ff882 b42133d
+2026-03-14,compute,Occupancy law 2.957 K^0.572 frozen (INC-0169/0170),occupancy statistic,not compute,L-ROUTING-04
+2026-03-26,compute,INC-0171 fixed Hopf MoE gate: Hopf 164.54 = permuted 164.41 vs untrained 152.26,router of tokens to experts,null,L-ROUTING-08
+2026-03-27,compute,Zenodo AMR preprint 10.5281/zenodo.19243034,router of tokens to experts,claim later narrowed,L-ROUTING-08
+2026-04-05,prime,Prime transport base_gap router beats angular Hopf on its own traces,router of agent memory,circular key,L-ROUTING-11
+2026-04-09,prime,"TRIVIAL CARRIER" verdict on prime transport,none,abandoned,L-ROUTING-10; AI-Research f91a21a
+2026-05-15,uor,Casey organises UOR Biweekly Community Call,—,context,s2-origin §4 (calendar)
+2026-05-23,prime,prime-router repo "R4 Prime Router"; Flom PR #1,router of grounding text and identity state,inverted index + hash-decided windows,L-ROUTING-12/13/14/16
+2026-05-24,prime,Zenodo Hex-Hive / Prime R4 Router Research Report,addressing theorem,unsupported,L-ROUTING-15
+2026-06-10,uor,uor-r4 founded: router rebased under UOR framework,router + UOR identity,context,s2-origin §4
+2026-07-31,address,uor-r4 Hopf sector routing #303 (7/512 sectors),router of retrieval candidates,contradicted (#430),L-ROUTING-18
+2026-08-20,address,Routing-vs-content self-match fix (#486/#490) (Aug; day approximate),retrieval,fixed = dense retrieval,L-ROUTING-17
+2026-10-24,address,D72: Hopf sector routing PARKED; kept fibre READY (never run),—,parked,L-ROUTING-18
+2026-10-25,address,Prime-zeta codebook P8 near chance vs injective nulls,router of output candidates,configuration negative,L-ROUTING-21
+2026-11-15,address,Pair rows addressed by p_a*p_b: served 423->524 (Nov; day approximate),exact memory,memorised,L-ROUTING-25
+2026-12-06,address,TRUNK-SPEC: every learned address failed; every given address worked,exact memory,address formation unsolved,L-ROUTING-26
+2026-12-08,compute,Hopf-MoE: learned router + golden-ratio S^3 bias,router of tokens to experts (learned),untested control,L-ROUTING-29
+2026-12-12,compute,R4 v8: learned ternary top-2 gate replaces octant hash,router of tokens to experts (learned),live,L-ROUTING-27
+2026-12-12,system,R4/uor-r4 local /v1 API; Prism R4 route policy; kappa-labels,router of requests and names,built,L-ROUTING-30/31/33; L-ECOSYSTEM-27

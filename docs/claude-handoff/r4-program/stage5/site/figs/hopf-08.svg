@@ -1,0 +1,175 @@
+<figure id="fig-hopf-08">
+  <svg viewBox="0 0 960 792" role="img" aria-label="A status matrix of 22 pieces of the Hopf and harmonic data structure: the icosian weight code and the 600-cell gain–shape code are measured positive, while class-table scores, the learned S³ harmonic filter, the served icosian kernel and the kept-fibre test were never run." xmlns="http://www.w3.org/2000/svg">
+<text x="30" y="34" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Status of each piece of the Hopf / harmonic data structure, 13 Dec 2026</text>
+<text x="30" y="64" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--muted)">Piece</text>
+<text x="300" y="64" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--muted)">Built</text>
+<text x="356" y="64" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--muted)">Measured</text>
+<text x="392" y="64" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--muted)">Headline result</text>
+<text x="632" y="64" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--muted)">Status</text>
+<text x="778" y="64" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--muted)">Untested gap</text>
+<line x1="24" y1="72" x2="936" y2="72" style="stroke:var(--line)" stroke-width="1"/>
+<text x="30" y="96" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Hopf</text>
+<rect x="24" y="102" width="912" height="21" rx="3" style="fill:var(--accent);fill-opacity:0.13"/>
+<text x="38" y="116.5" font-size="12" font-family="inherit" fill="currentColor">Hopf chart as router</text>
+<text x="300" y="116.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="116.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="116.5" font-size="12" font-family="inherit" fill="currentColor">PTB PPL 164.54 vs permuted 164.41</text>
+<text x="632" y="116.5" font-size="12" font-family="inherit" fill="currentColor">null, invalid control</text>
+<text x="778" y="116.5" font-size="11" font-family="inherit" style="fill:var(--muted)">matched random partition</text>
+<rect x="24" y="125" width="912" height="21" rx="3" style="fill:var(--accent);fill-opacity:0.13"/>
+<text x="38" y="139.5" font-size="12" font-family="inherit" fill="currentColor">Hopf chart as quantization grid</text>
+<text x="300" y="139.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="139.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="139.5" font-size="12" font-family="inherit" fill="currentColor">rel. MSE 0.135 vs scalar 0.115</text>
+<text x="632" y="139.5" font-size="12" font-family="inherit" fill="currentColor">negative</text>
+<text x="778" y="139.5" font-size="11" font-family="inherit" style="fill:var(--muted)">—</text>
+<rect x="24" y="148" width="912" height="21" rx="3" style="fill:var(--muted);fill-opacity:0.14"/>
+<text x="38" y="162.5" font-size="12" font-family="inherit" fill="currentColor">Kept fibre (exact map + phase)</text>
+<text x="300" y="162.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="162.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">○</text>
+<text x="392" y="162.5" font-size="12" font-family="inherit" fill="currentColor">telemetry only</text>
+<text x="632" y="162.5" font-size="12" font-family="inherit" fill="currentColor">built, untested</text>
+<text x="778" y="162.5" font-size="11" font-family="inherit" style="fill:var(--muted)">fibre test FIT, never run</text>
+<text x="30" y="189" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Gain–shape and 2I</text>
+<rect x="24" y="195" width="912" height="21" rx="3" style="fill:var(--c1);fill-opacity:0.16"/>
+<text x="38" y="209.5" font-size="12" font-family="inherit" fill="currentColor">Gain–shape blocks</text>
+<text x="300" y="209.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">◐</text>
+<text x="356" y="209.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="209.5" font-size="12" font-family="inherit" fill="currentColor">MSE 0.107 vs scalar 0.1175</text>
+<text x="632" y="209.5" font-size="12" font-family="inherit" fill="currentColor">positive</text>
+<text x="778" y="209.5" font-size="11" font-family="inherit" style="fill:var(--muted)">gain-kept codebook contest</text>
+<rect x="24" y="218" width="912" height="21" rx="3" style="fill:var(--c2);fill-opacity:0.28"/>
+<text x="38" y="232.5" font-size="12" font-family="inherit" fill="currentColor">Block score identity</text>
+<text x="300" y="232.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">◐</text>
+<text x="356" y="232.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="232.5" font-size="12" font-family="inherit" fill="currentColor">exact (verified numerically)</text>
+<text x="632" y="232.5" font-size="12" font-family="inherit" fill="currentColor">verified math</text>
+<text x="778" y="232.5" font-size="11" font-family="inherit" style="fill:var(--muted)">—</text>
+<rect x="24" y="241" width="912" height="21" rx="3" style="fill:var(--c1);fill-opacity:0.16"/>
+<text x="38" y="255.5" font-size="12" font-family="inherit" fill="currentColor">2I snap of shapes (600-cell)</text>
+<text x="300" y="255.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="255.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">◐</text>
+<text x="392" y="255.5" font-size="12" font-family="inherit" fill="currentColor">mean 14.75°, max 22.24°</text>
+<text x="632" y="255.5" font-size="12" font-family="inherit" fill="currentColor">positive, synthetic</text>
+<text x="778" y="255.5" font-size="11" font-family="inherit" style="fill:var(--muted)">—</text>
+<rect x="24" y="264" width="912" height="21" rx="3" style="fill:none;stroke:currentColor;stroke-width:1;stroke-dasharray:4 3"/>
+<text x="38" y="278.5" font-size="12" font-family="inherit" fill="currentColor">Score as 9-class lookup (Role 2)</text>
+<text x="300" y="278.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">○</text>
+<text x="356" y="278.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">◐</text>
+<text x="392" y="278.5" font-size="12" font-family="inherit" fill="currentColor">sandbox recall@10 0.483 vs 0.482</text>
+<text x="632" y="278.5" font-size="12" font-family="inherit" fill="currentColor">specified, untested</text>
+<text x="778" y="278.5" font-size="11" font-family="inherit" style="fill:var(--muted)">any model scoring with it</text>
+<rect x="24" y="287" width="912" height="21" rx="3" style="fill:none;stroke:currentColor;stroke-width:1;stroke-dasharray:4 3"/>
+<text x="38" y="301.5" font-size="12" font-family="inherit" fill="currentColor">Learned class table = S³ filter</text>
+<text x="300" y="301.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">○</text>
+<text x="356" y="301.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">○</text>
+<text x="392" y="301.5" font-size="12" font-family="inherit" fill="currentColor">—</text>
+<text x="632" y="301.5" font-size="12" font-family="inherit" fill="currentColor">untested</text>
+<text x="778" y="301.5" font-size="11" font-family="inherit" style="fill:var(--muted)">never proposed in repos</text>
+<text x="30" y="328" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Harmonics</text>
+<rect x="24" y="334" width="912" height="21" rx="3" style="fill:var(--c3);fill-opacity:0.2"/>
+<text x="38" y="348.5" font-size="12" font-family="inherit" fill="currentColor">S² harmonics (R4 memory, mixers)</text>
+<text x="300" y="348.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="348.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">◐</text>
+<text x="392" y="348.5" font-size="12" font-family="inherit" fill="currentColor">SH mixer 5.917 vs box 5.948</text>
+<text x="632" y="348.5" font-size="12" font-family="inherit" fill="currentColor">weak</text>
+<text x="778" y="348.5" font-size="11" font-family="inherit" style="fill:var(--muted)">memory on vs off ablation</text>
+<rect x="24" y="357" width="912" height="21" rx="3" style="fill:none;stroke:currentColor;stroke-width:1;stroke-dasharray:4 3"/>
+<text x="38" y="371.5" font-size="12" font-family="inherit" fill="currentColor">S³ harmonics, Wigner D, characters</text>
+<text x="300" y="371.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">○</text>
+<text x="356" y="371.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">○</text>
+<text x="392" y="371.5" font-size="12" font-family="inherit" fill="currentColor">—</text>
+<text x="632" y="371.5" font-size="12" font-family="inherit" fill="currentColor">untested</text>
+<text x="778" y="371.5" font-size="11" font-family="inherit" style="fill:var(--muted)">all of it</text>
+<text x="30" y="398" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Weight codes</text>
+<rect x="24" y="404" width="912" height="21" rx="3" style="fill:var(--c1);fill-opacity:0.16"/>
+<text x="38" y="418.5" font-size="12" font-family="inherit" fill="currentColor">Quaternion (Hamilton-block) weights</text>
+<text x="300" y="418.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="418.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="418.5" font-size="12" font-family="inherit" fill="currentColor">1.4959 BPB vs dense 1.5136</text>
+<text x="632" y="418.5" font-size="12" font-family="inherit" fill="currentColor">positive</text>
+<text x="778" y="418.5" font-size="11" font-family="inherit" style="fill:var(--muted)">larger scale</text>
+<rect x="24" y="427" width="912" height="21" rx="3" style="fill:var(--accent);fill-opacity:0.13"/>
+<text x="38" y="441.5" font-size="12" font-family="inherit" fill="currentColor">One icosian per weight</text>
+<text x="300" y="441.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="441.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="441.5" font-size="12" font-family="inherit" fill="currentColor">+0.141 post-hoc; +0.103/+0.140 STE</text>
+<text x="632" y="441.5" font-size="12" font-family="inherit" fill="currentColor">negative</text>
+<text x="778" y="441.5" font-size="11" font-family="inherit" style="fill:var(--muted)">—</text>
+<rect x="24" y="450" width="912" height="21" rx="3" style="fill:var(--c1);fill-opacity:0.16"/>
+<text x="38" y="464.5" font-size="12" font-family="inherit" fill="currentColor">Icosian pair + 2-bit mantissa</text>
+<text x="300" y="464.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="464.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="464.5" font-size="12" font-family="inherit" fill="currentColor">1.5148 vs dense 1.5136, ~5 b/w</text>
+<text x="632" y="464.5" font-size="12" font-family="inherit" fill="currentColor">positive</text>
+<text x="778" y="464.5" font-size="11" font-family="inherit" style="fill:var(--muted)">served kernel; larger scale</text>
+<rect x="24" y="473" width="912" height="21" rx="3" style="fill:var(--c3);fill-opacity:0.2"/>
+<text x="38" y="487.5" font-size="12" font-family="inherit" fill="currentColor">Icosian activation snap</text>
+<text x="300" y="487.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="487.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="487.5" font-size="12" font-family="inherit" fill="currentColor">+0.0196 post-hoc; +0.0231 STE</text>
+<text x="632" y="487.5" font-size="12" font-family="inherit" fill="currentColor">mixed</text>
+<text x="778" y="487.5" font-size="11" font-family="inherit" style="fill:var(--muted)">soft-to-hard schedule</text>
+<rect x="24" y="496" width="912" height="21" rx="3" style="fill:none;stroke:currentColor;stroke-width:1;stroke-dasharray:4 3"/>
+<text x="38" y="510.5" font-size="12" font-family="inherit" fill="currentColor">Icosian table kernel (serving)</text>
+<text x="300" y="510.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">○</text>
+<text x="356" y="510.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">○</text>
+<text x="392" y="510.5" font-size="12" font-family="inherit" fill="currentColor">—</text>
+<text x="632" y="510.5" font-size="12" font-family="inherit" fill="currentColor">specified, untested</text>
+<text x="778" y="510.5" font-size="11" font-family="inherit" style="fill:var(--muted)">tok/s and energy</text>
+<text x="30" y="537" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">E8</text>
+<rect x="24" y="543" width="912" height="21" rx="3" style="fill:var(--c2);fill-opacity:0.28"/>
+<text x="38" y="557.5" font-size="12" font-family="inherit" fill="currentColor">E8 = H4 ⊕ φH4 (icosian E8)</text>
+<text x="300" y="557.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">◐</text>
+<text x="356" y="557.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="557.5" font-size="12" font-family="inherit" fill="currentColor">240 roots; 1/56/126/56/1</text>
+<text x="632" y="557.5" font-size="12" font-family="inherit" fill="currentColor">verified math</text>
+<text x="778" y="557.5" font-size="11" font-family="inherit" style="fill:var(--muted)">bridge to the D8-coset E8</text>
+<rect x="24" y="566" width="912" height="21" rx="3" style="fill:var(--accent);fill-opacity:0.13"/>
+<text x="38" y="580.5" font-size="12" font-family="inherit" fill="currentColor">E8 lattice weight code (B3)</text>
+<text x="300" y="580.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="580.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="580.5" font-size="12" font-family="inherit" fill="currentColor">+3.69 to +11.60 nats</text>
+<text x="632" y="580.5" font-size="12" font-family="inherit" fill="currentColor">invalid (encoder)</text>
+<text x="778" y="580.5" font-size="11" font-family="inherit" style="fill:var(--muted)">a correct encoder</text>
+<rect x="24" y="589" width="912" height="21" rx="3" style="fill:var(--muted);fill-opacity:0.14"/>
+<text x="38" y="603.5" font-size="12" font-family="inherit" fill="currentColor">E8 kernels (E8_I8, e8cb)</text>
+<text x="300" y="603.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="603.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">◐</text>
+<text x="392" y="603.5" font-size="12" font-family="inherit" fill="currentColor">2.6–7.2× own AVX2 (doc claim)</text>
+<text x="632" y="603.5" font-size="12" font-family="inherit" fill="currentColor">built, untested</text>
+<text x="778" y="603.5" font-size="11" font-family="inherit" style="fill:var(--muted)">any quantized model</text>
+<text x="30" y="630" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Quantization that shipped</text>
+<rect x="24" y="636" width="912" height="21" rx="3" style="fill:var(--muted);fill-opacity:0.3"/>
+<text x="38" y="650.5" font-size="12" font-family="inherit" fill="currentColor">Ternary bit-plane popcount</text>
+<text x="300" y="650.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="650.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="650.5" font-size="12" font-family="inherit" fill="currentColor">R4 10.4–10.7k tok/s, one core</text>
+<text x="632" y="650.5" font-size="12" font-family="inherit" fill="currentColor">shipped, no geometry</text>
+<text x="778" y="650.5" font-size="11" font-family="inherit" style="fill:var(--muted)">—</text>
+<rect x="24" y="659" width="912" height="21" rx="3" style="fill:var(--c3);fill-opacity:0.2"/>
+<text x="38" y="673.5" font-size="12" font-family="inherit" fill="currentColor">STE / QAT</text>
+<text x="300" y="673.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="673.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="392" y="673.5" font-size="12" font-family="inherit" fill="currentColor">4-bit +0.0106 nats; coarse fails</text>
+<text x="632" y="673.5" font-size="12" font-family="inherit" fill="currentColor">mixed</text>
+<text x="778" y="673.5" font-size="11" font-family="inherit" style="fill:var(--muted)">—</text>
+<text x="30" y="700" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">R4 today</text>
+<rect x="24" y="706" width="912" height="21" rx="3" style="fill:var(--muted);fill-opacity:0.14"/>
+<text x="38" y="720.5" font-size="12" font-family="inherit" fill="currentColor">R4 S³ rotor (w_rotor)</text>
+<text x="300" y="720.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="720.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">○</text>
+<text x="392" y="720.5" font-size="12" font-family="inherit" fill="currentColor">untrained; |q| 1.01–1.04 at 1K</text>
+<text x="632" y="720.5" font-size="12" font-family="inherit" fill="currentColor">built, defective</text>
+<text x="778" y="720.5" font-size="11" font-family="inherit" style="fill:var(--muted)">trained, renormalised vs off</text>
+<rect x="24" y="729" width="912" height="21" rx="3" style="fill:var(--muted);fill-opacity:0.14"/>
+<text x="38" y="743.5" font-size="12" font-family="inherit" fill="currentColor">R4 icosian / Hopf-MoE routers</text>
+<text x="300" y="743.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">●</text>
+<text x="356" y="743.5" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">◐</text>
+<text x="392" y="743.5" font-size="12" font-family="inherit" fill="currentColor">118–120 of 120 experts in use</text>
+<text x="632" y="743.5" font-size="12" font-family="inherit" fill="currentColor">built, a hash</text>
+<text x="778" y="743.5" font-size="11" font-family="inherit" style="fill:var(--muted)">Hopf vs random partition</text>
+<text x="30" y="774" font-size="12" font-family="inherit" style="fill:var(--muted)">● yes   ◐ partly or math/sandbox only   ○ no   ·   dashed outline: specified or proposed, never run</text>
+</svg>
+  <figcaption><b>Figure H 08.</b> Built, measured and untested, piece by piece. Fill marks the evidence class: teal measured positive, ochre mixed or weak, vermilion negative or invalid, grey built but untested (or shipped without geometry), sea glass verified mathematics; dashed rows were specified or proposed and never run. The cleanest form of the thesis sits in the dashed rows. Data: stage4/data/hopf-data-structure-fig8-matrix.csv (headline numbers abbreviated; sources per row there).</figcaption>
+</figure>

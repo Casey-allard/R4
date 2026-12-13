@@ -1,0 +1,114 @@
+<figure id="fig-router-02">
+  <svg viewBox="0 0 960 520" role="img" aria-label="Worked example: keys 110 and 165 share gcd 55, the words mat and sat; chart shows a 128-bit key holds only eight primes from a 4,096-token vocabulary." font-family="inherit">
+    <defs><marker id="router-02-arr-ink" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker><marker id="router-02-arr-acc" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--accent)"/></marker></defs>
+    <text x="16" y="22" font-size="14" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="600">a  Worked example: keys are products of primes</text>
+    <text x="235" y="50" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">A = cat·sat·mat</text>
+    <text x="235" y="66" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor" font-weight="600">= 2·11·5 = 110</text>
+    <text x="365" y="50" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">B = dog·sat·mat</text>
+    <text x="365" y="66" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor" font-weight="600">= 3·11·5 = 165</text>
+    <circle cx="255" cy="162" r="80" style="fill:var(--c1);stroke:var(--c1)" stroke-width="1.5" fill-opacity="0.1"/>
+    <circle cx="345" cy="162" r="80" style="fill:var(--c1);stroke:var(--c1)" stroke-width="1.5" fill-opacity="0.1"/>
+    <path d="M300,95.86 A80,80 0 0 1 300,228.14 A80,80 0 0 1 300,95.86 Z" style="fill:var(--accent);stroke:var(--accent)" stroke-width="1.5" fill-opacity="0.22"/>
+    <text x="221" y="167" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">cat (2)</text>
+    <text x="379" y="167" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">dog (3)</text>
+    <text x="300" y="156" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor" font-weight="600">mat (5)</text>
+    <text x="300" y="174" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor" font-weight="600">sat (11)</text>
+    <rect x="6" y="108" width="160" height="40" rx="5" style="fill:var(--panel);stroke:var(--accent)" stroke-width="1.2"/>
+    <text x="14" y="124" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="600">gcd(110, 165) = 55</text>
+    <text x="14" y="140" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">= mat·sat → shared</text>
+    <line x1="166" y1="128" x2="273" y2="136" style="stroke:var(--accent)" stroke-width="1" marker-end="url(#router-02-arr-acc)"/>
+    <rect x="6" y="180" width="160" height="40" rx="5" style="fill:var(--panel);stroke:var(--line)" stroke-width="1"/>
+    <text x="14" y="196" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="600">lcm(110, 165) = 330</text>
+    <text x="14" y="212" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">= cat·dog·mat·sat → union</text>
+    <line x1="166" y1="200" x2="181" y2="192" stroke="currentColor" stroke-width="1" marker-end="url(#router-02-arr-ink)"/>
+    <rect x="434" y="108" width="160" height="40" rx="5" style="fill:var(--panel);stroke:var(--line)" stroke-width="1"/>
+    <text x="442" y="124" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="600">11 | 110 and 11 | 165</text>
+    <text x="442" y="140" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">query “sat” is in both</text>
+    <line x1="434" y1="128" x2="327" y2="182" stroke="currentColor" stroke-width="1" marker-end="url(#router-02-arr-ink)"/>
+    <rect x="434" y="180" width="160" height="40" rx="5" style="fill:var(--panel);stroke:var(--line)" stroke-width="1"/>
+    <text x="442" y="196" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="600">110 · 165 = 18,150</text>
+    <text x="442" y="212" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">→ multiset sum</text>
+    <line x1="434" y1="200" x2="419" y2="192" stroke="currentColor" stroke-width="1" marker-end="url(#router-02-arr-ink)"/>
+    <text x="16" y="278" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="600">Vocabulary</text>
+    <text x="16" y="294" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">rank → rank-th prime</text>
+    <rect x="16" y="302" width="150" height="19" style="fill:var(--panel)"/>
+    <text x="26" y="316" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor">cat</text>
+    <text x="84" y="316" font-size="13" font-family="inherit" text-anchor="start" style="fill:var(--muted)">→</text>
+    <text x="156" y="316" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor" font-weight="600">2</text>
+    <rect x="16" y="322" width="150" height="19" style="fill:none"/>
+    <text x="26" y="336" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor">dog</text>
+    <text x="84" y="336" font-size="13" font-family="inherit" text-anchor="start" style="fill:var(--muted)">→</text>
+    <text x="156" y="336" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor" font-weight="600">3</text>
+    <rect x="16" y="342" width="150" height="19" style="fill:var(--panel)"/>
+    <text x="26" y="356" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor">mat</text>
+    <text x="84" y="356" font-size="13" font-family="inherit" text-anchor="start" style="fill:var(--muted)">→</text>
+    <text x="156" y="356" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor" font-weight="600">5</text>
+    <rect x="16" y="362" width="150" height="19" style="fill:none"/>
+    <text x="26" y="376" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor">ran</text>
+    <text x="84" y="376" font-size="13" font-family="inherit" text-anchor="start" style="fill:var(--muted)">→</text>
+    <text x="156" y="376" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor" font-weight="600">7</text>
+    <rect x="16" y="382" width="150" height="19" style="fill:var(--panel)"/>
+    <text x="26" y="396" font-size="13" font-family="inherit" text-anchor="start" fill="currentColor">sat</text>
+    <text x="84" y="396" font-size="13" font-family="inherit" text-anchor="start" style="fill:var(--muted)">→</text>
+    <text x="156" y="396" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor" font-weight="600">11</text>
+    <text x="16" y="428" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">server.py:877-889</text>
+    <rect x="196" y="266" width="396" height="65" rx="5" style="fill:var(--panel);stroke:var(--line)" stroke-width="1"/>
+    <text x="206" y="285" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="600">With repetition</text>
+    <text x="206" y="302" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">cat·cat·sat = 2²·11 = 44</text>
+    <text x="206" y="319" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">gcd(44, 110) = 22 = cat·sat (min of exponents)</text>
+    <rect x="196" y="336" width="396" height="65" rx="5" style="fill:var(--panel);stroke:var(--accent)" stroke-width="1"/>
+    <text x="206" y="355" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--accent)" font-weight="600">Alphabetical assignment is fragile</text>
+    <text x="206" y="372" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">add “bat” → bat = 2, cat = 3, …</text>
+    <text x="206" y="389" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">every stored key changes</text>
+    <rect x="196" y="406" width="396" height="65" rx="5" style="fill:var(--panel);stroke:var(--line)" stroke-width="1"/>
+    <text x="206" y="425" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="600">Semiprime experts (uor-r4)</text>
+    <text x="206" y="442" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">eₜ = pₜ₋₁·pₜ</text>
+    <text x="206" y="459" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">gcd(eₜ, eₜ₊₁) = pₜ when tokens t−1 and t+1 differ</text>
+    <text x="196" y="494" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Exact as long as the full product is kept.</text>
+    <line x1="614" y1="12" x2="614" y2="508" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="632" y="22" font-size="14" font-family="inherit" text-anchor="start" fill="currentColor" font-weight="600">b  The limit is width</text>
+    <line x1="676" y1="440" x2="944" y2="440" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="670" y="444" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0</text>
+    <line x1="676" y1="345" x2="944" y2="345" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="670" y="349" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">50</text>
+    <line x1="676" y1="250" x2="944" y2="250" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="670" y="254" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">100</text>
+    <line x1="676" y1="155" x2="944" y2="155" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="670" y="159" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">150</text>
+    <line x1="676" y1="60" x2="944" y2="60" style="stroke:var(--line)" stroke-width="1"/>
+    <text x="670" y="64" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">200</text>
+    <text x="687.17" y="458" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">1</text>
+    <text x="731.83" y="458" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">3</text>
+    <text x="798.83" y="458" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">6</text>
+    <text x="865.83" y="458" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">9</text>
+    <text x="932.83" y="458" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">12</text>
+    <line x1="676" y1="440" x2="944" y2="440" stroke="currentColor" stroke-width="1"/>
+    <text x="810" y="476" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">distinct words in one key</text>
+    <text x="632" y="38" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">bits of the product</text>
+    <line x1="676" y1="196.8" x2="944" y2="196.8" style="stroke:var(--muted)" stroke-width="1.2" stroke-dasharray="5 4"/>
+    <text x="680" y="191.8" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">128 bits: u128 key</text>
+    <line x1="676" y1="381.1" x2="944" y2="381.1" style="stroke:var(--muted)" stroke-width="1.2" stroke-dasharray="5 4"/>
+    <text x="944" y="376.1" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2³¹: pair-row address fits</text>
+    <polyline points="687.17,417.58 709.5,394.97 731.83,372.55 754.17,350.13 776.5,327.52 798.83,305.1 821.17,282.68 843.5,260.26 865.83,237.84 888.17,215.23 910.5,192.81 932.83,170.39" style="fill:none;stroke:var(--c2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <polyline points="687.17,411.12 709.5,382.05 731.83,353.17 754.17,324.1 776.5,295.22 798.83,266.15 821.17,237.27 843.5,208.2 865.83,179.32 888.17,150.44 910.5,121.37 932.83,92.49" style="fill:none;stroke:var(--c1)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="687.17" cy="411.12" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="709.5" cy="382.05" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="731.83" cy="353.17" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="754.17" cy="324.1" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="776.5" cy="295.22" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="798.83" cy="266.15" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="821.17" cy="237.27" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="843.5" cy="208.2" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="865.83" cy="179.32" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="888.17" cy="150.44" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="910.5" cy="121.37" r="2.5" style="fill:var(--c1)"/>
+    <circle cx="932.83" cy="92.49" r="2.5" style="fill:var(--c1)"/>
+    <text x="928.83" y="82.49" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">4,096-token vocab</text>
+    <text x="920.83" y="98.49" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">primes ≈ 38,873</text>
+    <text x="944" y="250" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">512-token vocab</text>
+    <text x="944" y="265" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">primes ≈ 3,671</text>
+    <circle cx="865.83" cy="179.32" r="6" style="fill:var(--accent)"/>
+    <text x="855.83" y="173.32" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor" font-weight="600">9 words: 137.2 bits &gt; 128</text>
+  </svg>
+  <figcaption><b>Figure X 02.</b> (a) Unique factorisation makes products of primes an exact multiset algebra: gcd is the shared content, divisibility is containment, lcm is union. (b) The limit is width: eight 15-bit primes (122.0 bits) fill a 128-bit key and the ninth overflows (137.2 bits). Keep the sorted factor list and compute gcd by merge (<code>prime_read.rs</code>, <code>resolvePrimeAddress</code>) rather than storing the product. Arithmetic computed; sources [L-ROUTING-13], [L-ROUTING-25], <code>prime-router-fig2-key-width.csv</code>.</figcaption>
+</figure>

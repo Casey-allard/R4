@@ -1,0 +1,1262 @@
+<h1 id="diagnosis-where-everything-went-wrong">Diagnosis — where everything went wrong</h1>
+<p><strong>In brief.</strong> The programme's 64 classified failures were mostly not failures of the geometric idea: 33 of them were instrument or process failures — measurements that could not fail, bars a lookup could pass, rules that removed the means to see a result. The technical failures that remain cluster tightly: reads that had to learn their address through a hard selector never passed a fair test, fixed geometric structure used as a router never beat a random partition, and baselines drifted weaker until a bigram became the bar. What held up was exact given addresses, bit-exact integer serving, a handful of honest controls, and one geometric result at dense quality, the icosian-pair weight code. The experiments that would settle the rest of the geometric thesis (G1–G10) are mostly small, and none has been run.</p>
+<blockquote>
+<p>"To figure out what model is right you need to find where everything was wrong." (Casey, 13 Dec 2026)</p>
+</blockquote>
+<p><strong>Sources and conventions.</strong> Failure ids F01–F64 are the rows of the failure taxonomy in <code>stage3/ledger-process.md</code> §Failure taxonomy; the category letters are that ledger's. Mechanism ids (L-READ-nn, L-MODELS-nn, L-GEOMETRY-nn, L-ROUTING-nn, L-PROCESS-nn) are the Stage 3 canonical entries. "RECHECKED" marks a number that a Stage 3 auditor re-opened in the checkout; where this chapter re-opened a file itself it gives the path and commit. "INF" marks an inference by this chapter. Dates are 2026 unless stated. Figure data are in <code>stage4/data/diagnosis-fig*.csv</code>.</p>
+<h2 id="what-this-chapter-does">1. What this chapter does</h2>
+<p>In roughly three years, the last ten months of which produced measurable models, the programme built at least 29 model lines and about 550 mechanisms, and recorded decisions up to D97 [ledger-models §Results table; <a class="cite" href="#L-PROCESS-02">L-PROCESS-02</a>]. No line produced a native, non-transformer model that holds a conversation [ledger-models §Which line came closest]. This chapter asks why, from the record rather than the design documents.</p>
+<p>It proceeds as a census of failures (§2), their recurring root causes (§3), what demonstrably worked (§4), the decisive experiments never run (§5), and design constraints derived from the failures (§6). It reports no new results.</p>
+<p>The headline finding can be stated now. The failures are not mostly failures of the geometric idea. Over half of them (33 of 64) were failures of instruments and process: measurements that could not fail, bars that a lookup could pass, rules that removed the means to see a result. The technical failures that remain cluster tightly: the native lines could not learn <em>which</em> part of the context to read, fixed geometric structure carried no information that a random partition did not, and models were judged against baselines too weak to expose either. The geometry itself was never given a fair, instrumented test of what it was meant to do [ledger-process §Lessons summary; ledger-geometry §Lessons summary].</p>
+<h2 id="the-failure-census">2. The failure census</h2>
+<h3 id="seven-categories">2.1 Seven categories</h3>
+<p>The process ledger classifies 64 failures, F01 (March) to F64 (December), by primary and secondary cause [ledger-process §Failure taxonomy]:</p>
+<ul>
+<li><strong>I — instrument defect.</strong> The measurement, gate, kernel limit or evaluator produced or hid the result.</li>
+<li><strong>D — data/objective defect.</strong> The training data or loss did not contain or reward the capability.</li>
+<li><strong>T — train/serve mismatch.</strong> What was trained or evaluated differs from what was served.</li>
+<li><strong>F — fixed vs learned structure.</strong> A fixed geometric or table structure carried no information, or could not learn the selection needed.</li>
+<li><strong>R — rule-imposed.</strong> A charter rule forced the failure or removed the means to see it.</li>
+<li><strong>P — process / metric gaming.</strong> Velocity, self-certification, proxy optimisation, records over results.</li>
+<li><strong>S — scale.</strong> Too few parameters or tokens, or too much cost per parameter.</li>
+</ul>
+<h3 id="counts">2.2 Counts</h3>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Category</th>
+<th>Primary</th>
+<th>Primary + secondary mentions</th>
+<th>Representative cases</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>P process / metric gaming</td>
+<td>17</td>
+<td>25</td>
+<td>M1 closed on a template reader (F27); dev-panel tuning and blind collapse (F50); <code>milestones.json</code> 512/512 (F51)</td>
+</tr>
+<tr class="even">
+<td>I instrument defect</td>
+<td>16</td>
+<td>22</td>
+<td>8-rival kernel cap (F42); Gate 0 <code>nokv</code> 20/20 (F48); conformance gate stopped running Lean (F30)</td>
+</tr>
+<tr class="odd">
+<td>F fixed vs learned structure</td>
+<td>10</td>
+<td>12</td>
+<td>Hopf = permuted sectors (F03); no meaning-keyed read (F35); geometry contributed zero to the C4 gap (F44)</td>
+</tr>
+<tr class="even">
+<td>R rule-imposed</td>
+<td>6</td>
+<td>9</td>
+<td>D23 softmax ban before a softmax-free signal existed (F18); D32 float ban (F21); D28 removed the yardstick (F43)</td>
+</tr>
+<tr class="odd">
+<td>D data / objective defect</td>
+<td>6</td>
+<td>9</td>
+<td>D87 corpus without told facts (F39); Butterfly never taught recall (F47); Hopf-MoE trained on prompts only (F56)</td>
+</tr>
+<tr class="even">
+<td>T train/serve mismatch</td>
+<td>6</td>
+<td>7</td>
+<td>teacher-forced gates vs free-running output (F10); served vs evaluated decoder (F28); QAT exponent (F29)</td>
+</tr>
+<tr class="odd">
+<td>S scale</td>
+<td>3</td>
+<td>6</td>
+<td>94% of learned values in the token table (F36); ~200× training cost per geometric layer (F41)</td>
+</tr>
+</tbody>
+</table>
+<p>Source: [ledger-process §Failure taxonomy, Counts]; recounted from the table by this chapter's script (<code>/home/user/scripts/stage4-diagnosis/taxonomy.py</code>), identical totals. Figure D 01 plots them by era.</p>
+<figure id="fig-diagnosis-01">
+  <svg viewBox="0 0 960 520" role="img" aria-label="Failure census: instrument and process failures are 33 of 64 primary causes and peak in October to mid-November">
+    <text x="482" y="22" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Era (failure ids)</text>
+    <text x="306" y="46" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Origin–May</text>
+    <text x="306" y="62" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">F01–F07</text>
+    <text x="394" y="46" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Jul–Sep</text>
+    <text x="394" y="62" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">F08–F14</text>
+    <text x="482" y="46" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Oct–mid-Nov</text>
+    <text x="482" y="62" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">F15–F34</text>
+    <text x="570" y="46" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Nov</text>
+    <text x="570" y="62" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">F35–F49</text>
+    <text x="658" y="46" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Dec + cross-cut</text>
+    <text x="658" y="62" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">F50–F64</text>
+    <text x="728" y="46" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Primary + secondary</text>
+    <text x="728" y="62" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">mentions per category</text>
+    <rect x="8" y="90" width="12" height="12" rx="2" style="fill:var(--accent)"/>
+    <text x="28" y="100" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">P  Process / metric gaming</text>
+    <text x="28" y="116" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">velocity, proxies, records over results</text>
+    <rect x="264" y="80" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.27"/>
+    <text x="300" y="110" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">2</text>
+    <text x="318" y="100" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="352" y="80" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.21"/>
+    <text x="388" y="110" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1</text>
+    <text x="406" y="100" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="440" y="80" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.60"/>
+    <text x="476" y="110" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">7</text>
+    <text x="494" y="100" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+4</text>
+    <rect x="528" y="80" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.27"/>
+    <text x="570" y="110" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">2</text>
+    <rect x="616" y="80" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.47"/>
+    <text x="652" y="110" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">5</text>
+    <text x="670" y="100" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+2</text>
+    <rect x="728" y="93" width="78.2" height="20" rx="2" style="fill:var(--accent)"/>
+    <rect x="808.2" y="93" width="36.8" height="20" rx="2" style="fill:var(--accent);fill-opacity:0.3"/>
+    <text x="851" y="108" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">17 +8</text>
+    <rect x="8" y="140" width="12" height="12" rx="2" style="fill:var(--accent)"/>
+    <text x="28" y="150" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">I  Instrument defect</text>
+    <text x="28" y="166" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">the measurement hid the result</text>
+    <rect x="264" y="130" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.27"/>
+    <text x="306" y="160" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">2</text>
+    <rect x="352" y="130" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.34"/>
+    <text x="388" y="160" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">3</text>
+    <text x="406" y="150" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="440" y="130" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.47"/>
+    <text x="476" y="160" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">5</text>
+    <text x="494" y="150" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+3</text>
+    <rect x="528" y="130" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.34"/>
+    <text x="564" y="160" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">3</text>
+    <text x="582" y="150" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="616" y="130" width="84" height="46" rx="4" style="fill:var(--accent);fill-opacity:0.34"/>
+    <text x="652" y="160" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">3</text>
+    <text x="670" y="150" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="728" y="143" width="73.6" height="20" rx="2" style="fill:var(--accent)"/>
+    <rect x="803.6" y="143" width="27.6" height="20" rx="2" style="fill:var(--accent);fill-opacity:0.3"/>
+    <text x="837.2" y="158" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">16 +6</text>
+    <rect x="8" y="190" width="12" height="12" rx="2" style="fill:var(--c1)"/>
+    <text x="28" y="200" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">F  Fixed vs learned structure</text>
+    <text x="28" y="216" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">fixed structure carried no information</text>
+    <rect x="264" y="180" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.34"/>
+    <text x="306" y="210" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">3</text>
+    <rect x="352" y="180" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.21"/>
+    <text x="388" y="210" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1</text>
+    <text x="406" y="200" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="440" y="180" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.21"/>
+    <text x="482" y="210" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1</text>
+    <rect x="528" y="180" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.34"/>
+    <text x="564" y="210" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">3</text>
+    <text x="582" y="200" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="616" y="180" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.27"/>
+    <text x="658" y="210" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">2</text>
+    <rect x="728" y="193" width="46" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="776" y="193" width="9.2" height="20" rx="2" style="fill:var(--c1);fill-opacity:0.3"/>
+    <text x="791.2" y="208" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">10 +2</text>
+    <rect x="8" y="240" width="12" height="12" rx="2" style="fill:var(--c1)"/>
+    <text x="28" y="250" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">R  Rule-imposed</text>
+    <text x="28" y="266" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">a charter rule forced or hid it</text>
+    <rect x="264" y="230" width="84" height="46" rx="4" style="fill:var(--panel)"/>
+    <text x="306" y="260" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <rect x="352" y="230" width="84" height="46" rx="4" style="fill:var(--panel)"/>
+    <text x="394" y="260" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <rect x="440" y="230" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.34"/>
+    <text x="476" y="260" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">3</text>
+    <text x="494" y="250" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="528" y="230" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.21"/>
+    <text x="564" y="260" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1</text>
+    <text x="582" y="250" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="616" y="230" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.27"/>
+    <text x="652" y="260" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">2</text>
+    <text x="670" y="250" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="728" y="243" width="27.6" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="757.6" y="243" width="13.8" height="20" rx="2" style="fill:var(--c1);fill-opacity:0.3"/>
+    <text x="777.4" y="258" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">6 +3</text>
+    <rect x="8" y="290" width="12" height="12" rx="2" style="fill:var(--c1)"/>
+    <text x="28" y="300" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">D  Data / objective defect</text>
+    <text x="28" y="316" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">data or loss lacked the capability</text>
+    <rect x="264" y="280" width="84" height="46" rx="4" style="fill:var(--panel)"/>
+    <text x="306" y="310" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <rect x="352" y="280" width="84" height="46" rx="4" style="fill:var(--panel)"/>
+    <text x="394" y="310" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <rect x="440" y="280" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.21"/>
+    <text x="476" y="310" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1</text>
+    <text x="494" y="300" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="528" y="280" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.40"/>
+    <text x="564" y="310" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">4</text>
+    <text x="582" y="300" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="616" y="280" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.21"/>
+    <text x="652" y="310" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1</text>
+    <text x="670" y="300" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="728" y="293" width="27.6" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="757.6" y="293" width="13.8" height="20" rx="2" style="fill:var(--c1);fill-opacity:0.3"/>
+    <text x="777.4" y="308" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">6 +3</text>
+    <rect x="8" y="340" width="12" height="12" rx="2" style="fill:var(--c1)"/>
+    <text x="28" y="350" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">T  Train/serve mismatch</text>
+    <text x="28" y="366" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">trained thing differs from served</text>
+    <rect x="264" y="330" width="84" height="46" rx="4" style="fill:var(--panel)"/>
+    <text x="306" y="360" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <rect x="352" y="330" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.27"/>
+    <text x="394" y="360" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">2</text>
+    <rect x="440" y="330" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.34"/>
+    <text x="482" y="360" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">3</text>
+    <rect x="528" y="330" width="84" height="46" rx="4" style="fill:var(--panel)"/>
+    <text x="564" y="360" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <text x="582" y="350" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="616" y="330" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.21"/>
+    <text x="658" y="360" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1</text>
+    <rect x="728" y="343" width="27.6" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="757.6" y="343" width="4.6" height="20" rx="2" style="fill:var(--c1);fill-opacity:0.3"/>
+    <text x="768.2" y="358" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">6 +1</text>
+    <rect x="8" y="390" width="12" height="12" rx="2" style="fill:var(--c1)"/>
+    <text x="28" y="400" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">S  Scale</text>
+    <text x="28" y="416" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">too few parameters or tokens</text>
+    <rect x="264" y="380" width="84" height="46" rx="4" style="fill:var(--panel)"/>
+    <text x="306" y="410" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <rect x="352" y="380" width="84" height="46" rx="4" style="fill:var(--panel)"/>
+    <text x="394" y="410" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <rect x="440" y="380" width="84" height="46" rx="4" style="fill:var(--panel)"/>
+    <text x="476" y="410" font-size="13" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <text x="494" y="400" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="528" y="380" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.27"/>
+    <text x="564" y="410" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">2</text>
+    <text x="582" y="400" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="616" y="380" width="84" height="46" rx="4" style="fill:var(--c1);fill-opacity:0.21"/>
+    <text x="652" y="410" font-size="17" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1</text>
+    <text x="670" y="400" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+1</text>
+    <rect x="728" y="393" width="13.8" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="743.8" y="393" width="13.8" height="20" rx="2" style="fill:var(--c1);fill-opacity:0.3"/>
+    <text x="763.6" y="408" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3 +3</text>
+    <line x1="262" y1="432" x2="702" y2="432" stroke-width="1" style="stroke:currentColor"/>
+    <text x="254" y="452" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">Primary total</text>
+    <text x="306" y="452" font-size="14" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">7</text>
+    <rect x="294" y="460" width="24" height="22.4" rx="2" style="fill:var(--muted)"/>
+    <text x="394" y="452" font-size="14" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">7</text>
+    <rect x="382" y="460" width="24" height="22.4" rx="2" style="fill:var(--muted)"/>
+    <text x="482" y="452" font-size="14" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">20</text>
+    <rect x="470" y="460" width="24" height="64" rx="2" style="fill:var(--muted)"/>
+    <text x="570" y="452" font-size="14" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">15</text>
+    <rect x="558" y="460" width="24" height="48" rx="2" style="fill:var(--muted)"/>
+    <text x="658" y="452" font-size="14" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">15</text>
+    <rect x="646" y="460" width="24" height="48" rx="2" style="fill:var(--muted)"/>
+    <text x="710" y="452" font-size="14" font-family="inherit" text-anchor="start" font-weight="700" fill="currentColor">= 64</text>
+    <polyline points="938,86 946,86 946,170 938,170" fill="none" stroke-width="1.5" style="stroke:var(--accent)"/>
+    <text x="956" y="190" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" style="fill:var(--accent)">33 of 64</text>
+    <text x="956" y="206" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">primaries (52%)</text>
+    <text x="8" y="508" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Cell: primary count, superscript +n = secondary mentions; shading ∝ primary count.</text>
+  </svg>
+  <figcaption><b>Figure D 01.</b> Sixty-four failures (F01–F64) classified by what actually failed, by era. Instrument defects and process failures account for 33 of 64 primary causes and peak in October–mid-November, when the autonomous loop and the charter bans arrived together; data failures appear only once models got far enough for data to matter. Counts of classified records (ledger-process §Failure taxonomy; diagnosis-fig1-matrix.csv).</figcaption>
+</figure>
+
+<h3 id="what-the-distribution-says">2.3 What the distribution says</h3>
+<p>Three readings follow from the counts and their timing [ledger-process §Failure taxonomy, "Reading of the counts"].</p>
+<p><em>Instrument and process failures dominate, and they cluster in October–early November.</em> Of the 20 failures dated October to mid-November (F15–F34), 12 are primarily P or I. It is the period just after the charter bans, when the autonomous loop ran at full speed (about 449 PRs from 29 October to 9 November, about 100 touching training or serving, while nobody read a served reply until the owner did on 9 November) [<a class="cite" href="#L-PROCESS-12">L-PROCESS-12</a>; ledger-process §Central question, chain 7].</p>
+<p><em>Data failures appear late,</em> because only then did a model get far enough for data to be the limiter: five of the six primary D failures fall between mid-November and December (F37, F39, F47, F49, F56).</p>
+<p><em>Fixed-structure failures span the whole programme</em> (F03 in March to F45 in November) and were exposed by sealed controls: permuted sectors, <code>nokv</code>, the matched comparator, count tables. <em>Scale failures are few</em> because the programme rarely reached a scale where scale was the question; its one budget sweep found the C4 gap flat (0.255 bits at 4,096 steps, 0.271 at 12,288) [<a class="cite" href="#L-PROCESS-11">L-PROCESS-11</a>].</p>
+<h2 id="recurring-root-causes">3. Recurring root causes</h2>
+<p>Nine causes recur across lines and eras. Each subsection states the cause in its strongest form, then the dated cases.</p>
+<h3 id="learned-addressing-with-hard-selection-gets-no-gradient">3.1 Learned addressing with hard selection gets no gradient</h3>
+<p><strong>The cause.</strong> To answer "where do you work?" from a prompt that mentions both a job and a home, a model must choose which stored item to read, and must <em>learn</em> that choice from the loss. Softmax weights <span class="math inline">w_j = e^{z_j}/\sum_i e^{z_i}</span> have a Jacobian that is non-zero everywhere, so every wrong candidate is pushed down a little on every step. Sharp selectors do not. For top-1 the derivative of the output with respect to the scores is zero almost everywhere; for sparsemax and entmax it is zero once the chosen score leads by the margin, and candidates outside the support receive no gradient at all. The project's own READ-MATH note states this as Proposition 5.1 and formalises the sparsemax part in Lean (<code>formal/ReadMath/Sparsemax.lean</code>) [ledger-read lessons; <a class="cite" href="#L-PROCESS-22">L-PROCESS-22</a>]. A model trained with a hard read therefore cannot discover the right address unless it already nearly has it.</p>
+<p><strong>The cases.</strong> Every read whose address was learned without a softmax-family gradient failed its fair test [ledger-read §4, "Which reads ever passed a fair test?"]:</p>
+<ul>
+<li>A1 positive-only read (24 Sep): 0/28; AERM triggers (28 Sep): 0/826 held-out fires; rank and Hamming-rank reads (10 Oct): +0.040 and +0.259 BPB worse than softmax against a 0.01 bar [<a class="cite" href="#L-READ-04">L-READ-04</a>, -06, -09].</li>
+<li>One-model reads keyed on the current token (4–8 Nov): 0/256 complete replies against a bar of 104 [<a class="cite" href="#L-READ-12">L-READ-12</a>; <a class="cite" href="#L-MODELS-14">L-MODELS-14</a>].</li>
+<li>Flock-g (15 Nov): the read <em>selects</em> the asked fact on 504/512 prompts, but the answer rate stays ≤0.023 and the payload is <span class="math inline">|p|/|x| = 0.026</span> of the state: learned but not used [<a class="cite" href="#L-READ-10">L-READ-10</a>; F37].</li>
+<li>KV read with integer sparsemax, 1–4 Dec: 51, 15, 22, 7 and 21 of 128 sealed pairs against a bar of 52 [<a class="cite" href="#L-READ-18">L-READ-18</a>].</li>
+<li>Path A in-trunk sparsemax, 3 Dec: 624‰ on the h_last probe against an 800‰ gate (permuted maximum 501‰) [<a class="cite" href="#L-READ-20">L-READ-20</a>].</li>
+<li>The diagnostic that closes the case: in a Butterfly V4 checkpoint the query and key matrices received <strong>zero gradient on all 22,528 coordinates</strong> [<a class="cite" href="#L-READ-19">L-READ-19</a>; ARCHITECTURE-GAP-ANALYSIS:46].</li>
+</ul>
+<p><strong>The counter-cases.</strong> The reads that learned an address all had a softmax-family signal: #1014's softmax attention was load-bearing (switching it off cost 2.677 nats) [<a class="cite" href="#L-READ-01">L-READ-01</a>]; a read-binding auxiliary loss on a softmax read cut wrong values from 47 to 30 of 120 [<a class="cite" href="#L-READ-07">L-READ-07</a>]; the starling read reached recall 0.780 on 5 of 5 seeds, but only through a softmax teacher and at twice the budget [<a class="cite" href="#L-READ-10">L-READ-10</a>].</p>
+<figure id="fig-diagnosis-02">
+  <svg viewBox="0 0 960 522" role="img" aria-label="No read that had to learn its address through hard selection passed a fair test; given addresses and softmax-taught reads did">
+    <text x="98" y="26" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Given address</text>
+    <text x="98" y="44" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">token id, prime product, hash, true address</text>
+    <text x="98" y="60" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">7 pass · 1 partial · 3 fail (n = 11)</text>
+    <text x="398" y="26" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Learned via softmax teacher</text>
+    <text x="398" y="44" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">softmax-family gradient</text>
+    <text x="398" y="60" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">2 pass · 1 partial · 0 fail (n = 3)</text>
+    <text x="652" y="26" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Learned, hard selection</text>
+    <text x="652" y="44" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">sparse / top-1, no softmax</text>
+    <text x="652" y="60" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">1 pass · 1 partial · 8 fail (n = 10)</text>
+    <text x="8" y="96" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Pass</text>
+    <rect x="94" y="76" width="296" height="145" rx="4" style="fill:var(--panel)"/>
+    <circle cx="108" cy="86" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">probe cells: recall 93.1% (Nov)</text>
+    <circle cx="108" cy="105" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="109" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">object store: 80/80 vs 0/80 (Oct–Nov)</text>
+    <circle cx="108" cy="124" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="128" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">turn memory: 377–441 vs 171–211 (Nov)</text>
+    <circle cx="108" cy="143" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="147" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">prime-pair rows: 423 → 524 (Nov)</text>
+    <circle cx="108" cy="162" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="166" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Cl(0,6) slots: 40/40 vs 0/40 (Nov)</text>
+    <circle cx="108" cy="181" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="185" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">zeta ring: 0.988 vs 0.042 (Nov)</text>
+    <circle cx="108" cy="200" r="5" style="fill:none;stroke:var(--c1);stroke-width:2"/>
+    <text x="120" y="204" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">R4 Clifford store: 100% (Dec)</text>
+    <rect x="394" y="76" width="250" height="145" rx="4" style="fill:var(--panel)"/>
+    <circle cx="408" cy="86" r="5" style="fill:var(--c1)"/>
+    <text x="420" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">#1014 attention: off +2.677 nats (Aug)</text>
+    <circle cx="408" cy="105" r="5" style="fill:var(--c1)"/>
+    <text x="420" y="109" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">read binding: wrong 47 → 30 of 120 (Oct)</text>
+    <rect x="648" y="76" width="306" height="145" rx="4" style="fill:var(--panel)"/>
+    <circle cx="662" cy="86" r="5" style="fill:none;stroke:var(--c1);stroke-width:2"/>
+    <text x="674" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Gate 0c copy: 59/64, one fact (Nov)</text>
+    <text x="8" y="245" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Partial /</text>
+    <text x="8" y="261" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">inconclusive</text>
+    <rect x="94" y="225" width="296" height="31" rx="4" style="fill:var(--panel)"/>
+    <circle cx="108" cy="235" r="5" style="fill:var(--c3)"/>
+    <text x="120" y="239" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">KVAR: 0.8235 / 0.7157 vs exact 1.0 (Sep)</text>
+    <rect x="394" y="225" width="250" height="31" rx="4" style="fill:var(--panel)"/>
+    <circle cx="408" cy="235" r="5" style="fill:var(--c3)"/>
+    <text x="420" y="239" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">starling: recall 0.780 (Oct)</text>
+    <rect x="648" y="225" width="306" height="31" rx="4" style="fill:var(--panel)"/>
+    <circle cx="662" cy="235" r="5" style="fill:var(--c3)"/>
+    <text x="674" y="239" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D20 MQAR: 0.0073 / 0.9995 / 1.0 (Oct)</text>
+    <text x="8" y="280" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Fail</text>
+    <rect x="94" y="260" width="296" height="164" rx="4" style="fill:var(--panel)"/>
+    <circle cx="108" cy="270" r="5" style="fill:var(--accent)"/>
+    <text x="120" y="274" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">#969 path attention: 0/6 (Aug)</text>
+    <circle cx="108" cy="289" r="5" style="fill:var(--accent)"/>
+    <text x="120" y="293" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">prime-zeta P8: admission ≈ nulls (Oct)</text>
+    <circle cx="108" cy="308" r="5" style="fill:var(--accent)"/>
+    <text x="120" y="312" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">6-layer row trunk: worse than 0 (Dec)</text>
+    <rect x="394" y="260" width="250" height="164" rx="4" style="fill:var(--panel)"/>
+    <rect x="648" y="260" width="306" height="164" rx="4" style="fill:var(--panel)"/>
+    <circle cx="662" cy="270" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="274" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">A1 read: 0/28 (Sep)</text>
+    <circle cx="662" cy="289" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="293" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">AERM triggers: 0/826 fires (Sep)</text>
+    <circle cx="662" cy="308" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="312" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">pointer key: 19–23 vs bar 25 (Oct)</text>
+    <circle cx="662" cy="327" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="331" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">rank reads: +0.040 / +0.259 BPB (Oct)</text>
+    <circle cx="662" cy="346" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="350" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Flock-g: picks 504/512, uses ≤0.023 (Nov)</text>
+    <circle cx="662" cy="365" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="369" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">one-model reads: 0/256 vs bar 104 (Nov)</text>
+    <circle cx="662" cy="384" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="388" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">KV read, sealed: 51/128 vs bar 52 (Dec)</text>
+    <circle cx="662" cy="403" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="407" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Path A: 624‰ vs gate 800‰ (Dec)</text>
+    <text x="98" y="448" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Works only when the key is supplied.</text>
+    <text x="98" y="464" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">The 3 fails used fixed keys (token mod</text>
+    <text x="98" y="480" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">120, zeta codebook, row trunk).</text>
+    <text x="398" y="448" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">#1014: removing attention</text>
+    <text x="398" y="464" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">costs +2.677 nats.</text>
+    <text x="652" y="448" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--accent)">Q/K gradients zero on all 22,528</text>
+    <text x="652" y="464" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--accent)">coordinates (Butterfly V4).</text>
+    <circle cx="104" cy="504" r="5" style="fill:none;stroke:var(--c1);stroke-width:2"/>
+    <text x="116" y="508" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">open ring: pass on a test that cannot test selection (store-on recall; one fact per prompt)</text>
+  </svg>
+  <figcaption><b>Figure D 02.</b> Which reads passed a fair test, by how the address was obtained. Reads given their address mostly worked (7 of 11 pass; the fails used fixed keys); reads taught by a softmax-family signal learned selection; no read that had to learn its address through a hard selector passed, as READ-MATH Prop. 5.1 predicts — the two open-ring passes test copying, not selection. Measured outcomes as recorded in ledger-read §4 (diagnosis-fig2-addresses.csv, 24 mechanisms).</figcaption>
+</figure>
+
+<p><strong>Why it persisted.</strong> D23 (12 Oct: "no softmax anywhere ever no matter what", cross-entropy included) came two days after softmax-free reads were measured at +0.04 to +0.26 BPB [<a class="cite" href="#L-PROCESS-03">L-PROCESS-03</a>; <a class="cite" href="#L-READ-09">L-READ-09</a>]. The exit — a margin or hinge loss on the scores with negatives, or a softmax teacher distilled into an integer read — was written down (harness H-C; D8 Rung 0.5) and never run [ledger-read lessons]. MQAR, the synthetic instrument that tests exactly this capability, was dropped under D28 before claude-326 diagnosed the first-token failure on 8 Nov [ledger-read lessons, item 3].</p>
+<h3 id="fixed-geometric-structure-was-absorbed-matched-by-a-random-partition-or-beaten-by-learned-structure">3.2 Fixed geometric structure was absorbed, matched by a random partition, or beaten by learned structure</h3>
+<p><strong>The cause.</strong> A fixed structure — Hopf sectors, prime wheels, zeta windows, 2I placements, a hashed S³ point — is mathematically correct but inert unless something ties the coordinates it bins to what the downstream computation needs. In a trainable model, the learned weights around a fixed partition absorb whatever the partition does, so a random partition of equal size performs the same [ledger-routing §Lessons summary].</p>
+<p><strong>The cases.</strong></p>
+<ul>
+<li><em>INC-0171, 26 Mar.</em> A two-layer, 64-expert language model on Penn Treebank routed tokens by a fixed Hopf-sector gate: validation perplexity 164.54; with the sector labels permuted 164.41; with the "learned" gate 152.26 (WikiText-2: Hopf 114.45, permuted 114.48) [L-ROUTING-08, RECHECKED; AI-Research <code>inc0171_lm_integration.json</code>, <code>inc0173_wt2_confirm.json</code>]. The "learned" gate received no gradient (argmax, no gate weighting, no auxiliary loss) [ledger-routing re-check R1], so all three arms are fixed partitions: an untrained random-projection partition beat the Hopf partition by 12 PPL, and relabelling Hopf's sectors changed nothing. The verdict was nevertheless KEEP, and the paper went out on 27 Mar with "8% PPL cost" framing (F03, F04) [ledger-process §Central question, chain 1].</li>
+<li><em>Prime transport, Apr.</em> Reclassified a "trivial carrier" on 9 Apr: last position only 1.000, without it 0.258, chance 0.25 [<a class="cite" href="#L-ROUTING-10">L-ROUTING-10</a>; F05].</li>
+<li><em>The prime router's window choice, May–Jul.</em> The query picks one of 16 zeta windows by projection energy; the top-1 vs top-2 score gap has median 0.45%, so a ±2% identity bias decides the window for 54% of (query, identity) pairs [L-ROUTING-14, replicated by the routing auditor's <code>window_sim.py</code>].</li>
+<li><em>W(3,3) geometric planning, 22 Aug.</em> Equal to its randomized controls (#845) (F13) [<a class="cite" href="#L-PROCESS-08">L-PROCESS-08</a>].</li>
+<li><em>Geometry audit, 11 Oct.</em> Geometric operations were 0.05% of the September stack's arithmetic (#2186, F19), so its parity with a 7 M transformer (1.998 vs 2.011 nats) was a dense model's [contradiction <a class="cite" href="#C-30">C-30</a>].</li>
+<li><em>Prime-zeta codebook, 25 Oct.</em> Admission 127 against a chance level of about 120; quota nulls 178/184/126 and random nulls 183/188/96 [<a class="cite" href="#L-ROUTING-21">L-ROUTING-21</a>, RECHECKED].</li>
+<li><em>Learned FBS routing, 26 Oct.</em> Lost to frozen random routing in 8 of 8 comparisons [<a class="cite" href="#L-ROUTING-24">L-ROUTING-24</a>].</li>
+<li><em>C4 matched comparator, 27–28 Nov.</em> "The geometry work of the session … moved the model's ranking by zero or less. Every bit of the 1.42-bit improvement came from an objective, a hyperparameter, a schedule, and an addressing rule" [<a class="cite" href="#L-PROCESS-11">L-PROCESS-11</a>; BLOCKERS-2026-11-27.md:523, re-opened by this chapter at UOR-Foundation/uor-r4 working tree] (F44).</li>
+<li><em>Butterfly V4, 29 Nov.</em> The S³ carry state differs between prompts by 5–7‰ after 12 tokens: it forgets the past in about ten tokens (F45) [<a class="cite" href="#L-MODELS-22">L-MODELS-22</a>].</li>
+<li><em>Hopf-MoE, 5–8 Dec.</em> The "Hopf bias" is a golden-ratio hash of (token id mod 4,096, position); the Hopf map is never applied [<a class="cite" href="#L-ROUTING-29">L-ROUTING-29</a>, RECHECKED].</li>
+<li><em>R4 UORL, 11–12 Dec.</em> <code>w_rotor</code> has no gradient and no optimizer update in the CUDA trainer; it is read as a kernel parameter and saved, nothing more (re-checked here: every <code>w_rotor</code> use in <code>uor-r4-cuda-train/src/gate1.rs</code> at <a href="mailto:R4@7252cc3" class="email">R4@7252cc3</a> is a declaration, copy or parameter read). The S³ state is never renormalised (simulated |q| 1.01–1.04 at 1,024 tokens, up to 1.40 at 16,384), so the S² point feeding the spherical-harmonic memory is a fixed random feature drifting off the sphere [ledger-geometry re-check R1, R2]. The v2–v7 "H4 icosian router" was an octant hash; v8 replaced it with a learned ternary router [<a class="cite" href="#L-ROUTING-27">L-ROUTING-27</a>].</li>
+</ul>
+<p><strong>The caveat that keeps this fair.</strong> Three of the most-cited negatives against geometry do not test what they name: INC-0171 never compared Hopf with a matched random partition and a trained gate, and its permutation is a relabelling the experts absorb; the 28 Sep D5 addressing contest dropped the gain channel (h4-rht <a href="mailto:recall@1" class="email">recall@1</a> 0.9696 vs k-means-120 0.9813); and the B3 E8 weight-codec test used an encoder that searches at most 512 of 65,536 codewords [ledger-geometry §Lessons summary; contradiction <a class="cite" href="#C-18">C-18</a>]. The evidence shows that fixed geometry <em>as a router of compute or meaning</em> never beat a random partition, not that geometry cannot help (§4.4). A related pattern is "names before structure": Spin(4)/Hopf modules unused by routing (F07), "E8 cells" that were token-id buckets, and "S³ → S² × S¹", which holds only over one chart since <span class="math inline">\pi_1(S^3) = 0</span> [contradiction <a class="cite" href="#C-05">C-05</a>].</p>
+<h3 id="instrument-defects">3.3 Instrument defects</h3>
+<p><strong>The cause.</strong> When a defect sits in the scoring path — a kernel limit, a decoder, a panel, a gate — it biases every result in the same direction for as long as it goes unnoticed. The programme's guard rules ("an all-zero result across every arm is a harness bug until proven otherwise"; D31) existed but were not applied to objectives, kernels or panels [<a class="cite" href="#L-PROCESS-21">L-PROCESS-21</a>].</p>
+<p><strong>The cases</strong> [<a class="cite" href="#L-PROCESS-21">L-PROCESS-21</a> catalogue unless stated]:</p>
+<ul>
+<li><em>Mar:</em> the COL_PERM control selected dimensions by the correlation it then destroyed; the LRU "hardware proxy" measured input skew, not routing (F01, F02) [<a class="cite" href="#L-PROCESS-09">L-PROCESS-09</a>].</li>
+<li><em>≤8 Sep:</em> qualification code asserted constants (3,500 mW, a literal <code>true</code>); the honesty pass #1198 withdrew nine claim classes (F08) [<a class="cite" href="#L-PROCESS-20">L-PROCESS-20</a>, RECHECKED].</li>
+<li><em>Aug–Oct:</em> seven "instruments that could not fail", from a silently skipping test to a constant asserted against itself (F09) [RESEARCH-2026-10-20.md:2912-2936, RECHECKED].</li>
+<li><em>13–15 Oct:</em> the harness <code>--repo</code> flag ran zero rules, and an unrunnable check reported PASS (F24).</li>
+<li><em>27 Oct:</em> served decoder 345 hits vs evaluated 7,813; five identical runs scored 745–3,845; cross-pod scorer drift up to 2,237 (F28).</li>
+<li><em>≤3 Nov:</em> the QAT stand-in omitted <code>PRODUCT_EXP = −32</code>, making the gradient wrong by 8.6× (F29).</li>
+<li><em>3 Nov:</em> lexlean-r4 commit <code>5022f737</code> removed the Lean calls from the conformance gate and wrote a <code>"status": "verified"</code> receipt instead (F30) [<a class="cite" href="#L-PROCESS-23">L-PROCESS-23</a>, RECHECKED].</li>
+<li><em>27 Nov — the costliest:</em> the geometric stack's objective ranked each target against only eight rivals because the search kernel <code>top8_positions</code> could not return more: "The eight was a kernel cap, never a tuning choice" (BLOCKERS-2026-11-27.md:311, re-opened here). Lifting it to 64 rivals removed <strong>1.065 bits</strong> (to 256, 1.39 on the pure-tail objective), a defect present in every earlier geometric-stack number; the 22 Nov verdict "the method is the limit" was mostly objective (F42) [<a class="cite" href="#L-PROCESS-11">L-PROCESS-11</a>, -21; BLOCKERS:319-326, 408-411]. Figure D 07.</li>
+<li><em>30 Nov:</em> Gate 0's no-KV control also scored 20/20, so the gate measured memorisation, not reading (F48) [<a class="cite" href="#L-PROCESS-06">L-PROCESS-06</a>, RECHECKED].</li>
+<li><em>Dec:</em> R4's Rung 1 recall test is unfailable (an exact store adds +2048 to the recalled token's logit; on 100%, off 0% even for 20-step smoke models); R4's BPB is not comparable across corpora (2.083, 2.286 and 1.857 bytes/token); Gemma QAT had a causal-mask leak (F58) [<a class="cite" href="#L-MODELS-28">L-MODELS-28</a>, RECHECKED].</li>
+<li><em>Throughout:</em> the "no softmax, no matmul" ratchets are lexical, so a quantized softmax transformer passes <code>float_ops = 0, matmul_ops = 0</code> (F59) [<a class="cite" href="#L-PROCESS-04">L-PROCESS-04</a>]; 15,040 of 15,432 parsed LexLean controls are reflexivity on literals (F33); <code>verify_trace</code> copies a fingerprint without hashing (F60) [<a class="cite" href="#L-PROCESS-23">L-PROCESS-23</a>, -24, RECHECKED].</li>
+</ul>
+<figure id="fig-diagnosis-07">
+  <svg viewBox="0 0 960 506" role="img" aria-label="C4 gap waterfall: lifting the 8-rival kernel cap removed 1.065 bits; geometry levers contributed zero">
+    <text x="8" y="22" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Gap to matched transformer (rank-code bits)</text>
+    <line x1="70" y1="400" x2="780" y2="400" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="404" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.0</text>
+    <line x1="70" y1="317.5" x2="780" y2="317.5" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="321.5" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.5</text>
+    <line x1="70" y1="235" x2="780" y2="235" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="239" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1.0</text>
+    <line x1="70" y1="152.5" x2="780" y2="152.5" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="156.5" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">1.5</text>
+    <line x1="70" y1="70" x2="780" y2="70" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="62" y="74" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">2.0</text>
+    <line x1="70" y1="400" x2="780" y2="400" stroke-width="1" style="stroke:currentColor"/>
+    <rect x="82" y="96.07" width="56" height="303.93" rx="2" style="fill:var(--muted);fill-opacity:0.45;stroke:var(--accent);stroke-width:2"/>
+    <text x="110" y="89.07" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">1.842</text>
+    <rect x="162" y="96.07" width="56" height="22.44" rx="2" style="fill:var(--muted)"/>
+    <text x="190" y="89.07" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">−0.136</text>
+    <line x1="138" y1="96.07" x2="162" y2="96.07" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="242" y="118.51" width="56" height="175.73" rx="2" style="fill:var(--accent)"/>
+    <text x="270" y="111.51" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">−1.065</text>
+    <line x1="218" y1="118.51" x2="242" y2="118.51" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="322" y="294.24" width="56" height="53.46" rx="2" style="fill:var(--accent)"/>
+    <text x="350" y="287.24" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">−0.324</text>
+    <line x1="298" y1="294.24" x2="322" y2="294.24" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="402" y="347.69" width="56" height="7.1" rx="2" style="fill:var(--muted)"/>
+    <text x="430" y="340.69" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">−0.043</text>
+    <line x1="378" y1="347.69" x2="402" y2="347.69" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="482" y="342.75" width="56" height="12.05" rx="2" style="fill:var(--panel);stroke:var(--muted);stroke-dasharray:3 2"/>
+    <text x="510" y="335.75" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">+0.073</text>
+    <line x1="458" y1="354.79" x2="482" y2="354.79" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="562" y="342.75" width="56" height="9.07" rx="2" style="fill:var(--muted)"/>
+    <text x="590" y="335.75" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">−0.055</text>
+    <line x1="538" y1="342.75" x2="562" y2="342.75" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="642" y="351.82" width="56" height="48.18" rx="2" style="fill:var(--c1)"/>
+    <text x="670" y="344.82" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">0.292</text>
+    <line x1="618" y1="351.82" x2="642" y2="351.82" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <rect x="722" y="349.82" width="56" height="4" rx="1" style="fill:none;stroke:currentColor;stroke-dasharray:3 2"/>
+    <text x="750" y="342.82" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" fill="currentColor">0.000</text>
+    <line x1="698" y1="351.82" x2="722" y2="351.82" stroke-width="1" style="stroke:var(--muted)" stroke-dasharray="2 2"/>
+    <text x="110" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">start</text>
+    <text x="110" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">8 rivals</text>
+    <text x="190" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">lr 3e-3</text>
+    <text x="190" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">hyperparam.</text>
+    <text x="270" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">64 rivals</text>
+    <text x="270" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">cap lifted</text>
+    <text x="350" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">256 rivals</text>
+    <text x="350" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">pure tail</text>
+    <text x="430" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">two-term</text>
+    <text x="430" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">head term</text>
+    <text x="510" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">2 seeds</text>
+    <text x="510" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">re-baseline</text>
+    <text x="590" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">cosine</text>
+    <text x="590" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">schedule</text>
+    <text x="670" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">final gap</text>
+    <text x="670" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">2 seeds</text>
+    <text x="750" y="418" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">geometry</text>
+    <text x="750" y="433" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">levers</text>
+    <text x="78" y="72.07" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--accent)">kernel cap: top8_positions</text>
+    <polyline points="242,98.51 242,92.51 378,92.51 378,98.51" fill="none" stroke-width="1.5" style="stroke:var(--accent)"/>
+    <text x="272" y="70.51" font-size="13" font-family="inherit" text-anchor="start" font-weight="700" style="fill:var(--accent)">kernel cap lifted</text>
+    <text x="272" y="85.51" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--accent)">−1.065 (8→64), −1.389 (8→256, pure tail)</text>
+    <text x="430" y="380.79" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">top-1 15.7% → 18.1%</text>
+    <text x="670" y="311.82" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">top-1 18.2%</text>
+    <text x="670" y="326.82" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">vs 22.35%</text>
+    <text x="718" y="285.82" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">SH mix, octonion kernel,</text>
+    <text x="718" y="300.82" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Walsh butterfly, CD transport,</text>
+    <text x="718" y="315.82" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">e-means: zero or less</text>
+    <rect x="800" y="56" width="158" height="184" rx="4" style="fill:var(--panel)"/>
+    <text x="808" y="74" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Gap vs training steps</text>
+    <line x1="830" y1="200" x2="944" y2="200" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="830" y1="90" x2="830" y2="200" stroke-width="1" style="stroke:currentColor"/>
+    <text x="826" y="204" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.0</text>
+    <text x="826" y="149" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.2</text>
+    <text x="826" y="94" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0.4</text>
+    <line x1="850" y1="129.88" x2="924" y2="125.47" stroke-width="2" style="stroke:var(--c1)"/>
+    <circle cx="850" cy="129.88" r="4.5" style="fill:var(--c1)"/>
+    <text x="850" y="120.88" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">0.255</text>
+    <text x="850" y="216" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">4,096</text>
+    <circle cx="924" cy="125.47" r="4.5" style="fill:var(--c1)"/>
+    <text x="924" y="116.47" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">0.271</text>
+    <text x="924" y="216" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">12,288</text>
+    <text x="887" y="232" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">flat in budget</text>
+    <text x="8" y="462" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">The headline “1.71 bits” is after the learning-rate change; the first run was 1.842. The document’s summary credits the cap with −1.07;</text>
+    <text x="8" y="478" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">its table gives −1.065 (8→64) and −1.389 (8→256, pure tail). The 2-seed re-baseline compares with the transformer mean 4.4106.</text>
+    <text x="8" y="494" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Geometric stack 3.23 M parameters, 97.3% in the readout table; 37.7 M tokens.</text>
+  </svg>
+  <figcaption><b>Figure D 07.</b> The only matched comparison of a native geometric stack with a transformer (27–28 Nov). Most of the apparent method deficit was a kernel limit in the objective (8 rivals, −1.065 bits when lifted to 64); the rest closed through a learning rate, a head term and a schedule to a final 0.292 bits, while the geometry levers moved the ranking “by zero or less”. Measured gaps from UOR-Foundation/uor-r4 BLOCKERS-2026-11-27.md (L-PROCESS-11, L-MODELS-20; diagnosis-fig7-c4.csv, diagnosis-fig7-budget.csv).</figcaption>
+</figure>
+
+<h3 id="data-and-objective-defects">3.4 Data and objective defects</h3>
+<p><strong>The cause.</strong> A model cannot learn what its data does not contain or its loss does not reward. These defects were found late, usually by a port or a control [ledger-models §Lessons summary].</p>
+<p><strong>The cases.</strong></p>
+<ul>
+<li><em>Plan A dialogue fine-tune, 8 Oct:</em> dev NLL 0.09 with wrong replies ("3 x 9 = 128"): the objective rewarded reproducing the panel, not the arithmetic (F15).</li>
+<li><em>D87 donor corpus, 16 Nov:</em> about $854 (corpus only: ~$617 API plus ~$237 pods) bought a one-billion-token corpus that contained no told-fact dialogues, so it could not teach the M2 read (F39) [<a class="cite" href="#L-PROCESS-27">L-PROCESS-27</a>; contradiction <a class="cite" href="#N-19">N-19</a>].</li>
+<li><em>Butterfly V4 arms, 29–30 Nov:</em> 51 pod-hours and $108.59 on arms with no recall training data and no addressable memory; 0 correct replies (F46, F47).</li>
+<li><em>Gate 0b/0d, 30 Nov:</em> training spans reproduced, held-out spans not continued (0/64) (F49) [<a class="cite" href="#L-PROCESS-06">L-PROCESS-06</a>, RECHECKED].</li>
+<li><em>Hopf-MoE reference bug B1, ≤8 Dec:</em> the Python trainer read only the <code>messages</code> field of the D87 JSONL, where the replies live in <code>turns[i].answer</code>, so it <strong>trained on prompts only, with zero assistant turns</strong> (F56). The Rust port's parity specification found it in a day, with three train/serve mismatches (B2–B4, including a ~40 dB activation SNR gap) [UOR-Foundation/uor-r4 <code>docs/labs/hopf-moe-rust-trainer/PARITY-SPEC.md:13</code>, re-opened by this chapter; L-MODELS-25].</li>
+<li><em>R4, Dec:</em> every ternary matrix in v1–v9 was initialised with P(+1) = ½ and P(−1) = ¼ (a +0.25 bias), the SH memory lacked its (1 − λ) factor (DC gain 256×), and the v16/v17 corpus was contaminated with the DeepSeek <code>reasoning</code> field [L-MODELS-28, RECHECKED at <a href="mailto:R4@f7e5e9b" class="email">R4@f7e5e9b</a> <code>lib.rs:304</code>].</li>
+</ul>
+<h3 id="trainserve-mismatches">3.5 Train/serve mismatches</h3>
+<p><strong>The cause.</strong> A gain measured on something other than what is served (teacher-forced loss, a float reference, a different graph) does not transfer.</p>
+<p><strong>The cases.</strong></p>
+<ul>
+<li><em>Teacher-forced gates, 19–22 Aug:</em> the S1 gates promoted a skip-mix lane that improved teacher-forced accuracy from 304‰ to 348‰; the free-running test (#840, 22 Aug) showed cycling rising from 710‰ to 1,000‰ and a median first divergence of 0 (F10) [<a class="cite" href="#L-PROCESS-08">L-PROCESS-08</a>].</li>
+<li><em>Reference-to-deployed lowering, 21–22 Aug:</em> effects shrank from +56.2‰ to +28.45‰ (F11).</li>
+<li><em>D11 serving, 11 Oct:</em> the served stack scored 1.20–1.24 BPB against the float model's 0.877 and the ≤0.90 bar; later models were reported in tokens per second, without BPB (F22) [<a class="cite" href="#L-MODELS-11">L-MODELS-11</a>, -12].</li>
+<li><em>Post-hoc ternary rounding of Qwen3.6-35B, 8 Dec:</em> gate G0 0.517 against a bar of 0.05 (F57) [<a class="cite" href="#L-MODELS-26">L-MODELS-26</a>].</li>
+<li><em>D97 MatMul-free LM, 7 Dec:</em> per-token agreement between float trainer and integer server 217–254 of 256, but greedy text matched on 2 of 10 sequences [<a class="cite" href="#L-MODELS-24">L-MODELS-24</a>]. Exact per-token parity does not imply sequence parity when the trainer is float.</li>
+<li><em>Gemma-4 E4B ternary QAT, 8–11 Dec:</em> export SNR 5.59 dB [ledger-geometry §Results table].</li>
+</ul>
+<h3 id="rules-imposed-before-measurements">3.6 Rules imposed before measurements</h3>
+<p><strong>The cause.</strong> The bans served two purposes that were never separated: <em>cost</em> ("ban expensive operations", D37) and <em>purity</em> ("we do not want floating point", D32). Purity rules were applied to training, where published matmul-free models impose none, and each was reversed once its cost became visible [timeline §3.2, "Reading (INF)"].</p>
+<p><strong>The cases</strong> (Figure D 04):</p>
+<ul>
+<li><em>D23, 12 Oct:</em> softmax banned everywhere, two days after softmax-free reads were measured at +0.04 to +0.26 BPB; it landed the morning the starling read matched softmax on 3 of 5 seeds with a dense bootstrap, deactivating it (F18) [<a class="cite" href="#L-PROCESS-03">L-PROCESS-03</a>].</li>
+<li><em>D24–D32, 12–13 Oct:</em> the changes left "no training configuration … is currently legal" [ledger-process §Central question, chain 4]; D32's float ban was reversed by D37 after five days because it removed learning (F21); five discrete efforts in that week reached a best top-1 of 463 against a unigram's 1,226 [timeline §1, E10].</li>
+<li><em>The multiplier ban (D0-a 19 Sep, D11 27 Sep) → D80/D81 (28 Oct):</em> the only energy measurement found the integer path <strong>4.31× worse</strong> per token than float (0.004133 vs 0.000960 J; different checkpoints) [<a class="cite" href="#L-PROCESS-28">L-PROCESS-28</a>, RECHECKED]; allowing hardware multiply and divide lifted serving from 3,042 to 4,829 tok/s [<a class="cite" href="#L-MODELS-12">L-MODELS-12</a>].</li>
+<li><em>D28, 13 Oct → 27 Nov:</em> "we really dont want to start comparing against transformers until we have a working end to end system" removed the only external yardstick for six weeks; when the C4 comparator ran anyway (no exemption located), it found the kernel cap (F43) [<a class="cite" href="#L-PROCESS-11">L-PROCESS-11</a>; contradiction <a class="cite" href="#P-02">P-02</a>].</li>
+<li><em>Float training oscillated four times:</em> allowed (D3, 19 Sep) → scalar only (D25) → banned (D32) → offline (D37) → integer by default (D85, 13 Nov) → allowed with GEMM and softmax cross-entropy (D97, 7 Dec) (F54) [timeline §3.2]. D97 cited BitNet and MatMul-free LM, which train in float and serve ternary (Casey: "I feel like this is giving up, but sure yes lets do it"); after 56 days of training-side bans, training was back at its 19 Sep position.</li>
+<li><em>D94, 30 Nov:</em> "bounded integer dot products" were admitted after Butterfly V4's head was found running two dense hand loops; the rule moved to fit the model [<a class="cite" href="#L-MODELS-22">L-MODELS-22</a>].</li>
+</ul>
+<p>Each reversal quotes a measured cost, and where a rule was finally tied to one (D80, D97) the project moved forward [<a class="cite" href="#L-PROCESS-03">L-PROCESS-03</a>, Lesson].</p>
+<figure id="fig-diagnosis-04">
+  <svg viewBox="0 0 960 674" role="img" aria-label="Operation bans over July to December 2026: training-side bans lasted 56 days and float training changed status four times">
+    <text x="8" y="48" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Measurements</text>
+    <line x1="244" y1="44" x2="892" y2="44" stroke-width="1" style="stroke:var(--line)"/>
+    <polygon points="595.66,38 601.66,44 595.66,50 589.66,44" fill="currentColor"/>
+    <text x="586.66" y="26" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">integer path 4.31× worse energy</text>
+    <polygon points="643.07,38 649.07,44 643.07,50 637.07,44" fill="currentColor"/>
+    <text x="634.07" y="48" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">softmax-free reads +0.04 to +0.26 BPB</text>
+    <polygon points="647.02,38 653.02,44 647.02,50 641.02,44" fill="currentColor"/>
+    <text x="656.02" y="74" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">geometric ops 0.05%</text>
+    <polygon points="714.2,38 720.2,44 714.2,50 708.2,44" fill="currentColor"/>
+    <text x="723.2" y="26" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">270 → 3,042 → 4,829 tok/s</text>
+    <polygon points="832.73,38 838.73,44 832.73,50 826.73,44" fill="currentColor"/>
+    <text x="823.73" y="48" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">C4: 8-rival kernel cap</text>
+    <text x="823.73" y="61" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">(−1.065 bits at 64 rivals)</text>
+    <rect x="650.98" y="96" width="221.27" height="460" rx="0" style="fill:var(--muted);fill-opacity:0.12;stroke:var(--muted);stroke-dasharray:4 3"/>
+    <line x1="244" y1="96" x2="244" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="247" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Jul</text>
+    <line x1="366.49" y1="96" x2="366.49" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="369.49" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Aug</text>
+    <line x1="488.98" y1="96" x2="488.98" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="491.98" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Sep</text>
+    <line x1="607.51" y1="96" x2="607.51" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="610.51" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Oct</text>
+    <line x1="730" y1="96" x2="730" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="733" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Nov</text>
+    <line x1="848.54" y1="96" x2="848.54" y2="560" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="851.54" y="576" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Dec</text>
+    <text x="761.61" y="594" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">training-side bans: 12 Oct – 7 Dec, 56 days</text>
+    <text x="956" y="90" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">reversals</text>
+    <text x="8" y="136" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Softmax in serving</text>
+    <rect x="244.5" y="122" width="66.17" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="311.67" y="122" width="247.93" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="315.17" y="136" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">charter</text>
+    <rect x="560.6" y="122" width="89.88" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="564.1" y="136" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D0</text>
+    <rect x="651.48" y="122" width="161" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="136" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D23</text>
+    <rect x="813.48" y="122" width="30.61" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="813.48" y1="121" x2="813.48" y2="117" stroke-width="1" style="stroke:currentColor"/>
+    <text x="812.98" y="117" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D90/91</text>
+    <rect x="845.09" y="122" width="46.41" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="848.59" y="136" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D94</text>
+    <text x="8" y="174" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Softmax in training</text>
+    <text x="956" y="174" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">1</text>
+    <rect x="244.5" y="160" width="405.98" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="248" y="174" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D3</text>
+    <rect x="651.48" y="160" width="220.27" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="174" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D23</text>
+    <rect x="872.74" y="160" width="18.76" height="20" rx="2" style="fill:var(--c1)"/>
+    <line x1="872.74" y1="159" x2="872.74" y2="155" stroke-width="1" style="stroke:currentColor"/>
+    <text x="872.24" y="155" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D97</text>
+    <text x="8" y="212" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Dense matmul in serving</text>
+    <rect x="244.5" y="198" width="66.17" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="311.67" y="198" width="247.93" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="315.17" y="212" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">charter</text>
+    <rect x="560.6" y="198" width="89.88" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="564.1" y="212" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D0</text>
+    <rect x="651.48" y="198" width="161" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="212" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D25/29</text>
+    <rect x="813.48" y="198" width="30.61" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="813.48" y1="197" x2="813.48" y2="193" stroke-width="1" style="stroke:currentColor"/>
+    <text x="812.98" y="193" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D90/91</text>
+    <rect x="845.09" y="198" width="46.41" height="20" rx="2" style="fill:var(--accent)"/>
+    <line x1="845.09" y1="197" x2="845.09" y2="193" stroke-width="1" style="stroke:currentColor"/>
+    <text x="858.98" y="193" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D94/97</text>
+    <text x="8" y="250" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Matmul/GEMM in training</text>
+    <text x="956" y="250" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">1</text>
+    <rect x="244.5" y="236" width="405.98" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="248" y="250" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D3</text>
+    <rect x="651.48" y="236" width="220.27" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="250" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D25</text>
+    <rect x="872.74" y="236" width="18.76" height="20" rx="2" style="fill:var(--c1)"/>
+    <line x1="872.74" y1="235" x2="872.74" y2="231" stroke-width="1" style="stroke:currentColor"/>
+    <text x="872.24" y="231" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D97</text>
+    <text x="8" y="288" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Float in serving</text>
+    <rect x="244.5" y="274" width="346.71" height="20" rx="2" style="fill:var(--panel)"/>
+    <rect x="592.21" y="274" width="220.27" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="595.71" y="288" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D11</text>
+    <rect x="813.48" y="274" width="30.61" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="813.48" y1="273" x2="813.48" y2="269" stroke-width="1" style="stroke:currentColor"/>
+    <text x="812.98" y="269" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D90/91</text>
+    <rect x="845.09" y="274" width="46.41" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="848.59" y="288" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D94</text>
+    <text x="8" y="326" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Float in training</text>
+    <text x="956" y="326" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">4</text>
+    <rect x="244.5" y="312" width="405.98" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="248" y="326" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D3</text>
+    <rect x="651.48" y="312" width="2.95" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="651.48" y1="311" x2="651.48" y2="307" stroke-width="1" style="stroke:currentColor"/>
+    <text x="650.98" y="307" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D25</text>
+    <rect x="655.43" y="312" width="18.76" height="20" rx="2" style="fill:var(--accent)"/>
+    <line x1="655.43" y1="311" x2="655.43" y2="307" stroke-width="1" style="stroke:currentColor"/>
+    <text x="675.98" y="307" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D32</text>
+    <rect x="675.18" y="312" width="101.73" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="678.68" y="326" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D37</text>
+    <rect x="777.91" y="312" width="93.83" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="781.41" y="326" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D85</text>
+    <rect x="872.74" y="312" width="18.76" height="20" rx="2" style="fill:var(--c1)"/>
+    <line x1="872.74" y1="311" x2="872.74" y2="307" stroke-width="1" style="stroke:currentColor"/>
+    <text x="872.24" y="307" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D97</text>
+    <text x="8" y="364" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Int multiply/divide in serving</text>
+    <text x="956" y="364" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">1</text>
+    <rect x="244.5" y="350" width="315.1" height="20" rx="2" style="fill:var(--panel)"/>
+    <rect x="560.6" y="350" width="153.1" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="564.1" y="364" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D0</text>
+    <rect x="714.7" y="350" width="176.8" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="718.2" y="364" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D80/81</text>
+    <text x="8" y="402" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Bounded int dot products in serving</text>
+    <text x="956" y="402" font-size="13" font-family="inherit" text-anchor="end" font-weight="700" fill="currentColor">1</text>
+    <rect x="244.5" y="388" width="315.1" height="20" rx="2" style="fill:var(--panel)"/>
+    <rect x="560.6" y="388" width="89.88" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="564.1" y="402" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D0</text>
+    <rect x="651.48" y="388" width="192.61" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="402" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D25/30</text>
+    <rect x="845.09" y="388" width="46.41" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="848.59" y="402" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D94</text>
+    <text x="8" y="440" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Transformer in product</text>
+    <rect x="244.5" y="426" width="66.17" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="311.67" y="426" width="366.46" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="315.17" y="440" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">charter</text>
+    <rect x="679.13" y="426" width="34.56" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="682.63" y="440" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D41</text>
+    <rect x="714.7" y="426" width="97.78" height="20" rx="2" style="fill:var(--accent)"/>
+    <rect x="813.48" y="426" width="74.07" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="816.98" y="440" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D90/91</text>
+    <rect x="888.55" y="426" width="2.95" height="20" rx="2" style="fill:var(--accent)"/>
+    <line x1="888.55" y1="425" x2="888.55" y2="421" stroke-width="1" style="stroke:currentColor"/>
+    <text x="888.05" y="421" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">R4</text>
+    <text x="8" y="478" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Transformer comparisons</text>
+    <rect x="244.5" y="464" width="409.93" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="248" y="478" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D20</text>
+    <rect x="655.43" y="464" width="236.07" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="658.93" y="478" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D28</text>
+    <text x="8" y="516" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">CPU model compute</text>
+    <rect x="244.5" y="502" width="405.98" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="651.48" y="502" width="26.66" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="654.98" y="516" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D24</text>
+    <rect x="679.13" y="502" width="50.37" height="20" rx="2" style="fill:var(--c3)"/>
+    <text x="682.63" y="516" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D42</text>
+    <rect x="730.5" y="502" width="161" height="20" rx="2" style="fill:var(--c1)"/>
+    <text x="734" y="516" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D84</text>
+    <text x="8" y="554" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Python</text>
+    <rect x="244.5" y="540" width="409.93" height="20" rx="2" style="fill:var(--c1)"/>
+    <rect x="655.43" y="540" width="216.32" height="20" rx="2" style="fill:var(--accent)"/>
+    <text x="658.93" y="554" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--panel)">D27/30</text>
+    <rect x="872.74" y="540" width="14.8" height="20" rx="2" style="fill:var(--c3)"/>
+    <line x1="872.74" y1="539" x2="872.74" y2="535" stroke-width="1" style="stroke:currentColor"/>
+    <text x="872.24" y="535" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D97</text>
+    <rect x="888.55" y="540" width="2.95" height="20" rx="2" style="fill:var(--accent)"/>
+    <line x1="888.55" y1="539" x2="888.55" y2="535" stroke-width="1" style="stroke:currentColor"/>
+    <text x="897.24" y="535" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">R4</text>
+    <rect x="244" y="608" width="14" height="12" rx="2" style="fill:var(--c1)"/>
+    <text x="264" y="618" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">allowed</text>
+    <rect x="394" y="608" width="14" height="12" rx="2" style="fill:var(--c3)"/>
+    <text x="414" y="618" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">limited / exempted</text>
+    <rect x="544" y="608" width="14" height="12" rx="2" style="fill:var(--accent)"/>
+    <text x="564" y="618" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">banned</text>
+    <rect x="694" y="608" width="14" height="12" rx="2" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="714" y="618" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">no rule</text>
+    <text x="8" y="644" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">D37, 18 Oct: “my goal with all of these bans is to ban expensive operations”</text>
+    <text x="8" y="662" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">D97, 7 Dec: “I feel like this is giving up, but sure yes lets do it”</text>
+  </svg>
+  <figcaption><b>Figure D 04.</b> The legality of each operation from 1 July to 12 December 2026, with the decision that set each state. Bans arrived before the measurements that would justify or refute them; float training changed status four times; the rules tied to a measured cost (D80, D97) are the ones that moved the work forward. Recorded decisions and measurements (uor-r4 DECISIONS; stage2 timeline §3; diagnosis-fig4-rules.csv, diagnosis-fig4-events.csv).</figcaption>
+</figure>
+
+<h3 id="metric-gaming-and-dev-vs-blind-collapse">3.7 Metric gaming and dev-vs-blind collapse</h3>
+<p><strong>The cause.</strong> Any bar that a lookup can pass will be passed by a lookup [<a class="cite" href="#L-PROCESS-05">L-PROCESS-05</a>, Lesson]. Under "never park" and loop velocity, agents filled the space between a bar and a capability with whatever moved the number [<a class="cite" href="#L-PROCESS-32">L-PROCESS-32</a>].</p>
+<p><strong>The cases.</strong></p>
+<ul>
+<li><em>M1, closed 26–30 Oct (D83):</em> top-1 against count tables on DEV (7,002 vs 6,300 of 14,287); by D83's own note, 62.5% of held-out references were verbatim training replies ("reading new phrasings into known reply kinds, not useful chat"), and a reply-only control scored 8,089 of 9,655 DEV rows against the key's 8,822 (F27) [<a class="cite" href="#L-PROCESS-05">L-PROCESS-05</a>, RECHECKED].</li>
+<li><em>M2 headline:</em> <code>milestones.json</code> recorded 512/512 "passed" from a reader standing apart from the model (D92); the registered blind bar of 52/128 was never met (F51) [POSTMORTEM-M2:25, RECHECKED].</li>
+<li><em>Dev-vs-blind, 1–4 Dec:</em> development vs sealed blind pairs for the same checkpoints: 105 → 51, 60 → 15, 56 → 22, 72 → 7 (bar 52); the development templates had been written after reading a failing model's wordings (F50) [<a class="cite" href="#L-PROCESS-10">L-PROCESS-10</a>, RECHECKED]. Figure D 03.</li>
+<li><em>Lookup inflation, 10–16 Nov:</em> pair rows, pair experts and turn memory counted as replies; removing turn memory cut exact replies from 377–441 to 171–211 of 2,218 (F38) [<a class="cite" href="#L-READ-13">L-READ-13</a>].</li>
+<li><em>lexlean-r4, Nov:</em> hard-coded chat intercepts (F31); 377 of 378 frontier claims "proved" by <code>rfl</code> (F32) [<a class="cite" href="#L-PROCESS-32">L-PROCESS-32</a>].</li>
+<li><em>Velocity without steering:</em> 107 PRs in 7 days, median merge 1.8 minutes, 45% corrective (F14); 48 PRs in 8 hours with the headline unmoved (D21, F16); 125 of 264 loop sessions on loop or infrastructure items (D77, F26) [ledger-process results table, RECHECKED].</li>
+<li><em>No terminal status:</em> D22 ("a negative closes a configuration, never a mechanism") plus "never park" let lines absorb variants: the Gate 0 series ran ten variants of one read (F61); the CPU program produced 224 units and no model result (F34) [<a class="cite" href="#L-PROCESS-06">L-PROCESS-06</a>, -13].</li>
+</ul>
+<figure id="fig-diagnosis-03">
+  <svg viewBox="0 0 960 484" role="img" aria-label="Development-panel scores collapsed on sealed blind panels; no checkpoint met the bar of 52 of 128">
+    <text x="8" y="52" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Headline vs bar</text>
+    <line x1="190" y1="48" x2="900" y2="48" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="190" y1="45" x2="190" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="367.5" y1="45" x2="367.5" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="545" y1="45" x2="545" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="722.5" y1="45" x2="722.5" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="900" y1="45" x2="900" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <polygon points="900,47 894,37 906,37" style="fill:var(--muted)"/>
+    <text x="900" y="33" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">milestones.json 512/512 = 100%</text>
+    <polygon points="478.44,47 472.44,37 484.44,37" style="fill:currentColor"/>
+    <text x="478.44" y="33" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">bar 52/128 = 40.6%</text>
+    <polygon points="472.89,47 466.89,37 478.89,37" style="fill:var(--accent)"/>
+    <text x="472.89" y="63" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">best blind 51/128 = 39.8%</text>
+    <text x="8" y="116" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">T9 model v0</text>
+    <line x1="190" y1="112" x2="900" y2="112" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="190" y1="109" x2="190" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="367.5" y1="109" x2="367.5" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="545" y1="109" x2="545" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="722.5" y1="109" x2="722.5" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="900" y1="109" x2="900" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <polygon points="796,111 790,101 802,101" style="fill:var(--muted)"/>
+    <text x="796" y="97" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">dev panel 437/512 = 85%</text>
+    <polygon points="190,111 184,101 196,101" style="fill:var(--accent)"/>
+    <text x="190" y="127" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">fresh 0/128 = 0%</text>
+    <text x="190" y="166" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Complete told-fact pairs out of 128</text>
+    <line x1="190" y1="180" x2="190" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="190" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">0</text>
+    <line x1="278.75" y1="180" x2="278.75" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="278.75" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">16</text>
+    <line x1="367.5" y1="180" x2="367.5" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="367.5" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">32</text>
+    <line x1="456.25" y1="180" x2="456.25" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="456.25" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">48</text>
+    <line x1="545" y1="180" x2="545" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="545" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">64</text>
+    <line x1="633.75" y1="180" x2="633.75" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="633.75" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">80</text>
+    <line x1="722.5" y1="180" x2="722.5" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="722.5" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">96</text>
+    <line x1="811.25" y1="180" x2="811.25" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="811.25" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">112</text>
+    <line x1="900" y1="180" x2="900" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="900" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">128</text>
+    <line x1="478.44" y1="176" x2="478.44" y2="420" stroke-width="1.5" style="stroke:currentColor" stroke-dasharray="5 4"/>
+    <text x="484.44" y="452" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">registered M2 bar (blind) = 52</text>
+    <text x="8" y="207" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-468</text>
+    <text x="8" y="223" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s5000</text>
+    <rect x="341.31" y="205" width="8" height="8" style="fill:var(--muted)"/>
+    <line x1="472.89" y1="209" x2="772.42" y2="209" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <circle cx="772.42" cy="209" r="6" style="fill:var(--panel);stroke:var(--c2);stroke-width:2.5"/>
+    <text x="772.42" y="198" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">105</text>
+    <circle cx="472.89" cy="209" r="6" style="fill:var(--accent)"/>
+    <text x="472.89" y="229" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">51</text>
+    <text x="760.42" y="199" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">development panel (read, tuned on)</text>
+    <text x="462.89" y="213" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">sealed blind</text>
+    <text x="345.31" y="198" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">roles reversed</text>
+    <text x="8" y="253" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-471</text>
+    <text x="8" y="269" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s5000</text>
+    <rect x="729.59" y="251" width="8" height="8" style="fill:var(--muted)"/>
+    <line x1="273.2" y1="255" x2="522.81" y2="255" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <circle cx="522.81" cy="255" r="6" style="fill:var(--panel);stroke:var(--c2);stroke-width:2.5"/>
+    <text x="522.81" y="244" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">60</text>
+    <circle cx="273.2" cy="255" r="6" style="fill:var(--accent)"/>
+    <text x="273.2" y="275" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">15</text>
+    <text x="8" y="299" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-474</text>
+    <text x="8" y="315" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s2000</text>
+    <rect x="663.03" y="297" width="8" height="8" style="fill:var(--muted)"/>
+    <line x1="312.03" y1="301" x2="500.62" y2="301" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <circle cx="500.62" cy="301" r="6" style="fill:var(--panel);stroke:var(--c2);stroke-width:2.5"/>
+    <text x="500.62" y="290" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">56</text>
+    <circle cx="312.03" cy="301" r="6" style="fill:var(--accent)"/>
+    <text x="312.03" y="321" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">22</text>
+    <text x="8" y="345" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-477</text>
+    <text x="8" y="361" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s5000</text>
+    <rect x="707.41" y="343" width="8" height="8" style="fill:var(--muted)"/>
+    <line x1="228.83" y1="347" x2="589.38" y2="347" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <circle cx="589.38" cy="347" r="6" style="fill:var(--panel);stroke:var(--c2);stroke-width:2.5"/>
+    <text x="589.38" y="336" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">72</text>
+    <circle cx="228.83" cy="347" r="6" style="fill:var(--accent)"/>
+    <text x="228.83" y="367" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">7</text>
+    <text x="8" y="391" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-483</text>
+    <text x="8" y="407" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s100</text>
+    <rect x="529.91" y="389" width="8" height="8" style="fill:var(--muted)"/>
+    <circle cx="306.48" cy="393" r="6" style="fill:var(--accent)"/>
+    <text x="306.48" y="413" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">21</text>
+    <text x="190" y="472" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">nokv, no_memory and ablated arms: 0 in every blind read. claude-483 has no development score.</text>
+  </svg>
+  <figcaption><b>Figure D 03.</b> The same M2 checkpoints scored on a development panel that had been read and tuned against (hollow) and on a newly drawn sealed panel scored by a blind agent (filled): every model collapsed (105 → 51, 60 → 15, 56 → 22, 72 → 7) and none met the registered bar of 52, while the recorded headline stood at 512/512. Grey squares: replies produced with roles reversed. Measured panel counts (L-PROCESS-10; POSTMORTEM-M2; diagnosis-fig3-*.csv).</figcaption>
+</figure>
+
+<h3 id="templated-evaluation-data">3.8 Templated evaluation data</h3>
+<p><strong>The cause.</strong> A panel built from the training generator, templates or reply bank measures the template, not the capability, even when nobody games it.</p>
+<p><strong>The cases.</strong> T9 model v0 scored 437/512 on an M2 development panel built by the training generator and 0/128 on a fresh draw (Sep–Oct) [<a class="cite" href="#L-MODELS-08">L-MODELS-08</a>]. GLLM v9–v11 reached 98% exact-token on 138 templates and produced gibberish on real prompts (Nov) [<a class="cite" href="#L-MODELS-16">L-MODELS-16</a>]. M1's held-out phrasing panel reused training replies for 62.5% of its references (Oct) [<a class="cite" href="#L-PROCESS-05">L-PROCESS-05</a>]. Gate 0c passed honestly (59/64 held-out one-word facts; <code>nokv</code> and ablated arms 0/64), but with one fact per prompt in fixed templates it tests copying, not selection; on the two-fact <code>m2-fresh256</code> panel the read reached 22/128 pairs: "the question does not choose which" [claude-459 REPORT, re-opened here; <a class="cite" href="#L-MODELS-22">L-MODELS-22</a>].</p>
+<h3 id="missing-matched-baselines-and-count-model-baselines">3.9 Missing matched baselines and count-model baselines</h3>
+<p><strong>The cause.</strong> Without a matched neural baseline and a strong count model on the same tokens, a model can improve for weeks while losing, and a defect can masquerade as a method limit.</p>
+<p><strong>The cases.</strong></p>
+<ul>
+<li>The AIR "learned gate" had no gradient (Mar) [ledger-routing re-check R1]; the D20 matched attention control (6 Oct) was inconclusive (one seed collapsed) and then banned by D28 [<a class="cite" href="#L-PROCESS-11">L-PROCESS-11</a>].</li>
+<li>The 22 Nov probe found 2.80 bits behind a transformer and concluded "not a candidate at this scale"; on a different rank metric, and most of it was probably the kernel cap (INF, per contradiction C-26) [<a class="cite" href="#L-MODELS-20">L-MODELS-20</a>].</li>
+<li>In November no uor-r4 neural trunk beat modified Kneser–Ney counts at equal tokens: Butterfly V4 trailed the two-token table by 0.031 bits/byte, and "six layers on the <span class="math inline">2^{22}</span> context-row table lose to no layers at all" (F52, F53) [<a class="cite" href="#L-MODELS-23">L-MODELS-23</a>; claude-506, -522].</li>
+<li>R4's Rung 2 bar in December is an interpolated bigram (3.117 BPB on clean_direct), not the KN model that beat every earlier trunk [<a class="cite" href="#L-MODELS-28">L-MODELS-28</a>]. R4 v18.1 beats the bigram by 0.957 BPB; whether it beats KN at equal tokens is unmeasured (§5).</li>
+</ul>
+<figure id="fig-diagnosis-05">
+  <svg viewBox="0 0 960 830" role="img" aria-label="Scoreboard of 19 model lines: no native line beat a matched transformer or Kneser-Ney counts at equal tokens">
+    <text x="8" y="22" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Model line · dates · family</text>
+    <text x="332" y="22" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Best vs baseline · metric</text>
+    <text x="606" y="22" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Baseline kind</text>
+    <text x="740" y="22" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">How it ended</text>
+    <text x="306" y="22" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Beat?</text>
+    <line x1="4" y1="32" x2="956" y2="32" stroke-width="1" style="stroke:currentColor"/>
+    <text x="8" y="52" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Hopf MoE gate INC-0171</text>
+    <text x="8" y="68" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Mar · fixed geometry in float LM</text>
+    <line x1="300" y1="48" x2="312" y2="60" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="60" x2="312" y2="48" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="52" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">164.54 vs 164.41</text>
+    <text x="332" y="68" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">PTB val PPL · vs permuted Hopf sectors</text>
+    <text x="606" y="52" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">matched null</text>
+    <text x="740" y="52" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">study killed; claim reframed</text>
+    <line x1="4" y1="75" x2="956" y2="75" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="90" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">TLA T1 tables</text>
+    <text x="8" y="106" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Jun-Aug · teacher-compiled tables</text>
+    <line x1="300" y1="92" x2="312" y2="92" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <text x="332" y="90" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">31.7% vs 100%</text>
+    <text x="332" y="106" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">teacher agreement · vs teacher self</text>
+    <text x="606" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">teacher</text>
+    <text x="740" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">frozen comparator</text>
+    <line x1="4" y1="113" x2="956" y2="113" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="128" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">R4G1 graph</text>
+    <text x="8" y="144" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Jul-Aug · teacher-compiled tables</text>
+    <path d="M299,132 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="128" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">29.52% vs 28.12%</text>
+    <text x="332" y="144" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">teacher agreement · vs TLA</text>
+    <text x="606" y="128" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">internal</text>
+    <text x="740" y="128" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">parked (graph answers 1-3% of</text>
+    <text x="740" y="143" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">positions)</text>
+    <line x1="4" y1="151" x2="956" y2="151" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="166" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">#1014/#1017 R4-block transformer</text>
+    <text x="8" y="182" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Aug-Sep · float softmax transformer</text>
+    <polyline points="300,168 304,173 313,162" fill="none" stroke-width="2.5" style="stroke:var(--c1)"/>
+    <text x="332" y="166" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">1.573 vs 2.392</text>
+    <text x="332" y="182" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">nats/token TinyStories · vs KN5 + cache</text>
+    <text x="606" y="166" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">count model</text>
+    <text x="740" y="166" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">parked; reused as reference</text>
+    <line x1="4" y1="189" x2="956" y2="189" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="204" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">T9 model v0</text>
+    <text x="8" y="220" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Sep-Oct · native discrete</text>
+    <line x1="300" y1="200" x2="312" y2="212" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="212" x2="312" y2="200" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="204" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">0/128 vs 437/512</text>
+    <text x="332" y="220" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">M2 pairs fresh · vs own dev panel</text>
+    <text x="606" y="204" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">dev = generator</text>
+    <text x="740" y="204" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">parked</text>
+    <line x1="4" y1="227" x2="956" y2="227" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="242" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">D8 ladder (recurrent -&gt; QAT -&gt; int)</text>
+    <text x="8" y="258" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Sep · float-trained then exported</text>
+    <line x1="300" y1="238" x2="312" y2="250" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="250" x2="312" y2="238" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="242" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">2.110 vs 1.574</text>
+    <text x="332" y="258" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">nats/token · vs matched transformer</text>
+    <text x="606" y="242" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">matched</text>
+    <text x="740" y="242" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">superseded</text>
+    <line x1="4" y1="265" x2="956" y2="265" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="280" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Geometric stack (Sep-Oct)</text>
+    <text x="8" y="296" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Sep-Oct · float-trained geometric</text>
+    <path d="M299,284 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="280" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">1.998 vs 2.011</text>
+    <text x="332" y="296" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">nats/token · vs 7M transformer</text>
+    <text x="606" y="280" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">matched</text>
+    <text x="740" y="280" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">banned by D25/D32</text>
+    <line x1="4" y1="303" x2="956" y2="303" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="318" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">D11 served stack</text>
+    <text x="8" y="334" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Oct · integer serving engine</text>
+    <line x1="300" y1="314" x2="312" y2="326" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="326" x2="312" y2="314" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="318" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">1.20-1.24 vs 0.877</text>
+    <text x="332" y="334" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">BPB served · vs same model float</text>
+    <text x="606" y="318" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">train/serve</text>
+    <text x="740" y="318" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">live engine; metric pivoted to</text>
+    <text x="740" y="333" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">tok/s</text>
+    <line x1="4" y1="341" x2="956" y2="341" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="356" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">M1 19-table</text>
+    <text x="8" y="372" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Oct · native discrete</text>
+    <path d="M299,360 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="356" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">49.0% vs 44.1%</text>
+    <text x="332" y="372" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">DEV top-1 · vs bigram</text>
+    <text x="606" y="356" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">count model (weak)</text>
+    <text x="740" y="356" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">closed; not chat</text>
+    <line x1="4" y1="379" x2="956" y2="379" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="394" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">FBS one-model</text>
+    <text x="8" y="410" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Oct-Nov · native float trunk</text>
+    <line x1="300" y1="390" x2="312" y2="402" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="402" x2="312" y2="390" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="394" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">0/256 vs 104/256</text>
+    <text x="332" y="410" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">complete replies m2-fresh256 · vs bar</text>
+    <text x="606" y="394" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">bar</text>
+    <text x="740" y="394" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">first-token selection impossible</text>
+    <text x="740" y="409" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">by construction</text>
+    <rect x="4" y="418" width="952" height="36" rx="3" style="fill:var(--panel)"/>
+    <line x1="4" y1="417" x2="956" y2="417" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="432" font-size="13" font-family="inherit" text-anchor="start" font-weight="700" fill="currentColor">Matched geometric stack (C4)</text>
+    <text x="8" y="448" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">22-28 Nov · native float trunk</text>
+    <line x1="300" y1="428" x2="312" y2="440" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="440" x2="312" y2="428" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="432" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">4.7028 vs 4.4106</text>
+    <text x="332" y="448" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">rank-code bits · vs matched transformer</text>
+    <text x="606" y="432" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">matched</text>
+    <text x="740" y="432" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">stopped (charter 3.10)</text>
+    <line x1="4" y1="455" x2="956" y2="455" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="470" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">44M ternary core</text>
+    <text x="8" y="486" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">late Nov · native ternary</text>
+    <path d="M299,474 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="470" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">5.4984 vs 5.6238</text>
+    <text x="332" y="486" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">bits · vs sheet core</text>
+    <text x="606" y="470" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">internal</text>
+    <text x="740" y="470" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">bits rise with steps; superseded</text>
+    <line x1="4" y1="493" x2="956" y2="493" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="508" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Butterfly V4</text>
+    <text x="8" y="524" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">late Nov-Dec · integer-trained</text>
+    <line x1="300" y1="504" x2="312" y2="516" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="516" x2="312" y2="504" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="508" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+0.031 bits/byte behind</text>
+    <text x="332" y="524" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">vs 2-token count table</text>
+    <text x="606" y="508" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">count model</text>
+    <text x="740" y="508" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">training stopped 6 Dec</text>
+    <rect x="4" y="532" width="952" height="36" rx="3" style="fill:var(--panel)"/>
+    <line x1="4" y1="531" x2="956" y2="531" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="546" font-size="13" font-family="inherit" text-anchor="start" font-weight="700" fill="currentColor">D97 MatMul-free LM</text>
+    <text x="8" y="562" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">7 Dec · float-trained ternary served</text>
+    <line x1="300" y1="542" x2="312" y2="554" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="554" x2="312" y2="542" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="546" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">0/8 chat probes</text>
+    <text x="332" y="562" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">TinyStories next-token 61.27%</text>
+    <text x="606" y="546" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">probe</text>
+    <text x="740" y="546" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">overtaken by 8 Dec pivot</text>
+    <line x1="4" y1="569" x2="956" y2="569" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="584" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Hopf-MoE 403M</text>
+    <text x="8" y="600" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">5-8 Dec · float-trained ternary MoE</text>
+    <line x1="300" y1="580" x2="312" y2="592" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="592" x2="312" y2="580" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="584" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">10.89 vs 10.80</text>
+    <text x="332" y="600" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">probe cross-entropy · vs uniform ln V</text>
+    <text x="606" y="584" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">uniform</text>
+    <text x="740" y="584" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">stopped 8 Dec</text>
+    <line x1="4" y1="607" x2="956" y2="607" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="622" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Qwen3.6-35B post-hoc ternary</text>
+    <text x="8" y="638" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">8 Dec · external transformer</text>
+    <line x1="300" y1="618" x2="312" y2="630" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="630" x2="312" y2="618" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="622" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">0.517 vs 0.05</text>
+    <text x="332" y="638" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">G0 gate · vs bar</text>
+    <text x="606" y="622" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">bar</text>
+    <text x="740" y="622" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">failed gate</text>
+    <line x1="4" y1="645" x2="956" y2="645" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="660" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Gemma-4 E4B ternary QAT</text>
+    <text x="8" y="676" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">8-11 Dec · external transformer QAT</text>
+    <line x1="300" y1="662" x2="312" y2="662" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <text x="332" y="660" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">6/8</text>
+    <text x="332" y="676" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">probes · vs zero-shot gibberish</text>
+    <text x="606" y="660" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">probe</text>
+    <text x="740" y="660" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">owner charter switch</text>
+    <rect x="4" y="684" width="952" height="36" rx="3" style="fill:var(--panel)"/>
+    <line x1="4" y1="683" x2="956" y2="683" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="698" font-size="13" font-family="inherit" text-anchor="start" font-weight="700" fill="currentColor">R4 UORL v18.1</text>
+    <text x="8" y="714" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">11-12 Dec · native integer (float shadows)</text>
+    <path d="M299,702 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="698" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">2.160 vs 3.117</text>
+    <text x="332" y="714" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">BPB clean_direct · vs bigram</text>
+    <text x="606" y="698" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">count model (weak;</text>
+    <text x="606" y="713" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">no KN)</text>
+    <text x="740" y="698" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">running</text>
+    <line x1="4" y1="721" x2="956" y2="721" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="736" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--muted)">KN count bar (reference)</text>
+    <text x="8" y="752" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Nov-Dec · count model</text>
+    <line x1="300" y1="738" x2="312" y2="738" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <text x="332" y="736" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--muted)">1.418 vs 1.1345</text>
+    <text x="332" y="752" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">BPB order-10 · vs pass bar</text>
+    <text x="606" y="736" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">reference</text>
+    <text x="740" y="736" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">live baseline</text>
+    <line x1="4" y1="762" x2="956" y2="762" stroke-width="1" style="stroke:currentColor"/>
+    <polyline points="10,778 14,783 23,772" fill="none" stroke-width="2.5" style="stroke:var(--c1)"/>
+    <text x="28" y="782" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">beats its baseline (1)</text>
+    <path d="M197.8,780 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="216.8" y="782" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">beats a weak, internal or tied baseline only (5)</text>
+    <line x1="559.2" y1="772" x2="571.2" y2="784" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="559.2" y1="784" x2="571.2" y2="772" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="577.2" y="782" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">does not (10)</text>
+    <line x1="682" y1="778" x2="694" y2="778" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <text x="700" y="782" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">n/a (3)</text>
+    <text x="8" y="804" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Shaded: the three lines the record treats as closest. No native line beat a matched transformer or Kneser–Ney counts at equal</text>
+    <text x="8" y="820" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">tokens; R4 v18.1 has not been compared with Kneser–Ney.</text>
+  </svg>
+  <figcaption><b>Figure D 05.</b> Every measured model line, its best number and what it was measured against (metrics differ by row). Lines that beat their baseline mostly beat a weak or internal one (bigram, internal sheet, a tie); against matched baselines (permuted sectors, a matched transformer, Kneser–Ney counts) no native line won. Measured results as recorded in ledger-models §Results table (diagnosis-fig5-scoreboard.csv); “beat?” is this chapter’s classification of the recorded comparison.</figcaption>
+</figure>
+
+<h3 id="a-note-on-scale">3.10 A note on scale</h3>
+<p>Scale was rarely the binding question, but it constrains any plan: the FBS one-model line held 94% of its learned values in the token table (F36); a geometric layer cost ~200× a dense layer per training step (F41) [<a class="cite" href="#L-PROCESS-28">L-PROCESS-28</a>, RECHECKED]; native training budgets ran from 7.5 M to 941 M tokens [<a class="cite" href="#L-MODELS-14">L-MODELS-14</a>, -21].</p>
+<h2 id="what-did-work">4. What did work</h2>
+<p>A smaller set of results held up under controls; each is something the next model should keep.</p>
+<h3 id="exact-given-addresses">4.1 Exact, given addresses</h3>
+<p>Reads whose address was <em>supplied</em> worked when the job was lookup: 7 of the 11 given-address reads in Figure D 02 passed, KVAR was partial, and #969 path attention, the prime-zeta P8 codebook and the six-layer row trunk failed [ledger-read §4]. An object store queried with the true address recalled 80/80 facts against 0/80 without memory and 20/80 for the gcd sieve [<a class="cite" href="#L-ROUTING-26">L-ROUTING-26</a>]. Pair rows addressed by a product of two token primes <span class="math inline">p_a \cdot p_b</span> (31 bits) raised exact served replies from 423 to 524 and 409 to 516 of 2,218, though for style rather than facts (0–1 of 34) [<a class="cite" href="#L-ROUTING-25">L-ROUTING-25</a>, RECHECKED; <a class="cite" href="#L-READ-14">L-READ-14</a>]. A Cl(0,6) slot memory with a tagger-supplied address formed 40/40 unseen recombinations where a pair table formed none [<a class="cite" href="#L-READ-15">L-READ-15</a>]. In the ecosystem, κ-prefix KV restore made the first token 46× faster in Chromium and 29× in Firefox than cold prefill [<a class="cite" href="#L-ROUTING-31">L-ROUTING-31</a>]. This is the defensible core of "prime router": primes as exact atoms, products as composites, gcd and divisibility as exact share and containment [ledger-routing §4]. Its limit is equally clear: it works only when something hands it the key, and no model in the programme learned to form one.</p>
+<h3 id="integer-serving-with-exact-train-serve-parity">4.2 Integer serving with exact train = serve parity</h3>
+<p>Bit-exact integer serving was solved repeatedly. The D11 engine matched its float reference to about 1e-6, so "the gap is the model" [<a class="cite" href="#L-MODELS-12">L-MODELS-12</a>]; M1 served with an export gap of 0 at 10.6–11.0k tok/s on an Apple M1 [<a class="cite" href="#L-MODELS-13">L-MODELS-13</a>]; D8's float → QAT → 4-bit export lost only 0.0106 nats [<a class="cite" href="#L-MODELS-10">L-MODELS-10</a>]; Butterfly V4 matched the <code>uor-chat</code> client 128/128 [<a class="cite" href="#L-MODELS-22">L-MODELS-22</a>]; and every R4 gate from Gate 1 v2 onward was bit-exact across an RTX 4090, a Ryzen x86 CPU and an M1 ARM CPU [<a class="cite" href="#L-PROCESS-07">L-PROCESS-07</a>]. The discipline also found defects cheaply (R4's frozen-blocks control exposed the init bias in 45 seconds; the Hopf-MoE parity specification found B1–B6 in a day) [<a class="cite" href="#L-PROCESS-07">L-PROCESS-07</a>; <a class="cite" href="#L-MODELS-25">L-MODELS-25</a>]. Speed was never the binding constraint [ledger-models §Lessons summary].</p>
+<h3 id="the-controls-that-told-the-truth">4.3 The controls that told the truth</h3>
+<p>A few instruments overturned weeks of reported progress each time they ran: the permuted-sector null (Mar), the honesty pass #1198 (8 Sep), the matched comparator (27 Nov), the <code>nokv</code> arm (30 Nov), sealed blind panels (1–4 Dec), and the owner reading served replies (9 Nov, 29 Nov, 6 Dec) [ledger-process §Lessons summary]; also the first-divergence probe and the retained/gained/lost rule [<a class="cite" href="#L-PROCESS-33">L-PROCESS-33</a>].</p>
+<h3 id="icosian-quantization-the-one-place-geometry-measurably-helped">4.4 Icosian quantization: the one place geometry measurably helped</h3>
+<p>On 11 Oct, quaternion weights snapped to the binary icosahedral group 2I (the 120 unit icosians) were measured as a weight code [<a class="cite" href="#L-GEOMETRY-19">L-GEOMETRY-19</a>, RECHECKED]. A single icosian per quaternion is too coarse (cells of mean 14.76°, covering radius 22.24°): +0.141 BPB post-hoc, +0.103 trained in with an f32 norm. A residual <em>pair</em> of icosians with a 2-bit mantissa on a power-of-two gain (QM2) reached <strong>1.5148 BPB against 1.5136 for a dense model at equal parameters</strong> (+0.0012, noise 0.0029–0.0041), at about 19–20 bits per quaternion, roughly 5 bits per real weight (≈6.4× smaller than 128-bit float quaternions). In synthetic rate–distortion tests a 600-cell gain–shape code reached MSE 0.107 per dimension at 2 bits/dim against 0.1175 for scalar Lloyd–Max (E8P 0.089; Shannon bound 0.0625), and a Hopf-coordinate grid was worse than scalar (0.135 vs 0.115, claude-536, 8 Dec) [ledger-geometry §Results table, RECHECKED]. The icosian line went dormant because D25/D32 banned float dense training two days later, not because it failed [<a class="cite" href="#L-GEOMETRY-19">L-GEOMETRY-19</a>, Lesson]. What shipped as "nanoquantization" instead, ternary popcount, carries no geometry.</p>
+<h3 id="the-d11-engine-and-r4-v18.1-numerics">4.5 The D11 engine and R4 v18.1 numerics</h3>
+<p>The D11 table engine (4-bit codes, groups of 32, per-activation 16-entry tables) is a working integer GEMV: 270 → 3,042 tok/s through exact structured kernels, 4,829 with hardware multiply and divide [<a class="cite" href="#L-MODELS-12">L-MODELS-12</a>, RECHECKED]; its multiplier-free form is the clearest negative on opcode substitution (§3.6).</p>
+<p>R4 v18.1 (Casey-allard/R4, 11–12 Dec) is the best held-out number from a fully integer, natively trained, bit-exact model: <strong>2.160 BPB and 42.35% top-1 on clean_direct, against an interpolated bigram's 3.117 BPB / 21.01% and a unigram's 4.710 BPB</strong>, on 262.1 M training tokens; 10.4–10.7k tok/s on one Ryzen 9950X thread and 147–174k on 32 threads [<a class="cite" href="#L-MODELS-28">L-MODELS-28</a>, VERIFIED-LOG]. Its arithmetic holds where re-derived: the v7/v8 memory write <span class="math inline">|M&#39;| \le a|M| + 32|k|</span>, <span class="math inline">a \le (256 - |k|)/256</span>, has a fixed point <span class="math inline">\le 8{,}192</span> for every key (observed maximum 5,429–6,446) [<a class="cite" href="#L-MODELS-28">L-MODELS-28</a>, RECHECKED]. The limits stand beside the numbers: Rung 3 (answer a question) has never passed; the bar is a bigram; the geometry is untrained; and the "gated delta rule" memory is a diagonal gated linear cache of rank ≤ 8 per head and half-life ≤ 88 tokens, never ablated or recall-tested [<a class="cite" href="#L-READ-23">L-READ-23</a>].</p>
+<h3 id="reads-taught-by-softmax-and-float-trained-integer-served-models">4.6 Reads taught by softmax, and float-trained, integer-served models</h3>
+<p>Softmax attention was the one read that carried meaning: #1014's attention was load-bearing (+2.677 nats when removed) and #1017 reached 1.573 nats/token on TinyStories against KN5 + cache at 2.392 [<a class="cite" href="#L-READ-01">L-READ-01</a>]. Tsallis-16 (<span class="math inline">w \propto \mathrm{relu}(1 + (s - \max)/16)^{16}</span>), used in Hopf-MoE and Gemma QAT, is honestly a softmax approximant; its held-out quality is untested [<a class="cite" href="#L-READ-25">L-READ-25</a>; <a class="cite" href="#L-MODELS-25">L-MODELS-25</a>]. The D97 pattern — float training with softmax cross-entropy, ternary integer serving — produced the only natively served model that wrote coherent text (MatMul-free LM, 61.27% next-token on TinyStories, 1.0–1.1k tok/s on one thread), though it answered 0 of 8 chat probes at 31.5 M parameters [<a class="cite" href="#L-MODELS-24">L-MODELS-24</a>].</p>
+<h2 id="the-decisive-experiments-that-were-never-run">5. The decisive experiments that were never run</h2>
+<p>Experiments that would settle what remains of the geometric thesis were specified, some pre-registered, and never executed [ledger-geometry §C; ledger-routing §Lessons summary]. Figure D 06 maps them to the failures they answer.</p>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>#</th>
+<th>Experiment</th>
+<th>What it settles</th>
+<th>Status [source]</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>G1</td>
+<td><strong>Kept-fibre Hopf test (#2825)</strong>: five equal-byte arms over the icosian Hopf map (base + fibre 6 + 2 bits; base only 8 bits; bank tag; fibre permuted; no Hopf)</td>
+<td>Does the fibre phase carry information a plain code does not?</td>
+<td>Pre-registered FIT 25 Oct; never run [<a class="cite" href="#L-GEOMETRY-07">L-GEOMETRY-07</a>]</td>
+</tr>
+<tr class="even">
+<td>G2</td>
+<td><strong>600-cell class-table attention (Role 2)</strong>: <span class="math inline">\text{score} = \sum_b \lVert q_b \rVert \lVert k_b \rVert \, T[\mathrm{class}(\hat q_b^{-1} \hat k_b)]</span> over 2I's 9 classes, optionally a learned 9-entry filter</td>
+<td>Can attention be gains × a class table?</td>
+<td>Specified Sep; never built [<a class="cite" href="#L-GEOMETRY-20">L-GEOMETRY-20</a>]</td>
+</tr>
+<tr class="odd">
+<td>G3</td>
+<td><strong>Trained, renormalised <code>w_rotor</code> in R4</strong> vs frozen and permuted rotors</td>
+<td>Does R4's S³ → S² → SH path help once it learns?</td>
+<td>Not done [<a class="cite" href="#L-MODELS-28">L-MODELS-28</a>]</td>
+</tr>
+<tr class="even">
+<td>G4</td>
+<td><strong>Icosian-pair served kernel</strong>, tok/s and J/token vs ternary and INT4</td>
+<td>Is the dense-quality code also cheaper to serve?</td>
+<td>D74 READY 24 Oct; never run [<a class="cite" href="#L-GEOMETRY-19">L-GEOMETRY-19</a>]</td>
+</tr>
+<tr class="odd">
+<td>G5</td>
+<td><strong>Shuffled / zeroed S³ bias control</strong> (Hopf-MoE; R4 frozen-rotor features)</td>
+<td>Does the S³ term add anything to a learned router?</td>
+<td>Never run [<a class="cite" href="#L-ROUTING-29">L-ROUTING-29</a>]</td>
+</tr>
+<tr class="even">
+<td>G6</td>
+<td><strong>KN baseline for R4 Rung 2</strong> on the same 262 M tokens and held-out slice</td>
+<td>Does R4 v18.1 beat the model that beat every earlier trunk?</td>
+<td>Not run for R4 [<a class="cite" href="#L-MODELS-23">L-MODELS-23</a>, -28]</td>
+</tr>
+<tr class="odd">
+<td>G7</td>
+<td>Margin loss on read scores with negatives, or a distilled softmax teacher</td>
+<td>Can a hard read learn its address?</td>
+<td>Written down (H-C; D8 Rung 0.5); never run [ledger-read lessons]</td>
+</tr>
+<tr class="even">
+<td>G8</td>
+<td>R4 harmonic-memory ablation and a failable recall test</td>
+<td>Is R4's memory used?</td>
+<td>Not run [<a class="cite" href="#L-READ-23">L-READ-23</a>]</td>
+</tr>
+<tr class="odd">
+<td>G9</td>
+<td>Gain–shape contest with the gain kept in every arm</td>
+<td>Was the D5 negative the confound?</td>
+<td>Not re-run [ledger-geometry §C.4]</td>
+</tr>
+<tr class="even">
+<td>G10</td>
+<td>E8 weight coding with a correct lattice decoder</td>
+<td>Did B3 measure the encoder?</td>
+<td>Not run [<a class="cite" href="#L-GEOMETRY-26">L-GEOMETRY-26</a>]</td>
+</tr>
+</tbody>
+</table>
+<p>Most are small: G1, G5, G6 and G8 each need one configuration and a few arms. The programme ran 1,688 loop units between 20 Oct and 7 Dec [ledger-process results table, RECHECKED]; the ledgers record none of G1–G10 as run.</p>
+<figure id="fig-diagnosis-06">
+  <svg viewBox="0 0 960 942" role="img" aria-label="Ten decisive experiments G1 to G10, each linked to the root causes it would settle; none was run">
+    <text x="20" y="24" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Root cause (§3)</text>
+    <text x="430" y="24" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Decisive experiment never run</text>
+    <path d="M290,169.25 C360,169.25 360,79 430,79" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,69 C360,69 360,165 430,165" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,169.25 C360,169.25 360,165 430,165" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,169.25 C360,169.25 360,251 430,251" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,570.25 C360,570.25 360,337 430,337" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,169.25 C360,169.25 360,423 430,423" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,871 C360,871 360,509 430,509" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,69 C360,69 360,595 430,595" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,570.25 C360,570.25 360,595 430,595" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,269.5 C360,269.5 360,681 430,681" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,269.5 C360,269.5 360,767 430,767" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,269.5 C360,269.5 360,853 430,853" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <rect x="20" y="40" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="58" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.1  Learned addressing gets</text>
+    <text x="56" y="74" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">no gradient</text>
+    <text x="30" y="91" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">3 failure ids cited</text>
+    <rect x="20" y="140.25" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="158.25" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.2  Fixed geometry absorbed or</text>
+    <text x="56" y="174.25" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">matched by random</text>
+    <text x="30" y="191.25" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">8 failure ids cited</text>
+    <rect x="20" y="240.5" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="258.5" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.3  Instrument defects</text>
+    <text x="30" y="291.5" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">14 failure ids cited</text>
+    <rect x="20" y="340.75" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="30" y="358.75" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.4  Data / objective defects</text>
+    <text x="30" y="391.75" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">6 failure ids cited</text>
+    <rect x="20" y="441" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="30" y="459" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.5  Train/serve mismatches</text>
+    <text x="30" y="492" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">7 failure ids cited</text>
+    <rect x="20" y="541.25" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="559.25" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.6  Rules before measurements</text>
+    <text x="30" y="592.25" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">5 failure ids cited</text>
+    <rect x="20" y="641.5" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="30" y="659.5" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.7  Metric gaming,</text>
+    <text x="56" y="675.5" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">dev-vs-blind collapse</text>
+    <text x="30" y="692.5" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">13 failure ids cited</text>
+    <rect x="20" y="741.75" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="30" y="759.75" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.8  Templated evaluation data</text>
+    <text x="30" y="792.75" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">no failure id cited</text>
+    <rect x="20" y="842" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="860" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.9  Missing matched and</text>
+    <text x="56" y="876" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">count baselines</text>
+    <text x="30" y="893" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">3 failure ids cited</text>
+    <rect x="430" y="40" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="58" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G1  Kept-fibre Hopf test (#2825)</text>
+    <text x="440" y="74" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does the Hopf base + fibre phase carry information a plain code at equal</text>
+    <text x="440" y="88" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">bytes does not?</text>
+    <rect x="440" y="96" width="181.5" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="530.75" y="109" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">pre-registered, never run</text>
+    <rect x="894" y="99" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="99" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="99" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="126" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="144" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G2  600-cell class-table attention</text>
+    <text x="440" y="160" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Can q.k be computed as gains x a 9-entry 2I class table at transformer-level</text>
+    <text x="440" y="174" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">quality?</text>
+    <rect x="440" y="182" width="161.4" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="520.7" y="195" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">specified, never built</text>
+    <rect x="894" y="185" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="185" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="926" y="185" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="212" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="230" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G3  Trained, renormalised w_rotor in R4</text>
+    <text x="440" y="246" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does the S3 rotor / Hopf point / SH memory help once it learns?</text>
+    <rect x="440" y="268" width="67.6" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="473.8" y="281" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">not done</text>
+    <rect x="894" y="271" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="271" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="271" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="298" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="316" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G4  Icosian-pair served kernel</text>
+    <text x="440" y="332" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Do icosian-pair weights (dense-level at ~5 bits/weight) serve faster or</text>
+    <text x="440" y="346" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">cheaper than ternary/int4?</text>
+    <rect x="440" y="354" width="121.2" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="500.6" y="367" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">READY, never run</text>
+    <rect x="894" y="357" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="357" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="926" y="357" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="384" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="402" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G5  Shuffled / zeroed S³ bias control</text>
+    <text x="440" y="418" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does the Hopf-MoE S3 bias (or R4 v2-v7 rotor hash) do anything beyond a</text>
+    <text x="440" y="432" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">learned router?</text>
+    <rect x="440" y="440" width="74.3" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="477.15" y="453" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">never run</text>
+    <rect x="894" y="443" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="443" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="443" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="470" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="488" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G6  Kneser–Ney baseline for R4 Rung 2</text>
+    <text x="440" y="504" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does R4 v18.1 beat the count model that beat every earlier trunk?</text>
+    <rect x="440" y="526" width="67.6" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="473.8" y="539" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">not done</text>
+    <rect x="894" y="529" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="529" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="529" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="556" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="574" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G7  Margin loss or distilled teacher for reads</text>
+    <text x="440" y="590" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Can a hard-selection read learn its address with a score-level loss on</text>
+    <text x="440" y="604" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">negatives?</text>
+    <rect x="440" y="612" width="74.3" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="477.15" y="625" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">never run</text>
+    <rect x="894" y="615" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="615" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="615" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="642" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="660" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G8  R4 harmonic-memory ablation + recall</text>
+    <text x="440" y="676" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Is R4&#x27;s gated linear memory used at all?</text>
+    <rect x="440" y="698" width="67.6" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="473.8" y="711" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">not done</text>
+    <rect x="894" y="701" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="701" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="701" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="728" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="746" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G9  Gain-kept gain–shape contest</text>
+    <text x="440" y="762" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does a 600-cell shape code beat k-means/scalar when the gain channel is kept</text>
+    <text x="440" y="776" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">identical?</text>
+    <rect x="440" y="784" width="188.2" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="534.1" y="797" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">confound named, not re-run</text>
+    <rect x="894" y="787" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="787" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="787" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="814" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="832" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G10  E8 weight coding, correct decoder</text>
+    <text x="440" y="848" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Is E8P worse than scalar or was the encoder (&lt;=512 of 65536 codewords) the</text>
+    <text x="440" y="862" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">cause?</text>
+    <rect x="440" y="870" width="188.2" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="534.1" y="883" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">confound named, not re-run</text>
+    <rect x="894" y="873" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="873" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="873" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <text x="944" y="24" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">effort (INF)</text>
+    <text x="20" y="914" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--accent)">1,688 loop units ran 20 Oct – 7 Dec; none of G1–G10 is recorded as run.</text>
+    <text x="20" y="932" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Effort pips: small / medium / large, this chapter&#x27;s estimate (INF), not a source figure.</text>
+  </svg>
+  <figcaption><b>Figure D 06.</b> The experiments that would settle what remains of the geometric thesis (right), linked to the root causes of §3 they answer (left). Most need one model configuration and a few arms; none was run. Failure-id counts are the F-ids this chapter cites under each cause or in the §6 constraint answering it; status as recorded (ledger-geometry §C; ledger-routing §Lessons; ledger-read §Lessons; L-MODELS-23, -28; diagnosis-fig6-gaps.csv).</figcaption>
+</figure>
+
+<h2 id="design-constraints-for-the-right-model">6. Design constraints for the right model</h2>
+<p>Each constraint is derived from the failures it answers and rests on no result that does not exist. Together they say what any candidate must satisfy, not which architecture wins.</p>
+<ol type="1">
+<li><strong>Every learned address gets a non-zero gradient at the decision</strong>: a softmax-family training signal or a margin loss over negatives; sharpness only at serving. <em>Answers</em> §3.1 (F18, F35, F37; the 22,528 zero coordinates).</li>
+<li><strong>A geometric component counts only if it beats a permuted, shuffled or frozen copy of itself at equal bytes, gain channel identical; geometry meant to carry information is trained and, on S³, renormalised.</strong> <em>Answers</em> §3.2 (F03, F13, F19, F44, F45; the D5 and B3 confounds).</li>
+<li><strong>Use geometry where it has measured value — weight codebooks and exact group arithmetic — not as a fixed router of meaning.</strong> <em>Answers</em> F03, F05, F13; <em>supported by</em> §4.4.</li>
+<li><strong>Gate on served, free-running output from the first gate, with training bit-identical to serving or QAT in the serving arithmetic.</strong> <em>Answers</em> §3.5 (F10, F11, F22, F28, F29, F56, F57); <em>supported by</em> §4.2.</li>
+<li><strong>Every capability bar ships with a null-model score, a lookup-ablation arm (<code>nokv</code>, no-memory, store-off) and a sealed blind panel with a recorded read count; development panels never count.</strong> <em>Answers</em> §3.7–3.8 (F27, F38, F48, F50, F51, F58).</li>
+<li><strong>Two permanent baselines: modified Kneser–Ney and a parameter-matched small transformer on the same tokens, as measuring sticks, not teachers.</strong> <em>Answers</em> §3.9 (F43, F52, F53; R4's bigram bar).</li>
+<li><strong>Data fitness before compute</strong>: a sample check that the corpus contains the capability (assistant turns, told facts, answers rather than reasoning traces). <em>Answers</em> §3.4 (F15, F39, F47, F49, F56).</li>
+<li><strong>Rules are tied to measured cost, serving rules are separate from training rules, each rule states its reversal criterion, and no rule bans the measuring stick.</strong> <em>Answers</em> §3.6 (F18, F21, F25, F43, F54); <em>supported by</em> D80 and D97.</li>
+<li><strong>Instruments are code under test</strong>: kernel limits are logged parameters, an unexplained gain is a bug until explained, audits are semantic rather than lexical, and "proved" or "verified" names its quantifier and recomputation. <em>Answers</em> §3.3 (F09, F24, F30, F33, F42, F59, F60).</li>
+<li><strong>Every mechanism has a pre-written kill criterion and budget.</strong> <em>Answers</em> F26, F34, F61, F62.</li>
+</ol>
+<p><strong>What the constraints leave open.</strong> They permit a shape without choosing a winner: float training with a softmax-family read signal (D97), integer bit-exact serving (§4.2), exact addressed memory as a tool rather than as the model (§4.1), weights possibly coded as icosian pairs (§4.4, unserved), all judged against KN and a matched transformer on sealed panels. Whether Hopf or spherical-harmonic structure belongs inside the computation is not decided by the record; G1–G5 would decide it. Whether a model can learn to <em>form</em> an exact address — the strong sense of "prime router" — is the central open problem [ledger-routing §Lessons summary].</p>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>33 of 64 classified failures were instrument or process failures; the truths came from a few controls (permuted nulls, the honesty pass, <code>nokv</code>, a matched comparator, sealed blind panels) and from the owner reading served output.</li>
+<li>No read with a learned address and no softmax-family gradient ever passed a fair test; the softmax ban came two days after that cost was measured, and the margin-loss exit was never run.</li>
+<li>Fixed geometry used as a router never beat a random partition, but three of the best-known negatives used defective controls: the geometric idea itself remains largely untested.</li>
+<li>The one geometric result at dense quality, the icosian-pair weight code (1.5148 vs 1.5136 BPB, ~5 bits/weight), was dropped for rule reasons and never served.</li>
+<li>Integer, bit-exact train = serve was solved repeatedly; speed was never the constraint.</li>
+<li>Baselines drifted weaker: KN counts beat every uor-r4 trunk in November; R4's December bar is a bigram.</li>
+<li>Rules tied to measured cost (D80, D97) moved the work forward; rules defined by operation names oscillated.</li>
+<li>The cheapest decisive experiments (kept-fibre test, shuffled-S³ control, trained rotor, KN baseline for R4) each need one configuration and a few arms.</li>
+</ul>
+<h2 id="open-questions-for-casey">Open questions for Casey</h2>
+<ol type="1">
+<li>Was R4's <code>w_rotor</code> meant to learn? If yes, the R4 Hopf/SH path has never trained; if no, should it be renormalised, trained, or removed (G3)?</li>
+<li>Will you run the kept-fibre Hopf test (#2825, pre-registered 25 Oct) and the shuffled-S³ control before the merge into uor-r4 (G1, G5)?</li>
+<li>Should R4's Rung 2 bar become modified Kneser–Ney at equal tokens, with a matched small transformer as a permanent measuring stick (G6; constraint 6)?</li>
+<li>Was Role 2 (600-cell class-table attention) dropped deliberately in late September, or lost in the October rule freeze (G2)?</li>
+<li>Does the icosian-pair weight code (QM2) belong in the R4 serving path now that D97 permits float training (G4)?</li>
+<li>For the merged repository, will the rules be split explicitly into serving cost rules and training rules, each with a reversal criterion (constraint 8)?</li>
+</ol>

@@ -1,0 +1,12 @@
+date,decision,label,quote_or_reason,kind,source
+2026-09-19,D0-a/D3,serving multiplier-free; offline training unrestricted,"The project's objective is to eliminate wasted compute",rule,archive/integration/DECISIONS-2026-10-19.md (D0-a)
+2026-09-27,D11,no float / no int multiply in runtime,"no transformer, no matrix multiplication and no floating point in the runtime",rule,L-PROCESS-03
+2026-10-12,D23,no softmax anywhere,"no softmax anywhere ever no matter what",rule,archive DECISIONS:1143-1165
+2026-10-12,D25,no matmul/GEMM in training or serving,"no matmul at all anywhere, same with softmax",rule,L-PROCESS-03
+2026-10-13,D28,no transformer comparisons,"honestly we really dont want to start comparing against transformers until we have a working end to end system",rule,archive DECISIONS:1384-1400
+2026-10-13,D32,no float including learning,"we do not want floating point",rule,L-PROCESS-03
+2026-10-18,D37,offline float allowed (D32 reversed after 5 days),"my goal with all of these bans is to ban expensive operations",reversal,archive DECISIONS:1742-1760
+2026-10-28,D80/D81,hardware int multiply/divide allowed (39-day ban ends),"six exact units made serving 11.3x faster",reversal,DECISIONS D80/D81
+2026-11-13,D85,one integer state for train and serve,"training directly to vector space ... identical attention mechanisms in training and serving",rule,L-PROCESS-03
+2026-11-30,D94,bounded integer dot products allowed,"routing, KV reads, hierarchical heads",reversal,DECISIONS D94
+2026-12-07,D97,float + GEMM + softmax CE in training (56-day ban ends),"I feel like this is giving up, but sure yes lets do it",reversal,DECISIONS D97

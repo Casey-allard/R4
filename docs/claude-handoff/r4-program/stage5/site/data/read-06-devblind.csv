@@ -1,0 +1,6 @@
+model,checkpoint,dev_pairs_of128,blind_sealed_pairs_of128,blind_report,bar_of128,controls_nokv_nomemory_ablated_pairs,role_swapped_complete_of256,source
+claude-468,s5000,105,51,claude-469,52,0/0/0,28,docs/loop/tasks/*/claude-468 and claude-469 REPORT.md
+claude-471,s5000,60,15,claude-473,52,0/0/0,98,claude-471 / claude-473 REPORT.md
+claude-474,s2000,56,22,claude-476,52,0/0/0,86,claude-474 / claude-476 REPORT.md
+claude-477,s5000,72,7,claude-478,52,0/0/0,94,claude-477 / claude-478 REPORT.md
+claude-483,s100,,21,claude-484,52,0/0/0,62,claude-484 REPORT.md (no dev score recorded)

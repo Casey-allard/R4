@@ -1,0 +1,2 @@
+# Retire the Python harness mirror (Rust only) (session_01NisMFyAX8ksbU5YutxXqMS)
+- Dates 2026-10-20 to 2026-10-22. Coverage: newest page (20 Oct 17:34Z). PR #2817 at head `cdb42beb6` (82 files, +3370/-809), not yet merged at page end; 633 lib + 24 integration tests, `uor-harness check` 0 errors. Hooks already call the Rust binary. Rust-only harness = Casey's standing "Rust only" constraint applied to tooling.

@@ -1,0 +1,151 @@
+<figure id="fig-uor-07">
+  <svg viewBox="0 0 960 483" role="img" aria-label="Timeline Feb to Dec 2026: UOR pieces entered R4&#x27;s codebases from May to November and most left or froze; inset shows tropical route composition at 14.51 bits per token against a unigram 8.57">
+<defs>
+<marker id="uor-07-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+</defs>
+<rect x="780.4" y="40.0" width="146.6" height="403.0" rx="0" style="fill:var(--muted);fill-opacity:0.12" />
+<text x="853.7" y="36.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">training-side bans, D25 to D97</text>
+<line x1="118.0" y1="40.0" x2="118.0" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="120.0" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Feb</text>
+<line x1="191.3" y1="40.0" x2="191.3" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="193.3" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Mar</text>
+<line x1="272.5" y1="40.0" x2="272.5" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="274.5" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Apr</text>
+<line x1="351.0" y1="40.0" x2="351.0" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="353.0" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">May</text>
+<line x1="432.2" y1="40.0" x2="432.2" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="434.2" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Jun</text>
+<line x1="510.7" y1="40.0" x2="510.7" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="512.7" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Jul</text>
+<line x1="591.9" y1="40.0" x2="591.9" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="593.9" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Aug</text>
+<line x1="673.1" y1="40.0" x2="673.1" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="675.1" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Sep</text>
+<line x1="751.6" y1="40.0" x2="751.6" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="753.6" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Oct</text>
+<line x1="832.8" y1="40.0" x2="832.8" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="834.8" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Nov</text>
+<line x1="911.3" y1="40.0" x2="911.3" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="913.3" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Dec</text>
+<line x1="118.0" y1="443.0" x2="948.0" y2="443.0" stroke-width="1" style="stroke:currentColor" />
+<text x="948.0" y="475.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2026</text>
+<line x1="118.0" y1="123.0" x2="948.0" y2="123.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="8.0" y="104.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">UOR</text>
+<text x="8.0" y="119.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Foundation</text>
+<line x1="118.0" y1="300.0" x2="948.0" y2="300.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="8.0" y="281.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Casey, R4</text>
+<text x="8.0" y="296.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">codebases</text>
+<line x1="118.0" y1="357.0" x2="948.0" y2="357.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="8.0" y="338.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">afflom,</text>
+<text x="8.0" y="353.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">R4 Labs</text>
+<line x1="118.0" y1="429.0" x2="948.0" y2="429.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="8.0" y="425.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Hologram</text>
+<path d="M455.8,307 L455.8,312 L946.0,312 L946.0,307" stroke-width="1.4" style="fill:none;stroke:var(--c1)" />
+<text x="463.8" y="326.0" font-size="12" font-family="inherit" style="fill:var(--c1)">uor-r4 pinned at uor-addr 0.2.0</text>
+<line x1="874.7" y1="123.0" x2="874.7" y2="312.0" stroke-width="1.4" style="stroke:var(--c1);stroke-dasharray:4 3" />
+<line x1="696.6" y1="117.0" x2="696.6" y2="111.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="693.6" y="109.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Foundry starts</text>
+<line x1="866.8" y1="117.0" x2="866.8" y2="111.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="863.8" y="109.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">FA-87 Prism R4 policy</text>
+<line x1="874.7" y1="117.0" x2="874.7" y2="96.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="871.7" y="94.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor-addr 0.4 (BLAKE3)</text>
+<line x1="911.3" y1="117.0" x2="911.3" y2="81.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="908.3" y="79.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">FA-96/97 MCP grants</text>
+<line x1="628.6" y1="117.0" x2="628.6" y2="81.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="631.6" y="79.0" font-size="12" font-family="inherit" fill="currentColor">LexLean starts</text>
+<line x1="571.0" y1="117.0" x2="571.0" y2="111.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="568.0" y="109.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor-matmul initial</text>
+<line x1="406.0" y1="117.0" x2="406.0" y2="111.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="403.0" y="109.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor-addr GGUF, ONNX</text>
+<line x1="379.8" y1="117.0" x2="379.8" y2="96.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="382.8" y="94.0" font-size="12" font-family="inherit" fill="currentColor">uor-addr first commit</text>
+<line x1="157.3" y1="117.0" x2="157.3" y2="96.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="160.3" y="94.0" font-size="12" font-family="inherit" fill="currentColor">uor-framework first commit</text>
+<circle cx="696.6" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="866.8" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="874.7" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="911.3" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="628.6" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="571.0" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="406.0" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="379.8" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="157.3" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<line x1="798.8" y1="294.0" x2="798.8" y2="288.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="795.8" y="286.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">D29 removes uor-matmul</text>
+<line x1="804.0" y1="294.0" x2="804.0" y2="273.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="801.0" y="271.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">lexlean-r4 starts</text>
+<line x1="838.0" y1="294.0" x2="838.0" y2="258.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="835.0" y="256.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">Lean kernel gate stops</text>
+<line x1="887.8" y1="294.0" x2="887.8" y2="243.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="884.8" y="241.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">D90 stitch Linux guest</text>
+<line x1="895.6" y1="294.0" x2="895.6" y2="228.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="892.6" y="226.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">vTensor quarantined</text>
+<line x1="921.8" y1="294.0" x2="921.8" y2="213.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="918.8" y="211.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">template-contract/2</text>
+<line x1="927.1" y1="294.0" x2="927.1" y2="198.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="924.1" y="196.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">D97 training GEMM</text>
+<line x1="929.7" y1="294.0" x2="929.7" y2="183.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="926.7" y="181.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Casey-allard/R4 created</text>
+<line x1="783.0" y1="294.0" x2="783.0" y2="168.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="786.0" y="166.0" font-size="12" font-family="inherit" fill="currentColor">D27 shared floor</text>
+<line x1="620.7" y1="294.0" x2="620.7" y2="288.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="617.7" y="286.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">tropical routing negative</text>
+<line x1="620.7" y1="294.0" x2="620.7" y2="228.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="623.7" y="226.0" font-size="12" font-family="inherit" fill="currentColor">uor-matmul adopted</text>
+<line x1="455.8" y1="294.0" x2="455.8" y2="273.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="458.8" y="271.0" font-size="12" font-family="inherit" fill="currentColor">uor-r4 built on uor-addr 0.2</text>
+<line x1="408.6" y1="294.0" x2="408.6" y2="258.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="411.6" y="256.0" font-size="12" font-family="inherit" fill="currentColor">prime-router UOR PR #1</text>
+<polygon points="798.8,306.0 792.8,295.0 804.8,295.0" style="fill:var(--accent)"/>
+<polygon points="804.0,294.0 798.0,305.0 810.0,305.0" style="fill:var(--c1)"/>
+<polygon points="838.0,306.0 832.0,295.0 844.0,295.0" style="fill:var(--accent)"/>
+<polygon points="887.8,294.0 881.8,305.0 893.8,305.0" style="fill:var(--c1)"/>
+<polygon points="895.6,306.0 889.6,295.0 901.6,295.0" style="fill:var(--accent)"/>
+<polygon points="921.8,294.0 915.8,305.0 927.8,305.0" style="fill:var(--c1)"/>
+<polygon points="927.1,294.0 933.1,300.0 927.1,306.0 921.1,300.0" style="fill:currentColor"/>
+<polygon points="929.7,294.0 923.7,305.0 935.7,305.0" style="fill:var(--c1)"/>
+<polygon points="783.0,294.0 789.0,300.0 783.0,306.0 777.0,300.0" style="fill:currentColor"/>
+<line x1="615.7" y1="295.0" x2="625.7" y2="305.0" stroke-width="2.6" style="stroke:var(--accent)" /><line x1="615.7" y1="305.0" x2="625.7" y2="295.0" stroke-width="2.6" style="stroke:var(--accent)" />
+<polygon points="620.7,294.0 614.7,305.0 626.7,305.0" style="fill:var(--c1)"/>
+<polygon points="455.8,294.0 449.8,305.0 461.8,305.0" style="fill:var(--c1)"/>
+<polygon points="408.6,294.0 402.6,305.0 414.6,305.0" style="fill:var(--c1)"/>
+<line x1="817.1" y1="351.0" x2="817.1" y2="345.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="814.1" y="343.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">SpiralCore exported</text>
+<circle cx="817.1" cy="357.0" r="4.5" style="fill:var(--muted)"/>
+<line x1="937.5" y1="423.0" x2="937.5" y2="417.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="934.5" y="415.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">wraps lexlean-r4 runtime</text>
+<line x1="940.1" y1="423.0" x2="940.1" y2="402.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="937.1" y="400.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">own LexLean engine</text>
+<polygon points="937.5,423.0 931.5,434.0 943.5,434.0" style="fill:var(--c1)"/>
+<polygon points="940.1,435.0 934.1,424.0 946.1,424.0" style="fill:var(--accent)"/>
+<circle cx="124.0" cy="18.0" r="4.5" style="fill:var(--muted)"/>
+<text x="134.0" y="22.0" font-size="12" font-family="inherit" fill="currentColor">release</text>
+<polygon points="205.0,12.0 199.0,23.0 211.0,23.0" style="fill:var(--c1)"/>
+<text x="215.0" y="22.0" font-size="12" font-family="inherit" fill="currentColor">adopted</text>
+<polygon points="286.1,24.0 280.1,13.0 292.1,13.0" style="fill:var(--accent)"/>
+<text x="296.1" y="22.0" font-size="12" font-family="inherit" fill="currentColor">dropped</text>
+<polygon points="367.1,12.0 373.1,18.0 367.1,24.0 361.1,18.0" style="fill:currentColor"/>
+<text x="377.1" y="22.0" font-size="12" font-family="inherit" fill="currentColor">decision</text>
+<line x1="449.9" y1="13.0" x2="459.9" y2="23.0" stroke-width="2.6" style="stroke:var(--accent)" /><line x1="449.9" y1="23.0" x2="459.9" y2="13.0" stroke-width="2.6" style="stroke:var(--accent)" />
+<text x="464.9" y="22.0" font-size="12" font-family="inherit" fill="currentColor">negative result</text>
+<rect x="122.0" y="145.0" width="248.1" height="294.0" rx="5" style="fill:var(--panel);stroke:var(--line)" />
+<text x="128.0" y="161.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">#626 tropical route composition,</text>
+<text x="128.0" y="176.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--accent)">12 Aug: negative</text>
+<text x="128.0" y="191.0" font-size="12" font-family="inherit" style="fill:var(--muted)">bars: bits per token (lower is better)</text>
+<path d="M138.0,385.0 L138.0,296.9 Q138.0,293.9 141.0,293.9 L197.0,293.9 Q200.0,293.9 200.0,296.9 L200.0,385.0 Z" stroke-width="0" style="fill:var(--muted)" />
+<text x="169.0" y="288.9" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">8.57</text>
+<text x="169.0" y="400.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">unigram</text>
+<text x="169.0" y="415.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.0620</text>
+<path d="M210.0,385.0 L210.0,233.8 Q210.0,230.8 213.0,230.8 L269.1,230.8 Q272.1,230.8 272.1,233.8 L272.1,385.0 Z" stroke-width="0" style="fill:var(--accent)" />
+<text x="241.1" y="225.8" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">14.51</text>
+<text x="241.1" y="400.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">1-hop</text>
+<text x="241.1" y="415.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.0044</text>
+<path d="M282.1,385.0 L282.1,233.8 Q282.1,230.8 285.1,230.8 L341.1,230.8 Q344.1,230.8 344.1,233.8 L344.1,385.0 Z" stroke-width="0" style="fill:var(--accent)" />
+<text x="313.1" y="225.8" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">14.52</text>
+<text x="313.1" y="400.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2-hop</text>
+<text x="313.1" y="415.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.0044</text>
+<line x1="132.0" y1="385.0" x2="360.1" y2="385.0" stroke-width="1" style="stroke:currentColor" />
+<text x="128.0" y="431.0" font-size="12" font-family="inherit" style="fill:var(--muted)">grey figures: top-1 accuracy</text>
+  </svg>
+  <figcaption><b>Figure U 07.</b> Adoption and loss over time. UOR pieces entered R4's codebases between May and November 2026 and most left or froze: uor-matmul was adopted and removed within ten weeks, uor-addr stayed pinned at 0.2.0 while the version R4 needed (0.4, dashed line) shipped, and the clean Casey-allard/R4 repository of December started with none of it. Inset: the pre-registered tropical route-composition test (measured) scored worse than a unigram baseline on bits per token and top-1 accuracy. Sources: [L-ECOSYSTEM §3.2, -09, -11; E1]; uor-ecosystem-f7-timeline.csv, uor-ecosystem-f7b-tropical.csv.</figcaption>
+</figure>

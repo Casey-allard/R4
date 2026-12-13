@@ -1,0 +1,140 @@
+<figure id="fig-diagnosis-06">
+  <svg viewBox="0 0 960 942" role="img" aria-label="Ten decisive experiments G1 to G10, each linked to the root causes it would settle; none was run">
+    <text x="20" y="24" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Root cause (§3)</text>
+    <text x="430" y="24" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Decisive experiment never run</text>
+    <path d="M290,169.25 C360,169.25 360,79 430,79" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,69 C360,69 360,165 430,165" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,169.25 C360,169.25 360,165 430,165" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,169.25 C360,169.25 360,251 430,251" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,570.25 C360,570.25 360,337 430,337" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,169.25 C360,169.25 360,423 430,423" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,871 C360,871 360,509 430,509" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,69 C360,69 360,595 430,595" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,570.25 C360,570.25 360,595 430,595" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,269.5 C360,269.5 360,681 430,681" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,269.5 C360,269.5 360,767 430,767" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <path d="M290,269.5 C360,269.5 360,853 430,853" fill="none" stroke-width="1.5" style="stroke:var(--c1);stroke-opacity:0.6"/>
+    <rect x="20" y="40" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="58" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.1  Learned addressing gets</text>
+    <text x="56" y="74" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">no gradient</text>
+    <text x="30" y="91" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">3 failure ids cited</text>
+    <rect x="20" y="140.25" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="158.25" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.2  Fixed geometry absorbed or</text>
+    <text x="56" y="174.25" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">matched by random</text>
+    <text x="30" y="191.25" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">8 failure ids cited</text>
+    <rect x="20" y="240.5" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="258.5" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.3  Instrument defects</text>
+    <text x="30" y="291.5" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">14 failure ids cited</text>
+    <rect x="20" y="340.75" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="30" y="358.75" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.4  Data / objective defects</text>
+    <text x="30" y="391.75" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">6 failure ids cited</text>
+    <rect x="20" y="441" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="30" y="459" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.5  Train/serve mismatches</text>
+    <text x="30" y="492" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">7 failure ids cited</text>
+    <rect x="20" y="541.25" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="559.25" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.6  Rules before measurements</text>
+    <text x="30" y="592.25" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">5 failure ids cited</text>
+    <rect x="20" y="641.5" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="30" y="659.5" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.7  Metric gaming,</text>
+    <text x="56" y="675.5" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">dev-vs-blind collapse</text>
+    <text x="30" y="692.5" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">13 failure ids cited</text>
+    <rect x="20" y="741.75" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="30" y="759.75" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.8  Templated evaluation data</text>
+    <text x="30" y="792.75" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">no failure id cited</text>
+    <rect x="20" y="842" width="270" height="58" rx="4" style="fill:var(--panel);stroke:var(--c1)"/>
+    <text x="30" y="860" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3.9  Missing matched and</text>
+    <text x="56" y="876" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">count baselines</text>
+    <text x="30" y="893" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">3 failure ids cited</text>
+    <rect x="430" y="40" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="58" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G1  Kept-fibre Hopf test (#2825)</text>
+    <text x="440" y="74" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does the Hopf base + fibre phase carry information a plain code at equal</text>
+    <text x="440" y="88" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">bytes does not?</text>
+    <rect x="440" y="96" width="181.5" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="530.75" y="109" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">pre-registered, never run</text>
+    <rect x="894" y="99" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="99" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="99" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="126" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="144" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G2  600-cell class-table attention</text>
+    <text x="440" y="160" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Can q.k be computed as gains x a 9-entry 2I class table at transformer-level</text>
+    <text x="440" y="174" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">quality?</text>
+    <rect x="440" y="182" width="161.4" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="520.7" y="195" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">specified, never built</text>
+    <rect x="894" y="185" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="185" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="926" y="185" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="212" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="230" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G3  Trained, renormalised w_rotor in R4</text>
+    <text x="440" y="246" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does the S3 rotor / Hopf point / SH memory help once it learns?</text>
+    <rect x="440" y="268" width="67.6" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="473.8" y="281" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">not done</text>
+    <rect x="894" y="271" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="271" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="271" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="298" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="316" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G4  Icosian-pair served kernel</text>
+    <text x="440" y="332" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Do icosian-pair weights (dense-level at ~5 bits/weight) serve faster or</text>
+    <text x="440" y="346" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">cheaper than ternary/int4?</text>
+    <rect x="440" y="354" width="121.2" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="500.6" y="367" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">READY, never run</text>
+    <rect x="894" y="357" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="357" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="926" y="357" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="384" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="402" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G5  Shuffled / zeroed S³ bias control</text>
+    <text x="440" y="418" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does the Hopf-MoE S3 bias (or R4 v2-v7 rotor hash) do anything beyond a</text>
+    <text x="440" y="432" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">learned router?</text>
+    <rect x="440" y="440" width="74.3" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="477.15" y="453" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">never run</text>
+    <rect x="894" y="443" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="443" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="443" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="470" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="488" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G6  Kneser–Ney baseline for R4 Rung 2</text>
+    <text x="440" y="504" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does R4 v18.1 beat the count model that beat every earlier trunk?</text>
+    <rect x="440" y="526" width="67.6" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="473.8" y="539" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">not done</text>
+    <rect x="894" y="529" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="529" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="529" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="556" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="574" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G7  Margin loss or distilled teacher for reads</text>
+    <text x="440" y="590" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Can a hard-selection read learn its address with a score-level loss on</text>
+    <text x="440" y="604" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">negatives?</text>
+    <rect x="440" y="612" width="74.3" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="477.15" y="625" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">never run</text>
+    <rect x="894" y="615" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="615" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="615" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="642" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="660" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G8  R4 harmonic-memory ablation + recall</text>
+    <text x="440" y="676" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Is R4&#x27;s gated linear memory used at all?</text>
+    <rect x="440" y="698" width="67.6" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="473.8" y="711" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">not done</text>
+    <rect x="894" y="701" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="701" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="701" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="728" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="746" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G9  Gain-kept gain–shape contest</text>
+    <text x="440" y="762" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Does a 600-cell shape code beat k-means/scalar when the gain channel is kept</text>
+    <text x="440" y="776" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">identical?</text>
+    <rect x="440" y="784" width="188.2" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="534.1" y="797" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">confound named, not re-run</text>
+    <rect x="894" y="787" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="787" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="787" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="430" y="814" width="524" height="78" rx="4" style="fill:var(--panel);stroke:var(--line)"/>
+    <text x="440" y="832" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">G10  E8 weight coding, correct decoder</text>
+    <text x="440" y="848" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Is E8P worse than scalar or was the encoder (&lt;=512 of 65536 codewords) the</text>
+    <text x="440" y="862" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">cause?</text>
+    <rect x="440" y="870" width="188.2" height="17" rx="8" style="fill:var(--c3);fill-opacity:0.35"/>
+    <text x="534.1" y="883" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">confound named, not re-run</text>
+    <rect x="894" y="873" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:1.00;stroke:var(--muted)"/>
+    <rect x="910" y="873" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <rect x="926" y="873" width="12" height="11" rx="2" style="fill:var(--muted);fill-opacity:0.00;stroke:var(--muted)"/>
+    <text x="944" y="24" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">effort (INF)</text>
+    <text x="20" y="914" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--accent)">1,688 loop units ran 20 Oct – 7 Dec; none of G1–G10 is recorded as run.</text>
+    <text x="20" y="932" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Effort pips: small / medium / large, this chapter&#x27;s estimate (INF), not a source figure.</text>
+  </svg>
+  <figcaption><b>Figure D 06.</b> The experiments that would settle what remains of the geometric thesis (right), linked to the root causes of §3 they answer (left). Most need one model configuration and a few arms; none was run. Failure-id counts are the F-ids this chapter cites under each cause or in the §6 constraint answering it; status as recorded (ledger-geometry §C; ledger-routing §Lessons; ledger-read §Lessons; L-MODELS-23, -28; diagnosis-fig6-gaps.csv).</figcaption>
+</figure>

@@ -1,0 +1,2119 @@
+<h1 id="appendix-glossary-and-name-collisions">Appendix: glossary and name collisions</h1>
+<p>Merged from the "Glossary additions" section of every Stage 1 file (<code>stage1/*.md</code>, 19 files with a glossary; 348 entries → 326 distinct terms). Columns: term, definition, first use (as the Stage 1 file gave it), and the Stage 1 file(s) it came from. Where several files define the same term, their definitions are kept side by side with the file in brackets.</p>
+<p>Markers: <strong>⚑</strong> the term is (or contains) a word with several meanings in the programme — read §1 before using it; <strong>◆</strong> defined by several Stage 1 files (usually consistent, check the brackets).</p>
+<p><a id="name-collisions"></a></p>
+<h2 id="name-collisions-one-word-several-objects">1. Name collisions (one word, several objects)</h2>
+<p>The thesis should give each object one name. The proposed canonical name is a suggestion for Casey to confirm (see <code>questions.md</code>). Sources: L-ECOSYSTEM-29, L-GEOMETRY-25, L-PROCESS-23, the Stage 1 glossaries, <code>contradictions.md</code>.</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>word</th>
+<th>meanings found (where)</th>
+<th>proposed canonical names</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><strong>R4</strong></td>
+<td>(1) ℝ⁴ ≅ ℂ² prime embedding, "spinning top" (Prime-Analysis, 16 Feb 2026); (2) "Riemannian 4" / R⁴ tangent space, ℝ⁴ ≅ ℍ with Spin(4) ≅ SU(2)×SU(2) (10 Apr–May; knowledge-bases); (3) the unstructured <code>R4Vector</code> in the prime router; (4) the product "R4 Prime Router — Evolving Hypersphere Brain World Model" (23 May); (5) the repo UOR-Foundation/uor-r4 and its mirrors in R4-Laboratories and Casey-allard; (6) the clean repo Casey-allard/R4 and its UORL native line (11 Dec); (7) the GitHub org R4-Laboratories; (8) "R4 block" in the #1014/#1017 R4-softmax transformer; (9) R4G1 graph-compiler format; (10) "Prism R4" = Foundry FA-87 route policy; (11) R4-NN capability ids in lexlean-r4; (12) "R4" = root 4 of a Prism result in verdant-engine generated files; (13) Hologram's "r4-engine" / "R4's runtime" = a quantised Qwen transformer</td>
+<td>ℝ⁴ (math); <strong>uor-r4</strong> (programme repo); <strong>R4 (clean repo)</strong> / <strong>UORL</strong> (native model); <strong>Prism route policy</strong> (FA-87); "Hologram Qwen runtime" (not R4)</td>
+</tr>
+<tr class="even">
+<td><strong>MVM</strong></td>
+<td>(1) tinylabscom/mvm, Firecracker/HVF microVM by a third party ("Ari"); (2) <code>uor-r4-mvm</code> / MVM-Wasm, an RV64IMAC userland interpreter vendored from lexlean-r4 into the Studios</td>
+<td><strong>tinylabs MVM</strong>; <strong>RV64 sandbox</strong></td>
+</tr>
+<tr class="odd">
+<td><strong>SpiralCore</strong></td>
+<td>(1) Wood's exact octonion / Cl(0,6) / E8 geometric instrument (v63–v69, v8.0; "v63 convention in R4"); (2) the R4-Laboratories Rust lossless object-transfer library (object-v1, UOROBJ01); (3) SpiralCore v4 Coupler uploads (Dec, five-demarc edge contract); (4) the RV64 MVM "SpiralCore" vsock switch (SPVS); (5) a token in R4's codebook list; (6) "SpiralCore signed axes" table in uor-r4</td>
+<td><strong>SpiralCore-geometry</strong>; <strong>SpiralCore-transfer</strong>; SPVS</td>
+</tr>
+<tr class="even">
+<td><strong>Stitch P2P</strong></td>
+<td>(1) afflom/stitch: 2-of-3 XOR custody, signed WebRTC signalling (<code>stitch.signal/1</code>); (2) uor-r4's port with no ICE servers (LAN only); (3) R4's "Stitch P2P" = a BroadcastChannel stub in one browser profile, no Ed25519</td>
+<td><strong>Stitch</strong> (afflom); "BroadcastChannel stub" (R4)</td>
+</tr>
+<tr class="odd">
+<td><strong>vRAM</strong></td>
+<td>(1) afflom/vRAM compressed paged memory; (2) GPU VRAM (all 8 hits in R4); (3) VerdantUI OPFS <code>vram*</code> pagers; (4) uor-r4 <code>vram_store</code> port</td>
+<td><strong>vRAM (afflom)</strong>; GPU memory</td>
+</tr>
+<tr class="even">
+<td><strong>κ (kappa)</strong></td>
+<td>(1) uor-addr κ-label <code>&lt;alg&gt;:&lt;hex&gt;</code> over a canonical form, BLAKE3 canonical since 17 Nov (SHA-256 earlier and in ADR-017); (2) <code>.holo</code> κ = SHA-256 UORC (PrismPM ADR-017); (3) R4 <code>kappaDigest</code>, a 64-bit non-cryptographic label; (4) f1 tropical content address κ(W) = sorted multiset of the Kleene star; (5) Kappa Distribution registry pins; (6) uor-r4 κ pins (BLAKE3)</td>
+<td><strong>κ-label</strong> (uor-addr, BLAKE3) only; rename (3) "R4 label hash", (4) "tropical κ(W)"</td>
+</tr>
+<tr class="odd">
+<td><strong>E8 (realisations)</strong></td>
+<td>(1) icosian E8 = 2I ∪ φ2I = H4 ⊕ φH4 (uor-r4 CHARTER §3.1, R4); (2) D8 ∪ (D8+½) coset E8 (SpiralCore, Cl(0,6), Atlas); (3) uor-matmul <code>E8_I8</code> codebook = origin + 240 roots + 15 of 2,160 norm-4 points (not Weyl-invariant); (4) hologram-compute <code>e8cb</code> 1-bit/weight VQ tier; (5) R4 "E8 CSR cell readout"; (6) wasm-chat "E8 snap"; (7) uor-addr CS-E8, a κ-composition op named after the group; (8) "E8 = 15 orthogonal frames of 16 roots" (SpiralCore)</td>
+<td><strong>E8-icosian</strong>; <strong>E8-D8</strong>; "uor-matmul 256-codebook"; CS-E8 is not E8. The map between (1) and (2) that carries the actions is not established</td>
+</tr>
+<tr class="even">
+<td><strong>"proved"</strong></td>
+<td>(1) LexLean "proved" = closed-instance controls discharged by <code>rfl</code> / <code>decide</code> (~15k); (2) lexlean-r4 frontier: 377 of 378 claims "proved" by rfl; (3) lexlean-r4 conformance "verified" after 3 Nov without running Lean (5022f737); (4) Foundry "kernel-checked" (independent nanoda kernel) vs "proved" (Lean's kernel); (5) "Prism R4 (FA-87) proved route policy"; (6) uor-matmul "some-true" ledger rows citing an absent UorMatMul.lean / TF1; (7) uor-addr Lean: 69 theorems, 1 axiom, <code>lake build</code> fails; (8) Hologram engine "exact by proof"; (9) uor-r4 <code>formal/</code> READ-MATH lemmas (quantified, no sorry)</td>
+<td>Use <strong>checked instance</strong>, <strong>kernel-checked theorem</strong>, <strong>cited, unbuilt</strong>; reserve "proved" for (9)-type quantified theorems that build</td>
+</tr>
+<tr class="odd">
+<td><strong>Atlas</strong></td>
+<td>(1) UOR Atlas = E8 root-system formalisation in LexLean (12288/96/48); (2) uor-matmul "UOR Atlas" = NAF Laurent-word encoding of IEEE floats; (3) UTQC; (4) f1 v0.21 Atlas facets; (5) M1 "routing atlas" (Cl(0,6) frames)</td>
+<td><strong>UOR Atlas (E8)</strong>; "NAF float encoding"</td>
+</tr>
+<tr class="even">
+<td><strong>FBS</strong></td>
+<td>(1) Fractal Block Structure v3.0 spec (external author, centered bilateral extension); (2) SpiralCore BinderPlan, the ternary binder tree of 8-D integer atoms; (3) uor-r4 <code>stack_fbs_gather</code> projection; (4) the float trunk stack exported to D11 (<code>fbs-snapshot</code>)</td>
+<td><strong>FBS spec</strong>; <strong>binder tree</strong>; <strong>FBS trunk</strong></td>
+</tr>
+<tr class="odd">
+<td><strong>D8 / D11</strong></td>
+<td>D8 = the 24 Sep reference ladder (Rungs 0–4) and also the D8 root lattice inside E8; D11 = the integer serving contract (UORLUT01) and also R4's "D11 draft" distilled transition table for speculative decoding</td>
+<td>write "decision D8" / "lattice D₈"; "D11 serving" / "R4 draft table"</td>
+</tr>
+<tr class="even">
+<td><strong>Rung / Gate</strong></td>
+<td>D8 ladder Rungs 0–4 (Sep); uor-r4 OPERATING-MODEL v2 rung ladder (6 Dec); R4 Rungs 1–3 (recall / beat n-gram / answer); Gate 0 series (uor-r4 KV read, Nov–Dec) vs R4 Gates 0→2E</td>
+<td>prefix with the repo: "R4 Rung 3", "uor-r4 Gate 0c"</td>
+</tr>
+<tr class="odd">
+<td><strong>Studio</strong></td>
+<td>Google AI Studio (author of R4's code); the uor-r4 Studio (Foundry fork, Qwen3 lane under D90); the R4 React Studio; Foundry Studio shell</td>
+<td><strong>AI Studio</strong> (author); <strong>uor-r4 Studio</strong>; <strong>R4 Studio</strong></td>
+</tr>
+<tr class="even">
+<td><strong>Hopf (as used)</strong></td>
+<td>the Hopf map S³ → S² (math); "Hopf phase bias" = golden-ratio-hashed S³ point in the Hopf-MoE router (not the Hopf map of a learned state); "Hopf sectors" = bins of (χ,δ,α) on four raw coordinates; "S³ → S²×S¹" phrasing (topologically wrong globally)</td>
+<td>"Hopf map"; "hashed S³ bias"; "Hopf-coordinate bins"</td>
+</tr>
+</tbody>
+</table>
+<h2 id="merged-glossary-alphabetical">2. Merged glossary (alphabetical)</h2>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>term</th>
+<th>definition</th>
+<th>first use</th>
+<th>source (stage1 file)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>0-block control (<code>--diag-bigram</code>) / frozen-blocks control</td>
+<td>diagnostic runs (v5/v9).</td>
+<td></td>
+<td>r4</td>
+</tr>
+<tr class="even">
+<td>0-LSB speculative decode</td>
+<td>draft-then-verify decoding claimed bit-identical to greedy</td>
+<td><code>63d7efcb</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>16-root orbit</td>
+<td>orbit of <code>[2,2,0,0,0,0,0,0]</code> under the 64 signed-permutation actions; "not the complete E8 root system"</td>
+<td><code>docs/GEOMETRY.md</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>19-table trunk</td>
+<td><code>lut-discrete-trunk/1</code> = 4 base + 3 dense + 12 sparse sections.</td>
+<td></td>
+<td>uor-r4-code</td>
+</tr>
+<tr class="odd">
+<td>2I / C120 / H4</td>
+<td>binary icosahedral group (120 unit quaternions = 600-cell vertices), its abelian cyclic comparator, the H4 Coxeter frame; "signed H4" selectors.</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="even">
+<td>2I / H4 roots / 600-cell</td>
+<td>binary icosahedral group, 120 unit quaternions = vertices of the 600-cell; 9 conjugacy classes; Re ∈ {±1, ±φ/2, ±1/2, ±1/(2φ), 0}.</td>
+<td></td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="odd">
+<td>2I group-index lane</td>
+<td>lane whose state is an element of the 120-element binary icosahedral group, updated by table</td>
+<td>FINAL §8.4</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td>3/8 Resonance Hashing Law</td>
+<td>Name in <code>r4-prime-router-wasm</code> for its constant pair α₄ = 1/2π, α₅ = 2π</td>
+<td><code>src/lib.rs:11</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>6k±1 manifold / Hex-Hive / 2i Layer</td>
+<td>Z5/Z6 prime residue addressing of agent nodes.</td>
+<td></td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="even">
+<td>/7 turn memory</td>
+<td>exact opening→reply transition tables (<code>memory.opening</code>, <code>memory.reply</code>)</td>
+<td><code>GAP_ANALYSIS.md</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>/8 point key</td>
+<td>8-D Q12 rows voted by L1 plurality (<code>vote_k = 8</code>) to recover a paraphrased opening</td>
+<td><code>GAP_ANALYSIS.md</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>A1</td>
+<td>D7 integrated attention artifact</td>
+<td>#1386</td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="odd">
+<td>A5 word problem</td>
+<td>tracking a product of A5 generators; NC¹-complete; separates 2I lanes from diagonal SSMs</td>
+<td>FINAL §0</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td>ACTIVE / READY / PARKED</td>
+<td>mechanism statuses with no terminal state (CHARTER §4.1, D22).</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>Admission</td>
+<td>the K-nearest-cell filter of the shared writer; top-1 ≤ N_adm</td>
+<td>admission.md</td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="even">
+<td>admission / kept cells</td>
+<td>shortlist of occupied codebook cells before a token is chosen</td>
+<td><code>docs/ADMISSION.md</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>advertisement (cell)</td>
+<td>a memory cell's published centroid used to route queries</td>
+<td><code>lab/reports/exp2.md</code></td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td>AIM</td>
+<td>Arithmetic Invariant Mapping: W = Π concept primes, shared meaning = gcd</td>
+<td><code>UOR at Layer2.pdf</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>amortized per repeat</td>
+<td>(offline + Q·online)/Q</td>
+<td>INC-0051</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>AMR</td>
+<td>Angular Manifold Routing</td>
+<td>preprint 2026-03-14</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>Anchor orbit</td>
+<td>16-root orbit of (1,1,0⁶) under the 64-group; an orthogonal frame</td>
+<td><code>uor-r4-discrete/build.rs:232</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>arena</td>
+<td>lineage registry of evaluated configurations (5 rows)</td>
+<td><code>docs/harness/arena.json</code></td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="odd">
+<td>(b, φ, r)</td>
+<td>base phase mod 35, CRT fiber phase, wheel depth</td>
+<td>same</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>B1–B6 / G1–G4</td>
+<td>Hopf-MoE reference bugs and parity gates (PARITY-SPEC).</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>(b64L)</td>
+<td>the one-model recipe (batch 64, long)</td>
+<td>claude-301</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>base_gap, R_min, R_full</td>
+<td>routing key / stored state / fallback state</td>
+<td><code>prime_transport_vs_angular_hopf_head_to_head.md</code></td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>belt</td>
+<td><code>D8 = classes·context = 96·128 = 12288</code></td>
+<td>Atlas <code>Parameters.lean</code></td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>binder forest</td>
+<td>ternary causal tree over contexts 1..243</td>
+<td><code>docs/BINDER.md</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>⚑ BinderPlan / FBS</td>
+<td>the ordered base-3 (ternary) tree of 8-D integer atoms built by SpiralCore; FBS = the project's name for it</td>
+<td>spiralcore-fbs.md</td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="even">
+<td>Bivector B_ij</td>
+<td>L_iL_j, signed permutation, B² = −I</td>
+<td><code>spiralcore_operator.rs:351</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>blind sealed panel</td>
+<td>panel drawn by a blind fresh-context agent and opened once</td>
+<td>claude-469</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>block / frame / AtlasInstance (<code>Blk</code>/<code>Frm</code>/<code>Atl</code>)</td>
+<td>12-class rank-4 (D4) subsets of the 120 E8 root classes / disjoint non-adjacent block pairs / tight unions of two frames (48 classes)</td>
+<td>Atlas <code>D16</code>, <code>D22</code></td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="odd">
+<td>bridge</td>
+<td>Hand-written fast Rust that answers a generated LexLean function only when it can show the same integers, else declines</td>
+<td><code>kernels-trial/bridge/*</code>, <code>fdaaf498</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="even">
+<td>cancel probe</td>
+<td>first step of a unit; result classed <code>instrument</code> or <code>mechanism</code></td>
+<td>README step 5</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>cand_frac</td>
+<td>fraction of the bank scored per query</td>
+<td>INC-0048</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>carrier</td>
+<td>the residual-stream integer vector. <strong>hmem</strong>: per-block SH/associative memory state. <strong>[XRAY]</strong>: per-eval internal-statistics print.</td>
+<td></td>
+<td>r4</td>
+</tr>
+<tr class="odd">
+<td>Cell</td>
+<td>(root of first block, root of last block) over the 16-root E8 orbit, 256 cells.</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="even">
+<td>certificate A / B / E</td>
+<td>per-root translation-validation theorems: source→calculus, calculus→declared Rust machine, end-to-end</td>
+<td>SPEC §17.17</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="odd">
+<td>Chebyshev residual</td>
+<td>f(x) = ψ(x) − x, ψ incl. prime powers</td>
+<td><code>AWM/Protocol.md</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>Circular-shift null</td>
+<td>Rotate the feature series against the target to keep autocorrelation</td>
+<td>HISTORY 2026-02-23</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>≡₉₆, class-sigil (h₂,d,ℓ), belt</td>
+<td>Sigmatics' byte quotient, its triple coordinates, 48×256 address space</td>
+<td>sigmatics spec §1–4</td>
+<td>hologram-research</td>
+</tr>
+<tr class="even">
+<td>Coarse/fine election</td>
+<td>two-level hierarchical output: 64 coarse cells then 64 tokens within a cell.</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="odd">
+<td>Combined</td>
+<td>exhaustive byte-first codec selection</td>
+<td>SC <code>docs/network/optimization-ledger.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>compiler kernel</td>
+<td>a native/SIMD kernel linked in place of a LexLean reference definition under a contract</td>
+<td>prismpm proposal 632</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="odd">
+<td>compute board #2037</td>
+<td>GitHub issue receiving one log line per pod event; "not a communication channel"</td>
+<td>compute.md</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td>context rows</td>
+<td>computed-address rows added to the trunk</td>
+<td>claude-508, 520–523</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>control</td>
+<td>A frozen LexLean theorem (usually a closed <code>rfl</code> instance) bound by SHA-256 before its definitions exist</td>
+<td><code>bb5be84e</code> (21 Oct)</td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>coordinator</td>
+<td>Dec relay role that approved units on the owner's behalf</td>
+<td>claude-5xx ORDERs</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>core module</td>
+<td>kernel-term data form of a Lean library inside <code>.lex.tex</code></td>
+<td>SPEC §17.10</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>CPX8</td>
+<td>8 secondary complex keys on the second H⁴ factor</td>
+<td>INC-0071</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="odd">
+<td>critical identity</td>
+<td>neg(bnot(x)) = succ(x)</td>
+<td>uor-framework concepts/critical-identity.md</td>
+<td>uor-core</td>
+</tr>
+<tr class="even">
+<td>⚑ CS-G2…CS-E8</td>
+<td>κ-label composition operations named after exceptional groups</td>
+<td>uor-addr composition/mod.rs</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>CTRL-nnnn</td>
+<td>seed-major fairness control re-run</td>
+<td>CTRL-0001 (5 Mar)</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>D-numbers (D0–D39)</td>
+<td>owner/council decisions in DEC.</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="odd">
+<td>⚑ D11 / <code>UORLUT01</code></td>
+<td>the integer serving artifact format (lookup tables, no float)</td>
+<td>m1-* (Oct)</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>⚑ D11 / UORLUT01 / lut-stack/5</td>
+<td>the integer serving contract, its container, and the unsnapped export schema.</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>⚑ D11 draft</td>
+<td>distilled transition table for speculative decoding.</td>
+<td></td>
+<td>r4</td>
+</tr>
+<tr class="even">
+<td>D22 configuration negative</td>
+<td>a loss that closes only the exact tested configuration.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>D5-a / D5-b</td>
+<td>residency vs sparsity forms of the terminal serving invariant (D38).</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="even">
+<td>D68 hold</td>
+<td>decision-review hold on a registered item.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>⚑ D8 ladder / Rungs 0–4</td>
+<td>24 Sep gated plan (doc 12 §6).</td>
+<td></td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="even">
+<td>⚑ D84 / D94</td>
+<td>CPU research authority / bounded-dot-product rescope with freeze.</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="odd">
+<td>⚑ D85 / Native Q31</td>
+<td>from-scratch Q31 SpiralCore/FBS byte model</td>
+<td><code>native_q31_lane.rs</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>⚑ D87 corpus</td>
+<td>1B-token DeepSeek V4.1 Flash donor corpus</td>
+<td>claude-400–405</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>D90</td>
+<td>uor-r4 owner exemption allowing the Qwen3 V13 lane in the Studio only</td>
+<td><code>wasm-v13-foundry:README.md</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>D97 training-only crate</td>
+<td>excluded crate whitelisted from ratchets if nothing depends on it</td>
+<td><code>ratchet.rs:26-31</code></td>
+<td>uor-r4-code</td>
+</tr>
+<tr class="odd">
+<td>De-stickied target</td>
+<td>sign(R_{t+h} − R_t) or TRAIN top-decile exceedance</td>
+<td><code>AWM/Protocol.md</code> §4</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>Demarc</td>
+<td>boundary in the v4 coupler contract (five of them)</td>
+<td>upload PDF</td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>dual-surface ratchet / RatchetGen</td>
+<td>per-tick LexLean module plus a debug_assert in one Rust function, lowering "residue"</td>
+<td><code>dual_surface_ratchet.rs</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>e8cb</td>
+<td>E8 lattice-codebook VQ weight tier, 1 bit/weight</td>
+<td>HC <code>quant_tier.rs:21</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>eff_buckets, eff_b</td>
+<td>exp(entropy of bucket occupancy)</td>
+<td>INC-0160</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>eff_ratio</td>
+<td>PERM/ORIG eff_buckets (proxy) or K/eff_b ("vs dense", LM)</td>
+<td>INC-0161/0171</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>◆ engine tick</td>
+<td>(hologram-research) One deterministic cycle of rule30's research engine <strong>/</strong> (lexlean-r4) one run of the R4-28 CI loop: discover, audit, deduce, compile, mint, push</td>
+<td>rule30 <code>tools/r30/engine.py</code> / <code>README.md</code></td>
+<td>hologram-research, lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>ExactIdentity (EI)</td>
+<td>control arm that replaces geometric reads with exact identity matching.</td>
+<td></td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="odd">
+<td>EXCT</td>
+<td>exact-context precedence lane in the T1 scorer.</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="even">
+<td>Export gap</td>
+<td>served-integer minus float score (D37/D73).</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>FA-96 / FA-97</td>
+<td>MCP tool-grant kernel / MCP agent bridge</td>
+<td>foundry <code>model/ids.toml</code></td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>Fano cycles (v63)</td>
+<td>(124)(235)(346)(457)(561)(672)(713)</td>
+<td><code>spiralcore_operator.rs:39</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>Fatelines</td>
+<td>Project name on the Verdant Studio plan v4</td>
+<td>VS docs/verdant-studio-plan.md:3</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>⚑ FBS</td>
+<td>(spiralcore) the project's ternary binder tree ("Atomic Ternary FBS") <strong>/</strong> (uor-r4-code) Fractal Block Structure, used here as ordered ternary context + signed-axis transport): in code, the projection <code>stack_fbs_gather</code> — gather 8 lanes of an atom and flip signs by code bit 3 <strong>/</strong> (uor-r4-loop) the float trunk stack exported to D11 (Flock/block structure); <code>fbs-snapshot</code>, <code>fbs-export</code></td>
+<td>SC <code>docs/mechanisms/spiralcore-fbs.md</code> / <code>stack/session.rs:4041</code> / fbs-cost-profile/claude-157</td>
+<td>spiralcore, uor-r4-code, uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>fiber balance β</td>
+<td>(ρ₁−ρ₂)/(ρ₁+ρ₂), drives shell multiplier</td>
+<td>INC-0138</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>Fibonacci dimensionality split</td>
+<td>Claimed base/dimension resets at Fibonacci primes 2, 3, 5, 13</td>
+<td>M-CPPV docs</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>final_static</td>
+<td>reuse final chart's route for all EMA steps</td>
+<td>INC-0043</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>Fingerprint lock</td>
+<td>SHA1 of x_kept, u_bp, θ_mod, R that every worker must match before reporting</td>
+<td>HISTORY 2026-02-22</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>FIT / PRE-RUN / GO</td>
+<td>non-author test-fitness stamp, pre-run review, run release</td>
+<td>README; D67</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>FK-01..09</td>
+<td>Forge kernel invariants</td>
+<td>foundry README</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="odd">
+<td>flat Merkle skeleton</td>
+<td>ADR-060 canonical form of GGUF/ONNX/safetensors with BLAKE3 leaves per tensor</td>
+<td>uor-addr gguf/mod.rs</td>
+<td>uor-core</td>
+</tr>
+<tr class="even">
+<td>Frame (E8)</td>
+<td>orbit of 16 roots = 8 orthogonal antipodal pairs; E8 = 15 frames</td>
+<td>this report (MECH-02)</td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>frontier claim</td>
+<td><code>frontier.toml</code> record with prompt, target_reply and <code>lean</code> theorem; "proved" = <code>rfl</code></td>
+<td><code>frontier.toml</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>frontier.toml</td>
+<td>rule30's claim register</td>
+<td>rule30 README</td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>gain–shape</td>
+<td>factorisation x = r·u, r =</td>
+<td>x</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td>Gate 0</td>
+<td>the D94 10-pair overfit and fact-switch test, bar 20/20.</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>Gate 0 … 0n</td>
+<td>D94's staged tests of the in-context read</td>
+<td>claude-457–475</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>Gate 0/1/2A–2E</td>
+<td>native-line verification ladder (§3 MECH-r4-12). <strong>Rung 1/2/3</strong>: recall / beat n-gram baselines / answer prompts.</td>
+<td></td>
+<td>r4</td>
+</tr>
+<tr class="odd">
+<td>Gate0c / Gate0d P, M, W, Q</td>
+<td>Gate 0c Pool A (train, 1,652 dialogues) / Pool B (64 held-out templated facts); Gate 0d splits: P new prose templates, M novel single-word (multi-token) values, W multiword values, Q multi-token in new prose (claude-458…462).</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="even">
+<td>GCM-L</td>
+<td>phase-2 plan: SmolLM2-135M converted to a κ-Lorentz hybrid</td>
+<td><code>lab/reports/arch2.md</code></td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="odd">
+<td>Genesis Seal / Fair Witness</td>
+<td>MAC-derived initial identity elevated to content identity; OTel-broadcast merge record</td>
+<td>same</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>GLLM</td>
+<td>"geometric language model" lines v9–v11 (<code>UORGLLM9</code>)</td>
+<td><code>gllm_v9.rs</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>GNAF</td>
+<td>request/certificate format for optimality over a declared system universe</td>
+<td>SPEC §17.15, §17.18</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>golden gates</td>
+<td>prime-norm icosian rotation words (Parzanchevski–Sarnak)</td>
+<td>FINAL §6.4</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="odd">
+<td>golden radial bridge</td>
+<td>R_φ(z) = φ·E(z), direction-preserving radial shell map, Fibonacci step in ℤ[φ]</td>
+<td>pipeline-map / ADR-0003 §5</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td><code>Grounded&lt;T&gt;</code></td>
+<td>sealed wrapper only the pipeline can mint; carries certificate, bindings, fingerprint, trace</td>
+<td>concepts/grounded-wrapper.md</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>Guest projection</td>
+<td>vRAM host-side packed matrix projection on a guest DIMM page</td>
+<td>VR docs/device-verification.md VR-28</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>HAR</td>
+<td>Hopf Angular Routing: sector from Hopf base (χ, δ) and fibre phase α of a 4-coordinate chart</td>
+<td><code>R/The Mathematical Architecture of the R4 Prime Router….md</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>health gate</td>
+<td>route-health thresholds incl. runtime_ratio_vs_r0 ≤ 1.15</td>
+<td>kickoff 5 Mar</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>Hebbian weights</td>
+<td>strategy weights w ∈ [1,16] updated +2/−1 per tick</td>
+<td><code>model/engine.toml</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>Hex-Hive topology</td>
+<td>Addresses on primes p ≡ ±1 (mod 6) as two "orthogonal" bands</td>
+<td><code>Prime R4 Router Research Report.md</code> §2</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>Hex-Hive, 6k±1 manifold</td>
+<td>prime residue-class addressing of agents</td>
+<td>PR report 2026-05-24</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>History / BFS action</td>
+<td>ordered bivector sequence between roots; composed action</td>
+<td><code>spiralcore_fbs.rs</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>HK-nn</td>
+<td>Numbered rule of Hologram's agent kernel (e.g. HK-71 agent writes only the model; HK-37 memo word)</td>
+<td><a href="mailto:H@main" class="email">H@main</a> README</td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>◆ <code>.holo</code></td>
+<td>(hologram-research) Content-addressed archive: compiled graph (HC v4, BLAKE3 footer) or self-verifying Prism app; also Hologram's HF model objects <strong>/</strong> (prism-lexlean) Prism/Hologram application archive (v4 BLAKE3; v5 UORC; ADR-019 manifest identity)</td>
+<td>HC README; <a href="mailto:H@main" class="email">H@main</a> README / prismpm README, ADR-016..019</td>
+<td>hologram-research, prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>Holo / UORR4V13</td>
+<td>Qwen3 GPTQ-int4 pure-integer container and runtime</td>
+<td><code>holo_geometric_runtime.rs:1</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>⚑ Holo Build / Holospace / Hologram</td>
+<td>Browser IDE / old repo-product name / product</td>
+<td><a href="mailto:H@main" class="email">H@main</a> <code>README.md:8-14</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="even">
+<td>holo/1, HOLOVIEW</td>
+<td>Prism profile of the archive; portable View bundle</td>
+<td>prismpm README</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="odd">
+<td>⚑ <code>hologram.engine/1</code></td>
+<td>Hologram's on-device generation service contract</td>
+<td><a href="mailto:H@trial" class="email">H@trial</a> <code>engine/README.md</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="even">
+<td>HoloV13 / HoloTok13 / UORTK13</td>
+<td>lexlean-r4's integer Qwen3 model type / tokenizer type / its byte format</td>
+<td><code>kernels-trial/r4-engine/src/lib.rs:12,85</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>honesty ledger: some-true / build / open</td>
+<td>cited-not-established / built-and-oracle-checked / measured-never-asserted</td>
+<td>uor-matmul README</td>
+<td>uor-core</td>
+</tr>
+<tr class="even">
+<td>honesty level</td>
+<td>per-claim level in <code>model/ids.toml</code>/<code>ledger.toml</code> (<code>build</code>, <code>some-true</code>)</td>
+<td>lexlean README</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="odd">
+<td>Honesty pass</td>
+<td>the 2026-09-08 withdrawal</td>
+<td>#1198</td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="even">
+<td>Hopf phase bias</td>
+<td>learned E×4 matrix on a golden-ratio-hashed S³ point added to MoE router logits.</td>
+<td></td>
+<td>uor-r4-code</td>
+</tr>
+<tr class="odd">
+<td>HOPF_BASE / HOPF_TRANS</td>
+<td>sectors on (χ,δ) / on (χ,δ,α̃) with transport</td>
+<td>INC-0062/0145</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>HostBounds</td>
+<td>trait carrying every capacity bound (INLINE_BYTES, FP_MAX, TR_MAX) per ADR-018/060</td>
+<td>uor-foundation-verify lib.rs</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>HQMQ</td>
+<td>MIT/IBM 2026 quaternion KV quantizer (arXiv 2605.27646), prior art for the founding idea</td>
+<td>FINAL §2.1</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td>hub kernel</td>
+<td>holohub's Lean-proved decision procedure for a file request</td>
+<td>holohub.io/app</td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>H⁴×H⁴, product field</td>
+<td>routing factor × discrete complex field</td>
+<td>INC-0055; MATH_CONTRACT</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>I1–I5</td>
+<td>serving efficiency invariants (sparse access, bytes/token, bounded candidates, no multiplier…).</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="odd">
+<td>Icosian / icosian-mantissa</td>
+<td>weights as products of icosian (2I over Z[φ]) table entries plus a small power-of-two mantissa.</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="even">
+<td>Icosian snap (S1.4)</td>
+<td>nearest of 120 unit icosians (2I) by <code>A+Bφ</code> scores</td>
+<td><code>stack/kernels.rs:1095</code></td>
+<td>uor-r4-code</td>
+</tr>
+<tr class="odd">
+<td>Instrument that could not fail</td>
+<td>harness that passes by construction (RESEARCH).</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="even">
+<td>internal / visible split, delayed visibility</td>
+<td>futures diverge / compressed-state count rises</td>
+<td>same</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>Isotropic closure σ_Q</td>
+<td>1 − Σ(p_i − 1/n)²/(1 − 1/n)</td>
+<td><code>iso_symmetry_preprint.md</code> §2.1</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td><code>just vv</code></td>
+<td>template acceptance gate (fmt, template-check, model, lint, test, features, deny)</td>
+<td><code>Justfile:6</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>K1 source provider</td>
+<td>The open Lean term that would close the RH bridge non-circularly</td>
+<td><code>FML/output/full_repo_closure_audit_2026-02-25_postw73_recheck.md</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>Kept fibre</td>
+<td>retaining the S¹ phase lost by the Hopf map</td>
+<td>hopf-observation.md</td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>⚑ kernel-checked vs proved</td>
+<td>in-tab verdict by an independent kernel (nanoda) vs acceptance by Lean's own kernel</td>
+<td>foundry <code>v2/serverless-prove/REPORT.md</code></td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>Keyless relay</td>
+<td>host forwards sealed MVM envelopes without message keys</td>
+<td>SC <code>README.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>kill list</td>
+<td>seven ordered falsification stages (MECH-07)</td>
+<td><code>KILL_LIST_TRACKER.md</code></td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>Kuramoto Time</td>
+<td>logical clock (level, epoch, phase bin, coherence) from an oscillator order parameter</td>
+<td>SC <code>projects/spiralcore/warm-cache/KURAMOTO_TIME.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>◆ kv-ptr / kv-ptr-adv</td>
+<td>(r4labs-fork) UORBFY04 model with integer pointer/copy readout / with advancing copy cursor (claude-459 / claude-463). <strong>/</strong> (uor-r4-loop) KV read with pointer copy / advancing copy</td>
+<td>claude-459/463</td>
+<td>r4labs-fork, uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>KVAR</td>
+<td>gated overwrite key-value store with hand-wired previous-token address</td>
+<td>#1379</td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="odd">
+<td>L-NNN lesson</td>
+<td>a durable mistake record with trigger phrases, paths and a guard</td>
+<td><code>docs/harness/mistakes/</code></td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td>Label stickiness</td>
+<td>Persistence of R across overlapping windows that lets trivial predictors score</td>
+<td><code>AWM/PROJECT_HANDOFF.md</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>Labs</td>
+<td>autonomous agent teams (Claude, Codex, DeepSeek/OpenCode, Anti-Gravity, Kimi PM) with boards #1511–#1515.</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="even">
+<td>Leader / stateless worker</td>
+<td>One chat holds trajectory state; workers recompute from scratch and print JSON</td>
+<td><code>AWM/Protocol.md</code> §10</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td><code>lean4-prod</code></td>
+<td>independent Lean→LCNF/Rust generator used as differential oracle and named-root exporter</td>
+<td>SPEC §17.19; prismpm README</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>lease / takeover / reap</td>
+<td>GPU reservation by lab+session; reuse only after expiry; deletion of idle unleased pods</td>
+<td>compute.md</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="odd">
+<td>Levi-Civita phase transport</td>
+<td>α_t = α + ½λ cos(2χ) δ</td>
+<td>same</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td><code>.lex.tex</code></td>
+<td>LexLean source: controlled LaTeX with lexicon-declared vocabulary, optionally embedding <code>semanticmodule</code> / <code>coremodule</code> data</td>
+<td>lexlean README</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="odd">
+<td>LexLean</td>
+<td>Closed-lexicon <code>.lex.tex</code> language whose JSON AST compiles to Lean 4 and projects to Rust</td>
+<td><code>README.md:3</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>LexLeanPreserve certificate</td>
+<td>Kernel-checked proof that a generated Rust program preserves its LexLean definition's semantics</td>
+<td>VE generated/*/evidence/certificates</td>
+<td>infra</td>
+</tr>
+<tr class="odd">
+<td>lift register / frontier</td>
+<td>UORust's per-function record of what lifted to LexLean</td>
+<td>UORust frontier.toml</td>
+<td>uor-core</td>
+</tr>
+<tr class="even">
+<td>lift register / residue</td>
+<td>classification of Rust functions as lifted/effect/foreign/residue</td>
+<td><code>model/lift_register.json</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>Lifting Givens</td>
+<td>3-shear reversible rotation with β=−2t/(1+t²)</td>
+<td><code>butterfly_rotor.rs:205</code></td>
+<td>uor-r4-code</td>
+</tr>
+<tr class="even">
+<td>lower / upper bank</td>
+<td>T=2500 / T=40000 anchors</td>
+<td>INC-0094–0134</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="odd">
+<td>M-CPPV</td>
+<td>Multi-Dimensional Complex Polar Prime Visualization: r = 1/gap, θ = 2πp/φ</td>
+<td><code>R/Technical Specification_ M-CPPV….md</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>M1–M8</td>
+<td>milestones (STATE.md): language base; grounded reply; durable memory; one served model; laptop cost; reasoning and coding; distribution; alpha.</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td><code>m2-fresh256</code></td>
+<td>M2 two-fact recall panel (256 rows, 128 pairs); a dev panel since claude-468</td>
+<td>claude-326</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>Macroscopic Stability Shelf Λ</td>
+<td>−log(1−σ_Q)</td>
+<td>Zenodo 20091456</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>Mailbox / FlowMux</td>
+<td>MVM vsock services on ports 5257 / 5253</td>
+<td>SC <code>README.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>Mirror note</td>
+<td>CURRENT_DIRECTION demoted to non-canonical</td>
+<td>12–13 Mar</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="odd">
+<td>MRS / 3-Attractor</td>
+<td>Multiplicative Resonant Sieve; parity-reduction orbit ending at 3 used to rank Mersenne exponents</td>
+<td>Mersenne preprint</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>MUDBench</td>
+<td>multi-agent text-world LLM agent benchmark</td>
+<td>PROJECT_CHARTER v0.1</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="odd">
+<td>⚑ MVM-Wasm</td>
+<td>RV64IMAC Linux userland microVM in wasm</td>
+<td><code>mvm.rs:1</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>native concentration</td>
+<td>post-hoc name for top-1 routing without aux loss</td>
+<td>commit 0599a30, 2026-03-26</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>NCQ</td>
+<td>native credit/qualification research series (prefix of PRs and branches; "ncq" lab tag), 30 Nov–2 Dec; first R4L appearance <code>ncq/sc-006b6</code>.</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="even">
+<td>NCQ-001</td>
+<td>Codex method-lock line (S21–S29)</td>
+<td>ncq-001o…s</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>non-Prism line budget</td>
+<td>rule that handwritten (non-model) code must delete ≥ as many lines as it adds</td>
+<td>foundry <code>verification/*</code></td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>object-v1 / SCMOBJ01</td>
+<td>SpiralCore transfer frame and object identity</td>
+<td>SC <code>docs/specs/spiralcore-v1.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>OMEE</td>
+<td>abbreviation used here for <code>docs/labs/one-model-end-to-end/</code>.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="even">
+<td>operate workflow</td>
+<td>GitHub workflow through which verdant-studio is changed by its App bot</td>
+<td>VS README.md</td>
+<td>infra</td>
+</tr>
+<tr class="odd">
+<td>Orbit roots</td>
+<td>16 vectors ±2e_i±2e_j</td>
+<td><code>discrete_d11.rs:570</code></td>
+<td>uor-r4-code</td>
+</tr>
+<tr class="even">
+<td>ORDER / REPORT</td>
+<td>one unit's written order and its account, in <code>docs/loop/tasks/&lt;item&gt;/&lt;lab&gt;-&lt;n&gt;/</code></td>
+<td>README</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>p-f, Fresh V2, DEV</td>
+<td>held-out-phrasing panel, fresh-values panel, development panel (14,287 rows).</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="even">
+<td>P0–P3</td>
+<td>Prism assurance levels</td>
+<td>prismpm proposal 269</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="odd">
+<td>P_succ</td>
+<td>admission rate of the A8 address-cell writer</td>
+<td>m7-studio-connect-wasm-engine/antigravity-21</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>P_succ / admission</td>
+<td>count of rows whose target token's writer cell is among the reader's admitted candidates (reachability) — L/attention-rows-q1-diagnosis-2026-10-18.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>pair rows</td>
+<td>i16 rows addressed by the product of two tokens' primes</td>
+<td>claude-370/384</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>Path A</td>
+<td>in-trunk integer sparsemax attention</td>
+<td>claude-485</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>phase4d, phase4_dims</td>
+<td>polar sectoring on four chosen coordinates</td>
+<td>INC-0001/0002</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>Pick read</td>
+<td>exact XOR + popcount hard read</td>
+<td>claude-408</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>planted defect</td>
+<td>deliberately broken input that a gate must reject to count as evidence</td>
+<td><code>AGENTS.md</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>planted fault / break</td>
+<td>a declared edit that must turn a gate red for the gate to count</td>
+<td>harness README</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="odd">
+<td>pmax, rel_diff</td>
+<td>mean max-sector probability;</td>
+<td>ORIG−PERM</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>Presence counts</td>
+<td>D29's rule that banned code may not be compiled or loaded even if never run.</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>prime transport</td>
+<td>primorial-wheel admissibility system (MECH-13)</td>
+<td><code>prime_transport_canonical_framework.md</code></td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>PRISM</td>
+<td>Polymorphic Resolution and Isometric Symmetry Machine; Define → Resolve → Certify</td>
+<td>uor-framework guides/implementing-prism.md</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>Prism Factory</td>
+<td>release-obligation router as a certified model</td>
+<td>prismpm <code>prism-factory/</code></td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>Prism id</td>
+<td>Login-free identity whose id is the κ of its genesis record; <code>prism/identity/4</code></td>
+<td>ST docs/prism-id.md; VE identity/PROTOCOL.md</td>
+<td>infra</td>
+</tr>
+<tr class="odd">
+<td>⚑ Prism R4 (FA-87)</td>
+<td>Foundry's proved route/engine/weights policy for chat turns</td>
+<td>foundry <code>app/src/PrismR4.lex.tex</code></td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>Prism, prism-code</td>
+<td>UOR app toolchain (<code>check/build/verify/run</code>) running LexLean and Lean's kernel as wasm</td>
+<td><a href="mailto:H@main" class="email">H@main</a> README</td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td><code>prism-code</code></td>
+<td>portable JS runtime/CLI with LexLean front end + Lean kernel in wasm</td>
+<td>prismpm <code>sdk/npm/prism-code</code></td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>PRLL</td>
+<td>rational integer mass allocation summing to 1,000,000, used instead of softmax</td>
+<td><code>src/R4/ExactArithmetic.lex.tex</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>Probe addressing</td>
+<td>readout partition addressed by probes for O(1) serving.</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="even">
+<td>Probes</td>
+<td>number of best cells visited by the served reader.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>◆ production root</td>
+<td>(hologram-research) A LexLean definition exported to generated Rust (<code>rust-std</code>) <strong>/</strong> (prism-lexlean) a language-1.2 definition declared exportable to certified Rust</td>
+<td>trial commits <code>ed5be181</code> ff. / SPEC §17.13</td>
+<td>hologram-research, prism-lexlean</td>
+</tr>
+<tr class="even">
+<td>Psumbook</td>
+<td>Per-centroid partial-sum table for LUT-GEMM</td>
+<td>HC <code>fca55217</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>Publish (2026-12-01)</td>
+<td>the squash + ancestor-merge return of R4L work to UOR.</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="even">
+<td>Q</td>
+<td>Hologram's own agent ("on-device brain of the Hologram web OS")</td>
+<td><a href="mailto:H@main" class="email">H@main</a> docs; HF cards</td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>Q / T</td>
+<td>query repeats / bank size in route names</td>
+<td>INC-0076–0087</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>Q0 / Q1 quantum level</td>
+<td>Byte (256) / 16-bit (65,536) domain at which a function is tabulated</td>
+<td>HC <code>lut-ring.mdx</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>Q15/Q18/Q48</td>
+<td>fixed-point scales (score mass out of 32,768; credit; served prior score).</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="even">
+<td>Q1_STOP_FOR_DIAGNOSIS</td>
+<td>registered stop when admission falls below 500 or ½ of init by batch 4,096.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>Q31 native state</td>
+<td>D85 fixed-point one-state representation</td>
+<td>codex-1…17</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>QIMC</td>
+<td>Quantum Information Merge Conflict (Casey's framework), used as framing</td>
+<td>Mersenne preprint; <code>README_1.md</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>QIMC prime</td>
+<td>identity hashed to a prime index</td>
+<td>PR <code>server.py:404</code></td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>QM2</td>
+<td>icosian-pair direction + 2-bit-mantissa scale quaternion weight.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>R (prime-window residual)</td>
+<td>(P − E)/√E over [x, x e^Δ), Δ = 0.01</td>
+<td><code>AWM/Protocol.md</code> §4</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>R0 / R5 / R5B / R5A</td>
+<td>k-means route / phase4d route variants</td>
+<td>INC-0001–0011</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>R1–R5</td>
+<td>ROADMAP §0 serving rules, made sole contract by D11.</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="even">
+<td>⚑ R4 (two meanings)</td>
+<td>(knowledge-bases) (a) "Riemannian 4": ℝ⁴ ≅ ℍ with Spin(4) ≅ SU(2)×SU(2) acting by q ↦ a q b⁻¹, the structured space Casey intends; (b) an unstructured 4-vector <code>R4Vector</code> in the prime-router's coordinate code. Per the 31 Jul "Understanding NANDA" chat, the router used (b) while the quaternion Spin(4) module (<code>cd_space.rs</code>, gated by <code>--r4-attention</code>) never touched routing. Also "R4 block" = a 4-dim slice of an attention head <strong>/</strong> (prime-analysis) ℂ² ≅ ℝ⁴ embedding of n via residue phases (spinning top); later "R⁴ tangent space"</td>
+<td>#1014: 12 per head / <code>FML/output/conjecture_r4_candidate.md</code> (2026-02-16)</td>
+<td>knowledge-bases, prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>⚑ R4-NN</td>
+<td>registered capability ID (85 at HEAD)</td>
+<td><code>model/ids.toml</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>R4G1</td>
+<td>the graph-compiler artifact/runtime format</td>
+<td>ADR-0001 normative scorer; retired from wasm by #2345</td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="odd">
+<td>Rank code / rank bits</td>
+<td>mean log2(rank+2) of the target in the model's ordering (BLOCKERS); log2(rank+1) in PROBE-scaling.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="even">
+<td>Rattling agents / RII</td>
+<td>Entropy-biased walkers on modular grids; Resonance Interference Index</td>
+<td><code>Structured_Rattling….pdf</code> (Jul 2025)</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>reader A / C</td>
+<td>standalone M2 question readers (<code>UORRDR05</code> conjunction)</td>
+<td>claude-443–451</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>Reader line</td>
+<td>separate M2 answer readers (conjunction reader A/C, span reader codex-4422), dropped by D92/D93.</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="odd">
+<td>(Σ₇, sep)-realisation</td>
+<td>weighted structure used in recursive C₇ independent-set products</td>
+<td>SH <code>arxiv_paper_c7_lower_v2/main.tex</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>realization calculus</td>
+<td>LexLean's closed first-order target language with kernel-checked denotation</td>
+<td>SPEC §17.14</td>
+<td>prism-lexlean</td>
+</tr>
+<tr class="odd">
+<td>receipt</td>
+<td>one JSON ledger line proving a skill was used or a role dispatched</td>
+<td><code>docs/harness/README.md</code></td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td>RED / GREEN, <code>LLR3005</code>, <code>LLV7002</code></td>
+<td>missing-module failure before implementation / kernel rejection of a planted mutant</td>
+<td><code>docs/EVIDENCE.md</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>rel_diff</td>
+<td>(pmax_ORIG − pmax_PERM)/pmax_PERM</td>
+<td>INC-0142</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>Replay digest</td>
+<td>sha256 over a full self-fed panel replay; the parity gate.</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="odd">
+<td>RHT</td>
+<td>randomised Hadamard transform (xorshift sign flips plus FWHT-32)</td>
+<td><code>holo_geometric_runtime.rs:46</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>Rivals / two-term</td>
+<td>hinge over k nearest wrong tokens; tail (k=256) + w·head (nearest rival).</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td><code>role_swapped</code> / <code>no_memory</code> / <code>nokv</code></td>
+<td>controls: the pair mate's question, no memory, no KV read</td>
+<td>claude-457/468</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>Roles 1–3</td>
+<td>the three legitimate geometric jobs (doc 12 §4).</td>
+<td></td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="odd">
+<td>Route read / flock read</td>
+<td>integer reads walking the ternary tree / transporting kept payloads</td>
+<td>SC <code>docs/geometry/spiralcore.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>RR-nnn</td>
+<td>research-run id paired with INC file (commits)</td>
+<td>c4f4449</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="odd">
+<td>RR-nnn / INC-nnnn</td>
+<td>research-run branch id / increment record (one decision per file)</td>
+<td>AIR <code>docs/research/INCREMENTS.md</code>, 2026-03-06</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>Rule 1+2</td>
+<td>T1/R4G1 scoring rule (exact context, then graph chain, then root prior).</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="odd">
+<td>Run Prism / Run WASM</td>
+<td>UOR Containers' executable rendered from its Run model, serving MCP</td>
+<td>CT README.md</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>⚑ Rung 1–5</td>
+<td>the OPERATING-MODEL v2 ladder</td>
+<td>6 Dec</td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>RuntimeV1</td>
+<td>ternary/Kuramoto/CA replay codec with exact residual</td>
+<td>SC <code>docs/specs/2026-10-30-shared-runtime-design.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>scale window</td>
+<td>one of 16 zeta-basis "experts" in prime-router</td>
+<td>PR <code>server.py:602</code></td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>screen / confirm / finalize</td>
+<td>1 / 2 / 4-seed stages of a run</td>
+<td>INC-0001</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>Secant surrogate</td>
+<td>root-edge credit for hard selection</td>
+<td>same</td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>Selector page</td>
+<td>vRAM 64×64 page with per-row byte pairs and one shared 64-bit column mask</td>
+<td>VR device/CAPACITY.md</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>SEM_ORIG / SEM_COL_PERM</td>
+<td>PPMI-SVD embeddings / column-shuffled copy</td>
+<td>INC-0142</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>semantic-module/2</td>
+<td>LexLean language-1.2 AST schema (declarations, theorems with <code>proof.kind</code>, <code>axioms</code>)</td>
+<td><code>src/R4/*.lex.tex</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>Served vs dense</td>
+<td>top-1 through the 256-cell/512-candidate reader vs exact full-vocabulary nearest.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>some-true / build / open</td>
+<td>conformance claim levels (authority / built here / measured)</td>
+<td>CONFORMANCE.md</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="even">
+<td>SPH</td>
+<td>Single Prime Hypothesis: "primality is an emergent property of the type declaration" (UOR)</td>
+<td><code>R/The R4 Prime Router_….md</code> §3</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>spin_H, σ_H</td>
+<td>H-step admissibility word; compressed state (b, spin_H)</td>
+<td>same</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>Spinning-top observables</td>
+<td>precession ½(Δφ₁+Δφ₂), nutation ½(Δφ₁−Δφ₂), wobble Δnutation</td>
+<td><code>FML/conjecture_r4_candidate.py</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>⚑ SpiralCore (geometry)</td>
+<td>(spiralcore) Wood's exact octonion/Cl(0,6)/E8 instrument; v63 convention in R4 <strong>/</strong> (spiralcore) R4-Laboratories Rust lossless object-transfer library</td>
+<td>SC <code>docs/geometry/spiralcore.md</code> / SC <code>README.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>⚑ SpiralCore signed axes</td>
+<td>the 512-byte <code>AXES</code> table = 64 signed permutations of 8 coordinates</td>
+<td><code>discrete_d11.rs:378</code>, accessor <code>spiralcore_signed_axes</code> <code>:1897</code></td>
+<td>uor-r4-code</td>
+</tr>
+<tr class="odd">
+<td>⚑ SpiralCore v4 Coupler</td>
+<td>Dec 2026 five-demarc fail-closed edge contract</td>
+<td>uploads</td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>split transport, eps_high</td>
+<td>per-harmonic blending; ε=1 freezes higher harmonics</td>
+<td>train-free probe 2026-04-09</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>⚑ SPVS / SpiralCore vsock</td>
+<td>16-byte vsock framing for zero-NIC guest networking</td>
+<td><code>mvm.rs</code>, R4-37</td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>stack contract</td>
+<td>generated record of one model composition (source, artifact, probes, non-claims)</td>
+<td><code>docs/model/STACK-CONTRACT.md</code></td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="odd">
+<td>Stage T</td>
+<td>the discrete trunk training stage that produced the M1 lineage.</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="even">
+<td>Starling Flock (runtime)</td>
+<td>sparse attention position selection (sink ∪ window ∪ top-k / priority bins); distinct from the M1 Flock read</td>
+<td><code>r4_geometric_stack.rs</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>Starling Flock attention</td>
+<td>lexlean-r4's 128-bit-signature sparse attention selection (<code>k_sig128</code>)</td>
+<td>lexlean-r4 <code>holo_geometric_runtime.rs:3</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="even">
+<td>Starling read</td>
+<td>softmax-free sparse attention over ~7 geometric neighbours.</td>
+<td></td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="odd">
+<td>STCH / STCH2_RS</td>
+<td>Stitch 2-of-3 XOR parity shards; VerdantUI's Reed–Solomon 4-of-8 successor</td>
+<td>ST README; VUI DEC-022</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>Std / Req / Der</td>
+<td>Verdant Studio's three citation kinds admitting every construct</td>
+<td>VS docs/verdant-studio-plan.md</td>
+<td>infra</td>
+</tr>
+<tr class="odd">
+<td>Stereographic gate</td>
+<td>g(z)=z²/(1+z²), the project's sigmoid substitute</td>
+<td>V4, D97 <code>rgate</code>, ste-train</td>
+<td>uor-r4-code</td>
+</tr>
+<tr class="even">
+<td>⚑ Stitch 2-of-3</td>
+<td>XOR parity sharding: any 2 of {A, B, A⊕B} recover</td>
+<td><code>stitch_fabric.rs</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="odd">
+<td>⚑ stitch.signal/1, stitch.channel/1</td>
+<td>Stitch's signed signalling profile and DataChannel framing protocol</td>
+<td>ST docs/channel-flow.md</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>⚑ Studio</td>
+<td>Google AI Studio / Gemini instance that authored R4's code and gate bundles (12-08 onward).</td>
+<td></td>
+<td>r4</td>
+</tr>
+<tr class="odd">
+<td>Symmetry invariant τ</td>
+<td>(Δ_v − 2Δ_h)/(Δ_v + 2Δ_h)</td>
+<td>same §2.2</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>◆ T2</td>
+<td>(uor-r4-core-docs) the bigram successor count table control (6,300/14,287 on DEV). <strong>/</strong> (uor-r4-labs) query-token bigram count table baseline. <strong>/</strong> (uor-r4-loop) bigram (successor) count table baseline</td>
+<td>claude-201</td>
+<td>uor-r4-core-docs, uor-r4-labs, uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>T_b, T_x, T_y, T_c, T_z′, T_r*</td>
+<td>operator algebra v25</td>
+<td><code>prime_transport_router_design_synthesis_v1.md</code></td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>table path / tabulation</td>
+<td>T[i][p][c] partial sums, C = Σ table reads; no multiply in column loop</td>
+<td>uor-matmul README</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>TAU002, SBI030, SBI080</td>
+<td>event-gate τ=0.02; score-bias λ=0.30, 0.80</td>
+<td>INC-0128–0132</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>template-contract/2</td>
+<td>Prism template rules R1–R6 (registered claims, scenarios, kernel-proved build claims)</td>
+<td>VS README.md; U4 AGENTS.md:23</td>
+<td>infra</td>
+</tr>
+<tr class="odd">
+<td>tensor-quotient</td>
+<td>Prism package set for certified IEEE binary64 division plus Arm reference sine/log ("unified quotient scope", VE-80)</td>
+<td>VE generated/tensor-quotient; VE 69e2322 (2026-11-24)</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>TEST FITNESS</td>
+<td>non-author review verdict on a pre-registration (FIT/NOT_FIT)</td>
+<td>prep sheets</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="odd">
+<td>TEST FITNESS: FIT / NOT_FIT</td>
+<td>fresh-context reviewer verdict on a pre-registration sheet.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="even">
+<td>TF1</td>
+<td>"Formalization of the Transformer over the UOR Atlas" (not located)</td>
+<td>uor-matmul authorities.toml</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>theory-deferred (Path-4)</td>
+<td>ontology classes with no computable impl by design</td>
+<td>docs/theory_deferred.md</td>
+<td>uor-core</td>
+</tr>
+<tr class="even">
+<td>Tier I / Tier II (shannon)</td>
+<td>pure-kernel Lean proof / independently replayed exact witness</td>
+<td>SH <code>README.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>TLA / R4G1</td>
+<td>teacher-distilled table-native kernel (T1).</td>
+<td></td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="even">
+<td>TLA3…TLA8</td>
+<td>eras of the transformerless lookup artifact format</td>
+<td>re-pins after format changes; #291–#340, #637</td>
+<td>uor-r4-archive</td>
+</tr>
+<tr class="odd">
+<td>translated retrieval</td>
+<td>routed kNN retrieval harness vs dense exact</td>
+<td>INC-0048 (6 Mar)</td>
+<td>early-routing-gapfill</td>
+</tr>
+<tr class="even">
+<td>Transport T(i)</td>
+<td>wrap_to_π(θ_{i+h} − θ_i)/2π</td>
+<td>HISTORY 2026-02-23</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>trivial carrier</td>
+<td>answer preserved in an initial component; no computation</td>
+<td>carrier probe 2026-04-09</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td><code>Trop&lt;E&gt;</code> / TropAcc</td>
+<td>(max,+) element type and accumulator; argmax witness via <code>gemm_selected</code></td>
+<td>uor-matmul README</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>⚑ tropical content address κ(W) (f1 sense)</td>
+<td>sorted multiset of finite off-diagonal entries of the Kleene star W*</td>
+<td>f1 docs/characteristic_1_constructions.md §1</td>
+<td>uor-core</td>
+</tr>
+<tr class="even">
+<td>◆ Tsallis-16</td>
+<td>(knowledge-bases) compact-support polynomial replacement for softmax (q-exponential family) used in the Dec Hopf-MoE. <strong>/</strong> (r4) softmax replacement w ∝ clamp(1+(z−z_max)/16,0,1)^16. <strong>/</strong> (uor-r4-code) <code>relu(1+(s−max)/16)^16</code> normaliser (Hopf-MoE). <strong>/</strong> (uor-r4-labs) Q15 integer entmax-like normaliser in Hopf-MoE (v ← clamp(32768+round(2048d)), squared 4×).</td>
+<td></td>
+<td>knowledge-bases, r4, uor-r4-code, uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>Two-term objective</td>
+<td>tail hinge over k rivals plus w × head-margin term.</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="even">
+<td>⚑ UOR Atlas</td>
+<td>(prism-lexlean) E8-root-system formalisation (UOR-ATLAS-FORMAL-001) with blocks, frames, AtlasInstances, W(E8)/±1 action <strong>/</strong> (uor-core) NAF Laurent-word encoding of IEEE floats in Z[X,X⁻¹]/(X−2)</td>
+<td>lexlean <code>examples/uor-atlas</code> / uor-matmul README "Floats are codes"</td>
+<td>prism-lexlean, uor-core</td>
+</tr>
+<tr class="odd">
+<td>UOR-ADDR</td>
+<td>UOR addressing spec: canonical JSON realization with hash axes (SHA-256, BLAKE3) and published byte-identity fixtures</td>
+<td>MVM workload_address.rs (2026-08-27)</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>UOR-GNAF</td>
+<td>UOR Global Non-Adjacent Form: certified-optimal extraction over a sealed universe</td>
+<td>WASM-GEMM-GNAF authority/</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>uor-hopf-256k / 1.5m / 6m</td>
+<td>native tiers (names ≈ sparse parameter scale).</td>
+<td></td>
+<td>r4</td>
+</tr>
+<tr class="even">
+<td><code>uor-pod</code></td>
+<td>the shared GPU pod CLI (lease, run, reap, ledger, #2037 log)</td>
+<td><code>docs/labs/compute.md</code> (5 Oct)</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="odd">
+<td>⚑ uor-r4-mvm</td>
+<td>RV64IMAC userland interpreter from lexlean-r4, the Studios' "MVM"</td>
+<td>U4 crates/uor-r4-mvm/README.md</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>⚑ UOR4 v2 <code>.uor-r4.bin</code></td>
+<td>Dec export format for the Hopf-MoE.</td>
+<td></td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="odd">
+<td><code>UORBFY01</code>–<code>04</code></td>
+<td>Butterfly V4 (reversible butterfly-rotor integer trunk)</td>
+<td>antigravity-2…8</td>
+<td>uor-r4-loop</td>
+</tr>
+<tr class="even">
+<td>UORBFY04 / Butterfly V4</td>
+<td>lifting-Givens butterfly + S³ rotor trunk checkpoint format.</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>UORC</td>
+<td>Verdant's progressive LOD0→LOD4 asset stream</td>
+<td>VE app/src/Tensor.lex.tex:204</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>UORKV01</td>
+<td>Byte layout of a saved R4 KV state (<code>k_i16,k_scales,k_sig128,v_i16,v_scales</code> per layer)</td>
+<td><code>kernels-trial/r4-engine/src/state.rs:7-10</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>UORL / .uor-lut</td>
+<td>native integer model format v2–v8. <strong>UOR4 / .uor-r4.bin</strong>: converted ternary checkpoint format v1–v3. <strong>UORT/UORM</strong>: token/mask file headers (64-byte UORT v1).</td>
+<td></td>
+<td>r4</td>
+</tr>
+<tr class="even">
+<td>UORLUT01 / lut-discrete-trunk/1</td>
+<td>M1's 19-table integer artifact.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>UORLUT01, lut-stack/7, /8</td>
+<td>integer LUT model container (writer table, SpiralCore/FBS layers, Hamming heads, /7 turn memory, /8 point key)</td>
+<td><code>GAP_ANALYSIS.md</code></td>
+<td>lexlean-r4</td>
+</tr>
+<tr class="even">
+<td>UORMEM01</td>
+<td>durable memory envelope wrapping history and a UR4SESS1 snapshot in the object store</td>
+<td>desktop-client.md</td>
+<td>uor-r4-gapfill</td>
+</tr>
+<tr class="odd">
+<td>UOROBJ01</td>
+<td>ternary 32-byte content-addressed object manifest/store</td>
+<td>SC <code>crates/uor-r4-object-store/PROTOCOL.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="even">
+<td>UORR4V13</td>
+<td>pure-integer quantized Qwen3 runtime format (Studio).</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>UORTRN01 / UORBFY04 / UOROBJ01 / UOR4 v2 / UR4SESS1-3 / UORMEM01 / UORMVM01 / R4G1 / TLA7</td>
+<td>artifact magics (see MECH entries).</td>
+<td></td>
+<td>uor-r4-code</td>
+</tr>
+<tr class="even">
+<td>uorust lift register</td>
+<td>Per-function record of which product functions are lifted to proved claims</td>
+<td>VE frontier.toml</td>
+<td>infra</td>
+</tr>
+<tr class="odd">
+<td>UTQC</td>
+<td>Universal Topological Quantum Computer (Holospaces); afflom/UOR-Atlas-UTQC</td>
+<td>uor-matmul authorities.toml</td>
+<td>uor-core</td>
+</tr>
+<tr class="even">
+<td>Verdant Tensor</td>
+<td><code>verdant-tensor</code> crate: semiring contraction substrate over uor-matmul; later the certified float primitive library behind vTensor</td>
+<td>VE README.md (2026-11-14/15)</td>
+<td>infra</td>
+</tr>
+<tr class="odd">
+<td>Virtual DIMM pager</td>
+<td>VerdantUI OPFS-backed weight pager into a wasm32 arena</td>
+<td>VUI src/engine/vramWeightPager.ts</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>Voronoi / sheet objective</td>
+<td>training through the served reader's candidates.</td>
+<td></td>
+<td>uor-r4-labs</td>
+</tr>
+<tr class="odd">
+<td>W(3,3)</td>
+<td>Symplectic generalised quadrangle over 𝔽₃ (40 points/40 lines) used as "topological component"</td>
+<td>W(3,3)-R4 briefing</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>W8A8 / W4A8 omajor</td>
+<td>8/4-bit weights, 8-bit activations, output-major decode GEMV</td>
+<td>HC <code>docs/numerics/w8a8.md</code></td>
+<td>hologram-research</td>
+</tr>
+<tr class="odd">
+<td>W_r, L_r, n(j)=5+6j</td>
+<td>wheel, orbit length, transport orbit</td>
+<td>same</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>Warm object</td>
+<td>object the scoped receiver has verified and acknowledged</td>
+<td>SC <code>README.md</code></td>
+<td>spiralcore</td>
+</tr>
+<tr class="odd">
+<td>WebLinux</td>
+<td>mvm's browser-hosted Linux backend (preview)</td>
+<td>MVM ADR-049</td>
+<td>infra</td>
+</tr>
+<tr class="even">
+<td>◆ wick</td>
+<td>(r4) Casey's Linux box, Ryzen 9 9950X (32 threads, AVX-512) + RTX 4090; /mnt/nvme2tb SSD, /mnt/plexpool ZFS. <strong>/</strong> (uor-r4-core-docs) the owner's RTX 4090 workstation. <strong>/</strong> (uor-r4-gapfill) the owner's Ryzen 9 9950X + RTX 4090 workstation, ZFS <code>plexpool</code> <strong>/</strong> (uor-r4-loop) the owner's RTX 4090 host (<code>/mnt/plexpool</code>)</td>
+<td>PLAN 15 Nov / many</td>
+<td>r4, uor-r4-core-docs, uor-r4-gapfill, uor-r4-loop</td>
+</tr>
+<tr class="odd">
+<td>Witt level (W8, W16 …)</td>
+<td>the n in Z/2ⁿZ; W8 = byte ring</td>
+<td>uor-framework overview.md</td>
+<td>uor-core</td>
+</tr>
+<tr class="even">
+<td><code>WorkloadIncomplete</code></td>
+<td>GNAF's required answer when the argmin proof is not closed</td>
+<td>WASM-GEMM-GNAF README</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>Writer arrays</td>
+<td><code>coarse_centroids</code> and <code>readout_emb</code>.</td>
+<td></td>
+<td>r4labs-fork</td>
+</tr>
+<tr class="even">
+<td>zero-temperature bridge</td>
+<td>lim_{β→∞} (1/β) log ρ(e^{βW}) = max cycle mean</td>
+<td>same, §4 (R7)</td>
+<td>uor-core</td>
+</tr>
+<tr class="odd">
+<td>zero-weight engine</td>
+<td>prime-router trigram + geometric steering mode</td>
+<td>PR README 2026-05-23</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>Zeta exception</td>
+<td>§3.8 float allowance for zeta-zero phases.</td>
+<td></td>
+<td>uor-r4-core-docs</td>
+</tr>
+<tr class="odd">
+<td>Zeta-uniqueness</td>
+<td>Hypothesis that residual peaks align specifically with ζ zeros</td>
+<td>Synthesis §2</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>Γ (truncation)</td>
+<td>Number of zeta zeros kept in an explicit-formula reconstruction</td>
+<td>Synthesis §2</td>
+<td>prime-analysis</td>
+</tr>
+<tr class="odd">
+<td>⚑ κ (kappa)</td>
+<td>(hologram-research) Content address, BLAKE3 (σ-axis derivation via <code>uor-addr</code>); "the only identity in the system" <strong>/</strong> (infra) Content identity label: <code>sha256:</code>/<code>blake3:</code> over a canonical encoding (uor-addr canonical JSON, DAG-CBOR blocks) <strong>/</strong> (lexlean-r4) content address (BLAKE3/SHA) of a piece or claim <strong>/</strong> (prism-lexlean) content address of bytes; BLAKE3 (<code>blake3:&lt;hex&gt;</code>) in LexLean/prism-code/Foundry, SHA-256 in uor-addr/ADR-017 <strong>/</strong> (uor-core) <code>&lt;alg&gt;:&lt;lowercase hex&gt;</code> hash of a format-canonical form; 71 bytes for blake3/sha256 <strong>/</strong> (uor-r4-archive) BLAKE3 content address of an artifact/record (<code>blake3:&lt;hex&gt;</code>); used for pinning</td>
+<td>HC <code>README.md:23-26</code> / ST docs/prism-id.md; CT media/object-space-resolver.md / <code>holo_kappa_store.rs</code> / lexlean README (RP rows); prismpm ADR-018/017 / uor-addr README / hash.rs / first: R4G1 region objects #263</td>
+<td>hologram-research, infra, lexlean-r4, prism-lexlean, uor-core, uor-r4-archive</td>
+</tr>
+<tr class="even">
+<td>λ (transport)</td>
+<td>weight of the (λ/2)cos2χ·δ connection term</td>
+<td>INC-0063</td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>Λ, regime ladder</td>
+<td>Λ = −ln(1 − σ); thresholds k_m ≈ 0.90148 e^{2m}</td>
+<td><code>universal-closure-preprint/document.tex</code></td>
+<td>prime-analysis</td>
+</tr>
+<tr class="even">
+<td>σ (closure metric)</td>
+<td>Z2's Fisher-information closure functional.</td>
+<td></td>
+<td>knowledge-bases</td>
+</tr>
+<tr class="odd">
+<td>σ-axis</td>
+<td>the selected hash function of a κ-label (sha256, blake3, sha3-256, keccak256, sha512)</td>
+<td>uor-addr src/hash.rs</td>
+<td>uor-core</td>
+</tr>
+<tr class="even">
+<td>σ_Q, σ_KL (closure)</td>
+<td>quadratic / KL distance of a distribution from uniform, rescaled</td>
+<td>PR <code>prime_router_package.py:117-128</code></td>
+<td>early-routing</td>
+</tr>
+<tr class="odd">
+<td>χ (η), δ, α</td>
+<td>Hopf latitude, relative phase (base longitude), common fiber phase</td>
+<td>MATH_CONTRACT 2026-03-10</td>
+<td>early-routing</td>
+</tr>
+<tr class="even">
+<td>ψ-pipeline / ψ₉</td>
+<td>uor-addr's resolver chain; ψ₉ folds the canonical carrier through the σ-axis</td>
+<td>uor-addr ARCHITECTURE.md</td>
+<td>uor-core</td>
+</tr>
+</tbody>
+</table>
+<h2 id="stage-23-terms-used-across-the-integration-files">3. Stage 2–3 terms used across the integration files</h2>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>term</th>
+<th>definition</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>E0…E17</td>
+<td>the 18 eras of the programme, Nov 2023 → Dec 2026 (E6–E17 are the uor-r4 phases)</td>
+<td>stage2/timeline.md §1</td>
+</tr>
+<tr class="even">
+<td>L-THEME-NN</td>
+<td>canonical Stage 3 mechanism id (ROUTING, READ, GEOMETRY, MODELS, PROCESS, ECOSYSTEM)</td>
+<td>stage3/ledger.md</td>
+</tr>
+<tr class="odd">
+<td>given vs learned address</td>
+<td>a read whose key is supplied (token id, prime, hash, position) vs one learned from loss; every given read passed its fair test, no learned read without a softmax-family gradient did</td>
+<td>ledger-read §4</td>
+</tr>
+<tr class="even">
+<td>fair test</td>
+<td>learned mechanism vs matched control or ablation on data it was not tuned on</td>
+<td>ledger-read §4</td>
+</tr>
+<tr class="odd">
+<td>C4 comparator</td>
+<td>the 27–28 Nov matched-transformer yardstick (gap 0.25–0.35 bits, flat in budget)</td>
+<td>ledger-process L-PROCESS-11</td>
+</tr>
+<tr class="even">
+<td>READ-MATH / Prop 5.1</td>
+<td>uor-r4's 6 Dec read theory; Prop 5.1: sparsemax/entmax/top-k give zero score gradient at a sharp pick</td>
+<td>ledger-read L-READ-21</td>
+</tr>
+<tr class="odd">
+<td>RECHECKED-OK / RECHECKED-DIFFERS</td>
+<td>Stage 3 re-verification marks against code or run records</td>
+<td>stage3/BRIEF.md</td>
+</tr>
+</tbody>
+</table>

@@ -1,0 +1,4 @@
+arm,bits_per_token,top1,source
+NULL (unigram),8.5701,0.0620,L-ECOSYSTEM §5 E1 (uor-r4 #626)
+tropical 1-hop,14.5113,0.0044,L-ECOSYSTEM §5 E1
+tropical 2-hop,14.5171,0.0044,L-ECOSYSTEM §5 E1

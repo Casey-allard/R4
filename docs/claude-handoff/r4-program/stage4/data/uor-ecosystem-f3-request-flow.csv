@@ -1,0 +1,23 @@
+lane,step,hop,component,layer,status,source
+A as-built R4 Studio (in-tab chat),1,user prompt in React Studio (App.tsx),R4 Studio,Products,REAL,MECH-r4-23
+A as-built R4 Studio (in-tab chat),2,agent tool harness parses tool-call grammar,agentToolHarness.ts,Products,REAL,MECH-r4-23
+A as-built R4 Studio (in-tab chat),3,model engine: .uor-lut CPU runner (uorLutLoader.ts) or D11 sovereign engine or WebGPU/WASM ternary engine,R4 engines,Model,REAL,MECH-r4-13; MECH-r4-22
+A as-built R4 Studio (in-tab chat),4,tools: v86 Linux (stitch binaries) or RV64 MVM wasm via browserVmRouter,Execution,Execution,VENDORED,L-ECOSYSTEM-22; L-ECOSYSTEM-24
+A as-built R4 Studio (in-tab chat),5,files in IndexedDB FS; 'Stitch P2P' = BroadcastChannel within one browser profile,Storage/Network,Distribution,REAL (stub),C17; vmNetworking.ts:239-327
+A as-built R4 Studio (in-tab chat),6,trace labelled with kappaDigest (64-bit FNV/Murmur),telemetry.ts,Identity,REAL (non-crypto),C20
+B as-built R4 external API,1,harness (curl/Cursor) POSTs /api/v1/chat/completions,Bun/Node server.ts:560,Products,REAL,C22
+B as-built R4 external API,2,executeExternalHarnessInference runs SovereignUorR4Engine.runSovereignTurn (D11 forward) with shell/web/github tools disabled,server.ts:466-556,Model,REAL,server.ts:466-556 (checked 13 Dec)
+B as-built R4 external API,3,response carries audit {root_kappa; zero_floats/zero_matmul/zero_softmax: true} as literals,server.ts:544-555,Verification,LABEL ONLY,server.ts:544-555
+C as-built uor-r4 Studio (Foundry fork),1,chat turn in Foundry Studio,web/studio = foundry@ea917b8,Products,VENDORED,L-ECOSYSTEM-16
+C as-built uor-r4 Studio (Foundry fork),2,Prism R4 route policy decides answer/receipt/ask/refuse over {mode; engine; weights; route; boundary},PrismR4.lex.tex (FA-87),Verification,VENDORED (proved policy),L-ROUTING-33; PrismR4.lex.tex:335
+C as-built uor-r4 Studio (Foundry fork),3,uor-v13-worker fetches UORR4V13 packs (lexlean-r4 Qwen3 wasm) with SHA-256 per piece,uor-v13-worker.mjs,Distribution,REAL,MECH-uor-r4-code-31
+C as-built uor-r4 Studio (Foundry fork),4,missing piece healed by Stitch 2-of-3 XOR parity,uor-v13-worker.mjs:707-757,Distribution,VENDORED,L-ECOSYSTEM-22
+C as-built uor-r4 Studio (Foundry fork),5,packs held in vRAM-port store (128 MiB cap) else memory,uor-v13-worker.mjs:315-370,Memory,VENDORED,L-ECOSYSTEM-21
+C as-built uor-r4 Studio (Foundry fork),6,proofs re-judged in-tab by prism-code (Lean kernel in WASM),npx prism-code@0.11.1,Verification,REAL,L-ECOSYSTEM-14
+D intended canonical Studio,1,request from tab chat or local harness via native companion (loopback.rs + WebSocket back-channel),loopback companion,Products,PROPOSED,L-ECOSYSTEM-27
+D intended canonical Studio,2,Forge kernel + FA-96/97 grant check + Prism route policy (which engine and weights may answer),Foundry kernel (port),Verification,PROPOSED (exists upstream),L-ECOSYSTEM-16
+D intended canonical Studio,3,R4 as router of addresses: request -> engine; key -> exact memory; name -> verified object,R4 router role,Routing,PROPOSED,ledger-routing §9; L-ROUTING-33
+D intended canonical Studio,4,weights resolved by kappa (BLAKE3 skeleton) with per-tensor Bao checks; shards from UOROBJ01 or Stitch 2-of-3 or holohub block lists,uor-addr 0.4 + UOROBJ01 + Stitch,Identity/Distribution,PROPOSED (parts exist),L-ECOSYSTEM-07; L-ECOSYSTEM-25
+D intended canonical Studio,5,integer forward pass (ternary popcount; SH/Hopf tables) bit-exact across ISAs,R4 native integer engine,Model,REAL (R4 native),MECH-r4-13; L-ECOSYSTEM §5 E16
+D intended canonical Studio,6,receipt: kappa(model) + kappa(prompt) + kappa(output) + replayable trace; checker recomputes,receipt + recompute gate,Verification,PROPOSED,L-ECOSYSTEM-04 lesson
+D intended canonical Studio,7,tools in v86 or RV64 sandbox under grants; κ-keyed state cache (prefix KV),Execution,Execution,PARTLY REAL,L-ECOSYSTEM-24; L-ROUTING-31

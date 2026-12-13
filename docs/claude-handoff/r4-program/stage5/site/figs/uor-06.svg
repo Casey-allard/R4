@@ -1,0 +1,103 @@
+<figure id="fig-uor-06">
+  <svg viewBox="0 0 960 588" role="img" aria-label="verify_trace checks only the shape of a trace and copies its fingerprint, so a caller-built trace with any fingerprint is certified; recomputation is the check that counts">
+<defs>
+<marker id="uor-06-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+<marker id="uor-06-arrowa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--accent)"/></marker>
+<marker id="uor-06-arrowc1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c1)"/></marker>
+</defs>
+<text x="10.0" y="22.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">1. Honest path</text>
+<text x="10.0" y="262.0" font-size="13" font-family="inherit" font-weight="600" style="fill:var(--accent)">2. Caller-built trace</text>
+<text x="10.0" y="420.0" font-size="13" font-family="inherit" font-weight="600" style="fill:var(--c1)">3. Recomputation (recommended)</text>
+<line x1="6.0" y1="240.0" x2="954.0" y2="240.0" stroke-width="1" style="stroke:var(--line)" />
+<line x1="6.0" y1="398.0" x2="954.0" y2="398.0" stroke-width="1" style="stroke:var(--line)" />
+<rect x="10.0" y="68.0" width="90.0" height="44.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="55.0" y="94.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">input</text>
+<rect x="124.0" y="58.0" width="120.0" height="64.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="184.0" y="79.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">run_route</text>
+<text x="184.0" y="94.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">6 preflight checks,</text>
+<text x="184.0" y="109.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">7 reduction stages</text>
+<rect x="268.0" y="34.0" width="156.0" height="146.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="278.0" y="52.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Grounded&lt;Output&gt;</text>
+<text x="278.0" y="70.0" font-size="12" font-family="inherit" fill="currentColor">certificate</text>
+<text x="278.0" y="85.0" font-size="12" font-family="inherit" fill="currentColor">bindings</text>
+<text x="278.0" y="100.0" font-size="12" font-family="inherit" fill="currentColor">Witt level</text>
+<text x="278.0" y="115.0" font-size="12" font-family="inherit" fill="currentColor">unit_address (FNV-1a)</text>
+<text x="278.0" y="130.0" font-size="12" font-family="inherit" fill="currentColor">trace</text>
+<text x="278.0" y="147.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--c1)">fingerprint, computed</text>
+<text x="278.0" y="162.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--c1)">by the hasher</text>
+<rect x="446.0" y="68.0" width="100.0" height="44.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="496.0" y="86.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">derivation()</text>
+<text x="496.0" y="101.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">.replay()</text>
+<line x1="100.0" y1="90.0" x2="122.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<line x1="244.0" y1="90.0" x2="266.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<line x1="424.0" y1="90.0" x2="444.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<text x="10.0" y="134.0" font-size="12" font-family="inherit" style="fill:var(--muted)">uor-r4 calls verify_trace once,</text>
+<text x="10.0" y="149.0" font-size="12" font-family="inherit" style="fill:var(--muted)">in a test (tless_uor.rs:1882)</text>
+<rect x="572.0" y="46.0" width="222.0" height="300.0" rx="6" style="fill:var(--panel);stroke:currentColor;stroke-width:2" />
+<text x="683.0" y="68.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">verify_trace(&amp;trace)</text>
+<path d="M586,94 l4,5 l8,-10" stroke-width="2.2" style="fill:none;stroke:var(--c1)" />
+<text x="606.0" y="98.0" font-size="12" font-family="inherit" fill="currentColor">trace is non-empty</text>
+<path d="M586,124 l4,5 l8,-10" stroke-width="2.2" style="fill:none;stroke:var(--c1)" />
+<text x="606.0" y="128.0" font-size="12" font-family="inherit" fill="currentColor">step indices strictly increasing</text>
+<path d="M586,154 l4,5 l8,-10" stroke-width="2.2" style="fill:none;stroke:var(--c1)" />
+<text x="606.0" y="158.0" font-size="12" font-family="inherit" fill="currentColor">step indices contiguous</text>
+<path d="M586,184 l4,5 l8,-10" stroke-width="2.2" style="fill:none;stroke:var(--c1)" />
+<text x="606.0" y="188.0" font-size="12" font-family="inherit" fill="currentColor">no zero target address</text>
+<rect x="580.0" y="206.0" width="206.0" height="70.0" rx="4" style="fill:var(--accent);fill-opacity:0.12;stroke:var(--accent)" />
+<line x1="588.0" y1="215.0" x2="598.0" y2="225.0" stroke-width="2.2" style="stroke:var(--accent)" />
+<line x1="588.0" y1="225.0" x2="598.0" y2="215.0" stroke-width="2.2" style="stroke:var(--accent)" />
+<text x="606.0" y="224.0" font-size="12" font-family="inherit" style="fill:var(--accent)">copies the stored fingerprint</text>
+<text x="606.0" y="239.0" font-size="12" font-family="inherit" style="fill:var(--accent)">and Witt level through;</text>
+<text x="606.0" y="254.0" font-size="12" font-family="inherit" style="fill:var(--accent)">no hash function is invoked</text>
+<text x="683.0" y="362.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">foundation/src/enforcement.rs:19640-19689</text>
+<line x1="546.0" y1="90.0" x2="570.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<rect x="818.0" y="64.0" width="132.0" height="52.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="884.0" y="86.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Certified&lt;Grounding</text>
+<text x="884.0" y="101.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Certificate&gt;</text>
+<line x1="794.0" y1="90.0" x2="816.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<rect x="818.0" y="266.0" width="132.0" height="68.0" rx="5" style="fill:var(--accent);fill-opacity:0.14;stroke:var(--accent);stroke-width:2" />
+<text x="884.0" y="286.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Certified, carrying F*</text>
+<text x="884.0" y="304.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">certificate issued</text>
+<text x="884.0" y="322.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--accent)">for any chosen F*</text>
+<line x1="794.0" y1="300.0" x2="816.0" y2="300.0" stroke-width="1.6" style="stroke:var(--accent)" marker-end="url(#uor-06-arrowa)"/>
+<rect x="10.0" y="274.0" width="100.0" height="52.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="60.0" y="296.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">caller chooses</text>
+<text x="60.0" y="311.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">fingerprint F*</text>
+<rect x="132.0" y="270.0" width="168.0" height="60.0" rx="5" style="fill:var(--panel);stroke:var(--accent)" />
+<text x="216.0" y="292.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">__test_helpers::</text>
+<text x="216.0" y="307.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">trace_event</text>
+<text x="216.0" y="322.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--accent)">pub fn, doc-hidden module</text>
+<rect x="322.0" y="270.0" width="226.0" height="60.0" rx="5" style="fill:var(--panel);stroke:var(--accent)" />
+<text x="435.0" y="292.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Trace::try_from_events(</text>
+<text x="435.0" y="307.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">events, witt_bits, F*)</text>
+<text x="435.0" y="322.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--accent)">pub constructor</text>
+<line x1="110.0" y1="300.0" x2="130.0" y2="300.0" stroke-width="1.3" style="stroke:var(--accent)" marker-end="url(#uor-06-arrowa)"/>
+<line x1="300.0" y1="300.0" x2="320.0" y2="300.0" stroke-width="1.3" style="stroke:var(--accent)" marker-end="url(#uor-06-arrowa)"/>
+<line x1="548.0" y1="300.0" x2="570.0" y2="300.0" stroke-width="1.6" style="stroke:var(--accent)" marker-end="url(#uor-06-arrowa)"/>
+<text x="10.0" y="352.0" font-size="12" font-family="inherit" style="fill:var(--muted)">enforcement.rs:19404-19440, :7436, :21060+</text>
+<rect x="10.0" y="448.0" width="130.0" height="44.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="75.0" y="474.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">input bytes</text>
+<rect x="164.0" y="448.0" width="180.0" height="44.0" rx="5" style="fill:none;stroke:var(--c1)" />
+<text x="254.0" y="474.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">re-hash with uor-addr</text>
+<rect x="368.0" y="448.0" width="200.0" height="44.0" rx="5" style="fill:none;stroke:var(--c1)" />
+<text x="468.0" y="474.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">compare with κ in receipt</text>
+<rect x="10.0" y="526.0" width="130.0" height="44.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="75.0" y="552.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">weights + prompt</text>
+<rect x="164.0" y="526.0" width="180.0" height="44.0" rx="5" style="fill:none;stroke:var(--c1)" />
+<text x="254.0" y="544.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">re-run integer</text>
+<text x="254.0" y="559.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">forward pass</text>
+<rect x="368.0" y="526.0" width="200.0" height="44.0" rx="5" style="fill:none;stroke:var(--c1)" />
+<text x="468.0" y="552.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">compare output bytes</text>
+<line x1="140.0" y1="470.0" x2="162.0" y2="470.0" stroke-width="1.3" style="stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<line x1="344.0" y1="470.0" x2="366.0" y2="470.0" stroke-width="1.3" style="stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<line x1="140.0" y1="548.0" x2="162.0" y2="548.0" stroke-width="1.3" style="stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<line x1="344.0" y1="548.0" x2="366.0" y2="548.0" stroke-width="1.3" style="stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<rect x="818.0" y="479.0" width="132.0" height="60.0" rx="5" style="fill:var(--c1);fill-opacity:0.2;stroke:var(--c1);stroke-width:2" />
+<text x="884.0" y="505.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">evidence</text>
+<text x="884.0" y="523.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">a mismatch fails</text>
+<path d="M568,470 L690,470 L690,499.0 L816,499.0" stroke-width="1.3" style="fill:none;stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<path d="M568,548 L690,548 L690,519.0 L816,519.0" stroke-width="1.3" style="fill:none;stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<text x="700.0" y="469.0" font-size="12" font-family="inherit" style="fill:var(--c1)">both recompute</text>
+  </svg>
+  <figcaption><b>Figure U 06.</b> What verify_trace checks, and what it does not. It verifies four structural properties of a trace and copies the stored fingerprint into the certificate without hashing anything; public constructors let a downstream crate build a well-formed trace with any fingerprint F*, which verify_trace then certifies. Verification that counts recomputes: re-hash the input, or re-run the integer forward pass, and compare bytes. Read from code (Stage 3 re-checks). Sources: [L-ECOSYSTEM-04; C1–C3].</figcaption>
+</figure>

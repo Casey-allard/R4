@@ -1,0 +1,7 @@
+corpus,baseline,bpb,top1_pct
+slice256m,uniform,5.761,
+slice256m,unigram,4.184,
+slice256m,bigram,2.769,20.31
+clean_direct,unigram,4.71,
+clean_direct,bigram,3.117,21.01
+full2b,(no baseline reported),,

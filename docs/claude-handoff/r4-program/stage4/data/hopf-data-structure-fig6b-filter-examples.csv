@@ -1,0 +1,5 @@
+table,kind,class0,class1,class2,class3,class4,class5,class6,class7,class8
+dot_product_Re_g,class_values,1.0,0.809017,0.5,0.309017,0.0,-0.309017,-0.5,-0.809017,-1.0
+dot_product_Re_g,harmonic_gains_g0..g8,0.0,0.5,-0.0,0.0,-0.0,-0.0,-0.0,0.0,0.0
+illustrative_sharpened_max0cos_sq,class_values,1.0,0.654508,0.25,0.095492,0.0,0.0,0.0,0.0,0.0
+illustrative_sharpened_max0cos_sq,harmonic_gains_g0..g8,0.125,0.170137,0.125,0.047568,0.0,-0.008333,0.0,0.002432,-0.0

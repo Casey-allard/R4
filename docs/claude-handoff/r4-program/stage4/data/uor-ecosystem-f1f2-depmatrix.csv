@@ -1,0 +1,29 @@
+component,layer,layer_index,owner,R4,uor_r4,lexlean_r4,note,source
+uor-framework / uor-foundation 0.5.2,Vocabulary,0,UOR-Foundation (Flom),none,REAL,DOC,uor-r4 pins git rev 51c0138 in [patch.crates-io]; used by wasm-router (tless) and router (legacy-engine feature),L-ECOSYSTEM-01; ledger-ecosystem §3.3
+ring Z/2^nZ ops (neg/bnot),Vocabulary,0,UOR-Foundation,none,none,none,no R4-line code calls UOR ring operations; used by stitch jobs and hologram-compute only,L-ECOSYSTEM-02
+uor-addr,Identity,1,UOR-Foundation (Clark/Flom),none,REAL,DOC,uor-r4 pins 0.2.0 (git 165b51e) + vendored third_party/uor-addr-0.2.0; upstream is 0.4.0 (BLAKE3 canonical; safetensors),L-ECOSYSTEM-05; C4
+kappa-registry,Identity,1,R4-Laboratories,none,REAL,none,xtask/src/kappa.rs publishes kappa pins,L-ECOSYSTEM-05
+uor-foundation-verify (verify_trace),Verification,2,UOR-Foundation,none,REAL,none,dev-dependency; one call in a test (tless_uor.rs:1882),L-ECOSYSTEM-04; C2
+LexLean,Verification,2,UOR-Foundation,none,VENDORED,REAL,lexlean-r4 is built on the toolchain; uor-r4 vendors lexlean_admission.rs and Foundry .lex.tex models,L-ECOSYSTEM-14
+PrismPM,Verification,2,UOR-Foundation,none,VENDORED,REAL,uor-r4 Studio core holo/ code verbatim from pinned commit,L-ECOSYSTEM-14
+prism-code,Verification,2,UOR-Foundation,none,REAL,DOC,uor-r4 Studio shells out to npx prism-code@0.11.1 (Lean kernel in WASM),L-ECOSYSTEM-14
+uor-matmul,Kernels,3,UOR-Foundation (Ari/Flom),none,REMOVED,none,adopted 11-12 Aug (#621/#622); removed by D29 19 Oct; provenance field survives,L-ECOSYSTEM-09; C5
+verdant-engine,Kernels,3,afflom,none,VENDORED,DOC,uor-r4 adapts constants into verdant-3d-template.mjs,L-ECOSYSTEM-20
+vTensor,Kernels,3,afflom,none,DOC,DOC,quarantined 25 Nov (float/softmax/GEMM): MUST NEVER be added,L-ECOSYSTEM-20
+UOR Atlas / UTQC / TF1,Mathematics,3.5,UOR-Foundation,none,DOC,none,13 docs; TF1 clause ids cited but TF1 not found,L-ECOSYSTEM-13; L-ECOSYSTEM-15
+f1,Mathematics,3.5,UOR-Foundation (Flom),none,DOC,none,2 doc mentions,L-ECOSYSTEM-18
+afflom/stitch,Distribution,4,afflom,VENDORED,VENDORED,VENDORED,R4: 5 byte-identical v86/BIOS/Linux binaries + BroadcastChannel stub; uor-r4: 2-of-3 packs + Prism id + stitch-network.mjs; lexlean-r4: stitch_fabric.rs reimplementation,L-ECOSYSTEM-22; C15-C17
+afflom/vRAM,Memory,4,afflom,none,VENDORED,none,ported as vram_store.rs fallback for V13 packs; R4's 8 'vRAM' hits are GPU VRAM,L-ECOSYSTEM-21
+VerdantUI,Memory,4,afflom,DOC,DOC,none,R4 'inspired by' comment; uor-r4 adopted uor/template-contract/2 (5 Dec),L-ECOSYSTEM-30
+verdant-studio,Products,6,afflom,none,VENDORED,none,planner in core.wasm (852859 B) as verdant_plan tool,L-ECOSYSTEM-30
+SpiralCore transfer library,Distribution,4,R4-Laboratories,none,ORIGIN,DOC,exported from uor-r4 26 Oct; uor-r4 does not depend on it,L-ECOSYSTEM-25
+UOROBJ01 object store,Distribution,4,uor-r4 / R4-Laboratories,none,REAL,none,workspace crate with 138 tests; wired into no model (#2873); only consumer the paused Tauri shell,L-ECOSYSTEM-25; MECH-uor-r4-code-21
+afflom/containers,Distribution,4,afflom,none,none,none,draft spec; no licence,L-ECOSYSTEM-23
+Hologram (uor-hologram 0.12.1),Distribution,4,Hologram Technologies,none,REAL,DOC,uor-r4 Studio core Cargo.toml:26; Hologram consumes lexlean-r4 (reverse),L-ECOSYSTEM-26; C18
+holohub.io / hologram-compute,Distribution,4,Hologram Technologies,none,none,none,no R4 weights hosted,L-ECOSYSTEM-26
+v86 + Linux 6.18.7 (via stitch),Execution,5,afflom (from upstream v86),VENDORED,VENDORED,none,D90 Linux guest in both Studios,L-ECOSYSTEM-22
+RV64 uor-r4-mvm,Execution,5,lexlean-r4 -> uor-r4,VENDORED,REAL,ORIGIN,R4 ships built wasm only; uor-r4 crate vendored from lexlean-r4@288e2677,L-ECOSYSTEM-24; C19
+tinylabscom/mvm,Execution,5,tinylabs (Ari),none,DOC,DOC,used only by SpiralCore natively,L-ECOSYSTEM-24
+Foundry,Products,6,UOR-Foundation,none,VENDORED,DOC,web/studio = foundry@ea917b8 (before FA-96/97); includes PrismR4.lex.tex,L-ECOSYSTEM-16
+UORust / prism-devrel,Tooling,6,UOR-Foundation,none,DOC,DOC,lexlean-r4 borrows lift-register idea,L-ECOSYSTEM-19
+loopback /v1 API,Products,6,uor-r4,REAL-node,REAL-native,none,R4 /api/v1 served by Bun/Node; uor-r4 loopback.rs native 127.0.0.1; no tab-served API anywhere,L-ECOSYSTEM-27; C22

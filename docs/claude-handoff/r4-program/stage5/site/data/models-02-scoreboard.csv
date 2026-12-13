@@ -1,0 +1,23 @@
+panel,ledger_id,row_label,metric,unit,value,baseline_name,baseline_value,lower_is_better,beats_baseline,evidence,source
+A nats/token,L-MODELS-07,#1017 transformer,val NLL TinyStories,nats/token,1.573,KN5 + cache,2.392,yes,yes,VERIFIED-LOG,R-038
+A nats/token,L-MODELS-10,D8 recurrent learner,val NLL TinyStories,nats/token,2.11,#1017 transformer,1.574,yes,no,VERIFIED-LOG,R-061
+A nats/token,L-MODELS-11,Geometric stack c4,val NLL repo code,nats/token,1.998,7 M transformer,2.011,yes,yes,DOC-CLAIM,R-068
+B bits/token,L-MODELS-05,TLA T1,cross-entropy,bits/token,6.54,teacher,1.6,yes,no,VERIFIED-LOG,R-021
+B bits/token,L-MODELS-20,Matched geometric stack,rank-code bits,bits/token,4.7028,matched transformer,4.4106,yes,no,VERIFIED-LOG RECHECKED-OK,R-136
+B bits/token,L-MODELS-21,44 M ternary core,rank-code bits,bits/token,5.4984,sheet core,5.6238,yes,yes,DOC-CLAIM,R-109
+C bits/byte,L-MODELS-11,Icosian pair + 2-bit mantissa,val BPB,bits/byte,1.5148,"dense, equal params",1.5136,yes,tie,DOC-CLAIM RECHECKED-OK,R-083
+C bits/byte,L-MODELS-11,Geometric stack served by D11,served BPB,bits/byte,1.2,its float model,0.877,yes,no,VERIFIED-LOG,R-069
+C bits/byte,L-MODELS-22,Butterfly V4,val BPB (lower bound),bits/byte,2.0,gate bar,1.6,yes,no,VERIFIED-LOG,R-144
+C bits/byte,L-MODELS-23,KN order 10,BPB,bits/byte,1.418,pass bar,1.1345,yes,no,VERIFIED-LOG,R-146
+C bits/byte,L-MODELS-28,R4 v18.1,val BPB clean_direct,bits/byte,2.16,bigram,3.117,yes,yes,VERIFIED-LOG,R-172
+D percent,L-MODELS-05,TLA T1,teacher agreement,%,31.7,teacher,100,no,no,VERIFIED-LOG,R-020
+D percent,L-MODELS-06,R4G1 graph,teacher agreement,%,29.52,TLA,28.12,no,yes,VERIFIED-LOG,R-031
+D percent,L-MODELS-08,T9 model v0,"M2 replies, fresh panel",%,0.0,"same model, dev panel",85.4,no,no,VERIFIED-LOG,R-067 (0/128 vs 437/512)
+D percent,L-MODELS-13,M1 19-table,DEV top-1,%,49.0,bigram,44.1,no,yes,VERIFIED-LOG,R-098
+D percent,L-MODELS-14,FBS one model,complete replies m2-fresh256,%,0.0,bar 104/256,40.6,no,no,VERIFIED-LOG,R-111
+D percent,L-MODELS-16,GLLM v10,"exact token, own templates",%,98.0,none (templated corpus),,no,n/a,DOC-CLAIM,R-113
+D percent,L-MODELS-17,V13 Qwen3 0.6B,"top-1 parity, 12 prompts",%,100.0,float teacher (OVERHAUL: 91.67),100,no,tie,VERIFIED-LOG RECHECKED-OK,R-127
+D percent,L-MODELS-24,D97 MatMul-free,chat prompts answered,%,0.0,TinyStories next-token 61.27%,,no,n/a,VERIFIED-LOG,R-157 (0/8)
+D percent,L-MODELS-28,R4 v18.1,top-1 clean_direct,%,42.35,bigram,21.01,no,yes,VERIFIED-LOG,R-173
+E perplexity,L-MODELS-02,Hopf gate (PTB),val PPL,PPL,164.54,learned gate,152.26,yes,no,VERIFIED-LOG RECHECKED-OK,R-016
+E perplexity,L-MODELS-02,Permuted control (PTB),val PPL,PPL,164.41,Hopf gate,164.54,yes,tie,VERIFIED-LOG RECHECKED-OK,R-017

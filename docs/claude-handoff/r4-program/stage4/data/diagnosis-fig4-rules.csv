@@ -1,0 +1,52 @@
+rule,start,end,state,decision_at_start,note
+softmax in serving,2026-07-01,2026-07-18,A,(none),AI-Research / prime-router era
+softmax in serving,2026-07-18,2026-09-19,B,charter v0 (DC),claimed; did not bind serving in practice
+softmax in serving,2026-09-19,2026-10-12,A,D0-a/D0-b,softmax read served under D11 (0.886838 BPB)
+softmax in serving,2026-10-12,2026-11-22,B,D23,"no softmax anywhere ever no matter what"
+softmax in serving,2026-11-22,2026-11-30,L,D90/D91,Studio-only external integer Qwen3
+softmax in serving,2026-11-30,2026-12-12,B,D94,use integer sparsemax / entmax15 / top-k
+softmax in training,2026-07-01,2026-10-12,A,D3,offline training unrestricted
+softmax in training,2026-10-12,2026-12-07,B,D23,includes log-softmax in cross-entropy and teachers
+softmax in training,2026-12-07,2026-12-12,A,D97,"I feel like this is giving up, but sure yes lets do it"
+dense matmul in serving,2026-07-01,2026-07-18,A,(none),
+dense matmul in serving,2026-07-18,2026-09-19,B,charter v0 (DC),
+dense matmul in serving,2026-09-19,2026-10-12,L,D0-a/D0-b/D5/D11,additive <=4-bit maps; per-token sparsity
+dense matmul in serving,2026-10-12,2026-11-22,B,D25/D29/D30,presence ban; no wrapper laundering
+dense matmul in serving,2026-11-22,2026-11-30,L,D90/D91,Studio only
+dense matmul in serving,2026-11-30,2026-12-12,B,D94/D97,ternary popcount "is not a matmul"
+matmul/GEMM in training,2026-07-01,2026-10-12,A,D3,
+matmul/GEMM in training,2026-10-12,2026-12-07,B,D25,"no matmul at all anywhere"
+matmul/GEMM in training,2026-12-07,2026-12-12,A,D97,vendor GEMM and tensor cores in training-only code
+float in serving,2026-07-01,2026-09-27,none,(none),
+float in serving,2026-09-27,2026-11-22,B,D11 R1,no float/libm in runtime
+float in serving,2026-11-22,2026-11-30,L,D90/D91,Studio-only integer-quantized Qwen3
+float in serving,2026-11-30,2026-12-12,B,D94,
+float in training,2026-07-01,2026-10-12,A,D3,
+float in training,2026-10-12,2026-10-13,L,D25,scalar float only
+float in training,2026-10-13,2026-10-18,B,D32,"we do not want floating point"
+float in training,2026-10-18,2026-11-13,L,D37,offline float; export gap reported
+float in training,2026-11-13,2026-12-07,B,D85,one integer state by default; float = reference
+float in training,2026-12-07,2026-12-12,A,D97,
+int multiply/divide in serving,2026-07-01,2026-09-19,none,(none),
+int multiply/divide in serving,2026-09-19,2026-10-28,B,D0-a / D11 R2,multiplier-free kernels
+int multiply/divide in serving,2026-10-28,2026-12-12,A,D80/D81,six exact units made serving 11.3x faster
+bounded int dot products in serving,2026-07-01,2026-09-19,none,(none),
+bounded int dot products in serving,2026-09-19,2026-10-12,L,D0-b/D5,
+bounded int dot products in serving,2026-10-12,2026-11-30,B,D25/D30,implicit: handwritten contraction is not geometry
+bounded int dot products in serving,2026-11-30,2026-12-12,A,D94,routing / KV reads / hierarchical heads
+transformer in product,2026-07-01,2026-07-18,A,(none),backend LLM voice (prime-router)
+transformer in product,2026-07-18,2026-10-19,B,charter v0 / D11 R4,
+transformer in product,2026-10-19,2026-10-28,L,D41,donor gpt-oss-120b hard targets only
+transformer in product,2026-10-28,2026-11-22,B,(matrix),
+transformer in product,2026-11-22,2026-12-11,L,D90/D91,Studio-only Qwen3; Gemma QAT detour 8-11 Dec
+transformer in product,2026-12-11,2026-12-12,B,R4 native,
+transformer comparisons,2026-07-01,2026-10-13,A,D20,matched control C6 (6 Oct)
+transformer comparisons,2026-10-13,2026-12-12,B,D28 / CHARTER 3.10,reaffirmed OPERATING-MODEL.md:208 (6 Dec); C4 run 27-28 Nov without exemption
+CPU model compute,2026-07-01,2026-10-12,A,(none),
+CPU model compute,2026-10-12,2026-10-19,B,D24,
+CPU model compute,2026-10-19,2026-11-01,L,D42,research only
+CPU model compute,2026-11-01,2026-12-12,A,D84,
+Python,2026-07-01,2026-10-13,A,(none),
+Python,2026-10-13,2026-12-07,B,D27/D30,Rust only
+Python,2026-12-07,2026-12-11,L,D97,Python reference trainers (Hopf-MoE; Gemma QAT)
+Python,2026-12-11,2026-12-12,B,R4 native,pure Rust + CUDA

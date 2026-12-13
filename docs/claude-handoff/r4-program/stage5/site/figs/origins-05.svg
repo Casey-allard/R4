@@ -1,0 +1,215 @@
+<figure id="fig-origins-05">
+  <svg viewBox="0 0 960 640" role="img" aria-label="Family tree of model lines from Golden Harmonics to R4; most nodes are falsified or partial, and all families feed the running R4 native line." font-family="inherit">
+    <defs><marker id="origins-05-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" style="fill:currentColor"/></marker><marker id="origins-05-arrowa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" style="fill:var(--accent)"/></marker></defs>
+    <line x1="70" y1="46" x2="70" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="70" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E0</text>
+    <line x1="119" y1="46" x2="119" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="119" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E1</text>
+    <line x1="168" y1="46" x2="168" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="168" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E2</text>
+    <line x1="217" y1="46" x2="217" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="217" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E3</text>
+    <line x1="266" y1="46" x2="266" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="266" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E4</text>
+    <line x1="315" y1="46" x2="315" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="315" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E5</text>
+    <line x1="364" y1="46" x2="364" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="364" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E6</text>
+    <line x1="413" y1="46" x2="413" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="413" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E7</text>
+    <line x1="462" y1="46" x2="462" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="462" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E8</text>
+    <line x1="511" y1="46" x2="511" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="511" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E9</text>
+    <line x1="560" y1="46" x2="560" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="560" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E10</text>
+    <line x1="609" y1="46" x2="609" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="609" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E11</text>
+    <line x1="658" y1="46" x2="658" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="658" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E12</text>
+    <line x1="707" y1="46" x2="707" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="707" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E13</text>
+    <line x1="756" y1="46" x2="756" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="756" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E14</text>
+    <line x1="805" y1="46" x2="805" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="805" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E15</text>
+    <line x1="854" y1="46" x2="854" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="854" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E16</text>
+    <line x1="903" y1="46" x2="903" y2="585" style="stroke:var(--line);stroke-width:0.75"/>
+    <text x="903" y="36" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">E17</text>
+    <text x="10" y="84" font-size="12" font-family="inherit" fill="currentColor">math</text>
+    <text x="10" y="144" font-size="12" font-family="inherit" fill="currentColor">Hopf route</text>
+    <text x="10" y="204" font-size="12" font-family="inherit" fill="currentColor">prime</text>
+    <text x="10" y="264" font-size="12" font-family="inherit" fill="currentColor">table</text>
+    <text x="10" y="324" font-size="12" font-family="inherit" fill="currentColor">read</text>
+    <text x="10" y="384" font-size="12" font-family="inherit" fill="currentColor">stack</text>
+    <text x="10" y="444" font-size="12" font-family="inherit" fill="currentColor">discrete</text>
+    <text x="10" y="504" font-size="12" font-family="inherit" fill="currentColor">serving</text>
+    <text x="10" y="564" font-size="12" font-family="inherit" fill="currentColor">ternary</text>
+    <path d="M77,80 L161,80" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M175,80 L183,80" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M197,80 C203.5,80 203.5,140 210,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M224,140 L357,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M371,140 L847,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M861,140 L896,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M126,200 L259,200" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M273,200 L308,200" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M175,80 C241.5,80 241.5,200 308,200" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M322,200 L553,200" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M567,200 L651,200" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M322,200 C339.5,200 339.5,260 357,260" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M371,260 L700,260" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M714,260 L798,260" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M420,320 L428,320" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M442,320 L504,320" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,320 L700,320" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M714,320 L749,320" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M763,320 L896,320" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M442,320 C448.5,320 448.5,380 455,380" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M469,380 L504,380" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,380 L651,380" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M665,380 L700,380" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M567,440 L602,440" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M616,440 L651,440" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,380 C535.5,380 535.5,440 553,440" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,500 C560,500 560,440 602,440" style="fill:none;stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7" marker-end="url(#origins-05-arrow)"/>
+    <path d="M616,440 C682.5,440 682.5,500 749,500" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M763,500 C829.5,500 829.5,140 896,140" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M518,380 C658,380 658,560 798,560" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M812,560 L847,560" style="fill:none;stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3" marker-end="url(#origins-05-arrow)"/>
+    <path d="M861,560 L896,560" style="fill:none;stroke:var(--accent);stroke-width:1.4;stroke-dasharray:4 3" marker-end="url(#origins-05-arrowa)"/>
+    <path d="M518,500 C560,528 700,532 800,532 S885,545 896,557" style="fill:none;stroke:var(--accent);stroke-width:1.4;stroke-dasharray:4 3" marker-end="url(#origins-05-arrowa)"/>
+    <path d="M910,143 C957,250 957,470 911,555" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-05-arrowa)"/>
+    <path d="M903,327 L903,549" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-05-arrowa)"/>
+    <g><title>Golden Harmonics (E0): no test; no prediction</title><circle cx="70" cy="80" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>psi Hilbert phase (E2): falsified; +0.0012 AUC n.s.</title><circle cx="168" cy="80" r="7" style="fill:var(--muted)"/></g>
+    <g><title>R4 spinning top (E2): no test; name only</title><circle cx="190" cy="80" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>Hopf MoE gate (E3): falsified; 164.54 = 164.41 PPL</title><circle cx="217" cy="140" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Hopf sector transport (E6): falsified; parked D72</title><circle cx="364" cy="140" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Hopf-MoE S3 bias (E16): stopped; untested vs shuffled q</title><circle cx="854" cy="140" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>R4 S3 rotor + Hopf proj. (E17): running; untrained / unablated</title><circle cx="903" cy="140" r="7" style="fill:var(--c3);stroke:currentColor;stroke-width:1.5"/></g>
+    <g><title>6k+-1 sieve (E1): no test; wheel</title><circle cx="119" cy="200" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>Prime transport (E4): falsified; trivial carrier</title><circle cx="266" cy="200" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Prime router engine (E5): falsified; voice from backend LLM</title><circle cx="315" cy="200" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Prime-zeta codebook (E10): falsified; = random code (D22)</title><circle cx="560" cy="200" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Prime-product pair rows (E12): partial; 423 -&gt; 524 exact</title><circle cx="658" cy="200" r="7" style="fill:var(--c2)"/></g>
+    <g><title>TLA / R4G1 tables (E6): partial; 77k tok/s at 31.7%</title><circle cx="364" cy="260" r="7" style="fill:var(--c2)"/></g>
+    <g><title>Count model (E13): partial; reference bar</title><circle cx="707" cy="260" r="7" style="fill:var(--c2)"/></g>
+    <g><title>Context rows (TRUNK-SPEC) (E15): falsified; learned addresses fail</title><circle cx="805" cy="260" r="7" style="fill:var(--muted)"/></g>
+    <g><title>2I path attention #969 (E7): falsified; transfer 0/6</title><circle cx="413" cy="320" r="7" style="fill:var(--muted)"/></g>
+    <g><title>R4-softmax #1017 (E7): partial; only readable prose</title><circle cx="435" cy="320" r="7" style="fill:var(--c2)"/></g>
+    <g><title>Starling read (E9): partial; needs softmax gradient</title><circle cx="511" cy="320" r="7" style="fill:var(--c2)"/></g>
+    <g><title>M2 readers A/C (E13): falsified; dropped D92</title><circle cx="707" cy="320" r="7" style="fill:var(--muted)"/></g>
+    <g><title>KV read / Gate 0 (E14): falsified; no-KV also 20/20</title><circle cx="756" cy="320" r="7" style="fill:var(--muted)"/></g>
+    <g><title>R4 SH memory + assoc. memory (E17): running; Rung 3 not passed</title><circle cx="903" cy="320" r="7" style="fill:var(--c3);stroke:currentColor;stroke-width:1.5"/></g>
+    <g><title>Native T9/T11 (E8): falsified; 2,016/2,304 FAIL</title><circle cx="462" cy="380" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Geometric stack + icosian QAT (E9): partial; 1.998 vs 2.011 nats</title><circle cx="511" cy="380" r="7" style="fill:var(--c2)"/></g>
+    <g><title>One-model FBS trunk (E12): falsified; 0/256</title><circle cx="658" cy="380" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Matched vs transformer (E13): partial; 0.292 bits behind</title><circle cx="707" cy="380" r="7" style="fill:var(--c2)"/></g>
+    <g><title>SpiralCore BFS + FBS (E10): partial; transport not router</title><circle cx="560" cy="440" r="7" style="fill:var(--c2)"/></g>
+    <g><title>M1 19-table trunk (E11): passed own bar; 7,002 vs 6,300</title><circle cx="609" cy="440" r="7" style="fill:var(--c1)"/></g>
+    <g><title>D85 native Q31 (E12): stopped; one integer state</title><circle cx="658" cy="440" r="7" style="fill:none;stroke:var(--muted);stroke-width:1.5"/></g>
+    <g><title>D11 integer serving (E9): passed own bar; bit-exact (live)</title><circle cx="511" cy="500" r="7" style="fill:var(--c1)"/></g>
+    <g><title>Butterfly V4 (E14): falsified; 0/256 told facts</title><circle cx="756" cy="500" r="7" style="fill:var(--muted)"/></g>
+    <g><title>D97 MatMul-free LM (E15): falsified; chat 0/8</title><circle cx="805" cy="560" r="7" style="fill:var(--muted)"/></g>
+    <g><title>Qwen / Gemma conversions (E16): partial; G0 FAIL; Gemma 6/8</title><circle cx="854" cy="560" r="7" style="fill:var(--c2)"/></g>
+    <g><title>R4 native UORL v8 (E17): running; 2.412 vs 2.769 BPB (v12)</title><circle cx="903" cy="560" r="7" style="fill:var(--c3);stroke:currentColor;stroke-width:1.5"/></g>
+    <circle cx="903" cy="560" r="10" style="fill:none;stroke:var(--accent);stroke-width:2"/>
+    <text x="70" y="55" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Golden</text>
+    <text x="70" y="68" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Harmonics</text>
+    <text x="70" y="101" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">no prediction</text>
+    <text x="172" y="55" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">psi Hilbert</text>
+    <text x="172" y="68" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">phase</text>
+    <text x="172" y="114" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">+0.0012 AUC n.s.</text>
+    <text x="186" y="68" font-size="12" font-family="inherit" fill="currentColor">R4 spinning top</text>
+    <text x="186" y="101" font-size="12" font-family="inherit" style="fill:var(--muted)">name only</text>
+    <text x="217" y="128" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf MoE gate</text>
+    <text x="217" y="161" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">164.54 = 164.41 PPL</text>
+    <text x="364" y="128" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf sector transport</text>
+    <text x="364" y="161" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">parked D72</text>
+    <text x="860" y="128" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Hopf-MoE S3 bias</text>
+    <text x="860" y="174" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">untested vs shuffled q</text>
+    <text x="930" y="115" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">R4 S3 rotor +</text>
+    <text x="930" y="128" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Hopf proj.</text>
+    <text x="896" y="161" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">untrained / unablated</text>
+    <text x="119" y="188" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">6k±1 sieve</text>
+    <text x="119" y="221" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">wheel</text>
+    <text x="272" y="188" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Prime transport</text>
+    <text x="272" y="221" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">trivial carrier</text>
+    <text x="309" y="188" font-size="12" font-family="inherit" fill="currentColor">Prime router engine</text>
+    <text x="309" y="221" font-size="12" font-family="inherit" style="fill:var(--muted)">voice from backend LLM</text>
+    <text x="560" y="188" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Prime-zeta codebook</text>
+    <text x="560" y="221" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">= random code (D22)</text>
+    <text x="652" y="188" font-size="12" font-family="inherit" fill="currentColor">Prime-product pair rows</text>
+    <text x="652" y="221" font-size="12" font-family="inherit" style="fill:var(--muted)">423 → 524 exact</text>
+    <text x="364" y="248" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">TLA / R4G1 tables</text>
+    <text x="364" y="281" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">77k tok/s at 31.7%</text>
+    <text x="713" y="248" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Count model</text>
+    <text x="713" y="281" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">reference bar</text>
+    <text x="799" y="235" font-size="12" font-family="inherit" fill="currentColor">Context rows</text>
+    <text x="799" y="248" font-size="12" font-family="inherit" fill="currentColor">(TRUNK-SPEC)</text>
+    <text x="799" y="281" font-size="12" font-family="inherit" style="fill:var(--muted)">learned addresses fail</text>
+    <text x="419" y="295" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">2I path</text>
+    <text x="419" y="308" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">attention #969</text>
+    <text x="419" y="341" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">transfer 0/6</text>
+    <text x="429" y="295" font-size="12" font-family="inherit" fill="currentColor">R4-softmax</text>
+    <text x="429" y="308" font-size="12" font-family="inherit" fill="currentColor">#1017</text>
+    <text x="429" y="341" font-size="12" font-family="inherit" style="fill:var(--muted)">only readable</text>
+    <text x="429" y="354" font-size="12" font-family="inherit" style="fill:var(--muted)">prose</text>
+    <text x="505" y="295" font-size="12" font-family="inherit" fill="currentColor">Starling read</text>
+    <text x="505" y="308" font-size="12" font-family="inherit" style="fill:var(--muted)">needs softmax gradient</text>
+    <text x="713" y="295" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">M2 readers A/C</text>
+    <text x="713" y="341" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">dropped D92</text>
+    <text x="750" y="295" font-size="12" font-family="inherit" fill="currentColor">KV read /</text>
+    <text x="750" y="308" font-size="12" font-family="inherit" fill="currentColor">Gate 0</text>
+    <text x="750" y="341" font-size="12" font-family="inherit" style="fill:var(--muted)">no-KV also</text>
+    <text x="750" y="354" font-size="12" font-family="inherit" style="fill:var(--muted)">20/20</text>
+    <text x="928" y="295" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">R4 SH memory +</text>
+    <text x="928" y="308" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">assoc. memory</text>
+    <text x="896" y="341" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">Rung 3</text>
+    <text x="896" y="354" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">not passed</text>
+    <text x="468" y="368" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Native T9/T11</text>
+    <text x="468" y="401" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2,016/2,304 FAIL</text>
+    <text x="505" y="401" font-size="12" font-family="inherit" fill="currentColor">Geometric stack +</text>
+    <text x="505" y="414" font-size="12" font-family="inherit" fill="currentColor">icosian QAT</text>
+    <text x="505" y="368" font-size="12" font-family="inherit" style="fill:var(--muted)">1.998 vs 2.011 nats</text>
+    <text x="664" y="355" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">One-model FBS trunk</text>
+    <text x="664" y="401" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">0/256</text>
+    <text x="701" y="368" font-size="12" font-family="inherit" fill="currentColor">Matched vs transformer</text>
+    <text x="701" y="401" font-size="12" font-family="inherit" style="fill:var(--muted)">0.292 bits behind</text>
+    <text x="566" y="461" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">SpiralCore BFS + FBS</text>
+    <text x="566" y="428" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">transport not router</text>
+    <text x="603" y="428" font-size="12" font-family="inherit" fill="currentColor">M1 19-table trunk</text>
+    <text x="603" y="461" font-size="12" font-family="inherit" style="fill:var(--muted)">7,002 vs 6,300</text>
+    <text x="652" y="415" font-size="12" font-family="inherit" fill="currentColor">D85 native Q31</text>
+    <text x="652" y="474" font-size="12" font-family="inherit" style="fill:var(--muted)">one integer state</text>
+    <text x="511" y="488" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">D11 integer serving</text>
+    <text x="511" y="521" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">bit-exact (live)</text>
+    <text x="756" y="488" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Butterfly V4</text>
+    <text x="762" y="521" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">0/256 told facts</text>
+    <text x="811" y="548" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">D97 MatMul-free LM</text>
+    <text x="799" y="594" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">chat 0/8</text>
+    <text x="854" y="535" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Qwen / Gemma</text>
+    <text x="854" y="548" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">conversions</text>
+    <text x="840" y="581" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">G0 FAIL; Gemma 6/8</text>
+    <text x="956" y="581" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">R4 native UORL v8</text>
+    <text x="956" y="594" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2.412 vs 2.769 BPB (v12)</text>
+    <text x="952" y="634" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">running: Rung 3 not passed</text>
+    <line x1="768.5" y1="638" x2="952" y2="638" style="stroke:var(--accent);stroke-width:2"/>
+    <circle cx="16" cy="611" r="6" style="fill:var(--c1)"/>
+    <text x="26" y="615" font-size="12" font-family="inherit" fill="currentColor">passed own bar</text>
+    <circle cx="144.1" cy="611" r="6" style="fill:var(--c2)"/>
+    <text x="154.1" y="615" font-size="12" font-family="inherit" fill="currentColor">partial</text>
+    <circle cx="225.1" cy="611" r="6" style="fill:var(--muted)"/>
+    <text x="235.1" y="615" font-size="12" font-family="inherit" fill="currentColor">falsified</text>
+    <circle cx="319.6" cy="611" r="6" style="fill:var(--c3);stroke:currentColor;stroke-width:1.5"/>
+    <text x="329.6" y="615" font-size="12" font-family="inherit" fill="currentColor">running</text>
+    <circle cx="400.6" cy="611" r="6" style="fill:none;stroke:var(--muted);stroke-width:1.5"/>
+    <text x="410.6" y="615" font-size="12" font-family="inherit" fill="currentColor">no test / stopped</text>
+    <line x1="542.9" y1="611" x2="568.9" y2="611" style="stroke:currentColor;stroke-width:1.5;stroke-opacity:0.7"/>
+    <text x="573.9" y="615" font-size="12" font-family="inherit" fill="currentColor">code reused</text>
+    <line x1="665.8" y1="611" x2="691.8" y2="611" style="stroke:currentColor;stroke-width:1.2;stroke-opacity:0.7;stroke-dasharray:4 3"/>
+    <text x="696.8" y="615" font-size="12" font-family="inherit" fill="currentColor">idea only</text>
+  </svg>
+  <figcaption><b>Figure O 05.</b> Model lines as a family tree. Each track is a mechanism family, each node a line placed in its era and labelled with its decisive number, each edge code reuse (solid) or idea only (dashed). Only the engineering lines (D11 serving, M1) passed their own bars. Every family converges on the native R4 line (vermilion), which is still running. Sources: site/data/origins-family.csv from stage2/timeline.md §6 F-T4 and ledger entries L-MODELS-01…28, L-ROUTING-08/10/18/21/25/29, L-READ-02/10/16/18/21/23 (verified logs).</figcaption>
+</figure>

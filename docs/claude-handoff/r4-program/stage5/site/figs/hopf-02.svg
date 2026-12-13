@@ -1,0 +1,171 @@
+<figure id="fig-hopf-02">
+  <svg viewBox="0 0 960 480" role="img" aria-label="A 48-dimensional vector is cut into 12 quaternion blocks; each block is a gain (its norm) times a unit quaternion, which is snapped to one of 120 icosians." xmlns="http://www.w3.org/2000/svg">
+<defs><marker id="hopf-02-arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L9,5 L0,9 Z" style="fill:currentColor"/></marker></defs>
+<text x="30" y="92" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Vector</text>
+<text x="30" y="108" font-size="12" font-family="inherit" fill="currentColor">x ∈ ℝ⁴⁸ = 12 blocks</text>
+<text x="30" y="124" font-size="12" font-family="inherit" style="fill:var(--muted)">in ℍ</text>
+<text x="30" y="222" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Gain</text>
+<text x="30" y="238" font-size="12" font-family="inherit" fill="currentColor">r_b = |x_b|</text>
+<text x="30" y="254" font-size="12" font-family="inherit" style="fill:var(--muted)">1–3 bits</text>
+<text x="30" y="322" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Shape</text>
+<text x="30" y="338" font-size="12" font-family="inherit" fill="currentColor">u_b = x_b / r_b ∈ S³</text>
+<text x="30" y="354" font-size="12" font-family="inherit" style="fill:var(--muted)">nearest of 120</text>
+<text x="30" y="369" font-size="12" font-family="inherit" style="fill:var(--muted)">icosians: 6.9 bits</text>
+<text x="30" y="428" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Hopf chart</text>
+<text x="30" y="444" font-size="12" font-family="inherit" fill="currentColor">a view of u_b,</text>
+<text x="30" y="460" font-size="12" font-family="inherit" style="fill:var(--muted)">not the code</text>
+<line x1="172" y1="112" x2="665" y2="112" style="stroke:var(--line)" stroke-width="1"/>
+<path d="M178,112 V115.3 Q178,118.3 181,118.3 H181 Q184,118.3 184,115.3 V112 Z" style="fill:var(--c1)"/>
+<path d="M186,112 V87.2 Q186,84.2 189,84.2 H189 Q192,84.2 192,87.2 V112 Z" style="fill:var(--c1)"/>
+<path d="M194,112 V110 Q194,108 196,108 H198 Q200,108 200,110 V112 Z" style="fill:var(--c1)"/>
+<path d="M202,112 V86.1 Q202,83.1 205,83.1 H205 Q208,83.1 208,86.1 V112 Z" style="fill:var(--c1)"/>
+<text x="193" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b0</text>
+<path d="M219,112 V111.2 Q219,110.3 219.8,110.3 H224.2 Q225,110.3 225,111.2 V112 Z" style="fill:var(--c2)"/>
+<path d="M227,112 V119.5 Q227,122.5 230,122.5 H230 Q233,122.5 233,119.5 V112 Z" style="fill:var(--c2)"/>
+<path d="M235,112 V106.2 Q235,103.2 238,103.2 H238 Q241,103.2 241,106.2 V112 Z" style="fill:var(--c2)"/>
+<path d="M243,112 V115.6 Q243,118.6 246,118.6 H246 Q249,118.6 249,115.6 V112 Z" style="fill:var(--c2)"/>
+<text x="234" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b1</text>
+<path d="M260,112 V108.8 Q260,105.8 263,105.8 H263 Q266,105.8 266,108.8 V112 Z" style="fill:var(--c1)"/>
+<path d="M268,112 V97.6 Q268,94.6 271,94.6 H271 Q274,94.6 274,97.6 V112 Z" style="fill:var(--c1)"/>
+<path d="M276,112 V104.1 Q276,101.1 279,101.1 H279 Q282,101.1 282,104.1 V112 Z" style="fill:var(--c1)"/>
+<path d="M284,112 V109.4 Q284,106.8 286.6,106.8 H287.4 Q290,106.8 290,109.4 V112 Z" style="fill:var(--c1)"/>
+<text x="275" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b2</text>
+<path d="M301,112 V140 Q301,143 304,143 H304 Q307,143 307,140 V112 Z" style="fill:var(--c2)"/>
+<path d="M309,112 V112.6 Q309,113.1 309.6,113.1 H314.4 Q315,113.1 315,112.6 V112 Z" style="fill:var(--c2)"/>
+<path d="M317,112 V130.8 Q317,133.8 320,133.8 H320 Q323,133.8 323,130.8 V112 Z" style="fill:var(--c2)"/>
+<path d="M325,112 V75.6 Q325,72.6 328,72.6 H328 Q331,72.6 331,75.6 V112 Z" style="fill:var(--c2)"/>
+<text x="316" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b3</text>
+<path d="M342,112 V103.4 Q342,100.4 345,100.4 H345 Q348,100.4 348,103.4 V112 Z" style="fill:var(--c1)"/>
+<path d="M350,112 V97.4 Q350,94.4 353,94.4 H353 Q356,94.4 356,97.4 V112 Z" style="fill:var(--c1)"/>
+<path d="M358,112 V92.3 Q358,89.3 361,89.3 H361 Q364,89.3 364,92.3 V112 Z" style="fill:var(--c1)"/>
+<path d="M366,112 V106.3 Q366,103.3 369,103.3 H369 Q372,103.3 372,106.3 V112 Z" style="fill:var(--c1)"/>
+<text x="357" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b4</text>
+<path d="M383,112 V122.2 Q383,125.2 386,125.2 H386 Q389,125.2 389,122.2 V112 Z" style="fill:var(--c2)"/>
+<path d="M391,112 V113.3 Q391,114.6 392.3,114.6 H395.7 Q397,114.6 397,113.3 V112 Z" style="fill:var(--c2)"/>
+<path d="M399,112 V113.3 Q399,114.6 400.3,114.6 H403.7 Q405,114.6 405,113.3 V112 Z" style="fill:var(--c2)"/>
+<path d="M407,112 V129.4 Q407,132.4 410,132.4 H410 Q413,132.4 413,129.4 V112 Z" style="fill:var(--c2)"/>
+<text x="398" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b5</text>
+<path d="M424,112 V110.1 Q424,108.2 425.9,108.2 H428.1 Q430,108.2 430,110.1 V112 Z" style="fill:var(--c1)"/>
+<path d="M432,112 V132.7 Q432,135.7 435,135.7 H435 Q438,135.7 438,132.7 V112 Z" style="fill:var(--c1)"/>
+<path d="M440,112 V110.2 Q440,108.5 441.8,108.5 H444.2 Q446,108.5 446,110.2 V112 Z" style="fill:var(--c1)"/>
+<path d="M448,112 V116.9 Q448,119.9 451,119.9 H451 Q454,119.9 454,116.9 V112 Z" style="fill:var(--c1)"/>
+<text x="439" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b6</text>
+<path d="M465,112 V112.1 Q465,112.3 465.1,112.3 H470.9 Q471,112.3 471,112.1 V112 Z" style="fill:var(--c2)"/>
+<path d="M473,112 V53.3 Q473,50.3 476,50.3 H476 Q479,50.3 479,53.3 V112 Z" style="fill:var(--c2)"/>
+<path d="M481,112 V119.9 Q481,122.9 484,122.9 H484 Q487,122.9 487,119.9 V112 Z" style="fill:var(--c2)"/>
+<path d="M489,112 V92.6 Q489,89.6 492,89.6 H492 Q495,89.6 495,92.6 V112 Z" style="fill:var(--c2)"/>
+<text x="480" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b7</text>
+<path d="M506,112 V116 Q506,119 509,119 H509 Q512,119 512,116 V112 Z" style="fill:var(--c1)"/>
+<path d="M514,112 V110.6 Q514,109.1 515.4,109.1 H518.6 Q520,109.1 520,110.6 V112 Z" style="fill:var(--c1)"/>
+<path d="M522,112 V109.4 Q522,106.9 524.6,106.9 H525.4 Q528,106.9 528,109.4 V112 Z" style="fill:var(--c1)"/>
+<path d="M530,112 V111.2 Q530,110.4 530.8,110.4 H535.2 Q536,110.4 536,111.2 V112 Z" style="fill:var(--c1)"/>
+<text x="521" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b8</text>
+<path d="M547,112 V112.3 Q547,112.6 547.3,112.6 H552.7 Q553,112.6 553,112.3 V112 Z" style="fill:var(--c2)"/>
+<path d="M555,112 V109.7 Q555,107.3 557.3,107.3 H558.7 Q561,107.3 561,109.7 V112 Z" style="fill:var(--c2)"/>
+<path d="M563,112 V105.3 Q563,102.3 566,102.3 H566 Q569,102.3 569,105.3 V112 Z" style="fill:var(--c2)"/>
+<path d="M571,112 V93 Q571,90 574,90 H574 Q577,90 577,93 V112 Z" style="fill:var(--c2)"/>
+<text x="562" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b9</text>
+<path d="M588,112 V123.5 Q588,126.5 591,126.5 H591 Q594,126.5 594,123.5 V112 Z" style="fill:var(--c1)"/>
+<path d="M596,112 V109.6 Q596,107.3 598.4,107.3 H599.6 Q602,107.3 602,109.6 V112 Z" style="fill:var(--c1)"/>
+<path d="M604,112 V98.8 Q604,95.8 607,95.8 H607 Q610,95.8 610,98.8 V112 Z" style="fill:var(--c1)"/>
+<path d="M612,112 V105.3 Q612,102.3 615,102.3 H615 Q618,102.3 618,105.3 V112 Z" style="fill:var(--c1)"/>
+<text x="603" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b10</text>
+<path d="M629,112 V90.7 Q629,87.7 632,87.7 H632 Q635,87.7 635,90.7 V112 Z" style="fill:var(--c2)"/>
+<path d="M637,112 V94.8 Q637,91.8 640,91.8 H640 Q643,91.8 643,94.8 V112 Z" style="fill:var(--c2)"/>
+<path d="M645,112 V111.1 Q645,110.2 645.9,110.2 H650.1 Q651,110.2 651,111.1 V112 Z" style="fill:var(--c2)"/>
+<path d="M653,112 V111.3 Q653,110.6 653.7,110.6 H658.3 Q659,110.6 659,111.3 V112 Z" style="fill:var(--c2)"/>
+<text x="644" y="40" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">b11</text>
+<text x="669" y="116" font-size="11" font-family="inherit" style="fill:var(--muted)">0</text>
+<line x1="172" y1="262" x2="665" y2="262" style="stroke:var(--line)" stroke-width="1"/>
+<path d="M183,262 V205.9 Q183,201.9 187,201.9 H199 Q203,201.9 203,205.9 V262 Z" style="fill:var(--c1)"/>
+<path d="M224,262 V243.5 Q224,239.5 228,239.5 H240 Q244,239.5 244,243.5 V262 Z" style="fill:var(--c2)"/>
+<path d="M265,262 V233.4 Q265,229.4 269,229.4 H281 Q285,229.4 285,233.4 V262 Z" style="fill:var(--c1)"/>
+<path d="M306,262 V185.5 Q306,181.5 310,181.5 H322 Q326,181.5 326,185.5 V262 Z" style="fill:var(--c2)"/>
+<path d="M347,262 V218.6 Q347,214.6 351,214.6 H363 Q367,214.6 367,218.6 V262 Z" style="fill:var(--c1)"/>
+<path d="M388,262 V229.8 Q388,225.8 392,225.8 H404 Q408,225.8 408,229.8 V262 Z" style="fill:var(--c2)"/>
+<path d="M429,262 V228.4 Q429,224.4 433,224.4 H445 Q449,224.4 449,228.4 V262 Z" style="fill:var(--c1)"/>
+<path d="M470,262 V168 Q470,164 474,164 H486 Q490,164 490,168 V262 Z" style="fill:var(--c2)"/>
+<path d="M511,262 V252.3 Q511,248.3 515,248.3 H527 Q531,248.3 531,252.3 V262 Z" style="fill:var(--c1)"/>
+<path d="M552,262 V229.9 Q552,225.9 556,225.9 H568 Q572,225.9 572,229.9 V262 Z" style="fill:var(--c2)"/>
+<path d="M593,262 V230.2 Q593,226.2 597,226.2 H609 Q613,226.2 613,230.2 V262 Z" style="fill:var(--c1)"/>
+<path d="M634,262 V219.3 Q634,215.3 638,215.3 H650 Q654,215.3 654,219.3 V262 Z" style="fill:var(--c2)"/>
+<text x="480" y="159" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">3.50</text>
+<text x="521" y="243.3" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">0.49</text>
+<circle cx="193" cy="318" r="16" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+<text x="193" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">42</text>
+<text x="193" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">15.8°</text>
+<circle cx="234" cy="318" r="16" style="fill:var(--panel);stroke:var(--c2);stroke-width:2"/>
+<text x="234" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">48</text>
+<text x="234" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">18.6°</text>
+<circle cx="275" cy="318" r="16" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+<text x="275" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">86</text>
+<text x="275" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">13.7°</text>
+<circle cx="316" cy="318" r="16" style="fill:var(--panel);stroke:var(--c2);stroke-width:2"/>
+<text x="316" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">22</text>
+<text x="316" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">8.3°</text>
+<circle cx="357" cy="318" r="16" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+<text x="357" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">104</text>
+<text x="357" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">19.6°</text>
+<circle cx="398" cy="318" r="16" style="fill:var(--panel);stroke:var(--c2);stroke-width:2"/>
+<text x="398" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">21</text>
+<text x="398" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">13.3°</text>
+<circle cx="439" cy="318" r="16" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+<text x="439" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">48</text>
+<text x="439" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">18.4°</text>
+<circle cx="480" cy="318" r="16" style="fill:var(--panel);stroke:var(--c2);stroke-width:2"/>
+<text x="480" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">71</text>
+<text x="480" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">14.3°</text>
+<circle cx="521" cy="318" r="16" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+<text x="521" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">8</text>
+<text x="521" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">20.0°</text>
+<circle cx="562" cy="318" r="16" style="fill:var(--panel);stroke:var(--c2);stroke-width:2"/>
+<text x="562" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">65</text>
+<text x="562" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10.5°</text>
+<circle cx="603" cy="318" r="16" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+<text x="603" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">8</text>
+<text x="603" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">19.8°</text>
+<circle cx="644" cy="318" r="16" style="fill:var(--panel);stroke:var(--c2);stroke-width:2"/>
+<text x="644" y="322" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">118</text>
+<text x="644" y="350" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16.8°</text>
+<text x="669" y="322" font-size="11" font-family="inherit" style="fill:var(--muted)">index</text>
+<text x="669" y="350" font-size="11" font-family="inherit" style="fill:var(--muted)">snap error</text>
+<text x="188" y="400" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">block</text>
+<text x="268" y="400" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">h</text>
+<text x="348" y="400" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">δ</text>
+<text x="428" y="400" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">ψ</text>
+<text x="518" y="400" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">icosian</text>
+<line x1="158" y1="406" x2="558" y2="406" style="stroke:var(--line)" stroke-width="1"/>
+<text x="188" y="424" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">b0</text>
+<text x="268" y="424" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">−0.025</text>
+<text x="348" y="424" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">20.6°</text>
+<text x="428" y="424" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">92.5°</text>
+<text x="518" y="424" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">42</text>
+<text x="188" y="442" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">b1</text>
+<text x="268" y="442" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">−0.038</text>
+<text x="348" y="442" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">−44.3°</text>
+<text x="428" y="442" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">−58.8°</text>
+<text x="518" y="442" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">48</text>
+<text x="188" y="460" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">b2</text>
+<text x="268" y="460" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+0.400</text>
+<text x="348" y="460" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">45.1°</text>
+<text x="428" y="460" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">48.0°</text>
+<text x="518" y="460" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">86</text>
+<text x="578" y="424" font-size="12" font-family="inherit" style="fill:var(--muted)">h, δ: base point on S²</text>
+<text x="578" y="442" font-size="12" font-family="inherit" style="fill:var(--muted)">ψ: fibre phase</text>
+<text x="578" y="460" font-size="12" font-family="inherit" style="fill:var(--muted)">(chart-dependent)</text>
+<text x="178" y="374" font-size="11" font-family="inherit" style="fill:var(--muted)">b1 and b6 share index 48; b8 and b10 share index 8</text>
+<rect x="740" y="70" width="200" height="300" rx="6" style="fill:var(--panel);stroke:var(--line)"/>
+<text x="754" y="100" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">x_b = r_b · u_b</text>
+<text x="754" y="119" font-size="12" font-family="inherit" style="fill:var(--muted)">exact, invertible, no chart</text>
+<text x="754" y="148" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Single icosian + gain</text>
+<text x="754" y="167" font-size="12" font-family="inherit" fill="currentColor">(6.9 + 1–3) bits / 4 weights</text>
+<text x="754" y="186" font-size="12" font-family="inherit" fill="currentColor">≈ 2–2.5 bits per weight</text>
+<text x="754" y="215" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Measured weight code</text>
+<text x="754" y="234" font-size="12" font-family="inherit" fill="currentColor">2 icosians + 2-bit mantissa</text>
+<text x="754" y="253" font-size="12" font-family="inherit" fill="currentColor">+ 3–4-bit exponent</text>
+<text x="754" y="272" font-size="12" font-family="inherit" fill="currentColor">≈ 19–20 bits per block</text>
+<text x="754" y="291" font-size="12" font-family="inherit" fill="currentColor">≈ 5 bits per weight,</text>
+<text x="754" y="310" font-size="12" font-family="inherit" style="fill:var(--muted)">level with dense (§2.3)</text>
+</svg>
+  <figcaption><b>Figure H 02.</b> The gain–shape data structure on a concrete Gaussian 48-d vector: 12 blocks in ℍ, each stored as a gain r_b (0.49–3.50 here) and a unit quaternion snapped to the nearest of the 120 icosians (snap error 8.3–20.0°). The Hopf coordinates of u_b are a way to look at the shape, not the code [L-GEOMETRY-21; L-GEOMETRY-19]. Data: stage4/data/hopf-data-structure-fig2-gainshape-example.csv (gains re-derived from x).</figcaption>
+</figure>

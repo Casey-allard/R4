@@ -1,0 +1,30 @@
+ledger_id,label,start,end,approx_dates,family,end_marker,note
+L-MODELS-01,Golden harmonics / psi predictors,2023-11-01,2026-03-01,yes,vocabulary only,refuted,no LM; stub bar (axis break before 2026-03)
+L-MODELS-02,Hopf-sector MoE gate (INC-0171),2026-03-01,2026-03-31,yes,fixed geometry in float LM,refuted,permuted control = Hopf
+L-MODELS-03,prime-router zeta-prime + trigram,2026-04-01,2026-06-09,yes,geometry around n-grams or a transformer,superseded,Rust port 9 Jun
+L-MODELS-04,wasm-chat studio (around Qwen-0.5B),2026-05-15,2026-07-15,yes,geometry around n-grams or a transformer,superseded,benchmarks hard-coded
+L-MODELS-05,TLA T1 lookup tables,2026-06-10,2026-08-26,yes,teacher-compiled tables,parked,frozen comparator
+L-MODELS-06,R4G1 graph compiler,2026-07-01,2026-08-26,yes,teacher-compiled tables,parked,
+L-MODELS-07,#1014/#1017 R4-block transformer,2026-08-01,2026-09-03,yes,float transformer reference,parked,reused 24 Sep as D8 reference
+L-MODELS-08,T9 native model v0,2026-09-03,2026-10-10,no,"native, counts + H4 selectors",refuted,437/512 dev to 0/128 fresh
+L-MODELS-09,T11 coordinate-search core,2026-09-12,2026-09-14,no,"native, counts + H4 selectors",refuted,~15 FAILs
+L-MODELS-10,"D8 ladder (Candle, STE, int export)",2026-09-24,2026-09-29,no,native float-trained,superseded,QAT export +0.0106 nats
+L-MODELS-11,Geometric stack + icosian QAT,2026-09-26,2026-10-13,yes,native float-trained,refuted,banned by D25/D32
+L-MODELS-12,D11 integer serving engine,2026-09-28,2026-12-12,yes,engine,live,"engine, not a model"
+L-MODELS-13,M1 discrete 19-table model,2026-10-13,2026-10-30,yes,native integer-trained,live,closed 26-30 Oct; still served
+L-MODELS-14,FBS trunk / one model end to end,2026-10-27,2026-11-18,no,native float-trained,refuted,0/256 complete replies
+L-MODELS-15,lexlean GLM01-08 / lut-stack/8,2026-11-03,2026-11-16,no,reply lookup or canned text,superseded,demoted under Qwen3 lanes
+L-MODELS-16,GLLM v9-v11,2026-11-10,2026-11-16,yes,native float-trained,superseded,98% on templates only
+L-MODELS-17,V12 SmolLM2 / V13 Qwen3 recompiles,2026-11-16,2026-12-12,yes,quantised external transformer,live,D90 exemption
+L-MODELS-18,"V14/V15 ""Qwen3"" engines",2026-11-20,2026-11-21,no,reply lookup or canned text,refuted,8 literal passages
+L-MODELS-19,Hologram proved integer runtime,2026-11-25,2026-12-12,yes,quantised external transformer,live,"runtime, not a model"
+L-MODELS-20,Matched geometric stack vs transformer,2026-11-22,2026-11-28,no,native float-trained,parked,0.292 bits behind
+L-MODELS-21,44 M dense ternary core,2026-11-24,2026-11-30,yes,native integer-trained,superseded,bits rise with steps
+L-MODELS-22,Butterfly V4 (UORBFY01-04),2026-11-24,2026-12-06,yes,native integer-trained,parked,training stop order 6 Dec
+L-MODELS-23,Count-model bar (KN),2026-11-01,2026-12-12,yes,count baseline,live,the yardstick
+L-MODELS-24,D97 MatMul-free LM,2026-12-07,2026-12-08,no,"native float-trained, integer-served",superseded,8 Dec pivot
+L-MODELS-25,Hopf-MoE 403 M,2026-12-05,2026-12-08,yes,native float-trained,refuted,stopped 8 Dec; never trained
+L-MODELS-26,Qwen3.6-35B ternary conversion,2026-12-08,2026-12-08,no,quantised external transformer,refuted,G0 0.517 vs 0.05
+L-MODELS-27,Gemma-4 E4B ternary QAT,2026-12-08,2026-12-11,no,quantised external transformer,superseded,owner charter switch
+L-MODELS-28,Casey-allard/R4 UORL v2-v8,2026-12-11,2026-12-12,no,native integer-trained,live,Gate 2E running
+L-MODELS-29,"Side lines (wrapper, GCM-L, Q31)",2026-09-26,2026-11-22,yes,geometry around n-grams or a transformer,refuted,killed / never run / parked

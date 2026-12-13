@@ -1,0 +1,36 @@
+category,era,primary_count,secondary_count,fids_primary
+P,E1 origin-May 2026,2,1,F04 F06
+P,E2 Jul-Sep 2026,1,1,F14
+P,E3 Oct-mid-Nov 2026,7,4,F16 F20 F26 F27 F31 F32 F34
+P,E4 Nov 2026,2,0,F38 F46
+P,E5 Dec 2026 + cross-cutting,5,2,F50 F51 F62 F63 F64
+I,E1 origin-May 2026,2,0,F01 F02
+I,E2 Jul-Sep 2026,3,1,F08 F09 F12
+I,E3 Oct-mid-Nov 2026,5,3,F17 F23 F24 F30 F33
+I,E4 Nov 2026,3,1,F40 F42 F48
+I,E5 Dec 2026 + cross-cutting,3,1,F58 F59 F60
+F,E1 origin-May 2026,3,0,F03 F05 F07
+F,E2 Jul-Sep 2026,1,1,F13
+F,E3 Oct-mid-Nov 2026,1,0,F19
+F,E4 Nov 2026,3,1,F35 F44 F45
+F,E5 Dec 2026 + cross-cutting,2,0,F52 F53
+R,E1 origin-May 2026,0,0,
+R,E2 Jul-Sep 2026,0,0,
+R,E3 Oct-mid-Nov 2026,3,1,F18 F21 F25
+R,E4 Nov 2026,1,1,F43
+R,E5 Dec 2026 + cross-cutting,2,1,F54 F61
+D,E1 origin-May 2026,0,0,
+D,E2 Jul-Sep 2026,0,0,
+D,E3 Oct-mid-Nov 2026,1,1,F15
+D,E4 Nov 2026,4,1,F37 F39 F47 F49
+D,E5 Dec 2026 + cross-cutting,1,1,F56
+T,E1 origin-May 2026,0,0,
+T,E2 Jul-Sep 2026,2,0,F10 F11
+T,E3 Oct-mid-Nov 2026,3,0,F22 F28 F29
+T,E4 Nov 2026,0,1,
+T,E5 Dec 2026 + cross-cutting,1,0,F57
+S,E1 origin-May 2026,0,0,
+S,E2 Jul-Sep 2026,0,0,
+S,E3 Oct-mid-Nov 2026,0,1,
+S,E4 Nov 2026,2,1,F36 F41
+S,E5 Dec 2026 + cross-cutting,1,1,F55

@@ -1,0 +1,10 @@
+shell,angle_deg,count,inner_product_exact,inner_product_value,role
+0,0,1,1,1.000000,LUT entry c(class)
+1,36,12,φ/2,0.809017,LUT entry c(class)
+2,60,20,1/2,0.500000,LUT entry c(class)
+3,72,12,1/(2φ),0.309017,LUT entry c(class)
+4,90,30,0,0.000000,LUT entry c(class)
+5,108,12,−1/(2φ),-0.309017,LUT entry c(class)
+6,120,20,−1/2,-0.500000,LUT entry c(class)
+7,144,12,−φ/2,-0.809017,LUT entry c(class)
+8,180,1,−1,-1.000000,LUT entry c(class)

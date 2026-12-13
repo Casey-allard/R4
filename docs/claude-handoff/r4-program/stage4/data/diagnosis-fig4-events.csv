@@ -1,0 +1,9 @@
+date,label,kind,source
+2026-10-10,softmax-free reads cost +0.040 to +0.259 BPB (measured),measurement,L-READ-09
+2026-10-11,geometry audit: geometric ops 0.05% of arithmetic,measurement,#2186
+2026-10-12,D23 softmax ban (starling deactivated),rule,archive DECISIONS:1143-1165
+2026-10-18,D37 reverses D32 after 5 days,rule,archive DECISIONS:1742-1760
+2026-09-28,energy: integer path 4.31x worse than float,measurement,energy-qualification-20260928.md
+2026-10-28,D80/D81: 270 -> 3042 (kernels) -> 4829 tok/s (mul/div),rule,docs/model/pipeline-map.md:400
+2026-11-27,C4 comparator exposes 8-rival kernel cap (-1.065 bits at 64 rivals),measurement,BLOCKERS-2026-11-27.md:311-328
+2026-12-07,D97 float training (returns to 19 Sep position),rule,DECISIONS D97

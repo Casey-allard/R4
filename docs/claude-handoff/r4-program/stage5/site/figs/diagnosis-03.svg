@@ -1,0 +1,91 @@
+<figure id="fig-diagnosis-03">
+  <svg viewBox="0 0 960 484" role="img" aria-label="Development-panel scores collapsed on sealed blind panels; no checkpoint met the bar of 52 of 128">
+    <text x="8" y="52" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Headline vs bar</text>
+    <line x1="190" y1="48" x2="900" y2="48" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="190" y1="45" x2="190" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="367.5" y1="45" x2="367.5" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="545" y1="45" x2="545" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="722.5" y1="45" x2="722.5" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="900" y1="45" x2="900" y2="51" stroke-width="1" style="stroke:currentColor"/>
+    <polygon points="900,47 894,37 906,37" style="fill:var(--muted)"/>
+    <text x="900" y="33" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">milestones.json 512/512 = 100%</text>
+    <polygon points="478.44,47 472.44,37 484.44,37" style="fill:currentColor"/>
+    <text x="478.44" y="33" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">bar 52/128 = 40.6%</text>
+    <polygon points="472.89,47 466.89,37 478.89,37" style="fill:var(--accent)"/>
+    <text x="472.89" y="63" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">best blind 51/128 = 39.8%</text>
+    <text x="8" y="116" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">T9 model v0</text>
+    <line x1="190" y1="112" x2="900" y2="112" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="190" y1="109" x2="190" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="367.5" y1="109" x2="367.5" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="545" y1="109" x2="545" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="722.5" y1="109" x2="722.5" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <line x1="900" y1="109" x2="900" y2="115" stroke-width="1" style="stroke:currentColor"/>
+    <polygon points="796,111 790,101 802,101" style="fill:var(--muted)"/>
+    <text x="796" y="97" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">dev panel 437/512 = 85%</text>
+    <polygon points="190,111 184,101 196,101" style="fill:var(--accent)"/>
+    <text x="190" y="127" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">fresh 0/128 = 0%</text>
+    <text x="190" y="166" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Complete told-fact pairs out of 128</text>
+    <line x1="190" y1="180" x2="190" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="190" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">0</text>
+    <line x1="278.75" y1="180" x2="278.75" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="278.75" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">16</text>
+    <line x1="367.5" y1="180" x2="367.5" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="367.5" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">32</text>
+    <line x1="456.25" y1="180" x2="456.25" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="456.25" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">48</text>
+    <line x1="545" y1="180" x2="545" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="545" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">64</text>
+    <line x1="633.75" y1="180" x2="633.75" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="633.75" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">80</text>
+    <line x1="722.5" y1="180" x2="722.5" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="722.5" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">96</text>
+    <line x1="811.25" y1="180" x2="811.25" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="811.25" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">112</text>
+    <line x1="900" y1="180" x2="900" y2="416" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="900" y="434" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">128</text>
+    <line x1="478.44" y1="176" x2="478.44" y2="420" stroke-width="1.5" style="stroke:currentColor" stroke-dasharray="5 4"/>
+    <text x="484.44" y="452" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">registered M2 bar (blind) = 52</text>
+    <text x="8" y="207" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-468</text>
+    <text x="8" y="223" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s5000</text>
+    <rect x="341.31" y="205" width="8" height="8" style="fill:var(--muted)"/>
+    <line x1="472.89" y1="209" x2="772.42" y2="209" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <circle cx="772.42" cy="209" r="6" style="fill:var(--panel);stroke:var(--c2);stroke-width:2.5"/>
+    <text x="772.42" y="198" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">105</text>
+    <circle cx="472.89" cy="209" r="6" style="fill:var(--accent)"/>
+    <text x="472.89" y="229" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">51</text>
+    <text x="760.42" y="199" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">development panel (read, tuned on)</text>
+    <text x="462.89" y="213" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">sealed blind</text>
+    <text x="345.31" y="198" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">roles reversed</text>
+    <text x="8" y="253" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-471</text>
+    <text x="8" y="269" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s5000</text>
+    <rect x="729.59" y="251" width="8" height="8" style="fill:var(--muted)"/>
+    <line x1="273.2" y1="255" x2="522.81" y2="255" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <circle cx="522.81" cy="255" r="6" style="fill:var(--panel);stroke:var(--c2);stroke-width:2.5"/>
+    <text x="522.81" y="244" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">60</text>
+    <circle cx="273.2" cy="255" r="6" style="fill:var(--accent)"/>
+    <text x="273.2" y="275" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">15</text>
+    <text x="8" y="299" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-474</text>
+    <text x="8" y="315" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s2000</text>
+    <rect x="663.03" y="297" width="8" height="8" style="fill:var(--muted)"/>
+    <line x1="312.03" y1="301" x2="500.62" y2="301" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <circle cx="500.62" cy="301" r="6" style="fill:var(--panel);stroke:var(--c2);stroke-width:2.5"/>
+    <text x="500.62" y="290" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">56</text>
+    <circle cx="312.03" cy="301" r="6" style="fill:var(--accent)"/>
+    <text x="312.03" y="321" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">22</text>
+    <text x="8" y="345" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-477</text>
+    <text x="8" y="361" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s5000</text>
+    <rect x="707.41" y="343" width="8" height="8" style="fill:var(--muted)"/>
+    <line x1="228.83" y1="347" x2="589.38" y2="347" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <circle cx="589.38" cy="347" r="6" style="fill:var(--panel);stroke:var(--c2);stroke-width:2.5"/>
+    <text x="589.38" y="336" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">72</text>
+    <circle cx="228.83" cy="347" r="6" style="fill:var(--accent)"/>
+    <text x="228.83" y="367" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">7</text>
+    <text x="8" y="391" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claude-483</text>
+    <text x="8" y="407" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">checkpoint s100</text>
+    <rect x="529.91" y="389" width="8" height="8" style="fill:var(--muted)"/>
+    <circle cx="306.48" cy="393" r="6" style="fill:var(--accent)"/>
+    <text x="306.48" y="413" font-size="12" font-family="inherit" text-anchor="middle" font-weight="700" style="fill:var(--accent)">21</text>
+    <text x="190" y="472" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">nokv, no_memory and ablated arms: 0 in every blind read. claude-483 has no development score.</text>
+  </svg>
+  <figcaption><b>Figure D 03.</b> The same M2 checkpoints scored on a development panel that had been read and tuned against (hollow) and on a newly drawn sealed panel scored by a blind agent (filled): every model collapsed (105 → 51, 60 → 15, 56 → 22, 72 → 7) and none met the registered bar of 52, while the recorded headline stood at 512/512. Grey squares: replies produced with roles reversed. Measured panel counts (L-PROCESS-10; POSTMORTEM-M2; diagnosis-fig3-*.csv).</figcaption>
+</figure>

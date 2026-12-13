@@ -1,0 +1,8 @@
+scheme,construction,label_length_bytes,cryptographic,minted_by,source
+BLAKE3 kappa,blake3(canon_F(x)) printed blake3:<64 hex>,71,yes,uor-addr >=0.4 (all realizations); uor-addr 0.2.0 address_blake3 (uor-r4 R4G1/TLA graphs); LexLean; prism-code; Foundry; Containers; Hologram/holohub; lexlean-r4 HoloKappaStore,L-ECOSYSTEM-05; L-ECOSYSTEM-06
+SHA-256 (plain bytes),sha256(bytes),71,yes,UORLUT01 whole-file check; lexlean-r4 holo_kappa_store.rs:14; uor-r4 V13 Stitch piece checks,L-ECOSYSTEM-06; uor-v13-worker.mjs:707-757
+SHA-256 (domain-separated),"sha256(""spiralcore.object.bytes.v1\0"" || len || bytes)",71,yes,SpiralCore object-v1,L-ECOSYSTEM-25
+SHA-256 (canonical-JSON manifest),sha256(JCS(NFC(manifest))),71,yes,uor-addr 0.2.0 address(); uor-matmul uor-addr-1 manifests; stitch Prism id; tinylabs mvm WorkloadAddress; .holo per ADR-017,L-ECOSYSTEM-06
+BLAKE2b-96,scale || BLAKE2b-96 || payload node ids,n/a (12-byte id),yes (96-bit),UOROBJ01 object store,L-ECOSYSTEM-06; C6
+FNV-1a,64-bit FNV-1a of compile unit,n/a,no,uor-foundation Grounded.unit_address (memoisation),L-ECOSYSTEM-06
+FNV/Murmur 64-bit dual hash,"""kappa:"" + canonicalHex64(seed, parts)",22,no,Casey-allard/R4 telemetry.ts kappaDigest and uor:// fact labels,L-ECOSYSTEM-06; C20; L-ROUTING-28

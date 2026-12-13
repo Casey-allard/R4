@@ -1,0 +1,26 @@
+date,lane,kind,event,source
+2026-02-16,UOR-Foundation,release,uor-framework first commit (Flom),L-ECOSYSTEM §3.2
+2026-05-12,UOR-Foundation,release,uor-addr first commit,L-ECOSYSTEM-05
+2026-05-22,UOR-Foundation,release,uor-addr GGUF/ONNX realizations,L-ECOSYSTEM-07
+2026-05-23,Casey/R4,adopt,prime-router PR #1 from afflom (UOR attestation; multihash; JCS); uor-framework relicensed to MIT at 51c0138,L-ECOSYSTEM §3.2
+2026-06-10,Casey/R4,adopt,uor-r4 created: integrate official uor-addr; rebase under UOR framework and Prism standards,L-ECOSYSTEM §3.2
+2026-07-24,UOR-Foundation,release,uor-matmul initial,L-ECOSYSTEM-09
+2026-08-12,Casey/R4,adopt,uor-matmul declared R4's exact-matmul owner (#621/#622),L-ECOSYSTEM-09
+2026-08-12,Casey/R4,negative,tropical route composition NEGATIVE (#626),L-ECOSYSTEM-11
+2026-08-15,UOR-Foundation,release,LexLean starts,L-ECOSYSTEM-14
+2026-09-10,UOR-Foundation,release,Foundry starts,L-ECOSYSTEM-16
+2026-10-13,Casey/R4,decision,D27 Rust first; uor-foundation ecosystem as the shared floor,L-ECOSYSTEM-01
+2026-10-19,Casey/R4,drop,D29 removes uor-matmul from the workspace,L-ECOSYSTEM-09; C5
+2026-10-21,Casey/R4,adopt,lexlean-r4 starts (LexLean port of M1),L-ECOSYSTEM-14
+2026-10-26,afflom/R4-Labs,release,SpiralCore exported from uor-r4,L-ECOSYSTEM-25
+2026-11-03,Casey/R4,drop,lexlean-r4 conformance stops running the Lean kernel,L-ECOSYSTEM-14
+2026-11-14,UOR-Foundation,release,Foundry FA-87 Prism R4 route policy,L-ECOSYSTEM-16
+2026-11-17,UOR-Foundation,release,uor-addr 0.3.0 (safetensors) and 0.4.0 (BLAKE3 canonical); uor-r4 stays on 0.2.0,L-ECOSYSTEM-07; C7
+2026-11-22,Casey/R4,adopt,D90 Linux 6.18.7 via stitch v86; 5-repo integration A1-A5 (22-25 Nov),L-ECOSYSTEM-22
+2026-11-25,Casey/R4,drop,vTensor quarantined in uor-r4,L-ECOSYSTEM-20
+2026-12-01,UOR-Foundation,release,Foundry FA-96/97 MCP grants (after uor-r4's vendor point ea917b8),L-ECOSYSTEM-16
+2026-12-05,Casey/R4,adopt,uor-r4 adopts uor/template-contract/2,L-ECOSYSTEM-30
+2026-12-07,Casey/R4,decision,D97 float/GEMM allowed in training-only code (reopens a role for exact GEMM),L-ECOSYSTEM-09
+2026-12-08,Casey/R4,adopt,Casey-allard/R4 created; later copies stitch v86 binaries (8 and 12 Dec),L-ECOSYSTEM-22
+2026-12-11,Hologram,adopt,Hologram wraps lexlean-r4 HoloV13 runtime as r4-engine,L-ECOSYSTEM-26
+2026-12-12,Hologram,drop,Hologram supersedes it with its own LexLean engine,L-ECOSYSTEM-26

@@ -1,0 +1,7 @@
+# Update repo docs from the 14 Nov mechanism audit (session_014aP9Y8rex9PWGcdBAxDK51)
+- Date 2026-11-14. Unit claude-375, PR #3969 merged `9d5aef91d` (docs only). Coverage: newest page (final report).
+- Mechanism board `docs/mechanisms/README.md` new dated section: current recipe = claude-358's `p` recipe mapped to board rows; Flock ACTIVE but in no current FBS recipe (still on discrete M1 path `FrozenZeroV1`); new results with no board row: E8 address memory (claude-346, 366), pair experts (367/368), pair rows (370 adds; 373/374 do not); code off the trained and served path: twelve `uor-r4-core` modules referenced by neither trainer nor integer server, incl. `helm_d_r4_attention.rs` "which is a softmax oracle", and the inactive part of `geometric_stack_native.rs`.
+- Pipeline map: bound artifact `lut-stack/10` (`/11` research-only); opt-in pair-expert override in `uor-chat` replaces a reply; training carries no state across windows; export refuses pair rows. README: model beat T2 on human text on 6 Nov (claude-301).
+- Proposed (not acted on) cards: Ternary/XOR READY (Hamming read trained and served in `p`); Exact memory PARKED but its turn-memory form is trained and served; new board rows; D11/SpiralCore rows still name `/5`.
+- Failure: reviewer stopped at 150k context with partial coverage; two more slips found by the author.
+- Inferred significance: the audit documented that much of the "geometric" library (12 core modules) was not on the trained/served path at all, and that the served model's facts came from replacement tables.

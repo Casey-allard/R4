@@ -1,0 +1,52 @@
+<figure id="fig-process-05">
+  <svg viewBox="0 0 900 340" role="img" aria-label="Told-fact recall fell from development-panel scores of 56 to 105 to sealed blind scores of 7 to 51 out of 128, all below the bar of 52">
+    <circle cx="186" cy="22" r="6" style="fill:var(--muted)"/>
+    <text x="198" y="26" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">development panel (read before tuning)</text>
+    <circle cx="480" cy="22" r="6" style="fill:var(--accent)"/>
+    <text x="492" y="26" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">sealed blind panel</text>
+    <line x1="180" y1="62" x2="180" y2="290" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="180" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <line x1="247.5" y1="62" x2="247.5" y2="290" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="247.5" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16</text>
+    <line x1="315" y1="62" x2="315" y2="290" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="315" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32</text>
+    <line x1="382.5" y1="62" x2="382.5" y2="290" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="382.5" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">48</text>
+    <line x1="450" y1="62" x2="450" y2="290" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="450" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">64</text>
+    <line x1="517.5" y1="62" x2="517.5" y2="290" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="517.5" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">80</text>
+    <line x1="585" y1="62" x2="585" y2="290" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="585" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">96</text>
+    <line x1="652.5" y1="62" x2="652.5" y2="290" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="652.5" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">112</text>
+    <line x1="720" y1="62" x2="720" y2="290" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="720" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">128</text>
+    <text x="450" y="320" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">complete pairs out of 128</text>
+    <line x1="399.38" y1="60" x2="399.38" y2="292" stroke-width="1.5" style="stroke:var(--c1);stroke-dasharray:5 4"/>
+    <text x="399.38" y="54" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">bar 52</text>
+    <text x="760" y="54" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">role-swapped</text>
+    <text x="172" y="84" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">claude-468 s5000</text>
+    <g><title>claude-468 s5000: dev 105, blind 51 (claude-469); role-swapped 28; nokv 0, no-memory 0, ablated 0</title><line x1="395.16" y1="80" x2="622.97" y2="80" stroke-width="2" style="stroke:var(--muted)"/><circle cx="622.97" cy="80" r="6" style="fill:var(--muted)"/><text x="632.97" y="84" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">105</text><circle cx="395.16" cy="80" r="6" style="fill:var(--accent)"/><text x="385.16" y="84" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">51</text></g>
+    <rect x="760" y="74" width="28" height="12" rx="2" style="fill:var(--c3)"/>
+    <text x="792" y="84" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">28</text>
+    <text x="172" y="134" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">claude-471 s5000</text>
+    <g><title>claude-471 s5000: dev 60, blind 15 (claude-473); role-swapped 98; nokv 0, no-memory 0, ablated 0</title><line x1="243.28" y1="130" x2="433.12" y2="130" stroke-width="2" style="stroke:var(--muted)"/><circle cx="433.12" cy="130" r="6" style="fill:var(--muted)"/><text x="443.12" y="134" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">60</text><circle cx="243.28" cy="130" r="6" style="fill:var(--accent)"/><text x="233.28" y="134" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">15</text></g>
+    <rect x="760" y="124" width="98" height="12" rx="2" style="fill:var(--c3)"/>
+    <text x="862" y="134" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">98</text>
+    <text x="172" y="184" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">claude-474 s2000</text>
+    <g><title>claude-474 s2000: dev 56, blind 22 (claude-476); role-swapped 86; nokv 0, no-memory 0, ablated 0</title><line x1="272.81" y1="180" x2="416.25" y2="180" stroke-width="2" style="stroke:var(--muted)"/><circle cx="416.25" cy="180" r="6" style="fill:var(--muted)"/><text x="426.25" y="184" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">56</text><circle cx="272.81" cy="180" r="6" style="fill:var(--accent)"/><text x="262.81" y="184" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">22</text></g>
+    <rect x="760" y="174" width="86" height="12" rx="2" style="fill:var(--c3)"/>
+    <text x="850" y="184" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">86</text>
+    <text x="172" y="234" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">claude-477 s5000</text>
+    <g><title>claude-477 s5000: dev 72, blind 7 (claude-478); role-swapped 94; nokv 0, no-memory 0, ablated 0</title><line x1="209.53" y1="230" x2="483.75" y2="230" stroke-width="2" style="stroke:var(--muted)"/><circle cx="483.75" cy="230" r="6" style="fill:var(--muted)"/><text x="493.75" y="234" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">72</text><circle cx="209.53" cy="230" r="6" style="fill:var(--accent)"/><text x="199.53" y="234" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">7</text></g>
+    <rect x="760" y="224" width="94" height="12" rx="2" style="fill:var(--c3)"/>
+    <text x="858" y="234" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">94</text>
+    <text x="172" y="284" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">claude-483 s100</text>
+    <g><title>claude-483 s100: dev n/a, blind 21 (claude-484); role-swapped 62; nokv 0, no-memory 0, ablated 0</title><text x="278.59" y="284" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">dev n/a</text><circle cx="268.59" cy="280" r="6" style="fill:var(--accent)"/><text x="258.59" y="284" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">21</text></g>
+    <rect x="760" y="274" width="62" height="12" rx="2" style="fill:var(--c3)"/>
+    <text x="826" y="284" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">62</text>
+    <text x="20" y="337" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">nokv, no-memory and ablated arms scored 0 in every blind read</text>
+  </svg>
+  <figcaption><b>Figure P 05.</b> Told-fact recall (M2) on the development panel and on newly drawn sealed blind panels, 1–4 Dec 2026. Every model fell below the bar of 52 once the panel was one nobody had read; meanwhile <code>milestones.json</code> recorded M2 as 512/512. Measured; REPORTs claude-469, -473, -476, -478, -484 [L-PROCESS-10].</figcaption>
+</figure>

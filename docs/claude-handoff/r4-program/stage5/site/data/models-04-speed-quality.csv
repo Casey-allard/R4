@@ -1,0 +1,11 @@
+panel,point,ledger_id,tok_s_1t,tok_s_low,tok_s_high,hardware,quality,quality_unit,quality_is_bound,dataset,evidence,source
+a,R4 v14 1.5m,L-MODELS-28,3984,3984,3984,Apple M1 1T,2.104,bits/byte,no,slice256m,VERIFIED-LOG,"R-171, R-176"
+a,R4 v15 6m,L-MODELS-28,1888,1888,1888,Apple M1 1T,2.173,bits/byte,no,full2b,DOC-CLAIM (BPB) / VERIFIED-LOG (tok/s),"stage1 r4 4a, MECH-r4-15"
+a,R4 v17 1.5m,L-MODELS-28,2248,2248,2248,Ryzen 9950X 1T,1.995,bits/byte,no,full2b,VERIFIED-LOG,"stage1 r4 4a, MECH-r4-15 (M1 2,782)"
+a,R4 v18.1 1.5m,L-MODELS-28,10550,10400,10700,Ryzen 9950X 1T,2.16,bits/byte,no,clean_direct,VERIFIED-LOG,"R-172, R-175"
+a,Butterfly V4,L-MODELS-22,1498,1498,1498,Ryzen 9950X 1 core,2.0,bits/byte,lower bound (>2.00),D87,VERIFIED-LOG,"R-144, R-145 (M1 1 core 2,322)"
+b,TLA T1,L-MODELS-05,77342,77342,77342,CPU 1T,31.7,% teacher agreement,no,teacher text,VERIFIED-LOG,"R-020, R-022"
+b,M1 19-table,L-MODELS-13,11026,10573,11026,Apple M1 1T,49.0,% DEV top-1,no,dialogue panel,VERIFIED-LOG,"R-098, R-099"
+b,R4 v18.1 1.5m,L-MODELS-28,10550,10400,10700,Ryzen 9950X 1T,42.35,% top-1,no,clean_direct,VERIFIED-LOG,"R-173, R-175"
+b,R4 v14 1.5m,L-MODELS-28,3984,3984,3984,Apple M1 1T,36.68,% top-1,no,slice256m,VERIFIED-LOG,"R-171, R-176"
+b,D97 MatMul-free,L-MODELS-24,1094,1014,1094,Ryzen 9950X 1T,61.27,% next-token,no,TinyStories,VERIFIED-LOG,"R-156, R-158"

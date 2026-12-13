@@ -1,0 +1,151 @@
+<figure id="fig-origins-03">
+  <svg viewBox="0 0 960 540" role="img" aria-label="Idea genealogy from spherical harmonics in 2023 to the R4 native line in 2026; Hopf, SH memory and integer serving survive, while zeta, ψ and prime transport were dropped." font-family="inherit">
+    <defs><marker id="origins-03-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" style="fill:currentColor"/></marker><marker id="origins-03-arrowa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 Z" style="fill:var(--accent)"/></marker></defs>
+    <text x="70" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">2023</text>
+    <text x="200" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">2024–25</text>
+    <text x="330" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Feb 2026</text>
+    <text x="460" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Mar 2026</text>
+    <text x="590" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Apr–May 2026</text>
+    <text x="720" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Jun–Sep 2026</text>
+    <text x="870" y="30" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Dec 2026</text>
+    <path d="M70,130 L70,188" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M131,200 L141,165" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M200,190 L200,248" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M150,190 C118,250 118,330 150,368" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M260,270 L269,270" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M278,250 L278,172" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M390,258 C399,232 396,195 406,172" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M390,150 L399,150" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M505,170 L505,228" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M460,292 L460,328" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M260,395 L528,395" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M520,360 L531,383" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M640,370 L640,282" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M640,100 L640,238" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M650,472 C656,440 655,380 664,352" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M650,270 C662,280 652,322 659,330" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M720,370 L720,408" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M780,430 C806,400 806,250 782,224" style="fill:none;stroke:currentColor;stroke-width:1.2" marker-end="url(#origins-03-arrow)"/>
+    <path d="M780,226 C795,226 795,247 808,247" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-03-arrowa)"/>
+    <path d="M520,236 C560,196 640,186 720,188 S800,212 808,236" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-03-arrowa)"/>
+    <path d="M70,70 C250,8 900,8 905,228" style="fill:none;stroke:var(--accent);stroke-width:1.6" marker-end="url(#origins-03-arrowa)"/>
+    <rect x="-11.9" y="141" width="77.9" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="64" y="152" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">gives the</text>
+    <text x="64" y="165" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">picture for</text>
+    <rect x="68.8" y="161" width="64.5" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="101" y="172" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">lends its</text>
+    <text x="101" y="185" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">lens to</text>
+    <rect x="140.9" y="213" width="118.2" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="200" y="224" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">is judged against</text>
+    <rect x="32.3" y="289" width="91.4" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="78" y="300" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">is counted by</text>
+    <rect x="185.7" y="313" width="158.6" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="265" y="324" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">is tested rigorously in</text>
+    <rect x="282" y="201" width="77.9" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="284" y="212" font-size="12" font-family="inherit" fill="currentColor">embeds n in</text>
+    <rect x="275.5" y="227" width="125" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="338" y="238" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">null pushes toward</text>
+    <rect x="319.1" y="111" width="151.8" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="395" y="122" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">names the 4-D space of</text>
+    <rect x="414.3" y="195" width="91.4" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="460" y="206" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">picks a</text>
+    <text x="460" y="219" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">coordinate in</text>
+    <rect x="357.9" y="303" width="98.1" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="454" y="314" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">is measured in</text>
+    <rect x="369.5" y="388" width="51" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="395" y="399" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">becomes</text>
+    <rect x="527.5" y="341" width="125" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="590" y="352" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">null hands over to</text>
+    <rect x="546.6" y="307" width="91.4" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="636" y="318" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">survives as</text>
+    <text x="636" y="331" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">identities in</text>
+    <rect x="611.1" y="129" width="57.8" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="640" y="140" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">reframes</text>
+    <rect x="612.4" y="433" width="37.6" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="648" y="444" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">hosts</text>
+    <rect x="670.3" y="279" width="91.4" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="716" y="290" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">is rebased as</text>
+    <rect x="724" y="382" width="44.3" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="726" y="393" font-size="12" font-family="inherit" fill="currentColor">adopts</text>
+    <rect x="776.5" y="327" width="51" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="802" y="338" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">defines</text>
+    <rect x="807" y="193" width="77.9" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="846" y="204" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">serves as</text>
+    <text x="846" y="217" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">.uor-lut in</text>
+    <rect x="647.4" y="159" width="145.1" height="28" rx="2" style="fill:var(--panel)"/>
+    <text x="720" y="170" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">returns as S³ rotor +</text>
+    <text x="720" y="183" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf projection in</text>
+    <rect x="685.4" y="43" width="239.2" height="15" rx="2" style="fill:var(--panel)"/>
+    <text x="805" y="54" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">returns as L = 4 SH memory (12 Dec)</text>
+    <rect x="10" y="70" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="70" y="87.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">spherical</text>
+    <text x="70" y="100.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">harmonics</text>
+    <text x="70" y="124" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">27 Dec 2023</text>
+    <rect x="10" y="190" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="70" y="214" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Golden Harmonics</text>
+    <text x="70" y="244" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">4 Jan 2024</text>
+    <rect x="140" y="130" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="200" y="154" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">primes as angles</text>
+    <text x="200" y="184" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">13 Jan 2024</text>
+    <rect x="140" y="250" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="200" y="267.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">zeta zeros</text>
+    <text x="200" y="280.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">as referee</text>
+    <text x="200" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10 Jul 2024</text>
+    <rect x="140" y="370" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="200" y="394" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">6k±1 sieve</text>
+    <text x="200" y="424" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">28 Aug 2024</text>
+    <rect x="270" y="130" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="330" y="154" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">R4 = ℝ⁴ ≅ ℂ²</text>
+    <text x="330" y="184" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">16 Feb 2026</text>
+    <rect x="270" y="250" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="330" y="267.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">ψ phase</text>
+    <text x="330" y="280.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">programme</text>
+    <text x="330" y="304" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">22 Feb 2026</text>
+    <rect x="400" y="130" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="460" y="147.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">geometric</text>
+    <text x="460" y="160.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">router idea</text>
+    <text x="460" y="184" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">3 Mar 2026</text>
+    <rect x="400" y="230" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="460" y="247.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf base</text>
+    <text x="460" y="260.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">+ fibre α</text>
+    <text x="460" y="284" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10 Mar 2026</text>
+    <rect x="400" y="330" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="460" y="347.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">AMR: K^0.572;</text>
+    <text x="460" y="360.5" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">Hopf = permuted</text>
+    <text x="460" y="384" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">26 Mar 2026</text>
+    <rect x="530" y="60" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="590" y="77.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">“Riemannian”</text>
+    <text x="590" y="90.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">reading</text>
+    <text x="590" y="114" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10 Apr 2026</text>
+    <rect x="530" y="240" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="590" y="264" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">prime router</text>
+    <text x="590" y="294" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">23 May 2026</text>
+    <rect x="530" y="370" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="590" y="394" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">prime transport</text>
+    <text x="590" y="424" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">9 Apr 2026</text>
+    <rect x="530" y="460" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+    <text x="590" y="484" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">UOR framework</text>
+    <text x="590" y="514" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">15 May 2026</text>
+    <rect x="660" y="200" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+    <text x="720" y="217.5" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">integer serving</text>
+    <text x="720" y="230.5" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">+ QAT</text>
+    <text x="720" y="254" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">27 Sep 2026</text>
+    <rect x="660" y="310" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="720" y="334" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-r4</text>
+    <text x="720" y="364" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10 Jun 2026</text>
+    <rect x="660" y="410" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="720" y="427.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">no-attention</text>
+    <text x="720" y="440.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">goal, bans</text>
+    <text x="720" y="464" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">19 Jul 2026</text>
+    <rect x="810" y="230" width="120" height="40" rx="6" style="fill:var(--panel);stroke:var(--accent);stroke-width:2"/>
+    <text x="870" y="254" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">R4 native line</text>
+    <text x="870" y="284" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">11 Dec 2026</text>
+    <rect x="20" y="505" width="24" height="14" rx="3" style="fill:var(--panel);stroke:var(--c1);stroke-width:2"/>
+    <text x="50" y="516" font-size="12" font-family="inherit" fill="currentColor">kept</text>
+    <rect x="96.9" y="505" width="24" height="14" rx="3" style="fill:var(--panel);stroke:var(--c1);stroke-width:1.5"/>
+    <text x="126.9" y="516" font-size="12" font-family="inherit" fill="currentColor">transformed</text>
+    <rect x="220.8" y="505" width="24" height="14" rx="3" style="fill:var(--panel);stroke:var(--muted);stroke-width:1.5;stroke-dasharray:4 3"/>
+    <text x="250.8" y="516" font-size="12" font-family="inherit" fill="currentColor">dropped</text>
+  </svg>
+  <figcaption><b>Figure O 03.</b> Genealogy of the programme's ideas (solid teal outline kept, thin teal transformed, dashed grey dropped; arrows labelled with how one idea led to the next). Spherical harmonics (Dec 2023) lent their lens to primes (Jan 2024), which were judged against zeta zeros until the February 2026 nulls. ℝ⁴ ≅ ℂ² and the 3 March router idea led to Hopf routing (10 Mar), then prime identities and UOR. Three threads reach the R4 native line (vermilion): the S³ rotor with Hopf projection, the SH memory and integer serving. Sources: stage2/timeline.md events #2–#143; L-READ-23, L-GEOMETRY-08 (verified logs; the PA-D8 date is a doc claim).</figcaption>
+</figure>

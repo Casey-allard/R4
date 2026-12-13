@@ -1,0 +1,10 @@
+date,label,note
+2026-09-04,owner pivot to native,after #1017 gate miss
+2026-09-24,D8,autodiff reference ladder
+2026-10-12,D25/D32,float matmul/softmax banned (12-13 Oct)
+2026-10-28,D80/D81,integer mul/div allowed
+2026-10-30,D83,M1 closed
+2026-11-22,D90,Studio-only external Qwen3
+2026-12-06,training stop,no training until read works
+2026-12-07,D97,MatMul-free LM
+2026-12-11,native R4,"zero matmul, zero softmax"

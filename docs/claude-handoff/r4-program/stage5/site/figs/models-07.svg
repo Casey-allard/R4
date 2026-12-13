@@ -1,0 +1,373 @@
+<figure id="fig-models-07">
+  <svg viewBox="0 0 900 820" role="img" aria-label="Matrix of what stopped each of the 29 model lines: a few stoppers account for most endings, led by missing question-conditioned selection among native lines and by lines that were never native." font-family="inherit">
+    <text x="298" y="110" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--accent)" font-weight="bold" transform="rotate(-40 298 110)">a. no selection</text>
+    <text x="360" y="110" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" transform="rotate(-40 360 110)">b. eval can't fail</text>
+    <text x="422" y="110" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" transform="rotate(-40 422 110)">c. fixed geometry</text>
+    <text x="484" y="110" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" transform="rotate(-40 484 110)">d. late defect</text>
+    <text x="546" y="110" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" transform="rotate(-40 546 110)">e. charter</text>
+    <text x="608" y="110" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" transform="rotate(-40 608 110)">f. token budget</text>
+    <text x="670" y="110" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" transform="rotate(-40 670 110)">g. not native</text>
+    <text x="732" y="110" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" transform="rotate(-40 732 110)">h. pivot first</text>
+    <text x="794" y="110" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor" transform="rotate(-40 794 110)">i. could not learn</text>
+    <text x="250" y="133" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-01 Golden harmonics</text>
+    <rect x="270" y="120" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="120" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="120" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="120" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="120" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="120" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="120" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="670" y="133" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="704" y="120" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="120" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="155" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-02 Hopf MoE gate</text>
+    <rect x="270" y="142" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="142" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="142" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="422" y="155" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="456" y="142" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="142" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="142" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="142" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="142" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="142" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="177" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-03 prime-router</text>
+    <rect x="270" y="164" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="164" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394.75" y="164.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="422" y="177" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="456" y="164" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="164" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="164" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="164" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="670" y="177" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="704" y="164" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="164" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="199" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-04 wasm-chat studio</text>
+    <rect x="270" y="186" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="186" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="186" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="186" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="186" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="186" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="186" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="670" y="199" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="704" y="186" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="186" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="221" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-05 TLA T1</text>
+    <rect x="270" y="208" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="298" y="221" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="332" y="208" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="208" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="208" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="208" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="208" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="208" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="208" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="208" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="243" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-06 R4G1 graph</text>
+    <rect x="270" y="230" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="298" y="243" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="332" y="230" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="230" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="230" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="230" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="230" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="230" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="230" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="230" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="265" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-07 #1017 transformer</text>
+    <rect x="270" y="252" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="252" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="252" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="252" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518.75" y="252.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="546" y="265" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="580" y="252" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="252" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="252" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="732" y="265" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="766" y="252" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="287" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-08 T9 model v0</text>
+    <rect x="270" y="274" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="274" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="360" y="287" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="394.75" y="274.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="422" y="287" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="456" y="274" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="274" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="274" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="274" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="274" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="274" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="309" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-09 T11 core</text>
+    <rect x="270" y="296" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="296" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="296" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="296" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="296" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="296" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="296" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="296" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="296" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="794" y="309" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <text x="250" y="331" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-10 D8 ladder</text>
+    <rect x="270" y="318" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="318" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="318" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="318" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="318" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="318" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="318" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="318" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="732" y="331" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="766.75" y="318.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="794" y="331" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <text x="250" y="353" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-11 Geometric stack</text>
+    <rect x="270" y="340" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="340" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394.75" y="340.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="422" y="353" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="456" y="340" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="340" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="546" y="353" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="580" y="340" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="340" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="340" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="340" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="375" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-12 D11 engine</text>
+    <rect x="270" y="362" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="362" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="362" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="362" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="362" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="546" y="375" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="580" y="362" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="362" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="362" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="362" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="397" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-13 M1 19-table</text>
+    <rect x="270" y="384" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="384" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="360" y="397" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="394" y="384" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="384" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="384" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="384" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="384" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="384" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="384" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="419" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-14 FBS one model</text>
+    <rect x="270" y="406" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="298" y="419" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="332" y="406" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="406" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="406" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="406" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580.75" y="406.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="608" y="419" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="642" y="406" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="406" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766.75" y="406.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="794" y="419" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <text x="250" y="441" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-15 lut-stack/8</text>
+    <rect x="270" y="428" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="428" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="360" y="441" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="394" y="428" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="428" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="428" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="428" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642.75" y="428.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="670" y="441" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="704" y="428" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="428" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="463" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-16 GLLM v9-v11</text>
+    <rect x="270" y="450" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="450" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="360" y="463" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="394" y="450" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="450" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="450" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="450" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="450" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="450" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="450" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="485" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-17 V12/V13 recompiles</text>
+    <rect x="270" y="472" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="472" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="472" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="472" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="472" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="472" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="472" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="670" y="485" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="704" y="472" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="472" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="507" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-18 V14/V15</text>
+    <rect x="270" y="494" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="494" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="494" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="494" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="494" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="494" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="494" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="670" y="507" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="704" y="494" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="494" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="529" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-19 Hologram</text>
+    <rect x="270" y="516" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="516" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="516" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="516" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="516" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="516" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="516" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="670" y="529" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="704" y="516" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="516" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="551" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-20 Matched stack</text>
+    <rect x="270" y="538" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="538" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="538" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="538" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="538" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="546" y="551" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="580.75" y="538.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="608" y="551" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="642" y="538" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="538" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="538" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="573" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-21 44 M ternary core</text>
+    <rect x="270" y="560" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="560" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="560" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456.75" y="560.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="484" y="573" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="518" y="560" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="560" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="560" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="560" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="560" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="794" y="573" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <text x="250" y="595" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-22 Butterfly V4</text>
+    <rect x="270" y="582" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="298" y="595" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="332" y="582" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="582" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="582" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518.75" y="582.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="546" y="595" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="580" y="582" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="582" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="582" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="582" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="617" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-23 Count bar</text>
+    <text x="274" y="617" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)" font-style="italic">live baseline</text>
+    <text x="250" y="639" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-24 D97 MatMul-free</text>
+    <rect x="270" y="626" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="626" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="626" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="626" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="626" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580.75" y="626.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="608" y="639" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="642" y="626" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="626" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="732" y="639" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="766" y="626" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="661" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-25 Hopf-MoE 403 M</text>
+    <rect x="270" y="648" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="648" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394.75" y="648.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="422" y="661" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="456.75" y="648.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="484" y="661" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="518" y="648" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="648" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="648" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="648" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="732" y="661" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="766" y="648" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="683" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-26 Qwen3.6-35B ternary</text>
+    <rect x="270" y="670" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="670" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="670" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="670" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="670" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="670" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642.75" y="670.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="670" y="683" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="704" y="670" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="670" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="794" y="683" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <text x="250" y="705" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-27 Gemma-4 QAT</text>
+    <rect x="270" y="692" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="692" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="692" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456.75" y="692.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="484" y="705" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="518" y="692" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="546" y="705" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="580" y="692" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642.75" y="692.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="670" y="705" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="704" y="692" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="692" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="727" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)" font-weight="bold">L-28 R4 UORL</text>
+    <rect x="270" y="714" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="298" y="727" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="332.75" y="714.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="360" y="727" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="394.75" y="714.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="422" y="727" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="456.75" y="714.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="484" y="727" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="518" y="714" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580.75" y="714.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="608" y="727" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="642" y="714" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="704" y="714" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="766" y="714" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="267" y="711" width="558" height="24" rx="3" style="fill:none;stroke:var(--accent)" stroke-width="1"/>
+    <text x="250" y="749" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">L-29 side lines</text>
+    <rect x="270" y="736" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="332" y="736" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="394" y="736" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="456" y="736" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="518" y="736" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="580" y="736" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <rect x="642" y="736" width="56" height="18" rx="2" style="fill:var(--c1)"/>
+    <text x="670" y="749" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--panel)" font-weight="bold">P</text>
+    <rect x="704.75" y="736.75" width="54.5" height="16.5" rx="2" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="732" y="749" font-size="11" font-family="inherit" text-anchor="middle" fill="currentColor">C</text>
+    <rect x="766" y="736" width="56" height="18" style="fill:none;stroke:var(--line)" stroke-width="1"/>
+    <text x="250" y="781" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor" font-weight="bold">Totals</text>
+    <rect x="270" y="772" width="30" height="12" style="fill:var(--c1)"/>
+    <text x="270" y="800" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--accent)" font-weight="bold">5P</text>
+    <rect x="332" y="772" width="24" height="12" style="fill:var(--c1)"/>
+    <rect x="356.75" y="772.75" width="4.5" height="10.5" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="332" y="800" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">4P+1C</text>
+    <rect x="394" y="772" width="6" height="12" style="fill:var(--c1)"/>
+    <rect x="400.75" y="772.75" width="28.5" height="10.5" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="394" y="800" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">1P+5C</text>
+    <rect x="456.75" y="772.75" width="22.5" height="10.5" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="456" y="800" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">4C</text>
+    <rect x="518" y="772" width="24" height="12" style="fill:var(--c1)"/>
+    <rect x="542.75" y="772.75" width="10.5" height="10.5" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="518" y="800" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">4P+2C</text>
+    <rect x="580.75" y="772.75" width="22.5" height="10.5" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="580" y="800" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">4C</text>
+    <rect x="642" y="772" width="42" height="12" style="fill:var(--c1)"/>
+    <rect x="684.75" y="772.75" width="16.5" height="10.5" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="642" y="800" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">7P+3C</text>
+    <rect x="704" y="772" width="24" height="12" style="fill:var(--c1)"/>
+    <rect x="728.75" y="772.75" width="4.5" height="10.5" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="704" y="800" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">4P+1C</text>
+    <rect x="766" y="772" width="18" height="12" style="fill:var(--c1)"/>
+    <rect x="784.75" y="772.75" width="10.5" height="10.5" style="fill:none;stroke:var(--c1)" stroke-width="1.5"/>
+    <text x="766" y="800" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">3P+2C</text>
+    <line x1="270" y1="769" x2="270" y2="787" style="stroke:var(--muted)" stroke-width="1"/>
+  </svg>
+  <figcaption><b>Figure M 07.</b> Primary (P) and contributing (C) stoppers per line. Among native lines the commonest primary cause is missing question-conditioned selection (a); across all lines the largest group is lines that were never native models (g). Classes a–f follow the ledger's recurring stoppers; g–i are this chapter's additions, and the token-budget marks for L-14, L-20, L-24 and L-28 are inferred. Totals bars use 6 units per line. Source: [ledger-models §Which line came closest; per-line 'Stopped by' entries].</figcaption>
+</figure>

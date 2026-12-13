@@ -1,0 +1,84 @@
+<figure id="fig-diagnosis-02">
+  <svg viewBox="0 0 960 522" role="img" aria-label="No read that had to learn its address through hard selection passed a fair test; given addresses and softmax-taught reads did">
+    <text x="98" y="26" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Given address</text>
+    <text x="98" y="44" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">token id, prime product, hash, true address</text>
+    <text x="98" y="60" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">7 pass · 1 partial · 3 fail (n = 11)</text>
+    <text x="398" y="26" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Learned via softmax teacher</text>
+    <text x="398" y="44" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">softmax-family gradient</text>
+    <text x="398" y="60" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">2 pass · 1 partial · 0 fail (n = 3)</text>
+    <text x="652" y="26" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Learned, hard selection</text>
+    <text x="652" y="44" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">sparse / top-1, no softmax</text>
+    <text x="652" y="60" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">1 pass · 1 partial · 8 fail (n = 10)</text>
+    <text x="8" y="96" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Pass</text>
+    <rect x="94" y="76" width="296" height="145" rx="4" style="fill:var(--panel)"/>
+    <circle cx="108" cy="86" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">probe cells: recall 93.1% (Nov)</text>
+    <circle cx="108" cy="105" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="109" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">object store: 80/80 vs 0/80 (Oct–Nov)</text>
+    <circle cx="108" cy="124" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="128" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">turn memory: 377–441 vs 171–211 (Nov)</text>
+    <circle cx="108" cy="143" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="147" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">prime-pair rows: 423 → 524 (Nov)</text>
+    <circle cx="108" cy="162" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="166" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Cl(0,6) slots: 40/40 vs 0/40 (Nov)</text>
+    <circle cx="108" cy="181" r="5" style="fill:var(--c1)"/>
+    <text x="120" y="185" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">zeta ring: 0.988 vs 0.042 (Nov)</text>
+    <circle cx="108" cy="200" r="5" style="fill:none;stroke:var(--c1);stroke-width:2"/>
+    <text x="120" y="204" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">R4 Clifford store: 100% (Dec)</text>
+    <rect x="394" y="76" width="250" height="145" rx="4" style="fill:var(--panel)"/>
+    <circle cx="408" cy="86" r="5" style="fill:var(--c1)"/>
+    <text x="420" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">#1014 attention: off +2.677 nats (Aug)</text>
+    <circle cx="408" cy="105" r="5" style="fill:var(--c1)"/>
+    <text x="420" y="109" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">read binding: wrong 47 → 30 of 120 (Oct)</text>
+    <rect x="648" y="76" width="306" height="145" rx="4" style="fill:var(--panel)"/>
+    <circle cx="662" cy="86" r="5" style="fill:none;stroke:var(--c1);stroke-width:2"/>
+    <text x="674" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Gate 0c copy: 59/64, one fact (Nov)</text>
+    <text x="8" y="245" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Partial /</text>
+    <text x="8" y="261" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">inconclusive</text>
+    <rect x="94" y="225" width="296" height="31" rx="4" style="fill:var(--panel)"/>
+    <circle cx="108" cy="235" r="5" style="fill:var(--c3)"/>
+    <text x="120" y="239" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">KVAR: 0.8235 / 0.7157 vs exact 1.0 (Sep)</text>
+    <rect x="394" y="225" width="250" height="31" rx="4" style="fill:var(--panel)"/>
+    <circle cx="408" cy="235" r="5" style="fill:var(--c3)"/>
+    <text x="420" y="239" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">starling: recall 0.780 (Oct)</text>
+    <rect x="648" y="225" width="306" height="31" rx="4" style="fill:var(--panel)"/>
+    <circle cx="662" cy="235" r="5" style="fill:var(--c3)"/>
+    <text x="674" y="239" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">D20 MQAR: 0.0073 / 0.9995 / 1.0 (Oct)</text>
+    <text x="8" y="280" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Fail</text>
+    <rect x="94" y="260" width="296" height="164" rx="4" style="fill:var(--panel)"/>
+    <circle cx="108" cy="270" r="5" style="fill:var(--accent)"/>
+    <text x="120" y="274" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">#969 path attention: 0/6 (Aug)</text>
+    <circle cx="108" cy="289" r="5" style="fill:var(--accent)"/>
+    <text x="120" y="293" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">prime-zeta P8: admission ≈ nulls (Oct)</text>
+    <circle cx="108" cy="308" r="5" style="fill:var(--accent)"/>
+    <text x="120" y="312" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">6-layer row trunk: worse than 0 (Dec)</text>
+    <rect x="394" y="260" width="250" height="164" rx="4" style="fill:var(--panel)"/>
+    <rect x="648" y="260" width="306" height="164" rx="4" style="fill:var(--panel)"/>
+    <circle cx="662" cy="270" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="274" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">A1 read: 0/28 (Sep)</text>
+    <circle cx="662" cy="289" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="293" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">AERM triggers: 0/826 fires (Sep)</text>
+    <circle cx="662" cy="308" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="312" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">pointer key: 19–23 vs bar 25 (Oct)</text>
+    <circle cx="662" cy="327" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="331" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">rank reads: +0.040 / +0.259 BPB (Oct)</text>
+    <circle cx="662" cy="346" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="350" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Flock-g: picks 504/512, uses ≤0.023 (Nov)</text>
+    <circle cx="662" cy="365" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="369" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">one-model reads: 0/256 vs bar 104 (Nov)</text>
+    <circle cx="662" cy="384" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="388" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">KV read, sealed: 51/128 vs bar 52 (Dec)</text>
+    <circle cx="662" cy="403" r="5" style="fill:var(--accent)"/>
+    <text x="674" y="407" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">Path A: 624‰ vs gate 800‰ (Dec)</text>
+    <text x="98" y="448" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Works only when the key is supplied.</text>
+    <text x="98" y="464" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">The 3 fails used fixed keys (token mod</text>
+    <text x="98" y="480" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">120, zeta codebook, row trunk).</text>
+    <text x="398" y="448" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">#1014: removing attention</text>
+    <text x="398" y="464" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">costs +2.677 nats.</text>
+    <text x="652" y="448" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--accent)">Q/K gradients zero on all 22,528</text>
+    <text x="652" y="464" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--accent)">coordinates (Butterfly V4).</text>
+    <circle cx="104" cy="504" r="5" style="fill:none;stroke:var(--c1);stroke-width:2"/>
+    <text x="116" y="508" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">open ring: pass on a test that cannot test selection (store-on recall; one fact per prompt)</text>
+  </svg>
+  <figcaption><b>Figure D 02.</b> Which reads passed a fair test, by how the address was obtained. Reads given their address mostly worked (7 of 11 pass; the fails used fixed keys); reads taught by a softmax-family signal learned selection; no read that had to learn its address through a hard selector passed, as READ-MATH Prop. 5.1 predicts — the two open-ring passes test copying, not selection. Measured outcomes as recorded in ledger-read §4 (diagnosis-fig2-addresses.csv, 24 mechanisms).</figcaption>
+</figure>

@@ -1,0 +1,88 @@
+id	title	created	updated	origin	status	r4_relevance	summary
+session_014aP9Y6nMvUVWEsnD8NE7jP	Screen recording re-encode to smaller size	2026-12-09	2026-12-09	claude_code_cli	idle/completed	no	Two HEVC copies made of a screen recording
+session_014aP9YAosKnH6GsSoHw1MDj	Train_uor_r4_gpu.py on wick	2026-12-08	2026-12-12	claude_code_cli	idle/review_ready	R4	Gate 2E step 1000 best yet; training on wick; branch worktree-claude-536-moe-convert
+session_014aP9Y6M5evq9C7tkRc7wn1	Butterfly V4 browser engine for the Studio	2026-12-02	2026-12-02	claude_code_cli	archived	R4	Butterfly entries load in Studio with consent; parity ran from 6f670c82f because main failed to build chat client/WASM (17 errors)
+session_014aP9Y6UsDKhYz5sS8HmYcf	Run Butterfly V4 in the Studio	2026-11-30	2026-12-05	claude_code_cli	archived	R4	Branch claude/460-studio-butterfly-v4 squash-merged as d41c1422; two parity-script fixes undone
+session_014aP9Y6p77AbeobExKx3jCE	D92 rescope and Gate 0 sequence	2026-11-30	2026-12-05	claude_code_cli	archived	R4	Stage 1 merged; Stage 2 held per Casey's 'Not yet'; checkpoints on wick (claude-485)
+session_014aP9Y6MuGetVuzE1RYXKip	M2: reader with no token-id key, one saved model	2026-11-30	2026-11-30	claude_code_cli	archived	R4	Power-cut recovery checked: recall slice hashes match; look-back relaunch owned by top session
+session_014aP9Y8uZa1nWShHEefxzxZ	v4-xray speedup handoff (fork)	2026-11-29	2026-12-02	claude_code_cli	archived	R4	PR 252 merged: Butterfly V4 c0 runs in the Studio (local preview only)
+session_014aP9Y7XQ3DitL62j72bhtp	v4-xray speedup handoff	2026-11-29	2026-11-29	claude_code_cli	archived	R4	
+session_014aP9Y8gAAwVcFebM8ZbQ4p	V4 xray speedup handoff	2026-11-29	2026-11-29	desktop_app (cloud)	idle/review_ready	R4	
+session_014aP9Y7BtXzvGr2gN4KoY7a	V2(b): select one vector-native read	2026-11-27	2026-11-27	claude_code_cli	archived	R4	PR #4136 merge conflict resolved; CI/review pending
+session_014aP9Y8746n94no1g8RUaGA	Fix main: REPORT names unknown harness command	2026-11-23	2026-11-24	claude_code_cli	archived	R4	#4199 merged, rewords line that broke harness rule test
+session_014aP9Y7ax7X4mA681MCxSA9	M2: TRAIN keeps the told turns' forms	2026-11-21	2026-12-02	claude_code_cli	archived	R4	Merged PR #199 (red test guards) and #200 (discrete tests for crate PRs)
+session_014aP9Y949katcsLjewz4pUQ	Riemann Hypothesis proof review	2026-11-20	2026-11-20	claude_code_cli	archived	adjacent (math)	Review delivered; Lean archive not examined per user's decision
+session_014aP9YAGZf9ZfZofrYbTayK	Local PC storage cleanup	2026-11-17	2026-11-17	claude_code_cli	archived	infra	12 git-only worktrees removed and branches deleted; 5 kept
+session_014aP9Y71qJAEdeq44ZQ3nCR	EchoBrain educational app	2026-11-16	2026-11-17	desktop_app (cloud)	idle/completed	no	EchoBraid live on GitHub Pages, v0.2.3
+session_014aP9YANrBPstcgoDffSNcV	EchoBrain educational app	2026-11-16	2026-11-16	desktop_app (cloud)	idle/review_ready	no	
+session_014aP9Y9tTsMRorm5VHQyEtQ	Local disk space cleanup	2026-11-16	2026-11-16	desktop_app (cloud)	idle/review_ready	infra	
+session_014aP9Y9ZboNcBguR44G3PXH	DeepSeek V4.1 Flash 1B-token donor corpus	2026-11-16	2026-11-16	claude_code_cli	archived	R4	Merged with gates green; prompt banks saved to HF and wick; three open items in REPORT
+session_014aP9YA3nwuMbeqJRYgdPXt	D41 donor throughput probe on wick	2026-11-16	2026-11-16	claude_code_cli	archived	R4	PR #4025 merged (d2b2797eb); no lever beats 241.9 tok/s baseline; pre-fill 1.73x but drops reasoning
+session_014aP9Y8QNeGFR3USirUdSzo	D41 donor pilot: gpt-oss-20b on wick (~1M tokens)	2026-11-15	2026-11-15	claude_code_cli	archived	R4	Donor pass at 74e415803 with integer-ms instrument fix; donor files + GGUF on wick
+session_014aP9Y7552F2fcA9aiTF5Ru	V2(b): select one vector-native read	2026-11-15	2026-11-27	claude_code_cli	archived	R4	
+session_014aP9Y991SxS8Rum3fpLeox	V3: serve the pair rows as integer vector rows	2026-11-15	2026-11-17	claude_code_cli	archived	R4	PR 3983 merged (b3e31cf2b); two low-severity coverage notes open
+session_014aP9Y8q3UBjYcpfEXdZVbz	V2(a): port three vector-native reads behind flags	2026-11-15	2026-11-15	claude_code_cli	archived	R4	PR #3978 queued at 631c9a589; handover claude-381-handover.md
+session_014aP9Y6fGne7vCBYzEN4akJ	Check the 93 unchecked book pages and fix 6 stale ones	2026-11-14	2026-11-14	claude_code_cli	archived	R4	Corrected 5 contradicted research pages; 70 pages still unchecked (claude-379 note)
+session_014aP9Y7vdnswomz4H7aidPt	Docs site: page freshness and mdBook 0.5 upgrade	2026-11-14	2026-11-14	claude_code_cli	archived	R4	mdBook staging passes; only 2 of 104 pages checked; 6 pages wrong
+session_014aP9Y8rex9PWGcdBAxDK51	Update repo docs from the 14 Nov mechanism audit	2026-11-14	2026-11-14	claude_code_cli	archived	R4	Docs updated to lut-stack/10 and trained/served mechanism map; four decision cards left open
+session_014aP9Y7yuVHAYDsr2AFrkaZ	UOR-R4 end-to-end served model gaps	2026-11-14	2026-11-16	claude_code_cli	archived	R4	
+session_014aP9YA9sZxzvEzg15kk6wF	Free local disk: verify run copies, then remove	2026-11-11	2026-11-11	claude_code_cli	archived	R4 (infra)	needs_action: approve removing claude-345r/345m runs and claude-344 control (~2.8 GiB)
+session_014aP9Y81q5jHxWpDo6dsL6U	UOR-R4 geometric language model handoff	2026-11-10	2026-11-14	claude_code_cli	archived	R4 (central)	model claude-fable-5-2 xhigh; uor-r4 main @2f3b0b76
+session_014aP9Y9Y9FPrNphgAzcKWJJ	Repair the red served-reply-panel test on main	2026-11-09	2026-11-09	claude_code_cli	archived	R4	CPU port and integer session decode identically; test renamed both_engines_read_the_ask_heads
+session_014aP9Y8YjC7kxb7JdtV7ctC	Scorer timer: stop re-parsing the artifact per row	2026-11-09	2026-11-09	claude_code_cli	archived	R4	needs_action: repair red test here or leave?
+session_014aP9Y6SaJN9XcyhcrQ4k8K	Fix why trained-as-served learns 10x less per step	2026-11-03	2026-11-03	claude_code_cli	archived	R4	Served chat model merged, results sealed on HF; 1.85x plain time under 2x ceiling; quality inconclusive
+session_014aP9Y7qk6c2DATkyGHEvbj	End-to-end pipeline map: first token to M1 reply	2026-10-27	2026-10-27	claude_code_cli	archived	R4	Five gaps ranked; U2 (one decoder, voronoi objective) first; cost estimate $6.2k-7.8k for 1T tokens
+session_01UmC32GnLUaPSpPaFtFWAur	Bench feed keeps its checkout on origin/main	2026-10-25	2026-10-25	claude_code_cli	archived	R4	Merged via loop queue; main red from antigravity's #3231
+session_01GE6dZ5gqdpGcGLWQgYZUiM	Register the W2 code-utilization diagnostic (H_mixed next step)	2026-10-25	2026-10-25	claude_code_cli	archived	R4	W2 read-code capacity record published to HF store (sha256 d9aa6cd1...); filed #3189
+session_01CxjRmmTBDXC1PXN2QbwkXs	Loopkit and Harness orchestration investigation	2026-10-24	2026-11-10	claude_code_cli	archived	R4 (central)	
+session_011oDuEzrrzr4yfYxhx4ZY4H	Project reorganization and documentation	2026-10-23	2026-10-24	claude_code_cli	archived	R4	
+session_01NisMFyAX8ksbU5YutxXqMS	Retire the Python harness mirror (Rust only)	2026-10-20	2026-10-22	claude_code_cli	archived	R4	
+session_01U93GLkRuPVonhWG1oqrq75	Port uor-hygiene from bash to uor-harness	2026-10-20	2026-10-22	claude_code_cli	archived	R4	Rust port of hygiene tool approved; --apply not run
+session_01YPnTFq64LQ7t19wkuoggzm	Repair legacy crates on the current core (Q8)	2026-10-20	2026-10-20	claude_code_cli	archived	R4	PR #2800 at 41ce618e1; parity 9/9; graph-format 197 pass
+session_013REk4Bhnk5A4V4cbk7aFpM	Project reorganization and documentation	2026-10-19	2026-10-23	claude_code_cli	archived	R4	
+session_013YBEjQ6ujLVeFYFRtVSsW7	UOR-R4 reentry and starling/murmuration mechanism	2026-10-18	2026-10-19	claude_code_cli	archived	R4 (central)	A8 dose record merged; checking archived checkpoints; 684k tokens context
+session_01FsrtnxjdTiVizbdPWZYodh	Haiku medium account duration	2026-10-15	2026-10-16	claude_code_cli	archived	R4 (likely)	needs_action: queue PR #2526 to merge
+session_01W9kR19gvQi3eiv8ugHmUQW	SpiralCore attention adversarial review	2026-10-14	2026-10-15	claude_code_cli	archived	R4	Casey's seed-2 re-issue decision relayed to Kimi on #2028
+session_01BBJepVmFkVN7Wr4FwmsRrq	TEST FITNESS review UOR-R4	2026-10-14	2026-10-15	claude_code_cli	archived	R4	Offline at weekly cap; handoff on #2029 with four items for Kimi
+session_01DYuN7yvKQGbGN4CEv4hVmi	Project debugging and completion	2026-10-13	2026-10-15	claude_code_cli	archived	R4 (likely)	
+session_019XkA76P9AWUEJGQQKxm7Nj	Wil Dahn and John Haines attributions	2026-10-12	2026-10-12	claude_code_cli	archived	unclear	Personal conversation about the project; no technical summary
+session_013aLwtD4wKqGQUmNXMGtNDG	Fix stale mqar-bench parameter-count test	2026-10-12	2026-10-12	desktop_app (cloud)	idle/completed	R4	PR #2227 merged
+session_01Rqap8bh6DjKdXudv9gnkUP	UOR-R4 softmax runtime optimization	2026-10-10	2026-10-12	claude_code_cli	archived	R4	Ended at user's request; work on main
+session_01KgNdLHW4i2oauLRTjpzq8p	Softmax runtime optimization (M4)	2026-10-10	2026-10-12	claude_code_cli	archived	R4	
+session_019K59gfo7KiCMRcWo3boaa2	Claude lab UOR-R4 softmax experiment	2026-10-10	2026-10-10	claude_code_cli	archived	R4	Arm S owned by another window
+session_019PHkLsReL8SohMrAgv3odM	UOR-R4 Step 8 continuation	2026-10-09	2026-10-10	claude_code_cli	archived	R4	Scheduled uor-r4-lab-audit checks PRs against 9 rules, posts LAB AUDIT card on #2028
+session_013xN1b6o1FVwse3def4nUS4	UOR-R4 Step 8 continuation	2026-10-09	2026-10-09	claude_code_cli	archived	R4	
+session_01SRHX2w3ehs75K2fWA9B9MD	UOR-R4 Step 8 continuation	2026-10-06	2026-10-09	claude_code_cli	archived	R4 (central)	Vast.ai pods (fr-bench2); last ask: merge every branch into origin/main, origin/main is source of truth
+session_018jzJYgXbX8FmctqekthjLJ	Geometric language model review	2026-09-25	2026-09-28	desktop_app (cloud)	idle/completed	R4 (central)	Orphan branch transfer/cloud-data-20260928 pushed (c4 registry + c3 code/wiki); flags WikiText-2 source gap; cost ~$731
+session_014YDY8tNyc2dwc1C8Vxs924	UOR R4 binding review packet extraction	2026-09-12	2026-09-12	claude_code_cli	archived	R4	
+session_01Lo4DHWhnyKe2u5ZRcTC3YR	Permission issue resolution	2026-09-10	2026-09-11	claude_code_cli	archived	unknown	
+session_01PsbnQjsKvniCC8bb22Ss65	Math equation analysis	2026-09-09	2026-09-09	claude_code_cli	archived	unknown	
+session_01PdcSiFvTiMNDJwKCdy9feD	UOR-R4 project evaluation	2026-09-24	2026-09-25	cowork (MacBook Pro)	idle/BLOCKED	R4 (central)	Multi-agent research plan ($100-1,600/mo); needs: agent GitHub identity, paid plans, cloud GPUs, standing jobs
+session_01HyHbCfcMkc4Xjnb1zUjnya	OpenCode multi-agent setup	2026-09-23	2026-09-23	cowork (MacBook Pro)	idle/completed	R4 (tooling)	/proceed-uor-r4 prompt orients DeepSeek as lead
+session_01Rcdpt4tQ7mHXtnWjuJJM8S	Adding models to harness	2026-09-18	2026-09-19	cowork (MacBook Pro)	idle/BLOCKED	R4 (tooling)	Rotate DeepSeek key; check MCP servers; Lean extension test
+session_011b3GEBFVwJkQ4ohRqXe3xC	Project assessment and research synthesis	2026-09-16	2026-09-17	cowork (MacBook Pro)	idle/completed	R4 (central)	Repo handed to Antigravity; Claude docs persisted in claude/00-10
+session_014S5jgsbrtk5NRnrkQYR6Qc	Claude setup	2026-09-16	2026-09-16	cowork (MacBook Pro)	idle/completed	no	Setup complete
+session_01Kt3WVmaqUynWSaQLw3veCC	UOR-R4 autonomous implementation	2026-08-22	2026-08-22	cowork (MacBook Pro)	idle/BLOCKED	R4	say the word when you want #846 picked up
+session_01MkGBV2Nd2BsjzQhFyU38my	UOR-R4 autonomous implementation	2026-08-22	2026-08-22	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01WEJwcN3Pq8ZjFpJbhP2u9Y	UOR-R4 autonomous implementation	2026-08-22	2026-08-22	cowork (MacBook Pro)	idle/review_ready	R4	
+session_019B57oG4ZoHHiJDhgM5Wvzw	UOR-R4 autonomous implementation	2026-08-22	2026-08-22	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01DBLnc6sJqUTwiw8VuFsqjF	UOR-R4 autonomous implementation	2026-08-22	2026-08-22	cowork (MacBook Pro)	idle/review_ready	R4	
+session_018jYv6QJiKAerYh9yJWUkgd	UOR-R4 autonomous implementation	2026-08-22	2026-08-22	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01VZ3jnCi3o7ufHYtZj8h9eV	UOR-R4 autonomous implementation	2026-08-21	2026-08-22	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01YL491ouDiGHTMk1Z6LmRK1	UOR-R4 autonomous implementation	2026-08-21	2026-08-21	cowork (MacBook Pro)	idle/FAILED	R4	
+session_01R6gqsnxp6JUa5jDtN43dCF	UOR-R4 autonomous implementation	2026-08-21	2026-08-21	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01PHLz6svHCW6YBrsMsPMsCY	UOR-R4 autonomous implementation	2026-08-21	2026-08-21	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01QR1VwELRjmtAprexE1Da7W	UOR-R4 autonomous implementation	2026-08-21	2026-08-21	cowork (MacBook Pro)	idle/BLOCKED	R4	say the word to proceed with #897 phase-0 or pivot
+session_01J2R2qs9kfcYpsjUua1SYmi	UOR-R4 autonomous implementation	2026-08-21	2026-08-21	cowork (MacBook Pro)	idle/FAILED	R4	
+session_01Xe9ZZ1ZHFb96kbJ35xtowx	UOR-R4 autonomous implementation	2026-08-21	2026-08-21	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01N5x99jw8EtnodspLv2ke1h	UOR-R4 autonomous implementation	2026-08-21	2026-08-21	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01JNGVP646hV5uuCZGMKfxTk	UOR-R4 autonomous implementation	2026-08-20	2026-08-21	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01UTcbpKLrA2e345GvHmNur4	UOR-R4 autonomous implementation	2026-08-20	2026-08-20	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01F1AhmwkwD1xDNzvxNKoDJE	UOR-R4 autonomous implementation	2026-08-20	2026-08-20	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01K8xhscXaDUy7Lq7emoDpj8	UOR-R4 autonomous implementation	2026-08-20	2026-08-20	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01CzwF9PhaE1oEDAdo4pfdKs	UOR-R4 autonomous implementation	2026-08-20	2026-08-20	cowork (MacBook Pro)	idle/BLOCKED	R4	Anything else you want to line up?
+session_01Vcu5hjSU75vCbPHAHhxXft	UOR-R4 autonomous implementation	2026-08-20	2026-08-20	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01QJH68wvvetFDAaoaELrRnf	UOR-R4 autonomous implementation	2026-08-20	2026-08-20	cowork (MacBook Pro)	idle/review_ready	R4	
+session_01AiFsqu5C3yHFA2K6SZSQfT	Roadmap issue implementation	2026-08-19	2026-08-19	cowork (MacBook Pro)	idle/review_ready	R4 (likely)	
+session_014aP9Y8HUAgaBL9DBgW8j3g	Review the r4 repo, started 2026-12-12 19:01 UTC	2026-12-12	2026-12-12	channel thread (Uor R4 project; found via search_sessions only)	unknown	R4	Serving review of Casey-allard/R4: UORL v5/v6 loads match training; tokenizer/chat template/resume/speed gaps; v17 = UORL v6 Hopf associative memory (bdeacd8)
+session_014aP9Y8wrV34gLbLdZMqUrz	Claude, started 2026-12-12 18:56 UTC	2026-12-12	2026-12-13	channel session (Uor R4 project; found via search_sessions only)	unknown	R4	Channel session that started this audit programme; R4 programme plan artifact

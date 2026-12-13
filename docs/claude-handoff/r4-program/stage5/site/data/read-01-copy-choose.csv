@@ -1,0 +1,15 @@
+measurement,value,denominator,condition,source
+Gate 0c novel one-word facts copied (exact reply),59,64,kv-ptr trained,end-to-end-integration/claude-459/REPORT.md:58
+Gate 0c same panel,0,64,nokv,claude-459/REPORT.md:58
+Gate 0c same panel,0,64,kv-ptr ablated (g=0),claude-459/REPORT.md:58,75
+Gate 0c fact mass at fact step (Q15),32630,32768,read points at value,claude-459/REPORT.md:75
+Gate 0c mean copy gate g at fact steps (Q15),24784,32768,not selective,claude-459/REPORT.md:14
+Gate 0c mean copy gate g at frame steps (Q15),20921,32768,not selective,claude-459/REPORT.md:14
+first reply token copies the asked fact,85,256,m2-fresh256 kv-ptr-adv,end-to-end-integration/claude-466/REPORT.md:10
+first reply token copies the other fact,82,256,m2-fresh256,claude-466/REPORT.md:11
+reply copies neither fact,89,256,m2-fresh256 (83 acknowledgements),claude-466/REPORT.md:12
+role_swapped control complete,79,256,who told the fact swapped,claude-466/REPORT.md:15
+pairs complete,0,128,m2-fresh256,claude-466/REPORT.md:1
+failing job rows where job key wins (raw keys),21,365,claude-477 s5000,end-to-end-integration/claude-480/REPORT.md:8
+failing job rows where job key wins (unit-RMS keys),85,365,key length equalised,claude-480/REPORT.md:8
+failing job rows where home key still wins after normalising,280,365,query direction prefers home,claude-480/REPORT.md:10

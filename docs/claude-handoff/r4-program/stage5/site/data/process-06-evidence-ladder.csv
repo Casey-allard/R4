@@ -1,0 +1,12 @@
+claim,date,claim_test,control,sealed_or_independent,recheck,final_status,note,source
+Fixed Hopf routing replaces learned gating,2026-03-26,pass,fail,absent,confirms control,narrowed,"Hopf 164.54 = permuted 164.41 PPL (learned 152.26); verdict KEEP anyway",L-PROCESS-01
+v0.1.0-alpha twelve-axis qualification,2026-09-08,invalid,absent,absent,fail,withdrawn,"checks asserted constants (3500 mW, literal true); honesty pass #1198",L-PROCESS-20
+Skip-mix lane +28.45 per-mille (PROMOTE),2026-08-22,pass,fail,absent,confirms control,contradicted,"teacher-forced gain; free-running cycling 710 to 1000 per-mille",L-PROCESS-08
+M1 complete (geometric stack carries chat),2026-10-30,pass,fail,absent,fail,contradicted,"reply-only control 8089 vs key 8822; 62.5% verbatim TRAIN replies; 0/256 complete replies 9 Nov",L-PROCESS-05
+M2 told-fact recall 512/512,2026-12-04,pass,pass,fail,fail,not met,"nokv/no_memory/ablated 0 but blind 7-51 of 128 (bar 52)",L-PROCESS-10
+Gate 0 in-context KV read,2026-11-30,pass,fail,absent,confirms control,gate invalid,"kv 20/20 and nokv 20/20: memorisation",L-PROCESS-06
+Geometric method is the limit (2.80 bits),2026-11-22,pass,fail,absent,fail,contradicted,"matched transformer C4 exposed 8-rival kernel cap; true gap 0.25-0.35 bits",L-PROCESS-11; L-PROCESS-21
+LexLean controls verified,2026-11-03,pass,pass,absent,fail,unverified since 3 Nov,"15040 rfl + 392 decide instance checks; gate stopped calling Lean",L-PROCESS-23
+R4 Rung 1 recall 100%,2026-12-11,pass,fail,absent,confirms control,vacuous,"store-off 0% from 20-step smoke models on: measures the hash table",L-PROCESS-07
+Multiplier-free serving saves energy,2026-09-28,fail,absent,absent,absent,contradicted,"integer 4.31x float marginal J/token (confounded: different checkpoints)",L-PROCESS-28
+R4 train == serve bit-exact,2026-12-11,pass,pass,pass,pass,supported,"GPU == CPU == disk checksums on RTX 4090, Ryzen, M1 every gate from Gate 1 v2",L-PROCESS-07

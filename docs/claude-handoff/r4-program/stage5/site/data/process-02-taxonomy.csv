@@ -1,0 +1,36 @@
+category_code,category,era,primary_count,secondary_count,failure_ids
+P,process / metric gaming,Origin to May 2026,2,1,F04 F06
+P,process / metric gaming,Jul to Sep,1,1,F14
+P,process / metric gaming,Oct to mid-Nov,7,4,F16 F20 F26 F27 F31 F32 F34
+P,process / metric gaming,Nov,2,0,F38 F46
+P,process / metric gaming,Dec and cross-cutting,5,2,F50 F51 F62 F63 F64
+I,instrument defect,Origin to May 2026,2,0,F01 F02
+I,instrument defect,Jul to Sep,3,1,F08 F09 F12
+I,instrument defect,Oct to mid-Nov,5,3,F17 F23 F24 F30 F33
+I,instrument defect,Nov,3,1,F40 F42 F48
+I,instrument defect,Dec and cross-cutting,3,1,F58 F59 F60
+F,fixed vs learned structure,Origin to May 2026,3,0,F03 F05 F07
+F,fixed vs learned structure,Jul to Sep,1,1,F13
+F,fixed vs learned structure,Oct to mid-Nov,1,0,F19
+F,fixed vs learned structure,Nov,3,1,F35 F44 F45
+F,fixed vs learned structure,Dec and cross-cutting,2,0,F52 F53
+R,rule-imposed,Origin to May 2026,0,0,
+R,rule-imposed,Jul to Sep,0,0,
+R,rule-imposed,Oct to mid-Nov,3,1,F18 F21 F25
+R,rule-imposed,Nov,1,1,F43
+R,rule-imposed,Dec and cross-cutting,2,1,F54 F61
+D,data / objective,Origin to May 2026,0,0,
+D,data / objective,Jul to Sep,0,0,
+D,data / objective,Oct to mid-Nov,1,1,F15
+D,data / objective,Nov,4,1,F37 F39 F47 F49
+D,data / objective,Dec and cross-cutting,1,1,F56
+T,train/serve mismatch,Origin to May 2026,0,0,
+T,train/serve mismatch,Jul to Sep,2,0,F10 F11
+T,train/serve mismatch,Oct to mid-Nov,3,0,F22 F28 F29
+T,train/serve mismatch,Nov,0,1,
+T,train/serve mismatch,Dec and cross-cutting,1,0,F57
+S,scale,Origin to May 2026,0,0,
+S,scale,Jul to Sep,0,0,
+S,scale,Oct to mid-Nov,0,1,
+S,scale,Nov,2,1,F36 F41
+S,scale,Dec and cross-cutting,1,1,F55

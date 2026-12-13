@@ -1,0 +1,6 @@
+quantiser,metric,value,data,source
+600-cell (2I) 120 roots,mean squared error on unit S3 blocks,0.0705,uniform S3 (isotropic),KB doc 12 via ledger L-READ-27
+k-means 120 centroids,mean squared error on unit S3 blocks,0.0720,uniform S3 (isotropic),KB doc 12 via ledger L-READ-27
+random 120 points,mean squared error on unit S3 blocks,0.105,uniform S3 (isotropic),KB doc 12 via ledger L-READ-27
+h4-rht (600-cell codebook arm; label as in GH#1456),recall@1 (D5 contest),0.9696,project keys,GH#1456 via ledger L-READ-27
+k-means 120,recall@1 (D5 contest),0.9813,project keys,GH#1456 via ledger L-READ-27

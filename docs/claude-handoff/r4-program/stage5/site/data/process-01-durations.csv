@@ -1,0 +1,4 @@
+ban,start,start_decision,end,end_decision,days,reason_for_reversal,source
+float in training (D32),2026-10-13,D32,2026-10-18,D37,5,"the float ban removed learning; owner: bans target expensive operations",timeline §3.2; L-PROCESS-03
+int multiply/divide in serving,2026-09-19,D0-a/D11,2026-10-28,D80/D81,39,"multiplier emulation was the remaining serving cost; exact units 11.3x faster",timeline §3.2; L-PROCESS-03
+softmax and GEMM in training,2026-10-12,D23/D25,2026-12-07,D97,56,"0/8 chat after six weeks native-only; published ternary models train in float",timeline §3.2; L-PROCESS-03

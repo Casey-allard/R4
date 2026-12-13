@@ -1,0 +1,13 @@
+ledger_id,label,why no comparable number
+L-MODELS-01,Golden harmonics,no LM; GBM gap MSE 11.35 with no naive baseline
+L-MODELS-03,prime-router,no quantitative eval
+L-MODELS-04,wasm-chat studio,benchmarks are literals
+L-MODELS-09,T11 core,~15 consecutive FAILs
+L-MODELS-12,D11 engine,engine = float to ~1e-6
+L-MODELS-15,lut-stack/8,no held-out metric
+L-MODELS-18,V14/V15,emit stored text
+L-MODELS-19,Hologram,not measured
+L-MODELS-25,Hopf-MoE 403 M,ce 10.89 vs ln V 10.80 (untrained)
+L-MODELS-26,Qwen3.6-35B ternary,G0 0.517 vs bar 0.05
+L-MODELS-27,Gemma-4 QAT,6/8 hand probes
+L-MODELS-29,side lines,no language metric

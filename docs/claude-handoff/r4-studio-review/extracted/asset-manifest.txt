@@ -1,0 +1,33 @@
+# Asset and endpoint manifest, deployed bundle index-BXmqHbxP.js (fetched 2026-12-13 03:3x UTC)
+./emscripten-module.browser-XIKQQPVU-CvFtEyN8.js
+./ffi-4V2b7xu3.js
+./module-ES6BEMUI-1PWtiNro.js
+/api/gate1/bundle.tar.gz
+/assets/nativeHopfGate0Worker-BW7aig8F.js
+/assets/uorR4Worker-mTO-hf4q.js
+/vm/images/buildroot-bzimage.bin
+/vm/images/linux-6.18.7-snapshot.bin.gz
+/vm/mvm-worker.mjs
+/vm/pyodide-worker.mjs
+/vm/v86/libv86.js
+/vm/v86/seabios.bin
+/vm/v86/v86.wasm
+/vm/v86/vgabios.bin
+https://huggingface.co/caseyallard/Qwen2.5-1.5B-Instruct-uor-r4/resolve/main/Qwen_Qwen2.5-1.5B-Instruct.uor-r4.bin
+https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/resolve/main/gemma4-e4b-kl-d11-draft.json
+https://huggingface.co/caseyallard/gemma-4-E4B-it-uor-r4-kl/resolve/main/gemma4-e4b-uor-r4-kl-recovery.uor-r4.bin
+
+# /api routes referenced
+/api/auth/github/logout
+/api/auth/github/status
+/api/auth/github/url
+/api/gate1/bundle.tar.gz
+/api/github/repos
+/api/net/github
+/api/net/github-clone
+/api/net/search
+/api/v1/chat/completions
+/api/v1/health
+/api/v1/models
+/api/v1/responses
+/api/v1/traces

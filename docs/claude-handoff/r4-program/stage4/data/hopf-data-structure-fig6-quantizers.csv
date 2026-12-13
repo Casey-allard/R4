@@ -1,0 +1,8 @@
+code,MSE_per_dim_gaussian,bits_per_dim,source
+Shannon bound D(R)=2^-2R,0.0625,2.0,formula
+E8P lattice code (review sandbox),0.089,2.0,FINAL_committed §6.1 (DOC-CLAIM)
+unconstrained 4-D VQ (review sandbox),0.098,2.0,FINAL_committed §6.1 (DOC-CLAIM)
+"600-cell gain-shape, 120 shapes x 2 gains",0.1071,1.977,recomputed verify.py
+"scalar Lloyd-Max, 2 bits",0.1175,2.0,standard value; recomputed 0.1169 on 6e5 samples
+"uniform Hopf (h,delta,psi) grid + 1 gain bit",0.1319,2.0,recomputed geom7.py; claude-536 reports 0.135
+"600-cell shape only, gain dropped",0.1772,1.73,recomputed verify.py

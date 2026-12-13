@@ -1,0 +1,20 @@
+ledger_id,line,dates_2026,family,metric,best_value,baseline,baseline_value,beats_baseline,baseline_kind,lower_is_better,how_ended,source
+L-MODELS-02,Hopf MoE gate INC-0171,Mar,fixed geometry in float LM,PTB val PPL,164.54,permuted Hopf sectors,164.41,no (tie),matched null,yes,study killed; claim reframed,AI-Research inc0171_lm_integration.json
+L-MODELS-05,TLA T1 tables,Jun-Aug,teacher-compiled tables,teacher agreement,31.7%,teacher self (bits 1.60 vs 6.54),100%,n/a,teacher,no,frozen comparator,uor-r4 archive
+L-MODELS-06,R4G1 graph,Jul-Aug,teacher-compiled tables,teacher agreement,29.52%,TLA,28.12%,yes (small),internal,no,parked (graph answers 1-3% of positions),uor-r4 archive
+L-MODELS-07,#1014/#1017 R4-block transformer,Aug-Sep,float softmax transformer,nats/token TinyStories,1.573,KN5 + cache,2.392,yes,count model,yes,parked; reused as reference,CAT ref-baselines
+L-MODELS-08,T9 model v0,Sep-Oct,native discrete,M2 pairs fresh,0/128,own dev panel,437/512,no,dev = generator,no,parked,uor-r4 archive
+L-MODELS-10,D8 ladder (recurrent -> QAT -> int),Sep,float-trained then exported,nats/token TinyStories,2.110,matched transformer,1.574,no,matched,yes,superseded,uor-r4 archive
+L-MODELS-11,Geometric stack (Sep-Oct),Sep-Oct,float-trained geometric,nats/token,1.998,7M transformer,2.011,yes (tie; geometry 0.05% of ops),matched,yes,banned by D25/D32,uor-r4 archive
+L-MODELS-12,D11 served stack,Oct,integer serving engine,BPB served,1.20-1.24,same model float,0.877,no,train/serve,yes,live engine; metric pivoted to tok/s,uor-r4-labs-29
+L-MODELS-13,M1 19-table,Oct,native discrete,DEV top-1,49.0%,bigram,44.1%,yes (template reading),count model (weak),no,closed; not chat,D83
+L-MODELS-14,FBS one-model,Oct-Nov,native float trunk,complete replies m2-fresh256,0/256,bar,104/256,no,bar,no,first-token selection impossible by construction,claude-326
+L-MODELS-20,Matched geometric stack (C4),22-28 Nov,native float trunk,rank-code bits,4.7028,matched transformer,4.4106,no (gap 0.292),matched,yes,stopped (charter 3.10),BLOCKERS-2026-11-27.md
+L-MODELS-21,44M ternary core,late Nov,native ternary,bits,5.4984,sheet core,5.6238,yes (internal),internal,yes,bits rise with steps; superseded,OMEE
+L-MODELS-22,Butterfly V4,late Nov-Dec,integer-trained,bits/byte vs 2-token table,+0.031 behind,2-token count table,0,no,count model,yes,training stopped 6 Dec,claude-506
+L-MODELS-24,D97 MatMul-free LM,7 Dec,float-trained ternary served,chat probes,0/8,(TinyStories next-token 61.27%),-,no (chat),probe,no,overtaken by 8 Dec pivot,claude-534
+L-MODELS-25,Hopf-MoE 403M,5-8 Dec,float-trained ternary MoE,probe cross-entropy,10.89,uniform ln V,10.80,no (untrained),uniform,yes,stopped 8 Dec,PARITY-SPEC
+L-MODELS-26,Qwen3.6-35B post-hoc ternary,8 Dec,external transformer,G0 gate,0.517,bar,0.05,no,bar,yes,failed gate,claude-536
+L-MODELS-27,Gemma-4 E4B ternary QAT,8-11 Dec,external transformer QAT,probes,6/8,zero-shot gibberish,-,n/a,probe,no,owner charter switch,r4 session
+L-MODELS-28,R4 UORL v18.1,11-12 Dec,native integer (float-trained shadows),BPB clean_direct,2.160,bigram,3.117,yes (Rung 3 fails),count model (weak; no KN),yes,running,r4.md section 4a
+L-MODELS-23,KN count bar (reference),Nov-Dec,count model,BPB order-10,1.418,pass bar,1.1345,n/a,reference,yes,live baseline,D87 reference

@@ -1,0 +1,69 @@
+kind,id,track,era,label,outcome,decisive,from,to,link,ledger
+node,GH,1 math,E0,Golden Harmonics,no test,no prediction,,,,L-MODELS-01
+node,PSI,1 math,E2,psi Hilbert phase,falsified,+0.0012 AUC n.s.,,,,L-MODELS-01
+node,RFOUR,1 math,E2,R4 spinning top,no test,name only,,,,L-ROUTING-34
+node,HOPFG,2 route,E3,Hopf MoE gate,falsified,164.54 = 164.41 PPL,,,,L-ROUTING-08
+node,HOPFT,2 route,E6,Hopf sector transport,falsified,parked D72,,,,L-ROUTING-18
+node,HOPFM,2 route,E16,Hopf-MoE S3 bias,stopped,untested vs shuffled q,,,,L-ROUTING-29
+node,ROTOR,2 route,E17,R4 S3 rotor + Hopf proj.,running,untrained / unablated,,,,L-GEOMETRY-08
+node,SIEVE,3 prime,E1,6k+-1 sieve,no test,wheel,,,,L-ROUTING-15
+node,PT,3 prime,E4,Prime transport,falsified,trivial carrier,,,,L-ROUTING-10
+node,PRR,3 prime,E5,Prime router engine,falsified,voice from backend LLM,,,,L-MODELS-03
+node,PZ,3 prime,E10,Prime-zeta codebook,falsified,= random code (D22),,,,L-ROUTING-21
+node,PAIR,3 prime,E12,Prime-product pair rows,partial,423 -> 524 exact,,,,L-ROUTING-25
+node,TLA,4 table,E6,TLA / R4G1 tables,partial,77k tok/s at 31.7%,,,,L-MODELS-05
+node,CNT,4 table,E13,Count model,partial,reference bar,,,,L-MODELS-23
+node,ROWS,4 table,E15,Context rows (TRUNK-SPEC),falsified,learned addresses fail,,,,L-READ-21
+node,PATH,5 read,E7,2I path attention #969,falsified,transfer 0/6,,,,L-READ-02
+node,SMX,5 read,E7,R4-softmax #1017,partial,only readable prose,,,,L-MODELS-07
+node,STAR,5 read,E9,Starling read,partial,needs softmax gradient,,,,L-READ-10
+node,M2R,5 read,E13,M2 readers A/C,falsified,dropped D92,,,,L-READ-16
+node,KV,5 read,E14,KV read / Gate 0,falsified,no-KV also 20/20,,,,L-READ-18
+node,HMEM,5 read,E17,R4 SH memory + assoc. memory,running,Rung 3 not passed,,,,L-READ-23
+node,T911,6 stack,E8,Native T9/T11,falsified,"2,016/2,304 FAIL",,,,L-MODELS-08
+node,STACK,6 stack,E9,Geometric stack + icosian QAT,partial,1.998 vs 2.011 nats,,,,L-MODELS-11
+node,ONE,6 stack,E12,One-model FBS trunk,falsified,0/256,,,,L-MODELS-14
+node,MATCH,6 stack,E13,Matched vs transformer,partial,0.292 bits behind,,,,L-MODELS-20
+node,SPC,7 discrete,E10,SpiralCore BFS + FBS,partial,transport not router,,,,L-ROUTING-24
+node,M1,7 discrete,E11,M1 19-table trunk,passed own bar,"7,002 vs 6,300",,,,L-MODELS-13
+node,Q31,7 discrete,E12,D85 native Q31,stopped,one integer state,,,,L-MODELS-29
+node,D11,8 serving,E9,D11 integer serving,passed own bar,bit-exact (live),,,,L-MODELS-12
+node,BFY,8 serving,E14,Butterfly V4,falsified,0/256 told facts,,,,L-MODELS-22
+node,D97,9 ternary,E15,D97 MatMul-free LM,falsified,chat 0/8,,,,L-MODELS-24
+node,CONV,9 ternary,E16,Qwen / Gemma conversions,partial,G0 FAIL; Gemma 6/8,,,,L-MODELS-26
+node,R4N,9 ternary,E17,R4 native UORL v8,running,"2.412 vs 2.769 BPB (v12)",,,,L-MODELS-28
+edge,,,,,,,GH,PSI,idea,
+edge,,,,,,,PSI,RFOUR,idea,
+edge,,,,,,,RFOUR,HOPFG,idea,
+edge,,,,,,,HOPFG,HOPFT,idea,
+edge,,,,,,,HOPFT,HOPFM,idea,
+edge,,,,,,,HOPFM,ROTOR,idea,
+edge,,,,,,,SIEVE,PT,idea,
+edge,,,,,,,PT,PRR,code,
+edge,,,,,,,PSI,PRR,idea,
+edge,,,,,,,PRR,PZ,code,
+edge,,,,,,,PZ,PAIR,code,
+edge,,,,,,,PRR,TLA,code,
+edge,,,,,,,TLA,CNT,idea,
+edge,,,,,,,CNT,ROWS,code,
+edge,,,,,,,PATH,SMX,code,
+edge,,,,,,,SMX,STAR,code,
+edge,,,,,,,STAR,M2R,idea,
+edge,,,,,,,M2R,KV,idea,
+edge,,,,,,,KV,HMEM,idea,
+edge,,,,,,,SMX,T911,idea,
+edge,,,,,,,T911,STACK,code,
+edge,,,,,,,STACK,ONE,code,
+edge,,,,,,,ONE,MATCH,code,
+edge,,,,,,,SPC,M1,code,
+edge,,,,,,,M1,Q31,code,
+edge,,,,,,,STACK,SPC,code,
+edge,,,,,,,D11,M1,code,
+edge,,,,,,,M1,BFY,idea,
+edge,,,,,,,BFY,ROTOR,idea,
+edge,,,,,,,STACK,D97,idea,
+edge,,,,,,,D97,CONV,idea,
+edge,,,,,,,CONV,R4N,idea,
+edge,,,,,,,D11,R4N,idea,
+edge,,,,,,,ROTOR,R4N,code,
+edge,,,,,,,HMEM,R4N,code,

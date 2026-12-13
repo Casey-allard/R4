@@ -1,0 +1,1502 @@
+<h1 id="the-uor-ecosystem-from-first-principles-and-r4s-place-in-it">The UOR ecosystem, from first principles, and R4's place in it</h1>
+<p><strong>In brief.</strong> UOR gives R4 two things that work and transfer: a naming convention, <span class="math inline">\kappa = H(\mathrm{canon}_F(x))</span>, and a proof discipline of honesty levels, kernel-checked claims and planted defects. It does not yet give R4 its arithmetic, routing, weight identity or distribution: each was adopted or proposed and then dropped, frozen at an old version, or left unwired, and Casey-allard/R4, the Studio intended to ship, has no UOR crate dependency at all. Of the four things the ecosystem calls "verified", only kernel-checked proof and recomputation are evidence; <code>verify_trace</code> copies a fingerprint and will certify a caller-built trace. The strongest link between UOR and R4 is measured, not declared: integer arithmetic is bit-exact across machines and float arithmetic is not, so R4's integer serving is the precondition for content-addressed outputs and checkable receipts, and the cheapest real adoption is to give R4's weights a uor-addr 0.4 identity.</p>
+<p><em>Stage 4 concept chapter <code>uor-ecosystem</code>. Primary inputs: Stage 3 <code>ledger-ecosystem.md</code> (cited as [L-ECOSYSTEM-NN], its results rows as [ledger-ecosystem E-n] and its re-checks as [ledger-ecosystem re-check C-n]), <code>ledger-routing.md</code> ([L-ROUTING-NN]), Stage 1 <code>uor-core</code>, <code>prism-lexlean</code>, <code>infra</code>, <code>spiralcore</code>, <code>hologram-research</code>, <code>r4</code>, <code>uor-r4-code</code> ([MECH-…]). Repository heads: Casey-allard/R4 <span class="citation" data-cites="7252cc3">@7252cc3</span>, UOR-Foundation/uor-r4 <span class="citation" data-cites="55cbc3b24">@55cbc3b24</span>, Casey-allard/lexlean-r4 <span class="citation" data-cites="fee82f8a">@fee82f8a</span>. Lines marked "checked 13 Dec" were re-opened in the checkouts for this chapter. Figure data: <code>/mnt/project-files/r4-program/stage4/data/uor-ecosystem-*.csv</code>.</em></p>
+<h2 id="reading-guide">Reading guide</h2>
+<p>R4 is the product line of a larger system. Around it sit roughly twenty repositories from the UOR Foundation, Alex Flom's <code>afflom</code> infrastructure repos and Hologram Technologies. Together they are meant to supply four things a browser-native model needs and cannot supply for itself: a name for every object that does not depend on where it is stored, a way to check claims about those objects without trusting their author, arithmetic that gives the same bytes on every machine, and a way to move and run objects without a central server.</p>
+<p>This chapter explains each layer from first principles, says what works, and states from manifests what R4 actually uses. The short answer: in code, UOR gives R4 a naming convention (κ-labels) and a proof discipline (honesty levels, kernel-checked claims, planted-defect gates). It does not yet give R4 its arithmetic, its routing, its weight identity or its distribution. Each of those was adopted or proposed, and then dropped, pinned at an old version, or left unwired [ledger-ecosystem §3].</p>
+<h2 id="the-problem-the-ecosystem-addresses">1. The problem the ecosystem addresses</h2>
+<p>Casey's product goal is a model that runs in a browser tab on consumer hardware, with integer serving and no dependence on a server [MECH-r4-23; owner framing, Dec 2026]. That goal moves several responsibilities from the operator of a data centre to the page itself:</p>
+<ol type="1">
+<li><strong>Identity.</strong> The page must know which bytes it is running; a URL names a location, not content.</li>
+<li><strong>Verification.</strong> A reader must be able to check "this output came from these weights by this computation" without trusting the builder.</li>
+<li><strong>Reproducible arithmetic.</strong> If the same computation gives different bytes on x86, ARM and WebAssembly, neither identity of outputs nor verification by recomputation is possible.</li>
+<li><strong>Distribution and execution.</strong> Weights and tools must arrive, survive missing pieces, and run in a sandbox, without a central service.</li>
+</ol>
+<p>UOR, "Universal Object Reference", is the UOR Foundation's answer to the first two and part of the other two. It began independently of Casey: Alex Flom's first commit to <code>uor-framework</code> is dated 16 February 2026 [ledger-ecosystem §3.2]. The first UOR code in Casey's repositories arrived on 23 May 2026, as a pull request from <code>afflom</code> into <code>prime-router</code> adding UOR attestation, multihash and canonical JSON [ledger-ecosystem §3.2; <a class="cite" href="#L-ROUTING-16">L-ROUTING-16</a>]. On 9–10 June the Python prime router was rebuilt in Rust as <code>uor-r4</code>, with the commit messages "Integrate official uor-addr" and "Rebase project under official UOR framework and Prism model standards" [ledger-ecosystem §3.2]. On 13 October decision D27 made "the uor-foundation ecosystem the shared floor" [L-ECOSYSTEM-01; uor-r4 <code>docs/integration/DECISIONS.md:152</code>].</p>
+<h2 id="first-principles">2. First principles</h2>
+<h3 id="the-byte-ring-and-its-two-involutions">2.1 The byte ring and its two involutions</h3>
+<p>UOR's vocabulary is built over the ring <span class="math inline">R_n = \mathbb{Z}/2^n\mathbb{Z}</span> (for bytes, <span class="math inline">n = 8</span>). Two maps are distinguished:</p>
+<ul>
+<li><span class="math inline">\mathrm{neg}(x) = -x \bmod 2^n</span>, the additive inverse;</li>
+<li><span class="math inline">\mathrm{bnot}(x) = 2^n - 1 - x</span>, which on the binary representation is the bitwise complement (XOR with all ones).</li>
+</ul>
+<p>Both are involutions. Their composite is the successor:</p>
+<p><span class="math display">\mathrm{neg}(\mathrm{bnot}(x)) = -(2^n - 1 - x) = x + 1 - 2^n \equiv x + 1 \pmod{2^n}.</span></p>
+<p>UOR calls this the <em>critical identity</em> [<a class="cite" href="#L-ECOSYSTEM-02">L-ECOSYSTEM-02</a>].</p>
+<p>The strongest correct reading is geometric. Draw the <span class="math inline">2^n</span> residues on a circle. neg is the reflection through the axis that passes through <span class="math inline">0</span> and <span class="math inline">2^{n-1}</span>; bnot is the reflection through the axis that passes between <span class="math inline">2^{n-1} - 1</span> and <span class="math inline">2^{n-1}</span>. Two reflections whose axes meet at half a step compose to a rotation by one step. The group they generate is therefore the dihedral group of the <span class="math inline">2^n</span>-gon, of order <span class="math inline">2^{n+1}</span>, whose elements are exactly the affine maps <span class="math inline">x \mapsto \pm x + c</span>. The Stage 3 re-check enumerated this for <span class="math inline">n = 8</span>: the critical identity holds on all 256 elements and the generated group has order 512 [ledger-ecosystem re-check C12].</p>
+<p>The identity ties two structures on the same bytes together: the additive one carries, the Boolean one (bnot, XOR, AND, OR on the hypercube <span class="math inline">\{0,1\}^n</span>) does not, and a carry-free complement followed by negation is the carrying successor. Hence UOR's three metrics: ring distance, Hamming distance and their gap [<a class="cite" href="#L-ECOSYSTEM-02">L-ECOSYSTEM-02</a>].</p>
+<p>Two claims need correcting. UOR documentation states that "any computable function on <span class="math inline">R_n</span> is expressible in neg, bnot" [uor-framework <code>docs/content/concepts/critical-identity.md</code>]. The group closure shows otherwise: compositions of neg and bnot give 512 affine maps, not all <span class="math inline">256^{256}</span> functions [<a class="cite" href="#L-ECOSYSTEM-02">L-ECOSYSTEM-02</a>, verdict contradicted]. And no R4, uor-r4 or lexlean-r4 code calls a UOR ring operation; the ring is used in stitch's replayable jobs and in hologram-compute's Q0 tables [<a class="cite" href="#L-ECOSYSTEM-02">L-ECOSYSTEM-02</a>]. The link to R4 is conceptual: the habit of pairing a ring view with a Hamming view reappears in R4's ternary XOR/popcount serving, but it was rebuilt, not imported. Figure U 04 draws the dihedral picture.</p>
+<figure id="fig-uor-04">
+  <svg viewBox="0 0 940 490" role="img" aria-label="neg and bnot are two reflections of the 16-point ring whose composite is the successor; they generate the dihedral group of order 32, not all functions">
+<defs>
+<marker id="uor-04-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+<marker id="uor-04-arrowa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--accent)"/></marker>
+</defs>
+<text x="230.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">The ring Z/16 (n = 4): additive view</text>
+<circle cx="230" cy="250" r="150" style="fill:none;stroke:var(--line)" stroke-width="1.2"/>
+<line x1="230.0" y1="70.0" x2="230.0" y2="430.0" stroke-width="1.8" style="stroke:var(--c1)" />
+<line x1="194.9" y1="73.5" x2="265.1" y2="426.5" stroke-width="1.8" style="stroke:var(--c2);stroke-dasharray:6 4" />
+<text x="236.0" y="68.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--c1)">neg(x) = −x</text>
+<text x="188.1" y="65.5" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" style="fill:var(--c2)">bnot(x) = 15 − x = x XOR 1111</text>
+<circle cx="230.0" cy="100.0" r="3.5" style="fill:currentColor"/>
+<text x="230.0" y="89.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">0</text>
+<circle cx="287.4" cy="111.4" r="3.5" style="fill:currentColor"/>
+<text x="293.1" y="101.6" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">1</text>
+<circle cx="336.1" cy="143.9" r="3.5" style="fill:currentColor"/>
+<text x="346.7" y="137.3" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2</text>
+<circle cx="368.6" cy="192.6" r="5" style="fill:var(--accent)"/>
+<text x="382.4" y="190.9" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">3</text>
+<circle cx="380.0" cy="250.0" r="5" style="fill:var(--accent)"/>
+<text x="395.0" y="254.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">4</text>
+<circle cx="368.6" cy="307.4" r="3.5" style="fill:currentColor"/>
+<text x="382.4" y="317.1" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">5</text>
+<circle cx="336.1" cy="356.1" r="3.5" style="fill:currentColor"/>
+<text x="346.7" y="370.7" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">6</text>
+<circle cx="287.4" cy="388.6" r="3.5" style="fill:currentColor"/>
+<text x="293.1" y="406.4" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">7</text>
+<circle cx="230.0" cy="400.0" r="3.5" style="fill:currentColor"/>
+<text x="230.0" y="419.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">8</text>
+<circle cx="172.6" cy="388.6" r="3.5" style="fill:currentColor"/>
+<text x="166.9" y="406.4" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">9</text>
+<circle cx="123.9" cy="356.1" r="3.5" style="fill:currentColor"/>
+<text x="113.3" y="370.7" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">10</text>
+<circle cx="91.4" cy="307.4" r="3.5" style="fill:currentColor"/>
+<text x="77.6" y="317.1" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">11</text>
+<circle cx="80.0" cy="250.0" r="5" style="fill:var(--accent)"/>
+<text x="65.0" y="254.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">12</text>
+<circle cx="91.4" cy="192.6" r="3.5" style="fill:currentColor"/>
+<text x="77.6" y="190.9" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">13</text>
+<circle cx="123.9" cy="143.9" r="3.5" style="fill:currentColor"/>
+<text x="113.3" y="137.3" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">14</text>
+<circle cx="172.6" cy="111.4" r="3.5" style="fill:currentColor"/>
+<text x="166.9" y="101.6" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">15</text>
+<path d="M362.1,195.3 Q250.0,130.0 87.0,250.0" stroke-width="1.8" style="fill:none;stroke:var(--c2)" marker-end="url(#uor-04-arrow)"/>
+<text x="264.0" y="180.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--c2)">bnot</text>
+<path d="M87.0,250.0 Q230.0,320.0 373.0,250.0" stroke-width="1.8" style="fill:none;stroke:var(--c1)" marker-end="url(#uor-04-arrow)"/>
+<text x="290.0" y="290.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--c1)">neg</text>
+<text x="310.0" y="458.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">3 → 12 → 4: neg ∘ bnot = succ</text>
+<path d="M221.2,282.8 A34,34 0 0 1 198.1,261.6" stroke-width="1.3" style="fill:none;stroke:currentColor" marker-end="url(#uor-04-arrow)"/>
+<text x="12.0" y="422.0" font-size="12" font-family="inherit" style="fill:var(--muted)">arc at centre: rotation</text>
+<text x="12.0" y="437.0" font-size="12" font-family="inherit" style="fill:var(--muted)">by one step = two reflections</text>
+<text x="12.0" y="452.0" font-size="12" font-family="inherit" style="fill:var(--muted)">meeting at π/16</text>
+<text x="640.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">The same 16 values as the 4-cube: Boolean view, no carries</text>
+<line x1="599.0" y1="194.0" x2="677.0" y2="194.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="194.0" x2="599.0" y2="272.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="194.0" x2="633.0" y2="168.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="194.0" x2="569.0" y2="154.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="194.0" x2="677.0" y2="272.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="194.0" x2="711.0" y2="168.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="194.0" x2="647.0" y2="154.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="272.0" x2="677.0" y2="272.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="272.0" x2="633.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="272.0" x2="569.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="272.0" x2="711.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="677.0" y1="272.0" x2="647.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="168.0" x2="711.0" y2="168.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="168.0" x2="633.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="168.0" x2="603.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="711.0" y1="168.0" x2="711.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="711.0" y1="168.0" x2="681.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="246.0" x2="711.0" y2="246.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="633.0" y1="246.0" x2="603.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="711.0" y1="246.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="154.0" x2="647.0" y2="154.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="154.0" x2="569.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="154.0" x2="603.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="647.0" y1="154.0" x2="647.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="647.0" y1="154.0" x2="681.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="232.0" x2="647.0" y2="232.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="569.0" y1="232.0" x2="603.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="647.0" y1="232.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="603.0" y1="128.0" x2="681.0" y2="128.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="603.0" y1="128.0" x2="603.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="681.0" y1="128.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="603.0" y1="206.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:currentColor" />
+<line x1="599.0" y1="194.0" x2="681.0" y2="206.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="677.0" y1="194.0" x2="603.0" y2="206.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="599.0" y1="272.0" x2="681.0" y2="128.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="677.0" y1="272.0" x2="603.0" y2="128.0" stroke-width="1.6" style="stroke:var(--accent);stroke-dasharray:3 3" />
+<line x1="633.0" y1="168.0" x2="647.0" y2="232.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="711.0" y1="168.0" x2="569.0" y2="232.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="633.0" y1="246.0" x2="647.0" y2="154.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<line x1="711.0" y1="246.0" x2="569.0" y2="154.0" stroke-width="1.1" style="stroke:var(--c2);stroke-dasharray:2 4" />
+<circle cx="599.0" cy="194.0" r="3.2" style="fill:currentColor"/>
+<circle cx="677.0" cy="194.0" r="3.2" style="fill:currentColor"/>
+<circle cx="599.0" cy="272.0" r="3.2" style="fill:currentColor"/>
+<circle cx="677.0" cy="272.0" r="5" style="fill:var(--accent)"/>
+<circle cx="633.0" cy="168.0" r="3.2" style="fill:currentColor"/>
+<circle cx="711.0" cy="168.0" r="3.2" style="fill:currentColor"/>
+<circle cx="633.0" cy="246.0" r="3.2" style="fill:currentColor"/>
+<circle cx="711.0" cy="246.0" r="3.2" style="fill:currentColor"/>
+<circle cx="569.0" cy="154.0" r="3.2" style="fill:currentColor"/>
+<circle cx="647.0" cy="154.0" r="3.2" style="fill:currentColor"/>
+<circle cx="569.0" cy="232.0" r="3.2" style="fill:currentColor"/>
+<circle cx="647.0" cy="232.0" r="3.2" style="fill:currentColor"/>
+<circle cx="603.0" cy="128.0" r="5" style="fill:var(--accent)"/>
+<circle cx="681.0" cy="128.0" r="3.2" style="fill:currentColor"/>
+<circle cx="603.0" cy="206.0" r="3.2" style="fill:currentColor"/>
+<circle cx="681.0" cy="206.0" r="3.2" style="fill:currentColor"/>
+<text x="591.0" y="208.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">0 = 0000</text>
+<text x="689.0" y="200.0" font-size="12" font-family="inherit" fill="currentColor">15 = 1111</text>
+<text x="685.0" y="288.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">3 = 0011</text>
+<text x="595.0" y="122.0" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">12 = 1100</text>
+<text x="780.0" y="204.0" font-size="12" font-family="inherit" style="fill:var(--c2)">bnot = point reflection</text>
+<text x="780.0" y="220.0" font-size="12" font-family="inherit" style="fill:var(--c2)">through the centre</text>
+<rect x="470.0" y="330.0" width="450.0" height="112.0" rx="6" style="fill:var(--panel);stroke:currentColor" />
+<text x="484.0" y="354.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">⟨neg, bnot⟩ = dihedral group of the 2ⁿ-gon</text>
+<text x="484.0" y="374.0" font-size="12" font-family="inherit" fill="currentColor">its 2ⁿ⁺¹ elements are the affine maps x ↦ ±x + c</text>
+<text x="484.0" y="394.0" font-size="12" font-family="inherit" fill="currentColor">n = 4: 32 maps;  n = 8: 512 maps (enumerated [C12])</text>
+<text x="484.0" y="418.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--accent)">not every function: 256²⁵⁶ functions exist for n = 8</text>
+  </svg>
+  <figcaption><b>Figure U 04.</b> Two reflections of the byte ring, drawn for n = 4: neg reflects through the axis through 0 and 8, bnot through the axis half a step away, so their composite is a rotation by one step (the critical identity neg∘bnot = succ). They generate the dihedral group, the 2ⁿ⁺¹ affine maps x ↦ ±x + c, which links the Boolean and additive views of the same bytes but is not a basis for arbitrary computation. Group orders recomputed by enumeration for this figure (32 for n = 4, 512 for n = 8). Sources: [L-ECOSYSTEM-02; C12].</figcaption>
+</figure>
+
+<h3 id="content-addressing-kappax-hmathrmcanon_fx">2.2 Content addressing: <span class="math inline">\kappa(x) = H(\mathrm{canon}_F(x))</span></h3>
+<p>A universal object reference names an object by what it is. For a format <span class="math inline">F</span>, choose a published canonical form <span class="math inline">\mathrm{canon}_F</span> that maps every equivalent serialisation to the same bytes (RFC 8785 JSON with Unicode NFC, deterministic CBOR, a Merkle skeleton of a GGUF file, and so on). Hash those bytes with a collision-resistant function <span class="math inline">H</span> and print the result with its algorithm name. This is the κ-label of <code>uor-addr</code> [<a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>]:</p>
+<ul>
+<li><code>blake3:</code> or <code>sha256:</code> followed by 64 hex digits (71 bytes); <code>sha3-256:</code> (73), <code>keccak256:</code> (74), <code>sha512:</code> (135). The lengths were re-derived by arithmetic [ledger-ecosystem re-check C10].</li>
+<li>Two properties carry the weight. Equal content gives an equal name whatever the serialisation or host, because <span class="math inline">\mathrm{canon}_F</span> absorbs the differences. Unequal content gives unequal names up to the collision bound of <span class="math inline">H</span>.</li>
+<li><code>uor-addr</code> implements realizations from JSON and CBOR to ASN.1 and three model formats, with C, WebAssembly, npm and PyPI bindings [<a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>].</li>
+</ul>
+<p>For model weights the canonical form is a <strong>flat Merkle skeleton</strong>: the header and metadata key–value pairs sorted by key, tensor descriptors sorted by name with recomputed canonical offsets, and every variable-length leaf replaced by its streamed 32-byte BLAKE3 hash; κ is the hash of that skeleton [<a class="cite" href="#L-ECOSYSTEM-07">L-ECOSYSTEM-07</a>]. The skeleton grows with the number of tensors, not the size of the model. A tensor whose bytes are equal has the same leaf in GGUF and safetensors, and since <code>uor-addr</code> 0.4.0 (17 November 2026) each leaf is itself a <code>blake3:</code> address and a Bao root, so a browser can verify a ranged read of one tensor without downloading the file [<a class="cite" href="#L-ECOSYSTEM-07">L-ECOSYSTEM-07</a>; ledger-ecosystem re-check C7]. Figure U 05 draws it.</p>
+<figure id="fig-uor-05">
+  <svg viewBox="0 0 960 560" role="img" aria-label="Seven naming functions coexist across R4 artefacts, two non-cryptographic including R4&#x27;s kappaDigest; uor-addr 0.4 gives a weight file one BLAKE3 identity with per-tensor Bao leaves">
+<defs>
+<marker id="uor-05-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+<marker id="uor-05-arrowc1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c1)"/></marker>
+</defs>
+<text x="10.0" y="22.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Today: one artefact, seven naming functions</text>
+<text x="500.0" y="22.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Proposed: uor-addr 0.4 flat Merkle skeleton</text>
+<rect x="10.0" y="200.0" width="128.0" height="76.0" rx="6" style="fill:var(--panel);stroke:currentColor" />
+<text x="74.0" y="222.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">R4 weight</text>
+<text x="74.0" y="237.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">artefact (pack,</text>
+<text x="74.0" y="252.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">.uor-lut, UORLUT01)</text>
+<rect x="190.0" y="40.0" width="285.0" height="58.0" rx="5" style="fill:var(--c2);fill-opacity:0.35;stroke:var(--c2)" />
+<text x="198.0" y="57.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">BLAKE3 κ</text>
+<text x="467.0" y="57.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">71 B · ✓ crypto</text>
+<text x="198.0" y="73.0" font-size="12" font-family="inherit" fill="currentColor">blake3(canon_F(x))</text>
+<text x="198.0" y="89.0" font-size="12" font-family="inherit" style="fill:var(--muted)">uor-addr ≥0.4, LexLean, Hologram, lexlean-r4</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,69.0 188.0,69.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="105.0" width="285.0" height="58.0" rx="5" style="fill:var(--c1);fill-opacity:0.12;stroke:var(--c1)" />
+<text x="198.0" y="122.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">SHA-256, plain bytes</text>
+<text x="467.0" y="122.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">71 B · ✓ crypto</text>
+<text x="198.0" y="138.0" font-size="12" font-family="inherit" fill="currentColor">sha256(bytes)</text>
+<text x="198.0" y="154.0" font-size="12" font-family="inherit" style="fill:var(--muted)">UORLUT01 check, uor-r4 V13 pieces</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,134.0 188.0,134.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="170.0" width="285.0" height="58.0" rx="5" style="fill:var(--c1);fill-opacity:0.22;stroke:var(--c1)" />
+<text x="198.0" y="187.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">SHA-256, domain tag</text>
+<text x="467.0" y="187.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">71 B · ✓ crypto</text>
+<text x="198.0" y="203.0" font-size="12" font-family="inherit" fill="currentColor">sha256(tag ‖ len ‖ bytes)</text>
+<text x="198.0" y="219.0" font-size="12" font-family="inherit" style="fill:var(--muted)">SpiralCore object-v1</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,199.0 188.0,199.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="235.0" width="285.0" height="58.0" rx="5" style="fill:var(--c1);fill-opacity:0.32;stroke:var(--c1)" />
+<text x="198.0" y="252.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">SHA-256, canonical JSON</text>
+<text x="467.0" y="252.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">71 B · ✓ crypto</text>
+<text x="198.0" y="268.0" font-size="12" font-family="inherit" fill="currentColor">sha256(JCS(NFC(manifest)))</text>
+<text x="198.0" y="284.0" font-size="12" font-family="inherit" style="fill:var(--muted)">uor-addr 0.2.0, stitch, mvm</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,264.0 188.0,264.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="300.0" width="285.0" height="58.0" rx="5" style="fill:var(--muted);fill-opacity:0.15;stroke:var(--muted)" />
+<text x="198.0" y="317.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">BLAKE2b-96</text>
+<text x="467.0" y="317.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">12 B id · ✓ 96-bit</text>
+<text x="198.0" y="333.0" font-size="12" font-family="inherit" fill="currentColor">node ids in a ternary tree</text>
+<text x="198.0" y="349.0" font-size="12" font-family="inherit" style="fill:var(--muted)">UOROBJ01 object store</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,329.0 188.0,329.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="365.0" width="285.0" height="58.0" rx="5" style="fill:var(--accent);fill-opacity:0.16;stroke:var(--accent)" />
+<text x="198.0" y="382.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">FNV-1a, 64-bit</text>
+<text x="467.0" y="382.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">n/a · ✗ non-crypto</text>
+<text x="198.0" y="398.0" font-size="12" font-family="inherit" fill="currentColor">hash of a compile unit</text>
+<text x="198.0" y="414.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Grounded.unit_address</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,394.0 188.0,394.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="430.0" width="285.0" height="58.0" rx="5" style="fill:var(--accent);fill-opacity:0.16;stroke:var(--accent)" />
+<text x="198.0" y="447.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">FNV/Murmur, 64-bit</text>
+<text x="467.0" y="447.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">22 B · ✗ non-crypto</text>
+<text x="198.0" y="463.0" font-size="12" font-family="inherit" fill="currentColor">&quot;kappa:&quot; + hex64(seed, parts)</text>
+<text x="198.0" y="479.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Casey-allard/R4 kappaDigest</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,459.0 188.0,459.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<text x="12.0" y="190.0" font-size="12" font-family="inherit" style="fill:var(--muted)">is named by</text>
+<text x="500.0" y="52.0" font-size="12" font-family="inherit" style="fill:var(--muted)">model.safetensors</text>
+<rect x="500.0" y="60.0" width="70.0" height="40.0" rx="3" style="fill:var(--panel);stroke:currentColor" />
+<text x="535.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">header</text>
+<rect x="574.0" y="60.0" width="96.0" height="40.0" rx="3" style="fill:var(--c1);fill-opacity:0.25;stroke:var(--c1)" />
+<text x="622.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">embed</text>
+<rect x="674.0" y="60.0" width="96.0" height="40.0" rx="3" style="fill:var(--c1);fill-opacity:0.25;stroke:var(--c1)" />
+<text x="722.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">layer0.w</text>
+<rect x="774.0" y="60.0" width="64.0" height="40.0" rx="3" style="fill:var(--c1);fill-opacity:0.25;stroke:var(--c1)" />
+<text x="806.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">layer0.b</text>
+<rect x="842.0" y="60.0" width="88.0" height="40.0" rx="3" style="fill:var(--c1);fill-opacity:0.25;stroke:var(--c1)" />
+<text x="886.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">head</text>
+<line x1="622.0" y1="102.0" x2="622.0" y2="156.0" stroke-width="1.4" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="592.0" y="158.0" width="60.0" height="34.0" rx="4" style="fill:none;stroke:var(--c1)" />
+<text x="622.0" y="172.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">leaf</text>
+<text x="622.0" y="186.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32 B</text>
+<line x1="722.0" y1="102.0" x2="722.0" y2="156.0" stroke-width="1.4" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="692.0" y="158.0" width="60.0" height="34.0" rx="4" style="fill:none;stroke:var(--c1)" />
+<text x="722.0" y="172.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">leaf</text>
+<text x="722.0" y="186.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32 B</text>
+<line x1="806.0" y1="102.0" x2="806.0" y2="156.0" stroke-width="1.4" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="776.0" y="158.0" width="60.0" height="34.0" rx="4" style="fill:none;stroke:var(--c1)" />
+<text x="806.0" y="172.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">leaf</text>
+<text x="806.0" y="186.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32 B</text>
+<line x1="886.0" y1="102.0" x2="886.0" y2="156.0" stroke-width="1.4" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="856.0" y="158.0" width="60.0" height="34.0" rx="4" style="fill:none;stroke:var(--c1)" />
+<text x="886.0" y="172.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">leaf</text>
+<text x="886.0" y="186.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32 B</text>
+<text x="672.0" y="126.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">blake3 of</text>
+<text x="672.0" y="140.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">each tensor</text>
+<path d="M535.0,102.0 L535.0,220.0" stroke-width="1.2" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<text x="541.0" y="212.0" font-size="12" font-family="inherit" style="fill:var(--muted)">sort keys</text>
+<line x1="622.0" y1="194.0" x2="622.0" y2="220.0" stroke-width="1.2" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<line x1="722.0" y1="194.0" x2="722.0" y2="220.0" stroke-width="1.2" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<line x1="806.0" y1="194.0" x2="806.0" y2="220.0" stroke-width="1.2" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<line x1="886.0" y1="194.0" x2="886.0" y2="220.0" stroke-width="1.2" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="500.0" y="222.0" width="440.0" height="84.0" rx="6" style="fill:var(--panel);stroke:currentColor" />
+<text x="512.0" y="242.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Flat skeleton (grows with tensor count, not model size)</text>
+<text x="512.0" y="260.0" font-size="12" font-family="inherit" fill="currentColor">header and metadata pairs sorted by key</text>
+<text x="512.0" y="276.0" font-size="12" font-family="inherit" fill="currentColor">tensor descriptors sorted by name, offsets recomputed</text>
+<text x="512.0" y="292.0" font-size="12" font-family="inherit" fill="currentColor">each tensor body replaced by its leaf (a blake3: address and Bao root)</text>
+<line x1="720.0" y1="308.0" x2="720.0" y2="340.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<text x="728.0" y="330.0" font-size="12" font-family="inherit" style="fill:var(--muted)">blake3</text>
+<rect x="570.0" y="342.0" width="300.0" height="40.0" rx="6" style="fill:var(--c1);fill-opacity:0.2;stroke:var(--c1);stroke-width:2" />
+<text x="720.0" y="359.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">κ = blake3:&lt;64 hex&gt;</text>
+<text x="720.0" y="375.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">71 bytes, same for GGUF and safetensors</text>
+<text x="500.0" y="406.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Ranged read: layer0.w bytes 4096–8191</text>
+<rect x="500.0" y="416.0" width="200.0" height="18.0" rx="2" style="fill:var(--c1);fill-opacity:0.15;stroke:var(--c1)" />
+<rect x="566.0" y="416.0" width="66.0" height="18.0" rx="2" style="fill:var(--c3);fill-opacity:0.45;stroke:var(--c3)" />
+<text x="712.0" y="430.0" font-size="12" font-family="inherit" fill="currentColor">Bao proof checks the slice against</text>
+<text x="712.0" y="446.0" font-size="12" font-family="inherit" fill="currentColor">its leaf: verify one tensor without</text>
+<text x="712.0" y="462.0" font-size="12" font-family="inherit" fill="currentColor">downloading the file</text>
+<path d="M74.0,278.0 L74.0,540.0 L480.0,540.0 L480.0,362.0 L568.0,362.0" stroke-width="1.8" style="fill:none;stroke:var(--c1);stroke-dasharray:7 4" marker-end="url(#uor-05-arrowc1)"/>
+<text x="84.0" y="532.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--c1)">export once as safetensors or GGUF, then uor-addr 0.4</text>
+  </svg>
+  <figcaption><b>Figure U 05.</b> One weight file, many names. Left: seven naming functions coexist across the artefacts R4's lines touch (SHA-256 in three framings); R4's own kappaDigest is a 64-bit non-cryptographic hash, not a uor-addr κ. Right: uor-addr 0.4 (17 Nov 2026) hashes a flat skeleton of sorted metadata, sorted tensor descriptors and per-tensor BLAKE3 leaves, giving a container-independent identity and per-tensor Bao checks. Read from code and documentation. Sources: [L-ECOSYSTEM-05, -06, -07; C7; C20]; uor-ecosystem-f5-hash-schemes.csv.</figcaption>
+</figure>
+
+<p>The idea is sound and is the one UOR idea that every infrastructure repository shares [<a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>, lesson]. The practice is fragmented. Across the artefacts R4's lines touch, at least five naming functions coexist [<a class="cite" href="#L-ECOSYSTEM-06">L-ECOSYSTEM-06</a>; ledger-ecosystem re-check C20]:</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Scheme</th>
+<th>Construction</th>
+<th>Who mints it</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>BLAKE3 κ</td>
+<td>blake3 over a uor-addr canonical form</td>
+<td>uor-addr ≥0.4, LexLean, prism-code, Foundry, Containers, Hologram/holohub, lexlean-r4's κ store</td>
+</tr>
+<tr class="even">
+<td>SHA-256, in three framings</td>
+<td>plain bytes; domain tag ‖ length ‖ bytes; canonical-JSON manifest</td>
+<td><code>UORLUT01</code> file check, SpiralCore object-v1, stitch Prism id, mvm workload address, uor-matmul manifests</td>
+</tr>
+<tr class="odd">
+<td>BLAKE2b-96</td>
+<td>node ids in a ternary Merkle tree</td>
+<td>the <code>UOROBJ01</code> object store</td>
+</tr>
+<tr class="even">
+<td>FNV-1a</td>
+<td>64-bit hash of a compile unit</td>
+<td><code>Grounded.unit_address</code> (memoisation only)</td>
+</tr>
+<tr class="odd">
+<td>FNV/Murmur 64-bit</td>
+<td><code>"kappa:" + canonicalHex64(seed, parts)</code></td>
+<td>Casey-allard/R4 <code>src/engine/telemetry.ts:122-136</code></td>
+</tr>
+</tbody>
+</table>
+<p>The last row matters most for R4. Its <code>kappaDigest</code>, and the <code>uor://r4/…</code> labels its fact store mints, are 64-bit non-cryptographic hashes of text, not uor-addr κ-labels [<a class="cite" href="#L-ECOSYSTEM-06">L-ECOSYSTEM-06</a>; <a class="cite" href="#L-ROUTING-28">L-ROUTING-28</a>]. In R4 today "κ" is a display label.</p>
+<h3 id="what-verified-means-four-different-things">2.3 What "verified" means: four different things</h3>
+<p>The ecosystem uses the words "certificate", "certified" and "proved" for four different guarantees. Keeping them apart is the main conceptual task of this chapter.</p>
+<p><strong>(i) Type-level provenance.</strong> <code>uor-foundation</code>'s PRISM pipeline lets an application declare a <code>Route</code>, a constant arena of vocabulary terms. <code>PrismModel::forward</code> is exactly <code>run_route</code>: six preflight checks, seven reduction stages, and a sealed <code>Grounded&lt;Output&gt;</code> carrying a certificate and a trace [L-ECOSYSTEM-03; uor-framework <code>foundation/src/pipeline.rs:3432-3520</code>]. Inside one Rust program a <code>Grounded</code> value can only come from the route; it is provenance within a process, not an attestation across machines [<a class="cite" href="#L-ECOSYSTEM-03">L-ECOSYSTEM-03</a>].</p>
+<p><strong>(ii) Replay certificates.</strong> <code>uor_foundation_verify::verify_trace(&amp;trace)</code> checks that the trace is non-empty, that step indices are strictly increasing and contiguous, and that no target address is zero; then it copies the trace's stored fingerprint and Witt level into a fresh certificate. Its source says so: "The verifier does not invoke any hash function; it copies the fingerprint through unchanged" [<a class="cite" href="#L-ECOSYSTEM-04">L-ECOSYSTEM-04</a>; ledger-ecosystem re-check C1]. The Stage 3 re-check found that <code>Trace::try_from_events</code> is public and accepts a caller-chosen fingerprint, and that the doc-hidden but public <code>__test_helpers::trace_event</code> constructs events. A downstream crate can therefore build a well-formed trace with any fingerprint and <code>verify_trace</code> will certify it [ledger-ecosystem re-check C3]. The documentation's "forged outcomes are structurally impossible" holds for the sealed <code>Certify</code> façades, not for certificates obtained through <code>verify_trace</code> [contradiction <a class="cite" href="#C-37">C-37</a>]. Figure U 06 draws both lanes.</p>
+<figure id="fig-uor-06">
+  <svg viewBox="0 0 960 588" role="img" aria-label="verify_trace checks only the shape of a trace and copies its fingerprint, so a caller-built trace with any fingerprint is certified; recomputation is the check that counts">
+<defs>
+<marker id="uor-06-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+<marker id="uor-06-arrowa" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--accent)"/></marker>
+<marker id="uor-06-arrowc1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c1)"/></marker>
+</defs>
+<text x="10.0" y="22.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">1. Honest path</text>
+<text x="10.0" y="262.0" font-size="13" font-family="inherit" font-weight="600" style="fill:var(--accent)">2. Caller-built trace</text>
+<text x="10.0" y="420.0" font-size="13" font-family="inherit" font-weight="600" style="fill:var(--c1)">3. Recomputation (recommended)</text>
+<line x1="6.0" y1="240.0" x2="954.0" y2="240.0" stroke-width="1" style="stroke:var(--line)" />
+<line x1="6.0" y1="398.0" x2="954.0" y2="398.0" stroke-width="1" style="stroke:var(--line)" />
+<rect x="10.0" y="68.0" width="90.0" height="44.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="55.0" y="94.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">input</text>
+<rect x="124.0" y="58.0" width="120.0" height="64.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="184.0" y="79.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">run_route</text>
+<text x="184.0" y="94.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">6 preflight checks,</text>
+<text x="184.0" y="109.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">7 reduction stages</text>
+<rect x="268.0" y="34.0" width="156.0" height="146.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="278.0" y="52.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Grounded&lt;Output&gt;</text>
+<text x="278.0" y="70.0" font-size="12" font-family="inherit" fill="currentColor">certificate</text>
+<text x="278.0" y="85.0" font-size="12" font-family="inherit" fill="currentColor">bindings</text>
+<text x="278.0" y="100.0" font-size="12" font-family="inherit" fill="currentColor">Witt level</text>
+<text x="278.0" y="115.0" font-size="12" font-family="inherit" fill="currentColor">unit_address (FNV-1a)</text>
+<text x="278.0" y="130.0" font-size="12" font-family="inherit" fill="currentColor">trace</text>
+<text x="278.0" y="147.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--c1)">fingerprint, computed</text>
+<text x="278.0" y="162.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--c1)">by the hasher</text>
+<rect x="446.0" y="68.0" width="100.0" height="44.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="496.0" y="86.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">derivation()</text>
+<text x="496.0" y="101.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">.replay()</text>
+<line x1="100.0" y1="90.0" x2="122.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<line x1="244.0" y1="90.0" x2="266.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<line x1="424.0" y1="90.0" x2="444.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<text x="10.0" y="134.0" font-size="12" font-family="inherit" style="fill:var(--muted)">uor-r4 calls verify_trace once,</text>
+<text x="10.0" y="149.0" font-size="12" font-family="inherit" style="fill:var(--muted)">in a test (tless_uor.rs:1882)</text>
+<rect x="572.0" y="46.0" width="222.0" height="300.0" rx="6" style="fill:var(--panel);stroke:currentColor;stroke-width:2" />
+<text x="683.0" y="68.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">verify_trace(&amp;trace)</text>
+<path d="M586,94 l4,5 l8,-10" stroke-width="2.2" style="fill:none;stroke:var(--c1)" />
+<text x="606.0" y="98.0" font-size="12" font-family="inherit" fill="currentColor">trace is non-empty</text>
+<path d="M586,124 l4,5 l8,-10" stroke-width="2.2" style="fill:none;stroke:var(--c1)" />
+<text x="606.0" y="128.0" font-size="12" font-family="inherit" fill="currentColor">step indices strictly increasing</text>
+<path d="M586,154 l4,5 l8,-10" stroke-width="2.2" style="fill:none;stroke:var(--c1)" />
+<text x="606.0" y="158.0" font-size="12" font-family="inherit" fill="currentColor">step indices contiguous</text>
+<path d="M586,184 l4,5 l8,-10" stroke-width="2.2" style="fill:none;stroke:var(--c1)" />
+<text x="606.0" y="188.0" font-size="12" font-family="inherit" fill="currentColor">no zero target address</text>
+<rect x="580.0" y="206.0" width="206.0" height="70.0" rx="4" style="fill:var(--accent);fill-opacity:0.12;stroke:var(--accent)" />
+<line x1="588.0" y1="215.0" x2="598.0" y2="225.0" stroke-width="2.2" style="stroke:var(--accent)" />
+<line x1="588.0" y1="225.0" x2="598.0" y2="215.0" stroke-width="2.2" style="stroke:var(--accent)" />
+<text x="606.0" y="224.0" font-size="12" font-family="inherit" style="fill:var(--accent)">copies the stored fingerprint</text>
+<text x="606.0" y="239.0" font-size="12" font-family="inherit" style="fill:var(--accent)">and Witt level through;</text>
+<text x="606.0" y="254.0" font-size="12" font-family="inherit" style="fill:var(--accent)">no hash function is invoked</text>
+<text x="683.0" y="362.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">foundation/src/enforcement.rs:19640-19689</text>
+<line x1="546.0" y1="90.0" x2="570.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<rect x="818.0" y="64.0" width="132.0" height="52.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="884.0" y="86.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Certified&lt;Grounding</text>
+<text x="884.0" y="101.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Certificate&gt;</text>
+<line x1="794.0" y1="90.0" x2="816.0" y2="90.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-06-arrow)"/>
+<rect x="818.0" y="266.0" width="132.0" height="68.0" rx="5" style="fill:var(--accent);fill-opacity:0.14;stroke:var(--accent);stroke-width:2" />
+<text x="884.0" y="286.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Certified, carrying F*</text>
+<text x="884.0" y="304.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">certificate issued</text>
+<text x="884.0" y="322.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--accent)">for any chosen F*</text>
+<line x1="794.0" y1="300.0" x2="816.0" y2="300.0" stroke-width="1.6" style="stroke:var(--accent)" marker-end="url(#uor-06-arrowa)"/>
+<rect x="10.0" y="274.0" width="100.0" height="52.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="60.0" y="296.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">caller chooses</text>
+<text x="60.0" y="311.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">fingerprint F*</text>
+<rect x="132.0" y="270.0" width="168.0" height="60.0" rx="5" style="fill:var(--panel);stroke:var(--accent)" />
+<text x="216.0" y="292.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">__test_helpers::</text>
+<text x="216.0" y="307.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">trace_event</text>
+<text x="216.0" y="322.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--accent)">pub fn, doc-hidden module</text>
+<rect x="322.0" y="270.0" width="226.0" height="60.0" rx="5" style="fill:var(--panel);stroke:var(--accent)" />
+<text x="435.0" y="292.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Trace::try_from_events(</text>
+<text x="435.0" y="307.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">events, witt_bits, F*)</text>
+<text x="435.0" y="322.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--accent)">pub constructor</text>
+<line x1="110.0" y1="300.0" x2="130.0" y2="300.0" stroke-width="1.3" style="stroke:var(--accent)" marker-end="url(#uor-06-arrowa)"/>
+<line x1="300.0" y1="300.0" x2="320.0" y2="300.0" stroke-width="1.3" style="stroke:var(--accent)" marker-end="url(#uor-06-arrowa)"/>
+<line x1="548.0" y1="300.0" x2="570.0" y2="300.0" stroke-width="1.6" style="stroke:var(--accent)" marker-end="url(#uor-06-arrowa)"/>
+<text x="10.0" y="352.0" font-size="12" font-family="inherit" style="fill:var(--muted)">enforcement.rs:19404-19440, :7436, :21060+</text>
+<rect x="10.0" y="448.0" width="130.0" height="44.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="75.0" y="474.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">input bytes</text>
+<rect x="164.0" y="448.0" width="180.0" height="44.0" rx="5" style="fill:none;stroke:var(--c1)" />
+<text x="254.0" y="474.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">re-hash with uor-addr</text>
+<rect x="368.0" y="448.0" width="200.0" height="44.0" rx="5" style="fill:none;stroke:var(--c1)" />
+<text x="468.0" y="474.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">compare with κ in receipt</text>
+<rect x="10.0" y="526.0" width="130.0" height="44.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<text x="75.0" y="552.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">weights + prompt</text>
+<rect x="164.0" y="526.0" width="180.0" height="44.0" rx="5" style="fill:none;stroke:var(--c1)" />
+<text x="254.0" y="544.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">re-run integer</text>
+<text x="254.0" y="559.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">forward pass</text>
+<rect x="368.0" y="526.0" width="200.0" height="44.0" rx="5" style="fill:none;stroke:var(--c1)" />
+<text x="468.0" y="552.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">compare output bytes</text>
+<line x1="140.0" y1="470.0" x2="162.0" y2="470.0" stroke-width="1.3" style="stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<line x1="344.0" y1="470.0" x2="366.0" y2="470.0" stroke-width="1.3" style="stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<line x1="140.0" y1="548.0" x2="162.0" y2="548.0" stroke-width="1.3" style="stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<line x1="344.0" y1="548.0" x2="366.0" y2="548.0" stroke-width="1.3" style="stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<rect x="818.0" y="479.0" width="132.0" height="60.0" rx="5" style="fill:var(--c1);fill-opacity:0.2;stroke:var(--c1);stroke-width:2" />
+<text x="884.0" y="505.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">evidence</text>
+<text x="884.0" y="523.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">a mismatch fails</text>
+<path d="M568,470 L690,470 L690,499.0 L816,499.0" stroke-width="1.3" style="fill:none;stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<path d="M568,548 L690,548 L690,519.0 L816,519.0" stroke-width="1.3" style="fill:none;stroke:var(--c1)" marker-end="url(#uor-06-arrowc1)"/>
+<text x="700.0" y="469.0" font-size="12" font-family="inherit" style="fill:var(--c1)">both recompute</text>
+  </svg>
+  <figcaption><b>Figure U 06.</b> What verify_trace checks, and what it does not. It verifies four structural properties of a trace and copies the stored fingerprint into the certificate without hashing anything; public constructors let a downstream crate build a well-formed trace with any fingerprint F*, which verify_trace then certifies. Verification that counts recomputes: re-hash the input, or re-run the integer forward pass, and compare bytes. Read from code (Stage 3 re-checks). Sources: [L-ECOSYSTEM-04; C1–C3].</figcaption>
+</figure>
+
+<p><strong>(iii) Kernel-checked proof with translation validation.</strong> LexLean compiles a closed-lexicon LaTeX source into Lean 4 with no author-written axioms, <code>sorry</code> or <code>native_decide</code>, checks it with Lean's kernel under a pinned toolchain, and extracts named definitions through Lean's compiler front end into Rust. Each extracted root carries kernel-checked translation-validation certificates (A, B, E); the printer and <code>rustc</code> are outside the chain [<a class="cite" href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a>]. prism-code runs LexLean's front end and Lean's kernel as WebAssembly inside a page, so a reader's browser can re-judge a proof in tens to hundreds of milliseconds per project [<a class="cite" href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a>; <a class="cite" href="#L-ECOSYSTEM-16">L-ECOSYSTEM-16</a>]. This is the strongest form of verification in the ecosystem. Its limit is cost when used by evaluation: lexlean-r4 proved BLAKE3 in pure Lean naturals for 18 of 35 test vectors, the 1,025-byte case taking 89.92 s, and its conformance gate stopped running the Lean kernel on 3 November 2026 [ledger-ecosystem E7; <a class="cite" href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a>]. Certified MNIST agrees with onnxruntime on 10,000 of 10,000 images, but the kernel-checked forward pass covers image 0 only, at about 132× the runtime cost [ledger-ecosystem E5; <a class="cite" href="#L-ECOSYSTEM-17">L-ECOSYSTEM-17</a>].</p>
+<p><strong>(iv) Honesty ledgers.</strong> Every claim carries one level: <code>some-true</code> (reproduced from an authority, "not established here"), <code>build</code> (constructed and checked against an oracle, "not a proof"), or <code>open</code> (measured, never asserted) [<a class="cite" href="#L-ECOSYSTEM-13">L-ECOSYSTEM-13</a>]. uor-r4 adopted this discipline, and on 5 December 2026 <code>uor/template-contract/2</code>, which adds a scenario per claim, named Lean theorems for <code>build</code> claims and planted defects [<a class="cite" href="#L-ECOSYSTEM-30">L-ECOSYSTEM-30</a>]. The ledger fails only where its authority column points at files nobody can open: 21 of uor-matmul's 24 claims are <code>some-true</code> against <code>UorMatMul.lean</code> and "TF1", neither of which exists in any of the 38 checkouts [ledger-ecosystem E6; <a class="cite" href="#L-ECOSYSTEM-13">L-ECOSYSTEM-13</a>].</p>
+<p>The lesson the Stage 3 ledger draws is the right one: verification must recompute. A certificate that copies a fingerprint is bookkeeping; a check that re-hashes the input with uor-addr or re-runs the integer forward pass is evidence [<a class="cite" href="#L-ECOSYSTEM-04">L-ECOSYSTEM-04</a>, lesson].</p>
+<h2 id="the-layers-one-by-one">3. The layers, one by one</h2>
+<p>Each layer below is described in four parts: its purpose, what exists and works, what R4 uses (from the dependency census in [ledger-ecosystem §3.3], which reads manifests, vendored directories and provenance files, not prose), and the gap between vision and code. "R4" here means the three codebases that will be merged: Casey-allard/R4 (the new Studio and native trainer), UOR-Foundation/uor-r4, and Casey-allard/lexlean-r4. Figure U 01 places every component on one map; Figure U 02 gives the matrix.</p>
+<figure id="fig-uor-01">
+  <svg viewBox="0 0 960 1068" role="img" aria-label="UOR ecosystem map: 28 components by layer and author, linked to Casey-allard/R4, uor-r4 and lexlean-r4; uor-r4 holds nearly all real integration and Casey-allard/R4 has no UOR crate dependency">
+<defs>
+<marker id="uor-01-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+<marker id="uor-01-arrowc2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c2)"/></marker>
+</defs>
+<text x="178.0" y="62.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">UOR Foundation</text>
+<text x="318.0" y="62.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">afflom</text>
+<text x="458.0" y="62.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">R4 Labs, uor-r4, lexlean-r4</text>
+<text x="598.0" y="62.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Hologram, tinylabs</text>
+<text x="392.0" y="34.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Ecosystem components, placed by layer and by author</text>
+<text x="708.0" y="34.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Casey-allard/R4</text>
+<text x="708.0" y="49.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">@7252cc3</text>
+<text x="808.0" y="34.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">uor-r4</text>
+<text x="808.0" y="49.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">@55cbc3b24</text>
+<text x="908.0" y="34.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">lexlean-r4</text>
+<text x="908.0" y="49.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">@fee82f8a</text>
+<rect x="6.0" y="88.0" width="664.0" height="120.0" rx="6" style="fill:var(--panel);stroke:var(--line)" />
+<text x="14.0" y="137.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">L6</text>
+<text x="14.0" y="152.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Products and</text>
+<text x="14.0" y="167.0" font-size="12" font-family="inherit" style="fill:var(--muted)">tooling</text>
+<rect x="6.0" y="214.0" width="664.0" height="92.0" rx="6" style="fill:var(--panel);stroke:var(--line)" />
+<text x="14.0" y="256.5" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">L5</text>
+<text x="14.0" y="271.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Execution</text>
+<rect x="6.0" y="312.0" width="664.0" height="232.0" rx="6" style="fill:var(--panel);stroke:var(--line)" />
+<text x="14.0" y="417.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">L4</text>
+<text x="14.0" y="432.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Distribution</text>
+<text x="14.0" y="447.0" font-size="12" font-family="inherit" style="fill:var(--muted)">and memory</text>
+<rect x="6.0" y="584.0" width="664.0" height="64.0" rx="6" style="fill:var(--panel);stroke:var(--line);stroke-dasharray:4 3" />
+<text x="14.0" y="612.5" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Mathematics</text>
+<text x="14.0" y="627.5" font-size="12" font-family="inherit" style="fill:var(--muted)">(side)</text>
+<rect x="6.0" y="654.0" width="664.0" height="92.0" rx="6" style="fill:var(--panel);stroke:var(--line)" />
+<text x="14.0" y="696.5" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">L3</text>
+<text x="14.0" y="711.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Kernels</text>
+<rect x="6.0" y="752.0" width="664.0" height="120.0" rx="6" style="fill:var(--panel);stroke:var(--line)" />
+<text x="14.0" y="808.5" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">L2</text>
+<text x="14.0" y="823.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Verification</text>
+<rect x="6.0" y="878.0" width="664.0" height="64.0" rx="6" style="fill:var(--panel);stroke:var(--line)" />
+<text x="14.0" y="906.5" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">L1</text>
+<text x="14.0" y="921.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Identity</text>
+<rect x="6.0" y="948.0" width="664.0" height="64.0" rx="6" style="fill:var(--panel);stroke:var(--line)" />
+<text x="14.0" y="976.5" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">L0</text>
+<text x="14.0" y="991.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Vocabulary</text>
+<line x1="708.0" y1="82.0" x2="708.0" y2="1014.0" stroke-width="3" style="stroke:var(--accent)" />
+<line x1="808.0" y1="82.0" x2="808.0" y2="1014.0" stroke-width="3" style="stroke:var(--c1)" />
+<line x1="908.0" y1="82.0" x2="908.0" y2="1014.0" stroke-width="3" style="stroke:var(--c2)" />
+<rect x="112.0" y="96.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="110.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Foundry</text>
+<line x1="244.0" y1="104.1" x2="808.0" y2="104.1" stroke-width="1.2" style="stroke:var(--c1)" />
+<line x1="244.0" y1="107.9" x2="808.0" y2="107.9" stroke-width="1.2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="106.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="244.0" y1="113.0" x2="908.0" y2="113.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="113.0" r="3.4" style="fill:var(--c2)"/>
+<rect x="112.0" y="124.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="138.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">UORust / devrel</text>
+<line x1="244.0" y1="134.0" x2="808.0" y2="134.0" stroke-width="2" style="stroke:var(--c1);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="808.0" cy="134.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="244.0" y1="141.0" x2="908.0" y2="141.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="141.0" r="3.4" style="fill:var(--c2)"/>
+<rect x="252.0" y="152.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="318.0" y="166.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">verdant-studio</text>
+<line x1="384.0" y1="160.1" x2="808.0" y2="160.1" stroke-width="1.2" style="stroke:var(--c1)" />
+<line x1="384.0" y1="163.9" x2="808.0" y2="163.9" stroke-width="1.2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="162.0" r="3.4" style="fill:var(--c1)"/>
+<rect x="392.0" y="180.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="458.0" y="194.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">loopback /v1 API</text>
+<line x1="524.0" y1="183.0" x2="708.0" y2="183.0" stroke-width="2" style="stroke:var(--accent)" />
+<text x="702.0" y="180.0" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">Node</text>
+<circle cx="708.0" cy="183.0" r="3.4" style="fill:var(--accent)"/>
+<line x1="524.0" y1="190.0" x2="808.0" y2="190.0" stroke-width="2" style="stroke:var(--c1)" />
+<text x="802.0" y="187.0" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">native</text>
+<circle cx="808.0" cy="190.0" r="3.4" style="fill:var(--c1)"/>
+<rect x="252.0" y="222.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="318.0" y="236.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">v86 + Linux 6.18.7</text>
+<line x1="384.0" y1="223.1" x2="708.0" y2="223.1" stroke-width="1.2" style="stroke:var(--accent)" />
+<line x1="384.0" y1="226.9" x2="708.0" y2="226.9" stroke-width="1.2" style="stroke:var(--accent)" />
+<circle cx="708.0" cy="225.0" r="3.4" style="fill:var(--accent)"/>
+<line x1="384.0" y1="230.1" x2="808.0" y2="230.1" stroke-width="1.2" style="stroke:var(--c1)" />
+<line x1="384.0" y1="233.9" x2="808.0" y2="233.9" stroke-width="1.2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="232.0" r="3.4" style="fill:var(--c1)"/>
+<rect x="392.0" y="250.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="458.0" y="264.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">RV64 uor-r4-mvm</text>
+<line x1="524.0" y1="251.1" x2="708.0" y2="251.1" stroke-width="1.2" style="stroke:var(--accent)" />
+<line x1="524.0" y1="254.9" x2="708.0" y2="254.9" stroke-width="1.2" style="stroke:var(--accent)" />
+<circle cx="708.0" cy="253.0" r="3.4" style="fill:var(--accent)"/>
+<line x1="524.0" y1="260.0" x2="808.0" y2="260.0" stroke-width="2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="260.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="908.0" y1="267.0" x2="526.0" y2="267.0" stroke-width="2" style="stroke:var(--c2)" marker-end="url(#uor-01-arrow)"/>
+<rect x="532.0" y="278.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="598.0" y="292.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">tinylabs mvm</text>
+<line x1="664.0" y1="288.0" x2="808.0" y2="288.0" stroke-width="2" style="stroke:var(--c1);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="808.0" cy="288.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="664.0" y1="295.0" x2="908.0" y2="295.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="295.0" r="3.4" style="fill:var(--c2)"/>
+<rect x="252.0" y="320.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="318.0" y="334.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">stitch</text>
+<line x1="384.0" y1="321.1" x2="708.0" y2="321.1" stroke-width="1.2" style="stroke:var(--accent)" />
+<line x1="384.0" y1="324.9" x2="708.0" y2="324.9" stroke-width="1.2" style="stroke:var(--accent)" />
+<circle cx="708.0" cy="323.0" r="3.4" style="fill:var(--accent)"/>
+<line x1="384.0" y1="328.1" x2="808.0" y2="328.1" stroke-width="1.2" style="stroke:var(--c1)" />
+<line x1="384.0" y1="331.9" x2="808.0" y2="331.9" stroke-width="1.2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="330.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="384.0" y1="335.1" x2="908.0" y2="335.1" stroke-width="1.2" style="stroke:var(--c2)" />
+<line x1="384.0" y1="338.9" x2="908.0" y2="338.9" stroke-width="1.2" style="stroke:var(--c2)" />
+<circle cx="908.0" cy="337.0" r="3.4" style="fill:var(--c2)"/>
+<rect x="252.0" y="348.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="318.0" y="362.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">vRAM</text>
+<line x1="384.0" y1="356.1" x2="808.0" y2="356.1" stroke-width="1.2" style="stroke:var(--c1)" />
+<line x1="384.0" y1="359.9" x2="808.0" y2="359.9" stroke-width="1.2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="358.0" r="3.4" style="fill:var(--c1)"/>
+<rect x="252.0" y="376.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="318.0" y="390.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">VerdantUI</text>
+<line x1="384.0" y1="379.0" x2="708.0" y2="379.0" stroke-width="2" style="stroke:var(--accent);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="708.0" cy="379.0" r="3.4" style="fill:var(--accent)"/>
+<line x1="384.0" y1="386.0" x2="808.0" y2="386.0" stroke-width="2" style="stroke:var(--c1);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="808.0" cy="386.0" r="3.4" style="fill:var(--c1)"/>
+<rect x="252.0" y="404.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:var(--muted)" />
+<text x="318.0" y="418.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">UOR Containers</text>
+<rect x="392.0" y="432.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="458.0" y="446.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">SpiralCore library</text>
+<line x1="808.0" y1="442.0" x2="526.0" y2="442.0" stroke-width="2" style="stroke:var(--c1)" marker-end="url(#uor-01-arrow)"/>
+<line x1="524.0" y1="449.0" x2="908.0" y2="449.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="449.0" r="3.4" style="fill:var(--c2)"/>
+<text x="690.0" y="439.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">origin: exported 26 Oct</text>
+<rect x="392.0" y="460.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="458.0" y="474.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">UOROBJ01 store</text>
+<line x1="524.0" y1="470.0" x2="808.0" y2="470.0" stroke-width="2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="470.0" r="3.4" style="fill:var(--c1)"/>
+<rect x="532.0" y="488.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:var(--muted)" />
+<text x="598.0" y="502.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">holohub / h-compute</text>
+<rect x="532.0" y="516.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="598.0" y="530.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-hologram 0.12.1</text>
+<line x1="664.0" y1="526.0" x2="808.0" y2="526.0" stroke-width="2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="526.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="664.0" y1="533.0" x2="908.0" y2="533.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="533.0" r="3.4" style="fill:var(--c2)"/>
+<rect x="112.0" y="592.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="606.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">UOR Atlas / TF1</text>
+<line x1="244.0" y1="602.0" x2="808.0" y2="602.0" stroke-width="2" style="stroke:var(--c1);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="808.0" cy="602.0" r="3.4" style="fill:var(--c1)"/>
+<text x="690.0" y="599.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">doc only: correct E8 formalisation, no code consumer</text>
+<rect x="112.0" y="620.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="634.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">f1</text>
+<line x1="244.0" y1="630.0" x2="808.0" y2="630.0" stroke-width="2" style="stroke:var(--c1);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="808.0" cy="630.0" r="3.4" style="fill:var(--c1)"/>
+<rect x="112.0" y="662.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="676.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-matmul</text>
+<line x1="244.0" y1="672.0" x2="808.0" y2="672.0" stroke-width="1.6" style="stroke:var(--c1);stroke-dasharray:7 4" />
+<line x1="763.0" y1="667.0" x2="773.0" y2="677.0" stroke-width="2.2" style="stroke:var(--accent)" />
+<line x1="763.0" y1="677.0" x2="773.0" y2="667.0" stroke-width="2.2" style="stroke:var(--accent)" />
+<circle cx="808.0" cy="672.0" r="3.4" style="fill:var(--c1)"/>
+<text x="690.0" y="669.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">removed: adopted 12 Aug, dropped by D29 19 Oct</text>
+<rect x="252.0" y="690.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="318.0" y="704.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">verdant-engine</text>
+<line x1="384.0" y1="698.1" x2="808.0" y2="698.1" stroke-width="1.2" style="stroke:var(--c1)" />
+<line x1="384.0" y1="701.9" x2="808.0" y2="701.9" stroke-width="1.2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="700.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="384.0" y1="707.0" x2="908.0" y2="707.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="707.0" r="3.4" style="fill:var(--c2)"/>
+<rect x="252.0" y="718.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="318.0" y="732.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">vTensor</text>
+<line x1="384.0" y1="728.0" x2="808.0" y2="728.0" stroke-width="2" style="stroke:var(--c1);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="808.0" cy="728.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="384.0" y1="735.0" x2="908.0" y2="735.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="735.0" r="3.4" style="fill:var(--c2)"/>
+<rect x="112.0" y="760.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="774.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">verify_trace</text>
+<line x1="244.0" y1="770.0" x2="808.0" y2="770.0" stroke-width="2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="770.0" r="3.4" style="fill:var(--c1)"/>
+<rect x="112.0" y="788.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="802.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">LexLean</text>
+<line x1="244.0" y1="796.1" x2="808.0" y2="796.1" stroke-width="1.2" style="stroke:var(--c1)" />
+<line x1="244.0" y1="799.9" x2="808.0" y2="799.9" stroke-width="1.2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="798.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="244.0" y1="805.0" x2="908.0" y2="805.0" stroke-width="2" style="stroke:var(--c2)" />
+<circle cx="908.0" cy="805.0" r="3.4" style="fill:var(--c2)"/>
+<text x="690.0" y="795.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">vendored: copied source</text>
+<rect x="112.0" y="816.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="830.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">PrismPM</text>
+<line x1="244.0" y1="824.1" x2="808.0" y2="824.1" stroke-width="1.2" style="stroke:var(--c1)" />
+<line x1="244.0" y1="827.9" x2="808.0" y2="827.9" stroke-width="1.2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="826.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="244.0" y1="833.0" x2="908.0" y2="833.0" stroke-width="2" style="stroke:var(--c2)" />
+<circle cx="908.0" cy="833.0" r="3.4" style="fill:var(--c2)"/>
+<rect x="112.0" y="844.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="858.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">prism-code</text>
+<line x1="244.0" y1="854.0" x2="808.0" y2="854.0" stroke-width="2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="854.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="244.0" y1="861.0" x2="908.0" y2="861.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="861.0" r="3.4" style="fill:var(--c2)"/>
+<rect x="112.0" y="886.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="900.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-addr</text>
+<line x1="244.0" y1="896.0" x2="808.0" y2="896.0" stroke-width="2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="896.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="244.0" y1="903.0" x2="908.0" y2="903.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="903.0" r="3.4" style="fill:var(--c2)"/>
+<text x="690.0" y="893.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">pins 0.2.0; upstream 0.4.0 (BLAKE3) since 17 Nov</text>
+<rect x="392.0" y="914.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="458.0" y="928.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">kappa-registry</text>
+<line x1="524.0" y1="924.0" x2="808.0" y2="924.0" stroke-width="2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="924.0" r="3.4" style="fill:var(--c1)"/>
+<rect x="112.0" y="956.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:currentColor" />
+<text x="178.0" y="970.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">uor-foundation 0.5.2</text>
+<line x1="244.0" y1="966.0" x2="808.0" y2="966.0" stroke-width="2" style="stroke:var(--c1)" />
+<circle cx="808.0" cy="966.0" r="3.4" style="fill:var(--c1)"/>
+<line x1="244.0" y1="973.0" x2="908.0" y2="973.0" stroke-width="2" style="stroke:var(--c2);stroke-dasharray:0.1 4;stroke-linecap:round" />
+<circle cx="908.0" cy="973.0" r="3.4" style="fill:var(--c2)"/>
+<text x="690.0" y="963.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">real: manifest pin, git rev 51c0138</text>
+<rect x="112.0" y="984.0" width="132.0" height="20.0" rx="4" style="fill:none;stroke:var(--muted)" />
+<text x="178.0" y="998.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">ring ops neg, bnot</text>
+<path d="M908,537.0 L908,556.0 L598.0,556.0 L598.0,538.0" stroke-width="1.6" style="fill:none;stroke:var(--c2);stroke-dasharray:6 4" marker-end="url(#uor-01-arrowc2)"/>
+<text x="590.0" y="551.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">lexlean-r4 runtime consumed by Hologram, 11–13 Dec</text>
+<text x="708.0" y="1036.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">Casey-allard/R4: no UOR crate in any manifest;</text>
+<text x="708.0" y="1052.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">3 vendored binaries or wasm, 1 Node API</text>
+<text x="14.0" y="1036.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Line style = dependency kind: solid real, double vendored,</text>
+<text x="14.0" y="1052.0" font-size="12" font-family="inherit" style="fill:var(--muted)">dashed with cross removed, dotted docs only, arrow origin.</text>
+  </svg>
+  <figcaption><b>Figure U 01.</b> The UOR ecosystem as R4 sees it. Each component sits in its layer and under its author; each line runs to one of the three R4 codebases, its style giving the kind of dependency read from manifests, vendored directories and provenance files. uor-r4 holds nearly all real integration; Casey-allard/R4, the Studio intended to ship, has no UOR crate dependency. Census of 13 Dec 2026 (measured from code). Sources: [L-ECOSYSTEM §3.1, §3.3]; uor-ecosystem-f1f2-depmatrix.csv.</figcaption>
+</figure>
+
+<figure id="fig-uor-02">
+  <svg viewBox="0 0 860 822" role="img" aria-label="Dependency matrix: 23 of 28 UOR ecosystem components have no reference in Casey-allard/R4; uor-r4 has 9 real and 8 vendored dependencies">
+<text x="10.0" y="30.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Layer</text>
+<text x="128.0" y="30.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Component</text>
+<text x="415.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">Casey-allard/R4</text>
+<text x="585.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">uor-r4</text>
+<text x="755.0" y="30.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">lexlean-r4</text>
+<line x1="10.0" y1="43.0" x2="840.0" y2="43.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="61.0" font-size="12" font-family="inherit" fill="currentColor">uor-foundation 0.5.2</text>
+<rect x="333.0" y="47.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="61.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="47.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="61.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · rev 51c0138</text>
+<rect x="673.0" y="47.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="61.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="84.0" font-size="12" font-family="inherit" fill="currentColor">ring ops (neg, bnot)</text>
+<rect x="333.0" y="70.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="70.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="585.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="673.0" y="70.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="73.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Vocabulary</text>
+<line x1="10.0" y1="95.0" x2="840.0" y2="95.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="113.0" font-size="12" font-family="inherit" fill="currentColor">uor-addr</text>
+<rect x="333.0" y="99.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="113.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="99.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="113.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · 0.2.0 ×2</text>
+<rect x="673.0" y="99.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="113.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="136.0" font-size="12" font-family="inherit" fill="currentColor">kappa-registry</text>
+<rect x="333.0" y="122.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="136.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="122.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="136.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · κ pins</text>
+<rect x="673.0" y="122.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="136.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="125.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Identity</text>
+<line x1="10.0" y1="147.0" x2="840.0" y2="147.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="165.0" font-size="12" font-family="inherit" fill="currentColor">verify_trace</text>
+<rect x="333.0" y="151.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="165.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="151.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="165.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · 1 test</text>
+<rect x="673.0" y="151.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="165.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="188.0" font-size="12" font-family="inherit" fill="currentColor">LexLean</text>
+<rect x="333.0" y="174.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="188.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="174.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="188.0" font-size="12" font-family="inherit" fill="currentColor">vendored · admission code</text>
+<rect x="673.0" y="174.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="681.0" y="188.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · toolchain</text>
+<text x="128.0" y="211.0" font-size="12" font-family="inherit" fill="currentColor">PrismPM</text>
+<rect x="333.0" y="197.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="211.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="197.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="211.0" font-size="12" font-family="inherit" fill="currentColor">vendored · .holo code</text>
+<rect x="673.0" y="197.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="681.0" y="211.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · toolchain</text>
+<text x="128.0" y="234.0" font-size="12" font-family="inherit" fill="currentColor">prism-code</text>
+<rect x="333.0" y="220.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="234.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="220.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="234.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · npx 0.11.1</text>
+<rect x="673.0" y="220.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="234.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="10.0" y="200.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Verification</text>
+<line x1="10.0" y1="245.0" x2="840.0" y2="245.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="263.0" font-size="12" font-family="inherit" fill="currentColor">uor-matmul</text>
+<rect x="333.0" y="249.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="263.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="249.0" width="164.0" height="20.0" rx="3" style="fill:var(--accent);fill-opacity:0.28" />
+<text x="511.0" y="263.0" font-size="12" font-family="inherit" fill="currentColor">removed · D29, 19 Oct</text>
+<line x1="509.0" y1="259.0" x2="654.1" y2="259.0" stroke-width="1.4" style="stroke:var(--accent)" />
+<rect x="673.0" y="249.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="263.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="286.0" font-size="12" font-family="inherit" fill="currentColor">verdant-engine</text>
+<rect x="333.0" y="272.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="286.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="272.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="286.0" font-size="12" font-family="inherit" fill="currentColor">vendored · constants</text>
+<rect x="673.0" y="272.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="286.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="309.0" font-size="12" font-family="inherit" fill="currentColor">vTensor</text>
+<rect x="333.0" y="295.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="309.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="295.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="309.0" font-size="12" font-family="inherit" fill="currentColor">docs · quarantined</text>
+<rect x="673.0" y="295.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="309.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="10.0" y="286.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Kernels</text>
+<line x1="10.0" y1="320.0" x2="840.0" y2="320.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="338.0" font-size="12" font-family="inherit" fill="currentColor">UOR Atlas / UTQC / TF1</text>
+<rect x="333.0" y="324.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="338.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="324.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="338.0" font-size="12" font-family="inherit" fill="currentColor">docs · 13 files</text>
+<rect x="673.0" y="324.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="338.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="361.0" font-size="12" font-family="inherit" fill="currentColor">f1</text>
+<rect x="333.0" y="347.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="361.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="347.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="361.0" font-size="12" font-family="inherit" fill="currentColor">docs · 2 mentions</text>
+<rect x="673.0" y="347.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="361.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="350.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Mathematics</text>
+<line x1="10.0" y1="372.0" x2="840.0" y2="372.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="390.0" font-size="12" font-family="inherit" fill="currentColor">afflom/stitch</text>
+<rect x="333.0" y="376.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="341.0" y="390.0" font-size="12" font-family="inherit" fill="currentColor">vendored · 5 bins</text>
+<rect x="503.0" y="376.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="390.0" font-size="12" font-family="inherit" fill="currentColor">vendored · 2-of-3 packs</text>
+<rect x="673.0" y="376.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="681.0" y="390.0" font-size="12" font-family="inherit" fill="currentColor">vendored · re-impl.</text>
+<text x="128.0" y="413.0" font-size="12" font-family="inherit" fill="currentColor">afflom/vRAM</text>
+<rect x="333.0" y="399.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="413.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="399.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="413.0" font-size="12" font-family="inherit" fill="currentColor">vendored · port, fallback</text>
+<rect x="673.0" y="399.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="413.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="436.0" font-size="12" font-family="inherit" fill="currentColor">VerdantUI</text>
+<rect x="333.0" y="422.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="341.0" y="436.0" font-size="12" font-family="inherit" fill="currentColor">docs · comment</text>
+<rect x="503.0" y="422.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="436.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<rect x="673.0" y="422.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="436.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="459.0" font-size="12" font-family="inherit" fill="currentColor">SpiralCore library</text>
+<rect x="333.0" y="445.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="459.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="445.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.18;stroke:var(--c1);stroke-width:2" />
+<text x="511.0" y="459.0" font-size="12" font-family="inherit" fill="currentColor">origin · exported</text>
+<rect x="673.0" y="445.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="459.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="482.0" font-size="12" font-family="inherit" fill="currentColor">UOROBJ01 object store</text>
+<rect x="333.0" y="468.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="482.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="468.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="482.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · unwired</text>
+<rect x="673.0" y="468.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="482.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="505.0" font-size="12" font-family="inherit" fill="currentColor">UOR Containers (afflom)</text>
+<rect x="333.0" y="491.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="505.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="491.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="585.0" y="505.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="673.0" y="491.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="505.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="528.0" font-size="12" font-family="inherit" fill="currentColor">uor-hologram 0.12.1</text>
+<rect x="333.0" y="514.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="528.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="514.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="528.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · Cargo dep</text>
+<rect x="673.0" y="514.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="528.0" font-size="12" font-family="inherit" fill="currentColor">docs · reverse use</text>
+<text x="128.0" y="551.0" font-size="12" font-family="inherit" fill="currentColor">holohub / hologram-compute</text>
+<rect x="333.0" y="537.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="551.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="537.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="585.0" y="551.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="673.0" y="537.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="551.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="463.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Distribution,</text>
+<text x="10.0" y="478.5" font-size="12" font-family="inherit" style="fill:var(--muted)">memory</text>
+<line x1="10.0" y1="562.0" x2="840.0" y2="562.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="580.0" font-size="12" font-family="inherit" fill="currentColor">v86 + Linux 6.18.7</text>
+<rect x="333.0" y="566.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="341.0" y="580.0" font-size="12" font-family="inherit" fill="currentColor">vendored · Linux guest</text>
+<rect x="503.0" y="566.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="580.0" font-size="12" font-family="inherit" fill="currentColor">vendored · Linux guest</text>
+<rect x="673.0" y="566.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="580.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="603.0" font-size="12" font-family="inherit" fill="currentColor">RV64 uor-r4-mvm</text>
+<rect x="333.0" y="589.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="341.0" y="603.0" font-size="12" font-family="inherit" fill="currentColor">vendored · built wasm</text>
+<rect x="503.0" y="589.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="603.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · crate</text>
+<rect x="673.0" y="589.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.18;stroke:var(--c1);stroke-width:2" />
+<text x="681.0" y="603.0" font-size="12" font-family="inherit" fill="currentColor">origin</text>
+<text x="128.0" y="626.0" font-size="12" font-family="inherit" fill="currentColor">tinylabscom/mvm</text>
+<rect x="333.0" y="612.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="626.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="612.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="626.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<rect x="673.0" y="612.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="626.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="10.0" y="603.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Execution</text>
+<line x1="10.0" y1="637.0" x2="840.0" y2="637.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="128.0" y="655.0" font-size="12" font-family="inherit" fill="currentColor">verdant-studio</text>
+<rect x="333.0" y="641.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="655.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="641.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="655.0" font-size="12" font-family="inherit" fill="currentColor">vendored · core.wasm</text>
+<rect x="673.0" y="641.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="655.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="128.0" y="678.0" font-size="12" font-family="inherit" fill="currentColor">Foundry</text>
+<rect x="333.0" y="664.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="678.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="664.0" width="164.0" height="20.0" rx="3" style="fill:var(--c2);fill-opacity:0.55" />
+<text x="511.0" y="678.0" font-size="12" font-family="inherit" fill="currentColor">vendored · ea917b8</text>
+<rect x="673.0" y="664.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="678.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<text x="128.0" y="701.0" font-size="12" font-family="inherit" fill="currentColor">UORust / prism-devrel</text>
+<rect x="333.0" y="687.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="415.0" y="701.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<rect x="503.0" y="687.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="511.0" y="701.0" font-size="12" font-family="inherit" fill="currentColor">docs</text>
+<rect x="673.0" y="687.0" width="164.0" height="20.0" rx="3" style="fill:var(--muted);fill-opacity:0.16;stroke:var(--muted);stroke-dasharray:1 3" />
+<text x="681.0" y="701.0" font-size="12" font-family="inherit" fill="currentColor">docs · lift idea</text>
+<text x="128.0" y="724.0" font-size="12" font-family="inherit" fill="currentColor">loopback /v1 API</text>
+<rect x="333.0" y="710.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="341.0" y="724.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · Node</text>
+<rect x="503.0" y="710.0" width="164.0" height="20.0" rx="3" style="fill:var(--c1);fill-opacity:0.55" />
+<text x="511.0" y="724.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">real · native</text>
+<rect x="673.0" y="710.0" width="164.0" height="20.0" rx="3" style="fill:none;stroke:var(--line)" />
+<text x="755.0" y="724.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">–</text>
+<text x="10.0" y="682.5" font-size="12" font-family="inherit" style="fill:var(--muted)">Products,</text>
+<text x="10.0" y="697.5" font-size="12" font-family="inherit" style="fill:var(--muted)">tooling</text>
+<line x1="10.0" y1="736.0" x2="840.0" y2="736.0" stroke-width="1.2" style="stroke:currentColor" />
+<text x="128.0" y="754.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Count of 28</text>
+<text x="338.0" y="754.0" font-size="12" font-family="inherit" fill="currentColor">real 1, vendored 3, docs 1</text>
+<text x="338.0" y="770.0" font-size="12" font-family="inherit" style="fill:var(--accent)">none 23</text>
+<text x="508.0" y="754.0" font-size="12" font-family="inherit" fill="currentColor">real 9, vendored 8, origin 1</text>
+<text x="508.0" y="770.0" font-size="12" font-family="inherit" fill="currentColor">removed 1, docs 6, none 3</text>
+<text x="678.0" y="754.0" font-size="12" font-family="inherit" fill="currentColor">real 2, vendored 1, origin 1</text>
+<text x="678.0" y="770.0" font-size="12" font-family="inherit" fill="currentColor">docs 10, none 14</text>
+<text x="10.0" y="794.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Cell: dependency kind · short note. Real = in a manifest or an invoked toolchain on a built path;</text>
+<text x="10.0" y="810.0" font-size="12" font-family="inherit" style="fill:var(--muted)">vendored = copied source or binary; origin = written here, vendored elsewhere; docs = named in docs or comments only.</text>
+  </svg>
+  <figcaption><b>Figure U 02.</b> Who depends on what. 23 of 28 ecosystem components have no reference at all in Casey-allard/R4; uor-r4 holds 9 real and 8 vendored dependencies, one removed; lexlean-r4 depends really only on the LexLean and PrismPM toolchain. Measured from manifests, vendored directories and provenance files. Source: [L-ECOSYSTEM §3.3], census of 13 Dec 2026; uor-ecosystem-f1f2-depmatrix.csv.</figcaption>
+</figure>
+
+<h3 id="vocabulary-uor-framework">3.1 Vocabulary: uor-framework</h3>
+<p><strong>Purpose.</strong> One machine-checkable name space for objects, transforms and verification artefacts across Rust, Lean and RDF.</p>
+<p><strong>What exists.</strong> An OWL ontology of 34 namespaces, 471 classes and 3,559 individuals, layered Kernel → Bridge (resolvers, partitions, proofs, traces, certificates) → User, generated into 452 Rust traits, Lean 4 structures, JSON-LD and SHACL; crate <code>uor-foundation</code> 0.5.2 [<a class="cite" href="#L-ECOSYSTEM-01">L-ECOSYSTEM-01</a>]. The generated Lean has no theorems, and about twenty topological classes have no computable implementation [<a class="cite" href="#L-ECOSYSTEM-01">L-ECOSYSTEM-01</a>].</p>
+<p><strong>What R4 uses.</strong> uor-r4 pins <code>uor-foundation</code> at git revision 51c0138 and uses only the pipeline surface (<code>PrismModel</code>, <code>Grounded</code>, <code>verify_trace</code>) in two crates: the historical router, behind a non-default <code>legacy-engine</code> feature, and the Phase-A transformerless predictor <code>tless_uor.rs</code> [<a class="cite" href="#L-ECOSYSTEM-03">L-ECOSYSTEM-03</a>; MECH-uor-r4-code-23]. lexlean-r4 names the ontology in 14 code files without a manifest entry. Casey-allard/R4 has no reference to the crate [ledger-ecosystem §3.3].</p>
+<p><strong>Gap.</strong> D27 called the ecosystem "the shared floor". In code the floor is the pipeline types, used on paths that were later retired. No current model line (M1, the lut-stack, Butterfly V4, D97 ternary, Hopf-MoE, Q31, or R4 native) mints a <code>Grounded</code> value [<a class="cite" href="#L-ECOSYSTEM-03">L-ECOSYSTEM-03</a>, verdict partly]. An ontology is a contract about names; none of its algebra reached a model [<a class="cite" href="#L-ECOSYSTEM-01">L-ECOSYSTEM-01</a>, lesson].</p>
+<h3 id="identity-uor-addr-and-κ">3.2 Identity: uor-addr and κ</h3>
+<p><strong>Purpose.</strong> Equivalent data receives one identity across serialisations, hosts and languages (§2.2).</p>
+<p><strong>What exists and works.</strong> uor-addr 0.4.0: BLAKE3 canonical, GGUF/ONNX/safetensors realizations with per-tensor Bao leaves, cross-language bindings, 361 reported tests [<a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>, DOC-CLAIM]. tinylabs' <code>mvm</code> independently pins twelve published fixtures [<a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>]. The Lean statements are "stated, not yet checked by CI"; <code>lake build UorAddr</code> fails [ledger-ecosystem re-check C8].</p>
+<p><strong>What R4 uses.</strong> uor-r4 uses uor-addr <strong>0.2.0</strong> twice, as a git pin and as a vendored copy, for roughly 28 call sites that label R4G1 graphs and transformerless (TLA) artefacts [ledger-ecosystem re-check C4; <a class="cite" href="#L-ECOSYSTEM-05">L-ECOSYSTEM-05</a>]. It also publishes κ pins for operators to an R4-Laboratories registry [MECH-uor-r4-code-23]. lexlean-r4 runs its own BLAKE3/SHA-256 κ store. Casey-allard/R4 uses none; its <code>kappaDigest</code> is the 64-bit hash of §2.2.</p>
+<p><strong>Gap.</strong> The ready-made answer to "what is the identity of a weight file?" shipped on 17 November, after uor-r4 had frozen its pin at 0.2.0; Casey-allard/R4, created on 8 December, did not adopt it either [<a class="cite" href="#L-ECOSYSTEM-07">L-ECOSYSTEM-07</a>]. No served R4 weight format (<code>.uor-lut</code>, <code>UORLUT01</code>, ternary packs, V13 packs) has a κ skeleton; they are checked by SHA-256 or Stitch manifests [<a class="cite" href="#L-ECOSYSTEM-07">L-ECOSYSTEM-07</a>]. Exporting R4 weights once as safetensors or GGUF would give each tensor a κ and a per-tensor proof at no research cost; the Stage 3 ledger calls this "the cheapest real UOR adoption available" [<a class="cite" href="#L-ECOSYSTEM-07">L-ECOSYSTEM-07</a>, lesson].</p>
+<h3 id="certificates-and-verification-prism-lexlean-prismpm-prism-code">3.3 Certificates and verification: PRISM, LexLean, PrismPM, prism-code</h3>
+<p><strong>Purpose.</strong> Make "these deployed bytes are this specified computation, and this output came from that computation" checkable by a reader.</p>
+<p><strong>What exists and works.</strong> The four guarantees of §2.3, of which LexLean's translation validation and prism-code's in-browser kernel are shippable; PrismPM's native SDK is not production-accepted [<a class="cite" href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a>]. Two measured facts matter for any integer engine. PrismPM's generated int8 dot product runs at about 0.6 GMAC/s against about 15 for hand-written SIMD128, because overflow checks block vectorisation [ledger-ecosystem E8]. And LexLean's November proposals conclude that a verified inference engine must be integer-only (a software float model costs 30–47 ms per operation to verify), with fast SIMD kernels bound by contract to a small proved scalar reference [<a class="cite" href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a>].</p>
+<p><strong>What R4 uses.</strong> lexlean-r4 is built on the LexLean/PrismPM toolchain; it ported the M1 model into LexLean in October and November 2026, mostly proving model slices by closed instance checks (<code>decide</code>/<code>rfl</code> on fixtures) [<a class="cite" href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a>]. The uor-r4 Studio shells out to <code>npx prism-code@0.11.1</code> and vendors PrismPM's <code>.holo</code> code verbatim [ledger-ecosystem §3.3]. <code>verify_trace</code> is a dev-dependency of uor-r4 called in one test [ledger-ecosystem re-check C2]. Casey-allard/R4 uses none of it.</p>
+<p><strong>Gap.</strong> "Certified routing layer of the served artefact" was the survey's description of PRISM in R4 [contradiction <a class="cite" href="#C-06">C-06</a>]; in code it wraps the retired router and a historical predictor, and its replay certificate recomputes nothing [<a class="cite" href="#L-ECOSYSTEM-03">L-ECOSYSTEM-03</a>; <a class="cite" href="#L-ECOSYSTEM-04">L-ECOSYSTEM-04</a>]. lexlean-r4's conformance list later showed 35 of 35 BLAKE3 vectors as proved, but the last run of the Lean kernel shows 18 of 35 [contradiction <a class="cite" href="#N-25">N-25</a>]. The proof stack works where it proves small things about integer code; it fails where it evaluates whole hashes or whole forward passes inside the kernel [<a class="cite" href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a>, lesson].</p>
+<h3 id="exact-kernels-uor-matmul-mnist-wasm-gemm-gnaf">3.4 Exact kernels: uor-matmul, mnist, WASM-GEMM-GNAF</h3>
+<p><strong>Purpose.</strong> Arithmetic whose result does not depend on the machine: no overflow, no rounding, the same bytes on every instruction set.</p>
+<p><strong>What exists and works.</strong> uor-matmul (July–August 2026) asks what matrix multiplication becomes when operands are codes. Its answer has three parts [<a class="cite" href="#L-ECOSYSTEM-09">L-ECOSYSTEM-09</a>…12]:</p>
+<ol type="1">
+<li><em>Exact accumulation.</em> <span class="math inline">C_{ij} = \sum_p a_{ip}\, d(c_{pj})</span> is accumulated in a register whose width is a compile-time function of element type and declared maximum depth (i8 → i128; i64 → three limbs), then encoded once. Wrapping output is correct for any <span class="math inline">w</span>-bit target because <span class="math inline">\mathbb{Z} \to \mathbb{Z}/2^w\mathbb{Z}</span> is a ring homomorphism; saturating output gives the true value. Reported throughput for i8 at n = 1,024 is 37.7 Gmac/s against 43.3 for f32 <code>matrixmultiply</code> [ledger-ecosystem E3, DOC-CLAIM, ledger level <code>open</code>].</li>
+<li><em>The table path.</em> For codebook weights, precompute <span class="math inline">T[i][p][c] = \sum_t A[i,\, pB+t]\cdot \mathrm{decode}(c, t)</span> once per block; then each output is one table read and one add per codeword, with no multiply in the column loop. Reported speed-ups over its own packed path are 7.2× for 1×1024×4096 and 2.6× for 64×1024×4096 [ledger-ecosystem E4]. For ternary codebooks the table entries are <span class="math inline">\pm a</span>; for its E8 table they are <span class="math inline">\{0, \pm 16, \pm 32\}</span>, which are shifts, so the path can be multiply-free end to end (inferred in [<a class="cite" href="#L-ECOSYSTEM-10">L-ECOSYSTEM-10</a>]).</li>
+<li><em>(max,+) selection.</em> A tropical semiring with <span class="math inline">\otimes</span> = widening integer add and <span class="math inline">\oplus = \max</span>, which writes the argmax index as a witness. Flom's f1 programme states the limit that connects it to softmax: as inverse temperature <span class="math inline">\beta \to \infty</span>, <span class="math inline">\tfrac{1}{\beta}\log \sum \exp(\beta x) \to \max x</span>; its R7 example gives <span class="math inline">-2.462</span> at <span class="math inline">\beta = 1</span> and <span class="math inline">-2.5000</span> from <span class="math inline">\beta = 5</span> [<a class="cite" href="#L-ECOSYSTEM-11">L-ECOSYSTEM-11</a>; <a class="cite" href="#L-ECOSYSTEM-18">L-ECOSYSTEM-18</a>].</li>
+</ol>
+<p>An adversarial review found eight API-reachable defects, six invisible to its gates [<a class="cite" href="#L-ECOSYSTEM-09">L-ECOSYSTEM-09</a>]. Its E8 codebook keeps the origin, the 240 roots and the first 15 of 2,160 norm-4 vectors by sort order; those 15 are not closed under negation, so the lattice's symmetry is lost [ledger-ecosystem re-check C11]. mnist certifies one int8 CNN (§2.3); WASM-GEMM-GNAF tried to prove a WASM GEMM optimal and stopped at <code>WorkloadIncomplete</code> [<a class="cite" href="#L-ECOSYSTEM-17">L-ECOSYSTEM-17</a>].</p>
+<p><strong>What R4 uses.</strong> Nothing today. uor-matmul was declared R4's "exact matmul/accumulation owner" on 12 August (#621/#622). The same day, a pre-registered test of tropical route composition came back negative: 14.51 bits per token and top-1 0.0044 against a unigram baseline of 8.57 bits and 0.0620 [ledger-ecosystem E1; Figure U 07 inset]. On 19 October the D29 repair removed uor-matmul from the workspace under the charter's ban on "dense matrix multiplication or GEMM anywhere … including wrappers"; only a provenance field survives [ledger-ecosystem re-check C5; <a class="cite" href="#L-ECOSYSTEM-09">L-ECOSYSTEM-09</a>].</p>
+<p><strong>Gap.</strong> A library written for the transformerless architecture was banned by that architecture's charter two months later, because the ban named a mechanism ("matmul") rather than what a layer computes [<a class="cite" href="#L-ECOSYSTEM-09">L-ECOSYSTEM-09</a>, lesson]. The tropical result is a statement about the transition graph it was given (dominated by self-transitions), not about the semiring [<a class="cite" href="#L-ECOSYSTEM-11">L-ECOSYSTEM-11</a>]. R4's current serving kernel, ternary bit-planes with AND/popcount [MECH-r4-02], is the same algebra as the table path, rebuilt rather than imported [<a class="cite" href="#L-ECOSYSTEM-10">L-ECOSYSTEM-10</a>]. D97 (7 December) allows float GEMM in training-only code, which reopens a lawful role for an exact integer GEMM as a training-side or teacher-side reference; no decision record says so [<a class="cite" href="#L-ECOSYSTEM-09">L-ECOSYSTEM-09</a>].</p>
+<h3 id="mathematics-the-uor-atlas-and-f1">3.5 Mathematics: the UOR Atlas and f1</h3>
+<p><strong>Purpose.</strong> A machine-checked foundation for structures that recur across UOR repositories, chiefly the "96 classes" and the "12288 belt".</p>
+<p><strong>What exists and works.</strong> The UOR Atlas is LexLean's largest proof object: 86 modules and 5,519 declarations, with 0 axioms [<a class="cite" href="#L-ECOSYSTEM-15">L-ECOSYSTEM-15</a>]. It formalises the E8 root system in integer coordinates scaled by 2: 240 roots; 120 classes under x ~ −x; a class graph that is strongly regular with parameters <span class="math inline">(120, 56, 28, 24)</span>; 3,150 D4 blocks; 1,575 frames; 75,600 "AtlasInstances" of 48 classes each; an automorphism group of order 348,364,800 = <span class="math inline">|W(E_8)|/2</span> with stabiliser 4,608. The Stage 3 re-check reproduced the counts and the orbit–stabiliser identity <span class="math inline">75{,}600 \times 4{,}608 = 348{,}364{,}800</span> [ledger-ecosystem re-check C13; ledger-ecosystem re-check C14]. Formalisation also found false statements in the source document (T48, T57, F8–F11, S43) [<a class="cite" href="#L-ECOSYSTEM-15">L-ECOSYSTEM-15</a>]. f1, Flom's 𝔽₁ programme toward the Riemann hypothesis, has 8,809 theorems and an open crux [<a class="cite" href="#L-ECOSYSTEM-18">L-ECOSYSTEM-18</a>].</p>
+<p><strong>What R4 uses.</strong> No code in R4, uor-r4 or lexlean-r4 uses the Atlas; uor-r4 mentions it in 13 documents [<a class="cite" href="#L-ECOSYSTEM-15">L-ECOSYSTEM-15</a>].</p>
+<p><strong>Gap.</strong> Two clarifications matter for this thesis. First, <span class="math inline">12288 = 96\cdot 128 = 48\cdot 256</span> and <span class="math inline">96 = 4\cdot 24</span> are defined from the parameters (<span class="math inline">O = 8</span>, <span class="math inline">T = 3</span>, stride 24, context 128); they are not E8 invariants [<a class="cite" href="#L-ECOSYSTEM-15">L-ECOSYSTEM-15</a>, verdict contradicted for the folklore]. Second, the Atlas has no Hopf or spherical-harmonic content. R4's geometry, <span class="math inline">S^3 \to S^2</span> Hopf structure, spherical-harmonic memories and H4/600-cell constructions, is a different object, treated in other chapters [<a class="cite" href="#L-ECOSYSTEM-15">L-ECOSYSTEM-15</a>; MECH-r4-04; MECH-r4-05]. The same holds for the "E8" in three places: uor-matmul's <span class="math inline">D_8 \cup (D_8 + \tfrac12)</span> table, R4's <span class="math inline">E_8 = H_4 \oplus \varphi H_4</span>, and uor-addr's "CS-E8" composition label, which is the identity map on bytes [<a class="cite" href="#L-ECOSYSTEM-08">L-ECOSYSTEM-08</a>; <a class="cite" href="#L-ECOSYSTEM-29">L-ECOSYSTEM-29</a>]. Figure U 08 shows the Atlas census beside the codebook shells.</p>
+<figure id="fig-uor-08">
+  <svg viewBox="0 0 960 520" role="img" aria-label="The UOR Atlas verifies E8 counts (240 roots, 120 classes, 75,600 instances, |Aut| 348,364,800); the uor-matmul codebook keeps only 15 of 2,160 norm-4 vectors; E8 names three different objects">
+<defs>
+<marker id="uor-08-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+</defs>
+<text x="10.0" y="22.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">A. UOR Atlas census (kernel-checked)</text>
+<rect x="10.0" y="40.0" width="184.0" height="46.0" rx="5" style="fill:var(--c1);fill-opacity:0.14;stroke:var(--c1)" />
+<text x="20.0" y="60.0" font-size="14" font-family="inherit" font-weight="600" fill="currentColor">240</text>
+<text x="20.0" y="77.0" font-size="12" font-family="inherit" fill="currentColor">E8 roots</text>
+<line x1="40.0" y1="87.0" x2="40.0" y2="104.0" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#uor-08-arrow)"/>
+<rect x="10.0" y="106.0" width="184.0" height="46.0" rx="5" style="fill:var(--c1);fill-opacity:0.14;stroke:var(--c1)" />
+<text x="20.0" y="126.0" font-size="14" font-family="inherit" font-weight="600" fill="currentColor">120</text>
+<text x="20.0" y="143.0" font-size="12" font-family="inherit" fill="currentColor">classes under x ~ −x</text>
+
+<line x1="40.0" y1="153.0" x2="40.0" y2="170.0" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#uor-08-arrow)"/>
+<rect x="10.0" y="172.0" width="184.0" height="46.0" rx="5" style="fill:var(--c1);fill-opacity:0.14;stroke:var(--c1)" />
+<text x="20.0" y="192.0" font-size="14" font-family="inherit" font-weight="600" fill="currentColor">3,150</text>
+<text x="20.0" y="209.0" font-size="12" font-family="inherit" fill="currentColor">D4 blocks</text>
+<line x1="40.0" y1="219.0" x2="40.0" y2="236.0" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#uor-08-arrow)"/>
+<rect x="10.0" y="238.0" width="184.0" height="46.0" rx="5" style="fill:var(--c1);fill-opacity:0.14;stroke:var(--c1)" />
+<text x="20.0" y="258.0" font-size="14" font-family="inherit" font-weight="600" fill="currentColor">1,575</text>
+<text x="20.0" y="275.0" font-size="12" font-family="inherit" fill="currentColor">frames</text>
+<line x1="40.0" y1="285.0" x2="40.0" y2="302.0" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#uor-08-arrow)"/>
+<rect x="10.0" y="304.0" width="184.0" height="46.0" rx="5" style="fill:var(--c1);fill-opacity:0.14;stroke:var(--c1)" />
+<text x="20.0" y="324.0" font-size="14" font-family="inherit" font-weight="600" fill="currentColor">75,600</text>
+<text x="20.0" y="341.0" font-size="12" font-family="inherit" fill="currentColor">AtlasInstances (48 classes)</text>
+<text x="202.0" y="331.0" font-size="12" font-family="inherit" style="fill:var(--muted)">one orbit of Aut</text>
+<text x="202.0" y="124.0" font-size="12" font-family="inherit" style="fill:var(--muted)">class graph</text>
+<text x="202.0" y="139.0" font-size="12" font-family="inherit" style="fill:var(--muted)">srg(120, 56, 28, 24)</text>
+<text x="10.0" y="372.0" font-size="12" font-family="inherit" fill="currentColor">|Aut| = 348,364,800 = |W(E8)|/2</text>
+<text x="10.0" y="387.0" font-size="12" font-family="inherit" fill="currentColor">stabiliser 4,608;</text>
+<text x="10.0" y="402.0" font-size="12" font-family="inherit" fill="currentColor">75,600 × 4,608 = |Aut|</text>
+<rect x="10.0" y="422.0" width="290.0" height="40.0" rx="5" style="fill:var(--muted);fill-opacity:0.14;stroke:var(--muted)" />
+<text x="18.0" y="438.0" font-size="12" font-family="inherit" fill="currentColor">12288 = 96 × 128 = 48 × 256: defined from</text>
+<text x="18.0" y="453.0" font-size="12" font-family="inherit" fill="currentColor">O = 8, T = 3; not an E8 invariant</text>
+<text x="10.0" y="482.0" font-size="12" font-family="inherit" style="fill:var(--muted)">86 modules, 5,519 declarations, 0 axioms</text>
+<text x="350.0" y="22.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">B. Codebook shells (log scale)</text>
+<line x1="370.0" y1="358.3" x2="630.0" y2="358.3" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="364.0" y="362.3" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1</text>
+<line x1="370.0" y1="286.2" x2="630.0" y2="286.2" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="364.0" y="290.2" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">10</text>
+<line x1="370.0" y1="214.2" x2="630.0" y2="214.2" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="364.0" y="218.2" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">100</text>
+<line x1="370.0" y1="142.1" x2="630.0" y2="142.1" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="364.0" y="146.1" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1,000</text>
+<line x1="370.0" y1="70.0" x2="630.0" y2="70.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="364.0" y="74.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">10,000</text>
+<line x1="370.0" y1="380.0" x2="630.0" y2="380.0" stroke-width="1" style="stroke:currentColor" />
+<text x="326.0" y="58.0" font-size="12" font-family="inherit" style="fill:var(--muted)">vectors per shell</text>
+<rect x="381.3" y="358.3" width="30.0" height="21.7" rx="2" style="fill:none;stroke:var(--c1);stroke-width:1.6" />
+<text x="396.3" y="353.3" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">1</text>
+<rect x="415.3" y="358.3" width="30.0" height="21.7" rx="2" style="fill:var(--c1)" />
+<text x="430.3" y="353.3" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">1</text>
+<text x="413.3" y="396.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">norm 0</text>
+<rect x="468.0" y="186.7" width="30.0" height="193.3" rx="2" style="fill:none;stroke:var(--c1);stroke-width:1.6" />
+<text x="483.0" y="181.7" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">240</text>
+<rect x="502.0" y="186.7" width="30.0" height="193.3" rx="2" style="fill:var(--c1)" />
+<text x="517.0" y="181.7" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">240</text>
+<text x="500.0" y="396.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">norm 2</text>
+<rect x="554.7" y="118.0" width="30.0" height="262.0" rx="2" style="fill:none;stroke:var(--c1);stroke-width:1.6" />
+<text x="569.7" y="113.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2,160</text>
+<rect x="588.7" y="273.5" width="30.0" height="106.5" rx="2" style="fill:var(--accent)" />
+<text x="603.7" y="268.5" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">15</text>
+<text x="586.7" y="396.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">norm 4</text>
+<text x="378.0" y="88.0" font-size="12" font-family="inherit" style="fill:var(--c1)">outline: true E8 lattice</text>
+<text x="378.0" y="104.0" font-size="12" font-family="inherit" fill="currentColor">filled: uor-matmul keeps</text>
+<text x="630.0" y="416.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">15 of 2,160 norm-4 vectors kept,</text>
+<text x="630.0" y="431.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">by sort order; not closed under x ↦ −x</text>
+<text x="672.0" y="22.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">C. Three different “E8”s</text>
+<rect x="672.0" y="40.0" width="278.0" height="80.0" rx="6" style="fill:var(--panel);stroke:currentColor" />
+<text x="684.0" y="62.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">uor-matmul codebook</text>
+<text x="684.0" y="82.0" font-size="12" font-family="inherit" fill="currentColor">D8 ∪ (D8 + ½·1), scaled by 32,</text>
+<text x="684.0" y="97.0" font-size="12" font-family="inherit" fill="currentColor">256 codewords</text>
+<rect x="672.0" y="140.0" width="278.0" height="80.0" rx="6" style="fill:var(--panel);stroke:currentColor" />
+<text x="684.0" y="162.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">R4</text>
+<text x="684.0" y="182.0" font-size="12" font-family="inherit" fill="currentColor">E8 = H4 ⊕ φH4</text>
+<text x="684.0" y="197.0" font-size="12" font-family="inherit" fill="currentColor">(charter §3.1)</text>
+<rect x="672.0" y="240.0" width="278.0" height="80.0" rx="6" style="fill:var(--panel);stroke:currentColor" />
+<text x="684.0" y="262.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">uor-addr “CS-E8”</text>
+<text x="684.0" y="282.0" font-size="12" font-family="inherit" fill="currentColor">a composition label:</text>
+<text x="684.0" y="297.0" font-size="12" font-family="inherit" fill="currentColor">the identity map on bytes</text>
+<text x="672.0" y="352.0" font-size="12" font-family="inherit" style="fill:var(--accent)">No recorded map between the first two.</text>
+  </svg>
+  <figcaption><b>Figure U 08.</b> E8 in the ecosystem. A: the UOR Atlas is a correct, kernel-checked formalisation of the E8 root system in 2×-scaled integer coordinates (counts re-checked in Stage 3; 12288 is a definition, not an invariant). B: the uor-matmul E8 codebook keeps the origin, all 240 roots and only the first 15 of 2,160 norm-4 vectors, so the lattice's symmetry is lost (true shell sizes recomputed by enumeration for this figure). C: “E8” names three objects. The Atlas has no Hopf or spherical-harmonic content and no R4 consumer. Sources: [L-ECOSYSTEM-08, -12, -15, -29; C11, C13, C14]; uor-ecosystem-f8-e8.csv.</figcaption>
+</figure>
+
+<h3 id="studio-base-and-policy-foundry">3.6 Studio base and policy: Foundry</h3>
+<p><strong>Purpose.</strong> A serverless browser app builder in which every capability is gated by a proved policy: chat → a model writes the app and its LexLean rules → the rules are proved in the tab → the app is published as a <code>.holo</code> archive [<a class="cite" href="#L-ECOSYSTEM-16">L-ECOSYSTEM-16</a>].</p>
+<p><strong>What exists and works.</strong> The Forge kernel (never report "proved" without a proof; denial wins; no network without a grant). FA-96/97 (1 December): every MCP tool call needs a live, signed, scoped grant. FA-87 (14 November), "Prism R4": a decision function over a request {mode ∈ {compiled, inprism, routed}, engine, weights, route, boundary} that returns one of answer, receipt, ask or refuse by eleven first-match rules, with seven invariants proved [L-ROUTING-33; uor-r4 <code>web/studio/foundry/studio/tools/foundry-model/r4/PrismR4.lex.tex:9-13, 335</code>, checked 13 Dec]. What is proved is the decision over Boolean facts; signature checks are host JavaScript, and 312 of Foundry's 436 theorems are reflexivity vectors over small encoded tables [<a class="cite" href="#L-ECOSYSTEM-16">L-ECOSYSTEM-16</a>].</p>
+<p><strong>What R4 uses.</strong> uor-r4's <code>web/studio/</code> is Foundry vendored at commit ea917b8, 22 merges behind, before FA-96/97 [<a class="cite" href="#L-ECOSYSTEM-16">L-ECOSYSTEM-16</a>]. Its core links <code>uor-hologram</code> 0.12.1 [ledger-ecosystem re-check C18]. Casey-allard/R4 has its own React/Vite and Bun Studio with none of it [MECH-r4-23]. lexlean-r4 mentions Foundry in documents.</p>
+<p><strong>Gap.</strong> The "R4" in "Prism R4" is a route policy, not the R4 model [<a class="cite" href="#L-ECOSYSTEM-16">L-ECOSYSTEM-16</a>]. Casey has said the R4 Studio is the one that will ship [owner framing, 13 Dec]. The parts of Foundry worth carrying into it are the Forge kernel and the FA-96/97 grants; the renderer fork is not [<a class="cite" href="#L-ECOSYSTEM-16">L-ECOSYSTEM-16</a>, lesson].</p>
+<h3 id="execution-and-networking-stitch-the-two-mvms-spiralcore-the-object-store-containers">3.7 Execution and networking: stitch, the two MVMs, SpiralCore, the object store, Containers</h3>
+<p><strong>Purpose.</strong> Run tools in a sandbox inside the page, and move objects between peers so that a missing piece does not stop a load.</p>
+<p><strong>What exists and works.</strong></p>
+<ul>
+<li><em>stitch</em> (afflom, forked 9 November) has four separable parts [<a class="cite" href="#L-ECOSYSTEM-22">L-ECOSYSTEM-22</a>]: (a) 2-of-3 XOR custody — an object committed by SHA-256 is split into <span class="math inline">A</span>, <span class="math inline">B</span> and <span class="math inline">P = A \oplus B</span>, any two reconstruct the third, which is re-hashed before acceptance (24 of 24 objects kept at 1.5× storage versus 0 of 24 for triple mirroring, in simulation [ledger-ecosystem E12]); (b) Ed25519-signed WebRTC signalling, whose own contract of at least 30 live NAT trials is untested; (c) a v86 emulator booting Linux 6.18.7 in 64 MiB; (d) a login-free Prism id.</li>
+<li><em>Two unrelated "MVMs"</em> [<a class="cite" href="#L-ECOSYSTEM-24">L-ECOSYSTEM-24</a>]. tinylabscom/mvm is a native microVM manager (Firecracker on Linux, an HVF backend on macOS) with vsock-only egress, default-deny and uor-addr workload addresses; it never runs in a browser. <code>uor-r4-mvm</code> is a deterministic, zero-<code>unsafe</code> RV64IMAC interpreter with a Linux syscall layer, a C99 compiler, a POSIX shell, a 64 KB copy-on-write file system, 8 MiB of guest RAM and a 25-million-instruction budget, written in lexlean-r4 and vendored into uor-r4 at lexlean-r4 commit 288e2677 [ledger-ecosystem re-check C19].</li>
+<li><em>SpiralCore, the transfer library</em> (R4-Laboratories), exported from uor-r4 on 26 October and grown to about 157,000 lines of Rust in a month: SHA-256 object identity, a ten-codec registry, carriers over QUIC, a TUN tunnel and MVM vsock mailboxes [<a class="cite" href="#L-ECOSYSTEM-25">L-ECOSYSTEM-25</a>]. On a shaped 80 ms / 10 Mbit/s link it moved 33.9 MB in 31.0 s against 58.1 MB in 49.9 s for prepared zstd [ledger-ecosystem E13]. Its README says E8 geometry is "not automatically enabled routing" in the packet gateway; WAN qualification is open [<a class="cite" href="#L-ECOSYSTEM-25">L-ECOSYSTEM-25</a>].</li>
+<li><em>UOROBJ01</em>, uor-r4's exact byte object store (32-byte atoms in a ternary tree, BLAKE2b-96 node ids, range reads authenticated against a pinned manifest, a peer protocol), has 138 tests and an independent review recommending a prototype [<a class="cite" href="#L-ECOSYSTEM-25">L-ECOSYSTEM-25</a>; <a class="cite" href="#L-ROUTING-31">L-ROUTING-31</a>].</li>
+<li><em>UOR Containers</em> (afflom, 8–9 December) is a draft specification of an MCP workspace over κ-addressed DAG-CBOR blocks, with no measurements and no licence [<a class="cite" href="#L-ECOSYSTEM-23">L-ECOSYSTEM-23</a>].</li>
+</ul>
+<p><strong>What R4 uses.</strong> Both Studios ship the stitch v86/Linux guest; R4's five binaries are byte-identical to stitch's [ledger-ecosystem re-check C15]. uor-r4 heals missing pieces of its Qwen3 weight packs with stitch 2-of-3 parity (<code>uor-v13-worker.mjs:707-757</code>, checked 13 Dec), and its WebRTC port uses <code>iceServers: []</code>, so it reaches only the same LAN or host [ledger-ecosystem re-check C16]. R4's "Stitch P2P" is a BroadcastChannel bridge without Ed25519, reaching only tabs of the same browser profile [ledger-ecosystem re-check C17; <code>src/engine/vmNetworking.ts:239-327</code>, checked 13 Dec]. Both Studios run the RV64 sandbox (R4 as a built binary without source) [<a class="cite" href="#L-ECOSYSTEM-24">L-ECOSYSTEM-24</a>]. UOROBJ01 is wired into no model (issue #2873); its only consumer is the paused Tauri shell [MECH-uor-r4-code-21]. Nothing uses SpiralCore-the-library or Containers.</p>
+<p><strong>Gap.</strong> Casey's framing assigns networking and decentralised networking to SpiralCore and Stitch [owner framing, Dec 2026]. No R4 product has a path that crosses a NAT. The custody code is sound and in use for one Studio lane; the networking half needs STUN/TURN and field trials before any peer-to-peer claim [<a class="cite" href="#L-ECOSYSTEM-22">L-ECOSYSTEM-22</a>, lesson]. The most reusable distribution piece for R4 weights is UOROBJ01, after a hash decision and a wasm32/OPFS backend [<a class="cite" href="#L-ECOSYSTEM-25">L-ECOSYSTEM-25</a>, lesson].</p>
+<h3 id="memory-and-tensors-vram-verdantui-pagers-verdant-engine-vtensor">3.8 Memory and tensors: vRAM, VerdantUI pagers, verdant-engine, vTensor</h3>
+<p><strong>Purpose.</strong> Reduce the memory a model needs in a page, and provide byte-exact numerics.</p>
+<p><strong>What exists and works.</strong> vRAM stores each cold 4 KiB page in the smallest exactly reconstructing representation (fill, sparse, palette, selector, shared bases with XOR residuals, literal), with a Lean theorem that the chosen representation is minimal [<a class="cite" href="#L-ECOSYSTEM-21">L-ECOSYSTEM-21</a>]. Its gains are entirely data-dependent: 128 MiB of repeated literals becomes 1.78 MiB, while 128.51 MiB of independent pseudorandom pages becomes 129.77 MiB [ledger-ecosystem E10]. VerdantUI pages GGUF layers and KV caches from the browser's private file system, unmeasured. verdant-engine became a certified IEEE-754 substrate; its "tensor-quotient" is binary64 division, not a quotient space [<a class="cite" href="#L-ECOSYSTEM-20">L-ECOSYSTEM-20</a>]. vTensor, a GGML backend for llama.cpp, claims byte-exact parity with GGML's CPU path (27,755 of 27,755 cases) [ledger-ecosystem E9].</p>
+<p><strong>What R4 uses.</strong> uor-r4 ports vRAM's page representations into <code>core.wasm</code> as a fallback store for weight packs, capped at 128 MiB (<code>uor-v13-worker.mjs:315-370</code>, checked 13 Dec), and on 25 November quarantined vTensor and Verdant numerics as float, softmax and GEMM that "MUST NEVER be added" [<a class="cite" href="#L-ECOSYSTEM-20">L-ECOSYSTEM-20</a>]. R4 uses none; its "vRAM" hits are GPU VRAM [contradiction <a class="cite" href="#C-43">C-43</a>].</p>
+<p><strong>Gap.</strong> The goal of "almost no memory footprint" cannot come from a page store: quantised weights are high-entropy (the pseudorandom case), so paging trades RAM for storage bandwidth [<a class="cite" href="#L-ECOSYSTEM-21">L-ECOSYSTEM-21</a>]. Savings must come from the model's own representation, fewer bits per parameter, which is where R4's ternary and Hopf/SH structure lives (other chapters). vTensor is useful only as a parity oracle for transformer baselines [<a class="cite" href="#L-ECOSYSTEM-20">L-ECOSYSTEM-20</a>, lesson].</p>
+<h3 id="distribution-hologram-holohub-and-hologram-compute">3.9 Distribution: Hologram, holohub and hologram-compute</h3>
+<p><strong>Purpose.</strong> Hologram Technologies builds a content-addressed compute engine, a browser-only verified IDE, and holohub.io, "a drop-in Hugging Face Hub whose every decision is proved in Lean" [<a class="cite" href="#L-ECOSYSTEM-26">L-ECOSYSTEM-26</a>].</p>
+<p><strong>What exists and works.</strong> Two measurements matter to R4. First, hologram-compute's golden tests show the hash of an f32 matrix product differing between x86/NEON and WebAssembly (fused multiply-add versus none), while i8, i4 and E8-codebook paths give identical hashes on AVX2, NEON and wasm [ledger-ecosystem E16, VERIFIED-CODE]. Second, keeping the KV state of a prompt prefix under its κ and reloading it cut the time to first token from 59.3 s to 1.29 s in Chromium on a prefix of about 1,500 tokens, the largest measured latency win in the ecosystem [ledger-ecosystem E15; <a class="cite" href="#L-ROUTING-31">L-ROUTING-31</a>]. holohub's request decision function is proved on 109 of 109 examples; transport is not [<a class="cite" href="#L-ECOSYSTEM-26">L-ECOSYSTEM-26</a>].</p>
+<p><strong>What R4 uses.</strong> uor-r4's Studio core depends on <code>uor-hologram</code> 0.12.1 [ledger-ecosystem re-check C18]; no R4 weights are on holohub. In reverse, on 11–13 December Hologram wrapped lexlean-r4's quantised Qwen3 runtime as an "r4-engine", lifted 0 of 2 R4 kernels with its tooling, and replaced it with its own LexLean engine [<a class="cite" href="#L-ECOSYSTEM-26">L-ECOSYSTEM-26</a>].</p>
+<p><strong>Gap.</strong> Hologram's code still calls a quantised transformer "R4's runtime", which contradicts uor-r4's charter (R4 is not a transformer; the Qwen3 lane is a Studio-only exemption under D90/D91) [contradiction <a class="cite" href="#C-40">C-40</a>]. The useful export is the measured golden: integer arithmetic is the only route to cross-machine bit-exact identity of outputs [<a class="cite" href="#L-ECOSYSTEM-26">L-ECOSYSTEM-26</a>, lesson].</p>
+<h2 id="what-the-dependency-matrix-says">4. What the dependency matrix says</h2>
+<p>The matrix has a simple shape (Figure U 02) [ledger-ecosystem §3.3]:</p>
+<ul>
+<li><strong>Casey-allard/R4 has no real UOR dependency.</strong> Its UOR content is binaries copied from stitch and lexlean-r4, and words in comments. It has no licence file, yet redistributes BSD, LGPL and GPL binaries without the required notices [<a class="cite" href="#L-ECOSYSTEM-28">L-ECOSYSTEM-28</a>; package name still "react-example", checked 13 Dec].</li>
+<li><strong>uor-r4 is the only consumer of UOR crates</strong>, and the live ones serve its historical router and graph formats, not its current model lines. Its Studio is the densest point of real integration: vendored Foundry, <code>uor-hologram</code>, prism-code, stitch parity, the vRAM port and the RV64 sandbox.</li>
+<li><strong>lexlean-r4's real dependency is the LexLean/PrismPM toolchain</strong>, and it is the origin of two pieces others vendor (the RV64 sandbox and the Qwen3 Studio runtime).</li>
+</ul>
+<p>Figure U 07 shows how this happened over time: adoption in May–August, the rule freeze of October, the November integration sprint, and the December clean repository that started with none of it.</p>
+<figure id="fig-uor-07">
+  <svg viewBox="0 0 960 483" role="img" aria-label="Timeline Feb to Dec 2026: UOR pieces entered R4&#x27;s codebases from May to November and most left or froze; inset shows tropical route composition at 14.51 bits per token against a unigram 8.57">
+<defs>
+<marker id="uor-07-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+</defs>
+<rect x="780.4" y="40.0" width="146.6" height="403.0" rx="0" style="fill:var(--muted);fill-opacity:0.12" />
+<text x="853.7" y="36.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">training-side bans, D25 to D97</text>
+<line x1="118.0" y1="40.0" x2="118.0" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="120.0" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Feb</text>
+<line x1="191.3" y1="40.0" x2="191.3" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="193.3" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Mar</text>
+<line x1="272.5" y1="40.0" x2="272.5" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="274.5" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Apr</text>
+<line x1="351.0" y1="40.0" x2="351.0" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="353.0" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">May</text>
+<line x1="432.2" y1="40.0" x2="432.2" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="434.2" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Jun</text>
+<line x1="510.7" y1="40.0" x2="510.7" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="512.7" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Jul</text>
+<line x1="591.9" y1="40.0" x2="591.9" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="593.9" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Aug</text>
+<line x1="673.1" y1="40.0" x2="673.1" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="675.1" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Sep</text>
+<line x1="751.6" y1="40.0" x2="751.6" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="753.6" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Oct</text>
+<line x1="832.8" y1="40.0" x2="832.8" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="834.8" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Nov</text>
+<line x1="911.3" y1="40.0" x2="911.3" y2="443.0" stroke-width="0.8" style="stroke:var(--line)" />
+<text x="913.3" y="459.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Dec</text>
+<line x1="118.0" y1="443.0" x2="948.0" y2="443.0" stroke-width="1" style="stroke:currentColor" />
+<text x="948.0" y="475.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2026</text>
+<line x1="118.0" y1="123.0" x2="948.0" y2="123.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="8.0" y="104.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">UOR</text>
+<text x="8.0" y="119.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Foundation</text>
+<line x1="118.0" y1="300.0" x2="948.0" y2="300.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="8.0" y="281.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Casey, R4</text>
+<text x="8.0" y="296.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">codebases</text>
+<line x1="118.0" y1="357.0" x2="948.0" y2="357.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="8.0" y="338.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">afflom,</text>
+<text x="8.0" y="353.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">R4 Labs</text>
+<line x1="118.0" y1="429.0" x2="948.0" y2="429.0" stroke-width="1" style="stroke:var(--line)" />
+<text x="8.0" y="425.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Hologram</text>
+<path d="M455.8,307 L455.8,312 L946.0,312 L946.0,307" stroke-width="1.4" style="fill:none;stroke:var(--c1)" />
+<text x="463.8" y="326.0" font-size="12" font-family="inherit" style="fill:var(--c1)">uor-r4 pinned at uor-addr 0.2.0</text>
+<line x1="874.7" y1="123.0" x2="874.7" y2="312.0" stroke-width="1.4" style="stroke:var(--c1);stroke-dasharray:4 3" />
+<line x1="696.6" y1="117.0" x2="696.6" y2="111.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="693.6" y="109.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Foundry starts</text>
+<line x1="866.8" y1="117.0" x2="866.8" y2="111.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="863.8" y="109.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">FA-87 Prism R4 policy</text>
+<line x1="874.7" y1="117.0" x2="874.7" y2="96.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="871.7" y="94.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor-addr 0.4 (BLAKE3)</text>
+<line x1="911.3" y1="117.0" x2="911.3" y2="81.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="908.3" y="79.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">FA-96/97 MCP grants</text>
+<line x1="628.6" y1="117.0" x2="628.6" y2="81.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="631.6" y="79.0" font-size="12" font-family="inherit" fill="currentColor">LexLean starts</text>
+<line x1="571.0" y1="117.0" x2="571.0" y2="111.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="568.0" y="109.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor-matmul initial</text>
+<line x1="406.0" y1="117.0" x2="406.0" y2="111.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="403.0" y="109.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor-addr GGUF, ONNX</text>
+<line x1="379.8" y1="117.0" x2="379.8" y2="96.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="382.8" y="94.0" font-size="12" font-family="inherit" fill="currentColor">uor-addr first commit</text>
+<line x1="157.3" y1="117.0" x2="157.3" y2="96.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="160.3" y="94.0" font-size="12" font-family="inherit" fill="currentColor">uor-framework first commit</text>
+<circle cx="696.6" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="866.8" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="874.7" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="911.3" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="628.6" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="571.0" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="406.0" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="379.8" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<circle cx="157.3" cy="123.0" r="4.5" style="fill:var(--muted)"/>
+<line x1="798.8" y1="294.0" x2="798.8" y2="288.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="795.8" y="286.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">D29 removes uor-matmul</text>
+<line x1="804.0" y1="294.0" x2="804.0" y2="273.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="801.0" y="271.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">lexlean-r4 starts</text>
+<line x1="838.0" y1="294.0" x2="838.0" y2="258.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="835.0" y="256.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">Lean kernel gate stops</text>
+<line x1="887.8" y1="294.0" x2="887.8" y2="243.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="884.8" y="241.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">D90 stitch Linux guest</text>
+<line x1="895.6" y1="294.0" x2="895.6" y2="228.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="892.6" y="226.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">vTensor quarantined</text>
+<line x1="921.8" y1="294.0" x2="921.8" y2="213.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="918.8" y="211.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">template-contract/2</text>
+<line x1="927.1" y1="294.0" x2="927.1" y2="198.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="924.1" y="196.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">D97 training GEMM</text>
+<line x1="929.7" y1="294.0" x2="929.7" y2="183.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="926.7" y="181.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">Casey-allard/R4 created</text>
+<line x1="783.0" y1="294.0" x2="783.0" y2="168.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="786.0" y="166.0" font-size="12" font-family="inherit" fill="currentColor">D27 shared floor</text>
+<line x1="620.7" y1="294.0" x2="620.7" y2="288.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="617.7" y="286.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">tropical routing negative</text>
+<line x1="620.7" y1="294.0" x2="620.7" y2="228.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="623.7" y="226.0" font-size="12" font-family="inherit" fill="currentColor">uor-matmul adopted</text>
+<line x1="455.8" y1="294.0" x2="455.8" y2="273.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="458.8" y="271.0" font-size="12" font-family="inherit" fill="currentColor">uor-r4 built on uor-addr 0.2</text>
+<line x1="408.6" y1="294.0" x2="408.6" y2="258.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="411.6" y="256.0" font-size="12" font-family="inherit" fill="currentColor">prime-router UOR PR #1</text>
+<polygon points="798.8,306.0 792.8,295.0 804.8,295.0" style="fill:var(--accent)"/>
+<polygon points="804.0,294.0 798.0,305.0 810.0,305.0" style="fill:var(--c1)"/>
+<polygon points="838.0,306.0 832.0,295.0 844.0,295.0" style="fill:var(--accent)"/>
+<polygon points="887.8,294.0 881.8,305.0 893.8,305.0" style="fill:var(--c1)"/>
+<polygon points="895.6,306.0 889.6,295.0 901.6,295.0" style="fill:var(--accent)"/>
+<polygon points="921.8,294.0 915.8,305.0 927.8,305.0" style="fill:var(--c1)"/>
+<polygon points="927.1,294.0 933.1,300.0 927.1,306.0 921.1,300.0" style="fill:currentColor"/>
+<polygon points="929.7,294.0 923.7,305.0 935.7,305.0" style="fill:var(--c1)"/>
+<polygon points="783.0,294.0 789.0,300.0 783.0,306.0 777.0,300.0" style="fill:currentColor"/>
+<line x1="615.7" y1="295.0" x2="625.7" y2="305.0" stroke-width="2.6" style="stroke:var(--accent)" /><line x1="615.7" y1="305.0" x2="625.7" y2="295.0" stroke-width="2.6" style="stroke:var(--accent)" />
+<polygon points="620.7,294.0 614.7,305.0 626.7,305.0" style="fill:var(--c1)"/>
+<polygon points="455.8,294.0 449.8,305.0 461.8,305.0" style="fill:var(--c1)"/>
+<polygon points="408.6,294.0 402.6,305.0 414.6,305.0" style="fill:var(--c1)"/>
+<line x1="817.1" y1="351.0" x2="817.1" y2="345.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="814.1" y="343.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">SpiralCore exported</text>
+<circle cx="817.1" cy="357.0" r="4.5" style="fill:var(--muted)"/>
+<line x1="937.5" y1="423.0" x2="937.5" y2="417.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="934.5" y="415.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">wraps lexlean-r4 runtime</text>
+<line x1="940.1" y1="423.0" x2="940.1" y2="402.0" stroke-width="0.9" style="stroke:var(--line)" />
+<text x="937.1" y="400.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">own LexLean engine</text>
+<polygon points="937.5,423.0 931.5,434.0 943.5,434.0" style="fill:var(--c1)"/>
+<polygon points="940.1,435.0 934.1,424.0 946.1,424.0" style="fill:var(--accent)"/>
+<circle cx="124.0" cy="18.0" r="4.5" style="fill:var(--muted)"/>
+<text x="134.0" y="22.0" font-size="12" font-family="inherit" fill="currentColor">release</text>
+<polygon points="205.0,12.0 199.0,23.0 211.0,23.0" style="fill:var(--c1)"/>
+<text x="215.0" y="22.0" font-size="12" font-family="inherit" fill="currentColor">adopted</text>
+<polygon points="286.1,24.0 280.1,13.0 292.1,13.0" style="fill:var(--accent)"/>
+<text x="296.1" y="22.0" font-size="12" font-family="inherit" fill="currentColor">dropped</text>
+<polygon points="367.1,12.0 373.1,18.0 367.1,24.0 361.1,18.0" style="fill:currentColor"/>
+<text x="377.1" y="22.0" font-size="12" font-family="inherit" fill="currentColor">decision</text>
+<line x1="449.9" y1="13.0" x2="459.9" y2="23.0" stroke-width="2.6" style="stroke:var(--accent)" /><line x1="449.9" y1="23.0" x2="459.9" y2="13.0" stroke-width="2.6" style="stroke:var(--accent)" />
+<text x="464.9" y="22.0" font-size="12" font-family="inherit" fill="currentColor">negative result</text>
+<rect x="122.0" y="145.0" width="248.1" height="294.0" rx="5" style="fill:var(--panel);stroke:var(--line)" />
+<text x="128.0" y="161.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">#626 tropical route composition,</text>
+<text x="128.0" y="176.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--accent)">12 Aug: negative</text>
+<text x="128.0" y="191.0" font-size="12" font-family="inherit" style="fill:var(--muted)">bars: bits per token (lower is better)</text>
+<path d="M138.0,385.0 L138.0,296.9 Q138.0,293.9 141.0,293.9 L197.0,293.9 Q200.0,293.9 200.0,296.9 L200.0,385.0 Z" stroke-width="0" style="fill:var(--muted)" />
+<text x="169.0" y="288.9" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">8.57</text>
+<text x="169.0" y="400.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">unigram</text>
+<text x="169.0" y="415.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.0620</text>
+<path d="M210.0,385.0 L210.0,233.8 Q210.0,230.8 213.0,230.8 L269.1,230.8 Q272.1,230.8 272.1,233.8 L272.1,385.0 Z" stroke-width="0" style="fill:var(--accent)" />
+<text x="241.1" y="225.8" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">14.51</text>
+<text x="241.1" y="400.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">1-hop</text>
+<text x="241.1" y="415.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.0044</text>
+<path d="M282.1,385.0 L282.1,233.8 Q282.1,230.8 285.1,230.8 L341.1,230.8 Q344.1,230.8 344.1,233.8 L344.1,385.0 Z" stroke-width="0" style="fill:var(--accent)" />
+<text x="313.1" y="225.8" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">14.52</text>
+<text x="313.1" y="400.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">2-hop</text>
+<text x="313.1" y="415.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.0044</text>
+<line x1="132.0" y1="385.0" x2="360.1" y2="385.0" stroke-width="1" style="stroke:currentColor" />
+<text x="128.0" y="431.0" font-size="12" font-family="inherit" style="fill:var(--muted)">grey figures: top-1 accuracy</text>
+  </svg>
+  <figcaption><b>Figure U 07.</b> Adoption and loss over time. UOR pieces entered R4's codebases between May and November 2026 and most left or froze: uor-matmul was adopted and removed within ten weeks, uor-addr stayed pinned at 0.2.0 while the version R4 needed (0.4, dashed line) shipped, and the clean Casey-allard/R4 repository of December started with none of it. Inset: the pre-registered tropical route-composition test (measured) scored worse than a unigram baseline on bits per token and top-1 accuracy. Sources: [L-ECOSYSTEM §3.2, -09, -11; E1]; uor-ecosystem-f7-timeline.csv, uor-ecosystem-f7b-tropical.csv.</figcaption>
+</figure>
+
+<h2 id="r4s-place-product-router-of-addresses-and-integer-arithmetic">5. R4's place: product, router of addresses, and integer arithmetic</h2>
+<p><strong>R4 as the product.</strong> Casey's role assignment is plain: R4 is the product, MVM is the sandbox in the web studio, SpiralCore and Stitch are the networking layers [owner framing, Dec 2026]. The evidence above adds one qualification: the product today is two Studios with different integration depth, and the one Casey intends to ship has the least.</p>
+<p><strong>R4 as a prime router.</strong> Of the programme's many meanings of "router" [ledger-routing §9], two survive scrutiny, and both are ecosystem roles. The first is exact: address a multiset of atoms by a product of primes, so that gcd is the shared part, divisibility is containment and lcm is union; its limit is width (a 128-bit product holds about eight primes near the 4,096th prime), solved by carrying the factor list [<a class="cite" href="#L-ROUTING-13">L-ROUTING-13</a>]. The second is the product-level router: Foundry's Prism R4 policy, which decides which engine and which weights may answer a request [<a class="cite" href="#L-ROUTING-33">L-ROUTING-33</a>]. The routing ledger's summary is the right statement of R4's place: "every address the model had to learn failed and every address that was given worked", so R4's defensible routing role is as a router of addresses — requests to engines, keys to exact memories, names to verified objects — with the learned model doing language [ledger-routing §9]. That role is precisely what UOR's identity and policy layers are for.</p>
+<p><strong>Why the data structure and the quantisation matter to UOR.</strong> A κ-label of an output means something only if the same weights and prompt produce the same bytes on every machine. hologram-compute measured that integer paths have this property and f32 paths do not [ledger-ecosystem E16]. R4's native line already has it: its integer forward pass is bit-exact across an RTX 4090, a Ryzen x86 CPU and an Apple M1, with parity checked by hashing traces at every gate [MECH-r4-13]. Integer serving, which R4 reaches through ternary weights and fixed integer Hopf/spherical-harmonic transforms (other chapters), is therefore not only a speed and size choice. It is the precondition for content-addressed outputs, for receipts that a reader can check by recomputation, and for proofs about small scalar references that LexLean can actually discharge [<a class="cite" href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a>]. This is the strongest argument connecting the geometric, quantised model to the UOR ecosystem, and it is supported by measurement.</p>
+<p><strong>How a request flows.</strong> Figure U 03 draws four lanes; the table summarises them.</p>
+<table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Lane</th>
+<th>Path</th>
+<th>Status</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>A. R4 Studio, in-tab chat</td>
+<td>React Studio → agent tool harness → one of several in-browser engines (<code>.uor-lut</code> integer runner, D11 "sovereign" engine, WebGPU/WASM ternary) → tools in v86 Linux or the RV64 sandbox → files in IndexedDB; traces labelled with the 64-bit <code>kappaDigest</code></td>
+<td>real; distribution is a same-profile stub [MECH-r4-23; ledger-ecosystem re-check C17; ledger-ecosystem re-check C20]</td>
+</tr>
+<tr class="even">
+<td>B. R4 external API</td>
+<td>harness → Bun/Node <code>/api/v1/chat/completions</code> → <code>runSovereignTurn</code> (D11 forward pass) with shell, web and GitHub tools disabled → JSON whose audit block sets <code>zero_floats</code>, <code>zero_matmul</code>, <code>zero_softmax</code> to the literal <code>true</code></td>
+<td>real, served by Node, not by the tab; the audit flags are labels, not checks [server.ts:466-556, checked 13 Dec; ledger-ecosystem re-check C22]</td>
+</tr>
+<tr class="odd">
+<td>C. uor-r4 Studio</td>
+<td>Foundry chat → Prism R4 decision (answer/receipt/ask/refuse) → V13 worker fetches Qwen3 packs with SHA-256 per piece → Stitch 2-of-3 heals missing pieces → vRAM-port store or memory → prism-code re-judges proofs in the tab</td>
+<td>real and vendored; the model is the Studio-only Qwen3 exemption [MECH-uor-r4-code-31; <a class="cite" href="#L-ECOSYSTEM-16">L-ECOSYSTEM-16</a>, -21, -22]</td>
+</tr>
+<tr class="even">
+<td>D. Intended canonical Studio</td>
+<td>tab or local harness (via a native loopback companion) → Forge kernel and grant check → Prism route policy picks engine and weights → weights resolved by BLAKE3 skeleton κ with per-tensor Bao checks, from UOROBJ01, Stitch packs or holohub → bit-exact integer forward pass → receipt of κ(model), κ(prompt), κ(output) and a replayable trace, checked by recomputation → tools in a sandbox under grants</td>
+<td>each part exists somewhere; none is assembled [<a class="cite" href="#L-ECOSYSTEM-07">L-ECOSYSTEM-07</a>, -16, -25, -27]</td>
+</tr>
+</tbody>
+</table>
+<figure id="fig-uor-03">
+  <svg viewBox="0 0 960 658" role="img" aria-label="One chat request in four paths: two R4 Studio paths and the uor-r4 Studio as built, and an intended canonical Studio that no repository contains">
+<defs>
+<marker id="uor-03-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+</defs>
+<text x="10.0" y="26.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">A. R4 Studio, in-tab chat (as built)</text>
+<text x="12.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="10.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="70.0" y="79.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Prompt in React</text>
+<text x="70.0" y="94.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Studio</text>
+<line x1="131.0" y1="83.0" x2="144.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="147.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="145.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="205.0" y="72.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Agent tool</text>
+<text x="205.0" y="87.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">harness parses</text>
+<text x="205.0" y="102.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">tool calls</text>
+<line x1="266.0" y1="83.0" x2="279.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="282.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">model</text>
+<rect x="280.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="2.4"/>
+<text x="340.0" y="72.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">In-tab engine:</text>
+<text x="340.0" y="87.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">.uor-lut, D11 or</text>
+<text x="340.0" y="102.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">ternary</text>
+<line x1="401.0" y1="83.0" x2="414.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="417.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">execution</text>
+<rect x="415.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="418.0" y="55.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="475.0" y="79.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Tools: v86 Linux</text>
+<text x="475.0" y="94.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">or RV64 sandbox</text>
+<line x1="536.0" y1="83.0" x2="549.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="552.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">distribution</text>
+<rect x="550.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<rect x="629.1" y="105.0" width="36.9" height="18.0" rx="3" style="fill:var(--panel);stroke:var(--accent);stroke-width:1.5" />
+<text x="647.6" y="118.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">stub</text>
+<text x="610.0" y="69.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">IndexedDB files;</text>
+<text x="610.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">&#x27;P2P&#x27; is</text>
+<text x="610.0" y="99.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">BroadcastChannel</text>
+<line x1="671.0" y1="83.0" x2="684.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="687.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">identity</text>
+<rect x="685.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<rect x="710.4" y="105.0" width="90.6" height="18.0" rx="3" style="fill:var(--panel);stroke:var(--accent);stroke-width:1.5" />
+<text x="755.7" y="118.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">64-bit label</text>
+<text x="745.0" y="69.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Trace labelled</text>
+<text x="745.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">by 64-bit</text>
+<text x="745.0" y="99.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">kappaDigest</text>
+<text x="687.0" y="138.0" font-size="12" font-family="inherit" style="fill:var(--accent)">not a uor-addr κ</text>
+<text x="10.0" y="175.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">B. R4 external API, /api/v1 (as built)</text>
+<text x="12.0" y="195.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="10.0" y="201.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="70.0" y="228.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Harness POSTs</text>
+<text x="70.0" y="243.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">/api/v1/chat</text>
+<line x1="131.0" y1="232.0" x2="144.0" y2="232.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="147.0" y="195.0" font-size="12" font-family="inherit" style="fill:var(--muted)">model</text>
+<rect x="145.0" y="201.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="2.4"/>
+<text x="205.0" y="221.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">runSovereignTurn</text>
+<text x="205.0" y="236.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">(D11), tools</text>
+<text x="205.0" y="251.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">disabled</text>
+<line x1="266.0" y1="232.0" x2="279.0" y2="232.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="282.0" y="195.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="280.0" y="201.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<rect x="298.6" y="254.0" width="97.4" height="18.0" rx="3" style="fill:var(--panel);stroke:var(--accent);stroke-width:1.5" />
+<text x="347.3" y="267.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">literal flags</text>
+<text x="340.0" y="218.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Audit block</text>
+<text x="340.0" y="233.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">returns zero_*</text>
+<text x="340.0" y="248.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">flags</text>
+<text x="425.0" y="219.0" font-size="12" font-family="inherit" style="fill:var(--accent)">served by Bun or Node, not by the tab (server.ts:560);</text>
+<text x="425.0" y="234.0" font-size="12" font-family="inherit" style="fill:var(--accent)">zero_floats, zero_matmul, zero_softmax are the literal true,</text>
+<text x="425.0" y="249.0" font-size="12" font-family="inherit" style="fill:var(--accent)">not measurements (server.ts:544-555)</text>
+<text x="10.0" y="309.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">C. uor-r4 Studio, Foundry fork (as built)</text>
+<text x="12.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="10.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="13.0" y="338.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="70.0" y="362.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Foundry chat</text>
+<text x="70.0" y="377.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">(fork ea917b8)</text>
+<line x1="131.0" y1="366.0" x2="144.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="147.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="145.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="148.0" y="338.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="205.0" y="355.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Prism R4 policy</text>
+<text x="205.0" y="370.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">decides the</text>
+<text x="205.0" y="385.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">request</text>
+<line x1="266.0" y1="366.0" x2="279.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="147.0" y="421.0" font-size="12" font-family="inherit" style="fill:var(--muted)">proved decision:</text>
+<text x="147.0" y="436.0" font-size="12" font-family="inherit" style="fill:var(--muted)">answer, receipt,</text>
+<text x="147.0" y="451.0" font-size="12" font-family="inherit" style="fill:var(--muted)">ask or refuse</text>
+<text x="282.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">distribution</text>
+<rect x="280.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="340.0" y="355.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">V13 worker</text>
+<text x="340.0" y="370.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">fetches Qwen3</text>
+<text x="340.0" y="385.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">packs, SHA-256</text>
+<line x1="401.0" y1="366.0" x2="414.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="417.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">distribution</text>
+<rect x="415.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="418.0" y="338.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="475.0" y="355.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Stitch 2-of-3</text>
+<text x="475.0" y="370.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">heals missing</text>
+<text x="475.0" y="385.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">pieces</text>
+<line x1="536.0" y1="366.0" x2="549.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="417.0" y="421.0" font-size="12" font-family="inherit" style="fill:var(--muted)">any two of A, B,</text>
+<text x="417.0" y="436.0" font-size="12" font-family="inherit" style="fill:var(--muted)">A⊕B rebuild the</text>
+<text x="417.0" y="451.0" font-size="12" font-family="inherit" style="fill:var(--muted)">third</text>
+<text x="552.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">memory</text>
+<rect x="550.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="553.0" y="338.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="610.0" y="362.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">vRAM-port store,</text>
+<text x="610.0" y="377.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">128 MiB cap</text>
+<line x1="671.0" y1="366.0" x2="684.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="687.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="685.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="745.0" y="355.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">prism-code</text>
+<text x="745.0" y="370.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">re-judges proofs</text>
+<text x="745.0" y="385.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">in tab</text>
+<text x="10.0" y="488.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">D. Intended canonical Studio (synthesis, not built)</text>
+<text x="12.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="10.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<text x="70.0" y="534.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Tab or harness</text>
+<text x="70.0" y="549.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">via native</text>
+<text x="70.0" y="564.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">companion</text>
+<line x1="131.0" y1="545.0" x2="144.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="12.0" y="600.0" font-size="12" font-family="inherit" style="fill:var(--muted)">a web page cannot</text>
+<text x="12.0" y="615.0" font-size="12" font-family="inherit" style="fill:var(--muted)">listen on a port,</text>
+<text x="12.0" y="630.0" font-size="12" font-family="inherit" style="fill:var(--muted)">hence a native</text>
+<text x="12.0" y="645.0" font-size="12" font-family="inherit" style="fill:var(--muted)">companion</text>
+<text x="147.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="145.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<circle cx="257" cy="522" r="4" style="fill:var(--c1)"/>
+<text x="205.0" y="534.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Forge kernel,</text>
+<text x="205.0" y="549.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">grants, route</text>
+<text x="205.0" y="564.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">policy</text>
+<line x1="266.0" y1="545.0" x2="279.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="282.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">routing</text>
+<rect x="280.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<text x="340.0" y="526.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">R4 routes</text>
+<text x="340.0" y="541.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">addresses to</text>
+<text x="340.0" y="556.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">engines,</text>
+<text x="340.0" y="571.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">memories</text>
+<line x1="401.0" y1="545.0" x2="414.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="417.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">identity, distribution</text>
+<rect x="415.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<circle cx="527" cy="522" r="4" style="fill:var(--c1)"/>
+<text x="475.0" y="534.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Weights resolved</text>
+<text x="475.0" y="549.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">by κ with Bao</text>
+<text x="475.0" y="564.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">checks</text>
+<line x1="536.0" y1="545.0" x2="549.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="552.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">model</text>
+<rect x="550.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="2.4"/>
+<text x="610.0" y="541.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Integer forward</text>
+<text x="610.0" y="556.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">pass, bit-exact</text>
+<line x1="671.0" y1="545.0" x2="684.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="552.0" y="600.0" font-size="12" font-family="inherit" style="fill:var(--muted)">integer path: same</text>
+<text x="552.0" y="615.0" font-size="12" font-family="inherit" style="fill:var(--muted)">bytes on x86, ARM,</text>
+<text x="552.0" y="630.0" font-size="12" font-family="inherit" style="fill:var(--muted)">wasm [E16;</text>
+<text x="552.0" y="645.0" font-size="12" font-family="inherit" style="fill:var(--muted)">MECH-r4-13]</text>
+<text x="687.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="685.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<text x="745.0" y="534.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Receipt of κs,</text>
+<text x="745.0" y="549.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">checked by</text>
+<text x="745.0" y="564.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">recompute</text>
+<line x1="806.0" y1="545.0" x2="819.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="687.0" y="600.0" font-size="12" font-family="inherit" style="fill:var(--accent)">the receipt must</text>
+<text x="687.0" y="615.0" font-size="12" font-family="inherit" style="fill:var(--accent)">name its</text>
+<text x="687.0" y="630.0" font-size="12" font-family="inherit" style="fill:var(--accent)">recomputation</text>
+<text x="822.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">execution</text>
+<rect x="820.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<circle cx="932" cy="522" r="4" style="fill:var(--c1)"/>
+<text x="880.0" y="541.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Tools in sandbox</text>
+<text x="880.0" y="556.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">under grants</text>
+  </svg>
+  <figcaption><b>Figure U 03.</b> One request, four paths. Lanes A to C are as built on 12 Dec 2026; lane D assembles parts that exist in separate repositories and is implemented nowhere. Solid box: real; double box: vendored; dashed: proposed (dot: the parts exist upstream); heavy border: the model; a vermilion tag marks a hop that is a stub or a label rather than a check. Read from code. Sources: [MECH-r4-23; MECH-uor-r4-code-31; L-ECOSYSTEM-16, -21, -22, -27]; R4 server.ts:466-556; uor-r4 uor-v13-worker.mjs:315-370, 707-757; uor-ecosystem-f3-request-flow.csv.</figcaption>
+</figure>
+
+<p>Lane D synthesises the ledgers' recommendations; no repository contains it. A page cannot listen on a port, so the local API needs a native companion (uor-r4's <code>loopback.rs</code> already serves <code>/v1/chat/completions</code> on 127.0.0.1) [<a class="cite" href="#L-ECOSYSTEM-27">L-ECOSYSTEM-27</a>]; and the receipt must name its recomputation, or it repeats the <code>verify_trace</code> problem.</p>
+<h2 id="vision-against-code-by-layer">6. Vision against code, by layer</h2>
+<table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>Layer</th>
+<th>Vision</th>
+<th>Code today (for R4)</th>
+<th>Verdict</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>Vocabulary</td>
+<td>the shared floor (D27)</td>
+<td>pipeline types on retired paths</td>
+<td>partly</td>
+</tr>
+<tr class="even">
+<td>Identity</td>
+<td>every weight, graph and receipt κ-addressed</td>
+<td>uor-addr 0.2.0 for graphs in uor-r4; R4 uses a 64-bit label; five schemes</td>
+<td>partly</td>
+</tr>
+<tr class="odd">
+<td>Verification</td>
+<td>certified routing, replayable certificates, proved model slices</td>
+<td>one test of a passthrough certificate; LexLean slices by instance checks; Lean gate off since 3 Nov</td>
+<td>mostly unsupported; discipline adopted</td>
+</tr>
+<tr class="even">
+<td>Kernels</td>
+<td>exact integer arithmetic owner</td>
+<td>removed by D29; table path rebuilt independently</td>
+<td>dropped</td>
+</tr>
+<tr class="odd">
+<td>Atlas</td>
+<td>foundation for 96/12288 structure</td>
+<td>correct E8 formalisation, no consumer</td>
+<td>unconnected</td>
+</tr>
+<tr class="even">
+<td>Studio shell</td>
+<td>proved capability gate</td>
+<td>vendored snapshot without FA-96/97 in uor-r4; none in R4</td>
+<td>partly</td>
+</tr>
+<tr class="odd">
+<td>Execution</td>
+<td>sandboxed agentic Studio</td>
+<td>v86 and RV64 sandbox in both Studios</td>
+<td>supported</td>
+</tr>
+<tr class="even">
+<td>Networking</td>
+<td>cross-device serving</td>
+<td>LAN-only WebRTC (uor-r4), same-profile stub (R4)</td>
+<td>unsupported</td>
+</tr>
+<tr class="odd">
+<td>Memory</td>
+<td>"almost no memory footprint"</td>
+<td>page store as fallback; entropy limit measured</td>
+<td>contradicted for weights</td>
+</tr>
+<tr class="even">
+<td>Distribution</td>
+<td>κ-verified peer delivery</td>
+<td>2-of-3 healing for one lane; object store unwired; no hub hosting</td>
+<td>partly</td>
+</tr>
+</tbody>
+</table>
+<h2 id="key-takeaways">Key takeaways</h2>
+<ul>
+<li>UOR's real gift to R4 is a naming convention (κ = H(canon(x))) and a proof discipline (honesty levels, kernel-checked claims, planted defects). Both transfer; uor-r4 adopted both [ledger-ecosystem §8].</li>
+<li>"Verified" means four different things in the ecosystem. Only kernel-checked proof and recomputation are evidence; <code>verify_trace</code> copies a fingerprint and can certify a caller-built trace [ledger-ecosystem re-check C1; ledger-ecosystem re-check C3].</li>
+<li>Casey-allard/R4, the Studio Casey intends to ship, has no real UOR dependency; uor-r4 holds nearly all real integration, mostly on historical paths [ledger-ecosystem §3.3].</li>
+<li>The cheapest real adoption is identity: export R4 weights as safetensors or GGUF and adopt uor-addr 0.4's BLAKE3 skeleton with per-tensor Bao leaves; replace <code>kappaDigest</code> with a real κ [<a class="cite" href="#L-ECOSYSTEM-06">L-ECOSYSTEM-06</a>, -07].</li>
+<li>Integer serving is what makes UOR identity and verification possible at all: integer paths are bit-exact across ISAs, f32 paths are not, and R4's native forward pass is bit-exact across GPU, x86 and ARM [ledger-ecosystem E16; MECH-r4-13].</li>
+<li>R4's defensible "prime router" role is a router of addresses (engines, memories, verified objects), which is the role the UOR identity and policy layers support [ledger-routing §9; <a class="cite" href="#L-ROUTING-13">L-ROUTING-13</a>, -33].</li>
+<li>Memory and networking promises are not met by the infrastructure: page stores cannot compress high-entropy weights, and no product path has crossed a NAT [ledger-ecosystem E10; ledger-ecosystem re-check C16; ledger-ecosystem re-check C17].</li>
+<li>Before the merge: one glossary (R4, MVM, Stitch P2P, vRAM, SpiralCore, κ, Atlas and E8 each name several objects), one hash, a licence, and a rule that every "certified" claim names its recomputation [<a class="cite" href="#L-ECOSYSTEM-28">L-ECOSYSTEM-28</a>, -29].</li>
+</ul>
+<h2 id="open-questions-for-casey">Open questions for Casey</h2>
+<ol type="1">
+<li>Is BLAKE3 over a uor-addr canonical form the identity for all R4 artefacts, including <code>.uor-lut</code> weights (needing their own realization) and <code>UOROBJ01</code> (now BLAKE2b-96)? Should uor-r4 move to uor-addr 0.4 before the merge?</li>
+<li>Does D97 readmit uor-matmul for training or teacher code, and is a ternary or E8 table path admissible as served code?</li>
+<li>Is the PRISM pipeline retired for R4? Should Alex Flom be told that <code>Trace::try_from_events</code> lets a caller certify any fingerprint?</li>
+<li>Where are TF1 and <code>UorMatMul.lean</code>, which 21 uor-matmul claims and several uor-r4 issues cite?</li>
+<li>Which Foundry parts move into the R4 Studio (Forge kernel, FA-96/97, FA-87, <code>uor-hologram</code>), and is a signed native companion acceptable for the local <code>/v1</code> API?</li>
+<li>Is the UOR Atlas meant to have a role in R4, and which theorem would R4 cite?</li>
+<li>Should R4 weights be hosted on holohub, and should Hologram stop calling its quantised Qwen runtime "R4"?</li>
+<li>What licence will R4 carry, and who packages the v86/SeaBIOS/Linux notices?</li>
+</ol>

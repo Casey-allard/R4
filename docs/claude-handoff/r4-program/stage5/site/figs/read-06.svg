@@ -1,0 +1,57 @@
+<figure id="fig-read-06">
+  <svg viewBox="0 0 860 380" role="img" aria-label="The KV read scored 105 of 128 pairs on its development panel but 51, 15, 22, 7 and 21 on sealed blind panels, all under the bar of 52; controls scored 0.">
+    <line x1="220" y1="50" x2="220" y2="320" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="220" y="338" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0</text>
+    <line x1="365" y1="50" x2="365" y2="320" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="365" y="338" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32</text>
+    <line x1="510" y1="50" x2="510" y2="320" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="510" y="338" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">64</text>
+    <line x1="655" y1="50" x2="655" y2="320" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="655" y="338" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">96</text>
+    <line x1="800" y1="50" x2="800" y2="320" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="800" y="338" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">128</text>
+    <line x1="220" y1="320" x2="800" y2="320" stroke-width="1" style="stroke:currentColor"/>
+    <text x="510" y="364" font-size="13" font-family="inherit" text-anchor="middle" fill="currentColor">pairs complete of 128</text>
+    <line x1="455.62" y1="44" x2="455.62" y2="320" stroke-width="1.5" style="stroke:var(--muted)" stroke-dasharray="5 4"/>
+    <text x="455.62" y="38" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">bar 52</text>
+    <line x1="220" y1="44" x2="220" y2="320" stroke-width="2" style="stroke:var(--muted)"/>
+    <text x="224" y="22" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">controls 0</text>
+    <text x="224" y="36" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">(no KV, no memory, ablated)</text>
+    <text x="206" y="81" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">claude-468 (s5000)</text>
+    <text x="206" y="97" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">sealed: claude-469</text>
+    <line x1="451.09" y1="83" x2="695.78" y2="83" stroke-width="2" style="stroke:var(--muted)"/>
+    <circle cx="695.78" cy="83" r="7" style="fill:var(--c2)"/>
+    <text x="707.78" y="87" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">105</text>
+    <circle cx="451.09" cy="83" r="7" style="fill:var(--accent)"/>
+    <text x="439.09" y="87" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">51</text>
+    <text x="695.78" y="69" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">development</text>
+    <text x="449.62" y="69" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">sealed blind</text>
+    <text x="206" y="135" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">claude-471 (s5000)</text>
+    <text x="206" y="151" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">sealed: claude-473</text>
+    <line x1="287.97" y1="137" x2="491.88" y2="137" stroke-width="2" style="stroke:var(--muted)"/>
+    <circle cx="491.88" cy="137" r="7" style="fill:var(--c2)"/>
+    <text x="503.88" y="141" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">60</text>
+    <circle cx="287.97" cy="137" r="7" style="fill:var(--accent)"/>
+    <text x="275.97" y="141" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">15</text>
+    <text x="206" y="189" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">claude-474 (s2000)</text>
+    <text x="206" y="205" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">sealed: claude-476</text>
+    <line x1="319.69" y1="191" x2="473.75" y2="191" stroke-width="2" style="stroke:var(--muted)"/>
+    <circle cx="473.75" cy="191" r="7" style="fill:var(--c2)"/>
+    <text x="485.75" y="195" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">56</text>
+    <circle cx="319.69" cy="191" r="7" style="fill:var(--accent)"/>
+    <text x="307.69" y="195" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">22</text>
+    <text x="206" y="243" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">claude-477 (s5000)</text>
+    <text x="206" y="259" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">sealed: claude-478</text>
+    <line x1="251.72" y1="245" x2="546.25" y2="245" stroke-width="2" style="stroke:var(--muted)"/>
+    <circle cx="546.25" cy="245" r="7" style="fill:var(--c2)"/>
+    <text x="558.25" y="249" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">72</text>
+    <circle cx="251.72" cy="245" r="7" style="fill:var(--accent)"/>
+    <text x="239.72" y="249" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">7</text>
+    <text x="206" y="297" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">claude-483 (s100)</text>
+    <text x="206" y="313" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--muted)">sealed: claude-484</text>
+    <circle cx="315.16" cy="299" r="7" style="fill:var(--accent)"/>
+    <text x="303.16" y="303" font-size="12" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">21</text>
+    <text x="329.16" y="303" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">no dev score</text>
+  </svg>
+  <figcaption><b>Figure R 06.</b> Tuned on its development panel, the integer KV read reached 105/128 pairs; on sealed blind panels the same and later checkpoints scored 51, 15, 22, 7 and 21 against a bar of 52, while every control scored 0. Measured, VERIFIED-LOG; intermediate development scores are not part of the sealed series [L-READ-18; claude-468…484 REPORT.md].</figcaption>
+</figure>

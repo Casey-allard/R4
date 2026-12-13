@@ -1,0 +1,18 @@
+order,component,status,versions,note
+1,centered integer RMSNorm (rms 256),fixed op,v4+ (centered v12),
+2,3-plane INT4 activations,fixed op,v4+,v2/v3 used 1-bit
+3,4-tap causal shift-conv w_conv,trained,v4+,"pinned at 0.5 cap from step 2,000 (v18.1)"
+4,rotor projection W_rotor,frozen random,all,no gradient or optimizer update
+5,S3 state q <- q * dq,fixed op,all,input from frozen W_rotor
+6,Hopf map S3 -> S2,fixed op,all,
+7,"SH basis Y_lm, l<=4 (25 values)",fixed op,all,
+8,"SH weights w_sh_k, w_sh_q",trained,all,only learned path over the geometry
+9,"assoc W_q, W_k (ternary)",trained,v6+,
+10,value W_v (ternary),trained,v8,
+11,"memory M, delta-rule write",state,v6+ (shift-bounded v7),not weights
+12,w_sh_out,trained,all,pinned at 0.5 cap (v18.1)
+13,router,hash (v2-v7) / trained (v8),all,idx0 = (dom*30 + (sign xor shell) + frame) mod 120
+14,120 ternary experts + shared expert,trained,v3+ shared,
+15,hyperspherical residual,fixed op,v5+,clamp +-192 (+-512 in v8)
+16,"INT4 readout, 4,096 rows",trained,v4+,replaced E8 cell readout
+17,"Clifford object store, +2048 logit",exact table,v4+ in logits,Rung 1

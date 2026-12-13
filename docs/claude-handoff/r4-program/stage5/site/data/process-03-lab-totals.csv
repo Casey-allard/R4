@@ -1,0 +1,7 @@
+lab,vendor_model,loop_units,first,last,main_work,source
+claude,Anthropic Claude Code (claude -p),540,2026-10-21,2026-12-07,"Loop Kit, one model end-to-end, M2 readers, Gate 0, Hopf-MoE port",stage1/uor-r4-loop.md loop statistics
+deepseek,DeepSeek (dsh),409,2026-10-22,2026-11-17,"CPU training program (peak 274 units week of 2 Nov)",stage1/uor-r4-loop.md
+codex,OpenAI Codex "Sol" (codex exec),363,2026-11-14,2026-12-02,"count model, M2 readers, native V4 studies, NCQ",stage1/uor-r4-loop.md
+antigravity,Google Antigravity / Gemini (agy -p),209,2026-10-22,2026-11-28,"M1 close (71 units), Studio, D90/D91, Butterfly V4",stage1/uor-r4-loop.md
+kimi,Moonshot Kimi (kimi -p; PM from 12 Oct),162,2026-10-21,2026-11-12,"PM; 80 Studio units",stage1/uor-r4-loop.md
+ncq,Codex-run NCQ-001 line,5,2026-12-01,2026-12-02,"method-lock line",stage1/uor-r4-loop.md

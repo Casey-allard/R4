@@ -1,0 +1,3 @@
+train_steps,gap_bits,source
+4096,0.255,BLOCKERS-2026-11-27.md (equal-budget rerun)
+12288,0.271,BLOCKERS-2026-11-27.md (equal-budget rerun)

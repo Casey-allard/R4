@@ -1,0 +1,82 @@
+<figure id="fig-hopf-04">
+  <svg viewBox="0 0 960 400" role="img" aria-label="At about 2 bits per dimension the 600-cell gain–shape code (MSE 0.107) beats scalar Lloyd–Max (0.1175); a uniform grid in Hopf coordinates (0.132) loses to scalar; dropping the gain costs most (0.177)." xmlns="http://www.w3.org/2000/svg">
+<text x="30" y="34" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">MSE per dimension, Gaussian source, about 2 bits per dimension</text>
+<text x="30" y="52" font-size="12" font-family="inherit" style="fill:var(--muted)">lower is better</text>
+<line x1="300" y1="60" x2="300" y2="324" style="stroke:var(--line)" stroke-width="1"/>
+<text x="300" y="342" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.00</text>
+<line x1="385" y1="60" x2="385" y2="324" style="stroke:var(--line)" stroke-width="1"/>
+<text x="385" y="342" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.05</text>
+<line x1="470" y1="60" x2="470" y2="324" style="stroke:var(--line)" stroke-width="1"/>
+<text x="470" y="342" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.10</text>
+<line x1="555" y1="60" x2="555" y2="324" style="stroke:var(--line)" stroke-width="1"/>
+<text x="555" y="342" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.15</text>
+<line x1="640" y1="60" x2="640" y2="324" style="stroke:var(--line)" stroke-width="1"/>
+<text x="640" y="342" font-size="11" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">0.20</text>
+<text x="470" y="362" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">MSE per dimension</text>
+<text x="288" y="80" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">E8P lattice code</text>
+<text x="288" y="96" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2.0 bits/dim · doc claim</text>
+<path d="M300,73 H447.3 Q451.3,73 451.3,77 V87 Q451.3,91 447.3,91 H300 Z" style="fill:var(--c2)"/>
+<text x="457.3" y="86" font-size="12" font-family="inherit" fill="currentColor">0.089</text>
+<text x="288" y="124" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">Unconstrained 4-D VQ</text>
+<text x="288" y="140" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2.0 bits/dim · doc claim</text>
+<path d="M300,117 H462.6 Q466.6,117 466.6,121 V131 Q466.6,135 462.6,135 H300 Z" style="fill:var(--c2)"/>
+<text x="472.6" y="130" font-size="12" font-family="inherit" fill="currentColor">0.098</text>
+<text x="288" y="168" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">600-cell gain–shape</text>
+<text x="288" y="184" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1.977 bits/dim · recomputed</text>
+<path d="M300,161 H478.1 Q482.1,161 482.1,165 V175 Q482.1,179 478.1,179 H300 Z" style="fill:var(--c1)"/>
+<text x="488.1" y="174" font-size="12" font-family="inherit" fill="currentColor">0.1071</text>
+<text x="288" y="212" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">Scalar Lloyd–Max</text>
+<text x="288" y="228" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2.0 bits/dim · standard value</text>
+<path d="M300,205 H495.8 Q499.8,205 499.8,209 V219 Q499.8,223 495.8,223 H300 Z" style="fill:var(--muted)"/>
+<text x="505.8" y="218" font-size="12" font-family="inherit" fill="currentColor">0.1175</text>
+<text x="288" y="256" font-size="13" font-family="inherit" text-anchor="end" font-weight="600" fill="currentColor">Uniform Hopf (h, δ, ψ) grid</text>
+<text x="288" y="272" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">2.0 bits/dim · recomputed</text>
+<path d="M300,249 H520.2 Q524.2,249 524.2,253 V263 Q524.2,267 520.2,267 H300 Z" style="fill:var(--accent)"/>
+<text x="530.2" y="262" font-size="12" font-family="inherit" fill="currentColor">0.1319</text>
+<text x="288" y="300" font-size="13" font-family="inherit" text-anchor="end" fill="currentColor">600-cell, gain dropped</text>
+<text x="288" y="316" font-size="11" font-family="inherit" text-anchor="end" style="fill:var(--muted)">1.73 bits/dim · recomputed</text>
+<path d="M300,293 H597.2 Q601.2,293 601.2,297 V307 Q601.2,311 597.2,311 H300 Z" style="fill:var(--c3)"/>
+<text x="607.2" y="306" font-size="12" font-family="inherit" fill="currentColor">0.1772</text>
+<line x1="406.2" y1="54" x2="406.2" y2="328" style="stroke:var(--muted)" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="410.2" y="50" font-size="11" font-family="inherit" style="fill:var(--muted)">Shannon bound 0.0625</text>
+<text x="700" y="34" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Why: cell shape</text>
+<text x="700" y="52" font-size="12" font-family="inherit" style="fill:var(--muted)">schematic, not to scale</text>
+<line x1="760" y1="150" x2="818" y2="150" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="813.6" y2="172.2" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="801" y2="191" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="782.2" y2="203.6" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="760" y2="208" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="737.8" y2="203.6" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="719" y2="191" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="706.4" y2="172.2" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="702" y2="150" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="706.4" y2="127.8" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="719" y2="109" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="737.8" y2="96.4" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="760" y2="92" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="782.2" y2="96.4" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="801" y2="109" style="stroke:var(--line)" stroke-width="1"/>
+<line x1="760" y1="150" x2="813.6" y2="127.8" style="stroke:var(--line)" stroke-width="1"/>
+<circle cx="760" cy="150" r="31.9" style="fill:none;stroke:var(--line)"/>
+<circle cx="760" cy="150" r="58" style="fill:none;stroke:var(--line)"/>
+<polygon points="760,150 789.5,137.8 790.2,139.7 790.8,141.7 791.3,143.8 791.6,145.8 791.8,147.9 791.9,150" style="fill:var(--accent);fill-opacity:0.85"/>
+<circle cx="760" cy="150" r="2.5" style="fill:currentColor"/>
+<text x="760" y="228" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Hopf grid near a pole</text>
+<text x="760" y="244" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">equal volume, sliver</text>
+<polygon points="890,131 873.5,140.5 857.1,131 857.1,112 873.5,102.5 890,112" style="fill:var(--panel);stroke:var(--line)"/>
+<polygon points="922.9,131 906.5,140.5 890,131 890,112 906.5,102.5 922.9,112" style="fill:var(--panel);stroke:var(--line)"/>
+<polygon points="873.5,159.5 857.1,169 840.6,159.5 840.6,140.5 857.1,131 873.5,140.5" style="fill:var(--panel);stroke:var(--line)"/>
+<polygon points="906.5,159.5 890,169 873.5,159.5 873.5,140.5 890,131 906.5,140.5" style="fill:var(--c1);fill-opacity:0.85"/>
+<polygon points="939.4,159.5 922.9,169 906.5,159.5 906.5,140.5 922.9,131 939.4,140.5" style="fill:var(--panel);stroke:var(--line)"/>
+<polygon points="890,188 873.5,197.5 857.1,188 857.1,169 873.5,159.5 890,169" style="fill:var(--panel);stroke:var(--line)"/>
+<polygon points="922.9,188 906.5,197.5 890,188 890,169 906.5,159.5 922.9,169" style="fill:var(--panel);stroke:var(--line)"/>
+<text x="890" y="228" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">600-cell Voronoi</text>
+<text x="890" y="244" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">nearly round</text>
+<text x="700" y="300" font-size="12" font-family="inherit" fill="currentColor">Equal volume, but a sliver leaves</text>
+<text x="700" y="316" font-size="12" font-family="inherit" fill="currentColor">points far from its centre.</text>
+<text x="700" y="340" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">For quantization the group orbit,</text>
+<text x="700" y="356" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">not a grid in Hopf coordinates,</text>
+<text x="700" y="372" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">is the S³ code.</text>
+</svg>
+  <figcaption><b>Figure H 04.</b> Mean squared error per dimension for Gaussian data at about 2 bits per dimension. The 600-cell gain–shape code (120 shapes × 2 gains, 1.977 bits/dim) beats a 2-bit scalar Lloyd–Max quantizer; a uniform grid in Hopf coordinates with one gain bit loses to it; dropping the gain costs most. E8P and unconstrained 4-D VQ are review-sandbox figures (doc claim); the 600-cell and Hopf-grid values were recomputed for Stage 4 [L-GEOMETRY-21]. Data: stage4/data/hopf-data-structure-fig6-quantizers.csv. The cell sketch on the right is schematic.</figcaption>
+</figure>

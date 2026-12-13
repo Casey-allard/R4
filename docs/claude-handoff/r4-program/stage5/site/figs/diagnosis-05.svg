@@ -1,0 +1,191 @@
+<figure id="fig-diagnosis-05">
+  <svg viewBox="0 0 960 830" role="img" aria-label="Scoreboard of 19 model lines: no native line beat a matched transformer or Kneser-Ney counts at equal tokens">
+    <text x="8" y="22" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Model line · dates · family</text>
+    <text x="332" y="22" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Best vs baseline · metric</text>
+    <text x="606" y="22" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Baseline kind</text>
+    <text x="740" y="22" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">How it ended</text>
+    <text x="306" y="22" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">Beat?</text>
+    <line x1="4" y1="32" x2="956" y2="32" stroke-width="1" style="stroke:currentColor"/>
+    <text x="8" y="52" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Hopf MoE gate INC-0171</text>
+    <text x="8" y="68" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Mar · fixed geometry in float LM</text>
+    <line x1="300" y1="48" x2="312" y2="60" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="60" x2="312" y2="48" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="52" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">164.54 vs 164.41</text>
+    <text x="332" y="68" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">PTB val PPL · vs permuted Hopf sectors</text>
+    <text x="606" y="52" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">matched null</text>
+    <text x="740" y="52" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">study killed; claim reframed</text>
+    <line x1="4" y1="75" x2="956" y2="75" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="90" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">TLA T1 tables</text>
+    <text x="8" y="106" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Jun-Aug · teacher-compiled tables</text>
+    <line x1="300" y1="92" x2="312" y2="92" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <text x="332" y="90" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">31.7% vs 100%</text>
+    <text x="332" y="106" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">teacher agreement · vs teacher self</text>
+    <text x="606" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">teacher</text>
+    <text x="740" y="90" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">frozen comparator</text>
+    <line x1="4" y1="113" x2="956" y2="113" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="128" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">R4G1 graph</text>
+    <text x="8" y="144" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Jul-Aug · teacher-compiled tables</text>
+    <path d="M299,132 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="128" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">29.52% vs 28.12%</text>
+    <text x="332" y="144" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">teacher agreement · vs TLA</text>
+    <text x="606" y="128" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">internal</text>
+    <text x="740" y="128" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">parked (graph answers 1-3% of</text>
+    <text x="740" y="143" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">positions)</text>
+    <line x1="4" y1="151" x2="956" y2="151" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="166" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">#1014/#1017 R4-block transformer</text>
+    <text x="8" y="182" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Aug-Sep · float softmax transformer</text>
+    <polyline points="300,168 304,173 313,162" fill="none" stroke-width="2.5" style="stroke:var(--c1)"/>
+    <text x="332" y="166" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">1.573 vs 2.392</text>
+    <text x="332" y="182" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">nats/token TinyStories · vs KN5 + cache</text>
+    <text x="606" y="166" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">count model</text>
+    <text x="740" y="166" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">parked; reused as reference</text>
+    <line x1="4" y1="189" x2="956" y2="189" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="204" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">T9 model v0</text>
+    <text x="8" y="220" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Sep-Oct · native discrete</text>
+    <line x1="300" y1="200" x2="312" y2="212" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="212" x2="312" y2="200" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="204" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">0/128 vs 437/512</text>
+    <text x="332" y="220" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">M2 pairs fresh · vs own dev panel</text>
+    <text x="606" y="204" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">dev = generator</text>
+    <text x="740" y="204" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">parked</text>
+    <line x1="4" y1="227" x2="956" y2="227" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="242" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">D8 ladder (recurrent -&gt; QAT -&gt; int)</text>
+    <text x="8" y="258" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Sep · float-trained then exported</text>
+    <line x1="300" y1="238" x2="312" y2="250" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="250" x2="312" y2="238" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="242" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">2.110 vs 1.574</text>
+    <text x="332" y="258" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">nats/token · vs matched transformer</text>
+    <text x="606" y="242" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">matched</text>
+    <text x="740" y="242" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">superseded</text>
+    <line x1="4" y1="265" x2="956" y2="265" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="280" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Geometric stack (Sep-Oct)</text>
+    <text x="8" y="296" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Sep-Oct · float-trained geometric</text>
+    <path d="M299,284 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="280" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">1.998 vs 2.011</text>
+    <text x="332" y="296" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">nats/token · vs 7M transformer</text>
+    <text x="606" y="280" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">matched</text>
+    <text x="740" y="280" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">banned by D25/D32</text>
+    <line x1="4" y1="303" x2="956" y2="303" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="318" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">D11 served stack</text>
+    <text x="8" y="334" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Oct · integer serving engine</text>
+    <line x1="300" y1="314" x2="312" y2="326" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="326" x2="312" y2="314" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="318" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">1.20-1.24 vs 0.877</text>
+    <text x="332" y="334" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">BPB served · vs same model float</text>
+    <text x="606" y="318" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">train/serve</text>
+    <text x="740" y="318" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">live engine; metric pivoted to</text>
+    <text x="740" y="333" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">tok/s</text>
+    <line x1="4" y1="341" x2="956" y2="341" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="356" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">M1 19-table</text>
+    <text x="8" y="372" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Oct · native discrete</text>
+    <path d="M299,360 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="356" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">49.0% vs 44.1%</text>
+    <text x="332" y="372" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">DEV top-1 · vs bigram</text>
+    <text x="606" y="356" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">count model (weak)</text>
+    <text x="740" y="356" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">closed; not chat</text>
+    <line x1="4" y1="379" x2="956" y2="379" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="394" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">FBS one-model</text>
+    <text x="8" y="410" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Oct-Nov · native float trunk</text>
+    <line x1="300" y1="390" x2="312" y2="402" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="402" x2="312" y2="390" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="394" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">0/256 vs 104/256</text>
+    <text x="332" y="410" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">complete replies m2-fresh256 · vs bar</text>
+    <text x="606" y="394" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">bar</text>
+    <text x="740" y="394" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">first-token selection impossible</text>
+    <text x="740" y="409" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">by construction</text>
+    <rect x="4" y="418" width="952" height="36" rx="3" style="fill:var(--panel)"/>
+    <line x1="4" y1="417" x2="956" y2="417" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="432" font-size="13" font-family="inherit" text-anchor="start" font-weight="700" fill="currentColor">Matched geometric stack (C4)</text>
+    <text x="8" y="448" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">22-28 Nov · native float trunk</text>
+    <line x1="300" y1="428" x2="312" y2="440" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="440" x2="312" y2="428" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="432" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">4.7028 vs 4.4106</text>
+    <text x="332" y="448" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">rank-code bits · vs matched transformer</text>
+    <text x="606" y="432" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">matched</text>
+    <text x="740" y="432" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">stopped (charter 3.10)</text>
+    <line x1="4" y1="455" x2="956" y2="455" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="470" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">44M ternary core</text>
+    <text x="8" y="486" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">late Nov · native ternary</text>
+    <path d="M299,474 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="470" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">5.4984 vs 5.6238</text>
+    <text x="332" y="486" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">bits · vs sheet core</text>
+    <text x="606" y="470" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">internal</text>
+    <text x="740" y="470" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">bits rise with steps; superseded</text>
+    <line x1="4" y1="493" x2="956" y2="493" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="508" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Butterfly V4</text>
+    <text x="8" y="524" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">late Nov-Dec · integer-trained</text>
+    <line x1="300" y1="504" x2="312" y2="516" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="516" x2="312" y2="504" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="508" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">+0.031 bits/byte behind</text>
+    <text x="332" y="524" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">vs 2-token count table</text>
+    <text x="606" y="508" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">count model</text>
+    <text x="740" y="508" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">training stopped 6 Dec</text>
+    <rect x="4" y="532" width="952" height="36" rx="3" style="fill:var(--panel)"/>
+    <line x1="4" y1="531" x2="956" y2="531" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="546" font-size="13" font-family="inherit" text-anchor="start" font-weight="700" fill="currentColor">D97 MatMul-free LM</text>
+    <text x="8" y="562" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">7 Dec · float-trained ternary served</text>
+    <line x1="300" y1="542" x2="312" y2="554" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="554" x2="312" y2="542" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="546" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">0/8 chat probes</text>
+    <text x="332" y="562" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">TinyStories next-token 61.27%</text>
+    <text x="606" y="546" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">probe</text>
+    <text x="740" y="546" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">overtaken by 8 Dec pivot</text>
+    <line x1="4" y1="569" x2="956" y2="569" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="584" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Hopf-MoE 403M</text>
+    <text x="8" y="600" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">5-8 Dec · float-trained ternary MoE</text>
+    <line x1="300" y1="580" x2="312" y2="592" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="592" x2="312" y2="580" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="584" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">10.89 vs 10.80</text>
+    <text x="332" y="600" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">probe cross-entropy · vs uniform ln V</text>
+    <text x="606" y="584" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">uniform</text>
+    <text x="740" y="584" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">stopped 8 Dec</text>
+    <line x1="4" y1="607" x2="956" y2="607" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="622" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Qwen3.6-35B post-hoc ternary</text>
+    <text x="8" y="638" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">8 Dec · external transformer</text>
+    <line x1="300" y1="618" x2="312" y2="630" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="300" y1="630" x2="312" y2="618" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="332" y="622" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">0.517 vs 0.05</text>
+    <text x="332" y="638" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">G0 gate · vs bar</text>
+    <text x="606" y="622" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">bar</text>
+    <text x="740" y="622" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">failed gate</text>
+    <line x1="4" y1="645" x2="956" y2="645" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="660" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">Gemma-4 E4B ternary QAT</text>
+    <text x="8" y="676" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">8-11 Dec · external transformer QAT</text>
+    <line x1="300" y1="662" x2="312" y2="662" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <text x="332" y="660" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">6/8</text>
+    <text x="332" y="676" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">probes · vs zero-shot gibberish</text>
+    <text x="606" y="660" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">probe</text>
+    <text x="740" y="660" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">owner charter switch</text>
+    <rect x="4" y="684" width="952" height="36" rx="3" style="fill:var(--panel)"/>
+    <line x1="4" y1="683" x2="956" y2="683" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="698" font-size="13" font-family="inherit" text-anchor="start" font-weight="700" fill="currentColor">R4 UORL v18.1</text>
+    <text x="8" y="714" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">11-12 Dec · native integer (float shadows)</text>
+    <path d="M299,702 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="332" y="698" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">2.160 vs 3.117</text>
+    <text x="332" y="714" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">BPB clean_direct · vs bigram</text>
+    <text x="606" y="698" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">count model (weak;</text>
+    <text x="606" y="713" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">no KN)</text>
+    <text x="740" y="698" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">running</text>
+    <line x1="4" y1="721" x2="956" y2="721" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="8" y="736" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--muted)">KN count bar (reference)</text>
+    <text x="8" y="752" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Nov-Dec · count model</text>
+    <line x1="300" y1="738" x2="312" y2="738" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <text x="332" y="736" font-size="13" font-family="inherit" text-anchor="start" font-weight="600" style="fill:var(--muted)">1.418 vs 1.1345</text>
+    <text x="332" y="752" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">BPB order-10 · vs pass bar</text>
+    <text x="606" y="736" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">reference</text>
+    <text x="740" y="736" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">live baseline</text>
+    <line x1="4" y1="762" x2="956" y2="762" stroke-width="1" style="stroke:currentColor"/>
+    <polyline points="10,778 14,783 23,772" fill="none" stroke-width="2.5" style="stroke:var(--c1)"/>
+    <text x="28" y="782" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">beats its baseline (1)</text>
+    <path d="M197.8,780 q3.5,-6 7,0 t7,0" fill="none" stroke-width="2.5" style="stroke:var(--c3)"/>
+    <text x="216.8" y="782" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">beats a weak, internal or tied baseline only (5)</text>
+    <line x1="559.2" y1="772" x2="571.2" y2="784" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <line x1="559.2" y1="784" x2="571.2" y2="772" stroke-width="2.5" style="stroke:var(--accent)"/>
+    <text x="577.2" y="782" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">does not (10)</text>
+    <line x1="682" y1="778" x2="694" y2="778" stroke-width="2.5" style="stroke:var(--muted)"/>
+    <text x="700" y="782" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">n/a (3)</text>
+    <text x="8" y="804" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">Shaded: the three lines the record treats as closest. No native line beat a matched transformer or Kneser–Ney counts at equal</text>
+    <text x="8" y="820" font-size="12" font-family="inherit" text-anchor="start" style="fill:var(--muted)">tokens; R4 v18.1 has not been compared with Kneser–Ney.</text>
+  </svg>
+  <figcaption><b>Figure D 05.</b> Every measured model line, its best number and what it was measured against (metrics differ by row). Lines that beat their baseline mostly beat a weak or internal one (bigram, internal sheet, a tie); against matched baselines (permuted sectors, a matched transformer, Kneser–Ney counts) no native line won. Measured results as recorded in ledger-models §Results table (diagnosis-fig5-scoreboard.csv); “beat?” is this chapter’s classification of the recorded comparison.</figcaption>
+</figure>

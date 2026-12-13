@@ -1,0 +1,2921 @@
+<h1 id="appendix-results-table">Appendix: results table</h1>
+<p>Every quantitative result the audit reconciled: <strong>179 rows</strong> from <code>stage3/results.csv</code> (13 Dec 2026), grouped by era in programme order, with the parallel tracks last. Each row gives the metric with its unit, the baseline it was compared with (name and value, same unit unless the baseline cell says otherwise), which direction is better, the hardware, the evidence class and whether a Stage 3 auditor re-opened the source. Chapters cite rows as [R-NNN].</p>
+<p>Evidence classes: VERIFIED-LOG 90, DOC-CLAIM 65, VERIFIED-CODE 19, DOC-CLAIM (circular) 1, DOC-CLAIM (simulation) 1, RECHECKED (arithmetic) 1, REPLICATED-ANALYSIS 1, RECHECKED (sim) 1. Re-checks: no 108, RECHECKED-OK 68, RECHECKED-DIFFERS 3.</p>
+<p>Era codes: E0 Golden Harmonics (Nov 2023–Jan 2024) · E1 prime-pattern search · E2 ψ/zeta and Lean RH · E3 angular/Hopf routing (Mar 2026) · E4 prime transport · E5 prime router and UOR join · E6 uor-r4 Phase A, teacher compiled into tables · E7 geometric causal decoder · E8 native T9/T11 and labs · E9 D-ladder and learned geometric stack · E10 rule freeze · E11 charter, loop, M1 · E12 one model end to end · E13 M2 readers, count model · E14 Butterfly V4 and Gate 0 · E15 goal lock, TRUNK-SPEC · E16 Hopf-MoE and conversion detours · E17 the clean R4 repository (11–12 Dec).</p>
+<p><strong>Eras:</strong> <a href="#results-e1-e2">E1–E2</a> (1) · <a href="#results-e3">E3</a> (15) · <a href="#results-e4">E4</a> (2) · <a href="#results-e5">E5</a> (1) · <a href="#results-e6">E6</a> (12) · <a href="#results-e7">E7</a> (4) · <a href="#results-e8-e9">E8–E9</a> (1) · <a href="#results-e9">E9</a> (39) · <a href="#results-e9-e11">E9–E11</a> (1) · <a href="#results-e10">E10</a> (6) · <a href="#results-e11">E11</a> (10) · <a href="#results-e11-e13">E11–E13</a> (1) · <a href="#results-e11-e15">E11–E15</a> (1) · <a href="#results-e12">E12</a> (9) · <a href="#results-e13">E13</a> (18) · <a href="#results-e13-e15">E13–E15</a> (1) · <a href="#results-e14">E14</a> (11) · <a href="#results-e15">E15</a> (6) · <a href="#results-e16">E16</a> (6) · <a href="#results-e17">E17</a> (12) · <a href="#results-uor-track">UOR track</a> (13) · <a href="#results-hologram-track">Hologram track</a> (3) · <a href="#results-lexlean-track">LexLean track</a> (4) · <a href="#results-spiralcore-track">SpiralCore track</a> (2)</p>
+<p><a id="results-e1-e2"></a></p>
+<h2 id="e1e2-1-results">E1–E2 (1 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-001"></a>R-001</td>
+<td>2024–2026</td>
+<td>ψ / Golden-harmonics predictors · <a href="#L-MODELS-01">L-MODELS-01</a></td>
+<td>prime-gap MSE, gradient-boosted regressor</td>
+<td><strong>11.35</strong> MSE</td>
+<td>none (no naive baseline)</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>ledger-models results row 01 (Prime-Analysis) (ledger-models.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e3"></a></p>
+<h2 id="e3-15-results">E3 (15 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-003"></a>R-003</td>
+<td>2026-03</td>
+<td>AIR 2-layer MoE LM (INC-0173) · <a href="#L-ROUTING-08">L-ROUTING-08</a> fixed Hopf gate</td>
+<td>WikiText-2 val perplexity, Hopf gate (2 seeds)</td>
+<td><strong>114.45</strong> PPL</td>
+<td>"learned" gate: 105.85</td>
+<td>lower</td>
+<td>MacBook</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>AI-Research results/analysis/inc0173_wt2_confirm.json (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-004"></a>R-004</td>
+<td>2026-03</td>
+<td>AIR 2-layer MoE LM (INC-0173) · <a href="#L-ROUTING-08">L-ROUTING-08</a> fixed Hopf gate</td>
+<td>WikiText-2 val perplexity, permuted control (2 seeds)</td>
+<td><strong>114.48</strong> PPL</td>
+<td>Hopf gate: 114.45</td>
+<td>lower</td>
+<td>MacBook</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>AI-Research results/analysis/inc0173_wt2_confirm.json (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-005"></a>R-005</td>
+<td>2026-03</td>
+<td>AIR 2-layer MoE LM (INC-0172) · <a href="#L-ROUTING-08">L-ROUTING-08</a> fixed Hopf gate</td>
+<td>PTB val perplexity, Hopf gate (1 seed)</td>
+<td><strong>165.59</strong> PPL</td>
+<td>learned sparse gate: 154.78</td>
+<td>lower</td>
+<td>MacBook</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>AI-Research results/analysis/inc0172_moe_substitution.json (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-006"></a>R-006</td>
+<td>2026-03</td>
+<td>AIR 2-layer MoE LM (INC-0172) · dense FFN baseline</td>
+<td>PTB val perplexity, dense model at 30% params</td>
+<td><strong>135.14</strong> PPL</td>
+<td>Hopf gate: 165.59</td>
+<td>lower</td>
+<td>MacBook</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>AI-Research results/analysis/inc0172_moe_substitution.json (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-007"></a>R-007</td>
+<td>2026-03</td>
+<td>proxy harness · <a href="#L-ROUTING-02">L-ROUTING-02</a> Hopf sector law</td>
+<td>routing concentration rel_diff, Hopf sectors</td>
+<td><strong>31.2</strong> %</td>
+<td>k-means 100-D: 3.1</td>
+<td>n/a (metric artefact)</td>
+<td>MacBook</td>
+<td>DOC-CLAIM</td>
+<td>AI-Research INC-0144 (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-008"></a>R-008</td>
+<td>2026-03</td>
+<td>AI-Research process · <a href="#L-PROCESS-01">L-PROCESS-01</a></td>
+<td>increments recorded (INC-0001…0173)</td>
+<td><strong>172</strong> count</td>
+<td>—</td>
+<td>n/a</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>AI-Research docs/research/increments (gate notes 265) (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-009"></a>R-009</td>
+<td>2026-03-06</td>
+<td>proxy harness · <a href="#L-ROUTING-07">L-ROUTING-07</a> routed retrieval</td>
+<td>cold query latency, routed kNN</td>
+<td><strong>15.9</strong> s</td>
+<td>dense exact: 0.94</td>
+<td>lower</td>
+<td>MacBook</td>
+<td>DOC-CLAIM</td>
+<td>AI-Research INC-0048 (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-010"></a>R-010</td>
+<td>2026-03-13</td>
+<td>proxy harness · <a href="#L-GEOMETRY-02">L-GEOMETRY-02</a> fibre-phase transport term</td>
+<td>rel_diff gain λ=1 vs λ=0</td>
+<td><strong>2.0</strong> pp</td>
+<td>noise rule: 5.0</td>
+<td>higher</td>
+<td>MacBook</td>
+<td>DOC-CLAIM</td>
+<td>AI-Research INC-0147 (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-011"></a>R-011</td>
+<td>2026-03-13</td>
+<td>proxy harness · <a href="#L-GEOMETRY-02">L-GEOMETRY-02</a> transport term</td>
+<td>routing Gini, λ=1 (λ=0 66.7%; base 46.0%)</td>
+<td><strong>68.7</strong> %</td>
+<td>λ=0 (raw α): 66.7</td>
+<td>n/a (descriptive)</td>
+<td>MacBook</td>
+<td>DOC-CLAIM</td>
+<td>AI-Research KILL_LIST_TRACKER (INC-0147) (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-012"></a>R-012</td>
+<td>2026-03-14</td>
+<td>proxy harness · <a href="#L-ROUTING-04">L-ROUTING-04</a> occupancy law</td>
+<td>eff_buckets exponent b in eff ≈ a·K^b (K 25–400)</td>
+<td><strong>0.572</strong> exponent</td>
+<td>COL_PERM column-permuted control: 0.814</td>
+<td>n/a (descriptive)</td>
+<td>MacBook</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>AI-Research results inc0170_large_k.json (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-013"></a>R-013</td>
+<td>2026-03-14</td>
+<td>proxy harness · <a href="#L-ROUTING-04">L-ROUTING-04</a> occupancy law</td>
+<td>eff_buckets exponent (K 25–5,000)</td>
+<td><strong>0.657</strong> exponent</td>
+<td>COL_PERM: 0.816</td>
+<td>n/a (descriptive)</td>
+<td>MacBook</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>AI-Research results inc0170_large_k.json (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-014"></a>R-014</td>
+<td>2026-03-14</td>
+<td>proxy harness · <a href="#L-ROUTING-04">L-ROUTING-04</a> occupancy law</td>
+<td>PERM/ORIG eff-bucket ratio at K=5,000</td>
+<td><strong>2.64</strong> ratio</td>
+<td>header prediction: 4.4</td>
+<td>n/a (descriptive)</td>
+<td>MacBook</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>AI-Research results inc0170_large_k.json (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-015"></a>R-015</td>
+<td>2026-03-20</td>
+<td>MUDBench prompt engine · <a href="#L-ROUTING-09">L-ROUTING-09</a></td>
+<td>routed-prompt score, hopf-trans (range low end)</td>
+<td><strong>0.675</strong> score</td>
+<td>baseline (range low end): 0.60</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>AI-Research PROMPT_ENGINE_EVALUATION_NOTE (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-016"></a>R-016</td>
+<td>2026-03-26</td>
+<td>AIR 2-layer MoE LM (INC-0171) · <a href="#L-ROUTING-08">L-ROUTING-08</a> fixed Hopf gate</td>
+<td>PTB val perplexity, Hopf gate (2 seeds)</td>
+<td><strong>164.54</strong> PPL</td>
+<td>"learned" softmax gate (untrained): 152.26</td>
+<td>lower</td>
+<td>MacBook</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>AI-Research results/analysis/inc0171_lm_integration.json (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-017"></a>R-017</td>
+<td>2026-03-26</td>
+<td>AIR 2-layer MoE LM (INC-0171) · <a href="#L-ROUTING-08">L-ROUTING-08</a> fixed Hopf gate</td>
+<td>PTB val perplexity, permuted-sector control (2 seeds)</td>
+<td><strong>164.41</strong> PPL</td>
+<td>Hopf gate: 164.54</td>
+<td>lower</td>
+<td>MacBook</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>AI-Research results/analysis/inc0171_lm_integration.json (ledger-routing.md §6)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e4"></a></p>
+<h2 id="e4-2-results">E4 (2 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-018"></a>R-018</td>
+<td>2026-04</td>
+<td>prime transport toy tasks · <a href="#L-ROUTING-10">L-ROUTING-10</a></td>
+<td>delayed retest accuracy, no_last arm</td>
+<td><strong>0.258</strong> fraction</td>
+<td>chance: 0.25</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>AI-Research prime-transport notes (last_only arm 1.000) (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-019"></a>R-019</td>
+<td>2026-04-05</td>
+<td>agent-memory router · <a href="#L-ROUTING-11">L-ROUTING-11</a> base_gap router</td>
+<td>resolved rate</td>
+<td><strong>0.990</strong> fraction</td>
+<td>angular Hopf router: 0.168</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM (circular)</td>
+<td>AI-Research head-to-head note 5 Apr (ledger-routing.md §6)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e5"></a></p>
+<h2 id="e5-1-results">E5 (1 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-178"></a>R-178</td>
+<td>2026-12-13</td>
+<td>prime router (replication) · <a href="#L-ROUTING-14">L-ROUTING-14</a> window routing</td>
+<td>share of (query, identity) pairs whose window choice flips with identity bias</td>
+<td><strong>54</strong> %</td>
+<td>—</td>
+<td>n/a</td>
+<td>scripted replication</td>
+<td>REPLICATED-ANALYSIS; RECHECKED-OK</td>
+<td>stage3 window_sim.py (ledger-routing §5) (ledger-routing.md §6)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e6"></a></p>
+<h2 id="e6-12-results">E6 (12 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-020"></a>R-020</td>
+<td>2026-07</td>
+<td>TLA T1 table engine · <a href="#L-MODELS-05">L-MODELS-05</a></td>
+<td>teacher top-1 agreement</td>
+<td><strong>31.7</strong> %</td>
+<td>teacher: 100</td>
+<td>higher</td>
+<td>CPU</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 05 (uor-r4 TLA reports) (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-021"></a>R-021</td>
+<td>2026-07</td>
+<td>TLA T1 table engine · <a href="#L-MODELS-05">L-MODELS-05</a></td>
+<td>cross-entropy</td>
+<td><strong>6.54</strong> bits/token</td>
+<td>teacher: 1.60</td>
+<td>lower</td>
+<td>CPU</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 05 (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-022"></a>R-022</td>
+<td>2026-07</td>
+<td>TLA T1 table engine · <a href="#L-MODELS-05">L-MODELS-05</a></td>
+<td>decode throughput, 1 thread</td>
+<td><strong>77342</strong> tok/s</td>
+<td>llama.cpp q8_0: 344</td>
+<td>higher</td>
+<td>CPU 1 thread</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 05 (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-025"></a>R-025</td>
+<td>2026-07-31</td>
+<td>uor-r4 Hopf sectors · <a href="#L-ROUTING-18">L-ROUTING-18</a></td>
+<td>Hopf sectors occupied (D3 protocol, signed projection)</td>
+<td><strong>43</strong> of 512</td>
+<td>before signed projection: 7</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 #303/#306/#430 (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-026"></a>R-026</td>
+<td>2026-08</td>
+<td>uor-r4 geometric router · <a href="#L-ROUTING-17">L-ROUTING-17</a></td>
+<td>self-match percentile, routing query</td>
+<td><strong>0.4938</strong> percentile (0–1)</td>
+<td>content query: 1.0000</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 geometry_selfmatch_486.md (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-027"></a>R-027</td>
+<td>2026-08</td>
+<td>uor-r4 geometric router · <a href="#L-ROUTING-17">L-ROUTING-17</a></td>
+<td>retrieval MRR, content query, lexical off</td>
+<td><strong>0.8763</strong> MRR</td>
+<td>routing query: 0.7179</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 RESEARCH-2026-10-20.md (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-028"></a>R-028</td>
+<td>2026-08</td>
+<td>uor-r4 Hopf sectors · <a href="#L-ROUTING-18">L-ROUTING-18</a></td>
+<td>Hopf sectors occupied (scale run)</td>
+<td><strong>16</strong> of 512</td>
+<td>shim projection: 456</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 #430 (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-029"></a>R-029</td>
+<td>2026-08</td>
+<td>uor-r4 Hopf sectors · <a href="#L-ROUTING-18">L-ROUTING-18</a></td>
+<td>sector-filtered retrieval MRR (signed)</td>
+<td><strong>0.0045</strong> MRR</td>
+<td>shim 0.0743; shuffled 0.0007; chance 0.0022: 0.0743</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 #430; OMEE 16 Nov (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-030"></a>R-030</td>
+<td>2026-08</td>
+<td>E8-256 store · <a href="#L-GEOMETRY-26">L-GEOMETRY-26</a></td>
+<td><a href="mailto:recall@10" class="email">recall@10</a></td>
+<td><strong>0.634</strong> fraction</td>
+<td>sign code at 288 bits: 0.541</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 #395 (quoted in #622) (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-031"></a>R-031</td>
+<td>2026-08</td>
+<td>R4G1 graph compiler · <a href="#L-MODELS-06">L-MODELS-06</a></td>
+<td>teacher agreement</td>
+<td><strong>29.52</strong> %</td>
+<td>TLA: 28.12</td>
+<td>higher</td>
+<td>CPU</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 06 (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-033"></a>R-033</td>
+<td>2026-08-12</td>
+<td>uor-r4 router · <a href="#L-ECOSYSTEM-11">L-ECOSYSTEM-11</a> tropical (max,+) composition</td>
+<td>route-composition cross-entropy</td>
+<td><strong>14.51</strong> bits/token</td>
+<td>NULL: 8.57</td>
+<td>lower</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 #626 (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-034"></a>R-034</td>
+<td>2026-08-12</td>
+<td>uor-r4 router · <a href="#L-ECOSYSTEM-11">L-ECOSYSTEM-11</a> tropical (max,+) composition</td>
+<td>top-1 accuracy</td>
+<td><strong>0.44</strong> %</td>
+<td>NULL: 6.20</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 #626 (ledger-routing.md §6)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e7"></a></p>
+<h2 id="e7-4-results">E7 (4 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-035"></a>R-035</td>
+<td>2026-08-28</td>
+<td>#969 S³ path attention · <a href="#L-READ-02">L-READ-02</a></td>
+<td>transfer cases passed beyond fixture</td>
+<td><strong>0</strong> of 6</td>
+<td>—</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 local_geometric_attention_969.md (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-036"></a>R-036</td>
+<td>2026-08-28</td>
+<td>#969 S³ path attention · <a href="#L-READ-02">L-READ-02</a></td>
+<td>placement accuracy</td>
+<td><strong>8.37</strong> %</td>
+<td>order-shuffled: 8.38</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 local_geometric_attention_969.md (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-037"></a>R-037</td>
+<td>2026-08-30</td>
+<td>#1014 R4-softmax transformer · <a href="#L-READ-01">L-READ-01</a> softmax attention</td>
+<td>NLL penalty when attention is ablated</td>
+<td><strong>2.677</strong> nats/token</td>
+<td>attention on: 0</td>
+<td>higher (load-bearing)</td>
+<td>Apple MPS</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 archive/r4_softmax_end_to_end_attention_1014_raw.json (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-038"></a>R-038</td>
+<td>2026-09</td>
+<td>#1017 R4-softmax transformer · <a href="#L-MODELS-07">L-MODELS-07</a></td>
+<td>validation NLL</td>
+<td><strong>1.573</strong> nats/token</td>
+<td>KN5+cache: 2.392</td>
+<td>lower</td>
+<td>Apple MPS</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 CAT ref-baselines (gate 1.50 missed) (ledger-read.md §4)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e8-e9"></a></p>
+<h2 id="e8e9-1-results">E8–E9 (1 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-067"></a>R-067</td>
+<td>2026-10</td>
+<td>T9 / model v0 · <a href="#L-MODELS-08">L-MODELS-08</a></td>
+<td>M2 replies on fresh panel</td>
+<td><strong>0</strong> of 128</td>
+<td>dev panel (= generator): 437</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 08 (uor-r4 STATUS) (ledger-models.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e9"></a></p>
+<h2 id="e9-39-results">E9 (39 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-039"></a>R-039</td>
+<td>2026-09</td>
+<td>quantizer study · <a href="#L-GEOMETRY-20">L-GEOMETRY-20</a> 600-cell codebook</td>
+<td>quantisation MSE</td>
+<td><strong>0.0705</strong> MSE</td>
+<td>k-means-120 0.0720; random 0.105: 0.0720</td>
+<td>lower</td>
+<td>CPU</td>
+<td>DOC-CLAIM</td>
+<td>claude.ai doc 12 (knowledge-bases §A.7) (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-040"></a>R-040</td>
+<td>2026-09</td>
+<td>quantizer study · <a href="#L-GEOMETRY-18">L-GEOMETRY-18</a> 2I snap</td>
+<td>mean angular snap error, uniform S³ (max 22.24°)</td>
+<td><strong>14.76</strong> degrees</td>
+<td>—</td>
+<td>lower</td>
+<td>CPU</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>claude.ai doc 12 (knowledge-bases); recomputed geom.py (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-041"></a>R-041</td>
+<td>2026-09</td>
+<td>D4 geometric S1 · <a href="#L-GEOMETRY-31">L-GEOMETRY-31</a> 4-bit QAT</td>
+<td>NLL gap vs float</td>
+<td><strong>0.0106</strong> nats/token</td>
+<td>gate: 0.02</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 archive/integration (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-042"></a>R-042</td>
+<td>2026-09-24</td>
+<td>A1 integrated attention · <a href="#L-READ-04">L-READ-04</a></td>
+<td>correct source ranked first</td>
+<td><strong>0</strong> of 28</td>
+<td>—</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>claude.ai doc 12 (via knowledge-bases) (ledger-read.md §4)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-043"></a>R-043</td>
+<td>2026-09-24</td>
+<td>KVAR memory · <a href="#L-READ-05">L-READ-05</a></td>
+<td>held-out accuracy (better seed; other 0.7157)</td>
+<td><strong>0.8235</strong> fraction</td>
+<td>exact table: 1.0000</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 kvar-recall-result; docs/mechanisms/exact-memory.md (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-044"></a>R-044</td>
+<td>2026-09-25</td>
+<td>prime router review · <a href="#L-ROUTING-12">L-ROUTING-12</a> zeta-phase vectors</td>
+<td>task score with zeta ablated</td>
+<td><strong>91</strong> of 96</td>
+<td>full system: 86</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>cloud review 25 Sep (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-045"></a>R-045</td>
+<td>2026-09-25</td>
+<td>quantizer study · <a href="#L-GEOMETRY-21">L-GEOMETRY-21</a> gain–shape</td>
+<td>SNR gain vs TurboQuant-MSE (high end, 1.5–4 bits/dim)</td>
+<td><strong>0.93</strong> dB</td>
+<td>TurboQuant-MSE: 0</td>
+<td>higher</td>
+<td>CPU</td>
+<td>DOC-CLAIM</td>
+<td>cloud review quant.md (low end +0.19 dB; radius drop −2…−4 dB) (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-046"></a>R-046</td>
+<td>2026-09-25</td>
+<td>quantizer study · <a href="#L-GEOMETRY-21">L-GEOMETRY-21</a> gain–shape 600-cell</td>
+<td>MSE per dim at 2 bits/dim, Gaussian source</td>
+<td><strong>0.107</strong> MSE/dim</td>
+<td>scalar Lloyd–Max: 0.1175</td>
+<td>lower</td>
+<td>CPU</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>cloud review FINAL §6.1; geom3.py (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-047"></a>R-047</td>
+<td>2026-09-25</td>
+<td>quantizer study · E8P lattice (reference)</td>
+<td>MSE per dim at 2 bits/dim</td>
+<td><strong>0.089</strong> MSE/dim</td>
+<td>Shannon bound: 0.0625</td>
+<td>lower</td>
+<td>CPU</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>cloud review FINAL §6.1 (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-048"></a>R-048</td>
+<td>2026-09-25</td>
+<td>quantizer study · <a href="#L-GEOMETRY-26">L-GEOMETRY-26</a> E8 vs TurboQuant</td>
+<td>SNR gain vs TurboQuant-MSE (high end; low 0.85)</td>
+<td><strong>1.22</strong> dB</td>
+<td>TurboQuant-MSE: 0</td>
+<td>higher</td>
+<td>CPU</td>
+<td>DOC-CLAIM</td>
+<td>cloud review quant.md (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-049"></a>R-049</td>
+<td>2026-09-25</td>
+<td>review sandbox · <a href="#L-GEOMETRY-17">L-GEOMETRY-17</a> ℤ[φ] LUT scorer</td>
+<td><a href="mailto:recall@10" class="email">recall@10</a></td>
+<td><strong>0.483</strong> fraction</td>
+<td>float scorer: 0.482</td>
+<td>higher</td>
+<td>CPU</td>
+<td>DOC-CLAIM</td>
+<td>cloud review FINAL (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-050"></a>R-050</td>
+<td>2026-09-25</td>
+<td>review sandbox · <a href="#L-GEOMETRY-16">L-GEOMETRY-16</a> 2I state tracking</td>
+<td>A5 runs exact to L=4,096</td>
+<td><strong>4</strong> of 5</td>
+<td>float (accuracy 0.62–0.74)</td>
+<td>higher</td>
+<td>CPU</td>
+<td>DOC-CLAIM</td>
+<td>cloud review statetrack.md (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-051"></a>R-051</td>
+<td>2026-09-26</td>
+<td>sandbox · <a href="#L-ROUTING-23">L-ROUTING-23</a> advertised cells</td>
+<td>targets found scoring 1.2% of keys</td>
+<td><strong>99.8</strong> %</td>
+<td>storage-order ≤ 55%; ⟨q,c⟩ alone 19.5%: 55</td>
+<td>higher</td>
+<td>sandbox</td>
+<td>DOC-CLAIM</td>
+<td>sandbox exp2 (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-052"></a>R-052</td>
+<td>2026-09-28</td>
+<td>D5 addressing contest · <a href="#L-GEOMETRY-27">L-GEOMETRY-27</a></td>
+<td>addressing score, h4-rht codebook</td>
+<td><strong>0.9696</strong> score</td>
+<td>k-means-120: 0.9813</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 addressing-contest-2026-09-28.json (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-053"></a>R-053</td>
+<td>2026-09-28</td>
+<td>AERM · <a href="#L-READ-06">L-READ-06</a></td>
+<td>held-out trigger fires</td>
+<td><strong>0</strong> of 826</td>
+<td>margin 0.30</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 d2-aerm-probe (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-054"></a>R-054</td>
+<td>2026-09-28</td>
+<td>B1 Stage B LM · <a href="#L-GEOMETRY-16">L-GEOMETRY-16</a> A5 lanes</td>
+<td>text NLL change with lanes</td>
+<td><strong>0.121</strong> nats/token</td>
+<td>lane-free: 0</td>
+<td>lower</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 b1-finite-group-lanes json (worse by +0.121) (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-055"></a>R-055</td>
+<td>2026-09-28</td>
+<td>geometric stack · <a href="#L-GEOMETRY-16">L-GEOMETRY-16</a> quaternion transport</td>
+<td>NLL change vs identity transport</td>
+<td><strong>-0.077</strong> nats/token</td>
+<td>identity transport: 0</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 archive/integration (−0.071/−0.077) (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-056"></a>R-056</td>
+<td>2026-09-28</td>
+<td>D5 contest · <a href="#L-GEOMETRY-27">L-GEOMETRY-27</a> E8-rht codebook</td>
+<td><a href="mailto:recall@1" class="email">recall@1</a></td>
+<td><strong>0.945</strong> fraction</td>
+<td>k-means-120: 0.9813</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>uor-r4 addressing-contest-2026-09-28.json (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-057"></a>R-057</td>
+<td>2026-09-28</td>
+<td>D11 integer serving · <a href="#L-PROCESS-28">L-PROCESS-28</a></td>
+<td>energy per token, integer vs float (different checkpoints)</td>
+<td><strong>4.31</strong> × worse</td>
+<td>float: 1</td>
+<td>lower</td>
+<td>Apple M1 whole-system rail</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 energy-qualification-20260928.md (0.004133 vs 0.000960 J) (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-058"></a>R-058</td>
+<td>2026-09-28</td>
+<td>cloud lab track · <a href="#L-PROCESS-27">L-PROCESS-27</a></td>
+<td>agent wall-clock added to resource ledger in 143 calendar hours</td>
+<td><strong>110.9</strong> h</td>
+<td>limit raised: 109.8</td>
+<td>lower</td>
+<td>cloud</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>cloud FINAL:603 (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-059"></a>R-059</td>
+<td>2026-09-28</td>
+<td>cloud review · <a href="#L-PROCESS-31">L-PROCESS-31</a></td>
+<td>red-team numbers checked (3 critical, 11 major, 14 minor errors)</td>
+<td><strong>31</strong> count</td>
+<td>—</td>
+<td>n/a</td>
+<td>—</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4-gapfill-19 (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-060"></a>R-060</td>
+<td>2026-09-29</td>
+<td>B3 SmolLM2-360M · <a href="#L-GEOMETRY-26">L-GEOMETRY-26</a> E8P weight codec (heuristic encoder)</td>
+<td>ΔNLL, 3-bit E8P</td>
+<td><strong>4.96</strong> nats/token</td>
+<td>RHT-RTN-3: 0.728</td>
+<td>lower</td>
+<td>GPU</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 b3 json (2-bit +11.60, 4-bit +3.69; RTN-4 +0.071) (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-061"></a>R-061</td>
+<td>2026-09-29</td>
+<td>D8 reference ladder · <a href="#L-MODELS-10">L-MODELS-10</a></td>
+<td>validation NLL, recurrent student</td>
+<td><strong>2.110</strong> nats/token</td>
+<td>7 M transformer: 1.574</td>
+<td>lower</td>
+<td>Apple M1</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 10 (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-062"></a>R-062</td>
+<td>2026-09-29</td>
+<td>D8 reference ladder · <a href="#L-MODELS-10">L-MODELS-10</a></td>
+<td>integer decode latency (NEON bit-identical)</td>
+<td><strong>5.4</strong> ms/token</td>
+<td>—</td>
+<td>lower</td>
+<td>Apple M1 NEON</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 10 (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-065"></a>R-065</td>
+<td>2026-10</td>
+<td>pointer key · <a href="#L-READ-07">L-READ-07</a></td>
+<td>memory items recalled (range 19–23)</td>
+<td><strong>23</strong> of 40</td>
+<td>control 22; bar 25: 22</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 labs (pointer key) (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-068"></a>R-068</td>
+<td>2026-10</td>
+<td>geometric stack · <a href="#L-MODELS-11">L-MODELS-11</a></td>
+<td>validation NLL</td>
+<td><strong>1.998</strong> nats/token</td>
+<td>7 M transformer: 2.011</td>
+<td>lower</td>
+<td>GPU</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 11 (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-069"></a>R-069</td>
+<td>2026-10</td>
+<td>geometric stack served via D11 · <a href="#L-MODELS-11">L-MODELS-11</a></td>
+<td>served BPB (upper 1.24)</td>
+<td><strong>1.20</strong> bits/byte</td>
+<td>float model: 0.877</td>
+<td>lower</td>
+<td>Apple M1</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 11 (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-070"></a>R-070</td>
+<td>2026-10</td>
+<td>D11 integer serving · <a href="#L-MODELS-12">L-MODELS-12</a></td>
+<td>serving energy per token</td>
+<td><strong>0.00413</strong> J/token</td>
+<td>float baseline: 0.00096</td>
+<td>lower</td>
+<td>Apple M1</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 lut-serving.md:80 (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-075"></a>R-075</td>
+<td>2026-10-06</td>
+<td>D20 geometric MQAR · <a href="#L-READ-03">L-READ-03</a></td>
+<td>MQAR accuracy, seed 1 of 3 (others 0.9995, 1.0000)</td>
+<td><strong>0.0073</strong> fraction</td>
+<td>C6 control: 0.253</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 archive/labs/d20-run…/report:13 (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-076"></a>R-076</td>
+<td>2026-10-10</td>
+<td>softmax-free read · <a href="#L-READ-09">L-READ-09</a> rank-weight table</td>
+<td>ΔBPB vs softmax read</td>
+<td><strong>0.040</strong> bits/byte</td>
+<td>bar: 0.01</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 labs A/softmax-free-read (ledger-read.md §4)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-077"></a>R-077</td>
+<td>2026-10-10</td>
+<td>softmax-free read · <a href="#L-READ-09">L-READ-09</a> Hamming rank</td>
+<td>ΔBPB vs softmax read</td>
+<td><strong>0.259</strong> bits/byte</td>
+<td>bar: 0.01</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 labs A/softmax-free-read (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-078"></a>R-078</td>
+<td>2026-10-10</td>
+<td>uor-r4 process · <a href="#L-PROCESS-13">L-PROCESS-13</a> D21</td>
+<td>PRs merged in 8 h without headline movement</td>
+<td><strong>48</strong> count</td>
+<td>M1 43/232, M2 8/512 unchanged</td>
+<td>lower</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-r4 archive DECISIONS:1055 (D21) (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-079"></a>R-079</td>
+<td>2026-10-11</td>
+<td>read binding · <a href="#L-READ-07">L-READ-07</a></td>
+<td>wrong-value reads</td>
+<td><strong>30</strong> of 120</td>
+<td>own ablation: 47</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 labs A/read-binding (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-080"></a>R-080</td>
+<td>2026-10-11</td>
+<td>geometric stack · <a href="#L-GEOMETRY-15">L-GEOMETRY-15</a> quaternion weights Q256</td>
+<td>validation BPB</td>
+<td><strong>1.4959</strong> bits/byte</td>
+<td>dense D152 (equal params): 1.5136</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>uor-r4 lab README (quaternion weights) (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-081"></a>R-081</td>
+<td>2026-10-11</td>
+<td>geometric stack · <a href="#L-GEOMETRY-19">L-GEOMETRY-19</a> icosian single snap, post-hoc</td>
+<td>BPB increase vs float quaternion Q256c</td>
+<td><strong>0.141</strong> bits/byte</td>
+<td>Q256c: 1.4944</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>uor-r4 labs icosian-qat (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-082"></a>R-082</td>
+<td>2026-10-11</td>
+<td>geometric stack · <a href="#L-GEOMETRY-19">L-GEOMETRY-19</a> icosian single snap, QAT f32 norm</td>
+<td>BPB increase vs Q256c</td>
+<td><strong>0.103</strong> bits/byte</td>
+<td>Q256c: 1.4944</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>uor-r4 labs icosian-qat (2^e norm arm +0.140) (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-083"></a>R-083</td>
+<td>2026-10-11</td>
+<td>geometric stack · <a href="#L-GEOMETRY-19">L-GEOMETRY-19</a> icosian pair + 2-bit mantissa</td>
+<td>validation BPB</td>
+<td><strong>1.5148</strong> bits/byte</td>
+<td>dense D152: 1.5136</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>uor-r4 labs icosian-mantissa (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-084"></a>R-084</td>
+<td>2026-10-11</td>
+<td>geometric stack · <a href="#L-GEOMETRY-19">L-GEOMETRY-19</a> activation snap (STE)</td>
+<td>BPB increase vs QM2g</td>
+<td><strong>0.0231</strong> bits/byte</td>
+<td>QM2g 1.5148 (post-hoc +0.0196): 1.5148</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>uor-r4 labs activation-snap (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-085"></a>R-085</td>
+<td>2026-10-11</td>
+<td>geometric stack · <a href="#L-GEOMETRY-28">L-GEOMETRY-28</a> E8 orbit memory (E8h)</td>
+<td>BPB increase vs D256</td>
+<td><strong>0.033</strong> bits/byte</td>
+<td>D256 1.4078; product keys +0.010: 1.4078</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM; RECHECKED-OK</td>
+<td>uor-r4 labs e8-orbit-memory (E8a +0.116) (ledger-geometry.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e9-e11"></a></p>
+<h2 id="e9e11-1-results">E9–E11 (1 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-071"></a>R-071</td>
+<td>2026-10</td>
+<td>D11 integer serving · <a href="#L-MODELS-12">L-MODELS-12</a></td>
+<td>throughput after integer kernels (before D80/D81 mul/div)</td>
+<td><strong>3042</strong> tok/s</td>
+<td>before: 270</td>
+<td>higher</td>
+<td>Apple M1</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 pipeline-map.md:400 (ledger-models.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e10"></a></p>
+<h2 id="e10-6-results">E10 (6 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-086"></a>R-086</td>
+<td>2026-10-12</td>
+<td>starling read (light distill) · <a href="#L-READ-10">L-READ-10</a></td>
+<td>recall (5/5 seeds)</td>
+<td><strong>0.780</strong> fraction</td>
+<td>softmax read at ~69 candidates</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 labs A/starling-* (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-087"></a>R-087</td>
+<td>2026-10-13</td>
+<td>discrete trunk under the rule freeze (K16) · <a href="#L-READ-11">L-READ-11</a> discrete learned doses</td>
+<td>DEV top-1, best arm (earlier arm 65)</td>
+<td><strong>463</strong> of 14,287</td>
+<td>M1 bigram T2 (later): 6300</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>stage2/timeline.md §5 #13 (uor-r4-core-docs; uor-r4-archive) (stage2/timeline.md §5)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-090"></a>R-090</td>
+<td>2026-10-18</td>
+<td>uor-r4 process · <a href="#L-PROCESS-03">L-PROCESS-03</a></td>
+<td>results share of weekly records (34/307, 12–18 Oct)</td>
+<td><strong>11</strong> %</td>
+<td>week of 5 Oct: 78</td>
+<td>higher</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-r4 docs/research/history.md:119-128 (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-093"></a>R-093</td>
+<td>2026-10-25</td>
+<td>prime-zeta codebook P8 · <a href="#L-ROUTING-21">L-ROUTING-21</a></td>
+<td>admitted targets (chance ≈ 120)</td>
+<td><strong>127</strong> count</td>
+<td>quota null (mean of 178/184/126): 163</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 r-prime-zeta-vs-nulls/README.md (random nulls 183/188/96) (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-094"></a>R-094</td>
+<td>2026-10-25</td>
+<td>prime-zeta P8 · <a href="#L-ROUTING-21">L-ROUTING-21</a></td>
+<td>b/c paired wins vs injective null (first null)</td>
+<td><strong>122</strong> of 295 discordant (122/173)</td>
+<td>null wins: 173</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 loop claude-112 (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-097"></a>R-097</td>
+<td>2026-10-26</td>
+<td>SpiralCore FBS · <a href="#L-ROUTING-24">L-ROUTING-24</a> learned FBS routing</td>
+<td>wins vs frozen random routing</td>
+<td><strong>0</strong> of 8</td>
+<td>frozen random routing: 8</td>
+<td>higher</td>
+<td>CPU</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 spiralcore-fbs-offline-float-sheet (ledger-routing.md §6)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e11"></a></p>
+<h2 id="e11-10-results">E11 (10 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-063"></a>R-063</td>
+<td>2026-10</td>
+<td>M1 admission head · <a href="#L-ROUTING-22">L-ROUTING-22</a></td>
+<td>targets admitted</td>
+<td><strong>1920</strong> count</td>
+<td>bar: 1941</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 docs/mechanisms/admission.md (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-064"></a>R-064</td>
+<td>2026-10</td>
+<td>exact memory · <a href="#L-ROUTING-26">L-ROUTING-26</a></td>
+<td>exact recall with true address</td>
+<td><strong>80</strong> of 80</td>
+<td>no memory 0/80; sieve 20/80: 0</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 OMEE GO-FORWARD (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-066"></a>R-066</td>
+<td>2026-10</td>
+<td>FBS serving · <a href="#L-MODELS-12">L-MODELS-12</a> integer serving</td>
+<td>serve throughput after D80/D81</td>
+<td><strong>4829</strong> tok/s</td>
+<td>before (272): 272</td>
+<td>higher</td>
+<td>Apple M1</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 loop claude-163/169/177 (272 → 3,042 → 4,829) (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-072"></a>R-072</td>
+<td>2026-10</td>
+<td>uor-r4 harness · <a href="#L-PROCESS-19">L-PROCESS-19</a></td>
+<td>planted-fault gates that test capability</td>
+<td><strong>0</strong> of 12</td>
+<td>—</td>
+<td>higher</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-r4 docs/harness/gates.json (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-091"></a>R-091</td>
+<td>2026-10-22</td>
+<td>FBS trunk · <a href="#L-GEOMETRY-14">L-GEOMETRY-14</a> Hamilton gate</td>
+<td>top-1 float/int agreement (upper end of 17–20%)</td>
+<td><strong>20</strong> %</td>
+<td>identity gate</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 lab sheet (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-092"></a>R-092</td>
+<td>2026-10-24</td>
+<td>uor-r4 process · <a href="#L-PROCESS-02">L-PROCESS-02</a> D65</td>
+<td>merged PRs closing no issue in 24 h</td>
+<td><strong>70</strong> count</td>
+<td>—</td>
+<td>lower</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-r4 DECISIONS D65 (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-095"></a>R-095</td>
+<td>2026-10-25</td>
+<td>uor-r4 process · <a href="#L-PROCESS-02">L-PROCESS-02</a> D76</td>
+<td>CI failures that were records gates</td>
+<td><strong>25</strong> of 30</td>
+<td>—</td>
+<td>lower</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-r4 DECISIONS D76 (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-096"></a>R-096</td>
+<td>2026-10-25</td>
+<td>uor-r4 process · <a href="#L-PROCESS-12">L-PROCESS-12</a> D77</td>
+<td>loop sessions spent on loop/infra items</td>
+<td><strong>125</strong> of 264</td>
+<td>—</td>
+<td>lower</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-r4 DECISIONS D77 (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-098"></a>R-098</td>
+<td>2026-10-30</td>
+<td>M1 discrete 19-table model · <a href="#L-MODELS-13">L-MODELS-13</a></td>
+<td>DEV top-1</td>
+<td><strong>49.0</strong> %</td>
+<td>bigram: 44.1</td>
+<td>higher</td>
+<td>Apple M1</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 13 (DEV 7,002/14,287 vs T2 6,300) (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-099"></a>R-099</td>
+<td>2026-10-30</td>
+<td>M1 discrete 19-table model · <a href="#L-MODELS-13">L-MODELS-13</a></td>
+<td>decode throughput</td>
+<td><strong>11026</strong> tok/s</td>
+<td>—</td>
+<td>higher</td>
+<td>Apple M1</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 13 (10,573 second config) (ledger-models.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e11-e13"></a></p>
+<h2 id="e11e13-1-results">E11–E13 (1 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-114"></a>R-114</td>
+<td>2026-11</td>
+<td>uor-r4 harness · <a href="#L-PROCESS-16">L-PROCESS-16</a></td>
+<td>pre-registration sheets judged FIT (last verdict)</td>
+<td><strong>293</strong> of 313</td>
+<td>PENDING 11, NOT_FIT 8</td>
+<td>n/a</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-DIFFERS</td>
+<td>uor-r4 docs/harness/prep/ (Stage 1 said 286) (ledger-process.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e11-e15"></a></p>
+<h2 id="e11e15-1-results">E11–E15 (1 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-160"></a>R-160</td>
+<td>2026-12-07</td>
+<td>uor-r4 loop · <a href="#L-PROCESS-12">L-PROCESS-12</a></td>
+<td>loop run folders (20 Oct – 7 Dec; 131 items)</td>
+<td><strong>1688</strong> count</td>
+<td>—</td>
+<td>n/a</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-r4 docs/loop/tasks/ (ledger-process.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e12"></a></p>
+<h2 id="e12-9-results">E12 (9 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-103"></a>R-103</td>
+<td>2026-11</td>
+<td>one-model line · <a href="#L-ROUTING-25">L-ROUTING-25</a> pair rows</td>
+<td>exact answers with pair rows (run A)</td>
+<td><strong>524</strong> of 2,218</td>
+<td>without rows: 423</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 loop claude-370/384 (run B 409 → 516) (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-111"></a>R-111</td>
+<td>2026-11</td>
+<td>FBS trunk / one model · <a href="#L-MODELS-14">L-MODELS-14</a></td>
+<td>complete replies on m2-fresh256</td>
+<td><strong>0</strong> of 256</td>
+<td>bar: 104</td>
+<td>higher</td>
+<td>Apple M1</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 14 (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-112"></a>R-112</td>
+<td>2026-11</td>
+<td>FBS trunk / one model · <a href="#L-MODELS-14">L-MODELS-14</a></td>
+<td>serve throughput (upper of 4,217–4,504)</td>
+<td><strong>4504</strong> tok/s</td>
+<td>—</td>
+<td>higher</td>
+<td>Apple M1</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 14 (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-123"></a>R-123</td>
+<td>2026-11-08</td>
+<td>one-model reads · <a href="#L-READ-12">L-READ-12</a></td>
+<td>m2-fresh256 completions</td>
+<td><strong>0</strong> of 256</td>
+<td>bar: 104</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 loop claude-326 (ledger-read.md §4)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-124"></a>R-124</td>
+<td>2026-11-14</td>
+<td>turn memory · <a href="#L-READ-13">L-READ-13</a></td>
+<td>exact replies after removing turn memory (upper end)</td>
+<td><strong>211</strong> of 2,218</td>
+<td>with turn memory (upper end): 441</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>session 014aP9Y7y (range 377–441 → 171–211) (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-125"></a>R-125</td>
+<td>2026-11-15</td>
+<td>Flock-g (V2b) · <a href="#L-READ-10">L-READ-10</a></td>
+<td>asked fact selected</td>
+<td><strong>504</strong> of 512</td>
+<td>—</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 docs/loop/tasks/one-model-end-to-end/claude-386/REPORT.md (ledger-read.md §4)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-126"></a>R-126</td>
+<td>2026-11-15</td>
+<td>Flock-g (V2b) · <a href="#L-READ-10">L-READ-10</a></td>
+<td>answer payload ratio R_ask</td>
+<td><strong>0.023</strong> ratio</td>
+<td>bar: 0.90</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 claude-386 REPORT.md (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-129"></a>R-129</td>
+<td>2026-11-18</td>
+<td>geometric layer training · <a href="#L-PROCESS-28">L-PROCESS-28</a></td>
+<td>training cost per geometric layer</td>
+<td><strong>63</strong> ms</td>
+<td>dense 512→512 matmul: 0.3</td>
+<td>lower</td>
+<td>CPU</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 COSTS.md:50 (~200×) (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-130"></a>R-130</td>
+<td>2026-11-19</td>
+<td>uor-r4 harness · <a href="#L-PROCESS-18">L-PROCESS-18</a></td>
+<td>lessons with guard: none</td>
+<td><strong>14</strong> of 25</td>
+<td>—</td>
+<td>lower</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-DIFFERS</td>
+<td>uor-r4 docs/harness/mistakes/ (Stage 1 said 15) (ledger-process.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e13"></a></p>
+<h2 id="e13-18-results">E13 (18 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-100"></a>R-100</td>
+<td>2026-11</td>
+<td>R4L zeta ring probe · <a href="#L-ROUTING-21">L-ROUTING-21</a></td>
+<td>routing accuracy, planted, K=500</td>
+<td><strong>0.988</strong> fraction</td>
+<td>bijection: 0.042</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>R4-Laboratories/uor-r4 commits (r4labs-19) (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-101"></a>R-101</td>
+<td>2026-11</td>
+<td>R4L zeta ring probe · <a href="#L-ROUTING-21">L-ROUTING-21</a></td>
+<td>routing accuracy, planted, K=8,000</td>
+<td><strong>0.725</strong> fraction</td>
+<td>bijection: 0.004</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>R4-Laboratories/uor-r4 commits (r4labs-19) (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-102"></a>R-102</td>
+<td>2026-11</td>
+<td>probe readout · <a href="#L-ROUTING-23">L-ROUTING-23</a> probe addressing</td>
+<td>served top-1</td>
+<td><strong>17.2</strong> %</td>
+<td>dense readout: 18.1</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4-labs-03; r4labs-21 (recall 93.1%, 2,560 vs 8,192 comparisons) (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-104"></a>R-104</td>
+<td>2026-11</td>
+<td>R4L slot memory · <a href="#L-READ-15">L-READ-15</a></td>
+<td>held-out recombination, learned vocab</td>
+<td><strong>0</strong> of 40</td>
+<td>formed slots 40/40: 40</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>R4-Laboratories 78129b8c4 (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-105"></a>R-105</td>
+<td>2026-11</td>
+<td>reader A · <a href="#L-READ-16">L-READ-16</a></td>
+<td>M2 completions (token-id keyed reader)</td>
+<td><strong>512</strong> of 512</td>
+<td>bar</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 milestones.json (not a model read) (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-108"></a>R-108</td>
+<td>2026-11</td>
+<td>OMEE · <a href="#L-GEOMETRY-12">L-GEOMETRY-12</a> SH mixer vs Walsh</td>
+<td>validation cross-entropy, SH</td>
+<td><strong>6.2706</strong> bits/token</td>
+<td>Walsh 6.3470 / 6.3230; control 6.5309: 6.3230</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>R4-Laboratories (r4labs-18) (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-109"></a>R-109</td>
+<td>2026-11</td>
+<td>44M ternary core · <a href="#L-MODELS-21">L-MODELS-21</a></td>
+<td>validation cross-entropy</td>
+<td><strong>5.4984</strong> bits/token</td>
+<td>sheet core: 5.6238</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 OMEE (top-1 349/2,033 vs 330) (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-110"></a>R-110</td>
+<td>2026-11</td>
+<td>R4L ternary popcount readout · <a href="#L-GEOMETRY-30">L-GEOMETRY-30</a></td>
+<td>served cross-entropy</td>
+<td><strong>8.6591</strong> bits/token</td>
+<td>fp32 readout: 5.9155</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>R4-Laboratories 88c5e8c99 (served↔︎dense agreement 6% vs 96%) (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-127"></a>R-127</td>
+<td>2026-11-16</td>
+<td>UORR4V13 Qwen3 recompile · <a href="#L-MODELS-17">L-MODELS-17</a></td>
+<td>top-1 parity on 12 prompts (OVERHAUL says 91.67%)</td>
+<td><strong>100</strong> %</td>
+<td>float teacher: 100</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td><a href="mailto:lexlean-r4@fee82f8a" class="email">lexlean-r4@fee82f8a</a> receipt JSON (KL 0.027825) (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-128"></a>R-128</td>
+<td>2026-11-16</td>
+<td>D87 donor corpus · <a href="#L-PROCESS-27">L-PROCESS-27</a></td>
+<td>corpus cost (API $617 + pods $237)</td>
+<td><strong>854</strong> USD</td>
+<td>projected on pods: 1270</td>
+<td>lower</td>
+<td>Runpod + DeepSeek API</td>
+<td>VERIFIED-LOG; RECHECKED-DIFFERS</td>
+<td>uor-r4 loop claude-400 REPORT:50 (Stage 1 said ~$617) (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-131"></a>R-131</td>
+<td>2026-11-22</td>
+<td>D90 Studio LoRA · <a href="#L-PROCESS-27">L-PROCESS-27</a></td>
+<td>training spend vs $3.00 cap</td>
+<td><strong>2.7427</strong> USD</td>
+<td>cap: 3.00</td>
+<td>lower</td>
+<td>cloud GPU</td>
+<td>VERIFIED-CODE</td>
+<td>uor-r4 D90/D91 (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-132"></a>R-132</td>
+<td>2026-11-26</td>
+<td>OMEE · <a href="#L-GEOMETRY-12">L-GEOMETRY-12</a> causal dyadic SH mixer</td>
+<td>validation cross-entropy</td>
+<td><strong>5.917</strong> bits/token</td>
+<td>control 6.103; box 5.948: 6.103</td>
+<td>lower</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 ARM-E (OMEE) (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-133"></a>R-133</td>
+<td>2026-11-27</td>
+<td>C4 matched comparator · <a href="#L-PROCESS-11">L-PROCESS-11</a></td>
+<td>rank-code gap at start</td>
+<td><strong>1.842</strong> bits/token</td>
+<td>matched transformer 4.4285: 0</td>
+<td>lower</td>
+<td>GPU</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 BLOCKERS-2026-11-27.md (6.2706 − 4.4285) (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-134"></a>R-134</td>
+<td>2026-11-27</td>
+<td>C4 matched comparator · <a href="#L-PROCESS-11">L-PROCESS-11</a></td>
+<td>rank-code gap after LR sweep</td>
+<td><strong>1.706</strong> bits/token</td>
+<td>matched transformer: 0</td>
+<td>lower</td>
+<td>GPU</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 BLOCKERS-2026-11-27.md (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-135"></a>R-135</td>
+<td>2026-11-27</td>
+<td>C4 matched comparator · <a href="#L-PROCESS-21">L-PROCESS-21</a> 8-rival cap</td>
+<td>bits recovered lifting rival cap 8 → 256</td>
+<td><strong>1.07</strong> bits/token</td>
+<td>—</td>
+<td>higher</td>
+<td>GPU</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 BLOCKERS:516 (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-136"></a>R-136</td>
+<td>2026-11-28</td>
+<td>matched geometric stack · <a href="#L-MODELS-20">L-MODELS-20</a></td>
+<td>validation cross-entropy</td>
+<td><strong>4.7028</strong> bits/token</td>
+<td>matched transformer: 4.4106</td>
+<td>lower</td>
+<td>GPU</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 JOURNAL.md:44 (gap 0.292; 22 Nov gap 2.80) (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-137"></a>R-137</td>
+<td>2026-11-28</td>
+<td>matched geometric stack · <a href="#L-MODELS-20">L-MODELS-20</a></td>
+<td>training speed relative to transformer</td>
+<td><strong>31</strong> × slower</td>
+<td>matched transformer: 1</td>
+<td>lower</td>
+<td>GPU</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 20 (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-138"></a>R-138</td>
+<td>2026-11-28</td>
+<td>C4 matched comparator · <a href="#L-PROCESS-11">L-PROCESS-11</a></td>
+<td>rank-code gap, final (cosine, 2 seeds)</td>
+<td><strong>0.292</strong> bits/token</td>
+<td>matched transformer 4.4106: 0</td>
+<td>lower</td>
+<td>GPU</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 BLOCKERS-2026-11-27.md (linear 0.347; equal budget 0.248–0.271) (ledger-process.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e13-e15"></a></p>
+<h2 id="e13e15-1-results">E13–E15 (1 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-146"></a>R-146</td>
+<td>2026-12</td>
+<td>count model (modified KN, order 10) · <a href="#L-MODELS-23">L-MODELS-23</a></td>
+<td>BPB</td>
+<td><strong>1.418</strong> bits/byte</td>
+<td>bar: 1.1345</td>
+<td>lower</td>
+<td>CPU</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 23 (ledger-models.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e14"></a></p>
+<h2 id="e14-11-results">E14 (11 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-106"></a>R-106</td>
+<td>2026-11</td>
+<td>Butterfly V4 · <a href="#L-READ-19">L-READ-19</a> NCQ audit</td>
+<td>non-zero WQ/WK gradient coordinates</td>
+<td><strong>0</strong> of 22,528</td>
+<td>—</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 ARCHITECTURE-GAP-ANALYSIS.md:46 (loss moves 0/72) (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-107"></a>R-107</td>
+<td>2026-11</td>
+<td>first-reply-token probe · <a href="#L-READ-12">L-READ-12</a></td>
+<td>first token copies asked fact</td>
+<td><strong>85</strong> of 256</td>
+<td>other fact 82; neither 89: 82</td>
+<td>higher</td>
+<td>M1 laptop</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 loop claude-466 (ledger-read.md §4)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-139"></a>R-139</td>
+<td>2026-11-29</td>
+<td>Butterfly V4 arms · <a href="#L-PROCESS-27">L-PROCESS-27</a></td>
+<td>cost of claude-448 arms (51 pod-h, 0 correct replies)</td>
+<td><strong>108.59</strong> USD</td>
+<td>—</td>
+<td>lower</td>
+<td>Runpod</td>
+<td>VERIFIED-LOG</td>
+<td>s2-nov-dec (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-140"></a>R-140</td>
+<td>2026-11-30</td>
+<td>Gate 0c pointer copy · <a href="#L-READ-18">L-READ-18</a></td>
+<td>novel facts copied</td>
+<td><strong>59</strong> of 64</td>
+<td>no-KV: 0</td>
+<td>higher</td>
+<td>M1 laptop</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 loop claude-459 (ledger-read.md §4)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-141"></a>R-141</td>
+<td>2026-11-30</td>
+<td>Gate 0 KV read · <a href="#L-PROCESS-06">L-PROCESS-06</a></td>
+<td>Gate 0 no-KV control correct (kv also 20/20)</td>
+<td><strong>20</strong> of 20</td>
+<td>rule: nokv &lt; 20: 19</td>
+<td>lower (control must fail)</td>
+<td>M1 laptop</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 loop claude-457 (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-144"></a>R-144</td>
+<td>2026-12</td>
+<td>Butterfly V4 · <a href="#L-MODELS-22">L-MODELS-22</a></td>
+<td>validation BPB (&gt; 2.00)</td>
+<td><strong>2.00</strong> bits/byte</td>
+<td>bar: 1.60</td>
+<td>lower</td>
+<td>wick</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 22 (lower bound reported) (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-145"></a>R-145</td>
+<td>2026-12</td>
+<td>Butterfly V4 · <a href="#L-MODELS-22">L-MODELS-22</a></td>
+<td>serve throughput, 1 core</td>
+<td><strong>1498</strong> tok/s</td>
+<td>—</td>
+<td>higher</td>
+<td>wick 1 core (M1 1 core 2,322)</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 22 (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-147"></a>R-147</td>
+<td>2026-12-01</td>
+<td>D94 KV read · <a href="#L-READ-18">L-READ-18</a></td>
+<td>sealed pairs correct, first sealed panel</td>
+<td><strong>51</strong> of 128</td>
+<td>bar 52; dev panel 105: 52</td>
+<td>higher</td>
+<td>M1 laptop</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 loop claude-469 (later sealed: 15, 22, 7, 21 in claude-473/476/478/484) (ledger-read.md §4)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-150"></a>R-150</td>
+<td>2026-12-03</td>
+<td>Path A · <a href="#L-READ-20">L-READ-20</a></td>
+<td>h_last probe accuracy</td>
+<td><strong>624</strong> ‰</td>
+<td>gate 800‰; permutation max 501‰: 800</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 loop claude-488 (639/1,024) (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-151"></a>R-151</td>
+<td>2026-12-04</td>
+<td>D94 KV read · <a href="#L-READ-18">L-READ-18</a></td>
+<td>sealed pairs correct, last sealed panel</td>
+<td><strong>21</strong> of 128</td>
+<td>bar: 52</td>
+<td>higher</td>
+<td>M1 laptop</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 loop claude-484 (ledger-read.md §4)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-152"></a>R-152</td>
+<td>2026-12-04</td>
+<td>M2 · <a href="#L-PROCESS-10">L-PROCESS-10</a></td>
+<td>milestones.json M2 headline</td>
+<td><strong>512</strong> of 512</td>
+<td>registered blind bar 52/128; blind best 51/128: 52</td>
+<td>higher</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-r4 POSTMORTEM-M2:25 (ledger-process.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e15"></a></p>
+<h2 id="e15-6-results">E15 (6 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-154"></a>R-154</td>
+<td>2026-12-06</td>
+<td>context rows · <a href="#L-READ-21">L-READ-21</a> row trunk</td>
+<td>BPB gap, V4 vs two-token count table</td>
+<td><strong>0.031</strong> bits/byte</td>
+<td>two-token table: 0</td>
+<td>lower</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 loop claude-506 (ledger-read.md §4)</td>
+</tr>
+<tr class="even">
+<td><a id="R-155"></a>R-155</td>
+<td>2026-12-06</td>
+<td>uor-r4 formal · <a href="#L-PROCESS-22">L-PROCESS-22</a></td>
+<td>Lean lines in formal/ + formal-mathlib/ (9 files, no sorry)</td>
+<td><strong>725</strong> lines</td>
+<td>—</td>
+<td>n/a</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-r4 formal/README.md (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-156"></a>R-156</td>
+<td>2026-12-07</td>
+<td>D97 MatMul-free LM · <a href="#L-MODELS-24">L-MODELS-24</a> UORTRN01 server</td>
+<td>integer serve throughput (upper end of 1,014–1,094)</td>
+<td><strong>1094</strong> tok/s</td>
+<td>—</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 loop claude-534 (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-157"></a>R-157</td>
+<td>2026-12-07</td>
+<td>D97 MatMul-free LM · <a href="#L-MODELS-24">L-MODELS-24</a></td>
+<td>chat prompts answered correctly</td>
+<td><strong>0</strong> of 8</td>
+<td>float trainer greedy match 2/10, 3/16</td>
+<td>higher</td>
+<td>unknown</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 loop claude-534 (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-158"></a>R-158</td>
+<td>2026-12-07</td>
+<td>D97 MatMul-free LM · <a href="#L-MODELS-24">L-MODELS-24</a></td>
+<td>next-token top-1 (TinyStories)</td>
+<td><strong>61.27</strong> %</td>
+<td>—</td>
+<td>higher</td>
+<td>GPU train / Ryzen 9950X serve</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 24 (claude-534) (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-159"></a>R-159</td>
+<td>2026-12-07</td>
+<td>D97 MatMul-free LM · <a href="#L-MODELS-24">L-MODELS-24</a></td>
+<td>per-token train/serve agreement (low end 217–254)</td>
+<td><strong>217</strong> of 256</td>
+<td>—</td>
+<td>higher</td>
+<td>Ryzen 9950X</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 24 (ledger-models.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e16"></a></p>
+<h2 id="e16-6-results">E16 (6 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-161"></a>R-161</td>
+<td>2026-12-08</td>
+<td>Hopf-MoE 403M · <a href="#L-MODELS-25">L-MODELS-25</a></td>
+<td>cross-entropy at step 2</td>
+<td><strong>10.89</strong> nats/token</td>
+<td>ln 49,152 (uniform): 10.80</td>
+<td>lower</td>
+<td>GPU</td>
+<td>DOC-CLAIM</td>
+<td>uor-r4 PARITY-SPEC (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-162"></a>R-162</td>
+<td>2026-12-08</td>
+<td>claude-536 Hopf weight code · <a href="#L-GEOMETRY-21">L-GEOMETRY-21</a> Hopf-coordinate grid</td>
+<td>MSE per dim at 2 bits/dim (upper end 0.135)</td>
+<td><strong>0.132</strong> MSE/dim</td>
+<td>scalar Lloyd–Max: 0.1175</td>
+<td>lower</td>
+<td>CPU</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>uor-r4 commit c5a643d8f (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-163"></a>R-163</td>
+<td>2026-12-08</td>
+<td>Qwen3.6-35B-A3B ternary · <a href="#L-MODELS-26">L-MODELS-26</a></td>
+<td>G0 error metric (second value 0.544)</td>
+<td><strong>0.517</strong> fraction</td>
+<td>bar: 0.05</td>
+<td>lower</td>
+<td>GPU</td>
+<td>VERIFIED-LOG</td>
+<td>uor-r4 commit 82fb0e5a4 (claude-536) (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-164"></a>R-164</td>
+<td>2026-12-08</td>
+<td>Hopf-MoE 403M · <a href="#L-MODELS-25">L-MODELS-25</a></td>
+<td>training throughput (upper of 4,050–4,180)</td>
+<td><strong>4180</strong> tok/s</td>
+<td>—</td>
+<td>higher</td>
+<td>GPU</td>
+<td>VERIFIED-LOG</td>
+<td>ledger-models row 25 (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-166"></a>R-166</td>
+<td>2026-12-11</td>
+<td>Gemma-4 E4B ternary QAT · <a href="#L-MODELS-27">L-MODELS-27</a></td>
+<td>training loss at step 8,000</td>
+<td><strong>2.15</strong> nats/token</td>
+<td>—</td>
+<td>lower</td>
+<td>GPU (wick)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 session (SNR 5.59 dB; probes 4/6; KL 6/8) (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-167"></a>R-167</td>
+<td>2026-12-11</td>
+<td>Gemma-4 E4B ternary QAT · <a href="#L-MODELS-27">L-MODELS-27</a></td>
+<td>export SNR</td>
+<td><strong>5.59</strong> dB</td>
+<td>—</td>
+<td>higher</td>
+<td>GPU (wick)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 session (probes 6/8) (ledger-models.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-e17"></a></p>
+<h2 id="e17-12-results">E17 (12 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-142"></a>R-142</td>
+<td>2026-12</td>
+<td>R4 UORL · <a href="#L-ROUTING-27">L-ROUTING-27</a> H4 icosian router</td>
+<td>experts alive</td>
+<td><strong>118.2</strong> of 120</td>
+<td>—</td>
+<td>higher</td>
+<td>RTX GPU (wick)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 XRAY logs (range 118.2–120) (ledger-routing.md §6)</td>
+</tr>
+<tr class="even">
+<td><a id="R-143"></a>R-143</td>
+<td>2026-12</td>
+<td>R4 UORL · <a href="#L-READ-24">L-READ-24</a> Clifford object store</td>
+<td>Rung 1 recall to 4,096 tokens</td>
+<td><strong>100</strong> %</td>
+<td>store off: 0</td>
+<td>higher</td>
+<td>RTX GPU (wick)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 gate logs (ledger-routing.md §6)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-168"></a>R-168</td>
+<td>2026-12-11</td>
+<td>R4 UORL v12 · <a href="#L-MODELS-28">L-MODELS-28</a></td>
+<td>validation BPB (slice256m)</td>
+<td><strong>2.412</strong> bits/byte</td>
+<td>bigram: 2.769</td>
+<td>lower</td>
+<td>RTX GPU (wick)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 gate logs (top-1 30.0% vs 20.3%) (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-170"></a>R-170</td>
+<td>2026-12-12</td>
+<td>R4 hmem v7 · <a href="#L-READ-23">L-READ-23</a></td>
+<td>max |M| observed (bound 8,192)</td>
+<td><strong>6446</strong> int units</td>
+<td>clamp: 16384</td>
+<td>n/a (arithmetic)</td>
+<td>RTX GPU (wick)</td>
+<td>VERIFIED-LOG; RECHECKED-OK</td>
+<td>R4 model.rs:1050 + session log (range 5,429–6,446) (ledger-read.md §4)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-171"></a>R-171</td>
+<td>2026-12-12</td>
+<td>R4 UORL v14 · <a href="#L-MODELS-28">L-MODELS-28</a></td>
+<td>validation BPB (98.3 M tokens)</td>
+<td><strong>2.104</strong> bits/byte</td>
+<td>—</td>
+<td>lower</td>
+<td>RTX GPU (wick)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 gate logs (top-1 36.68%) (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-172"></a>R-172</td>
+<td>2026-12-12</td>
+<td>R4 UORL v18.1 · <a href="#L-MODELS-28">L-MODELS-28</a></td>
+<td>validation BPB, clean_direct</td>
+<td><strong>2.160</strong> bits/byte</td>
+<td>bigram (unigram 4.710): 3.117</td>
+<td>lower</td>
+<td>RTX GPU (wick)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 gate logs (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-173"></a>R-173</td>
+<td>2026-12-12</td>
+<td>R4 UORL v18.1 · <a href="#L-MODELS-28">L-MODELS-28</a></td>
+<td>next-token top-1, clean_direct</td>
+<td><strong>42.35</strong> %</td>
+<td>bigram: 21.01</td>
+<td>higher</td>
+<td>RTX GPU (wick)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 gate logs (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-174"></a>R-174</td>
+<td>2026-12-12</td>
+<td>R4 UORL v19 (6m tier) · <a href="#L-MODELS-28">L-MODELS-28</a></td>
+<td>validation BPB at step 1,000</td>
+<td><strong>2.629</strong> bits/byte</td>
+<td>—</td>
+<td>lower</td>
+<td>RTX GPU (wick)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 session (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-175"></a>R-175</td>
+<td>2026-12-12</td>
+<td>R4 UORL 1.5m · <a href="#L-MODELS-28">L-MODELS-28</a></td>
+<td>serve throughput, 1 thread (v18.1, upper of 10.4–10.7k)</td>
+<td><strong>10700</strong> tok/s</td>
+<td>—</td>
+<td>higher</td>
+<td>Ryzen 9950X 1T (32T 147–174k)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 session (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-176"></a>R-176</td>
+<td>2026-12-12</td>
+<td>R4 UORL v14 1.5m · <a href="#L-MODELS-28">L-MODELS-28</a></td>
+<td>serve throughput, 1 thread</td>
+<td><strong>3984</strong> tok/s</td>
+<td>—</td>
+<td>higher</td>
+<td>Apple M1 1T (8T 18,270)</td>
+<td>VERIFIED-LOG</td>
+<td>R4 session (ledger-models.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-177"></a>R-177</td>
+<td>2026-12-12</td>
+<td>R4 UORL · <a href="#L-MODELS-28">L-MODELS-28</a></td>
+<td>uniform NLL check ln 4096</td>
+<td><strong>8.318</strong> nats/token</td>
+<td>—</td>
+<td>n/a</td>
+<td>computed</td>
+<td>RECHECKED (arithmetic); RECHECKED-OK</td>
+<td>ledger-models L-28 re-derivation (bytes/token 2.083 / 2.286 / 1.857) (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-179"></a>R-179</td>
+<td>2026-12-13</td>
+<td>R4 v8 rotor (simulation) · <a href="#L-GEOMETRY-08">L-GEOMETRY-08</a></td>
+<td>|q| drift after 16,384 tokens (1.01–1.04 at 1,024)</td>
+<td><strong>1.40</strong> norm</td>
+<td>unit norm: 1.00</td>
+<td>lower</td>
+<td>scripted simulation</td>
+<td>RECHECKED (sim); RECHECKED-OK</td>
+<td>stage3 geom5.py (ledger-geometry.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-uor-track"></a></p>
+<h2 id="uor-track-13-results">UOR track (13 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-002"></a>R-002</td>
+<td>2026</td>
+<td>uor-matmul · <a href="#L-ECOSYSTEM-10">L-ECOSYSTEM-10</a> tabulated codebook GEMV</td>
+<td>throughput m=1</td>
+<td><strong>8.4</strong> Gmac/s</td>
+<td>own AVX2 on decoded weights: 1.1</td>
+<td>higher</td>
+<td>x86 AVX2</td>
+<td>DOC-CLAIM</td>
+<td>uor-matmul benchmark-reports (ledger-geometry.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-032"></a>R-032</td>
+<td>2026-08</td>
+<td>uor-matmul · <a href="#L-ECOSYSTEM-09">L-ECOSYSTEM-09</a> exact i8 GEMM</td>
+<td>throughput, n=1024</td>
+<td><strong>37.7</strong> Gmac/s</td>
+<td>matrixmultiply f32: 43.3</td>
+<td>higher</td>
+<td>x86</td>
+<td>DOC-CLAIM</td>
+<td>uor-matmul README (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-073"></a>R-073</td>
+<td>2026-10</td>
+<td>UOROBJ01 object store · <a href="#L-ECOSYSTEM-25">L-ECOSYSTEM-25</a></td>
+<td>cross-machine range verify time (20 checks, 4,425 B)</td>
+<td><strong>0.6</strong> s</td>
+<td>—</td>
+<td>lower</td>
+<td>two machines</td>
+<td>DOC-CLAIM</td>
+<td>SpiralCore / uor-r4 object-store PROTOCOL.md (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="even">
+<td><a id="R-074"></a>R-074</td>
+<td>2026-10</td>
+<td>UOR Atlas (LexLean) · <a href="#L-ECOSYSTEM-15">L-ECOSYSTEM-15</a></td>
+<td>|Aut| of the Atlas structure (stabiliser 4,608)</td>
+<td><strong>348364800</strong> count</td>
+<td>—</td>
+<td>n/a</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>lexlean uor-atlas Lean sources (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-088"></a>R-088</td>
+<td>2026-10-14</td>
+<td>certified MNIST CNN · <a href="#L-ECOSYSTEM-17">L-ECOSYSTEM-17</a></td>
+<td>class agreement</td>
+<td><strong>10000</strong> of 10,000</td>
+<td>—</td>
+<td>higher</td>
+<td>CPU</td>
+<td>DOC-CLAIM</td>
+<td>UOR mnist README, evidence/ (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="even">
+<td><a id="R-089"></a>R-089</td>
+<td>2026-10-14</td>
+<td>certified MNIST CNN · <a href="#L-ECOSYSTEM-17">L-ECOSYSTEM-17</a></td>
+<td>inference latency per image</td>
+<td><strong>8.7</strong> ms</td>
+<td>ORT int8: 0.066</td>
+<td>lower</td>
+<td>CPU</td>
+<td>DOC-CLAIM</td>
+<td>UOR mnist README (≈132× slower) (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-116"></a>R-116</td>
+<td>2026-11</td>
+<td>PrismPM generated code · <a href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a></td>
+<td>int8 dot throughput</td>
+<td><strong>0.6</strong> Gmac/s</td>
+<td>hand SIMD128: 15</td>
+<td>higher</td>
+<td>wasm</td>
+<td>DOC-CLAIM</td>
+<td>prismpm #632 proposal (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="even">
+<td><a id="R-117"></a>R-117</td>
+<td>2026-11</td>
+<td>vTensor · <a href="#L-ECOSYSTEM-20">L-ECOSYSTEM-20</a></td>
+<td>GGML factory parity cases passed</td>
+<td><strong>27755</strong> of 27,755</td>
+<td>GGML CPU</td>
+<td>higher</td>
+<td>CPU</td>
+<td>DOC-CLAIM</td>
+<td>afflom vTensor README (receipts) (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-118"></a>R-118</td>
+<td>2026-11</td>
+<td>vRAM · <a href="#L-ECOSYSTEM-21">L-ECOSYSTEM-21</a></td>
+<td>memory for 128.51 MiB pseudorandom pages</td>
+<td><strong>129.77</strong> MiB</td>
+<td>ordinary RAM: 128.51</td>
+<td>lower</td>
+<td>browser</td>
+<td>DOC-CLAIM</td>
+<td>afflom vRAM README:136-141 (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="even">
+<td><a id="R-119"></a>R-119</td>
+<td>2026-11</td>
+<td>vRAM · <a href="#L-ECOSYSTEM-21">L-ECOSYSTEM-21</a></td>
+<td>page restore time, word kernel</td>
+<td><strong>0.22</strong> µs/page</td>
+<td>coded_gemm path: 33.72</td>
+<td>lower</td>
+<td>browser</td>
+<td>DOC-CLAIM</td>
+<td>afflom vRAM OPTIMIZER.md:43 (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-120"></a>R-120</td>
+<td>2026-11</td>
+<td>Stitch · <a href="#L-ECOSYSTEM-22">L-ECOSYSTEM-22</a> 2-of-3 XOR parity</td>
+<td>objects surviving at 1.5× storage (simulation)</td>
+<td><strong>24</strong> of 24</td>
+<td>mirror R=3: 0</td>
+<td>higher</td>
+<td>simulation</td>
+<td>DOC-CLAIM (simulation)</td>
+<td>stitch legacy-benchmarks.md (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="even">
+<td><a id="R-165"></a>R-165</td>
+<td>2026-12-10</td>
+<td>uor-addr · <a href="#L-PROCESS-25">L-PROCESS-25</a></td>
+<td>Lean theorems (1 axiom; lake build fails in 2 files)</td>
+<td><strong>69</strong> count</td>
+<td>—</td>
+<td>n/a</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-addr VERIFICATION.md:253-256 (ledger-process.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-169"></a>R-169</td>
+<td>2026-12-11</td>
+<td>uor-matmul · <a href="#L-ECOSYSTEM-13">L-ECOSYSTEM-13</a></td>
+<td>ledger rows marked some-true (3 open, 0 build; UorMatMul.lean absent)</td>
+<td><strong>21</strong> of 24</td>
+<td>—</td>
+<td>n/a</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>uor-matmul model/ledger.toml (ledger-process.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-hologram-track"></a></p>
+<h2 id="hologram-track-3-results">Hologram track (3 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-023"></a>R-023</td>
+<td>2026-07</td>
+<td>hologram-compute · <a href="#L-ECOSYSTEM-26">L-ECOSYSTEM-26</a> cross-ISA numerics</td>
+<td>i8/i4/e8cb result hash identical on AVX2/NEON/wasm (f32 differs)</td>
+<td><strong>1</strong> boolean</td>
+<td>f32 FMA vs no-FMA: 0</td>
+<td>higher</td>
+<td>AVX2 / NEON / wasm</td>
+<td>VERIFIED-CODE</td>
+<td>hologram-compute numerics/w8a8.md (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="even">
+<td><a id="R-024"></a>R-024</td>
+<td>2026-07-09</td>
+<td>hologram-compute e8cb kernel · <a href="#L-GEOMETRY-26">L-GEOMETRY-26</a></td>
+<td>speed vs i8 kernel (native, DRAM-bound)</td>
+<td><strong>2.16</strong> × faster</td>
+<td>i8 kernel: 1</td>
+<td>higher</td>
+<td>native CPU (wasm 1.39×)</td>
+<td>DOC-CLAIM</td>
+<td>hologram-compute commit b3bd4394 (ledger-geometry.md results)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-153"></a>R-153</td>
+<td>2026-12-05</td>
+<td>Hologram wllama · <a href="#L-ROUTING-31">L-ROUTING-31</a> κ-kept KV state</td>
+<td>first-token latency</td>
+<td><strong>1.29</strong> s</td>
+<td>cold prefill: 59.3</td>
+<td>lower</td>
+<td>browser (Chromium)</td>
+<td>VERIFIED-LOG</td>
+<td>Hologram Q-COMPUTE.md (46×; Firefox 29×) (ledger-ecosystem.md §5)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-lexlean-track"></a></p>
+<h2 id="lexlean-track-4-results">LexLean track (4 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-113"></a>R-113</td>
+<td>2026-11</td>
+<td>GLLM v9–v11 · <a href="#L-MODELS-16">L-MODELS-16</a></td>
+<td>exact-token match on own templates</td>
+<td><strong>98</strong> %</td>
+<td>—</td>
+<td>higher</td>
+<td>unknown</td>
+<td>DOC-CLAIM</td>
+<td>ledger-models row 16 (gibberish on real prompts) (ledger-models.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-115"></a>R-115</td>
+<td>2026-11</td>
+<td>lexlean-r4 BLAKE3-in-Lean · <a href="#L-ECOSYSTEM-14">L-ECOSYSTEM-14</a></td>
+<td>BLAKE3 test vectors passed in the Lean kernel</td>
+<td><strong>18</strong> of 35</td>
+<td>conformance listing: 35</td>
+<td>higher</td>
+<td>CPU</td>
+<td>VERIFIED-LOG</td>
+<td>lexlean-r4 docs/BLAKE3.md (1,025-byte case 89.92 s) (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="odd">
+<td><a id="R-148"></a>R-148</td>
+<td>2026-12-02</td>
+<td>LexLean controls · <a href="#L-PROCESS-23">L-PROCESS-23</a></td>
+<td>controls closed by rfl or decide (15,040 rfl + 392 decide)</td>
+<td><strong>15432</strong> of 15,432 parsed (1 parametrised)</td>
+<td>—</td>
+<td>n/a</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>lexlean tests/lexlean (parse script) (ledger-process.md results)</td>
+</tr>
+<tr class="even">
+<td><a id="R-149"></a>R-149</td>
+<td>2026-12-02</td>
+<td>lexlean-r4 engine · <a href="#L-PROCESS-30">L-PROCESS-30</a></td>
+<td>frontier claims proved by rfl</td>
+<td><strong>377</strong> of 378</td>
+<td>—</td>
+<td>n/a</td>
+<td>—</td>
+<td>VERIFIED-CODE; RECHECKED-OK</td>
+<td>lexlean-r4 frontier.toml (619 engine commits) (ledger-process.md results)</td>
+</tr>
+</tbody>
+</table>
+<p><a id="results-spiralcore-track"></a></p>
+<h2 id="spiralcore-track-2-results">SpiralCore track (2 results)</h2>
+<table style="width:100%;">
+<colgroup>
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+<col style="width: 10%" />
+</colgroup>
+<thead>
+<tr class="header">
+<th>id</th>
+<th>date</th>
+<th>model line · mechanism</th>
+<th>metric</th>
+<th>value</th>
+<th>baseline</th>
+<th>better</th>
+<th>hardware</th>
+<th>evidence</th>
+<th>source</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><a id="R-121"></a>R-121</td>
+<td>2026-11</td>
+<td>SpiralCore on tinylabs MVM · <a href="#L-ECOSYSTEM-25">L-ECOSYSTEM-25</a> durable mailbox</td>
+<td>median transfer time (2,049 transfers)</td>
+<td><strong>1.764</strong> s</td>
+<td>—</td>
+<td>lower</td>
+<td>MVM network</td>
+<td>VERIFIED-LOG</td>
+<td>SpiralCore checkpoint JSON (ledger-ecosystem.md §5)</td>
+</tr>
+<tr class="even">
+<td><a id="R-122"></a>R-122</td>
+<td>2026-11-02</td>
+<td>SpiralCore transfer · <a href="#L-ECOSYSTEM-25">L-ECOSYSTEM-25</a> Combined codec</td>
+<td>compressed size, shaped corpus</td>
+<td><strong>33.9</strong> MB</td>
+<td>zstd: 58.1</td>
+<td>lower</td>
+<td>CPU</td>
+<td>VERIFIED-LOG</td>
+<td>SpiralCore cpu-conscious-results (31.0 s vs 49.9 s) (ledger-ecosystem.md §5)</td>
+</tr>
+</tbody>
+</table>

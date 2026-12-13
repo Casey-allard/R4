@@ -1,0 +1,111 @@
+<figure id="fig-uor-05">
+  <svg viewBox="0 0 960 560" role="img" aria-label="Seven naming functions coexist across R4 artefacts, two non-cryptographic including R4&#x27;s kappaDigest; uor-addr 0.4 gives a weight file one BLAKE3 identity with per-tensor Bao leaves">
+<defs>
+<marker id="uor-05-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+<marker id="uor-05-arrowc1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--c1)"/></marker>
+</defs>
+<text x="10.0" y="22.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Today: one artefact, seven naming functions</text>
+<text x="500.0" y="22.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">Proposed: uor-addr 0.4 flat Merkle skeleton</text>
+<rect x="10.0" y="200.0" width="128.0" height="76.0" rx="6" style="fill:var(--panel);stroke:currentColor" />
+<text x="74.0" y="222.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">R4 weight</text>
+<text x="74.0" y="237.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">artefact (pack,</text>
+<text x="74.0" y="252.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">.uor-lut, UORLUT01)</text>
+<rect x="190.0" y="40.0" width="285.0" height="58.0" rx="5" style="fill:var(--c2);fill-opacity:0.35;stroke:var(--c2)" />
+<text x="198.0" y="57.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">BLAKE3 κ</text>
+<text x="467.0" y="57.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">71 B · ✓ crypto</text>
+<text x="198.0" y="73.0" font-size="12" font-family="inherit" fill="currentColor">blake3(canon_F(x))</text>
+<text x="198.0" y="89.0" font-size="12" font-family="inherit" style="fill:var(--muted)">uor-addr ≥0.4, LexLean, Hologram, lexlean-r4</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,69.0 188.0,69.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="105.0" width="285.0" height="58.0" rx="5" style="fill:var(--c1);fill-opacity:0.12;stroke:var(--c1)" />
+<text x="198.0" y="122.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">SHA-256, plain bytes</text>
+<text x="467.0" y="122.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">71 B · ✓ crypto</text>
+<text x="198.0" y="138.0" font-size="12" font-family="inherit" fill="currentColor">sha256(bytes)</text>
+<text x="198.0" y="154.0" font-size="12" font-family="inherit" style="fill:var(--muted)">UORLUT01 check, uor-r4 V13 pieces</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,134.0 188.0,134.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="170.0" width="285.0" height="58.0" rx="5" style="fill:var(--c1);fill-opacity:0.22;stroke:var(--c1)" />
+<text x="198.0" y="187.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">SHA-256, domain tag</text>
+<text x="467.0" y="187.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">71 B · ✓ crypto</text>
+<text x="198.0" y="203.0" font-size="12" font-family="inherit" fill="currentColor">sha256(tag ‖ len ‖ bytes)</text>
+<text x="198.0" y="219.0" font-size="12" font-family="inherit" style="fill:var(--muted)">SpiralCore object-v1</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,199.0 188.0,199.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="235.0" width="285.0" height="58.0" rx="5" style="fill:var(--c1);fill-opacity:0.32;stroke:var(--c1)" />
+<text x="198.0" y="252.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">SHA-256, canonical JSON</text>
+<text x="467.0" y="252.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">71 B · ✓ crypto</text>
+<text x="198.0" y="268.0" font-size="12" font-family="inherit" fill="currentColor">sha256(JCS(NFC(manifest)))</text>
+<text x="198.0" y="284.0" font-size="12" font-family="inherit" style="fill:var(--muted)">uor-addr 0.2.0, stitch, mvm</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,264.0 188.0,264.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="300.0" width="285.0" height="58.0" rx="5" style="fill:var(--muted);fill-opacity:0.15;stroke:var(--muted)" />
+<text x="198.0" y="317.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">BLAKE2b-96</text>
+<text x="467.0" y="317.0" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">12 B id · ✓ 96-bit</text>
+<text x="198.0" y="333.0" font-size="12" font-family="inherit" fill="currentColor">node ids in a ternary tree</text>
+<text x="198.0" y="349.0" font-size="12" font-family="inherit" style="fill:var(--muted)">UOROBJ01 object store</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,329.0 188.0,329.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="365.0" width="285.0" height="58.0" rx="5" style="fill:var(--accent);fill-opacity:0.16;stroke:var(--accent)" />
+<text x="198.0" y="382.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">FNV-1a, 64-bit</text>
+<text x="467.0" y="382.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">n/a · ✗ non-crypto</text>
+<text x="198.0" y="398.0" font-size="12" font-family="inherit" fill="currentColor">hash of a compile unit</text>
+<text x="198.0" y="414.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Grounded.unit_address</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,394.0 188.0,394.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<rect x="190.0" y="430.0" width="285.0" height="58.0" rx="5" style="fill:var(--accent);fill-opacity:0.16;stroke:var(--accent)" />
+<text x="198.0" y="447.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">FNV/Murmur, 64-bit</text>
+<text x="467.0" y="447.0" font-size="12" font-family="inherit" text-anchor="end" style="fill:var(--accent)">22 B · ✗ non-crypto</text>
+<text x="198.0" y="463.0" font-size="12" font-family="inherit" fill="currentColor">&quot;kappa:&quot; + hex64(seed, parts)</text>
+<text x="198.0" y="479.0" font-size="12" font-family="inherit" style="fill:var(--muted)">Casey-allard/R4 kappaDigest</text>
+<path d="M138.0,238.0 C168.0,238.0 160.0,459.0 188.0,459.0" stroke-width="1" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<text x="12.0" y="190.0" font-size="12" font-family="inherit" style="fill:var(--muted)">is named by</text>
+<text x="500.0" y="52.0" font-size="12" font-family="inherit" style="fill:var(--muted)">model.safetensors</text>
+<rect x="500.0" y="60.0" width="70.0" height="40.0" rx="3" style="fill:var(--panel);stroke:currentColor" />
+<text x="535.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">header</text>
+<rect x="574.0" y="60.0" width="96.0" height="40.0" rx="3" style="fill:var(--c1);fill-opacity:0.25;stroke:var(--c1)" />
+<text x="622.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">embed</text>
+<rect x="674.0" y="60.0" width="96.0" height="40.0" rx="3" style="fill:var(--c1);fill-opacity:0.25;stroke:var(--c1)" />
+<text x="722.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">layer0.w</text>
+<rect x="774.0" y="60.0" width="64.0" height="40.0" rx="3" style="fill:var(--c1);fill-opacity:0.25;stroke:var(--c1)" />
+<text x="806.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">layer0.b</text>
+<rect x="842.0" y="60.0" width="88.0" height="40.0" rx="3" style="fill:var(--c1);fill-opacity:0.25;stroke:var(--c1)" />
+<text x="886.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">head</text>
+<line x1="622.0" y1="102.0" x2="622.0" y2="156.0" stroke-width="1.4" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="592.0" y="158.0" width="60.0" height="34.0" rx="4" style="fill:none;stroke:var(--c1)" />
+<text x="622.0" y="172.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">leaf</text>
+<text x="622.0" y="186.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32 B</text>
+<line x1="722.0" y1="102.0" x2="722.0" y2="156.0" stroke-width="1.4" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="692.0" y="158.0" width="60.0" height="34.0" rx="4" style="fill:none;stroke:var(--c1)" />
+<text x="722.0" y="172.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">leaf</text>
+<text x="722.0" y="186.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32 B</text>
+<line x1="806.0" y1="102.0" x2="806.0" y2="156.0" stroke-width="1.4" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="776.0" y="158.0" width="60.0" height="34.0" rx="4" style="fill:none;stroke:var(--c1)" />
+<text x="806.0" y="172.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">leaf</text>
+<text x="806.0" y="186.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32 B</text>
+<line x1="886.0" y1="102.0" x2="886.0" y2="156.0" stroke-width="1.4" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="856.0" y="158.0" width="60.0" height="34.0" rx="4" style="fill:none;stroke:var(--c1)" />
+<text x="886.0" y="172.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">leaf</text>
+<text x="886.0" y="186.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">32 B</text>
+<text x="672.0" y="126.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">blake3 of</text>
+<text x="672.0" y="140.0" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">each tensor</text>
+<path d="M535.0,102.0 L535.0,220.0" stroke-width="1.2" style="fill:none;stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<text x="541.0" y="212.0" font-size="12" font-family="inherit" style="fill:var(--muted)">sort keys</text>
+<line x1="622.0" y1="194.0" x2="622.0" y2="220.0" stroke-width="1.2" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<line x1="722.0" y1="194.0" x2="722.0" y2="220.0" stroke-width="1.2" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<line x1="806.0" y1="194.0" x2="806.0" y2="220.0" stroke-width="1.2" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<line x1="886.0" y1="194.0" x2="886.0" y2="220.0" stroke-width="1.2" style="stroke:var(--c1)" marker-end="url(#uor-05-arrowc1)"/>
+<rect x="500.0" y="222.0" width="440.0" height="84.0" rx="6" style="fill:var(--panel);stroke:currentColor" />
+<text x="512.0" y="242.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Flat skeleton (grows with tensor count, not model size)</text>
+<text x="512.0" y="260.0" font-size="12" font-family="inherit" fill="currentColor">header and metadata pairs sorted by key</text>
+<text x="512.0" y="276.0" font-size="12" font-family="inherit" fill="currentColor">tensor descriptors sorted by name, offsets recomputed</text>
+<text x="512.0" y="292.0" font-size="12" font-family="inherit" fill="currentColor">each tensor body replaced by its leaf (a blake3: address and Bao root)</text>
+<line x1="720.0" y1="308.0" x2="720.0" y2="340.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-05-arrow)"/>
+<text x="728.0" y="330.0" font-size="12" font-family="inherit" style="fill:var(--muted)">blake3</text>
+<rect x="570.0" y="342.0" width="300.0" height="40.0" rx="6" style="fill:var(--c1);fill-opacity:0.2;stroke:var(--c1);stroke-width:2" />
+<text x="720.0" y="359.0" font-size="13" font-family="inherit" text-anchor="middle" font-weight="600" fill="currentColor">κ = blake3:&lt;64 hex&gt;</text>
+<text x="720.0" y="375.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">71 bytes, same for GGUF and safetensors</text>
+<text x="500.0" y="406.0" font-size="12" font-family="inherit" font-weight="600" fill="currentColor">Ranged read: layer0.w bytes 4096–8191</text>
+<rect x="500.0" y="416.0" width="200.0" height="18.0" rx="2" style="fill:var(--c1);fill-opacity:0.15;stroke:var(--c1)" />
+<rect x="566.0" y="416.0" width="66.0" height="18.0" rx="2" style="fill:var(--c3);fill-opacity:0.45;stroke:var(--c3)" />
+<text x="712.0" y="430.0" font-size="12" font-family="inherit" fill="currentColor">Bao proof checks the slice against</text>
+<text x="712.0" y="446.0" font-size="12" font-family="inherit" fill="currentColor">its leaf: verify one tensor without</text>
+<text x="712.0" y="462.0" font-size="12" font-family="inherit" fill="currentColor">downloading the file</text>
+<path d="M74.0,278.0 L74.0,540.0 L480.0,540.0 L480.0,362.0 L568.0,362.0" stroke-width="1.8" style="fill:none;stroke:var(--c1);stroke-dasharray:7 4" marker-end="url(#uor-05-arrowc1)"/>
+<text x="84.0" y="532.0" font-size="12" font-family="inherit" font-weight="600" style="fill:var(--c1)">export once as safetensors or GGUF, then uor-addr 0.4</text>
+  </svg>
+  <figcaption><b>Figure U 05.</b> One weight file, many names. Left: seven naming functions coexist across the artefacts R4's lines touch (SHA-256 in three framings); R4's own kappaDigest is a 64-bit non-cryptographic hash, not a uor-addr κ. Right: uor-addr 0.4 (17 Nov 2026) hashes a flat skeleton of sorted metadata, sorted tensor descriptors and per-tensor BLAKE3 leaves, giving a container-independent identity and per-tensor Bao checks. Read from code and documentation. Sources: [L-ECOSYSTEM-05, -06, -07; C7; C20]; uor-ecosystem-f5-hash-schemes.csv.</figcaption>
+</figure>

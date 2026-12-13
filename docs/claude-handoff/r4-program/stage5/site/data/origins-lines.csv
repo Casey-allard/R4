@@ -1,0 +1,24 @@
+line,family,start,end,outcome,decisive_number,ledger
+Golden Harmonics predictor,math,2023-11-19,2024-01-13,no test,no testable prediction,L-MODELS-01
+psi Hilbert-phase predictor,math,2026-02-20,2026-02-25,falsified,"dAUC +0.0012 vs AR(40), n.s.",L-MODELS-01
+Hopf-sector MoE gate (INC-0171),route,2026-03-10,2026-03-26,falsified,"164.54 = permuted 164.41 PPL",L-ROUTING-08
+Prime transport,prime,2026-04-05,2026-04-09,falsified,trivial carrier,L-ROUTING-10
+Prime-router zeta-prime engine,prime,2026-05-23,2026-07-28,falsified,voice from backend LLM,L-MODELS-03
+TLA / R4G1 teacher tables,table,2026-06-10,2026-08-25,partial,"77,342 tok/s at 31.7% agreement",L-MODELS-05
+R4-softmax teacher #1017,read,2026-08-25,2026-09-01,partial,only readable prose; parked,L-MODELS-07
+Native T9/T11,discrete,2026-09-03,2026-09-19,falsified,"transfer FAIL 2,016/2,304",L-MODELS-08
+D8 ladder / geometric stack + icosian QAT,stack,2026-09-24,2026-10-11,partial,"1.998 vs 2.011 nats; geometry 0.05% of ops",L-MODELS-11
+D11 integer serving engine,serving,2026-09-27,2026-12-12,passed own bar,bit-exact integer serving (live),L-MODELS-12
+Discrete K16/A8 learner,discrete,2026-10-12,2026-10-19,falsified,"463 vs unigram 1,226",L-PROCESS-03
+M1 19-table trunk (UORLUT01),discrete,2026-10-19,2026-10-30,passed own bar,"7,002 vs T2 6,300",L-MODELS-13
+One-model FBS trunk,stack,2026-10-27,2026-11-18,falsified,0/256 complete replies,L-MODELS-14
+lexlean-r4 models (parallel),formal,2026-10-21,2026-12-02,partial,Lean kernel off the gate from 3 Nov,L-MODELS-15
+M2 readers A/C,read,2026-11-21,2026-11-30,falsified,dropped by D92,L-READ-16
+Count model / context rows,table,2026-11-16,2026-12-06,partial,reference bar V4 could not beat (1.66x),L-MODELS-23
+Matched stack vs transformer,stack,2026-11-22,2026-11-28,partial,0.292 bits behind after objective fix,L-MODELS-20
+Butterfly V4 (UORBFY04),butterfly,2026-11-15,2026-12-07,falsified,0/256 told facts,L-MODELS-22
+D97 MatMul-free LM,ternary,2026-12-07,2026-12-07,falsified,chat 0/8 (TinyStories coherent),L-MODELS-24
+Hopf-MoE 403M,ternary,2026-12-05,2026-12-08,stopped,reference trained on prompts only (B1),L-MODELS-25
+Qwen3.6-35B ternary conversion,ternary,2026-12-08,2026-12-08,falsified,"G0 0.517 vs bar 0.05",L-MODELS-26
+Gemma-4 E4B QAT,ternary,2026-12-08,2026-12-11,partial,6/8 probes; on HF,L-MODELS-27
+R4 native UORL v2-v8,r4native,2026-12-11,2026-12-12,running,"v12 2.412 vs 2.769 BPB; Rung 3 not passed",L-MODELS-28

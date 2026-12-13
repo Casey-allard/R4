@@ -1,0 +1,30 @@
+ledger_id,label,a_no_selection,b_unfailable_eval,c_fixed_geometry,d_late_defect,e_charter,f_token_budget,g_not_native,h_pivot_before_result,i_could_not_learn,note
+L-MODELS-01,Golden harmonics,,,,,,,P,,,no LM
+L-MODELS-02,Hopf MoE gate,,,P,,,,,,,
+L-MODELS-03,prime-router,,,C,,,,P,,,trigram + Gemma voice
+L-MODELS-04,wasm-chat studio,,,,,,,P,,,
+L-MODELS-05,TLA T1,P,,,,,,,,,suffix-local
+L-MODELS-06,R4G1 graph,P,,,,,,,,,
+L-MODELS-07,#1017 transformer,,,,,C,,,P,,"gate miss, 8 h MPS ceiling, 4 Sep pivot"
+L-MODELS-08,T9 model v0,,P,C,,,,,,,
+L-MODELS-09,T11 core,,,,,,,,,P,no gradient path
+L-MODELS-10,D8 ladder,,,,,,,,P,C,0.54 nats behind transformer
+L-MODELS-11,Geometric stack,,,C,,P,,,,,
+L-MODELS-12,D11 engine,,,,,P,,,,,only the multiplier-free variant ended
+L-MODELS-13,M1 19-table,,P,,,,,,,,
+L-MODELS-14,FBS one model,P,,,,,C,,,C,inferred C for f
+L-MODELS-15,lut-stack/8,,P,,,,,C,,,reply lookup
+L-MODELS-16,GLLM v9-v11,,P,,,,,,,,
+L-MODELS-17,V12/V13 recompiles,,,,,,,P,,,
+L-MODELS-18,V14/V15,,,,,,,P,,,
+L-MODELS-19,Hologram,,,,,,,P,,,live runtime
+L-MODELS-20,Matched stack,,,,,P,C,,,,inferred C for f
+L-MODELS-21,44 M ternary core,,,,C,,,,,P,corpus contamination inferred
+L-MODELS-22,Butterfly V4,P,,,,C,,,,,loses to 2-token counts
+L-MODELS-23,Count bar,,,,,,,,,,live baseline
+L-MODELS-24,D97 MatMul-free,,,,,,C,,P,,inferred C for f
+L-MODELS-25,Hopf-MoE 403 M,,,C,C,,,,P,,
+L-MODELS-26,Qwen3.6-35B ternary,,,,,,,C,,P,
+L-MODELS-27,Gemma-4 QAT,,,,C,P,,C,,,
+L-MODELS-28,R4 UORL,P,C,C,C,,C,,,,running; inferred C for f
+L-MODELS-29,side lines,,,,,,,P,C,,

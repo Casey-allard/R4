@@ -1,0 +1,66 @@
+<figure id="fig-process-07">
+  <svg viewBox="0 0 900 480" role="img" aria-label="Verification artefacts ordered by depth: the largest volume, 15,432 LexLean controls, sits at the shallow closed-instance rung; the deepest checks are small">
+    <defs><marker id="process-07-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+    <line x1="360" y1="52" x2="360" y2="450" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="360" y="46" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1</text>
+    <line x1="480" y1="52" x2="480" y2="450" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="480" y="46" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10</text>
+    <line x1="600" y1="52" x2="600" y2="450" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="600" y="46" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">100</text>
+    <line x1="720" y1="52" x2="720" y2="450" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="720" y="46" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">1,000</text>
+    <line x1="840" y1="52" x2="840" y2="450" stroke-width="1" style="stroke:var(--line)"/>
+    <text x="840" y="46" font-size="12" font-family="inherit" text-anchor="middle" style="fill:var(--muted)">10,000</text>
+    <text x="360" y="24" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">claims or statements (log scale)</text>
+    <line x1="40" y1="72" x2="40" y2="440" stroke-width="1.5" style="stroke:currentColor"/>
+    <line x1="90" y1="72" x2="90" y2="440" stroke-width="1.5" style="stroke:currentColor"/>
+    <line x1="22" y1="446" x2="22" y2="70" stroke-width="1.2" style="stroke:currentColor" marker-end="url(#process-07-arrow)"/>
+    <text x="15" y="258" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor" transform="rotate(-90 15 258)">deeper check</text>
+    <line x1="40" y1="420" x2="90" y2="420" stroke-width="1.5" style="stroke:currentColor"/>
+    <text x="100" y="408" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">1 · stated, not built</text>
+    <line x1="40" y1="362" x2="90" y2="362" stroke-width="1.5" style="stroke:currentColor"/>
+    <text x="100" y="350" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">2 · cited, source absent</text>
+    <line x1="40" y1="304" x2="90" y2="304" stroke-width="1.5" style="stroke:currentColor"/>
+    <text x="100" y="282" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">3 · closed instance checks</text>
+    <line x1="40" y1="246" x2="90" y2="246" stroke-width="1.5" style="stroke:currentColor"/>
+    <text x="100" y="234" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">4 · structural replay</text>
+    <line x1="40" y1="188" x2="90" y2="188" stroke-width="1.5" style="stroke:currentColor"/>
+    <text x="100" y="176" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">5 · quantified lemmas</text>
+    <line x1="40" y1="130" x2="90" y2="130" stroke-width="1.5" style="stroke:currentColor"/>
+    <text x="100" y="118" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">6 · constructive claim register</text>
+    <line x1="40" y1="72" x2="90" y2="72" stroke-width="1.5" style="stroke:currentColor"/>
+    <text x="100" y="60" font-size="12" font-family="inherit" text-anchor="start" font-weight="600" fill="currentColor">7 · bit-exact recomputation</text>
+    <rect x="360" y="415" width="221.41" height="10" rx="2" style="fill:var(--accent)"><title>uor-addr Lean: 69 theorems + 1 axiom stated; lake build UorAddr fails in 2 files. CI: not built [L-PROCESS-25]</title></rect>
+    <text x="350" y="424" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor-addr Lean</text>
+    <text x="587.41" y="424" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">70 statements · not built</text>
+    <text x="360" y="440" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">“theorems”</text>
+    <rect x="360" y="357" width="158.67" height="10" rx="2" style="fill:var(--accent)"><title>uor-matmul ledger (UorMatMul.lean / TF1): 21 claims cite files not found in 38 checkouts. CI: source missing [L-PROCESS-25]</title></rect>
+    <text x="350" y="366" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor-matmul ledger</text>
+    <text x="524.67" y="366" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">21 claims · source missing</text>
+    <text x="360" y="382" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">“some-true upstream”</text>
+    <rect x="360" y="291" width="502.61" height="10" rx="2" style="fill:var(--accent)"><title>lexlean-r4 tests/lexlean controls: f(literal) = literal by rfl or decide; 1 parametrised. CI: Lean not run since 3 Nov [L-PROCESS-23]</title></rect>
+    <text x="350" y="300" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">LexLean controls</text>
+    <text x="862.61" y="287" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">15,432 theorems · Lean not run since 3 Nov</text>
+    <rect x="360" y="307" width="309.3" height="10" rx="2" style="fill:var(--accent)"><title>lexlean-r4 frontier.toml: 377 of 378 claims proved by rfl on stem-hash numbers. CI: Lean not run since 3 Nov [L-PROCESS-23]</title></rect>
+    <text x="350" y="316" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">lexlean-r4 frontier</text>
+    <text x="675.3" y="316" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">378 claims · same gate</text>
+    <rect x="360" y="241" width="3" height="10" rx="2" style="fill:var(--accent)"><title>uor-framework verify_trace: well-formedness; fingerprint copied not recomputed. CI: passes forged fingerprints [L-PROCESS-24]</title></rect>
+    <text x="350" y="250" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">verify_trace</text>
+    <text x="369" y="250" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">1 use (a test) · passes forged fingerprints</text>
+    <text x="360" y="266" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">“certificate replay”</text>
+    <rect x="360" y="183" width="114.51" height="10" rx="2" style="fill:var(--c1)"><title>uor-r4 formal/ + formal-mathlib/: sign-code inner product, sparsemax threshold, Chernoff/union bounds (some Part). CI: builds; no sorry [L-PROCESS-22]</title></rect>
+    <text x="350" y="192" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">uor-r4 formal/</text>
+    <text x="480.51" y="192" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">9 files, 725 lines · builds; no sorry</text>
+    <text x="360" y="208" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">“machine-checked read maths”</text>
+    <rect x="360" y="125" width="247.28" height="10" rx="2" style="fill:var(--c1)"><title>rule30 frontier.toml: 78 proved, 17 refuted, 11 observed, 9 open; Classical.choice rejected. CI: kernel-checked [L-PROCESS-26]</title></rect>
+    <text x="350" y="134" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">rule30 register</text>
+    <text x="613.28" y="134" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">115 claims · same gate</text>
+    <text x="360" y="150" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">“proved / refuted / observed / open”</text>
+    <rect x="360" y="67" width="57.25" height="10" rx="2" style="fill:var(--c1)"><title>R4 parity gates (also D85 replay; NCQ frozen replay): integer forward recomputed on GPU and CPU; checksums equal across 3 machines. CI: passes every gate from Gate 1 v2 [L-PROCESS-07; L-PROCESS-33]</title></rect>
+    <text x="350" y="76" font-size="12" font-family="inherit" text-anchor="end" fill="currentColor">R4 parity gates</text>
+    <text x="423.25" y="76" font-size="12" font-family="inherit" text-anchor="start" fill="currentColor">3 machines per gate · passes every gate from Gate 1 v2</text>
+    <text x="360" y="92" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">“bit-exact”</text>
+    <text x="360" y="328" font-size="11" font-family="inherit" text-anchor="start" style="fill:var(--muted)">“proved / verified”; “proved”</text>
+  </svg>
+  <figcaption><b>Figure P 07.</b> Verification depth across the ecosystem (vermilion = not built, source missing or not re-run; teal = builds and passes). The largest volume ('proved', 15,432 LexLean controls) is closed instance checks by <code>rfl</code>/<code>decide</code>, not re-verified since the conformance gate stopped calling Lean on 3 Nov 2026; the deepest checks (rule30's register, uor-r4 <code>formal/</code>, R4's bit-exact parity) are small and honestly scoped. Counts re-checked in Stage 3 [L-PROCESS-22; L-PROCESS-23; L-PROCESS-24; L-PROCESS-25; L-PROCESS-26; L-PROCESS-07].</figcaption>
+</figure>

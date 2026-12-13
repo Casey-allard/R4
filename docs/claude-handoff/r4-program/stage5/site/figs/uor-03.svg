@@ -1,0 +1,169 @@
+<figure id="fig-uor-03">
+  <svg viewBox="0 0 960 658" role="img" aria-label="One chat request in four paths: two R4 Studio paths and the uor-r4 Studio as built, and an intended canonical Studio that no repository contains">
+<defs>
+<marker id="uor-03-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:currentColor"/></marker>
+</defs>
+<text x="10.0" y="26.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">A. R4 Studio, in-tab chat (as built)</text>
+<text x="12.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="10.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="70.0" y="79.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Prompt in React</text>
+<text x="70.0" y="94.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Studio</text>
+<line x1="131.0" y1="83.0" x2="144.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="147.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="145.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="205.0" y="72.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Agent tool</text>
+<text x="205.0" y="87.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">harness parses</text>
+<text x="205.0" y="102.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">tool calls</text>
+<line x1="266.0" y1="83.0" x2="279.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="282.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">model</text>
+<rect x="280.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="2.4"/>
+<text x="340.0" y="72.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">In-tab engine:</text>
+<text x="340.0" y="87.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">.uor-lut, D11 or</text>
+<text x="340.0" y="102.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">ternary</text>
+<line x1="401.0" y1="83.0" x2="414.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="417.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">execution</text>
+<rect x="415.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="418.0" y="55.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="475.0" y="79.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Tools: v86 Linux</text>
+<text x="475.0" y="94.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">or RV64 sandbox</text>
+<line x1="536.0" y1="83.0" x2="549.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="552.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">distribution</text>
+<rect x="550.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<rect x="629.1" y="105.0" width="36.9" height="18.0" rx="3" style="fill:var(--panel);stroke:var(--accent);stroke-width:1.5" />
+<text x="647.6" y="118.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">stub</text>
+<text x="610.0" y="69.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">IndexedDB files;</text>
+<text x="610.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">&#x27;P2P&#x27; is</text>
+<text x="610.0" y="99.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">BroadcastChannel</text>
+<line x1="671.0" y1="83.0" x2="684.0" y2="83.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="687.0" y="46.0" font-size="12" font-family="inherit" style="fill:var(--muted)">identity</text>
+<rect x="685.0" y="52.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<rect x="710.4" y="105.0" width="90.6" height="18.0" rx="3" style="fill:var(--panel);stroke:var(--accent);stroke-width:1.5" />
+<text x="755.7" y="118.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">64-bit label</text>
+<text x="745.0" y="69.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Trace labelled</text>
+<text x="745.0" y="84.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">by 64-bit</text>
+<text x="745.0" y="99.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">kappaDigest</text>
+<text x="687.0" y="138.0" font-size="12" font-family="inherit" style="fill:var(--accent)">not a uor-addr κ</text>
+<text x="10.0" y="175.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">B. R4 external API, /api/v1 (as built)</text>
+<text x="12.0" y="195.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="10.0" y="201.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="70.0" y="228.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Harness POSTs</text>
+<text x="70.0" y="243.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">/api/v1/chat</text>
+<line x1="131.0" y1="232.0" x2="144.0" y2="232.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="147.0" y="195.0" font-size="12" font-family="inherit" style="fill:var(--muted)">model</text>
+<rect x="145.0" y="201.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="2.4"/>
+<text x="205.0" y="221.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">runSovereignTurn</text>
+<text x="205.0" y="236.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">(D11), tools</text>
+<text x="205.0" y="251.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">disabled</text>
+<line x1="266.0" y1="232.0" x2="279.0" y2="232.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="282.0" y="195.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="280.0" y="201.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<rect x="298.6" y="254.0" width="97.4" height="18.0" rx="3" style="fill:var(--panel);stroke:var(--accent);stroke-width:1.5" />
+<text x="347.3" y="267.0" font-size="12" font-family="inherit" text-anchor="middle" font-weight="600" style="fill:var(--accent)">literal flags</text>
+<text x="340.0" y="218.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Audit block</text>
+<text x="340.0" y="233.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">returns zero_*</text>
+<text x="340.0" y="248.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">flags</text>
+<text x="425.0" y="219.0" font-size="12" font-family="inherit" style="fill:var(--accent)">served by Bun or Node, not by the tab (server.ts:560);</text>
+<text x="425.0" y="234.0" font-size="12" font-family="inherit" style="fill:var(--accent)">zero_floats, zero_matmul, zero_softmax are the literal true,</text>
+<text x="425.0" y="249.0" font-size="12" font-family="inherit" style="fill:var(--accent)">not measurements (server.ts:544-555)</text>
+<text x="10.0" y="309.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">C. uor-r4 Studio, Foundry fork (as built)</text>
+<text x="12.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="10.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="13.0" y="338.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="70.0" y="362.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Foundry chat</text>
+<text x="70.0" y="377.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">(fork ea917b8)</text>
+<line x1="131.0" y1="366.0" x2="144.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="147.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="145.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="148.0" y="338.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="205.0" y="355.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Prism R4 policy</text>
+<text x="205.0" y="370.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">decides the</text>
+<text x="205.0" y="385.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">request</text>
+<line x1="266.0" y1="366.0" x2="279.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="147.0" y="421.0" font-size="12" font-family="inherit" style="fill:var(--muted)">proved decision:</text>
+<text x="147.0" y="436.0" font-size="12" font-family="inherit" style="fill:var(--muted)">answer, receipt,</text>
+<text x="147.0" y="451.0" font-size="12" font-family="inherit" style="fill:var(--muted)">ask or refuse</text>
+<text x="282.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">distribution</text>
+<rect x="280.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="340.0" y="355.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">V13 worker</text>
+<text x="340.0" y="370.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">fetches Qwen3</text>
+<text x="340.0" y="385.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">packs, SHA-256</text>
+<line x1="401.0" y1="366.0" x2="414.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="417.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">distribution</text>
+<rect x="415.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="418.0" y="338.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="475.0" y="355.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Stitch 2-of-3</text>
+<text x="475.0" y="370.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">heals missing</text>
+<text x="475.0" y="385.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">pieces</text>
+<line x1="536.0" y1="366.0" x2="549.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="417.0" y="421.0" font-size="12" font-family="inherit" style="fill:var(--muted)">any two of A, B,</text>
+<text x="417.0" y="436.0" font-size="12" font-family="inherit" style="fill:var(--muted)">A⊕B rebuild the</text>
+<text x="417.0" y="451.0" font-size="12" font-family="inherit" style="fill:var(--muted)">third</text>
+<text x="552.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">memory</text>
+<rect x="550.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" />
+<rect x="553.0" y="338.0" width="114.0" height="56.0" rx="3" style="fill:none;stroke:currentColor" />
+<text x="610.0" y="362.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">vRAM-port store,</text>
+<text x="610.0" y="377.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">128 MiB cap</text>
+<line x1="671.0" y1="366.0" x2="684.0" y2="366.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="687.0" y="329.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="685.0" y="335.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="1.2"/>
+<text x="745.0" y="355.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">prism-code</text>
+<text x="745.0" y="370.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">re-judges proofs</text>
+<text x="745.0" y="385.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">in tab</text>
+<text x="10.0" y="488.0" font-size="13" font-family="inherit" font-weight="600" fill="currentColor">D. Intended canonical Studio (synthesis, not built)</text>
+<text x="12.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">product</text>
+<rect x="10.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<text x="70.0" y="534.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Tab or harness</text>
+<text x="70.0" y="549.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">via native</text>
+<text x="70.0" y="564.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">companion</text>
+<line x1="131.0" y1="545.0" x2="144.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="12.0" y="600.0" font-size="12" font-family="inherit" style="fill:var(--muted)">a web page cannot</text>
+<text x="12.0" y="615.0" font-size="12" font-family="inherit" style="fill:var(--muted)">listen on a port,</text>
+<text x="12.0" y="630.0" font-size="12" font-family="inherit" style="fill:var(--muted)">hence a native</text>
+<text x="12.0" y="645.0" font-size="12" font-family="inherit" style="fill:var(--muted)">companion</text>
+<text x="147.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="145.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<circle cx="257" cy="522" r="4" style="fill:var(--c1)"/>
+<text x="205.0" y="534.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Forge kernel,</text>
+<text x="205.0" y="549.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">grants, route</text>
+<text x="205.0" y="564.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">policy</text>
+<line x1="266.0" y1="545.0" x2="279.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="282.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">routing</text>
+<rect x="280.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<text x="340.0" y="526.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">R4 routes</text>
+<text x="340.0" y="541.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">addresses to</text>
+<text x="340.0" y="556.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">engines,</text>
+<text x="340.0" y="571.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">memories</text>
+<line x1="401.0" y1="545.0" x2="414.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="417.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">identity, distribution</text>
+<rect x="415.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<circle cx="527" cy="522" r="4" style="fill:var(--c1)"/>
+<text x="475.0" y="534.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Weights resolved</text>
+<text x="475.0" y="549.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">by κ with Bao</text>
+<text x="475.0" y="564.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">checks</text>
+<line x1="536.0" y1="545.0" x2="549.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="552.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">model</text>
+<rect x="550.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:var(--panel);stroke:currentColor" stroke-width="2.4"/>
+<text x="610.0" y="541.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Integer forward</text>
+<text x="610.0" y="556.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">pass, bit-exact</text>
+<line x1="671.0" y1="545.0" x2="684.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="552.0" y="600.0" font-size="12" font-family="inherit" style="fill:var(--muted)">integer path: same</text>
+<text x="552.0" y="615.0" font-size="12" font-family="inherit" style="fill:var(--muted)">bytes on x86, ARM,</text>
+<text x="552.0" y="630.0" font-size="12" font-family="inherit" style="fill:var(--muted)">wasm [E16;</text>
+<text x="552.0" y="645.0" font-size="12" font-family="inherit" style="fill:var(--muted)">MECH-r4-13]</text>
+<text x="687.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">verification</text>
+<rect x="685.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<text x="745.0" y="534.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Receipt of κs,</text>
+<text x="745.0" y="549.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">checked by</text>
+<text x="745.0" y="564.0" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">recompute</text>
+<line x1="806.0" y1="545.0" x2="819.0" y2="545.0" stroke-width="1.3" style="stroke:currentColor" marker-end="url(#uor-03-arrow)"/>
+<text x="687.0" y="600.0" font-size="12" font-family="inherit" style="fill:var(--accent)">the receipt must</text>
+<text x="687.0" y="615.0" font-size="12" font-family="inherit" style="fill:var(--accent)">name its</text>
+<text x="687.0" y="630.0" font-size="12" font-family="inherit" style="fill:var(--accent)">recomputation</text>
+<text x="822.0" y="508.0" font-size="12" font-family="inherit" style="fill:var(--muted)">execution</text>
+<rect x="820.0" y="514.0" width="120.0" height="62.0" rx="5" style="fill:none;stroke:currentColor;stroke-dasharray:5 3" stroke-width="1.2"/>
+<circle cx="932" cy="522" r="4" style="fill:var(--c1)"/>
+<text x="880.0" y="541.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">Tools in sandbox</text>
+<text x="880.0" y="556.5" font-size="12" font-family="inherit" text-anchor="middle" fill="currentColor">under grants</text>
+  </svg>
+  <figcaption><b>Figure U 03.</b> One request, four paths. Lanes A to C are as built on 12 Dec 2026; lane D assembles parts that exist in separate repositories and is implemented nowhere. Solid box: real; double box: vendored; dashed: proposed (dot: the parts exist upstream); heavy border: the model; a vermilion tag marks a hop that is a stub or a label rather than a check. Read from code. Sources: [MECH-r4-23; MECH-uor-r4-code-31; L-ECOSYSTEM-16, -21, -22, -27]; R4 server.ts:466-556; uor-r4 uor-v13-worker.mjs:315-370, 707-757; uor-ecosystem-f3-request-flow.csv.</figcaption>
+</figure>

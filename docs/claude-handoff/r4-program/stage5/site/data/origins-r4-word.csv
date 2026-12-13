@@ -1,0 +1,10 @@
+date,meaning,where,source
+2026-02-07,"R^4 = C^2: 'consider all the way up to R^4' (tangent flips in 4-D polar space)",ChatGPT prime chat,timeline #15
+2026-02-16,"conjecture_r4_candidate: n -> n^rho in C^2 = R^4 (spinning top)",Prime-Analysis,timeline #16
+2026-04-10,"'Riemannian': promote Euclidean matmul lattices 'through the 2i complex plane'",ChatGPT chat,timeline #34; L-ROUTING-34
+2026-05-20,"R^4 tangent-space router (replaces static Hopf gating)",PA-D8 (month only),timeline #38
+2026-05-23,"product name: R4 Prime Router - Evolving Hypersphere Brain World Model",prime-router README,timeline #39
+2026-06-09,"repo name uor-r4 = 'R4 router merged with UOR'",uor-r4 git,timeline #42
+2026-07-31,"audit: unstructured R4Vector in routing vs unused Spin(4) quaternion module",claude.ai audit,timeline #51
+2026-12-08,"Casey-allard/R4: 'UOR-R4 Studio' and the native weights",R4 git,timeline #137
+UOR track,"'Prism R4' route policy: which engine and weights answer",foundry / prism,L-ROUTING-33
