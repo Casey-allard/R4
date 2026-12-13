@@ -34,5 +34,6 @@ fn main() {
     let arch = env::var("UOR_CUDA_ARCH").unwrap_or_else(|_| "sm_89".to_string());
 
     compile_ptx("cuda/uor_r4_native.cu", "uor_r4_native.ptx", &arch, &out_dir);
+    println!("cargo:rerun-if-changed=cuda/weight_codes_ste.cuh");
     compile_ptx("cuda/uor_r4_gate1.cu", "uor_r4_gate1.ptx", &arch, &out_dir);
 }

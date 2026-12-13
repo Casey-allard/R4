@@ -56,6 +56,9 @@ pub struct Gate1Config {
     pub diag_every: usize,
     /// Stop the loop after this step while keeping the LR schedule of `steps` (0 = run all steps).
     pub stop_at_step: usize,
+    /// Rule 4 bake-off: routed-expert weight code (0 = v19 ternary, 1 = E8 2-level share-half,
+    /// 2 = Hopf 2I 1-level). Codes 1 and 2 train on a dequantized f32 copy and export nothing.
+    pub weight_code: i32,
 }
 
 #[inline]
@@ -177,6 +180,9 @@ struct GpuBlock<'a> {
     down_shadow: DeviceBuf<'a, f32>,
     down_m: DeviceBuf<'a, f32>,
     down_v: DeviceBuf<'a, f32>,
+    /// Bake-off: dequantized code weights (len 1 when weight_code == 0).
+    up_deq: DeviceBuf<'a, f32>,
+    down_deq: DeviceBuf<'a, f32>,
 
     saved_normed: DeviceBuf<'a, i32>,
     saved_v_proj: DeviceBuf<'a, i32>,
@@ -223,6 +229,11 @@ struct Gate1Kernels {
     grad_sumsq: CUfunction,
     grad_absmax: CUfunction,
     router_stats: CUfunction,
+    experts_fwd_deq: CUfunction,
+    experts_bwd_deq: CUfunction,
+    adamw_code: CUfunction,
+    /// Bake-off weight code (0 = ternary kernels).
+    code: i32,
 }
 
 /// P0: per-block gradient buffers (v19 shared one set across blocks and committed each block
@@ -868,8 +879,17 @@ fn run_eval_pass(
                 arg_ptr(&mut sinter_i32),
                 arg_ptr(&mut inter_i32),
             ];
-            unsafe {
-                drv.launch(k.experts_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut exp_params)?;
+            if k.code != 0 {
+                let mut p2 = exp_params.to_vec();
+                p2.push(gb.up_deq.as_param());
+                p2.push(gb.down_deq.as_param());
+                unsafe {
+                    drv.launch(k.experts_fwd_deq, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                }
+            } else {
+                unsafe {
+                    drv.launch(k.experts_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut exp_params)?;
+                }
             }
         }
 
@@ -1416,6 +1436,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         grad_sumsq: drv.get_function(module, "grad_sumsq_partial_kernel")?,
         grad_absmax: drv.get_function(module, "grad_absmax_partial_kernel")?,
         router_stats: drv.get_function(module, "router_score_stats_kernel")?,
+        experts_fwd_deq: drv.get_function(module, "h4_routed_experts_fwd_deq_kernel")?,
+        experts_bwd_deq: drv.get_function(module, "h4_routed_experts_bwd_deq_kernel")?,
+        adamw_code: drv.get_function(module, "adamw_ste_commit_code_kernel")?,
+        code: gcfg.weight_code,
     };
 
     let qk_dim = nh * ASSOC_MODES_V6;
@@ -1562,6 +1586,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             down_shadow: drv.htod_copy(&dn_sh)?,
             down_m: drv.alloc_zeros::<f32>(dn_sh.len())?,
             down_v: drv.alloc_zeros::<f32>(dn_sh.len())?,
+            up_deq: drv.alloc_zeros::<f32>(if gcfg.weight_code != 0 { up_sh.len() } else { 1 })?,
+            down_deq: drv.alloc_zeros::<f32>(if gcfg.weight_code != 0 { dn_sh.len() } else { 1 })?,
 
             saved_normed: drv.alloc_zeros::<i32>(n_tok * d)?,
             saved_v_proj: drv.alloc_zeros::<i32>(n_tok * d)?,
@@ -1580,6 +1606,38 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             expert_ids: drv.alloc_zeros::<u32>(n_tok * 2)?,
             expert_w_q15: drv.alloc_zeros::<i32>(n_tok * 2)?,
         });
+    }
+
+    // Bake-off: quantize the starting shadows once so step 1 already trains through the code.
+    if gcfg.weight_code != 0 {
+        let mut zero_f = 0.0f32;
+        let mut one_f = 1.0f32;
+        let mut code_arg = gcfg.weight_code;
+        let mut init_arg = 1i32;
+        let mut ms_arg = 1024i32;
+        for gb in gpu_blocks.iter_mut() {
+            for which in 0..2 {
+                let (mut rows, mut cols) = if which == 0 { ((ne * inter) as i32, d as i32) } else { ((ne * d) as i32, inter as i32) };
+                let (sh, m, v, dq) = if which == 0 {
+                    (gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param(), gb.up_deq.as_param())
+                } else {
+                    (gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param(), gb.down_deq.as_param())
+                };
+                let mut p = [
+                    sh, m, v, sh, dq,
+                    arg_ptr(&mut rows), arg_ptr(&mut cols),
+                    arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
+                    arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
+                    arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
+                ];
+                unsafe {
+                    drv.launch(kernels.adamw_code, (rows as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                }
+            }
+        }
+        drv.synchronize()?;
+        println!("[BAKEOFF] routed-expert weight code {} ({}); starting shadows quantized", gcfg.weight_code,
+            if gcfg.weight_code == 1 { "E8 2-level share-half, 2.75 bpw" } else { "Hopf 2I 1-level, 3.00 bpw" });
     }
 
     let mut d_tokens = drv.alloc_zeros::<u16>(n_tok)?;
@@ -2001,8 +2059,17 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut sinter_i32),
                 arg_ptr(&mut inter_i32),
             ];
-            unsafe {
-                drv.launch(kernels.experts_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut exp_params)?;
+            if kernels.code != 0 {
+                let mut p2 = exp_params.to_vec();
+                p2.push(gb.up_deq.as_param());
+                p2.push(gb.down_deq.as_param());
+                unsafe {
+                    drv.launch(kernels.experts_fwd_deq, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                }
+            } else {
+                unsafe {
+                    drv.launch(kernels.experts_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut exp_params)?;
+                }
             }
         }
 
@@ -2245,8 +2312,17 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut d_i32),
                 arg_ptr(&mut inter_i32),
             ];
-            unsafe {
-                drv.launch(kernels.experts_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ebwd_params)?;
+            if kernels.code != 0 {
+                let mut p2 = ebwd_params.to_vec();
+                p2.push(gb.up_deq.as_param());
+                p2.push(gb.down_deq.as_param());
+                unsafe {
+                    drv.launch(kernels.experts_bwd_deq, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                }
+            } else {
+                unsafe {
+                    drv.launch(kernels.experts_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut ebwd_params)?;
+                }
             }
 
             // UORL v5/v8 hypersphere-tangent backward through mid-block Centered-RMSNorm
@@ -2693,8 +2769,21 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut bc2_inv),
                     arg_ptr(&mut max_scale_up),
                 ];
-                unsafe {
-                    drv.launch(kernels.adamw_ste_2bit, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut up_ste_params)?;
+                if kernels.code != 0 {
+                    let mut code_arg = kernels.code;
+                    let mut init_arg = 0i32;
+                    let mut p2: Vec<*mut c_void> = up_ste_params[0..4].to_vec();
+                    p2.push(gb.up_deq.as_param());
+                    p2.extend_from_slice(&up_ste_params[7..15]);
+                    p2.push(arg_ptr(&mut code_arg));
+                    p2.push(arg_ptr(&mut init_arg));
+                    unsafe {
+                        drv.launch(kernels.adamw_code, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                    }
+                } else {
+                    unsafe {
+                        drv.launch(kernels.adamw_ste_2bit, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut up_ste_params)?;
+                    }
                 }
 
                 let mut dn_ste_params = [
@@ -2714,8 +2803,21 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut bc2_inv),
                     arg_ptr(&mut max_scale_down),
                 ];
-                unsafe {
-                    drv.launch(kernels.adamw_ste_2bit, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut dn_ste_params)?;
+                if kernels.code != 0 {
+                    let mut code_arg = kernels.code;
+                    let mut init_arg = 0i32;
+                    let mut p2: Vec<*mut c_void> = dn_ste_params[0..4].to_vec();
+                    p2.push(gb.down_deq.as_param());
+                    p2.extend_from_slice(&dn_ste_params[7..15]);
+                    p2.push(arg_ptr(&mut code_arg));
+                    p2.push(arg_ptr(&mut init_arg));
+                    unsafe {
+                        drv.launch(kernels.adamw_code, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                    }
+                } else {
+                    unsafe {
+                        drv.launch(kernels.adamw_ste_2bit, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut dn_ste_params)?;
+                    }
                 }
                 let mut max_scale_qk = 256i32;
                 let mut wq_ste_params = [
@@ -3119,7 +3221,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             let improved = if val_turn_starts.is_some() { valt_improved } else { last_val.nll < best_val_nll };
-            if !gcfg.smoke_test && !gcfg.diag_bigram && !gcfg.freeze_blocks && improved {
+            if gcfg.weight_code != 0 && improved {
+                // Bake-off arms: the CPU/export path is ternary, so no checkpoint or parity here.
+                best_val_nll = best_val_nll.min(last_val.nll);
+                println!(
+                    "[BEST  step={:4}/{}] New best val NLL={:.4} (est_BPB={:.3}) | weight code {} (no export)",
+                    step, gcfg.steps, last_val.nll, val_bpb, gcfg.weight_code
+                );
+            }
+            if !gcfg.smoke_test && !gcfg.diag_bigram && !gcfg.freeze_blocks && improved && gcfg.weight_code == 0 {
                 best_val_nll = best_val_nll.min(last_val.nll);
                 let cand_bpb_x1000 = (val_bpb * 1000.0).round().clamp(0.0, 65000.0) as u32;
                 let mut cand = download_model_from_gpu(
@@ -3153,6 +3263,44 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         gcfg.steps, (total_trained_tokens as f64) / 1e6, cursor, total_secs, avg_train_tps,
         first_train_nll.unwrap_or(val_init.nll), last_train_nll, val_init.nll, last_val.nll
     );
+
+    if gcfg.weight_code != 0 {
+        // Same trained shadow, two reconstructions: the code (what this arm trained through) and the
+        // v19 ternary rule (gamma = mean |w| per row, threshold gamma/2, scale rounded to 1/512).
+        let nb_last = gpu_blocks.len() - 1;
+        for &bi in &[0usize, nb_last] {
+            for which in 0..2 {
+                let (name, sh, dq, cols, ms) = if which == 0 {
+                    ("up", drv.dtoh_copy(&gpu_blocks[bi].up_shadow)?, drv.dtoh_copy(&gpu_blocks[bi].up_deq)?, d, 256i32)
+                } else {
+                    ("down", drv.dtoh_copy(&gpu_blocks[bi].down_shadow)?, drv.dtoh_copy(&gpu_blocks[bi].down_deq)?, inter, 192i32)
+                };
+                let (mut e_code, mut e_tern, mut nrm) = (0.0f64, 0.0f64, 0.0f64);
+                for (row, qrow) in sh.chunks(cols).zip(dq.chunks(cols)) {
+                    let gamma = (row.iter().map(|x| x.abs() as f64).sum::<f64>() / cols as f64).max(1e-4);
+                    let s = (gamma * 512.0).round().clamp(16.0, ms as f64) / 512.0;
+                    let half = 0.5 * gamma;
+                    for (&w, &q) in row.iter().zip(qrow.iter()) {
+                        let w = w as f64;
+                        let t = if w >= half { s } else if w <= -half { -s } else { 0.0 };
+                        e_code += (q as f64 - w) * (q as f64 - w);
+                        e_tern += (t - w) * (t - w);
+                        nrm += w * w;
+                    }
+                }
+                println!(
+                    "[BAKEOFF-RECON] block {bi} expert {name}: rel_sq_err code={:.4} ternary={:.4} (same trained shadow)",
+                    e_code / nrm.max(1e-30),
+                    e_tern / nrm.max(1e-30)
+                );
+            }
+        }
+        println!(
+            "[BAKEOFF] weight code {} | val NLL {:.4} -> {:.4} (best {:.4}) | Serve_Top1 {:.2}% | no .uor-lut export (training-only arm)",
+            gcfg.weight_code, val_init.nll, last_val.nll, best_val_nll, last_val.top1_tok_acc_pct
+        );
+        return Ok(());
+    }
 
     if gcfg.diag_bigram || gcfg.freeze_blocks {
         let final_bpb = last_val.bpt / avg_bytes_per_tok;

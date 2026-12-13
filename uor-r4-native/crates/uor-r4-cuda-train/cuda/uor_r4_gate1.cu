@@ -1822,3 +1822,393 @@ extern "C" __global__ __launch_bounds__(256, 2) void router_score_stats_kernel(
         if (range > 1024ULL) atomicAdd(&stats[4], 1ULL);
     }
 }
+
+// ============================================================================
+// Rule 4 weight-code bake-off (training-only, 13 Dec 2026).
+// Routed-expert up/down weights only. These kernels read a dequantized f32 copy of the group-64 STE
+// code from `weight_codes_ste.cuh` in place of the ternary bit-planes: code 1 = E8 2-level share-half
+// (2.75 bpw), code 2 = Hopf 2I 1-level (3.00 bpw). Every other matrix stays ternary in every arm.
+// The ternary kernels above are untouched. Units match the ternary path: a ternary weight is
+// w_t * gamma with row_scale = gamma * 512, so up: (raw * scale) >> 6 = floor(8 * sum(a * w)),
+// down: (raw * scale) >> 8 = floor(2 * sum(h * w)), and scale / 256 = 2 * gamma in the backward.
+// ============================================================================
+#include "weight_codes_ste.cuh"
+
+__device__ __forceinline__ float warp_sum_f32(float v) {
+    for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xffffffffu, v, off);
+    return v;
+}
+
+/// Same parameters as h4_routed_experts_fwd_kernel plus up_deq / down_deq at the end; the routed
+/// ternary pointers are ignored. Launch: grid=(N, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_deq_kernel(
+    const uint64_t* __restrict__ act_pos,
+    const uint64_t* __restrict__ act_neg,
+    const uint32_t* __restrict__ expert_ids,
+    const int32_t* __restrict__ expert_w_q15,
+    const uint64_t* __restrict__ shared_up_pos,
+    const uint64_t* __restrict__ shared_up_neg,
+    const int16_t* __restrict__ shared_up_scale,
+    const uint64_t* __restrict__ shared_dn_pos,
+    const uint64_t* __restrict__ shared_dn_neg,
+    const int16_t* __restrict__ shared_dn_scale,
+    const uint64_t* __restrict__ up_pos_unused,
+    const uint64_t* __restrict__ up_neg_unused,
+    const int16_t* __restrict__ up_scale_unused,
+    const uint64_t* __restrict__ down_pos_unused,
+    const uint64_t* __restrict__ down_neg_unused,
+    const int16_t* __restrict__ down_scale_unused,
+    int32_t* __restrict__ carriers,
+    int32_t* __restrict__ saved_shared_hidden,
+    int32_t* __restrict__ saved_hidden,
+    int32_t N,
+    int32_t d_model,
+    int32_t s_inter,
+    int32_t inter,
+    const float* __restrict__ up_deq,             // [num_experts * inter * d_model]
+    const float* __restrict__ down_deq            // [num_experts * d_model * inter]
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+
+    int wpr_d = d_model >> 6;
+    int wpr_sh = s_inter >> 6;
+    int lane = threadIdx.x & 31;
+    int warp = threadIdx.x >> 5;
+    int nwarps = blockDim.x >> 5;
+
+    __shared__ uint64_t s_ap[24];
+    __shared__ uint64_t s_an[24];
+    __shared__ int32_t s_hid[512];
+    __shared__ uint64_t s_hp[24];
+    __shared__ int32_t s_exp_out[512];
+    __shared__ float s_a[512];
+    __shared__ float s_hq[512];
+
+    int total_ap = ACT_PLANES * wpr_d;
+    if (threadIdx.x < total_ap) {
+        size_t off = static_cast<size_t>(n) * total_ap + threadIdx.x;
+        s_ap[threadIdx.x] = act_pos[off];
+        s_an[threadIdx.x] = act_neg[off];
+    }
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        s_exp_out[i] = 0;
+    }
+    __syncthreads();
+
+    // Signed INT4 activation a[j] = sum_p 2^p (pos_p[j] - neg_p[j]), the value dot_int4_planes uses.
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        int w = j >> 6;
+        int bit = j & 63;
+        int a = 0;
+        for (int p = 0; p < ACT_PLANES; ++p) {
+            a += (static_cast<int>((s_ap[p * wpr_d + w] >> bit) & 1ULL)
+                - static_cast<int>((s_an[p * wpr_d + w] >> bit) & 1ULL)) << p;
+        }
+        s_a[j] = static_cast<float>(a);
+    }
+
+    // 4a. Always-on shared 2-bit expert: identical to h4_routed_experts_fwd_kernel.
+    if (s_inter > 0) {
+        for (int r = threadIdx.x; r < s_inter; r += blockDim.x) {
+            int base = r * wpr_d;
+            int32_t raw = dot_int4_planes(shared_up_pos + base, shared_up_neg + base, s_ap, s_an, wpr_d);
+            int32_t hv = (raw > 0) ? clamp_i32((static_cast<int64_t>(raw) * static_cast<int64_t>(shared_up_scale[r])) >> 6, 0, 4096) : 0;
+            s_hid[r] = hv;
+            if (saved_shared_hidden != nullptr) {
+                saved_shared_hidden[static_cast<size_t>(n) * s_inter + r] = hv;
+            }
+        }
+        __syncthreads();
+
+        if (threadIdx.x < wpr_sh) {
+            int w = threadIdx.x;
+            int base = w << 6;
+            uint64_t p0 = 0ULL, p1 = 0ULL, p2 = 0ULL;
+            for (int bit = 0; bit < 64; ++bit) {
+                int32_t hv = s_hid[base + bit];
+                if (hv > 0) {
+                    int32_t mag = (hv * 3 + 128) >> 8;
+                    if (mag > 7) mag = 7;
+                    if (mag > 0) {
+                        uint64_t mask = 1ULL << bit;
+                        if (mag & 1) p0 |= mask;
+                        if (mag & 2) p1 |= mask;
+                        if (mag & 4) p2 |= mask;
+                    }
+                }
+            }
+            s_hp[w] = p0;
+            s_hp[wpr_sh + w] = p1;
+            s_hp[2 * wpr_sh + w] = p2;
+        }
+        __syncthreads();
+
+        for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+            int base = i * wpr_sh;
+            int32_t raw = dot_uint4_planes(shared_dn_pos + base, shared_dn_neg + base, s_hp, wpr_sh);
+            s_exp_out[i] += static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(shared_dn_scale[i])) >> 8);
+        }
+    }
+    __syncthreads();
+
+    // 4b. Top-2 routed experts with dequantized code weights (one warp per output row, coalesced).
+    for (int k = 0; k < 2; ++k) {
+        uint32_t eid = expert_ids[static_cast<size_t>(n) * 2 + k];
+        int64_t w_q15 = expert_w_q15[static_cast<size_t>(n) * 2 + k];
+        const float* eup = up_deq + static_cast<size_t>(eid) * inter * d_model;
+        const float* edn = down_deq + static_cast<size_t>(eid) * d_model * inter;
+
+        for (int r = warp; r < inter; r += nwarps) {
+            const float* row = eup + static_cast<size_t>(r) * d_model;
+            float acc = 0.0f;
+            for (int j = lane; j < d_model; j += 32) acc += s_a[j] * row[j];
+            acc = warp_sum_f32(acc);
+            if (lane == 0) {
+                int32_t hv = 0;
+                if (acc > 0.0f) {
+                    float h = floorf(acc * 8.0f);
+                    hv = (h >= 4096.0f) ? 4096 : static_cast<int32_t>(h);
+                }
+                s_hid[r] = hv;
+                if (saved_hidden != nullptr) {
+                    saved_hidden[(static_cast<size_t>(n) * 2 + k) * inter + r] = hv;
+                }
+            }
+        }
+        __syncthreads();
+
+        for (int r = threadIdx.x; r < inter; r += blockDim.x) {
+            int32_t hv = s_hid[r];
+            int32_t mag = 0;
+            if (hv > 0) {
+                mag = (hv * 3 + 128) >> 8;
+                if (mag > 7) mag = 7;
+            }
+            s_hq[r] = static_cast<float>(mag);
+        }
+        __syncthreads();
+
+        for (int i = warp; i < d_model; i += nwarps) {
+            const float* row = edn + static_cast<size_t>(i) * inter;
+            float acc = 0.0f;
+            for (int r = lane; r < inter; r += 32) acc += s_hq[r] * row[r];
+            acc = warp_sum_f32(acc);
+            if (lane == 0) {
+                int64_t scaled = static_cast<int64_t>(floorf(acc * 2.0f));
+                s_exp_out[i] += static_cast<int32_t>((scaled * w_q15) >> 15);
+            }
+        }
+        __syncthreads();
+    }
+
+    int32_t* c_ptr = carriers + static_cast<size_t>(n) * d_model;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        int32_t exp_clamped = clamp_i32(static_cast<int64_t>(s_exp_out[i]), -512, 512);
+        c_ptr[i] = clamp_i32(static_cast<int64_t>(c_ptr[i]) + static_cast<int64_t>(exp_clamped), -32767, 32767);
+    }
+}
+
+/// Same parameters as h4_routed_experts_bwd_kernel plus up_deq / down_deq at the end; the ternary
+/// weight pointers are ignored. Only the two weight reads change (2 * w replaces scale/256 * w_t).
+extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_bwd_deq_kernel(
+    const int8_t* __restrict__ act_i8,
+    const int32_t* __restrict__ saved_hidden,
+    const uint32_t* __restrict__ expert_ids,
+    const int32_t* __restrict__ expert_w_q15,
+    const uint64_t* __restrict__ up_pos_unused,
+    const uint64_t* __restrict__ up_neg_unused,
+    const int16_t* __restrict__ up_scale_unused,
+    const uint64_t* __restrict__ down_pos_unused,
+    const uint64_t* __restrict__ down_neg_unused,
+    const int16_t* __restrict__ down_scale_unused,
+    const float* __restrict__ d_shared_din,
+    float* __restrict__ d_carrier,
+    float* __restrict__ grad_up,
+    float* __restrict__ grad_down,
+    float* __restrict__ d_gate_diff,
+    int32_t N,
+    int32_t d_model,
+    int32_t inter,
+    const float* __restrict__ up_deq,
+    const float* __restrict__ down_deq
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+
+    float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
+    float inv_sqrt_h = rsqrtf(static_cast<float>(inter));
+
+    __shared__ float s_act[512];
+    __shared__ float s_dc[512];
+    __shared__ float s_dhid[256];
+    __shared__ float s_hq[256];
+    __shared__ float s_din[512];
+    __shared__ float s_rdot[256];
+
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        s_act[i] = static_cast<float>(act_i8[static_cast<size_t>(n) * d_model + i]) * (1.0f / 3.0f);
+        s_dc[i] = d_carrier[static_cast<size_t>(n) * d_model + i];
+        s_din[i] = (d_shared_din != nullptr) ? d_shared_din[static_cast<size_t>(n) * d_model + i] : 0.0f;
+    }
+    __syncthreads();
+
+    float dot_k0 = 0.0f;
+    float dot_k1 = 0.0f;
+
+    for (int k = 0; k < 2; ++k) {
+        uint32_t eid = expert_ids[static_cast<size_t>(n) * 2 + k];
+        float wf = static_cast<float>(expert_w_q15[static_cast<size_t>(n) * 2 + k]) * (1.0f / 32768.0f);
+
+        const float* eup = up_deq + static_cast<size_t>(eid) * inter * d_model;
+        const float* edn = down_deq + static_cast<size_t>(eid) * d_model * inter;
+        float* g_up = grad_up + static_cast<size_t>(eid) * inter * d_model;
+        float* g_down = grad_down + static_cast<size_t>(eid) * d_model * inter;
+
+        float local_rdot = 0.0f;
+        for (int r = threadIdx.x; r < inter; r += blockDim.x) {
+            int32_t hv = saved_hidden[(static_cast<size_t>(n) * 2 + k) * inter + r];
+            if (hv <= 0) {
+                s_hq[r] = 0.0f;
+                s_dhid[r] = 0.0f;
+            } else {
+                float hq = fminf(static_cast<float>((hv * 3 + 128) >> 8), 7.0f) * (1.0f / 3.0f);
+                s_hq[r] = hq;
+                float acc = 0.0f;
+                for (int i = 0; i < d_model; ++i) {
+                    acc += s_dc[i] * 2.0f * edn[static_cast<size_t>(i) * inter + r];
+                }
+                s_dhid[r] = acc * wf * inv_sqrt_d;
+                local_rdot += acc * hq;
+            }
+        }
+        s_rdot[threadIdx.x] = local_rdot;
+        __syncthreads();
+        for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+            if (threadIdx.x < stride) s_rdot[threadIdx.x] += s_rdot[threadIdx.x + stride];
+            __syncthreads();
+        }
+        if (threadIdx.x == 0) {
+            float dk_val = s_rdot[0] * inv_sqrt_d * inv_sqrt_h;
+            if (k == 0) dot_k0 = dk_val; else dot_k1 = dk_val;
+        }
+
+        for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+            float g = s_dc[i] * wf;
+            if (fabsf(g) > 5e-4f) {
+                float* row_gd = g_down + static_cast<size_t>(i) * inter;
+                for (int r = 0; r < inter; ++r) {
+                    if (s_hq[r] > 0.0f) {
+                        atomicAdd(&row_gd[r], g * s_hq[r]);
+                    }
+                }
+            }
+        }
+
+        for (int r = threadIdx.x; r < inter; r += blockDim.x) {
+            float g = s_dhid[r];
+            if (fabsf(g) > 5e-4f) {
+                float* row_gu = g_up + static_cast<size_t>(r) * d_model;
+                for (int j = 0; j < d_model; ++j) {
+                    if (s_act[j] != 0.0f) {
+                        atomicAdd(&row_gu[j], g * s_act[j]);
+                    }
+                }
+            }
+        }
+
+        for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+            float acc = 0.0f;
+            for (int r = 0; r < inter; ++r) {
+                if (s_dhid[r] == 0.0f) continue;
+                acc += s_dhid[r] * 2.0f * eup[static_cast<size_t>(r) * d_model + j];
+            }
+            s_din[j] += acc * inv_sqrt_h;
+        }
+        __syncthreads();
+    }
+
+    if (d_gate_diff != nullptr && threadIdx.x == 0) {
+        d_gate_diff[n] = fminf(fmaxf((dot_k0 - dot_k1) * 0.5f, -1.0f), 1.0f);
+    }
+
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        d_carrier[static_cast<size_t>(n) * d_model + i] =
+            fminf(fmaxf(s_dc[i] + s_din[i] * 0.25f, -4.0f), 4.0f);
+    }
+}
+
+/// AdamW update identical to adamw_ste_commit_2bit_kernel, then the row's 64-weight groups are
+/// quantized with the weight code into `deq` (code 1: E8 levels=2 share_half; code 2: Hopf 2I levels=1).
+/// init_only != 0 skips the update and only quantizes the current shadow. cols must be a multiple of 64.
+/// Launch: grid=(rows, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void adamw_ste_commit_code_kernel(
+    float* __restrict__ shadow,
+    float* __restrict__ m_buf,
+    float* __restrict__ v_buf,
+    const float* __restrict__ grad,
+    float* __restrict__ deq,
+    int32_t rows,
+    int32_t cols,
+    float lr,
+    float inv_tokens,
+    float weight_decay,
+    float bc1_inv,
+    float bc2_inv,
+    int32_t max_row_scale,
+    int32_t code,
+    int32_t init_only
+) {
+    int r = blockIdx.x;
+    if (r >= rows) return;
+
+    __shared__ float s_red[256];
+    float* s_row = shadow + static_cast<size_t>(r) * cols;
+
+    if (init_only == 0) {
+        float* m_row = m_buf + static_cast<size_t>(r) * cols;
+        float* v_row = v_buf + static_cast<size_t>(r) * cols;
+        const float* g_row = grad + static_cast<size_t>(r) * cols;
+
+        float local_g = 0.0f;
+        for (int c = threadIdx.x; c < cols; c += blockDim.x) {
+            local_g += fabsf(g_row[c]);
+        }
+        s_red[threadIdx.x] = local_g;
+        __syncthreads();
+        for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+            if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+            __syncthreads();
+        }
+        if (s_red[0] == 0.0f) return;
+
+        float max_w = fminf(4.0f, static_cast<float>(max_row_scale) / 256.0f);
+        for (int c = threadIdx.x; c < cols; c += blockDim.x) {
+            float g = fminf(fmaxf(g_row[c] * inv_tokens, -2.0f), 2.0f);
+            float m = 0.9f * m_row[c] + 0.1f * g;
+            float v = 0.999f * v_row[c] + 0.001f * g * g;
+            m_row[c] = m;
+            v_row[c] = v;
+            float step = (m * bc1_inv) / (sqrtf(v * bc2_inv) + 1e-6f);
+            float w = s_row[c] * (1.0f - lr * weight_decay) - lr * step;
+            w = fminf(fmaxf(w, -max_w), max_w);
+            s_row[c] = w;
+        }
+        __syncthreads();
+    }
+
+    int ngroups = cols >> 6;
+    if (threadIdx.x < ngroups) {
+        float w64[64];
+        float q64[64];
+        const float* src = s_row + threadIdx.x * 64;
+        for (int c = 0; c < 64; ++c) w64[c] = src[c];
+        if (code == 1) {
+            e8_ste_quantize_group64(w64, q64, 2, true);
+        } else {
+            hopf2i_ste_quantize_group64(w64, q64, 1, false);
+        }
+        float* dst = deq + static_cast<size_t>(r) * cols + threadIdx.x * 64;
+        for (int c = 0; c < 64; ++c) dst[c] = q64[c];
+    }
+}

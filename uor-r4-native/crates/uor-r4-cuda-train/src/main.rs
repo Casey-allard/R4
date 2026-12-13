@@ -554,6 +554,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut log_every: usize = 0;
     let mut diag_every: usize = 0;
     let mut stop_at_step: usize = 0;
+    let mut weight_code: i32 = 0;
 
     let mut i = 1;
     while i < args.len() {
@@ -657,6 +658,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 stop_at_step = args[i + 1].parse().expect("--stop-at-step takes an integer");
                 i += 2;
             }
+            "--weight-code" if i + 1 < args.len() => {
+                weight_code = match args[i + 1].as_str() {
+                    "ternary" => 0,
+                    "e8" => 1,
+                    "hopf" => 2,
+                    other => panic!("--weight-code takes ternary, e8 or hopf (got {other})"),
+                };
+                i += 2;
+            }
             _ => i += 1,
         }
     }
@@ -729,6 +739,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             log_every,
             diag_every,
             stop_at_step,
+            weight_code,
         };
         gate1::run_gate1(gcfg)
     } else {
