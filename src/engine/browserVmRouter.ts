@@ -1,11 +1,14 @@
-// Unified client-side VM router coordinating the two bundled browser Linux engines:
-//   1. 'linux-v86' : Real x86 Linux 6.18.7 (v86 WASM + Buildroot + VirtIO 9p /workspace)
-//   2. 'mvm-rv64'  : RV64IMAC MVM MicroVM (Rust-to-Wasm uor_r4_mvm_bg.wasm + C99 cc + CoW FS)
-// Falls back to the lightweight QuickJS-Wasm shell only in non-browser runtimes (e.g. Node unit tests).
+// Single-terminal client-side VM router backed by real x86 Linux 6.18.7 (v86 WASM snapshot boot)
+// with transparent 9p Host-RPC bridging for CPython 3.12 + pip (Pyodide WASM) and
+// C99 cc/gcc, make, git, jq, curl (RV64IMAC MVM WASM).
+// Shares /workspace bidirectionally via IndexedDB (`GLOBAL_BROWSER_FS`).
+// 100% client-side in your browser — zero Google Cloud backend, zero server shells, zero paid relays.
 
 import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './browserIndexedDbFs';
 import { GLOBAL_LINUX_V86_HOST } from './linuxV86Host';
 import { GLOBAL_MVM_HOST } from './mvmHost';
+import { GLOBAL_PYODIDE_HOST } from './pyodideHost';
+import { parsePythonCommand } from './unifiedShellRouting';
 import {
   GLOBAL_STITCH_BRIDGE,
   loadVmNetworkConfig,
@@ -14,7 +17,8 @@ import {
 } from './vmNetworking';
 import { GLOBAL_WASM_SHELL } from './wasmBrowserShell';
 
-export type BrowserVmEngineId = 'linux-v86' | 'mvm-rv64';
+export type BrowserVmEngineId = 'linux-v86' | 'unified' | 'mvm-rv64';
+export type BrowserVmExecTarget = BrowserVmEngineId | 'pyodide';
 
 export interface UnifiedVmExecResult {
   readonly ok: boolean;
@@ -22,15 +26,13 @@ export interface UnifiedVmExecResult {
   readonly stdout: string;
   readonly stderr: string;
   readonly cwd: string;
-  readonly engine: BrowserVmEngineId | 'wasm-fallback';
+  readonly engine: BrowserVmEngineId | 'pyodide' | 'wasm-fallback';
   readonly runtimeLabel: string;
   readonly updatedFiles: boolean;
 }
 
-const ENGINE_STORAGE_KEY = 'uor.vm.activeEngine.v1';
-
 class BrowserVmRouter {
-  private activeEngine: BrowserVmEngineId = this.loadInitialEngine();
+  private activeEngine: BrowserVmEngineId = 'linux-v86';
   private networkConfig: VmNetworkConfig = loadVmNetworkConfig();
   private listeners = new Set<() => void>();
 
@@ -53,31 +55,13 @@ class BrowserVmRouter {
     });
   }
 
-  private loadInitialEngine(): BrowserVmEngineId {
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const saved = localStorage.getItem(ENGINE_STORAGE_KEY);
-        if (saved === 'linux-v86' || saved === 'mvm-rv64') return saved;
-      }
-    } catch {
-      // ignore
-    }
-    return 'linux-v86';
-  }
-
   public getActiveEngine(): BrowserVmEngineId {
     return this.activeEngine;
   }
 
-  public setActiveEngine(engine: BrowserVmEngineId): void {
-    this.activeEngine = engine;
-    try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem(ENGINE_STORAGE_KEY, engine);
-      }
-    } catch {
-      // ignore
-    }
+  public setActiveEngine(_engine: BrowserVmEngineId): void {
+    // Single unified Linux 6.18.7 terminal
+    this.activeEngine = 'linux-v86';
     this.notify();
   }
 
@@ -118,13 +102,13 @@ class BrowserVmRouter {
   public async exec(
     command: string,
     options?: {
-      engine?: BrowserVmEngineId;
+      engine?: BrowserVmExecTarget;
       cwd?: string;
       timeoutMs?: number;
       echoToTerminal?: boolean;
     }
   ): Promise<UnifiedVmExecResult> {
-    const target = options?.engine ?? this.activeEngine;
+    const target = options?.engine ?? 'linux-v86';
     const isBrowser = typeof window !== 'undefined' && typeof document !== 'undefined';
 
     if (!isBrowser) {
@@ -139,6 +123,41 @@ class BrowserVmRouter {
         engine: 'wasm-fallback',
         runtimeLabel: res.engine,
         updatedFiles: true,
+      };
+    }
+
+    if (target === 'pyodide') {
+      const spec = parsePythonCommand(command) ?? {
+        kind: 'python-code' as const,
+        code: command,
+        args: [],
+      };
+      if (spec.kind === 'python-repl') {
+        return {
+          ok: false,
+          exitCode: 1,
+          stdout: '',
+          stderr:
+            'Interactive Python REPL requires an interactive terminal. Run `python3` in the Linux terminal or use `python3 -c "..."`.',
+          cwd: options?.cwd || '/workspace',
+          engine: 'pyodide',
+          runtimeLabel: 'Python 3.12 (Pyodide)',
+          updatedFiles: false,
+        };
+      }
+      const res = await GLOBAL_PYODIDE_HOST.execParsed(spec, {
+        cwd: options?.cwd,
+        networkConfig: this.networkConfig,
+      });
+      return {
+        ok: res.ok,
+        exitCode: res.exitCode,
+        stdout: res.stdout,
+        stderr: res.stderr,
+        cwd: res.cwd,
+        engine: 'pyodide',
+        runtimeLabel: 'Python 3.12 (Pyodide)',
+        updatedFiles: res.updatedFiles,
       };
     }
 
@@ -159,6 +178,8 @@ class BrowserVmRouter {
       };
     }
 
+    // Default ('linux-v86' or 'unified'): run inside the single fast Linux 6.18.7 VM,
+    // where python3, pip, pytest, cc/gcc, make, git, jq, curl, and full POSIX pipes all work natively.
     const res = await GLOBAL_LINUX_V86_HOST.execCommand(command, {
       cwd: options?.cwd,
       timeoutMs: options?.timeoutMs,
@@ -171,7 +192,7 @@ class BrowserVmRouter {
       stderr: res.stderr,
       cwd: res.cwd,
       engine: 'linux-v86',
-      runtimeLabel: 'Linux 6.18.7 (v86)',
+      runtimeLabel: 'Linux 6.18.7',
       updatedFiles: res.updatedFiles,
     };
   }

@@ -40,7 +40,11 @@ import {
 } from './engine/telemetry';
 import { SovereignUorR4Engine } from './engine/sovereignModel';
 import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './engine/browserIndexedDbFs';
-import { GLOBAL_VM_ROUTER, type BrowserVmEngineId } from './engine/browserVmRouter';
+import {
+  GLOBAL_VM_ROUTER,
+  type BrowserVmEngineId,
+  type BrowserVmExecTarget,
+} from './engine/browserVmRouter';
 import { validateUor4HeaderBytes } from './engine/uorBinaryExport';
 import {
   ConvertedModelStatus,
@@ -2334,13 +2338,17 @@ export default function App() {
         if (call.name === 'linux_exec') {
           const command = String(call.arguments.command ?? '').trim();
           const cwd = typeof call.arguments.cwd === 'string' ? call.arguments.cwd : '/workspace';
-          const rawEngine = typeof call.arguments.engine === 'string' ? call.arguments.engine.trim() : '';
-          const requestedEngine: BrowserVmEngineId | undefined =
-            rawEngine === 'mvm-rv64' || rawEngine === 'mvm'
-              ? 'mvm-rv64'
-              : rawEngine === 'linux-v86' || rawEngine === 'linux'
-                ? 'linux-v86'
-                : undefined;
+          const rawEngine = typeof call.arguments.engine === 'string' ? call.arguments.engine.trim().toLowerCase() : '';
+          const requestedEngine: BrowserVmExecTarget | undefined =
+            rawEngine === 'unified' || rawEngine === 'auto'
+              ? 'unified'
+              : rawEngine === 'pyodide' || rawEngine === 'python' || rawEngine === 'python3'
+                ? 'pyodide'
+                : rawEngine === 'mvm-rv64' || rawEngine === 'mvm'
+                  ? 'mvm-rv64'
+                  : rawEngine === 'linux-v86' || rawEngine === 'linux'
+                    ? 'linux-v86'
+                    : undefined;
           if (!command) {
             return {
               log: {

@@ -182,21 +182,21 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
   },
   {
     name: 'linux_exec',
-    label: 'Run Linux / MVM Command',
+    label: 'Run Linux 6.18.7 Command',
     category: 'shell',
     description:
-      'Execute a real client-side command inside the bundled browser Linux 6.18.7 (v86 + /workspace 9p + browser fetch NIC) or RV64IMAC MVM (uor_r4_mvm WebAssembly microVM with C99 cc, jq, POSIX shell, and client-side networking). Zero server shells.',
+      'Execute a real 100% client-side command inside the fast-boot x86 Linux 6.18.7 VM with /workspace synced via VirtIO 9p. Includes real POSIX shell/pipes, real CPython 3.12 + pip/pytest (python3, pip install, apt install python3), C99 cc/gcc, make, git, jq, curl, vi, dmesg, and ping. Zero server shells.',
     requiresReviewInSafeMode: true,
-    sampleArgs: { command: 'uname -a && ls -la /workspace' },
+    sampleArgs: { command: 'uname -sr && python3 --version && ls -la /workspace' },
     parameters: {
       type: 'object',
       properties: {
-        command: { type: 'string', description: 'Shell command to execute in browser Linux 6.18.7 or RV64IMAC MVM' },
-        cwd: { type: 'string', description: 'Optional working directory (default /workspace)' },
-        engine: {
+        command: {
           type: 'string',
-          description: 'Optional VM engine: "linux-v86" (real x86 Linux 6.18.7) or "mvm-rv64" (RV64IMAC MVM)',
+          description:
+            'Shell command to execute inside Linux 6.18.7 (supports pipes, redirections, python3, pip install, pytest, cc/gcc, make, git, jq, curl, and standard POSIX tools)',
         },
+        cwd: { type: 'string', description: 'Optional working directory (default /workspace)' },
       },
       required: ['command'],
     },
@@ -1939,7 +1939,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     activeFileNote,
     toolSpecs.length > 0 ? `Tools: ${toolSpecs.join(' | ')}.` : '',
     toolSpecs.length > 0
-      ? `You have live tool access—never say you lack tools. Use linux_exec for real Linux bash commands (grep, find, ls, cat, node, npm, python3, git, curl), workspace_list for file lists, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
+      ? `You have live tool access—never say you lack tools. Use linux_exec for real client-side shell commands: Python 3.12 & pip (python3, pip install <pkg>, pytest), C99 compiler & dev tools (cc, make, git, jq, curl, grep, find, ls, cat), and real Linux 6.18.7 kernel (linux <cmd>) all synced on /workspace. Use workspace_list for file lists, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
       : '',
   ]
     .filter((line) => line.length > 0)

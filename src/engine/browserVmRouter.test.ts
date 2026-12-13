@@ -20,9 +20,11 @@ test('bundled VM static assets exist locally in public/vm/ (zero external CDN or
     'public/vm/v86/seabios.bin',
     'public/vm/v86/vgabios.bin',
     'public/vm/images/buildroot-bzimage.bin',
+    'public/vm/images/linux-6.18.7-snapshot.bin.gz',
     'public/vm/pkg-mvm/uor_r4_mvm.js',
     'public/vm/pkg-mvm/uor_r4_mvm_bg.wasm',
     'public/vm/mvm-worker.mjs',
+    'public/vm/pyodide-worker.mjs',
   ];
   for (const rel of requiredAssets) {
     const abs = path.resolve(process.cwd(), rel);
@@ -30,6 +32,21 @@ test('bundled VM static assets exist locally in public/vm/ (zero external CDN or
     const stat = fs.statSync(abs);
     assert.ok(stat.size > 1000, `Bundled asset looks truncated (${stat.size}B): ${rel}`);
   }
+
+  // Guard against browser environments (e.g. iframe hosts / polyfills) that inject `window.process`
+  // without Node's `global.setImmediate`.
+  const libV86 = fs.readFileSync(path.resolve(process.cwd(), 'public/vm/v86/libv86.js'), 'utf8');
+  assert.equal(
+    libV86.includes('if("undefined"!==typeof process)G.prototype.yield='),
+    false,
+    'libv86.js must guard Node yield branch with process.versions.node and global.setImmediate'
+  );
+  assert.ok(
+    libV86.includes(
+      'if("undefined"!==typeof process&&process.versions&&process.versions.node&&"undefined"!==typeof global&&"function"===typeof global.setImmediate)G.prototype.yield='
+    ),
+    'Expected guarded Node yield check in libv86.js'
+  );
 });
 
 test('default networking uses v86 FetchNetworkAdapter with zero Google proxy or paid relay', () => {
@@ -97,6 +114,8 @@ test('9p path normalization, sentinel filtering, and MVM network command parser'
   assert.equal(normalize9pRelPath('\\docs\\readme.md'), 'docs/readme.md');
   assert.equal(isInternal9pSentinel('.uor_boot_in_1234'), true);
   assert.equal(isInternal9pSentinel('.uor_cmd_abcd.sh'), true);
+  assert.equal(isInternal9pSentinel('.uor_rpc_go_99aabb'), true);
+  assert.equal(isInternal9pSentinel('.uor_stdin_99aabb'), true);
   assert.equal(isInternal9pSentinel('src/App.tsx'), false);
   assert.equal(shellSingleQuote("/workspace/a'b"), "'/workspace/a'\\''b'");
   assert.equal(normalizeStitchChannel('  My Team #1!  '), 'my-team--1-');

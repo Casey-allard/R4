@@ -1,0 +1,441 @@
+// Pure command routing & classification for the Unified Client-Side Browser Linux Runtime.
+// Combines three 100% client-side engines sharing /workspace (IndexedDB):
+//   1. 'pyodide'   : Real CPython 3.12 WebAssembly + micropip (`python`, `python3`, `pip`, `pip3`, `pytest`)
+//   2. 'mvm-rv64'  : Instant (<100ms) RV64IMAC MVM MicroVM (`cc`, `make`, `git`, `jq`, `curl`, CoW POSIX)
+//   3. 'linux-v86' : Full x86 Linux 6.18.7 kernel + interactive PTY (`vi`, `dmesg`, `ip`, `ping`, `mount`, etc.)
+
+export type UnifiedRuntimeTarget = 'pyodide' | 'mvm-rv64' | 'linux-v86';
+
+export interface ParsedPythonCommand {
+  readonly kind: 'python-version' | 'python-code' | 'python-file' | 'python-module' | 'python-repl' | 'pip-install' | 'pip-list' | 'pip-uninstall' | 'pip-show' | 'install-python';
+  readonly code?: string;
+  readonly filePath?: string;
+  readonly moduleName?: string;
+  readonly args: readonly string[];
+  readonly packages?: readonly string[];
+}
+
+export interface RoutedCommandSegment {
+  readonly raw: string;
+  readonly effectiveCommand: string;
+  readonly target: UnifiedRuntimeTarget;
+  readonly explicitPrefix: boolean;
+  readonly pythonSpec?: ParsedPythonCommand;
+  readonly op: '&&' | ';' | null;
+}
+
+const LINUX_KERNEL_OR_TTY_CMDS = new Set([
+  'vi',
+  'vim',
+  'dmesg',
+  'mount',
+  'umount',
+  'mountpoint',
+  'ip',
+  'ifconfig',
+  'route',
+  'netstat',
+  'ping',
+  'vmstat',
+  'watch',
+  'sysctl',
+  'crond',
+  'syslogd',
+  'klogd',
+  'stty',
+  'setarch',
+  'linux32',
+  'linux64',
+  'dd',
+  'more',
+  'top',
+  'kill',
+  'pidof',
+  'sleep',
+  'usleep',
+  'setpriv',
+  'setserial',
+  'lsattr',
+  'chattr',
+  'mknod',
+  'cpio',
+  'su',
+]);
+
+const MVM_SPECIALTY_CMDS = new Set([
+  'cc',
+  'mvm-cc',
+  'gcc',
+  'clang',
+  'make',
+  'git',
+  'jq',
+  'pkg',
+  'curl',
+  'fetch',
+  'net-fetch',
+  'net-status',
+  'stitch-status',
+  'stitch-fetch',
+]);
+
+/**
+ * Splits a shell command line into tokens respecting single/double quotes and backslash escapes.
+ */
+export function tokenizeShellArgs(raw: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  let hasToken = false;
+
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote) {
+      if (ch === '\\' && quote === '"' && i + 1 < raw.length) {
+        const next = raw[i + 1];
+        if (next === '"' || next === '\\' || next === '$' || next === '`') {
+          cur += next;
+          i += 1;
+          continue;
+        }
+      }
+      if (ch === quote) {
+        quote = null;
+        continue;
+      }
+      cur += ch;
+      continue;
+    }
+    if (ch === '\\' && i + 1 < raw.length) {
+      cur += raw[++i];
+      hasToken = true;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      hasToken = true;
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        out.push(cur);
+        cur = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    cur += ch;
+    hasToken = true;
+  }
+  if (hasToken) out.push(cur);
+  return out;
+}
+
+/**
+ * Splits unquoted `&&` and `;` command lists while preserving quotes and pipes inside segments.
+ */
+export function splitShellSegments(
+  raw: string
+): Array<{ cmd: string; op: '&&' | ';' | null }> {
+  const parts: Array<{ cmd: string; op: '&&' | ';' | null }> = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  for (let i = 0; i < raw.length; i += 1) {
+    const ch = raw[i];
+    if (quote) {
+      cur += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < raw.length) {
+        cur += raw[++i];
+      } else if (ch === quote) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '\\' && i + 1 < raw.length) {
+      cur += ch + raw[++i];
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '&' && raw[i + 1] === '&') {
+      if (cur.trim()) parts.push({ cmd: cur.trim(), op: '&&' });
+      cur = '';
+      i += 1;
+      continue;
+    }
+    if (ch === ';') {
+      if (cur.trim()) parts.push({ cmd: cur.trim(), op: ';' });
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) parts.push({ cmd: cur.trim(), op: null });
+  return parts;
+}
+
+/**
+ * Parses Python / pip / "install python" commands for Pyodide WebAssembly execution.
+ * Returns null if the command is not a Python/pip command.
+ */
+export function parsePythonCommand(raw: string): ParsedPythonCommand | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Handle explicit package-manager requests to install Python (e.g. `apt install python3`, `apk add python3`, `install python`)
+  if (
+    /^(?:(?:sudo\s+)?(?:apt(?:-get)?|apk|yum|dnf|brew|pkg)\s+(?:install|add)\s+(?:-[a-zA-Z]+\s+)*(?:python3?|python3-pip|pip3?)|install[-\s]+python3?)(?:\s|$)/i.test(
+      trimmed
+    )
+  ) {
+    const tokens = tokenizeShellArgs(trimmed);
+    const extraPkgs = tokens.filter(
+      (t) =>
+        !/^(sudo|apt|apt-get|apk|yum|dnf|brew|pkg|install|add|install-python3?|python3?|python3-pip|pip3?|-y|--yes|-q|--quiet)$/i.test(
+          t
+        ) && !t.startsWith('-')
+    );
+    return {
+      kind: 'install-python',
+      args: [],
+      packages: extraPkgs,
+    };
+  }
+
+  const tokens = tokenizeShellArgs(trimmed);
+  if (tokens.length === 0) return null;
+
+  // Strip leading `env` or simple VAR=VAL assignments if present
+  let idx = 0;
+  while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) {
+    idx += 1;
+  }
+  const head = (tokens[idx] || '').toLowerCase();
+  const rest = tokens.slice(idx + 1);
+
+  if (head === 'pip' || head === 'pip3' || head === 'micropip') {
+    return parsePipSubcommand(rest);
+  }
+
+  if (head === 'pytest') {
+    return {
+      kind: 'python-module',
+      moduleName: 'pytest',
+      args: rest,
+    };
+  }
+
+  if (head === 'python' || head === 'python3' || head === 'py') {
+    if (rest.length === 0) {
+      return { kind: 'python-repl', args: [] };
+    }
+    const first = rest[0];
+    if (first === '-V' || first === '--version') {
+      return { kind: 'python-version', args: [] };
+    }
+    if (first === '-c') {
+      return {
+        kind: 'python-code',
+        code: rest[1] ?? '',
+        args: rest.slice(2),
+      };
+    }
+    if (first.startsWith('-c') && first.length > 2) {
+      return {
+        kind: 'python-code',
+        code: first.slice(2),
+        args: rest.slice(1),
+      };
+    }
+    if (first === '-m' && rest[1]) {
+      const mod = rest[1];
+      const modArgs = rest.slice(2);
+      if (mod === 'pip' || mod === 'micropip') {
+        return parsePipSubcommand(modArgs);
+      }
+      return {
+        kind: 'python-module',
+        moduleName: mod,
+        args: modArgs,
+      };
+    }
+    if (first === '-i' && rest.length === 1) {
+      return { kind: 'python-repl', args: [] };
+    }
+    // Skip common flags like -u, -B before script path
+    let scriptIdx = 0;
+    while (scriptIdx < rest.length && /^-[uBEOsS]+$/.test(rest[scriptIdx])) {
+      scriptIdx += 1;
+    }
+    if (scriptIdx >= rest.length) {
+      return { kind: 'python-repl', args: [] };
+    }
+    if (rest[scriptIdx] === '-c') {
+      return {
+        kind: 'python-code',
+        code: rest[scriptIdx + 1] ?? '',
+        args: rest.slice(scriptIdx + 2),
+      };
+    }
+    if (rest[scriptIdx] === '-m' && rest[scriptIdx + 1]) {
+      const mod = rest[scriptIdx + 1];
+      const modArgs = rest.slice(scriptIdx + 2);
+      if (mod === 'pip' || mod === 'micropip') {
+        return parsePipSubcommand(modArgs);
+      }
+      return {
+        kind: 'python-module',
+        moduleName: mod,
+        args: modArgs,
+      };
+    }
+    return {
+      kind: 'python-file',
+      filePath: rest[scriptIdx],
+      args: rest.slice(scriptIdx + 1),
+    };
+  }
+
+  return null;
+}
+
+function parsePipSubcommand(args: string[]): ParsedPythonCommand {
+  const sub = (args[0] || '').toLowerCase();
+  const rest = args.slice(1);
+  if (sub === 'install' || sub === 'add') {
+    const pkgs: string[] = [];
+    for (let i = 0; i < rest.length; i += 1) {
+      const tok = rest[i];
+      if (tok === '-r' || tok === '--requirement') {
+        // Skip -r <file> for now or pass through as flag
+        pkgs.push(tok);
+        if (rest[i + 1]) pkgs.push(rest[++i]);
+        continue;
+      }
+      if (tok.startsWith('-')) continue;
+      pkgs.push(tok);
+    }
+    return { kind: 'pip-install', args: rest, packages: pkgs };
+  }
+  if (sub === 'uninstall' || sub === 'remove') {
+    const pkgs = rest.filter((t) => !t.startsWith('-'));
+    return { kind: 'pip-uninstall', args: rest, packages: pkgs };
+  }
+  if (sub === 'show') {
+    const pkgs = rest.filter((t) => !t.startsWith('-'));
+    return { kind: 'pip-show', args: rest, packages: pkgs };
+  }
+  // list, freeze, or bare `pip`
+  return { kind: 'pip-list', args: rest };
+}
+
+/**
+ * Classifies a single shell command segment for Unified Best-of-Both-Worlds execution.
+ */
+export function classifyUnifiedSegment(
+  rawSegment: string,
+  options?: { linuxOnline?: boolean; defaultFallback?: 'mvm-rv64' | 'linux-v86' }
+): Omit<RoutedCommandSegment, 'op'> {
+  const trimmed = rawSegment.trim();
+  const defaultFallback = options?.defaultFallback ?? 'mvm-rv64';
+
+  // Explicit runtime escape prefixes: `linux <cmd>`, `v86 <cmd>`, `mvm <cmd>`
+  const linuxPrefix = trimmed.match(/^(?:linux|v86)\s+(.+)$/i);
+  if (linuxPrefix) {
+    return {
+      raw: trimmed,
+      effectiveCommand: linuxPrefix[1].trim(),
+      target: 'linux-v86',
+      explicitPrefix: true,
+    };
+  }
+
+  const mvmPrefix = trimmed.match(/^mvm\s+(.+)$/i);
+  if (mvmPrefix) {
+    return {
+      raw: trimmed,
+      effectiveCommand: mvmPrefix[1].trim(),
+      target: 'mvm-rv64',
+      explicitPrefix: true,
+    };
+  }
+
+  // Python 3.12 / pip / micropip / `apt install python3` -> Pyodide WASM
+  const pythonSpec = parsePythonCommand(trimmed);
+  if (pythonSpec) {
+    return {
+      raw: trimmed,
+      effectiveCommand: trimmed,
+      target: 'pyodide',
+      explicitPrefix: false,
+      pythonSpec,
+    };
+  }
+
+  // Extract first executable word (ignoring leading env assignments)
+  const tokens = tokenizeShellArgs(trimmed);
+  let idx = 0;
+  while (idx < tokens.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(tokens[idx])) {
+    idx += 1;
+  }
+  const head = (tokens[idx] || '').replace(/^.*\//, '').toLowerCase();
+
+  // MVM specialty tools (C compiler, make, git, jq, browser curl/fetch) -> always MVM!
+  if (MVM_SPECIALTY_CMDS.has(head)) {
+    // Normalize `gcc` / `clang` invocations to MVM's `cc`
+    const effective =
+      head === 'gcc' || head === 'clang'
+        ? trimmed.replace(/^(?:gcc|clang)\b/, 'cc')
+        : trimmed;
+    return {
+      raw: trimmed,
+      effectiveCommand: effective,
+      target: 'mvm-rv64',
+      explicitPrefix: false,
+    };
+  }
+
+  // Real Linux kernel / interactive TTY commands -> Linux 6.18.7 (v86)
+  if (LINUX_KERNEL_OR_TTY_CMDS.has(head)) {
+    return {
+      raw: trimmed,
+      effectiveCommand: trimmed,
+      target: 'linux-v86',
+      explicitPrefix: false,
+    };
+  }
+
+  // If Linux 6.18.7 is already online and user ran `uname`, prefer Linux kernel identity unless fallback is MVM
+  if (head === 'uname' && options?.linuxOnline) {
+    return {
+      raw: trimmed,
+      effectiveCommand: trimmed,
+      target: 'linux-v86',
+      explicitPrefix: false,
+    };
+  }
+
+  return {
+    raw: trimmed,
+    effectiveCommand: trimmed,
+    target: defaultFallback,
+    explicitPrefix: false,
+  };
+}
+
+/**
+ * Plans execution across one or more `&&` / `;` chained segments in Unified mode.
+ */
+export function planUnifiedCommand(
+  rawCommand: string,
+  options?: { linuxOnline?: boolean; defaultFallback?: 'mvm-rv64' | 'linux-v86' }
+): RoutedCommandSegment[] {
+  const segments = splitShellSegments(rawCommand);
+  return segments.map((seg) => ({
+    ...classifyUnifiedSegment(seg.cmd, options),
+    op: seg.op,
+  }));
+}

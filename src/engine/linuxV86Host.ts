@@ -1,8 +1,30 @@
-// Client-side host manager for the bundled real x86 Linux 6.18.7 VM (v86 WASM + Buildroot),
-// bidirectional /workspace host9p <-> IndexedDB BrowserFS sync, ttyS0 <-> xterm.js serial bridge,
-// and zero-backend browser networking (v86 FetchNetworkAdapter or Stitch P2P Ethernet).
+// Client-side host manager for the single unified real x86 Linux 6.18.7 VM (v86 WASM + Buildroot),
+// fast gzipped RAM snapshot restore (~1-2s boot), bidirectional /workspace host9p <-> IndexedDB sync,
+// transparent 9p Host-RPC Bridge (Python 3.12 + pip via Pyodide WASM; cc/gcc, make, git, jq, curl via RV64 MVM),
+// ttyS0 <-> xterm.js serial bridge, and zero-backend browser networking.
 
 import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './browserIndexedDbFs';
+import {
+  MVM_BRIDGED_TOOLS,
+  PYTHON_BRIDGED_TOOLS,
+  RPC_DONE_PREFIX,
+  RPC_ERR_PREFIX,
+  RPC_GO_PREFIX,
+  RPC_IN_PREFIX,
+  RPC_OUT_PREFIX,
+  RPC_RC_PREFIX,
+  RPC_REPL_EXIT_CODE,
+  RPC_REPL_MORE_CODE,
+  RPC_REQ_PREFIX,
+  buildGuestRpcBootstrapScript,
+  buildShellCommandFromArgv,
+  decodeNullSeparatedArgs,
+  extractRpcGoId,
+  resolvePythonRpcSpec,
+  shellQuoteArg,
+} from './linuxRpcBridge';
+import { GLOBAL_MVM_HOST } from './mvmHost';
+import { GLOBAL_PYODIDE_HOST } from './pyodideHost';
 import {
   GLOBAL_STITCH_BRIDGE,
   buildV86NetDeviceConfig,
@@ -18,6 +40,8 @@ export interface LinuxVmStatus {
   readonly networkMode: VmNetworkConfig['mode'];
   readonly error: string | null;
   readonly workspaceSyncedFiles: number;
+  readonly bootMode: 'snapshot' | 'cold' | null;
+  readonly bootTimeMs: number | null;
 }
 
 export interface LinuxVmExecResult {
@@ -40,7 +64,7 @@ interface V86Fs9pLike {
   Unlink(parentId: number, name: string): void;
   read_file(path: string): Promise<Uint8Array> | Uint8Array;
   read_dir(path: string): string[] | null;
-  GetInode(id: number): { size: number } | null;
+  GetInode(id: number): { size: number; mode?: number } | null;
 }
 
 interface V86InstanceLike {
@@ -61,11 +85,15 @@ type V86Constructor = new (options: Record<string, unknown>) => V86InstanceLike;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
-export const INTERNAL_9P_SENTINEL_RE = /^\.uor_(boot|cmd|out|err|rc|pwd)_/;
+export const INTERNAL_9P_SENTINEL_RE = /^\.uor_(boot|cmd|out|err|rc|pwd|rpc|stdin)_/;
+const SNAPSHOT_URL = '/vm/images/linux-6.18.7-snapshot.bin.gz';
 const BINARY_EXT_RE =
-  /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wasm|bin|lut|d11|holo|zip|gz|xz|tar|pdf)$/i;
+  /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wasm|bin|lut|d11|holo|zip|gz|xz|tar|pdf|rv64)$/i;
 const MAX_SYNC_FILE_BYTES = 512 * 1024;
 const MAX_SYNC_FILES = 256;
+
+const PYTHON_TOOL_SET = new Set<string>(PYTHON_BRIDGED_TOOLS);
+const MVM_TOOL_SET = new Set<string>(MVM_BRIDGED_TOOLS);
 
 export function normalize9pRelPath(raw: string): string {
   return String(raw || '')
@@ -84,13 +112,56 @@ export function shellSingleQuote(value: string): string {
   return `'${String(value).replace(/'/g, `'\\''`)}'`;
 }
 
+function resolveWorkspacePath(cwd: string, target: string): string {
+  const raw = String(target || '').trim();
+  if (!raw) return WORKSPACE_MOUNT;
+  const base = raw.startsWith('/') ? raw : `${cwd.replace(/\/+$/, '') || WORKSPACE_MOUNT}/${raw}`;
+  const parts: string[] = [];
+  for (const seg of base.split('/')) {
+    if (!seg || seg === '.') continue;
+    if (seg === '..') {
+      parts.pop();
+    } else {
+      parts.push(seg);
+    }
+  }
+  return `/${parts.join('/')}`;
+}
+
+function parseCompilerOutputArg(args: readonly string[], cwd: string): string | null {
+  for (let i = 0; i < args.length; i += 1) {
+    const tok = args[i];
+    if (tok === '-o' && args[i + 1]) {
+      return resolveWorkspacePath(cwd, args[i + 1]);
+    }
+    if (tok.startsWith('-o') && tok.length > 2) {
+      return resolveWorkspacePath(cwd, tok.slice(2));
+    }
+  }
+  // If compiling without -c / -E / -S and no -o, C compilers default to a.out
+  if (!args.some((a) => a === '-c' || a === '-E' || a === '-S' || a === '--version' || a === '-v')) {
+    return resolveWorkspacePath(cwd, 'a.out');
+  }
+  return null;
+}
+
+function isRv64ElfBinary(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength > 20 &&
+    bytes[0] === 0x7f &&
+    bytes[1] === 0x45 &&
+    bytes[2] === 0x4c &&
+    bytes[3] === 0x46 &&
+    bytes[18] === 0xf3
+  );
+}
+
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   if (typeof crypto !== 'undefined' && crypto.subtle) {
     const copy = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const digest = await crypto.subtle.digest('SHA-256', copy);
     return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
   }
-  // Fallback deterministic FNV-1a hex if crypto.subtle is absent in non-HTTPS contexts
   let h = 2166136261;
   for (let i = 0; i < bytes.length; i += 1) {
     h ^= bytes[i];
@@ -104,6 +175,7 @@ function toCrLf(text: string): string {
 }
 
 let libV86Promise: Promise<V86Constructor> | null = null;
+let cachedSnapshotBufferPromise: Promise<ArrayBuffer | null> | null = null;
 
 function loadBundledLibV86(): Promise<V86Constructor> {
   const g = globalThis as unknown as { V86?: V86Constructor; V86Starter?: V86Constructor };
@@ -136,6 +208,52 @@ function loadBundledLibV86(): Promise<V86Constructor> {
     document.head.appendChild(script);
   });
   return libV86Promise;
+}
+
+function loadBundledSnapshotBuffer(): Promise<ArrayBuffer | null> {
+  if (typeof fetch === 'undefined') {
+    return Promise.resolve(null);
+  }
+  if (cachedSnapshotBufferPromise) return cachedSnapshotBufferPromise;
+
+  cachedSnapshotBufferPromise = (async () => {
+    try {
+      const res = await fetch(SNAPSHOT_URL, { cache: 'force-cache' });
+      if (!res.ok) {
+        cachedSnapshotBufferPromise = null;
+        return null;
+      }
+      const rawBuf = await res.arrayBuffer();
+      const head = new Uint8Array(rawBuf, 0, Math.min(2, rawBuf.byteLength));
+      const isGzip = head.length === 2 && head[0] === 0x1f && head[1] === 0x8b;
+
+      let buf: ArrayBuffer;
+      if (isGzip) {
+        if (typeof DecompressionStream === 'undefined') {
+          cachedSnapshotBufferPromise = null;
+          return null;
+        }
+        const decompressedStream = new Blob([rawBuf])
+          .stream()
+          .pipeThrough(new DecompressionStream('gzip'));
+        buf = await new Response(decompressedStream).arrayBuffer();
+      } else {
+        // Server sent Content-Encoding: gzip and the browser already decompressed it natively
+        buf = rawBuf;
+      }
+
+      if (buf.byteLength < 10 * 1024 * 1024) {
+        cachedSnapshotBufferPromise = null;
+        return null;
+      }
+      return buf;
+    } catch {
+      cachedSnapshotBufferPromise = null;
+      return null;
+    }
+  })();
+
+  return cachedSnapshotBufferPromise;
 }
 
 function createHiddenScreenContainer(): HTMLDivElement | null {
@@ -203,6 +321,15 @@ async function write9pFile(fs9p: V86Fs9pLike, relPath: string, bytes: Uint8Array
     delete9pEntry(fs9p, clean);
   }
   await fs9p.CreateBinaryFile(fileName, parentId, bytes);
+
+  // Grant +x on shebang scripts (e.g. compiled RV64 ELF wrappers or user shell scripts)
+  if (bytes.byteLength >= 2 && bytes[0] === 0x23 && bytes[1] === 0x21) {
+    const newId = fs9p.Search(parentId, fileName);
+    const inode = newId !== -1 ? fs9p.GetInode(newId) : null;
+    if (inode && typeof inode.mode === 'number') {
+      inode.mode = (inode.mode & ~0o777) | 0o755;
+    }
+  }
 }
 
 async function read9pFileBytes(fs9p: V86Fs9pLike, relPath: string): Promise<Uint8Array | null> {
@@ -258,15 +385,21 @@ export class LinuxV86Host {
   private screenContainer: HTMLDivElement | null = null;
   private state: LinuxVmState = 'idle';
   private error: string | null = null;
+  private bootMode: 'snapshot' | 'cold' | null = null;
+  private bootTimeMs: number | null = null;
   private networkConfig: VmNetworkConfig = loadVmNetworkConfig();
   private bootLogTail = '';
   private scrollback = '';
   private serialPartial: number[] = [];
+  private suppressSerialOutput = false;
   private lastSyncedHashes = new Map<string, string>();
   private syncTail: Promise<unknown> = Promise.resolve();
   private commandTail: Promise<unknown> = Promise.resolve();
   private writeSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private rpcScanTimer: ReturnType<typeof setInterval> | null = null;
   private suppressVmWriteSyncUntil = 0;
+  private inFlightRpcIds = new Set<string>();
+  private preloaded = false;
 
   private outputListeners = new Set<(chunk: string) => void>();
   private statusListeners = new Set<(status: LinuxVmStatus) => void>();
@@ -279,6 +412,8 @@ export class LinuxV86Host {
       networkMode: this.networkConfig.mode,
       error: this.error,
       workspaceSyncedFiles: this.lastSyncedHashes.size,
+      bootMode: this.bootMode,
+      bootTimeMs: this.bootTimeMs,
     };
   }
 
@@ -288,6 +423,17 @@ export class LinuxV86Host {
 
   public getNetworkConfig(): VmNetworkConfig {
     return this.networkConfig;
+  }
+
+  /**
+   * Quietly pre-fetches & gunzips the Linux 6.18.7 snapshot + libv86.js into memory
+   * so clicking Terminal restores Linux in ~1 second.
+   */
+  public preloadSnapshot(): void {
+    if (this.preloaded || typeof window === 'undefined' || typeof document === 'undefined') return;
+    this.preloaded = true;
+    void loadBundledLibV86().catch(() => {});
+    void loadBundledSnapshotBuffer().catch(() => {});
   }
 
   public subscribeOutput(listener: (chunk: string) => void): () => void {
@@ -437,149 +583,438 @@ export class LinuxV86Host {
     return work;
   }
 
-  public async ensureBooted(): Promise<V86InstanceLike> {
-    if (this.vm && this.state === 'online') return this.vm;
-    if (this.bootPromise) return this.bootPromise;
+  // ---------------------------------------------------------------------------
+  // 9p Host-RPC Bridge: runs Python 3.12 (Pyodide) & MVM tools natively inside
+  // the real Linux 6.18.7 guest whenever `/usr/bin/_uor_rpc` writes `.uor_rpc_go_<id>`.
+  // ---------------------------------------------------------------------------
 
-    this.networkConfig = loadVmNetworkConfig();
-    this.state = 'booting';
-    this.error = null;
-    this.bootLogTail = '';
-    this.serialPartial = [];
-    this.emitStatus();
-
-    const netModeLabel =
-      this.networkConfig.mode === 'browser-fetch'
-        ? 'Browser Fetch NIC (zero-cost, no GCP proxy)'
-        : this.networkConfig.mode === 'stitch-p2p'
-          ? `Stitch P2P Ethernet (${this.networkConfig.stitchChannel})`
-          : this.networkConfig.mode === 'custom-relay'
-            ? `Custom Relay (${this.networkConfig.customRelayUrl || 'Browser Fetch fallback'})`
-            : 'Offline (Air-Gapped)';
-
-    this.emitChunk(
-      `\x1b[38;5;244m[v86] Booting bundled Linux 6.18.7 (/vm/images/buildroot-bzimage.bin) · ${netModeLabel}...\x1b[0m\r\n`
-    );
-
-    this.bootPromise = (async () => {
-      const V86Ctor = await loadBundledLibV86();
-      if (!this.screenContainer) {
-        this.screenContainer = createHiddenScreenContainer();
+  private scanPendingRpcs(): void {
+    if (!this.vm || this.state !== 'online') return;
+    let names: string[] = [];
+    try {
+      names = this.vm.fs9p.read_dir('/') || [];
+    } catch {
+      return;
+    }
+    for (const name of names) {
+      const id = extractRpcGoId(name);
+      if (id && !this.inFlightRpcIds.has(id)) {
+        this.inFlightRpcIds.add(id);
+        void this.handleGuestRpc(id).finally(() => {
+          this.inFlightRpcIds.delete(id);
+        });
       }
+    }
+  }
 
-      const netDevice = buildV86NetDeviceConfig(this.networkConfig);
-      if (this.networkConfig.mode === 'stitch-p2p') {
-        GLOBAL_STITCH_BRIDGE.connect(this.networkConfig.stitchChannel);
+  private async handleGuestRpc(id: string): Promise<void> {
+    const vm = this.vm;
+    if (!vm) return;
+
+    const goFile = `${RPC_GO_PREFIX}${id}`;
+    const reqFile = `${RPC_REQ_PREFIX}${id}`;
+    const inFile = `${RPC_IN_PREFIX}${id}`;
+    const outFile = `${RPC_OUT_PREFIX}${id}`;
+    const errFile = `${RPC_ERR_PREFIX}${id}`;
+    const rcFile = `${RPC_RC_PREFIX}${id}`;
+    const doneFile = `${RPC_DONE_PREFIX}${id}`;
+
+    let stdout = '';
+    let stderr = '';
+    let exitCode = 0;
+
+    try {
+      delete9pEntry(vm.fs9p, goFile);
+      const reqBytes = await read9pFileBytes(vm.fs9p, reqFile);
+      const inBytes = await read9pFileBytes(vm.fs9p, inFile);
+      const req = reqBytes ? decodeNullSeparatedArgs(reqBytes) : null;
+      const stdinText = inBytes ? dec.decode(inBytes) : '';
+
+      if (!req) {
+        stderr = 'uor-rpc: malformed request\n';
+        exitCode = 1;
+      } else if (req.tool === '_py_repl_init') {
+        const unsubProgress = GLOBAL_PYODIDE_HOST.subscribeProgress((msg) => {
+          this.emitChunk(`\x1b[38;5;244m[pyodide] ${msg}\x1b[0m\r\n`);
+        });
+        try {
+          await GLOBAL_PYODIDE_HOST.ensureReady();
+          await GLOBAL_PYODIDE_HOST.resetRepl();
+          const st = GLOBAL_PYODIDE_HOST.getStatus();
+          stdout = `Python ${st.version || '3.12'} (Pyodide WebAssembly · /workspace synced)\nType exit() or press Ctrl-D to return to Linux.\n`;
+          exitCode = 0;
+        } finally {
+          unsubProgress();
+        }
+      } else if (req.tool === '_py_repl_line') {
+        await this.syncVmToWorkspace();
+        const res = await GLOBAL_PYODIDE_HOST.execReplLine(req.args[0] ?? '', req.cwd);
+        stdout = res.stdout;
+        stderr = res.stderr;
+        exitCode = res.exited ? RPC_REPL_EXIT_CODE : res.needsMore ? RPC_REPL_MORE_CODE : 0;
+        if (res.updatedFiles) {
+          await this.syncWorkspaceToVm();
+          this.emitWorkspaceChanged();
+        }
+      } else if (req.tool === '_py_repl_reset') {
+        await GLOBAL_PYODIDE_HOST.resetRepl();
+        exitCode = 0;
+      } else if (PYTHON_TOOL_SET.has(req.tool.toLowerCase())) {
+        await this.syncVmToWorkspace();
+        const spec = resolvePythonRpcSpec(req.tool, req.args, stdinText);
+        if (!spec) {
+          stderr = `${req.tool}: unsupported invocation. Try python3, pip install <pkg>, or apt install python3.\n`;
+          exitCode = 1;
+        } else if (spec.kind === 'python-repl') {
+          stderr =
+            'Interactive Python REPL requires an interactive TTY. Run bare `python3` in the terminal or pass `-c "..."` / a script path.\n';
+          exitCode = 1;
+        } else {
+          const unsubProgress = GLOBAL_PYODIDE_HOST.subscribeProgress((msg) => {
+            if (GLOBAL_PYODIDE_HOST.getStatus().state === 'loading') {
+              this.emitChunk(`\x1b[38;5;244m[pyodide] ${msg}\x1b[0m\r\n`);
+            }
+          });
+          try {
+            const res = await GLOBAL_PYODIDE_HOST.execParsed(spec, {
+              cwd: req.cwd,
+              networkConfig: this.networkConfig,
+            });
+            stdout = res.stdout;
+            stderr = res.stderr;
+            exitCode = res.exitCode;
+            if (res.updatedFiles) {
+              await this.syncWorkspaceToVm();
+              this.emitWorkspaceChanged();
+            }
+          } finally {
+            unsubProgress();
+          }
+        }
+      } else if (MVM_TOOL_SET.has(req.tool.toLowerCase())) {
+        await this.syncVmToWorkspace();
+        const lowerTool = req.tool.toLowerCase();
+        const baseCmd =
+          lowerTool === 'mvm-run'
+            ? req.args.map(shellQuoteArg).join(' ')
+            : buildShellCommandFromArgv(lowerTool, req.args);
+
+        let fullCmd = baseCmd;
+        const stdinTmpAbs = `${WORKSPACE_MOUNT}/.uor_stdin_${id}`;
+        let wroteStdinTmp = false;
+        if (stdinText.length > 0 && baseCmd) {
+          GLOBAL_BROWSER_FS.writeTextFile(stdinTmpAbs, stdinText, '/');
+          wroteStdinTmp = true;
+          fullCmd = `cat ${shellQuoteArg(stdinTmpAbs)} | ${baseCmd}`;
+        }
+
+        try {
+          const res = await GLOBAL_MVM_HOST.execCommand(fullCmd, {
+            cwd: req.cwd,
+            networkConfig: this.networkConfig,
+          });
+          stdout = res.stdout;
+          stderr = res.stderr;
+          exitCode = res.exitCode;
+
+          // If C99 cc/gcc/clang compiled an RV64 ELF64 binary, wrap it transparently so
+          // `./myprog` inside x86 Linux 6.18.7 automatically runs it in the RV64IMAC MVM!
+          if (exitCode === 0 && (lowerTool === 'cc' || lowerTool === 'gcc' || lowerTool === 'clang')) {
+            const outAbs = parseCompilerOutputArg(req.args, req.cwd);
+            if (outAbs && outAbs.startsWith(`${WORKSPACE_MOUNT}/`)) {
+              try {
+                const compiledBytes = GLOBAL_BROWSER_FS.readBinaryFile(outAbs, '/');
+                if (isRv64ElfBinary(compiledBytes)) {
+                  const rv64Path = `${outAbs}.rv64`;
+                  GLOBAL_BROWSER_FS.writeBinaryFile(rv64Path, compiledBytes, '/');
+                  const wrapperScript = `#!/bin/sh\nexec /usr/bin/_uor_rpc mvm-run ${shellQuoteArg(rv64Path)} "$@"\n`;
+                  GLOBAL_BROWSER_FS.writeTextFile(outAbs, wrapperScript, '/');
+                }
+              } catch {
+                // Output file wasn't a workspace binary; ignore
+              }
+            }
+          }
+
+          if (wroteStdinTmp) {
+            try {
+              GLOBAL_BROWSER_FS.remove(stdinTmpAbs, { force: true, cwd: '/' });
+            } catch {
+              // ignore
+            }
+          }
+
+          if (res.updatedFiles || lowerTool === 'cc' || lowerTool === 'gcc' || lowerTool === 'clang') {
+            await this.syncWorkspaceToVm();
+            this.emitWorkspaceChanged();
+          }
+        } catch (err) {
+          if (wroteStdinTmp) {
+            try {
+              GLOBAL_BROWSER_FS.remove(stdinTmpAbs, { force: true, cwd: '/' });
+            } catch {
+              // ignore
+            }
+          }
+          throw err;
+        }
+      } else {
+        stderr = `uor-rpc: unknown bridged tool: ${req.tool}\n`;
+        exitCode = 127;
       }
+    } catch (err) {
+      stderr = `${err instanceof Error ? err.message : String(err)}\n`;
+      exitCode = 1;
+    }
 
-      const options: Record<string, unknown> = {
-        wasm_path: '/vm/v86/v86.wasm',
-        memory_size: 64 * 1024 * 1024,
-        vga_memory_size: 2 * 1024 * 1024,
-        screen_container: this.screenContainer || undefined,
-        bios: { url: '/vm/v86/seabios.bin' },
-        vga_bios: { url: '/vm/v86/vgabios.bin' },
-        bzimage: { url: '/vm/images/buildroot-bzimage.bin' },
-        cmdline: 'console=tty0 console=ttyS0,115200 rdinit=/init nomodeset',
-        filesystem: {},
-        autostart: false,
-      };
-      if (netDevice) {
-        options.net_device = netDevice;
+    if (this.vm === vm) {
+      this.suppressVmWriteSyncUntil = Date.now() + 800;
+      try {
+        await write9pFile(vm.fs9p, outFile, enc.encode(stdout));
+        await write9pFile(vm.fs9p, errFile, enc.encode(stderr));
+        await write9pFile(vm.fs9p, rcFile, enc.encode(String(exitCode)));
+        await write9pFile(vm.fs9p, doneFile, enc.encode('1'));
+      } catch {
+        // VM may have been destroyed mid-RPC
       }
+    }
+  }
 
-      const instance = new V86Ctor(options);
-      this.vm = instance;
+  private async bootVmInstance(useSnapshot: boolean): Promise<{
+    instance: V86InstanceLike;
+    bootMode: 'snapshot' | 'cold';
+  }> {
+    const [V86Ctor, snapshotBuf] = await Promise.all([
+      loadBundledLibV86(),
+      useSnapshot ? loadBundledSnapshotBuffer() : Promise.resolve(null),
+    ]);
 
-      const utf8Decoder = new TextDecoder('utf-8', { fatal: false });
-      instance.add_listener('serial0-output-byte', (rawByte) => {
-        const byte = Number(rawByte) & 0xff;
-        this.serialPartial.push(byte);
-        if (byte < 0x80 || this.serialPartial.length >= 4) {
-          const text = utf8Decoder.decode(new Uint8Array(this.serialPartial), { stream: true });
-          this.serialPartial = [];
-          if (text) {
-            this.bootLogTail = (this.bootLogTail + text).slice(-8192);
+    if (!this.screenContainer) {
+      this.screenContainer = createHiddenScreenContainer();
+    }
+
+    const netDevice = buildV86NetDeviceConfig(this.networkConfig);
+    if (this.networkConfig.mode === 'stitch-p2p') {
+      GLOBAL_STITCH_BRIDGE.connect(this.networkConfig.stitchChannel);
+    }
+
+    const canRestoreSnapshot = Boolean(useSnapshot && snapshotBuf && netDevice);
+    const bootMode: 'snapshot' | 'cold' = canRestoreSnapshot ? 'snapshot' : 'cold';
+
+    const options: Record<string, unknown> = {
+      wasm_path: '/vm/v86/v86.wasm',
+      memory_size: 64 * 1024 * 1024,
+      vga_memory_size: 2 * 1024 * 1024,
+      screen_container: this.screenContainer || undefined,
+      bios: { url: '/vm/v86/seabios.bin' },
+      vga_bios: { url: '/vm/v86/vgabios.bin' },
+      filesystem: {},
+      autostart: false,
+    };
+
+    if (canRestoreSnapshot && snapshotBuf) {
+      options.initial_state = { buffer: snapshotBuf.slice(0) };
+    } else {
+      options.bzimage = { url: '/vm/images/buildroot-bzimage.bin' };
+      options.cmdline = 'console=tty0 console=ttyS0,115200 rdinit=/init nomodeset';
+    }
+    if (netDevice) {
+      options.net_device = netDevice;
+    }
+
+    this.suppressSerialOutput = canRestoreSnapshot;
+    const instance = new V86Ctor(options);
+    this.vm = instance;
+
+    const utf8Decoder = new TextDecoder('utf-8', { fatal: false });
+    instance.add_listener('serial0-output-byte', (rawByte) => {
+      const byte = Number(rawByte) & 0xff;
+      this.serialPartial.push(byte);
+      if (byte < 0x80 || this.serialPartial.length >= 4) {
+        const text = utf8Decoder.decode(new Uint8Array(this.serialPartial), { stream: true });
+        this.serialPartial = [];
+        if (text) {
+          this.bootLogTail = (this.bootLogTail + text).slice(-8192);
+          if (!this.suppressSerialOutput) {
             this.emitChunk(text);
           }
         }
-      });
-
-      instance.bus?.register?.('9p-write-end', () => {
-        this.scheduleVmToWorkspaceSync();
-      });
-
-      if (this.networkConfig.mode === 'stitch-p2p') {
-        instance.add_listener('net0-send', (frameBytes) => {
-          if (frameBytes instanceof Uint8Array) {
-            GLOBAL_STITCH_BRIDGE.broadcastEthFrame(frameBytes);
-          }
-        });
-        GLOBAL_STITCH_BRIDGE.setEthFrameHandler((frame) => {
-          if (this.vm && this.state === 'online') {
-            this.vm.bus?.send?.('net0-receive', frame);
-          }
-        });
       }
+    });
 
-      await new Promise<void>((resolve, reject) => {
-        let settled = false;
-        let pollTimer: ReturnType<typeof setInterval> | null = null;
-        let deadlineTimer: ReturnType<typeof setTimeout> | null = null;
-        let started = false;
-        let probeSent = false;
-        let tty0RedirectSent = false;
-        let vgaReadySince = 0;
+    instance.bus?.register?.('9p-write-end', () => {
+      this.scanPendingRpcs();
+      this.scheduleVmToWorkspaceSync();
+    });
 
-        const nonce =
-          typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-            ? crypto.randomUUID().replaceAll('-', '')
-            : `${Date.now()}${Math.random().toString(36).slice(2)}`;
-        const inName = `.uor_boot_in_${nonce}`;
-        const outName = `.uor_boot_ok_${nonce}`;
+    if (this.networkConfig.mode === 'stitch-p2p') {
+      instance.add_listener('net0-send', (frameBytes) => {
+        if (frameBytes instanceof Uint8Array) {
+          GLOBAL_STITCH_BRIDGE.broadcastEthFrame(frameBytes);
+        }
+      });
+      GLOBAL_STITCH_BRIDGE.setEthFrameHandler((frame) => {
+        if (this.vm && this.state === 'online') {
+          this.vm.bus?.send?.('net0-receive', frame);
+        }
+      });
+    }
 
-        const cleanup = () => {
-          if (pollTimer) clearInterval(pollTimer);
-          if (deadlineTimer) clearTimeout(deadlineTimer);
+    const nonce =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replaceAll('-', '')
+        : `${Date.now()}${Math.random().toString(36).slice(2)}`;
+    const inName = `.uor_boot_in_${nonce}`;
+    const outName = `.uor_boot_ok_${nonce}`;
+    const rpcInitName = `.uor_boot_rpc_${nonce}.sh`;
+
+    const netUpCmd =
+      this.networkConfig.mode !== 'offline'
+        ? `{ ip link set eth0 up 2>/dev/null || ifconfig eth0 up 2>/dev/null || true; }; ` +
+          `{ ip addr replace 192.168.86.100/24 dev eth0 2>/dev/null || ifconfig eth0 192.168.86.100 netmask 255.255.255.0 up 2>/dev/null || true; }; ` +
+          `{ ip route replace default via 192.168.86.1 dev eth0 2>/dev/null || route add default gw 192.168.86.1 eth0 2>/dev/null || true; }; ` +
+          `printf 'nameserver 192.168.86.1\\n' > /etc/resolv.conf 2>/dev/null || true; `
+        : '';
+
+    const rpcInstallClause = canRestoreSnapshot
+      ? ''
+      : `{ [ -x /usr/bin/_uor_rpc ] || /bin/sh /mnt/${rpcInitName}; } && `;
+
+    const setupCmd = canRestoreSnapshot
+      ? `mount -t 9p -o trans=virtio host9p /mnt 2>/dev/null; ln -sfn /mnt /workspace && cd /workspace && cp /mnt/${inName} /mnt/${outName}\n`
+      : `mkdir -p /mnt; ` +
+        `{ grep -q ' /mnt 9p ' /proc/mounts || mount -t 9p -o trans=virtio host9p /mnt; } && ` +
+        `{ [ -L /workspace ] || grep -q ' /workspace ' /proc/mounts || { mkdir -p /workspace && mount --bind /mnt /workspace 2>/dev/null; } || { rmdir /workspace 2>/dev/null; ln -sfn /mnt /workspace; }; } && ` +
+        rpcInstallClause +
+        netUpCmd +
+        `export PS1='\\w # '; cd /workspace && cp /mnt/${inName} /mnt/${outName}\n`;
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let pollTimer: ReturnType<typeof setInterval> | null = null;
+      let downloadTimer: ReturnType<typeof setTimeout> | null = null;
+      let bootTimer: ReturnType<typeof setTimeout> | null = null;
+      let started = false;
+      let inFileWritten = false;
+      let lastProbeSentAt = 0;
+      let probeAttempts = 0;
+      let tty0RedirectSent = false;
+      let vgaReadySince = 0;
+
+      const cleanup = () => {
+        if (pollTimer) clearInterval(pollTimer);
+        if (downloadTimer) clearTimeout(downloadTimer);
+        if (bootTimer) clearTimeout(bootTimer);
+      };
+
+      const fail = (message: string) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error(message));
+      };
+
+      instance.add_listener('download-error', (rawEv) => {
+        const ev = (rawEv && typeof rawEv === 'object' ? rawEv : {}) as {
+          file_name?: string;
+          request?: { status?: number; statusText?: string };
         };
+        const filePart = ev.file_name ? ` (${ev.file_name}` : '';
+        const statusPart =
+          ev.request && typeof ev.request.status === 'number' && ev.request.status > 0
+            ? ` HTTP ${ev.request.status}`
+            : '';
+        const detail = filePart ? `${filePart}${statusPart})` : '';
+        fail(`v86 failed to load bundled Linux kernel or BIOS assets from /vm/${detail}`);
+      });
 
-        const fail = (message: string) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          this.state = 'error';
-          this.error = message;
-          this.emitStatus();
-          reject(new Error(message));
-        };
+      downloadTimer = setTimeout(() => {
+        if (!started && !settled) {
+          fail('Timed out downloading bundled v86 WASM / Linux 6.18.7 assets from /vm/');
+        }
+      }, canRestoreSnapshot ? 20000 : 90000);
 
-        instance.add_listener('download-error', () => {
-          fail('v86 failed to load bundled Linux kernel or BIOS assets from /vm/');
-        });
+      instance.add_listener('emulator-loaded', () => {
+        if (started || settled) return;
+        started = true;
+        if (downloadTimer) {
+          clearTimeout(downloadTimer);
+          downloadTimer = null;
+        }
+        bootTimer = setTimeout(() => {
+          const vgaTail = readScreenText(this.screenContainer).trim().slice(-180);
+          const serialTail = this.bootLogTail.trim().slice(-180);
+          fail(
+            `Linux 6.18.7 ${bootMode} boot timed out (serial: ${serialTail || 'none'} | vga: ${vgaTail || 'none'})`
+          );
+        }, canRestoreSnapshot ? 14000 : 120000);
 
-        instance.add_listener('emulator-loaded', () => {
-          if (started || settled) return;
-          started = true;
+        void (async () => {
           try {
+            if (!inFileWritten) {
+              await write9pFile(instance.fs9p, inName, enc.encode(nonce));
+              if (!canRestoreSnapshot) {
+                await write9pFile(instance.fs9p, rpcInitName, enc.encode(buildGuestRpcBootstrapScript()));
+              }
+              inFileWritten = true;
+            }
             instance.run();
+            if (canRestoreSnapshot) {
+              // Snapshot already sits at the live Linux 6.18.7 shell prompt — mount 9p immediately!
+              setTimeout(() => {
+                if (settled) return;
+                lastProbeSentAt = Date.now();
+                probeAttempts += 1;
+                instance.serial0_send(`\n${setupCmd}`);
+              }, 20);
+            }
           } catch (err) {
             fail(err instanceof Error ? err.message : String(err));
           }
-        });
+        })();
+      });
 
-        deadlineTimer = setTimeout(() => {
-          fail(`Linux 6.18.7 boot timed out after 55000ms (tail: ${this.bootLogTail.slice(-220)})`);
-        }, 55000);
+      const hasShellPrompt = (rawText: string): boolean => {
+        const lines = rawText
+          .split(/\r?\n/)
+          .map((l) => l.trim())
+          .filter(Boolean);
+        const last = lines[lines.length - 1] || '';
+        return (
+          /^(\/[^\s]*)?\s*#$/.test(last) ||
+          /~%\s*$/.test(last) ||
+          /login:\s*$/.test(last) ||
+          /Please press Enter/.test(last) ||
+          /Starting crond:\s*OK/.test(rawText)
+        );
+      };
 
-        pollTimer = setInterval(async () => {
-          if (settled || !started) return;
-          try {
-            const serialReady = /(?:~%|\/ #|#\s*$|login:|Please press Enter)/m.test(this.bootLogTail);
+      const pollIntervalMs = canRestoreSnapshot ? 40 : 250;
+      const retryIntervalMs = canRestoreSnapshot ? 4500 : 4000;
+
+      pollTimer = setInterval(async () => {
+        if (settled || !started) return;
+        try {
+          if (canRestoreSnapshot) {
+            const now = Date.now();
+            if (probeAttempts > 0 && probeAttempts < 5 && now - lastProbeSentAt >= retryIntervalMs) {
+              lastProbeSentAt = now;
+              probeAttempts += 1;
+              instance.serial0_send(`\n${setupCmd}`);
+            }
+          } else {
+            const serialReady = hasShellPrompt(this.bootLogTail);
             const vgaText = readScreenText(this.screenContainer);
-            const vgaReady = /(?:~%|\/ #|#\s*$|Please press Enter)/.test(vgaText);
+            const vgaReady = hasShellPrompt(vgaText);
             if (vgaReady && !vgaReadySince) vgaReadySince = Date.now();
 
-            if (!tty0RedirectSent && !serialReady && !probeSent && vgaReady && Date.now() - vgaReadySince > 1200) {
+            if (
+              !tty0RedirectSent &&
+              !serialReady &&
+              probeAttempts === 0 &&
+              vgaReady &&
+              Date.now() - vgaReadySince > 1500
+            ) {
               tty0RedirectSent = true;
               if (typeof instance.keyboard_send_text === 'function') {
                 if (/Please press Enter/.test(vgaText)) {
@@ -592,54 +1027,136 @@ export class LinuxV86Host {
               }
             }
 
-            if (!probeSent && (serialReady || tty0RedirectSent)) {
+            const now = Date.now();
+            if ((serialReady || tty0RedirectSent) && probeAttempts < 8 && now - lastProbeSentAt >= retryIntervalMs) {
               if (/Please press Enter/.test(this.bootLogTail)) {
                 instance.serial0_send('\n');
               }
-              probeSent = true;
-              await write9pFile(instance.fs9p, inName, enc.encode(nonce));
-              const netUpCmd =
-                this.networkConfig.mode !== 'offline'
-                  ? `{ ip link set eth0 up 2>/dev/null || ifconfig eth0 up 2>/dev/null || true; }; ` +
-                    `{ ip addr replace 192.168.86.100/24 dev eth0 2>/dev/null || ifconfig eth0 192.168.86.100 netmask 255.255.255.0 up 2>/dev/null || true; }; ` +
-                    `{ ip route replace default via 192.168.86.1 dev eth0 2>/dev/null || route add default gw 192.168.86.1 eth0 2>/dev/null || true; }; ` +
-                    `printf 'nameserver 192.168.86.1\\n' > /etc/resolv.conf 2>/dev/null || true; `
-                  : '';
-              const setupCmd =
-                `mkdir -p /mnt; ` +
-                `{ grep -q ' /mnt 9p ' /proc/mounts || mount -t 9p -o trans=virtio host9p /mnt; } && ` +
-                `{ [ -L /workspace ] || grep -q ' /workspace ' /proc/mounts || { mkdir -p /workspace && mount --bind /mnt /workspace 2>/dev/null; } || { rmdir /workspace 2>/dev/null; ln -sfn /mnt /workspace; }; } && ` +
-                netUpCmd +
-                `cd /workspace && cp /mnt/${inName} /mnt/${outName}\n`;
+              if (!inFileWritten) {
+                await write9pFile(instance.fs9p, inName, enc.encode(nonce));
+                await write9pFile(instance.fs9p, rpcInitName, enc.encode(buildGuestRpcBootstrapScript()));
+                inFileWritten = true;
+              }
+              lastProbeSentAt = now;
+              probeAttempts += 1;
               instance.serial0_send(setupCmd);
             }
+          }
 
-            if (probeSent) {
-              const outBytes = await read9pFileBytes(instance.fs9p, outName);
-              if (outBytes && dec.decode(outBytes).trim() === nonce) {
-                delete9pEntry(instance.fs9p, inName);
-                delete9pEntry(instance.fs9p, outName);
-                settled = true;
-                cleanup();
+          if (probeAttempts > 0) {
+            const outBytes = await read9pFileBytes(instance.fs9p, outName);
+            if (outBytes && dec.decode(outBytes).trim() === nonce) {
+              delete9pEntry(instance.fs9p, inName);
+              delete9pEntry(instance.fs9p, outName);
+              delete9pEntry(instance.fs9p, rpcInitName);
+              settled = true;
+              cleanup();
+              if (canRestoreSnapshot) {
+                setTimeout(resolve, 60);
+              } else {
                 resolve();
               }
             }
-          } catch {
-            // Poll again while kernel finishes init
           }
-        }, 250);
-      });
+        } catch {
+          // Poll again while VM finishes handshake
+        }
+      }, pollIntervalMs);
+    });
+
+    return { instance, bootMode };
+  }
+
+  public async ensureBooted(): Promise<V86InstanceLike> {
+    if (this.vm && this.state === 'online') return this.vm;
+    if (this.bootPromise) return this.bootPromise;
+
+    this.networkConfig = loadVmNetworkConfig();
+    this.state = 'booting';
+    this.error = null;
+    this.bootMode = null;
+    this.bootTimeMs = null;
+    this.bootLogTail = '';
+    this.serialPartial = [];
+    this.emitStatus();
+
+    const bootStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const netModeLabel =
+      this.networkConfig.mode === 'browser-fetch'
+        ? 'Browser Fetch NIC'
+        : this.networkConfig.mode === 'stitch-p2p'
+          ? `Stitch P2P (${this.networkConfig.stitchChannel})`
+          : this.networkConfig.mode === 'custom-relay'
+            ? `Custom Relay`
+            : 'Offline';
+
+    const wantSnapshot = this.networkConfig.mode !== 'offline';
+    this.emitChunk(
+      `\x1b[38;5;244m[linux] ${wantSnapshot ? 'Restoring Linux 6.18.7 snapshot' : 'Cold-booting Linux 6.18.7 (air-gapped)'}...\x1b[0m\r\n`
+    );
+
+    this.bootPromise = (async () => {
+      let booted: { instance: V86InstanceLike; bootMode: 'snapshot' | 'cold' };
+      try {
+        booted = await this.bootVmInstance(wantSnapshot);
+      } catch (snapErr) {
+        if (!wantSnapshot) throw snapErr;
+        // Seamless automatic fallback to cold boot if snapshot restore ever fails
+        if (this.vm) {
+          try {
+            await this.vm.destroy?.();
+          } catch {
+            // ignore
+          }
+          this.vm = null;
+        }
+        this.suppressSerialOutput = false;
+        this.emitChunk(
+          `\x1b[38;5;221m[linux] Snapshot unavailable, falling back to cold kernel boot...\x1b[0m\r\n`
+        );
+        booted = await this.bootVmInstance(false);
+      }
+
+      const { instance, bootMode } = booted;
+      this.suppressSerialOutput = false;
+      this.bootMode = bootMode;
+      this.bootTimeMs = Math.max(
+        1,
+        Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - bootStartedAt)
+      );
 
       await this.syncWorkspaceToVm(true);
       this.state = 'online';
       this.error = null;
+
+      if (this.rpcScanTimer) clearInterval(this.rpcScanTimer);
+      this.rpcScanTimer = setInterval(() => {
+        this.scanPendingRpcs();
+      }, 100);
+
       this.emitStatus();
+      const elapsedSec = (this.bootTimeMs / 1000).toFixed(1);
       this.emitChunk(
-        `\r\n\x1b[38;5;78m[v86] Linux 6.18.7 ready (/workspace synced with Studio · ${netModeLabel})\x1b[0m\r\n/workspace # `
+        `\x1b[38;5;78mLinux 6.18.7 ready\x1b[0m \x1b[38;5;244m(${bootMode} ${elapsedSec}s · /workspace synced · ${netModeLabel})\x1b[0m\r\n` +
+          `\x1b[38;5;244mTools: python3 / pip / pytest · cc / gcc / make / git / jq / curl · vi / top / dmesg / ping (type help)\x1b[0m\r\n` +
+          `/workspace # `
       );
       return instance;
     })().catch((err) => {
+      this.suppressSerialOutput = false;
+      const brokenVm = this.vm;
+      this.vm = null;
       this.bootPromise = null;
+      this.state = 'error';
+      this.error = err instanceof Error ? err.message : String(err);
+      this.emitStatus();
+      if (brokenVm) {
+        try {
+          void brokenVm.destroy?.();
+        } catch {
+          // ignore cleanup failure
+        }
+      }
       throw err;
     });
 
@@ -660,7 +1177,7 @@ export class LinuxV86Host {
     options?: { cwd?: string; timeoutMs?: number; echoToTerminal?: boolean }
   ): Promise<LinuxVmExecResult> {
     const cmd = String(command || '').trim();
-    const timeoutMs = options?.timeoutMs ?? 25000;
+    const timeoutMs = options?.timeoutMs ?? 60000;
     const echoToTerminal = options?.echoToTerminal ?? true;
     const rawCwd = options?.cwd?.trim() || '/workspace';
     const safeCwd = rawCwd.startsWith('/')
@@ -701,7 +1218,7 @@ export class LinuxV86Host {
 
       const invokeLine =
         `stty -echo 2>/dev/null; ` +
-        `/bin/sh /workspace/${scriptName} > /workspace/${outName} 2> /workspace/${errName}; ` +
+        `/bin/sh /workspace/${scriptName} </dev/null > /workspace/${outName} 2> /workspace/${errName}; ` +
         `printf '%s' "$?" > /workspace/${rcName}; ` +
         `pwd > /workspace/${pwdName}; ` +
         `stty echo 2>/dev/null\n`;
@@ -710,9 +1227,10 @@ export class LinuxV86Host {
       const startedAt = Date.now();
       let rcBytes: Uint8Array | null = null;
       while (Date.now() - startedAt < timeoutMs) {
+        this.scanPendingRpcs();
         rcBytes = await read9pFileBytes(instance.fs9p, rcName);
         if (rcBytes && rcBytes.byteLength > 0) break;
-        await new Promise((r) => setTimeout(r, 50));
+        await new Promise((r) => setTimeout(r, 40));
       }
 
       const outBytes = (await read9pFileBytes(instance.fs9p, outName)) || new Uint8Array(0);
@@ -768,6 +1286,12 @@ export class LinuxV86Host {
       clearTimeout(this.writeSyncTimer);
       this.writeSyncTimer = null;
     }
+    if (this.rpcScanTimer) {
+      clearInterval(this.rpcScanTimer);
+      this.rpcScanTimer = null;
+    }
+    this.inFlightRpcIds.clear();
+    this.suppressSerialOutput = false;
     GLOBAL_STITCH_BRIDGE.setEthFrameHandler(null);
     if (this.vm) {
       const target = this.vm;
@@ -775,6 +1299,8 @@ export class LinuxV86Host {
       this.bootPromise = null;
       this.state = 'idle';
       this.error = null;
+      this.bootMode = null;
+      this.bootTimeMs = null;
       this.lastSyncedHashes.clear();
       try {
         await target.destroy?.();
