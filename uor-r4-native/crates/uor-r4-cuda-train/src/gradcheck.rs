@@ -1,0 +1,602 @@
+//! P1 gradient check (`--grad-check`): finite differences against the trainer's own CUDA kernels.
+//!
+//! Builds a 2-block chain of the v8 temporal mixer exactly as the trainer runs it,
+//!   [pre-block norm (pack_rms_int4) -> hopf_sh_seq_fwd -> mid-block norm (pack_rms_int4, overwrite)
+//!    -> + fixed residual (stands in for the expert add)] x 2,
+//! takes L = sum(g * carrier_out / 256) for a fixed random g, and compares directional central finite
+//! differences of L with four analytic backwards built from the real kernels:
+//!   v19         hopf_sh_seq_bwd_kernel + centered_rmsnorm_bwd_kernel (the shipped v19 path)
+//!   v19+norm    hopf_sh_seq_bwd_kernel + centered_rmsnorm_bwd_inscale_kernel (--norm-true-scale)
+//!   exact       hopf_sh_seq_bwd_exact_kernel + centered_rmsnorm_bwd_kernel (--carrier-exact-bwd)
+//!   exact+norm  both flags
+//! in an unsaturated setting and a saturated one (w_conv near its 2.0 cap, as in the v19 control at
+//! step 5,000), checking the gradients wrt the input carrier, w_conv, w_sh_out, v, k and q of each block.
+//! Also cross-checks hopf_clamp_stats_kernel against a host recount.
+//!
+//! Not covered, by construction: the rotor -> spherical-harmonic path (w_rotor = 0 here; the trainer has
+//! no backward through it), and the int4 straight-through q/k/v projections (q/k/v are fixed inputs here;
+//! finite differences cannot check a straight-through estimator). The d_q/d_k outputs carry the v19
+//! 1/sqrt(d_head) factor in every arm, so their expected slope is 1/sqrt(d_head), not 1.
+
+use crate::cuda_driver::{CUdeviceptr, CUfunction, CudaDriver, DeviceBuf};
+use crate::gate1::GATE1_PTX;
+use std::ffi::c_void;
+use uor_r4_core::TierConfig;
+
+const SH_MODES: usize = 8;
+const SH_L4: usize = 25;
+const ACT_PLANES: usize = 3;
+const N_STATS: usize = 6;
+
+#[inline]
+fn arg<T>(v: &mut T) -> *mut c_void {
+    (v as *mut T) as *mut c_void
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+    fn unif(&mut self) -> f64 {
+        ((self.next_u64() >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+    }
+    fn normal(&mut self) -> f64 {
+        let (u1, u2) = (self.unif(), self.unif());
+        (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+    }
+    fn range(&mut self, lo: i64, hi_incl: i64) -> i64 {
+        lo + (self.next_u64() % ((hi_incl - lo + 1) as u64)) as i64
+    }
+    fn sign(&mut self) -> i64 {
+        if self.next_u64() & 1 == 1 { 1 } else { -1 }
+    }
+}
+
+#[derive(Clone)]
+struct BlockParams {
+    w_conv: Vec<i16>,  // [4 * d] Q10
+    w_sh_out: Vec<i16>, // [d] Q10
+    v_in: Vec<i32>,    // [n_tok * d] Q8
+    k_in: Vec<i32>,    // [n_tok * qk] Q8
+    q_in: Vec<i32>,    // [n_tok * qk] Q8
+    resid: Vec<i32>,   // [n_tok * d] Q8
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Input,
+    WConv(usize),
+    WShOut(usize),
+    V(usize),
+    K(usize),
+    Q(usize),
+}
+
+struct Kern {
+    pack: CUfunction,
+    hopf_fwd: CUfunction,
+    row_rms: CUfunction,
+    norm_bwd: CUfunction,
+    norm_bwd_inscale: CUfunction,
+    hopf_bwd: CUfunction,
+    hopf_bwd_exact: CUfunction,
+    clamp_stats: CUfunction,
+}
+
+struct Saved<'a> {
+    normed: DeviceBuf<'a, i32>,
+    exp_normed: DeviceBuf<'a, i32>,
+    kq_sh: DeviceBuf<'a, i16>,
+    sh_basis: DeviceBuf<'a, i16>,
+    hmem: DeviceBuf<'a, i16>,
+    rms_pre: DeviceBuf<'a, f32>,
+    rms_mid: DeviceBuf<'a, f32>,
+    w_conv: DeviceBuf<'a, i16>,
+    w_sh_out: DeviceBuf<'a, i16>,
+    v_in: DeviceBuf<'a, i32>,
+    k_in: DeviceBuf<'a, i32>,
+    q_in: DeviceBuf<'a, i32>,
+}
+
+/// Analytic gradients of one arm: wrt input carrier (per unit of c/256) and per block.
+struct Analytic {
+    d_input: Vec<f32>,
+    g_wconv: Vec<Vec<f32>>,
+    g_wout: Vec<Vec<f32>>,
+    d_v: Vec<Vec<f32>>,
+    d_k: Vec<Vec<f32>>,
+    d_q: Vec<Vec<f32>>,
+    gain: Vec<(usize, f64, f64)>,
+    fuses: Vec<[u32; 4]>,
+}
+
+struct Harness<'a> {
+    drv: &'a CudaDriver,
+    k: Kern,
+    b: usize,
+    t: usize,
+    d: usize,
+    nh: usize,
+    n_tok: usize,
+    qk: usize,
+    carriers: DeviceBuf<'a, i32>,
+    act_pos: DeviceBuf<'a, u64>,
+    act_neg: DeviceBuf<'a, u64>,
+    w_rotor: DeviceBuf<'a, i16>,
+    w_sh_kq: DeviceBuf<'a, i16>,
+    saved: Vec<Saved<'a>>,
+    stats: DeviceBuf<'a, u64>,
+    null_ptr: CUdeviceptr,
+}
+
+fn rms_f32(v: &[f32]) -> f64 {
+    (v.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>() / (v.len().max(1) as f64)).sqrt()
+}
+
+impl<'a> Harness<'a> {
+    fn upload(&mut self, blocks: &[BlockParams]) -> Result<(), String> {
+        for (bi, bp) in blocks.iter().enumerate() {
+            let s = &mut self.saved[bi];
+            self.drv.htod_copy_into(&bp.w_conv, &mut s.w_conv)?;
+            self.drv.htod_copy_into(&bp.w_sh_out, &mut s.w_sh_out)?;
+            self.drv.htod_copy_into(&bp.v_in, &mut s.v_in)?;
+            self.drv.htod_copy_into(&bp.k_in, &mut s.k_in)?;
+            self.drv.htod_copy_into(&bp.q_in, &mut s.q_in)?;
+        }
+        Ok(())
+    }
+
+    /// Runs the 2-block chain on `x0` and returns the final carrier. Fills the saved buffers.
+    fn forward(&mut self, x0: &[i32], blocks: &[BlockParams], with_stats: bool) -> Result<Vec<i32>, String> {
+        self.upload(blocks)?;
+        self.drv.htod_copy_into(x0, &mut self.carriers)?;
+        if with_stats {
+            self.drv.zero_buf(&mut self.stats)?;
+        }
+        let mut n_i = self.n_tok as i32;
+        let mut d_i = self.d as i32;
+        let mut b_i = self.b as i32;
+        let mut t_i = self.t as i32;
+        let mut nh_i = self.nh as i32;
+        let mut ov_no = 0i32;
+        let mut ov_yes = 1i32;
+        let n_blocks = blocks.len();
+        for bi in 0..n_blocks {
+            let s = &mut self.saved[bi];
+            unsafe {
+                let mut p = [self.carriers.as_param(), s.rms_pre.as_param(), arg(&mut n_i), arg(&mut d_i)];
+                self.drv.launch(self.k.row_rms, (self.n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                let nullp = (&self.null_ptr as *const CUdeviceptr) as *mut c_void;
+                let mut p = [
+                    self.carriers.as_param(), self.act_pos.as_param(), self.act_neg.as_param(), nullp,
+                    s.normed.as_param(), arg(&mut ov_no), arg(&mut n_i), arg(&mut d_i),
+                ];
+                self.drv.launch(self.k.pack, (self.n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                let mut p = [
+                    s.normed.as_param(), self.carriers.as_param(), s.q_in.as_param(), s.k_in.as_param(),
+                    s.v_in.as_param(), s.w_conv.as_param(), self.w_rotor.as_param(), self.w_sh_kq.as_param(),
+                    self.w_sh_kq.as_param(), s.w_sh_out.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
+                    s.hmem.as_param(), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
+                ];
+                self.drv.launch(self.k.hopf_fwd, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut p)?;
+                if with_stats {
+                    let mut slot = bi as i32;
+                    let mut p = [
+                        s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.hmem.as_param(),
+                        s.w_conv.as_param(), s.w_sh_out.as_param(), self.stats.as_param(), arg(&mut slot),
+                        arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
+                    ];
+                    self.drv.launch(self.k.clamp_stats, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut p)?;
+                }
+                let mut p = [self.carriers.as_param(), s.rms_mid.as_param(), arg(&mut n_i), arg(&mut d_i)];
+                self.drv.launch(self.k.row_rms, (self.n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                let mut p = [
+                    self.carriers.as_param(), self.act_pos.as_param(), self.act_neg.as_param(), nullp,
+                    s.exp_normed.as_param(), arg(&mut ov_yes), arg(&mut n_i), arg(&mut d_i),
+                ];
+                self.drv.launch(self.k.pack, (self.n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+            }
+            let mut c = self.drv.dtoh_copy(&self.carriers)?;
+            for (ci, r) in c.iter_mut().zip(blocks[bi].resid.iter()) {
+                *ci += *r;
+            }
+            if bi + 1 < n_blocks {
+                self.drv.htod_copy_into(&c, &mut self.carriers)?;
+            } else {
+                return Ok(c);
+            }
+        }
+        Ok(Vec::new())
+    }
+
+    fn loss(&mut self, x0: &[i32], blocks: &[BlockParams], g: &[f32]) -> Result<f64, String> {
+        let out = self.forward(x0, blocks, false)?;
+        Ok(out.iter().zip(g.iter()).map(|(&c, &gi)| (gi as f64) * (c as f64) / 256.0).sum())
+    }
+
+    /// Backward of the chain using the saved buffers of the last forward.
+    fn backward(&mut self, g: &[f32], exact: bool, true_norm: bool) -> Result<Analytic, String> {
+        let drv = self.drv;
+        let (n_tok, d, qk) = (self.n_tok, self.d, self.qk);
+        let mut dcar = drv.htod_copy(g)?;
+        let mut dq = drv.alloc_zeros::<f32>(n_tok * qk)?;
+        let mut dk = drv.alloc_zeros::<f32>(n_tok * qk)?;
+        let mut dv = drv.alloc_zeros::<f32>(n_tok * d)?;
+        let mut gwc = drv.alloc_zeros::<f32>(4 * d)?;
+        let mut gwo = drv.alloc_zeros::<f32>(d)?;
+        let mut gshq = drv.alloc_zeros::<f32>(qk * SH_L4)?;
+        let mut gshk = drv.alloc_zeros::<f32>(qk * SH_L4)?;
+        let mut fuse = drv.alloc_zeros::<u32>(4 * self.saved.len())?;
+        let nb = self.saved.len();
+        let mut out = Analytic {
+            d_input: Vec::new(),
+            g_wconv: vec![Vec::new(); nb],
+            g_wout: vec![Vec::new(); nb],
+            d_v: vec![Vec::new(); nb],
+            d_k: vec![Vec::new(); nb],
+            d_q: vec![Vec::new(); nb],
+            gain: Vec::new(),
+            fuses: vec![[0; 4]; nb],
+        };
+        let mut n_i = n_tok as i32;
+        let mut d_i = d as i32;
+        let mut b_i = self.b as i32;
+        let mut t_i = self.t as i32;
+        let mut nh_i = self.nh as i32;
+        for bi in (0..nb).rev() {
+            let s = &mut self.saved[bi];
+            for buf in [&mut gwc, &mut gwo, &mut gshq, &mut gshk] {
+                drv.zero_buf(buf)?;
+            }
+            unsafe {
+                if true_norm {
+                    let mut p = [s.exp_normed.as_param(), s.rms_mid.as_param(), dcar.as_param(), arg(&mut n_i), arg(&mut d_i)];
+                    drv.launch(self.k.norm_bwd_inscale, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                } else {
+                    let mut p = [s.exp_normed.as_param(), dcar.as_param(), arg(&mut n_i), arg(&mut d_i)];
+                    drv.launch(self.k.norm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                }
+            }
+            let rms_in = rms_f32(&drv.dtoh_copy(&dcar)?);
+            unsafe {
+                if exact {
+                    let mut slot = bi as i32;
+                    let mut p = [
+                        s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
+                        s.hmem.as_param(), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
+                        dq.as_param(), dk.as_param(), dv.as_param(), gwc.as_param(), gwo.as_param(),
+                        gshq.as_param(), gshk.as_param(), fuse.as_param(), arg(&mut slot),
+                        arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
+                    ];
+                    drv.launch(self.k.hopf_bwd_exact, (self.b as u32, 1, 1), (d as u32, 1, 1), 0, &mut p)?;
+                } else {
+                    let mut p = [
+                        s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
+                        s.hmem.as_param(), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
+                        dq.as_param(), dk.as_param(), dv.as_param(), gwc.as_param(), gwo.as_param(),
+                        gshq.as_param(), gshk.as_param(), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i),
+                        arg(&mut nh_i),
+                    ];
+                    drv.launch(self.k.hopf_bwd, (self.b as u32, 1, 1), (d as u32, 1, 1), 0, &mut p)?;
+                }
+            }
+            let rms_out = rms_f32(&drv.dtoh_copy(&dcar)?);
+            out.gain.push((bi, rms_in, rms_out));
+            out.g_wconv[bi] = drv.dtoh_copy(&gwc)?;
+            out.g_wout[bi] = drv.dtoh_copy(&gwo)?;
+            out.d_v[bi] = drv.dtoh_copy(&dv)?;
+            out.d_k[bi] = drv.dtoh_copy(&dk)?;
+            out.d_q[bi] = drv.dtoh_copy(&dq)?;
+            unsafe {
+                if true_norm {
+                    let mut p = [s.normed.as_param(), s.rms_pre.as_param(), dcar.as_param(), arg(&mut n_i), arg(&mut d_i)];
+                    drv.launch(self.k.norm_bwd_inscale, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                } else {
+                    let mut p = [s.normed.as_param(), dcar.as_param(), arg(&mut n_i), arg(&mut d_i)];
+                    drv.launch(self.k.norm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                }
+            }
+        }
+        out.d_input = drv.dtoh_copy(&dcar)?;
+        let f = drv.dtoh_copy(&fuse)?;
+        for bi in 0..nb {
+            out.fuses[bi] = [f[bi * 4], f[bi * 4 + 1], f[bi * 4 + 2], f[bi * 4 + 3]];
+        }
+        Ok(out)
+    }
+
+    /// Host recount of the forward clamps from the saved buffers (cross-check of hopf_clamp_stats_kernel).
+    fn host_clamp_counts(&self, bi: usize, bp: &BlockParams) -> Result<[u64; N_STATS], String> {
+        let (b, t, d, nh) = (self.b, self.t, self.d, self.nh);
+        let s = &self.saved[bi];
+        let xn = self.drv.dtoh_copy(&s.normed)?;
+        let kq = self.drv.dtoh_copy(&s.kq_sh)?;
+        let hm = self.drv.dtoh_copy(&s.hmem)?;
+        let dh = d / nh;
+        let mut c = [0u64; N_STATS];
+        for bb in 0..b {
+            for dim in 0..d {
+                let head = dim / dh;
+                for tt in 0..t {
+                    let tok = bb * t + tt;
+                    let x = |k: usize| -> i64 { if tt >= k { xn[(tok - k) * d + dim] as i64 } else { 0 } };
+                    let conv = (0..4).map(|k| x(k) * bp.w_conv[k * d + dim] as i64).sum::<i64>() >> 10;
+                    if !(-512..=512).contains(&conv) {
+                        c[0] += 1;
+                    }
+                    let mut acc = 0i64;
+                    for m in 0..SH_MODES {
+                        let q = kq[(tok * nh + head) * 2 * SH_MODES + SH_MODES + m] as i64;
+                        acc += (q * hm[(tok * d + dim) * SH_MODES + m] as i64) >> 12;
+                    }
+                    let mix = (acc * bp.w_sh_out[dim] as i64) >> 10;
+                    if !(-512..=512).contains(&mix) {
+                        c[1] += 1;
+                    }
+                    let v = bp.v_in[tok * d + dim];
+                    if !(-2048..=2048).contains(&v) {
+                        c[2] += 1;
+                    }
+                    if x(0) >= 2047 || x(0) <= -2048 {
+                        c[5] += 1;
+                    }
+                }
+            }
+            for tt in 0..t {
+                let tok = bb * t + tt;
+                for h in 0..nh {
+                    for m in 0..SH_MODES {
+                        if (kq[(tok * nh + h) * 2 * SH_MODES + m] as i32).abs() >= 256 {
+                            c[3] += 1;
+                        }
+                        if (kq[(tok * nh + h) * 2 * SH_MODES + SH_MODES + m] as i32).abs() >= 256 {
+                            c[4] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(c)
+    }
+}
+
+fn make_blocks(rng: &mut Rng, saturated: bool, n_tok: usize, d: usize, qk: usize) -> Vec<BlockParams> {
+    (0..2)
+        .map(|_| {
+            let mut w_conv = vec![0i16; 4 * d];
+            let mut w_sh_out = vec![0i16; d];
+            for c in 0..d {
+                if saturated {
+                    // Resembles the v19 control near step 5,000 (top block w_conv at its 2.0 cap).
+                    w_conv[c] = rng.range(900, 2048) as i16;
+                    w_conv[d + c] = rng.range(-300, 700) as i16;
+                    w_conv[2 * d + c] = rng.range(-300, 500) as i16;
+                    w_conv[3 * d + c] = rng.range(-200, 400) as i16;
+                    w_sh_out[c] = rng.range(900, 1800) as i16;
+                } else {
+                    for tp in 0..4 {
+                        w_conv[tp * d + c] = (rng.normal() * 150.0) as i16;
+                    }
+                    w_sh_out[c] = rng.range(300, 900) as i16;
+                }
+            }
+            let (vs, ks) = if saturated { (1400.0, 170.0) } else { (300.0, 60.0) };
+            BlockParams {
+                w_conv,
+                w_sh_out,
+                v_in: (0..n_tok * d).map(|_| (rng.normal() * vs) as i32).collect(),
+                k_in: (0..n_tok * qk).map(|_| (rng.normal() * ks) as i32).collect(),
+                q_in: (0..n_tok * qk).map(|_| (rng.normal() * ks) as i32).collect(),
+                resid: (0..n_tok * d).map(|_| (rng.normal() * 120.0) as i32).collect(),
+            }
+        })
+        .collect()
+}
+
+fn perturb(blocks: &[BlockParams], x0: &[i32], target: Target, u: &[i64], scale: i64) -> (Vec<i32>, Vec<BlockParams>) {
+    let mut bl = blocks.to_vec();
+    let mut x = x0.to_vec();
+    let add32 = |v: &mut Vec<i32>| {
+        for (a, &du) in v.iter_mut().zip(u.iter()) {
+            *a += (du * scale) as i32;
+        }
+    };
+    let add16 = |v: &mut Vec<i16>| {
+        for (a, &du) in v.iter_mut().zip(u.iter()) {
+            *a = (*a as i64 + du * scale).clamp(-32768, 32767) as i16;
+        }
+    };
+    match target {
+        Target::Input => add32(&mut x),
+        Target::WConv(b) => add16(&mut bl[b].w_conv),
+        Target::WShOut(b) => add16(&mut bl[b].w_sh_out),
+        Target::V(b) => add32(&mut bl[b].v_in),
+        Target::K(b) => add32(&mut bl[b].k_in),
+        Target::Q(b) => add32(&mut bl[b].q_in),
+    }
+    (x, bl)
+}
+
+fn analytic_dot(a: &Analytic, target: Target, u: &[i64], delta: i64) -> f64 {
+    let (g, unit): (&[f32], f64) = match target {
+        Target::Input => (&a.d_input, 1.0 / 256.0),
+        Target::WConv(b) => (&a.g_wconv[b], 1.0 / 1024.0),
+        Target::WShOut(b) => (&a.g_wout[b], 1.0 / 1024.0),
+        Target::V(b) => (&a.d_v[b], 1.0 / 256.0),
+        Target::K(b) => (&a.d_k[b], 1.0 / 256.0),
+        Target::Q(b) => (&a.d_q[b], 1.0 / 256.0),
+    };
+    g.iter().zip(u.iter()).map(|(&gi, &ui)| (gi as f64) * (ui * delta) as f64 * unit).sum()
+}
+
+pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    let (b, t) = (8usize, 64usize);
+    let d = cfg.d_model;
+    let nh = cfg.num_heads;
+    let qk = nh * SH_MODES;
+    let n_tok = b * t;
+    let n_dirs = 24usize;
+    if d % 64 != 0 || d > 512 || (d / nh) % 32 != 0 {
+        return Err(format!("grad check needs d_model % 64 == 0, <= 512, d_head % 32 == 0 (got d={d}, heads={nh})").into());
+    }
+    println!(
+        "[GRADCHECK] tier={} d_model={} heads={} d_head={} | chain: 2 x (norm -> mixer -> norm -> + residual) | B={} T={} | {} directions",
+        cfg.name, d, nh, d / nh, b, t, n_dirs
+    );
+    let drv = CudaDriver::new(0)?;
+    let module = drv.load_ptx(GATE1_PTX)?;
+    let k = Kern {
+        pack: drv.get_function(module, "pack_rms_int4_kernel")?,
+        hopf_fwd: drv.get_function(module, "hopf_sh_seq_fwd_kernel")?,
+        row_rms: drv.get_function(module, "row_rms_q8_kernel")?,
+        norm_bwd: drv.get_function(module, "centered_rmsnorm_bwd_kernel")?,
+        norm_bwd_inscale: drv.get_function(module, "centered_rmsnorm_bwd_inscale_kernel")?,
+        hopf_bwd: drv.get_function(module, "hopf_sh_seq_bwd_kernel")?,
+        hopf_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
+        clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
+    };
+    let mut saved = Vec::new();
+    for _ in 0..2 {
+        saved.push(Saved {
+            normed: drv.alloc_zeros::<i32>(n_tok * d)?,
+            exp_normed: drv.alloc_zeros::<i32>(n_tok * d)?,
+            kq_sh: drv.alloc_zeros::<i16>(n_tok * nh * 2 * SH_MODES)?,
+            sh_basis: drv.alloc_zeros::<i16>(n_tok * SH_L4)?,
+            hmem: drv.alloc_zeros::<i16>(n_tok * d * SH_MODES)?,
+            rms_pre: drv.alloc_zeros::<f32>(n_tok)?,
+            rms_mid: drv.alloc_zeros::<f32>(n_tok)?,
+            w_conv: drv.alloc_zeros::<i16>(4 * d)?,
+            w_sh_out: drv.alloc_zeros::<i16>(d)?,
+            v_in: drv.alloc_zeros::<i32>(n_tok * d)?,
+            k_in: drv.alloc_zeros::<i32>(n_tok * qk)?,
+            q_in: drv.alloc_zeros::<i32>(n_tok * qk)?,
+        });
+    }
+    let mut h = Harness {
+        drv: &drv,
+        k,
+        b,
+        t,
+        d,
+        nh,
+        n_tok,
+        qk,
+        carriers: drv.alloc_zeros::<i32>(n_tok * d)?,
+        act_pos: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * (d / 64))?,
+        act_neg: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * (d / 64))?,
+        w_rotor: drv.alloc_zeros::<i16>(4 * d)?,
+        w_sh_kq: drv.alloc_zeros::<i16>(qk * SH_L4)?,
+        saved,
+        stats: drv.alloc_zeros::<u64>(2 * N_STATS)?,
+        null_ptr: 0,
+    };
+
+    let arms: [(&str, bool, bool); 4] =
+        [("v19", false, false), ("v19+norm", false, true), ("exact", true, false), ("exact+norm", true, true)];
+    let mut failures: Vec<String> = Vec::new();
+    let mut stats_ok = true;
+    let expected_qk = 1.0 / ((d / nh) as f64).sqrt();
+
+    for (scen, saturated) in [("unsaturated", false), ("saturated", true)] {
+        let mut rng = Rng(if saturated { 0x5A7 } else { 0x0B5E });
+        let blocks = make_blocks(&mut rng, saturated, n_tok, d, qk);
+        let x0: Vec<i32> = (0..n_tok * d).map(|_| (rng.normal() * 140.0) as i32).collect();
+        let g: Vec<f32> = (0..n_tok * d).map(|_| (rng.normal() * 0.05) as f32).collect();
+
+        h.forward(&x0, &blocks, true)?;
+        let st = drv.dtoh_copy(&h.stats)?;
+        println!("\n[GRADCHECK] scenario: {scen}");
+        let (n_el, n_kq) = ((n_tok * d) as f64, (n_tok * qk) as f64);
+        for bi in 0..2 {
+            let dev = &st[bi * N_STATS..(bi + 1) * N_STATS];
+            let host = h.host_clamp_counts(bi, &blocks[bi])?;
+            let same = dev.iter().zip(host.iter()).all(|(a, b)| a == b);
+            stats_ok &= same;
+            println!(
+                "  b{bi} forward clamp saturation: conv {:.1}% | mix {:.1}% | v {:.1}% | k {:.1}% | q {:.1}% | x_norm {:.2}%  (stats kernel vs host recount: {})",
+                100.0 * dev[0] as f64 / n_el, 100.0 * dev[1] as f64 / n_el, 100.0 * dev[2] as f64 / n_el,
+                100.0 * dev[3] as f64 / n_kq, 100.0 * dev[4] as f64 / n_kq, 100.0 * dev[5] as f64 / n_el,
+                if same { "match" } else { "MISMATCH" }
+            );
+        }
+        // Analytic gradients of every arm, from the base forward's saved buffers.
+        let mut analytic = Vec::new();
+        for &(_, ex, tn) in &arms {
+            analytic.push(h.backward(&g, ex, tn)?);
+        }
+        let mut checks: Vec<(String, Target, i64, usize)> = vec![("input carrier".into(), Target::Input, 8, n_tok * d)];
+        for bi in 0..2 {
+            checks.push((format!("b{bi} w_conv"), Target::WConv(bi), 8, 4 * d));
+            checks.push((format!("b{bi} w_sh_out"), Target::WShOut(bi), 128, d));
+            checks.push((format!("b{bi} v"), Target::V(bi), 256, n_tok * d));
+            checks.push((format!("b{bi} k"), Target::K(bi), 32, n_tok * qk));
+            checks.push((format!("b{bi} q"), Target::Q(bi), 32, n_tok * qk));
+        }
+        println!("  slope = analytic / finite difference over {n_dirs} random +-1 directions (1.00 = exact; k and q expect {expected_qk:.3} = 1/sqrt(d_head)); correlation in ()");
+        println!("  {:<16}{}", "gradient of", arms.iter().map(|a| format!("{:>20}", a.0)).collect::<String>());
+        for (label, target, delta, len) in &checks {
+            let mut drng = Rng(0xD1C0 ^ (*len as u64));
+            let mut fd = Vec::with_capacity(n_dirs);
+            let mut dots: Vec<Vec<f64>> = vec![Vec::with_capacity(n_dirs); arms.len()];
+            for _ in 0..n_dirs {
+                let u: Vec<i64> = (0..*len).map(|_| drng.sign()).collect();
+                let (xp, bp) = perturb(&blocks, &x0, *target, &u, *delta);
+                let lp = h.loss(&xp, &bp, &g)?;
+                let (xm, bm) = perturb(&blocks, &x0, *target, &u, -*delta);
+                let lm = h.loss(&xm, &bm, &g)?;
+                fd.push((lp - lm) / 2.0);
+                for (ai, a) in analytic.iter().enumerate() {
+                    dots[ai].push(analytic_dot(a, *target, &u, *delta));
+                }
+            }
+            let ff: f64 = fd.iter().map(|f| f * f).sum();
+            let mut cells = String::new();
+            for (ai, a) in dots.iter().enumerate() {
+                let slope = a.iter().zip(fd.iter()).map(|(x, y)| x * y).sum::<f64>() / ff.max(1e-300);
+                let (ma, mf) = (a.iter().sum::<f64>() / n_dirs as f64, fd.iter().sum::<f64>() / n_dirs as f64);
+                let cov: f64 = a.iter().zip(fd.iter()).map(|(x, y)| (x - ma) * (y - mf)).sum();
+                let va: f64 = a.iter().map(|x| (x - ma) * (x - ma)).sum();
+                let vf: f64 = fd.iter().map(|y| (y - mf) * (y - mf)).sum();
+                let corr = cov / (va.sqrt() * vf.sqrt()).max(1e-300);
+                cells.push_str(&format!("{:>20}", format!("{slope:.3} ({corr:+.2})")));
+                if arms[ai].0 == "exact+norm" {
+                    let want = if matches!(target, Target::K(_) | Target::Q(_)) { expected_qk } else { 1.0 };
+                    if (slope / want - 1.0).abs() > 0.2 || corr < 0.9 {
+                        failures.push(format!("{scen} {label}: slope {slope:.3} (want {want:.3}), corr {corr:.2}"));
+                    }
+                }
+            }
+            println!("  {:<16}{}", label, cells);
+        }
+        println!("  carrier-gradient rms into -> out of each mixer backward:");
+        for (ai, a) in analytic.iter().enumerate() {
+            let parts: Vec<String> = a
+                .gain
+                .iter()
+                .map(|(bi, i, o)| format!("b{bi} {i:.4} -> {o:.4} ({:.2}x)", o / i.max(1e-30)))
+                .collect();
+            let fz = if arms[ai].1 {
+                format!(" | +-4 fuse hits {:?}", a.fuses)
+            } else {
+                String::new()
+            };
+            println!("    {:<11} {}{}", arms[ai].0, parts.join("  "), fz);
+        }
+    }
+    println!();
+    println!("[GRADCHECK] clamp-stats kernel vs host recount: {}", if stats_ok { "match" } else { "MISMATCH" });
+    if failures.is_empty() {
+        println!("[GRADCHECK] RESULT: exact+norm matches finite differences on every check (within 20%, corr >= 0.9).");
+    } else {
+        println!("[GRADCHECK] RESULT: exact+norm outside tolerance on {} check(s):", failures.len());
+        for f in &failures {
+            println!("[GRADCHECK]   {f}");
+        }
+    }
+    Ok(())
+}

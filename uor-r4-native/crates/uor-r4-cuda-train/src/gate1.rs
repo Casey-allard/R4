@@ -21,7 +21,7 @@ use uor_r4_core::model::{
 };
 use uor_r4_core::{SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, E8_CELLS, SPHERICAL_HARMONICS_L4};
 
-const GATE1_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_gate1.ptx"));
+pub(crate) const GATE1_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_gate1.ptx"));
 
 #[derive(Clone, Debug)]
 pub struct Gate1Config {
@@ -56,6 +56,12 @@ pub struct Gate1Config {
     pub diag_every: usize,
     /// Stop the loop after this step while keeping the LR schedule of `steps` (0 = run all steps).
     pub stop_at_step: usize,
+    /// P1: exact temporal-mixer backward (conv factor 1.0 instead of 0.5, zero derivative where the
+    /// forward's conv/mix +-512, v +-2048 and k/q +-256 clamps saturate). false = v19 kernel.
+    pub carrier_exact_bwd: bool,
+    /// P1: pre-block and mid-block RMS-norm backward scaled by 256 / rms(norm input) instead of ~1.
+    /// false = v19 behaviour.
+    pub norm_true_scale: bool,
 }
 
 #[inline]
@@ -223,6 +229,11 @@ struct Gate1Kernels {
     grad_sumsq: CUfunction,
     grad_absmax: CUfunction,
     router_stats: CUfunction,
+    // P1 (carrier-grad-fix); launched only when the P1 flags or diagnostics are on.
+    hopf_sh_bwd_exact: CUfunction,
+    hopf_clamp_stats: CUfunction,
+    row_rms: CUfunction,
+    rmsnorm_bwd_inscale: CUfunction,
 }
 
 /// P0: per-block gradient buffers (v19 shared one set across blocks and committed each block
@@ -241,6 +252,9 @@ struct BlockGrads<'a> {
     sh_q: DeviceBuf<'a, f32>,
     sh_k: DeviceBuf<'a, f32>,
 }
+
+/// P1: counters per block written by hopf_clamp_stats_kernel (conv, mix, v, k, q, x_norm).
+const HOPF_CLAMP_STATS: usize = 6;
 
 /// CTAs per gradient buffer in the sum-of-squares reduction (one partial per CTA).
 const NORM_GRID: usize = 64;
@@ -1416,6 +1430,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         grad_sumsq: drv.get_function(module, "grad_sumsq_partial_kernel")?,
         grad_absmax: drv.get_function(module, "grad_absmax_partial_kernel")?,
         router_stats: drv.get_function(module, "router_score_stats_kernel")?,
+        hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
+        hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
+        row_rms: drv.get_function(module, "row_rms_q8_kernel")?,
+        rmsnorm_bwd_inscale: drv.get_function(module, "centered_rmsnorm_bwd_inscale_kernel")?,
     };
 
     let qk_dim = nh * ASSOC_MODES_V6;
@@ -1640,6 +1658,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_car_cnt = drv.alloc_zeros::<u32>((nb + 1) * NORM_GRID)?;
     let mut d_router_stats: Vec<DeviceBuf<'_, u64>> =
         (0..nb).map(|_| drv.alloc_zeros::<u64>(5)).collect::<Result<_, _>>()?;
+    // P1: per-row RMS of each block's pre-block and mid-block norm inputs (recorded when
+    // --norm-true-scale is on, and on diag steps), forward clamp-saturation counts and backward
+    // fuse counts per block (diag steps).
+    let rms_len = if gcfg.norm_true_scale || gcfg.diag_every > 0 { n_tok } else { 1 };
+    let mut d_rms_pre: Vec<DeviceBuf<'_, f32>> =
+        (0..nb).map(|_| drv.alloc_zeros::<f32>(rms_len)).collect::<Result<_, _>>()?;
+    let mut d_rms_mid: Vec<DeviceBuf<'_, f32>> =
+        (0..nb).map(|_| drv.alloc_zeros::<f32>(rms_len)).collect::<Result<_, _>>()?;
+    let mut d_clamp_stats = drv.alloc_zeros::<u64>(HOPF_CLAMP_STATS * nb.max(1))?;
+    let mut d_fuse_cnt = drv.alloc_zeros::<u32>(4 * nb.max(1))?;
     if gcfg.diag_every > 0 {
         if gcfg.clip_norm <= 0.0 {
             return Err("--diag-every needs --clip-norm > 0 (use 1e30 to measure without clipping)".into());
@@ -1802,6 +1830,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut ent_min = f64::INFINITY;
     let mut ent_n = 0usize;
     println!(
+        "[P1] carrier_exact_bwd={} | norm_true_scale={}",
+        gcfg.carrier_exact_bwd, gcfg.norm_true_scale
+    );
+    println!(
         "[P0] turn_aligned={} | clip_norm={} | warmup_steps={} ({}) | router_ema={} | log_every={}",
         gcfg.turn_aligned,
         gcfg.clip_norm,
@@ -1817,7 +1849,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             for rs in d_router_stats.iter_mut() {
                 drv.zero_buf(rs)?;
             }
+            drv.zero_buf(&mut d_clamp_stats)?;
+            drv.zero_buf(&mut d_fuse_cnt)?;
         }
+        let record_rms = gcfg.norm_true_scale || diag_now;
         if gcfg.turn_aligned {
             fill_batch_turn_aligned(
                 train_tokens, train_mask, &mut turn_order, &mut turn_pos, &mut turn_rng,
@@ -1865,6 +1900,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut n_i32),
                 arg_ptr(&mut d_i32),
             ];
+            if record_rms {
+                // P1: RMS of the pre-block norm input (the residual carrier), before hopf overwrites it.
+                let mut rr_params = [d_carriers.as_param(), d_rms_pre[fbi].as_param(), arg_ptr(&mut n_i32), arg_ptr(&mut d_i32)];
+                unsafe {
+                    drv.launch(kernels.row_rms, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rr_params)?;
+                }
+            }
             unsafe {
                 drv.launch(kernels.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pre_pack_params)?;
             }
@@ -1925,6 +1967,27 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             unsafe {
                 drv.launch(kernels.hopf_sh_fwd, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut hopf_params)?;
             }
+            if diag_now {
+                // P1 diag (read-only): forward clamp saturation of this block's temporal mixer.
+                let mut slot_i = fbi as i32;
+                let mut cs_params = [
+                    gb.saved_normed.as_param(),
+                    gb.saved_v_proj.as_param(),
+                    gb.saved_kq_sh.as_param(),
+                    gb.saved_hmem.as_param(),
+                    gb.w_conv.as_param(),
+                    gb.w_sh_out.as_param(),
+                    d_clamp_stats.as_param(),
+                    arg_ptr(&mut slot_i),
+                    arg_ptr(&mut b_i32),
+                    arg_ptr(&mut t_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut nh_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.hopf_clamp_stats, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut cs_params)?;
+                }
+            }
 
             let mut pack_params = [
                 d_carriers.as_param(),
@@ -1936,6 +1999,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut n_i32),
                 arg_ptr(&mut d_i32),
             ];
+            if record_rms {
+                // P1: RMS of the mid-block norm input (x_norm + conv + mix) before the pack overwrites it.
+                let mut rr_params = [d_carriers.as_param(), d_rms_mid[fbi].as_param(), arg_ptr(&mut n_i32), arg_ptr(&mut d_i32)];
+                unsafe {
+                    drv.launch(kernels.row_rms, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut rr_params)?;
+                }
+            }
             unsafe {
                 drv.launch(kernels.pack_rms_int4, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pack_params)?;
             }
@@ -2256,8 +2326,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut n_i32),
                 arg_ptr(&mut d_i32),
             ];
-            unsafe {
-                drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut exp_norm_bwd_params)?;
+            if gcfg.norm_true_scale {
+                // P1: same projection, scaled by 256 / rms(x_norm + conv + mix) recorded in the forward.
+                let mut inscale_params = [
+                    gb.saved_exp_normed.as_param(),
+                    d_rms_mid[bi].as_param(),
+                    d_dcarrier.as_param(),
+                    arg_ptr(&mut n_i32),
+                    arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.rmsnorm_bwd_inscale, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut inscale_params)?;
+                }
+            } else {
+                unsafe {
+                    drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut exp_norm_bwd_params)?;
+                }
             }
 
             if !gcfg.freeze_blocks {
@@ -2297,8 +2381,40 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut d_i32),
                 arg_ptr(&mut nh_i32),
             ];
-            unsafe {
-                drv.launch(kernels.hopf_sh_bwd, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut sh_bwd_params)?;
+            if gcfg.carrier_exact_bwd {
+                // P1: exact temporal-mixer backward (conv factor 1.0, clamp masks, fuse counts on diag steps).
+                let mut slot_i = bi as i32;
+                let fuse_param = if diag_now { d_fuse_cnt.as_param() } else { null_param(&null_ptr) };
+                let mut exact_params = [
+                    gb.saved_normed.as_param(),
+                    gb.saved_v_proj.as_param(),
+                    gb.saved_kq_sh.as_param(),
+                    gb.saved_sh_basis.as_param(),
+                    gb.saved_hmem.as_param(),
+                    gb.w_conv.as_param(),
+                    gb.w_sh_out.as_param(),
+                    d_dcarrier.as_param(),
+                    d_dq_proj.as_param(),
+                    d_dk_proj.as_param(),
+                    d_dv_proj.as_param(),
+                    d_grad_w_conv.as_param(),
+                    d_grad_sh_out.as_param(),
+                    d_grad_sh_q.as_param(),
+                    d_grad_sh_k.as_param(),
+                    fuse_param,
+                    arg_ptr(&mut slot_i),
+                    arg_ptr(&mut b_i32),
+                    arg_ptr(&mut t_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut nh_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.hopf_sh_bwd_exact, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut exact_params)?;
+                }
+            } else {
+                unsafe {
+                    drv.launch(kernels.hopf_sh_bwd, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut sh_bwd_params)?;
+                }
             }
 
             // Exact UORL v8 backward through content-addressed 2-bit W_q, W_k, & W_v into d_dcarrier!
@@ -2340,8 +2456,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut n_i32),
                 arg_ptr(&mut d_i32),
             ];
-            unsafe {
-                drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut sh_norm_bwd_params)?;
+            if gcfg.norm_true_scale {
+                // P1: same projection, scaled by 256 / rms(residual carrier entering the block).
+                let mut inscale_params = [
+                    gb.saved_normed.as_param(),
+                    d_rms_pre[bi].as_param(),
+                    d_dcarrier.as_param(),
+                    arg_ptr(&mut n_i32),
+                    arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.rmsnorm_bwd_inscale, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut inscale_params)?;
+                }
+            } else {
+                unsafe {
+                    drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut sh_norm_bwd_params)?;
+                }
             }
 
             if !gcfg.freeze_blocks {
@@ -2534,6 +2664,76 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let mut ordered: Vec<String> = parts_c[1..].to_vec();
                 ordered.push(parts_c[0].clone());
                 println!("[DIAG  step={:5}] carrier grad d_dcarrier (raw, per element; block output, last block first): {}", step, ordered.join(" | "));
+
+                // P1 diagnostics (read-only): forward clamp saturation, w_conv gain, true norm scales,
+                // and +-4 fuse hits of the exact mixer backward. Last block first.
+                let cs = drv.dtoh_copy(&d_clamp_stats)?;
+                let n_kq = (n_tok * qk_dim) as f64;
+                let mut sat_parts = Vec::with_capacity(nb);
+                let mut wc_parts = Vec::with_capacity(nb);
+                let mut ns_parts = Vec::with_capacity(nb);
+                let mut fz_parts = Vec::with_capacity(nb);
+                let fc = drv.dtoh_copy(&d_fuse_cnt)?;
+                let scale_stats = |v: &[f32]| -> (f64, f64, f64) {
+                    let mut sum = 0.0f64;
+                    let mut lo = f64::INFINITY;
+                    let mut hi = 0.0f64;
+                    for &r in v {
+                        let sc = 256.0 / (r.max(1.0) as f64);
+                        sum += sc;
+                        lo = lo.min(sc);
+                        hi = hi.max(sc);
+                    }
+                    (sum / (v.len().max(1) as f64), lo, hi)
+                };
+                for k in (0..nb).rev() {
+                    let c = &cs[k * HOPF_CLAMP_STATS..(k + 1) * HOPF_CLAMP_STATS];
+                    sat_parts.push(format!(
+                        "b{} conv={:.2}% mix={:.2}% v={:.2}% k={:.2}% q={:.2}% xn={:.3}%",
+                        k,
+                        100.0 * c[0] as f64 / n_el,
+                        100.0 * c[1] as f64 / n_el,
+                        100.0 * c[2] as f64 / n_el,
+                        100.0 * c[3] as f64 / n_kq,
+                        100.0 * c[4] as f64 / n_kq,
+                        100.0 * c[5] as f64 / n_el
+                    ));
+                    let wc = drv.dtoh_copy(&gpu_blocks[k].w_conv)?;
+                    let max_abs = wc.iter().map(|&w| (w as f64 / 1024.0).abs()).fold(0.0f64, f64::max);
+                    let (mut g1_sum, mut g1_max, mut g5_sum, mut g5_max) = (0.0f64, f64::MIN, 0.0f64, f64::MIN);
+                    for ch in 0..d {
+                        let sw: f64 = (0..CONV_TAPS).map(|tp| wc[tp * d + ch] as f64 / 1024.0).sum();
+                        g1_sum += 1.0 + sw;
+                        g1_max = g1_max.max(1.0 + sw);
+                        g5_sum += 1.0 + 0.5 * sw;
+                        g5_max = g5_max.max(1.0 + 0.5 * sw);
+                    }
+                    wc_parts.push(format!(
+                        "b{} max|wc|={:.3} 1+sum(wc) mean={:.3} max={:.3} | v19 bwd 1+0.5*sum(wc) mean={:.3} max={:.3}",
+                        k, max_abs, g1_sum / d as f64, g1_max, g5_sum / d as f64, g5_max
+                    ));
+                    let (pm, plo, phi) = scale_stats(&drv.dtoh_copy(&d_rms_pre[k])?);
+                    let (mm, mlo, mhi) = scale_stats(&drv.dtoh_copy(&d_rms_mid[k])?);
+                    ns_parts.push(format!(
+                        "b{} pre-norm 256/rms mean={:.3} [{:.3}..{:.3}] mid-norm mean={:.3} [{:.3}..{:.3}]",
+                        k, pm, plo, phi, mm, mlo, mhi
+                    ));
+                    if gcfg.carrier_exact_bwd {
+                        let f = &fc[k * 4..(k + 1) * 4];
+                        fz_parts.push(format!("b{} dhmem={} d_v={} d_qk={} d_carrier={}", k, f[0], f[1], f[2], f[3]));
+                    }
+                }
+                println!("[P1    step={:5}] forward clamp saturation (share outside the clamp): {}", step, sat_parts.join(" | "));
+                println!("[P1    step={:5}] w_conv carrier gain per channel (unsaturated): {}", step, wc_parts.join(" | "));
+                println!(
+                    "[P1    step={:5}] true norm Jacobian scale 256/rms(input) ({}): {}",
+                    step,
+                    if gcfg.norm_true_scale { "used by the backward" } else { "v19 backward uses ~1" },
+                    ns_parts.join(" | ")
+                );
+                if gcfg.carrier_exact_bwd {
+                    println!("[P1    step={:5}] exact mixer backward +-4 fuse hits this step: {}", step, fz_parts.join(" | "));
+                }
             }
         }
         inv_tok_arg *= clip_scale;
