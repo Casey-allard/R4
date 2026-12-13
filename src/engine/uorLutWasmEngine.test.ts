@@ -83,17 +83,66 @@ test('WASM SIMD128 i8x16.popcnt kernel compiles and is bit-exact against scalar 
   }
 });
 
-test('Cl+(0,6) 64-frame group is non-abelian and Exact Integer Epanechnikov Sparsemax sums to 32768', () => {
+test('Cl+(0,6) 64-frame group satisfies all group axioms (Latin-square, 262,144-triple associativity, homomorphism) and Exact Integer Epanechnikov Sparsemax sums to 32768', () => {
   const g = getCl06Table();
   let nonComm = 0;
+
+  assert.equal(g.generators[0], 0, 'generators[0] must be identity');
+  const genSet = new Set<number>(Array.from(g.generators));
+  assert.equal(genSet.size, 16, 'generators[0..15] must be 16 distinct frames (identity + 15 bivectors)');
+
   for (let a = 0; a < 64; a++) {
+    assert.equal(g.compose[a], a, `Left identity failed for ${a}`);
+    assert.equal(g.compose[a * 64], a, `Right identity failed for ${a}`);
     assert.equal(g.compose[a * 64 + g.inverse[a]], 0);
     assert.equal(g.compose[g.inverse[a] * 64 + a], 0);
+    const rowSeen = new Uint8Array(64);
+    const colSeen = new Uint8Array(64);
     for (let b = 0; b < 64; b++) {
-      if (g.compose[a * 64 + b] !== g.compose[b * 64 + a]) nonComm++;
+      const ab = g.compose[a * 64 + b];
+      const ba = g.compose[b * 64 + a];
+      assert.equal(rowSeen[ab], 0, `Row ${a} is not a Latin-square permutation (duplicate ${ab})`);
+      assert.equal(colSeen[ba], 0, `Column ${a} is not a Latin-square permutation (duplicate ${ba})`);
+      rowSeen[ab] = 1;
+      colSeen[ba] = 1;
+      if (ab !== ba) nonComm++;
     }
   }
   assert.ok(nonComm > 1000, `Expected >1000 non-commuting pairs, got ${nonComm}`);
+
+  // Exhaustive associativity across all 64^3 = 262,144 triples
+  for (let a = 0; a < 64; a++) {
+    const aRow = a * 64;
+    for (let b = 0; b < 64; b++) {
+      const abRow = g.compose[aRow + b] * 64;
+      const bRow = b * 64;
+      for (let c = 0; c < 64; c++) {
+        const lhs = g.compose[abRow + c];
+        const rhs = g.compose[aRow + g.compose[bRow + c]];
+        if (lhs !== rhs) {
+          assert.fail(`Associativity failed for (${a}, ${b}, ${c}): ${lhs} !== ${rhs}`);
+        }
+      }
+    }
+  }
+
+  // Verify 8D signed-axis action homomorphism: F_a(F_b(x)) === F_{ab}(x) for all 4,096 pairs
+  const input = [11, -22, 33, -44, 55, -66, 77, -88];
+  const apply = (frame: number, vec: number[]): number[] => {
+    const out = new Array<number>(8);
+    const base = frame * 8;
+    for (let j = 0; j < 8; j++) {
+      out[g.perm[base + j]] = g.sign[base + j] * vec[j];
+    }
+    return out;
+  };
+  for (let a = 0; a < 64; a++) {
+    for (let b = 0; b < 64; b++) {
+      const seq = apply(a, apply(b, input));
+      const comp = apply(g.compose[a * 64 + b], input);
+      assert.deepEqual(seq, comp, `8D action homomorphism failed for (${a}, ${b})`);
+    }
+  }
 
   const scores = new Int32Array([24000, 20000, -12000, -30000, 1000, 21500]);
   const w = new Int32Array(6);

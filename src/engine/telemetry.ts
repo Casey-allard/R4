@@ -102,9 +102,9 @@ export interface OtelUorTrace {
   readonly rootUorAddress: string;
   readonly rootKappa: string;
   readonly totalDurationUs: number;
-  readonly floatOps: 0;
-  readonly matmulOps: 0;
-  readonly softmaxOps: 0;
+  readonly floatOps: number;
+  readonly matmulOps: number;
+  readonly softmaxOps: number;
   readonly spans: readonly OtelUorSpan[];
   readonly modelId?: string;
   readonly backend?: string;

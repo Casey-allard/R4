@@ -537,15 +537,37 @@ export function getCl06Table(): Cl06Table {
   const inverse = new Uint8Array(64);
   const generators = new Uint8Array(16);
 
-  const genP = new Uint8Array(16 * 8);
-  const genS = new Int8Array(16 * 8);
-  for (let g = 0; g < 16; g++) {
-    const k = g & 7;
-    const gs = g < 8 ? 1 : -1;
+  // 6 left-octonion basis operators L_1..L_6 (satisfying L_i L_j + L_j L_i = -2 delta_ij I)
+  const leftP = new Uint8Array(7 * 8);
+  const leftS = new Int8Array(7 * 8);
+  for (let k = 1; k <= 6; k++) {
     for (let j = 0; j < 8; j++) {
       const [s, idx] = octonionProd(k, j);
-      genP[g * 8 + j] = idx;
-      genS[g * 8 + j] = gs * s;
+      leftP[k * 8 + j] = idx;
+      leftS[k * 8 + j] = s;
+    }
+  }
+
+  // Exact 15 bivector generators B_{ij} = L_i o L_j (1 <= i < j <= 6) of the even Clifford
+  // subgroup Cl+(0,6), plus identity at slot 0. Bit-identical order to Rust Cl06Group::build().
+  const genP = new Uint8Array(16 * 8);
+  const genS = new Int8Array(16 * 8);
+  for (let j = 0; j < 8; j++) {
+    genP[j] = j;
+    genS[j] = 1;
+  }
+  let gIdx = 1;
+  for (let i = 1; i <= 6; i++) {
+    for (let j = i + 1; j <= 6; j++) {
+      const iBase = i * 8;
+      const jBase = j * 8;
+      const gBase = gIdx * 8;
+      for (let m = 0; m < 8; m++) {
+        const mid = leftP[jBase + m];
+        genP[gBase + m] = leftP[iBase + mid];
+        genS[gBase + m] = leftS[iBase + mid] * leftS[jBase + m];
+      }
+      gIdx++;
     }
   }
 
@@ -568,27 +590,34 @@ export function getCl06Table(): Cl06Table {
   const tmpP = new Uint8Array(8);
   const tmpS = new Int8Array(8);
   for (let g = 0; g < 16; g++) {
+    const gBase = g * 8;
     for (let j = 0; j < 8; j++) {
-      tmpP[j] = genP[g * 8 + j];
-      tmpS[j] = genS[g * 8 + j];
+      tmpP[j] = genP[gBase + j];
+      tmpS[j] = genS[gBase + j];
     }
-    if (findFrame(tmpP, tmpS, count) < 0 && count < 64) {
-      perm.set(tmpP, count * 8);
-      sign.set(tmpS, count * 8);
-      count++;
+    if (findFrame(tmpP, tmpS, count) >= 0) {
+      throw new Error(`Duplicate Cl+(0,6) bivector generator at slot ${g}`);
     }
+    perm.set(tmpP, count * 8);
+    sign.set(tmpS, count * 8);
+    count++;
   }
+
+  // Exhaustive BFS closure under the 15 bivectors (must converge naturally to exactly 64 frames)
   let head = 0;
-  while (count < 64 && head < count) {
+  while (head < count) {
     const hBase = head * 8;
-    for (let g = 1; g < 8; g++) {
+    for (let g = 1; g < 16; g++) {
       const gBase = g * 8;
       for (let j = 0; j < 8; j++) {
         const mid = perm[hBase + j];
         tmpP[j] = genP[gBase + mid];
         tmpS[j] = genS[gBase + mid] * sign[hBase + j];
       }
-      if (findFrame(tmpP, tmpS, count) < 0 && count < 64) {
+      if (findFrame(tmpP, tmpS, count) < 0) {
+        if (count >= 64) {
+          throw new Error('Cl+(0,6) even subgroup closure exceeded 64 frames');
+        }
         perm.set(tmpP, count * 8);
         sign.set(tmpS, count * 8);
         count++;
@@ -596,7 +625,11 @@ export function getCl06Table(): Cl06Table {
     }
     head++;
   }
+  if (count !== 64) {
+    throw new Error(`Cl+(0,6) even subgroup must contain exactly 64 frames, got ${count}`);
+  }
 
+  // Exact composition table (zero fallback approximations)
   for (let a = 0; a < 64; a++) {
     for (let b = 0; b < 64; b++) {
       for (let j = 0; j < 8; j++) {
@@ -604,50 +637,39 @@ export function getCl06Table(): Cl06Table {
         tmpP[j] = perm[a * 8 + mid];
         tmpS[j] = sign[a * 8 + mid] * sign[b * 8 + j];
       }
-      let f = findFrame(tmpP, tmpS, 64);
+      const f = findFrame(tmpP, tmpS, 64);
       if (f < 0) {
-        let best = 0;
-        let bestSc = -99;
-        for (let c = 0; c < 64; c++) {
-          let sc = 0;
-          for (let j = 0; j < 8; j++) {
-            if (perm[c * 8 + j] === tmpP[j]) sc += sign[c * 8 + j] === tmpS[j] ? 2 : 1;
-          }
-          if (sc > bestSc) {
-            bestSc = sc;
-            best = c;
-          }
-        }
-        f = best;
+        throw new Error(`Cl+(0,6) composition (${a}, ${b}) is not closed`);
       }
       compose[a * 64 + b] = f;
     }
   }
 
+  // Exact inverse table
   for (let a = 0; a < 64; a++) {
     for (let j = 0; j < 8; j++) {
       const dst = perm[a * 8 + j];
       tmpP[dst] = j;
       tmpS[dst] = sign[a * 8 + j];
     }
-    let inv = findFrame(tmpP, tmpS, 64);
+    const inv = findFrame(tmpP, tmpS, 64);
     if (inv < 0) {
-      for (let b = 0; b < 64; b++) {
-        if (compose[a * 64 + b] === 0) {
-          inv = b;
-          break;
-        }
-      }
+      throw new Error(`Cl+(0,6) frame ${a} has no exact inverse`);
     }
-    inverse[a] = inv >= 0 ? inv : 0;
+    inverse[a] = inv;
   }
 
   for (let g = 0; g < 16; g++) {
+    const gBase = g * 8;
     for (let j = 0; j < 8; j++) {
-      tmpP[j] = genP[g * 8 + j];
-      tmpS[j] = genS[g * 8 + j];
+      tmpP[j] = genP[gBase + j];
+      tmpS[j] = genS[gBase + j];
     }
-    generators[g] = Math.max(0, findFrame(tmpP, tmpS, 64));
+    const idx = findFrame(tmpP, tmpS, 64);
+    if (idx < 0) {
+      throw new Error(`Cl+(0,6) generator ${g} missing from group`);
+    }
+    generators[g] = idx;
   }
 
   cachedCl06 = { perm, sign, compose, inverse, generators };

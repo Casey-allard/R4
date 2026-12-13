@@ -39,9 +39,19 @@ test('generateNativeUorlReply streams real tokens and OTel trace from UORL v9 WA
   assert.equal(streamedCallbacks > 0, true, 'should emit streamed token callbacks');
   assert.equal(result.completionTokens, streamedCallbacks);
   assert.equal(result.promptTokens > 0, true);
+  assert.equal(result.trained, false);
+  assert.equal(result.prefillMs > 0, true);
+  assert.equal(result.decodeMs > 0, true);
   assert.equal(Number.isFinite(result.tokensPerSec) && result.tokensPerSec > 0, true);
+  assert.equal(Number.isFinite(result.prefillTokensPerSec) && result.prefillTokensPerSec > 0, true);
   assert.equal(Number.isFinite(lastTokPerSec) && lastTokPerSec > 0, true);
   assert.equal(result.trace.spans.length, 2);
+  assert.equal(
+    result.trace.spans[0].durationUs + result.trace.spans[1].durationUs,
+    result.trace.totalDurationUs
+  );
+  assert.equal(result.trace.spans[0].attributes['uor.trained'], false);
+  assert.equal(result.trace.spans[1].attributes['uor.decode_tok_per_sec'], result.tokensPerSec);
   assert.equal(result.trace.modelId, 'uor-r4-v9-test.uor-lut');
   assert.match(result.backendLabel, /UORL v9/);
 });

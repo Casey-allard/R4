@@ -313,15 +313,39 @@ async function startServer() {
   function isAuthorizedStudioRequest(req: express.Request): boolean {
     const configuredKey = (process.env['STUDIO_API_KEY'] || '').trim();
     const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
-    if (configuredKey && authHeader.toLowerCase().startsWith('bearer ')) {
-      const token = authHeader.slice(7).trim();
-      if (token && timingSafeMatchesSecret(token, configuredKey)) {
-        return true;
+    if (configuredKey) {
+      if (authHeader.toLowerCase().startsWith('bearer ')) {
+        const token = authHeader.slice(7).trim();
+        if (token && timingSafeMatchesSecret(token, configuredKey)) {
+          return true;
+        }
       }
+      // When STUDIO_API_KEY is configured, never allow unauthenticated header spoofing;
+      // require either a valid Bearer token or an authenticated server-side OAuth session + same-origin check.
+      const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+      const studioHeader = req.headers['x-requested-with'];
+      const secFetchSite = req.headers['sec-fetch-site'];
+      if (
+        sid &&
+        getOAuthSession(sid) &&
+        studioHeader === 'uor-r4-studio' &&
+        (!secFetchSite || secFetchSite === 'same-origin')
+      ) {
+        const origin = extractOriginFromRequest(req);
+        if (isAllowedRequestOrigin(origin, req.headers.host, req.headers['x-forwarded-host'])) {
+          return true;
+        }
+      }
+      return false;
     }
-    // Same-origin Studio UI browser calls carry explicit custom header + verified Origin/Referer matching Host
+
+    // Preview/local mode (no STUDIO_API_KEY set): require same-origin Studio UI browser headers
     const studioHeader = req.headers['x-requested-with'];
-    if (studioHeader === 'uor-r4-studio') {
+    const secFetchSite = req.headers['sec-fetch-site'];
+    if (
+      studioHeader === 'uor-r4-studio' &&
+      (!secFetchSite || secFetchSite === 'same-origin')
+    ) {
       const origin = extractOriginFromRequest(req);
       if (isAllowedRequestOrigin(origin, req.headers.host, req.headers['x-forwarded-host'])) {
         return true;
@@ -363,11 +387,12 @@ async function startServer() {
       }
     }
     nativeV9Session = {
-      id: 'uor-r4-uorl-v9',
-      filename: 'uor-r4-v9-simd128-ref.uor-lut',
+      id: 'uor-r4-uorl-v9-untrained-ref',
+      filename: 'uor-r4-v9-simd128-untrained-ref.uor-lut',
       version: pkg.model.header.version,
       fileBytes: pkg.bytes.byteLength,
-      archSummary: 'Nested S^3 Hopf + Cl+(0,6) + Kuramoto + Exact Sparsemax (WASM SIMD128)',
+      archSummary: 'Untrained Deterministic Reference · Nested S^3 Hopf + Cl+(0,6) + Kuramoto + Exact Sparsemax (WASM SIMD128)',
+      trained: false,
       zeroSoftmax: true,
       wasmSimdEnabled: runner.wasm.simdEnabled,
       tokenizer,
@@ -389,10 +414,10 @@ async function startServer() {
       promptSummary: '[redacted]',
       rootUorAddress: String(trace.rootUorAddress || 'uor://r4/redacted').slice(0, 120),
       rootKappa: String(trace.rootKappa || '0x0000').slice(0, 40),
-      totalDurationUs: Number(trace.totalDurationUs) || 0,
-      floatOps: 0,
-      matmulOps: 0,
-      softmaxOps: 0,
+      totalDurationUs: Math.max(0, Math.floor(Number(trace.totalDurationUs) || 0)),
+      floatOps: Math.max(0, Math.floor(Number(trace.floatOps) || 0)),
+      matmulOps: Math.max(0, Math.floor(Number(trace.matmulOps) || 0)),
+      softmaxOps: Math.max(0, Math.floor(Number(trace.softmaxOps) || 0)),
       modelId: trace.modelId ? String(trace.modelId).slice(0, 80) : undefined,
       backend: trace.backend ? String(trace.backend).slice(0, 80) : undefined,
       spans: Array.isArray(trace.spans)
@@ -437,6 +462,7 @@ async function startServer() {
         object: 'model',
         created: 1733600000,
         owned_by: 'uor-r4-studio',
+        trained: false,
         capabilities: {
           hopf_4d: true,
           d11_routing_kernel: true,
@@ -446,11 +472,12 @@ async function startServer() {
       },
     ];
     if (nativeV9Session) {
-      models.unshift({
-        id: 'uor-r4-uorl-v9',
+      models.push({
+        id: nativeV9Session.id,
         object: 'model',
         created: 1733600000,
         owned_by: 'uor-r4-studio',
+        trained: Boolean(nativeV9Session.trained),
         capabilities: {
           hopf_4d: true,
           d11_routing_kernel: false,
@@ -547,7 +574,8 @@ async function startServer() {
       apiKeyConfigured,
       promptLoggingEnabled: false,
       loadedModel: nativeV9Session ? nativeV9Session.id : null,
-      defaultModel: nativeV9Session ? nativeV9Session.id : 'uor-r4-hopf-local',
+      loadedModelTrained: Boolean(nativeV9Session?.trained),
+      defaultModel: 'uor-r4-hopf-local',
       serverShellDisabled: true,
       tracesRecorded: serverTraces.length,
       uptimeSec: Math.round((Date.now() - serverStartedAt) / 1000),
@@ -620,7 +648,9 @@ async function startServer() {
     const requested = (normalized.requestedModel || '').trim();
     if (
       nativeV9Session &&
-      (requested === 'uor-r4-uorl-v9' || requested.endsWith('.uor-lut'))
+      (requested === nativeV9Session.id ||
+        requested === 'uor-r4-uorl-v9' ||
+        requested.endsWith('.uor-lut'))
     ) {
       callbacks?.onStartStream?.(nativeV9Session.id);
       const nativeRes = await generateNativeUorlReply(nativeV9Session, normalized.lastUserPrompt, {
@@ -642,6 +672,7 @@ async function startServer() {
           duration_us: nativeRes.trace.totalDurationUs,
           cl06_frame: nativeRes.cl06Frame,
           radial_shell: 0,
+          trained: Boolean(nativeV9Session.trained),
           zero_floats: true,
           zero_matmul: true,
           zero_softmax: true,
@@ -721,6 +752,7 @@ async function startServer() {
         duration_us: trace.totalDurationUs,
         cl06_frame: turn.stepReport.cl06Frame,
         radial_shell: turn.stepReport.lastHopfFrame.radialShell,
+        trained: false,
         zero_floats: true,
         zero_matmul: true,
         zero_softmax: true,

@@ -23,6 +23,7 @@ export interface UorAuditMetadata {
   duration_us: number;
   cl06_frame: number;
   radial_shell: number;
+  trained?: boolean;
   zero_floats: true;
   zero_matmul: true;
   zero_softmax: true;

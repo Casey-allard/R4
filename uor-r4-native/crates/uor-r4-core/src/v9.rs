@@ -109,19 +109,6 @@ impl Cl06Group {
         let mut compose = [[0u8; 64]; 64];
         let mut inverse = [0u8; 64];
 
-        // 16 left-octonion generators: (sign * e_k) for k = 0..7
-        let mut gen_p = [[0u8; 8]; 16];
-        let mut gen_s = [[1i8; 8]; 16];
-        for g in 0..16 {
-            let k = g & 7;
-            let gs: i8 = if g < 8 { 1 } else { -1 };
-            for j in 0..8 {
-                let (s, idx) = octonion_basis_product(k, j);
-                gen_p[g][j] = idx as u8;
-                gen_s[g][j] = gs * s;
-            }
-        }
-
         let compose_ps = |pa: &[u8; 8], sa: &[i8; 8], pb: &[u8; 8], sb: &[i8; 8]| -> ([u8; 8], [i8; 8]) {
             let mut po = [0u8; 8];
             let mut so = [1i8; 8];
@@ -133,8 +120,37 @@ impl Cl06Group {
             (po, so)
         };
 
-        // BFS closure to exactly 64 distinct signed-axis octonion frames
-        let mut count = 0usize;
+        // 6 left-octonion basis operators L_1..L_6 (satisfying L_i L_j + L_j L_i = -2 delta_ij I).
+        let mut left_p = [[0u8; 8]; 7];
+        let mut left_s = [[1i8; 8]; 7];
+        for k in 1..=6 {
+            for j in 0..8 {
+                let (s, idx) = octonion_basis_product(k, j);
+                left_p[k][j] = idx as u8;
+                left_s[k][j] = s;
+            }
+        }
+
+        // Exact 15 bivector generators B_{ij} = L_i o L_j (1 <= i < j <= 6) of the even Clifford
+        // subgroup Cl+(0,6), plus identity at slot 0. These generate a strictly closed 64-element
+        // non-abelian group with zero truncation or approximation.
+        let mut gen_p = [[0u8; 8]; 16];
+        let mut gen_s = [[1i8; 8]; 16];
+        for j in 0..8 {
+            gen_p[0][j] = j as u8;
+            gen_s[0][j] = 1;
+        }
+        let mut g_idx = 1usize;
+        for i in 1..=6 {
+            for j in (i + 1)..=6 {
+                let (bp, bs) = compose_ps(&left_p[i], &left_s[i], &left_p[j], &left_s[j]);
+                gen_p[g_idx] = bp;
+                gen_s[g_idx] = bs;
+                g_idx += 1;
+            }
+        }
+        debug_assert_eq!(g_idx, 16);
+
         let find_frame = |p: &[u8; 8], s: &[i8; 8], perm_arr: &[[u8; 8]; 64], sign_arr: &[[i8; 8]; 64], n: usize| -> Option<usize> {
             for idx in 0..n {
                 if &perm_arr[idx] == p && &sign_arr[idx] == s {
@@ -144,27 +160,31 @@ impl Cl06Group {
             None
         };
 
-        perm[0] = gen_p[0];
-        sign[0] = gen_s[0];
-        count = 1;
-
-        // Priority generators: identity + 1..7 + negatives 8..15
-        for g in 1..16 {
-            if find_frame(&gen_p[g], &gen_s[g], &perm, &sign, count).is_none() && count < 64 {
-                perm[count] = gen_p[g];
-                sign[count] = gen_s[g];
-                count += 1;
-            }
+        // Seed identity (0) and all 15 bivectors (1..=15)
+        let mut count = 0usize;
+        for g in 0..16 {
+            assert!(
+                find_frame(&gen_p[g], &gen_s[g], &perm, &sign, count).is_none(),
+                "Duplicate Cl+(0,6) bivector generator at slot {}",
+                g
+            );
+            perm[count] = gen_p[g];
+            sign[count] = gen_s[g];
+            count += 1;
         }
 
-        // Complete closed subgroup via generator products
+        // Exhaustive BFS closure under the 15 bivectors (must converge naturally to exactly 64 frames)
         let mut head = 0usize;
-        while count < 64 && head < count {
+        while head < count {
             let bp = perm[head];
             let bs = sign[head];
-            for g in 1..8 {
+            for g in 1..16 {
                 let (np, ns) = compose_ps(&gen_p[g], &gen_s[g], &bp, &bs);
-                if find_frame(&np, &ns, &perm, &sign, count).is_none() && count < 64 {
+                if find_frame(&np, &ns, &perm, &sign, count).is_none() {
+                    assert!(
+                        count < 64,
+                        "Cl+(0,6) even subgroup closure exceeded 64 elements"
+                    );
                     perm[count] = np;
                     sign[count] = ns;
                     count += 1;
@@ -172,36 +192,19 @@ impl Cl06Group {
             }
             head += 1;
         }
-        debug_assert_eq!(count, 64);
+        assert_eq!(count, 64, "Cl+(0,6) even subgroup must contain exactly 64 frames");
 
-        // Exact composition table (falls back to nearest matching frame if outside 64-element slice)
+        // Exact composition table (zero fallback approximations)
         for a in 0..64 {
             for b in 0..64 {
                 let (cp, cs) = compose_ps(&perm[a], &sign[a], &perm[b], &sign[b]);
-                if let Some(found) = find_frame(&cp, &cs, &perm, &sign, 64) {
-                    compose[a][b] = found as u8;
-                } else {
-                    // Closed subgroup of index 64 guarantees exact membership; fallback safe-guard
-                    let mut best = 0usize;
-                    let mut best_score = -99i32;
-                    for c in 0..64 {
-                        let mut sc = 0i32;
-                        for j in 0..8 {
-                            if perm[c][j] == cp[j] {
-                                sc += if sign[c][j] == cs[j] { 2 } else { 1 };
-                            }
-                        }
-                        if sc > best_score {
-                            best_score = sc;
-                            best = c;
-                        }
-                    }
-                    compose[a][b] = best as u8;
-                }
+                let found = find_frame(&cp, &cs, &perm, &sign, 64)
+                    .expect("Cl+(0,6) group must be strictly closed under composition");
+                compose[a][b] = found as u8;
             }
         }
 
-        // Exact inverse table (for every frame a, compose[a][inv[a]] == 0)
+        // Exact inverse table (for every frame a, compose[a][inv[a]] == 0 and compose[inv[a]][a] == 0)
         for a in 0..64 {
             let mut inv_p = [0u8; 8];
             let mut inv_s = [1i8; 8];
@@ -210,21 +213,15 @@ impl Cl06Group {
                 inv_p[dst] = j as u8;
                 inv_s[dst] = sign[a][j];
             }
-            if let Some(found) = find_frame(&inv_p, &inv_s, &perm, &sign, 64) {
-                inverse[a] = found as u8;
-            } else {
-                for b in 0..64 {
-                    if compose[a][b] == 0 {
-                        inverse[a] = b as u8;
-                        break;
-                    }
-                }
-            }
+            let found = find_frame(&inv_p, &inv_s, &perm, &sign, 64)
+                .expect("Every Cl+(0,6) element must have an exact group inverse");
+            inverse[a] = found as u8;
         }
 
         let mut generators = [0u8; 16];
         for g in 0..16 {
-            generators[g] = find_frame(&gen_p[g], &gen_s[g], &perm, &sign, 64).unwrap_or(0) as u8;
+            generators[g] = find_frame(&gen_p[g], &gen_s[g], &perm, &sign, 64)
+                .expect("Cl+(0,6) generator missing from group") as u8;
         }
 
         Self {
@@ -1500,15 +1497,15 @@ impl UorlV9Model {
 pub const STUDIO_SELF_KNOWLEDGE_QA: &[(&str, &str)] = &[
     (
         "Who are you?",
-        "I am UOR-R4 (UORL v9), a native pure-integer spherical harmonic language model running directly in your browser at over 10,000 tokens per second via WebAssembly SIMD128.",
+        "I am UOR-R4, a geometric pure-integer language model built around 4D Hopf fibration routing, spherical harmonics, and browser-native WebAssembly SIMD128 execution.",
     ),
     (
         "What geometry and attention do you use?",
         "I use a 3-level nested 4D Hopf S^3 -> S^2 x S^1 tower with L=4 real spherical harmonics, non-abelian 64-frame Cl+(0,6) octonion holonomy, an octave Kuramoto phase-locked clock, and exact integer Epanechnikov Sparsemax with zero Softmax and zero exp().",
     ),
     (
-        "How do you fit under 1 GB and serve over 10,000 tokens per second?",
-        "My weights are packed into 2-bit ternary bit-planes plus sparse H4 120-Icosian experts and native spherical harmonic spectral tables, evaluated with bitwise AND + POPCNT SIMD128 instructions and zero float matrix multiplies.",
+        "How are your weights stored and evaluated?",
+        "My weights are packed into compact sphere-packed LUT formats (Hopf LUT bit-planes and E8 two-level lattice codes at 2.75 bits per weight) with sparse H4 120-Icosian experts and native spherical harmonic spectral tables, evaluated with pure integer SIMD instructions.",
     ),
     (
         "What is the capital of France?",
@@ -1565,25 +1562,72 @@ mod tests {
     fn v9_cl06_group_is_exact_64_frame_non_abelian() {
         let g = Cl06Group::get();
         let mut non_comm = 0usize;
+
+        // Identity + 15 distinct bivector generators
+        assert_eq!(g.generators[0], 0);
+        let mut seen_gen = [false; 64];
+        for &gen_id in &g.generators {
+            assert!(!seen_gen[gen_id as usize], "Duplicate generator frame {}", gen_id);
+            seen_gen[gen_id as usize] = true;
+        }
+
+        // Identity, inverse, and Latin-square row/column axioms
         for a in 0..64 {
+            assert_eq!(g.compose[0][a], a as u8, "Left identity failed for {}", a);
+            assert_eq!(g.compose[a][0], a as u8, "Right identity failed for {}", a);
             assert_eq!(g.compose[a][g.inverse[a] as usize], 0);
             assert_eq!(g.compose[g.inverse[a] as usize][a], 0);
+            let mut row_seen = [false; 64];
+            let mut col_seen = [false; 64];
             for b in 0..64 {
-                if g.compose[a][b] != g.compose[b][a] {
+                let ab = g.compose[a][b] as usize;
+                let ba = g.compose[b][a] as usize;
+                assert!(!row_seen[ab], "Row {} is not a permutation (duplicate {})", a, ab);
+                assert!(!col_seen[ba], "Column {} is not a permutation (duplicate {})", a, ba);
+                row_seen[ab] = true;
+                col_seen[ba] = true;
+                if ab != ba {
                     non_comm += 1;
                 }
             }
         }
         assert!(non_comm > 1000, "Cl+(0,6) must be strictly non-abelian, got {}", non_comm);
 
-        // Verify exact invertibility of 8D signed-axis action
+        // Exhaustive associativity across all 64^3 = 262,144 triples
+        for a in 0..64 {
+            for b in 0..64 {
+                let ab = g.compose[a][b] as usize;
+                for c in 0..64 {
+                    let lhs = g.compose[ab][c];
+                    let bc = g.compose[b][c] as usize;
+                    let rhs = g.compose[a][bc];
+                    assert_eq!(
+                        lhs, rhs,
+                        "Associativity failed for ({}, {}, {}): {} != {}",
+                        a, b, c, lhs, rhs
+                    );
+                }
+            }
+        }
+
+        // Verify exact invertibility and homomorphism of 8D signed-axis action
         let input = [11i32, -22, 33, -44, 55, -66, 77, -88];
         let mut rot = [0i32; 8];
         let mut back = [0i32; 8];
+        let mut seq = [0i32; 8];
+        let mut comp = [0i32; 8];
         for f in 0..64u8 {
             g.apply_8d_i32(f, &input, &mut rot);
             g.apply_8d_i32(g.inverse[f as usize], &rot, &mut back);
             assert_eq!(back, input, "F_inv(F(x)) must equal x for frame {}", f);
+        }
+        for a in 0..64u8 {
+            for b in 0..64u8 {
+                g.apply_8d_i32(b, &input, &mut rot);
+                g.apply_8d_i32(a, &rot, &mut seq);
+                g.apply_8d_i32(g.compose[a as usize][b as usize], &input, &mut comp);
+                assert_eq!(seq, comp, "Action homomorphism failed for ({}, {})", a, b);
+            }
         }
     }
 

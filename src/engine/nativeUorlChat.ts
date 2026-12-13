@@ -28,6 +28,7 @@ export interface NativeUorlLoadedSession {
   readonly version: number;
   readonly fileBytes: number;
   readonly archSummary: string;
+  readonly trained?: boolean;
   readonly zeroSoftmax: true;
   readonly wasmSimdEnabled: boolean;
   readonly tokenizer: SimpleHfBpeTokenizer | null;
@@ -55,7 +56,11 @@ export interface NativeUorlGenerateResult {
   readonly promptTokens: number;
   readonly completionTokens: number;
   readonly elapsedMs: number;
+  readonly prefillMs: number;
+  readonly decodeMs: number;
   readonly tokensPerSec: number;
+  readonly prefillTokensPerSec: number;
+  readonly trained: boolean;
   readonly backendLabel: string;
   readonly cl06Frame: number;
   readonly sparsemaxSupport: number;
@@ -132,6 +137,7 @@ export async function generateNativeUorlReply(
   const stopSequences = session.v9Model?.manifest?.stopSequences ?? ['\nUser:'];
   const promptIds = encodePromptToTokenIds(prompt, vocabSize, session.tokenizer, chatTemplate);
   const t0 = performance.now();
+  let tPrefillEnd = t0;
 
   let generatedText = '';
   const generatedIds: number[] = [];
@@ -145,6 +151,7 @@ export async function generateNativeUorlReply(
     for (let i = 0; i < promptIds.length; i++) {
       nextTok = runner.stepToken(promptIds[i]);
     }
+    tPrefillEnd = performance.now();
 
     const recent: number[] = [];
     for (let step = 0; step < maxNewTokens; step++) {
@@ -175,8 +182,10 @@ export async function generateNativeUorlReply(
       cl06Frame = runner.lastCl06Frame;
       sparsemaxSupport = runner.lastSparsemaxSupport;
 
-      const elapsedMs = Math.max(0.1, performance.now() - t0);
-      const tokPerSec = Math.round((generatedIds.length / elapsedMs) * 1000);
+      const now = performance.now();
+      const elapsedMs = Math.max(0.1, now - t0);
+      const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
+      const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
       opts.onToken?.(piece, {
         tokensGenerated: generatedIds.length,
         tokensPerSec: tokPerSec,
@@ -204,6 +213,7 @@ export async function generateNativeUorlReply(
     for (let i = 0; i < promptIds.length; i++) {
       nextTok = forwardStepExactUorlV2(model, state, promptIds[i], false);
     }
+    tPrefillEnd = performance.now();
 
     const recentV2: number[] = [];
     for (let step = 0; step < maxNewTokens; step++) {
@@ -215,8 +225,10 @@ export async function generateNativeUorlReply(
       const piece = decodeTokenPiece(nextTok, session.tokenizer);
       generatedText += piece;
 
-      const elapsedMs = Math.max(0.1, performance.now() - t0);
-      const tokPerSec = Math.round((generatedIds.length / elapsedMs) * 1000);
+      const now = performance.now();
+      const elapsedMs = Math.max(0.1, now - t0);
+      const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
+      const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
       opts.onToken?.(piece, {
         tokensGenerated: generatedIds.length,
         tokensPerSec: tokPerSec,
@@ -247,24 +259,31 @@ export async function generateNativeUorlReply(
     throw new Error('Native UORL session has no parsed v2–v8 or v9 model loaded.');
   }
 
-  const elapsedMs = Math.max(0.1, performance.now() - t0);
+  const tEnd = performance.now();
+  const prefillMs = Math.max(0.01, tPrefillEnd - t0);
+  const decodeMs = Math.max(0.01, tEnd - tPrefillEnd);
+  const elapsedMs = Math.max(0.1, tEnd - t0);
   const totalTokens = promptIds.length + generatedIds.length;
-  const tokensPerSec = Math.round((totalTokens / elapsedMs) * 1000);
+  // Report honest decode-only completion throughput (never inflating decode tok/s with prompt tokens)
+  const tokensPerSec = generatedIds.length > 0
+    ? Math.round((generatedIds.length / decodeMs) * 1000)
+    : 0;
+  const prefillTokensPerSec = Math.round((promptIds.length / prefillMs) * 1000);
+  const trained = Boolean(session.trained);
   const traceId = makeNativeTraceId();
   const rootKappa = `0x${((cl06Frame << 8) | (generatedIds.length & 0xff))
     .toString(16)
     .padStart(4, '0')}`;
   const rootUorAddress = `uor://r4/cl06/f${cl06Frame}/uorl/v${session.version}/tok/${totalTokens}`;
-  const durationUs = Math.max(1, Math.round(elapsedMs * 1000));
+  const prefillUs = Math.max(1, Math.round(prefillMs * 1000));
+  const decodeUs = Math.max(1, Math.round(decodeMs * 1000));
+  const durationUs = prefillUs + decodeUs;
 
   const backendLabel = session.v9Model
     ? session.wasmSimdEnabled
       ? `UORL v9 · WASM SIMD128 (i8x16.popcnt)`
       : `UORL v9 · SWAR Integer`
     : `UORL v${session.version} · Bit-Exact Integer`;
-
-  const prefillUs = Math.max(1, Math.round(durationUs * 0.3));
-  const decodeUs = Math.max(1, durationUs - prefillUs);
 
   const trace: OtelUorTrace = {
     traceId,
@@ -292,7 +311,9 @@ export async function generateNativeUorlReply(
         status: 'OK',
         attributes: {
           'uor.format': `UORL-v${session.version}`,
+          'uor.trained': trained,
           'uor.prompt_tokens': promptIds.length,
+          'uor.prefill_tok_per_sec': prefillTokensPerSec,
           'uor.zero_softmax': true,
           'uor.wasm_simd128': session.wasmSimdEnabled,
         },
@@ -310,8 +331,10 @@ export async function generateNativeUorlReply(
         durationUs: decodeUs,
         status: 'OK',
         attributes: {
+          'uor.trained': trained,
           'uor.completion_tokens': generatedIds.length,
           'uor.tok_per_sec': tokensPerSec,
+          'uor.decode_tok_per_sec': tokensPerSec,
           'uor.cl06_frame': cl06Frame,
           'uor.sparsemax_support': sparsemaxSupport,
         },
@@ -332,7 +355,11 @@ export async function generateNativeUorlReply(
     promptTokens: promptIds.length,
     completionTokens: generatedIds.length,
     elapsedMs: Number(elapsedMs.toFixed(2)),
+    prefillMs: Number(prefillMs.toFixed(2)),
+    decodeMs: Number(decodeMs.toFixed(2)),
     tokensPerSec,
+    prefillTokensPerSec,
+    trained,
     backendLabel,
     cl06Frame,
     sparsemaxSupport,
