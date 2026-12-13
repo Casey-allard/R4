@@ -1,0 +1,32 @@
+✔ WO-04: sha256HexSync matches Node crypto SHA-256 byte-for-byte (2.415334ms)
+✔ WO-04: UORL v9 package manifest SHA-256 passes intact and fails on 1-byte tamper (19.037083ms)
+✔ WO-04: Studio greedy reply matches trainer reference character-for-character on UORL v9 (61.02175ms)
+✔ WO-04: Browser BPE encoding matches reference .uort token stream byte-for-byte (0.518583ms)
+✖ WO-04 (optional live checkpoint hook): validates real v18.1/v19 .uor-lut when UOR_CONTRACT_MODEL is set (3811.261666ms)
+ℹ tests 5
+ℹ suites 0
+ℹ pass 4
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4029.045042
+
+✖ failing tests:
+
+test at src/engine/uorlContract.test.ts:179:1
+✖ WO-04 (optional live checkpoint hook): validates real v18.1/v19 .uor-lut when UOR_CONTRACT_MODEL is set (3811.261666ms)
+  AssertionError [ERR_ASSERTION]: Real checkpoint contract test failed: UORL v8 parity checksum mismatch (expected 0xa1a7e4159a9e058b, got 0x6d8d99e558598fa7); Greedy char mismatch for prompt "The quick brown fox" at char 6; Greedy token ID mismatch for prompt "The quick brown fox"; Greedy char mismatch for prompt "What is the capital of France?" at char 1; Greedy token ID mismatch for prompt "What is the capital of France?"; Greedy char mismatch for prompt "Explain the Hopf fibration." at char 1; Greedy token ID mismatch for prompt "Explain the Hopf fibration."; Greedy char mismatch for prompt "Write a short poem about the sea" at char 1; Greedy token ID mismatch for prompt "Write a short poem about the sea"; Greedy char mismatch for prompt "2 + 2 =" at char 1; Greedy token ID mismatch for prompt "2 + 2 ="
+  
+  false !== true
+  
+      at TestContext.<anonymous> (file:///Users/casey.allard/R4/src/engine/uorlContract.test.ts:208:10)
+      at async Test.run (node:internal/test_runner/test:1389:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:960:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

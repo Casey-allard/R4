@@ -46,7 +46,7 @@ All of these are on wick under `/mnt/nvme2tb/claude/uor-native`; none are on Git
 | v19 measure-only, 4000 steps | `diag-4000/diag.log` | Grad norm 5–8. The AdamW ±2 clamp never fired. `down` and `up` hold 70–95% of norm². The carrier gradient reaches 4.0 at the embedding input. |
 | P0 ablation: 6 arms, 1000 steps, B24 L256 | `ablation/*.log` | The cause is turn-aligned batching: grad norm 117 (max 430), val 4.127 against base 3.709. EMA router: 3.704, healthy. Clip 1.0: 3.898. |
 | Turn-alignment check (CPU) | `turnstat/turnstat_summary.txt` | Turn-aligned rows have 16% fewer active targets (141 against 168): about 1.09× more noise, so masking is not the cause. All rows start with "User:" (tokens 55, 2728, 28). |
-| Paired v19 vs `--router-ema`, B24 L512, to step 7000, clip off | `pair7k/` | v19 control: **collapsed** (C1 and C2 both fired). The EMA arm started on its own at 17:04 UTC. It is still running; its log will be added when it finishes. |
+| Paired v19 vs `--router-ema`, B24 L512, to step 7000, clip off | `pair7k/` | v19 control: **collapsed** (C1 and C2 both fired). The EMA arm started on its own at 17:04 UTC. Interim: the EMA arm **also collapses**: val 2.7881 at step 4000, then 3.0979 at 5000. It is still running to step 7000; its full log will be added when it finishes. |
 
 ### v19 control in the paired run: order of events
 
@@ -54,6 +54,16 @@ All of these are on wick under `/mnt/nvme2tb/claude/uor-native`; none are on Git
 2. **Grad norm climbs.** 13 at step 4200, then 57 at 4400.
 3. **Router collapses.** At step 4400 block 2 sends 38.9% of tokens to one expert. By step 5000, five blocks are above 40%. The grad norm peaks at 412 at step 5400.
 4. **Router saturation comes last.** The content range first passes 1024 only in block 7, from step 6100; by step 7000 that's 98% of its tokens. The first bias at +512 appears at step 6000. Saturation follows the collapse; it doesn't cause it.
+
+## Studio WO-04 contract test against `v19_control.uor-lut` (13 Dec, Studio `dabab73`): FAIL
+
+Inputs and outputs are in `contract/`. `contract-ref/` is the reference tool. It runs the trainer's own CPU `forward_step_exact` with the exact procedure of `runUorlContractSuite`: prompt tokens in the User phase, then pure greedy in the Assistant phase, with the store off.
+
+The val slice is 4,284 held-out tokens. It is not committed because it is corpus data; `contract-ref` regenerates it from the last 8,192 tokens of `train.tokens.u16`.
+
+- **Tokenizer: PASS.** Studio's BPE matches all 4,284 trainer ids, and the round trip is exact.
+- **Parity checksum: FAIL.** Studio computes `0x6d8d99e558598fa7`; the header and the trainer's GPU==CPU==disk parity both give `0xa1a7e4159a9e058b`.
+- **Greedy: FAIL in 5 of 5 cases.** In every case the first generated token matches; that step still runs in the User phase. Every later token, all in the Assistant phase, diverges. Studio then repeats id 223 (a space), and id 15 in the raw-prompt case. Ids for both sides are in `contract-report.txt`.
 
 ## Not yet done
 
