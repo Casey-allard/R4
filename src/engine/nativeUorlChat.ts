@@ -62,12 +62,23 @@ export interface NativeUorlGenerateResult {
   readonly trace: OtelUorTrace;
 }
 
+export function formatPromptWithTemplate(
+  prompt: string,
+  chatTemplate?: string
+): string {
+  const tpl = chatTemplate && chatTemplate.includes('{{prompt}}')
+    ? chatTemplate
+    : 'User: {{prompt}}\nAssistant:';
+  return tpl.replace('{{prompt}}', prompt.trim());
+}
+
 function encodePromptToTokenIds(
   prompt: string,
   vocabSize: number,
-  tokenizer: SimpleHfBpeTokenizer | null
+  tokenizer: SimpleHfBpeTokenizer | null,
+  chatTemplate?: string
 ): number[] {
-  const formatted = `User: ${prompt.trim()}\nAssistant:`;
+  const formatted = formatPromptWithTemplate(prompt, chatTemplate);
   if (tokenizer) {
     const ids = encodeTextGreedyHfBpe(tokenizer, formatted);
     if (ids.length > 0) {
@@ -117,7 +128,9 @@ export async function generateNativeUorlReply(
       ? session.v2Model.header.vocabSize
       : 256;
 
-  const promptIds = encodePromptToTokenIds(prompt, vocabSize, session.tokenizer);
+  const chatTemplate = session.v9Model?.manifest?.chatTemplate;
+  const stopSequences = session.v9Model?.manifest?.stopSequences ?? ['\nUser:'];
+  const promptIds = encodePromptToTokenIds(prompt, vocabSize, session.tokenizer, chatTemplate);
   const t0 = performance.now();
 
   let generatedText = '';
@@ -172,8 +185,9 @@ export async function generateNativeUorlReply(
         sparsemaxSupport,
       });
 
-      if (generatedText.includes('\nUser:')) {
-        generatedText = generatedText.split('\nUser:')[0];
+      const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
+      if (hitStop) {
+        generatedText = generatedText.split(hitStop)[0];
         break;
       }
 
@@ -211,8 +225,9 @@ export async function generateNativeUorlReply(
         sparsemaxSupport: 0,
       });
 
-      if (generatedText.includes('\nUser:')) {
-        generatedText = generatedText.split('\nUser:')[0];
+      const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
+      if (hitStop) {
+        generatedText = generatedText.split(hitStop)[0];
         break;
       }
 

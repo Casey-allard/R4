@@ -6,6 +6,7 @@
 
 pub mod model;
 pub mod v9;
+pub mod weight_codes;
 
 pub const UORL_MAGIC: [u8; 4] = *b"UORL";
 pub const UORL_VERSION: u32 = 1;

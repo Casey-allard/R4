@@ -21,12 +21,20 @@
 
 ---
 
-## Seven Non-Negotiable Engineering Rules (UORL v9+)
+## Current Implementation Status (Built vs. Planned — Verified 13 Dec 2026)
 
-1. **No Name-Laundering:** Every named mathematical primitive (`Cl+(0,6)`, Nested $S^3$ Hopf, $L=4$ Spherical Harmonics, Kuramoto Clock, Epanechnikov Sparsemax, Structured Lie Growth) must execute its genuine mathematical equations and pass algebraic-law unit tests.
-2. **Mandatory Numerical `gradcheck`:** Every custom backward kernel must pass finite-difference numerical gradient verification (`cos_sim >= 0.98`, zero sign flips) on a small reference model before any GPU training run.
+- **UORL v9 (`v9.rs` / `uorLutWasmEngine.ts`)**: Forward pass **only**. There is **no CUDA trainer for v9 yet**, its current linear projections are still 2-bit bit-planes (`TernaryBitPlaneMatrix`), and **none of v9 has been trained**.
+- **UORL v8 (`uor_r4_gate1.cu`)**: Trained on `wick`, bit-exact GPU == CPU == disk serving, currently undergoing training-loop diagnostics (`WO-01`).
+- **UORL v10 / Hopf Weight Code (`WO-05`)**: Planned target projection format replacing 2-bit bit-planes with the Hopf $S^3 \to S^2 \times S^1$ weight code before v9/v10 training starts.
+
+---
+
+## Seven Non-Negotiable Engineering Rules (UORL v9+ / v10)
+
+1. **No Name-Laundering:** Every named mathematical primitive (`Cl+(0,6)`, Nested $S^3$ Hopf, $L=4$ Spherical Harmonics, Kuramoto Clock, Epanechnikov Sparsemax, Structured Lie Growth) must execute its genuine mathematical equations, receive gradient in training, pass algebraic-law unit tests, and carry an ablation null.
+2. **Mandatory Numerical `gradcheck`:** Every custom backward kernel must pass finite-difference numerical gradient verification (`cos_sim >= 0.995`, zero sign flips) on the CUDA path before any GPU training run; every clamp/cap must log its saturation share.
 3. **Mandatory Pure-Neural Recall & Overfit-32 Gate (External Store OFF):** Before training on any large corpus, the pure neural + SH + $Cl(0,6)$ + Kuramoto + Sparsemax model (with any external hash-table lookup disabled) must pass both pure-neural associative recall and a 32-pair English Q&A overfit test.
-4. **Zero `exp()`, Zero Softmax, Zero Dense Float MatMul on Serving Hot Path:** Attention uses Exact Integer Epanechnikov Sparsemax (`w_j = max(0, z_j - tau)`, exact Q15 sum = 32768); linear projections use 2-bit bit-plane popcount (`i8x16.popcnt` / `count_ones()`); holonomy uses zero-multiply $Cl^+(0,6)$ signed-axis permutations; Kuramoto uses 256-entry integer `COS256`/`SIN256` LUTs.
-5. **Single-Package Bit-Exact Train == Serve == Browser WASM SIMD128:** Every `.uor-lut` UORL v9 package embeds its tokenizer + self-identity manifest so a single HuggingFace download boots immediately in browser at >10,000 tok/s with bit-exact parity checksum matching GPU & CPU.
-6. **Turn-Aligned Clean Data & Per-Eval Live QA Probes:** Training batches align to turn boundaries with script/length hygiene, and every eval checkpoint prints live Q&A generations so regressions are caught in minutes rather than hours.
-7. **Honest Benchmark Attribution:** Browser tok/s benchmarks must run on the actual loaded `.uor-lut` WASM SIMD128 engine—never substituting synthetic benchmarks or external lookup tables for neural capability.
+4. **Zero `exp()`, Zero Softmax, Zero Dense Float MatMul on Serving Hot Path — Hopf $S^3 \to S^2 \times S^1$ Weight Code (Amended 13 Dec 2026):** Linear projections use the **Hopf $S^3 \to S^2 \times S^1$ weight code** — each 4 weights = unit quaternion on $S^3$ stored as a base point on $S^2$ from the $2I$ orbit (30 icosidodecahedron vertices), a fibre phase on $S^1$ (4 phases, $90^\circ$ apart), and a log-scale gain (with a two-level residual on sensitive layers), served via add-only $\mathbb{Z}[\varphi]$ lookup tables — **not** 2-bit bit-plane popcount. Attention uses Exact Integer Epanechnikov Sparsemax (`w_j = max(0, z_j - tau)`, exact Q15 sum = 32768); holonomy uses zero-multiply $Cl^+(0,6)$ signed-axis permutations; Kuramoto uses 256-entry integer `COS256`/`SIN256` LUTs.
+5. **Single-Package Bit-Exact Train == Serve == Browser Contract Test:** Every `.uor-lut` package embeds its tokenizer, chat template, and stop rule inside a SHA-256 verified manifest, and must pass the automated contract test confirming Studio greedy replies match the trainer character-for-character and browser BPE encoding matches the val token stream byte-for-byte.
+6. **Turn-Aligned Clean Data & Signed Receipts:** Training batches align to turn boundaries with script/length hygiene, and every eval checkpoint writes a signed JSON receipt with KN5 and matched-transformer baselines printed beside R4.
+7. **Honest Benchmark Attribution:** Browser `tok/s` benchmarks must run on real trained `.uor-lut` weights with threads, context length, and hardware stated—never substituting synthetic loops, random weights, or hard-coded labels for measured performance.

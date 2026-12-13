@@ -38,6 +38,7 @@ import {
 } from '../engine/uorLutLoader';
 import {
   HfDownloadProgress,
+  UorlPackageIntegrityReport,
   UorlV9BenchmarkResult,
   UorlV9BrowserModel,
   UorlV9WasmRunner,
@@ -46,6 +47,7 @@ import {
   fetchUorlPackageFromUrl,
   isUorlV9Buffer,
   parseUorlV9Model,
+  verifyUorlPackageManifest,
 } from '../engine/uorLutWasmEngine';
 import { NativeUorlLoadedSession } from '../engine/nativeUorlChat';
 
@@ -178,15 +180,23 @@ export function ModelsView({
     activeNativeUorl ?? null
   );
 
+  const [uorlV9Integrity, setUorlV9Integrity] = useState<UorlPackageIntegrityReport | null>(null);
+
   const loadUorlBytes = (buf: ArrayBuffer | Uint8Array, sourceLabel: string) => {
     setUorlError(null);
     setUorlGenResult(null);
     if (isUorlV9Buffer(buf)) {
-      const v9 = parseUorlV9Model(buf);
+      const rawBytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+      const v9 = parseUorlV9Model(rawBytes);
+      const integrity = verifyUorlPackageManifest(rawBytes, v9);
+      if (!integrity.valid) {
+        throw new Error(`Package manifest SHA-256 verification failed: ${integrity.mismatches.join('; ')}`);
+      }
       const runner = new UorlV9WasmRunner(v9);
       const bench = benchmarkUorlV9Runner(runner, 512);
       setUorlV9Model(v9);
       setUorlV9Bench(bench);
+      setUorlV9Integrity(integrity);
       setUorlV9SourceLabel(sourceLabel);
       setUorlModel(null);
       setUorlReport(null);
@@ -195,7 +205,7 @@ export function ModelsView({
         try {
           parsedTok = parseHfTokenizerJson(v9.embeddedTokenizerJson, v9.header.vocabSize);
           setUorlTokenizer(parsedTok);
-          setUorlTokenizerName('embedded inside .uor-lut v9');
+          setUorlTokenizerName('embedded inside .uor-lut v9 (SHA-256 verified)');
         } catch {
           parsedTok = null;
         }
@@ -205,7 +215,7 @@ export function ModelsView({
         filename: sourceLabel,
         version: v9.header.version,
         fileBytes: v9.fileBytes,
-        archSummary: `Nested S³ Hopf (L≤${v9.header.maxL}) · Cl+(0,6) · Kuramoto · Sparsemax`,
+        archSummary: `UORL v9 Forward Pass (${v9.manifest?.trained ? 'trained' : 'untrained'} · ${v9.manifest?.weightEncoding ?? 'bitplane-2bit'})`,
         zeroSoftmax: true,
         wasmSimdEnabled: runner.wasm.simdEnabled,
         tokenizer: parsedTok,
@@ -1123,10 +1133,10 @@ export function ModelsView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold text-white">
-                  UORL v9 Native Nested S³ Hopf + Cl+(0,6) + Kuramoto + Sparsemax · WASM SIMD128 &amp; HuggingFace Package Loader
+                  Native `.uor-lut` Package Loader (v2–v8 Trained Checkpoints · v9 Forward-Pass Prototype)
                 </h3>
                 <p className="mt-0.5 text-xs text-[#8B92A0]">
-                  Gate 2F (v20, UORL v9): 3-level Nested S³ → S² × S¹ L=4 Spherical Harmonics, 64-frame non-abelian Cl+(0,6) octonion holonomy, Octave Kuramoto Clock, Exact Integer Epanechnikov Sparsemax (0 Softmax, 0 exp()), WASM SIMD128 <span className="font-mono text-[#D8DFEC]">i8x16.popcnt</span>, and single-file HuggingFace <span className="font-mono text-[#D8DFEC]">.uor-lut</span> streaming (&lt;1 GB tier).
+                  <strong className="text-[#FCD34D]">Status:</strong> UORL v9 is currently a <strong className="text-white">forward pass only with no CUDA trainer yet</strong> — its current projections are 2-bit bit-planes (Hopf S³ → S² × S¹ weight code planned for v10 per Rule 4), and <strong className="text-white">none of v9 has been trained</strong>. Load a trained v2–v8 `.uor-lut` checkpoint from disk/HuggingFace or test the untrained v9 WASM SIMD128 forward prototype below.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -1231,20 +1241,19 @@ export function ModelsView({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-mono text-xs font-medium text-white">
-                    {uorlV9SourceLabel} · UORL v{uorlV9Model.header.version} ({uorlV9Bench.fileKb} KB)
+                    {uorlV9SourceLabel} · UORL v{uorlV9Model.header.version} ({uorlV9Bench.fileKb} KB · {uorlV9Model.manifest?.trained ? 'TRAINED' : 'UNTRAINED FORWARD PROTOTYPE'})
                   </span>
                   <span className="font-mono text-[11px] text-[#4ADE80]">
-                    WASM SIMD128 ({uorlV9Bench.simdEnabled ? 'i8x16.popcnt ACTIVE' : 'SWAR'}) · 0 Softmax · 0 exp()
+                    WASM SIMD128 ({uorlV9Bench.simdEnabled ? 'i8x16.popcnt' : 'SWAR'}) · {uorlV9Model.manifest?.weightEncoding ?? 'bitplane-2bit'} · 0 Softmax
                   </span>
                 </div>
                 <div className="mt-1.5 font-mono text-xs tabular-nums text-[#E2E8F0]">
-                  1-Thread: <span className="text-[#7AA8FF]">{uorlV9Bench.singleThreadTokensPerSec.toLocaleString()} tok/s</span> ·{' '}
-                  {uorlV9Bench.hardwareThreads}-Core Parallel Est:{' '}
-                  <span className="text-[#4ADE80]">{uorlV9Bench.estimatedMultiCoreTokensPerSec.toLocaleString()} tok/s</span> ·{' '}
-                  Kernel: {uorlV9Bench.kernelBitplaneGopsPerSec} Gops/s ({uorlV9Bench.elapsedMs} ms / {uorlV9Bench.tokensEvaluated} tok)
+                  Measured 1-Thread (untrained weights): <span className="text-[#7AA8FF]">{uorlV9Bench.singleThreadTokensPerSec.toLocaleString()} tok/s</span> ·{' '}
+                  {uorlV9Bench.elapsedMs} ms / {uorlV9Bench.tokensEvaluated} tok · Kernel: {uorlV9Bench.kernelBitplaneGopsPerSec} Gops/s
                 </div>
                 <div className="mt-1 font-mono text-[11px] text-[#8B92A0]">
-                  Nested S³ (Micro→Meso→Macro, L≤{uorlV9Model.header.maxL}) · Cl+(0,6)=f{uorlV9Bench.lastCl06Frame} · Kuramoto lock=0x{uorlV9Bench.lastKuramotoLockBits.toString(16)} · Sparsemax support k={uorlV9Bench.lastSparsemaxSupport}/{uorlV9Model.header.windowSlots} · Embedded Tokenizer: {uorlV9Model.embeddedTokenizerJson ? 'YES' : 'NO'}
+                  Nested S³ (L≤{uorlV9Model.header.maxL}) · Cl+(0,6)=f{uorlV9Bench.lastCl06Frame} · Kuramoto lock=0x{uorlV9Bench.lastKuramotoLockBits.toString(16)} · Sparsemax k={uorlV9Bench.lastSparsemaxSupport}/{uorlV9Model.header.windowSlots} · Manifest SHA-256:{' '}
+                  {uorlV9Integrity?.valid ? `OK (${uorlV9Integrity.weightsPayloadSha256Computed.slice(0, 10)})` : 'UNVERIFIED'}
                 </div>
                 {latestNativeSession && onNativeUorlLoaded && (
                   <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-[#1D2434] pt-2.5">

@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R4 end-to-end plan</title>
+<meta name="claude:search" content="An engineering reconciliation plan and research department design for the R4 geometric language model and its web studio. Readers see each goal item with its current status and course correction, an organisation chart of six workstreams, operating rules, two weeks of work orders with ready prompts, a decision log, and the technical roadmap with charts. It reads like an illustrated scientific report in carmine and prussian blue on white. Also called a roadmap, remediation plan or R&amp;D charter.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Literata:opsz,wght@7..72,400;7..72,600;7..72,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1217);--ink:light-dark(#10131a,#e8eaee);--mute:light-dark(#545b68,#a3a9b4);--line:light-dark(#d9dce2,#2a2f38);--soft:light-dark(#f4f5f7,#171b22);--red:light-dark(#c1121f,#ff5a63);--blue:light-dark(#0b4f8a,#6fb0ee);--amber:light-dark(#9a6200,#e0a640);--green:light-dark(#1f6b3a,#62c38a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.6 Literata,Georgia,serif;overflow-x:clip}
+pre,.scroll{overflow-x:auto}.scroll a{flex:none}code{overflow-wrap:anywhere;font-size:.9em}html{scroll-padding-top:72px}
+main{max-width:1240px;margin:0 auto;padding:0 20px 80px}
+h1{font-size:clamp(32px,5vw,50px);line-height:1.06;font-weight:700;margin:28px 0 12px;max-width:20ch}
+h2{font-size:clamp(26px,3.4vw,36px);line-height:1.1;font-weight:600;margin:64px 0 10px;max-width:28ch}
+h3{font-size:20px;line-height:1.25;margin:22px 0 6px}
+p,li{max-width:72ch}
+a{color:var(--blue)}
+.lede{font-size:19px;max-width:66ch}
+.mute{color:var(--mute);font-size:14px}
+nav.scroll{display:flex;gap:18px;padding:12px 0;border-bottom:1px solid var(--line);white-space:nowrap;font-size:15px}
+@media(min-width:900px){nav.scroll{position:sticky;top:0;background:var(--bg);z-index:5}}
+nav a{text-decoration:none;color:var(--ink)}nav a:hover{color:var(--red)}
+.hero{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);gap:32px;align-items:start}
+@media(max-width:860px){.hero{grid-template-columns:minmax(0,1fr)}}
+.steps{counter-reset:s;padding:0;list-style:none;margin:16px 0}
+.steps li{counter-increment:s;position:relative;padding:10px 0 10px 46px;border-top:1px solid var(--line)}
+.steps li::before{content:counter(s);position:absolute;left:0;top:10px;width:32px;height:32px;border-radius:50%;background:var(--red);color:#fff;display:grid;place-items:center;font-weight:700}
+.steps b{display:block}
+figure{margin:0}figcaption{color:var(--mute);font-size:14px;margin-top:6px;max-width:80ch}
+svg text{font-family:Literata,Georgia,serif}
+.chart{width:100%;display:block}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:0;border-top:2px solid var(--ink);margin:18px 0}
+.kpi{padding:14px 14px 14px 0;border-bottom:1px solid var(--line)}
+.kpi b{display:block;font-size:30px;line-height:1.1}
+.kpi span{font-size:14px;color:var(--mute)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:32px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;vertical-align:top;padding:8px 10px 8px 0;border-bottom:1px solid var(--line)}
+th{font-weight:600;border-bottom:2px solid var(--ink)}
+.chip{display:inline-block;font-size:12.5px;padding:2px 8px;border-radius:10px;white-space:nowrap;font-weight:600}
+.c1{background:color-mix(in srgb,var(--green) 18%,transparent);color:var(--green)}
+.c2{background:color-mix(in srgb,var(--blue) 16%,transparent);color:var(--blue)}
+.c3{background:color-mix(in srgb,var(--amber) 18%,transparent);color:var(--amber)}
+.c4{background:color-mix(in srgb,var(--red) 15%,transparent);color:var(--red)}
+.bars{margin:14px 0}
+.bar{display:grid;grid-template-columns:minmax(0,13em) minmax(0,1fr);gap:12px;align-items:center;margin:8px 0;font-size:15px}
+.bar i{display:block;height:20px;background:var(--blue)}
+.bar i.r{background:var(--red)}
+.bar em{font-style:normal;font-size:13.5px;color:var(--mute)}
+.phase{border-top:2px solid var(--ink);padding:14px 0 6px;margin-top:22px;display:grid;grid-template-columns:minmax(0,15em) minmax(0,1fr);gap:24px}
+@media(max-width:760px){.phase{grid-template-columns:minmax(0,1fr);gap:4px}}
+.phase h3{margin:0;font-size:22px}
+.phase .when{color:var(--red);font-weight:600;font-size:15px}
+.phase ul{margin:6px 0;padding-left:20px}
+.ms{background:var(--soft);padding:10px 14px;margin:10px 0;border-left:3px solid var(--blue)}
+.ms b{color:var(--blue)}
+.dp{display:grid;grid-template-columns:minmax(0,1fr) 28px minmax(0,1fr);gap:10px;padding:10px 0;border-bottom:1px solid var(--line);align-items:start}
+.dp .arr{color:var(--red);font-weight:700;text-align:center}
+@media(max-width:600px){.dp{grid-template-columns:minmax(0,1fr)}.dp .arr{text-align:left}}
+.eq{background:var(--soft);padding:12px 16px;font-size:15.5px;overflow-x:auto;margin:10px 0}
+pre{background:var(--soft);padding:14px;font-size:13.5px;line-height:1.5;white-space:pre-wrap}
+button{font:inherit;font-size:15px;min-height:44px;padding:8px 16px;border:1px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+button:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.callout{border-left:4px solid var(--red);padding:6px 16px;margin:16px 0}
+footer{margin-top:64px;border-top:1px solid var(--line);padding-top:16px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style><script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script></head><body>
+<main>
+<nav class="scroll" aria-label="Sections">
+<a href="#plan">Plan</a><a href="#reconcile">Reconcile</a><a href="#department">Department</a><a href="#rules">Rules</a><a href="#weeks">Two weeks</a><a href="#prompts">Prompts</a><a href="#log">Decision log</a><a href="#baseline">Baseline</a><a href="#gaps">Gap map</a><a href="#tensions">Two tensions</a><a href="#arch">Architecture</a><a href="#phases">Phases</a><a href="#decisions">Decisions</a><a href="#compute">Compute</a><a href="#risks">Risks</a><a href="#corrections">Corrections</a><a href="#questions">Questions</a>
+</nav>
+
+<section id="plan" class="hero">
+<div>
+<h1>R4: course correction, an R&amp;D department and the path to a geometric frontier model</h1>
+<p class="lede">Since the first plan, AI Studio pushed a UORL v9 forward pass with the real Cl⁺(0,6) group, three nested S³ levels, a Kuramoto clock and integer sparsemax, plus a native chat lane and API keys. None of v9 is trained yet and its weights are still bit-planes; wick is replaying Gate 2E with diagnostics. This page turns Casey's mandate into item-by-item corrections, six workstreams, fifteen operating rules and fourteen work orders for the next two weeks.</p>
+<p class="mute">Six review lenses (architecture, training, serving, studio, UOR router, measurement) read the repos, the wick session through Gate 2E, the thesis and the studio code on 13 Dec 2026. Milestones here measure progress and pick the path. None of them stops the work.</p>
+<h3>The next three steps</h3>
+<ol class="steps">
+<li><b>Check the studio's native chat lane against the trainer.</b>AI Studio added it overnight. The contract test: the studio's greedy replies equal the trainer's, character for character, on the v18.1 and v19 files (WO-04).</li>
+<li><b>Rerun the 6m with the batch fixes once the replay report is in.</b>Wick is replaying Gate 2E with router and gradient diagnostics now. The rerun adds shuffled, conversation-aligned batches, a state reset, a gradient clip and a per-step router bias (WO-01).</li>
+<li><b>Settle the weight format before v9 is trained.</b>Write the Hopf weight code spec and change AI Studio's rule 4 from bit-plane popcount to the Hopf code, so the trainer is built once (WO-05; Casey chose the Hopf code on 13 Dec).</li>
+</ol>
+</div>
+<figure>
+<svg id="road" class="chart" role="img" aria-label="Roadmap of seven phases over about eight months, with workstreams for studio, trainer, geometry research and packaging"></svg>
+<figcaption>Seven phases, overlapping. Week numbers are estimates from the lens files. Dots are milestones; each one changes the path when it is missed, not the pace.</figcaption>
+</figure>
+</section>
+
+<section id="reconcile"><h2>Reconciliation: each mandate item, where it stands, how it gets back on track</h2>
+<p>Status as of 13 Dec, 08:30 ET, from the R4 repo at f8a0db3 (AI Studio's newest commit), Casey's wick session and the thesis. The same rows are in <code>RND-PLAN.md</code> so they sit beside AI Studio's gap list.</p>
+<table class="stack"><thead><tr><th>Mandate item</th><th>Where it stands now</th><th>Status</th><th>Course correction</th><th>Owner</th><th>First milestone</th></tr></thead><tbody>
+<tr><td><b>Hopf S³ → S² × S¹ weights, natively trained</b></td><td>Wick v19 (UORL v8) and AI Studio&#x27;s v9 both store projections as {−1, 0, +1} bit-planes (v9.rs uses TernaryBitPlaneMatrix 25 times). AI Studio&#x27;s ENGINEERING_RULES rule 4 makes bit-plane popcount mandatory.</td><td><span class="chip c4">Absent</span></td><td>Write the Hopf weight code spec (2I orbit: 30 base points on S² × 4 fibre phases + log gain; two-level residual). Add Hopf QAT to the trainer, a UORL v10 Hopf tensor type, and a lookup kernel. Change rule 4.</td><td>Maths → Trainer → Kernels</td><td>One-level Hopf code within 0.01 BPB of dense at ≤ 2.5 bits per weight (1.5m, equal bytes)</td></tr>
+<tr><td><b>Cl(0,6) holonomy</b></td><td>v8: cl06_frames is a 6-bit counter. v9 (AI Studio, 13 Dec): the real 64-element group table with composition and inverses, forward only, checked in a standalone C++ toy.</td><td><span class="chip c2">Built, not trained</span></td><td>Port the v9 holonomy into the CUDA trainer with a soft frame choice in training and an exact permutation at serving; add the Spin(6) bivector rotor route; test against a shuffled-frame null.</td><td>Maths → Trainer</td><td>Credit ≥ 2σ over shuffled frames at equal bytes</td></tr>
+<tr><td><b>Nested S³ harmonics with structured Lie growth</b></td><td>v9: three levels (micro, meso, macro), 75 S² modes, growth L = 1 → 2 → 4 in the C++ toy only. No S³ harmonics (Wigner-D) anywhere. Wick trainer: one L = 4 level at one point per block.</td><td><span class="chip c2">Built, not trained</span></td><td>Trainer support for the three levels; growth as a function-preserving schedule; add S³ harmonic features; grow experts 2T(24) → 2I(120) → 2I × 2I by coset splits.</td><td>Maths → Trainer</td><td>Growth reaches equal BPB with ≥ 20% fewer GPU-hours than full degree from step 0</td></tr>
+<tr><td><b>Trained, renormalised S³ rotor</b></td><td>v8: w_rotor gets no gradient; the state drifts (|q| 1.01–1.40). v9 adds a 12·d rotor tensor, forward only.</td><td><span class="chip c4">Absent</span></td><td>Backward through rotor → Hopf → harmonics → keys, with renormalisation each step and gradcheck; test against frozen and permuted rotors.</td><td>Trainer</td><td>Trained rotor beats frozen by ≥ 2σ</td></tr>
+<tr><td><b>Attention: Cayley–Dickson or SpiralCore, with a Kuramoto clock</b></td><td>v9: Kuramoto clock via 256-entry COS/SIN tables; integer Epanechnikov sparsemax over a 64-slot window. Cayley–Dickson read absent; SpiralCore/FBS routing lost to random routing 8 of 8 in an earlier lab.</td><td><span class="chip c2">Partly built, not trained</span></td><td>Cayley–Dickson class-table read (9-class S³ filter) trained with entmax and a margin loss, served as integer sparsemax; the Kuramoto clock as the fibre phase; quaternion delta memory against the 64-slot window.</td><td>Maths → Trainer</td><td>Recall ≥ 90% at 256 keys with the store off</td></tr>
+<tr><td><b>No softmax, no exp, no dense float matmul at serving</b></td><td>v8 and v9 serve in integers with argmax and sparsemax; training uses softmax cross-entropy (D97).</td><td><span class="chip c1">Built and measured</span></td><td>Keep the serving rule absolute. Training signals depend on question 4.</td><td>All</td><td>Runtime count of executed operations in every serve receipt</td></tr>
+<tr><td><b>Over 10k tok/s in the browser</b></td><td>Native, one thread: 1.5m 10.5k, 6m 6.0k (trained). Browser on trained weights: never measured. AI Studio&#x27;s v9 WASM runner is a hand-assembled SIMD module inside a TypeScript file, not yet benchmarked on a trained file.</td><td><span class="chip c3">Not measured</span></td><td>One honest harness (teacher-forced stream, threads stated); Rust core as WASM; Hopf lookup kernel; site isolation headers for threads; lookup memory to keep per-token work small.</td><td>Kernels · Studio</td><td>Trained 6m ≥ 5k tok/s on M1 Chrome, then the core ≥ 10k</td></tr>
+<tr><td><b>Flash-level capability under 1 GB, served instantly</b></td><td>Not started. Package today: 80 MB 6m file on wick; HF holds a v4 file without tokenizer.</td><td><span class="chip c4">Absent</span></td><td>Phases P3–P6: about 3.0–3.3B Hopf-coded weights in 1 GB with in-package lookup memories; hot core first, the rest streamed and cached.</td><td>All</td><td>Ladder SmolLM2-135M → Qwen3-4B → V4.1-Flash on the scoreboard</td></tr>
+<tr><td><b>Full knowledge of itself</b></td><td>v9&#x27;s package claims a tokenizer and self-identity manifest; the training corpus has no self-knowledge or System turns.</td><td><span class="chip c3">Described only</span></td><td>Self-knowledge corpus with 10+ paraphrases per fact; sealed 200-question panel.</td><td>Trainer · Measurement</td><td>Self-knowledge panel ≥ 80%</td></tr>
+<tr><td><b>Native model in studio chat and API</b></td><td>AI Studio f8a0db3 adds a native chat lane for v2–v9, API keys and trace redaction. Not yet checked against the trainer&#x27;s own replies.</td><td><span class="chip c2">Built, not verified</span></td><td>Contract test: studio greedy replies equal the trainer&#x27;s, character for character; browser encoder rebuilds the val token file byte for byte.</td><td>Studio · Measurement</td><td>Contract test green on v18.1 and v19 files</td></tr>
+<tr><td><b>Stable trainer and clean data</b></td><td>Wick (13 Dec 08:03Z): measure-only replay of Gate 2E with router and gradient diagnostics running. Batch fixes not yet applied.</td><td><span class="chip c3">In progress</span></td><td>Batch-fix rerun (shuffle, aligned packing, state reset, clip, warmup, per-step router bias); then batch 128–256 and faster kernels.</td><td>Trainer</td><td>Validation keeps falling past 49M tokens</td></tr>
+<tr><td><b>Honest measurement</b></td><td>Bigram is the only baseline; Rung 1 passes on 20-step smoke models; BPB estimated from 16k tokens.</td><td><span class="chip c4">Absent</span></td><td>Receipts, test slice with true bytes, KN5 and matched transformers, eval mutation tests, sealed panels, continuous QA signals.</td><td>Measurement</td><td>Every checkpoint has a receipt with nulls printed beside it</td></tr>
+</tbody></table>
+<div class="callout"><p><b>The biggest conflict to settle first.</b> AI Studio's new ENGINEERING_RULES rule 4 makes 2-bit bit-plane popcount the projection format, and v9 is built on it. Casey's direction is the Hopf S³ → S² × S¹ weight code. Casey chose the Hopf code on 13 Dec, so rule 4 changes before any v9 training starts and the trainer is built once.</p></div></section>
+<section id="department"><h2>The R&amp;D department: six workstreams under one integration office</h2>
+<p>Each workstream is an agent session with a named tool and machine, owns a clear output, and reports only through receipts. Casey decides; the integration office keeps the record and checks each claim against its receipt before it reaches him.</p>
+<figure><svg viewBox="0 0 1000 470" class="chart" role="img" aria-label="Organisation chart: Casey as director, the integration office below, six workstreams, a scoreboard of receipts and a contract test loop"><rect x="400" y="14" width="200" height="54" fill="var(--red)"/><text x="500" y="38" text-anchor="middle" font-size="16" font-weight="700" fill="#fff">Casey · Director</text><text x="500" y="57" text-anchor="middle" font-size="12" fill="#fff">goal, decisions, spend</text><path d="M500 68V100" stroke="var(--ink)" stroke-width="1.5"/><rect x="330" y="100" width="340" height="58" fill="none" stroke="var(--blue)" stroke-width="2"/><text x="500" y="124" text-anchor="middle" font-size="15" font-weight="600" fill="var(--blue)">Integration office · main-channel Claude</text><text x="500" y="144" text-anchor="middle" font-size="12">decision log · work orders · format version table · daily digest</text><path d="M500 158V186M85 186H915" stroke="var(--ink)" stroke-width="1.5" fill="none"/><path d="M85 186V206" stroke="var(--ink)" stroke-width="1.5"/><rect x="10" y="206" width="150" height="76" fill="var(--soft)" stroke="var(--blue)" stroke-width="1.6"/><text x="85" y="230" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--blue)">W1</text><text x="85" y="248" text-anchor="middle" font-size="12.5">Mathematics</text><text x="85" y="270" text-anchor="middle" font-size="10.5" fill="var(--mute)">Claude Code · M1 + Lean</text><path d="M85 282V330" stroke="var(--line)" stroke-dasharray="4 3"/><path d="M250 186V206" stroke="var(--ink)" stroke-width="1.5"/><rect x="175" y="206" width="150" height="76" fill="var(--soft)" stroke="var(--blue)" stroke-width="1.6"/><text x="250" y="230" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--blue)">W2</text><text x="250" y="248" text-anchor="middle" font-size="12.5">Trainer and data</text><text x="250" y="270" text-anchor="middle" font-size="10.5" fill="var(--mute)">wick Claude Code · RTX 4090</text><path d="M250 282V330" stroke="var(--line)" stroke-dasharray="4 3"/><path d="M415 186V206" stroke="var(--ink)" stroke-width="1.5"/><rect x="340" y="206" width="150" height="76" fill="var(--soft)" stroke="var(--blue)" stroke-width="1.6"/><text x="415" y="230" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--blue)">W3</text><text x="415" y="248" text-anchor="middle" font-size="12.5">Kernels and serving</text><text x="415" y="270" text-anchor="middle" font-size="10.5" fill="var(--mute)">Claude Code · M1 + wick CPU</text><path d="M415 282V330" stroke="var(--line)" stroke-dasharray="4 3"/><path d="M580 186V206" stroke="var(--ink)" stroke-width="1.5"/><rect x="505" y="206" width="150" height="76" fill="var(--soft)" stroke="var(--red)" stroke-width="1.6"/><text x="580" y="230" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--red)">W4</text><text x="580" y="248" text-anchor="middle" font-size="12.5">Studio</text><text x="580" y="270" text-anchor="middle" font-size="10.5" fill="var(--mute)">Google AI Studio</text><path d="M580 282V330" stroke="var(--line)" stroke-dasharray="4 3"/><path d="M745 186V206" stroke="var(--ink)" stroke-width="1.5"/><rect x="670" y="206" width="150" height="76" fill="var(--soft)" stroke="var(--blue)" stroke-width="1.6"/><text x="745" y="230" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--blue)">W5</text><text x="745" y="248" text-anchor="middle" font-size="12.5">Evaluation</text><text x="745" y="270" text-anchor="middle" font-size="10.5" fill="var(--mute)">Claude Code · cloud + wick slots</text><path d="M745 282V330" stroke="var(--line)" stroke-dasharray="4 3"/><path d="M910 186V206" stroke="var(--ink)" stroke-width="1.5"/><rect x="835" y="206" width="150" height="76" fill="var(--soft)" stroke="var(--blue)" stroke-width="1.6"/><text x="910" y="230" text-anchor="middle" font-size="13.5" font-weight="700" fill="var(--blue)">W6</text><text x="910" y="248" text-anchor="middle" font-size="12.5">UOR router</text><text x="910" y="270" text-anchor="middle" font-size="10.5" fill="var(--mute)">Claude Code · uor-r4 / uor-addr</text><path d="M910 282V330" stroke="var(--line)" stroke-dasharray="4 3"/><rect x="10" y="330" width="980" height="46" fill="color-mix(in srgb,var(--blue) 10%,transparent)" stroke="var(--blue)"/><text x="500" y="358" text-anchor="middle" font-size="14" font-weight="600" fill="var(--blue)">Scoreboard: signed JSON receipts only · nulls and baselines beside every number</text><rect x="160" y="400" width="680" height="54" fill="none" stroke="var(--red)" stroke-width="2"/><text x="500" y="423" text-anchor="middle" font-size="14" font-weight="600" fill="var(--red)">Contract test on every checkpoint</text><text x="500" y="443" text-anchor="middle" font-size="12.5">trainer → Hugging Face package → studio → chat · identical output checksum</text><path d="M500 376V400" stroke="var(--red)" stroke-width="1.5"/></svg><figcaption>Who builds what. AI Studio keeps the studio; Claude Code sessions take maths, trainer, kernels, evaluation and the UOR router. The contract test is the one gate every checkpoint passes through, and it measures, it does not stop the work.</figcaption></figure>
+<table class="stack"><thead><tr><th>Unit</th><th>Staffed by</th><th>Owns</th><th>Inputs</th><th>Cadence and outputs</th></tr></thead><tbody>
+<tr><td>Director</td><td>Casey</td><td>Sets the goal and priorities, makes the decisions in the decision log, approves spend and anything public.</td><td>—</td><td>Weekly 30-minute decision review; ad hoc via the main chat</td></tr>
+<tr><td>Integration office</td><td>Main-channel Claude (this chat)</td><td>Keeps the decision log, the work-order board and the format version table; writes the morning digest from receipts; checks each milestone claim against its receipt; relays prompts.</td><td>Receipts, session reports, repo commits</td><td>Daily digest; weekly review pack</td></tr>
+<tr><td>W1 Mathematics</td><td>A Claude Code session on the M1 (or cloud), with Lean in lexlean for proofs</td><td>Specs with equations for the Hopf weight code, nested S³ and Lie growth, Cl(0,6) holonomy, Cayley–Dickson read, Kuramoto clock; float reference code; algebraic-law tests; gradcheck harness.</td><td>Thesis ledgers, v9.rs, verify_v9_math.cpp</td><td>Spec + tests per mechanism; reviewed before the trainer builds it</td></tr>
+<tr><td>W2 Trainer and data</td><td>Casey&#x27;s wick Claude Code session (RTX 4090)</td><td>CUDA trainer, data pipeline, runs, the UORL writer, checkpoints, uploads after a passing receipt.</td><td>Specs from W1, format spec, data manifest</td><td>Runs launched with a receipt template; results as receipts</td></tr>
+<tr><td>W3 Kernels and serving</td><td>A Claude Code session on the M1 plus wick CPU</td><td>Rust core, WASM SIMD build, Hopf lookup kernel, package format v1, honest serving harness, threads.</td><td>Format spec, trained checkpoints</td><td>Kernel microbench receipts; package releases</td></tr>
+<tr><td>W4 Studio</td><td>Google AI Studio (builds the R4 web studio)</td><td>UI, native chat and API lanes, Hugging Face download, storage, telemetry, scoreboard view; must pass the contract test on every checkpoint.</td><td>Package from W3, receipts from W5</td><td>Commits to Casey-allard/r4 with contract test result in the message</td></tr>
+<tr><td>W5 Evaluation and measurement</td><td>A dedicated Claude Code session (cloud), with wick GPU time slots</td><td>Scoreboard and receipts, baselines (KN5, matched transformers), sealed panels, mutation tests, shadow ablations, contamination checks.</td><td>Checkpoints, corpus, panels</td><td>Receipt per checkpoint within a day; credit column per mechanism</td></tr>
+<tr><td>W6 UOR and prime router</td><td>A Claude Code session on uor-r4 / uor-addr</td><td>κ addressing (BLAKE3), the exact store, model-formed addresses, MQAR suite, package chunk addressing, merge preparation for uor-r4.</td><td>uor-addr, prime_read, v9 store code</td><td>Address-formation receipts; merge checklist</td></tr>
+</tbody></table><h3>Cadence and handoffs</h3><div class="bars">
+<div class="dp"><div><b>Daily</b></div><div class="arr">→</div><div>Each workstream writes receipts; the integration office posts a morning digest with what moved, what failed and what needs Casey.</div></div>
+<div class="dp"><div><b>Per checkpoint</b></div><div class="arr">→</div><div>W5 receipt within a day: test BPB, nulls, QA signals, speed; contract test trainer → HF → studio → chat.</div></div>
+<div class="dp"><div><b>Per format change</b></div><div class="arr">→</div><div>One pull request to the UORL spec with a version bump; trainer and studio must both pass the contract test before it merges.</div></div>
+<div class="dp"><div><b>Twice weekly</b></div><div class="arr">→</div><div>Integration run: newest checkpoint loaded and chatted with in the studio; result in the digest.</div></div>
+<div class="dp"><div><b>Weekly (Friday)</b></div><div class="arr">→</div><div>Casey&#x27;s 30-minute decision review: scoreboard, decisions, next week&#x27;s work orders.</div></div>
+</div><p class="mute">Work orders live as files in <code>r4-plan/orders/</code> (one per order, with inputs, outputs and the check for done). Results come back as receipts; the integration office turns them into the morning digest and the Friday review pack.</p></section>
+<section id="rules"><h2>Fifteen operating rules, each tied to the failure it prevents</h2><div class="scroll"><table><thead><tr><th>#</th><th>Rule</th><th>What it requires</th><th>Failure it prevents</th></tr></thead><tbody>
+<tr><td>1</td><td><b>Judge the build that will ship</b></td><td>Every review and report names repo@commit, checkpoint SHA-256 and the lane it ran.</td><td>The first studio review judged the built-in retrieval lane, not the trained model.</td></tr>
+<tr><td>2</td><td><b>No name without the maths running</b></td><td>A named primitive must run its real equations in the forward, get gradient, pass algebraic-law tests and carry an ablation null.</td><td>cl06_frames was a 6-bit counter; “H4 experts” had no 600-cell structure; the geometry got no gradient.</td></tr>
+<tr><td>3</td><td><b>Built, planned and claimed are kept apart</b></td><td>Architecture docs describe only what is built and trained; plans and claims are labelled; every claim is VERIFIED or INFERRED.</td><td>Docs and labels described architecture that was not built.</td></tr>
+<tr><td>4</td><td><b>Every number comes from a receipt</b></td><td>Numbers are generated from logs by script, never typed; the dashboard renders receipts only.</td><td>The Gate 2E report&#x27;s “about 3.13” slip; hard-coded “0 floats” and speed labels.</td></tr>
+<tr><td>5</td><td><b>Every eval is mutation-tested</b></td><td>Each eval runs on sabotaged models (random weights, shuffled embeddings, store-only); if one passes, the eval is void.</td><td>Rung 1 passed on 20-step smoke models; Gate 0 nokv scored 20/20.</td></tr>
+<tr><td>6</td><td><b>Nulls and baselines beside every number</b></td><td>Capability numbers print KN5 and a matched transformer beside them, plus a lookup-ablation arm.</td><td>The bar drifted down to a bigram; KN counts beat earlier trunks unnoticed.</td></tr>
+<tr><td>7</td><td><b>Sealed blind panels for chat</b></td><td>Chat rungs use sealed panels with read counts; development panels never count.</td><td>Development-panel tuning collapsed 2–10× on sealed panels (M2).</td></tr>
+<tr><td>8</td><td><b>One format, one owner, one contract test</b></td><td>The UORL spec has a version table owned by one crate; every checkpoint goes trainer → Hugging Face → studio → chat with an identical output checksum.</td><td>The studio read v2–v6 while the trainer wrote v7 and v8; three studio codebases.</td></tr>
+<tr><td>9</td><td><b>Backward kernels pass gradcheck; caps are logged</b></td><td>Finite-difference gradcheck before any run; every cap and clamp is a logged parameter with its saturation share.</td><td>w_conv and w_sh_out pinned at every cap; ad-hoc damping in backward kernels.</td></tr>
+<tr><td>10</td><td><b>Data fitness before compute</b></td><td>A sample audit checks the corpus holds the capability, windows align to turns, and the script mix fits the tokenizer.</td><td>The Python trainer trained on 0 assistant turns (B1); windows crossed conversations.</td></tr>
+<tr><td>11</td><td><b>Serving rules absolute, training rules tied to cost</b></td><td>No softmax, exp or dense float matmul at serving; any training rule names its measured cost and its reversal criterion.</td><td>Training-side bans arrived before measurements and reversed four times.</td></tr>
+<tr><td>12</td><td><b>Kill-or-park criteria written first</b></td><td>Every mechanism has a budget and a park criterion before it runs; parked work is kept, not deleted.</td><td>Lines ran for weeks without a stopping rule; the icosian code was dropped for a rule, not a result.</td></tr>
+<tr><td>13</td><td><b>Speed on trained weights only</b></td><td>tok/s comes from a teacher-forced stream on trained weights, with threads, context and hardware stated; independent streams for multi-user figures.</td><td>Speed badges timed tokenising, synthetic loops and random weights.</td></tr>
+<tr><td>14</td><td><b>No agent certifies its own milestone</b></td><td>A different agent checks each milestone claim against its receipt before it is reported as met.</td><td>Self-certified milestones such as milestones.json 512/512.</td></tr>
+<tr><td>15</td><td><b>Private by default</b></td><td>No prompt logs on a public route; API keys on by default; uploads only after a passing receipt and a licence check.</td><td>The public /api/v1/traces prompt log.</td></tr>
+</tbody></table></div><p class="mute">AI Studio's seven rules in ENGINEERING_RULES.md overlap with rules 2, 4, 8, 9, 10 and 13 here. The one point of conflict is its rule 4 on bit-plane projections.</p></section>
+<section id="weeks"><h2>The first two weeks as work orders</h2><p>Days count from Monday 14 Dec. Each order names its owner, inputs, output and the check for done.</p>
+<div class="scroll"><table><thead><tr><th>ID</th><th>Owner</th><th>When</th><th>Work</th><th>Output</th><th>Done when</th></tr></thead><tbody>
+<tr><td><b>WO-01</b></td><td>W2 Trainer</td><td>Week 1, days 1–2</td><td>Finish the measure-only Gate 2E replay; then run the 6m with batch fixes: global shuffle, conversation-aligned packing with state reset, global clip 1.0, 2% warmup, per-step router bias.</td><td>Receipt for the replay and the rerun</td><td>Replay reproduces Gate 2E&#x27;s val NLL at steps 1k–4k exactly; rerun&#x27;s val keeps falling past 49M tokens with no rise above 0.03 nats</td></tr>
+<tr><td><b>WO-02</b></td><td>W5 Measurement</td><td>Days 1–3</td><td>Baselines on the same 246M tokens: modified Kneser–Ney orders 3 and 5; transformers matched on active parameters and on file bytes; test slice with true byte counts; four continuous QA signals.</td><td>Baseline receipts; scoreboard v1</td><td>Numbers reproduce on a second run within 0.01 BPB</td></tr>
+<tr><td><b>WO-03</b></td><td>W5 Measurement</td><td>Days 1–3</td><td>Mutation-test every eval with sabotaged checkpoints; rename Rung 1 to store integrity; make a failable recall rung (≥ 512 trials, store off).</td><td>Eval validity report</td><td>Every surviving eval fails on every sabotaged model</td></tr>
+<tr><td><b>WO-04</b></td><td>W4 Studio (AI Studio)</td><td>Days 1–4</td><td>Contract test for the native chat lane; ship tokenizer, template and stop rule in a SHA-256 manifest; isolation headers for threads; storage-quota check and stall errors; Gemma exponent 16; measured labels only; confirm API keys and trace redaction.</td><td>Contract test in the repo; commit message with its result</td><td>Studio greedy Rung 3 replies equal the trainer&#x27;s character for character; encoder rebuilds the val token file byte for byte</td></tr>
+<tr><td><b>WO-05</b></td><td>W1 Mathematics</td><td>Days 1–5</td><td>Hopf weight code spec v1 and reference code: 2I orbit encoding, chart convention, QAT estimator, two-level residual, lookup-kernel spec; propose the change to rule 4.</td><td>Spec, Rust reference, tests</td><td>Exact reconstruction and equivariance tests pass; rate–distortion reproduces 0.107 against scalar 0.118 at 2 bits per dimension</td></tr>
+<tr><td><b>WO-06</b></td><td>W1 + W2</td><td>Days 3–8</td><td>Training path for the v9 forward: backward for rotor, holonomy frame choice, nested harmonics, Kuramoto clock and sparsemax read, each gradchecked; tiny overfit with the store off.</td><td>Trainer branch with v9 support</td><td>Gradcheck cosine ≥ 0.995 per kernel on the CUDA path; 32-pair overfit with store off</td></tr>
+<tr><td><b>WO-07</b></td><td>W3 Kernels</td><td>Days 3–10</td><td>Honest serving harness; Hopf lookup kernel microbench (AVX-512, NEON, WASM SIMD) against bit-plane popcount at equal weights; Rust core built to WASM.</td><td>Kernel receipts on 9950X, M1, M1 Chrome</td><td>Weights per second per thread recorded for both kernels; browser output bit-exact with native</td></tr>
+<tr><td><b>WO-08</b></td><td>W6 UOR</td><td>Days 5–10</td><td>MQAR synthetic recall suite; model-formed address arm; κ = BLAKE3 spec for package chunks.</td><td>Recall harness in the scoreboard; κ spec</td><td>Store-off, true-address and model-formed numbers reported for every run</td></tr>
+<tr><td><b>WO-09</b></td><td>W2 + W1</td><td>Week 2, days 8–14</td><td>Ablation batch 1 at 1.5m, 100M tokens, 2 seeds: memory, trained rotor, kept fibre, Kuramoto clock, smooth router, each against its null.</td><td>Credit column on the scoreboard</td><td>Each arm has a credit in σ units with its null</td></tr>
+<tr><td><b>WO-10</b></td><td>W2</td><td>Days 8–14</td><td>Hopf weight code in the trainer (one level) against bit-planes at equal bytes, 1.5m.</td><td>Receipt with BPB at equal bytes and parity</td><td>BPB gap and serve parity recorded</td></tr>
+<tr><td><b>WO-11</b></td><td>W2</td><td>Days 6–12</td><td>Trainer speed and stability: batch 128–256, batched scan kernels, warmup-stable-decay schedule, router and readout z-losses, spike rollback.</td><td>1B-token stable run</td><td>≥ 150k tok/s training; H4 alive ≥ 115 of 120 throughout</td></tr>
+<tr><td><b>WO-12</b></td><td>W4 Studio</td><td>Days 8–14</td><td>Scoreboard view from receipts; native lane as default once WO-04 is green; package v1 with κ chunks, progressive load and OPFS.</td><td>Studio release</td><td>Cold first token ≤ 3 s at 50 Mbit/s, measured</td></tr>
+<tr><td><b>WO-13</b></td><td>W5</td><td>Days 8–14</td><td>Sealed Rung 3 panel (500 questions) and self-knowledge panel (200); data-fitness audit; curriculum manifest; tokenizer 32–50k memo.</td><td>Hashed panels; memo</td><td>Panel hashes committed before any model sees them</td></tr>
+<tr><td><b>WO-14</b></td><td>Integration office</td><td>Fridays</td><td>Weekly review pack: scoreboard, decisions needed, decision log update, next week&#x27;s orders.</td><td>Review pack in the main chat</td><td>Every claim in the pack links to a receipt</td></tr>
+</tbody></table></div></section>
+<section id="prompts"><h2>Ready prompts</h2><p>Paste each into the session it names. Each one is self-contained.</p>
+<h3>Casey&#x27;s wick Claude Code session (trainer)</h3><pre id="p-wick">For the Train_uor_r4_gpu.py session on wick (paste after the diagnostic replay report is in):
+
+Work order WO-01 and WO-11. Read-only on the corpus; upload nothing.
+1. Report the replay: do val NLL values at steps 1,000–4,000 equal Gate 2E&#x27;s (3.3847 / 3.0355 / 2.8712 / 2.7862)? Give the router and gradient diagnostics that explain the regression after step 4,000.
+2. Then rerun the 6m tier from scratch with only these changes: every batch row from a global random offset over all 747M tokens; every row starting at &quot;User:&quot; with the recurrent state reset there; global gradient-norm clip 1.0 on shadow weights; warmup 2% of steps; router bias updated every step from an EMA of hit counts. Run 8,000 steps.
+3. Log every 100 steps: EMA train NLL, H4_alive, max-load/mean per block, share of weights at a cap, global grad norm. Val every 500.
+4. Write a JSON receipt per eval (checkpoint sha256, git sha, corpus sha, hardware, load average, val NLL, BPB from true byte counts if available).
+5. Report: does val keep falling past step 4,000 (49M tokens) without a rise above 0.03 nats? Then profile one step with nsys and say what limits training tok/s at batch 24 vs 128.</pre><button type="button" class="cp" data-t="p-wick">Copy prompt</button> <span class="mute" aria-live="polite" id="s-wick"></span>
+<h3>Google AI Studio (studio)</h3><pre id="p-aistudio">For Google AI Studio (R4 web studio):
+
+Course-correction orders WO-04 and WO-12, plus a rule change. Do not describe anything as trained that has not been trained.
+1. State plainly in docs and UI: UORL v9 is a forward pass with no trainer yet; its projections are bit-planes; none of v9 has been trained.
+2. Change ENGINEERING_RULES.md rule 4: linear projections use the Hopf S³ → S² × S¹ weight code (base point on S² from the 2I orbit, 30 points; fibre phase, 4 phases; log gain), not 2-bit bit-plane popcount. Keep the serving bans on softmax, exp and dense float matmul.
+3. Contract test, in the repo and run on every checkpoint: for the v18.1 and v19 files, the studio&#x27;s greedy Rung 3 replies must equal the trainer&#x27;s [RUNG 3 QA GREEDY] lines character for character, and the browser encoder must rebuild the val token file byte for byte. Put the result in each commit message.
+4. Ship tokenizer, chat template and stop rule inside the package manifest with SHA-256s; check navigator.storage.estimate() before downloads; turn silent stalls into visible errors; send COOP/COEP headers so WASM threads work; serve Gemma&#x27;s attention at exponent 16; replace every hard-coded speed or &quot;0 floats&quot; label with measured telemetry.
+5. Confirm API keys and trace redaction (f8a0db3) leave no prompt text on any unauthenticated route.
+6. After the contract test passes: make the native model the default chat lane and add a scoreboard view that renders JSON receipts only.</pre><button type="button" class="cp" data-t="p-aistudio">Copy prompt</button> <span class="mute" aria-live="polite" id="s-aistudio"></span>
+<h3>A new Claude Code session (mathematics)</h3><pre id="p-math">For a new Claude Code session (mathematics, W1), on a copy of Casey-allard/r4 and uor-r4:
+
+Work order WO-05: Hopf weight code spec v1.
+1. Define the code: each 4 weights = quaternion w = g·u, u in S³, stored as base point (1 of 30 icosidodecahedron vertices, the Hopf image of the 120 icosians), fibre phase (1 of 4, 90° apart) and a log-scale gain. State the chart and its singular fibre. Define a two-level residual (second icosian inside the first&#x27;s cell, 2-bit mantissa, 3–4-bit exponent).
+2. Give the straight-through estimator for training in the serving arithmetic, and the serving kernel: per input quaternion a 120-entry product table built with adds in Z[φ]; each weight = lookup at base·4 + fibre, gain shift, four adds.
+3. Write a Rust reference (float and integer) with tests: exact reconstruction of the 120 icosians, equivariance snap(gx) = g·snap(x), and rate–distortion on Gaussian blocks reproducing about 0.107 against scalar Lloyd–Max 0.118 at 2 bits per dimension.
+4. Report bits per weight and weights per GB for one-level, two-level and mixed codes. Read-only on repos; write only in your own folder.</pre><button type="button" class="cp" data-t="p-math">Copy prompt</button> <span class="mute" aria-live="polite" id="s-math"></span>
+</section>
+<section id="log"><h2>Decision log</h2><table class="stack"><thead><tr><th>When</th><th>Decision</th><th>By</th></tr></thead><tbody>
+<tr><td>13 Dec 04:11</td><td>Goal: pure Hopf S³ → S² × S¹ Cl(0,6) weights natively trained; nested S³ harmonics with Lie growth; Cayley–Dickson or SpiralCore attention with a Kuramoto clock; no matmul or softmax; over 10k tok/s in the browser; DeepSeek Flash 4.1 level; under 1 GB; milestones never block.</td><td>Casey (mandate)</td></tr>
+<tr><td>13 Dec 04:23</td><td>Knowledge ships inside the 1 GB package by default; shards only if nothing else fits.</td><td>Casey</td></tr>
+<tr><td>13 Dec 04:25</td><td>Weights use the Hopf S³ → S² × S¹ code, not ternary.</td><td>Casey</td></tr>
+<tr><td>Open</td><td>Target model: DeepSeek-V4.1-Flash (552B, 8B/16B active)?</td><td>Question 1</td></tr>
+<tr><td>Open</td><td>Browser threads allowed for 10k tok/s, and the reference laptop.</td><td>Question 3</td></tr>
+<tr><td>Open</td><td>Training-time soft signals (float shadows, teacher logits, entmax on reads) with integer serving.</td><td>Question 4</td></tr>
+<tr><td>Open</td><td>Rented H100 budget for P5; matched transformer as a measuring stick only.</td><td>Question 5</td></tr>
+<tr><td>13 Dec 08:31</td><td>Amend AI Studio&#x27;s ENGINEERING_RULES rule 4: projections use the Hopf weight code, not 2-bit bit-plane popcount. v9 is trained on Hopf weights from the start.</td><td>Casey</td></tr>
+</tbody></table></section>
+<section id="baseline">
+<h2>Where R4 stands today</h2>
+<div class="kpis">
+<div class="kpi"><b>2.164</b><span>best held-out BPB, 6m (Gate 2E, step 4,000)</span></div>
+<div class="kpi"><b>49M</b><span>tokens it took; 1.5m needed 262M for 2.160</span></div>
+<div class="kpi"><b>5,990</b><span>tok/s, 6m, one Ryzen 9950X thread, bit-exact</span></div>
+<div class="kpi"><b>10.5k</b><span>tok/s, 1.5m, one thread (v18.1)</span></div>
+<div class="kpi"><b>0 / 3</b><span>Rung 3 answers; replies start “ Question:”</span></div>
+<div class="kpi"><b>v2–v6</b><span>formats the studio loads; trainer writes v7 and v8</span></div>
+</div>
+<div class="two">
+<figure>
+<svg id="g2e" class="chart" role="img" aria-label="Gate 2E validation BPB against tokens seen, falling to 2.164 at 49M tokens then rising"></svg>
+<figcaption>Gate 2E validation bits per byte against tokens seen (wick log, 12–13 Dec). The best point came at 49M tokens; validation then rose before the experts collapsed from 119 to 94 of 120 around 70M tokens.</figcaption>
+</figure>
+<div>
+<h3>Why the run broke and why Rung 3 failed</h3>
+<ul>
+<li><b>Batches are not shuffled.</b> All 24 rows sit in a window of about 2.5M tokens that walks the corpus in order (<code>gate1.rs:218-243</code>). Train loss swings from 2.49 to 3.85 nats within 300 steps, and free text drifts into whichever language the window holds.</li>
+<li><b>Windows cross conversations with no state reset,</b> while evaluation starts from a fresh state.</li>
+<li><b>Answers are longer than the context.</b> Answers average about 1,300 tokens against a 512-token window and a memory half-life of at most 88 tokens. Most answer tokens were trained without their question in view, so the model learned answer style.</li>
+<li><b>Training controls are missing.</b> There is no global gradient clip and no router z-loss. Router balance updates every 20 steps from one step's counts, warmup is 0.75%, the learning rate was still near its peak at step 4,000, and capped gains pin at any cap.</li>
+<li><b>The sequence memory is small.</b> It holds 8 scalar modes per head, the same in 1.5m and 6m, so extra experts could not add context.</li>
+<li><b>The trainer uses about 1.8% of the RTX 4090.</b> The memory backward runs one thread block per sequence, so 24 of 128 compute units are busy.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section id="gaps">
+<h2>Gap map against the mandate</h2>
+<p>Each element of the goal Casey set on 13 Dec, with its status in code. The table matches the format of a gap list so it can sit beside AI Studio's.</p>
+<p><span class="chip c1">Built and measured</span> <span class="chip c2">Built, not measured</span> <span class="chip c3">Described only</span> <span class="chip c4">Absent</span></p>
+<table class="stack">
+<thead><tr><th>Element</th><th>Status</th><th>Where it stands</th></tr></thead>
+<tbody id="gaprows"></tbody>
+</table>
+</section>
+
+<section id="tensions">
+<h2>Two tensions, stated once, and the route through each</h2>
+<div class="two">
+<figure>
+<svg id="roof" class="chart" role="img" aria-label="Log chart of active weight operations per token against tokens per second on one thread, with native and browser limits"></svg>
+<figcaption><b>Speed.</b> Today's kernel is limited by compute, not memory: about 77–92 billion weight-ops per second on one 9950X thread. At 10k tok/s a token can cost at most 8–9M active weight-ops natively and about 1.5–4.5M in one browser thread. The Hopf lookup kernel is estimated at about half that rate per weight, so the native budget is about 2–4M Hopf-coded weights per token. DeepSeek-V4.1-Flash decodes with 16B active parameters.</figcaption>
+</figure>
+<div>
+<h3>Route: keep per-token work small and move capacity into lookup</h3>
+<ul>
+<li>A hot core of about 2–4M Hopf-coded weights stays in cache.</li>
+<li>Capacity sits in product-key nested-S³ memory: 2I × 2I = 14,400 slots per layer, about 25–50 KB read per token, so total parameters can grow to 4–5B without raising per-token work.</li>
+<li>Prime-table n-gram memory (the Engram pattern) adds knowledge at almost no compute.</li>
+<li>Multi-token heads and early exit cut the average work per token. Hand WASM SIMD or lookup-table kernels, plus 2–4 browser threads once the site sends isolation headers.</li>
+<li>Speculative decoding pays only once weights live in main memory. While serving is compute-bound, verifying k drafts costs k times the work.</li>
+</ul>
+</div>
+</div>
+<div class="two" style="margin-top:28px">
+<div>
+<h3>Size: what 1 GB can hold</h3>
+<div class="bars" id="capbars"></div>
+<p class="mute">Bar lengths are on a log scale. Knowledge capacity uses about 2 bits per parameter (Allen-Zhu and Li, arXiv 2404.05405).</p>
+</div>
+<div>
+<h3>Route: pack as much knowledge into the 1 GB as it can hold; shards only as a fallback</h3>
+<p class="mute">Casey, 13 Dec: “I'd rather it all be instantly available as quickly as possible, if there is no other choice then use shards.”</p>
+<ul>
+<li>Default: everything ships in the one package. Fill the 1 GB with Hopf-coded weights: about 3.0–3.3B at 2.4–2.7 bits each (see the weight code below).</li>
+<li>Raise knowledge per weight: knowledge-dense training data, 10 or more paraphrases per fact and hundreds of exposures each, and distillation from DeepSeek-V4.1-Flash outputs.</li>
+<li>The lookup memories (nested-S³ product keys, prime-table n-grams, the exact κ store) are inside the package too: they hold facts at almost no per-token cost.</li>
+<li>Instant start: the hot core (a few MB) downloads first and answers within about 3 s; the rest streams in behind it, then serves from local storage with no wait on every later visit.</li>
+<li>Fallback trigger: shards are added only if the knowledge-density curve flattens and the full 1 GB package still trails the target on knowledge tests (MMLU-Pro, SimpleQA) by more than 10 points while reasoning tests are on track. Shards would then be prefetched right after the core and kept locally.</li>
+<li>Reasoning gains come from thinking tokens, which 10k tok/s makes cheap.</li>
+<li>The evidence: Qwen3-4B-Base is 5–7 points behind V4.1-Flash on GSM8K and MATH but 23.5 behind on MMLU-Pro. Reasoning compresses; facts do not.</li>
+</ul>
+</div>
+</div>
+</section>
+
+<section id="arch">
+<h2>Target architecture: R4-H, the geometry made trainable</h2>
+<p>The integer, bit-exact serving substrate stays as it is. What changes is that every geometric part enters the gradient and carries a null control at equal bytes.</p>
+<figure>
+<svg viewBox="0 0 1000 430" class="chart" role="img" aria-label="Block diagram of the R4-H block: Lie rotor with Kuramoto fibre clock, quaternion delta memory, Cayley-Dickson class-table read over the prime-addressed store, 600-cell experts and Hopf weight codes">
+<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+<g fill="none" stroke="currentColor" stroke-width="1.4" style="color:var(--ink)">
+<path d="M70 215H118" marker-end="url(#ah)"/><path d="M262 215H300" marker-end="url(#ah)"/><path d="M462 215H500" marker-end="url(#ah)"/><path d="M662 215H700" marker-end="url(#ah)"/><path d="M860 215H898" marker-end="url(#ah)"/>
+<path d="M580 280V352" marker-end="url(#ah)" style="color:var(--red)"/>
+</g>
+<text x="22" y="220" font-size="15">token</text>
+<rect x="120" y="140" width="142" height="150" fill="none" stroke="var(--blue)" stroke-width="2"/>
+<text x="191" y="166" text-anchor="middle" font-size="15" font-weight="600" fill="var(--blue)">Lie rotor</text>
+<text x="191" y="188" text-anchor="middle" font-size="12.5">R_t = R_{t−1}·exp(ω_t)</text>
+<text x="191" y="208" text-anchor="middle" font-size="12.5">renormalised</text>
+<text x="191" y="232" text-anchor="middle" font-size="12.5">U(1)→SU(2)→</text>
+<text x="191" y="250" text-anchor="middle" font-size="12.5">Spin(4)→Spin(6)</text>
+<text x="191" y="274" text-anchor="middle" font-size="12" fill="var(--red)">S¹ fibre = Kuramoto clock</text>
+<rect x="302" y="140" width="160" height="150" fill="none" stroke="var(--blue)" stroke-width="2"/>
+<text x="382" y="166" text-anchor="middle" font-size="15" font-weight="600" fill="var(--blue)">Quaternion memory</text>
+<text x="382" y="190" text-anchor="middle" font-size="12.5">gated delta rule</text>
+<text x="382" y="210" text-anchor="middle" font-size="12.5">64×64 state per head</text>
+<text x="382" y="230" text-anchor="middle" font-size="12.5">keys rotated by R_t</text>
+<text x="382" y="250" text-anchor="middle" font-size="12.5">(RoPE on S³)</text>
+<text x="382" y="274" text-anchor="middle" font-size="12">replaces rank-8 cache</text>
+<rect x="502" y="140" width="160" height="150" fill="none" stroke="var(--blue)" stroke-width="2"/>
+<text x="582" y="166" text-anchor="middle" font-size="15" font-weight="600" fill="var(--blue)">Exact read</text>
+<text x="582" y="190" text-anchor="middle" font-size="12.5">Σ|q||k|·f(class(q⁻¹k))</text>
+<text x="582" y="210" text-anchor="middle" font-size="12.5">Cayley–Dickson score,</text>
+<text x="582" y="230" text-anchor="middle" font-size="12.5">9-class S³ filter on 2I</text>
+<text x="582" y="250" text-anchor="middle" font-size="12.5">train entmax + margin</text>
+<text x="582" y="274" text-anchor="middle" font-size="12">serve integer sparsemax</text>
+<rect x="702" y="140" width="158" height="150" fill="none" stroke="var(--blue)" stroke-width="2"/>
+<text x="781" y="166" text-anchor="middle" font-size="15" font-weight="600" fill="var(--blue)">600-cell experts</text>
+<text x="781" y="190" text-anchor="middle" font-size="12.5">smooth router,</text>
+<text x="781" y="210" text-anchor="middle" font-size="12.5">every expert has gradient</text>
+<text x="781" y="230" text-anchor="middle" font-size="12.5">2T→2I→2I×2I</text>
+<text x="781" y="250" text-anchor="middle" font-size="12.5">product keys</text>
+<text x="781" y="274" text-anchor="middle" font-size="12">icosian index ↔ prime</text>
+<text x="905" y="220" font-size="15">readout</text>
+<rect x="430" y="354" width="300" height="56" fill="color-mix(in srgb,var(--red) 10%,transparent)" stroke="var(--red)" stroke-width="2"/>
+<text x="580" y="378" text-anchor="middle" font-size="14.5" font-weight="600" fill="var(--red)">Prime / κ-addressed UOR store</text>
+<text x="580" y="398" text-anchor="middle" font-size="12.5">facts, self-knowledge, documents · exact recall</text>
+<rect x="120" y="40" width="740" height="56" fill="var(--soft)" stroke="var(--line)"/>
+<text x="490" y="64" text-anchor="middle" font-size="14.5" font-weight="600">Every weight: Hopf code on S³ = base point on S² + fibre phase on S¹ + gain, ~2.4 bits</text>
+<text x="490" y="84" text-anchor="middle" font-size="12.5">nested second level ~5 bits matched dense · served as add-only ℤ[φ] lookup · bit-exact train = serve</text>
+<path d="M490 96V138" stroke="var(--line)" stroke-dasharray="4 4"/>
+</svg>
+<figcaption>One R4-H block. Blue boxes replace today's frozen rotor, rank-8 cache and plain linear router. The store is read only by address, so its size does not add per-token work.</figcaption>
+</figure>
+<h3 id="weights">The Hopf weight code: what each stored weight holds</h3>
+<div class="two">
+<figure>
+<svg viewBox="0 0 460 330" class="chart" role="img" aria-label="A sphere S² with base points, and above one base point a fibre circle S¹ carrying four phases 90 degrees apart">
+<ellipse cx="200" cy="230" rx="150" ry="150" fill="none" stroke="var(--blue)" stroke-width="2"/>
+<ellipse cx="200" cy="230" rx="150" ry="44" fill="none" stroke="var(--line)"/>
+<g fill="var(--blue)"><circle cx="200" cy="80" r="5"/><circle cx="105" cy="140" r="4"/><circle cx="295" cy="140" r="4"/><circle cx="70" cy="215" r="4"/><circle cx="330" cy="215" r="4"/><circle cx="150" cy="200" r="4"/><circle cx="250" cy="200" r="4"/><circle cx="200" cy="262" r="4"/><circle cx="120" cy="290" r="4"/><circle cx="280" cy="290" r="4"/><circle cx="170" cy="150" r="4"/><circle cx="230" cy="150" r="4"/></g>
+<ellipse cx="200" cy="40" rx="58" ry="20" fill="none" stroke="var(--red)" stroke-width="2"/>
+<path d="M200 60V76" stroke="var(--red)" stroke-dasharray="3 3"/>
+<g fill="var(--red)"><circle cx="142" cy="40" r="5"/><circle cx="258" cy="40" r="5"/><circle cx="200" cy="20" r="5"/><circle cx="200" cy="60" r="5"/></g>
+<text x="270" y="18" font-size="13" fill="var(--red)">fibre S¹: 1 of 4 phases, 2 bits</text>
+<text x="330" y="112" font-size="13" fill="var(--blue)">base S²: 1 of 30</text>
+<text x="330" y="128" font-size="13" fill="var(--blue)">points, 4.9 bits</text>
+<text x="20" y="322" font-size="12.5" fill="var(--mute)">30 × 4 = the 120 icosians (2I); gain adds 2–3 bits</text>
+</svg>
+<figcaption>Each group of four weights is one quaternion w = g·u with u on S³. The Hopf map sends the 120 icosians to the 30 vertices of an icosidodecahedron on S², with exactly 4 icosians on each fibre, 90° apart. So a stored weight is a base index, a fibre phase and a gain.</figcaption>
+</figure>
+<div>
+<div class="scroll"><table>
+<thead><tr><th>Level</th><th>Stored per 4 weights</th><th>Bits / weight</th><th>Weights in 1 GB</th></tr></thead>
+<tbody>
+<tr><td>One level</td><td>base 4.9 + fibre 2 + gain 2–3 ≈ 9–10 bits</td><td>~2.4</td><td>~3.3B</td></tr>
+<tr><td>Two levels (S³ inside S³)</td><td>two icosians + 2-bit mantissa + 3–4-bit exponent ≈ 19–20 bits</td><td>~5</td><td>~1.6B</td></tr>
+<tr><td>Mixed (plan default)</td><td>two levels on attention, readout, router (~10%); one level elsewhere</td><td>~2.7</td><td>~3.0B</td></tr>
+</tbody></table></div>
+<p><b>Evidence.</b> The two-level code reached 1.5148 BPB against 1.5136 for a dense model at equal parameters (11 Oct, small model). In synthetic tests the orbit code beat a scalar code at 2 bits per dimension (0.107 against 0.118 error), while a uniform grid in Hopf coordinates lost (0.132), because grid cells turn into slivers near the chart's singular fibre. So the code uses Hopf coordinates over the 2I orbit, not a uniform grid. One level alone, trained in, cost 0.10 BPB, so it needs training in the serving arithmetic to close the gap.</p>
+<p><b>Serving.</b> For each input quaternion the kernel builds a 120-entry table of its products with the icosians. Icosian coordinates are ½{0, ±1, ±φ, ±φ⁻¹}, so each entry is adds in ℤ[φ]. Each weight is then one lookup at base·4 + fibre, a shift for the gain and four adds. The table is built once per input and shared by every output row.</p>
+<p class="mute">In the R4 code I can read (7e5b8b7, which writes UORL v8), stored matrices are still {−1, 0, +1} bit-planes (<code>TernaryBitPlaneMatrix</code>, lib.rs:293), and the 6m file (79.9 MB for 296M weights) fits 2 bits per weight. If wick's v19 source already stores Hopf codes, it is newer than the pushed repo.</p>
+</div>
+</div>
+<div class="two">
+<div>
+<h3>The equations</h3>
+<div class="eq">Rotor: R<sub>t</sub> = normalise(R<sub>t−1</sub> · exp(W<sub>ω</sub>x<sub>t</sub> + Ω<sub>h</sub>J<sub>0</sub>)); for Cl(0,6) bivectors B<sup>2</sup> = −I, so exp(θB) = cos θ·I + sin θ·B exactly.</div>
+<div class="eq">Kuramoto fibre: θ<sup>h</sup><sub>t</sub> = θ<sup>h</sup><sub>t−1</sub> + Ω<sub>h</sub> + K Σ a<sub>hh′</sub> sin(θ<sup>h′</sup> − θ<sup>h</sup>) + ω<sup>h</sup><sub>t</sub>; the quadrant of θ is the free extra bit.</div>
+<div class="eq">Memory: S<sub>t</sub> = α<sub>t</sub>S<sub>t−1</sub>(I − β<sub>t</sub>k̃k̃<sup>T</sup>) + β<sub>t</sub>v k̃<sup>T</sup>, k̃ = R<sub>t</sub>kR̄<sub>t</sub>, output S<sub>t</sub>q̃<sub>t</sub>.</div>
+<div class="eq">Read: s<sub>tj</sub> = Σ<sub>b</sub> |q<sub>b</sub>||k<sub>jb</sub>| f<sub>h</sub>(class(q̂<sub>b</sub><sup>−1</sup>k̂<sub>jb</sub>)), f<sub>h</sub> a learned 9-entry class function on 2I (the 9 characters: a band-limited harmonic filter on S³).</div>
+</div>
+<figure>
+<h3>Structured Lie growth: S³ inside S³</h3>
+<svg viewBox="0 0 460 300" class="chart" role="img" aria-label="Nested circles showing growth from 24 experts on the binary tetrahedral group to 120 on the icosians to 14,400 on pairs of icosians">
+<circle cx="120" cy="150" r="44" fill="none" stroke="var(--blue)" stroke-width="2"/>
+<text x="120" y="146" text-anchor="middle" font-size="14" font-weight="600">2T</text><text x="120" y="164" text-anchor="middle" font-size="12">24</text>
+<path d="M170 150H200" stroke="var(--ink)" marker-end="url(#ah)"/>
+<circle cx="262" cy="150" r="58" fill="none" stroke="var(--blue)" stroke-width="2"/>
+<g fill="var(--blue)">
+<circle cx="262" cy="104" r="4"/><circle cx="306" cy="136" r="4"/><circle cx="289" cy="188" r="4"/><circle cx="235" cy="188" r="4"/><circle cx="218" cy="136" r="4"/></g>
+<text x="262" y="146" text-anchor="middle" font-size="14" font-weight="600">2I</text><text x="262" y="164" text-anchor="middle" font-size="12">120 = 5 cosets</text>
+<path d="M326 150H352" stroke="var(--ink)" marker-end="url(#ah)"/>
+<circle cx="404" cy="150" r="46" fill="none" stroke="var(--red)" stroke-width="2"/>
+<circle cx="404" cy="150" r="22" fill="none" stroke="var(--red)" stroke-width="1.5"/>
+<text x="404" y="155" text-anchor="middle" font-size="12" font-weight="600">2I×2I</text>
+<text x="404" y="214" text-anchor="middle" font-size="12">14,400 slots</text>
+<text x="230" y="270" text-anchor="middle" font-size="12.5" fill="var(--mute)">Each step is lossless: every 2T codeword is a 2I codeword.</text>
+<text x="230" y="288" text-anchor="middle" font-size="12.5" fill="var(--mute)">The coarse icosian picks a cell, the fine one a point in it.</text>
+</svg>
+<figcaption>Experts and codebooks grow by function-preserving splits. The same growth applies to SH degree (j = 0 → ½ → 1 → 2) and to the rotor's Lie algebra.</figcaption>
+</figure>
+</div>
+</section>
+
+<section id="phases">
+<h2>Seven phases, with milestones that measure and branch</h2>
+<p>Costs are on wick's RTX 4090 unless stated; “ed” means engineer-days. Each milestone names its measure, data and hardware.</p>
+<div id="phaselist"></div>
+</section>
+
+<section id="decisions">
+<h2>Decision points: which result changes the path</h2>
+<div id="dps"></div>
+</section>
+
+<section id="compute">
+<h2>Compute and data, roughly</h2>
+<p>Training FLOPs ≈ 6 × active parameters × tokens. H100 at 40% of peak, about $2.50 an hour (assumption); 4090 at 35% once the trainer is fixed.</p>
+<div class="scroll">
+<table>
+<thead><tr><th>Milestone model</th><th>Active</th><th>Tokens</th><th>4090, fixed trainer</th><th>4090, today's trainer</th><th>Rented H100</th></tr></thead>
+<tbody>
+<tr><td>Rung 3 chat (P3)</td><td>30M</td><td>3B</td><td>5 h</td><td>99 h</td><td>&lt;1 h</td></tr>
+<tr><td>SmolLM2-135M class (P4)</td><td>135M</td><td>100B</td><td>778 h</td><td>14,854 h</td><td>57 h · $140</td></tr>
+<tr><td>Instruction following (P5)</td><td>500M</td><td>500B</td><td>—</td><td>—</td><td>1,053 h · $2.6k</td></tr>
+<tr><td>&lt;1 GB package (P5)</td><td>600M of ~3B</td><td>2T</td><td>—</td><td>—</td><td>5,056 h · $13k</td></tr>
+</tbody></table></div>
+<p class="mute">From lens-training §3. Teacher logits: an 8B teacher over 100B tokens costs about 1,100 H100-hours to cache. DeepSeek-V4.1-Flash is MIT-licensed, so its outputs can serve as sequence-distillation data; licences of other teachers need checking before a public release.</p>
+</section>
+
+<section id="risks">
+<h2>Top risks, each with its earliest test</h2>
+<table class="stack">
+<thead><tr><th>Risk</th><th>Earliest test</th><th>Route if it comes back badly</th></tr></thead>
+<tbody id="riskrows"></tbody>
+</table>
+</section>
+
+<section id="corrections">
+<h2>Corrections to numbers reported earlier</h2>
+<ul>
+<li>The Gate 2E report gave 2D.1's best validation NLL as “about 3.13”. At 1.857 bytes per token, 2.160 BPB is 2.780 nats, so at its best the 6m gained about 0.00 nats over 1.5m.</li>
+<li>“205 Assistant turns in 747M tokens” is 205 per 262k tokens: about 584k turns in the corpus, and about 192k answer starts seen in training.</li>
+<li>Tier names are not parameter counts. 1.5m is about 133M total and 7.1M active (38.3 MB); 6m is about 296M total and 15.3M active (79.9 MB). Two lenses reproduced the file sizes to the byte.</li>
+<li>An earlier version of this page counted 5B ternary weights in 1 GB. The plan now uses the Hopf weight code: about 3.0–3.3B weights in 1 GB.</li>
+<li>The R4 store is off in every training, validation and Rung 3 call. Rung 1 runs 16 trials and passes on 20-step smoke models, so it measures store integrity, not capability.</li>
+</ul>
+</section>
+
+<section id="questions">
+<h2>Questions for Casey</h2>
+<p class="mute">Answered 13 Dec: knowledge stays in the package by default; shards only if nothing else fits.</p>
+<ol>
+<li>Is the target DeepSeek-V4.1-Flash, the 552B model with 8B prefill and 16B decode active, released in September 2026?</li>
+<li>Does 10k tok/s mean one browser thread, or may the browser use 2–4 threads or WebGPU? Which laptop is the reference?</li>
+<li>May training use float shadow weights, teacher logits and an entmax or softmax-family signal on reads, while serving stays integer and softmax-free?</li>
+<li>What rented H100 budget fits Phase 5 (about $2.5k–13k)? And may a matched transformer serve as a measuring stick only?</li>
+</ol>
+<p class="mute">Ready prompts for wick, AI Studio and a mathematics session are in the Prompts section.</p>
+</section>
+
+<footer class="mute">
+<p>Sources: lens files and notes in the project folder <code>r4-plan/</code> (PLAN.md, BRIEF.md, six lens-*.md files, the Gate 2E event extract, the DeepSeek-V4.1-Flash model card from NVIDIA's model page). Earlier work: the R4 programme thesis and the corrected studio review. Code: Casey-allard/r4 at 7e5b8b7, UOR-Foundation/uor-r4 at 55cbc3b2, lexlean-r4 at fee82f8. Target scores: <a href="https://docs.api.nvidia.com/nim/reference/nvidia-deepseek-v4_1-flash">NVIDIA model page</a>, DeepSeek-V4.1-Flash technical report (arXiv 2609.19969, Table 1). Week counts and costs are estimates.</p>
+</footer>
+</main>
+<script>
+{
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const css=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+const gaps=[
+["Integer S³ rotor (Q1.30, integer isqrt)",2,"model.rs:982-1005; no ablation, no gradient"],
+["Rotor trained (w_rotor gradient)",4,"No backward or optimizer step for w_rotor"],
+["S³ state renormalised",4,"Only the increment is normalised; |q| drifts to 1.01–1.40"],
+["Hopf map S³ → S²",2,"lib.rs:165-191, one chart"],
+["S¹ fibre used",4,"Dropped in v8 (phase_sign = 1, model.rs:1036)"],
+["Spherical harmonics as data structure",2,"25 real L=4 values on S² at one point per block; no S³ harmonics"],
+["Structured Lie growth, nested S³",3,"In the mandate and a uor-r4 plan line; no growth operator in any repo"],
+["Hopf S³ → S² × S¹ weights, natively trained",4,"UORL v8 code stores {−1, 0, +1} bit-planes (lib.rs:293); no Hopf weight storage in the native trainer yet"],
+["Hopf weight code on the 2I orbit (30 base points × 4 fibre phases)",1,"Float lab only: two-level code 1.5148 vs 1.5136 BPB dense at ~5 bits; never served"],
+["Cl(0,6) weights",4,"cl06_frames is a 6-bit counter, not a Cl(0,6) action"],
+["Cayley–Dickson attention",3,"Tried and dropped (8.8487 vs SH 8.4660 at 3.3× cost); file not compiled"],
+["SpiralCore / FBS attention",1,"Measured negative: learned FBS routing lost to random routing 8 of 8"],
+["Kuramoto clock",4,"Only a network warm-cache cell; in no model"],
+["No softmax at serving",1,"Integer argmax; training loss is softmax cross-entropy (D97)"],
+["Content read of earlier tokens",4,"Rank-8 diagonal cache plus a token-hash store that is off in training"],
+["120 H4 experts, top-2",1,"Trains; collapsed 120 → 94 at ~5.7k steps; no 600-cell structure in v8 scores"],
+["Bit-exact integer train = serve",1,"GPU = CPU = disk parity 0x3d4a07c547beadbc"],
+["Over 10k tok/s",1,"Native 1 thread: 1.5m 10.5k, 6m 6.0k; browser on trained weights not yet measured"],
+["Runs in the browser",3,"Loader reads v2–v6 only; native model never reaches chat or API"],
+["Under 1 GB package on Hugging Face",2,"80 MB 6m file on wick; HF has v4 only, no tokenizer, no manifest"],
+["Full knowledge of itself",4,"No System or self-knowledge turns in the corpus"],
+["DeepSeek-V4.1-Flash-level capability",4,"Rung 3 not yet passed; no public benchmark run"]];
+const cl=["","c1","c2","c3","c4"],lab=["","Built and measured","Built, not measured","Described only","Absent"];
+$('#gaprows').innerHTML=gaps.map(g=>`<tr><td>${esc(g[0])}</td><td><span class="chip ${cl[g[1]]}">${lab[g[1]]}</span></td><td>${esc(g[2])}</td></tr>`).join('');
+
+const caps=[["1 GB package, as bits",8e9,0],["Knowledge in 1 GB (≈3.3B Hopf-coded weights × 2 bits)",6.6e9,0],["DeepSeek-V4-Flash knowledge capacity",5.7e11,1],["DeepSeek-V4.1-Flash knowledge capacity",1.1e12,1]];
+const lmin=Math.log10(1e9),lmax=Math.log10(2e12);
+$('#capbars').innerHTML=caps.map(c=>`<div class="bar"><span>${esc(c[0])}</span><div><i class="${c[2]?'r':''}" style="width:${((Math.log10(c[1])-lmin)/(lmax-lmin)*100).toFixed(1)}%"></i><em>${c[1].toExponential(1).replace('e+','×10^')} bits</em></div></div>`).join('');
+
+const phases=[
+{n:"P0 Truth and trust",w:"Week 1 · ~10 ed · under 5 GPU-h",who:"Studio (AI Studio) · trainer (wick) · scoreboard",
+items:["Studio fixes: close the public prompt log, put the API and search proxy behind keys, serve Gemma at exponent 16, check storage quota, show stalls as errors, replace hard-coded speed and “0 floats” labels with measured ones.","Scoreboard built from signed receipts. Test BPB from real byte counts on a slice never used for checkpoint choice.","Measuring sticks on the same 246M tokens: Kneser–Ney orders 3 and 5, and transformers matched on active parameters and on file bytes.","Continuous QA signals: answer-likelihood rank, gold-answer NLL, language consistency, repetition.","6m rerun with shuffled, conversation-aligned batches, state reset, gradient clip, 2% warmup and per-step router bias."],
+ms:"Validation keeps falling past 49M tokens with no rise above 0.03 nats; the receipt shows R4 against KN5 and the matched transformer."},
+{n:"P1 Stable trainer, native model in the studio",w:"Weeks 1–3 · ~22 ed · ~20 GPU-h",who:"Trainer · studio",
+items:["Trainer: batch 128–256 sequences, warmup-stable-decay schedule at peak ~1e-3, router z-loss 1e-3 and sequence balance 1e-4, readout z-loss, caps reparametrised, spike rollback, batched scan kernels.","Studio S1: Rust core compiled to WASM with a parity harness; drop the BigInt loader.","Studio S2: one model package with weights, tokenizer, chat template and stop rule, in a SHA-256 manifest.","Studio S3: the native model as a chat lane and an API lane, streamed from a worker."],
+ms:"6m on 1B tokens keeps H4 alive at 115 of 120 or more, with validation at or below 2.0 BPB and below KN5. The trainer reaches 150k tok/s or more (9×). Studio greedy Rung 3 replies match the trainer's character for character. 1.5m runs at 3.5k tok/s or more in Chrome on the 9950X."},
+{n:"P2 Make the geometry carry information",w:"Weeks 2–6 · ~15 ed · ~40 GPU-h",who:"Geometry research on wick",
+items:["First weight item: move the trainer and the UORL format from bit-plane storage to the Hopf weight code, with training in the serving arithmetic.","Run at 1.5m–6m, 49–100M tokens per arm, 2 seeds, each against its frozen, permuted or shuffled null.","Order: memory ablation with recall tests; trained, renormalised rotor; kept fibre; shuffled S³; smooth 600-cell router; delta memory against the rank-8 cache; entmax-plus-margin read against hard top-1; class-table score; Hopf weight code levels (about 2.4 and 5 bits per weight) trained natively, against a scalar code at equal bits; 2T → 2I growth against training from scratch.","The Kuramoto fibre clock and Cl(0,6) Spin(6) rotor enter here as arms with nulls."],
+ms:"Each component earns a credit of 2σ or more over its null. Recall reaches 90% at 256 keys with the store off. The Hopf code stays within 0.01 BPB of dense at 2.5 bits per weight or less, and its lookup kernel speed is measured per weight against today's kernel. Growth reaches equal BPB with 20% fewer GPU-hours."},
+{n:"P3 First conversational R4-H",w:"Weeks 4–10 · ~10 ed · 20–100 GPU-h",who:"Trainer · data",
+items:["About 25–30M active / 600M total, 3–10B tokens.","Tokenizer of 32–50k with the hierarchical E8-cell readout, so context and bytes per second double.","Curriculum: TinyStories and FineWeb-Edu; then SmolTalk, UltraChat, OpenHermes and short clean_direct answers; then self-knowledge with 10 or more paraphrases per fact; System and Tool turns.","Sequence distillation from the DeepSeek answers already in hand, plus logit distillation from a small open teacher."],
+ms:"A sealed Rung 3 panel scores 60% exact on facts and 50% judged on instructions; a self-knowledge panel scores 80%; the browser serves 5k tok/s or more on an M1 in Chrome."},
+{n:"P4 Capacity without per-token compute",w:"Months 2–5 · ~40 ed · 100–300 GPU-h",who:"Architecture · serving · UOR store",
+items:["Product-key nested-S³ memory (2I × 2I per layer); prime-table n-gram memory; the κ store with addresses the model generates as nested Hopf codes under ordinary cross-entropy. All of it ships inside the package.","Knowledge-density curve: closed-book fact recall per MB at three sizes, to see how much the 1 GB can hold.","Package v1: κ-named 1–4 MB chunks, hot core first, progressive serving from OPFS.","Multi-token head, early exit, hand SIMD or lookup-table kernels, browser threads, fixed-size state snapshots for instant first tokens."],
+ms:"A 0.3B-total model beats 2.164 BPB at 8M active ops or fewer and runs at 10k tok/s on one native thread. It matches SmolLM2-135M (HellaSwag 42.1, ARC 43.9). Model-formed addresses recall 80% on a sealed panel and 70% for facts added after training. The cold first token arrives within 3 s at 50 Mbit/s; the browser core reaches 10k tok/s."},
+{n:"P5 The under-1 GB package",w:"Months 4–8 · 1,000–5,000 rented H100-h",who:"Scale-up",
+items:["About 0.5B active / 3.0–3.3B total sparse model and a small drafter in Hopf codes (two-level on attention, readout and router; one level elsewhere), using every byte of the 1 GB; knowledge-dense data with paraphrase augmentation.","Distillation from Qwen3 logits and DeepSeek-V4.1-Flash outputs; reasoning traces kept in a think channel; retrieval inside SFT."],
+ms:"1.0 GB or less on Hugging Face, with all knowledge in the package by default. The ladder runs SmolLM2-360M → Qwen3-1.7B → Qwen3-4B (MMLU-Pro 50.6, GSM8K 87.8). Retrieval adds 20 points on TriviaQA. The core serves 10k tok/s in the browser."},
+{n:"P6 Flash parity",w:"Open · scale set by P5's slope",who:"Scale-up",
+items:["Base targets: MMLU-Pro 74.1, GSM8K 93.0, MATH 61.1, HumanEval 79.4, BBH 86.1. Instruct targets: GPQA-Diamond 90.9, HLE 36.8.","Reached with the store for knowledge and thinking tokens at 10k tok/s; track the curve of accuracy against thinking tokens."],
+ms:"Each benchmark run with its official harness, a 13-gram contamination check and the config hash in the receipt."}];
+$('#phaselist').innerHTML=phases.map(p=>`<div class="phase"><div><h3>${esc(p.n)}</h3><div class="when">${esc(p.w)}</div><div class="mute">${esc(p.who)}</div></div><div><ul>${p.items.map(i=>`<li>${esc(i)}</li>`).join('')}</ul><div class="ms"><b>Milestone.</b> ${esc(p.ms)}</div></div></div>`).join('');
+
+const dps=[
+["R4 6m test BPB is worse than KN5 at equal tokens","Reads and selection come before more compute"],
+["R4's size exponent is under half the matched transformer's","Fix router and normalisation, then rerun the 3-point sweep"],
+["R4's size exponent is at least 0.7× the transformer's","Spend on tokens and data"],
+["A geometric component's credit is under 2σ","It moves to the codec or group-arithmetic role, is relabelled, and is re-tested at 10× scale"],
+["Hard read under 50% recall while a soft-trained, integer-served read exceeds 90%","Train soft, serve hard for every learned address"],
+["The matched transformer also fails Rung 3","The cause is data and scale: keep the architecture, fix the corpus"],
+["The matched transformer passes Rung 3 and R4 does not","The cause is the read: P2 memory and read work first"],
+["Browser roofline comes out under 10k","Multi-token heads, early exit and a cache-resident hot set become required"],
+["Closed-book recall flattens and the full 1 GB package trails knowledge targets by over 10 points while reasoning is on track","Only then add prefetched, locally cached shards for the long tail; report core bytes and shard bytes"],
+["One-level Hopf code reaches dense quality at 2.5 bits or less","Use it everywhere: about 3.3B weights fit in 1 GB. Otherwise two-level on sensitive layers (about 3.0B) or everywhere (about 1.6B)"],
+["Product-key memory gives under 0.05 BPB per 10× parameters","Scale dense active weights and serve across browser threads"],
+["The newest checkpoint can't chat in the studio within 7 days","Freeze the format and fix the loader first"]];
+$('#dps').innerHTML=dps.map(d=>`<div class="dp"><div>${esc(d[0])}</div><div class="arr">→</div><div>${esc(d[1])}</div></div>`).join('');
+
+const risks=[
+["The trainer, not the architecture, limits results","1-GPU-hour 6m rerun with batch fixes (P0)","Fix trainer before any architecture verdict"],
+["Learned addresses get no gradient","Recall test, soft-trained against hard, 2 GPU-h","Train soft, serve hard (the D97 pattern)"],
+["Under 1 GB cannot hold Flash-level knowledge","Knowledge-density curve at three sizes, 4 GPU-h","Denser data and in-package lookup memory first; shards only as fallback"],
+["10k tok/s in one browser thread at the needed size","WASM roofline and trained 6m in Chrome, 1–2 days","Lookup memory, multi-token heads, threads"],
+["Instruments keep producing false results","Run every eval on sabotaged models, 3 days","Void any eval that a sabotaged model passes"],
+["Three studio codebases and two agents diverge","Contract test: trainer → HF → studio → chat → same checksum","One format spec owned by one crate"],
+["The geometry stays inert","Trained rotor and shuffled S³ arms, 3 GPU-h","Geometry as codec and exact group arithmetic"],
+["Compute: trainer at ~1.8% of the 4090","Profile one step, batch 128, 1 day","Batched kernels, or rented H100s"],
+["Purity rules slow training again","Same model trained pure and with a soft teacher","Serving rules absolute, training rules tied to measured cost"],
+["Data and teacher licences for a public release","Licence check before upload","Use MIT and Apache sources; DeepSeek-V4.1-Flash is MIT"]];
+$('#riskrows').innerHTML=risks.map(r=>`<tr>${r.map(c=>`<td>${esc(c)}</td>`).join('')}</tr>`).join('');
+
+function svgEl(svg,h){const w=svg.clientWidth||600;svg.setAttribute('viewBox',`0 0 ${w} ${h}`);svg.setAttribute('height',h);return w}
+
+function road(){const s=$('#road');const H=360,w=svgEl(s,H);const L=96,R=w-14,T=28;const wk=[0,34];const x=v=>L+(v/34)*(R-L);
+const lanes=["Studio","Trainer","Geometry","Data","Memory & store","Package","Scale-up"];const lh=(H-T-40)/lanes.length;
+const bars=[[0,0,1,"P0"],[0,1,3,"S1–S3"],[0,4,10,"eval, chat parity"],[1,0,1,"P0 rerun"],[1,1,3,"P1 stable"],[1,4,10,"P3 chat model"],[2,2,6,"P2 ablations"],[2,6,14,"growth"],[3,0,1,"audit"],[3,4,10,"curriculum"],[4,8,20,"P4 lookup memory"],[5,8,20,"package v1"],[6,16,34,"P5 1 GB · P6 Flash"]];
+const ms=[[1,1,"M0"],[1,3,"M1"],[0,3,"S3"],[2,6,"credit"],[1,10,"Rung 3"],[4,20,"S5a"],[6,34,"Flash"],[6,26,"1 GB"]];
+let o='';for(let t=0;t<=34;t+=4){o+=`<line x1="${x(t)}" x2="${x(t)}" y1="${T-6}" y2="${H-34}" stroke="${css('--line')}"/><text x="${x(t)}" y="${H-16}" font-size="12" text-anchor="middle" fill="${css('--mute')}">${t===0?'now':'wk '+t}</text>`}
+lanes.forEach((n,i)=>{o+=`<text x="0" y="${T+i*lh+lh/2+4}" font-size="12.5" fill="${css('--ink')}">${n}</text>`});
+bars.forEach(b=>{const y=T+b[0]*lh+lh*0.18,hh=lh*0.64;const c=b[0]===6?css('--red'):css('--blue');o+=`<rect x="${x(b[1])}" y="${y}" width="${Math.max(4,x(b[2])-x(b[1])-2)}" height="${hh}" fill="${c}" opacity=".88"/>`;if(x(b[2])-x(b[1])>60)o+=`<text x="${x(b[1])+5}" y="${y+hh/2+4}" font-size="11.5" fill="#fff">${b[3]}</text>`});
+ms.forEach(m=>{const y=T+m[0]*lh+lh/2;o+=`<circle cx="${x(m[1])}" cy="${y}" r="5" fill="${css('--bg')}" stroke="${css('--red')}" stroke-width="2.5"/>`});
+s.innerHTML=o}
+
+function g2e(){const s=$('#g2e');const H=300,w=svgEl(s,H);const L=46,R=w-12,T=16,B=H-38;
+const pts=[[12.3,2.629],[24.6,2.358],[36.9,2.230],[49.2,2.164],[61.4,2.384],[73.7,2.487],[122.9,2.298],[245.8,2.255]];
+const x=v=>L+(v/270)*(R-L),y=v=>T+(2.7-v)/(2.7-2.1)*(B-T);let o='';
+[2.1,2.2,2.3,2.4,2.5,2.6,2.7].forEach(v=>{o+=`<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" stroke="${css('--line')}"/><text x="${L-6}" y="${y(v)+4}" font-size="11.5" text-anchor="end" fill="${css('--mute')}">${v.toFixed(1)}</text>`});
+[0,50,100,150,200,250].forEach(v=>{o+=`<text x="${x(v)}" y="${B+16}" font-size="11.5" text-anchor="middle" fill="${css('--mute')}">${v}M</text>`});
+o+=`<text x="${(L+R)/2}" y="${H-4}" font-size="12" text-anchor="middle" fill="${css('--mute')}">tokens seen</text>`;
+o+=`<line x1="${L}" x2="${x(262)}" y1="${y(2.160)}" y2="${y(2.160)}" stroke="${css('--blue')}" stroke-dasharray="5 4"/><text x="${x(262)}" y="${y(2.160)+16}" font-size="11.5" text-anchor="end" fill="${css('--blue')}">1.5m best: 2.160 after 262M</text>`;
+o+=`<rect x="${x(64)}" y="${T}" width="${x(84)-x(64)}" height="${B-T}" fill="${css('--red')}" opacity=".08"/><text x="${x(74)}" y="${T+12}" font-size="11" text-anchor="middle" fill="${css('--red')}">experts 119→94</text>`;
+o+=`<polyline fill="none" stroke="${css('--red')}" stroke-width="2.4" points="${pts.map(p=>x(p[0])+','+y(p[1])).join(' ')}"/>`;
+pts.forEach(p=>{o+=`<circle cx="${x(p[0])}" cy="${y(p[1])}" r="3.5" fill="${css('--red')}"/>`});
+o+=`<text x="${x(49.2)+8}" y="${y(2.164)+4}" font-size="12" font-weight="600" fill="${css('--ink')}">2.164 at 49M</text>`;
+s.innerHTML=o}
+
+function roof(){const s=$('#roof');const H=320,w=svgEl(s,H);const L=54,R=w-12,T=14,B=H-40;
+const lx0=5,lx1=10.5,ly0=2,ly1=5;const x=v=>L+(Math.log10(v)-lx0)/(lx1-lx0)*(R-L),y=v=>B-(Math.log10(v)-ly0)/(ly1-ly0)*(B-T);let o='';
+[1e5,1e6,1e7,1e8,1e9,1e10].forEach(v=>{o+=`<line x1="${x(v)}" x2="${x(v)}" y1="${T}" y2="${B}" stroke="${css('--line')}"/><text x="${x(v)}" y="${B+16}" font-size="11.5" text-anchor="middle" fill="${css('--mute')}">${['100k','1M','10M','100M','1B','10B'][Math.round(Math.log10(v))-5]}</text>`});
+[100,1e3,1e4,1e5].forEach(v=>{o+=`<line x1="${L}" x2="${R}" y1="${y(v)}" y2="${y(v)}" stroke="${css('--line')}"/><text x="${L-6}" y="${y(v)+4}" font-size="11.5" text-anchor="end" fill="${css('--mute')}">${['100','1k','10k','100k'][Math.round(Math.log10(v))-2]}</text>`});
+o+=`<text x="${(L+R)/2}" y="${H-6}" font-size="12" text-anchor="middle" fill="${css('--mute')}">active weight-ops per token</text>`;
+o+=`<text x="12" y="${(T+B)/2}" font-size="12" text-anchor="middle" fill="${css('--mute')}" transform="rotate(-90 12 ${(T+B)/2})">tok/s, one thread</text>`;
+const line=(g,col,lab,dy)=>{const a=1e5,b=3e10;o+=`<line x1="${x(a)}" y1="${y(Math.min(1e5,g/a))}" x2="${x(b)}" y2="${y(Math.max(100,g/b))}" stroke="${col}" stroke-width="1.6" stroke-dasharray="6 4"/>`;o+=`<text x="${x(3e8)}" y="${y(g/3e8)+dy}" font-size="11.5" fill="${col}">${lab}</text>`};
+line(85e9,css('--blue'),'native limit, 85G ops/s',-6);line(20e9,css('--amber'),'browser thread, ~20G ops/s',14);
+o+=`<rect x="${L}" y="${T}" width="${x(9e6)-L}" height="${y(1e4)-T}" fill="${css('--green')}" opacity=".10"/><text x="${L+6}" y="${T+14}" font-size="11.5" fill="${css('--green')}">10k tok/s zone</text>`;
+const pts=[[7.1e6,10500,'1.5m',1],[15.3e6,5990,'6m',1],[5e6,10000,'R4-H hot core',0],[16e9,2.6,'V4.1-Flash decode',2]];
+pts.forEach(p=>{if(p[3]===2){o+=`<path d="M${x(p[0])} ${B-2}l-6 -10h12z" fill="${css('--red')}"/><text x="${x(p[0])-8}" y="${B-16}" font-size="11.5" text-anchor="end" fill="${css('--red')}">${p[2]}: 16B active</text>`;return}
+o+=`<circle cx="${x(p[0])}" cy="${y(p[1])}" r="5" fill="${p[3]?css('--red'):css('--bg')}" stroke="${css('--red')}" stroke-width="2"/><text x="${x(p[0])+8}" y="${y(p[1])+(p[3]?-6:16)}" font-size="11.5" fill="${css('--ink')}">${p[2]}</text>`});
+s.innerHTML=o}
+
+const draw=()=>{road();g2e();roof()};
+const ro=new ResizeObserver(draw);['#road','#g2e','#roof'].forEach(q=>ro.observe($(q)));
+new MutationObserver(draw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+document.querySelectorAll('.cp').forEach(b=>b.addEventListener('click',async()=>{const id=b.dataset.t,st=document.getElementById('s-'+id.slice(2));try{await navigator.clipboard.writeText(document.getElementById(id).textContent);st.textContent='Copied.'}catch(e){st.textContent='Copy is blocked here; select the text instead.'}}));
+}
+</script>
+</body></html>

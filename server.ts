@@ -51,6 +51,15 @@ async function startServer() {
   const app = express();
   // CRITICAL: Reverse proxy terminates TLS and forwards X-Forwarded-Proto: https.
   app.set('trust proxy', 1);
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/auth/callback')) {
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+      res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
+    } else {
+      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    }
+    next();
+  });
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
 

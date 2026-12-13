@@ -839,13 +839,34 @@ export interface UorlV9Block {
   routerBiasQ8: Int16Array;
 }
 
+export interface UorlV9ManifestSha256 {
+  tokenizerJson?: string;
+  chatTemplate?: string;
+  stopRule?: string;
+  weightsPayload?: string;
+}
+
 export interface UorlV9Manifest {
   name?: string;
   arch?: string;
   tier?: string;
+  trained?: boolean;
+  weightEncoding?: 'bitplane-2bit' | 'hopf-s3-2i';
   description?: string;
+  chatTemplate?: string;
+  stopSequences?: string[];
+  sha256?: UorlV9ManifestSha256;
   selfKnowledge?: Array<{ q: string; a: string }>;
   huggingfaceRepo?: string;
+}
+
+export interface UorlPackageIntegrityReport {
+  valid: boolean;
+  tokenizerSha256Computed: string | null;
+  chatTemplateSha256Computed: string | null;
+  stopRuleSha256Computed: string | null;
+  weightsPayloadSha256Computed: string;
+  mismatches: string[];
 }
 
 export interface UorlV9BrowserModel {
@@ -859,6 +880,111 @@ export interface UorlV9BrowserModel {
   embeddedTokenizerJson: string | null;
   embeddedManifestJson: string | null;
   manifest: UorlV9Manifest | null;
+}
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+/** Synchronous FIPS 180-4 SHA-256 hex digest (works identically in Browser & Node.js). */
+export function sha256HexSync(input: Uint8Array | string): string {
+  const data = typeof input === 'string' ? new TextEncoder().encode(input) : input;
+  const bitLen = data.byteLength * 8;
+  const padLen = ((data.byteLength + 9 + 63) & ~63);
+  const buf = new Uint8Array(padLen);
+  buf.set(data, 0);
+  buf[data.byteLength] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(padLen - 8, Math.floor(bitLen / 0x100000000), false);
+  dv.setUint32(padLen - 4, bitLen >>> 0, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+  const rotr = (x: number, n: number) => (x >>> n) | (x << (32 - n));
+
+  for (let off = 0; off < padLen; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >>> 3);
+      const s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+      const ch = (e & f) ^ (~e & g);
+      const t1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const t2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + t1) >>> 0;
+      d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((x) => x.toString(16).padStart(8, '0')).join('');
+}
+
+/** Verify SHA-256 digests embedded inside a UORL v9 package manifest against actual bytes. */
+export function verifyUorlPackageManifest(
+  rawBytes: Uint8Array,
+  model: UorlV9BrowserModel
+): UorlPackageIntegrityReport {
+  const trailerBytes = model.header.tokenizerJsonLen + model.header.manifestJsonLen;
+  const weightsEnd = Math.max(UORL_HEADER_BYTES_V2 + V9_EXT_HEADER_BYTES, rawBytes.byteLength - trailerBytes);
+  const weightsPayloadSha256Computed = sha256HexSync(
+    rawBytes.subarray(UORL_HEADER_BYTES_V2 + V9_EXT_HEADER_BYTES, weightsEnd)
+  );
+  const tokenizerSha256Computed = model.embeddedTokenizerJson
+    ? sha256HexSync(model.embeddedTokenizerJson)
+    : null;
+  const chatTemplateSha256Computed = model.manifest?.chatTemplate
+    ? sha256HexSync(model.manifest.chatTemplate)
+    : null;
+  const stopRuleSha256Computed = model.manifest?.stopSequences
+    ? sha256HexSync(JSON.stringify(model.manifest.stopSequences))
+    : null;
+
+  const mismatches: string[] = [];
+  const expected = model.manifest?.sha256;
+  if (expected) {
+    if (expected.tokenizerJson && expected.tokenizerJson !== tokenizerSha256Computed) {
+      mismatches.push(`tokenizerJson sha256 mismatch (expected ${expected.tokenizerJson.slice(0, 12)}, got ${tokenizerSha256Computed?.slice(0, 12) ?? 'none'})`);
+    }
+    if (expected.chatTemplate && expected.chatTemplate !== chatTemplateSha256Computed) {
+      mismatches.push(`chatTemplate sha256 mismatch`);
+    }
+    if (expected.stopRule && expected.stopRule !== stopRuleSha256Computed) {
+      mismatches.push(`stopRule sha256 mismatch`);
+    }
+    if (expected.weightsPayload && expected.weightsPayload !== weightsPayloadSha256Computed) {
+      mismatches.push(`weightsPayload sha256 mismatch`);
+    }
+  }
+
+  return {
+    valid: mismatches.length === 0,
+    tokenizerSha256Computed,
+    chatTemplateSha256Computed,
+    stopRuleSha256Computed,
+    weightsPayloadSha256Computed,
+    mismatches,
+  };
 }
 
 export function isUorlV9Buffer(buffer: ArrayBuffer | Uint8Array): boolean {
@@ -1866,18 +1992,23 @@ export function createDeterministicUorlV9Package(opts?: {
     },
   });
 
-  const manifest: UorlV9Manifest = {
-    name: 'UOR-R4 UORL v9 Reference Package',
+  const chatTemplate = 'User: {{prompt}}\nAssistant:';
+  const stopSequences = ['\nUser:', '<EOS>'];
+  const baseManifest: UorlV9Manifest = {
+    name: 'UOR-R4 UORL v9 Reference Package (Untrained Forward-Only)',
     arch: 'Nested-S3-Hopf + Cl+(0,6)-64 + Octave-Kuramoto + Epanechnikov-Sparsemax',
     tier: 'uor-sh-v9-browser-simd128',
+    trained: false,
+    weightEncoding: 'bitplane-2bit',
     description:
-      'Self-contained UORL v9 binary package with embedded tokenizer and manifest. Zero Softmax, zero exp(), WASM SIMD128 i8x16.popcnt accelerated.',
-    selfKnowledge: [
-      {
-        q: 'Who are you?',
-        a: 'I am UOR-R4 (UORL v9), running natively in your browser via WebAssembly SIMD128 with Nested S^3 Hopf spherical harmonics, 64-frame Cl+(0,6) octonion holonomy, an octave Kuramoto clock, and exact integer Epanechnikov Sparsemax (zero Softmax).',
-      },
-    ],
+      'Untrained UORL v9 forward-pass reference binary (2-bit bit-plane projections; no CUDA trainer yet; Hopf S3 -> S2 x S1 weight code planned for v10). Embeds tokenizer, chat template, and stop rule with SHA-256 digests.',
+    chatTemplate,
+    stopSequences,
+    sha256: {
+      tokenizerJson: sha256HexSync(embeddedTokenizerJson),
+      chatTemplate: sha256HexSync(chatTemplate),
+      stopRule: sha256HexSync(JSON.stringify(stopSequences)),
+    },
   };
 
   const model: UorlV9BrowserModel = {
@@ -1899,7 +2030,7 @@ export function createDeterministicUorlV9Package(opts?: {
       maxL: 4,
       flags: 0x0f,
       tokenizerJsonLen: embeddedTokenizerJson.length,
-      manifestJsonLen: JSON.stringify(manifest).length,
+      manifestJsonLen: JSON.stringify(baseManifest).length,
     },
     fileBytes: 0,
     embedQ8,
@@ -1908,9 +2039,30 @@ export function createDeterministicUorlV9Package(opts?: {
     readoutW: mkMat(vocabSize, roDim),
     readoutBiasQ8: new Int16Array(vocabSize),
     embeddedTokenizerJson,
-    embeddedManifestJson: JSON.stringify(manifest),
-    manifest,
+    embeddedManifestJson: JSON.stringify(baseManifest),
+    manifest: baseManifest,
   };
+
+  // Serialize once to compute exact SHA-256 of the weights payload section, then stamp into manifest
+  const draftBytes = serializeUorlV9Model(model);
+  const weightsEnd =
+    draftBytes.byteLength -
+    new TextEncoder().encode(embeddedTokenizerJson).byteLength -
+    new TextEncoder().encode(model.embeddedManifestJson!).byteLength;
+  const weightsPayloadSha256 = sha256HexSync(
+    draftBytes.subarray(UORL_HEADER_BYTES_V2 + V9_EXT_HEADER_BYTES, weightsEnd)
+  );
+  const stampedManifest: UorlV9Manifest = {
+    ...baseManifest,
+    sha256: {
+      ...baseManifest.sha256,
+      weightsPayload: weightsPayloadSha256,
+    },
+  };
+  const stampedManifestJson = JSON.stringify(stampedManifest);
+  model.manifest = stampedManifest;
+  model.embeddedManifestJson = stampedManifestJson;
+  model.header.manifestJsonLen = new TextEncoder().encode(stampedManifestJson).byteLength;
 
   const bytes = serializeUorlV9Model(model);
   model.fileBytes = bytes.byteLength;
@@ -2066,14 +2218,60 @@ export async function saveCachedUorlBytes(key: string, bytes: Uint8Array): Promi
   });
 }
 
+export interface StorageQuotaCheckResult {
+  supported: boolean;
+  sufficient: boolean;
+  availableBytes: number;
+  quotaBytes: number;
+  usageBytes: number;
+  requiredBytes: number;
+}
+
+/** Pre-flight navigator.storage.estimate() check before downloading/caching a model package. */
+export async function checkBrowserStorageQuota(
+  requiredBytes: number
+): Promise<StorageQuotaCheckResult> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.storage ||
+    typeof navigator.storage.estimate !== 'function'
+  ) {
+    return {
+      supported: false,
+      sufficient: true,
+      availableBytes: Number.MAX_SAFE_INTEGER,
+      quotaBytes: 0,
+      usageBytes: 0,
+      requiredBytes,
+    };
+  }
+  const est = await navigator.storage.estimate();
+  const quotaBytes = Number(est.quota ?? 0);
+  const usageBytes = Number(est.usage ?? 0);
+  const availableBytes = Math.max(0, quotaBytes - usageBytes);
+  // Require a 16 MB safety margin alongside the package size when quota is reported
+  const needed = requiredBytes + 16 * 1024 * 1024;
+  return {
+    supported: true,
+    sufficient: quotaBytes === 0 || availableBytes >= needed,
+    availableBytes,
+    quotaBytes,
+    usageBytes,
+    requiredBytes,
+  };
+}
+
 /**
  * Stream a single-file `.uor-lut` package directly from HuggingFace (or any CORS URL)
- * with live progress, magic-byte validation on the first chunk, and IndexedDB caching.
+ * with pre-flight storage quota verification, stall-timeout error reporting, magic-byte
+ * validation on the first chunk, and IndexedDB caching.
  */
 export async function fetchUorlPackageFromUrl(
   urlOrHf: string,
-  onProgress?: (p: HfDownloadProgress) => void
+  onProgress?: (p: HfDownloadProgress) => void,
+  opts?: { stallTimeoutMs?: number }
 ): Promise<{ bytes: Uint8Array; resolvedUrl: string; fromCache: boolean }> {
+  const stallTimeoutMs = opts?.stallTimeoutMs ?? 25_000;
   const resolvedUrl = normalizeHuggingFaceUrl(urlOrHf);
   const cached = await loadCachedUorlBytes(resolvedUrl);
   if (cached && cached.byteLength >= UORL_HEADER_BYTES_V2) {
@@ -2087,11 +2285,36 @@ export async function fetchUorlPackageFromUrl(
     return { bytes: cached, resolvedUrl, fromCache: true };
   }
 
-  const resp = await fetch(resolvedUrl, { mode: 'cors' });
+  const abortCtrl = new AbortController();
+  const connectTimer = setTimeout(() => abortCtrl.abort(), stallTimeoutMs);
+  let resp: Response;
+  try {
+    resp = await fetch(resolvedUrl, { mode: 'cors', signal: abortCtrl.signal });
+  } catch (err) {
+    clearTimeout(connectTimer);
+    if (abortCtrl.signal.aborted) {
+      throw new Error(
+        `Download stalled: no response from ${resolvedUrl} within ${Math.round(stallTimeoutMs / 1000)}s.`
+      );
+    }
+    throw err;
+  }
+  clearTimeout(connectTimer);
+
   if (!resp.ok) {
     throw new Error(`HuggingFace download failed (HTTP ${resp.status} ${resp.statusText}) for ${resolvedUrl}`);
   }
   const totalBytes = Number(resp.headers.get('content-length') || '0');
+  if (totalBytes > 0) {
+    const quota = await checkBrowserStorageQuota(totalBytes);
+    if (!quota.sufficient) {
+      const needMb = (totalBytes / (1024 * 1024)).toFixed(1);
+      const availMb = (quota.availableBytes / (1024 * 1024)).toFixed(1);
+      throw new Error(
+        `Insufficient browser storage quota: package needs ${needMb} MB (+16 MB headroom), but only ${availMb} MB is available. Clear cached models or free browser storage.`
+      );
+    }
+  }
   if (!resp.body) {
     const ab = await resp.arrayBuffer();
     const bytes = new Uint8Array(ab);
@@ -2106,7 +2329,24 @@ export async function fetchUorlPackageFromUrl(
   const t0 = performance.now();
 
   while (true) {
-    const { done, value } = await reader.read();
+    let readTimer: ReturnType<typeof setTimeout> | undefined;
+    const nextChunk = await Promise.race([
+      reader.read(),
+      new Promise<never>((_resolve, reject) => {
+        readTimer = setTimeout(() => {
+          reader.cancel().catch(() => {});
+          reject(
+            new Error(
+              `Download stalled after ${(loadedBytes / (1024 * 1024)).toFixed(2)} MB (no data received for ${Math.round(stallTimeoutMs / 1000)}s).`
+            )
+          );
+        }, stallTimeoutMs);
+      }),
+    ]).finally(() => {
+      if (readTimer) clearTimeout(readTimer);
+    });
+
+    const { done, value } = nextChunk;
     if (done) break;
     if (value && value.byteLength > 0) {
       if (!checkedMagic && value.byteLength >= 4) {

@@ -183,6 +183,7 @@ import {
 } from './components/CursorChatPanel';
 import { HopfSidePanel } from './components/HopfSidePanel';
 import { TracesView } from './components/TracesView';
+import { ScoreboardView } from './components/ScoreboardView';
 import { mergeUniqueTraces } from './engine/traceMerging';
 import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRail';
 import { ArtifactDrawer } from './components/ArtifactDrawer';
@@ -190,7 +191,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { SettingsModal, SettingsTab } from './components/SettingsModal';
 import { GitHubConnectionState } from './components/GitHubSettingsPanel';
 
-type CenterView = 'agent' | 'files' | 'traces';
+type CenterView = 'agent' | 'files' | 'traces' | 'scoreboard';
 type MobilePane = 'main' | 'telemetry';
 
 interface StoredAgentSession {
@@ -1126,12 +1127,12 @@ export default function App() {
   const handleNativeUorlLoaded = useCallback(
     (session: NativeUorlLoadedSession, openInChat?: boolean) => {
       setActiveNativeUorl(session);
+      setHarnessTarget({
+        kind: 'native-uorl',
+        modelName: session.filename,
+        version: session.version,
+      });
       if (openInChat) {
-        setHarnessTarget({
-          kind: 'native-uorl',
-          modelName: session.filename,
-          version: session.version,
-        });
         setSettingsOpen(false);
         setCenterView('agent');
         setMobilePane('main');
@@ -4839,6 +4840,7 @@ export default function App() {
     { id: 'agent', label: 'Agent' },
     { id: 'files', label: 'Files' },
     { id: 'traces', label: 'Traces' },
+    { id: 'scoreboard', label: 'Scoreboard' },
   ] as const;
 
   return (
@@ -4930,7 +4932,7 @@ export default function App() {
             aria-pressed={showTerminal}
             title="Toggle Mini-Linux Terminal (Ctrl+`)"
             onClick={() => {
-              if (centerView === 'traces') setCenterView('agent');
+              if (centerView === 'traces' || centerView === 'scoreboard') setCenterView('agent');
               setMobilePane('main');
               setShowTerminal((v) => !v);
             }}
@@ -5225,8 +5227,14 @@ export default function App() {
             </div>
           )}
 
+          {centerView === 'scoreboard' && (
+            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0B0C10]">
+              <ScoreboardView />
+            </div>
+          )}
+
           {/* Persistent Global Mini-Linux Terminal Drawer (shared across Agent & Files views) */}
-          {centerView !== 'traces' && (
+          {centerView !== 'traces' && centerView !== 'scoreboard' && (
             <WorkspaceTerminalDrawer
               open={showTerminal}
               onClose={() => setShowTerminal(false)}
@@ -5238,8 +5246,8 @@ export default function App() {
           )}
         </div>
 
-        {/* Collapsible Right-Hand Side Telemetry Window (Interactive 4D Hopf + 256-Cell CSR Matrix; hidden inside full Traces Explorer to avoid duplicate diagram) */}
-        {centerView !== 'traces' && (
+        {/* Collapsible Right-Hand Side Telemetry Window (Interactive 4D Hopf + 256-Cell CSR Matrix; hidden inside full Traces/Scoreboard views) */}
+        {centerView !== 'traces' && centerView !== 'scoreboard' && (
           <div
             className={`min-h-0 overflow-hidden ${
               mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
