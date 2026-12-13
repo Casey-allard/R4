@@ -318,8 +318,10 @@ export async function runUorlContractSuite(params: {
 }
 
 /**
- * Check browser BPE encoding against a reference `.uort` uint32 little-endian stream
- * (if provided) and exact UTF-8 round-trip reconstruction.
+ * Check browser BPE encoding against a reference `.uort` binary token stream
+ * (matching `UortDataset::parse_tokens_bytes` in `uor-r4-core/src/model.rs`:
+ * 64-byte `"UORT"` v1 header [magic, version:u32=1, count:u64, vocab_size:u32, zero-pad]
+ * followed by little-endian `u16` token IDs, or raw headerless `u16le`) and exact UTF-8 round-trip.
  */
 export function evaluateTokenizerContract(
   tokenizer: SimpleHfBpeTokenizer | null,
@@ -340,27 +342,42 @@ export function evaluateTokenizerContract(
     };
   }
 
-  // Parse .uort file: either raw u32le stream or "UORT" 16-byte header followed by u32le IDs
+  // Exact UORT v1 parser (matches crates/uor-r4-core/src/model.rs::UortDataset::parse_tokens_bytes)
   let byteOffset = 0;
+  let headerCount: number | null = null;
   if (
-    referenceUortBytes.byteLength >= 16 &&
+    referenceUortBytes.byteLength >= 64 &&
     referenceUortBytes[0] === 0x55 &&
     referenceUortBytes[1] === 0x4f &&
     referenceUortBytes[2] === 0x52 &&
     referenceUortBytes[3] === 0x54
   ) {
-    byteOffset = 16;
+    const hdrDv = new DataView(
+      referenceUortBytes.buffer,
+      referenceUortBytes.byteOffset,
+      64
+    );
+    const version = hdrDv.getUint32(4, true);
+    if (version !== 1) {
+      throw new Error(`Unsupported UORT header version ${version} (expected 1)`);
+    }
+    const lo = hdrDv.getUint32(8, true);
+    const hi = hdrDv.getUint32(12, true);
+    headerCount = lo + hi * 0x100000000;
+    byteOffset = 64;
   }
-  const refCount = Math.floor((referenceUortBytes.byteLength - byteOffset) / 4);
+
+  const availU16 = Math.floor((referenceUortBytes.byteLength - byteOffset) / 2);
+  const refCount = headerCount && headerCount > 0 ? Math.min(availU16, headerCount) : availU16;
   const dv = new DataView(
     referenceUortBytes.buffer,
     referenceUortBytes.byteOffset + byteOffset,
-    refCount * 4
+    refCount * 2
   );
   const cmpLen = Math.min(encoded.length, refCount);
   let firstMismatchIndex: number | null = null;
   for (let i = 0; i < cmpLen; i++) {
-    const refId = dv.getUint32(i * 4, true);
+    const refId = dv.getUint16(i * 2, true);
     if (encoded[i] !== refId) {
       firstMismatchIndex = i;
       break;

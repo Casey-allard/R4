@@ -4,14 +4,23 @@
 // `uor-r4-cuda-train`. Bit-aligned with `crates/uor-r4-core/src/weight_codes.rs`
 // and `src/engine/geometricWeightCodes.ts`.
 //
-// Usage in CUDA training bake-off:
-//   - Call `e8_ste_quantize_8_lvl1(w8, q8, &idx1, &gain1)` for 1-level E8 (~1.75 bpw)
-//   - Call `e8_ste_quantize_8_lvl2(w8, q8, &idx1, &idx2, &gain1, share_half)` for 2-level E8 (~2.75 bpw)
-//   - Backward pass uses standard STE: pass dL/dq straight through to master float weights w.
+// Honest bit-budget accounting (matches TS/Rust serving bit-rates):
+//   Every group of 64 weights shares ONE FP16-compatible `group_scale = max_gain / 15.0f`,
+//   and each sub-block's gain is snapped to a 4-bit integer `q in [0..15]`:
+//     - `e8_ste_quantize_group64(..., levels=1)`                -> 1.75 bpw (8b idx + 4b gain / 8w + 16b/64w)
+//     - `e8_ste_quantize_group64(..., levels=2, share_half=true)` -> 2.75 bpw (16b idx + 4b gain / 8w + 16b/64w)
+//     - `hopf2i_ste_quantize_group64(..., levels=1)`            -> 3.00 bpw (7b idx + 4b gain / 4w + 16b/64w)
+//     - `hopf2i_ste_quantize_group64(..., levels=2, share_half=true)` -> 4.75 bpw
+//
+// Backward pass uses standard STE: pass dL/dq straight through to master float weights w.
 
 #pragma once
 #include <math.h>
 #include <stdint.h>
+
+// ============================================================================
+// 1. 8D E8 LATTICE MINIMAL-ROOT QUANTIZER (240 ROOTS, O(1) CONWAY-SLOANE)
+// ============================================================================
 
 __device__ __forceinline__ uint8_t e8_encode_type_a(int i, int j, int si, int sj) {
   int pair_idx = 0;
@@ -21,14 +30,43 @@ __device__ __forceinline__ uint8_t e8_encode_type_a(int i, int j, int si, int sj
   return (uint8_t)(pair_idx * 4 + s_bits);
 }
 
-// Exact O(1) spherical nearest-E8-root quantizer (~16 comparisons + 8 adds, ZERO LUT reads!)
-// Writes quantized 8-vector `q_out[0..7] = gain * r`, root index `0..239` (or 240 if zero), and gain.
-__device__ __forceinline__ void e8_ste_quantize_8_lvl1(
+// Reconstruct unit-scale E8 root (||r||^2 = 2.0) into r_out[0..7] from canonical index 0..239.
+__device__ __forceinline__ void e8_decode_root_float(uint8_t idx, float r_out[8]) {
+  #pragma unroll
+  for (int k = 0; k < 8; ++k) r_out[k] = 0.0f;
+  if (idx >= 240) return;
+
+  if (idx < 112) {
+    int pair_idx = idx >> 2;
+    int s_bits = idx & 3;
+    int i = 0;
+    while (pair_idx >= (7 - i)) {
+      pair_idx -= (7 - i);
+      ++i;
+    }
+    int j = i + 1 + pair_idx;
+    r_out[i] = (s_bits & 2) ? -1.0f : 1.0f;
+    r_out[j] = (s_bits & 1) ? -1.0f : 1.0f;
+    return;
+  }
+
+  uint32_t mask7 = (uint32_t)(idx - 112);
+  int neg_count = 0;
+  #pragma unroll
+  for (int k = 0; k < 7; ++k) {
+    int neg = (mask7 >> k) & 1;
+    neg_count += neg;
+    r_out[k] = neg ? -0.5f : 0.5f;
+  }
+  r_out[7] = (neg_count & 1) ? -0.5f : 0.5f;
+}
+
+// Exact O(1) spherical nearest-E8-root finder (~16 comparisons + 8 adds, ZERO LUT reads).
+__device__ __forceinline__ void e8_find_nearest_root(
     const float w[8],
-    float q_out[8],
     uint8_t* idx_out,
+    float* dot_out,
     float* gain_out) {
-  // 1. Best Type A root: top-2 coordinates by |w[k]|
   int i1 = 0, i2 = 1;
   float abs1 = -1.0f, abs2 = -1.0f;
   #pragma unroll
@@ -43,14 +81,12 @@ __device__ __forceinline__ void e8_ste_quantize_8_lvl1(
   }
   float dot_a = abs1 + abs2;
   if (dot_a <= 1e-12f) {
-    #pragma unroll
-    for (int k = 0; k < 8; ++k) q_out[k] = 0.0f;
     *idx_out = 240;
+    *dot_out = 0.0f;
     *gain_out = 0.0f;
     return;
   }
 
-  // 2. Best Type B root: even-parity (±1/2)^8 (Hamming [8,4,4] Construction A)
   float sum_abs = 0.0f;
   int neg_count = 0;
   int min_idx = 0;
@@ -80,63 +116,243 @@ __device__ __forceinline__ void e8_ste_quantize_8_lvl1(
     int hi = (i1 < i2) ? i2 : i1;
     int si = (w[lo] < 0.0f) ? -1 : 1;
     int sj = (w[hi] < 0.0f) ? -1 : 1;
-    float g = 0.5f * dot_a;
-    #pragma unroll
-    for (int k = 0; k < 8; ++k) q_out[k] = 0.0f;
-    q_out[lo] = (float)si * g;
-    q_out[hi] = (float)sj * g;
     *idx_out = e8_encode_type_a(lo, hi, si, sj);
-    *gain_out = g;
+    *dot_out = dot_a;
+    *gain_out = 0.5f * dot_a;
   } else {
-    float g = 0.5f * dot_b;
-    float half_g = 0.5f * g;
-    #pragma unroll
-    for (int k = 0; k < 8; ++k) {
-      q_out[k] = ((mask8 >> k) & 1u) ? -half_g : half_g;
-    }
     *idx_out = (uint8_t)(112u + (mask8 & 0x7fu));
-    *gain_out = g;
+    *dot_out = dot_b;
+    *gain_out = 0.5f * dot_b;
   }
 }
 
-// 2-Level E8 residual STE quantizer (~2.75 bpw when share_half=true, ~3.25 bpw when false).
-__device__ __forceinline__ void e8_ste_quantize_8_lvl2(
-    const float w[8],
-    float q_out[8],
-    uint8_t* idx1_out,
-    uint8_t* idx2_out,
-    float* gain1_out,
-    float* gain2_out,
+// Honest group-64 E8 STE quantizer (8 blocks of 8 weights sharing 1 group scale + 4-bit block gains).
+// Exact bit-budget parity with TS/Rust:
+//   levels=1                 -> 1.75 bpw
+//   levels=2, share_half=1   -> 2.75 bpw (dyadic g2 = g1 / 2)
+//   levels=2, share_half=0   -> 3.25 bpw (independent 4-bit g2)
+__device__ __forceinline__ void e8_ste_quantize_group64(
+    const float w64[64],
+    float q64_out[64],
+    int levels,
     bool share_half) {
-  float q1[8];
-  e8_ste_quantize_8_lvl1(w, q1, idx1_out, gain1_out);
+  uint8_t idx1[8];
+  float raw_g1[8];
+  float max_g = 0.0f;
 
-  float res[8];
-  #pragma unroll
-  for (int k = 0; k < 8; ++k) res[k] = w[k] - q1[k];
+  for (int b = 0; b < 8; ++b) {
+    float dot1 = 0.0f;
+    e8_find_nearest_root(&w64[b * 8], &idx1[b], &dot1, &raw_g1[b]);
+    if (raw_g1[b] > max_g) max_g = raw_g1[b];
+  }
 
-  float q2_free[8];
-  float g2_free = 0.0f;
-  e8_ste_quantize_8_lvl1(res, q2_free, idx2_out, &g2_free);
+  float g_scale = (max_g > 1e-12f) ? (max_g / 15.0f) : 0.0f;
 
-  if (share_half) {
-    // Dyadic g2 = g1 / 2 (pure right-shift at serving time) if it reduces MSE
-    float g2_cand = 0.5f * (*gain1_out);
-    float dot2 = 2.0f * g2_free; // since g2_free = dot2 / 2
-    if (dot2 * g2_cand - g2_cand * g2_cand > 0.0f && g2_free > 1e-12f) {
-      float scale_ratio = g2_cand / g2_free;
+  for (int b = 0; b < 8; ++b) {
+    float* q_dst = &q64_out[b * 8];
+    const float* w_src = &w64[b * 8];
+    if (g_scale == 0.0f || idx1[b] >= 240) {
       #pragma unroll
-      for (int k = 0; k < 8; ++k) q_out[k] = q1[k] + q2_free[k] * scale_ratio;
-      *gain2_out = g2_cand;
-    } else {
-      #pragma unroll
-      for (int k = 0; k < 8; ++k) q_out[k] = q1[k];
-      *idx2_out = 240;
-      *gain2_out = 0.0f;
+      for (int k = 0; k < 8; ++k) q_dst[k] = 0.0f;
+      continue;
     }
-  } else {
+
+    int q1_int = (int)lrintf(raw_g1[b] / g_scale);
+    if (q1_int < 0) q1_int = 0;
+    if (q1_int > 15) q1_int = 15;
+    float g1_quant = (float)q1_int * g_scale;
+
+    float r1[8];
+    e8_decode_root_float(idx1[b], r1);
     #pragma unroll
-    for (int k = 0; k < 8; ++k) q_out[k] = q1[k] + q2_free[k];
-    *gain2_out = g2_free;
+    for (int k = 0; k < 8; ++k) q_dst[k] = g1_quant * r1[k];
+
+    if (levels >= 2) {
+      float res[8];
+      #pragma unroll
+      for (int k = 0; k < 8; ++k) res[k] = w_src[k] - q_dst[k];
+      uint8_t idx2 = 240;
+      float dot2 = 0.0f, g2_free = 0.0f;
+      e8_find_nearest_root(res, &idx2, &dot2, &g2_free);
+
+      float g2_quant = 0.0f;
+      if (idx2 < 240) {
+        if (share_half) {
+          float g2_cand = 0.5f * g1_quant;
+          if (dot2 * g2_cand - g2_cand * g2_cand > 0.0f) {
+            g2_quant = g2_cand;
+          }
+        } else {
+          int q2_int = (int)lrintf(g2_free / g_scale);
+          if (q2_int < 0) q2_int = 0;
+          if (q2_int > 15) q2_int = 15;
+          g2_quant = (float)q2_int * g_scale;
+        }
+      }
+      if (g2_quant > 0.0f) {
+        float r2[8];
+        e8_decode_root_float(idx2, r2);
+        #pragma unroll
+        for (int k = 0; k < 8; ++k) q_dst[k] += g2_quant * r2[k];
+      }
+    }
+  }
+}
+
+// ============================================================================
+// 2. 4D HOPF S^3 -> S^2 x S^1 ICOSIAN QUANTIZER (120 UNIT QUATERNIONS OF 2I)
+//    Uses exact antipodal symmetry (60 half-space directions -> 120 signed unit
+//    quaternions = 30 base points on S^2 x 4 fiber phases on S^1).
+// ============================================================================
+
+// 60 half-space directions of 2I (zero host upload required; exact float constants):
+//   - 4 axis directions:      (1, 0, 0, 0) and permutations
+//   - 8 half-int directions:  (+1/2, ±1/2, ±1/2, ±1/2)
+//   - 48 golden directions:   even perms of (+phi/2, ±1/2, ±1/(2*phi), 0)
+// Testing |dot(w, q)| over these 60 directions and picking sign(dot) * q is
+// mathematically identical to exhaustive argmax over all 120 unit icosians in 2I!
+__device__ __forceinline__ void hopf2i_find_nearest_unit(
+    const float w[4],
+    float q_unit_out[4],
+    float* dot_out) {
+  constexpr float P = 0.8090169943749474f; // phi / 2
+  constexpr float H = 0.5f;                // 1 / 2
+  constexpr float I = 0.3090169943749474f; // 1 / (2 * phi)
+
+  static const int8_t EVEN_PERMS[12][4] = {
+    {0, 1, 2, 3}, {0, 2, 3, 1}, {0, 3, 1, 2},
+    {1, 0, 3, 2}, {1, 2, 0, 3}, {1, 3, 2, 0},
+    {2, 0, 1, 3}, {2, 1, 3, 0}, {2, 3, 0, 1},
+    {3, 0, 2, 1}, {3, 1, 0, 2}, {3, 2, 1, 0}
+  };
+
+  float best_abs = -1.0f;
+  float best_q[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+
+  // 1. 4 axis pairs (8 quaternions)
+  #pragma unroll
+  for (int ax = 0; ax < 4; ++ax) {
+    float d = w[ax];
+    float ad = fabsf(d);
+    if (ad > best_abs) {
+      best_abs = ad;
+      best_q[0] = best_q[1] = best_q[2] = best_q[3] = 0.0f;
+      best_q[ax] = (d >= 0.0f) ? 1.0f : -1.0f;
+    }
+  }
+
+  // 2. 8 half-integer pairs (16 quaternions: w0 fixed +1/2, signs on w1,w2,w3)
+  #pragma unroll
+  for (int m = 0; m < 8; ++m) {
+    float s1 = (m & 1) ? -H : H;
+    float s2 = (m & 2) ? -H : H;
+    float s3 = (m & 4) ? -H : H;
+    float d = H * w[0] + s1 * w[1] + s2 * w[2] + s3 * w[3];
+    float ad = fabsf(d);
+    if (ad > best_abs) {
+      best_abs = ad;
+      float sgn = (d >= 0.0f) ? 1.0f : -1.0f;
+      best_q[0] = sgn * H;
+      best_q[1] = sgn * s1;
+      best_q[2] = sgn * s2;
+      best_q[3] = sgn * s3;
+    }
+  }
+
+  // 3. 48 golden pairs (96 quaternions: 12 even perms x 4 relative signs on (H, I), P fixed +)
+  for (int p = 0; p < 12; ++p) {
+    int p0 = EVEN_PERMS[p][0];
+    int p1 = EVEN_PERMS[p][1];
+    int p2 = EVEN_PERMS[p][2];
+    int p3 = EVEN_PERMS[p][3];
+    float t0 = P * w[p0];
+    float t1 = H * w[p1];
+    float t2 = I * w[p2];
+
+    #pragma unroll
+    for (int sm = 0; sm < 4; ++sm) {
+      float s1 = (sm & 1) ? -1.0f : 1.0f;
+      float s2 = (sm & 2) ? -1.0f : 1.0f;
+      float d = t0 + s1 * t1 + s2 * t2;
+      float ad = fabsf(d);
+      if (ad > best_abs) {
+        best_abs = ad;
+        float sgn = (d >= 0.0f) ? 1.0f : -1.0f;
+        best_q[p0] = sgn * P;
+        best_q[p1] = sgn * s1 * H;
+        best_q[p2] = sgn * s2 * I;
+        best_q[p3] = 0.0f;
+      }
+    }
+  }
+
+  #pragma unroll
+  for (int k = 0; k < 4; ++k) q_unit_out[k] = best_q[k];
+  *dot_out = (best_abs > 0.0f) ? best_abs : 0.0f;
+}
+
+// Honest group-64 Hopf 2I STE quantizer (16 blocks of 4 weights sharing 1 group scale + 4-bit block gains).
+// Exact bit-budget parity with TS/Rust:
+//   levels=1                 -> 3.00 bpw (7b idx + 4b gain / 4w + 16b/64w)
+//   levels=2, share_half=1   -> 4.75 bpw
+__device__ __forceinline__ void hopf2i_ste_quantize_group64(
+    const float w64[64],
+    float q64_out[64],
+    int levels,
+    bool share_half) {
+  float q1_unit[16][4];
+  float raw_g1[16];
+  float max_g = 0.0f;
+
+  for (int b = 0; b < 16; ++b) {
+    hopf2i_find_nearest_unit(&w64[b * 4], q1_unit[b], &raw_g1[b]);
+    if (raw_g1[b] > max_g) max_g = raw_g1[b];
+  }
+
+  float g_scale = (max_g > 1e-12f) ? (max_g / 15.0f) : 0.0f;
+
+  for (int b = 0; b < 16; ++b) {
+    float* q_dst = &q64_out[b * 4];
+    const float* w_src = &w64[b * 4];
+    if (g_scale == 0.0f) {
+      #pragma unroll
+      for (int k = 0; k < 4; ++k) q_dst[k] = 0.0f;
+      continue;
+    }
+
+    int q1_int = (int)lrintf(raw_g1[b] / g_scale);
+    if (q1_int < 0) q1_int = 0;
+    if (q1_int > 15) q1_int = 15;
+    float g1_quant = (float)q1_int * g_scale;
+
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) q_dst[k] = g1_quant * q1_unit[b][k];
+
+    if (levels >= 2) {
+      float res[4];
+      #pragma unroll
+      for (int k = 0; k < 4; ++k) res[k] = w_src[k] - q_dst[k];
+      float q2_unit[4];
+      float dot2 = 0.0f;
+      hopf2i_find_nearest_unit(res, q2_unit, &dot2);
+
+      float g2_quant = 0.0f;
+      if (share_half) {
+        float g2_cand = 0.5f * g1_quant;
+        if (2.0f * dot2 * g2_cand - g2_cand * g2_cand > 0.0f) {
+          g2_quant = g2_cand;
+        }
+      } else {
+        int q2_int = (int)lrintf(dot2 / g_scale);
+        if (q2_int < 0) q2_int = 0;
+        if (q2_int > 15) q2_int = 15;
+        g2_quant = (float)q2_int * g_scale;
+      }
+
+      if (g2_quant > 0.0f) {
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) q_dst[k] += g2_quant * q2_unit[k];
+      }
+    }
   }
 }

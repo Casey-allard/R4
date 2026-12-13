@@ -583,8 +583,9 @@ impl UorlV2Model {
             let mut experts_up = Vec::with_capacity(cfg.num_experts);
             let mut experts_down = Vec::with_capacity(cfg.num_experts);
             for e in 0..cfg.num_experts {
-                let eseed =
-                    seed_base ^ ((b as u64 + 1) << 32) ^ ((e as u64 + 1) * 0x9e37_79b9_7f4a_7c15);
+                let eseed = seed_base
+                    ^ ((b as u64 + 1) << 32)
+                    ^ ((e as u64 + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
                 experts_up.push(new_scaled_bitplane(cfg.expert_inter, cfg.d_model, eseed, 256));
                 experts_down.push(new_scaled_bitplane(
                     cfg.d_model,

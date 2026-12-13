@@ -8,6 +8,7 @@ import {
   getE8RootTable,
   getHopf2ICodebook,
   quantizeNearestE8Root,
+  quantizeNearestHopf2I,
   runGeometricWeightCodeBakeoff,
 } from './geometricWeightCodes.ts';
 
@@ -114,6 +115,37 @@ test('Hopf 2I (600-cell / H4): 120 unit quaternions, 30x4 C4 Hopf cosets, closed
       const pz = aw * bz + ax * by - ay * bx + az * bw;
       assert.equal(validSet.has(quantKey(pw, px, py, pz)), true, `Closure failed for (${a}, ${b})`);
     }
+  }
+});
+
+test('Hopf 2I antipodal-reduced quantizer matches exhaustive 120-icosian search on 500 random 4D vectors', () => {
+  const cb = getHopf2ICodebook();
+  let s = 135792468;
+  const rand = () => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return (s / 0xffffffff) * 2 - 1;
+  };
+
+  const w = new Float64Array(4);
+  for (let trial = 0; trial < 500; trial++) {
+    for (let k = 0; k < 4; k++) w[k] = rand();
+    const fast = quantizeNearestHopf2I(w, 0);
+
+    let bestDot = -Infinity;
+    for (let i = 0; i < HOPF_2I_COUNT; i++) {
+      let d = 0;
+      for (let k = 0; k < 4; k++) d += w[k] * cb.quatsFloat[i * 4 + k];
+      if (d > bestDot) bestDot = d;
+    }
+
+    const actualDot =
+      w[0] * cb.quatsFloat[fast.index * 4] +
+      w[1] * cb.quatsFloat[fast.index * 4 + 1] +
+      w[2] * cb.quatsFloat[fast.index * 4 + 2] +
+      w[3] * cb.quatsFloat[fast.index * 4 + 3];
+
+    assert.ok(Math.abs(fast.dot - bestDot) < 1e-12, `Trial ${trial}: fast dot ${fast.dot} != ${bestDot}`);
+    assert.ok(Math.abs(actualDot - bestDot) < 1e-12, `Trial ${trial}: actual dot ${actualDot} != ${bestDot}`);
   }
 });
 

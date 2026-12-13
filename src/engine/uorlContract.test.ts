@@ -149,14 +149,16 @@ test('WO-04: Browser BPE encoding matches reference .uort token stream byte-for-
   const sampleText = 'User: Explain Hopf fibration\nAssistant: Hopf';
   const expectedIds = encodeTextGreedyHfBpe(tok, sampleText);
 
-  // Build a UORT binary buffer (16-byte "UORT" header + little-endian u32 token stream)
-  const uort = new Uint8Array(16 + expectedIds.length * 4);
+  // Build an exact UORT v1 binary buffer (64-byte "UORT" header + little-endian u16 token stream)
+  const uort = new Uint8Array(64 + expectedIds.length * 2);
   uort.set([0x55, 0x4f, 0x52, 0x54], 0);
   const dv = new DataView(uort.buffer);
-  dv.setUint32(4, 1, true);
-  dv.setUint32(8, expectedIds.length, true);
+  dv.setUint32(4, 1, true); // version = 1
+  dv.setUint32(8, expectedIds.length, true); // count low u32
+  dv.setUint32(12, 0, true); // count high u32
+  dv.setUint32(16, 256, true); // vocab_size
   for (let i = 0; i < expectedIds.length; i++) {
-    dv.setUint32(16 + i * 4, expectedIds[i], true);
+    dv.setUint16(64 + i * 2, expectedIds[i], true);
   }
 
   const check = evaluateTokenizerContract(tok, sampleText, uort);
@@ -167,7 +169,7 @@ test('WO-04: Browser BPE encoding matches reference .uort token stream byte-for-
   assert.equal(check.firstMismatchIndex, null);
 
   // Corrupt 1 token in reference .uort stream and assert mismatch is caught at exact index
-  dv.setUint32(16 + 2 * 4, 99, true);
+  dv.setUint16(64 + 2 * 2, 99, true);
   const badCheck = evaluateTokenizerContract(tok, sampleText, uort);
   assert.ok(badCheck);
   assert.equal(badCheck.exactMatch, false);

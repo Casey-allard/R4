@@ -433,4 +433,31 @@ mod tests {
             assert!((approx - exact).abs() < 1e-4);
         }
     }
+
+    #[test]
+    fn hopf_2i_quantize_nearest_matches_exhaustive_120() {
+        let cb = Hopf2ICodebook::build();
+        let mut state: u32 = 135_792_468;
+        let mut next_f32 = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state as f32 / u32::MAX as f32) * 2.0 - 1.0
+        };
+
+        for _ in 0..500 {
+            let w = [next_f32(), next_f32(), next_f32(), next_f32()];
+            let (fast_idx, fast_dot) = cb.quantize_nearest(&w);
+            let mut best_dot = f32::NEG_INFINITY;
+            for i in 0..HOPF_2I_COUNT {
+                let q = &cb.quats_f32[i];
+                let d = w[0] * q[0] + w[1] * q[1] + w[2] * q[2] + w[3] * q[3];
+                if d > best_dot {
+                    best_dot = d;
+                }
+            }
+            let fq = &cb.quats_f32[fast_idx as usize];
+            let actual_dot = w[0] * fq[0] + w[1] * fq[1] + w[2] * fq[2] + w[3] * fq[3];
+            assert!((fast_dot - best_dot).abs() < 1e-5);
+            assert!((actual_dot - best_dot).abs() < 1e-5);
+        }
+    }
 }
