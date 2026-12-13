@@ -1,0 +1,93 @@
+[DATA] Loaded UORT v1 stream: 749085238 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 1.19s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E FULL | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=64 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=24 x Seq=256 (6144 tok/step) | Steps=16000 | EvalEvery=1000 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/ablate-out/a1_turn.uor-lut
+============================================================================
+[SPLIT] Train=747085238 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.08s, n=1281839) Uniform: NLL=8.318 BPB=6.462 | Unigram: NLL=6.063 BPB=4.710 | Bigram: NLL=4.013 BPB=3.117 Top1=21.01%
+[VALT] held-out turn starts: 1462 found, 871 with >= 16 answer targets in L=256 (rows used: 384)
+[VALT step=   0] turn-aligned NLL=8.4367 | PPL=4613.26 | Serve_Top1=0.01% (n=55013)
+[VAL step=   0] NLL=8.4449 (Uniform=8.318) | BPT=12.183 | est_BPB=6.560 | Serve_Top1=0.02%
+[XRAY  step=   0] embed_rms=148.2 | carrier_rms=256.4 | carrier_mean=-2.1
+[TURNS] 562319 turn starts | turn tokens p10/p50/p90/p99 = 166/836/3025/6890 | prompt tokens p50/p90 = 148/1623 | turns longer than L=256: 82.0% | prompts filling the whole window: 36.22%
+[TURNS] kept 352651 of 562319 train turn starts (62.7%) with >= 16 answer targets in L=256
+[P0] turn_aligned=true | clip_norm=1000000000000000000000000000000 | warmup_steps=150 (v19 rule) | router_ema=false | log_every=100
+[TRAIN step=   1/16000] NLL=8.4151 | BPT=12.140 | Top1=0.03% | H4_alive=120.0/120 | lr=0.00001 | 10500 tok/s
+[P0    step=   1] route_entropy mean=0.9556 min_block_step=0.9467 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=6.6959 max=6.6959 clipped=0/1 steps
+[TRAIN step= 100/16000] NLL=8.0447 | BPT=11.606 | Top1=4.04% | H4_alive=119.6/120 | lr=0.00133 | 28749 tok/s
+[P0    step= 100] route_entropy mean=0.9443 min_block_step=0.9265 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=1.2475 max=1.8198 clipped=0/99 steps
+[TRAIN step= 200/16000] NLL=4.8977 | BPT=7.066 | Top1=19.56% | H4_alive=119.8/120 | lr=0.00200 | 25087 tok/s
+[P0    step= 200] route_entropy mean=0.9539 min_block_step=0.8798 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=1.5685 max=2.3400 clipped=0/100 steps
+[TRAIN step= 300/16000] NLL=4.5273 | BPT=6.532 | Top1=22.30% | H4_alive=119.9/120 | lr=0.00200 | 22210 tok/s
+[P0    step= 300] route_entropy mean=0.9640 min_block_step=0.9450 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=1.6444 max=2.3335 clipped=0/100 steps
+[TRAIN step= 400/16000] NLL=4.6020 | BPT=6.639 | Top1=23.55% | H4_alive=119.9/120 | lr=0.00200 | 21182 tok/s
+[P0    step= 400] route_entropy mean=0.9774 min_block_step=0.9596 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=2.9288 max=7.9530 clipped=0/100 steps
+[DIAG  step=  500] grad_norm=4.7370 (after the per-group 1/active_tokens scale, before AdamW's per-element +-2 clamp; no clip applied) | elements AdamW clamps at +-2: 0 of 295853568 (0.0000%)
+[DIAG  step=  500] top tensor types by share of norm^2: down 71.3% norm=3.999 max|g|=0.119 clamped=0/141557760 || shared_dn 12.1% norm=1.651 max|g|=0.115 clamped=0/2359296 || up 9.9% norm=1.491 max|g|=0.005 clamped=0/141557760
+[DIAG  step=  500] top single tensors: b0.down 20.5% norm=2.144 max|g|=0.112 clamped=0/11796480 || b1.down 9.6% norm=1.466 max|g|=0.119 clamped=0/11796480 || b0.shared_dn 6.6% norm=1.215 max|g|=0.115 clamped=0/196608
+[DIAG  step=  500] carrier grad d_dcarrier (raw, per element; block output, last block first): b11 rms=3.610e-2 max=3.406e-1 >4:0 | b10 rms=3.721e-2 max=3.585e-1 >4:0 | b9 rms=3.836e-2 max=4.044e-1 >4:0 | b8 rms=3.953e-2 max=4.394e-1 >4:0 | b7 rms=4.072e-2 max=4.971e-1 >4:0 | b6 rms=4.184e-2 max=5.719e-1 >4:0 | b5 rms=4.287e-2 max=6.809e-1 >4:0 | b4 rms=4.381e-2 max=9.831e-1 >4:0 | b3 rms=4.487e-2 max=1.390e0 >4:0 | b2 rms=4.692e-2 max=2.058e0 >4:0 | b1 rms=5.130e-2 max=3.175e0 >4:0 | b0 rms=5.963e-2 max=4.000e0 >4:0 | into_embed rms=7.221e-2 max=4.000e0 >4:0
+[DIAG  step=  500] router b1 top_expert=e119 share=3.4% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=52 | max|content|=460 max|score|=448 token content range mean=148 max=503 tokens_range>1024=0.0%
+[DIAG  step=  500] router b0 top_expert=e115 share=2.7% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=48 | max|content|=521 max|score|=509 token content range mean=151 max=576 tokens_range>1024=0.0%
+[DIAG  step=  500] router b2 top_expert=e85 share=2.0% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=64 | max|content|=391 max|score|=387 token content range mean=138 max=440 tokens_range>1024=0.0%
+[DIAG  step=  500] router b7 top_expert=e18 share=2.0% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=52 | max|content|=275 max|score|=263 token content range mean=120 max=322 tokens_range>1024=0.0%
+[DIAG  step=  500] router b6 top_expert=e49 share=2.0% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=56 | max|content|=309 max|score|=293 token content range mean=125 max=358 tokens_range>1024=0.0%
+[DIAG  step=  500] router b10 top_expert=e97 share=2.0% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=48 | max|content|=208 max|score|=204 token content range mean=123 max=271 tokens_range>1024=0.0%
+[DIAG  step=  500] router b3 top_expert=e119 share=2.0% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=44 | max|content|=272 max|score|=284 token content range mean=126 max=322 tokens_range>1024=0.0%
+[DIAG  step=  500] router b11 top_expert=e50 share=1.9% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=52 | max|content|=195 max|score|=179 token content range mean=121 max=263 tokens_range>1024=0.0%
+[DIAG  step=  500] router b5 top_expert=e73 share=1.9% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=52 | max|content|=239 max|score|=239 token content range mean=111 max=281 tokens_range>1024=0.0%
+[DIAG  step=  500] router b9 top_expert=e110 share=1.7% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=60 | max|content|=246 max|score|=238 token content range mean=124 max=306 tokens_range>1024=0.0%
+[DIAG  step=  500] router b4 top_expert=e99 share=1.6% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=44 | max|content|=253 max|score|=255 token content range mean=125 max=295 tokens_range>1024=0.0%
+[DIAG  step=  500] router b8 top_expert=e63 share=1.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=48 | max|content|=244 max|score|=244 token content range mean=118 max=289 tokens_range>1024=0.0%
+[TRAIN step= 500/16000] NLL=4.3573 | BPT=6.286 | Top1=23.74% | H4_alive=120.0/120 | lr=0.00200 | 20686 tok/s
+[P0    step= 500] route_entropy mean=0.9811 min_block_step=0.9595 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=4.2310 max=7.5481 clipped=0/100 steps
+[TRAIN step= 600/16000] NLL=4.0015 | BPT=5.773 | Top1=27.12% | H4_alive=120.0/120 | lr=0.00200 | 20095 tok/s
+[P0    step= 600] route_entropy mean=0.9832 min_block_step=0.9653 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=7.9633 max=23.1274 clipped=0/100 steps
+[TRAIN step= 700/16000] NLL=3.6005 | BPT=5.194 | Top1=31.30% | H4_alive=119.8/120 | lr=0.00199 | 19841 tok/s
+[P0    step= 700] route_entropy mean=0.9825 min_block_step=0.9577 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=21.2681 max=70.2531 clipped=0/100 steps
+[TRAIN step= 800/16000] NLL=3.6989 | BPT=5.336 | Top1=30.81% | H4_alive=119.1/120 | lr=0.00199 | 19297 tok/s
+[P0    step= 800] route_entropy mean=0.9796 min_block_step=0.9516 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=42.5117 max=169.2825 clipped=0/100 steps
+[TRAIN step= 900/16000] NLL=3.6201 | BPT=5.223 | Top1=31.19% | H4_alive=119.3/120 | lr=0.00199 | 18875 tok/s
+[P0    step= 900] route_entropy mean=0.9721 min_block_step=0.9143 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=65.4464 max=150.3729 clipped=0/100 steps
+[DIAG  step= 1000] grad_norm=186.0829 (after the per-group 1/active_tokens scale, before AdamW's per-element +-2 clamp; no clip applied) | elements AdamW clamps at +-2: 324 of 295853568 (0.0001%)
+[DIAG  step= 1000] top tensor types by share of norm^2: down 83.2% norm=169.772 max|g|=7.381 clamped=316/141557760 || shared_dn 7.0% norm=49.114 max|g|=1.376 clamped=0/2359296 || up 6.5% norm=47.379 max|g|=0.549 clamped=0/141557760
+[DIAG  step= 1000] top single tensors: b2.down 39.0% norm=116.185 max|g|=7.381 clamped=131/11796480 || b1.down 38.7% norm=115.736 max|g|=5.384 clamped=185/11796480 || b0.down 5.4% norm=43.250 max|g|=0.932 clamped=0/11796480
+[DIAG  step= 1000] carrier grad d_dcarrier (raw, per element; block output, last block first): b11 rms=3.973e-2 max=5.709e-1 >4:0 | b10 rms=4.168e-2 max=5.250e-1 >4:0 | b9 rms=4.353e-2 max=6.456e-1 >4:0 | b8 rms=4.517e-2 max=8.473e-1 >4:0 | b7 rms=4.676e-2 max=1.146e0 >4:0 | b6 rms=4.874e-2 max=1.878e0 >4:0 | b5 rms=5.287e-2 max=3.702e0 >4:0 | b4 rms=6.528e-2 max=4.000e0 >4:0 | b3 rms=1.028e-1 max=4.000e0 >4:0 | b2 rms=2.193e-1 max=4.000e0 >4:0 | b1 rms=2.629e-1 max=4.000e0 >4:0 | b0 rms=2.993e-1 max=4.000e0 >4:0 | into_embed rms=7.166e-1 max=4.000e0 >4:0
+[DIAG  step= 1000] router b2 top_expert=e64 share=40.6% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=92 | max|content|=1077 max|score|=1089 token content range mean=628 max=1218 tokens_range>1024=0.7%
+[DIAG  step= 1000] router b1 top_expert=e52 share=37.8% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=104 | max|content|=750 max|score|=713 token content range mean=433 max=882 tokens_range>1024=0.0%
+[DIAG  step= 1000] router b7 top_expert=e7 share=5.9% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=132 | max|content|=280 max|score|=270 token content range mean=114 max=353 tokens_range>1024=0.0%
+[DIAG  step= 1000] router b9 top_expert=e97 share=5.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=56 | max|content|=160 max|score|=156 token content range mean=109 max=204 tokens_range>1024=0.0%
+[DIAG  step= 1000] router b0 top_expert=e114 share=5.0% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=148 | max|content|=1053 max|score|=1009 token content range mean=390 max=1132 tokens_range>1024=2.1%
+[DIAG  step= 1000] router b5 top_expert=e46 share=4.9% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=52 | max|content|=217 max|score|=229 token content range mean=108 max=256 tokens_range>1024=0.0%
+[DIAG  step= 1000] router b11 top_expert=e33 share=4.8% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=64 | max|content|=166 max|score|=180 token content range mean=112 max=235 tokens_range>1024=0.0%
+[DIAG  step= 1000] router b3 top_expert=e29 share=4.6% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=72 | max|content|=472 max|score|=472 token content range mean=122 max=561 tokens_range>1024=0.0%
+[DIAG  step= 1000] router b8 top_expert=e61 share=4.1% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=76 | max|content|=194 max|score|=194 token content range mean=108 max=233 tokens_range>1024=0.0%
+[DIAG  step= 1000] router b6 top_expert=e29 share=4.1% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=60 | max|content|=264 max|score|=245 token content range mean=116 max=305 tokens_range>1024=0.0%
+[DIAG  step= 1000] router b4 top_expert=e32 share=3.3% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=48 | max|content|=330 max|score|=312 token content range mean=129 max=376 tokens_range>1024=0.0%
+[DIAG  step= 1000] router b10 top_expert=e27 share=2.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=60 | max|content|=199 max|score|=185 token content range mean=111 max=256 tokens_range>1024=0.0%
+[TRAIN step=1000/16000] NLL=3.9876 | BPT=5.753 | Top1=27.49% | H4_alive=117.8/120 | lr=0.00199 | 18288 tok/s
+[P0    step=1000] route_entropy mean=0.9166 min_block_step=0.6112 (1.0=uniform over 120 experts, 60 samples) | grad_norm mean=116.8627 max=430.3523 clipped=0/100 steps
+[VAL   step=1000/16000] NLL=4.1274 | BPT=5.955 | est_BPB=3.206 (vs Uni=-1.503, Bi=+0.089) | Serve_Top1=24.76% (n=59574)
+[VALT  step=1000/16000] turn-aligned NLL=3.8331 | PPL=46.21 | Serve_Top1=29.45% (n=55013)
+[XRAY  step=1000] embed_rms=145.8 | carrier_rms=251.5 | carrier_mean=-2.5 | b11_max|hmem|=162 (sat=0.00%) | b11_max|w_conv|=0.480 | b11_max|w_sh_out|=0.105 | b11_q/k_sc=63.7/62.9 | b11_v/g_sc=125.1/85.0 | b11_up_sc=140.2 | b11_dn_sc=27.5 | voc_sc=120.7
+[BEST  step=1000/16000] New best val NLL=4.1274 (est_BPB=3.206) | GPU==CPU parity=0x36df07520db8982e | cursor=0
+[STOP  step= 1000/16000] --stop-at-step reached (LR schedule kept for 16000 steps)
+[DONE TRAIN] 16000 steps (98.30M tokens, next_cursor=0) in 293.1s (335382 train tok/s) | train NLL 8.4151 -> 3.9876 | val NLL 8.4449 -> 4.1274
+[FULL-MODEL PARITY] BEST-VAL CHECKPOINT (step=1000/16000, val_NLL=4.1274 vs final=4.1274) GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT | checksum=0x36df07520db8982e | size=76.19 MB (79889600 bytes)
+[RUNG 1 L-009/L-010] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | 
+[RUNG 1 HARD GATE] PASS (emitted-token recall 100% with store=ON vs store=OFF control, 0 leaks at 64..4096!)
+[SAMPLE PROMPT]  Example 2:\nInput: N = 2\nOutput: 
+[SAMPLE GREEDY]  \(1\),\quad \(x\),\quad \frac{1}{2}\left(\frac{1}{2}\right
+[SAMPLE REP-PEN] \(10\), the number of a^{n+y}=2x-1)=a_ium_{(k\left(\frac{3}{2}\n\n
+[RUNG 3 PROMPT 1/4] Example 2:\nInput: N = 2\nOutput: 1\nExplaination: => \n-|-|-|-|}=\frac{20}{14 \(x+y)^2+b_n=a_3\cdots}\n\]\n\n- [\n1024,\). The the
+[RUNG 3 PROMPT 2/4] diately |\n\n---\n\n## Fixes — pick the one that matches your case\n\n# => # 1.20^{3}=\frac{n+1}-\text{Since \(x^2)=a_ium_{n+1}\n\]\n\n- **, \(20)=3
+[RUNG 3 PROMPT 3/4] i: Thuật ngữ nào dùng để chỉ ra => whatives, and a fewervices.\n- **Tran’t: “eformation, and a constitionality.\n- **Since \(x)=1,\qquad b=20
+[RUNG 3 PROMPT 4/4] bean cafe: letter drop.","play butterbean cafe: letter drop game in your web browser for free at super => transionality, and a **note’s likely in the — “whatication is a confrance, and a fewervices.\n- **Titlectionality is the *, not
+[RUNG 3 QA GREEDY 1/3] User: What is the capital of France?\nAssistant: =>  ** ****************************************************************** *************************
+[RUNG 3 QA REP-PEN 1/3] User: What is the capital of France?\nAssistant: =>  **“I’t a “formation, and the 1. The most importantly instruction:**\n\n- ```pythonfrac120.96\linewidth}\n- \(x=a+3)^{2}=10.\n\]\nThen the \(n\frac{x+y^2}=10.\n\]\n\nSo the \(a_n=-frac{2}{1}.\n
+[RUNG 3 QA GREEDY 2/3] User: Write a short Python function to reverse a string.\nAssistant: =>  \[\n\boxed{\n\begin{gathered}\n\text{ is }\n\[\n\frac{1}{2}\left(\frac{1}{2}\right)\). \(x\),\quad \(x\),\quad \(x\),\quad \fra
+[RUNG 3 QA REP-PEN 2/3] User: Write a short Python function to reverse a string.\nAssistant: =>  \[\n\boxed{(10),},\quad b=a^2+b_n= \frac{1}{3}\n\]\n\nSo the number of a^2+b=(x)-\frac{1}{3}\n\]\n\n##   [\nA=(a_2\), the number of the subjects.\n- **Complef(x+y)\), and the number of the same internce \
+[RUNG 3 QA GREEDY 3/3] User: Explain why the sky is blue in two sentences.\nAssistant: =>  \[\n\boxed{\n\begin{gathered}\n\text{ is }\(\frac{1}{2}\left(\frac{1}{2}\right)\). \(\frac{1}{2}\right)\). \frac{1}{2}\right
+[RUNG 3 QA REP-PEN 3/3] User: Explain why the sky is blue in two sentences.\nAssistant: =>  \[\n10^{2}=\frac{3}{4,\quad (x)-1)^2+b=a_n=\frac{3}{4}\n\]\n\nSo the \(x-1)=20.96\linewidth}\n\]\n\n##   [\nA=(1),\qquad b=20.\)\n-3x^{-2}\n\]\n [\n1+(a_{
+GATE 2E COMPLETE | tier=uor-hopf-6m | best_step=1000/16000 (cum=1000) | val_NLL=4.1274 | val_BPT=5.955 | est_BPB=3.206 (Uni=4.710, Bi=3.117) | Serve_Top1=24.76% (Bi=21.01%) | rung1=100% | parity=0x36df07520db8982e | next_cursor=0 | file=/mnt/nvme2tb/claude/uor-native/ablate-out/a1_turn.uor-lut

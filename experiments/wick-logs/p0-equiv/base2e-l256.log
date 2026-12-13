@@ -1,0 +1,36 @@
+[DATA] Loaded UORT v1 stream: 749085238 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 1.33s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E RESUME | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=64 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=24 x Seq=256 (6144 tok/step) | Steps=1 | EvalEvery=1000 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/p0-equiv/base2e-l256.uor-lut
+============================================================================
+[SPLIT] Train=747085238 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.12s, n=1281839) Uniform: NLL=8.318 BPB=6.462 | Unigram: NLL=6.063 BPB=4.710 | Bigram: NLL=4.013 BPB=3.117 Top1=21.01%
+[RESUME] Loaded UORL v8 checkpoint /mnt/nvme2tb/claude/uor-native/gate2e-out/uor-hopf-6m-gate2e.uor-lut (prev_steps=4000, prev_val_BPB=2.164, start_cursor=0)
+[VAL step=   0] NLL=2.9907 (Uniform=8.318) | BPT=4.315 | est_BPB=2.323 | Serve_Top1=39.33%
+[XRAY  step=   0] embed_rms=136.3 | carrier_rms=254.7 | carrier_mean=-2.7
+[P0] turn_aligned=false | clip_norm=0 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=100
+[TRAIN step=   1/1] NLL=3.1325 | BPT=4.519 | Top1=38.38% | H4_alive=119.4/120 | lr=0.00040 | 15490 tok/s
+[P0    step=   1] route_entropy mean=0.9823 min_block_step=0.9789 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=NaN max=0.0000 clipped=0/0 steps
+[VAL   step=   1/1] NLL=3.5646 | BPT=5.143 | est_BPB=2.769 (vs Uni=-1.941, Bi=-0.348) | Serve_Top1=32.62% (n=59574)
+[XRAY  step=   1] embed_rms=136.3 | carrier_rms=254.4 | carrier_mean=-2.7 | b11_max|hmem|=592 (sat=0.00%) | b11_max|w_conv|=1.350 | b11_max|w_sh_out|=1.325 | b11_q/k_sc=48.2/31.1 | b11_v/g_sc=68.2/73.7 | b11_up_sc=83.3 | b11_dn_sc=28.9 | voc_sc=111.5
+[BEST  step=   1/1] New best val NLL=3.5646 (est_BPB=2.769) | GPU==CPU parity=0x078d01a9bea56d78 | cursor=6144
+[DONE TRAIN] 1 steps (0.01M tokens, next_cursor=6144) in 0.9s (6764 train tok/s) | train NLL 3.1325 -> 3.1325 | val NLL 2.9907 -> 3.5646
+[FULL-MODEL PARITY] BEST-VAL CHECKPOINT (step=1/1, val_NLL=3.5646 vs final=3.5646) GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT | checksum=0x078d01a9bea56d78 | size=76.19 MB (79889600 bytes)
+[RUNG 1 L-009/L-010] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | 
+[RUNG 1 HARD GATE] PASS (emitted-token recall 100% with store=ON vs store=OFF control, 0 leaks at 64..4096!)
+[SAMPLE PROMPT]  Example 2:\nInput: N = 2\nOutput: 
+[SAMPLE GREEDY]                                                  
+[SAMPLE REP-PEN]  (10, --ars)\n\n## Common Exceline: **Scriptionality/imagine prompt: ире
+[RUNG 3 PROMPT 1/4] Example 2:\nInput: N = 2\nOutput: 1\nExplaination: =>  **SARLINTHOMPURDACEx_1025  **Scalphai-16487320,\n\]\n\n\[\n(x_{k+1}=1
+[RUNG 3 PROMPT 2/4] diately |\n\n---\n\n## Fixes — pick the one that matches your case\n\n# => # **Services:** (100), 2548.\n- → Tunisian dialectionality is audior, **Services:**\n- 10
+[RUNG 3 PROMPT 3/4] i: Thuật ngữ nào dùng để chỉ ra => width, **Processorousandsuminipalistication:\n- **Service /imagine promption of audiorcurrentwords.\n- **Service:*
+[RUNG 3 PROMPT 4/4] bean cafe: letter drop.","play butterbean cafe: letter drop game in your web browser for free at super => tionalistication,\n    "10.\n- Componentially:**Services, and a 2400.\n- 15% of the Company APINAROMEST
+[RUNG 3 QA GREEDY 1/3] User: What is the capital of France?\nAssistant: =>                                                                                                 
+[RUNG 3 QA REP-PEN 1/3] User: What is the capital of France?\nAssistant: =>  **Shaticality/imagine prompt: ирество **SANDERTOMINGELUPIFComponentials **SHAROMTANDELEPICKYX,\n- **SHORUMATADELENICTVPIFFXY**SORUMABADELENGH
+[RUNG 3 QA GREEDY 2/3] User: Write a short Python function to reverse a string.\nAssistant: =>                                                                                                 
+[RUNG 3 QA REP-PEN 2/3] User: Write a short Python function to reverse a string.\nAssistant: =>  **Shoulder-100% of the 2485,\n\]\n\n\[\n(x_{k+1}=0.   2:40,3568)\n\]\n\n\[\n1+20^{-1}=4.  (250, --3):\n\[\n\boxed{16}=48   2005,372.\n\]\n\n\[\n1649848  =
+[RUNG 3 QA GREEDY 3/3] User: Explain why the sky is blue in two sentences.\nAssistant: =>                                                                                                 
+[RUNG 3 QA REP-PEN 3/3] User: Explain why the sky is blue in two sentences.\nAssistant: =>  **Shoulder-100% of the 2485,\n\]\n\n\[\n\boxed{3160}.  (2048), the maximum is\n\[\n\boxed{150} = 2.48, (2):\n\[\n\boxed{160}+35^2-48 = 20.\n\]\n\n\[\n1679350^2-48+120
+GATE 2E COMPLETE | tier=uor-hopf-6m | best_step=1/1 (cum=4001) | val_NLL=3.5646 | val_BPT=5.143 | est_BPB=2.769 (Uni=4.710, Bi=3.117) | Serve_Top1=32.62% (Bi=21.01%) | rung1=100% | parity=0x078d01a9bea56d78 | next_cursor=6144 | file=/mnt/nvme2tb/claude/uor-native/runs/p0-equiv/base2e-l256.uor-lut

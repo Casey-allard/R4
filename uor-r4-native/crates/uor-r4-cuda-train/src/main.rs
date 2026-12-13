@@ -546,6 +546,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut resume_path: Option<String> = None;
     let mut start_cursor: usize = 0;
     let mut max_tokens: Option<usize> = None;
+    // P0 training-loop options; all off reproduces v19.
+    let mut turn_aligned = false;
+    let mut clip_norm: f32 = 0.0;
+    let mut warmup_frac: f32 = 0.0;
+    let mut router_ema = false;
+    let mut log_every: usize = 0;
+    let mut diag_every: usize = 0;
+    let mut stop_at_step: usize = 0;
 
     let mut i = 1;
     while i < args.len() {
@@ -621,6 +629,34 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 max_tokens = args[i + 1].parse().ok();
                 i += 2;
             }
+            "--turn-aligned" => {
+                turn_aligned = true;
+                i += 1;
+            }
+            "--router-ema" => {
+                router_ema = true;
+                i += 1;
+            }
+            "--clip-norm" if i + 1 < args.len() => {
+                clip_norm = args[i + 1].parse().expect("--clip-norm takes a number");
+                i += 2;
+            }
+            "--warmup-frac" if i + 1 < args.len() => {
+                warmup_frac = args[i + 1].parse().expect("--warmup-frac takes a number");
+                i += 2;
+            }
+            "--log-every" if i + 1 < args.len() => {
+                log_every = args[i + 1].parse().expect("--log-every takes an integer");
+                i += 2;
+            }
+            "--diag-every" if i + 1 < args.len() => {
+                diag_every = args[i + 1].parse().expect("--diag-every takes an integer");
+                i += 2;
+            }
+            "--stop-at-step" if i + 1 < args.len() => {
+                stop_at_step = args[i + 1].parse().expect("--stop-at-step takes an integer");
+                i += 2;
+            }
             _ => i += 1,
         }
     }
@@ -686,6 +722,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             seq_len: if smoke_test && seq_len > 64 { 64 } else { seq_len },
             lr,
             eval_every: eff_eval_every,
+            turn_aligned,
+            clip_norm,
+            warmup_frac,
+            router_ema,
+            log_every,
+            diag_every,
+            stop_at_step,
         };
         gate1::run_gate1(gcfg)
     } else {

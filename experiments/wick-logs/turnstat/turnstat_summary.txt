@@ -1,0 +1,13 @@
+corpus tokens=749085238 mask1 fraction=0.6543 => sliding row mean active ~167.5 of 256
+sliding rows n=2926114 active mean=167.5 p10=0 p50=256 p90=256 (x24 rows => batch ~4020)
+turn-aligned kept n=353522 active mean=141.1 p10=37 p50=144 p90=234 (x24 rows => batch ~3386)
+first 1 tokens: distinct=1 top=[55] share=100.00%
+first 2 tokens: distinct=1 top=[55, 2728] share=100.00%
+first 3 tokens: distinct=1 top=[55, 2728, 28] share=100.00%
+first 4 tokens: distinct=1349 top=[55, 2728, 28, 1049] share=16.77%
+first 5 tokens: distinct=18577 top=[55, 2728, 28, 1049, 309] share=16.13%
+first 6 tokens: distinct=48829 top=[55, 2728, 28, 1049, 309, 798] share=16.13%
+
+real	0m1.606s
+user	0m0.761s
+sys	0m0.838s

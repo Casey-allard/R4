@@ -1,0 +1,431 @@
+========================================================================
+UOR-R4 NATIVE GATE 2D (v18, UORL v7) — Clean Direct-Answer + Bounded Shift-Only Delta-Rule
+Backbone:     uor-hopf-1.5m (8B d=512 nh=8 assoc_slots=8x8=64/blk s=128 e=128 ro=192)
+Host:         wick | x86_64 | 2026-12-12T20:41:55Z
+Raw corpus:   /mnt/plexpool/uor-r4-corpus/m2-donor-corpus-2026-11-16 (STRICTLY READ-ONLY)
+Clean dir:    /mnt/nvme2tb/claude/uor-native/data/clean_direct
+Tokens:       /mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16
+Mask:         /mnt/nvme2tb/claude/uor-native/data/clean_direct/train.mask.u8
+Tokenizer:    /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+Steps/Seq:    16000 steps x (batch=32 x seq=512) | LR=0.0025 | eval_every=1000
+Resume:       <fresh> | start_cursor=0 | max_tokens=full
+Out dir:      ./gate2d-out
+========================================================================
+
+[1/6] Building pure-Rust + CUDA SM_89 release binaries & running 17/17 core unit tests...
+    Finished `release` profile [optimized] target(s) in 0.00s
+    Finished `release` profile [optimized] target(s) in 0.00s
+     Running unittests src/lib.rs (target/release/deps/uor_r4_core-106d8fada3383284)
+
+running 17 tests
+test model::tests::branchless_bitplane_encoders_match_scalar_reference_bit_exact ... ok
+test model::tests::centered_rms_norm_eliminates_dc_offset_and_normalizes_scale ... ok
+test model::tests::clean_qa_extractor_strips_think_and_drops_planning_preambles ... ok
+test model::tests::clean_qa_extractor_parses_d87_messages_and_turns_single_and_two_turn ... ok
+test model::tests::parses_64_byte_uort_v1_header_and_payload ... ok
+test model::tests::ternary_bitplane_init_is_zero_mean_and_disjoint ... ok
+test model::tests::parses_raw_and_64_byte_uorm_masks ... ok
+test model::tests::single_pass_centered_rms_norm_matches_two_pass_bit_exact ... ok
+test model::tests::hoisted_vocab_argmax_matches_scalar_reference_bit_exact ... ok
+test model::tests::uorl_v4_zero_block_bigram_roundtrip ... ok
+test model::tests::unrolled_1_5m_wpr3_argmax_matches_scalar_reference_bit_exact ... ok
+test model::tests::pre_norm_residual_identity_preserved_across_6_blocks_at_step_0 ... ok
+test model::tests::uorl_v7_content_addressed_associative_memory_recalls_key_value_across_64_tokens ... ok
+test model::tests::tier_6m_wpr4_argmax_wpr6_shared_down_and_bpe_encode_roundtrip ... ok
+test model::tests::pre_norm_residual_identity_preserved_over_256_tokens_at_step_0 ... ok
+test model::tests::uorl_v7_bounded_shift_delta_rule_never_hits_16384_even_on_extreme_outlier_channels ... ok
+test model::tests::hyperspherical_residual_locks_carrier_rms_near_256_under_adversarial_weights ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+
+   Doc-tests uor_r4_core
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+
+[2/6] INSPECTING & PACKING CLEAN DIRECT-ANSWER CORPUS (Pure Rust, Read-Only Source -> SSD)
+=== UOR-R4 Raw Donor Corpus Inspection (Pure Rust, Read-Only, Plain + .zst) ===
+Root=/mnt/plexpool/uor-r4-corpus/m2-donor-corpus-2026-11-16 | Shards=264 | TotalSize=1155.43 MB
+  [SHARD 1] /mnt/plexpool/uor-r4-corpus/m2-donor-corpus-2026-11-16/api-a/rate.jsonl.zst (0.00 MB)
+  [SHARD 2] /mnt/plexpool/uor-r4-corpus/m2-donor-corpus-2026-11-16/api-a/shard-00000.jsonl.zst (3.80 MB)
+  [SHARD 3] /mnt/plexpool/uor-r4-corpus/m2-donor-corpus-2026-11-16/api-a/shard-00001.jsonl.zst (4.69 MB)
+  [SHARD 4] /mnt/plexpool/uor-r4-corpus/m2-donor-corpus-2026-11-16/api-a/shard-00002.jsonl.zst (4.13 MB)
+  [SHARD 5] /mnt/plexpool/uor-r4-corpus/m2-donor-corpus-2026-11-16/api-a/shard-00003.jsonl.zst (2.66 MB)
+  [TOP JSON KEYS] id=1900 kind=1900 messages=1900 source=1900 turns=1900 utc=100 
+  [SAMPLE STATS (n=2000)] kept_convs=1897 (94.8%, turns=2035, multi_turn=138, stripped_think=0) | dropped_preamble=3 | dropped_short=0 | unparsed=100
+  [CLEAN SAMPLE #1 (shard-00012.jsonl.zst, turns=1, stripped_think=false)]
+    [Turn 1] User: System: I will provide you with a textual user review of an Android app, aiming to categorize the reviews into specific intention classes:\nbug report: report a ...
+             Assistant: other
+  [CLEAN SAMPLE #2 (shard-00012.jsonl.zst, turns=1, stripped_think=false)]
+    [Turn 1] User: Goal:\nYou are a world-class expert in culinary recipe classification. Your task is to categorize a recipe accurately based on its title, description, ingredient...
+             Assistant: { "data": "breakfast" }
+  [CLEAN SAMPLE #3 (shard-00012.jsonl.zst, turns=1, stripped_think=false)]
+    [Turn 1] User: First Words School Adventure: Animals • Early Reading - Spelling, Letters and Alphabet Learning Games for Kids, Toddlers, Preschool and Kindergarten by Abby Mon...
+             Assistant: It looks like you’ve shared the title of an educational kids’ app. Here’s a quick summary:\n\n**App:** *First Words School Adventure: Animals — Early Reading, Spelling, Letters & Alphabet Learning Games...
+  [REJECT SAMPLE #1 (Unparsed)] {"dropped":0,"errors":254,"generated_tokens":1691736,"in_flight":256,"kept_tokens":1691736,"records":1217,"segment_elapsed_ms":60115,"utc":"2026-11-16T10:02:03Z","window_generated_tokens":1691736,"window_kept_tokens":169...
+  [REJECT SAMPLE #2 (Unparsed)] {"dropped":19,"errors":249,"generated_tokens":3942465,"in_flight":256,"kept_tokens":3663181,"records":2257,"segment_elapsed_ms":120310,"utc":"2026-11-16T10:03:03Z","window_generated_tokens":2250729,"window_kept_tokens":1...
+  [REJECT SAMPLE #3 (Unparsed)] {"dropped":53,"errors":247,"generated_tokens":6527523,"in_flight":256,"kept_tokens":5691183,"records":3321,"segment_elapsed_ms":180489,"utc":"2026-11-16T10:04:03Z","window_generated_tokens":2585058,"window_kept_tokens":2...
+=== UOR-R4 Clean Direct-Answer Corpus Packer (Pure Rust, Read-Only Source, Plain + .zst) ===
+Source=/mnt/plexpool/uor-r4-corpus/m2-donor-corpus-2026-11-16 (264 shards) | Tokenizer=/mnt/nvme2tb/claude/uor-native/data/tokenizer.json | OutDir=/mnt/nvme2tb/claude/uor-native/data/clean_direct | MaxRecords=ALL
+  [SCAN 25/264] lines=48859 | kept_convs=48725 (turns=51990, multi_turn=3265, stripped_think=1) | dropped_preamble=21 | dropped_short=0 | unparsed=113 | 1.9s
+  [SCAN 50/264] lines=100059 | kept_convs=99901 (turns=106576, multi_turn=6675, stripped_think=2) | dropped_preamble=45 | dropped_short=0 | unparsed=113 | 3.6s
+  [SCAN 75/264] lines=150029 | kept_convs=149846 (turns=159818, multi_turn=9972, stripped_think=5) | dropped_preamble=70 | dropped_short=0 | unparsed=113 | 5.3s
+  [SCAN 100/264] lines=201229 | kept_convs=201023 (turns=214380, multi_turn=13357, stripped_think=6) | dropped_preamble=93 | dropped_short=0 | unparsed=113 | 7.0s
+  [SCAN 125/264] lines=252429 | kept_convs=252210 (turns=269078, multi_turn=16868, stripped_think=6) | dropped_preamble=106 | dropped_short=0 | unparsed=113 | 8.8s
+  [SCAN 150/264] lines=303629 | kept_convs=303387 (turns=323688, multi_turn=20301, stripped_think=8) | dropped_preamble=129 | dropped_short=0 | unparsed=113 | 10.7s
+  [SCAN 175/264] lines=354829 | kept_convs=354567 (turns=378284, multi_turn=23717, stripped_think=8) | dropped_preamble=149 | dropped_short=0 | unparsed=113 | 12.4s
+  [SCAN 200/264] lines=406029 | kept_convs=405747 (turns=432890, multi_turn=27143, stripped_think=8) | dropped_preamble=169 | dropped_short=0 | unparsed=113 | 14.2s
+  [SCAN 225/264] lines=457229 | kept_convs=456926 (turns=487576, multi_turn=30650, stripped_think=8) | dropped_preamble=190 | dropped_short=0 | unparsed=113 | 15.9s
+  [SCAN 250/264] lines=502161 | kept_convs=501589 (turns=535234, multi_turn=33645, stripped_think=9) | dropped_preamble=210 | dropped_short=0 | unparsed=362 | 17.7s
+  [SCAN 264/264] lines=528977 | kept_convs=528391 (turns=563781, multi_turn=35390, stripped_think=9) | dropped_preamble=224 | dropped_short=0 | unparsed=362 | 18.8s
+  [ENCODE] Encoding 528391 conversations (563781 turns) across 32 CPU threads...
+  [ENCODE DONE] total_tokens=749.09M in 7.4s (101.76M tok/s)
+PACK CLEAN CORPUS COMPLETE | shards=264 | lines=528977 | kept_convs=528391 (turns=563781, multi_turn=35390, stripped_think=9) | dropped_preamble=224 | dropped_short=0 | unparsed=362 | total_tokens=749085238 (749.09M) | mask1=65.43% | avg_toks/conv=1417.7 | elapsed=26.8s
+  Tokens: /mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16
+  Mask:   /mnt/nvme2tb/claude/uor-native/data/clean_direct/train.mask.u8
+
+[3/6] VERIFYING CLEAN CORPUS FORMAT (--peek-corpus, Must Show User:/Assistant: & 0 <think>)
+=== UOR-R4 Corpus Peek (Pure Rust, First 262144 tokens) ===
+Tokens=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 | Mask=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.mask.u8 | vocab=4096 | mask=1 ratio=68.24% (178883/262144) | prompt->resp transitions=178
+  [TAG COUNTS in 262144 tok] <think>=0 | </think>=0 | User:=206 | Assistant:=205 | <|=0 | ###=163
+  [SAMPLE #1 @ tok 39]
+    [PROMPT mask=0] User: On a scale from 1 to 10, how sure are you that computational irreducibility is true?\nAssistant:
+    [RESP   mask=1]  If forced to give one number for the **qualified, broad claim**—“there are many natural/computational processes whose outcomes cannot be predicted much faster than by simulating them”—I’d say **7/10**.\n\nBreakdown:\n\n- **Ex
+  [SAMPLE #2 @ tok 89748]
+    [PROMPT mask=0] {2}{5} \pi \), evaluate \( 1 + x^4 + x^8 + x^{12} + x^{16} \).\nAssistant:
+    [RESP   mask=1]  \[\n\boxed{0}\n\]\n\nSince \(x^5=1\), the exponents reduce modulo \(5\):\n\[\n1+x^4+x^8+x^{12}+x^{16}\n=1+x^4+x^3+x^2+x\n=\fra
+  [SAMPLE #3 @ tok 184034]
+    [PROMPT mask=0]  answer.\n\nUser: Given a complex number $z$ satisfying $(z-2)i=1+i$ (where $i$ is the imaginary unit), find $|z|$.\nAssistant:
+    [RESP   mask=1]  \[\n(z-2)i=1+i\n\]\n\nDivide both sides by \(i\):\n\n\[\nz-2=\frac{1+i}{i}=(1+i)(-i)=1-i\n\]\n\nSo,\n\n\[\nz=3-i\n\]\n\nThus,\n\n\
+
+[4/6] FAST SMOKE-TEST (20 steps + full-model GPU==CPU parity + L-009/L-010 Rung 1) — 256k AND 1.5m (UORL v7)
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2D (v18) Native Trainer (Pure Rust + CUDA SM_89, UORL v7 Bounded Shift-Only Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-256k | blocks=6 d=256 qk_dim=64 ro_dim=128 shared=64 expert=64 experts=120 vocab=4096
+Batch=4 x Seq=64 (256 tok/step) | Steps=20 | EvalEvery=10 | Peak AdamW LR=0.0080 | Out=./gate2d-out/smoke-256k.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[VAL step=   0] NLL=8.3990 (Uniform=8.318) | BPT=12.117 | est_BPB=4.847 | Serve_Top1=0.00%
+[TRAIN step=   1/20] NLL=8.3828 | BPT=12.094 | Top1=0.00% | H4_alive=106.0/120 | lr=0.00160 | 32080 tok/s
+[TRAIN step=   5/20] NLL=8.2160 | BPT=11.853 | Top1=0.48% | lr=0.00800 | 33783 tok/s
+[TRAIN step=  10/20] NLL=7.9606 | BPT=11.485 | Top1=7.69% | lr=0.00606 | 33688 tok/s
+[VAL   step=  10/20] NLL=7.9281 | BPT=11.438 | est_BPB=4.575 (vs Uni=+1.834, Bi=+4.335) | Serve_Top1=7.45% (n=416)
+[TRAIN step=  15/20] NLL=7.6939 | BPT=11.100 | Top1=22.12% | lr=0.00218 | 29223 tok/s
+[TRAIN step=  20/20] NLL=7.5375 | BPT=10.874 | Top1=29.33% | H4_alive=99.2/120 | lr=0.00024 | 33348 tok/s
+[VAL   step=  20/20] NLL=7.6375 | BPT=11.019 | est_BPB=4.407 (vs Uni=+1.667, Bi=+4.167) | Serve_Top1=18.75% (n=416)
+[DONE TRAIN] 20 steps (0.01M tokens, next_cursor=5120) in 0.2s (31215 train tok/s) | train NLL 8.3828 -> 7.5375 | val NLL 8.3990 -> 7.6375
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v7 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 256 dims) | checksum=0xea74f94025f787ab | size=8.38 MB (8783328 bytes)
+[RUNG 1 L-009/L-010] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | 
+[RUNG 1 HARD GATE] PASS (emitted-token recall 100% with store=ON vs store=OFF control, 0 leaks at 64..4096!)
+[SAMPLE GREEDY IDS]  [108, 141, 174, 144, 255, 176, 168, 113, 160, 224, 174, 144, 255, 176, 168, 81, 108, 141, 174, 144, 367, 624, 189, 200]
+[SAMPLE REP-PEN IDS] [108, 141, 174, 179, 252, 176, 168, 81, 128, 255, 3257, 192, 367, 624, 189, 200, 44, 2161, 2438, 109, 120, 95, 25, 492]
+GATE 2D SMOKE-TEST PASS | tier=uor-hopf-256k | val_NLL 8.3990 -> 7.6375 | rung1=100% | full_model_parity=BIT-EXACT | file=./gate2d-out/smoke-256k.uor-lut
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2D (v18) Native Trainer (Pure Rust + CUDA SM_89, UORL v7 Bounded Shift-Only Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-1.5m | blocks=8 d=512 qk_dim=64 ro_dim=192 shared=128 expert=128 experts=120 vocab=4096
+Batch=4 x Seq=64 (256 tok/step) | Steps=20 | EvalEvery=10 | Peak AdamW LR=0.0080 | Out=./gate2d-out/smoke-1.5m.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[VAL step=   0] NLL=8.3598 (Uniform=8.318) | BPT=12.061 | est_BPB=4.824 | Serve_Top1=0.00%
+[TRAIN step=   1/20] NLL=8.3538 | BPT=12.052 | Top1=0.00% | H4_alive=109.2/120 | lr=0.00160 | 14002 tok/s
+[TRAIN step=   5/20] NLL=8.1344 | BPT=11.735 | Top1=0.00% | lr=0.00800 | 15588 tok/s
+[TRAIN step=  10/20] NLL=7.7695 | BPT=11.209 | Top1=12.02% | lr=0.00606 | 15993 tok/s
+[VAL   step=  10/20] NLL=7.7214 | BPT=11.140 | est_BPB=4.456 (vs Uni=+1.715, Bi=+4.216) | Serve_Top1=12.74% (n=416)
+[TRAIN step=  15/20] NLL=7.4029 | BPT=10.680 | Top1=38.94% | lr=0.00218 | 14661 tok/s
+[TRAIN step=  20/20] NLL=7.1819 | BPT=10.361 | Top1=48.08% | H4_alive=113.2/120 | lr=0.00024 | 16010 tok/s
+[VAL   step=  20/20] NLL=7.3133 | BPT=10.551 | est_BPB=4.220 (vs Uni=+1.480, Bi=+3.980) | Serve_Top1=41.11% (n=416)
+[DONE TRAIN] 20 steps (0.01M tokens, next_cursor=5120) in 0.3s (15077 train tok/s) | train NLL 8.3538 -> 7.1819 | val NLL 8.3598 -> 7.3133
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v7 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 512 dims) | checksum=0x5b960d4740ab8a90 | size=35.91 MB (37650752 bytes)
+[RUNG 1 L-009/L-010] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | 
+[RUNG 1 HARD GATE] PASS (emitted-token recall 100% with store=ON vs store=OFF control, 0 leaks at 64..4096!)
+[SAMPLE GREEDY IDS]  [49, 184, 126, 1822, 108, 141, 174, 2885, 3480, 126, 144, 236, 109, 120, 124, 55, 61, 99, 81, 128, 192, 1540, 49, 173]
+[SAMPLE REP-PEN IDS] [49, 184, 126, 1822, 108, 141, 174, 2885, 3480, 316, 129, 232, 65, 112, 176, 113, 160, 224, 351, 608, 173, 155, 168, 2568]
+GATE 2D SMOKE-TEST PASS | tier=uor-hopf-1.5m | val_NLL 8.3598 -> 7.3133 | rung1=100% | full_model_parity=BIT-EXACT | file=./gate2d-out/smoke-1.5m.uor-lut
+[OK] Both 256k and 1.5m UORL v7 smoke-tests passed with 0 NaNs, BIT-EXACT GPU==CPU parity, and L-009/L-010 Rung 1!
+
+[5/6] GATE 2D TRAINING — uor-hopf-1.5m UORL v7 Clean Direct-Answer (16000 steps, eval_every=1000, batch=32, seq=512)
+[DATA] Loaded UORT v1 stream: 749085238 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 1.10s
+============================================================================
+UOR-R4 Gate 2D (v18) Native Trainer (Pure Rust + CUDA SM_89, UORL v7 Bounded Shift-Only Delta-Rule)
+Mode=GATE 2D FULL | Tier=uor-hopf-1.5m | blocks=8 d=512 qk_dim=64 ro_dim=192 shared=128 expert=128 experts=120 vocab=4096
+Batch=32 x Seq=512 (16384 tok/step) | Steps=16000 | EvalEvery=1000 | Peak AdamW LR=0.0025 | Out=./gate2d-out/uor-hopf-1.5m-gate2d.uor-lut
+============================================================================
+[SPLIT] Train=747085238 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.08s, n=1281839) Uniform: NLL=8.318 BPB=6.462 | Unigram: NLL=6.063 BPB=4.710 | Bigram: NLL=4.013 BPB=3.117 Top1=21.01%
+[VAL step=   0] NLL=8.4578 (Uniform=8.318) | BPT=12.202 | est_BPB=6.570 | Serve_Top1=0.02%
+[XRAY  step=   0] embed_rms=148.1 | carrier_rms=256.4 | carrier_mean=-2.2
+[TRAIN step=   1/16000] NLL=8.4688 | BPT=12.218 | Top1=0.01% | H4_alive=120.0/120 | lr=0.00002 | 52966 tok/s
+[TRAIN step= 100/16000] NLL=7.8618 | BPT=11.342 | Top1=5.05% | H4_alive=120.0/120 | lr=0.00167 | 71224 tok/s
+[TRAIN step= 200/16000] NLL=5.0235 | BPT=7.247 | Top1=18.98% | H4_alive=120.0/120 | lr=0.00250 | 58782 tok/s
+[TRAIN step= 300/16000] NLL=4.1989 | BPT=6.058 | Top1=22.37% | H4_alive=120.0/120 | lr=0.00250 | 55674 tok/s
+[TRAIN step= 400/16000] NLL=4.1822 | BPT=6.034 | Top1=25.77% | H4_alive=120.0/120 | lr=0.00250 | 55080 tok/s
+[TRAIN step= 500/16000] NLL=4.1677 | BPT=6.013 | Top1=24.44% | H4_alive=120.0/120 | lr=0.00250 | 54928 tok/s
+[TRAIN step= 600/16000] NLL=3.7233 | BPT=5.372 | Top1=27.59% | H4_alive=120.0/120 | lr=0.00250 | 55359 tok/s
+[TRAIN step= 700/16000] NLL=3.7913 | BPT=5.470 | Top1=28.22% | H4_alive=120.0/120 | lr=0.00249 | 55426 tok/s
+[TRAIN step= 800/16000] NLL=3.7141 | BPT=5.358 | Top1=31.77% | H4_alive=120.0/120 | lr=0.00249 | 55368 tok/s
+[TRAIN step= 900/16000] NLL=3.5327 | BPT=5.097 | Top1=32.50% | H4_alive=120.0/120 | lr=0.00249 | 55189 tok/s
+[TRAIN step=1000/16000] NLL=3.3848 | BPT=4.883 | Top1=34.33% | H4_alive=120.0/120 | lr=0.00248 | 55206 tok/s
+[VAL   step=1000/16000] NLL=3.4589 | BPT=4.990 | est_BPB=2.687 (vs Uni=-2.023, Bi=-0.430) | Serve_Top1=33.53% (n=87022)
+[XRAY  step=1000] embed_rms=144.1 | carrier_rms=256.6 | carrier_mean=-2.6 | b7_max|hmem|=5551 (sat=0.00%) | b7_max|w_conv|=0.209 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=145.6/107.1 | b7_up_sc=151.7 | b7_dn_sc=48.5 | voc_sc=155.0
+[BEST  step=1000/16000] New best val NLL=3.4589 (est_BPB=2.687) | GPU==CPU parity=0x7cd0e0721a32c6eb | cursor=16384000
+[TRAIN step=1100/16000] NLL=3.9125 | BPT=5.645 | Top1=27.34% | H4_alive=120.0/120 | lr=0.00248 | 54806 tok/s
+[TRAIN step=1200/16000] NLL=3.8796 | BPT=5.597 | Top1=28.01% | H4_alive=120.0/120 | lr=0.00247 | 55481 tok/s
+[TRAIN step=1300/16000] NLL=3.3268 | BPT=4.800 | Top1=35.31% | H4_alive=120.0/120 | lr=0.00247 | 55317 tok/s
+[TRAIN step=1400/16000] NLL=3.7158 | BPT=5.361 | Top1=30.35% | H4_alive=120.0/120 | lr=0.00246 | 55319 tok/s
+[TRAIN step=1500/16000] NLL=3.2857 | BPT=4.740 | Top1=32.91% | H4_alive=120.0/120 | lr=0.00246 | 55580 tok/s
+[TRAIN step=1600/16000] NLL=3.0977 | BPT=4.469 | Top1=36.00% | H4_alive=120.0/120 | lr=0.00245 | 55731 tok/s
+[TRAIN step=1700/16000] NLL=3.3156 | BPT=4.783 | Top1=31.71% | H4_alive=120.0/120 | lr=0.00244 | 56149 tok/s
+[TRAIN step=1800/16000] NLL=3.3017 | BPT=4.763 | Top1=35.91% | H4_alive=120.0/120 | lr=0.00244 | 55880 tok/s
+[TRAIN step=1900/16000] NLL=3.4636 | BPT=4.997 | Top1=33.26% | H4_alive=120.0/120 | lr=0.00243 | 56514 tok/s
+[TRAIN step=2000/16000] NLL=3.4124 | BPT=4.923 | Top1=34.65% | H4_alive=120.0/120 | lr=0.00242 | 57100 tok/s
+[VAL   step=2000/16000] NLL=3.1642 | BPT=4.565 | est_BPB=2.458 (vs Uni=-2.252, Bi=-0.659) | Serve_Top1=36.92% (n=87022)
+[XRAY  step=2000] embed_rms=139.9 | carrier_rms=255.8 | carrier_mean=-2.5 | b7_max|hmem|=6142 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=184.2/132.8 | b7_up_sc=161.5 | b7_dn_sc=86.4 | voc_sc=180.0
+[BEST  step=2000/16000] New best val NLL=3.1642 (est_BPB=2.458) | GPU==CPU parity=0x7d76c28a266b2240 | cursor=32768000
+[TRAIN step=2100/16000] NLL=3.2471 | BPT=4.685 | Top1=36.49% | H4_alive=120.0/120 | lr=0.00241 | 56097 tok/s
+[TRAIN step=2200/16000] NLL=3.3648 | BPT=4.854 | Top1=33.05% | H4_alive=120.0/120 | lr=0.00240 | 56966 tok/s
+[TRAIN step=2300/16000] NLL=3.1015 | BPT=4.474 | Top1=36.01% | H4_alive=120.0/120 | lr=0.00239 | 57115 tok/s
+[TRAIN step=2400/16000] NLL=3.2025 | BPT=4.620 | Top1=36.45% | H4_alive=120.0/120 | lr=0.00238 | 57564 tok/s
+[TRAIN step=2500/16000] NLL=3.1335 | BPT=4.521 | Top1=36.71% | H4_alive=120.0/120 | lr=0.00237 | 57267 tok/s
+[TRAIN step=2600/16000] NLL=3.1294 | BPT=4.515 | Top1=37.04% | H4_alive=120.0/120 | lr=0.00236 | 56963 tok/s
+[TRAIN step=2700/16000] NLL=3.1575 | BPT=4.555 | Top1=37.04% | H4_alive=120.0/120 | lr=0.00235 | 57214 tok/s
+[TRAIN step=2800/16000] NLL=3.2835 | BPT=4.737 | Top1=33.55% | H4_alive=120.0/120 | lr=0.00234 | 57244 tok/s
+[TRAIN step=2900/16000] NLL=3.1164 | BPT=4.496 | Top1=36.93% | H4_alive=120.0/120 | lr=0.00232 | 57733 tok/s
+[TRAIN step=3000/16000] NLL=3.0638 | BPT=4.420 | Top1=35.62% | H4_alive=120.0/120 | lr=0.00231 | 56916 tok/s
+[VAL   step=3000/16000] NLL=3.0434 | BPT=4.391 | est_BPB=2.364 (vs Uni=-2.345, Bi=-0.753) | Serve_Top1=38.44% (n=87022)
+[XRAY  step=3000] embed_rms=136.3 | carrier_rms=255.0 | carrier_mean=-2.5 | b7_max|hmem|=5681 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=203.8/146.6 | b7_up_sc=164.1 | b7_dn_sc=108.2 | voc_sc=191.3
+[BEST  step=3000/16000] New best val NLL=3.0434 (est_BPB=2.364) | GPU==CPU parity=0xfa57ffd6bd36dd4b | cursor=49152000
+[TRAIN step=3100/16000] NLL=3.1273 | BPT=4.512 | Top1=37.12% | H4_alive=120.0/120 | lr=0.00230 | 56623 tok/s
+[TRAIN step=3200/16000] NLL=3.1068 | BPT=4.482 | Top1=38.06% | H4_alive=120.0/120 | lr=0.00229 | 57375 tok/s
+[TRAIN step=3300/16000] NLL=3.3012 | BPT=4.763 | Top1=35.34% | H4_alive=120.0/120 | lr=0.00227 | 57900 tok/s
+[TRAIN step=3400/16000] NLL=2.8998 | BPT=4.184 | Top1=41.51% | H4_alive=120.0/120 | lr=0.00226 | 57843 tok/s
+[TRAIN step=3500/16000] NLL=3.0659 | BPT=4.423 | Top1=38.62% | H4_alive=120.0/120 | lr=0.00224 | 58154 tok/s
+[TRAIN step=3600/16000] NLL=2.9323 | BPT=4.230 | Top1=38.72% | H4_alive=120.0/120 | lr=0.00223 | 57914 tok/s
+[TRAIN step=3700/16000] NLL=3.0661 | BPT=4.423 | Top1=39.01% | H4_alive=120.0/120 | lr=0.00221 | 58104 tok/s
+[TRAIN step=3800/16000] NLL=3.0521 | BPT=4.403 | Top1=37.86% | H4_alive=120.0/120 | lr=0.00220 | 57801 tok/s
+[TRAIN step=3900/16000] NLL=2.8390 | BPT=4.096 | Top1=39.07% | H4_alive=120.0/120 | lr=0.00218 | 57648 tok/s
+[TRAIN step=4000/16000] NLL=2.8754 | BPT=4.148 | Top1=40.23% | H4_alive=120.0/120 | lr=0.00216 | 58300 tok/s
+[VAL   step=4000/16000] NLL=2.9767 | BPT=4.294 | est_BPB=2.312 (vs Uni=-2.397, Bi=-0.805) | Serve_Top1=39.29% (n=87022)
+[XRAY  step=4000] embed_rms=133.1 | carrier_rms=254.4 | carrier_mean=-2.5 | b7_max|hmem|=6213 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=216.3/154.3 | b7_up_sc=164.5 | b7_dn_sc=122.4 | voc_sc=197.6
+[BEST  step=4000/16000] New best val NLL=2.9767 (est_BPB=2.312) | GPU==CPU parity=0x64310c2aca023ba6 | cursor=65536000
+[TRAIN step=4100/16000] NLL=3.0874 | BPT=4.454 | Top1=37.21% | H4_alive=120.0/120 | lr=0.00215 | 57833 tok/s
+[TRAIN step=4200/16000] NLL=2.8139 | BPT=4.060 | Top1=42.07% | H4_alive=120.0/120 | lr=0.00213 | 58646 tok/s
+[TRAIN step=4300/16000] NLL=3.0529 | BPT=4.404 | Top1=39.97% | H4_alive=120.0/120 | lr=0.00211 | 57546 tok/s
+[TRAIN step=4400/16000] NLL=2.9958 | BPT=4.322 | Top1=40.48% | H4_alive=120.0/120 | lr=0.00209 | 58343 tok/s
+[TRAIN step=4500/16000] NLL=3.3387 | BPT=4.817 | Top1=35.10% | H4_alive=120.0/120 | lr=0.00208 | 58675 tok/s
+[TRAIN step=4600/16000] NLL=3.2989 | BPT=4.759 | Top1=33.80% | H4_alive=120.0/120 | lr=0.00206 | 58606 tok/s
+[TRAIN step=4700/16000] NLL=2.8313 | BPT=4.085 | Top1=38.87% | H4_alive=120.0/120 | lr=0.00204 | 58957 tok/s
+[TRAIN step=4800/16000] NLL=3.0252 | BPT=4.364 | Top1=39.22% | H4_alive=120.0/120 | lr=0.00202 | 59316 tok/s
+[TRAIN step=4900/16000] NLL=2.8959 | BPT=4.178 | Top1=41.94% | H4_alive=120.0/120 | lr=0.00200 | 59027 tok/s
+[TRAIN step=5000/16000] NLL=2.5608 | BPT=3.694 | Top1=43.38% | H4_alive=120.0/120 | lr=0.00198 | 59501 tok/s
+[VAL   step=5000/16000] NLL=2.9382 | BPT=4.239 | est_BPB=2.283 (vs Uni=-2.427, Bi=-0.835) | Serve_Top1=39.82% (n=87022)
+[XRAY  step=5000] embed_rms=130.3 | carrier_rms=253.7 | carrier_mean=-2.5 | b7_max|hmem|=6191 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=225.8/159.3 | b7_up_sc=164.3 | b7_dn_sc=132.9 | voc_sc=200.8
+[BEST  step=5000/16000] New best val NLL=2.9382 (est_BPB=2.283) | GPU==CPU parity=0x666eb09a98577672 | cursor=81920000
+[TRAIN step=5100/16000] NLL=3.2300 | BPT=4.660 | Top1=37.55% | H4_alive=120.0/120 | lr=0.00196 | 58498 tok/s
+[TRAIN step=5200/16000] NLL=3.3021 | BPT=4.764 | Top1=35.10% | H4_alive=120.0/120 | lr=0.00194 | 59076 tok/s
+[TRAIN step=5300/16000] NLL=2.9430 | BPT=4.246 | Top1=39.25% | H4_alive=120.0/120 | lr=0.00192 | 59296 tok/s
+[TRAIN step=5400/16000] NLL=2.8830 | BPT=4.159 | Top1=39.87% | H4_alive=120.0/120 | lr=0.00190 | 59227 tok/s
+[TRAIN step=5500/16000] NLL=3.0508 | BPT=4.401 | Top1=39.64% | H4_alive=120.0/120 | lr=0.00188 | 59516 tok/s
+[TRAIN step=5600/16000] NLL=3.2237 | BPT=4.651 | Top1=36.07% | H4_alive=120.0/120 | lr=0.00186 | 59204 tok/s
+[TRAIN step=5700/16000] NLL=3.1886 | BPT=4.600 | Top1=36.75% | H4_alive=120.0/120 | lr=0.00184 | 59385 tok/s
+[TRAIN step=5800/16000] NLL=2.9828 | BPT=4.303 | Top1=38.64% | H4_alive=120.0/120 | lr=0.00182 | 59611 tok/s
+[TRAIN step=5900/16000] NLL=2.8836 | BPT=4.160 | Top1=41.12% | H4_alive=120.0/120 | lr=0.00179 | 59121 tok/s
+[TRAIN step=6000/16000] NLL=2.9973 | BPT=4.324 | Top1=38.22% | H4_alive=120.0/120 | lr=0.00177 | 59371 tok/s
+[VAL   step=6000/16000] NLL=2.8994 | BPT=4.183 | est_BPB=2.252 (vs Uni=-2.457, Bi=-0.865) | Serve_Top1=40.23% (n=87022)
+[XRAY  step=6000] embed_rms=127.9 | carrier_rms=253.0 | carrier_mean=-2.5 | b7_max|hmem|=6446 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=232.5/163.4 | b7_up_sc=164.1 | b7_dn_sc=141.2 | voc_sc=202.5
+[BEST  step=6000/16000] New best val NLL=2.8994 (est_BPB=2.252) | GPU==CPU parity=0xaef90c2bbca3713e | cursor=98304000
+[TRAIN step=6100/16000] NLL=2.9950 | BPT=4.321 | Top1=39.33% | H4_alive=120.0/120 | lr=0.00175 | 58544 tok/s
+[TRAIN step=6200/16000] NLL=3.0305 | BPT=4.372 | Top1=38.45% | H4_alive=120.0/120 | lr=0.00173 | 59856 tok/s
+[TRAIN step=6300/16000] NLL=2.7383 | BPT=3.951 | Top1=41.19% | H4_alive=120.0/120 | lr=0.00171 | 59725 tok/s
+[TRAIN step=6400/16000] NLL=2.5713 | BPT=3.710 | Top1=43.99% | H4_alive=120.0/120 | lr=0.00168 | 59597 tok/s
+[TRAIN step=6500/16000] NLL=2.7368 | BPT=3.948 | Top1=42.35% | H4_alive=120.0/120 | lr=0.00166 | 59760 tok/s
+[TRAIN step=6600/16000] NLL=2.9300 | BPT=4.227 | Top1=39.40% | H4_alive=120.0/120 | lr=0.00164 | 59760 tok/s
+[TRAIN step=6700/16000] NLL=3.0481 | BPT=4.397 | Top1=37.30% | H4_alive=120.0/120 | lr=0.00161 | 59662 tok/s
+[TRAIN step=6800/16000] NLL=2.9313 | BPT=4.229 | Top1=38.83% | H4_alive=120.0/120 | lr=0.00159 | 59641 tok/s
+[TRAIN step=6900/16000] NLL=3.1753 | BPT=4.581 | Top1=37.49% | H4_alive=120.0/120 | lr=0.00157 | 59696 tok/s
+[TRAIN step=7000/16000] NLL=2.6550 | BPT=3.830 | Top1=39.43% | H4_alive=120.0/120 | lr=0.00154 | 59971 tok/s
+[VAL   step=7000/16000] NLL=2.8769 | BPT=4.150 | est_BPB=2.235 (vs Uni=-2.475, Bi=-0.883) | Serve_Top1=40.76% (n=87022)
+[XRAY  step=7000] embed_rms=125.9 | carrier_rms=252.6 | carrier_mean=-2.4 | b7_max|hmem|=5768 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=237.4/166.7 | b7_up_sc=163.8 | b7_dn_sc=147.8 | voc_sc=203.0
+[BEST  step=7000/16000] New best val NLL=2.8769 (est_BPB=2.235) | GPU==CPU parity=0x02528c97bb1f65dc | cursor=114688000
+[TRAIN step=7100/16000] NLL=3.0726 | BPT=4.433 | Top1=38.47% | H4_alive=120.0/120 | lr=0.00152 | 58760 tok/s
+[TRAIN step=7200/16000] NLL=2.9978 | BPT=4.325 | Top1=38.98% | H4_alive=120.0/120 | lr=0.00150 | 59958 tok/s
+[TRAIN step=7300/16000] NLL=3.3053 | BPT=4.769 | Top1=35.10% | H4_alive=120.0/120 | lr=0.00147 | 60253 tok/s
+[TRAIN step=7400/16000] NLL=2.9822 | BPT=4.302 | Top1=38.31% | H4_alive=120.0/120 | lr=0.00145 | 59979 tok/s
+[TRAIN step=7500/16000] NLL=3.0242 | BPT=4.363 | Top1=38.31% | H4_alive=120.0/120 | lr=0.00143 | 60109 tok/s
+[TRAIN step=7600/16000] NLL=3.0298 | BPT=4.371 | Top1=38.49% | H4_alive=120.0/120 | lr=0.00140 | 60378 tok/s
+[TRAIN step=7700/16000] NLL=3.0724 | BPT=4.432 | Top1=37.15% | H4_alive=120.0/120 | lr=0.00138 | 60322 tok/s
+[TRAIN step=7800/16000] NLL=2.8364 | BPT=4.092 | Top1=41.23% | H4_alive=120.0/120 | lr=0.00135 | 59952 tok/s
+[TRAIN step=7900/16000] NLL=2.9008 | BPT=4.185 | Top1=39.75% | H4_alive=120.0/120 | lr=0.00133 | 59797 tok/s
+[TRAIN step=8000/16000] NLL=2.8410 | BPT=4.099 | Top1=40.92% | H4_alive=120.0/120 | lr=0.00131 | 59809 tok/s
+[VAL   step=8000/16000] NLL=2.8503 | BPT=4.112 | est_BPB=2.214 (vs Uni=-2.495, Bi=-0.903) | Serve_Top1=41.15% (n=87022)
+[XRAY  step=8000] embed_rms=124.3 | carrier_rms=252.0 | carrier_mean=-2.4 | b7_max|hmem|=6129 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=240.5/168.9 | b7_up_sc=163.6 | b7_dn_sc=152.9 | voc_sc=203.2
+[BEST  step=8000/16000] New best val NLL=2.8503 (est_BPB=2.214) | GPU==CPU parity=0x29d3b6ab47bae103 | cursor=131072000
+[TRAIN step=8100/16000] NLL=2.9916 | BPT=4.316 | Top1=39.58% | H4_alive=120.0/120 | lr=0.00128 | 59333 tok/s
+[TRAIN step=8200/16000] NLL=2.7979 | BPT=4.037 | Top1=40.95% | H4_alive=120.0/120 | lr=0.00126 | 60211 tok/s
+[TRAIN step=8300/16000] NLL=2.9834 | BPT=4.304 | Top1=39.50% | H4_alive=120.0/120 | lr=0.00123 | 60298 tok/s
+[TRAIN step=8400/16000] NLL=2.8086 | BPT=4.052 | Top1=40.65% | H4_alive=120.0/120 | lr=0.00121 | 60020 tok/s
+[TRAIN step=8500/16000] NLL=3.0292 | BPT=4.370 | Top1=38.99% | H4_alive=120.0/120 | lr=0.00119 | 59731 tok/s
+[TRAIN step=8600/16000] NLL=2.5441 | BPT=3.670 | Top1=42.92% | H4_alive=120.0/120 | lr=0.00116 | 59795 tok/s
+[TRAIN step=8700/16000] NLL=2.6102 | BPT=3.766 | Top1=43.50% | H4_alive=120.0/120 | lr=0.00114 | 59379 tok/s
+[TRAIN step=8800/16000] NLL=2.8003 | BPT=4.040 | Top1=41.08% | H4_alive=120.0/120 | lr=0.00111 | 59903 tok/s
+[TRAIN step=8900/16000] NLL=2.9648 | BPT=4.277 | Top1=39.52% | H4_alive=120.0/120 | lr=0.00109 | 60631 tok/s
+[TRAIN step=9000/16000] NLL=3.0994 | BPT=4.472 | Top1=36.03% | H4_alive=120.0/120 | lr=0.00107 | 60623 tok/s
+[VAL   step=9000/16000] NLL=2.8387 | BPT=4.095 | est_BPB=2.205 (vs Uni=-2.504, Bi=-0.912) | Serve_Top1=41.55% (n=87022)
+[XRAY  step=9000] embed_rms=123.0 | carrier_rms=251.8 | carrier_mean=-2.4 | b7_max|hmem|=5711 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=243.0/170.4 | b7_up_sc=163.4 | b7_dn_sc=156.9 | voc_sc=203.1
+[BEST  step=9000/16000] New best val NLL=2.8387 (est_BPB=2.205) | GPU==CPU parity=0x865b1be33a3dc363 | cursor=147456000
+[TRAIN step=9100/16000] NLL=2.8977 | BPT=4.181 | Top1=40.15% | H4_alive=120.0/120 | lr=0.00104 | 59517 tok/s
+[TRAIN step=9200/16000] NLL=2.8771 | BPT=4.151 | Top1=40.11% | H4_alive=120.0/120 | lr=0.00102 | 59626 tok/s
+[TRAIN step=9300/16000] NLL=2.9019 | BPT=4.187 | Top1=39.06% | H4_alive=120.0/120 | lr=0.00100 | 59472 tok/s
+[TRAIN step=9400/16000] NLL=3.0575 | BPT=4.411 | Top1=38.04% | H4_alive=120.0/120 | lr=0.00097 | 59404 tok/s
+[TRAIN step=9500/16000] NLL=3.3381 | BPT=4.816 | Top1=36.45% | H4_alive=120.0/120 | lr=0.00095 | 60202 tok/s
+[TRAIN step=9600/16000] NLL=2.9521 | BPT=4.259 | Top1=38.89% | H4_alive=120.0/120 | lr=0.00093 | 59480 tok/s
+[TRAIN step=9700/16000] NLL=2.9550 | BPT=4.263 | Top1=39.87% | H4_alive=120.0/120 | lr=0.00090 | 60043 tok/s
+[TRAIN step=9800/16000] NLL=2.7837 | BPT=4.016 | Top1=41.46% | H4_alive=120.0/120 | lr=0.00088 | 60231 tok/s
+[TRAIN step=9900/16000] NLL=2.9386 | BPT=4.240 | Top1=39.09% | H4_alive=120.0/120 | lr=0.00086 | 59975 tok/s
+[TRAIN step=10000/16000] NLL=2.6096 | BPT=3.765 | Top1=42.63% | H4_alive=120.0/120 | lr=0.00084 | 59876 tok/s
+[VAL   step=10000/16000] NLL=2.8188 | BPT=4.067 | est_BPB=2.190 (vs Uni=-2.520, Bi=-0.928) | Serve_Top1=41.62% (n=87022)
+[XRAY  step=10000] embed_rms=121.9 | carrier_rms=251.4 | carrier_mean=-2.4 | b7_max|hmem|=6400 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=244.6/171.6 | b7_up_sc=163.2 | b7_dn_sc=159.8 | voc_sc=202.9
+[BEST  step=10000/16000] New best val NLL=2.8188 (est_BPB=2.190) | GPU==CPU parity=0xe82a3ff5832c1a02 | cursor=163840000
+[TRAIN step=10100/16000] NLL=3.0728 | BPT=4.433 | Top1=36.50% | H4_alive=120.0/120 | lr=0.00081 | 59064 tok/s
+[TRAIN step=10200/16000] NLL=2.9571 | BPT=4.266 | Top1=40.80% | H4_alive=120.0/120 | lr=0.00079 | 60069 tok/s
+[TRAIN step=10300/16000] NLL=2.8203 | BPT=4.069 | Top1=42.41% | H4_alive=120.0/120 | lr=0.00077 | 60305 tok/s
+[TRAIN step=10400/16000] NLL=3.0114 | BPT=4.345 | Top1=37.06% | H4_alive=120.0/120 | lr=0.00075 | 60448 tok/s
+[TRAIN step=10500/16000] NLL=3.1268 | BPT=4.511 | Top1=37.69% | H4_alive=120.0/120 | lr=0.00073 | 60157 tok/s
+[TRAIN step=10600/16000] NLL=3.0959 | BPT=4.466 | Top1=40.61% | H4_alive=120.0/120 | lr=0.00071 | 60427 tok/s
+[TRAIN step=10700/16000] NLL=3.1295 | BPT=4.515 | Top1=36.99% | H4_alive=120.0/120 | lr=0.00068 | 59644 tok/s
+[TRAIN step=10800/16000] NLL=2.8612 | BPT=4.128 | Top1=39.77% | H4_alive=120.0/120 | lr=0.00066 | 59965 tok/s
+[TRAIN step=10900/16000] NLL=3.0107 | BPT=4.344 | Top1=37.75% | H4_alive=120.0/120 | lr=0.00064 | 60470 tok/s
+[TRAIN step=11000/16000] NLL=2.6481 | BPT=3.820 | Top1=43.38% | H4_alive=120.0/120 | lr=0.00062 | 60566 tok/s
+[VAL   step=11000/16000] NLL=2.8131 | BPT=4.058 | est_BPB=2.185 (vs Uni=-2.524, Bi=-0.932) | Serve_Top1=41.66% (n=87022)
+[XRAY  step=11000] embed_rms=121.1 | carrier_rms=251.1 | carrier_mean=-2.4 | b7_max|hmem|=6128 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=245.8/172.4 | b7_up_sc=163.2 | b7_dn_sc=162.0 | voc_sc=202.8
+[BEST  step=11000/16000] New best val NLL=2.8131 (est_BPB=2.185) | GPU==CPU parity=0x4bc143d6d13eda0a | cursor=180224000
+[TRAIN step=11100/16000] NLL=3.1185 | BPT=4.499 | Top1=35.25% | H4_alive=120.0/120 | lr=0.00060 | 59959 tok/s
+[TRAIN step=11200/16000] NLL=2.6712 | BPT=3.854 | Top1=43.32% | H4_alive=120.0/120 | lr=0.00058 | 60573 tok/s
+[TRAIN step=11300/16000] NLL=2.8975 | BPT=4.180 | Top1=38.94% | H4_alive=120.0/120 | lr=0.00056 | 60132 tok/s
+[TRAIN step=11400/16000] NLL=2.6900 | BPT=3.881 | Top1=41.55% | H4_alive=120.0/120 | lr=0.00055 | 59684 tok/s
+[TRAIN step=11500/16000] NLL=3.0176 | BPT=4.354 | Top1=39.49% | H4_alive=120.0/120 | lr=0.00053 | 59726 tok/s
+[TRAIN step=11600/16000] NLL=2.9677 | BPT=4.281 | Top1=40.92% | H4_alive=120.0/120 | lr=0.00051 | 60124 tok/s
+[TRAIN step=11700/16000] NLL=3.1082 | BPT=4.484 | Top1=37.71% | H4_alive=120.0/120 | lr=0.00049 | 59967 tok/s
+[TRAIN step=11800/16000] NLL=2.7270 | BPT=3.934 | Top1=42.00% | H4_alive=120.0/120 | lr=0.00047 | 60406 tok/s
+[TRAIN step=11900/16000] NLL=2.6353 | BPT=3.802 | Top1=43.34% | H4_alive=120.0/120 | lr=0.00045 | 60177 tok/s
+[TRAIN step=12000/16000] NLL=2.5798 | BPT=3.722 | Top1=45.32% | H4_alive=120.0/120 | lr=0.00044 | 60568 tok/s
+[VAL   step=12000/16000] NLL=2.8025 | BPT=4.043 | est_BPB=2.177 (vs Uni=-2.533, Bi=-0.940) | Serve_Top1=41.78% (n=87022)
+[XRAY  step=12000] embed_rms=120.6 | carrier_rms=250.9 | carrier_mean=-2.4 | b7_max|hmem|=5429 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=246.5/173.0 | b7_up_sc=163.1 | b7_dn_sc=163.5 | voc_sc=202.6
+[BEST  step=12000/16000] New best val NLL=2.8025 (est_BPB=2.177) | GPU==CPU parity=0x6b9b4b86d3925a36 | cursor=196608000
+[TRAIN step=12100/16000] NLL=3.2028 | BPT=4.621 | Top1=37.90% | H4_alive=120.0/120 | lr=0.00042 | 59820 tok/s
+[TRAIN step=12200/16000] NLL=2.6147 | BPT=3.772 | Top1=44.80% | H4_alive=120.0/120 | lr=0.00040 | 59980 tok/s
+[TRAIN step=12300/16000] NLL=2.6928 | BPT=3.885 | Top1=45.57% | H4_alive=120.0/120 | lr=0.00039 | 60000 tok/s
+[TRAIN step=12400/16000] NLL=2.7412 | BPT=3.955 | Top1=41.77% | H4_alive=120.0/120 | lr=0.00037 | 60682 tok/s
+[TRAIN step=12500/16000] NLL=3.0312 | BPT=4.373 | Top1=40.52% | H4_alive=120.0/120 | lr=0.00036 | 60094 tok/s
+[TRAIN step=12600/16000] NLL=2.7960 | BPT=4.034 | Top1=41.20% | H4_alive=120.0/120 | lr=0.00034 | 59587 tok/s
+[TRAIN step=12700/16000] NLL=2.9014 | BPT=4.186 | Top1=40.21% | H4_alive=120.0/120 | lr=0.00033 | 59622 tok/s
+[TRAIN step=12800/16000] NLL=2.7458 | BPT=3.961 | Top1=43.00% | H4_alive=120.0/120 | lr=0.00031 | 59903 tok/s
+[TRAIN step=12900/16000] NLL=2.6504 | BPT=3.824 | Top1=43.36% | H4_alive=120.0/120 | lr=0.00030 | 60447 tok/s
+[TRAIN step=13000/16000] NLL=2.6336 | BPT=3.799 | Top1=43.33% | H4_alive=120.0/120 | lr=0.00028 | 59874 tok/s
+[VAL   step=13000/16000] NLL=2.7968 | BPT=4.035 | est_BPB=2.173 (vs Uni=-2.537, Bi=-0.945) | Serve_Top1=41.86% (n=87022)
+[XRAY  step=13000] embed_rms=120.2 | carrier_rms=250.8 | carrier_mean=-2.4 | b7_max|hmem|=5944 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=247.0/173.2 | b7_up_sc=163.0 | b7_dn_sc=164.5 | voc_sc=202.5
+[BEST  step=13000/16000] New best val NLL=2.7968 (est_BPB=2.173) | GPU==CPU parity=0x19cc2a95c356445d | cursor=212992000
+[TRAIN step=13100/16000] NLL=3.0141 | BPT=4.348 | Top1=39.35% | H4_alive=120.0/120 | lr=0.00027 | 58441 tok/s
+[TRAIN step=13200/16000] NLL=2.3960 | BPT=3.457 | Top1=44.89% | H4_alive=120.0/120 | lr=0.00026 | 59269 tok/s
+[TRAIN step=13300/16000] NLL=2.9563 | BPT=4.265 | Top1=39.08% | H4_alive=120.0/120 | lr=0.00024 | 59806 tok/s
+[TRAIN step=13400/16000] NLL=2.9861 | BPT=4.308 | Top1=40.36% | H4_alive=120.0/120 | lr=0.00023 | 60156 tok/s
+[TRAIN step=13500/16000] NLL=2.9101 | BPT=4.198 | Top1=39.03% | H4_alive=120.0/120 | lr=0.00022 | 60474 tok/s
+[TRAIN step=13600/16000] NLL=3.0949 | BPT=4.465 | Top1=37.48% | H4_alive=120.0/120 | lr=0.00021 | 60575 tok/s
+[TRAIN step=13700/16000] NLL=3.2695 | BPT=4.717 | Top1=34.84% | H4_alive=120.0/120 | lr=0.00020 | 60624 tok/s
+[TRAIN step=13800/16000] NLL=3.0474 | BPT=4.397 | Top1=38.78% | H4_alive=120.0/120 | lr=0.00019 | 59593 tok/s
+[TRAIN step=13900/16000] NLL=2.5377 | BPT=3.661 | Top1=45.37% | H4_alive=120.0/120 | lr=0.00018 | 60184 tok/s
+[TRAIN step=14000/16000] NLL=2.9854 | BPT=4.307 | Top1=40.05% | H4_alive=120.0/120 | lr=0.00017 | 60153 tok/s
+[VAL   step=14000/16000] NLL=2.7891 | BPT=4.024 | est_BPB=2.167 (vs Uni=-2.543, Bi=-0.951) | Serve_Top1=42.03% (n=87022)
+[XRAY  step=14000] embed_rms=119.9 | carrier_rms=250.6 | carrier_mean=-2.4 | b7_max|hmem|=5946 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=247.3/173.5 | b7_up_sc=162.9 | b7_dn_sc=165.1 | voc_sc=202.4
+[BEST  step=14000/16000] New best val NLL=2.7891 (est_BPB=2.167) | GPU==CPU parity=0x0f63093be3487b36 | cursor=229376000
+[TRAIN step=14100/16000] NLL=2.7747 | BPT=4.003 | Top1=42.48% | H4_alive=120.0/120 | lr=0.00016 | 59429 tok/s
+[TRAIN step=14200/16000] NLL=2.7912 | BPT=4.027 | Top1=42.70% | H4_alive=120.0/120 | lr=0.00015 | 60185 tok/s
+[TRAIN step=14300/16000] NLL=2.6635 | BPT=3.843 | Top1=42.96% | H4_alive=120.0/120 | lr=0.00014 | 59900 tok/s
+[TRAIN step=14400/16000] NLL=2.7528 | BPT=3.971 | Top1=42.15% | H4_alive=120.0/120 | lr=0.00014 | 59795 tok/s
+[TRAIN step=14500/16000] NLL=2.8080 | BPT=4.051 | Top1=43.25% | H4_alive=120.0/120 | lr=0.00013 | 59698 tok/s
+[TRAIN step=14600/16000] NLL=3.0278 | BPT=4.368 | Top1=39.40% | H4_alive=120.0/120 | lr=0.00012 | 60257 tok/s
+[TRAIN step=14700/16000] NLL=2.9282 | BPT=4.225 | Top1=39.59% | H4_alive=120.0/120 | lr=0.00012 | 60074 tok/s
+[TRAIN step=14800/16000] NLL=2.9323 | BPT=4.230 | Top1=39.61% | H4_alive=120.0/120 | lr=0.00011 | 60296 tok/s
+[TRAIN step=14900/16000] NLL=3.1310 | BPT=4.517 | Top1=37.04% | H4_alive=120.0/120 | lr=0.00010 | 59862 tok/s
+[TRAIN step=15000/16000] NLL=2.8726 | BPT=4.144 | Top1=40.19% | H4_alive=120.0/120 | lr=0.00010 | 61040 tok/s
+[VAL   step=15000/16000] NLL=2.7811 | BPT=4.012 | est_BPB=2.160 (vs Uni=-2.549, Bi=-0.957) | Serve_Top1=42.25% (n=87022)
+[XRAY  step=15000] embed_rms=119.8 | carrier_rms=250.7 | carrier_mean=-2.4 | b7_max|hmem|=5465 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=247.4/173.6 | b7_up_sc=162.9 | b7_dn_sc=165.4 | voc_sc=202.4
+[BEST  step=15000/16000] New best val NLL=2.7811 (est_BPB=2.160) | GPU==CPU parity=0x4ea8012aa22fbe35 | cursor=245760000
+[TRAIN step=15100/16000] NLL=2.4207 | BPT=3.492 | Top1=46.34% | H4_alive=120.0/120 | lr=0.00009 | 59089 tok/s
+[TRAIN step=15200/16000] NLL=2.6988 | BPT=3.894 | Top1=43.98% | H4_alive=120.0/120 | lr=0.00009 | 59937 tok/s
+[TRAIN step=15300/16000] NLL=2.6759 | BPT=3.860 | Top1=43.97% | H4_alive=120.0/120 | lr=0.00009 | 60259 tok/s
+[TRAIN step=15400/16000] NLL=2.8575 | BPT=4.122 | Top1=43.16% | H4_alive=120.0/120 | lr=0.00008 | 60961 tok/s
+[TRAIN step=15500/16000] NLL=3.2508 | BPT=4.690 | Top1=35.80% | H4_alive=120.0/120 | lr=0.00008 | 60728 tok/s
+[TRAIN step=15600/16000] NLL=3.1048 | BPT=4.479 | Top1=37.68% | H4_alive=120.0/120 | lr=0.00008 | 60420 tok/s
+[TRAIN step=15700/16000] NLL=2.9606 | BPT=4.271 | Top1=38.01% | H4_alive=120.0/120 | lr=0.00008 | 60653 tok/s
+[TRAIN step=15800/16000] NLL=2.7744 | BPT=4.003 | Top1=42.87% | H4_alive=120.0/120 | lr=0.00008 | 60195 tok/s
+[TRAIN step=15900/16000] NLL=3.0638 | BPT=4.420 | Top1=39.43% | H4_alive=120.0/120 | lr=0.00008 | 60235 tok/s
+[TRAIN step=16000/16000] NLL=2.9231 | BPT=4.217 | Top1=41.08% | H4_alive=120.0/120 | lr=0.00007 | 60137 tok/s
+[VAL   step=16000/16000] NLL=2.7808 | BPT=4.012 | est_BPB=2.160 (vs Uni=-2.549, Bi=-0.957) | Serve_Top1=42.35% (n=87022)
+[XRAY  step=16000] embed_rms=119.7 | carrier_rms=250.6 | carrier_mean=-2.4 | b7_max|hmem|=6080 (sat=0.00%) | b7_max|w_conv|=0.500 | b7_max|w_sh_out|=0.500 | b7_q/k_sc=247.5/173.7 | b7_up_sc=162.9 | b7_dn_sc=165.7 | voc_sc=202.3
+[BEST  step=16000/16000] New best val NLL=2.7808 (est_BPB=2.160) | GPU==CPU parity=0xf27a9a4c0914ae64 | cursor=262144000
+[DONE TRAIN] 16000 steps (262.14M tokens, next_cursor=262144000) in 4440.4s (59036 train tok/s) | train NLL 8.4688 -> 2.9231 | val NLL 8.4578 -> 2.7808
+[FULL-MODEL PARITY] BEST-VAL CHECKPOINT (step=16000/16000, val_NLL=2.7808 vs final=2.7808) GPU == CPU == Disk-Reloaded UORL v7 `.uor-lut`: BIT-EXACT | checksum=0xf27a9a4c0914ae64 | size=35.91 MB (37650752 bytes)
+[RUNG 1 L-009/L-010] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | 
+[RUNG 1 HARD GATE] PASS (emitted-token recall 100% with store=ON vs store=OFF control, 0 leaks at 64..4096!)
+[SAMPLE PROMPT]  Example 2:\nInput: N = 2\nOutput: 
+[SAMPLE GREEDY]   \n                                              
+[SAMPLE REP-PEN]  \n- Ardical, and the process is a simpler.\n- The company's evidence: **Answer: AI, C)\n- 
+[RUNG 3 PROMPT 1/4] Example 2:\nInput: N = 2\nOutput: 1\nExplaination: => \n\[\n(a-b)=20^2+30^\circ. (1,4)\n\]\nso the answer is:\n\[\n20^2+3x=150. (4), \]\nand
+[RUNG 3 PROMPT 2/4] diately |\n\n---\n\n## Fixes — pick the one that matches your case\n\n# => # (Show)\n- Approach:** The Composition is a small, so the `Clicking`\n- **Shorts:** These are not a single, but the most importantly.\n-
+[RUNG 3 PROMPT 3/4] i: Thuật ngữ nào dùng để chỉ ra =>  **ne-flatch/production.\n- **Answer:** (2), the confidentiality is a single-to-point of **negramic*.\n
+[RUNG 3 PROMPT 4/4] bean cafe: letter drop.","play butterbean cafe: letter drop game in your web browser for free at super => point = (1),\n  "notes_instructions": "The paragraph is a composition with the center of the product and confidentiality, and **no-likely
+[RUNG 3 QA 1/3] User: What is the capital of France?\nAssistant: =>  **Answer: A 2019. The Component is a single-thon of the same as:**\n\n## 2. Composition is a small, social media and the **ne-frames:**\n\n### 2. Composition is a product of the API,\n- **Answer: Configure (2)*\n\n### 3. Adit
+[RUNG 3 QA 2/3] User: Write a short Python function to reverse a string.\nAssistant: =>  # Components\n- **Answer: API, STOS R5\n- **Chority:** The Composition is a small, and the AI — I’m not just “you”*.\n\n### 2. Configure the AI, Since 10–35-mium is:\n\n**Answer: AI, 2014. The Components are
+[RUNG 3 QA 3/3] User: Explain why the sky is blue in two sentences.\nAssistant: =>  # Combuter Actionality\n- **Translation:** The Composition is a small, and the **Scription of Answer: Configure, Reviews and a **background-likely.*\n\n### 2. Composition is a **neformation:** The Use `--clicking/production.\n\n#
+GATE 2D COMPLETE | tier=uor-hopf-1.5m | best_step=16000/16000 (cum=16000) | val_NLL=2.7808 | val_BPT=4.012 | est_BPB=2.160 (Uni=4.710, Bi=3.117) | Serve_Top1=42.35% (Bi=21.01%) | rung1=100% | parity=0xf27a9a4c0914ae64 | next_cursor=262144000 | file=./gate2d-out/uor-hopf-1.5m-gate2d.uor-lut
+
+[6/6] TRAINED-MODEL CPU SERVE VERIFICATION (Zero GPU, Parity + Speed + Rung 1 + 3 QA Prompts + SHA256)
+=== UOR-R4 Gate 1 Trained CPU Serve Verification (UORL v7) ===
+File=./gate2d-out/uor-hopf-1.5m-gate2d.uor-lut (35.91 MB) | loaded in 19.7 ms
+Config: blocks=8 d=512 shared=128 expert=128 experts=120 top_k=2 ro_dim=192 sh_modes=8 vocab=4096 | train_steps=16000 | val_BPB=2.160
+  [GPU == CPU PARITY]         BIT-EXACT MATCH (0xf27a9a4c0914ae64)
+  [TRAINED 1-THREAD CPU]      10713.0 tok/s | 93.34 us/tok | checksum=0x1c352a27af85ba2c
+  [TRAINED 32T ALL-CORE]     174116.2 tok/s | 16.25x vs 1T | BIT-EXACT
+  [RUNG 1 CPU EMIT (L9/L10)]  L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | 
+  [RUNG 1 HARD GATE]          PASS (L-009 emitted-token recall 100% vs L-010 store=OFF control, 0 leaks)
+  [CPU GREEDY (128 tok)]      = [\n                                                                                                                           
+  [CPU REP-PEN (128 tok)]     = [\n    {\n  "task": "The paragraph is a news of the Configure, and I’ll beginner.\n\n**Answer: A 2019:16, 24,35,78.\n- **Answer:**\n- 10:9 --v 5.2\n\n/imagine prompt: Actrical composition with a small, white background, a woman in the
+  [CPU PROMPT]                User: What is the capital of France?\nAssistant: =>  **Answer: A 2019. The Component is a single-thon of the same as:**\n\n## 2. Composition is a small, social media and the **ne-frames:**\n\n### 2. Composition is a product of the API,\n- **Answer: Configure (2)*\n\n### 3. Adit
+=== UOR-R4 Gate 1 Trained CPU Serve Verification (UORL v7) ===
+File=./gate2d-out/uor-hopf-1.5m-gate2d.uor-lut (35.91 MB) | loaded in 20.9 ms
+Config: blocks=8 d=512 shared=128 expert=128 experts=120 top_k=2 ro_dim=192 sh_modes=8 vocab=4096 | train_steps=16000 | val_BPB=2.160
+  [GPU == CPU PARITY]         BIT-EXACT MATCH (0xf27a9a4c0914ae64)
+  [TRAINED 1-THREAD CPU]      10440.2 tok/s | 95.78 us/tok | checksum=0xe05293a11e2546e6
+  [TRAINED 32T ALL-CORE]     147496.6 tok/s | 14.13x vs 1T | BIT-EXACT
+  [RUNG 1 CPU EMIT (L9/L10)]  L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | 
+  [RUNG 1 HARD GATE]          PASS (L-009 emitted-token recall 100% vs L-010 store=OFF control, 0 leaks)
+  [CPU GREEDY (128 tok)]      = [\n                                                                                                                           
+  [CPU REP-PEN (128 tok)]     = [\n    {\n  "task": "The paragraph is a news of the Configure, and I’ll beginner.\n\n**Answer: A 2019:16, 24,35,78.\n- **Answer:**\n- 10:9 --v 5.2\n\n/imagine prompt: Actrical composition with a small, white background, a woman in the
+  [CPU PROMPT]                User: Write a short Python function to reverse a string.\nAssistant: =>  # Components\n- **Answer: API, STOS R5\n- **Chority:** The Composition is a small, and the AI — I’m not just “you”*.\n\n### 2. Configure the AI, Since 10–35-mium is:\n\n**Answer: AI, 2014. The Components are
+=== UOR-R4 Gate 1 Trained CPU Serve Verification (UORL v7) ===
+File=./gate2d-out/uor-hopf-1.5m-gate2d.uor-lut (35.91 MB) | loaded in 19.8 ms
+Config: blocks=8 d=512 shared=128 expert=128 experts=120 top_k=2 ro_dim=192 sh_modes=8 vocab=4096 | train_steps=16000 | val_BPB=2.160
+  [GPU == CPU PARITY]         BIT-EXACT MATCH (0xf27a9a4c0914ae64)
+  [TRAINED 1-THREAD CPU]      10675.1 tok/s | 93.68 us/tok | checksum=0xe05293a11e2546e6
+  [TRAINED 32T ALL-CORE]     172296.1 tok/s | 16.14x vs 1T | BIT-EXACT
+  [RUNG 1 CPU EMIT (L9/L10)]  L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1=true) | 
+  [RUNG 1 HARD GATE]          PASS (L-009 emitted-token recall 100% vs L-010 store=OFF control, 0 leaks)
+  [CPU GREEDY (128 tok)]      = [\n                                                                                                                           
+  [CPU REP-PEN (128 tok)]     = [\n    {\n  "task": "The paragraph is a news of the Configure, and I’ll beginner.\n\n**Answer: A 2019:16, 24,35,78.\n- **Answer:**\n- 10:9 --v 5.2\n\n/imagine prompt: Actrical composition with a small, white background, a woman in the
+  [CPU PROMPT]                User: Explain why the sky is blue in two sentences.\nAssistant: =>  # Combuter Actionality\n- **Translation:** The Composition is a small, and the **Scription of Answer: Configure, Reviews and a **background-likely.*\n\n### 2. Composition is a **neformation:** The Use `--clicking/production.\n\n#
+
+-rw-rw-r-- 1 callard callard 36M Dec 12 16:56 ./gate2d-out/uor-hopf-1.5m-gate2d.uor-lut
+5e675e79751b85cb6b3bfd43c05325805c200d88b916daec8ef08e78eb6c9048  ./gate2d-out/uor-hopf-1.5m-gate2d.uor-lut
+
+========================================================================
+GATE 2D (v18, UORL v7 — Clean Direct-Answer + Bounded Shift-Only Delta-Rule) COMPLETE!
+Copy ./gate2d-out/uor-hopf-1.5m-gate2d.uor-lut back to your Apple M1 laptop to verify local CPU & Studio serving.
+========================================================================
+EXIT=0

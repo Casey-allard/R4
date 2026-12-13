@@ -1,0 +1,61 @@
+# wick P0 / v19 diagnostics: status (13 Dec 2026)
+
+Branch `wick-p0-diag`. Main is not touched.
+
+## Code on this branch vs `main`
+
+| Path | What it is |
+|---|---|
+| `uor-r4-native/crates/uor-r4-cuda-train/{src/gate1.rs,src/main.rs,cuda/uor_r4_gate1.cu}` | v19 trainer plus P0 options and read-only diagnostics. Applied as one patch to main's v19 files, which were byte-identical to the v19 base. |
+| `uor-r4-native/run_p0.sh`, `launch*.sh`, `run_ablate.sh`, `run_pair7k.sh` | The scripts that ran on wick. |
+| `experiments/wick-logs/turnstat/turnstat.rs` | A read-only scan of the corpus mask and tokens. |
+
+The P0 options all default to off. With them off, the smoke test is byte-identical to v19: its `.uor-lut` sha256 is `c4390e50…f04d2`. The options:
+
+- **`--turn-aligned`**: batches that start at turn boundaries.
+- **`--clip-norm`**: one global gradient-norm clip.
+- **`--warmup-frac`**: the warmup length as a fraction of the run.
+- **`--router-ema`**: the router bias moves every step from an EMA of expert load. The decay is 0.9 and each step moves the bias by ±0.2, with a ±15% dead band.
+- **`--stop-at-step N`**: stop early but keep the full LR schedule.
+- **`--diag-every N`**: print per-tensor gradient shares, the carrier-gradient size (with a count at the ±4 clamp, `>3.999`) and router score and bias stats. Read-only.
+
+Build these on wick with nvcc. The branch has not been built on top of Studio's `dabab73`; it was built and run on wick against the v19 base. The only core difference is the `model.rs:587` `wrapping_mul`, which is the same value in release.
+
+## Trained checkpoints
+
+All of these are on wick under `/mnt/nvme2tb/claude/uor-native`; none are on GitHub.
+
+| Checkpoint | Format | What it is |
+|---|---|---|
+| `runs/gate2d-v18.1/.../uor-hopf-1.5m-gate2d.uor-lut` | UORL **v7**, 1.5m tier | Gate 2D, v18.1. Val NLL 2.7808 at 16k steps. Parity BIT-EXACT. |
+| `gate2e-out/uor-hopf-6m-gate2e.uor-lut` | UORL v8, 6m tier | Gate 2E, v19. Best val NLL 2.7862 at step 4000, then collapsed. |
+| `pair7k-out/v19_control.uor-lut` | UORL v8, 6m | Paired-run control. Best val NLL 2.7897 at step 4000, then collapsed. |
+| `p0-out/uor-hopf-6m-p0.uor-lut` | UORL v8, 6m | P0 16k run. **FAIL**: best val 4.3306, worse than bigram. |
+| `diag-out/uor-hopf-6m-diag.uor-lut` | UORL v8, 6m | The 4,000-step measure-only diagnostic run. |
+
+`crates/uor-r4-core/src/v9.rs` on main is **untrained**: no v9 model has been trained on wick. There was no GPU time on v9 or v20.
+
+## Runs and results (logs in this folder)
+
+| Run | Log | Result |
+|---|---|---|
+| Gate 2E v19, B24 L512, 20k schedule | `gate-runs/gate2e.log` | Best val 2.7862 at step 4000, 3.0690 at 5000, 3.2010 at 6000. Collapse. |
+| Gate 2D v18.1 | `gate-runs/gate2d.log` | Val 2.7808 at 16k. Rung 1 PASS. |
+| P0, all options, 16k | `p0-16k/p0.log` | **FAIL**: best val 4.33 at step 2000. Grad norm grew about 1000×; one router block collapsed. |
+| P0 equivalence smokes | `p0-equiv/*.log`, `smoke_3999.log` | Options off: byte-identical to v19. |
+| v19 measure-only, 4000 steps | `diag-4000/diag.log` | Grad norm 5–8. The AdamW ±2 clamp never fired. `down` and `up` hold 70–95% of norm². The carrier gradient reaches 4.0 at the embedding input. |
+| P0 ablation: 6 arms, 1000 steps, B24 L256 | `ablation/*.log` | The cause is turn-aligned batching: grad norm 117 (max 430), val 4.127 against base 3.709. EMA router: 3.704, healthy. Clip 1.0: 3.898. |
+| Turn-alignment check (CPU) | `turnstat/turnstat_summary.txt` | Turn-aligned rows have 16% fewer active targets (141 against 168): about 1.09× more noise, so masking is not the cause. All rows start with "User:" (tokens 55, 2728, 28). |
+| Paired v19 vs `--router-ema`, B24 L512, to step 7000, clip off | `pair7k/` | v19 control: **collapsed** (C1 and C2 both fired). The EMA arm started on its own at 17:04 UTC. It is still running; its log will be added when it finishes. |
+
+### v19 control in the paired run: order of events
+
+1. **Carrier clamp hits first.** At the embedding input, `|g|>3.999` counts 5 at step 3600, 216 at 3900 and 705 at 4000. The grad norm is still 6–9.
+2. **Grad norm climbs.** 13 at step 4200, then 57 at 4400.
+3. **Router collapses.** At step 4400 block 2 sends 38.9% of tokens to one expert. By step 5000, five blocks are above 40%. The grad norm peaks at 412 at step 5400.
+4. **Router saturation comes last.** The content range first passes 1024 only in block 7, from step 6100; by step 7000 that's 98% of its tokens. The first bias at +512 appears at step 6000. Saturation follows the collapse; it doesn't cause it.
+
+## Not yet done
+
+- The EMA arm of the paired run (running on wick).
+- The 1,000-step code bake-off: v19 ternary, E8 two-level (2.75 bpw) and Hopf 2I one-level (3.00 bpw). It waits for the paired run to finish.

@@ -1,0 +1,42 @@
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=64 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=4 x Seq=64 (256 tok/step) | Steps=20 | EvalEvery=10 | Peak AdamW LR=0.0080 | Out=/mnt/nvme2tb/claude/uor-native/runs/p0-equiv/diag-smoke.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[VAL step=   0] NLL=8.5358 (Uniform=8.318) | BPT=12.315 | est_BPB=4.926 | Serve_Top1=0.00%
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=5
+[TRAIN step=   1/20] NLL=8.4900 | BPT=12.248 | Top1=0.00% | H4_alive=92.6/120 | lr=0.00160 | 6602 tok/s
+[P0    step=   1] route_entropy mean=0.9050 min_block_step=0.8863 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=18.3715 max=18.3715 clipped=0/1 steps
+[TRAIN step=   5/20] NLL=8.1462 | BPT=11.752 | Top1=0.00% | lr=0.00800 | 7758 tok/s
+[TRAIN step=  10/20] NLL=7.6949 | BPT=11.101 | Top1=13.46% | lr=0.00606 | 7806 tok/s
+[VAL   step=  10/20] NLL=7.6184 | BPT=10.991 | est_BPB=4.396 (vs Uni=+1.656, Bi=+4.156) | Serve_Top1=13.94% (n=416)
+[TRAIN step=  15/20] NLL=7.1016 | BPT=10.245 | Top1=53.37% | lr=0.00218 | 7112 tok/s
+[DIAG  step=   20] grad_norm=4.6855 (after the per-group 1/active_tokens scale, before AdamW's per-element +-2 clamp; no clip applied) | elements AdamW clamps at +-2: 0 of 295853568 (0.0000%)
+[DIAG  step=   20] top tensor types by share of norm^2: down 51.9% norm=3.375 max|g|=0.014 clamped=0/141557760 || voc 15.6% norm=1.851 max|g|=0.061 clamped=0/1048576 || ro 15.1% norm=1.821 max|g|=0.034 clamped=0/131072
+[DIAG  step=   20] top single tensors: voc 15.6% norm=1.851 max|g|=0.061 clamped=0/1048576 || ro 15.1% norm=1.821 max|g|=0.034 clamped=0/131072 || b3.down 4.5% norm=0.991 max|g|=0.009 clamped=0/11796480
+[DIAG  step=   20] carrier grad d_dcarrier (raw, per element; block output, last block first): b11 rms=1.433e-2 max=7.818e-2 >4:0 | b10 rms=1.426e-2 max=7.932e-2 >4:0 | b9 rms=1.420e-2 max=8.018e-2 >4:0 | b8 rms=1.414e-2 max=8.114e-2 >4:0 | b7 rms=1.410e-2 max=8.237e-2 >4:0 | b6 rms=1.406e-2 max=8.356e-2 >4:0 | b5 rms=1.402e-2 max=8.459e-2 >4:0 | b4 rms=1.399e-2 max=8.522e-2 >4:0 | b3 rms=1.396e-2 max=8.587e-2 >4:0 | b2 rms=1.394e-2 max=8.657e-2 >4:0 | b1 rms=1.392e-2 max=8.703e-2 >4:0 | b0 rms=1.392e-2 max=8.751e-2 >4:0 | into_embed rms=1.392e-2 max=8.815e-2 >4:0
+[DIAG  step=   20] router b0 top_expert=e103 share=5.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=47 max|score|=46 token content range mean=63 max=81 tokens_range>1024=0.0%
+[DIAG  step=   20] router b2 top_expert=e47 share=5.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=47 max|score|=51 token content range mean=63 max=79 tokens_range>1024=0.0%
+[DIAG  step=   20] router b7 top_expert=e114 share=5.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=62 max|score|=66 token content range mean=62 max=93 tokens_range>1024=0.0%
+[DIAG  step=   20] router b8 top_expert=e25 share=4.9% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=50 max|score|=54 token content range mean=63 max=87 tokens_range>1024=0.0%
+[DIAG  step=   20] router b3 top_expert=e26 share=4.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=59 max|score|=57 token content range mean=65 max=92 tokens_range>1024=0.0%
+[DIAG  step=   20] router b6 top_expert=e110 share=4.3% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=49 max|score|=53 token content range mean=65 max=89 tokens_range>1024=0.0%
+[DIAG  step=   20] router b11 top_expert=e110 share=4.1% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=49 max|score|=53 token content range mean=63 max=91 tokens_range>1024=0.0%
+[DIAG  step=   20] router b4 top_expert=e118 share=3.9% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=54 max|score|=58 token content range mean=66 max=95 tokens_range>1024=0.0%
+[DIAG  step=   20] router b1 top_expert=e22 share=3.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=55 max|score|=57 token content range mean=64 max=84 tokens_range>1024=0.0%
+[DIAG  step=   20] router b9 top_expert=e27 share=3.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=51 max|score|=48 token content range mean=65 max=90 tokens_range>1024=0.0%
+[DIAG  step=   20] router b10 top_expert=e83 share=3.5% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=49 max|score|=50 token content range mean=64 max=90 tokens_range>1024=0.0%
+[DIAG  step=   20] router b5 top_expert=e66 share=3.3% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=59 max|score|=61 token content range mean=66 max=93 tokens_range>1024=0.0%
+[TRAIN step=  20/20] NLL=6.7516 | BPT=9.741 | Top1=67.79% | H4_alive=85.4/120 | lr=0.00024 | 7163 tok/s
+[P0    step=  20] route_entropy mean=0.8732 min_block_step=0.8549 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=4.3823 max=4.9462 clipped=0/19 steps
+[VAL   step=  20/20] NLL=7.0184 | BPT=10.125 | est_BPB=4.050 (vs Uni=+1.310, Bi=+3.810) | Serve_Top1=47.84% (n=416)
+[DONE TRAIN] 20 steps (0.01M tokens, next_cursor=5120) in 0.7s (7274 train tok/s) | train NLL 8.4900 -> 6.7516 | val NLL 8.5358 -> 7.0184
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 512 dims) | checksum=0x4106a71ca06459e9 | size=76.19 MB (79889600 bytes)
+[RUNG 1 L-009/L-010] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | 
+[RUNG 1 HARD GATE] PASS (emitted-token recall 100% with store=ON vs store=OFF control, 0 leaks at 64..4096!)
+[SAMPLE GREEDY IDS]  [2451, 176, 240, 174, 144, 158, 200, 211, 195, 232, 139, 252, 65, 112, 176, 240, 155, 268, 81, 128, 192, 608, 187, 144]
+[SAMPLE REP-PEN IDS] [2451, 176, 240, 174, 187, 3855, 168, 81, 128, 255, 512, 77, 88, 76, 1942, 120, 184, 61, 3861, 1917, 125, 44, 12, 576]
+GATE 2E SMOKE-TEST PASS | tier=uor-hopf-6m | val_NLL 8.5358 -> 7.0184 | rung1=100% | full_model_parity=BIT-EXACT | file=/mnt/nvme2tb/claude/uor-native/runs/p0-equiv/diag-smoke.uor-lut

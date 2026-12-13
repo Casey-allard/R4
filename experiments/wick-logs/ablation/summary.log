@@ -1,0 +1,13 @@
+=== ARM a0_base start 14:43:57 flags: --clip-norm 1e30
+=== ARM a0_base exit=0 end 14:49:11
+=== ARM a1_turn start 14:49:11 flags: --clip-norm 1e30 --turn-aligned
+=== ARM a1_turn exit=0 end 14:54:17
+=== ARM a2_ema start 14:54:17 flags: --clip-norm 1e30 --router-ema
+=== ARM a2_ema exit=0 end 14:59:34
+=== ARM a3_warmup start 14:59:34 flags: --clip-norm 1e30 --warmup-frac 0.02
+=== ARM a3_warmup exit=0 end 15:04:44
+=== ARM a4_clip start 15:04:44 flags: --clip-norm 1.0
+=== ARM a4_clip exit=0 end 15:09:55
+=== ARM a5_all_p0 start 15:09:55 flags: --clip-norm 1.0 --turn-aligned --warmup-frac 0.02 --router-ema
+=== ARM a5_all_p0 exit=0 end 15:14:54
+ABLATE_DONE
