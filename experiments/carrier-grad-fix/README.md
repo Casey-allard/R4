@@ -1,9 +1,10 @@
 # carrier-grad-fix (P1): exact temporal-mixer backward, behind off-by-default flags
 
-Branch `carrier-grad-fix`, from main `c641a6c`. Not for merging until the gradient check on wick's GPU passes
-and the A/B says so. With no P1 flag the trainer runs exactly the v19/P0 code: the 26 existing CUDA kernels
-compile to the same PTX as on main (checked with NVRTC, see below), and the new kernels only launch when a
-P1 flag or `--diag-every` asks for them.
+Branch `carrier-grad-fix` (902e372, from main `c641a6c`), merged into main as `deb3435` on 13 Dec 2026 on
+Casey's go-ahead, after the bake-off merge `15f1f78`. The P1 flags stay off by default, and whether to turn
+them on for training waits on the gradient check on wick's GPU and the A/B. With no P1 flag the trainer runs
+exactly the v19/P0 code: every kernel from `c641a6c` and `a08514d` compiles to the same PTX as before (checked
+with NVRTC, see below), and the new kernels only launch when a P1 flag or `--diag-every` asks for them.
 
 ## What the v19 backward gets wrong (uor_r4_gate1.cu at c641a6c)
 
