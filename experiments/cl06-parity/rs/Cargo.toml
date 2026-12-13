@@ -1,0 +1,7 @@
+[package]
+name = "cl06dump"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+uor-r4-core = { path = "../../../uor-r4-native/crates/uor-r4-core" }
+[workspace]
