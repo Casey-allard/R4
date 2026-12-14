@@ -1,0 +1,46 @@
+=== 2026-12-14T22:30:38Z branch f21f510 main c4a598b diff 0
+build-start exit=0 binary 6aa92a1932448f3c
+smoke-plain-main exit=0 sha=8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e
+smoke-plain-br exit=0 sha=8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e
+smoke-nts-main exit=0 sha=2606804a8d53beb5 | BIT-EXACT checksum=0x1c52987958600436
+smoke-nts-br exit=0 sha=2606804a8d53beb5 | BIT-EXACT checksum=0x1c52987958600436
+smoke-exact-main exit=0 sha=f4a721de55c5fd92 | BIT-EXACT checksum=0x8bdd9876a2373a51
+smoke-exact-br exit=0 sha=f4a721de55c5fd92 | BIT-EXACT checksum=0x8bdd9876a2373a51
+smoke-d1 exit=0 sha=41ef18ef987e16c8 | BIT-EXACT checksum=0x3bba032b8b4ac78f
+smoke-d2 exit=0 sha=4e006dd14270e343 | BIT-EXACT checksum=0xd10b3a87c74e8a25
+(D1/D2 before this branch: 41ef18ef987e16c8 / 4e006dd14270e343)
+smoke-s1-1 exit=0 sha=404712997d015117 | BIT-EXACT checksum=0x890d0e3d49b37bfa
+smoke-s2-1 exit=0 sha=dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd
+smoke-s1-2 exit=0 sha=404712997d015117 | BIT-EXACT checksum=0x890d0e3d49b37bfa
+smoke-s2-2 exit=0 sha=dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd
+gradcheck exit=0 | [GRADCHECK] RESULT: outside tolerance on 2 check(s):
+[GRADCHECK] RESULT: outside tolerance on 2 check(s):
+[GRADCHECK]   saturated b0 k: slope 0.131 (want 0.125), corr 0.89
+[GRADCHECK]   QKN D1 small-r b1 k: slope 0.098 (want 0.125), corr 0.99
+--- planted defect A (parity): CPU write key = k_hat[t] (lag removed)
+diff lines 1
+build-defA exit=0 binary 5481b8736f671194
+smoke-defA-s1 exit=1 sha=13098a67d49f96d8 | FULL-MODEL PARITY FAILURE at step t=0, dim=0: CPU carrier=184 vs GPU carrier=180 
+smoke-defA-s2 exit=1 sha=1b3082233e55eba8 | FULL-MODEL PARITY FAILURE at step t=0, dim=0: CPU carrier=177 vs GPU carrier=180 
+restored A: diff 0
+--- planted defect B (gradient): k_hat[t] gets the unshifted write gradient sh_gk instead of sh_pend
+diff lines 2
+build-defB exit=0 binary 4ec541833040c06b
+gradcheck-defB exit=0 | [GRADCHECK] RESULT: outside tolerance on 14 check(s):
+[GRADCHECK]   QKN S1 unsaturated b0 k: slope -0.003 (want 0.125), corr -0.02
+[GRADCHECK]   QKN S1 unsaturated b1 k: slope -0.067 (want 0.125), corr -0.39
+[GRADCHECK]   QKN S1 saturated b0 k: slope 0.028 (want 0.125), corr 0.22
+[GRADCHECK]   QKN S1 saturated b1 k: slope -0.017 (want 0.125), corr -0.16
+[GRADCHECK]   QKN S1 small-r b0 k: slope 0.068 (want 0.125), corr 0.56
+[GRADCHECK]   QKN S1 small-r b1 k: slope -0.029 (want 0.125), corr -0.34
+[GRADCHECK]   QKN S2 unsaturated b0 k: slope 0.035 (want 0.125), corr 0.20
+[GRADCHECK]   QKN S2 unsaturated b1 k: slope 0.051 (want 0.125), corr 0.40
+[GRADCHECK]   QKN S2 saturated b0 k: slope 0.096 (want 0.125), corr 0.64
+[GRADCHECK]   QKN S2 saturated b1 k: slope 0.066 (want 0.125), corr 0.33
+[GRADCHECK]   QKN S2 small-r b0 k: slope 0.058 (want 0.125), corr 0.57
+[GRADCHECK]   QKN S2 small-r b1 k: slope 0.037 (want 0.125), corr 0.35
+restored B: diff 0
+build-final exit=0 binary 6aa92a1932448f3c
+smoke-s1-final exit=0 sha=404712997d015117 | BIT-EXACT checksum=0x890d0e3d49b37bfa
+smoke-s2-final exit=0 sha=dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd
+=== done 2026-12-14T22:34:02Z
