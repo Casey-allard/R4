@@ -1,0 +1,33 @@
+rr2 ended: RR2_DONE 19:40:12
+binary sha 07bcd06645eaa82a head 54c95ab
+=== recallA-plain start 19:40:13
+=== recallA-plain exit=0 end 19:54:54
+[VAL step=   0] NLL=8.4366 (Uniform=8.318) | BPT=12.171 | est_BPB=6.000 | Serve_Top1=0.00%
+[VAL   step= 250/20000] NLL=6.3151 | BPT=9.111 | est_BPB=4.491 (vs Uni=-0.056, Bi=-0.693) | Serve_Top1=3.84% (n=2420)
+[VAL   step= 500/20000] NLL=6.2990 | BPT=9.087 | est_BPB=4.480 (vs Uni=-0.067, Bi=-0.704) | Serve_Top1=4.75% (n=2420)
+[VAL   step= 750/20000] NLL=6.3173 | BPT=9.114 | est_BPB=4.493 (vs Uni=-0.054, Bi=-0.691) | Serve_Top1=5.00% (n=2420)
+[VAL   step=1000/20000] NLL=6.2932 | BPT=9.079 | est_BPB=4.476 (vs Uni=-0.071, Bi=-0.708) | Serve_Top1=5.08% (n=2420)
+[VAL   step=1250/20000] NLL=6.2774 | BPT=9.056 | est_BPB=4.464 (vs Uni=-0.082, Bi=-0.719) | Serve_Top1=5.04% (n=2420)
+[VAL   step=1500/20000] NLL=6.2824 | BPT=9.064 | est_BPB=4.468 (vs Uni=-0.079, Bi=-0.716) | Serve_Top1=5.25% (n=2420)
+[VAL   step=1750/20000] NLL=6.2680 | BPT=9.043 | est_BPB=4.458 (vs Uni=-0.089, Bi=-0.726) | Serve_Top1=5.21% (n=2420)
+[VAL   step=2000/20000] NLL=6.2585 | BPT=9.029 | est_BPB=4.451 (vs Uni=-0.096, Bi=-0.733) | Serve_Top1=5.00% (n=2420)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rr3-runs/recallA-plain.uor-lut | 104411136 bytes | steps=2000 val_nll=6.2585 val_bpb=4.4510 | GPU==CPU parity=0x190064525c11761b | disk reload parity=0
+[RECALL L=   16] hit%: M= 10.2 M0(no mem)=  3.9 alt(v unseen)= 10.2 | median rank of v: shown=92 alt=89 nomem=
+[RECALL L=   64] hit%: M=  1.6 M0(no mem)=  2.3 alt(v unseen)=  1.6 | median rank of v: shown=123 alt=130 nome
+[RECALL L=  512] hit%: M=  1.6 M0(no mem)=  1.6 alt(v unseen)=  0.8 | median rank of v: shown=205 alt=201 nome
+=== recallB-wv4 start 19:55:29
+=== recallB-wv4 exit=0 end 20:10:13
+[VAL step=   0] NLL=8.4365 (Uniform=8.318) | BPT=12.171 | est_BPB=6.000 | Serve_Top1=0.00%
+[VAL   step= 250/20000] NLL=6.3162 | BPT=9.112 | est_BPB=4.492 (vs Uni=-0.055, Bi=-0.692) | Serve_Top1=3.84% (n=2420)
+[VAL   step= 500/20000] NLL=6.2998 | BPT=9.089 | est_BPB=4.480 (vs Uni=-0.067, Bi=-0.703) | Serve_Top1=4.67% (n=2420)
+[VAL   step= 750/20000] NLL=6.3150 | BPT=9.111 | est_BPB=4.491 (vs Uni=-0.056, Bi=-0.693) | Serve_Top1=5.17% (n=2420)
+[VAL   step=1000/20000] NLL=6.2923 | BPT=9.078 | est_BPB=4.475 (vs Uni=-0.072, Bi=-0.709) | Serve_Top1=4.79% (n=2420)
+[VAL   step=1250/20000] NLL=6.2770 | BPT=9.056 | est_BPB=4.464 (vs Uni=-0.083, Bi=-0.720) | Serve_Top1=5.04% (n=2420)
+[VAL   step=1500/20000] NLL=6.2725 | BPT=9.049 | est_BPB=4.461 (vs Uni=-0.086, Bi=-0.723) | Serve_Top1=4.75% (n=2420)
+[VAL   step=1750/20000] NLL=6.2566 | BPT=9.026 | est_BPB=4.450 (vs Uni=-0.097, Bi=-0.734) | Serve_Top1=5.25% (n=2420)
+[VAL   step=2000/20000] NLL=6.2493 | BPT=9.016 | est_BPB=4.444 (vs Uni=-0.102, Bi=-0.739) | Serve_Top1=5.08% (n=2420)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rr3-runs/recallB-wv4.uor-lut | 104411136 bytes | steps=2000 val_nll=6.2493 val_bpb=4.4445 | GPU==CPU parity=0x1ccee3d245185dbe | disk reload parity=0x1
+[RECALL L=   16] hit%: M=  8.6 M0(no mem)=  3.1 alt(v unseen)=  7.0 | median rank of v: shown=87 alt=86 nomem=
+[RECALL L=   64] hit%: M=  0.8 M0(no mem)=  0.8 alt(v unseen)=  1.6 | median rank of v: shown=126 alt=129 nome
+[RECALL L=  512] hit%: M=  1.6 M0(no mem)=  1.6 alt(v unseen)=  1.6 | median rank of v: shown=211 alt=204 nome
+RR3_DONE

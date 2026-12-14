@@ -1,0 +1,29 @@
+worktree head 54c95ab 19:00:10
+build-ok exit=0
+smoke-plain exit=0 sha=8a470c28c5e1a58b wv_mean=128.1 | wv_scale_mult=1 (w_attn_v init row scale x this, max_scale_v 512, v commit lr x1 and wd /1; 1 = off)
+smoke-wv1 exit=0 sha=8a470c28c5e1a58b wv_mean=128.1 | wv_scale_mult=1 (w_attn_v init row scale x this, max_scale_v 512, v commit lr x1 and wd /1; 1 = off)
+smoke-wv4 exit=0 sha=0bc8fd77843eab08 wv_mean=513.0 | wv_scale_mult=4 (w_attn_v init row scale x this, max_scale_v 2048, v commit lr x4 and wd /4; 1 = off)
+G1 G2 G4 G5 pass
+--- planted defect: v commit gets the shared lr and wd again
+build-def exit=0
+smoke-wv4def exit=0 sha=e1508598ff4c00d3 wv_mean=511.3 | wv_scale_mult=4 (w_attn_v init row scale x this, max_scale_v 2048, v commit lr x4 and wd /4; 1 = off)
+G5 fails on the defect (pre-fix sha reproduced, as it must)
+build-final exit=0
+smoke-wv4again exit=0 sha=0bc8fd77843eab08 wv_mean=513.0 | wv_scale_mult=4 (w_attn_v init row scale x this, max_scale_v 2048, v commit lr x4 and wd /4; 1 = off)
+GATES_PASS restored head 54c95ab
+recallgen src=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 total=30000053 episode_tokens=30000053 (100.0%) episodes_by_L=[367014, 365551] lengths=[16, 64] prose_spans=0 supervised_targets=732565 seed_in=1
+=== recallA-plain start 19:01:18
+=== recallA-plain exit=1 end 19:04:53
+[VAL step=   0] NLL=8.4366 (Uniform=8.318) | BPT=12.171 | est_BPB=6.000 | Serve_Top1=0.00%
+[VAL   step= 500/20000] NLL=6.2991 | BPT=9.088 | est_BPB=4.480 (vs Uni=-0.067, Bi=-0.704) | Serve_Top1=4.67% (n=2420)
+=== recallB-wv4 start 19:04:53
+=== recallB-wv4 exit=1 end 19:08:28
+[VAL step=   0] NLL=8.4365 (Uniform=8.318) | BPT=12.171 | est_BPB=6.000 | Serve_Top1=0.00%
+[VAL   step= 500/20000] NLL=6.3008 | BPT=9.090 | est_BPB=4.481 (vs Uni=-0.066, Bi=-0.703) | Serve_Top1=4.75% (n=2420)
+=== screenC-wv4 start 19:08:28
+=== screenC-wv4 exit=0 end 19:39:57
+[VAL step=   0] NLL=8.4492 (Uniform=8.318) | BPT=12.190 | est_BPB=6.564 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.2387 | BPT=4.673 | est_BPB=2.516 (vs Uni=-2.194, Bi=-0.601) | Serve_Top1=37.03% (n=63836)
+[VAL   step=2000/20000] NLL=2.8921 | BPT=4.172 | est_BPB=2.247 (vs Uni=-2.463, Bi=-0.871) | Serve_Top1=41.06% (n=63836)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rr2-runs/screenC-wv4.uor-lut | 104411136 bytes | steps=2000 val_nll=2.8921 val_bpb=2.2467 | GPU==CPU parity=0x0c1024560bb4dc81 | disk reload parity=0x0
+RR2_DONE

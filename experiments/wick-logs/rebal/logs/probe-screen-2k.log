@@ -1,0 +1,8 @@
+745e8a864d7fb4531dd3f907357f17e9f78f36f4bad941de66678e8fd8f79b61  /mnt/nvme2tb/claude/uor-native/runs/rr-runs/screen-2k.uor-lut
+[RECALLPROBE] model=/mnt/nvme2tb/claude/uor-native/runs/rr-runs/screen-2k.uor-lut vocab=4096 blocks=12 mean|w_sh_out| (Q10)=1004.6 trials=128 lengths=[16, 64, 512] (User phase, Clifford store OFF)
+[RECALLPROBE] mean w_attn_v row scale (Q15/512 = 1.0) = 502.4
+[RECALL L=   16] hit%: M=  0.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=269 alt=307 nomem=225 | P(shown<alt)=0.62 P(shown<nomem)=0.48 | mean log2-rank gain vs alt=+0.14 vs nomem=-0.01
+[RECALL L=   64] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=365 alt=375 nomem=370 | P(shown<alt)=0.48 P(shown<nomem)=0.41 | mean log2-rank gain vs alt=-0.01 vs nomem=-0.12
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=805 alt=798 nomem=666 | P(shown<alt)=0.53 P(shown<nomem)=0.38 | mean log2-rank gain vs alt=+0.02 vs nomem=-0.18
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
