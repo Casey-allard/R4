@@ -1,0 +1,7 @@
+[D97-SELFTEST] row 0 target_rms=120 dc=0 r=120.27 below256=true | rel_err_vs_fd=2.220e-3 sign_dot=+3.506e-2 changed=512 -> PASS
+[D97-SELFTEST] row 1 target_rms=200 dc=0 r=200.18 below256=true | rel_err_vs_fd=7.997e-4 sign_dot=+5.938e-3 changed=512 -> PASS
+[D97-SELFTEST] row 2 target_rms=240 dc=0 r=240.13 below256=true | rel_err_vs_fd=5.551e-4 sign_dot=+4.804e-4 changed=512 -> PASS
+[D97-SELFTEST] row 3 target_rms=255 dc=0 r=255.13 below256=true | rel_err_vs_fd=5.007e-4 sign_dot=+1.435e-6 changed=512 -> PASS
+[D97-SELFTEST] row 4 target_rms=300 dc=0 r=300.10 below256=false | rel_err_vs_fd=0.000e0 sign_dot=+0.000e0 changed=0 -> PASS
+[D97-SELFTEST] row 5 target_rms=180 dc=90 r=180.18 below256=true | rel_err_vs_fd=9.873e-4 sign_dot=+1.095e-2 changed=512 -> PASS
+[D97-SELFTEST] PASS: penalty gradient matches the finite difference; rows >= 256 untouched
