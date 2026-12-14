@@ -287,10 +287,14 @@ export async function generateNativeUorlReply(
       ? `UORL v9 · WASM SIMD128 (i8x16.popcnt)`
       : `UORL v9 · SWAR Integer`
     : session.v2Model?.header.version === 10
-      ? session.v2Model.v10Experts?.wasmEngine
-        ? `UORL v10 · E8 WASM SIMD128 (2.75 bpw)`
-        : `UORL v10 · E8 Integer (2.75 bpw)`
-      : `UORL v${session.version} · Bit-Exact Integer`;
+      ? session.v2Model.fullWasmEngine
+        ? `UORL v10 · Full WASM SIMD128 (E8 2.75 bpw)`
+        : session.v2Model.v10Experts?.wasmEngine
+          ? `UORL v10 · E8 WASM SIMD128 (2.75 bpw)`
+          : `UORL v10 · E8 Integer (2.75 bpw)`
+      : session.v2Model?.fullWasmEngine
+        ? `UORL v${session.version} · Full WASM SIMD128 (Bit-Plane)`
+        : `UORL v${session.version} · Bit-Exact Integer`;
 
   const trace: OtelUorTrace = {
     traceId,
