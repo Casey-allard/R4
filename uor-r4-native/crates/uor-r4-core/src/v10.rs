@@ -5,7 +5,10 @@
 //! canonical-form rules and the E8 root table. The integer expert forward lives with the
 //! serving code.
 
-use crate::model::{UorlV2Header, UorlV2Model, HEADER_BYTES_V2};
+use crate::model::{
+    forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State, HEADER_BYTES_V2,
+};
+use crate::{HopfFiberPointQ30, SpeakerPhase};
 use std::fmt;
 
 pub const UORL_V10_VERSION: u32 = 10;
@@ -1010,6 +1013,146 @@ fn check_provenance(m: &V10Manifest) -> Result<(), V10Error> {
         });
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Integer expert forward (spec §5.3)
+// ---------------------------------------------------------------------------------------------
+
+/// Signed INT4 activations `a[c] = Σ_p 2^p (pos_p[c] − neg_p[c])` ∈ [−7, 7] from the three
+/// planes `encode_int4_bitplane` writes (plane-major, `n.div_ceil(64)` words per plane).
+pub fn int4_from_planes(act_pos: &[u64], act_neg: &[u64], out: &mut [i32]) {
+    let n = out.len();
+    let wpr = n.div_ceil(64);
+    for (c, dst) in out.iter_mut().enumerate() {
+        let (w, bit) = (c >> 6, c & 63);
+        let mut a = 0i32;
+        for p in 0..3 {
+            let pos = ((act_pos[p * wpr + w] >> bit) & 1) as i32;
+            let neg = ((act_neg[p * wpr + w] >> bit) & 1) as i32;
+            a += (pos - neg) << p;
+        }
+        *dst = a;
+    }
+}
+
+/// `acc = Σ_g G_g · D_g` for one row, with `D_g = Σ_c x[c]·W̃[c]` exact in i32.
+#[inline]
+fn e8_row_acc(m: &E8ExpertMatrix, row: usize, x: &[i32]) -> i64 {
+    let gpr = m.groups_per_row();
+    let mut acc = 0i64;
+    for g in 0..gpr {
+        let n = row * gpr + g;
+        let gs = m.g[n];
+        if gs == 0 {
+            continue;
+        }
+        let wt = m.w_tilde_group(n);
+        let xs = &x[64 * g..64 * g + 64];
+        let mut dg = 0i32;
+        for c in 0..64 {
+            dg += xs[c] * wt[c] as i32;
+        }
+        acc += gs as i64 * dg as i64;
+    }
+    acc
+}
+
+/// Up projection: `hidden[r] = acc > 0 ? min(acc >> 16, 4096) : 0`.
+pub fn e8_matvec_up(m: &E8ExpertMatrix, a: &[i32], hidden: &mut [i32]) {
+    for (r, h) in hidden.iter_mut().enumerate().take(m.rows) {
+        let acc = e8_row_acc(m, r, a);
+        *h = if acc > 0 {
+            (acc >> 16).min(4096) as i32
+        } else {
+            0
+        };
+    }
+}
+
+/// Down projection: `out[i] += ((acc >> 18) · w_q15) >> 15`, with `h[c] = min(7, (hv·3+128)>>8)`.
+pub fn e8_matvec_down_accum(m: &E8ExpertMatrix, h: &[i32], w_q15: i64, out: &mut [i32]) {
+    for (i, o) in out.iter_mut().enumerate().take(m.rows) {
+        let scaled = e8_row_acc(m, i, h) >> 18;
+        *o += ((scaled * w_q15) >> 15) as i32;
+    }
+}
+
+/// The 3-bit hidden magnitude the down projection reads (v8's uint4 encode, as values).
+pub fn hidden_magnitude(hv: i32) -> i32 {
+    if hv > 0 {
+        ((hv * 3 + 128) >> 8).min(7)
+    } else {
+        0
+    }
+}
+
+/// A v10 file's routed experts as the expert source of the exact integer forward.
+pub struct V10RoutedExperts<'a>(pub &'a UorlV10Model);
+
+impl RoutedExperts for V10RoutedExperts<'_> {
+    fn num_experts(&self, block: usize) -> usize {
+        self.0.e8_up[block].len()
+    }
+
+    fn apply(&self, block: usize, eid: usize, w_q15: i64, state: &mut UorlV2State) {
+        let up = &self.0.e8_up[block][eid];
+        let down = &self.0.e8_down[block][eid];
+        let mut a = vec![0i32; up.cols];
+        int4_from_planes(&state.act_pos, &state.act_neg, &mut a);
+        e8_matvec_up(up, &a, &mut state.hidden[..up.rows]);
+        let h: Vec<i32> = state.hidden[..up.rows]
+            .iter()
+            .map(|&v| hidden_magnitude(v))
+            .collect();
+        e8_matvec_down_accum(down, &h, w_q15, &mut state.expert_out);
+    }
+}
+
+impl UorlV10Model {
+    /// One exact integer step: the v8 forward with the routed experts read from the E8 planes.
+    pub fn forward_step(
+        &self,
+        state: &mut UorlV2State,
+        token_id: u32,
+        speaker: SpeakerPhase,
+        use_clifford_store: bool,
+    ) -> (u32, i32, HopfFiberPointQ30) {
+        forward_step_exact_with(
+            &self.base,
+            &V10RoutedExperts(self),
+            state,
+            token_id,
+            speaker,
+            use_clifford_store,
+        )
+    }
+
+    pub fn new_state(&self) -> UorlV2State {
+        UorlV2State::new(&self.base.header)
+    }
+
+    /// The 32-token parity probe of spec §7: tokens `(t·173 + 29) mod vocab`, User on even `t`,
+    /// Assistant on odd, no Clifford store; `checksum = checksum·6364136223846793005 + pred`
+    /// (wrapping) from `V10_PARITY_SEED`.
+    pub fn parity_probe(&self) -> u64 {
+        let vocab = self.base.header.vocab_size as usize;
+        let mut state = self.new_state();
+        let mut checksum = V10_PARITY_SEED;
+        for t in 0..32usize {
+            let tok = ((t * 173 + 29) % vocab) as u32;
+            let phase = if t & 1 == 0 {
+                SpeakerPhase::User
+            } else {
+                SpeakerPhase::Assistant
+            };
+            let (pred, _, _) = self.forward_step(&mut state, tok, phase, false);
+            checksum = checksum
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(pred as u64);
+        }
+        checksum
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

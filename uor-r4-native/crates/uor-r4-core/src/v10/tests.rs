@@ -594,3 +594,158 @@ fn v10_v8_bytes_unchanged_by_body_refactor() {
         assert_eq!(back.to_bytes(), bytes);
     }
 }
+
+// ---------------------------------------------------------------- integer forward (spec §5.3)
+
+/// Reference: w = G·W̃·2^−19 summed per weight in i128, then floor(8·Σ a·w) = floor(Σ/2^16) for
+/// up and floor(2·Σ h·w) = floor(Σ/2^18) for down.
+fn ref_row(m: &E8ExpertMatrix, row: usize, x: &[i32]) -> i128 {
+    let gpr = m.groups_per_row();
+    let mut s = 0i128;
+    for c in 0..m.cols {
+        let n = row * gpr + c / 64;
+        let wt = m.w_tilde_group(n)[c % 64] as i128;
+        s += x[c] as i128 * m.g[n] as i128 * wt;
+    }
+    s
+}
+
+#[test]
+fn v10_forward_matches_reference() {
+    let mut rng = Rng(99);
+    for trial in 0..20 {
+        let (rows, cols) = if trial % 2 == 0 {
+            (192, 512)
+        } else {
+            (512, 192)
+        };
+        let m = gen_matrix(rows, cols, &mut rng);
+        // Up: signed INT4 inputs in [-7, 7].
+        let a: Vec<i32> = (0..cols).map(|_| rng.below(15) as i32 - 7).collect();
+        let mut hidden = vec![0i32; rows];
+        e8_matvec_up(&m, &a, &mut hidden);
+        for r in 0..rows {
+            let s = ref_row(&m, r, &a);
+            let want = if s > 0 {
+                s.div_euclid(1 << 16).min(4096) as i32
+            } else {
+                0
+            };
+            assert_eq!(hidden[r], want, "up trial {trial} row {r}");
+        }
+        // Down: magnitudes in [0, 7], a router weight with sign tests.
+        let h: Vec<i32> = (0..cols).map(|_| rng.below(8) as i32).collect();
+        let w_q15 = rng.below(32_768) as i64;
+        let mut out = vec![5i32; rows];
+        e8_matvec_down_accum(&m, &h, w_q15, &mut out);
+        for i in 0..rows {
+            let scaled = ref_row(&m, i, &h).div_euclid(1 << 18);
+            let want = 5 + (scaled * w_q15 as i128).div_euclid(1 << 15) as i32;
+            assert_eq!(out[i], want, "down trial {trial} row {i}");
+        }
+    }
+}
+
+#[test]
+fn v10_forward_floor_on_negative_acc() {
+    // One group, one block: W̃ = 15·(2·2 + 2) = 90 on columns 0 and 1; G = 1.
+    let mut m = E8ExpertMatrix::zeros(1, 64);
+    m.idx[0] = 0;
+    m.idx[8] = 0;
+    set_q1(&mut m, 0, 0, 15);
+    m.g[0] = 1;
+    let mut x = vec![0i32; 64];
+    x[0] = -1; // acc = -90
+    let mut out = vec![0i32];
+    e8_matvec_down_accum(&m, &x, 32_767, &mut out);
+    // floor(-90 / 2^18) = -1; floor(-1 · 32767 / 2^15) = -1
+    assert_eq!(out[0], -1);
+}
+
+#[test]
+fn v10_int4_planes_round_trip() {
+    let vals: Vec<i32> = (0..192).map(|i| (i % 15) - 7).collect();
+    // Build planes the way encode_int4_bitplane lays them out (plane-major, 3 planes).
+    let wpr = 3;
+    let (mut pos, mut neg) = (vec![0u64; 3 * wpr], vec![0u64; 3 * wpr]);
+    for (c, &v) in vals.iter().enumerate() {
+        let mag = v.unsigned_abs();
+        for p in 0..3 {
+            if (mag >> p) & 1 == 1 {
+                if v > 0 {
+                    pos[p * wpr + c / 64] |= 1 << (c % 64);
+                } else {
+                    neg[p * wpr + c / 64] |= 1 << (c % 64);
+                }
+            }
+        }
+    }
+    let mut out = vec![0i32; 192];
+    int4_from_planes(&pos, &neg, &mut out);
+    assert_eq!(out, vals);
+    // And against the crate's own encoder on Q8 inputs.
+    let x: Vec<i32> = (0..192).map(|i| (i as i32 * 37) % 700 - 350).collect();
+    let (mut p2, mut n2) = (vec![0u64; 3 * wpr], vec![0u64; 3 * wpr]);
+    crate::model::encode_int4_bitplane(&x, &mut p2, &mut n2);
+    let mut a = vec![0i32; 192];
+    int4_from_planes(&p2, &n2, &mut a);
+    assert!(a.iter().all(|&v| (-7..=7).contains(&v)));
+    assert!(a.iter().any(|&v| v < 0) && a.iter().any(|&v| v > 0));
+}
+
+#[test]
+fn v10_forward_uses_learned_routing_and_is_deterministic() {
+    let m = fixture(small_cfg(), 31, true, Some(TOKENIZER));
+    let e = V10RoutedExperts(&m);
+    for b in 0..m.base.blocks.len() {
+        assert_eq!(
+            e.num_experts(b),
+            m.base.blocks[b].w_gate.rows,
+            "block {b} learned gate"
+        );
+    }
+    let p1 = m.parity_probe();
+    let back = UorlV10Model::from_bytes(&m.to_bytes().unwrap()).unwrap();
+    assert_eq!(back.parity_probe(), p1, "probe survives a write/read");
+    assert_ne!(p1, V10_PARITY_SEED);
+    // Different expert planes give a different probe (the experts are actually read).
+    let mut m2 = m.clone();
+    for b in 0..m2.e8_up.len() {
+        for e in 0..m2.e8_up[b].len() {
+            let (r, c) = (m2.e8_down[b][e].rows, m2.e8_down[b][e].cols);
+            m2.e8_down[b][e] = E8ExpertMatrix::zeros(r, c);
+        }
+    }
+    let mut s1 = m.new_state();
+    let mut s2 = m2.new_state();
+    let mut differs = false;
+    for t in 0..8u32 {
+        m.forward_step(&mut s1, t * 7 + 3, SpeakerPhase::User, false);
+        m2.forward_step(&mut s2, t * 7 + 3, SpeakerPhase::User, false);
+        differs |= s1.carrier != s2.carrier;
+    }
+    assert!(differs, "zeroing the down planes must change the carrier");
+}
+
+/// The generic backbone (`forward_backbone_with`) must leave the v8 forward unchanged. Values
+/// taken from origin/main `51dc764` before the refactor.
+#[test]
+fn v10_v8_forward_unchanged_by_generic_backbone() {
+    use crate::model::{forward_step_exact, UorlV2State};
+    let m = UorlV2Model::new_deterministic(small_cfg(), 0x554F_524C_2026_0007);
+    let mut st = UorlV2State::new(&m.header);
+    let mut chk: u64 = 0x554F_524C_0008_0000;
+    let mut csum: i64 = 0;
+    for t in 0..32usize {
+        let tok = ((t * 173 + 29) % 256) as u32;
+        let ph = if t & 1 == 0 {
+            SpeakerPhase::User
+        } else {
+            SpeakerPhase::Assistant
+        };
+        let (p, _, _) = forward_step_exact(&m, &mut st, tok, ph, false);
+        chk = chk.wrapping_mul(6364136223846793005).wrapping_add(p as u64);
+        csum += st.carrier.iter().map(|&v| v as i64).sum::<i64>();
+    }
+    assert_eq!((chk, csum), (0x5b21b5884576f31a, -16111));
+}
