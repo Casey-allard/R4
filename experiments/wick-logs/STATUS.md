@@ -121,4 +121,5 @@ Logs and full tables: `stab7k/README.md`. Flags: `--carrier-exact-bwd --norm-tru
   
   The mechanism is slower and higher in the stack than in v19, not removed.
 - Nothing was patched. The all-E8 check stays held.
+- **Diagnosis (logs only, `stab7k/DIAGNOSIS.md`):** the mid-norm in blocks 6–11 has input RMS below 256 (about 197 at b11), so it re-amplifies by up to 1.30 per block. That accounts for 2.43× of the 5.47× hump. The mixer output `x_norm + conv_out + mix_out` partly cancels `x_norm` in the upper blocks. The other 2.13× (1.13 per block) is in unlogged paths (conv/mixer Jacobians, expert residual). Next: per-block conv/mix/expert RMS and cosine diagnostics, then a training-only penalty or targeted decay; no format change.
 
