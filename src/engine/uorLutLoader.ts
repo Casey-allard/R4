@@ -9,6 +9,19 @@
  * - UORL v2/v3: Backwards-compatible legacy loader for earlier `.uor-lut` artifacts.
  */
 
+import {
+  UORL_V10_PARITY_SEED,
+  UORL_V10_VERSION,
+  type UorlV10ExpertSection,
+  type UorlV10ExtHeader,
+  type UorlV10Manifest,
+  assembleUorlV10Bytes,
+  e8MatvecDownAccumScalarI64,
+  e8MatvecUpScalarI64,
+  getV10MatrixGroupOffset,
+  parseUorlV10Sections,
+} from './uorlV10E8.ts';
+
 export const UORL_V2_VERSION = 2;
 export const UORL_V3_VERSION = 3;
 export const UORL_V4_VERSION = 4;
@@ -16,6 +29,7 @@ export const UORL_V5_VERSION = 5;
 export const UORL_V6_VERSION = 6;
 export const UORL_V7_VERSION = 7;
 export const UORL_V8_VERSION = 8;
+export { UORL_V10_VERSION };
 export const UORL_HEADER_BYTES_V2 = 64;
 export const SH_MODES = 8;
 export const SH_MODES_V4 = 4;
@@ -89,6 +103,11 @@ export interface UorlV2Model {
   vocabRows: TernaryBitPlaneMatrixU32;
   cellBiasQ8: Int16Array;
   vocabBiasQ8: Int16Array;
+  v10Ext?: UorlV10ExtHeader;
+  v10Manifest?: UorlV10Manifest;
+  v10ManifestJson?: string;
+  v10EmbeddedTokenizerJson?: string | null;
+  v10Experts?: UorlV10ExpertSection;
 }
 
 export interface UorlV2VerificationReport {
@@ -167,10 +186,11 @@ export function parseUorlV2Header(buffer: ArrayBuffer | Uint8Array): UorlV2Heade
     version !== UORL_V5_VERSION &&
     version !== UORL_V6_VERSION &&
     version !== UORL_V7_VERSION &&
-    version !== UORL_V8_VERSION
+    version !== UORL_V8_VERSION &&
+    version !== UORL_V10_VERSION
   ) {
     throw new Error(
-      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION}–v${UORL_V8_VERSION}; use parseUorlV9Model for v9)`
+      `Unsupported UORL version ${version} (expected v${UORL_V2_VERSION}–v${UORL_V8_VERSION} or v${UORL_V10_VERSION}; use parseUorlV9Model for v9)`
     );
   }
   const valBpbX1000 = dv.getUint32(44, true);
@@ -251,11 +271,19 @@ function readBitPlaneMatrix(
   return { rows, cols, wordsPerRow, posU32, negU32, rowScaleQ15 };
 }
 
-export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model {
+export function parseUorlV2Model(
+  buffer: ArrayBuffer | Uint8Array,
+  opts?: { mountWasmSimd?: boolean }
+): UorlV2Model {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const header = parseUorlV2Header(bytes);
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const cursor = { pos: UORL_HEADER_BYTES_V2 };
+
+  const isV10 = header.version === UORL_V10_VERSION;
+  const v10 = isV10
+    ? parseUorlV10Sections(bytes, header, opts?.mountWasmSimd ?? true)
+    : null;
+  const cursor = { pos: v10 ? v10.ext.bodyOffset : UORL_HEADER_BYTES_V2 };
 
   const {
     version,
@@ -307,9 +335,11 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
         : emptyBitPlaneMatrix(dModel, 0);
     const expertsUp: TernaryBitPlaneMatrixU32[] = [];
     const expertsDown: TernaryBitPlaneMatrixU32[] = [];
-    for (let e = 0; e < numExperts; e++) {
-      expertsUp.push(readBitPlaneMatrix(dv, cursor, expertInter, dModel));
-      expertsDown.push(readBitPlaneMatrix(dv, cursor, dModel, expertInter));
+    if (!isV10) {
+      for (let e = 0; e < numExperts; e++) {
+        expertsUp.push(readBitPlaneMatrix(dv, cursor, expertInter, dModel));
+        expertsDown.push(readBitPlaneMatrix(dv, cursor, dModel, expertInter));
+      }
     }
     blocks.push({
       wConv,
@@ -351,6 +381,15 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
       version >= UORL_V3_VERSION ? readI16Array(dv, cursor, vocabSize) : new Int16Array(vocabSize);
   }
 
+  if (v10) {
+    const bodyReadBytes = cursor.pos - v10.ext.bodyOffset;
+    if (bodyReadBytes !== v10.ext.bodyBytes) {
+      throw new Error(
+        `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${bodyReadBytes}`
+      );
+    }
+  }
+
   return {
     header,
     fileBytes: bytes.byteLength,
@@ -361,7 +400,141 @@ export function parseUorlV2Model(buffer: ArrayBuffer | Uint8Array): UorlV2Model 
     vocabRows,
     cellBiasQ8,
     vocabBiasQ8,
+    ...(v10
+      ? {
+          v10Ext: v10.ext,
+          v10Manifest: v10.manifest,
+          v10ManifestJson: v10.manifestJson,
+          v10EmbeddedTokenizerJson: v10.embeddedTokenizerJson,
+          v10Experts: v10.experts,
+        }
+      : {}),
   };
+}
+
+function writeI16Array(out: Uint8Array, dv: DataView, cursor: { pos: number }, arr: Int16Array): void {
+  for (let i = 0; i < arr.length; i++) {
+    dv.setInt16(cursor.pos + i * 2, arr[i], true);
+  }
+  cursor.pos += arr.length * 2;
+  void out;
+}
+
+function bitPlaneMatrixByteLength(mat: TernaryBitPlaneMatrixU32): number {
+  const totalWords64 = mat.rows * mat.wordsPerRow;
+  return totalWords64 * 16 + mat.rows * 2;
+}
+
+function writeBitPlaneMatrix(
+  out: Uint8Array,
+  dv: DataView,
+  cursor: { pos: number },
+  mat: TernaryBitPlaneMatrixU32
+): void {
+  const u32Count = mat.rows * mat.wordsPerRow * 2;
+  for (let i = 0; i < u32Count; i++) {
+    dv.setUint32(cursor.pos + i * 4, mat.posU32[i], true);
+  }
+  cursor.pos += u32Count * 4;
+  for (let i = 0; i < u32Count; i++) {
+    dv.setUint32(cursor.pos + i * 4, mat.negU32[i], true);
+  }
+  cursor.pos += u32Count * 4;
+  writeI16Array(out, dv, cursor, mat.rowScaleQ15);
+}
+
+/**
+ * Serializes a loaded or constructed UORL v10 model back into canonical normative bytes
+ * (Gate V3: `serializeUorlV10Model(parseUorlV2Model(bytes))` is byte-identical to `bytes`).
+ */
+export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
+  if (
+    model.header.version !== UORL_V10_VERSION ||
+    !model.v10Ext ||
+    !model.v10Experts ||
+    !model.v10ManifestJson
+  ) {
+    throw new Error('serializeUorlV10Model requires a valid UORL v10 model with extension metadata');
+  }
+  const h = model.header;
+  const headerV8Bytes = new Uint8Array(UORL_HEADER_BYTES_V2);
+  const hdv = new DataView(headerV8Bytes.buffer);
+  headerV8Bytes[0] = 0x55; // 'U'
+  headerV8Bytes[1] = 0x4f; // 'O'
+  headerV8Bytes[2] = 0x52; // 'R'
+  headerV8Bytes[3] = 0x4c; // 'L'
+  hdv.setUint32(4, UORL_V10_VERSION, true);
+  hdv.setUint32(8, h.numBlocks, true);
+  hdv.setUint32(12, h.dModel, true);
+  hdv.setUint32(16, h.expertInter, true);
+  hdv.setUint32(20, h.numExperts, true);
+  hdv.setUint32(24, h.topK, true);
+  hdv.setUint32(28, h.numHeads, true);
+  hdv.setUint32(32, h.vocabSize, true);
+  hdv.setUint32(36, h.roDim, true);
+  hdv.setUint32(40, h.trainSteps, true);
+  hdv.setUint32(44, h.valBpbX1000, true);
+  hdv.setUint32(48, Number(h.parityChecksum & 0xffffffffn), true);
+  hdv.setUint32(52, Number((h.parityChecksum >> 32n) & 0xffffffffn), true);
+  hdv.setUint32(56, h.sharedInter, true);
+  hdv.setUint32(60, h.shModes, true);
+
+  // Measure exact v8 body size (routed experts omitted)
+  let bodyLen = model.embedQ8.length * 2;
+  for (const blk of model.blocks) {
+    bodyLen +=
+      blk.wConv.length * 2 +
+      blk.wRotor.length * 2 +
+      blk.wShK.length * 2 +
+      blk.wShQ.length * 2 +
+      blk.wShOut.length * 2 +
+      blk.routerBias.length * 2 +
+      bitPlaneMatrixByteLength(blk.wAttnQ) +
+      bitPlaneMatrixByteLength(blk.wAttnK) +
+      bitPlaneMatrixByteLength(blk.wAttnV!) +
+      bitPlaneMatrixByteLength(blk.wGate!);
+    if (h.sharedInter > 0) {
+      bodyLen += bitPlaneMatrixByteLength(blk.sharedUp) + bitPlaneMatrixByteLength(blk.sharedDown);
+    }
+  }
+  bodyLen +=
+    bitPlaneMatrixByteLength(model.roProj) +
+    bitPlaneMatrixByteLength(model.vocabRows) +
+    model.vocabBiasQ8.length * 2;
+
+  const bodyBytes = new Uint8Array(bodyLen);
+  const bdv = new DataView(bodyBytes.buffer);
+  const cursor = { pos: 0 };
+  writeI16Array(bodyBytes, bdv, cursor, model.embedQ8);
+  for (const blk of model.blocks) {
+    writeI16Array(bodyBytes, bdv, cursor, blk.wConv);
+    writeI16Array(bodyBytes, bdv, cursor, blk.wRotor);
+    writeI16Array(bodyBytes, bdv, cursor, blk.wShK);
+    writeI16Array(bodyBytes, bdv, cursor, blk.wShQ);
+    writeI16Array(bodyBytes, bdv, cursor, blk.wShOut);
+    writeI16Array(bodyBytes, bdv, cursor, blk.routerBias);
+    writeBitPlaneMatrix(bodyBytes, bdv, cursor, blk.wAttnQ);
+    writeBitPlaneMatrix(bodyBytes, bdv, cursor, blk.wAttnK);
+    writeBitPlaneMatrix(bodyBytes, bdv, cursor, blk.wAttnV!);
+    writeBitPlaneMatrix(bodyBytes, bdv, cursor, blk.wGate!);
+    if (h.sharedInter > 0) {
+      writeBitPlaneMatrix(bodyBytes, bdv, cursor, blk.sharedUp);
+      writeBitPlaneMatrix(bodyBytes, bdv, cursor, blk.sharedDown);
+    }
+  }
+  writeBitPlaneMatrix(bodyBytes, bdv, cursor, model.roProj);
+  writeBitPlaneMatrix(bodyBytes, bdv, cursor, model.vocabRows);
+  writeI16Array(bodyBytes, bdv, cursor, model.vocabBiasQ8);
+
+  return assembleUorlV10Bytes({
+    headerV8Bytes,
+    extFlags: model.v10Ext.flags,
+    valNllX10000: model.v10Ext.valNllX10000,
+    manifestJson: model.v10ManifestJson,
+    tokenizerJson: model.v10EmbeddedTokenizerJson ?? null,
+    bodyBytes,
+    experts: model.v10Experts,
+  });
 }
 
 function rmsNormQ8(
@@ -624,6 +797,8 @@ export class UorlV2RuntimeState {
   qProj: Int32Array;
   kProj: Int32Array;
   vProj: Int32Array;
+  actI16: Int16Array;
+  hidI16: Int16Array;
 
   constructor(header: UorlV2Header) {
     const nb = header.numBlocks;
@@ -658,22 +833,26 @@ export class UorlV2RuntimeState {
     this.qProj = new Int32Array(nh * shm);
     this.kProj = new Int32Array(nh * shm);
     this.vProj = new Int32Array(d);
+    this.actI16 = new Int16Array(d);
+    this.hidI16 = new Int16Array(inter);
   }
 }
 
 /**
  * Bit-identical integer forward step matching `uor_r4_core::model::forward_step_exact`
- * AND the RTX 4090 SM_89 CUDA forward kernels (supports UORL v2, v3, and v4!).
+ * AND the RTX 4090 SM_89 CUDA forward kernels (supports UORL v2–v8 and v10 E8!).
  */
 export function forwardStepExactUorlV2(
   model: UorlV2Model,
   state: UorlV2RuntimeState,
   tokenId: number,
-  speakerIsAssistant: boolean
+  speakerIsAssistant: boolean,
+  forceScalarE8 = false
 ): number {
   const {
     version,
     dModel: d,
+    expertInter,
     numHeads: nh,
     vocabSize: vocab,
     numExperts: ne,
@@ -685,6 +864,7 @@ export function forwardStepExactUorlV2(
   const isV6 = version >= UORL_V6_VERSION;
   const isV7 = version >= UORL_V7_VERSION;
   const isV8 = version >= UORL_V8_VERSION;
+  const isV10 = version === UORL_V10_VERSION;
   const resLim = isV8 ? 512 : isV5 ? 192 : 512;
   const useReciprocalRms = version >= UORL_V3_VERSION;
   const headDecays = isV6 ? HEAD_DECAY_Q8_V6 : isV4 ? HEAD_DECAY_Q8_V4 : HEAD_DECAY_Q8_V2;
@@ -875,7 +1055,7 @@ export function forwardStepExactUorlV2(
 
     let eIds: [number, number];
     let eW: [number, number];
-    if (isV8 && blk.wGate && blk.wGate.rows === blk.expertsUp.length) {
+    if (isV8 && blk.wGate && blk.wGate.rows === ne) {
       const n = Math.max(2, Math.min(blk.wGate.rows, blk.routerBias.length));
       let best0 = 0;
       let best1 = 1;
@@ -972,21 +1152,66 @@ export function forwardStepExactUorlV2(
           state.expertOut[i] += Number((BigInt(raw) * BigInt(blk.sharedDown.rowScaleQ15[i])) >> 8n);
         }
       }
-      for (let k = 0; k < 2; k++) {
-        const eid = eIds[k];
-        const wQ15 = BigInt(eW[k]);
-        const up = blk.expertsUp[eid];
-        const down = blk.expertsDown[eid];
-        for (let r = 0; r < up.rows; r++) {
-          const raw = dotBitPlaneInt4RowU32(up, r, state.actPos, state.actNeg);
-          state.hidden[r] =
-            raw > 0 ? clampI32((BigInt(raw) * BigInt(up.rowScaleQ15[r])) >> 6n, 0, 4096) : 0;
+      if (isV10 && model.v10Experts) {
+        const v10Exp = model.v10Experts;
+        for (let i = 0; i < d; i++) {
+          const v = state.normed[i];
+          const absV = v < 0 ? -v : v;
+          const mag = Math.min(7, (absV * 3 + 128) >> 8);
+          state.actI16[i] = v < 0 ? -mag : mag;
         }
-        encodeUint4BitPlaneU32(state.hidden, up.rows, state.hidPos);
-        for (let i = 0; i < down.rows; i++) {
-          const raw = dotBitPlaneUint4RowU32(down, i, state.hidPos);
-          const scaled = (BigInt(raw) * BigInt(down.rowScaleQ15[i])) >> 8n;
-          state.expertOut[i] += Number((scaled * wQ15) >> 15n);
+        const useWasm = !forceScalarE8 && v10Exp.wasmEngine !== undefined;
+        for (let k = 0; k < 2; k++) {
+          const eid = eIds[k];
+          const upOff = getV10MatrixGroupOffset(v10Exp, b, eid, false);
+          const downOff = getV10MatrixGroupOffset(v10Exp, b, eid, true);
+          if (useWasm) {
+            v10Exp.wasmEngine!.matvecUp(upOff, expertInter, d, state.actI16, state.hidden);
+          } else {
+            e8MatvecUpScalarI64(v10Exp, upOff, expertInter, d, state.actI16, state.hidden);
+          }
+          for (let r = 0; r < expertInter; r++) {
+            const hv = state.hidden[r];
+            state.hidI16[r] = hv > 0 ? Math.min(7, (hv * 3 + 128) >> 8) : 0;
+          }
+          if (useWasm) {
+            v10Exp.wasmEngine!.matvecDownAccum(
+              downOff,
+              d,
+              expertInter,
+              state.hidI16,
+              eW[k],
+              state.expertOut
+            );
+          } else {
+            e8MatvecDownAccumScalarI64(
+              v10Exp,
+              downOff,
+              d,
+              expertInter,
+              state.hidI16,
+              eW[k],
+              state.expertOut
+            );
+          }
+        }
+      } else {
+        for (let k = 0; k < 2; k++) {
+          const eid = eIds[k];
+          const wQ15 = BigInt(eW[k]);
+          const up = blk.expertsUp[eid];
+          const down = blk.expertsDown[eid];
+          for (let r = 0; r < up.rows; r++) {
+            const raw = dotBitPlaneInt4RowU32(up, r, state.actPos, state.actNeg);
+            state.hidden[r] =
+              raw > 0 ? clampI32((BigInt(raw) * BigInt(up.rowScaleQ15[r])) >> 6n, 0, 4096) : 0;
+          }
+          encodeUint4BitPlaneU32(state.hidden, up.rows, state.hidPos);
+          for (let i = 0; i < down.rows; i++) {
+            const raw = dotBitPlaneUint4RowU32(down, i, state.hidPos);
+            const scaled = (BigInt(raw) * BigInt(down.rowScaleQ15[i])) >> 8n;
+            state.expertOut[i] += Number((scaled * wQ15) >> 15n);
+          }
         }
       }
     } else {
@@ -1121,17 +1346,19 @@ export function verifyLoadedUorlV2Model(
   const sampleTokenIds: number[] = [];
 
   let checksum =
-    header.version >= UORL_V8_VERSION
-      ? 0x554f_524c_0008_0000n
-      : header.version >= UORL_V7_VERSION
-        ? 0x554f_524c_0007_0000n
-        : header.version >= UORL_V6_VERSION
-          ? 0x554f_524c_0006_0000n
-          : header.version >= UORL_V5_VERSION
-            ? 0x554f_524c_0005_0000n
-            : header.version >= UORL_V4_VERSION
-              ? 0x554f_524c_0004_0000n
-              : 0x554f_524c_0002_0000n;
+    header.version === UORL_V10_VERSION
+      ? UORL_V10_PARITY_SEED
+      : header.version >= UORL_V8_VERSION
+        ? 0x554f_524c_0008_0000n
+        : header.version >= UORL_V7_VERSION
+          ? 0x554f_524c_0007_0000n
+          : header.version >= UORL_V6_VERSION
+            ? 0x554f_524c_0006_0000n
+            : header.version >= UORL_V5_VERSION
+              ? 0x554f_524c_0005_0000n
+              : header.version >= UORL_V4_VERSION
+                ? 0x554f_524c_0004_0000n
+                : 0x554f_524c_0002_0000n;
   const t0 = performance.now();
   for (let t = 0; t < tLen; t++) {
     const tok = (t * 173 + 29) % header.vocabSize;

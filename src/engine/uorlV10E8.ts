@@ -1,0 +1,1344 @@
+/**
+ * UOR-R4 `.uor-lut` v10 (E8 Two-Level Share-Half Group-64 Routed Experts) Runtime.
+ *
+ * Implements the frozen normative specification in `docs/uorl-v10-e8-spec.md`:
+ *  - §2–§3: 64-byte v8 header (`version = 10`) + 64-byte v10 extension header + 4096-aligned sections
+ *  - §4:    3-plane packed E8 expert layout (I = 16 B/grp, Q = 4 B/grp, G = 2 B/grp -> 2.75 bpw)
+ *           with strict canonical-form validation (Gate V7)
+ *  - §5:    Canonical 241x8 doubled E8 root table (`R[i] = 2*root_i`, `R[240] = 0`) and exact
+ *           `i32` group dot + `i64` cross-group sum (`>> 16` up, `>> 18` down)
+ *  - §6:    Strict provenance manifest & SHA-256 tokenizer verification
+ *  - §7:    Parity probe seed `0x554F_524C_000A_0000`
+ *  - §8 R1: Exact integer-scale E8 group-64 quantizer (`quantizeE8Group64V10`) with round-half-to-even
+ *  - §10:   Hand-assembled WebAssembly SIMD128 kernel (`v128.load8x8_s` + `i32x4.dot_i16x8_s` + native `i64`)
+ *           bit-identical to the scalar `BigInt` reference on every expert row (Gate V6).
+ */
+
+export const UORL_V10_VERSION = 10;
+export const UORL_V10_EXT_HEADER_BYTES = 64;
+export const UORL_V10_WEIGHT_CODE_E8 = 1;
+export const UORL_V10_GROUP_SIZE = 64;
+export const UORL_V10_GSCALE_SHIFT = 17;
+export const UORL_V10_PARITY_SEED = 0x554f_524c_000a_0000n;
+
+export const UORL_V10_FLAG_TRAINED = 1 << 0;
+export const UORL_V10_FLAG_TOKENIZER_EMBEDDED = 1 << 1;
+export const UORL_V10_FLAGS_KNOWN_MASK = UORL_V10_FLAG_TRAINED | UORL_V10_FLAG_TOKENIZER_EMBEDDED;
+
+export const E8_ZERO_SENTINEL = 240;
+export const E8_MAX_GROUP_SCALE = 32767;
+export const E8_GSCALE_MULT = 131072; // 2^17
+
+export function align4096(x: number): number {
+  const rem = x % 4096;
+  return rem === 0 ? x : x + (4096 - rem);
+}
+
+// ============================================================================
+// 1. PURE-JS SYNCHRONOUS SHA-256 (Browser + Node, zero crypto/async dependency)
+// ============================================================================
+
+const SHA256_K = new Uint32Array([
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+]);
+
+export function sha256HexSyncV10(data: Uint8Array): string {
+  const bitLenHi = Math.floor((data.length * 8) / 0x100000000);
+  const bitLenLo = (data.length * 8) >>> 0;
+  const paddedLen = Math.ceil((data.length + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(data, 0);
+  buf[data.length] = 0x80;
+  const dv = new DataView(buf.buffer);
+  dv.setUint32(paddedLen - 8, bitLenHi, false);
+  dv.setUint32(paddedLen - 4, bitLenLo, false);
+
+  let h0 = 0x6a09e667;
+  let h1 = 0xbb67ae85;
+  let h2 = 0x3c6ef372;
+  let h3 = 0xa54ff53a;
+  let h4 = 0x510e527f;
+  let h5 = 0x9b05688c;
+  let h6 = 0x1f83d9ab;
+  let h7 = 0x5be0cd19;
+  const w = new Uint32Array(64);
+
+  for (let off = 0; off < paddedLen; off += 64) {
+    for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4, false);
+    for (let i = 16; i < 64; i++) {
+      const s0 = ((w[i - 15] >>> 7) | (w[i - 15] << 25)) ^ ((w[i - 15] >>> 18) | (w[i - 15] << 14)) ^ (w[i - 15] >>> 3);
+      const s1 = ((w[i - 2] >>> 17) | (w[i - 2] << 15)) ^ ((w[i - 2] >>> 19) | (w[i - 2] << 13)) ^ (w[i - 2] >>> 10);
+      w[i] = (w[i - 16] + s0 + w[i - 7] + s1) >>> 0;
+    }
+    let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = ((e >>> 6) | (e << 26)) ^ ((e >>> 11) | (e << 21)) ^ ((e >>> 25) | (e << 7));
+      const ch = (e & f) ^ (~e & g);
+      const temp1 = (h + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+      const S0 = ((a >>> 2) | (a << 30)) ^ ((a >>> 13) | (a << 19)) ^ ((a >>> 22) | (a << 10));
+      const maj = (a & b) ^ (a & c) ^ (b & c);
+      const temp2 = (S0 + maj) >>> 0;
+      h = g; g = f; f = e; e = (d + temp1) >>> 0;
+      d = c; c = b; b = a; a = (temp1 + temp2) >>> 0;
+    }
+    h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+    h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+  }
+
+  return [h0, h1, h2, h3, h4, h5, h6, h7]
+    .map((x) => x.toString(16).padStart(8, '0'))
+    .join('');
+}
+
+// ============================================================================
+// 2. CANONICAL 241 x 8 DOUBLED E8 ROOT TABLE (§5.1)
+// ============================================================================
+
+let cachedRootTable241: Int8Array | null = null;
+
+/**
+ * Returns the canonical 241 x 8 `i8` doubled E8 root table (`1,928` bytes):
+ *   - 0..111:   Type A (±1, ±1, 0^6) stored as ±2
+ *   - 112..239: Type B (±1/2)^8 with even minus count stored as ±1
+ *   - 240:      Zero sentinel [0, 0, 0, 0, 0, 0, 0, 0]
+ * Bit-identical to `weight_codes_ste.cuh` and `docs/uorl-v10-e8-spec.md` §5.1.
+ */
+export function getE8DoubledRootTable241(): Int8Array {
+  if (cachedRootTable241) return cachedRootTable241;
+  const table = new Int8Array(241 * 8);
+
+  let idx = 0;
+  for (let i = 0; i < 8; i++) {
+    for (let j = i + 1; j < 8; j++) {
+      for (let s = 0; s < 4; s++) {
+        const base = idx * 8;
+        table[base + i] = (s & 2) !== 0 ? -2 : 2;
+        table[base + j] = (s & 1) !== 0 ? -2 : 2;
+        idx++;
+      }
+    }
+  }
+
+  for (let m = 0; m < 128; m++) {
+    const base = (112 + m) * 8;
+    let negCount = 0;
+    for (let k = 0; k < 7; k++) {
+      const neg = ((m >>> k) & 1) === 1;
+      if (neg) negCount++;
+      table[base + k] = neg ? -1 : 1;
+    }
+    table[base + 7] = (negCount & 1) === 1 ? -1 : 1;
+  }
+
+  // Row 240 stays all zeros (sentinel).
+  cachedRootTable241 = table;
+  return table;
+}
+
+// ============================================================================
+// 3. EXACT R1 QUANTIZER (`quantizeE8Group64V10`, §8 R1 + Gate V2/V8)
+// ============================================================================
+
+/** IEEE-754 round-half-to-even matching C `lrintf` under default rounding mode. */
+export function roundHalfToEven(x: number): number {
+  const f = Math.floor(x);
+  const frac = x - f;
+  if (frac > 0.5) return f + 1;
+  if (frac < 0.5) return f;
+  return (f & 1) === 0 ? f : f + 1;
+}
+
+function encodeTypeAIndex(i: number, j: number, si: number, sj: number): number {
+  let pair = 0;
+  for (let a = 0; a < i; a++) pair += 7 - a;
+  pair += j - i - 1;
+  const s = (si < 0 ? 2 : 0) | (sj < 0 ? 1 : 0);
+  return pair * 4 + s;
+}
+
+function findNearestE8RootV10(
+  w: ArrayLike<number>,
+  offset: number
+): { idx: number; dot: number; gain: number } {
+  let i1 = 0;
+  let i2 = 1;
+  let abs1 = -1;
+  let abs2 = -1;
+  for (let k = 0; k < 8; k++) {
+    const a = Math.abs(w[offset + k]);
+    if (a > abs1) {
+      abs2 = abs1;
+      i2 = i1;
+      abs1 = a;
+      i1 = k;
+    } else if (a > abs2) {
+      abs2 = a;
+      i2 = k;
+    }
+  }
+  const dotA = abs1 + abs2;
+  if (dotA <= 1e-12) {
+    return { idx: E8_ZERO_SENTINEL, dot: 0, gain: 0 };
+  }
+
+  let sumAbs = 0;
+  let negCount = 0;
+  let minIdx = 0;
+  let minAbs = Infinity;
+  let mask8 = 0;
+  for (let k = 0; k < 8; k++) {
+    const wk = w[offset + k];
+    const a = Math.abs(wk);
+    sumAbs += a;
+    if (wk < 0) {
+      negCount++;
+      mask8 |= 1 << k;
+    }
+    if (a < minAbs) {
+      minAbs = a;
+      minIdx = k;
+    }
+  }
+  let dotB = 0.5 * sumAbs;
+  if ((negCount & 1) !== 0) {
+    dotB -= minAbs;
+    mask8 ^= 1 << minIdx;
+  }
+
+  if (dotA >= dotB) {
+    const lo = i1 < i2 ? i1 : i2;
+    const hi = i1 < i2 ? i2 : i1;
+    const si = w[offset + lo] < 0 ? -1 : 1;
+    const sj = w[offset + hi] < 0 ? -1 : 1;
+    return { idx: encodeTypeAIndex(lo, hi, si, sj), dot: dotA, gain: 0.5 * dotA };
+  }
+  return { idx: 112 + (mask8 & 0x7f), dot: dotB, gain: 0.5 * dotB };
+}
+
+export interface E8Group64V10Encoded {
+  readonly idx1: Uint8Array;   // length 8, values 0..240
+  readonly idx2: Uint8Array;   // length 8, values 0..240
+  readonly q1: Uint8Array;     // length 8, values 0..15
+  readonly G: number;          // u16, 0..32767
+  readonly rawG: number;       // unclamped integer G (exporter fails if > 32767)
+  readonly overflow: boolean;  // true iff rawG > 32767
+  readonly deq: Float32Array;  // length 64, exact G * W_tilde * 2^-19
+}
+
+/**
+ * Exact normative §8 R1 group-64 E8 two-level share-half quantizer.
+ * Guarantees canonical §4.1 output (including `G = 0` iff all 8 blocks zero,
+ * per-block `q1 == 0` -> `idx1 = idx2 = 240`, and safe zero-scale handling for Gate V8).
+ */
+export function quantizeE8Group64V10(
+  w64: ArrayLike<number>,
+  offset = 0
+): E8Group64V10Encoded {
+  const rootTable = getE8DoubledRootTable241();
+  const idx1 = new Uint8Array(8);
+  const idx2 = new Uint8Array(8);
+  const q1 = new Uint8Array(8);
+  const rawG1 = new Float32Array(8);
+  const deq = new Float32Array(64);
+
+  idx1.fill(E8_ZERO_SENTINEL);
+  idx2.fill(E8_ZERO_SENTINEL);
+
+  let maxG = 0;
+  for (let b = 0; b < 8; b++) {
+    const r = findNearestE8RootV10(w64, offset + b * 8);
+    idx1[b] = r.idx;
+    rawG1[b] = r.gain;
+    if (r.gain > maxG) maxG = r.gain;
+  }
+
+  const gScale = maxG > 1e-12 ? maxG / 15.0 : 0.0;
+  const rawG = roundHalfToEven(gScale * E8_GSCALE_MULT);
+  const overflow = rawG > E8_MAX_GROUP_SCALE;
+  let G = rawG <= 0 ? 0 : rawG > E8_MAX_GROUP_SCALE ? E8_MAX_GROUP_SCALE : rawG;
+
+  if (G === 0) {
+    idx1.fill(E8_ZERO_SENTINEL);
+    idx2.fill(E8_ZERO_SENTINEL);
+    q1.fill(0);
+    return { idx1, idx2, q1, G: 0, rawG, overflow: false, deq };
+  }
+
+  const gScalePrime = G / E8_GSCALE_MULT;
+  const res = new Float32Array(8);
+  let anyNonZero = false;
+
+  for (let b = 0; b < 8; b++) {
+    if (idx1[b] >= E8_ZERO_SENTINEL) {
+      idx1[b] = E8_ZERO_SENTINEL;
+      idx2[b] = E8_ZERO_SENTINEL;
+      q1[b] = 0;
+      continue;
+    }
+    let q = roundHalfToEven(rawG1[b] / gScalePrime);
+    if (q < 0) q = 0;
+    if (q > 15) q = 15;
+    if (q === 0) {
+      idx1[b] = E8_ZERO_SENTINEL;
+      idx2[b] = E8_ZERO_SENTINEL;
+      q1[b] = 0;
+      continue;
+    }
+
+    q1[b] = q;
+    anyNonZero = true;
+    const g1Quant = q * gScalePrime;
+    const r1Base = idx1[b] * 8;
+    for (let j = 0; j < 8; j++) {
+      res[j] = w64[offset + b * 8 + j] - g1Quant * (rootTable[r1Base + j] * 0.5);
+    }
+
+    const r2 = findNearestE8RootV10(res, 0);
+    const g2 = 0.5 * g1Quant;
+    if (r2.idx < E8_ZERO_SENTINEL && r2.dot * g2 - g2 * g2 > 0) {
+      idx2[b] = r2.idx;
+    } else {
+      idx2[b] = E8_ZERO_SENTINEL;
+    }
+
+    const r2Base = idx2[b] * 8;
+    for (let j = 0; j < 8; j++) {
+      const v = 2 * rootTable[r1Base + j] + rootTable[r2Base + j];
+      const wTilde = q * v;
+      deq[b * 8 + j] = (G * wTilde) / 524288; // exact G * W_tilde * 2^-19
+    }
+  }
+
+  if (!anyNonZero) {
+    G = 0;
+    idx1.fill(E8_ZERO_SENTINEL);
+    idx2.fill(E8_ZERO_SENTINEL);
+    q1.fill(0);
+    deq.fill(0);
+  }
+
+  return { idx1, idx2, q1, G, rawG, overflow, deq };
+}
+
+// ============================================================================
+// 4. v10 EXTENSION HEADER, MANIFEST, PLANE LAYOUT & CANONICAL VALIDATOR (§2–§6)
+// ============================================================================
+
+export interface UorlV10ExtHeader {
+  readonly extBytes: number;
+  readonly weightCode: number;
+  readonly groupSize: number;
+  readonly gscaleShift: number;
+  readonly flags: number;
+  readonly trained: boolean;
+  readonly tokenizerEmbedded: boolean;
+  readonly valNllX10000: number;
+  readonly manifestBytes: number;
+  readonly tokenizerBytes: number;
+  readonly bodyOffset: number;
+  readonly bodyBytes: number;
+  readonly expertOffset: number;
+  readonly expertBytes: number;
+}
+
+export interface UorlV10Manifest {
+  readonly format: 'uorl';
+  readonly version: 10;
+  readonly trained: boolean;
+  readonly steps: number;
+  readonly val_nll: number;
+  readonly val_bpb: number;
+  readonly weight_code: 'e8-2level-sharehalf-g64';
+  readonly expert_bpw: 2.75;
+  readonly other_tensors: 'uorl-v8-hopf-lut';
+  readonly trainer: string;
+  readonly trainer_commit: string;
+  readonly run: string;
+  readonly data: string;
+  readonly tokenizer_sha256: string;
+  readonly created_utc: string;
+}
+
+export interface UorlV10ExpertSection {
+  readonly numBlocks: number;
+  readonly numExperts: number;
+  readonly dModel: number;
+  readonly expertInter: number;
+  readonly groupsPerMatrix: number;
+  readonly totalGroups: number;
+  /** Packed Plane I: `totalGroups * 16` bytes (`idx1[0..8]`, `idx2[0..8]`). */
+  readonly planeI: Uint8Array;
+  /** Packed Plane Q: `totalGroups * 4` bytes (low nibble even `k`, high nibble odd `k`). */
+  readonly planeQ: Uint8Array;
+  /** Packed Plane G: `totalGroups` u16 values (`0..32767`). */
+  readonly planeG: Uint16Array;
+  readonly padItoQ: number;
+  readonly padQtoG: number;
+  readonly expertBytes: number;
+  readonly wasmEngine?: WasmSimd128E8Engine;
+}
+
+export interface UorlV10ParsedMetadata {
+  readonly ext: UorlV10ExtHeader;
+  readonly manifest: UorlV10Manifest;
+  readonly manifestJson: string;
+  readonly embeddedTokenizerJson: string | null;
+  readonly experts: UorlV10ExpertSection;
+}
+
+export function computeV10ExpertPlaneOffsets(
+  expertOffset: number,
+  totalGroups: number
+): {
+  iOffset: number;
+  iBytes: number;
+  qOffset: number;
+  qBytes: number;
+  gOffset: number;
+  gBytes: number;
+  padItoQ: number;
+  padQtoG: number;
+  expertBytes: number;
+} {
+  const iOffset = expertOffset;
+  const iBytes = totalGroups * 16;
+  const qOffset = align4096(iOffset + iBytes);
+  const padItoQ = qOffset - (iOffset + iBytes);
+  const qBytes = totalGroups * 4;
+  const gOffset = align4096(qOffset + qBytes);
+  const padQtoG = gOffset - (qOffset + qBytes);
+  const gBytes = totalGroups * 2;
+  const expertBytes = (gOffset - expertOffset) + gBytes;
+  return { iOffset, iBytes, qOffset, qBytes, gOffset, gBytes, padItoQ, padQtoG, expertBytes };
+}
+
+function assertAllZeroBytes(bytes: Uint8Array, start: number, end: number, label: string): void {
+  for (let i = start; i < end; i++) {
+    if (bytes[i] !== 0) {
+      throw new Error(`UORL v10 non-zero padding byte 0x${bytes[i].toString(16)} in ${label} at offset ${i}`);
+    }
+  }
+}
+
+function readU64Safe(dv: DataView, offset: number, field: string): number {
+  const v = dv.getBigUint64(offset, true);
+  if (v > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new Error(`UORL v10 u64 field ${field} exceeds JS safe integer range`);
+  }
+  return Number(v);
+}
+
+/**
+ * Validates canonical form (§4.1 / Gate V7) across every packed E8 group:
+ *  - every index byte <= 240
+ *  - if q1[k] == 0 or idx1[k] == 240, then q1[k] == 0, idx1[k] == 240, idx2[k] == 240
+ *  - G <= 32767
+ *  - G == 0 if and only if all 8 blocks of the group are zero blocks
+ */
+export function validateCanonicalE8Planes(
+  planeI: Uint8Array,
+  planeQ: Uint8Array,
+  planeG: Uint16Array,
+  totalGroups: number
+): void {
+  if (planeI.byteLength !== totalGroups * 16) {
+    throw new Error(`UORL v10 Plane I size mismatch: got ${planeI.byteLength}, expected ${totalGroups * 16}`);
+  }
+  if (planeQ.byteLength !== totalGroups * 4) {
+    throw new Error(`UORL v10 Plane Q size mismatch: got ${planeQ.byteLength}, expected ${totalGroups * 4}`);
+  }
+  if (planeG.length !== totalGroups) {
+    throw new Error(`UORL v10 Plane G length mismatch: got ${planeG.length}, expected ${totalGroups}`);
+  }
+
+  for (let g = 0; g < totalGroups; g++) {
+    const G = planeG[g];
+    if (G > E8_MAX_GROUP_SCALE) {
+      throw new Error(`UORL v10 canonical violation at group ${g}: G=${G} exceeds ${E8_MAX_GROUP_SCALE}`);
+    }
+    const iBase = g * 16;
+    const qBase = g * 4;
+    let allZero = true;
+    for (let k = 0; k < 8; k++) {
+      const idx1 = planeI[iBase + k];
+      const idx2 = planeI[iBase + 8 + k];
+      const qByte = planeQ[qBase + (k >>> 1)];
+      const q1 = (k & 1) === 0 ? (qByte & 0x0f) : (qByte >>> 4);
+
+      if (idx1 > E8_ZERO_SENTINEL || idx2 > E8_ZERO_SENTINEL) {
+        throw new Error(
+          `UORL v10 canonical violation at group ${g} block ${k}: out-of-range root index (${idx1}, ${idx2})`
+        );
+      }
+      if (q1 === 0 || idx1 === E8_ZERO_SENTINEL) {
+        if (q1 !== 0 || idx1 !== E8_ZERO_SENTINEL || idx2 !== E8_ZERO_SENTINEL) {
+          throw new Error(
+            `UORL v10 canonical violation at group ${g} block ${k}: non-canonical zero block (idx1=${idx1}, q1=${q1}, idx2=${idx2})`
+          );
+        }
+      } else {
+        allZero = false;
+      }
+    }
+    if (G === 0 && !allZero) {
+      throw new Error(`UORL v10 canonical violation at group ${g}: G=0 with non-zero block`);
+    }
+    if (G > 0 && allZero) {
+      throw new Error(`UORL v10 canonical violation at group ${g}: G=${G} on an all-zero group`);
+    }
+  }
+}
+
+export function verifyExternalTokenizerSha256V10(
+  manifest: UorlV10Manifest,
+  tokenizerBytes: Uint8Array | string
+): void {
+  const bytes = typeof tokenizerBytes === 'string' ? new TextEncoder().encode(tokenizerBytes) : tokenizerBytes;
+  const actual = sha256HexSyncV10(bytes);
+  if (manifest.tokenizer_sha256 && actual !== manifest.tokenizer_sha256.toLowerCase()) {
+    throw new Error(
+      `UORL v10 tokenizer SHA-256 mismatch: expected ${manifest.tokenizer_sha256}, got ${actual}`
+    );
+  }
+}
+
+export function parseUorlV10Sections(
+  bytes: Uint8Array,
+  header: {
+    numBlocks: number;
+    dModel: number;
+    expertInter: number;
+    numExperts: number;
+    trainSteps: number;
+    valBpbX1000: number;
+  },
+  mountWasmSimd = true
+): UorlV10ParsedMetadata {
+  if (bytes.byteLength < 128) {
+    throw new Error(`UORL v10 file too small (${bytes.byteLength} bytes < 128)`);
+  }
+  if (header.dModel === 0 || header.dModel % 64 !== 0) {
+    throw new Error(`UORL v10 requires d_model % 64 == 0, got ${header.dModel}`);
+  }
+  if (header.expertInter === 0 || header.expertInter % 64 !== 0) {
+    throw new Error(`UORL v10 requires expert_inter % 64 == 0, got ${header.expertInter}`);
+  }
+
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const extBytes = dv.getUint32(64, true);
+  const weightCode = dv.getUint32(68, true);
+  const groupSize = dv.getUint32(72, true);
+  const gscaleShift = dv.getUint32(76, true);
+  const flags = dv.getUint32(80, true);
+  const valNllX10000 = dv.getUint32(84, true);
+  const manifestBytes = dv.getUint32(88, true);
+  const tokenizerBytes = dv.getUint32(92, true);
+  const bodyOffset = readU64Safe(dv, 96, 'body_offset');
+  const bodyBytes = readU64Safe(dv, 104, 'body_bytes');
+  const expertOffset = readU64Safe(dv, 112, 'expert_offset');
+  const expertBytes = readU64Safe(dv, 120, 'expert_bytes');
+
+  if (extBytes !== UORL_V10_EXT_HEADER_BYTES) {
+    throw new Error(`UORL v10 invalid ext_bytes=${extBytes} (expected 64)`);
+  }
+  if (weightCode !== UORL_V10_WEIGHT_CODE_E8) {
+    throw new Error(`UORL v10 unsupported weight_code=${weightCode} (expected 1)`);
+  }
+  if (groupSize !== UORL_V10_GROUP_SIZE) {
+    throw new Error(`UORL v10 invalid group_size=${groupSize} (expected 64)`);
+  }
+  if (gscaleShift !== UORL_V10_GSCALE_SHIFT) {
+    throw new Error(`UORL v10 invalid gscale_shift=${gscaleShift} (expected 17)`);
+  }
+  if ((flags & ~UORL_V10_FLAGS_KNOWN_MASK) !== 0) {
+    throw new Error(`UORL v10 unknown flags bits set: 0x${flags.toString(16)}`);
+  }
+
+  const trained = (flags & UORL_V10_FLAG_TRAINED) !== 0;
+  const tokenizerEmbedded = (flags & UORL_V10_FLAG_TOKENIZER_EMBEDDED) !== 0;
+  if (tokenizerEmbedded && tokenizerBytes === 0) {
+    throw new Error('UORL v10 flags.tokenizer_embedded is set but tokenizer_bytes is 0');
+  }
+  if (!tokenizerEmbedded && tokenizerBytes !== 0) {
+    throw new Error(`UORL v10 flags.tokenizer_embedded is 0 but tokenizer_bytes=${tokenizerBytes}`);
+  }
+  if (manifestBytes === 0) {
+    throw new Error('UORL v10 manifest_bytes must be > 0');
+  }
+
+  const metaEnd = 128 + manifestBytes + tokenizerBytes;
+  const expectedBodyOffset = align4096(metaEnd);
+  if (bodyOffset % 4096 !== 0 || bodyOffset !== expectedBodyOffset) {
+    throw new Error(
+      `UORL v10 invalid body_offset=${bodyOffset} (expected 4096-aligned ${expectedBodyOffset})`
+    );
+  }
+  const bodyEnd = bodyOffset + bodyBytes;
+  const expectedExpertOffset = align4096(bodyEnd);
+  if (expertOffset % 4096 !== 0 || expertOffset !== expectedExpertOffset) {
+    throw new Error(
+      `UORL v10 invalid expert_offset=${expertOffset} (expected 4096-aligned ${expectedExpertOffset})`
+    );
+  }
+  if (expertOffset + expertBytes !== bytes.byteLength) {
+    throw new Error(
+      `UORL v10 file length mismatch: expert_offset + expert_bytes = ${expertOffset + expertBytes}, file has ${bytes.byteLength} bytes`
+    );
+  }
+
+  assertAllZeroBytes(bytes, metaEnd, bodyOffset, 'header-to-body pad');
+  assertAllZeroBytes(bytes, bodyEnd, expertOffset, 'body-to-expert pad');
+
+  // Parse and validate §6 manifest JSON
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  const manifestSlice = bytes.subarray(128, 128 + manifestBytes);
+  const manifestJson = decoder.decode(manifestSlice);
+  let manifest: UorlV10Manifest;
+  try {
+    manifest = JSON.parse(manifestJson) as UorlV10Manifest;
+  } catch (err) {
+    throw new Error(`UORL v10 invalid manifest JSON: ${err instanceof Error ? err.message : String(err)}`);
+  }
+
+  if (manifest.format !== 'uorl' || manifest.version !== 10) {
+    throw new Error(`UORL v10 manifest format/version mismatch (${manifest.format}/${manifest.version})`);
+  }
+  if (manifest.weight_code !== 'e8-2level-sharehalf-g64' || manifest.expert_bpw !== 2.75) {
+    throw new Error(`UORL v10 manifest weight_code/bpw mismatch (${manifest.weight_code}/${manifest.expert_bpw})`);
+  }
+  if (manifest.other_tensors !== 'uorl-v8-hopf-lut') {
+    throw new Error(`UORL v10 manifest other_tensors mismatch (${manifest.other_tensors})`);
+  }
+  if (typeof manifest.trained !== 'boolean' || manifest.trained !== trained) {
+    throw new Error(`UORL v10 manifest.trained (${manifest.trained}) != flags.trained (${trained})`);
+  }
+  if (manifest.steps !== header.trainSteps) {
+    throw new Error(`UORL v10 manifest.steps (${manifest.steps}) != header.train_steps (${header.trainSteps})`);
+  }
+  if (Math.round(manifest.val_nll * 10000) !== valNllX10000) {
+    throw new Error(
+      `UORL v10 manifest.val_nll (${manifest.val_nll}) != ext.val_nll_x10000 (${valNllX10000})`
+    );
+  }
+  if (Math.round(manifest.val_bpb * 1000) !== header.valBpbX1000) {
+    throw new Error(
+      `UORL v10 manifest.val_bpb (${manifest.val_bpb}) != header.val_bpb_x1000 (${header.valBpbX1000})`
+    );
+  }
+  if (trained) {
+    if (header.trainSteps <= 0 || valNllX10000 <= 0) {
+      throw new Error('UORL v10 trained checkpoint requires train_steps > 0 and val_nll_x10000 > 0');
+    }
+    if (typeof manifest.tokenizer_sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(manifest.tokenizer_sha256)) {
+      throw new Error('UORL v10 trained checkpoint requires a 64-hex tokenizer_sha256 in manifest');
+    }
+  }
+
+  let embeddedTokenizerJson: string | null = null;
+  if (tokenizerEmbedded) {
+    const tokSlice = bytes.subarray(128 + manifestBytes, 128 + manifestBytes + tokenizerBytes);
+    const actualSha = sha256HexSyncV10(tokSlice);
+    if (actualSha !== manifest.tokenizer_sha256.toLowerCase()) {
+      throw new Error(
+        `UORL v10 embedded tokenizer SHA-256 mismatch: manifest=${manifest.tokenizer_sha256}, actual=${actualSha}`
+      );
+    }
+    embeddedTokenizerJson = decoder.decode(tokSlice);
+  }
+
+  // Validate §4.2 E8 plane sizes, zero pads, and §4.1 canonical form
+  const groupsPerMatrix = (header.expertInter * header.dModel) / 64;
+  const totalGroups = header.numBlocks * header.numExperts * 2 * groupsPerMatrix;
+  const planes = computeV10ExpertPlaneOffsets(expertOffset, totalGroups);
+  if (expertBytes !== planes.expertBytes) {
+    throw new Error(
+      `UORL v10 expert_bytes mismatch: header=${expertBytes}, expected ${planes.expertBytes}`
+    );
+  }
+  assertAllZeroBytes(bytes, planes.iOffset + planes.iBytes, planes.qOffset, 'Plane I-to-Q pad');
+  assertAllZeroBytes(bytes, planes.qOffset + planes.qBytes, planes.gOffset, 'Plane Q-to-G pad');
+
+  const planeI = bytes.slice(planes.iOffset, planes.iOffset + planes.iBytes);
+  const planeQ = bytes.slice(planes.qOffset, planes.qOffset + planes.qBytes);
+  const planeG = new Uint16Array(totalGroups);
+  for (let g = 0; g < totalGroups; g++) {
+    planeG[g] = dv.getUint16(planes.gOffset + g * 2, true);
+  }
+
+  validateCanonicalE8Planes(planeI, planeQ, planeG, totalGroups);
+
+  const ext: UorlV10ExtHeader = {
+    extBytes,
+    weightCode,
+    groupSize,
+    gscaleShift,
+    flags,
+    trained,
+    tokenizerEmbedded,
+    valNllX10000,
+    manifestBytes,
+    tokenizerBytes,
+    bodyOffset,
+    bodyBytes,
+    expertOffset,
+    expertBytes,
+  };
+
+  let wasmEngine: WasmSimd128E8Engine | undefined;
+  if (mountWasmSimd && totalGroups > 0) {
+    try {
+      wasmEngine = new WasmSimd128E8Engine(planeI, planeQ, planeG, Math.max(header.dModel, header.expertInter));
+    } catch {
+      wasmEngine = undefined;
+    }
+  }
+
+  return {
+    ext,
+    manifest,
+    manifestJson,
+    embeddedTokenizerJson,
+    experts: {
+      numBlocks: header.numBlocks,
+      numExperts: header.numExperts,
+      dModel: header.dModel,
+      expertInter: header.expertInter,
+      groupsPerMatrix,
+      totalGroups,
+      planeI,
+      planeQ,
+      planeG,
+      padItoQ: planes.padItoQ,
+      padQtoG: planes.padQtoG,
+      expertBytes: planes.expertBytes,
+      wasmEngine,
+    },
+  };
+}
+
+// ============================================================================
+// 5. EXACT SCALAR i64 (BigInt) REFERENCE FORWARD (§5.3)
+// ============================================================================
+
+export function getV10MatrixGroupOffset(
+  experts: UorlV10ExpertSection,
+  blockIdx: number,
+  expertIdx: number,
+  isDown: boolean
+): number {
+  return ((blockIdx * experts.numExperts + expertIdx) * 2 + (isDown ? 1 : 0)) * experts.groupsPerMatrix;
+}
+
+/**
+ * Exact §5.3 scalar reference for routed expert `up` projection:
+ *   D_g  = sum_{c in group g} a[c] * W_tilde[c]   (i32)
+ *   acc  = sum_g G_g * D_g                        (i64)
+ *   out[r] = acc > 0 ? min(acc >> 16, 4096) : 0
+ */
+export function e8MatvecUpScalarI64(
+  experts: UorlV10ExpertSection,
+  matrixGroupOffset: number,
+  rows: number,
+  cols: number,
+  actI16: Int16Array,
+  outHidden: Int32Array
+): void {
+  const rootTable = getE8DoubledRootTable241();
+  const { planeI, planeQ, planeG } = experts;
+  const groupsPerRow = cols >>> 6;
+
+  for (let r = 0; r < rows; r++) {
+    const rowGroupBase = matrixGroupOffset + r * groupsPerRow;
+    let acc = 0n;
+    for (let g = 0; g < groupsPerRow; g++) {
+      const grp = rowGroupBase + g;
+      const G = planeG[grp];
+      if (G === 0) continue;
+      const iBase = grp * 16;
+      const qBase = grp * 4;
+      const cGroup = g << 6;
+      let dg = 0;
+      for (let k = 0; k < 8; k++) {
+        const qByte = planeQ[qBase + (k >>> 1)];
+        const q1 = (k & 1) === 0 ? (qByte & 0x0f) : (qByte >>> 4);
+        if (q1 === 0) continue;
+        const r1Off = planeI[iBase + k] * 8;
+        const r2Off = planeI[iBase + 8 + k] * 8;
+        const cBase = cGroup + (k << 3);
+        let blkDot = 0;
+        for (let j = 0; j < 8; j++) {
+          const v = (rootTable[r1Off + j] << 1) + rootTable[r2Off + j];
+          blkDot += actI16[cBase + j] * v;
+        }
+        dg += blkDot * q1;
+      }
+      acc += BigInt(G) * BigInt(dg);
+    }
+    if (acc > 0n) {
+      const shifted = acc >> 16n;
+      outHidden[r] = shifted > 4096n ? 4096 : Number(shifted);
+    } else {
+      outHidden[r] = 0;
+    }
+  }
+}
+
+/**
+ * Exact §5.3 scalar reference for routed expert `down` projection with Q15 routing weight:
+ *   D_g    = sum_{c in group g} h[c] * W_tilde[c]   (i32)
+ *   acc    = sum_g G_g * D_g                        (i64)
+ *   scaled = acc >> 18
+ *   out[r] += (scaled * w_q15) >> 15                (i64 product)
+ */
+export function e8MatvecDownAccumScalarI64(
+  experts: UorlV10ExpertSection,
+  matrixGroupOffset: number,
+  rows: number,
+  cols: number,
+  hidI16: Int16Array,
+  wQ15: number,
+  outExpert: Int32Array
+): void {
+  const rootTable = getE8DoubledRootTable241();
+  const { planeI, planeQ, planeG } = experts;
+  const groupsPerRow = cols >>> 6;
+  const wBig = BigInt(wQ15);
+
+  for (let r = 0; r < rows; r++) {
+    const rowGroupBase = matrixGroupOffset + r * groupsPerRow;
+    let acc = 0n;
+    for (let g = 0; g < groupsPerRow; g++) {
+      const grp = rowGroupBase + g;
+      const G = planeG[grp];
+      if (G === 0) continue;
+      const iBase = grp * 16;
+      const qBase = grp * 4;
+      const cGroup = g << 6;
+      let dg = 0;
+      for (let k = 0; k < 8; k++) {
+        const qByte = planeQ[qBase + (k >>> 1)];
+        const q1 = (k & 1) === 0 ? (qByte & 0x0f) : (qByte >>> 4);
+        if (q1 === 0) continue;
+        const r1Off = planeI[iBase + k] * 8;
+        const r2Off = planeI[iBase + 8 + k] * 8;
+        const cBase = cGroup + (k << 3);
+        let blkDot = 0;
+        for (let j = 0; j < 8; j++) {
+          const v = (rootTable[r1Off + j] << 1) + rootTable[r2Off + j];
+          blkDot += hidI16[cBase + j] * v;
+        }
+        dg += blkDot * q1;
+      }
+      acc += BigInt(G) * BigInt(dg);
+    }
+    const scaled = acc >> 18n;
+    outExpert[r] += Number((scaled * wBig) >> 15n);
+  }
+}
+
+// ============================================================================
+// 6. HAND-ASSEMBLED WEBASSEMBLY SIMD128 E8 KERNEL (§5.3 + §10 + Gate V6)
+//    Uses `v128.load8x8_s`, `i16x8.add`, `i16x8.mul`, `i32x4.dot_i16x8_s`,
+//    and native 64-bit `i64` cross-group accumulation (ZERO float, ZERO BigInt).
+// ============================================================================
+
+function uleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function sleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n | 0;
+  let more = true;
+  while (more) {
+    let b = v & 0x7f;
+    v >>= 7;
+    if ((v === 0 && (b & 0x40) === 0) || (v === -1 && (b & 0x40) !== 0)) {
+      more = false;
+    } else {
+      b |= 0x80;
+    }
+    out.push(b);
+  }
+  return out;
+}
+
+function wasmSection(id: number, body: number[]): number[] {
+  return [id, ...uleb(body.length), ...body];
+}
+
+function simdOp(opcode: number): number[] {
+  return [0xfd, ...uleb(opcode)];
+}
+
+function buildE8Simd128Wasm(): Uint8Array<ArrayBuffer> {
+  const encStr = (s: string) => [s.length, ...Array.from(s).map((c) => c.charCodeAt(0))];
+
+  // Type 0 (up):   (i32 x 8) -> ()
+  // Type 1 (down): (i32 x 9) -> ()
+  const type0 = [0x60, 8, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0];
+  const type1 = [0x60, 9, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0];
+  const typeSection = wasmSection(1, [2, ...type0, ...type1]);
+
+  const importSection = wasmSection(2, [
+    1,
+    ...encStr('env'),
+    ...encStr('memory'),
+    0x02,
+    0x00,
+    ...uleb(1),
+  ]);
+
+  const funcSection = wasmSection(3, [2, 0, 1]);
+  const exportSection = wasmSection(7, [
+    2,
+    ...encStr('e8_matvec_up_simd128'), 0x00, 0,
+    ...encStr('e8_matvec_down_accum_simd128'), 0x00, 1,
+  ]);
+
+  const localGet = (i: number) => [0x20, ...uleb(i)];
+  const localSet = (i: number) => [0x21, ...uleb(i)];
+  const localTee = (i: number) => [0x22, ...uleb(i)];
+  const i32Const = (v: number) => [0x41, ...sleb(v)];
+  const i64Const = (v: number) => [0x42, ...sleb(v)];
+  const i32Load = (align = 2, offset = 0) => [0x28, ...uleb(align), ...uleb(offset)];
+  const i32Load8U = (offset = 0) => [0x2d, 0x00, ...uleb(offset)];
+  const i32Load16U = (offset = 0) => [0x2f, 0x01, ...uleb(offset)];
+  const i32Store = (align = 2, offset = 0) => [0x36, ...uleb(align), ...uleb(offset)];
+
+  const v128Load = (align = 2, offset = 0) => [...simdOp(0x00), ...uleb(align), ...uleb(offset)];
+  const v128Load8x8S = (align = 3, offset = 0) => [...simdOp(0x01), ...uleb(align), ...uleb(offset)];
+  const i16x8Splat = () => simdOp(0x10);
+  const i32x4Splat = () => simdOp(0x11);
+  const i32x4Extract = (lane: number) => [...simdOp(0x1b), lane];
+  const i16x8Add = () => simdOp(0x8e);
+  const i16x8Mul = () => simdOp(0x95);
+  const i32x4Add = () => simdOp(0xae);
+  const i32x4DotI16x8S = () => simdOp(0xba);
+
+  /**
+   * Builds either the `up` or `down` matvec function body.
+   * Shared params 0..7: rootPtr, iPtr, qPtr, gPtr, actPtr, outPtr, rows, groupsPerRow
+   * Down extra param 8: wQ15
+   */
+  const buildFuncBody = (isDown: boolean): number[] => {
+    const base = isDown ? 9 : 8;
+    const L_r = base + 0;        // i32
+    const L_g = base + 1;        // i32
+    const L_k = base + 2;        // i32
+    const L_grp = base + 3;      // i32 (linear group index)
+    const L_iTile = base + 4;    // i32
+    const L_qTile = base + 5;    // i32
+    const L_G = base + 6;        // i32
+    const L_dg = base + 7;       // i32
+    const L_tmp = base + 8;      // i32
+    const L_acc64 = base + 9;    // i64
+    const L_accV = base + 10;    // v128 (i32x4)
+    const L_r1V = base + 11;     // v128 (i16x8)
+
+    const epilogue: number[] = isDown
+      ? [
+          // out[r] += i32.wrap_i64(((acc64 >> 18) * i64(wQ15)) >> 15)
+          ...localGet(5), ...localGet(L_r), ...i32Const(2), 0x74, 0x6a, // addr = outPtr + (r << 2)
+          ...localTee(L_tmp),
+          ...localGet(L_tmp), ...i32Load(2, 0),
+          ...localGet(L_acc64), ...i64Const(18), 0x87, // i64.shr_s
+          ...localGet(8), 0xac,                        // i64.extend_i32_s(wQ15)
+          0x7e,                                        // i64.mul
+          ...i64Const(15), 0x87,                       // i64.shr_s
+          0xa7,                                        // i32.wrap_i64
+          0x6a,                                        // i32.add
+          ...i32Store(2, 0),
+        ]
+      : [
+          // out[r] = acc64 > 0 ? min(i32(acc64 >> 16), 4096) : 0
+          ...localGet(5), ...localGet(L_r), ...i32Const(2), 0x74, 0x6a, // addr
+          ...localGet(L_acc64), ...i64Const(0), 0x55, // i64.gt_s
+          0x04, 0x7f, // if (result i32)
+            ...localGet(L_acc64), ...i64Const(16), 0x87, // i64.shr_s
+            ...localTee(L_acc64),
+            ...i64Const(4096),
+            0x55, // i64.gt_s
+            0x04, 0x7f,
+              ...i32Const(4096),
+            0x05,
+              ...localGet(L_acc64),
+              0xa7, // i32.wrap_i64
+            0x0b,
+          0x05, // else
+            ...i32Const(0),
+          0x0b,
+          ...i32Store(2, 0),
+        ];
+
+    const code: number[] = [
+      // Locals: 9 x i32, 1 x i64, 2 x v128
+      3,
+      9, 0x7f,
+      1, 0x7e,
+      2, 0x7b,
+
+      // r = 0
+      ...i32Const(0), ...localSet(L_r),
+
+      // Row loop
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_r), ...localGet(6), 0x4e, 0x0d, 1, // if r >= rows break
+
+          // acc64 = 0
+          ...i64Const(0), ...localSet(L_acc64),
+          // grp = r * groupsPerRow
+          ...localGet(L_r), ...localGet(7), 0x6c, ...localSet(L_grp),
+          // g = 0
+          ...i32Const(0), ...localSet(L_g),
+
+          // Group loop
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_g), ...localGet(7), 0x4e, 0x0d, 1, // if g >= groupsPerRow break
+
+              // G = gPtr[grp]
+              ...localGet(3), ...localGet(L_grp), ...i32Const(1), 0x74, 0x6a, ...i32Load16U(0),
+              ...localTee(L_G),
+              0x04, 0x40, // if G != 0
+                // iTile = iPtr + (grp << 4); qTile = qPtr + (grp << 2)
+                ...localGet(1), ...localGet(L_grp), ...i32Const(4), 0x74, 0x6a, ...localSet(L_iTile),
+                ...localGet(2), ...localGet(L_grp), ...i32Const(2), 0x74, 0x6a, ...localSet(L_qTile),
+                // groupAccV = [0, 0, 0, 0]
+                ...i32Const(0), ...i32x4Splat(), ...localSet(L_accV),
+
+                // Block loop k = 0..7
+                ...i32Const(0), ...localSet(L_k),
+                0x02, 0x40,
+                  0x03, 0x40,
+                    ...localGet(L_k), ...i32Const(8), 0x4e, 0x0d, 1,
+
+                    // q1 = (qTile[k >> 1] >>> ((k & 1) << 2)) & 15
+                    ...localGet(L_qTile), ...localGet(L_k), ...i32Const(1), 0x76, 0x6a, ...i32Load8U(0),
+                    ...localGet(L_k), ...i32Const(1), 0x71, ...i32Const(2), 0x74,
+                    0x76, // i32.shr_u
+                    ...i32Const(15), 0x71, // i32.and
+                    ...localTee(L_tmp),
+                    0x04, 0x40, // if q1 != 0
+                      // r1V = v128.load8x8_s(rootPtr + (iTile[k] << 3))
+                      ...localGet(0),
+                      ...localGet(L_iTile), ...localGet(L_k), 0x6a, ...i32Load8U(0),
+                      ...i32Const(3), 0x74, 0x6a,
+                      ...v128Load8x8S(3, 0),
+                      ...localTee(L_r1V),
+                      ...localGet(L_r1V),
+                      ...i16x8Add(), // 2 * r1
+
+                      // r2V = v128.load8x8_s(rootPtr + (iTile[k + 8] << 3))
+                      ...localGet(0),
+                      ...localGet(L_iTile), ...localGet(L_k), 0x6a, ...i32Load8U(8),
+                      ...i32Const(3), 0x74, 0x6a,
+                      ...v128Load8x8S(3, 0),
+                      ...i16x8Add(), // v = 2*r1 + r2
+
+                      // w = v * splat(q1)
+                      ...localGet(L_tmp), ...i16x8Splat(),
+                      ...i16x8Mul(),
+
+                      // x = v128.load(actPtr + (g << 7) + (k << 4))
+                      ...localGet(4),
+                      ...localGet(L_g), ...i32Const(7), 0x74, 0x6a,
+                      ...localGet(L_k), ...i32Const(4), 0x74, 0x6a,
+                      ...v128Load(2, 0),
+
+                      // groupAccV += i32x4.dot_i16x8_s(w, x)
+                      ...i32x4DotI16x8S(),
+                      ...localGet(L_accV),
+                      ...i32x4Add(),
+                      ...localSet(L_accV),
+                    0x0b,
+
+                    ...localGet(L_k), ...i32Const(1), 0x6a, ...localSet(L_k),
+                    0x0c, 0,
+                  0x0b,
+                0x0b,
+
+                // dg = lane0 + lane1 + lane2 + lane3
+                ...localGet(L_accV), ...i32x4Extract(0),
+                ...localGet(L_accV), ...i32x4Extract(1), 0x6a,
+                ...localGet(L_accV), ...i32x4Extract(2), 0x6a,
+                ...localGet(L_accV), ...i32x4Extract(3), 0x6a,
+                ...localSet(L_dg),
+
+                // acc64 += i64(G) * i64(dg)
+                ...localGet(L_acc64),
+                ...localGet(L_G), 0xac,
+                ...localGet(L_dg), 0xac,
+                0x7e, // i64.mul
+                0x7c, // i64.add
+                ...localSet(L_acc64),
+              0x0b,
+
+              // g++, grp++
+              ...localGet(L_g), ...i32Const(1), 0x6a, ...localSet(L_g),
+              ...localGet(L_grp), ...i32Const(1), 0x6a, ...localSet(L_grp),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+
+          ...epilogue,
+
+          // r++
+          ...localGet(L_r), ...i32Const(1), 0x6a, ...localSet(L_r),
+          0x0c, 0,
+        0x0b,
+      0x0b,
+      0x0b, // end func
+    ];
+    return [...uleb(code.length), ...code];
+  };
+
+  const codeSection = wasmSection(10, [2, ...buildFuncBody(false), ...buildFuncBody(true)]);
+  return new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSection,
+    ...importSection,
+    ...funcSection,
+    ...exportSection,
+    ...codeSection,
+  ]);
+}
+
+let cachedE8WasmModule: WebAssembly.Module | null = null;
+
+function getCompiledE8WasmModule(): WebAssembly.Module {
+  if (!cachedE8WasmModule) {
+    cachedE8WasmModule = new WebAssembly.Module(buildE8Simd128Wasm());
+  }
+  return cachedE8WasmModule;
+}
+
+interface E8WasmExports {
+  e8_matvec_up_simd128(
+    rootPtr: number,
+    iPtr: number,
+    qPtr: number,
+    gPtr: number,
+    actPtr: number,
+    outPtr: number,
+    rows: number,
+    groupsPerRow: number
+  ): void;
+  e8_matvec_down_accum_simd128(
+    rootPtr: number,
+    iPtr: number,
+    qPtr: number,
+    gPtr: number,
+    actPtr: number,
+    outPtr: number,
+    rows: number,
+    groupsPerRow: number,
+    wQ15: number
+  ): void;
+}
+
+/**
+ * 4096-byte page-aligned WASM SIMD128 arena for packed v10 E8 routed experts.
+ * Stores I, Q, and G planes directly (zero expansion to i8!) and executes exact
+ * §5.3 integer forward math with `v128.load8x8_s` + `i32x4.dot_i16x8_s` + `i64`.
+ */
+export class WasmSimd128E8Engine {
+  readonly memory: WebAssembly.Memory;
+  readonly exports: E8WasmExports;
+  readonly rootPtr: number;
+  readonly actPtr: number;
+  readonly outPtr: number;
+  readonly iBasePtr: number;
+  readonly qBasePtr: number;
+  readonly gBasePtr: number;
+  readonly maxDim: number;
+  private actView: Int16Array;
+  private outView: Int32Array;
+
+  constructor(
+    planeI: Uint8Array,
+    planeQ: Uint8Array,
+    planeG: Uint16Array,
+    maxDim: number
+  ) {
+    this.maxDim = Math.max(64, maxDim);
+    // Arena layout (all 4096-byte aligned for optimal SIMD/cacheline tiling):
+    //   [0 .. 4096): root table (1,928 B)
+    //   [4096 .. actEnd): scratch actI16 (maxDim * 2 B) + outI32 (maxDim * 4 B)
+    //   iBasePtr (4096-aligned): planeI
+    //   qBasePtr (4096-aligned): planeQ
+    //   gBasePtr (4096-aligned): planeG
+    this.rootPtr = 0;
+    this.actPtr = 4096;
+    const outStart = align4096(this.actPtr + this.maxDim * 2);
+    this.outPtr = outStart;
+    this.iBasePtr = align4096(outStart + this.maxDim * 4);
+    this.qBasePtr = align4096(this.iBasePtr + planeI.byteLength);
+    this.gBasePtr = align4096(this.qBasePtr + planeQ.byteLength);
+    const totalBytes = align4096(this.gBasePtr + planeG.byteLength);
+    const pages = Math.max(1, Math.ceil(totalBytes / 65536));
+
+    this.memory = new WebAssembly.Memory({ initial: pages });
+    const inst = new WebAssembly.Instance(getCompiledE8WasmModule(), {
+      env: { memory: this.memory },
+    });
+    this.exports = inst.exports as unknown as E8WasmExports;
+
+    const u8 = new Uint8Array(this.memory.buffer);
+    const roots = getE8DoubledRootTable241();
+    u8.set(new Uint8Array(roots.buffer, roots.byteOffset, roots.byteLength), this.rootPtr);
+    u8.set(planeI, this.iBasePtr);
+    u8.set(planeQ, this.qBasePtr);
+    const gView = new Uint16Array(this.memory.buffer, this.gBasePtr, planeG.length);
+    gView.set(planeG);
+
+    this.actView = new Int16Array(this.memory.buffer, this.actPtr, this.maxDim);
+    this.outView = new Int32Array(this.memory.buffer, this.outPtr, this.maxDim);
+  }
+
+  matvecUp(
+    matrixGroupOffset: number,
+    rows: number,
+    cols: number,
+    actI16: Int16Array,
+    outHidden: Int32Array
+  ): void {
+    this.actView.set(actI16.subarray(0, cols), 0);
+    this.exports.e8_matvec_up_simd128(
+      this.rootPtr,
+      this.iBasePtr + matrixGroupOffset * 16,
+      this.qBasePtr + matrixGroupOffset * 4,
+      this.gBasePtr + matrixGroupOffset * 2,
+      this.actPtr,
+      this.outPtr,
+      rows,
+      cols >>> 6
+    );
+    outHidden.set(this.outView.subarray(0, rows), 0);
+  }
+
+  matvecDownAccum(
+    matrixGroupOffset: number,
+    rows: number,
+    cols: number,
+    hidI16: Int16Array,
+    wQ15: number,
+    outExpert: Int32Array
+  ): void {
+    this.actView.set(hidI16.subarray(0, cols), 0);
+    this.outView.set(outExpert.subarray(0, rows), 0);
+    this.exports.e8_matvec_down_accum_simd128(
+      this.rootPtr,
+      this.iBasePtr + matrixGroupOffset * 16,
+      this.qBasePtr + matrixGroupOffset * 4,
+      this.gBasePtr + matrixGroupOffset * 2,
+      this.actPtr,
+      this.outPtr,
+      rows,
+      cols >>> 6,
+      wQ15 | 0
+    );
+    outExpert.set(this.outView.subarray(0, rows), 0);
+  }
+}
+
+// ============================================================================
+// 7. CANONICAL MANIFEST FORMATTER & BINARY WRITER (Gate V3 / V5)
+// ============================================================================
+
+export function formatCanonicalV10ManifestJson(m: UorlV10Manifest): string {
+  // Keys strictly in §6 normative order, exact decimal formatting, no trailing whitespace
+  return (
+    `{"format":"uorl","version":10,"trained":${m.trained ? 'true' : 'false'},` +
+    `"steps":${Math.trunc(m.steps)},"val_nll":${m.val_nll.toFixed(4)},` +
+    `"val_bpb":${m.val_bpb.toFixed(4)},"weight_code":"e8-2level-sharehalf-g64",` +
+    `"expert_bpw":2.75,"other_tensors":"uorl-v8-hopf-lut",` +
+    `"trainer":${JSON.stringify(m.trainer)},"trainer_commit":${JSON.stringify(m.trainer_commit)},` +
+    `"run":${JSON.stringify(m.run)},"data":${JSON.stringify(m.data)},` +
+    `"tokenizer_sha256":${JSON.stringify(m.tokenizer_sha256)},"created_utc":${JSON.stringify(m.created_utc)}}`
+  );
+}
+
+/**
+ * Packs a pre-built v8 body buffer (with routed experts omitted) + canonical E8 planes
+ * + manifest + optional tokenizer into an exact normative `.uor-lut` v10 byte buffer.
+ */
+export function assembleUorlV10Bytes(params: {
+  headerV8Bytes: Uint8Array; // 64-byte v8 header with version=10
+  extFlags: number;
+  valNllX10000: number;
+  manifestJson: string;
+  tokenizerJson: string | null;
+  bodyBytes: Uint8Array;
+  experts: UorlV10ExpertSection;
+}): Uint8Array {
+  if (params.headerV8Bytes.byteLength !== 64) {
+    throw new Error('assembleUorlV10Bytes requires a 64-byte base header');
+  }
+  validateCanonicalE8Planes(
+    params.experts.planeI,
+    params.experts.planeQ,
+    params.experts.planeG,
+    params.experts.totalGroups
+  );
+
+  const enc = new TextEncoder();
+  const manifestBuf = enc.encode(params.manifestJson);
+  const tokBuf = params.tokenizerJson !== null ? enc.encode(params.tokenizerJson) : new Uint8Array(0);
+
+  const bodyOffset = align4096(128 + manifestBuf.byteLength + tokBuf.byteLength);
+  const expertOffset = align4096(bodyOffset + params.bodyBytes.byteLength);
+  const planes = computeV10ExpertPlaneOffsets(expertOffset, params.experts.totalGroups);
+  const totalBytes = expertOffset + planes.expertBytes;
+
+  const out = new Uint8Array(totalBytes);
+  const dv = new DataView(out.buffer);
+
+  out.set(params.headerV8Bytes, 0);
+  dv.setUint32(4, UORL_V10_VERSION, true);
+
+  // 64-byte v10 extension header at offset 64
+  dv.setUint32(64, UORL_V10_EXT_HEADER_BYTES, true);
+  dv.setUint32(68, UORL_V10_WEIGHT_CODE_E8, true);
+  dv.setUint32(72, UORL_V10_GROUP_SIZE, true);
+  dv.setUint32(76, UORL_V10_GSCALE_SHIFT, true);
+  dv.setUint32(80, params.extFlags >>> 0, true);
+  dv.setUint32(84, params.valNllX10000 >>> 0, true);
+  dv.setUint32(88, manifestBuf.byteLength >>> 0, true);
+  dv.setUint32(92, tokBuf.byteLength >>> 0, true);
+  dv.setBigUint64(96, BigInt(bodyOffset), true);
+  dv.setBigUint64(104, BigInt(params.bodyBytes.byteLength), true);
+  dv.setBigUint64(112, BigInt(expertOffset), true);
+  dv.setBigUint64(120, BigInt(planes.expertBytes), true);
+
+  out.set(manifestBuf, 128);
+  if (tokBuf.byteLength > 0) {
+    out.set(tokBuf, 128 + manifestBuf.byteLength);
+  }
+  out.set(params.bodyBytes, bodyOffset);
+
+  // Three 4096-aligned E8 planes (zero-initialized padding between planes)
+  out.set(params.experts.planeI, planes.iOffset);
+  out.set(params.experts.planeQ, planes.qOffset);
+  for (let g = 0; g < params.experts.totalGroups; g++) {
+    dv.setUint16(planes.gOffset + g * 2, params.experts.planeG[g], true);
+  }
+
+  return out;
+}

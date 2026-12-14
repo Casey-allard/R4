@@ -269,7 +269,10 @@ export async function generateNativeUorlReply(
     ? Math.round((generatedIds.length / decodeMs) * 1000)
     : 0;
   const prefillTokensPerSec = Math.round((promptIds.length / prefillMs) * 1000);
-  const trained = Boolean(session.trained);
+  const trained =
+    session.trained !== undefined
+      ? Boolean(session.trained)
+      : Boolean(session.v2Model?.v10Ext?.trained);
   const traceId = makeNativeTraceId();
   const rootKappa = `0x${((cl06Frame << 8) | (generatedIds.length & 0xff))
     .toString(16)
@@ -283,7 +286,11 @@ export async function generateNativeUorlReply(
     ? session.wasmSimdEnabled
       ? `UORL v9 · WASM SIMD128 (i8x16.popcnt)`
       : `UORL v9 · SWAR Integer`
-    : `UORL v${session.version} · Bit-Exact Integer`;
+    : session.v2Model?.header.version === 10
+      ? session.v2Model.v10Experts?.wasmEngine
+        ? `UORL v10 · E8 WASM SIMD128 (2.75 bpw)`
+        : `UORL v10 · E8 Integer (2.75 bpw)`
+      : `UORL v${session.version} · Bit-Exact Integer`;
 
   const trace: OtelUorTrace = {
     traceId,
