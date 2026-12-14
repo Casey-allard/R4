@@ -4,7 +4,7 @@ This answers Studio's question: does the −0.076 nats that `w_sh_out` init Q10 
 
 ## Answer
 
-**No.** No export recalls a told pair at 64, 512 or 4,096 tokens. That includes Q10 1024, 4096 and 8192, the init-16 control, and the 7k G=1.20 run.
+**No.** No export recalls a told pair at 64, 512 or 4,096 tokens. That includes Q10 1024, 4096 and 8192, the init-16 control, the 7k G=1.20 run, and the combined 7k run (G=1.20, λ=4, Q10 4096; val 2.5117).
 
 - **Hits:** exact hits are 0–1.6% (0 or 1 of 64) in every arm. A single hit shows up as often in the no-memory and v-never-shown runs.
 - **Rank:** at L ≥ 64, showing v does not raise v's rank at the query. P(shown < alt) is 0.39–0.62 in every arm, including init 16, where the read is below the integer floor. That is chance for 64 trials, whose standard error is about 0.06.
@@ -48,6 +48,7 @@ P(shown < alt) is the share of trials where v ranks better when it was shown tha
 | wsh4096 (2k) | 3867 | 0.77 | 0.47 | 0.50 | 0.56 | 1 / 0 / 0 |
 | wsh8192 (2k) | 7681 | 0.64 | 0.62 | 0.50 | 0.44 | 0 / 0 / 0 |
 | g120l4-7k (init 16, 7k) | 55 | 0.70 | 0.48 | 0.47 | 0.58 | 1 / 1 / 1 |
+| combo-7k (G=1.20, λ=4, Q10 4096, 7k) | 3407 | 0.72 | 0.55 | 0.48 | 0.45 | 1 / 0 / 1 |
 
 Full lines, including median ranks and mean log2-rank gains, are in `logs/recall-*.log`. Each log starts with the file's sha256.
 
