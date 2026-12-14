@@ -67,14 +67,14 @@ That is 176 bits per 64 weights, exactly **2.75 bpw**.
 **Canonical form (writers must emit it; readers must reject anything else):**
 - every index byte is ≤ 240;
 - if `q1[k] = 0` or `idx1[k] = 240`, then `q1[k] = 0`, `idx1[k] = 240` and `idx2[k] = 240` (a zero block has exactly one encoding);
-- `G ≤ 32,767`; `G = 0` only if all 8 blocks of the group are zero blocks;
+- `G ≤ 32,767`; `G = 0` **if and only if** all 8 blocks of the group are zero blocks. An all-zero group therefore has one encoding (`G = 0`, every block zero), and readers reject `G > 0` with 8 zero blocks as well as `G = 0` with any nonzero block;
 - all padding bytes are zero.
 
 With these rules every implementation decodes a block from the §5.2 formula alone. No implementation special-cases the sentinel, and no table read goes out of bounds.
 
 ### 4.2 Planes
 
-The section has three planes in this order: I, then Q, then G. Each plane starts on a 4096-byte boundary measured from the file start, with zero padding between planes. Inside a plane, matrices come in v8 order:
+The section has three planes in this order: I, then Q, then G. Each plane starts on a 4096-byte boundary measured from the file start, with zero padding between planes. The next plane starts at `align4096(end of previous plane)`, where `align4096(x) = (x + 4095) & ~4095`. A plane that already ends on a boundary therefore gets 0 pad bytes, not 4096. For the 6m tier, I is 70,778,880 B (17,280 pages), Q is 17,694,720 B (4,320 pages) and G is 8,847,360 B (2,160 pages), all with 0 pad bytes. The same rule applies to every "pad to 4096" in §2. Inside a plane, matrices come in v8 order:
 - for block `0..num_blocks`
   - for expert `0..num_experts`
     - `up`, then `down`.
@@ -87,7 +87,7 @@ Within each matrix the order is row-major, then group.
 | Q | 4 | Byte `k>>1` holds `q1[k]`, low nibble for even `k` |
 | G | 2 | `G` as u16 LE |
 
-`expert_bytes` = `22 × total_groups` + the two inter-plane pads. It does not include padding after the G plane. The file ends at `expert_offset + expert_bytes`, and readers reject trailing bytes. With the plane base 16-aligned, every I tile is 16-byte aligned. Q and G entries are naturally aligned. WASM `v128.load` treats alignment as a hint, so loads that span groups are legal.
+`expert_bytes` = `22 × total_groups` + the two inter-plane pads (each `align4096(x) − x`). It does not include padding after the G plane. The file ends at `expert_offset + expert_bytes`, and readers reject trailing bytes. With the plane base 16-aligned, every I tile is 16-byte aligned. Q and G entries are naturally aligned. WASM `v128.load` treats alignment as a hint, so loads that span groups are legal.
 
 ## 5. The code and the integer forward
 
@@ -162,10 +162,12 @@ down:  scaled = acc >> 18;  out[i] += (scaled · w_q15) >> 15      (i64 product,
 - **Number format:** integers have no decimal point. `val_nll` is written with exactly 4 decimals and must equal `val_nll_x10000/10000`. `val_bpb` is written with exactly 4 decimals. `expert_bpw` is written as `2.75`. There are no exponents.
 - **Consistency rules:**
   - `steps` must equal the header's `train_steps`.
-  - `round(val_nll·10000)` must equal `val_nll_x10000`.
+  - `round(val_nll·10000)` must equal `val_nll_x10000` in the extension header.
+  - `round(val_bpb·1000)` must equal the v8 header's `val_bpb_x1000`.
   - `trained` must equal `flags.trained`.
   - A loader that finds a mismatch rejects the file.
 - **Embedded tokenizer (optional):** with `flags.tokenizer_embedded`, the `tokenizer_bytes` after the manifest are the exact `tokenizer.json`. Its sha256 must equal `tokenizer_sha256`.
+- **`tokenizer_sha256` is required for every trained file** (`flags.trained = 1`), whether or not the tokenizer is embedded. With `flags.tokenizer_embedded = 0`, Studio uses it to verify an externally loaded `tokenizer.json`, and rejects a tokenizer whose sha256 does not match.
 
 ## 7. Parity probe
 
@@ -176,8 +178,10 @@ Same procedure as v8 (`gate1.rs` `verify_full_model_gpu_cpu_parity`): the 32-tok
 The bake-off arms (`--weight-code e8`) cannot be exported as they are.
 
 - **R1, quantizer.** In `e8_ste_quantize_group64`, compute `G = (int)lrintf(g_scale·131072.0f)` first, with round-half-to-even (`lrintf` under the default rounding mode); any non-CUDA exporter must round the same way. **If `G == 0`, every block of the group is a zero block** (`q1 = 0`, `idx1 = idx2 = 240`). This avoids dividing by `g_scale' = 0`. Then use `g_scale' = G/131072` for `q1 = clamp(lrintf(raw_g1/g_scale'), 0, 15)` and for the share-half test `dot2·g2 − g2² > 0` with `g2 = q1·g_scale'/2`. When that test fails, `idx2 = 240`.
-  - The dequantized weight is then `G·W̃·2^−19`, which is exact in f32: `|G·W̃| ≤ 1.6·10⁶ < 2^24`.
-  - Changing this file is Studio's call. It is Studio's file and is copied unchanged into the trainer.
+  - **Per-block canonicalization:** when `G > 0` and a block rounds to `q1[k] == 0`, that block is written as `idx1[k] = 240, idx2[k] = 240` (§4.1). If every block of the group rounds to 0, the group is written with `G = 0`, which keeps the `G = 0` iff all-zero rule.
+  - **Scale guard:** during training the kernel clamps `G ≤ 32,767` and counts every group whose raw `G` exceeded it. The exporter fails if that count is nonzero (§5.4). Under the current `max_row_scale` (256 up, 192 down), raw `G ≤ 17,476`, so the count should stay 0.
+  - The dequantized weight is then `G·W̃·2^−19`, which is exact in f32: `|G·W̃| ≤ 32,767·90 ≈ 2.95·10⁶ < 2^24`.
+  - **Where it lands:** a new `e8_ste_quantize_group64_v10` helper, leaving `e8_ste_quantize_group64` (the bake-off and stab7k quantizer) byte-unchanged so those runs stay reproducible. Changing `weight_codes_ste.cuh` is Studio's call. It is Studio's file and is copied unchanged into the trainer.
 - **R2, forward.** `h4_routed_experts_fwd_deq_kernel` today sums `a·w` in f32 and takes `floor(acc·8)`, which can differ by 1 from §5.3 at a floor boundary. For train = serve parity it must use §5.3: an i32 dot per group and an i64 cross-group sum with the shifts. The backward can stay f32, since it is training-only (D97).
 - **R3, export and parity.** The code arms skip export and parity today, on purpose. v10 needs a writer for §2–§6 and the three-way parity of §7.
 
@@ -185,7 +189,7 @@ The bake-off arms (`--weight-code e8`) cannot be exported as they are.
 
 | Gate | Check | Planted defect that must fail it |
 |---|---|---|
-| V1 | `stab7k` (carrier fix + E8, 7,000 steps): no collapse, val below v19's best 2.7897 | n/a (training result) |
+| V1 | `stab7k` (carrier fix + E8, 7,000 steps). (a) no collapse through step 7,000, per-block carrier gain ≤ 1.0, experts healthy, no ±4 runaway; (b) val keeps improving below v19's 2.7897. **Result (13 Dec):** (b) passes, at 2.5437. (a) fails: there was no collapse and experts stayed healthy, but the gain rose 1.002 → 1.040 and the ±4 fuse hits rose 0 → ~1,000 per step. See `experiments/wick-logs/stab7k/README.md`. | n/a (training result) |
 | V2 | Decode: the Rust decode of every group, `G·W̃·2^−19`, equals the trainer's f32 deq buffer bit for bit | Change one `idx2` in the file |
 | V3 | Round trip: load, then write, gives byte-identical output | Flip one Q nibble order |
 | V4 | Three-way parity (§7), plus the 48-token Studio check and WO-04 5/5 | Use `>> 17` for up |
@@ -208,3 +212,14 @@ The bake-off arms (`--weight-code e8`) cannot be exported as they are.
   - **Fixed `gscale_shift = 17` or a per-tensor shift:** fixed. It needs no global reduction in the trainer, and §5.4 proves the bound.
   - **Planes across the whole section, or per matrix:** whole section. It saves about 9% padding against 4096-aligning each matrix.
   - **The other 3% of weights:** stay on the v8 Hopf LUT, as Studio asked. The all-E8 check waits for the `stab7k` result.
+
+### Studio review (13 Dec 2026)
+
+Studio reviewed this spec line by line against `uorLutLoader.ts`, `geometricWeightCodes.ts` and `weight_codes_ste.cuh`. The verdict was "approved to freeze once stab7k clears V1", with four edits, now folded in:
+- the §4.1 `G = 0` if-and-only-if rule;
+- the §8 R1 per-block canonicalization, scale guard and `_v10` helper;
+- the §4.2 `align4096` rule;
+- the §6 `val_bpb` consistency rule and the required `tokenizer_sha256`.
+
+Studio's decisions on the open choices: the +31% size trade-off is accepted (about 344 MB at 1B MoE parameters); `gscale_shift = 17` is fixed; I/Q/G planes are aligned to 4096 over the whole section; the other 3% of weights stay on v8 Hopf LUT.
+
