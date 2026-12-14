@@ -25,7 +25,9 @@
 //! Usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64]
 
 use std::fs;
-use uor_r4_core::model::{dot_bitplane_int4_row, encode_int4_bitplane, HEAD_DECAY_Q8_V6};
+use uor_r4_core::model::{
+    dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8, HEAD_DECAY_Q8_V6,
+};
 use uor_r4_core::v10::UorlV10Model;
 use uor_r4_core::{
     eval_spherical_harmonics_l4_q15, hopf_project_q30, SpeakerPhase, TernaryBitPlaneMatrix,
@@ -109,9 +111,44 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                 k[i] = (ksh[i] + kp[i] as i64).clamp(-256, 256);
                 q[i] = (qsh[i] + qp[i] as i64).clamp(-256, 256);
             }
+            let qkn = b.mem_mode != 0;
+            if qkn {
+                // --mem-mode d1|d2: pure content keys/queries, per-head QK-Norm (no S^2 term).
+                for h in 0..nh {
+                    let kh = qk_norm_head_q8(&kp[h * shm..(h + 1) * shm]);
+                    let qh = qk_norm_head_q8(&qp[h * shm..(h + 1) * shm]);
+                    for mm in 0..shm {
+                        ksh[h * shm + mm] = 0;
+                        qsh[h * shm + mm] = 0;
+                        k[h * shm + mm] = kh[mm];
+                        q[h * shm + mm] = qh[mm];
+                    }
+                }
+            }
             // Self-check: rebuild this block's hmem update exactly.
             for h in 0..nh {
                 let decay = HEAD_DECAY_Q8_V6[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }] as i32;
+                if qkn {
+                    for c in 0..dh {
+                        let v0 = (vp[h * dh + c] as i64).clamp(-2048, 2048);
+                        let dm: Vec<i64> = (0..shm)
+                            .map(|mm| (prev[bi][(h * shm + mm) * dh + c] as i64 * decay as i64) >> 8)
+                            .collect();
+                        let err = if b.mem_mode == 2 {
+                            let vold: i64 = (0..shm).map(|mm| k[h * shm + mm] * dm[mm]).sum();
+                            (v0 - (vold >> 10)).clamp(-2048, 2048)
+                        } else {
+                            v0
+                        };
+                        for mm in 0..shm {
+                            let next = (dm[mm] + ((128 * k[h * shm + mm] * err) >> 14)).clamp(-16384, 16384);
+                            if next != st.harmonic_mem[bi][(h * shm + mm) * dh + c] as i64 {
+                                bad += 1;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 for mm in 0..shm {
                     let kv = k[h * shm + mm] as i32;
                     let keep = 256 - kv.abs();
@@ -132,11 +169,13 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                 // and compare with mix_acc, which still holds the last block's read after the step.
                 for h in 0..nh {
                     for c in 0..dh {
-                        let mut acc = 0i32;
+                        let mut acc = 0i64;
                         for mm in 0..shm {
                             let next = st.harmonic_mem[bi][(h * shm + mm) * dh + c];
-                            acc += (q[h * shm + mm] as i32 * next) >> 12;
+                            let p = q[h * shm + mm] * next as i64;
+                            acc += if qkn { p } else { p >> 12 };
                         }
+                        let acc = (if qkn { acc >> 10 } else { acc }) as i32;
                         if acc != st.mix_acc[h * dh + c] {
                             bad += 1;
                         }
@@ -200,14 +239,27 @@ struct Acc {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().collect();
+    // `--mem-mode v10|d1|d2` may appear anywhere; it is not serialized in the .uor-lut, so a QKN-trained
+    // model must be probed with the mode it was trained with.
+    let mut a: Vec<String> = std::env::args().collect();
+    let mut mem_mode = 0u8;
+    if let Some(p) = a.iter().position(|s| s == "--mem-mode") {
+        mem_mode = match a.get(p + 1).map(|s| s.as_str()) {
+            Some("v10") | Some("0") => 0,
+            Some("d1") | Some("1") => 1,
+            Some("d2") | Some("2") => 2,
+            other => panic!("--mem-mode takes v10, d1 or d2 (got {other:?})"),
+        };
+        a.drain(p..p + 2);
+    }
     if a.len() < 3 {
         eprintln!(
-            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64]"
+            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2]"
         );
         std::process::exit(2);
     }
-    let m = UorlV10Model::from_bytes(&fs::read(&a[1]).expect("read model")).expect("v10 model");
+    let mut m = UorlV10Model::from_bytes(&fs::read(&a[1]).expect("read model")).expect("v10 model");
+    m.base.mem_mode = mem_mode;
     let trials: usize = a.get(3).map(|s| s.parse().expect("TRIALS")).unwrap_or(128);
     let threads: usize = a.get(4).map(|s| s.parse().expect("THREADS")).unwrap_or(16);
     let lengths: Vec<usize> = a
@@ -227,9 +279,20 @@ fn main() {
     );
     let vocab = b.header.vocab_size as usize;
     println!(
-        "[KQPROBE] model={} blocks={} heads={} modes={} trials={} lengths={:?}",
-        a[1], nb, nh, shm, trials, lengths
+        "[KQPROBE] model={} blocks={} heads={} modes={} trials={} lengths={:?} mem_mode={}",
+        a[1], nb, nh, shm, trials, lengths, mem_mode
     );
+    // Pre-flight (Studio 14 Dec): RMS of each causal-conv tap, Q10 -> float (wc1 = the 1-step shift tap).
+    let dm = b.header.d_model as usize;
+    for (bi, blk) in b.blocks.iter().enumerate() {
+        let rms: Vec<String> = (0..4)
+            .map(|tp| {
+                let s: f64 = blk.w_conv[tp * dm..(tp + 1) * dm].iter().map(|&w| (w as f64 / 1024.0).powi(2)).sum();
+                format!("wc{tp} {:.4}", (s / dm as f64).sqrt())
+            })
+            .collect();
+        println!("[WCONV] b{bi:<2} RMS {}", rms.join(" | "));
+    }
     for &len in &lengths {
         let flen = len - 3;
         // Each trial: (matched trace, mismatched query-step k/q per block).
@@ -330,7 +393,9 @@ fn main() {
                         let i = h * shm + mm;
                         let (mut lr, mut wiped) = (0f64, false);
                         for tok in tr.iter().take(len).skip(2) {
-                            let keep = 256 - tok.k[bi][i].abs();
+                            // QKN has no (256 - |k|) erase: D1 is decay-only; D2's delta-rule overwrite depends
+                            // on content and is not a per-mode factor, so the column shows decay only there too.
+                            let keep = if b.mem_mode != 0 { 256 } else { 256 - tok.k[bi][i].abs() };
                             wiped |= keep == 0;
                             lr += (decay / 256.0).log10() + ((keep.max(1) as f64) / 256.0).log10();
                         }

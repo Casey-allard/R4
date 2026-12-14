@@ -86,6 +86,8 @@ struct Kern {
     hopf_bwd: CUfunction,
     hopf_bwd_exact: CUfunction,
     clamp_stats: CUfunction,
+    qkn_fwd: CUfunction,
+    qkn_bwd: CUfunction,
 }
 
 struct Saved<'a> {
@@ -94,6 +96,7 @@ struct Saved<'a> {
     kq_sh: DeviceBuf<'a, i16>,
     sh_basis: DeviceBuf<'a, i16>,
     hmem: DeviceBuf<'a, i16>,
+    kq_r: DeviceBuf<'a, f32>,
     rms_pre: DeviceBuf<'a, f32>,
     rms_mid: DeviceBuf<'a, f32>,
     w_conv: DeviceBuf<'a, i16>,
@@ -132,6 +135,8 @@ struct Harness<'a> {
     saved: Vec<Saved<'a>>,
     stats: DeviceBuf<'a, u64>,
     null_ptr: CUdeviceptr,
+    /// 0 = v10 mixer kernels; 1|2 = QKN D1|D2 kernels (hopf_qkn_seq_fwd/bwd).
+    mem_mode: i32,
 }
 
 fn rms_f32(v: &[f32]) -> f64 {
@@ -183,13 +188,22 @@ impl<'a> Harness<'a> {
                     self.w_sh_kq.as_param(), s.w_sh_out.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
                     s.hmem.as_param(), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
                 ];
-                self.drv.launch(self.k.hopf_fwd, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut p)?;
+                if self.mem_mode == 0 {
+                    self.drv.launch(self.k.hopf_fwd, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut p)?;
+                } else {
+                    let mut mm = self.mem_mode;
+                    let mut pq: Vec<*mut c_void> = p.to_vec();
+                    pq.push(s.kq_r.as_param());
+                    pq.push(arg(&mut mm));
+                    self.drv.launch(self.k.qkn_fwd, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut pq)?;
+                }
                 if with_stats {
                     let mut slot = bi as i32;
+                    let mut read_mode = (self.mem_mode != 0) as i32;
                     let mut p = [
                         s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.hmem.as_param(),
                         s.w_conv.as_param(), s.w_sh_out.as_param(), self.stats.as_param(), arg(&mut slot),
-                        arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
+                        arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i), arg(&mut read_mode),
                     ];
                     self.drv.launch(self.k.clamp_stats, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut p)?;
                 }
@@ -273,7 +287,15 @@ impl<'a> Harness<'a> {
                         gshq.as_param(), gshk.as_param(), fuse.as_param(), arg(&mut slot),
                         arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
                     ];
-                    drv.launch(self.k.hopf_bwd_exact, (self.b as u32, 1, 1), (d as u32, 1, 1), 0, &mut p)?;
+                    if self.mem_mode == 0 {
+                        drv.launch(self.k.hopf_bwd_exact, (self.b as u32, 1, 1), (d as u32, 1, 1), 0, &mut p)?;
+                    } else {
+                        let mut mm = self.mem_mode;
+                        let mut pq: Vec<*mut c_void> = p.to_vec();
+                        pq.push(s.kq_r.as_param());
+                        pq.push(arg(&mut mm));
+                        drv.launch(self.k.qkn_bwd, (self.b as u32, 1, 1), (d as u32, 1, 1), 0, &mut pq)?;
+                    }
                 } else {
                     let mut p = [
                         s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
@@ -332,7 +354,11 @@ impl<'a> Harness<'a> {
                     let mut acc = 0i64;
                     for m in 0..SH_MODES {
                         let q = kq[(tok * nh + head) * 2 * SH_MODES + SH_MODES + m] as i64;
-                        acc += (q * hm[(tok * d + dim) * SH_MODES + m] as i64) >> 12;
+                        let p = q * hm[(tok * d + dim) * SH_MODES + m] as i64;
+                        acc += if self.mem_mode != 0 { p } else { p >> 12 };
+                    }
+                    if self.mem_mode != 0 {
+                        acc >>= 10;
                     }
                     let mix = (acc * bp.w_sh_out[dim] as i64) >> 10;
                     if !(-512..=512).contains(&mix) {
@@ -459,6 +485,8 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
         hopf_bwd: drv.get_function(module, "hopf_sh_seq_bwd_kernel")?,
         hopf_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
+        qkn_fwd: drv.get_function(module, "hopf_qkn_seq_fwd_kernel")?,
+        qkn_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_kernel")?,
     };
     let mut saved = Vec::new();
     for _ in 0..2 {
@@ -468,6 +496,7 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
             kq_sh: drv.alloc_zeros::<i16>(n_tok * nh * 2 * SH_MODES)?,
             sh_basis: drv.alloc_zeros::<i16>(n_tok * SH_L4)?,
             hmem: drv.alloc_zeros::<i16>(n_tok * d * SH_MODES)?,
+            kq_r: drv.alloc_zeros::<f32>(n_tok * nh * 2)?,
             rms_pre: drv.alloc_zeros::<f32>(n_tok)?,
             rms_mid: drv.alloc_zeros::<f32>(n_tok)?,
             w_conv: drv.alloc_zeros::<i16>(4 * d)?,
@@ -494,6 +523,7 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
         saved,
         stats: drv.alloc_zeros::<u64>(2 * N_STATS)?,
         null_ptr: 0,
+        mem_mode: 0,
     };
 
     let arms: [(&str, bool, bool); 4] =
@@ -588,14 +618,160 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
             println!("    {:<11} {}{}", arms[ai].0, parts.join("  "), fz);
         }
     }
+    // Studio 14 Dec QKN memory A/B: D1 and D2 kernels, exact + true-norm backward (the Arm A flags).
+    qkn_section(&mut h, n_tok, d, nh, qk, n_dirs, expected_qk, &mut failures, &mut stats_ok)?;
+    h.mem_mode = 0;
+
     println!();
     println!("[GRADCHECK] clamp-stats kernel vs host recount: {}", if stats_ok { "match" } else { "MISMATCH" });
     if failures.is_empty() {
-        println!("[GRADCHECK] RESULT: exact+norm matches finite differences on every check (within 20%, corr >= 0.9).");
+        println!("[GRADCHECK] RESULT: exact+norm (v10) and QKN D1/D2 match finite differences on every check (within 20%, corr >= 0.9; QKN zero heads stay zero, no non-finite gradients).");
     } else {
-        println!("[GRADCHECK] RESULT: exact+norm outside tolerance on {} check(s):", failures.len());
+        println!("[GRADCHECK] RESULT: outside tolerance on {} check(s):", failures.len());
         for f in &failures {
             println!("[GRADCHECK]   {f}");
+        }
+    }
+    Ok(())
+}
+
+/// QKN (--mem-mode 1|2) finite-difference checks: three scenarios per mode, the third with small-r keys and
+/// queries (r ~ 17 in Q8, so the eps = 1e-3 term is ~10% of r_f^2) plus exactly-zero (k, q) heads at every
+/// 5th token. The zero heads are checked separately (forward k_hat = q_hat = 0, finite gradients) and left out
+/// of the k/q perturbation directions, where the normalization has no derivative.
+#[allow(clippy::too_many_arguments)]
+fn qkn_section(
+    h: &mut Harness<'_>,
+    n_tok: usize,
+    d: usize,
+    nh: usize,
+    qk: usize,
+    n_dirs: usize,
+    expected_qk: f64,
+    failures: &mut Vec<String>,
+    stats_ok: &mut bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    for mode in [1i32, 2] {
+        let mname = if mode == 1 { "D1" } else { "D2" };
+        for (scen, saturated, small_r, seed, kq_delta) in [
+            ("unsaturated", false, false, 0x0B5Eu64, 8i64),
+            ("saturated", true, false, 0x5A7u64, 16i64),
+            ("small-r", false, true, 0x5EA1u64, 1i64),
+        ] {
+            let mut rng = Rng(seed ^ (mode as u64) << 32);
+            let mut blocks = make_blocks(&mut rng, saturated, n_tok, d, qk);
+            // zero_group[tok * nh + head]: the (k, q) vector of that head is exactly zero.
+            let mut zero_group = vec![false; n_tok * nh];
+            if small_r {
+                for bp in blocks.iter_mut() {
+                    for v in bp.k_in.iter_mut().chain(bp.q_in.iter_mut()) {
+                        *v = (rng.normal() * 6.0) as i32;
+                    }
+                    for tok in (0..n_tok).step_by(5) {
+                        for hh in 0..nh {
+                            zero_group[tok * nh + hh] = true;
+                            for m in 0..SH_MODES {
+                                bp.k_in[tok * qk + hh * SH_MODES + m] = 0;
+                                bp.q_in[tok * qk + hh * SH_MODES + m] = 0;
+                            }
+                        }
+                    }
+                }
+            }
+            let x0: Vec<i32> = (0..n_tok * d).map(|_| (rng.normal() * 140.0) as i32).collect();
+            let g: Vec<f32> = (0..n_tok * d).map(|_| (rng.normal() * 0.05) as f32).collect();
+            h.mem_mode = mode;
+            h.forward(&x0, &blocks, true)?;
+            let st = h.drv.dtoh_copy(&h.stats)?;
+            println!("\n[GRADCHECK] QKN {mname} scenario: {scen}");
+            for bi in 0..2 {
+                let dev = &st[bi * N_STATS..(bi + 1) * N_STATS];
+                let host = h.host_clamp_counts(bi, &blocks[bi])?;
+                let same = dev.iter().zip(host.iter()).all(|(a, b)| a == b);
+                *stats_ok &= same;
+                // |k_hat| and |q_hat| per head: mean L2 norm (256 = unit sphere) and the zero-head check.
+                let kq = h.drv.dtoh_copy(&h.saved[bi].kq_sh)?;
+                let (mut nsum, mut ncnt, mut zero_bad) = (0.0f64, 0usize, 0usize);
+                for tok in 0..n_tok {
+                    for hh in 0..nh {
+                        let base = (tok * nh + hh) * 2 * SH_MODES;
+                        let kn: f64 = (0..SH_MODES).map(|m| (kq[base + m] as f64).powi(2)).sum::<f64>().sqrt();
+                        if zero_group[tok * nh + hh] {
+                            zero_bad += (0..2 * SH_MODES).filter(|&j| kq[base + j] != 0).count();
+                        } else {
+                            nsum += kn;
+                            ncnt += 1;
+                        }
+                    }
+                }
+                if zero_bad != 0 {
+                    failures.push(format!("QKN {mname} {scen} b{bi}: {zero_bad} nonzero k_hat/q_hat entries in zero heads"));
+                }
+                println!(
+                    "  b{bi} clamps: conv {} mix {} v {} k {} q {} (stats vs host: {}) | mean ||k_hat|| = {:.1} (256 = unit) | zero-head entries != 0: {}",
+                    dev[0], dev[1], dev[2], dev[3], dev[4], if same { "match" } else { "MISMATCH" },
+                    nsum / ncnt.max(1) as f64, zero_bad
+                );
+            }
+            let analytic = h.backward(&g, true, true)?;
+            let nonfinite = analytic
+                .d_input
+                .iter()
+                .chain(analytic.d_k.iter().flatten())
+                .chain(analytic.d_q.iter().flatten())
+                .chain(analytic.d_v.iter().flatten())
+                .filter(|x| !x.is_finite())
+                .count();
+            if nonfinite != 0 {
+                failures.push(format!("QKN {mname} {scen}: {nonfinite} non-finite gradient entries"));
+            }
+            let mut checks: Vec<(String, Target, i64, usize)> = vec![("input carrier".into(), Target::Input, 8, n_tok * d)];
+            for bi in 0..2 {
+                checks.push((format!("b{bi} w_conv"), Target::WConv(bi), 8, 4 * d));
+                checks.push((format!("b{bi} w_sh_out"), Target::WShOut(bi), 128, d));
+                checks.push((format!("b{bi} v"), Target::V(bi), 256, n_tok * d));
+                checks.push((format!("b{bi} k"), Target::K(bi), kq_delta, n_tok * qk));
+                checks.push((format!("b{bi} q"), Target::Q(bi), kq_delta, n_tok * qk));
+            }
+            for (label, target, delta, len) in &checks {
+                let mut drng = Rng(0xD1C0 ^ (*len as u64) ^ ((mode as u64) << 40));
+                let (mut fd, mut an) = (Vec::with_capacity(n_dirs), Vec::with_capacity(n_dirs));
+                for _ in 0..n_dirs {
+                    let mut u: Vec<i64> = (0..*len).map(|_| drng.sign()).collect();
+                    if matches!(target, Target::K(_) | Target::Q(_)) {
+                        for (i, ui) in u.iter_mut().enumerate() {
+                            if zero_group[(i / qk) * nh + (i % qk) / SH_MODES] {
+                                *ui = 0;
+                            }
+                        }
+                    }
+                    let (xp, bp) = perturb(&blocks, &x0, *target, &u, *delta);
+                    let lp = h.loss(&xp, &bp, &g)?;
+                    let (xm, bm) = perturb(&blocks, &x0, *target, &u, -*delta);
+                    let lm = h.loss(&xm, &bm, &g)?;
+                    fd.push((lp - lm) / 2.0);
+                    an.push(analytic_dot(&analytic, *target, &u, *delta));
+                }
+                let ff: f64 = fd.iter().map(|f| f * f).sum();
+                let slope = an.iter().zip(fd.iter()).map(|(x, y)| x * y).sum::<f64>() / ff.max(1e-300);
+                let (ma, mf) = (an.iter().sum::<f64>() / n_dirs as f64, fd.iter().sum::<f64>() / n_dirs as f64);
+                let cov: f64 = an.iter().zip(fd.iter()).map(|(x, y)| (x - ma) * (y - mf)).sum();
+                let va: f64 = an.iter().map(|x| (x - ma) * (x - ma)).sum();
+                let vf: f64 = fd.iter().map(|y| (y - mf) * (y - mf)).sum();
+                let corr = cov / (va.sqrt() * vf.sqrt()).max(1e-300);
+                let want = if matches!(target, Target::K(_) | Target::Q(_)) { expected_qk } else { 1.0 };
+                let ok = (slope / want - 1.0).abs() <= 0.2 && corr >= 0.9;
+                if !ok {
+                    failures.push(format!("QKN {mname} {scen} {label}: slope {slope:.3} (want {want:.3}), corr {corr:.2}"));
+                }
+                println!("  {:<16}{:>20}{}", label, format!("{slope:.3} ({corr:+.2})"), if ok { "" } else { "  <- OUTSIDE" });
+            }
+            let parts: Vec<String> = analytic
+                .gain
+                .iter()
+                .map(|(bi, i, o)| format!("b{bi} {i:.4} -> {o:.4} ({:.2}x)", o / i.max(1e-30)))
+                .collect();
+            println!("  carrier-gradient rms: {} | +-4 fuse hits {:?} | non-finite {}", parts.join("  "), analytic.fuses, nonfinite);
         }
     }
     Ok(())

@@ -80,11 +80,53 @@ pub struct Gate1Config {
     /// Memory-path init A/B: every block's w_sh_out set to this Q10 value at fresh init (model default 16),
     /// and w_sh_out committed with its own bound +-16384 instead of w_conv's +-2048. 0 = off.
     pub w_sh_out_init_q10: i32,
+    /// Studio 14 Dec QKN memory A/B (training/probe only, not serialized): 0 = v10 memory (default, bit-identical);
+    /// 1 = D1 content QK-Norm + pure decay; 2 = D2 content QK-Norm + rank-1 integer delta rule. Needs
+    /// --carrier-exact-bwd, no --resume.
+    pub mem_mode: u8,
 }
 
 #[inline]
 fn arg_ptr<T>(v: &mut T) -> *mut c_void {
     (v as *mut T) as *mut c_void
+}
+
+/// Temporal mixer forward: hopf_sh_seq_fwd_kernel at mem_mode 0 (the v10 path, unchanged), else
+/// hopf_qkn_seq_fwd_kernel with the same leading parameters plus `kq_r` (nullable) and the mode.
+unsafe fn launch_mixer_fwd(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    params: &mut [*mut c_void],
+    kq_r: *mut c_void,
+    grid: u32,
+    block: u32,
+) -> Result<(), String> {
+    if k.mem_mode == 0 {
+        drv.launch(k.hopf_sh_fwd, (grid, 1, 1), (block, 1, 1), 0, params)
+    } else {
+        let mut mm = k.mem_mode;
+        let mut p: Vec<*mut c_void> = params.to_vec();
+        p.push(kq_r);
+        p.push(arg_ptr(&mut mm));
+        drv.launch(k.hopf_qkn_fwd, (grid, 1, 1), (block, 1, 1), 0, &mut p)
+    }
+}
+
+/// Studio 14 Dec QKN A/B: per-block RMS of each causal-conv tap (Q10 -> float; wc1 = the 1-step shift tap).
+fn log_wc_rms(drv: &CudaDriver, blocks: &[GpuBlock<'_>], d: usize, step: usize) -> Result<(), String> {
+    let mut parts = Vec::with_capacity(blocks.len());
+    for (bi, gb) in blocks.iter().enumerate() {
+        let w = drv.dtoh_copy(&gb.w_conv)?;
+        let r: Vec<String> = (0..4)
+            .map(|tp| {
+                let s: f64 = w[tp * d..(tp + 1) * d].iter().map(|&x| (x as f64 / 1024.0).powi(2)).sum();
+                format!("{:.4}", (s / d as f64).sqrt())
+            })
+            .collect();
+        parts.push(format!("b{bi} {}", r.join("/")));
+    }
+    println!("[WCONV step={step:5}] RMS wc0/wc1/wc2/wc3 per block: {}", parts.join(" | "));
+    Ok(())
 }
 
 #[inline]
@@ -219,6 +261,8 @@ struct GpuBlock<'a> {
     saved_pre_act_i8: DeviceBuf<'a, i8>,
     saved_exp_normed: DeviceBuf<'a, i32>,
     saved_kq_sh: DeviceBuf<'a, i16>,
+    /// QKN (--mem-mode 1|2): integer r of k and q per token and head, for the QK-Norm tangent backward.
+    saved_kq_r: DeviceBuf<'a, f32>,
     saved_sh_basis: DeviceBuf<'a, i16>,
     saved_hmem: DeviceBuf<'a, i16>,
     saved_act_pos: DeviceBuf<'a, u64>,
@@ -268,6 +312,10 @@ struct Gate1Kernels {
     hopf_sh_bwd_exact: CUfunction,
     hopf_clamp_stats: CUfunction,
     p2_mix_diag: CUfunction,
+    // Studio 14 Dec QKN memory A/B (--mem-mode 1|2); never launched at mem_mode 0.
+    hopf_qkn_fwd: CUfunction,
+    hopf_qkn_bwd: CUfunction,
+    mem_mode: i32,
     p2_expert_diag: CUfunction,
     row_rms: CUfunction,
     rmsnorm_bwd_inscale: CUfunction,
@@ -688,6 +736,7 @@ fn download_model_from_gpu(
         ro_proj,
         vocab_rows,
         vocab_bias_q8,
+        mem_mode: 0,
     })
 }
 
@@ -866,7 +915,7 @@ fn run_eval_pass(
                 arg_ptr(&mut nh_i32),
             ];
             unsafe {
-                drv.launch(k.hopf_sh_fwd, (b_size as u32, 1, 1), (cfg.d_model as u32, 1, 1), 0, &mut hopf_params)?;
+                launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), b_size as u32, cfg.d_model as u32)?;
             }
 
             let mut pack_params = [
@@ -1166,7 +1215,7 @@ fn verify_full_model_gpu_cpu_parity(
             arg_ptr(&mut nh_i32),
         ];
         unsafe {
-            drv.launch(k.hopf_sh_fwd, (1, 1, 1), (d as u32, 1, 1), 0, &mut hopf_params)?;
+            launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), 1, d as u32)?;
         }
 
         let mut pack_params = [
@@ -1504,6 +1553,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
         p2_mix_diag: drv.get_function(module, "p2_mix_diag_kernel")?,
+        hopf_qkn_fwd: drv.get_function(module, "hopf_qkn_seq_fwd_kernel")?,
+        hopf_qkn_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_kernel")?,
+        mem_mode: gcfg.mem_mode as i32,
         p2_expert_diag: drv.get_function(module, "p2_expert_diag_kernel")?,
         row_rms: drv.get_function(module, "row_rms_q8_kernel")?,
         rmsnorm_bwd_inscale: drv.get_function(module, "centered_rmsnorm_bwd_inscale_kernel")?,
@@ -1512,6 +1564,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let qk_dim = nh * ASSOC_MODES_V6;
+    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 2) {
+        return Err("--mem-mode d1|d2 needs --carrier-exact-bwd and a fresh init (no --resume)".into());
+    }
     if gcfg.w_sh_out_init_q10 != 0 && gcfg.resume_path.is_some() {
         return Err("--w-sh-out-init-q10 sets a fresh init and cannot be combined with --resume".into());
     }
@@ -1687,6 +1742,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             saved_pre_act_i8: drv.alloc_zeros::<i8>(n_tok * d)?,
             saved_exp_normed: drv.alloc_zeros::<i32>(n_tok * d)?,
             saved_kq_sh: drv.alloc_zeros::<i16>(n_tok * nh * 2 * ASSOC_MODES_V6)?,
+            saved_kq_r: drv.alloc_zeros::<f32>(if gcfg.mem_mode != 0 { n_tok * nh * 2 } else { 1 })?,
             saved_sh_basis: drv.alloc_zeros::<i16>(n_tok * SPHERICAL_HARMONICS_L4)?,
             saved_hmem: drv.alloc_zeros::<i16>(n_tok * d * ASSOC_MODES_V6)?,
             saved_act_pos: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?,
@@ -2006,6 +2062,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         log_every
     );
 
+    if gcfg.mem_mode != 0 {
+        log_wc_rms(&drv, &gpu_blocks, d, 0)?;
+    }
     for step in 1..=gcfg.steps {
         let diag_now = gcfg.diag_every > 0 && step % gcfg.diag_every == 0;
         if diag_now {
@@ -2130,11 +2189,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut nh_i32),
             ];
             unsafe {
-                drv.launch(kernels.hopf_sh_fwd, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut hopf_params)?;
+                launch_mixer_fwd(&drv, &kernels, &mut hopf_params, gb.saved_kq_r.as_param(), gcfg.batch as u32, d as u32)?;
             }
             if diag_now {
                 // P1 diag (read-only): forward clamp saturation of this block's temporal mixer.
                 let mut slot_i = fbi as i32;
+                let mut read_mode_i: i32 = (kernels.mem_mode != 0) as i32;
                 let mut cs_params = [
                     gb.saved_normed.as_param(),
                     gb.saved_v_proj.as_param(),
@@ -2148,6 +2208,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut t_i32),
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut nh_i32),
+                    arg_ptr(&mut read_mode_i),
                 ];
                 unsafe {
                     drv.launch(kernels.hopf_clamp_stats, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut cs_params)?;
@@ -2166,6 +2227,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut t_i32),
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut nh_i32),
+                    arg_ptr(&mut read_mode_i),
                 ];
                 unsafe {
                     drv.launch(kernels.p2_mix_diag, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut p2m_params)?;
@@ -2640,8 +2702,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut nh_i32),
                 ];
-                unsafe {
-                    drv.launch(kernels.hopf_sh_bwd_exact, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut exact_params)?;
+                if kernels.mem_mode != 0 {
+                    let mut mm = kernels.mem_mode;
+                    let mut qkn_params: Vec<*mut c_void> = exact_params.to_vec();
+                    qkn_params.push(gb.saved_kq_r.as_param());
+                    qkn_params.push(arg_ptr(&mut mm));
+                    unsafe {
+                        drv.launch(kernels.hopf_qkn_bwd, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut qkn_params)?;
+                    }
+                } else {
+                    unsafe {
+                        drv.launch(kernels.hopf_sh_bwd_exact, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut exact_params)?;
+                    }
                 }
             } else {
                 unsafe {
@@ -3680,6 +3752,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     &d_ro_pos, &d_ro_neg, &d_ro_scale, &d_voc_pos, &d_voc_neg, &d_voc_scale, &d_voc_bias,
                     (prev_steps + step) as u32, cand_bpb_x1000, 0,
                 )?;
+                cand.mem_mode = gcfg.mem_mode;
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
@@ -3692,6 +3765,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 );
                 best_ckpt = Some((step, last_val, cand));
             }
+        }
+        if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
+            log_wc_rms(&drv, &gpu_blocks, d, step)?;
         }
         if gcfg.stop_at_step > 0 && step >= gcfg.stop_at_step {
             println!("[STOP  step={:5}/{}] --stop-at-step reached (LR schedule kept for {} steps)", step, gcfg.steps, gcfg.steps);
@@ -3764,6 +3840,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             &d_ro_pos, &d_ro_neg, &d_ro_scale, &d_voc_pos, &d_voc_neg, &d_voc_scale, &d_voc_bias,
             train_steps, val_bpb_x1000, 0,
         )?;
+        base.mem_mode = gcfg.mem_mode;
         for blk in base.blocks.iter_mut() {
             blk.experts_up.clear();
             blk.experts_down.clear();
@@ -3815,7 +3892,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         )?;
         model.base.header.parity_checksum = chk;
         let bytes = model.save_file(&gcfg.out_path)?;
-        let reloaded = UorlV10Model::load_file(&gcfg.out_path)?;
+        let mut reloaded = UorlV10Model::load_file(&gcfg.out_path)?;
+        reloaded.base.mem_mode = gcfg.mem_mode;
         let disk_chk = reloaded.parity_probe();
         if disk_chk != chk {
             return Err(format!(
@@ -3893,7 +3971,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let (exported_step, exported_val, reloaded, parity_checksum, final_bytes) =
         if let Some((b_step, b_val, b_model)) = best_ckpt.take() {
             let b_bytes = b_model.save_file(&gcfg.out_path)?;
-            let b_reloaded = UorlV2Model::load_file(&gcfg.out_path)?;
+            let mut b_reloaded = UorlV2Model::load_file(&gcfg.out_path)?;
+            b_reloaded.mem_mode = gcfg.mem_mode;
             // Verify disk-reloaded 32-step parity checksum matches GPU-verified header bit-exact!
             let mut st_chk = UorlV2State::new(&b_reloaded.header);
             let mut disk_chk: u64 = 0x554F_524C_0008_0000;
@@ -3922,8 +4001,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 &d_ro_pos, &d_ro_neg, &d_ro_scale, &d_voc_pos, &d_voc_neg, &d_voc_scale, &d_voc_bias,
                 (prev_steps + gcfg.steps) as u32, val_bpb_x1000, 0,
             )?;
+            exported.mem_mode = gcfg.mem_mode;
             let bytes_written = exported.save_file(&gcfg.out_path)?;
-            let reloaded = UorlV2Model::load_file(&gcfg.out_path)?;
+            let mut reloaded = UorlV2Model::load_file(&gcfg.out_path)?;
+            reloaded.mem_mode = gcfg.mem_mode;
             let parity_checksum = verify_full_model_gpu_cpu_parity(
                 &drv, &kernels, cfg, s_inter, ro_dim, &reloaded, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,

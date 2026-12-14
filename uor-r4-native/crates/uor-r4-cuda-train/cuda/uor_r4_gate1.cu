@@ -1703,7 +1703,8 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_clamp_stats_kernel(
     int32_t B,
     int32_t T,
     int32_t d_model,
-    int32_t num_heads
+    int32_t num_heads,
+    int32_t read_mode                           // 0 = v10 read (per-mode >> 12); 1 = QKN read (sum, then >> 10)
 ) {
     int b = blockIdx.x;
     int dim = threadIdx.x;
@@ -1730,8 +1731,10 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_clamp_stats_kernel(
         const int16_t* hm_ptr = saved_hmem + (tok_idx * d_model + dim) * SH_MODES;
         int64_t acc = 0;
         for (int m = 0; m < SH_MODES; ++m) {
-            acc += (static_cast<int64_t>(kq[SH_MODES + m]) * static_cast<int64_t>(hm_ptr[m])) >> 12;
+            int64_t p = static_cast<int64_t>(kq[SH_MODES + m]) * static_cast<int64_t>(hm_ptr[m]);
+            acc += read_mode ? p : (p >> 12);
         }
+        if (read_mode) acc >>= 10;
         int64_t mix_raw = (acc * wout_i) >> 10;
         if (mix_raw > 512 || mix_raw < -512) ++c[1];
         int32_t v = saved_v_proj[tok_idx * d_model + dim];
@@ -2924,7 +2927,8 @@ extern "C" __global__ __launch_bounds__(512, 2) void p2_mix_diag_kernel(
     int32_t B,
     int32_t T,
     int32_t d_model,
-    int32_t num_heads
+    int32_t num_heads,
+    int32_t read_mode                           // 0 = v10 read (per-mode >> 12); 1 = QKN read (sum, then >> 10)
 ) {
     int b = blockIdx.x;
     int dim = threadIdx.x;
@@ -2950,8 +2954,10 @@ extern "C" __global__ __launch_bounds__(512, 2) void p2_mix_diag_kernel(
             const int16_t* hm_ptr = saved_hmem + (tok_idx * d_model + dim) * SH_MODES;
             int64_t acc = 0;
             for (int mm = 0; mm < SH_MODES; ++mm) {
-                acc += (static_cast<int64_t>(kq[SH_MODES + mm]) * static_cast<int64_t>(hm_ptr[mm])) >> 12;
+                int64_t p = static_cast<int64_t>(kq[SH_MODES + mm]) * static_cast<int64_t>(hm_ptr[mm]);
+                acc += read_mode ? p : (p >> 12);
             }
+            if (read_mode) acc >>= 10;
             int64_t m = (acc * wout_i) >> 10;
             m = m > 512 ? 512 : (m < -512 ? -512 : m);
             s[0] += x * x;
@@ -3079,5 +3085,361 @@ extern "C" __global__ __launch_bounds__(256) void conv_l1_project_kernel(
         shadow[k * d + ch] = w;
         int32_t q = static_cast<int32_t>(lrintf(w * scale_to_i16));
         out_i16[k * d + ch] = static_cast<int16_t>(clamp_i32(q, -max_abs_i16, max_abs_i16));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// QKN memory (--mem-mode 1|2, Studio 14 Dec; training/probe only, OFF by default: the v10 kernels above
+// are untouched and the default trainer never launches these). Shared by both arms:
+//   * pure content keys/queries: no (ks >> 19) / (qs >> 19) S^2 terms;
+//   * per-head QK-Norm to the Q8 unit sphere: r = isqrt(sum_m x_m^2), x_hat_m = (x_m * 256) / r (truncating),
+//     zero vector -> zero (bit-identical to uor_r4_core::model::qk_norm_head_q8);
+//   * accumulate-then-shift read: acc = sum_m q_hat_m * next_m (Q8 x Q10), mix_out = ((acc >> 10) * w_sh_out) >> 10.
+// Memory update at write rate 0.5 (128/256), hmem Q10 (1024 = k_f * v_f):
+//   D1 (mem_mode 1): next_m = d_m + ((128 * k_m * v0) >> 14),  d_m = (hmem_m * decay) >> 8
+//   D2 (mem_mode 2): err = clamp(v0 - ((sum_m k_m * d_m) >> 10), +-2048); next_m = d_m + ((128 * k_m * err) >> 14)
+// both clamped to +-16384. Launch: grid=(B, 1, 1), block=(d_model, 1, 1). The leading parameters match
+// hopf_sh_seq_fwd_kernel (w_rotor, w_sh_k, w_sh_q and saved_sh_basis are accepted and unused).
+// saved_kq_r (nullable): [B * T * num_heads * 2] float, the integer r of k (slot 0) and q (slot 1) per head.
+// ---------------------------------------------------------------------------------------------
+extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_fwd_kernel(
+    const int32_t* __restrict__ pre_normed,
+    int32_t* __restrict__ carriers,
+    const int32_t* __restrict__ q_in,
+    const int32_t* __restrict__ k_in,
+    const int32_t* __restrict__ v_in,
+    const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_rotor,
+    const int16_t* __restrict__ w_sh_k,
+    const int16_t* __restrict__ w_sh_q,
+    const int16_t* __restrict__ w_sh_out,
+    int16_t* __restrict__ saved_kq_sh,
+    int16_t* __restrict__ saved_sh_basis,
+    int16_t* __restrict__ saved_hmem,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads,
+    float* __restrict__ saved_kq_r,
+    int32_t mem_mode
+) {
+    int b = blockIdx.x;
+    int dim = threadIdx.x;
+    if (b >= B || dim >= d_model) return;
+
+    __shared__ int64_t sh_k[8 * SH_MODES];
+    __shared__ int64_t sh_q[8 * SH_MODES];
+
+    int32_t hmem[SH_MODES] = {0, 0, 0, 0, 0, 0, 0, 0};
+    int32_t c_h1 = 0, c_h2 = 0, c_h3 = 0;
+    int64_t wc0 = w_conv[dim];
+    int64_t wc1 = w_conv[d_model + dim];
+    int64_t wc2 = w_conv[2 * d_model + dim];
+    int64_t wc3 = w_conv[3 * d_model + dim];
+
+    int d_head = d_model / num_heads;
+    int head = dim / d_head;
+    int decay_idx = (num_heads <= 4) ? ((head * 2 + 1) & 7) : (head & 7);
+    int64_t decay = HEAD_DECAY_Q8_V6[decay_idx];
+    int total_modes = num_heads * SH_MODES;
+
+    for (int t = 0; t < T; ++t) {
+        size_t tok_idx = static_cast<size_t>(b) * T + t;
+        int32_t x_norm = pre_normed[tok_idx * d_model + dim];
+        int32_t* c_ptr = carriers + tok_idx * d_model;
+
+        if (dim < total_modes) {
+            sh_k[dim] = k_in[tok_idx * total_modes + dim];
+            sh_q[dim] = q_in[tok_idx * total_modes + dim];
+        }
+        __syncthreads();
+        int64_t kv_own = 0, qv_own = 0, rk = 0, rq = 0;
+        if (dim < total_modes) {
+            int h = dim / SH_MODES;
+            uint64_t k2 = 0ULL, q2 = 0ULL;
+            for (int mm = 0; mm < SH_MODES; ++mm) {
+                int64_t kk = sh_k[h * SH_MODES + mm];
+                int64_t qq = sh_q[h * SH_MODES + mm];
+                k2 += static_cast<uint64_t>(kk * kk);
+                q2 += static_cast<uint64_t>(qq * qq);
+            }
+            rk = static_cast<int64_t>(isqrt_u64_dev(k2));
+            rq = static_cast<int64_t>(isqrt_u64_dev(q2));
+            kv_own = (rk > 0) ? (sh_k[dim] * 256) / rk : 0;
+            qv_own = (rq > 0) ? (sh_q[dim] * 256) / rq : 0;
+        }
+        __syncthreads();
+        if (dim < total_modes) {
+            int h = dim / SH_MODES;
+            int m = dim % SH_MODES;
+            sh_k[dim] = kv_own;
+            sh_q[dim] = qv_own;
+            if (saved_kq_sh != nullptr) {
+                saved_kq_sh[(tok_idx * num_heads + h) * (2 * SH_MODES) + m] = static_cast<int16_t>(kv_own);
+                saved_kq_sh[(tok_idx * num_heads + h) * (2 * SH_MODES) + SH_MODES + m] = static_cast<int16_t>(qv_own);
+            }
+            if (saved_kq_r != nullptr && m == 0) {
+                saved_kq_r[(tok_idx * num_heads + h) * 2] = static_cast<float>(rk);
+                saved_kq_r[(tok_idx * num_heads + h) * 2 + 1] = static_cast<float>(rq);
+            }
+        }
+        __syncthreads();
+
+        int64_t x0 = x_norm;
+        int64_t v0 = clamp_i64(static_cast<int64_t>(v_in[tok_idx * d_model + dim]), -2048, 2048);
+        int64_t conv_acc = x0 * wc0 + static_cast<int64_t>(c_h1) * wc1
+                         + static_cast<int64_t>(c_h2) * wc2 + static_cast<int64_t>(c_h3) * wc3;
+        int32_t conv_out = clamp_i32(conv_acc >> 10, -512, 512);
+        c_h3 = c_h2;
+        c_h2 = c_h1;
+        c_h1 = x_norm;
+
+        int64_t dm[SH_MODES];
+        for (int m = 0; m < SH_MODES; ++m) {
+            dm[m] = (static_cast<int64_t>(hmem[m]) * decay) >> 8;
+        }
+        int64_t err = v0;
+        if (mem_mode == 2) {
+            int64_t vold = 0;
+            for (int m = 0; m < SH_MODES; ++m) {
+                vold += sh_k[head * SH_MODES + m] * dm[m];
+            }
+            err = clamp_i64(v0 - (vold >> 10), -2048, 2048);
+        }
+        int64_t acc = 0;
+        for (int m = 0; m < SH_MODES; ++m) {
+            int64_t kv = sh_k[head * SH_MODES + m];
+            int64_t qv = sh_q[head * SH_MODES + m];
+            int64_t next = clamp_i64(dm[m] + ((128 * kv * err) >> 14), -16384, 16384);
+            hmem[m] = static_cast<int32_t>(next);
+            if (saved_hmem != nullptr) {
+                saved_hmem[(tok_idx * d_model + dim) * SH_MODES + m] = static_cast<int16_t>(next);
+            }
+            acc += qv * next;
+        }
+        int32_t mix_out = clamp_i32(((acc >> 10) * static_cast<int64_t>(w_sh_out[dim])) >> 10, -512, 512);
+        c_ptr[dim] = clamp_i32(static_cast<int64_t>(x_norm) + static_cast<int64_t>(conv_out) + static_cast<int64_t>(mix_out), -32767, 32767);
+    }
+}
+
+/// QKN backward (--mem-mode 1|2, requires --carrier-exact-bwd): the exact conv path of
+/// hopf_sh_seq_bwd_exact_kernel (factor 1.0, clamp masks), plus, in float units k_f = k_hat/256, q_f = q_hat/256,
+/// hm_f = hmem/1024, v_f = v0/256, err_f = err/256, mix_f = wout_f * sum_m q_f * hm_f:
+///   dh_m = dhmem_m + d_read * q_m            (d_read = dcm * wout_f; no 0.25 factor)
+///   D1: d_k_hat_m = 0.5 * v_f * dh_m;  d_v += 0.5 * k_m * dh_m;  dhmem_m = decay * dh_m
+///   D2: proj = sum_m k_m dh_m; d_err = err_live ? 0.5 * proj : 0; d_v += d_err;
+///       d_k_hat_m = 0.5 * err_f * dh_m - d_err * d_f_m (d_f = decay * hm_prev);  dhmem_m = decay * (dh_m - d_err * k_m)
+/// then the QK-Norm tangent projection per head, d_raw = (g - (g.u) u) / sqrt((r/256)^2 + 1e-3) with u = x_hat/256,
+/// after the same 1/sqrt(d_head) the v10 path applies to d_q/d_k. The +-4 clamps on dhmem, d_v, d_q/d_k and
+/// d_carrier stay as fuses (counted in fuse_counts as in the exact kernel). grad_w_sh_q/k are not touched.
+extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_bwd_kernel(
+    const int32_t* __restrict__ saved_normed,
+    const int32_t* __restrict__ saved_v_proj,
+    const int16_t* __restrict__ saved_kq_sh,
+    const int16_t* __restrict__ saved_sh_basis,
+    const int16_t* __restrict__ saved_hmem,
+    const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_sh_out,
+    float* __restrict__ d_carrier,
+    float* __restrict__ d_q_out,
+    float* __restrict__ d_k_out,
+    float* __restrict__ d_v_out,
+    float* __restrict__ grad_w_conv,
+    float* __restrict__ grad_w_sh_out,
+    float* __restrict__ grad_w_sh_q,
+    float* __restrict__ grad_w_sh_k,
+    uint32_t* __restrict__ fuse_counts,
+    int32_t slot,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads,
+    const float* __restrict__ saved_kq_r,
+    int32_t mem_mode
+) {
+    int b = blockIdx.x;
+    int dim = threadIdx.x;
+    if (b >= B || dim >= d_model) return;
+
+    __shared__ float sh_dq[16 * SH_MODES];
+    __shared__ float sh_dk[16 * SH_MODES];
+    __shared__ float sh_gq[8 * SH_MODES];
+    __shared__ float sh_gk[8 * SH_MODES];
+
+    int d_head = d_model / num_heads;
+    int head = dim / d_head;
+    int warp_id = dim >> 5;
+    int lane = dim & 31;
+    int warps_per_head = d_head >> 5;
+    int total_modes = num_heads * SH_MODES;
+    float inv_sqrt_dh = rsqrtf(static_cast<float>(d_head));
+
+    int decay_idx = (num_heads <= 4) ? ((head * 2 + 1) & 7) : (head & 7);
+    int64_t decay_q8 = HEAD_DECAY_Q8_V6[decay_idx];
+    float decay_f = static_cast<float>(decay_q8) * (1.0f / 256.0f);
+    const int64_t wc0_i = w_conv[dim];
+    const int64_t wc1_i = w_conv[d_model + dim];
+    const int64_t wc2_i = w_conv[2 * d_model + dim];
+    const int64_t wc3_i = w_conv[3 * d_model + dim];
+    const int64_t wout_i = w_sh_out[dim];
+    float wout_f = static_cast<float>(wout_i) * (1.0f / 1024.0f);
+    float wc0 = static_cast<float>(wc0_i) * (1.0f / 1024.0f);
+    float wc1 = static_cast<float>(wc1_i) * (1.0f / 1024.0f);
+    float wc2 = static_cast<float>(wc2_i) * (1.0f / 1024.0f);
+    float wc3 = static_cast<float>(wc3_i) * (1.0f / 1024.0f);
+
+    float dhmem[SH_MODES] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+    float gw_c0 = 0.0f, gw_c1 = 0.0f, gw_c2 = 0.0f, gw_c3 = 0.0f;
+    float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
+    float g_wout_acc = 0.0f;
+    uint32_t n_fuse_hm = 0, n_fuse_v = 0, n_fuse_qk = 0, n_fuse_dc = 0;
+
+    for (int t = T - 1; t >= 0; --t) {
+        size_t tok_idx = static_cast<size_t>(b) * T + t;
+        const int64_t x0_i = saved_normed[tok_idx * d_model + dim];
+        const int64_t x1_i = (t >= 1) ? static_cast<int64_t>(saved_normed[(tok_idx - 1) * d_model + dim]) : 0;
+        const int64_t x2_i = (t >= 2) ? static_cast<int64_t>(saved_normed[(tok_idx - 2) * d_model + dim]) : 0;
+        const int64_t x3_i = (t >= 3) ? static_cast<int64_t>(saved_normed[(tok_idx - 3) * d_model + dim]) : 0;
+        const int32_t v_raw = saved_v_proj[tok_idx * d_model + dim];
+        const int64_t v0_i = clamp_i64(static_cast<int64_t>(v_raw), -2048, 2048);
+        const float val_v = static_cast<float>(v0_i) * (1.0f / 256.0f);
+        const int16_t* kq = saved_kq_sh + (tok_idx * num_heads + head) * (2 * SH_MODES);
+        const int16_t* hm_ptr = saved_hmem + (tok_idx * d_model + dim) * SH_MODES;
+        float dc = d_carrier[tok_idx * d_model + dim];
+
+        const int64_t conv_raw = (x0_i * wc0_i + x1_i * wc1_i + x2_i * wc2_i + x3_i * wc3_i) >> 10;
+        const bool conv_live = (conv_raw >= -512) && (conv_raw <= 512);
+        int64_t acc_i = 0;
+        for (int m = 0; m < SH_MODES; ++m) {
+            acc_i += static_cast<int64_t>(kq[SH_MODES + m]) * static_cast<int64_t>(hm_ptr[m]);
+        }
+        const int64_t read_i = acc_i >> 10;
+        const int64_t mix_raw = (read_i * wout_i) >> 10;
+        const bool mix_live = (mix_raw >= -512) && (mix_raw <= 512);
+        const bool v_live = (v_raw >= -2048) && (v_raw <= 2048);
+        const float dcc = conv_live ? dc : 0.0f;
+        const float dcm = mix_live ? dc : 0.0f;
+
+        gw_c0 += dcc * (static_cast<float>(x0_i) * (1.0f / 256.0f));
+        gw_c1 += dcc * (static_cast<float>(x1_i) * (1.0f / 256.0f));
+        gw_c2 += dcc * (static_cast<float>(x2_i) * (1.0f / 256.0f));
+        gw_c3 += dcc * (static_cast<float>(x3_i) * (1.0f / 256.0f));
+        float d_from_conv = dcc * wc0 + d_lag1;
+        d_lag1 = d_lag2 + dcc * wc1;
+        d_lag2 = d_lag3 + dcc * wc2;
+        d_lag3 = dcc * wc3;
+
+        // Previous memory (t-1) and, for D2, the integer err the forward used.
+        float dfm[SH_MODES];
+        int64_t vold_i = 0;
+        for (int m = 0; m < SH_MODES; ++m) {
+            int64_t hp = (t > 0) ? static_cast<int64_t>(saved_hmem[((tok_idx - 1) * d_model + dim) * SH_MODES + m]) : 0;
+            int64_t dmi = (hp * decay_q8) >> 8;
+            vold_i += static_cast<int64_t>(kq[m]) * dmi;
+            dfm[m] = decay_f * static_cast<float>(hp) * (1.0f / 1024.0f);
+        }
+        const int64_t err_raw = v0_i - (vold_i >> 10);
+        const bool err_live = (err_raw >= -2048) && (err_raw <= 2048);
+        const float err_f = static_cast<float>(clamp_i64(err_raw, -2048, 2048)) * (1.0f / 256.0f);
+
+        const float d_read = dcm * wout_f;
+        float dh[SH_MODES];
+        float d_qm[SH_MODES];
+        float proj = 0.0f;
+        for (int m = 0; m < SH_MODES; ++m) {
+            float qm = static_cast<float>(kq[SH_MODES + m]) * (1.0f / 256.0f);
+            float km = static_cast<float>(kq[m]) * (1.0f / 256.0f);
+            float hm = static_cast<float>(hm_ptr[m]) * (1.0f / 1024.0f);
+            d_qm[m] = d_read * hm;
+            float x = dhmem[m] + d_read * qm;
+            if (fabsf(x) > 4.0f) ++n_fuse_hm;
+            dh[m] = fminf(fmaxf(x, -4.0f), 4.0f);
+            proj += km * dh[m];
+        }
+        float d_val_v = 0.0f;
+        float d_err = 0.0f;
+        if (mem_mode == 2) {
+            d_err = err_live ? 0.5f * proj : 0.0f;
+            d_val_v = d_err;
+        }
+        #pragma unroll 1
+        for (int m = 0; m < SH_MODES; ++m) {
+            float km = static_cast<float>(kq[m]) * (1.0f / 256.0f);
+            float d_km;
+            if (mem_mode == 2) {
+                d_km = 0.5f * err_f * dh[m] - d_err * dfm[m];
+                dhmem[m] = decay_f * (dh[m] - d_err * km);
+            } else {
+                d_km = 0.5f * val_v * dh[m];
+                d_val_v += 0.5f * km * dh[m];
+                dhmem[m] = decay_f * dh[m];
+            }
+            float dq = d_qm[m];
+            for (int off = 16; off > 0; off >>= 1) {
+                dq += __shfl_down_sync(0xFFFFFFFFU, dq, off);
+                d_km += __shfl_down_sync(0xFFFFFFFFU, d_km, off);
+            }
+            if (lane == 0) {
+                sh_dq[warp_id * SH_MODES + m] = dq;
+                sh_dk[warp_id * SH_MODES + m] = d_km;
+            }
+        }
+        __syncthreads();
+
+        if (dim < total_modes) {
+            int h = dim / SH_MODES;
+            int m = dim % SH_MODES;
+            float sum_dq = 0.0f;
+            float sum_dk = 0.0f;
+            for (int w = 0; w < warps_per_head; ++w) {
+                sum_dq += sh_dq[(h * warps_per_head + w) * SH_MODES + m];
+                sum_dk += sh_dk[(h * warps_per_head + w) * SH_MODES + m];
+            }
+            sh_gq[dim] = sum_dq * inv_sqrt_dh;
+            sh_gk[dim] = sum_dk * inv_sqrt_dh;
+        }
+        __syncthreads();
+        if (dim < total_modes) {
+            int h = dim / SH_MODES;
+            int m = dim % SH_MODES;
+            const int16_t* kq_h = saved_kq_sh + (tok_idx * num_heads + h) * (2 * SH_MODES);
+            float dotk = 0.0f, dotq = 0.0f;
+            for (int mm = 0; mm < SH_MODES; ++mm) {
+                dotk += sh_gk[h * SH_MODES + mm] * (static_cast<float>(kq_h[mm]) * (1.0f / 256.0f));
+                dotq += sh_gq[h * SH_MODES + mm] * (static_cast<float>(kq_h[SH_MODES + mm]) * (1.0f / 256.0f));
+            }
+            float rk = saved_kq_r[(tok_idx * num_heads + h) * 2] * (1.0f / 256.0f);
+            float rq = saved_kq_r[(tok_idx * num_heads + h) * 2 + 1] * (1.0f / 256.0f);
+            float uk = static_cast<float>(kq_h[m]) * (1.0f / 256.0f);
+            float uq = static_cast<float>(kq_h[SH_MODES + m]) * (1.0f / 256.0f);
+            float dk_raw = (sh_gk[dim] - dotk * uk) * rsqrtf(rk * rk + 1e-3f);
+            float dq_raw = (sh_gq[dim] - dotq * uq) * rsqrtf(rq * rq + 1e-3f);
+            if (fabsf(dq_raw) > 4.0f) ++n_fuse_qk;
+            if (fabsf(dk_raw) > 4.0f) ++n_fuse_qk;
+            d_q_out[tok_idx * total_modes + dim] = fminf(fmaxf(dq_raw, -4.0f), 4.0f);
+            d_k_out[tok_idx * total_modes + dim] = fminf(fmaxf(dk_raw, -4.0f), 4.0f);
+        }
+        __syncthreads();
+
+        g_wout_acc += dcm * (static_cast<float>(read_i) * (1.0f / 256.0f));
+        float dv = v_live ? d_val_v : 0.0f;
+        if (fabsf(dv) > 4.0f) ++n_fuse_v;
+        d_v_out[tok_idx * d_model + dim] = fminf(fmaxf(dv, -4.0f), 4.0f);
+        float dcar = dc + d_from_conv;
+        if (fabsf(dcar) > 4.0f) ++n_fuse_dc;
+        d_carrier[tok_idx * d_model + dim] = fminf(fmaxf(dcar, -4.0f), 4.0f);
+    }
+
+    atomicAdd(&grad_w_conv[dim], gw_c0);
+    atomicAdd(&grad_w_conv[d_model + dim], gw_c1);
+    atomicAdd(&grad_w_conv[2 * d_model + dim], gw_c2);
+    atomicAdd(&grad_w_conv[3 * d_model + dim], gw_c3);
+    atomicAdd(&grad_w_sh_out[dim], g_wout_acc);
+    if (fuse_counts != nullptr) {
+        uint32_t* fc = fuse_counts + slot * 4;
+        if (n_fuse_hm) atomicAdd(&fc[0], n_fuse_hm);
+        if (n_fuse_v) atomicAdd(&fc[1], n_fuse_v);
+        if (n_fuse_qk) atomicAdd(&fc[2], n_fuse_qk);
+        if (n_fuse_dc) atomicAdd(&fc[3], n_fuse_dc);
     }
 }

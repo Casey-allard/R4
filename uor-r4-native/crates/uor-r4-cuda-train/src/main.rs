@@ -562,6 +562,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mid_norm_penalty: f32 = 0.0;
     let mut conv_gain_max: f32 = 0.0;
     let mut w_sh_out_init_q10: i32 = 0;
+    let mut mem_mode: u8 = 0;
     let mut grad_check = false;
     let mut v10_selftest = false;
     let mut d97_selftest = false;
@@ -697,6 +698,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 };
                 i += 2;
             }
+            "--mem-mode" => {
+                mem_mode = match args[i + 1].as_str() {
+                    "v10" | "0" => 0,
+                    "d1" | "1" => 1,
+                    "d2" | "2" => 2,
+                    other => panic!("--mem-mode takes v10, d1 or d2 (got {other})"),
+                };
+                i += 2;
+            }
             "--carrier-exact-bwd" => {
                 carrier_exact_bwd = true;
                 i += 1;
@@ -816,6 +826,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             mid_norm_penalty,
             conv_gain_max,
             w_sh_out_init_q10,
+            mem_mode,
             v10_run,
             v10_data,
         };
