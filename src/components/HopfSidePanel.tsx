@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowUpRight, Maximize2, MessageSquare, Orbit } from 'lucide-react';
+import { Activity, ArrowUpRight, Maximize2, MessageSquare, Orbit } from 'lucide-react';
 import { LiveManifoldSnapshot, LiveTokenEvent } from '../engine/d11Runtime';
 import { TOKEN_PHASE_META } from '../engine/hopfProjection';
 import {
@@ -27,6 +27,7 @@ interface HopfSidePanelProps {
   activeModelLabel: string;
   showExpandHopf?: boolean;
   onExpandHopf?: () => void;
+  onOpenTelemetry?: () => void;
   paused?: boolean;
   chatContent?: React.ReactNode;
 }
@@ -54,6 +55,7 @@ export function HopfSidePanel({
   onResetManifold,
   showExpandHopf = false,
   onExpandHopf,
+  onOpenTelemetry,
   paused = false,
   chatContent,
 }: HopfSidePanelProps) {
@@ -227,10 +229,21 @@ export function HopfSidePanel({
           </div>
         )}
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <span className="font-mono text-[10.5px] tabular-nums text-[#7A8499]">
             {isStreaming ? 'Tracing' : `${displayTokens.length} tok · f${activeFrame}`}
           </span>
+          {onOpenTelemetry && (
+            <button
+              type="button"
+              onClick={onOpenTelemetry}
+              title="Open OpenTelemetry System & LLM Monitor"
+              aria-label="Open OpenTelemetry System & LLM Monitor"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#848B9B] transition-colors hover:bg-[#1A1F2B] hover:text-[#38BDF8]"
+            >
+              <Activity className="h-3.5 w-3.5" />
+            </button>
+          )}
           {showExpandHopf && onExpandHopf && (
             <button
               type="button"

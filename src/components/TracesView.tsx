@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Activity,
   AlertTriangle,
   ArrowUpRight,
   Check,
@@ -45,6 +46,7 @@ interface TracesViewProps {
   initialTokenIndex?: number | null;
   workspacePaths?: readonly string[];
   onJumpToCode?: (path: string, line?: number) => void;
+  onOpenTelemetry?: () => void;
   paused?: boolean;
 }
 
@@ -94,6 +96,7 @@ export function TracesView({
   initialTokenIndex = null,
   workspacePaths = [],
   onJumpToCode,
+  onOpenTelemetry,
   paused = false,
 }: TracesViewProps) {
   const [apiTraces, setApiTraces] = useState<ServerTraceEntry[]>([]);
@@ -326,6 +329,16 @@ export function TracesView({
             </p>
           </div>
           <div className="flex items-center gap-2">
+            {onOpenTelemetry && (
+              <button
+                type="button"
+                onClick={onOpenTelemetry}
+                className="flex items-center gap-1.5 rounded border border-[#1E2C3E] bg-[#101824] px-2.5 py-1.5 text-xs font-medium text-[#38BDF8] transition-colors hover:border-[#38BDF8]/60 hover:text-white whitespace-nowrap"
+              >
+                <Activity className="h-3.5 w-3.5" />
+                <span>System Telemetry</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={refreshServerTraces}
@@ -794,11 +807,11 @@ export function TracesView({
                                   ? 'border-white bg-[#1E293B] text-white'
                                   : 'border-[#1E2432] bg-[#0B0E14] text-[#D2D7E0] hover:border-[#3A4660] hover:bg-[#141925]'
                               }`}
-                              style={{
-                                borderLeftWidth: '3px',
-                                borderLeftColor: meta.hex,
-                              }}
                             >
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: meta.hex }}
+                              />
                               <span className="text-[9.5px] tabular-nums text-[#6E788C]">
                                 {tok.index}
                               </span>

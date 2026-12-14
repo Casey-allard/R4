@@ -1077,28 +1077,28 @@ export function CursorChatPanel({
             <div
               className={
                 isCenter
-                  ? 'space-y-5 rounded-2xl border border-[#1E2330]/80 bg-[#0A0C11]/72 p-6 backdrop-blur-md'
+                  ? 'space-y-5 rounded-xl border border-[#1C212E]/90 bg-[#0A0C10]/78 p-6 backdrop-blur-md'
                   : 'space-y-4 py-2'
               }
             >
               <div className="space-y-1.5">
                 <h1
                   className={`${
-                    isCenter ? 'text-2xl' : 'text-base'
+                    isCenter ? 'text-xl' : 'text-base'
                   } font-semibold tracking-tight text-white`}
                 >
-                  What shall we build?
+                  What shall we inspect or build?
                 </h1>
-                <p className="text-xs leading-relaxed text-[#949CAE]">
+                <p className="text-xs leading-relaxed text-[#8E98AE]">
                   {harnessTarget.kind === 'native-uorl'
-                    ? `${activeTargetLabel} (UORL v${harnessTarget.version}) running directly in your browser on real loaded .uor-lut weights with 0 Softmax.`
+                    ? `${activeTargetLabel} (UORL v${harnessTarget.version}) executing locally in your browser on loaded .uor-lut weights with zero Softmax.`
                     : harnessTarget.kind === 'converted-local' &&
                         convertedStatus.loaded &&
                         convertedStatus.config
-                      ? `${activeTargetLabel} running locally in your browser (WebGPU/WASM Tsallis-16) with Linux sandbox tools and live 4D Hopf tracing.`
+                      ? `${activeTargetLabel} running locally in your browser with Linux sandbox tools and live 4D Hopf tracing.`
                       : harnessTarget.kind === 'browser-endpoint'
-                        ? `Connected directly from your browser to ${activeTargetLabel} with live 4D Hopf tracing and local OpenTelemetry audit logs.`
-                        : '4D Hopf Local runs workspace tools, client-side Linux commands, and D11 routing locally. Load a .uor-lut (v2–v9) or .uor-r4 model in Settings → Models for neural chat.'}
+                        ? `Connected directly to ${activeTargetLabel} with live 4D Hopf tracing and OpenTelemetry spans.`
+                        : 'Running on 4D Hopf Local with workspace tools and live manifold tracing. Load a trained .uor-lut (v2–v10) or .uor-r4 checkpoint in Settings → Models.'}
                 </p>
                 {harnessTarget.kind === 'hopf-local' && (
                   <div className="pt-1">
@@ -1106,10 +1106,10 @@ export function CursorChatPanel({
                       type="button"
                       data-testid="empty-load-model-btn"
                       onClick={onOpenModels}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#293B5C] bg-[#111A2B] px-3 py-1.5 text-[11.5px] font-medium text-[#93B8FF] transition-colors hover:border-[#4F8BFF] hover:bg-[#17243D] hover:text-white"
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#1E3349] bg-[#0F1B29] px-3 py-1.5 text-[11.5px] font-medium text-[#38BDF8] transition-colors hover:border-[#38BDF8]/70 hover:text-white"
                     >
                       <SlidersHorizontal className="h-3.5 w-3.5" />
-                      <span>Load or Upload .uor-r4 Model</span>
+                      <span>Load .uor-lut / .uor-r4 Model</span>
                     </button>
                   </div>
                 )}
@@ -1121,7 +1121,7 @@ export function CursorChatPanel({
                     key={prompt}
                     type="button"
                     onClick={() => onSendMessage(prompt)}
-                    className="rounded-lg border border-[#1F2432] bg-[#10131C]/85 px-3.5 py-2.5 text-left text-xs leading-relaxed text-[#CFD5E2] transition-colors hover:border-[#3A4766] hover:bg-[#161B28] hover:text-white"
+                    className="rounded-lg border border-[#1C212E] bg-[#10131B]/85 px-3.5 py-2.5 text-left text-xs leading-relaxed text-[#C8D1E3] transition-colors hover:border-[#2E3950] hover:bg-[#141925] hover:text-white"
                   >
                     {prompt}
                   </button>
@@ -2126,8 +2126,8 @@ export function CursorChatPanel({
                 onDropFilesToChat(e.dataTransfer.files);
               }
             }}
-            className={`rounded-xl border bg-[#11141D]/95 backdrop-blur-md transition-colors focus-within:border-[#4F8BFF] ${
-              isDraggingFiles ? 'border-[#4F8BFF] ring-1 ring-[#4F8BFF]/50' : 'border-[#252B39]'
+            className={`rounded-xl border bg-[#10131B]/95 backdrop-blur-md transition-colors focus-within:border-[#38BDF8]/70 ${
+              isDraggingFiles ? 'border-[#38BDF8] ring-1 ring-[#38BDF8]/40' : 'border-[#1F2534]'
             }`}
           >
             <textarea
@@ -2271,17 +2271,17 @@ export function CursorChatPanel({
                       setShowContextPicker(false);
                     }}
                     title="View or toggle workspace project rules (.agent/rules/*.md)"
-                    className={`hidden shrink-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors sm:inline-flex ${
+                    className={`hidden shrink-0 items-center gap-1 rounded px-2 py-1 text-[11px] transition-colors sm:inline-flex ${
                       showRulesPopover
-                        ? 'border-[#4F8BFF]/70 bg-[#18233A] text-white'
+                        ? 'bg-[#18233A] text-white'
                         : projectRulesEnabled
-                          ? 'border-[#222938] bg-[#141824] text-[#8E9BB2] hover:border-[#3A4660] hover:text-white'
-                          : 'border-[#222633] bg-[#11131C] text-[#5D6577] line-through hover:text-[#9AA3B5]'
+                          ? 'text-[#848B9B] hover:bg-[#1B202E] hover:text-white'
+                          : 'text-[#5D6577] line-through hover:text-[#9AA3B5]'
                     }`}
                   >
                     <BookOpen
-                      className={`h-2.5 w-2.5 ${
-                        projectRulesEnabled ? 'text-[#7AA8FF]' : 'text-[#5D6577]'
+                      className={`h-3 w-3 ${
+                        projectRulesEnabled ? 'text-[#38BDF8]' : 'text-[#5D6577]'
                       }`}
                     />
                     <span>

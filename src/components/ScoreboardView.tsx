@@ -121,23 +121,22 @@ export function ScoreboardView() {
   return (
     <div
       data-testid="scoreboard-view"
-      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#0B0C10] px-5 py-5 text-[#E6E8EC]"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#0A0C10] px-5 py-5 text-[#E6E8EC]"
     >
       {/* Header */}
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-4 border-b border-[#1C1F28] pb-4">
+      <div className="mb-5 flex flex-wrap items-start justify-between gap-4 border-b border-[#1C212E] pb-4">
         <div className="max-w-2xl">
-          <div className="flex items-center gap-2">
-            <h1 className="text-base font-semibold tracking-tight text-white">
+          <div className="flex items-baseline gap-2.5 flex-wrap">
+            <h1 className="text-[15px] font-semibold tracking-tight text-white">
               Eval Scoreboard
             </h1>
-            <span className="border border-[#233247] bg-[#101826] px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider text-[#86C5FF]">
+            <span className="font-mono text-[11px] text-[#38BDF8]">
               {EVAL_RECEIPT_SCHEMA_VERSION}
             </span>
           </div>
-          <p className="mt-1.5 text-xs leading-relaxed text-[#9AA2B4]">
-            Renders validated JSON eval receipts only — zero hard-coded scores. Every row compares
-            R4 validation BPB (normalized by true UTF-8 bytes) alongside KN5 and matched-transformer
-            baselines, null ablations, SHA-256 checkpoint provenance, and WO-04 contract-test status.
+          <p className="mt-1 text-xs leading-relaxed text-[#848E9F]">
+            Validated JSON eval receipts only — zero hard-coded scores. Compares R4 validation BPB
+            against KN5, matched-transformer baselines, null ablations, and WO-04 contract status.
           </p>
         </div>
 
@@ -332,24 +331,23 @@ export function ScoreboardView() {
                       <div className="mt-0.5 font-mono text-[10.5px] text-[#8D96A8]">
                         {r.architecture} · {r.weightEncoding}
                       </div>
-                      <div className="mt-1 flex flex-wrap gap-1.5 font-mono text-[10px]">
+                      <div className="mt-1 flex items-center gap-1.5 font-mono text-[10.5px]">
                         <span
-                          className={`border px-1.5 py-0.5 ${
-                            r.trained
-                              ? 'border-[#1F4A37] bg-[#0E2219] text-[#6EE7B7]'
-                              : 'border-[#573A18] bg-[#22170A] text-[#FBBF24]'
-                          }`}
+                          className={
+                            r.trained ? 'text-[#34D399]' : 'text-[#F59E0B]'
+                          }
                         >
-                          {r.trained ? 'TRAINED' : 'UNTRAINED'}
+                          {r.trained ? 'Trained' : 'Untrained'}
                         </span>
+                        <span className="text-[#2B3345]">·</span>
                         <span
-                          className={`border px-1.5 py-0.5 uppercase ${
+                          className={
                             r.status === 'verified'
-                              ? 'border-[#223B5E] bg-[#101C2E] text-[#86C5FF]'
+                              ? 'text-[#38BDF8]'
                               : r.status === 'failed-gate'
-                                ? 'border-[#5B2329] bg-[#241013] text-[#FCA5A5]'
-                                : 'border-[#2E3444] bg-[#181B24] text-[#9AA2B4]'
-                          }`}
+                                ? 'text-[#F87171]'
+                                : 'text-[#848E9F]'
+                          }
                         >
                           {r.status}
                         </span>

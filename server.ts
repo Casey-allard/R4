@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -62,6 +63,148 @@ async function startServer() {
   });
   app.use(express.json({ limit: '2mb' }));
   app.use(cookieParser());
+
+  // --- Lightweight OpenTelemetry HTTP & Host System Metrics ---
+  const otelHttpCounters = {
+    requestsTotal: 0,
+    errorsTotal: 0,
+    totalLatencyMs: 0,
+  };
+
+  app.use((req, res, next) => {
+    // Count real application/inference API traffic without self-counting the OTel poller
+    if (req.path.startsWith('/api/') && req.path !== '/api/otel/system') {
+      const started = process.hrtime.bigint();
+      res.on('finish', () => {
+        const elapsedMs = Number(process.hrtime.bigint() - started) / 1e6;
+        otelHttpCounters.requestsTotal += 1;
+        otelHttpCounters.totalLatencyMs += elapsedMs;
+        if (res.statusCode >= 400) {
+          otelHttpCounters.errorsTotal += 1;
+        }
+      });
+    }
+    next();
+  });
+
+  type CpuTickSample = { idle: number; total: number };
+  const sampleCpuTicks = (): CpuTickSample => {
+    const cpus = os.cpus();
+    let idle = 0;
+    let total = 0;
+    for (const c of cpus) {
+      idle += c.times.idle;
+      total += c.times.user + c.times.nice + c.times.sys + c.times.idle + c.times.irq;
+    }
+    return { idle, total };
+  };
+  let prevCpuTicks = sampleCpuTicks();
+  let lastCpuUsagePct = 0;
+
+  type NetSample = { rxBytes: number; txBytes: number; tsMs: number; available: boolean };
+  const readProcNetBytes = (): NetSample => {
+    const tsMs = Date.now();
+    try {
+      const raw = fs.readFileSync('/proc/net/dev', 'utf8');
+      const lines = raw.split('\n').slice(2);
+      let rxBytes = 0;
+      let txBytes = 0;
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.includes(':')) continue;
+        const [ifaceRaw, rest] = trimmed.split(':');
+        const iface = ifaceRaw.trim();
+        if (iface === 'lo') continue;
+        const cols = rest.trim().split(/\s+/);
+        if (cols.length >= 9) {
+          const rx = Number(cols[0]);
+          const tx = Number(cols[8]);
+          if (Number.isFinite(rx)) rxBytes += rx;
+          if (Number.isFinite(tx)) txBytes += tx;
+        }
+      }
+      return { rxBytes, txBytes, tsMs, available: true };
+    } catch {
+      return { rxBytes: 0, txBytes: 0, tsMs, available: false };
+    }
+  };
+  let prevNetSample = readProcNetBytes();
+
+  let cachedHostGpu: {
+    checkedAt: number;
+    data: {
+      available: boolean;
+      name: string | null;
+      utilPct: number | null;
+      memUsedMb: number | null;
+      memTotalMb: number | null;
+      tempC: number | null;
+      powerW: number | null;
+    };
+  } = {
+    checkedAt: 0,
+    data: {
+      available: false,
+      name: null,
+      utilPct: null,
+      memUsedMb: null,
+      memTotalMb: null,
+      tempC: null,
+      powerW: null,
+    },
+  };
+
+  let nvidiaSmiUnavailable = false;
+  const sampleHostGpu = async () => {
+    const now = Date.now();
+    if (nvidiaSmiUnavailable) return cachedHostGpu.data;
+    if (now - cachedHostGpu.checkedAt < 4500) return cachedHostGpu.data;
+    cachedHostGpu.checkedAt = now;
+    try {
+      const { stdout } = await execFileAsync(
+        'nvidia-smi',
+        [
+          '--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw',
+          '--format=csv,noheader,nounits',
+        ],
+        { timeout: 1400 }
+      );
+      const firstLine = stdout.trim().split('\n')[0]?.trim();
+      if (firstLine) {
+        const parts = firstLine.split(',').map((s) => s.trim());
+        const parseNum = (v?: string): number | null => {
+          if (!v || v === '[N/A]' || v === 'N/A') return null;
+          const n = Number(v);
+          return Number.isFinite(n) ? n : null;
+        };
+        cachedHostGpu.data = {
+          available: true,
+          name: parts[0] || 'NVIDIA GPU',
+          utilPct: parseNum(parts[1]),
+          memUsedMb: parseNum(parts[2]),
+          memTotalMb: parseNum(parts[3]),
+          tempC: parseNum(parts[4]),
+          powerW: parseNum(parts[5]),
+        };
+      }
+    } catch (err: unknown) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'ENOENT') {
+        // Host has no nvidia-smi binary; don't re-spawn on every poll
+        nvidiaSmiUnavailable = true;
+      }
+      cachedHostGpu.data = {
+        available: false,
+        name: null,
+        utilPct: null,
+        memUsedMb: null,
+        memTotalMb: null,
+        tempC: null,
+        powerW: null,
+      };
+    }
+    return cachedHostGpu.data;
+  };
 
   // --- GitHub OAuth 2.0 (Pure HTTPS API, zero server-side shell/git subprocesses) ---
   const GITHUB_AUTHORIZE_URL = 'https://github.com/login/oauth/authorize';
@@ -585,7 +728,76 @@ async function startServer() {
         'POST /api/v1/chat/completions (auth required)',
         'POST /api/v1/responses (auth required)',
         'GET /api/v1/traces (auth required · prompts redacted)',
+        'GET /api/otel/system (auth required · host CPU/RAM/net/GPU)',
       ],
+    });
+  });
+
+  app.get('/api/otel/system', requireStudioAccess, async (_req, res) => {
+    const now = Date.now();
+    const curCpu = sampleCpuTicks();
+    const dTotal = curCpu.total - prevCpuTicks.total;
+    const dIdle = curCpu.idle - prevCpuTicks.idle;
+    if (dTotal > 0) {
+      lastCpuUsagePct = Math.max(0, Math.min(100, ((dTotal - dIdle) / dTotal) * 100));
+      prevCpuTicks = curCpu;
+    }
+
+    const cpus = os.cpus();
+    const loadAvg = os.loadavg();
+    const totalMem = os.totalmem();
+    const freeMem = os.freemem();
+    const usedMem = Math.max(0, totalMem - freeMem);
+    const procMem = process.memoryUsage();
+
+    const curNet = readProcNetBytes();
+    const dtSec = Math.max(0.1, (curNet.tsMs - prevNetSample.tsMs) / 1000);
+    const rxBytesPerSec =
+      curNet.available && prevNetSample.available
+        ? Math.max(0, (curNet.rxBytes - prevNetSample.rxBytes) / dtSec)
+        : 0;
+    const txBytesPerSec =
+      curNet.available && prevNetSample.available
+        ? Math.max(0, (curNet.txBytes - prevNetSample.txBytes) / dtSec)
+        : 0;
+    prevNetSample = curNet;
+
+    const gpu = await sampleHostGpu();
+
+    res.json({
+      timestampMs: now,
+      platform: os.platform(),
+      arch: os.arch(),
+      uptimeSec: Math.round(os.uptime()),
+      cpu: {
+        usagePct: Number(lastCpuUsagePct.toFixed(1)),
+        cores: cpus.length,
+        model: cpus[0]?.model?.trim() || `${os.platform()} ${os.arch()} CPU`,
+        loadAvg1m: Number((loadAvg[0] ?? 0).toFixed(2)),
+        loadAvg5m: Number((loadAvg[1] ?? 0).toFixed(2)),
+        loadAvg15m: Number((loadAvg[2] ?? 0).toFixed(2)),
+      },
+      memory: {
+        usedBytes: usedMem,
+        totalBytes: totalMem,
+        usedPct: totalMem > 0 ? Number(((usedMem / totalMem) * 100).toFixed(1)) : 0,
+        processRssBytes: procMem.rss,
+        processHeapUsedBytes: procMem.heapUsed,
+      },
+      network: {
+        rxBytesPerSec: Number(rxBytesPerSec.toFixed(1)),
+        txBytesPerSec: Number(txBytesPerSec.toFixed(1)),
+        totalRxBytes: curNet.rxBytes,
+        totalTxBytes: curNet.txBytes,
+        httpRequestsTotal: otelHttpCounters.requestsTotal,
+        httpErrorsTotal: otelHttpCounters.errorsTotal,
+        httpAvgLatencyMs:
+          otelHttpCounters.requestsTotal > 0
+            ? Number((otelHttpCounters.totalLatencyMs / otelHttpCounters.requestsTotal).toFixed(1))
+            : 0,
+        procNetAvailable: curNet.available,
+      },
+      gpu,
     });
   });
 

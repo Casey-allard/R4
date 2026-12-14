@@ -42,18 +42,18 @@ export function AntigravityRail({
 }: AntigravityRailProps) {
   return (
     <aside
-      aria-label="Antigravity Workspace Rail"
-      className="flex h-full w-[236px] shrink-0 flex-col border-r border-[#1C1F28] bg-[#0C0E13]"
+      aria-label="Workspace Rail"
+      className="flex h-full w-[232px] shrink-0 flex-col border-r border-[#1C212E] bg-[#0B0D13]"
     >
       {/* Quick Command Trigger */}
-      <div className="border-b border-[#1A1D26] p-2.5">
+      <div className="border-b border-[#181D29] p-2.5">
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="flex w-full items-center justify-between gap-2 rounded-md border border-[#222735] bg-[#12151E] px-2.5 py-1.5 text-xs text-[#9AA2B2] transition-colors hover:border-[#3A4766] hover:text-white"
+          className="flex w-full items-center justify-between gap-2 rounded-md border border-[#1E2433] bg-[#10131B] px-2.5 py-1.5 text-xs text-[#9AA2B2] transition-colors hover:border-[#2F3A52] hover:text-white"
         >
           <span className="flex items-center gap-1.5 truncate">
-            <Search className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
+            <Search className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
             <span>Quick actions…</span>
           </span>
           <span className="shrink-0 font-mono text-[10px] text-[#6B7384]">⌘K</span>

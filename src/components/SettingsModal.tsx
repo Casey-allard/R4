@@ -60,6 +60,8 @@ interface SettingsModalProps {
   onToggleOnlineTools: () => void;
   preserve4DFiber: boolean;
   onToggle4DFiber: () => void;
+  gpuInferencePriority: boolean;
+  onToggleGpuInferencePriority: () => void;
   showAgentRail: boolean;
   onToggleAgentRail: () => void;
   showRightPanel: boolean;
@@ -161,6 +163,8 @@ export function SettingsModal({
   onToggleOnlineTools,
   preserve4DFiber,
   onToggle4DFiber,
+  gpuInferencePriority,
+  onToggleGpuInferencePriority,
   showAgentRail,
   onToggleAgentRail,
   showRightPanel,
@@ -321,7 +325,7 @@ export function SettingsModal({
           </nav>
 
           <div className="border-t border-[#1A1E28] px-2 pt-3 font-mono text-[10.5px] text-[#687182]">
-            <div>UOR-R4 Antigravity</div>
+            <div>UOR-R4 Studio</div>
             <div className="mt-0.5 text-[#535B6B]">Local browser storage</div>
           </div>
         </aside>
@@ -433,12 +437,39 @@ export function SettingsModal({
                       aria-label="Toggle 4D Kept-Fibre"
                       onClick={onToggle4DFiber}
                       className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        preserve4DFiber ? 'bg-[#4F8BFF]' : 'bg-[#232836]'
+                        preserve4DFiber ? 'bg-[#38BDF8]' : 'bg-[#232836]'
                       }`}
                     >
                       <span
                         className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
                           preserve4DFiber ? 'translate-x-[18px]' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* GPU Inference Priority */}
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-xs font-medium text-white">GPU Inference Priority</div>
+                      <div className="mt-0.5 text-[11.5px] text-[#7F889B]">
+                        Pause background 4D Hopf animation during generation and modals to reserve compute for inference.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      data-testid="gpu-priority-toggle"
+                      aria-checked={gpuInferencePriority}
+                      aria-label="Toggle GPU Inference Priority"
+                      onClick={onToggleGpuInferencePriority}
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                        gpuInferencePriority ? 'bg-[#38BDF8]' : 'bg-[#232836]'
+                      }`}
+                    >
+                      <span
+                        className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                          gpuInferencePriority ? 'translate-x-[18px]' : 'translate-x-1'
                         }`}
                       />
                     </button>
