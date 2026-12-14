@@ -2409,6 +2409,190 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_deq_k
     }
 }
 
+/// Exact deq weight in v10 units: deq = G*W~ / 2^19 is an integer over 2^19 with |G*W~| < 2^22,
+/// so it is exact in f32 and this recovers G*W~ bit for bit.
+__device__ __forceinline__ int64_t e8v10_wint(float deq) {
+    return static_cast<int64_t>(__float2int_rn(deq * 524288.0f));
+}
+
+__device__ __forceinline__ int64_t warp_sum_i64(int64_t v) {
+    for (int o = 16; o > 0; o >>= 1) v += __shfl_down_sync(0xffffffffu, v, o);
+    return v;
+}
+
+/// UORL v10 routed-expert forward (spec 5.3), integer-exact: acc = sum_c x[c]*G*W~[c] in i64,
+/// up = acc > 0 ? min(acc >> 16, 4096) : 0, down: out += ((acc >> 18) * w_q15) >> 15.
+/// Reads the code weights through up_deq / down_deq (written by adamw_ste_commit_v10_kernel,
+/// exact in f32). Same parameters as h4_routed_experts_fwd_deq_kernel.
+/// Launch: grid=(N, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_fwd_e8v10_kernel(
+    const uint64_t* __restrict__ act_pos,
+    const uint64_t* __restrict__ act_neg,
+    const uint32_t* __restrict__ expert_ids,
+    const int32_t* __restrict__ expert_w_q15,
+    const uint64_t* __restrict__ shared_up_pos,
+    const uint64_t* __restrict__ shared_up_neg,
+    const int16_t* __restrict__ shared_up_scale,
+    const uint64_t* __restrict__ shared_dn_pos,
+    const uint64_t* __restrict__ shared_dn_neg,
+    const int16_t* __restrict__ shared_dn_scale,
+    const uint64_t* __restrict__ up_pos_unused,
+    const uint64_t* __restrict__ up_neg_unused,
+    const int16_t* __restrict__ up_scale_unused,
+    const uint64_t* __restrict__ down_pos_unused,
+    const uint64_t* __restrict__ down_neg_unused,
+    const int16_t* __restrict__ down_scale_unused,
+    int32_t* __restrict__ carriers,
+    int32_t* __restrict__ saved_shared_hidden,
+    int32_t* __restrict__ saved_hidden,
+    int32_t N,
+    int32_t d_model,
+    int32_t s_inter,
+    int32_t inter,
+    const float* __restrict__ up_deq,             // [num_experts * inter * d_model]
+    const float* __restrict__ down_deq            // [num_experts * d_model * inter]
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+
+    int wpr_d = d_model >> 6;
+    int wpr_sh = s_inter >> 6;
+    int lane = threadIdx.x & 31;
+    int warp = threadIdx.x >> 5;
+    int nwarps = blockDim.x >> 5;
+
+    __shared__ uint64_t s_ap[24];
+    __shared__ uint64_t s_an[24];
+    __shared__ int32_t s_hid[512];
+    __shared__ uint64_t s_hp[24];
+    __shared__ int32_t s_exp_out[512];
+    __shared__ int32_t s_a[512];
+    __shared__ int32_t s_hq[512];
+
+    int total_ap = ACT_PLANES * wpr_d;
+    if (threadIdx.x < total_ap) {
+        size_t off = static_cast<size_t>(n) * total_ap + threadIdx.x;
+        s_ap[threadIdx.x] = act_pos[off];
+        s_an[threadIdx.x] = act_neg[off];
+    }
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        s_exp_out[i] = 0;
+    }
+    __syncthreads();
+
+    // Signed INT4 activation a[j] = sum_p 2^p (pos_p[j] - neg_p[j]), the value dot_int4_planes uses.
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        int w = j >> 6;
+        int bit = j & 63;
+        int a = 0;
+        for (int p = 0; p < ACT_PLANES; ++p) {
+            a += (static_cast<int>((s_ap[p * wpr_d + w] >> bit) & 1ULL)
+                - static_cast<int>((s_an[p * wpr_d + w] >> bit) & 1ULL)) << p;
+        }
+        s_a[j] = a;
+    }
+
+    // 4a. Always-on shared 2-bit expert: identical to h4_routed_experts_fwd_kernel.
+    if (s_inter > 0) {
+        for (int r = threadIdx.x; r < s_inter; r += blockDim.x) {
+            int base = r * wpr_d;
+            int32_t raw = dot_int4_planes(shared_up_pos + base, shared_up_neg + base, s_ap, s_an, wpr_d);
+            int32_t hv = (raw > 0) ? clamp_i32((static_cast<int64_t>(raw) * static_cast<int64_t>(shared_up_scale[r])) >> 6, 0, 4096) : 0;
+            s_hid[r] = hv;
+            if (saved_shared_hidden != nullptr) {
+                saved_shared_hidden[static_cast<size_t>(n) * s_inter + r] = hv;
+            }
+        }
+        __syncthreads();
+
+        if (threadIdx.x < wpr_sh) {
+            int w = threadIdx.x;
+            int base = w << 6;
+            uint64_t p0 = 0ULL, p1 = 0ULL, p2 = 0ULL;
+            for (int bit = 0; bit < 64; ++bit) {
+                int32_t hv = s_hid[base + bit];
+                if (hv > 0) {
+                    int32_t mag = (hv * 3 + 128) >> 8;
+                    if (mag > 7) mag = 7;
+                    if (mag > 0) {
+                        uint64_t mask = 1ULL << bit;
+                        if (mag & 1) p0 |= mask;
+                        if (mag & 2) p1 |= mask;
+                        if (mag & 4) p2 |= mask;
+                    }
+                }
+            }
+            s_hp[w] = p0;
+            s_hp[wpr_sh + w] = p1;
+            s_hp[2 * wpr_sh + w] = p2;
+        }
+        __syncthreads();
+
+        for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+            int base = i * wpr_sh;
+            int32_t raw = dot_uint4_planes(shared_dn_pos + base, shared_dn_neg + base, s_hp, wpr_sh);
+            s_exp_out[i] += static_cast<int32_t>((static_cast<int64_t>(raw) * static_cast<int64_t>(shared_dn_scale[i])) >> 8);
+        }
+    }
+    __syncthreads();
+
+    // 4b. Top-2 routed experts, exact integer accumulation (one warp per output row).
+    for (int k = 0; k < 2; ++k) {
+        uint32_t eid = expert_ids[static_cast<size_t>(n) * 2 + k];
+        int64_t w_q15 = expert_w_q15[static_cast<size_t>(n) * 2 + k];
+        const float* eup = up_deq + static_cast<size_t>(eid) * inter * d_model;
+        const float* edn = down_deq + static_cast<size_t>(eid) * d_model * inter;
+
+        for (int r = warp; r < inter; r += nwarps) {
+            const float* row = eup + static_cast<size_t>(r) * d_model;
+            int64_t acc = 0;
+            for (int j = lane; j < d_model; j += 32) acc += static_cast<int64_t>(s_a[j]) * e8v10_wint(row[j]);
+            acc = warp_sum_i64(acc);
+            if (lane == 0) {
+                int32_t hv = 0;
+                if (acc > 0) {
+                    int64_t h = acc >> 16;
+                    hv = (h >= 4096) ? 4096 : static_cast<int32_t>(h);
+                }
+                s_hid[r] = hv;
+                if (saved_hidden != nullptr) {
+                    saved_hidden[(static_cast<size_t>(n) * 2 + k) * inter + r] = hv;
+                }
+            }
+        }
+        __syncthreads();
+
+        for (int r = threadIdx.x; r < inter; r += blockDim.x) {
+            int32_t hv = s_hid[r];
+            int32_t mag = 0;
+            if (hv > 0) {
+                mag = (hv * 3 + 128) >> 8;
+                if (mag > 7) mag = 7;
+            }
+            s_hq[r] = mag;
+        }
+        __syncthreads();
+
+        for (int i = warp; i < d_model; i += nwarps) {
+            const float* row = edn + static_cast<size_t>(i) * inter;
+            int64_t acc = 0;
+            for (int r = lane; r < inter; r += 32) acc += static_cast<int64_t>(s_hq[r]) * e8v10_wint(row[r]);
+            acc = warp_sum_i64(acc);
+            if (lane == 0) {
+                int64_t scaled = acc >> 18;
+                s_exp_out[i] += static_cast<int32_t>((scaled * w_q15) >> 15);
+            }
+        }
+        __syncthreads();
+    }
+
+    int32_t* c_ptr = carriers + static_cast<size_t>(n) * d_model;
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        int32_t exp_clamped = clamp_i32(static_cast<int64_t>(s_exp_out[i]), -512, 512);
+        c_ptr[i] = clamp_i32(static_cast<int64_t>(c_ptr[i]) + static_cast<int64_t>(exp_clamped), -32767, 32767);
+    }
+}
+
 /// Same parameters as h4_routed_experts_bwd_kernel plus up_deq / down_deq at the end; the ternary
 /// weight pointers are ignored. Only the two weight reads change (2 * w replaces scale/256 * w_t).
 extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_bwd_deq_kernel(

@@ -560,6 +560,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut carrier_exact_bwd = false;
     let mut norm_true_scale = false;
     let mut grad_check = false;
+    let mut v10_selftest = false;
+    let mut v10_run: Option<String> = None;
+    let mut v10_data: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -663,12 +666,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 stop_at_step = args[i + 1].parse().expect("--stop-at-step takes an integer");
                 i += 2;
             }
+            "--v10-run" if i + 1 < args.len() => {
+                v10_run = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--v10-data" if i + 1 < args.len() => {
+                v10_data = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--v10-selftest" => {
+                v10_selftest = true;
+                i += 1;
+            }
             "--weight-code" if i + 1 < args.len() => {
                 weight_code = match args[i + 1].as_str() {
                     "ternary" => 0,
                     "e8" => 1,
                     "hopf" => 2,
-                    other => panic!("--weight-code takes ternary, e8 or hopf (got {other})"),
+                    "e8v10" => 3,
+                    other => panic!("--weight-code takes ternary, e8, hopf or e8v10 (got {other})"),
                 };
                 i += 2;
             }
@@ -696,6 +712,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if grad_check {
         return gradcheck::run_grad_check(cfg);
+    }
+    if v10_selftest {
+        return gate1::run_v10_selftest();
     }
 
     if is_gate1 {
@@ -763,6 +782,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             weight_code,
             carrier_exact_bwd,
             norm_true_scale,
+            v10_run,
+            v10_data,
         };
         gate1::run_gate1(gcfg)
     } else {
