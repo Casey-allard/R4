@@ -1,0 +1,9 @@
+f9947e9d4a0c94b61848aa7bf58c3211e508df31e7d81060b80bc3978141daa5  combo-7k.uor-lut
+[RECALLPROBE] model=combo-7k.uor-lut vocab=4096 blocks=12 mean|w_sh_out| (Q10)=3406.7 trials=64 lengths=[8, 64, 512, 4096] (User phase, Clifford store OFF)
+[RECALL L=    8] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=174 alt=237 nomem=220 | P(shown<alt)=0.72 P(shown<nomem)=0.56 | mean log2-rank gain vs alt=+0.48 vs nomem=+0.22
+[RECALL L=   64] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=458 alt=535 nomem=352 | P(shown<alt)=0.55 P(shown<nomem)=0.38 | mean log2-rank gain vs alt=+0.07 vs nomem=-0.50
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=788 alt=792 nomem=878 | P(shown<alt)=0.48 P(shown<nomem)=0.41 | mean log2-rank gain vs alt=-0.02 vs nomem=-0.26
+[RECALL L= 4096] hit%: M=  1.6 M0(no mem)=  0.0 alt(v unseen)=  1.6 | median rank of v: shown=773 alt=825 nomem=686 | P(shown<alt)=0.45 P(shown<nomem)=0.42 | mean log2-rank gain vs alt=-0.01 vs nomem=-0.39
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+RECALLCOMBO_DONE

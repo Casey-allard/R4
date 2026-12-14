@@ -560,9 +560,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut carrier_exact_bwd = false;
     let mut norm_true_scale = false;
     let mut mid_norm_penalty: f32 = 0.0;
+    let mut conv_gain_max: f32 = 0.0;
+    let mut w_sh_out_init_q10: i32 = 0;
     let mut grad_check = false;
     let mut v10_selftest = false;
     let mut d97_selftest = false;
+    let mut conv_bound_selftest = false;
     let mut v10_run: Option<String> = None;
     let mut v10_data: Option<String> = None;
 
@@ -706,6 +709,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 mid_norm_penalty = args[i + 1].parse().expect("--mid-norm-penalty takes a number (lambda)");
                 i += 2;
             }
+            "--conv-gain-max" if i + 1 < args.len() => {
+                conv_gain_max = args[i + 1].parse().expect("--conv-gain-max takes a number (G >= 1.0)");
+                i += 2;
+            }
+            "--w-sh-out-init-q10" if i + 1 < args.len() => {
+                w_sh_out_init_q10 = args[i + 1].parse().expect("--w-sh-out-init-q10 takes an integer (Q10)");
+                i += 2;
+            }
+            "--conv-bound-selftest" => {
+                conv_bound_selftest = true;
+                i += 1;
+            }
             "--grad-check" => {
                 grad_check = true;
                 i += 1;
@@ -725,6 +740,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if v10_selftest {
         return gate1::run_v10_selftest();
+    }
+    if conv_bound_selftest {
+        return gate1::run_conv_bound_selftest();
     }
     if d97_selftest {
         return gate1::run_d97_selftest();
@@ -796,6 +814,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             carrier_exact_bwd,
             norm_true_scale,
             mid_norm_penalty,
+            conv_gain_max,
+            w_sh_out_init_q10,
             v10_run,
             v10_data,
         };

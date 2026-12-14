@@ -74,6 +74,12 @@ pub struct Gate1Config {
     /// D97 (training-only): one-sided mid-norm penalty lambda * sum_blocks mean_rows max(0, 1 - rms_in/256)^2,
     /// rms_in = centered RMS of the mid-block norm input (x_norm + conv + mix). 0 = off (no kernel launched).
     pub mid_norm_penalty: f32,
+    /// Training-only per-channel residual conv gain bound: after each w_conv commit, a channel with
+    /// ||(1 + wc0, wc1, wc2, wc3)||_1 > G is rescaled to G (conv_l1_project_kernel). 0 = off (no kernel).
+    pub conv_gain_max: f32,
+    /// Memory-path init A/B: every block's w_sh_out set to this Q10 value at fresh init (model default 16),
+    /// and w_sh_out committed with its own bound +-16384 instead of w_conv's +-2048. 0 = off.
+    pub w_sh_out_init_q10: i32,
 }
 
 #[inline]
@@ -267,6 +273,7 @@ struct Gate1Kernels {
     rmsnorm_bwd_inscale: CUfunction,
     /// D97: adds the one-sided mid-norm penalty gradient (launched only when --mid-norm-penalty > 0).
     d97_midnorm_bwd: CUfunction,
+    conv_l1_project: CUfunction,
 }
 
 /// P0: per-block gradient buffers (v19 shared one set across blocks and committed each block
@@ -1501,10 +1508,20 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         row_rms: drv.get_function(module, "row_rms_q8_kernel")?,
         rmsnorm_bwd_inscale: drv.get_function(module, "centered_rmsnorm_bwd_inscale_kernel")?,
         d97_midnorm_bwd: drv.get_function(module, "d97_midnorm_penalty_bwd_kernel")?,
+        conv_l1_project: drv.get_function(module, "conv_l1_project_kernel")?,
     };
 
     let qk_dim = nh * ASSOC_MODES_V6;
-    let (init_model, prev_steps) = if let Some(ref rpath) = gcfg.resume_path {
+    if gcfg.w_sh_out_init_q10 != 0 && gcfg.resume_path.is_some() {
+        return Err("--w-sh-out-init-q10 sets a fresh init and cannot be combined with --resume".into());
+    }
+    if !(gcfg.w_sh_out_init_q10 >= 0 && gcfg.w_sh_out_init_q10 <= 16384) {
+        return Err("--w-sh-out-init-q10 must be in 0..=16384 (0 = off)".into());
+    }
+    if !(gcfg.conv_gain_max == 0.0 || (gcfg.conv_gain_max >= 1.0 && gcfg.conv_gain_max.is_finite())) {
+        return Err("--conv-gain-max must be 0 (off) or a finite value >= 1.0 (zero taps have gain 1.0)".into());
+    }
+    let (mut init_model, prev_steps) = if let Some(ref rpath) = gcfg.resume_path {
         let loaded = UorlV2Model::load_file(rpath)?;
         let h = &loaded.header;
         if h.version != UORL_V8_VERSION
@@ -1531,6 +1548,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         (UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008), 0usize)
     };
+    if gcfg.w_sh_out_init_q10 > 0 {
+        for blk in init_model.blocks.iter_mut() {
+            blk.w_sh_out.fill(gcfg.w_sh_out_init_q10 as i16);
+        }
+    }
     let mut d_embed_q8 = drv.htod_copy(&init_model.embed_q8)?;
     let embed_shadow_init: Vec<f32> = init_model.embed_q8.iter().map(|&v| (v as f32) / 256.0).collect();
     let mut d_embed_shadow = drv.htod_copy(&embed_shadow_init)?;
@@ -1968,6 +1990,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         gcfg.carrier_exact_bwd, gcfg.norm_true_scale
     );
     println!("[D97] mid_norm_penalty lambda={} (one-sided, training-only; 0 = off)", gcfg.mid_norm_penalty);
+    println!(
+        "[GAIN] conv_gain_max={} (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10={} (0 = model default, commit bound {})",
+        gcfg.conv_gain_max,
+        gcfg.w_sh_out_init_q10,
+        if gcfg.w_sh_out_init_q10 > 0 { 16384 } else { 2048 }
+    );
     println!(
         "[P0] turn_aligned={} | clip_norm={} | warmup_steps={} ({}) | router_ema={} | log_every={}",
         gcfg.turn_aligned,
@@ -2905,16 +2933,23 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let wc = drv.dtoh_copy(&gpu_blocks[k].w_conv)?;
                     let max_abs = wc.iter().map(|&w| (w as f64 / 1024.0).abs()).fold(0.0f64, f64::max);
                     let (mut g1_sum, mut g1_max, mut g5_sum, mut g5_max) = (0.0f64, f64::MIN, 0.0f64, f64::MIN);
+                    let (mut l1_sum, mut l1_max) = (0.0f64, f64::MIN);
                     for ch in 0..d {
                         let sw: f64 = (0..CONV_TAPS).map(|tp| wc[tp * d + ch] as f64 / 1024.0).sum();
                         g1_sum += 1.0 + sw;
                         g1_max = g1_max.max(1.0 + sw);
                         g5_sum += 1.0 + 0.5 * sw;
                         g5_max = g5_max.max(1.0 + 0.5 * sw);
+                        // Residual L1 gain ||(1 + wc0, wc1, wc2, wc3)||_1 of the committed i16 taps: the bound on
+                        // |1 + sum_k wc_k e^{-iwk}| at every frequency, and on the conv path's backward d_x gain.
+                        let l1: f64 = (1.0 + wc[ch] as f64 / 1024.0).abs()
+                            + (1..CONV_TAPS).map(|tp| (wc[tp * d + ch] as f64 / 1024.0).abs()).sum::<f64>();
+                        l1_sum += l1;
+                        l1_max = l1_max.max(l1);
                     }
                     wc_parts.push(format!(
-                        "b{} max|wc|={:.3} 1+sum(wc) mean={:.3} max={:.3} | v19 bwd 1+0.5*sum(wc) mean={:.3} max={:.3}",
-                        k, max_abs, g1_sum / d as f64, g1_max, g5_sum / d as f64, g5_max
+                        "b{} max|wc|={:.3} 1+sum(wc) mean={:.3} max={:.3} | ||u||_1 mean={:.3} max_ch={:.3} | v19 bwd 1+0.5*sum(wc) mean={:.3} max={:.3}",
+                        k, max_abs, g1_sum / d as f64, g1_max, l1_sum / d as f64, l1_max, g5_sum / d as f64, g5_max
                     ));
                     let (pm, plo, phi) = scale_stats(&drv.dtoh_copy(&d_rms_pre[k])?);
                     let (mm, mlo, mhi) = scale_stats(&drv.dtoh_copy(&d_rms_mid[k])?);
@@ -3290,7 +3325,25 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 unsafe {
                     drv.launch(kernels.adamw_i16, ((((CONV_TAPS * d) + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut conv_params)?;
                 }
+                if gcfg.conv_gain_max > 0.0 {
+                    let mut g_max_arg = gcfg.conv_gain_max;
+                    let mut d_ch = d as i32;
+                    let mut proj_params = [
+                        gb.w_conv_shadow.as_param(),
+                        gb.w_conv.as_param(),
+                        arg_ptr(&mut d_ch),
+                        arg_ptr(&mut g_max_arg),
+                        arg_ptr(&mut sc_q10),
+                        arg_ptr(&mut max_q10),
+                    ];
+                    unsafe {
+                        drv.launch(kernels.conv_l1_project, (((d + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut proj_params)?;
+                    }
+                }
 
+                // w_sh_out shares w_conv's +-2048 (gain 2.0) commit bound unless the init A/B is on, which
+                // needs room above Q10 2048 (an init of 4096/8192 would be clamped to 2048 on its first update).
+                let mut max_q10_sh_out = if gcfg.w_sh_out_init_q10 > 0 { 16384i32 } else { max_q10 };
                 let mut sho_params = [
                     gb.w_sh_out_shadow.as_param(),
                     gb.w_sh_out_m.as_param(),
@@ -3304,7 +3357,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut bc1_inv),
                     arg_ptr(&mut bc2_inv),
                     arg_ptr(&mut sc_q10),
-                    arg_ptr(&mut max_q10),
+                    arg_ptr(&mut max_q10_sh_out),
                 ];
                 unsafe {
                     drv.launch(kernels.adamw_i16, (((d + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut sho_params)?;
@@ -4248,15 +4301,28 @@ pub fn run_v10_selftest() -> Result<(), Box<dyn std::error::Error>> {
 
 /// D97 self-test (--d97-selftest): d97_midnorm_penalty_bwd_kernel against a central finite difference
 /// of P(v) = lambda * max(0, 1 - r(v)/256)^2, r(v) = sqrt(mean((v - mean v)^2) + 64) (the forward's
-/// recorded centered RMS), in the trainer's float carrier units u = v/256. Rows below 256 must match the
-/// finite difference; a row above 256 must be left bit-identical.
+/// recorded centered RMS), in the trainer's float carrier units u = v/256. The kernel is fed what the
+/// trainer feeds it, the norm output 256 (v - mean) / r. Rows below 256 must match the finite difference
+/// (including one at r ~ 21.5, where the norm's +64 matters); a row above 256 must be left bit-identical;
+/// a row starting at 3.999 must stay inside the +-4 bound.
 pub fn run_d97_selftest() -> Result<(), Box<dyn std::error::Error>> {
     let drv = CudaDriver::new(0)?;
     let module = drv.load_ptx(GATE1_PTX)?;
     let f = drv.get_function(module, "d97_midnorm_penalty_bwd_kernel")?;
     const D: usize = 512;
-    // (target RMS, DC offset): four rows below 256, one above, one below with a large mean.
-    let rows: [(f64, f64); 6] = [(120.0, 0.0), (200.0, 0.0), (240.0, 0.0), (255.0, 0.0), (300.0, 0.0), (180.0, 90.0)];
+    // (target RMS, DC offset, starting gradient): four rows below 256, one above, one below with a large mean,
+    // one at r ~ 21.5 where dropping the norm's +64 overstates the gradient by ~7% (issue #11), and one whose
+    // starting gradient is 3.999 so the +-4 bound must engage (checked separately, not against the FD).
+    let rows: [(f64, f64, Option<f32>); 8] = [
+        (120.0, 0.0, None),
+        (200.0, 0.0, None),
+        (240.0, 0.0, None),
+        (255.0, 0.0, None),
+        (300.0, 0.0, None),
+        (180.0, 90.0, None),
+        (20.0, 0.0, None),
+        (120.0, 0.0, Some(3.999)),
+    ];
     let n = rows.len();
     let lambda = 4.0f64;
     let mut s = 0xD97D_97D9_7D97_D97Du64;
@@ -4275,20 +4341,28 @@ pub fn run_d97_selftest() -> Result<(), Box<dyn std::error::Error>> {
         if h > 0.0 { lambda * h * h } else { 0.0 }
     };
     let mut v_all = vec![0i32; n * D];
+    // What the trainer passes: the norm's saved output 256 (x - mean) / r, r = sqrt(var + 64), rounded and
+    // clamped as the forward does.
+    let mut y_all = vec![0i32; n * D];
     let mut rms_all = vec![0f32; n];
     let mut g0 = vec![0f32; n * D];
-    for (r, &(target, dc)) in rows.iter().enumerate() {
+    for (r, &(target, dc, g_start)) in rows.iter().enumerate() {
         let raw: Vec<f64> = (0..D).map(|_| uni()).collect();
         let m = raw.iter().sum::<f64>() / D as f64;
         let sd = (raw.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / D as f64).sqrt();
         for i in 0..D {
             v_all[r * D + i] = ((raw[i] - m) / sd * target + dc).round() as i32;
-            g0[r * D + i] = (0.5 * uni()) as f32;
+            g0[r * D + i] = g_start.unwrap_or((0.5 * uni()) as f32);
         }
         let vf: Vec<f64> = v_all[r * D..(r + 1) * D].iter().map(|&x| x as f64).collect();
-        rms_all[r] = rms_of(&vf) as f32;
+        let rv = rms_of(&vf);
+        rms_all[r] = rv as f32;
+        let mv = vf.iter().sum::<f64>() / D as f64;
+        for i in 0..D {
+            y_all[r * D + i] = ((256.0 * (vf[i] - mv) / rv).round() as i32).clamp(-2048, 2047);
+        }
     }
-    let mut d_v = drv.htod_copy(&v_all)?;
+    let mut d_v = drv.htod_copy(&y_all)?;
     let mut d_r = drv.htod_copy(&rms_all)?;
     let mut d_g = drv.htod_copy(&g0)?;
     let mut coef = (2.0 * lambda / D as f64) as f32;
@@ -4299,7 +4373,20 @@ pub fn run_d97_selftest() -> Result<(), Box<dyn std::error::Error>> {
     }
     let g1 = drv.dtoh_copy(&d_g)?;
     let mut ok = true;
-    for (r, &(target, dc)) in rows.iter().enumerate() {
+    for (r, &(target, dc, g_start)) in rows.iter().enumerate() {
+        if g_start.is_some() {
+            // Bound row: every output must stay within +-4 and some must sit exactly on +4.
+            let out = &g1[r * D..(r + 1) * D];
+            let over = out.iter().filter(|&&g| !(g.abs() <= 4.0)).count();
+            let at4 = out.iter().filter(|&&g| g == 4.0).count();
+            let pass = over == 0 && at4 > 0;
+            ok &= pass;
+            println!(
+                "[D97-SELFTEST] row {} target_rms={} start_grad={:?} r={:.2} | bound row: |g|>4 count={} g==4 count={} -> {}",
+                r, target, g_start, rms_all[r], over, at4, if pass { "PASS" } else { "FAIL" }
+            );
+            continue;
+        }
         let vf: Vec<f64> = v_all[r * D..(r + 1) * D].iter().map(|&x| x as f64).collect();
         let (mut num, mut den, mut dot) = (0.0f64, 0.0f64, 0.0f64);
         let mut changed = 0usize;
@@ -4329,9 +4416,76 @@ pub fn run_d97_selftest() -> Result<(), Box<dyn std::error::Error>> {
         let _ = cos;
     }
     if ok {
-        println!("[D97-SELFTEST] PASS: penalty gradient matches the finite difference; rows >= 256 untouched");
+        println!("[D97-SELFTEST] PASS: penalty gradient matches the finite difference; rows >= 256 untouched; +-4 bound holds");
         Ok(())
     } else {
         Err("[D97-SELFTEST] FAIL".into())
+    }
+}
+
+/// Conv gain bound self-test (--conv-bound-selftest): conv_l1_project_kernel against a host reference at
+/// G = 1.05. Channels with ||(1 + wc0, wc1, wc2, wc3)||_1 <= G must stay bit-identical (shadow and i16);
+/// channels above G must come out with u scaled by G/||u||_1 (shadow within 1e-6, i16 = round(shadow*1024))
+/// and ||u||_1 <= G + 1e-5.
+pub fn run_conv_bound_selftest() -> Result<(), Box<dyn std::error::Error>> {
+    let drv = CudaDriver::new(0)?;
+    let module = drv.load_ptx(GATE1_PTX)?;
+    let f = drv.get_function(module, "conv_l1_project_kernel")?;
+    let g_max = 1.05f32;
+    // Per channel (wc0, wc1, wc2, wc3) and a label.
+    let cases: [([f32; 4], &str); 8] = [
+        ([0.0, 0.0, 0.0, 0.0], "zero taps (gain 1.0)"),
+        ([0.1, 0.05, 0.0, 0.0], "DC gain 1.15"),
+        ([0.0, 0.8, -0.8, 0.8], "alternating taps"),
+        ([-0.3, 0.3, 0.0, 0.0], "smoothing filter, ||u||_1 = 1.0"),
+        ([-1.5, 0.2, 0.0, 0.0], "u0 = -0.5, ||u||_1 = 0.7"),
+        ([1.0, 0.0, 0.0, 0.0], "lag-0 tap +1.0"),
+        ([0.02, 0.0, 0.0, 0.0], "||u||_1 = 1.02 <= G"),
+        ([-0.4, 0.5, -0.5, 0.5], "u0 = 0.6 with alternating lags"),
+    ];
+    let d = cases.len();
+    let mut shadow = vec![0f32; CONV_TAPS * d];
+    for (ch, (w, _)) in cases.iter().enumerate() {
+        for k in 0..CONV_TAPS {
+            shadow[k * d + ch] = w[k];
+        }
+    }
+    let q0: Vec<i16> = shadow.iter().map(|&w| (w * 1024.0).round() as i16).collect();
+    let mut d_sh = drv.htod_copy(&shadow)?;
+    let mut d_q = drv.htod_copy(&q0)?;
+    let (mut d_i32, mut g_arg, mut sc, mut mx) = (d as i32, g_max, 1024.0f32, 2048i32);
+    let mut p = [d_sh.as_param(), d_q.as_param(), arg_ptr(&mut d_i32), arg_ptr(&mut g_arg), arg_ptr(&mut sc), arg_ptr(&mut mx)];
+    unsafe {
+        drv.launch(f, (1, 1, 1), (256, 1, 1), 0, &mut p)?;
+    }
+    let sh1 = drv.dtoh_copy(&d_sh)?;
+    let q1 = drv.dtoh_copy(&d_q)?;
+    let mut ok = true;
+    for (ch, (w, label)) in cases.iter().enumerate() {
+        let u: Vec<f64> = (0..CONV_TAPS).map(|k| if k == 0 { 1.0 + w[0] as f64 } else { w[k] as f64 }).collect();
+        let l1_in: f64 = u.iter().map(|x| x.abs()).sum();
+        let got: Vec<f32> = (0..CONV_TAPS).map(|k| sh1[k * d + ch]).collect();
+        let got_q: Vec<i16> = (0..CONV_TAPS).map(|k| q1[k * d + ch]).collect();
+        let l1_out: f64 = (1.0 + got[0] as f64).abs() + (1..CONV_TAPS).map(|k| (got[k] as f64).abs()).sum::<f64>();
+        let pass = if l1_in <= g_max as f64 {
+            (0..CONV_TAPS).all(|k| got[k].to_bits() == shadow[k * d + ch].to_bits() && got_q[k] == q0[k * d + ch])
+        } else {
+            let s = g_max as f64 / l1_in;
+            let want: Vec<f64> = (0..CONV_TAPS).map(|k| if k == 0 { s * u[0] - 1.0 } else { s * u[k] }).collect();
+            (0..CONV_TAPS).all(|k| {
+                (got[k] as f64 - want[k]).abs() < 1e-6 && got_q[k] as i32 == (got[k] * 1024.0).round() as i32
+            }) && l1_out <= g_max as f64 + 1e-5
+        };
+        ok &= pass;
+        println!(
+            "[GAIN-SELFTEST] ch {} {:<34} ||u||_1 in={:.4} out={:.4} taps_out=[{:+.4} {:+.4} {:+.4} {:+.4}] -> {}",
+            ch, label, l1_in, l1_out, got[0], got[1], got[2], got[3], if pass { "PASS" } else { "FAIL" }
+        );
+    }
+    if ok {
+        println!("[GAIN-SELFTEST] PASS: channels <= G untouched; channels > G rescaled to ||u||_1 = G");
+        Ok(())
+    } else {
+        Err("[GAIN-SELFTEST] FAIL".into())
     }
 }

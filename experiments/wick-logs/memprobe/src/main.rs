@@ -63,6 +63,7 @@ fn main() {
         full_hmem_end.push(full_st.harmonic_mem[b].clone());
     }
     println!("[MEMPROBE] chain: wr=(k_sh*v)>>6 -> hmem=clamp(((hmem*decay)>>8)*(256-|k|)>>8 + wr, +-16384) -> acc+=(q_sh*hmem)>>12 -> mix=clamp((acc*w_sh_out)>>10, +-512)");
+    let mut failed_checks = 0usize;
     for b in 0..nb {
         let mut m = full.clone();
         m.base.blocks.truncate(b + 1);
@@ -155,5 +156,12 @@ fn main() {
             vproj.rms(), vproj.max, wr.rms(), hmem.rms(), hmem.max, hm_last.rms(), acc.rms(), acc.max,
             wso.rms(), wso.max, mix.rms(), mix.max, bad_hmem, bad_acc, cut_matches_full
         );
+        if bad_hmem > 0 || bad_acc > 0 || !cut_matches_full {
+            failed_checks += 1;
+        }
+    }
+    if failed_checks > 0 {
+        eprintln!("[MEMPROBE] FAIL: {} block(s) failed a rebuild or cut==full self-check", failed_checks);
+        std::process::exit(1);
     }
 }

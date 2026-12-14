@@ -3008,12 +3008,14 @@ extern "C" __global__ __launch_bounds__(256, 2) void p2_expert_diag_kernel(
 }
 
 /// D97 (training-only, --mid-norm-penalty): one-sided mid-norm penalty gradient.
-/// Penalty per row: lambda * max(0, 1 - r/256)^2, r = in_rms[n] = centered RMS of the mid-norm input
-/// (x_norm + conv + mix, Q8) recorded in the forward. In the trainer's float carrier units (v/256)
-/// its gradient is -2 lambda (1 - r/256) y_i / dim, y = unit-RMS centered direction of the input, read
-/// from the norm's saved output. Adds coef * (1 - r/256) * (-y_i), coef = 2 lambda / dim, to d_vec (the
-/// gradient w.r.t. the mid-norm input, after the norm backward) and keeps its +-4 bound. Rows with
-/// r >= 256 are left untouched. Launch: grid=(N, 1, 1), block=(256, 1, 1), dim <= 512.
+/// Penalty per row: lambda * max(0, 1 - r/256)^2, r = in_rms[n] = sqrt(var + 64) of the mid-norm input
+/// (x_norm + conv + mix, Q8) recorded in the forward. dr/dx_i = (x_i - mean)/r, so in the trainer's float
+/// carrier units (v/256) the gradient is -2 lambda (1 - r/256) (x_i - mean) / (r dim). The norm's saved
+/// output is normed_i = 256 (x_i - mean) / r (same r, +64 included), so (x_i - mean)/r = normed_i / 256
+/// is read directly; it is not re-measured (re-measuring dropped the +64 and overstated the gradient by
+/// sqrt((var+64)/var), issue #11). Adds coef * (1 - r/256) * (-(normed_i - mean)/256), coef = 2 lambda /
+/// dim, to d_vec (the gradient w.r.t. the mid-norm input, after the norm backward) and keeps its +-4
+/// bound. Rows with r >= 256 are left untouched. Launch: grid=(N, 1, 1), block=(256, 1, 1), dim <= 512.
 extern "C" __global__ __launch_bounds__(256, 2) void d97_midnorm_penalty_bwd_kernel(
     const int32_t* __restrict__ normed,   // [N * dim] mid-norm output (direction of the input)
     const float* __restrict__ in_rms,     // [N] centered RMS of the mid-norm input (Q8 units)
@@ -3039,23 +3041,43 @@ extern "C" __global__ __launch_bounds__(256, 2) void d97_midnorm_penalty_bwd_ker
         __syncthreads();
     }
     float mean_v = s_red[0] * inv_d;
-    __syncthreads();
-    float loc_sq = 0.0f;
-    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
-        float c = static_cast<float>(v_ptr[i]) - mean_v;
-        loc_sq += c * c;
-    }
-    s_red[threadIdx.x] = loc_sq;
-    __syncthreads();
-    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
-        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
-        __syncthreads();
-    }
-    float rms_c = sqrtf(s_red[0] * inv_d);
-    if (!(rms_c > 0.0f)) return;
-    float k = coef * hinge / rms_c;
+    float k = coef * hinge * (1.0f / 256.0f);
     for (int i = threadIdx.x; i < dim; i += blockDim.x) {
         float yi_scaled = (static_cast<float>(v_ptr[i]) - mean_v) * k;
         g_ptr[i] = fminf(fmaxf(g_ptr[i] - yi_scaled, -4.0f), 4.0f);
+    }
+}
+
+/// Conv gain bound (training-only, --conv-gain-max G): per channel, the residual temporal mixer is
+/// carrier_out = x_t + sum_k wc_k x_{t-k} (k = 0..3, wc in Q10), whose transfer 1 + sum_k wc_k z^-k has
+/// |H(w)| <= ||u||_1 at every frequency, u = (1 + wc0, wc1, wc2, wc3). The backward d_x gain is bounded by
+/// the same ||u||_1. After the w_conv AdamW commit, a channel with ||u||_1 > G is rescaled u <- u * G/||u||_1
+/// on the f32 shadow (wc0 <- s(1 + wc0) - 1, wc1..3 <- s wc1..3) and its four taps are re-committed to i16
+/// with the same rounding and +-max_abs_i16 bound as adamw_commit_i16_kernel. AdamW m/v are not touched.
+/// Channels with ||u||_1 <= G are left bit-identical. Launch: grid=((d+255)/256, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void conv_l1_project_kernel(
+    float* __restrict__ shadow,      // [CONV_TAPS * d] f32 shadow of w_conv (Q10 / 1024)
+    int16_t* __restrict__ out_i16,   // [CONV_TAPS * d] committed w_conv
+    int32_t d,
+    float g_max,
+    float scale_to_i16,
+    int32_t max_abs_i16
+) {
+    int ch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ch >= d) return;
+    float u[CONV_TAPS];
+    u[0] = 1.0f + shadow[ch];
+    for (int k = 1; k < CONV_TAPS; ++k) u[k] = shadow[k * d + ch];
+    float l1 = 0.0f;
+    for (int k = 0; k < CONV_TAPS; ++k) l1 += fabsf(u[k]);
+    if (!(l1 > g_max)) return;
+    float s = g_max / l1;
+    float max_f = static_cast<float>(max_abs_i16) / scale_to_i16;
+    for (int k = 0; k < CONV_TAPS; ++k) {
+        float w = (k == 0) ? (s * u[0] - 1.0f) : (s * u[k]);
+        w = fminf(fmaxf(w, -max_f), max_f);
+        shadow[k * d + ch] = w;
+        int32_t q = static_cast<int32_t>(lrintf(w * scale_to_i16));
+        out_i16[k * d + ch] = static_cast<int16_t>(clamp_i32(q, -max_abs_i16, max_abs_i16));
     }
 }
