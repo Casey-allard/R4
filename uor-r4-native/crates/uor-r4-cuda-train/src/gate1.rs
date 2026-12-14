@@ -71,6 +71,9 @@ pub struct Gate1Config {
     /// P1: pre-block and mid-block RMS-norm backward scaled by 256 / rms(norm input) instead of ~1.
     /// false = v19 behaviour.
     pub norm_true_scale: bool,
+    /// D97 (training-only): one-sided mid-norm penalty lambda * sum_blocks mean_rows max(0, 1 - rms_in/256)^2,
+    /// rms_in = centered RMS of the mid-block norm input (x_norm + conv + mix). 0 = off (no kernel launched).
+    pub mid_norm_penalty: f32,
 }
 
 #[inline]
@@ -262,6 +265,8 @@ struct Gate1Kernels {
     p2_expert_diag: CUfunction,
     row_rms: CUfunction,
     rmsnorm_bwd_inscale: CUfunction,
+    /// D97: adds the one-sided mid-norm penalty gradient (launched only when --mid-norm-penalty > 0).
+    d97_midnorm_bwd: CUfunction,
 }
 
 /// P0: per-block gradient buffers (v19 shared one set across blocks and committed each block
@@ -1495,6 +1500,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         p2_expert_diag: drv.get_function(module, "p2_expert_diag_kernel")?,
         row_rms: drv.get_function(module, "row_rms_q8_kernel")?,
         rmsnorm_bwd_inscale: drv.get_function(module, "centered_rmsnorm_bwd_inscale_kernel")?,
+        d97_midnorm_bwd: drv.get_function(module, "d97_midnorm_penalty_bwd_kernel")?,
     };
 
     let qk_dim = nh * ASSOC_MODES_V6;
@@ -1780,6 +1786,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     // P1: per-row RMS of each block's pre-block and mid-block norm inputs (recorded when
     // --norm-true-scale is on, and on diag steps), forward clamp-saturation counts and backward
     // fuse counts per block (diag steps).
+    if gcfg.mid_norm_penalty > 0.0 && !gcfg.norm_true_scale {
+        return Err("--mid-norm-penalty needs --norm-true-scale (it reads the recorded mid-norm input RMS)".into());
+    }
+    if !(gcfg.mid_norm_penalty >= 0.0 && gcfg.mid_norm_penalty.is_finite()) {
+        return Err("--mid-norm-penalty must be a finite value >= 0".into());
+    }
     let rms_len = if gcfg.norm_true_scale || gcfg.diag_every > 0 { n_tok } else { 1 };
     let mut d_rms_pre: Vec<DeviceBuf<'_, f32>> =
         (0..nb).map(|_| drv.alloc_zeros::<f32>(rms_len)).collect::<Result<_, _>>()?;
@@ -1955,6 +1967,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         "[P1] carrier_exact_bwd={} | norm_true_scale={}",
         gcfg.carrier_exact_bwd, gcfg.norm_true_scale
     );
+    println!("[D97] mid_norm_penalty lambda={} (one-sided, training-only; 0 = off)", gcfg.mid_norm_penalty);
     println!(
         "[P0] turn_aligned={} | clip_norm={} | warmup_steps={} ({}) | router_ema={} | log_every={}",
         gcfg.turn_aligned,
@@ -2513,6 +2526,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 unsafe {
                     drv.launch(kernels.rmsnorm_bwd_inscale, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut inscale_params)?;
                 }
+                if gcfg.mid_norm_penalty > 0.0 {
+                    // D97: d(lambda * max(0, 1 - r/256)^2)/d(v/256) = -2 lambda (1 - r/256) y / d, y = unit-RMS
+                    // direction of the mid-norm input (= of its normed output), added per row.
+                    let mut coef = 2.0f32 * gcfg.mid_norm_penalty / (d as f32);
+                    let mut pen_params = [
+                        gb.saved_exp_normed.as_param(),
+                        d_rms_mid[bi].as_param(),
+                        d_dcarrier.as_param(),
+                        arg_ptr(&mut coef),
+                        arg_ptr(&mut n_i32),
+                        arg_ptr(&mut d_i32),
+                    ];
+                    unsafe {
+                        drv.launch(kernels.d97_midnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut pen_params)?;
+                    }
+                }
             } else {
                 unsafe {
                     drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut exp_norm_bwd_params)?;
@@ -2906,6 +2935,30 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     if gcfg.norm_true_scale { "used by the backward" } else { "v19 backward uses ~1" },
                     ns_parts.join(" | ")
                 );
+                if gcfg.norm_true_scale {
+                    // D97 (read-only report): per block mean max(0, 1 - r/256)^2 over rows and the share of rows
+                    // with mid-norm input RMS below 256; the penalty added to the loss is lambda * the sum.
+                    let mut pen_parts = Vec::with_capacity(nb);
+                    let mut pen_sum = 0.0f64;
+                    for k in (0..nb).rev() {
+                        let v = drv.dtoh_copy(&d_rms_mid[k])?;
+                        let (mut h2, mut below) = (0.0f64, 0usize);
+                        for &r in &v {
+                            let h = 1.0 - r as f64 / 256.0;
+                            if h > 0.0 {
+                                h2 += h * h;
+                                below += 1;
+                            }
+                        }
+                        let m = h2 / (v.len().max(1) as f64);
+                        pen_sum += m;
+                        pen_parts.push(format!("b{} hinge2={:.5} below256={:.1}%", k, m, 100.0 * below as f64 / (v.len().max(1) as f64)));
+                    }
+                    println!(
+                        "[D97   step={:5}] mid-norm penalty lambda={} | sum_blocks hinge2={:.5} | lambda*sum={:.5} | {}",
+                        step, gcfg.mid_norm_penalty, pen_sum, gcfg.mid_norm_penalty as f64 * pen_sum, pen_parts.join(" | ")
+                    );
+                }
                 if gcfg.carrier_exact_bwd {
                     println!("[P1    step={:5}] exact mixer backward +-4 fuse hits this step: {}", step, fz_parts.join(" | "));
                 }
@@ -4191,4 +4244,94 @@ pub fn run_v10_selftest() -> Result<(), Box<dyn std::error::Error>> {
     }
     println!("[V10-SELFTEST] all 6 cases PASS");
     Ok(())
+}
+
+/// D97 self-test (--d97-selftest): d97_midnorm_penalty_bwd_kernel against a central finite difference
+/// of P(v) = lambda * max(0, 1 - r(v)/256)^2, r(v) = sqrt(mean((v - mean v)^2) + 64) (the forward's
+/// recorded centered RMS), in the trainer's float carrier units u = v/256. Rows below 256 must match the
+/// finite difference; a row above 256 must be left bit-identical.
+pub fn run_d97_selftest() -> Result<(), Box<dyn std::error::Error>> {
+    let drv = CudaDriver::new(0)?;
+    let module = drv.load_ptx(GATE1_PTX)?;
+    let f = drv.get_function(module, "d97_midnorm_penalty_bwd_kernel")?;
+    const D: usize = 512;
+    // (target RMS, DC offset): four rows below 256, one above, one below with a large mean.
+    let rows: [(f64, f64); 6] = [(120.0, 0.0), (200.0, 0.0), (240.0, 0.0), (255.0, 0.0), (300.0, 0.0), (180.0, 90.0)];
+    let n = rows.len();
+    let lambda = 4.0f64;
+    let mut s = 0xD97D_97D9_7D97_D97Du64;
+    let mut uni = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        (s >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+    };
+    let rms_of = |v: &[f64]| -> f64 {
+        let m = v.iter().sum::<f64>() / v.len() as f64;
+        (v.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / v.len() as f64 + 64.0).sqrt()
+    };
+    let pen = |v: &[f64]| -> f64 {
+        let h = 1.0 - rms_of(v) / 256.0;
+        if h > 0.0 { lambda * h * h } else { 0.0 }
+    };
+    let mut v_all = vec![0i32; n * D];
+    let mut rms_all = vec![0f32; n];
+    let mut g0 = vec![0f32; n * D];
+    for (r, &(target, dc)) in rows.iter().enumerate() {
+        let raw: Vec<f64> = (0..D).map(|_| uni()).collect();
+        let m = raw.iter().sum::<f64>() / D as f64;
+        let sd = (raw.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / D as f64).sqrt();
+        for i in 0..D {
+            v_all[r * D + i] = ((raw[i] - m) / sd * target + dc).round() as i32;
+            g0[r * D + i] = (0.5 * uni()) as f32;
+        }
+        let vf: Vec<f64> = v_all[r * D..(r + 1) * D].iter().map(|&x| x as f64).collect();
+        rms_all[r] = rms_of(&vf) as f32;
+    }
+    let mut d_v = drv.htod_copy(&v_all)?;
+    let mut d_r = drv.htod_copy(&rms_all)?;
+    let mut d_g = drv.htod_copy(&g0)?;
+    let mut coef = (2.0 * lambda / D as f64) as f32;
+    let (mut n_i32, mut d_i32) = (n as i32, D as i32);
+    let mut p = [d_v.as_param(), d_r.as_param(), d_g.as_param(), arg_ptr(&mut coef), arg_ptr(&mut n_i32), arg_ptr(&mut d_i32)];
+    unsafe {
+        drv.launch(f, (n as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+    }
+    let g1 = drv.dtoh_copy(&d_g)?;
+    let mut ok = true;
+    for (r, &(target, dc)) in rows.iter().enumerate() {
+        let vf: Vec<f64> = v_all[r * D..(r + 1) * D].iter().map(|&x| x as f64).collect();
+        let (mut num, mut den, mut dot) = (0.0f64, 0.0f64, 0.0f64);
+        let mut changed = 0usize;
+        for i in 0..D {
+            let mut vp = vf.clone();
+            let mut vm = vf.clone();
+            vp[i] += 0.5;
+            vm[i] -= 0.5;
+            let fd = 256.0 * (pen(&vp) - pen(&vm)) / 1.0; // dP/du_i, u = v/256, step 1.0 in v
+            let got = (g1[r * D + i] - g0[r * D + i]) as f64;
+            if g1[r * D + i].to_bits() != g0[r * D + i].to_bits() {
+                changed += 1;
+            }
+            num += (got - fd) * (got - fd);
+            den += fd * fd;
+            dot += got * fd;
+        }
+        let rel = if den > 0.0 { (num / den).sqrt() } else { num.sqrt() };
+        let cos = if den > 0.0 { dot / (den.sqrt() * (num + den).sqrt().max(1e-30)) } else { 0.0 };
+        let below = rms_all[r] < 256.0;
+        let pass = if below { rel < 1.0e-2 && dot > 0.0 } else { changed == 0 };
+        ok &= pass;
+        println!(
+            "[D97-SELFTEST] row {} target_rms={} dc={} r={:.2} below256={} | rel_err_vs_fd={:.3e} sign_dot={:+.3e} changed={} -> {}",
+            r, target, dc, rms_all[r], below, rel, dot, changed, if pass { "PASS" } else { "FAIL" }
+        );
+        let _ = cos;
+    }
+    if ok {
+        println!("[D97-SELFTEST] PASS: penalty gradient matches the finite difference; rows >= 256 untouched");
+        Ok(())
+    } else {
+        Err("[D97-SELFTEST] FAIL".into())
+    }
 }

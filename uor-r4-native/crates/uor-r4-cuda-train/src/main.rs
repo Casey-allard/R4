@@ -559,8 +559,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // P1 carrier-gradient fix options; all off reproduces v19/P0.
     let mut carrier_exact_bwd = false;
     let mut norm_true_scale = false;
+    let mut mid_norm_penalty: f32 = 0.0;
     let mut grad_check = false;
     let mut v10_selftest = false;
+    let mut d97_selftest = false;
     let mut v10_run: Option<String> = None;
     let mut v10_data: Option<String> = None;
 
@@ -678,6 +680,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 v10_selftest = true;
                 i += 1;
             }
+            "--d97-selftest" => {
+                d97_selftest = true;
+                i += 1;
+            }
             "--weight-code" if i + 1 < args.len() => {
                 weight_code = match args[i + 1].as_str() {
                     "ternary" => 0,
@@ -695,6 +701,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--norm-true-scale" => {
                 norm_true_scale = true;
                 i += 1;
+            }
+            "--mid-norm-penalty" if i + 1 < args.len() => {
+                mid_norm_penalty = args[i + 1].parse().expect("--mid-norm-penalty takes a number (lambda)");
+                i += 2;
             }
             "--grad-check" => {
                 grad_check = true;
@@ -715,6 +725,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if v10_selftest {
         return gate1::run_v10_selftest();
+    }
+    if d97_selftest {
+        return gate1::run_d97_selftest();
     }
 
     if is_gate1 {
@@ -782,6 +795,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             weight_code,
             carrier_exact_bwd,
             norm_true_scale,
+            mid_norm_penalty,
             v10_run,
             v10_data,
         };

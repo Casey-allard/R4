@@ -3006,3 +3006,56 @@ extern "C" __global__ __launch_bounds__(256, 2) void p2_expert_diag_kernel(
         if (s2) atomicAdd(&out[2], static_cast<unsigned long long>(s2));
     }
 }
+
+/// D97 (training-only, --mid-norm-penalty): one-sided mid-norm penalty gradient.
+/// Penalty per row: lambda * max(0, 1 - r/256)^2, r = in_rms[n] = centered RMS of the mid-norm input
+/// (x_norm + conv + mix, Q8) recorded in the forward. In the trainer's float carrier units (v/256)
+/// its gradient is -2 lambda (1 - r/256) y_i / dim, y = unit-RMS centered direction of the input, read
+/// from the norm's saved output. Adds coef * (1 - r/256) * (-y_i), coef = 2 lambda / dim, to d_vec (the
+/// gradient w.r.t. the mid-norm input, after the norm backward) and keeps its +-4 bound. Rows with
+/// r >= 256 are left untouched. Launch: grid=(N, 1, 1), block=(256, 1, 1), dim <= 512.
+extern "C" __global__ __launch_bounds__(256, 2) void d97_midnorm_penalty_bwd_kernel(
+    const int32_t* __restrict__ normed,   // [N * dim] mid-norm output (direction of the input)
+    const float* __restrict__ in_rms,     // [N] centered RMS of the mid-norm input (Q8 units)
+    float* __restrict__ d_vec,            // [N * dim] (in-place)
+    float coef,                           // 2 * lambda / dim
+    int32_t N,
+    int32_t dim
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+    float hinge = 1.0f - in_rms[n] * (1.0f / 256.0f);
+    if (!(hinge > 0.0f)) return;
+    __shared__ float s_red[256];
+    const int32_t* v_ptr = normed + static_cast<size_t>(n) * dim;
+    float* g_ptr = d_vec + static_cast<size_t>(n) * dim;
+    float inv_d = 1.0f / static_cast<float>(dim);
+    float loc = 0.0f;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) loc += static_cast<float>(v_ptr[i]);
+    s_red[threadIdx.x] = loc;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float mean_v = s_red[0] * inv_d;
+    __syncthreads();
+    float loc_sq = 0.0f;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        float c = static_cast<float>(v_ptr[i]) - mean_v;
+        loc_sq += c * c;
+    }
+    s_red[threadIdx.x] = loc_sq;
+    __syncthreads();
+    for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+        if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+        __syncthreads();
+    }
+    float rms_c = sqrtf(s_red[0] * inv_d);
+    if (!(rms_c > 0.0f)) return;
+    float k = coef * hinge / rms_c;
+    for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+        float yi_scaled = (static_cast<float>(v_ptr[i]) - mean_v) * k;
+        g_ptr[i] = fminf(fmaxf(g_ptr[i] - yi_scaled, -4.0f), 4.0f);
+    }
+}
