@@ -19,6 +19,9 @@ use uor_r4_core::model::{
     run_rung1_recall_suite, LearnedBlock, SimpleVocabDecoder, UorlV2Header, UorlV2Model,
     UorlV2State, UortDataset, ACT_PLANES, ASSOC_MODES_V6, CONV_TAPS, UORL_V8_VERSION,
 };
+use uor_r4_core::v10::{
+    sha256_hex, E8ExpertMatrix, UorlV10Model, V10Manifest, V10_GROUP_SIZE, V10_PARITY_SEED,
+};
 use uor_r4_core::{SpeakerPhase, TernaryBitPlaneMatrix, TierConfig, E8_CELLS, SPHERICAL_HARMONICS_L4};
 
 pub(crate) const GATE1_PTX: &str = include_str!(concat!(env!("OUT_DIR"), "/uor_r4_gate1.ptx"));
@@ -59,6 +62,9 @@ pub struct Gate1Config {
     /// Rule 4 bake-off: routed-expert weight code (0 = v19 ternary, 1 = E8 2-level share-half,
     /// 2 = Hopf 2I 1-level). Codes 1 and 2 train on a dequantized f32 copy and export nothing.
     pub weight_code: i32,
+    /// UORL v10 manifest `run` and `data` names (weight code 3 only).
+    pub v10_run: Option<String>,
+    pub v10_data: Option<String>,
     /// P1: exact temporal-mixer backward (conv factor 1.0 instead of 0.5, zero derivative where the
     /// forward's conv/mix +-512, v +-2048 and k/q +-256 clamps saturate). false = v19 kernel.
     pub carrier_exact_bwd: bool,
@@ -189,6 +195,13 @@ struct GpuBlock<'a> {
     /// Bake-off: dequantized code weights (len 1 when weight_code == 0).
     up_deq: DeviceBuf<'a, f32>,
     down_deq: DeviceBuf<'a, f32>,
+    /// UORL v10 (weight code 3): E8 planes written by adamw_ste_commit_v10_kernel (len 1 otherwise).
+    up_idx: DeviceBuf<'a, u8>,
+    up_q: DeviceBuf<'a, u8>,
+    up_g: DeviceBuf<'a, u16>,
+    down_idx: DeviceBuf<'a, u8>,
+    down_q: DeviceBuf<'a, u8>,
+    down_g: DeviceBuf<'a, u16>,
 
     saved_normed: DeviceBuf<'a, i32>,
     saved_v_proj: DeviceBuf<'a, i32>,
@@ -238,6 +251,8 @@ struct Gate1Kernels {
     experts_fwd_deq: CUfunction,
     experts_bwd_deq: CUfunction,
     adamw_code: CUfunction,
+    experts_fwd_e8v10: CUfunction,
+    adamw_v10: CUfunction,
     /// Bake-off weight code (0 = ternary kernels).
     code: i32,
     // P1 (carrier-grad-fix); launched only when the P1 flags or diagnostics are on.
@@ -898,7 +913,7 @@ fn run_eval_pass(
                 p2.push(gb.up_deq.as_param());
                 p2.push(gb.down_deq.as_param());
                 unsafe {
-                    drv.launch(k.experts_fwd_deq, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                    drv.launch(if k.code == 3 { k.experts_fwd_e8v10 } else { k.experts_fwd_deq }, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
                 }
             } else {
                 unsafe {
@@ -1003,6 +1018,7 @@ fn verify_full_model_gpu_cpu_parity(
     d_voc_neg: &mut DeviceBuf<'_, u64>,
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
+    cpu_v10: Option<&UorlV10Model>,
 ) -> Result<u64, String> {
     let t_len = 32usize;
     let d = cfg.d_model;
@@ -1192,8 +1208,17 @@ fn verify_full_model_gpu_cpu_parity(
             arg_ptr(&mut sinter_i32),
             arg_ptr(&mut inter_i32),
         ];
-        unsafe {
-            drv.launch(k.experts_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut exp_params)?;
+        if k.code == 3 {
+            let mut p2 = exp_params.to_vec();
+            p2.push(gb.up_deq.as_param());
+            p2.push(gb.down_deq.as_param());
+            unsafe {
+                drv.launch(k.experts_fwd_e8v10, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+            }
+        } else {
+            unsafe {
+                drv.launch(k.experts_fwd, (t_len as u32, 1, 1), (256, 1, 1), 0, &mut exp_params)?;
+            }
         }
     }
 
@@ -1266,11 +1291,13 @@ fn verify_full_model_gpu_cpu_parity(
     let gpu_carriers = drv.dtoh_copy(&d_carriers)?;
 
     let mut cpu_state = UorlV2State::new(&reloaded_cpu_model.header);
-    let mut checksum: u64 = 0x554F_524C_0008_0000;
+    let mut checksum: u64 = if cpu_v10.is_some() { V10_PARITY_SEED } else { 0x554F_524C_0008_0000 };
     for t in 0..t_len {
         let phase = if test_spk[t] == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
-        let (cpu_pred, _, _) =
-            forward_step_exact(reloaded_cpu_model, &mut cpu_state, test_tokens[t] as u32, phase, false);
+        let (cpu_pred, _, _) = match cpu_v10 {
+            Some(m) => m.forward_step(&mut cpu_state, test_tokens[t] as u32, phase, false),
+            None => forward_step_exact(reloaded_cpu_model, &mut cpu_state, test_tokens[t] as u32, phase, false),
+        };
         let gpu_c_slice = &gpu_carriers[t * d..(t + 1) * d];
         if cpu_state.carrier.as_slice() != gpu_c_slice {
             for idx in 0..d {
@@ -1453,6 +1480,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         experts_fwd_deq: drv.get_function(module, "h4_routed_experts_fwd_deq_kernel")?,
         experts_bwd_deq: drv.get_function(module, "h4_routed_experts_bwd_deq_kernel")?,
         adamw_code: drv.get_function(module, "adamw_ste_commit_code_kernel")?,
+        experts_fwd_e8v10: drv.get_function(module, "h4_routed_experts_fwd_e8v10_kernel")?,
+        adamw_v10: drv.get_function(module, "adamw_ste_commit_v10_kernel")?,
         code: gcfg.weight_code,
         hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
@@ -1519,6 +1548,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_grad_voc_bias = drv.alloc_zeros::<f32>(vocab)?;
 
     let mut gpu_blocks: Vec<GpuBlock<'_>> = Vec::with_capacity(nb);
+    // UORL v10: groups whose raw G exceeded 32767 (adamw_ste_commit_v10_kernel only adds).
+    let mut d_v10_ovf = drv.alloc_zeros::<i32>(1)?;
     for blk in &init_model.blocks {
         let (up_p, up_n, up_s, up_sh) = flatten_experts_bitplane(&blk.experts_up);
         let (dn_p, dn_n, dn_s, dn_sh) = flatten_experts_bitplane(&blk.experts_down);
@@ -1606,6 +1637,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             down_v: drv.alloc_zeros::<f32>(dn_sh.len())?,
             up_deq: drv.alloc_zeros::<f32>(if gcfg.weight_code != 0 { up_sh.len() } else { 1 })?,
             down_deq: drv.alloc_zeros::<f32>(if gcfg.weight_code != 0 { dn_sh.len() } else { 1 })?,
+            up_idx: drv.alloc_zeros::<u8>(if gcfg.weight_code == 3 { up_sh.len() / 4 } else { 1 })?,
+            up_q: drv.alloc_zeros::<u8>(if gcfg.weight_code == 3 { up_sh.len() / 16 } else { 1 })?,
+            up_g: drv.alloc_zeros::<u16>(if gcfg.weight_code == 3 { up_sh.len() / 64 } else { 1 })?,
+            down_idx: drv.alloc_zeros::<u8>(if gcfg.weight_code == 3 { dn_sh.len() / 4 } else { 1 })?,
+            down_q: drv.alloc_zeros::<u8>(if gcfg.weight_code == 3 { dn_sh.len() / 16 } else { 1 })?,
+            down_g: drv.alloc_zeros::<u16>(if gcfg.weight_code == 3 { dn_sh.len() / 64 } else { 1 })?,
 
             saved_normed: drv.alloc_zeros::<i32>(n_tok * d)?,
             saved_v_proj: drv.alloc_zeros::<i32>(n_tok * d)?,
@@ -1641,21 +1678,37 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     (gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param(), gb.down_deq.as_param())
                 };
-                let mut p = [
+                let p = [
                     sh, m, v, sh, dq,
                     arg_ptr(&mut rows), arg_ptr(&mut cols),
                     arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
                     arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
                     arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
                 ];
+                let mut pv: Vec<*mut c_void> = p.to_vec();
+                let f_init = if gcfg.weight_code == 3 {
+                    if which == 0 {
+                        pv.extend([gb.up_idx.as_param(), gb.up_q.as_param(), gb.up_g.as_param()]);
+                    } else {
+                        pv.extend([gb.down_idx.as_param(), gb.down_q.as_param(), gb.down_g.as_param()]);
+                    }
+                    pv.push(d_v10_ovf.as_param());
+                    kernels.adamw_v10
+                } else {
+                    kernels.adamw_code
+                };
                 unsafe {
-                    drv.launch(kernels.adamw_code, (rows as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+                    drv.launch(f_init, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
                 }
             }
         }
         drv.synchronize()?;
         println!("[BAKEOFF] routed-expert weight code {} ({}); starting shadows quantized", gcfg.weight_code,
-            if gcfg.weight_code == 1 { "E8 2-level share-half, 2.75 bpw" } else { "Hopf 2I 1-level, 3.00 bpw" });
+            match gcfg.weight_code {
+                1 => "E8 2-level share-half, 2.75 bpw",
+                3 => "UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw",
+                _ => "Hopf 2I 1-level, 3.00 bpw",
+            });
     }
 
     let mut d_tokens = drv.alloc_zeros::<u16>(n_tok)?;
@@ -2134,7 +2187,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 p2.push(gb.up_deq.as_param());
                 p2.push(gb.down_deq.as_param());
                 unsafe {
-                    drv.launch(kernels.experts_fwd_deq, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                    drv.launch(if kernels.code == 3 { kernels.experts_fwd_e8v10 } else { kernels.experts_fwd_deq }, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
                 }
             } else {
                 unsafe {
@@ -2977,8 +3030,14 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     p2.extend_from_slice(&up_ste_params[7..15]);
                     p2.push(arg_ptr(&mut code_arg));
                     p2.push(arg_ptr(&mut init_arg));
+                    let f_commit = if kernels.code == 3 {
+                        p2.extend([gb.up_idx.as_param(), gb.up_q.as_param(), gb.up_g.as_param(), d_v10_ovf.as_param()]);
+                        kernels.adamw_v10
+                    } else {
+                        kernels.adamw_code
+                    };
                     unsafe {
-                        drv.launch(kernels.adamw_code, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                        drv.launch(f_commit, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
                     }
                 } else {
                     unsafe {
@@ -3011,8 +3070,14 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     p2.extend_from_slice(&dn_ste_params[7..15]);
                     p2.push(arg_ptr(&mut code_arg));
                     p2.push(arg_ptr(&mut init_arg));
+                    let f_commit = if kernels.code == 3 {
+                        p2.extend([gb.down_idx.as_param(), gb.down_q.as_param(), gb.down_g.as_param(), d_v10_ovf.as_param()]);
+                        kernels.adamw_v10
+                    } else {
+                        kernels.adamw_code
+                    };
                     unsafe {
-                        drv.launch(kernels.adamw_code, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                        drv.launch(f_commit, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
                     }
                 } else {
                     unsafe {
@@ -3420,6 +3485,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     ).into());
                 }
             }
+            if gcfg.weight_code == 3 {
+                let ovf = drv.dtoh_copy(&d_v10_ovf)?[0];
+                println!("[V10] step={} overflow_groups={} (cumulative since start)", step, ovf);
+            }
             let improved = if val_turn_starts.is_some() { valt_improved } else { last_val.nll < best_val_nll };
             if gcfg.weight_code != 0 && improved {
                 // Bake-off arms: the CPU/export path is ternary, so no checkpoint or parity here.
@@ -3440,6 +3509,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                    None,
                 )?;
                 cand.header.parity_checksum = cand_chk;
                 println!(
@@ -3463,6 +3533,128 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         gcfg.steps, (total_trained_tokens as f64) / 1e6, cursor, total_secs, avg_train_tps,
         first_train_nll.unwrap_or(val_init.nll), last_train_nll, val_init.nll, last_val.nll
     );
+
+    if gcfg.weight_code == 3 {
+        // UORL v10 export (docs/uorl-v10-e8-spec.md). Re-quantize the final shadows once with
+        // init_only=1, which rewrites the planes the last commit wrote, and count raw-G overflows on
+        // exactly the planes being exported (spec 5.4: the exporter fails, never saturates).
+        drv.htod_copy_into(&[0i32], &mut d_v10_ovf)?;
+        {
+            let mut zero_f = 0.0f32;
+            let mut one_f = 1.0f32;
+            let mut code_arg = 3i32;
+            let mut init_arg = 1i32;
+            let mut ms_arg = 1024i32;
+            for gb in gpu_blocks.iter_mut() {
+                for which in 0..2 {
+                    let (mut rows, mut cols) = if which == 0 { ((ne * inter) as i32, d as i32) } else { ((ne * d) as i32, inter as i32) };
+                    let mut pv: Vec<*mut c_void> = if which == 0 {
+                        vec![gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param(), gb.up_shadow.as_param(), gb.up_deq.as_param()]
+                    } else {
+                        vec![gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param(), gb.down_shadow.as_param(), gb.down_deq.as_param()]
+                    };
+                    pv.extend([
+                        arg_ptr(&mut rows), arg_ptr(&mut cols),
+                        arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
+                        arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
+                        arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
+                    ]);
+                    if which == 0 {
+                        pv.extend([gb.up_idx.as_param(), gb.up_q.as_param(), gb.up_g.as_param()]);
+                    } else {
+                        pv.extend([gb.down_idx.as_param(), gb.down_q.as_param(), gb.down_g.as_param()]);
+                    }
+                    pv.push(d_v10_ovf.as_param());
+                    unsafe {
+                        drv.launch(kernels.adamw_v10, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
+                    }
+                }
+            }
+            drv.synchronize()?;
+        }
+        let ovf = drv.dtoh_copy(&d_v10_ovf)?[0];
+        if ovf != 0 {
+            return Err(format!("V10 EXPORT REFUSED: {ovf} groups have raw G > 32767 (spec 5.4)").into());
+        }
+
+        let steps_done = if gcfg.stop_at_step > 0 { gcfg.stop_at_step.min(gcfg.steps) } else { gcfg.steps };
+        let train_steps = (prev_steps + steps_done) as u32;
+        let val_bpb = last_val.bpt / avg_bytes_per_tok;
+        let val_bpb_x10000 = (val_bpb * 10000.0).round().clamp(0.0, 650_000_000.0) as u32;
+        // Derived from the 4-decimal value so the manifest and the v8 header always agree (spec 6).
+        let val_bpb_x1000 = (val_bpb_x10000 + 5) / 10;
+        let val_nll_x10000 = (last_val.nll * 10000.0).round().clamp(1.0, u32::MAX as f64) as u32;
+
+        let mut base = download_model_from_gpu(
+            &drv, cfg, s_inter, ro_dim, &d_embed_q8, &gpu_blocks,
+            &d_ro_pos, &d_ro_neg, &d_ro_scale, &d_voc_pos, &d_voc_neg, &d_voc_scale, &d_voc_bias,
+            train_steps, val_bpb_x1000, 0,
+        )?;
+        for blk in base.blocks.iter_mut() {
+            blk.experts_up.clear();
+            blk.experts_down.clear();
+        }
+
+        let nb_last = gpu_blocks.len() - 1;
+        let (mut e8_up, mut e8_down) = (Vec::with_capacity(nb), Vec::with_capacity(nb));
+        let (mut v2_mismatch, mut v2_noncanon) = (0usize, 0usize);
+        for (bi, gb) in gpu_blocks.iter().enumerate() {
+            let ups = split_e8_planes(&drv.dtoh_copy(&gb.up_idx)?, &drv.dtoh_copy(&gb.up_q)?, &drv.dtoh_copy(&gb.up_g)?, ne, inter, d);
+            let downs = split_e8_planes(&drv.dtoh_copy(&gb.down_idx)?, &drv.dtoh_copy(&gb.down_q)?, &drv.dtoh_copy(&gb.down_g)?, ne, d, inter);
+            if bi == 0 || bi == nb_last {
+                let (m1, c1) = v10_v2_check(&ups, &drv.dtoh_copy(&gb.up_deq)?);
+                let (m2, c2) = v10_v2_check(&downs, &drv.dtoh_copy(&gb.down_deq)?);
+                println!(
+                    "[V10-V2] block {bi}: deq-vs-plane weight mismatches up={m1} down={m2} | non-canonical groups up={c1} down={c2}"
+                );
+                v2_mismatch += m1 + m2;
+                v2_noncanon += c1 + c2;
+            }
+            e8_up.push(ups);
+            e8_down.push(downs);
+        }
+        if v2_mismatch + v2_noncanon != 0 {
+            return Err(format!(
+                "V10-V2 FAILED: {v2_mismatch} weight mismatches, {v2_noncanon} non-canonical groups"
+            ).into());
+        }
+
+        let tok_path = gcfg.tokenizer_path.as_deref()
+            .ok_or("v10 export needs --tokenizer (tokenizer_sha256 is required for trained files)")?;
+        let tok_bytes = std::fs::read(tok_path)?;
+        let manifest = V10Manifest {
+            trained: true,
+            steps: train_steps,
+            val_nll_x10000,
+            val_bpb_x10000,
+            trainer_commit: git_head_commit()?,
+            run: gcfg.v10_run.clone().ok_or("v10 export needs --v10-run NAME")?,
+            data: gcfg.v10_data.clone().ok_or("v10 export needs --v10-data NAME")?,
+            tokenizer_sha256: sha256_hex(&tok_bytes),
+            created_utc: utc_now_iso8601(),
+        };
+        let mut model = UorlV10Model { base, manifest, tokenizer: None, e8_up, e8_down };
+        let chk = verify_full_model_gpu_cpu_parity(
+            &drv, &kernels, cfg, s_inter, ro_dim, &model.base, &mut d_embed_q8, &mut gpu_blocks,
+            &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+            Some(&model),
+        )?;
+        model.base.header.parity_checksum = chk;
+        let bytes = model.save_file(&gcfg.out_path)?;
+        let reloaded = UorlV10Model::load_file(&gcfg.out_path)?;
+        let disk_chk = reloaded.parity_probe();
+        if disk_chk != chk {
+            return Err(format!(
+                "V10 DISK RELOAD PARITY MISMATCH: disk=0x{disk_chk:016x} vs gpu=0x{chk:016x}"
+            ).into());
+        }
+        println!(
+            "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={}",
+            gcfg.out_path, bytes, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
+            chk, disk_chk, reloaded.manifest.trainer_commit
+        );
+        return Ok(());
+    }
 
     if gcfg.weight_code != 0 {
         // Same trained shadow, two reconstructions: the code (what this arm trained through) and the
@@ -3561,6 +3753,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             let parity_checksum = verify_full_model_gpu_cpu_parity(
                 &drv, &kernels, cfg, s_inter, ro_dim, &reloaded, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+                None,
             )?;
             exported.header.parity_checksum = parity_checksum;
             let final_bytes = exported.save_file(&gcfg.out_path)?;
@@ -3772,5 +3965,162 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
 
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// UORL v10 host helpers (weight code 3)
+// ---------------------------------------------------------------------------------------------
+
+/// Splits one block's v10 planes (all experts' rows stacked, row-major then group) into per-expert
+/// matrices of `rows × cols`.
+fn split_e8_planes(idx: &[u8], q: &[u8], g: &[u16], ne: usize, rows: usize, cols: usize) -> Vec<E8ExpertMatrix> {
+    let gpe = rows * cols / V10_GROUP_SIZE;
+    (0..ne)
+        .map(|e| {
+            let mut m = E8ExpertMatrix::zeros(rows, cols);
+            m.idx.copy_from_slice(&idx[e * gpe * 16..(e + 1) * gpe * 16]);
+            m.q.copy_from_slice(&q[e * gpe * 4..(e + 1) * gpe * 4]);
+            m.g.copy_from_slice(&g[e * gpe..(e + 1) * gpe]);
+            m
+        })
+        .collect()
+}
+
+/// V2: each dequantized weight the GPU trained through equals `G·W̃·2^−19` decoded from the
+/// planes, bit for bit, and every group is canonical. Returns (weight mismatches, non-canonical
+/// groups). `deq` is the matching `[ne·rows·cols]` f32 buffer.
+fn v10_v2_check(mats: &[E8ExpertMatrix], deq: &[f32]) -> (usize, usize) {
+    let (mut mism, mut nonc, mut off) = (0usize, 0usize, 0usize);
+    for m in mats {
+        for n in 0..m.num_groups() {
+            if m.check_group(n).is_err() {
+                nonc += 1;
+            }
+            let wt = m.w_tilde_group(n);
+            let gs = m.g[n] as f64;
+            for (c, &w) in wt.iter().enumerate() {
+                if deq[off + n * 64 + c] as f64 * 524_288.0 != gs * w as f64 {
+                    mism += 1;
+                }
+            }
+        }
+        off += m.rows * m.cols;
+    }
+    (mism, nonc)
+}
+
+/// The 40-hex commit of the trainer's source tree (the checkout this binary was built from).
+fn git_head_commit() -> Result<String, String> {
+    let out = std::process::Command::new("git")
+        .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "HEAD"])
+        .output()
+        .map_err(|e| format!("git rev-parse HEAD: {e}"))?;
+    let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if s.len() != 40 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(format!("trainer_commit is not a 40-hex commit: {s:?}"));
+    }
+    Ok(s)
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ` for now (civil-from-days, proleptic Gregorian).
+fn utc_now_iso8601() -> String {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let (days, sod) = (secs.div_euclid(86_400), secs.rem_euclid(86_400));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + if m <= 2 { 1 } else { 0 };
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", sod / 3600, (sod % 3600) / 60, sod % 60)
+}
+
+/// `--v10-selftest`: the v10 group quantizer (spec 8 R1) on six planted groups, checked on the
+/// host against the core crate's canonical-form rules and the exact `q64 = G·W̃·2^−19`.
+pub fn run_v10_selftest() -> Result<(), Box<dyn std::error::Error>> {
+    let drv = CudaDriver::new(0)?;
+    let module = drv.load_ptx(GATE1_PTX)?;
+    let f = drv.get_function(module, "e8_v10_selftest_kernel")?;
+
+    let mut s = 0x9E37_79B9_7F4A_7C15u64;
+    let mut uni = move || {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        ((s >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) as f32
+    };
+    const NG: usize = 6;
+    let mut w = vec![0f32; NG * 64];
+    for c in 0..64 {
+        w[c] = 0.05 * uni(); // a: ordinary group
+        // b: all zero (w[64..128] stays 0)
+        w[128 + c] = if c / 8 == 3 { 0.0 } else { 0.05 * uni() }; // c: block 3 exactly zero
+        w[192 + c] = 1.0e6 * uni(); // d: raw G far above 32767
+        w[256 + c] = 1.0e-9 * uni(); // e: G rounds to 0 with nonzero blocks
+        // f: block 5 is nonzero but its gain rounds to q1 = 0, so it must be coded as a zero block
+        w[320 + c] = if c / 8 == 5 { 1.0e-4 * uni() } else { 0.05 * uni() };
+    }
+    let mut d_w = drv.htod_copy(&w)?;
+    let mut d_q = drv.alloc_zeros::<f32>(NG * 64)?;
+    let mut d_idx = drv.alloc_zeros::<u8>(NG * 16)?;
+    let mut d_qn = drv.alloc_zeros::<u8>(NG * 4)?;
+    let mut d_g = drv.alloc_zeros::<u16>(NG)?;
+    let mut d_ovf = drv.alloc_zeros::<i32>(NG)?;
+    let mut ng = NG as i32;
+    let mut p = [
+        d_w.as_param(), d_q.as_param(), d_idx.as_param(), d_qn.as_param(),
+        d_g.as_param(), d_ovf.as_param(), arg_ptr(&mut ng),
+    ];
+    unsafe {
+        drv.launch(f, (1, 1, 1), (32, 1, 1), 0, &mut p)?;
+    }
+    drv.synchronize()?;
+    let q = drv.dtoh_copy(&d_q)?;
+    let mut m = E8ExpertMatrix::zeros(NG, 64);
+    m.idx = drv.dtoh_copy(&d_idx)?;
+    m.q = drv.dtoh_copy(&d_qn)?;
+    m.g = drv.dtoh_copy(&d_g)?;
+    let ovf = drv.dtoh_copy(&d_ovf)?;
+
+    let exact = |n: usize| {
+        let wt = m.w_tilde_group(n);
+        (0..64).all(|c| q[n * 64 + c] as f64 * 524_288.0 == m.g[n] as f64 * wt[c] as f64)
+    };
+    let all_zero = |n: usize| m.g[n] == 0 && m.idx[n * 16..n * 16 + 16].iter().all(|&i| i == 240)
+        && m.q[n * 4..n * 4 + 4].iter().all(|&b| b == 0) && q[n * 64..n * 64 + 64].iter().all(|&v| v == 0.0);
+    let (num, den) = (0..64).fold((0f64, 0f64), |(a, b), c| {
+        let e = (q[c] - w[c]) as f64;
+        (a + e * e, b + (w[c] as f64) * (w[c] as f64))
+    });
+    let c_block3 = m.q1(2, 3) == 0 && m.idx[2 * 16 + 3] == 240 && m.idx[2 * 16 + 8 + 3] == 240;
+    let f_block5 = m.q1(5, 5) == 0 && m.idx[5 * 16 + 5] == 240 && m.idx[5 * 16 + 8 + 5] == 240;
+    let cases = [
+        ("a ordinary", m.check_group(0).is_ok() && exact(0) && ovf[0] == 0 && m.g[0] > 0 && num / den < 0.25),
+        ("b all-zero", m.check_group(1).is_ok() && all_zero(1) && ovf[1] == 0),
+        ("c zero block", m.check_group(2).is_ok() && exact(2) && c_block3 && m.g[2] > 0 && ovf[2] == 0),
+        ("d overflow", ovf[3] != 0),
+        ("e G rounds to 0", m.check_group(4).is_ok() && all_zero(4) && ovf[4] == 0),
+        ("f small block codes as zero", m.check_group(5).is_ok() && exact(5) && f_block5 && m.g[5] > 0 && ovf[5] == 0),
+    ];
+    println!(
+        "[V10-SELFTEST] a: G={} rel_sq_err={:.4} | c: G={} | d: overflow flag={} G={} | e: G={}",
+        m.g[0], num / den, m.g[2], ovf[3], m.g[3], m.g[4]
+    );
+    let mut failed = 0;
+    for (name, ok) in cases {
+        println!("[V10-SELFTEST] case {name}: {}", if ok { "PASS" } else { "FAIL" });
+        failed += (!ok) as usize;
+    }
+    if failed > 0 {
+        return Err(format!("V10 SELFTEST FAILED: {failed} of 6 cases").into());
+    }
+    println!("[V10-SELFTEST] all 6 cases PASS");
     Ok(())
 }

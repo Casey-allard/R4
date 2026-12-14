@@ -631,40 +631,62 @@ impl UorlV2Model {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&self.header.to_bytes());
-        write_i16_slice(&mut out, &self.embed_q8);
+        self.write_body(&mut out, true);
+        out
+    }
+
+    /// Writes everything after the 64-byte header, in v8 order. With
+    /// `include_routed_experts == false` each block's `experts_up`/`experts_down` loop is left
+    /// out: that is the UORL v10 body (`docs/uorl-v10-e8-spec.md` §2).
+    pub fn write_body(&self, out: &mut Vec<u8>, include_routed_experts: bool) {
+        write_i16_slice(out, &self.embed_q8);
         let is_v6 = self.header.version >= UORL_V6_VERSION;
         let is_v8 = self.header.version >= UORL_V8_VERSION;
         for blk in &self.blocks {
-            write_i16_slice(&mut out, &blk.w_conv);
-            write_i16_slice(&mut out, &blk.w_rotor);
-            write_i16_slice(&mut out, &blk.w_sh_k);
-            write_i16_slice(&mut out, &blk.w_sh_q);
-            write_i16_slice(&mut out, &blk.w_sh_out);
-            write_i16_slice(&mut out, &blk.router_bias);
+            write_i16_slice(out, &blk.w_conv);
+            write_i16_slice(out, &blk.w_rotor);
+            write_i16_slice(out, &blk.w_sh_k);
+            write_i16_slice(out, &blk.w_sh_q);
+            write_i16_slice(out, &blk.w_sh_out);
+            write_i16_slice(out, &blk.router_bias);
             if is_v6 {
-                write_bitplane(&mut out, &blk.w_attn_q);
-                write_bitplane(&mut out, &blk.w_attn_k);
+                write_bitplane(out, &blk.w_attn_q);
+                write_bitplane(out, &blk.w_attn_k);
             }
             if is_v8 {
-                write_bitplane(&mut out, &blk.w_attn_v);
-                write_bitplane(&mut out, &blk.w_gate);
+                write_bitplane(out, &blk.w_attn_v);
+                write_bitplane(out, &blk.w_gate);
             }
-            write_bitplane(&mut out, &blk.shared_up);
-            write_bitplane(&mut out, &blk.shared_down);
-            for e in 0..blk.experts_up.len() {
-                write_bitplane(&mut out, &blk.experts_up[e]);
-                write_bitplane(&mut out, &blk.experts_down[e]);
+            write_bitplane(out, &blk.shared_up);
+            write_bitplane(out, &blk.shared_down);
+            if include_routed_experts {
+                for e in 0..blk.experts_up.len() {
+                    write_bitplane(out, &blk.experts_up[e]);
+                    write_bitplane(out, &blk.experts_down[e]);
+                }
             }
         }
-        write_bitplane(&mut out, &self.ro_proj);
-        write_bitplane(&mut out, &self.vocab_rows);
-        write_i16_slice(&mut out, &self.vocab_bias_q8);
-        out
+        write_bitplane(out, &self.ro_proj);
+        write_bitplane(out, &self.vocab_rows);
+        write_i16_slice(out, &self.vocab_bias_q8);
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let header = UorlV2Header::from_bytes(bytes)?;
         let mut pos = HEADER_BYTES_V2;
+        Self::read_body(header, bytes, &mut pos, true)
+    }
+
+    /// Reads the body that `write_body` writes, starting at `*pos_io`, and leaves `*pos_io` just
+    /// past it. With `include_routed_experts == false` the blocks' `experts_up`/`experts_down`
+    /// stay empty (the UORL v10 body).
+    pub fn read_body(
+        header: UorlV2Header,
+        bytes: &[u8],
+        pos_io: &mut usize,
+        include_routed_experts: bool,
+    ) -> Result<Self, String> {
+        let mut pos = *pos_io;
         let nb = header.num_blocks as usize;
         let d = header.d_model as usize;
         let inter = header.expert_inter as usize;
@@ -721,11 +743,15 @@ impl UorlV2Model {
             };
             let shared_up = read_bitplane(bytes, &mut pos, s_inter, d)?;
             let shared_down = read_bitplane(bytes, &mut pos, d, s_inter)?;
-            let mut experts_up = Vec::with_capacity(ne);
-            let mut experts_down = Vec::with_capacity(ne);
-            for _ in 0..ne {
-                experts_up.push(read_bitplane(bytes, &mut pos, inter, d)?);
-                experts_down.push(read_bitplane(bytes, &mut pos, d, inter)?);
+            let mut experts_up = Vec::new();
+            let mut experts_down = Vec::new();
+            if include_routed_experts {
+                experts_up.reserve(ne);
+                experts_down.reserve(ne);
+                for _ in 0..ne {
+                    experts_up.push(read_bitplane(bytes, &mut pos, inter, d)?);
+                    experts_down.push(read_bitplane(bytes, &mut pos, d, inter)?);
+                }
             }
             blocks.push(LearnedBlock {
                 w_conv,
@@ -747,6 +773,7 @@ impl UorlV2Model {
         let ro_proj = read_bitplane(bytes, &mut pos, ro_dim, d)?;
         let vocab_rows = read_bitplane(bytes, &mut pos, vocab, ro_dim)?;
         let vocab_bias_q8 = read_i16_vec(bytes, &mut pos, vocab)?;
+        *pos_io = pos;
         Ok(Self {
             header,
             embed_q8,
@@ -924,9 +951,52 @@ pub fn compute_token_clifford_key(token_id: u32, speaker: SpeakerPhase) -> u64 {
     splitmix64(((token_id as u64) << 8) ^ (speaker as u64) ^ 0x434C_4946_554F_5234)
 }
 
+/// The routed experts a forward reads: the v8 ternary bit-planes of a `UorlV2Model`, or the E8
+/// planes of a UORL v10 file (`crate::v10`).
+pub trait RoutedExperts {
+    /// Number of routed experts in `block`.
+    fn num_experts(&self, block: usize) -> usize;
+    /// Adds routed expert `eid` of `block`, weighted by `w_q15`, into `state.expert_out`. The
+    /// input is the INT4 activation planes in `state.act_pos`/`state.act_neg`.
+    fn apply(&self, block: usize, eid: usize, w_q15: i64, state: &mut UorlV2State);
+}
+
+/// The v8 routed experts, read from the model's own `experts_up`/`experts_down`.
+pub struct V8RoutedExperts<'a>(pub &'a UorlV2Model);
+
+impl RoutedExperts for V8RoutedExperts<'_> {
+    #[inline]
+    fn num_experts(&self, block: usize) -> usize {
+        self.0.blocks[block].experts_up.len()
+    }
+
+    #[inline]
+    fn apply(&self, block: usize, eid: usize, w_q15: i64, state: &mut UorlV2State) {
+        let blk = &self.0.blocks[block];
+        let up = &blk.experts_up[eid];
+        let down = &blk.experts_down[eid];
+        matvec_int4_relu_q6(up, &state.act_pos, &state.act_neg, &mut state.hidden[..up.rows]);
+        encode_uint4_bitplane(&state.hidden[..up.rows], &mut state.hid_pos);
+        matvec_uint4_accum(down, &state.hid_pos, w_q15, &mut state.expert_out);
+    }
+}
+
 #[inline]
 fn forward_backbone_exact(
     model: &UorlV2Model,
+    state: &mut UorlV2State,
+    token_id: u32,
+    speaker: SpeakerPhase,
+    use_clifford_store: bool,
+) -> (HopfFiberPointQ30, Option<u32>) {
+    forward_backbone_with(model, &V8RoutedExperts(model), state, token_id, speaker, use_clifford_store)
+}
+
+/// The exact integer backbone with the routed experts taken from `experts`; every other tensor
+/// comes from `model`.
+pub fn forward_backbone_with<E: RoutedExperts>(
+    model: &UorlV2Model,
+    experts: &E,
     state: &mut UorlV2State,
     token_id: u32,
     speaker: SpeakerPhase,
@@ -1140,7 +1210,7 @@ fn forward_backbone_exact(
         // 2c. 3-Plane INT4 Shared Expert + Top-2 H4 120-Icosian 2-Bit Sparse Experts
         rms_norm_q8(&state.carrier, &mut state.normed);
         encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
-        let (e_ids, e_w) = if is_v8 && blk.w_gate.rows == blk.experts_up.len() {
+        let (e_ids, e_w) = if is_v8 && blk.w_gate.rows == experts.num_experts(b) {
             route_h4_learned(&blk.w_gate, &state.act_pos, &state.act_neg, &blk.router_bias)
         } else {
             route_h4_with_bias(state.s3_states[b], radial_shell, state.cl06_frames[b], &blk.router_bias)
@@ -1158,13 +1228,7 @@ fn forward_backbone_exact(
         }
 
         for k in 0..2 {
-            let eid = e_ids[k];
-            let w_q15 = e_w[k] as i64;
-            let up = &blk.experts_up[eid];
-            let down = &blk.experts_down[eid];
-            matvec_int4_relu_q6(up, &state.act_pos, &state.act_neg, &mut state.hidden[..up.rows]);
-            encode_uint4_bitplane(&state.hidden[..up.rows], &mut state.hid_pos);
-            matvec_uint4_accum(down, &state.hid_pos, w_q15, &mut state.expert_out);
+            experts.apply(b, e_ids[k], e_w[k] as i64, state);
         }
 
         for i in 0..d {
@@ -1760,8 +1824,20 @@ pub fn forward_step_exact(
     speaker: SpeakerPhase,
     use_clifford_store: bool,
 ) -> (u32, i32, HopfFiberPointQ30) {
+    forward_step_exact_with(model, &V8RoutedExperts(model), state, token_id, speaker, use_clifford_store)
+}
+
+/// `forward_step_exact` with the routed experts taken from `experts` (used by UORL v10).
+pub fn forward_step_exact_with<E: RoutedExperts>(
+    model: &UorlV2Model,
+    experts: &E,
+    state: &mut UorlV2State,
+    token_id: u32,
+    speaker: SpeakerPhase,
+    use_clifford_store: bool,
+) -> (u32, i32, HopfFiberPointQ30) {
     let (last_hopf, recalled_next) =
-        forward_backbone_exact(model, state, token_id, speaker, use_clifford_store);
+        forward_backbone_with(model, experts, state, token_id, speaker, use_clifford_store);
     let vocab = model.header.vocab_size as usize;
     let (best_tok, best_logit) = argmax_vocab_rows_int4(
         &model.vocab_rows,
