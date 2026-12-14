@@ -109,7 +109,7 @@ At step 7000 the hits are in b3–b7 (205/119/64/3/1). Blocks b8–b11 have 0.
 - **Cancellation, b5–b11: fixed and held.** cos(x_norm, conv) is −0.017 to +0.040, against −0.23 to −0.39 in p2diag at step 2000. Mid-norm input RMS is above 256: the norm Jacobian 256/rms has a mean of 0.955–0.985. Rows below 256 are 11–15% in b6–b11.
 - **The carrier gradient still grows by about 1.2× per block, from b11 (0.054) to b4 (0.214).** The forward conv carrier gain 1+Σwc is above 1 in every block: mean 1.04–1.21, per-channel max 1.76–2.57. The penalty does not act on that gain. It only pushes rows whose mid-norm input is below 256.
 - **Amplification in b1–b4: outside the penalty's reach.** cos(x_norm, conv) is +0.30/+0.51/+0.63/+0.55, and sum²/x² is 1.26–1.52. The mid-norm input there is 290–315 (Jacobian 0.81–0.89), above 256, so the one-sided hinge is zero in exactly the blocks where the gradient peaks and the fuses fire.
-- **New: b2 memory-path backward saturation.** At step 7000, b2 has 398 dhmem ±4 hits and 3 d_v hits; the sum over all logged steps is 1,791. In stab7k the memory path had no such hits recorded at step 7000.
+- **b2 memory-path backward saturation: present in both runs, lower here.** At step 7000, b2 has 398 dhmem ±4 hits and 3 d_v hits; summed over all logged steps there are 1,791 dhmem hits. stab7k had 276 at step 7000 and 4,227 summed. This was not part of the pass bar.
 
 **Not run; for Studio and Casey to decide.** These are hypotheses only:
 1. A two-sided version of the same penalty, λ·(1 − r/256)² with no hinge. It would also pull the b1–b4 overshoot (r ≈ 300) back toward 256. It is the smallest change that reaches the blocks where the gradient now peaks.
