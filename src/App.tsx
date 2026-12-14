@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Keyboard,
   PanelLeft,
   PanelRight,
   Plus,
@@ -164,12 +165,10 @@ import {
   formatProjectRulesForContext,
 } from './engine/projectRulesAndWorkflows';
 import { Living4DManifoldBackdrop } from './components/Living4DManifoldBackdrop';
-import { CursorExplorer, ExplorerTab } from './components/CursorExplorer';
-import { CursorEditor } from './components/CursorEditor';
-import {
+import type { ExplorerTab } from './components/CursorExplorer';
+import type {
   AgentTerminalMirrorEvent,
   QueuedTerminalCommand,
-  WorkspaceTerminalDrawer,
 } from './components/WorkspaceTerminalDrawer';
 import {
   ChatMessage,
@@ -178,18 +177,117 @@ import {
   PendingToolApproval,
 } from './components/CursorChatPanel';
 import { HopfSidePanel } from './components/HopfSidePanel';
-import { TracesView } from './components/TracesView';
-import { OtelObservabilityView } from './components/OtelObservabilityView';
-import { ScoreboardView } from './components/ScoreboardView';
 import { mergeUniqueTraces } from './engine/traceMerging';
 import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRail';
 import { ArtifactDrawer } from './components/ArtifactDrawer';
 import { CommandPalette } from './components/CommandPalette';
-import { SettingsModal, SettingsTab } from './components/SettingsModal';
-import { GitHubConnectionState } from './components/GitHubSettingsPanel';
+import type { SettingsTab } from './components/SettingsModal';
+import type { GitHubConnectionState } from './components/GitHubSettingsPanel';
+import { StudioErrorBoundary } from './components/StudioErrorBoundary';
+import { StudioToastItem, StudioToastStack, StudioToastTone } from './components/StudioToastStack';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
+import {
+  buildCheckpointRecord,
+  LoadedCheckpointRecord,
+  parseNativeUorlBinaryToSession,
+} from './engine/loadNativeUorlFile';
+
+const CursorExplorer = lazy(() =>
+  import('./components/CursorExplorer').then((m) => ({ default: m.CursorExplorer }))
+);
+const CursorEditor = lazy(() =>
+  import('./components/CursorEditor').then((m) => ({ default: m.CursorEditor }))
+);
+const WorkspaceTerminalDrawer = lazy(() =>
+  import('./components/WorkspaceTerminalDrawer').then((m) => ({
+    default: m.WorkspaceTerminalDrawer,
+  }))
+);
+const TracesView = lazy(() =>
+  import('./components/TracesView').then((m) => ({ default: m.TracesView }))
+);
+const OtelObservabilityView = lazy(() =>
+  import('./components/OtelObservabilityView').then((m) => ({
+    default: m.OtelObservabilityView,
+  }))
+);
+const ScoreboardView = lazy(() =>
+  import('./components/ScoreboardView').then((m) => ({ default: m.ScoreboardView }))
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+
+function GlassPaneLoader({ label = 'Loading view…' }: { label?: string }) {
+  return (
+    <div className="flex h-full min-h-[160px] w-full items-center justify-center bg-[#090B0F]/65 backdrop-blur-xl">
+      <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#0B0E15]/82 px-3.5 py-2 text-xs text-[#9AA4B8] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+        <span className="h-2 w-2 animate-pulse rounded-full bg-[#38BDF8]" />
+        <span>{label}</span>
+      </div>
+    </div>
+  );
+}
+
+function PaneResizeHandle({
+  ariaLabel,
+  onMouseDown,
+  onDoubleClick,
+  className = '',
+}: {
+  ariaLabel: string;
+  onMouseDown: (e: React.MouseEvent<HTMLDivElement>) => void;
+  onDoubleClick: () => void;
+  className?: string;
+}) {
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label={ariaLabel}
+      title="Drag to resize · Double-click to reset"
+      onMouseDown={onMouseDown}
+      onDoubleClick={onDoubleClick}
+      className={`group relative z-20 w-1 shrink-0 cursor-col-resize select-none bg-transparent transition-colors hover:bg-[#38BDF8]/35 active:bg-[#38BDF8]/55 ${className}`}
+    >
+      <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/[0.06] transition-colors group-hover:bg-[#38BDF8]/70" />
+    </div>
+  );
+}
 
 type CenterView = 'agent' | 'files' | 'traces' | 'telemetry' | 'scoreboard';
 type MobilePane = 'main' | 'telemetry';
+
+interface StudioPaneWidths {
+  leftRail: number;
+  explorer: number;
+  rightPanel: number;
+}
+
+const DEFAULT_PANE_WIDTHS: StudioPaneWidths = {
+  leftRail: 224,
+  explorer: 256,
+  rightPanel: 344,
+};
+
+const STORAGE_PANE_WIDTHS_KEY = 'uor_r4_studio_pane_widths_v1';
+
+function loadStudioPaneWidths(): StudioPaneWidths {
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PANE_WIDTHS_KEY);
+    if (!raw) return DEFAULT_PANE_WIDTHS;
+    const parsed = JSON.parse(raw) as Partial<StudioPaneWidths>;
+    const clamp = (val: unknown, fallback: number, min: number, max: number) =>
+      typeof val === 'number' && Number.isFinite(val) ? Math.min(max, Math.max(min, Math.round(val))) : fallback;
+    return {
+      leftRail: clamp(parsed.leftRail, DEFAULT_PANE_WIDTHS.leftRail, 180, 340),
+      explorer: clamp(parsed.explorer, DEFAULT_PANE_WIDTHS.explorer, 190, 400),
+      rightPanel: clamp(parsed.rightPanel, DEFAULT_PANE_WIDTHS.rightPanel, 280, 520),
+    };
+  } catch {
+    return DEFAULT_PANE_WIDTHS;
+  }
+}
 
 interface StoredAgentSession {
   readonly id: string;
@@ -406,12 +504,98 @@ export default function App() {
   const [discoveringEndpointId, setDiscoveringEndpointId] = useState<string | null>(null);
   const [fileSnapshots, setFileSnapshots] = useState<Record<string, string[]>>({});
   const [showTerminal, setShowTerminal] = useState<boolean>(false);
+  const [terminalMounted, setTerminalMounted] = useState<boolean>(false);
   const [agentExecMirror, setAgentExecMirror] = useState<AgentTerminalMirrorEvent | null>(null);
+  const [showShortcutsModal, setShowShortcutsModal] = useState<boolean>(false);
+  const [toasts, setToasts] = useState<StudioToastItem[]>([]);
+  const [paneWidths, setPaneWidths] = useState<StudioPaneWidths>(() => loadStudioPaneWidths());
+  const [loadedCheckpoints, setLoadedCheckpoints] = useState<LoadedCheckpointRecord[]>([]);
+
+  const pushToast = useCallback(
+    (message: string, tone: StudioToastTone = 'info', detail?: string) => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      setToasts((prev) => [...prev.slice(-3), { id, message, tone, detail }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+      }, 3800);
+    },
+    []
+  );
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const persistPaneWidths = useCallback((next: StudioPaneWidths) => {
+    try {
+      window.localStorage.setItem(STORAGE_PANE_WIDTHS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  const startPaneResize = useCallback(
+    (
+      pane: keyof StudioPaneWidths,
+      direction: 1 | -1,
+      minWidth: number,
+      maxWidth: number
+    ) =>
+      (e: React.MouseEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        const startX = e.clientX;
+        const initialWidth = paneWidths[pane];
+        const prevUserSelect = document.body.style.userSelect;
+        const prevCursor = document.body.style.cursor;
+        document.body.style.userSelect = 'none';
+        document.body.style.cursor = 'col-resize';
+
+        let latestWidth = initialWidth;
+        const onMove = (moveEvent: MouseEvent) => {
+          const delta = (moveEvent.clientX - startX) * direction;
+          latestWidth = Math.min(maxWidth, Math.max(minWidth, Math.round(initialWidth + delta)));
+          setPaneWidths((prev) => ({ ...prev, [pane]: latestWidth }));
+        };
+        const onUp = () => {
+          document.body.style.userSelect = prevUserSelect;
+          document.body.style.cursor = prevCursor;
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          setPaneWidths((prev) => {
+            const next = { ...prev, [pane]: latestWidth };
+            persistPaneWidths(next);
+            return next;
+          });
+        };
+
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      },
+    [paneWidths, persistPaneWidths]
+  );
+
+  const resetPaneWidth = useCallback(
+    (pane: keyof StudioPaneWidths) => {
+      setPaneWidths((prev) => {
+        const next = { ...prev, [pane]: DEFAULT_PANE_WIDTHS[pane] };
+        persistPaneWidths(next);
+        return next;
+      });
+    },
+    [persistPaneWidths]
+  );
+
+  useEffect(() => {
+    if (showTerminal && !terminalMounted) {
+      setTerminalMounted(true);
+    }
+  }, [showTerminal, terminalMounted]);
 
   // Local PC Folder (File System Access API + iframe-safe webkitdirectory fallback) & GitHub OAuth state
   const localFolderHandleRef = useRef<FileSystemDirectoryHandle | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const fileUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const checkpointInputRef = useRef<HTMLInputElement | null>(null);
   const uploadAutoAttachRef = useRef<boolean>(true);
   const [localFolderName, setLocalFolderName] = useState<string | null>(null);
   const [localFolderMode, setLocalFolderMode] = useState<LocalFolderSyncMode | null>(null);
@@ -989,7 +1173,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [activeFilePath, attachedPaths, convertedStatus.loaded, files, isGenerating]);
 
-  // Global Cmd+K (Command Palette), Cmd+P (Quick File Open), Cmd+Shift+F (Workspace Search), Cmd+, (Settings), Ctrl+` (Mini-Linux Terminal)
+  // Global Cmd+K (Command Palette), Cmd+P (Quick File Open), Cmd+Shift+F (Workspace Search), Cmd+, (Settings), Cmd+/ (Shortcuts), Ctrl+` (Mini-Linux Terminal)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '`' || e.code === 'Backquote')) {
@@ -1000,7 +1184,22 @@ export default function App() {
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
-      if (!mod) return;
+      if (!mod) {
+        if (e.key === '?' && !e.altKey) {
+          const target = e.target as HTMLElement | null;
+          const isEditing =
+            target &&
+            (target.tagName === 'INPUT' ||
+              target.tagName === 'TEXTAREA' ||
+              target.tagName === 'SELECT' ||
+              target.isContentEditable);
+          if (!isEditing) {
+            e.preventDefault();
+            setShowShortcutsModal((v) => !v);
+          }
+        }
+        return;
+      }
       const key = e.key.toLowerCase();
       if (key === 'k') {
         e.preventDefault();
@@ -1019,6 +1218,9 @@ export default function App() {
       } else if (e.key === ',') {
         e.preventDefault();
         setSettingsOpen((v) => !v);
+      } else if (e.key === '/' || e.key === '?') {
+        e.preventDefault();
+        setShowShortcutsModal((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -1129,14 +1331,52 @@ export default function App() {
         modelName: session.filename,
         version: session.version,
       });
+      const record = buildCheckpointRecord(session);
+      setLoadedCheckpoints((prev) => {
+        const filtered = prev.filter(
+          (item) =>
+            !(
+              item.filename === record.filename &&
+              item.fileBytes === record.fileBytes &&
+              item.version === record.version
+            )
+        );
+        return [record, ...filtered].slice(0, 12);
+      });
+      pushToast(`Loaded ${session.filename}`, 'success', session.archSummary);
       if (openInChat) {
         setSettingsOpen(false);
         setCenterView('agent');
         setMobilePane('main');
       }
     },
-    []
+    [pushToast]
   );
+
+  const handleLoadCheckpointFile = useCallback(
+    async (file: File, openInChat = true) => {
+      try {
+        const buf = await file.arrayBuffer();
+        const session = parseNativeUorlBinaryToSession(buf, file.name);
+        handleNativeUorlLoaded(session, openInChat);
+      } catch (err) {
+        pushToast(
+          `Failed to load ${file.name}`,
+          'error',
+          err instanceof Error ? err.message : 'Invalid .uor-lut checkpoint binary.'
+        );
+      }
+    },
+    [handleNativeUorlLoaded, pushToast]
+  );
+
+  const handleTriggerLoadCheckpoint = useCallback(() => {
+    const input = checkpointInputRef.current;
+    if (input) {
+      input.value = '';
+      input.click();
+    }
+  }, []);
 
   const syncFileToLinuxWorkspace = useCallback((path: string, content: string) => {
     try {
@@ -1305,8 +1545,24 @@ export default function App() {
   const handleIngestUploadedFiles = useCallback(
     async (fileList: FileList | readonly File[], autoAttachToChat: boolean) => {
       try {
+        const allFiles = Array.from(fileList);
+        const checkpointFiles: File[] = [];
+        const workspaceFiles: File[] = [];
+        for (const f of allFiles) {
+          const lower = f.name.toLowerCase();
+          if (lower.endsWith('.uor-lut') || lower.endsWith('.uor-r4')) {
+            checkpointFiles.push(f);
+          } else {
+            workspaceFiles.push(f);
+          }
+        }
+        for (const ckpt of checkpointFiles) {
+          await handleLoadCheckpointFile(ckpt, autoAttachToChat);
+        }
+        if (workspaceFiles.length === 0) return;
+
         const existingPaths = filesRef.current.map((f) => f.path);
-        const result = await ingestUploadedFiles(fileList, existingPaths);
+        const result = await ingestUploadedFiles(workspaceFiles, existingPaths);
         if (result.files.length > 0) {
           const added: WorkspaceFile[] = result.files.map((f) => ({
             path: f.path,
@@ -1344,21 +1600,22 @@ export default function App() {
 
           const warnSuffix =
             result.warnings.length > 0 ? ` (${result.warnings[0]})` : '';
-          setLocalImportNotice(
-            `Ingested ${added.length} ${added.length === 1 ? 'file' : 'files'}${
-              autoAttachToChat ? ' and attached to chat' : ' into workspace'
-            }${warnSuffix}`
-          );
+          const msg = `Ingested ${added.length} ${added.length === 1 ? 'file' : 'files'}${
+            autoAttachToChat ? ' and attached to chat' : ' into workspace'
+          }${warnSuffix}`;
+          setLocalImportNotice(msg);
+          pushToast(msg, 'success');
         } else if (result.warnings.length > 0) {
           setLocalImportNotice(result.warnings[0]);
+          pushToast(result.warnings[0], 'warning');
         }
       } catch (err) {
-        setLocalImportNotice(
-          err instanceof Error ? err.message : 'Failed to ingest uploaded files.'
-        );
+        const msg = err instanceof Error ? err.message : 'Failed to ingest uploaded files.';
+        setLocalImportNotice(msg);
+        pushToast(msg, 'error');
       }
     },
-    []
+    [handleLoadCheckpointFile, pushToast]
   );
 
   const handleTriggerUploadFiles = useCallback((autoAttachToChat: boolean) => {
@@ -4740,7 +4997,11 @@ export default function App() {
   );
 
   const shouldPause4DCanvases =
-    settingsOpen || showCommandPalette || Boolean(activeArtifactId) || (gpuInferencePriority && isGenerating);
+    settingsOpen ||
+    showCommandPalette ||
+    showShortcutsModal ||
+    Boolean(activeArtifactId) ||
+    (gpuInferencePriority && isGenerating);
   const workspacePaths = useMemo(() => files.map((f) => f.path), [files]);
 
   const [queuedTerminalCommand, setQueuedTerminalCommand] = useState<QueuedTerminalCommand | null>(
@@ -4782,6 +5043,7 @@ export default function App() {
       onOpenModels={() => {
         openSettings('models');
       }}
+      onQuickLoadCheckpoint={handleTriggerLoadCheckpoint}
       convertedStatus={convertedStatus}
       convertProgress={convertProgress}
       isConvertingModel={isConvertingModel}
@@ -4841,8 +5103,8 @@ export default function App() {
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090B0F] text-[#E6E8EC]">
-      {/* Minimal Antigravity Top Bar */}
-      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[#151923] bg-[#090B0F]/95 px-3 sm:px-5 backdrop-blur-md">
+      {/* Ultra-Clean Obsidian Glass Top Bar */}
+      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#090B0F]/82 px-3 shadow-[inset_0_-1px_0_rgba(255,255,255,0.02)] backdrop-blur-2xl sm:px-5">
         <a
           href="#agent"
           onClick={(e) => {
@@ -4850,19 +5112,17 @@ export default function App() {
             setCenterView('agent');
             setMobilePane('main');
           }}
-          className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold tracking-tight text-white sm:text-[13px]"
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold tracking-tight text-white/95 transition-opacity hover:text-white sm:text-[13px]"
         >
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              activeNativeUorl ? 'bg-[#34D399]' : 'bg-[#38BDF8]'
-            }`}
-          />
           <span>UOR-R4</span>
+          {activeNativeUorl && (
+            <span className="font-mono text-[10px] font-normal text-[#34D399]/90">v9</span>
+          )}
         </a>
 
         <nav
           aria-label="Workspace views"
-          className="flex min-w-0 items-center gap-1 overflow-x-auto text-xs font-medium"
+          className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-white/[0.03] p-0.5 text-xs font-medium ring-1 ring-inset ring-white/[0.05]"
         >
           {navItems.map((item) => {
             const active = centerView === item.id && mobilePane === 'main';
@@ -4874,10 +5134,10 @@ export default function App() {
                   setCenterView(item.id);
                   setMobilePane('main');
                 }}
-                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 transition-all duration-150 ${
                   active
-                    ? 'bg-[#151A25] text-white'
-                    : 'text-[#788194] hover:bg-[#10141D] hover:text-[#D5DCEB]'
+                    ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                    : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#E2E8F5]'
                 }`}
               >
                 {item.label}
@@ -4900,13 +5160,28 @@ export default function App() {
               setMobilePane('main');
               setShowTerminal((v) => !v);
             }}
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
               showTerminal
-                ? 'bg-[#11241B] text-[#6EE7B7]'
-                : 'text-[#788194] hover:bg-[#141822] hover:text-white'
+                ? 'bg-[#34D399]/15 text-[#6EE7B7] ring-1 ring-inset ring-[#34D399]/25'
+                : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
             }`}
           >
             <Terminal className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="header-shortcuts-btn"
+            aria-label="Keyboard Shortcuts"
+            title="Keyboard Shortcuts (⌘/)"
+            onClick={() => setShowShortcutsModal((v) => !v)}
+            className={`hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 sm:flex ${
+              showShortcutsModal
+                ? 'bg-white/[0.1] text-white'
+                : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+            }`}
+          >
+            <Keyboard className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -4915,7 +5190,7 @@ export default function App() {
             aria-label="Open Settings"
             title="Settings (⌘,)"
             onClick={() => openSettings('general')}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#788194] transition-colors hover:bg-[#141822] hover:text-white"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#828B9E] transition-all hover:bg-white/[0.07] hover:text-white active:scale-95"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
@@ -4923,10 +5198,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
-            className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors lg:hidden ${
+            className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-all active:scale-95 lg:hidden ${
               mobilePane === 'telemetry'
                 ? 'bg-[#38BDF8] text-[#090B0F]'
-                : 'text-[#9AA4B8] hover:bg-[#141822] hover:text-white'
+                : 'text-[#9AA4B8] hover:bg-white/[0.07] hover:text-white'
             }`}
           >
             {mobilePane === 'telemetry' ? 'Back' : 'Hopf'}
@@ -4936,9 +5211,9 @@ export default function App() {
             type="button"
             onClick={handleNewSession}
             title="New Session"
-            className="ml-0.5 flex shrink-0 items-center gap-1 rounded-md border border-[#1E2432] bg-[#11151E] px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap text-[#D8DFEC] transition-colors hover:border-[#2E384D] hover:bg-[#161B27] hover:text-white"
+            className="ml-0.5 flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.05] px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap text-[#E4EBF8] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white active:scale-[0.97]"
           >
-            <Plus className="h-3.5 w-3.5 text-[#788194]" />
+            <Plus className="h-3.5 w-3.5 text-[#9AA4B8]" />
             <span className="hidden sm:inline">New</span>
           </button>
         </div>
@@ -4965,53 +5240,75 @@ export default function App() {
       <main className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
         {/* Left Antigravity Conversations + Artifacts Rail (on Agent view) */}
         {centerView === 'agent' && showAgentRail && (
-          <div className="hidden xl:flex">
-            <AntigravityRail
-              sessions={sessionSummaries}
-              activeSessionId={activeSessionId}
-              onSelectSession={handleSelectSession}
-              onCreateSession={handleNewSession}
-              onDeleteSession={handleDeleteSession}
-              artifacts={artifacts}
-              activeArtifactId={activeArtifactId}
-              onOpenArtifact={(art) => setActiveArtifactId(art.id)}
-              onOpenCommandPalette={() => setShowCommandPalette(true)}
-              onOpenSettings={() => openSettings('general')}
+          <>
+            <div className="hidden xl:flex">
+              <AntigravityRail
+                sessions={sessionSummaries}
+                activeSessionId={activeSessionId}
+                onSelectSession={handleSelectSession}
+                onCreateSession={handleNewSession}
+                onDeleteSession={handleDeleteSession}
+                artifacts={artifacts}
+                activeArtifactId={activeArtifactId}
+                onOpenArtifact={(art) => setActiveArtifactId(art.id)}
+                onOpenCommandPalette={() => setShowCommandPalette(true)}
+                onOpenSettings={() => openSettings('general')}
+                widthPx={paneWidths.leftRail}
+              />
+            </div>
+            <PaneResizeHandle
+              ariaLabel="Resize workspace rail"
+              onMouseDown={startPaneResize('leftRail', 1, 180, 340)}
+              onDoubleClick={() => resetPaneWidth('leftRail')}
+              className="hidden xl:block"
             />
-          </div>
+          </>
         )}
 
         {/* Left File Explorer (only in Files view) */}
         {centerView === 'files' && showExplorer && (
-          <div className="hidden lg:flex">
-            <CursorExplorer
-              files={files}
-              activeFilePath={activeFilePath}
-              attachedPaths={attachedPaths}
-              cliffordFacts={cliffordFacts}
-              onSelectFile={handleSelectFile}
-              onSelectFileAtLine={handleSelectFileAtLine}
-              onToggleAttachFile={handleToggleAttachFile}
-              onCreateFile={handleCreateFile}
-              explorerTab={explorerTab}
-              onChangeExplorerTab={setExplorerTab}
-              modifiedPaths={modifiedPaths}
-              onRevertFile={handleUndoFileEdit}
-              localFolderName={localFolderName}
-              localFolderMode={localFolderMode}
-              localImportNotice={localImportNotice}
-              onClearLocalImportNotice={() => setLocalImportNotice(null)}
-              onOpenLocalFolder={handleOpenLocalFolder}
-              onUploadLocalFiles={() => handleTriggerUploadFiles(false)}
-              onDownloadActiveFile={handleDownloadActiveFile}
-              onRefreshLocalFolder={() => void handleRefreshLocalFolder()}
-              onDetachLocalFolder={handleDetachLocalFolder}
-              githubRepoLabel={githubConnection.activeRepo?.repo ?? null}
-              githubBranch={githubConnection.activeRepo?.branch ?? null}
-              githubConnected={githubConnection.connected}
-              onOpenGitHubSettings={() => openSettings('github')}
+          <>
+            <div className="hidden lg:flex">
+              <StudioErrorBoundary paneName="File Explorer" compact>
+                <Suspense fallback={<GlassPaneLoader label="Loading explorer…" />}>
+                  <CursorExplorer
+                    files={files}
+                    activeFilePath={activeFilePath}
+                    attachedPaths={attachedPaths}
+                    cliffordFacts={cliffordFacts}
+                    onSelectFile={handleSelectFile}
+                    onSelectFileAtLine={handleSelectFileAtLine}
+                    onToggleAttachFile={handleToggleAttachFile}
+                    onCreateFile={handleCreateFile}
+                    explorerTab={explorerTab}
+                    onChangeExplorerTab={setExplorerTab}
+                    modifiedPaths={modifiedPaths}
+                    onRevertFile={handleUndoFileEdit}
+                    localFolderName={localFolderName}
+                    localFolderMode={localFolderMode}
+                    localImportNotice={localImportNotice}
+                    onClearLocalImportNotice={() => setLocalImportNotice(null)}
+                    onOpenLocalFolder={handleOpenLocalFolder}
+                    onUploadLocalFiles={() => handleTriggerUploadFiles(false)}
+                    onDownloadActiveFile={handleDownloadActiveFile}
+                    onRefreshLocalFolder={() => void handleRefreshLocalFolder()}
+                    onDetachLocalFolder={handleDetachLocalFolder}
+                    githubRepoLabel={githubConnection.activeRepo?.repo ?? null}
+                    githubBranch={githubConnection.activeRepo?.branch ?? null}
+                    githubConnected={githubConnection.connected}
+                    onOpenGitHubSettings={() => openSettings('github')}
+                    widthPx={paneWidths.explorer}
+                  />
+                </Suspense>
+              </StudioErrorBoundary>
+            </div>
+            <PaneResizeHandle
+              ariaLabel="Resize file explorer"
+              onMouseDown={startPaneResize('explorer', 1, 190, 400)}
+              onDoubleClick={() => resetPaneWidth('explorer')}
+              className="hidden lg:block"
             />
-          </div>
+          </>
         )}
 
         {/* Primary Center Stage */}
@@ -5027,18 +5324,20 @@ export default function App() {
               className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]"
             >
               <div className="pointer-events-none absolute inset-0 z-0">
-                <Living4DManifoldBackdrop
-                  manifold={manifold}
-                  intensity="live"
-                  pulseCounter={pulseCounter}
-                  liveTokens={liveBackdropTokens}
-                  isStreaming={isGenerating}
-                  streamPhase={activeStreamPhase}
-                  heroStage
-                  embedded
-                  activeModelLabel={activeModelLabel}
-                  paused={shouldPause4DCanvases}
-                />
+                <StudioErrorBoundary paneName="4D Hopf Canvas" compact>
+                  <Living4DManifoldBackdrop
+                    manifold={manifold}
+                    intensity="live"
+                    pulseCounter={pulseCounter}
+                    liveTokens={liveBackdropTokens}
+                    isStreaming={isGenerating}
+                    streamPhase={activeStreamPhase}
+                    heroStage
+                    embedded
+                    activeModelLabel={activeModelLabel}
+                    paused={shouldPause4DCanvases}
+                  />
+                </StudioErrorBoundary>
               </div>
 
               {/* Whisper-Quiet Floating Corner Rail Toggles */}
@@ -5047,7 +5346,7 @@ export default function App() {
                 onClick={() => setShowAgentRail((v) => !v)}
                 aria-label="Toggle workspace rail"
                 title={showAgentRail ? 'Hide left rail' : 'Show left rail'}
-                className="absolute top-3 left-3 z-20 hidden h-7 w-7 items-center justify-center rounded-md text-[#626B7E] transition-colors hover:bg-[#141822]/80 hover:text-white xl:flex"
+                className="absolute top-3 left-3 z-20 hidden h-7 w-7 items-center justify-center rounded-lg text-[#758096] backdrop-blur-md transition-all hover:bg-white/[0.08] hover:text-white active:scale-95 xl:flex"
               >
                 <PanelLeft className="h-3.5 w-3.5" />
               </button>
@@ -5056,8 +5355,8 @@ export default function App() {
                 onClick={() => setShowRightPanel((v) => !v)}
                 aria-label="Toggle right 4D Hopf panel"
                 title={showRightPanel ? 'Hide 4D Hopf panel' : 'Show 4D Hopf panel'}
-                className={`absolute top-3 right-3 z-20 hidden h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[#141822]/80 hover:text-white lg:flex ${
-                  showRightPanel ? 'text-[#626B7E]' : 'text-[#38BDF8]'
+                className={`absolute top-3 right-3 z-20 hidden h-7 w-7 items-center justify-center rounded-lg backdrop-blur-md transition-all hover:bg-white/[0.08] hover:text-white active:scale-95 lg:flex ${
+                  showRightPanel ? 'text-[#758096]' : 'text-[#38BDF8]'
                 }`}
               >
                 <PanelRight className="h-3.5 w-3.5" />
@@ -5069,8 +5368,8 @@ export default function App() {
 
           {/* Clean Antigravity Files & Code Editor */}
           {centerView === 'files' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0B0C10]">
-              <div className="flex h-8 shrink-0 items-center justify-between border-b border-[#1C1F28] bg-[#0F1117] px-3">
+            <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
+              <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 px-3 backdrop-blur-xl">
                 <button
                   type="button"
                   onClick={() => setShowExplorer((v) => !v)}
@@ -5093,148 +5392,195 @@ export default function App() {
                   <PanelRight className="h-3.5 w-3.5" />
                 </button>
               </div>
-              <CursorEditor
-                openFiles={openFiles}
-                activeFile={activeFile}
-                previousContent={activeFile ? fileSnapshots[activeFile.path]?.at(-1) : undefined}
-                onSelectTab={handleSelectFile}
-                onCloseTab={handleCloseTab}
-                onChangeContent={handleChangeFileContent}
-                onUndoFileEdit={handleUndoFileEdit}
-                onAcceptHunk={handleAcceptHunk}
-                onRejectHunk={handleRejectHunk}
-                onAcceptAllDiff={handleAcceptAllDiff}
-                jumpToLine={jumpToLine}
-                openDiffSignal={openDiffSignal}
-                onOpenQuickFile={() => {
-                  setPaletteMode('files');
-                  setShowCommandPalette(true);
-                }}
-                showTerminal={showTerminal}
-                onToggleTerminal={() => setShowTerminal((v) => !v)}
-              />
+              <StudioErrorBoundary paneName="Code Editor">
+                <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
+                  <CursorEditor
+                    openFiles={openFiles}
+                    activeFile={activeFile}
+                    previousContent={activeFile ? fileSnapshots[activeFile.path]?.at(-1) : undefined}
+                    onSelectTab={handleSelectFile}
+                    onCloseTab={handleCloseTab}
+                    onChangeContent={handleChangeFileContent}
+                    onUndoFileEdit={handleUndoFileEdit}
+                    onAcceptHunk={handleAcceptHunk}
+                    onRejectHunk={handleRejectHunk}
+                    onAcceptAllDiff={handleAcceptAllDiff}
+                    jumpToLine={jumpToLine}
+                    openDiffSignal={openDiffSignal}
+                    onOpenQuickFile={() => {
+                      setPaletteMode('files');
+                      setShowCommandPalette(true);
+                    }}
+                    showTerminal={showTerminal}
+                    onToggleTerminal={() => setShowTerminal((v) => !v)}
+                    onNotifySave={(path) =>
+                      pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
+                    }
+                  />
+                </Suspense>
+              </StudioErrorBoundary>
             </div>
           )}
 
           {centerView === 'traces' && (
             <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
-              <TracesView
-                traces={traces}
-                manifold={manifold}
-                preserve4DFiber={preserve4DFiber}
-                onToggle4DFiber={() => handleToggle4DFiber()}
-                initialTraceId={focusedTraceId}
-                initialTokenIndex={focusedTokenIndex}
-                workspacePaths={workspacePaths}
-                onJumpToCode={(path, line) => handleSelectFileAtLine(path, line)}
-                onOpenTelemetry={() => {
-                  setCenterView('telemetry');
-                  setMobilePane('main');
-                }}
-                paused={shouldPause4DCanvases}
-              />
+              <StudioErrorBoundary paneName="4D Hopf Traces">
+                <Suspense fallback={<GlassPaneLoader label="Loading traces…" />}>
+                  <TracesView
+                    traces={traces}
+                    manifold={manifold}
+                    preserve4DFiber={preserve4DFiber}
+                    onToggle4DFiber={() => handleToggle4DFiber()}
+                    initialTraceId={focusedTraceId}
+                    initialTokenIndex={focusedTokenIndex}
+                    workspacePaths={workspacePaths}
+                    onJumpToCode={(path, line) => handleSelectFileAtLine(path, line)}
+                    onOpenTelemetry={() => {
+                      setCenterView('telemetry');
+                      setMobilePane('main');
+                    }}
+                    paused={shouldPause4DCanvases}
+                  />
+                </Suspense>
+              </StudioErrorBoundary>
             </div>
           )}
 
           {centerView === 'telemetry' && (
             <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
-              <OtelObservabilityView
-                traces={traces}
-                activeNativeUorl={activeNativeUorl}
-                activeModelLabel={activeModelLabel}
-                manifold={manifold}
-                preserve4DFiber={preserve4DFiber}
-                gpuInferencePriority={gpuInferencePriority}
-                onToggleGpuInferencePriority={toggleGpuInferencePriority}
-                onInspectTrace={(traceId) => {
-                  setFocusedTraceId(traceId);
-                  setFocusedTokenIndex(null);
-                  setCenterView('traces');
-                  setMobilePane('main');
-                }}
-                onOpenTraces={() => {
-                  setCenterView('traces');
-                  setMobilePane('main');
-                }}
-                onOpenScoreboard={() => {
-                  setCenterView('scoreboard');
-                  setMobilePane('main');
-                }}
-                onTriggerLoadUorLut={() => openSettings('models')}
-              />
+              <StudioErrorBoundary paneName="Telemetry">
+                <Suspense fallback={<GlassPaneLoader label="Loading telemetry…" />}>
+                  <OtelObservabilityView
+                    traces={traces}
+                    activeNativeUorl={activeNativeUorl}
+                    activeModelLabel={activeModelLabel}
+                    manifold={manifold}
+                    preserve4DFiber={preserve4DFiber}
+                    gpuInferencePriority={gpuInferencePriority}
+                    onToggleGpuInferencePriority={toggleGpuInferencePriority}
+                    onInspectTrace={(traceId) => {
+                      setFocusedTraceId(traceId);
+                      setFocusedTokenIndex(null);
+                      setCenterView('traces');
+                      setMobilePane('main');
+                    }}
+                    onOpenTraces={() => {
+                      setCenterView('traces');
+                      setMobilePane('main');
+                    }}
+                    onOpenScoreboard={() => {
+                      setCenterView('scoreboard');
+                      setMobilePane('main');
+                    }}
+                    onTriggerLoadUorLut={handleTriggerLoadCheckpoint}
+                  />
+                </Suspense>
+              </StudioErrorBoundary>
             </div>
           )}
 
           {centerView === 'scoreboard' && (
             <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
-              <ScoreboardView />
+              <StudioErrorBoundary paneName="Scoreboard">
+                <Suspense fallback={<GlassPaneLoader label="Loading scoreboard…" />}>
+                  <ScoreboardView
+                    loadedCheckpoints={loadedCheckpoints}
+                    activeCheckpointId={activeNativeUorl?.id ?? null}
+                    onActivateCheckpoint={(record) => handleNativeUorlLoaded(record.session, true)}
+                    onTriggerLoadCheckpoint={handleTriggerLoadCheckpoint}
+                  />
+                </Suspense>
+              </StudioErrorBoundary>
             </div>
           )}
 
-          {/* Persistent Global Mini-Linux Terminal Drawer (shared across Agent & Files views) */}
-          {centerView !== 'traces' && centerView !== 'telemetry' && centerView !== 'scoreboard' && (
-            <WorkspaceTerminalDrawer
-              open={showTerminal}
-              onClose={() => setShowTerminal(false)}
-              onWorkspaceMayHaveChanged={refreshWorkspaceFiles}
-              queuedCommand={queuedTerminalCommand}
-              onConsumeQueuedCommand={() => setQueuedTerminalCommand(null)}
-              agentExecMirror={agentExecMirror}
-            />
-          )}
+          {/* Persistent Global Mini-Linux Terminal Drawer (lazy-mounted on first open; shared across Agent & Files views) */}
+          {(terminalMounted || showTerminal) &&
+            centerView !== 'traces' &&
+            centerView !== 'telemetry' &&
+            centerView !== 'scoreboard' && (
+              <StudioErrorBoundary paneName="Linux Terminal" compact>
+                <Suspense fallback={null}>
+                  <WorkspaceTerminalDrawer
+                    open={showTerminal}
+                    onClose={() => setShowTerminal(false)}
+                    onWorkspaceMayHaveChanged={refreshWorkspaceFiles}
+                    queuedCommand={queuedTerminalCommand}
+                    onConsumeQueuedCommand={() => setQueuedTerminalCommand(null)}
+                    agentExecMirror={agentExecMirror}
+                  />
+                </Suspense>
+              </StudioErrorBoundary>
+            )}
         </div>
 
         {/* Collapsible Right-Hand Side Telemetry Window (Interactive 4D Hopf + 256-Cell CSR Matrix; hidden inside full Traces/Telemetry/Scoreboard views) */}
         {centerView !== 'traces' && centerView !== 'telemetry' && centerView !== 'scoreboard' && (
-          <div
-            className={`min-h-0 overflow-hidden ${
-              mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
-            } ${showRightPanel ? 'lg:flex lg:w-auto' : 'lg:hidden'}`}
-          >
-            <HopfSidePanel
-              manifold={manifold}
-              pulseCounter={pulseCounter}
-              liveTokens={liveBackdropTokens}
-              turnTokens={
-                isGenerating && liveBackdropTokens.length > 0
-                  ? undefined
-                  : traces.find((t) => t.tokens && t.tokens.length > 0)?.tokens
-              }
-              selectedTokenIndex={focusedTokenIndex}
-              onSelectToken={(tok: TokenAuditRecord) => setFocusedTokenIndex(tok.index)}
-              onInspectTokenInTraces={(tok: TokenAuditRecord) => {
-                const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
-                if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
-                setFocusedTokenIndex(tok.index);
-                setCenterView('traces');
-                setMobilePane('main');
-              }}
-              isStreaming={isGenerating}
-              streamPhase={activeStreamPhase}
-              preserve4DFiber={preserve4DFiber}
-              onToggle4DFiber={() => handleToggle4DFiber()}
-              onResetManifold={handleResetManifold}
-              activeModelLabel={activeModelLabel}
-              showExpandHopf
-              onExpandHopf={() => {
-                const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
-                if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
-                setCenterView('traces');
-                setMobilePane('main');
-              }}
-              onOpenTelemetry={() => {
-                setCenterView('telemetry');
-                setMobilePane('main');
-              }}
-              paused={shouldPause4DCanvases}
-              chatContent={centerView !== 'agent' ? renderChatPanel('sidebar') : undefined}
-            />
-          </div>
+          <>
+            {showRightPanel && (
+              <PaneResizeHandle
+                ariaLabel="Resize 4D Hopf panel"
+                onMouseDown={startPaneResize('rightPanel', -1, 280, 520)}
+                onDoubleClick={() => resetPaneWidth('rightPanel')}
+                className="hidden lg:block"
+              />
+            )}
+            <div
+              className={`min-h-0 overflow-hidden ${
+                mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
+              } ${showRightPanel ? 'lg:flex lg:w-auto' : 'lg:hidden'}`}
+            >
+              <StudioErrorBoundary paneName="4D Hopf Telemetry" compact>
+                <HopfSidePanel
+                  manifold={manifold}
+                  pulseCounter={pulseCounter}
+                  liveTokens={liveBackdropTokens}
+                  turnTokens={
+                    isGenerating && liveBackdropTokens.length > 0
+                      ? undefined
+                      : traces.find((t) => t.tokens && t.tokens.length > 0)?.tokens
+                  }
+                  selectedTokenIndex={focusedTokenIndex}
+                  onSelectToken={(tok: TokenAuditRecord) => setFocusedTokenIndex(tok.index)}
+                  onInspectTokenInTraces={(tok: TokenAuditRecord) => {
+                    const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
+                    if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
+                    setFocusedTokenIndex(tok.index);
+                    setCenterView('traces');
+                    setMobilePane('main');
+                  }}
+                  isStreaming={isGenerating}
+                  streamPhase={activeStreamPhase}
+                  preserve4DFiber={preserve4DFiber}
+                  onToggle4DFiber={() => handleToggle4DFiber()}
+                  onResetManifold={handleResetManifold}
+                  activeModelLabel={activeModelLabel}
+                  showExpandHopf
+                  onExpandHopf={() => {
+                    const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
+                    if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
+                    setCenterView('traces');
+                    setMobilePane('main');
+                  }}
+                  onOpenTelemetry={() => {
+                    setCenterView('telemetry');
+                    setMobilePane('main');
+                  }}
+                  paused={shouldPause4DCanvases}
+                  chatContent={centerView !== 'agent' ? renderChatPanel('sidebar') : undefined}
+                  widthPx={paneWidths.rightPanel}
+                />
+              </StudioErrorBoundary>
+            </div>
+          </>
         )}
       </main>
 
-      {/* Antigravity Global Settings Modal (General · Tools · Models · API Harness) */}
-      <SettingsModal
+      {/* Antigravity Global Settings Modal (Lazy-loaded on demand) */}
+      {settingsOpen && (
+        <StudioErrorBoundary paneName="Settings">
+          <Suspense fallback={null}>
+            <SettingsModal
         open={settingsOpen}
         activeTab={settingsTab}
         onChangeTab={setSettingsTab}
@@ -5336,8 +5682,11 @@ export default function App() {
         onSyncMcpServer={(id) => handleSyncMcpServer(id)}
         onImportPluginBundle={handleImportPluginBundle}
       />
+          </Suspense>
+        </StudioErrorBoundary>
+      )}
 
-      {/* Antigravity Artifact Drawer & Quick Command Palette (Cmd+K / Cmd+P) */}
+      {/* Antigravity Artifact Drawer, Keyboard Shortcuts Sheet & Quick Command Palette (Cmd+K / Cmd+P / Cmd+/) */}
       <ArtifactDrawer
         artifact={activeArtifact}
         onClose={() => setActiveArtifactId(null)}
@@ -5346,6 +5695,13 @@ export default function App() {
         onApproveAndExecute={handleApproveArtifact}
         onRequestRevision={handleRequestArtifactRevision}
       />
+
+      <KeyboardShortcutsModal
+        open={showShortcutsModal}
+        onClose={() => setShowShortcutsModal(false)}
+      />
+
+      <StudioToastStack toasts={toasts} onDismiss={dismissToast} />
 
       <CommandPalette
         open={showCommandPalette}
@@ -5364,7 +5720,7 @@ export default function App() {
         onRunToolSample={handleRunToolSample}
         onRunWorkflow={(wf) => handleExecuteWorkflow(wf, '')}
       />
-      {/* Hidden native folder & file pickers (work reliably inside cross-origin iframes and all browsers) */}
+      {/* Hidden native folder, file & .uor-lut checkpoint pickers (work reliably inside cross-origin iframes and all browsers) */}
       <input
         ref={folderInputRef}
         type="file"
@@ -5386,6 +5742,21 @@ export default function App() {
           const list = e.target.files;
           if (list && list.length > 0) {
             void handleIngestUploadedFiles(list, uploadAutoAttachRef.current);
+          }
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={checkpointInputRef}
+        type="file"
+        accept=".uor-lut,.uor-r4,.bin"
+        data-testid="quick-checkpoint-file-input"
+        aria-label="Load native .uor-lut checkpoint"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            void handleLoadCheckpointFile(file, true);
           }
           e.target.value = '';
         }}

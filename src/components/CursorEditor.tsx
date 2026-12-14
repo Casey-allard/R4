@@ -14,6 +14,11 @@ import {
 import { WorkspaceFile } from '../engine/d11Runtime';
 import { computeSideBySideDiff } from '../engine/chatRuntimeLogic';
 import { computeDiffHunks } from '../engine/diffAndCheckpoints';
+import {
+  resolveSyntaxLanguage,
+  SYNTAX_TOKEN_CLASS,
+  tokenizeCodeLine,
+} from '../engine/syntaxHighlight';
 
 interface CursorEditorProps {
   openFiles: readonly WorkspaceFile[];
@@ -29,6 +34,7 @@ interface CursorEditorProps {
   jumpToLine?: { path: string; line: number; nonce: number } | null;
   openDiffSignal?: { path: string; nonce: number } | null;
   onOpenQuickFile?: () => void;
+  onNotifySave?: (path: string) => void;
   showTerminal: boolean;
   onToggleTerminal: () => void;
 }
@@ -47,6 +53,7 @@ export function CursorEditor({
   jumpToLine,
   openDiffSignal,
   onOpenQuickFile,
+  onNotifySave,
   showTerminal,
   onToggleTerminal,
 }: CursorEditorProps) {
@@ -54,6 +61,7 @@ export function CursorEditor({
   const [viewMode, setViewMode] = useState<'code' | 'hunks' | 'split'>('code');
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
+  const highlightRef = useRef<HTMLPreElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const hasDiff = Boolean(
@@ -93,6 +101,10 @@ export function CursorEditor({
       const approxScrollTop = Math.max(0, (targetLine - 5) * 24);
       ta.scrollTop = approxScrollTop;
       if (gutterRef.current) gutterRef.current.scrollTop = approxScrollTop;
+      if (highlightRef.current) {
+        highlightRef.current.scrollTop = approxScrollTop;
+        highlightRef.current.scrollLeft = ta.scrollLeft;
+      }
     });
     const timer = window.setTimeout(() => setHighlightedLine(null), 3500);
     return () => window.clearTimeout(timer);
@@ -108,10 +120,18 @@ export function CursorEditor({
     return computeDiffHunks(previousContent, activeFile.content, 2);
   }, [activeFile, hasDiff, previousContent]);
 
-  const lineCount = useMemo(() => {
-    if (!activeFile) return 0;
-    return activeFile.content.split('\n').length;
+  const codeLines = useMemo(() => {
+    if (!activeFile) return [] as string[];
+    return activeFile.content.split('\n');
   }, [activeFile]);
+
+  const lineCount = codeLines.length;
+
+  const highlightedTokenLines = useMemo(() => {
+    if (!activeFile) return [];
+    const lang = resolveSyntaxLanguage(activeFile.path, activeFile.language);
+    return codeLines.map((line) => tokenizeCodeLine(line, lang));
+  }, [activeFile, codeLines]);
 
   const handleCopyFile = () => {
     if (!activeFile) return;
@@ -120,10 +140,70 @@ export function CursorEditor({
     setTimeout(() => setCopied(false), 1600);
   };
 
+  const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    if (!activeFile) return;
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      onNotifySave?.(activeFile.path);
+      return;
+    }
+
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const ta = e.currentTarget;
+      const value = activeFile.content;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+
+      if (!e.shiftKey && start === end) {
+        const next = `${value.slice(0, start)}  ${value.slice(end)}`;
+        onChangeContent(activeFile.path, next);
+        requestAnimationFrame(() => {
+          ta.setSelectionRange(start + 2, start + 2);
+        });
+        return;
+      }
+
+      const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+      const block = value.slice(lineStart, end);
+      const lines = block.split('\n');
+
+      if (e.shiftKey) {
+        let removedFirst = 0;
+        let removedTotal = 0;
+        const outdented = lines.map((ln, idx) => {
+          if (ln.startsWith('  ')) {
+            if (idx === 0) removedFirst = 2;
+            removedTotal += 2;
+            return ln.slice(2);
+          }
+          if (ln.startsWith('\t') || ln.startsWith(' ')) {
+            if (idx === 0) removedFirst = 1;
+            removedTotal += 1;
+            return ln.slice(1);
+          }
+          return ln;
+        });
+        const next = `${value.slice(0, lineStart)}${outdented.join('\n')}${value.slice(end)}`;
+        onChangeContent(activeFile.path, next);
+        requestAnimationFrame(() => {
+          ta.setSelectionRange(Math.max(lineStart, start - removedFirst), Math.max(lineStart, end - removedTotal));
+        });
+      } else {
+        const indented = lines.map((ln) => `  ${ln}`);
+        const next = `${value.slice(0, lineStart)}${indented.join('\n')}${value.slice(end)}`;
+        onChangeContent(activeFile.path, next);
+        requestAnimationFrame(() => {
+          ta.setSelectionRange(start + 2, end + lines.length * 2);
+        });
+      }
+    }
+  };
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#090B0F]">
       {/* Multi-File Open Tab Strip + Review Controls */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#151923] bg-[#0B0D12]">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 backdrop-blur-xl">
         <div
           className="flex h-full min-w-0 items-center overflow-x-auto"
           role="tablist"
@@ -135,27 +215,30 @@ export function CursorEditor({
             return (
               <div
                 key={file.path}
-                className={`group flex h-full shrink-0 items-center border-r border-[#151923] transition-colors ${
+                className={`group relative flex h-full shrink-0 items-center border-r border-white/[0.05] transition-colors ${
                   isActive
                     ? 'bg-[#090B0F] text-white'
-                    : 'bg-[#0B0D12] text-[#788296] hover:bg-[#11151E] hover:text-[#D2D7E0]'
+                    : 'bg-transparent text-[#808A9E] hover:bg-white/[0.04] hover:text-[#DCE3F2]'
                 }`}
               >
+                {isActive && (
+                  <span className="pointer-events-none absolute inset-x-0 top-0 h-[1.5px] bg-[#38BDF8]/80" />
+                )}
                 <button
                   type="button"
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => onSelectTab(file.path)}
-                  className="flex h-full items-center gap-2 px-3.5 font-mono text-xs whitespace-nowrap focus-visible:outline-2 focus-visible:outline-[#4F8BFF]"
+                  className="flex h-full items-center gap-2 px-3.5 font-mono text-xs whitespace-nowrap"
                 >
                   <FileCode2
                     className={`h-3.5 w-3.5 ${
-                      file.language === 'rust' ? 'text-[#D9824B]' : 'text-[#6FA3FF]'
+                      file.language === 'rust' ? 'text-[#F59E0B]' : 'text-[#38BDF8]'
                     }`}
                   />
                   <span>{name}</span>
                   {file.modified && (
-                    <span className="font-mono text-[10px] text-[#E5A93B]" title="Modified">
+                    <span className="font-mono text-[10px] text-[#FBBF24]" title="Modified">
                       M
                     </span>
                   )}
@@ -164,7 +247,7 @@ export function CursorEditor({
                   type="button"
                   onClick={() => onCloseTab(file.path)}
                   aria-label={`Close ${name}`}
-                  className="mr-1.5 flex h-5 w-5 items-center justify-center rounded text-[#626978] opacity-0 transition-opacity hover:bg-[#1E222E] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+                  className="mr-1.5 flex h-5 w-5 items-center justify-center rounded-md text-[#626978] opacity-0 transition-all hover:bg-white/[0.08] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -180,7 +263,7 @@ export function CursorEditor({
               onClick={onOpenQuickFile}
               title="Quick Open File (⌘P)"
               aria-label="Quick open file"
-              className="hidden items-center gap-1 rounded px-2 py-1 font-mono text-[11px] text-[#8B92A0] transition-colors hover:bg-[#1B1F2B] hover:text-white md:flex"
+              className="hidden items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white md:flex"
             >
               <Search className="h-3 w-3" />
               <span>⌘P</span>
@@ -195,10 +278,10 @@ export function CursorEditor({
                 onClick={() =>
                   setViewMode((m) => (m === 'code' ? 'hunks' : m === 'hunks' ? 'split' : 'code'))
                 }
-                className={`flex items-center gap-1.5 rounded px-2 py-1 text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition-colors cursor-pointer ${
                   viewMode !== 'code'
-                    ? 'bg-[#18243A] text-[#93B8FF]'
-                    : 'text-[#9BA5B8] hover:bg-[#1B1F2B] hover:text-white'
+                    ? 'bg-[#38BDF8]/15 text-[#93C5FD]'
+                    : 'text-[#9BA5B8] hover:bg-white/[0.07] hover:text-white'
                 }`}
               >
                 {viewMode === 'split' ? (
@@ -213,7 +296,7 @@ export function CursorEditor({
                       ? 'Split View'
                       : 'Code'}
                 </span>
-                <span className="font-mono text-[10.5px] tabular-nums text-[#4ADE80]">
+                <span className="font-mono text-[10.5px] tabular-nums text-[#34D399]">
                   +{diffResult.addedCount}
                 </span>
                 <span className="font-mono text-[10.5px] tabular-nums text-[#FCA5A5]">
@@ -230,7 +313,7 @@ export function CursorEditor({
                     setViewMode('code');
                   }}
                   title="Accept all changes as new clean baseline"
-                  className="flex items-center gap-1 rounded px-2 py-1 text-xs text-[#4ADE80] whitespace-nowrap transition-colors hover:bg-[#13261C] hover:text-[#86EFAC] cursor-pointer"
+                  className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#34D399] whitespace-nowrap transition-colors hover:bg-[#34D399]/15 hover:text-[#A7F3D0] cursor-pointer"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
                   <span className="hidden xl:inline">Accept All</span>
@@ -246,7 +329,7 @@ export function CursorEditor({
                     setViewMode('code');
                   }}
                   title="Revert this file to its previous baseline"
-                  className="flex items-center gap-1 rounded px-2 py-1 text-xs text-[#F59E0B] whitespace-nowrap transition-colors hover:bg-[#231D12] hover:text-[#FCD34D] cursor-pointer"
+                  className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#FBBF24] whitespace-nowrap transition-colors hover:bg-[#FBBF24]/15 hover:text-[#FDE68A] cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>Revert</span>
@@ -265,10 +348,10 @@ export function CursorEditor({
                 type="button"
                 onClick={handleCopyFile}
                 aria-label="Copy active file contents"
-                className="flex items-center gap-1.5 rounded px-2 py-1 text-xs text-[#8B92A0] transition-colors hover:bg-[#1B1F2B] hover:text-white whitespace-nowrap"
+                className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white whitespace-nowrap"
               >
                 {copied ? (
-                  <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
+                  <Check className="h-3.5 w-3.5 text-[#34D399]" />
                 ) : (
                   <Copy className="h-3.5 w-3.5" />
                 )}
@@ -283,10 +366,10 @@ export function CursorEditor({
             onClick={onToggleTerminal}
             aria-pressed={showTerminal}
             title="Toggle integrated Linux terminal"
-            className={`flex items-center gap-1.5 rounded px-2 py-1 text-xs whitespace-nowrap transition-colors cursor-pointer ${
+            className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition-colors cursor-pointer ${
               showTerminal
-                ? 'bg-[#18243A] text-[#93B8FF]'
-                : 'text-[#8B92A0] hover:bg-[#1B1F2B] hover:text-white'
+                ? 'bg-[#38BDF8]/15 text-[#93C5FD]'
+                : 'text-[#8B92A0] hover:bg-white/[0.07] hover:text-white'
             }`}
           >
             <Terminal className="h-3.5 w-3.5" />
@@ -306,30 +389,30 @@ export function CursorEditor({
       ) : viewMode === 'hunks' && hunkDiff && !hunkDiff.identical ? (
         <div
           data-testid="hunk-diff-review-view"
-          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0B0C10]"
+          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]"
         >
-          <div className="flex shrink-0 items-center justify-between border-b border-[#1A1E29] bg-[#0E1118] px-4 py-2 text-xs">
+          <div className="flex shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 px-4 py-2 text-xs backdrop-blur-xl">
             <div className="flex items-center gap-2 font-mono text-[11px] text-[#9BA5B8]">
               <span className="font-semibold text-white">{activeFile.path}</span>
               <span>·</span>
               <span>
                 {hunkDiff.hunks.length} {hunkDiff.hunks.length === 1 ? 'hunk' : 'hunks'}
               </span>
-              <span className="text-[#4ADE80]">+{hunkDiff.totalAdded}</span>
+              <span className="text-[#34D399]">+{hunkDiff.totalAdded}</span>
               <span className="text-[#FCA5A5]">-{hunkDiff.totalRemoved}</span>
             </div>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setViewMode('split')}
-                className="rounded border border-[#242B3A] bg-[#141822] px-2 py-1 text-[11px] text-[#C5CBD8] hover:border-[#3A4766] hover:text-white"
+                className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-[#C5CBD8] transition-colors hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white"
               >
                 Side-by-Side
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('code')}
-                className="rounded border border-[#242B3A] bg-[#141822] px-2 py-1 text-[11px] text-[#C5CBD8] hover:border-[#3A4766] hover:text-white"
+                className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-[#C5CBD8] transition-colors hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white"
               >
                 Edit Code
               </button>
@@ -341,9 +424,9 @@ export function CursorEditor({
               <div
                 key={hunk.id}
                 data-testid={`diff-hunk-${hunk.index}`}
-                className="overflow-hidden rounded-lg border border-[#222836] bg-[#0D1017]"
+                className="overflow-hidden rounded-2xl border border-white/[0.07] bg-white/[0.02]"
               >
-                <div className="flex items-center justify-between gap-2 border-b border-[#1C212E] bg-[#121621] px-3 py-1.5 font-mono text-[11px]">
+                <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.03] px-3.5 py-2 font-mono text-[11px]">
                   <span className="text-[#8E98AC]">
                     @@ -{hunk.oldStart},{hunk.oldCount} +{hunk.newStart},{hunk.newCount} @@ · Hunk #
                     {hunk.index + 1}
@@ -354,7 +437,7 @@ export function CursorEditor({
                         type="button"
                         data-testid={`reject-hunk-btn-${hunk.index}`}
                         onClick={() => onRejectHunk(activeFile.path, hunk.id)}
-                        className="rounded border border-[#4D2429] bg-[#241316] px-2 py-0.5 text-[11px] font-medium text-[#FCA5A5] transition-colors hover:border-[#F87171] hover:text-white cursor-pointer"
+                        className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-0.5 text-[11px] font-medium text-[#FCA5A5] transition-colors hover:border-rose-400/60 hover:bg-rose-500/20 hover:text-white cursor-pointer"
                       >
                         Reject Hunk
                       </button>
@@ -364,7 +447,7 @@ export function CursorEditor({
                         type="button"
                         data-testid={`accept-hunk-btn-${hunk.index}`}
                         onClick={() => onAcceptHunk(activeFile.path, hunk.id)}
-                        className="rounded border border-[#1E4733] bg-[#10291D] px-2 py-0.5 text-[11px] font-medium text-[#4ADE80] transition-colors hover:border-[#4ADE80] hover:text-white cursor-pointer"
+                        className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-[#34D399] transition-colors hover:border-emerald-400/60 hover:bg-emerald-500/20 hover:text-white cursor-pointer"
                       >
                         Accept Hunk
                       </button>
@@ -378,22 +461,22 @@ export function CursorEditor({
                       key={lIdx}
                       className={`flex min-w-0 ${
                         ln.kind === 'added'
-                          ? 'bg-[#11261B]/80 text-[#BBF7D0]'
+                          ? 'bg-emerald-500/[0.09] text-[#BBF7D0]'
                           : ln.kind === 'removed'
-                            ? 'bg-[#2A1418]/80 text-[#FECACA]'
+                            ? 'bg-rose-500/[0.11] text-[#FECACA]'
                             : 'text-[#A9B2C3]'
                       }`}
                     >
                       <span className="w-10 shrink-0 select-none pr-2 text-right text-[10.5px] tabular-nums text-[#596173]">
                         {ln.oldLineNum ?? ''}
                       </span>
-                      <span className="w-10 shrink-0 select-none border-r border-[#1B202C] pr-2 text-right text-[10.5px] tabular-nums text-[#596173]">
+                      <span className="w-10 shrink-0 select-none border-r border-white/[0.05] pr-2 text-right text-[10.5px] tabular-nums text-[#596173]">
                         {ln.newLineNum ?? ''}
                       </span>
                       <span
                         className={`w-5 shrink-0 select-none text-center ${
                           ln.kind === 'added'
-                            ? 'text-[#4ADE80]'
+                            ? 'text-[#34D399]'
                             : ln.kind === 'removed'
                               ? 'text-[#FCA5A5]'
                               : 'text-[#4B5365]'
@@ -414,10 +497,10 @@ export function CursorEditor({
       ) : viewMode === 'split' && diffResult ? (
         <div
           data-testid="side-by-side-diff-view"
-          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0B0C10]"
+          className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]"
         >
-          <div className="grid shrink-0 grid-cols-2 border-b border-[#1A1E29] bg-[#0E1118] text-[11px] font-medium text-[#8B92A0]">
-            <div className="flex items-center justify-between border-r border-[#1A1E29] px-4 py-1.5">
+          <div className="grid shrink-0 grid-cols-2 border-b border-white/[0.06] bg-[#0B0E15]/85 text-[11px] font-medium text-[#8B92A0]">
+            <div className="flex items-center justify-between border-r border-white/[0.06] px-4 py-1.5">
               <span>Before</span>
               <span className="font-mono text-[#FCA5A5] tabular-nums">
                 -{diffResult.removedCount} lines
@@ -425,7 +508,7 @@ export function CursorEditor({
             </div>
             <div className="flex items-center justify-between px-4 py-1.5">
               <span>Current ({activeFile.path})</span>
-              <span className="font-mono text-[#4ADE80] tabular-nums">
+              <span className="font-mono text-[#34D399] tabular-nums">
                 +{diffResult.addedCount} lines
               </span>
             </div>
@@ -435,15 +518,15 @@ export function CursorEditor({
             {diffResult.rows.map((row, idx) => {
               const leftBg =
                 row.type === 'removed' || row.type === 'modified'
-                  ? 'bg-[#2A1418]/75 text-[#FECACA]'
+                  ? 'bg-rose-500/[0.11] text-[#FECACA]'
                   : 'text-[#B5BDCB]';
               const rightBg =
                 row.type === 'added' || row.type === 'modified'
-                  ? 'bg-[#12261C]/75 text-[#BBF7D0]'
+                  ? 'bg-emerald-500/[0.09] text-[#BBF7D0]'
                   : 'text-[#E2E6EE]';
               return (
-                <div key={idx} className="grid grid-cols-2 border-b border-[#13161E]/60">
-                  <div className={`flex min-w-0 border-r border-[#1A1E29] ${leftBg}`}>
+                <div key={idx} className="grid grid-cols-2 border-b border-white/[0.03]">
+                  <div className={`flex min-w-0 border-r border-white/[0.06] ${leftBg}`}>
                     <span className="w-10 shrink-0 select-none pr-2.5 text-right text-[11px] tabular-nums text-[#596173]">
                       {row.oldLineNum ?? ''}
                     </span>
@@ -458,7 +541,7 @@ export function CursorEditor({
                     <span className="w-10 shrink-0 select-none pr-2.5 text-right text-[11px] tabular-nums text-[#596173]">
                       {row.newLineNum ?? ''}
                     </span>
-                    <span className="w-4 shrink-0 select-none text-center text-[11px] text-[#4ADE80]">
+                    <span className="w-4 shrink-0 select-none text-center text-[11px] text-[#34D399]">
                       {row.type === 'added' || row.type === 'modified' ? '+' : ''}
                     </span>
                     <pre className="min-w-0 flex-1 whitespace-pre-wrap break-all pr-3">
@@ -471,11 +554,11 @@ export function CursorEditor({
           </div>
         </div>
       ) : (
-        <div className="relative flex min-h-0 flex-1 overflow-hidden">
+        <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#090B0F]">
           <div
             ref={gutterRef}
             aria-hidden="true"
-            className="w-12 shrink-0 select-none overflow-hidden border-r border-[#151923] bg-[#090B0F] py-4 pr-3 text-right font-mono text-[12px] leading-6 tabular-nums text-[#464E60]"
+            className="w-12 shrink-0 select-none overflow-hidden border-r border-white/[0.06] bg-[#090B0F] py-4 pr-3 text-right font-mono text-[12px] leading-6 tabular-nums text-[#4E586C]"
           >
             {Array.from({ length: Math.max(1, lineCount) }, (_, i) => {
               const ln = i + 1;
@@ -483,7 +566,7 @@ export function CursorEditor({
               return (
                 <div
                   key={i}
-                  className={isJump ? 'rounded bg-[#4F8BFF]/25 font-semibold text-[#93B8FF]' : ''}
+                  className={isJump ? 'rounded bg-[#38BDF8]/25 font-semibold text-[#93C5FD]' : ''}
                 >
                   {ln}
                 </div>
@@ -491,20 +574,55 @@ export function CursorEditor({
             })}
           </div>
 
-          <textarea
-            ref={textareaRef}
-            value={activeFile.content}
-            onChange={(e) => onChangeContent(activeFile.path, e.target.value)}
-            onScroll={(e) => {
-              if (gutterRef.current) {
-                gutterRef.current.scrollTop = e.currentTarget.scrollTop;
-              }
-            }}
-            spellCheck={false}
-            wrap="off"
-            aria-label={`Code editor for ${activeFile.path}`}
-            className="h-full w-full flex-1 resize-none overflow-auto whitespace-pre bg-[#090B0F] px-5 py-4 font-mono text-[13px] leading-6 text-[#E2E6EE] focus:outline-none"
-          />
+          <div className="relative min-h-0 flex-1 overflow-hidden">
+            {/* Synchronized Pure-React Syntax Highlight Backdrop */}
+            <pre
+              ref={highlightRef}
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre px-5 py-4 font-mono text-[13px] leading-6"
+            >
+              {highlightedTokenLines.map((tokens, lineIdx) => {
+                const isJump = highlightedLine === lineIdx + 1;
+                return (
+                  <div
+                    key={lineIdx}
+                    className={isJump ? '-mx-5 bg-[#38BDF8]/[0.1] px-5' : undefined}
+                  >
+                    {tokens.length === 1 && tokens[0].text === '' ? (
+                      ' '
+                    ) : (
+                      tokens.map((tok, tokIdx) => (
+                        <span key={tokIdx} className={SYNTAX_TOKEN_CLASS[tok.kind]}>
+                          {tok.text}
+                        </span>
+                      ))
+                    )}
+                  </div>
+                );
+              })}
+            </pre>
+
+            {/* Transparent Interactive Editor Layer (preserving native selection & caret) */}
+            <textarea
+              ref={textareaRef}
+              value={activeFile.content}
+              onChange={(e) => onChangeContent(activeFile.path, e.target.value)}
+              onKeyDown={handleEditorKeyDown}
+              onScroll={(e) => {
+                const top = e.currentTarget.scrollTop;
+                const left = e.currentTarget.scrollLeft;
+                if (gutterRef.current) gutterRef.current.scrollTop = top;
+                if (highlightRef.current) {
+                  highlightRef.current.scrollTop = top;
+                  highlightRef.current.scrollLeft = left;
+                }
+              }}
+              spellCheck={false}
+              wrap="off"
+              aria-label={`Code editor for ${activeFile.path}`}
+              className="relative z-10 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-5 py-4 font-mono text-[13px] leading-6 text-transparent caret-[#38BDF8] selection:bg-[#38BDF8]/25 focus:outline-none"
+            />
+          </div>
         </div>
       )}
     </div>

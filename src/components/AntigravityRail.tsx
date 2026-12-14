@@ -26,6 +26,7 @@ interface AntigravityRailProps {
   onOpenArtifact: (artifact: AgentArtifact) => void;
   onOpenCommandPalette: () => void;
   onOpenSettings: () => void;
+  widthPx?: number;
 }
 
 export function AntigravityRail({
@@ -39,24 +40,28 @@ export function AntigravityRail({
   onOpenArtifact,
   onOpenCommandPalette,
   onOpenSettings,
+  widthPx,
 }: AntigravityRailProps) {
   return (
     <aside
       aria-label="Workspace Rail"
-      className="flex h-full w-[224px] shrink-0 flex-col border-r border-white/[0.05] bg-[#090B0F]/85 backdrop-blur-md"
+      style={widthPx ? { width: `${widthPx}px` } : undefined}
+      className={`flex h-full shrink-0 flex-col border-r border-white/[0.06] bg-[#090B0F]/78 backdrop-blur-2xl ${
+        widthPx ? '' : 'w-[224px]'
+      }`}
     >
       {/* Quick Command Trigger */}
       <div className="p-2.5">
         <button
           type="button"
           onClick={onOpenCommandPalette}
-          className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-white/[0.025] px-2.5 py-1.5 text-xs text-[#80899D] transition-colors hover:border-white/[0.1] hover:bg-white/[0.05] hover:text-white"
+          className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2.5 py-1.5 text-xs text-[#848EA3] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] transition-all hover:border-white/[0.12] hover:bg-white/[0.06] hover:text-white active:scale-[0.985]"
         >
           <span className="flex items-center gap-2 truncate">
-            <Search className="h-3.5 w-3.5 shrink-0 text-[#667085]" />
+            <Search className="h-3.5 w-3.5 shrink-0 text-[#6D778C]" />
             <span>Search</span>
           </span>
-          <span className="shrink-0 font-mono text-[10px] text-[#555E70]">⌘K</span>
+          <span className="shrink-0 font-mono text-[10px] text-[#5C667A]">⌘K</span>
         </button>
       </div>
 
@@ -64,13 +69,13 @@ export function AntigravityRail({
         {/* Conversations / Agent Threads */}
         <section className="space-y-1">
           <div className="flex items-center justify-between px-1.5 pb-0.5">
-            <span className="text-[11px] font-medium text-[#646D80]">Threads</span>
+            <span className="text-[11px] font-medium text-[#6B7489]">Threads</span>
             <button
               type="button"
               onClick={onCreateSession}
               aria-label="Start new conversation"
               title="New conversation"
-              className="flex h-5 w-5 items-center justify-center rounded text-[#646D80] transition-colors hover:bg-[#151A26] hover:text-white"
+              className="flex h-5 w-5 items-center justify-center rounded-md text-[#6B7489] transition-colors hover:bg-white/[0.07] hover:text-white"
             >
               <Plus className="h-3.5 w-3.5" />
             </button>
@@ -82,10 +87,10 @@ export function AntigravityRail({
               return (
                 <div
                   key={session.id}
-                  className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                  className={`group flex items-center justify-between gap-1 rounded-lg px-2 py-1.5 text-xs transition-all ${
                     active
-                      ? 'bg-white/[0.06] text-white'
-                      : 'text-[#8A93A6] hover:bg-white/[0.03] hover:text-[#DCE2F0]'
+                      ? 'bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                      : 'text-[#8A93A6] hover:bg-white/[0.04] hover:text-[#DCE2F0]'
                   }`}
                 >
                   <button
@@ -95,12 +100,12 @@ export function AntigravityRail({
                   >
                     <MessageSquare
                       className={`h-3.5 w-3.5 shrink-0 ${
-                        active ? 'text-[#38BDF8]' : 'text-[#525B6E]'
+                        active ? 'text-[#38BDF8]' : 'text-[#556075]'
                       }`}
                     />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[12px] font-medium">{session.title}</div>
-                      <div className="font-mono text-[10px] tabular-nums text-[#596275]">
+                      <div className="font-mono text-[10px] tabular-nums text-[#5E687C]">
                         {session.messageCount} turns
                       </div>
                     </div>
@@ -110,7 +115,7 @@ export function AntigravityRail({
                       type="button"
                       onClick={() => onDeleteSession(session.id)}
                       aria-label={`Delete conversation ${session.title}`}
-                      className="opacity-0 rounded p-1 text-[#5E677A] transition-opacity hover:bg-[#1E2433] hover:text-[#FCA5A5] group-hover:opacity-100 focus:opacity-100"
+                      className="opacity-0 rounded-md p-1 text-[#5E677A] transition-all hover:bg-white/[0.08] hover:text-[#FCA5A5] group-hover:opacity-100 focus:opacity-100"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>

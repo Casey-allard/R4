@@ -119,7 +119,7 @@ function TimeSeriesChart({
   const activeIdx = hoverIdx !== null && hoverIdx < count ? hoverIdx : count > 0 ? count - 1 : null;
 
   return (
-    <div className="bg-white/[0.02] border border-white/[0.055] rounded-2xl p-4 flex flex-col">
+    <div className="flex flex-col rounded-2xl border border-white/[0.065] bg-white/[0.025] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <div className="flex items-start justify-between gap-2 mb-2.5">
         <div className="min-w-0">
           <div className="text-[12px] font-medium text-[#E6ECF8] truncate">{title}</div>
@@ -727,9 +727,9 @@ export function OtelObservabilityView({
             <button
               type="button"
               onClick={() => setSamplingPaused((p) => !p)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs text-[#A8B4CA] hover:bg-[#141925] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#A8B4CA] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98]"
             >
-              {samplingPaused ? <Play className="w-3.5 h-3.5 text-[#34D399]" /> : <Pause className="w-3.5 h-3.5 text-[#F59E0B]" />}
+              {samplingPaused ? <Play className="w-3.5 h-3.5 text-[#34D399]" /> : <Pause className="w-3.5 h-3.5 text-[#FBBF24]" />}
               {samplingPaused ? 'Resume' : 'Pause'}
             </button>
             <button

@@ -453,6 +453,21 @@ async function startServer() {
     return undefined;
   }
 
+  function isSameOriginBrowserRequest(req: express.Request): boolean {
+    const studioHeader = req.headers['x-requested-with'];
+    const secFetchSite = req.headers['sec-fetch-site'];
+    if (studioHeader !== 'uor-r4-studio') return false;
+    if (secFetchSite && secFetchSite !== 'same-origin') return false;
+
+    const origin = extractOriginFromRequest(req);
+    if (origin) {
+      return isAllowedRequestOrigin(origin, req.headers.host, req.headers['x-forwarded-host']);
+    }
+    // Browsers omit Origin on same-origin GETs and may strip Referer inside iframes;
+    // Sec-Fetch-Site is a forbidden Fetch Metadata header that cross-site scripts cannot forge.
+    return secFetchSite === 'same-origin';
+  }
+
   function isAuthorizedStudioRequest(req: express.Request): boolean {
     const configuredKey = (process.env['STUDIO_API_KEY'] || '').trim();
     const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization.trim() : '';
@@ -466,35 +481,14 @@ async function startServer() {
       // When STUDIO_API_KEY is configured, never allow unauthenticated header spoofing;
       // require either a valid Bearer token or an authenticated server-side OAuth session + same-origin check.
       const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
-      const studioHeader = req.headers['x-requested-with'];
-      const secFetchSite = req.headers['sec-fetch-site'];
-      if (
-        sid &&
-        getOAuthSession(sid) &&
-        studioHeader === 'uor-r4-studio' &&
-        (!secFetchSite || secFetchSite === 'same-origin')
-      ) {
-        const origin = extractOriginFromRequest(req);
-        if (isAllowedRequestOrigin(origin, req.headers.host, req.headers['x-forwarded-host'])) {
-          return true;
-        }
+      if (sid && getOAuthSession(sid) && isSameOriginBrowserRequest(req)) {
+        return true;
       }
       return false;
     }
 
     // Preview/local mode (no STUDIO_API_KEY set): require same-origin Studio UI browser headers
-    const studioHeader = req.headers['x-requested-with'];
-    const secFetchSite = req.headers['sec-fetch-site'];
-    if (
-      studioHeader === 'uor-r4-studio' &&
-      (!secFetchSite || secFetchSite === 'same-origin')
-    ) {
-      const origin = extractOriginFromRequest(req);
-      if (isAllowedRequestOrigin(origin, req.headers.host, req.headers['x-forwarded-host'])) {
-        return true;
-      }
-    }
-    return false;
+    return isSameOriginBrowserRequest(req);
   }
 
   function requireStudioAccess(req: express.Request, res: express.Response, next: express.NextFunction): void {

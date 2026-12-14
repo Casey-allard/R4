@@ -162,7 +162,9 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
       const popup = window.open(data.url, 'github_oauth_popup', 'width=600,height=720');
       if (!popup) {
         setConnecting(false);
-        setError('Please allow popups for this site to connect your GitHub account.');
+        setError(
+          'Browser blocked the OAuth popup (common inside embedded previews). Allow popups for this site or open the studio in a standalone browser tab to complete GitHub sign-in.'
+        );
         return;
       }
 
@@ -268,11 +270,11 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border border-[#22252d] bg-[#12141a] p-4 space-y-3">
+      <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 rounded-lg bg-[#1b1f29] border border-[#2a2f3a] flex items-center justify-center text-[#f3f4f6]">
-              <Github className="w-4 h-4" />
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.05] text-[#f3f4f6]">
+              <Github className="h-4 w-4" />
             </div>
             <div>
               <div className="text-[13px] font-medium text-[#f3f4f6]">
@@ -286,12 +288,12 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
 
           {connection.connected && connection.user ? (
             <div className="flex items-center gap-2">
-              <div className="flex items-center gap-2 px-2.5 py-1 rounded-md border border-emerald-500/25 bg-emerald-500/10 text-[11px] text-emerald-300">
+              <div className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300">
                 {connection.user.avatarUrl && (
                   <img
                     src={connection.user.avatarUrl}
                     alt={connection.user.login}
-                    className="w-4 h-4 rounded-full"
+                    className="h-4 w-4 rounded-full"
                   />
                 )}
                 <span>@{connection.user.login}</span>
@@ -301,9 +303,9 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 onClick={handleDisconnect}
                 disabled={disconnecting}
                 data-testid="github-disconnect-btn"
-                className="flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-[#2a2f3a] bg-[#161922] text-[11px] text-[#c7cdd9] hover:text-white hover:border-[#3c4354] cursor-pointer disabled:opacity-50"
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-[#c7cdd9] transition-colors hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
               >
-                <LogOut className="w-3 h-3" />
+                <LogOut className="h-3 w-3" />
                 <span>{disconnecting ? 'Signing out…' : 'Disconnect'}</span>
               </button>
             </div>
@@ -313,7 +315,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               onClick={handleConnect}
               disabled={connecting}
               data-testid="github-connect-btn"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-white text-[#0d0e11] hover:bg-neutral-200 text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-50"
+              className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#EDF2FC] px-3 py-1.5 text-[12px] font-medium text-[#090B0F] transition-all hover:bg-white active:scale-[0.98] disabled:opacity-50"
             >
               {connecting ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />

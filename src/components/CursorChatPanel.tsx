@@ -145,6 +145,7 @@ interface CursorChatPanelProps {
   onApplyProposedEdit: (edit: ProposedCodeEdit) => void;
   onInspectTrace: () => void;
   onOpenModels: () => void;
+  onQuickLoadCheckpoint?: () => void;
   convertedStatus: ConvertedModelStatus;
   convertProgress: ConversionProgressEvent | null;
   isConvertingModel: boolean;
@@ -582,6 +583,7 @@ export function CursorChatPanel({
   onApplyProposedEdit,
   onInspectTrace,
   onOpenModels,
+  onQuickLoadCheckpoint,
   convertedStatus,
   convertProgress,
   isConvertingModel,
@@ -634,6 +636,33 @@ export function CursorChatPanel({
   const draftBeforeHistoryRef = useRef<string>('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const composerContainerRef = useRef<HTMLDivElement | null>(null);
+
+  // Dismiss open composer popovers on outside click or Escape key
+  useEffect(() => {
+    if (!showContextPicker && !showModelPopover && !showRulesPopover) return;
+    const onPointerDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (composerContainerRef.current && target && !composerContainerRef.current.contains(target)) {
+        setShowContextPicker(false);
+        setShowModelPopover(false);
+        setShowRulesPopover(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowContextPicker(false);
+        setShowModelPopover(false);
+        setShowRulesPopover(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showContextPicker, showModelPopover, showRulesPopover]);
 
   const promptHistory = useMemo(() => {
     const combined: string[] = [];
@@ -1717,7 +1746,10 @@ export function CursorChatPanel({
           isCenter ? 'px-5 pb-5 pt-2 md:px-8' : 'border-t border-white/[0.06] bg-[#090B0F]/65 p-3 backdrop-blur-xl'
         }`}
       >
-        <div className={isCenter ? 'mx-auto w-full max-w-[740px]' : 'w-full'}>
+        <div
+          ref={composerContainerRef}
+          className={isCenter ? 'mx-auto w-full max-w-[740px]' : 'w-full'}
+        >
           {/* Pending Antigravity Tool Approval Prompt (Review Mode) */}
           {pendingApproval && (
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#4F8BFF]/25 bg-[#0C1220]/65 px-3.5 py-2.5 text-xs shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-2xl">
@@ -1805,7 +1837,7 @@ export function CursorChatPanel({
 
           {/* File Context Picker */}
           {showContextPicker && (
-            <div className="mb-2 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0A0D14]/78 shadow-[0_16px_48px_rgba(0,0,0,0.55)] backdrop-blur-2xl">
+            <div className="studio-popover-in mb-2 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl">
               <div className="max-h-40 overflow-y-auto p-1.5">
                 {files.map((f) => {
                   const selected = attachedPaths.includes(f.path);
@@ -1868,7 +1900,7 @@ export function CursorChatPanel({
           {slashMatches.length > 0 && (
             <div
               data-testid="slash-command-menu"
-              className="mb-2 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0A0D14]/78 p-1.5 shadow-[0_16px_48px_rgba(0,0,0,0.55)] backdrop-blur-2xl"
+              className="studio-popover-in mb-2 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
             >
               <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
                 Slash Commands · Tab or Enter
@@ -1898,7 +1930,7 @@ export function CursorChatPanel({
           {mentionMatches.length > 0 && (
             <div
               data-testid="mention-file-menu"
-              className="mb-2 overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0A0D14]/78 p-1.5 shadow-[0_16px_48px_rgba(0,0,0,0.55)] backdrop-blur-2xl"
+              className="studio-popover-in mb-2 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
             >
               <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
                 Attach Workspace File · Tab or Enter
@@ -1933,7 +1965,7 @@ export function CursorChatPanel({
           {showModelPopover && (
             <div
               data-testid="chat-model-menu"
-              className="mb-2 w-full max-w-[340px] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0A0D14]/78 text-xs shadow-[0_16px_48px_rgba(0,0,0,0.55)] backdrop-blur-2xl"
+              className="studio-popover-in mb-2 w-full max-w-[340px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
             >
               <div className="max-h-72 space-y-2.5 overflow-y-auto p-2">
                 <div className="space-y-1">
@@ -2006,7 +2038,24 @@ export function CursorChatPanel({
                 )}
               </div>
 
-              <div className="border-t border-white/[0.06] bg-white/[0.02] p-1.5">
+              <div className="space-y-0.5 border-t border-white/[0.06] bg-white/[0.02] p-1.5">
+                {onQuickLoadCheckpoint && (
+                  <button
+                    type="button"
+                    data-testid="quick-load-checkpoint-btn"
+                    onClick={() => {
+                      setShowModelPopover(false);
+                      onQuickLoadCheckpoint();
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium text-[#6EE7B7] transition-colors hover:bg-[#34D399]/10 hover:text-white"
+                  >
+                    <span className="flex items-center gap-1.5">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Load .uor-lut checkpoint…</span>
+                    </span>
+                    <ChevronRight className="h-3.5 w-3.5 text-[#34D399]/60" />
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -2029,7 +2078,7 @@ export function CursorChatPanel({
           {showRulesPopover && projectRules.length > 0 && (
             <div
               data-testid="project-rules-popover"
-              className="mb-2 w-full max-w-[380px] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0A0D14]/78 text-xs shadow-[0_16px_48px_rgba(0,0,0,0.55)] backdrop-blur-2xl"
+              className="studio-popover-in mb-2 w-full max-w-[380px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
             >
               <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
                 <div className="min-w-0">
@@ -2101,9 +2150,9 @@ export function CursorChatPanel({
             !showRulesPopover &&
             slashMatches.length === 0 &&
             mentionMatches.length === 0 && (
-              <div className="mb-3 space-y-2.5">
+              <div className="studio-fade-in mb-3 space-y-2.5">
                 {harnessTarget.kind === 'hopf-local' && (
-                  <div className="flex items-center justify-center gap-2 font-mono text-[11px] text-[#8E98AE] [text-shadow:0_1px_10px_rgba(5,7,11,0.85)]">
+                  <div className="flex items-center justify-center gap-2 font-mono text-[11px] text-[#95A0B8] [text-shadow:0_1px_12px_rgba(5,7,11,0.9)]">
                     <span>{activeTargetLabel}</span>
                     <span className="text-white/20">·</span>
                     <button
@@ -2122,7 +2171,7 @@ export function CursorChatPanel({
                       key={prompt}
                       type="button"
                       onClick={() => onSendMessage(prompt)}
-                      className="rounded-xl border border-white/[0.07] bg-[#0A0D14]/42 px-3.5 py-1.5 text-left text-[11.5px] text-[#B8C2D6] backdrop-blur-xl transition-all hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white"
+                      className="rounded-xl border border-white/[0.08] bg-[#0A0D14]/44 px-3.5 py-1.5 text-left text-[11.5px] text-[#C4CDE0] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_24px_rgba(0,0,0,0.28)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-[1px] hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.985]"
                     >
                       {prompt}
                     </button>
@@ -2148,8 +2197,8 @@ export function CursorChatPanel({
                 onDropFilesToChat(e.dataTransfer.files);
               }
             }}
-            className={`rounded-2xl border bg-[#0A0D14]/48 shadow-[0_12px_48px_rgba(0,0,0,0.42)] backdrop-blur-2xl transition-all focus-within:border-white/[0.16] focus-within:bg-[#0A0D14]/66 ${
-              isDraggingFiles ? 'border-[#38BDF8]/70 ring-1 ring-[#38BDF8]/30' : 'border-white/[0.08]'
+            className={`rounded-2xl border bg-[#0A0D14]/52 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_16px_52px_rgba(0,0,0,0.48)] backdrop-blur-2xl transition-all duration-200 focus-within:border-white/[0.18] focus-within:bg-[#0A0D14]/70 focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_20px_60px_rgba(0,0,0,0.56),0_0_0_1px_rgba(56,189,248,0.14)] ${
+              isDraggingFiles ? 'border-[#38BDF8]/70 ring-1 ring-[#38BDF8]/30' : 'border-white/[0.09]'
             }`}
           >
             <textarea
@@ -2167,13 +2216,13 @@ export function CursorChatPanel({
               rows={2}
               placeholder={
                 isDraggingFiles
-                  ? 'Drop files to attach…'
+                  ? 'Drop files or .uor-lut checkpoint…'
                   : chatMode === 'ask'
                     ? 'Ask a question…'
                     : 'Ask anything, @file for context, / for commands…'
               }
               aria-label="Agent chat prompt"
-              className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#7A849A]/80 focus:outline-none"
+              className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#7A849A]/85 focus:outline-none"
             />
             <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-0.5">
               <div className="flex min-w-0 items-center gap-1">
@@ -2181,7 +2230,7 @@ export function CursorChatPanel({
                 <div
                   role="group"
                   aria-label="Chat mode"
-                  className="flex shrink-0 items-center rounded-lg bg-white/[0.04] p-0.5 text-[11px]"
+                  className="flex shrink-0 items-center rounded-lg bg-white/[0.04] p-0.5 text-[11px] ring-1 ring-inset ring-white/[0.05]"
                 >
                   <button
                     type="button"
@@ -2189,9 +2238,9 @@ export function CursorChatPanel({
                     aria-pressed={chatMode !== 'ask'}
                     onClick={() => onChangeChatMode('agent')}
                     title="Agent mode — workspace, shell, and MCP tools enabled"
-                    className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                    className={`rounded-md px-2 py-0.5 font-medium transition-all ${
                       chatMode !== 'ask'
-                        ? 'bg-white/[0.11] text-white'
+                        ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                         : 'text-[#848EA4] hover:text-[#DCE3F2]'
                     }`}
                   >
@@ -2203,9 +2252,9 @@ export function CursorChatPanel({
                     aria-pressed={chatMode === 'ask'}
                     onClick={() => onChangeChatMode('ask')}
                     title="Ask mode — direct chat without tool calls"
-                    className={`rounded-md px-2 py-0.5 font-medium transition-colors ${
+                    className={`rounded-md px-2 py-0.5 font-medium transition-all ${
                       chatMode === 'ask'
-                        ? 'bg-white/[0.11] text-white'
+                        ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                         : 'text-[#848EA4] hover:text-[#DCE3F2]'
                     }`}
                   >
@@ -2222,13 +2271,13 @@ export function CursorChatPanel({
                     setShowRulesPopover(false);
                   }}
                   aria-expanded={showModelPopover}
-                  className="flex min-w-0 items-center gap-1 rounded-md px-2 py-1 font-mono text-[11px] text-[#A9B3C7] transition-colors hover:bg-[#161B27] hover:text-white"
+                  className="flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
                 >
                   <span className="max-w-[160px] truncate">{activeTargetLabel}</span>
-                  <ChevronDown className="h-3 w-3 shrink-0 text-[#687285]" />
+                  <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7A90]" />
                 </button>
 
-                <span className="mx-0.5 h-3.5 w-px bg-[#1B202E]" />
+                <span className="mx-0.5 h-3.5 w-px bg-white/[0.08]" />
 
                 {/* Quiet Icon Controls */}
                 <button
@@ -2240,10 +2289,10 @@ export function CursorChatPanel({
                   }}
                   title="Attach workspace files or local folder (@)"
                   aria-label="Attach workspace context"
-                  className={`flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] transition-colors ${
+                  className={`flex h-6 items-center gap-1 rounded-lg px-1.5 text-[11px] transition-colors ${
                     showContextPicker || attachedPaths.length > 0
-                      ? 'bg-[#162235] text-[#38BDF8]'
-                      : 'text-[#737C8F] hover:bg-[#161B27] hover:text-white'
+                      ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                      : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
                   }`}
                 >
                   <AtSign className="h-3.5 w-3.5" />
@@ -2259,7 +2308,7 @@ export function CursorChatPanel({
                     data-testid="chat-upload-file-btn"
                     title="Attach files from your PC"
                     aria-label="Add files from PC"
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-[#737C8F] transition-colors hover:bg-[#161B27] hover:text-white cursor-pointer"
+                    className="flex h-6 w-6 items-center justify-center rounded-lg text-[#7C869B] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
                   >
                     <Paperclip className="h-3.5 w-3.5" />
                   </button>
@@ -2275,10 +2324,10 @@ export function CursorChatPanel({
                       ? 'Web tools enabled (click for Offline mode)'
                       : 'Offline mode (click to enable Web tools)'
                   }
-                  className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                  className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
                     allowOnlineTools
-                      ? 'text-[#34D399] hover:bg-[#161B27]'
-                      : 'text-[#687285] hover:bg-[#161B27] hover:text-white'
+                      ? 'text-[#34D399] hover:bg-white/[0.07]'
+                      : 'text-[#6F7A90] hover:bg-white/[0.07] hover:text-white'
                   }`}
                 >
                   {allowOnlineTools ? (
@@ -2304,12 +2353,12 @@ export function CursorChatPanel({
                         ? `${projectRules.length} workspace rule(s) active`
                         : 'Workspace rules paused'
                     }
-                    className={`hidden h-6 w-6 items-center justify-center rounded-md transition-colors sm:flex ${
+                    className={`hidden h-6 w-6 items-center justify-center rounded-lg transition-colors sm:flex ${
                       showRulesPopover
-                        ? 'bg-[#162235] text-white'
+                        ? 'bg-[#38BDF8]/15 text-white'
                         : projectRulesEnabled
-                          ? 'text-[#737C8F] hover:bg-[#161B27] hover:text-white'
-                          : 'text-[#4E5668] hover:text-[#8E98AE]'
+                          ? 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
+                          : 'text-[#525B6F] hover:text-[#8E98AE]'
                     }`}
                   >
                     <BookOpen className="h-3.5 w-3.5" />
@@ -2340,7 +2389,7 @@ export function CursorChatPanel({
                     type="button"
                     onClick={onStopGenerating}
                     aria-label="Stop generation"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#341B20] text-[#FCA5A5] transition-colors hover:bg-[#49232A]"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-500/20 text-rose-300 ring-1 ring-inset ring-rose-400/25 transition-all hover:bg-rose-500/30 active:scale-95"
                   >
                     <Square className="h-3 w-3 fill-current" />
                   </button>
@@ -2349,7 +2398,7 @@ export function CursorChatPanel({
                     type="submit"
                     disabled={!input.trim()}
                     aria-label="Send message"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#E6ECF8] text-[#090B0F] transition-colors hover:bg-white disabled:bg-[#1A1F2C] disabled:text-[#4F576A]"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EDF2FC] text-[#090B0F] shadow-[0_2px_10px_rgba(255,255,255,0.14)] transition-all hover:bg-white active:scale-95 disabled:bg-white/[0.06] disabled:text-[#555F74] disabled:shadow-none"
                   >
                     <ArrowUp className="h-3.5 w-3.5" />
                   </button>

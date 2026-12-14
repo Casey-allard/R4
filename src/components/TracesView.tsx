@@ -331,7 +331,7 @@ export function TracesView({
               <button
                 type="button"
                 onClick={onOpenTelemetry}
-                className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-[#38BDF8] transition-colors hover:bg-[#141925] hover:text-white whitespace-nowrap"
+                className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#38BDF8] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98] whitespace-nowrap"
               >
                 <Activity className="h-3.5 w-3.5" />
                 <span>Telemetry</span>
@@ -341,7 +341,7 @@ export function TracesView({
               type="button"
               onClick={refreshServerTraces}
               aria-label="Refresh traces"
-              className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#94A0B8] transition-colors hover:bg-[#141925] hover:text-white whitespace-nowrap"
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#94A0B8] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98] whitespace-nowrap"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Refresh</span>
@@ -352,12 +352,12 @@ export function TracesView({
                   type="button"
                   data-testid="traces-copy-otlp"
                   onClick={handleCopyOtlp}
-                  className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#94A0B8] transition-colors hover:bg-[#141925] hover:text-white whitespace-nowrap"
+                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#94A0B8] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98] whitespace-nowrap"
                 >
                   {copiedOtlp ? (
-                    <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
+                    <Check className="h-3.5 w-3.5 text-[#34D399]" />
                   ) : (
-                    <Copy className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                    <Copy className="h-3.5 w-3.5 text-[#38BDF8]" />
                   )}
                   <span>{copiedOtlp ? 'Copied' : 'Copy OTLP'}</span>
                 </button>
@@ -365,9 +365,9 @@ export function TracesView({
                   type="button"
                   data-testid="traces-download-otlp"
                   onClick={handleDownloadOtlp}
-                  className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#94A0B8] transition-colors hover:bg-[#141925] hover:text-white whitespace-nowrap"
+                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#94A0B8] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98] whitespace-nowrap"
                 >
-                  <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                  <Download className="h-3.5 w-3.5 text-[#38BDF8]" />
                   <span>Export</span>
                 </button>
               </>
@@ -376,7 +376,7 @@ export function TracesView({
         </div>
 
         {/* 4-Column Audit KPI Strip */}
-        <div className="grid grid-cols-2 divide-y divide-white/[0.05] rounded-2xl border border-white/[0.055] bg-white/[0.02] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="grid grid-cols-2 divide-y divide-white/[0.05] rounded-2xl border border-white/[0.065] bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
           <div className="px-4 py-3">
             <div className="text-[11px] text-[#7D879B]">Recorded Traces</div>
             <div className="mt-1 font-mono text-base font-semibold tabular-nums text-white">

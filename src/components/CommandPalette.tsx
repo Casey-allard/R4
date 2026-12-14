@@ -61,14 +61,25 @@ export function CommandPalette({
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (open) {
-      setQuery('');
-      setSelectedIndex(0);
-      setTimeout(() => inputRef.current?.focus(), 20);
-    }
-  }, [open, mode]);
+    if (!open) return;
+    setQuery('');
+    setSelectedIndex(0);
+    const focusTimer = window.setTimeout(() => inputRef.current?.focus(), 20);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, mode, onClose]);
 
   const actions = useMemo<CommandPaletteAction[]>(() => {
     const fileActions: CommandPaletteAction[] = files.map((f) => ({
@@ -228,6 +239,14 @@ export function CommandPalette({
     setSelectedIndex(0);
   }, [query]);
 
+  useEffect(() => {
+    if (!open) return;
+    const container = listRef.current;
+    if (!container) return;
+    const activeItem = container.querySelector<HTMLElement>(`[data-palette-idx="${selectedIndex}"]`);
+    activeItem?.scrollIntoView({ block: 'nearest' });
+  }, [open, selectedIndex]);
+
   if (!open) return null;
 
   const execute = (action: CommandPaletteAction) => {
@@ -240,14 +259,14 @@ export function CommandPalette({
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'files' ? 'Quick Open File' : 'Antigravity Command Palette'}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/65 px-4 pt-20 backdrop-blur-xs"
+      className="studio-fade-in fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[13vh] backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="w-full max-w-xl overflow-hidden rounded-xl border border-[#262D3D] bg-[#0E1118] shadow-2xl"
+        className="studio-modal-in w-full max-w-xl overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_28px_80px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 border-b border-[#1D222E] px-4 py-3">
+        <div className="flex items-center gap-2.5 border-b border-white/[0.06] px-4 py-3.5">
           <Search className="h-4 w-4 shrink-0 text-[#7AA8FF]" />
           <input
             ref={inputRef}
@@ -279,22 +298,22 @@ export function CommandPalette({
                 ? 'Quick open workspace file'
                 : 'Search commands, workflows, files, artifacts, and tools'
             }
-            className="min-w-0 flex-1 bg-transparent text-sm text-white placeholder-[#687182] focus:outline-none"
+            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-white placeholder-[#727C92] focus:outline-none"
           />
-          <span className="hidden rounded border border-[#242B3A] bg-[#141925] px-1.5 py-0.5 font-mono text-[10px] text-[#7A8499] sm:inline">
+          <span className="hidden rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[#8E98AE] sm:inline">
             {mode === 'files' ? '⌘P' : '⌘K'}
           </span>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close command palette"
-            className="rounded p-1 text-[#7D8596] hover:bg-[#191F2C] hover:text-white"
+            className="rounded-lg p-1 text-[#7D8596] transition-colors hover:bg-white/[0.07] hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
           </button>
         </div>
 
-        <div className="max-h-80 overflow-y-auto py-1.5">
+        <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
             <div className="px-4 py-8 text-center text-xs text-[#737B8C]">
               No matching {mode === 'files' ? 'workspace files' : 'views, workflows, files, or tools'}.
@@ -317,15 +336,22 @@ export function CommandPalette({
               return (
                 <button
                   key={item.id}
+                  data-palette-idx={idx}
                   type="button"
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => execute(item)}
-                  className={`flex w-full items-center justify-between gap-3 px-4 py-2 text-left transition-colors ${
-                    selected ? 'bg-[#171E2E] text-white' : 'text-[#C5CBD6] hover:bg-[#131722]'
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors ${
+                    selected
+                      ? 'bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                      : 'text-[#C5CBD6] hover:bg-white/[0.045]'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
-                    <Icon className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
+                    <Icon
+                      className={`h-3.5 w-3.5 shrink-0 transition-colors ${
+                        selected ? 'text-[#38BDF8]' : 'text-[#6D7C99]'
+                      }`}
+                    />
                     <div className="min-w-0">
                       <div className="truncate text-xs font-medium">{item.label}</div>
                       <div className="truncate text-[11px] text-[#7D8698]">{item.detail}</div>

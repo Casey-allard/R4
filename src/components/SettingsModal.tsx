@@ -270,17 +270,17 @@ export function SettingsModal({
       role="dialog"
       aria-modal="true"
       aria-label="Antigravity Workspace Settings"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-md"
+      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="flex h-[84vh] w-full max-w-5xl overflow-hidden rounded-2xl border border-white/[0.08] bg-[#090B0F]/92 shadow-[0_24px_80px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+        className="studio-modal-in flex h-[84vh] w-full max-w-5xl overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_28px_90px_rgba(0,0,0,0.72)] backdrop-blur-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Antigravity Settings Left Sidebar */}
-        <aside className="flex w-[196px] shrink-0 flex-col border-r border-white/[0.055] bg-white/[0.015] p-3">
+        <aside className="flex w-[196px] shrink-0 flex-col border-r border-white/[0.06] bg-white/[0.015] p-3">
           <div className="flex items-center gap-2 px-2 pb-3 pt-1">
-            <Settings className="h-3.5 w-3.5 text-[#7AA8FF]" />
+            <Settings className="h-3.5 w-3.5 text-[#38BDF8]" />
             <span className="text-xs font-semibold tracking-tight text-white">Settings</span>
           </div>
 
@@ -294,15 +294,15 @@ export function SettingsModal({
                   type="button"
                   data-testid={`settings-tab-${item.id}`}
                   onClick={() => onChangeTab(item.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-all ${
                     selected
-                      ? 'bg-white/[0.07] text-white'
-                      : 'text-[#848E9F] hover:bg-white/[0.035] hover:text-[#E2E6F0]'
+                      ? 'bg-white/[0.085] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                      : 'text-[#848E9F] hover:bg-white/[0.04] hover:text-[#E2E6F0]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5">
                     <Icon
-                      className={`h-3.5 w-3.5 ${selected ? 'text-[#7AA8FF]' : 'text-[#626B7E]'}`}
+                      className={`h-3.5 w-3.5 ${selected ? 'text-[#38BDF8]' : 'text-[#626B7E]'}`}
                     />
                     <span>{item.label}</span>
                   </span>
@@ -312,7 +312,7 @@ export function SettingsModal({
                     </span>
                   )}
                   {item.id === 'plugins' && activePluginsCount > 0 && (
-                    <span className="font-mono text-[10px] tabular-nums text-[#7AA8FF]">
+                    <span className="font-mono text-[10px] tabular-nums text-[#38BDF8]">
                       {activePluginsCount}
                     </span>
                   )}
@@ -332,7 +332,7 @@ export function SettingsModal({
         {/* Settings Main Content Area */}
         <div className="flex min-w-0 flex-1 flex-col bg-transparent">
           {/* Modal Top Bar */}
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.055] px-6">
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.06] px-6">
             <h2 className="text-xs font-semibold text-white">
               {navItems.find((n) => n.id === activeTab)?.label ?? 'Settings'}
             </h2>
@@ -340,7 +340,7 @@ export function SettingsModal({
               type="button"
               onClick={onClose}
               aria-label="Close settings"
-              className="rounded-md p-1.5 text-[#7E8799] transition-colors hover:bg-white/[0.06] hover:text-white"
+              className="rounded-lg p-1.5 text-[#7E8799] transition-colors hover:bg-white/[0.07] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -354,7 +354,7 @@ export function SettingsModal({
                   <h3 className="text-xs font-medium text-[#98A3B8]">Agent &amp; Workspace</h3>
                 </div>
 
-                <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.055] bg-white/[0.02]">
+                <div className="divide-y divide-white/[0.055] rounded-2xl border border-white/[0.065] bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
                   {/* Execution Policy */}
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <div>
@@ -363,13 +363,13 @@ export function SettingsModal({
                         Auto runs tools seamlessly; Review asks before edits or commands.
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center rounded-lg border border-[#1A202E] bg-[#0A0C12] p-0.5 text-xs">
+                    <div className="flex shrink-0 items-center rounded-lg border border-white/[0.07] bg-white/[0.03] p-0.5 text-xs">
                       <button
                         type="button"
                         onClick={() => onChangeToolPolicy('auto')}
-                        className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                        className={`rounded-md px-2.5 py-1 font-medium transition-all ${
                           toolPolicy === 'auto'
-                            ? 'bg-[#192030] text-white'
+                            ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                             : 'text-[#7E889C] hover:text-white'
                         }`}
                       >

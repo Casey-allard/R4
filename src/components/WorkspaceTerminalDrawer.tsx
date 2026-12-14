@@ -320,6 +320,17 @@ export function WorkspaceTerminalDrawer({
     };
   }, []);
 
+  useEffect(() => {
+    if (!showNetworkPopover) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowNetworkPopover(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showNetworkPopover]);
+
   const registerActions = useCallback((actions: LinuxPaneActions | null) => {
     actionsRef.current = actions;
   }, []);
@@ -458,7 +469,7 @@ export function WorkspaceTerminalDrawer({
       data-network-mode={networkConfig.mode}
       className={`${
         open ? 'flex' : 'hidden'
-      } relative shrink-0 flex-col border-t border-[#1F2430] bg-[#080A0F]`}
+      } relative shrink-0 flex-col border-t border-white/[0.07] bg-[#080A0F]`}
       style={{ height: `${drawerHeightPx}px` }}
     >
       {/* Top Drag-Resize Handle */}
@@ -467,18 +478,18 @@ export function WorkspaceTerminalDrawer({
         aria-orientation="horizontal"
         title="Drag to resize terminal"
         onMouseDown={handleStartDragResize}
-        className="h-1 w-full shrink-0 cursor-row-resize bg-transparent transition-colors hover:bg-[#8B5CF6]/50"
+        className="h-1 w-full shrink-0 cursor-row-resize bg-transparent transition-colors hover:bg-[#38BDF8]/50"
       />
 
       {/* Single Fast Linux 6.18.7 Terminal Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[#191E2A] bg-[#0D1017] px-3 text-[11px]">
+      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0B0E15]/90 px-3 text-[11px] backdrop-blur-xl">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={onClose}
             aria-label="Close terminal panel"
             title="Hide terminal (Ctrl+`)"
-            className="rounded p-0.5 text-[#7D8596] transition-colors hover:bg-[#171C28] hover:text-white"
+            className="rounded-md p-0.5 text-[#7D8596] transition-colors hover:bg-white/[0.07] hover:text-white"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -557,7 +568,7 @@ export function WorkspaceTerminalDrawer({
         <div
           role="dialog"
           aria-label="Browser VM Networking"
-          className="absolute bottom-full right-3 z-40 mb-1.5 max-h-[75vh] w-[356px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-lg border border-[#262E40] bg-[#0F131D] p-3 text-[11px] text-[#CBD5E1] shadow-2xl"
+          className="studio-popover-in absolute bottom-full right-3 z-40 mb-1.5 max-h-[75vh] w-[356px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-white/[0.09] bg-[#0B0E15]/90 p-3 text-[11px] text-[#CBD5E1] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_24px_64px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
         >
           <div className="mb-2 flex items-center justify-between">
             <div className="flex items-center gap-1.5 font-semibold text-[#F1F5F9]">

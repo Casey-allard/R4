@@ -30,6 +30,7 @@ interface HopfSidePanelProps {
   onOpenTelemetry?: () => void;
   paused?: boolean;
   chatContent?: React.ReactNode;
+  widthPx?: number;
 }
 
 const ALL_256_CELLS: readonly number[] = Array.from({ length: 256 }, (_, i) => i);
@@ -58,6 +59,7 @@ export function HopfSidePanel({
   onOpenTelemetry,
   paused = false,
   chatContent,
+  widthPx,
 }: HopfSidePanelProps) {
   const [activeView, setActiveView] = useState<SidePanelView>('hopf');
   const [hoveredCell, setHoveredCell] = useState<number | null>(null);
@@ -187,21 +189,24 @@ export function HopfSidePanel({
   return (
     <aside
       aria-label="Live Interactive 4D Hopf and CSR Admittance Panel"
-      className="flex h-full w-full flex-col border-l border-white/[0.05] bg-[#090B0F]/85 backdrop-blur-md lg:w-[320px] xl:w-[344px]"
+      style={widthPx ? { width: `${widthPx}px` } : undefined}
+      className={`flex h-full flex-col border-l border-white/[0.06] bg-[#090B0F]/78 backdrop-blur-2xl ${
+        widthPx ? 'w-full lg:w-auto' : 'w-full lg:w-[320px] xl:w-[344px]'
+      }`}
     >
       {/* Clean Header */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.05] px-3">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
         {chatContent ? (
-          <div className="flex items-center gap-1" role="tablist" aria-label="Side panel view">
+          <div className="flex items-center gap-0.5 rounded-lg bg-white/[0.03] p-0.5 ring-1 ring-inset ring-white/[0.05]" role="tablist" aria-label="Side panel view">
             <button
               type="button"
               role="tab"
               aria-selected={activeView === 'hopf'}
               onClick={() => setActiveView('hopf')}
-              className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-all ${
                 activeView === 'hopf'
-                  ? 'bg-[#151A26] text-white'
-                  : 'text-[#788194] hover:text-[#D2D7E0]'
+                  ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                  : 'text-[#808A9E] hover:text-[#D2D7E0]'
               }`}
             >
               <Orbit className="h-3.5 w-3.5 text-[#38BDF8]" />
@@ -212,10 +217,10 @@ export function HopfSidePanel({
               role="tab"
               aria-selected={activeView === 'chat'}
               onClick={() => setActiveView('chat')}
-              className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium whitespace-nowrap transition-all ${
                 activeView === 'chat'
-                  ? 'bg-[#151A26] text-white'
-                  : 'text-[#788194] hover:text-[#D2D7E0]'
+                  ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                  : 'text-[#808A9E] hover:text-[#D2D7E0]'
               }`}
             >
               <MessageSquare className="h-3.5 w-3.5 text-[#38BDF8]" />
@@ -230,7 +235,7 @@ export function HopfSidePanel({
         )}
 
         <div className="flex items-center gap-1">
-          <span className="mr-1 font-mono text-[10px] tabular-nums text-[#667085]">
+          <span className="mr-1 font-mono text-[10px] tabular-nums text-[#6B758B]">
             {isStreaming ? 'Live' : `f${activeFrame}`}
           </span>
           {onOpenTelemetry && (
@@ -239,7 +244,7 @@ export function HopfSidePanel({
               onClick={onOpenTelemetry}
               title="Open OpenTelemetry System & LLM Monitor"
               aria-label="Open OpenTelemetry System & LLM Monitor"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#6E778B] transition-colors hover:bg-[#151A26] hover:text-[#38BDF8]"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#758096] transition-all hover:bg-white/[0.07] hover:text-[#38BDF8] active:scale-95"
             >
               <Activity className="h-3.5 w-3.5" />
             </button>
@@ -250,7 +255,7 @@ export function HopfSidePanel({
               onClick={onExpandHopf}
               title="Open full 4D Hopf Trace Explorer"
               aria-label="Open full 4D Hopf Trace Explorer"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#6E778B] transition-colors hover:bg-[#151A26] hover:text-white"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#758096] transition-all hover:bg-white/[0.07] hover:text-white active:scale-95"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>

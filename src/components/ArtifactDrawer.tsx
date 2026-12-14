@@ -101,16 +101,16 @@ export function ArtifactDrawer({
       role="dialog"
       aria-modal="true"
       aria-label={`Artifact ${artifact.name}`}
-      className="fixed inset-0 z-50 flex items-center justify-end bg-black/60 backdrop-blur-xs"
+      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-end bg-black/55 backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="flex h-full w-full max-w-2xl flex-col border-l border-[#222735] bg-[#0D1017] shadow-2xl"
+        className="studio-drawer-in flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-[#0B0E15]/92 shadow-[-24px_0_80px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-[#1C202B] px-5 py-3.5">
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
-            <FileText className="h-4 w-4 shrink-0 text-[#4ADE80]" />
+            <FileText className="h-4 w-4 shrink-0 text-[#34D399]" />
             <div className="min-w-0">
               <div className="truncate font-mono text-xs font-semibold text-white">
                 {artifact.name}
@@ -121,16 +121,16 @@ export function ArtifactDrawer({
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             {onUpdateArtifact && (
               <button
                 type="button"
                 data-testid="artifact-edit-toggle"
                 onClick={() => setIsEditing((v) => !v)}
-                className={`flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap transition-all active:scale-[0.98] cursor-pointer ${
                   isEditing
-                    ? 'border-[#4F8BFF]/50 bg-[#4F8BFF]/15 text-[#9BC0FF]'
-                    : 'border-[#242936] bg-[#141822] text-[#CFD5E2] hover:border-[#3A4766] hover:text-white'
+                    ? 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#93C5FD]'
+                    : 'border-white/[0.08] bg-white/[0.04] text-[#CFD5E2] hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white'
                 }`}
               >
                 {isEditing ? (
@@ -151,7 +151,7 @@ export function ArtifactDrawer({
                 type="button"
                 onClick={handleSaveEdit}
                 data-testid="artifact-save-btn"
-                className="flex items-center gap-1.5 rounded-md bg-emerald-500 px-2.5 py-1.5 text-xs font-medium text-[#08110B] whitespace-nowrap transition-colors hover:bg-emerald-400 cursor-pointer"
+                className="flex items-center gap-1.5 rounded-lg bg-emerald-400 px-2.5 py-1.5 text-xs font-medium text-[#08110B] whitespace-nowrap transition-all hover:bg-emerald-300 active:scale-[0.98] cursor-pointer"
               >
                 <Save className="h-3.5 w-3.5" />
                 <span>Save</span>
@@ -164,10 +164,10 @@ export function ArtifactDrawer({
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               }}
-              className="flex items-center gap-1.5 rounded-md border border-[#242936] bg-[#141822] px-2.5 py-1.5 text-xs font-medium text-[#CFD5E2] whitespace-nowrap transition-colors hover:border-[#3A4766] hover:text-white cursor-pointer"
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-[#CFD5E2] whitespace-nowrap transition-all hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white active:scale-[0.98] cursor-pointer"
             >
               {copied ? (
-                <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
+                <Check className="h-3.5 w-3.5 text-[#34D399]" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
@@ -190,7 +190,7 @@ export function ArtifactDrawer({
                 a.remove();
                 URL.revokeObjectURL(url);
               }}
-              className="flex items-center gap-1.5 rounded-md border border-[#242936] bg-[#141822] px-2.5 py-1.5 text-xs font-medium text-[#CFD5E2] whitespace-nowrap transition-colors hover:border-[#3A4766] hover:text-white cursor-pointer"
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-[#CFD5E2] whitespace-nowrap transition-all hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white active:scale-[0.98] cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Download</span>
@@ -198,7 +198,7 @@ export function ArtifactDrawer({
             <button
               type="button"
               onClick={() => onSaveToWorkspace(effectiveArtifact)}
-              className="flex items-center gap-1.5 rounded-md border border-[#2B3750] bg-[#162034] px-2.5 py-1.5 text-xs font-medium text-[#A8C6FF] whitespace-nowrap transition-colors hover:border-[#4F8BFF] hover:text-white cursor-pointer"
+              className="flex items-center gap-1.5 rounded-lg border border-[#38BDF8]/25 bg-[#38BDF8]/10 px-2.5 py-1.5 text-xs font-medium text-[#93C5FD] whitespace-nowrap transition-all hover:border-[#38BDF8]/50 hover:bg-[#38BDF8]/18 hover:text-white active:scale-[0.98] cursor-pointer"
             >
               <FileCode2 className="h-3.5 w-3.5" />
               <span>Open in Files</span>
@@ -207,7 +207,7 @@ export function ArtifactDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close artifact viewer"
-              className="rounded-md p-1.5 text-[#8B92A0] transition-colors hover:bg-[#191E2A] hover:text-white cursor-pointer"
+              className="rounded-lg p-1.5 text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>

@@ -53,6 +53,7 @@ interface CursorExplorerProps {
   githubBranch?: string | null;
   githubConnected?: boolean;
   onOpenGitHubSettings?: () => void;
+  widthPx?: number;
 }
 
 export function CursorExplorer({
@@ -81,6 +82,7 @@ export function CursorExplorer({
   githubBranch,
   githubConnected,
   onOpenGitHubSettings,
+  widthPx,
 }: CursorExplorerProps) {
   const [internalTab, setInternalTab] = useState<ExplorerTab>('files');
   const activeTab = explorerTab ?? internalTab;
@@ -150,11 +152,14 @@ export function CursorExplorer({
   return (
     <aside
       aria-label="Workspace Explorer"
-      className="flex h-full w-[256px] shrink-0 flex-col border-r border-[#151923] bg-[#090B0F]"
+      style={widthPx ? { width: `${widthPx}px` } : undefined}
+      className={`flex h-full shrink-0 flex-col border-r border-white/[0.06] bg-[#090B0F]/82 backdrop-blur-2xl ${
+        widthPx ? '' : 'w-[256px]'
+      }`}
     >
       {/* Explorer Header */}
-      <div className="flex h-10 items-center justify-between border-b border-[#151923] px-3">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-[#6D778B]">
+      <div className="flex h-10 items-center justify-between border-b border-white/[0.06] px-3">
+        <span className="text-[11px] font-medium tracking-wide text-[#758096]">
           Workspace
         </span>
         <div className="flex items-center gap-0.5">
@@ -165,7 +170,7 @@ export function CursorExplorer({
               data-testid="open-local-folder-btn"
               title="Open local PC folder"
               aria-label="Open local PC folder"
-              className="flex h-6 w-6 items-center justify-center rounded-md text-[#7C869A] transition-colors hover:bg-[#141925] hover:text-white cursor-pointer"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[#7C869A] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
             >
               <FolderInput className="h-3.5 w-3.5" />
             </button>
@@ -177,7 +182,7 @@ export function CursorExplorer({
               data-testid="explorer-upload-files-btn"
               title="Upload files from PC"
               aria-label="Upload files from PC"
-              className="flex h-6 w-6 items-center justify-center rounded-md text-[#7C869A] transition-colors hover:bg-[#141925] hover:text-white cursor-pointer"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[#7C869A] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
             >
               <Upload className="h-3.5 w-3.5" />
             </button>
@@ -190,7 +195,7 @@ export function CursorExplorer({
             }}
             title="New file"
             aria-label="Create new workspace file"
-            className="flex h-6 w-6 items-center justify-center rounded-md text-[#7C869A] transition-colors hover:bg-[#141925] hover:text-white focus-visible:outline-2 focus-visible:outline-[#4F8BFF]"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[#7C869A] transition-colors hover:bg-white/[0.07] hover:text-white"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -198,56 +203,60 @@ export function CursorExplorer({
       </div>
 
       {/* 3-Tab IDE Switcher: Files | Search | Changes */}
-      <div
-        role="tablist"
-        aria-label="Explorer sections"
-        className="grid grid-cols-3 border-b border-[#151923] bg-[#0B0D12] p-1 text-[11px]"
-      >
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'files'}
-          data-testid="explorer-tab-files"
-          onClick={() => setTab('files')}
-          className={`rounded-md py-1 font-medium transition-colors cursor-pointer ${
-            activeTab === 'files'
-              ? 'bg-[#171C28] text-white'
-              : 'text-[#788296] hover:text-[#D2D7E0]'
-          }`}
+      <div className="border-b border-white/[0.06] p-1.5">
+        <div
+          role="tablist"
+          aria-label="Explorer sections"
+          className="grid grid-cols-3 rounded-lg bg-white/[0.03] p-0.5 text-[11px] ring-1 ring-inset ring-white/[0.05]"
         >
-          Files
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'search'}
-          data-testid="explorer-tab-search"
-          onClick={() => setTab('search')}
-          className={`rounded-md py-1 font-medium transition-colors cursor-pointer ${
-            activeTab === 'search'
-              ? 'bg-[#171C28] text-white'
-              : 'text-[#788296] hover:text-[#D2D7E0]'
-          }`}
-        >
-          Search
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={activeTab === 'changes'}
-          data-testid="explorer-tab-changes"
-          onClick={() => setTab('changes')}
-          className={`flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors cursor-pointer ${
-            activeTab === 'changes'
-              ? 'bg-[#171C28] text-white'
-              : 'text-[#788296] hover:text-[#D2D7E0]'
-          }`}
-        >
-          <span>Changes</span>
-          {changedFiles.length > 0 && (
-            <span className="font-mono text-[10px] text-[#F59E0B]">{changedFiles.length}</span>
-          )}
-        </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'files'}
+            data-testid="explorer-tab-files"
+            onClick={() => setTab('files')}
+            className={`rounded-md py-1 font-medium transition-all cursor-pointer ${
+              activeTab === 'files'
+                ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                : 'text-[#808A9E] hover:text-[#D2D7E0]'
+            }`}
+          >
+            Files
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'search'}
+            data-testid="explorer-tab-search"
+            onClick={() => setTab('search')}
+            className={`rounded-md py-1 font-medium transition-all cursor-pointer ${
+              activeTab === 'search'
+                ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                : 'text-[#808A9E] hover:text-[#D2D7E0]'
+            }`}
+          >
+            Search
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'changes'}
+            data-testid="explorer-tab-changes"
+            onClick={() => setTab('changes')}
+            className={`flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-all cursor-pointer ${
+              activeTab === 'changes'
+                ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                : 'text-[#808A9E] hover:text-[#D2D7E0]'
+            }`}
+          >
+            <span>Changes</span>
+            {changedFiles.length > 0 && (
+              <span className="font-mono text-[10px] tabular-nums text-[#FBBF24]">
+                {changedFiles.length}
+              </span>
+            )}
+          </button>
+        </div>
       </div>
 
       {/* Mounted Local PC Folder / Linked GitHub Status Bar */}
