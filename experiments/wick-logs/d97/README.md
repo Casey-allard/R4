@@ -74,4 +74,45 @@ The pass bar, set by Studio:
 - ±4 fuse hits near 0;
 - val NLL ≤ 2.5637 at step 7000 (stab7k 2.5437 + 0.02).
 
-RESULTS PENDING.
+**Result: FAIL on two of the three bars.** The run finished cleanly at step 7000:
+- exit code 0;
+- export `l4-7k.uor-lut`, 104,411,136 bytes;
+- GPU==CPU parity `0x9310f233156509a4`, which the disk reload reproduces;
+- overflow_groups=0;
+- trainer commit `9796450`.
+
+The checkpoint stays on wick (`/mnt/nvme2tb/claude/uor-native/runs/d97-runs/l4-7k.uor-lut`) and is not committed. No code was changed after the run, and no further arm was launched.
+
+| Bar | Target | stab7k | D97 λ=4 | Verdict |
+|---|---|---|---|---|
+| peak/b11 carrier-grad RMS ratio, step 7000 | ≤ 2.0× | 5.47× | **3.97×** (peak b4 0.2135 / b11 0.05375) | **FAIL** |
+| ±4 fuse hits, d_carrier, all blocks, per step | near 0 | 851 at 7000, 1,746 at 6500 | **392** at 7000, **1,394** at 6500 | **FAIL** |
+| val NLL, step 7000 | ≤ 2.5637 | 2.5437 | **2.5573** | PASS (0.0136 worse than stab7k) |
+
+The peak/b11 ratio over the run, every 1,000 steps:
+
+| step | 1000 | 2000 | 3000 | 4000 | 5000 | 6000 | 7000 |
+|---|---|---|---|---|---|---|---|
+| stab7k | 1.70 | 1.88 | 2.25 | 3.05 | 3.71 | 4.63 | 5.47 |
+| D97 λ=4 | 1.70 | 1.87 | 2.07 | 2.42 | 2.89 | 3.46 | 3.97 |
+
+d_carrier fuse hits per logged step:
+
+| step | 3000 | 4000 | 5000 | 6000 | 6500 | 7000 |
+|---|---|---|---|---|---|---|
+| stab7k | 33 | 61 | 175 | 545 | 1,746 | 851 |
+| D97 λ=4 | 30 | 30 | 105 | 158 | 1,394 | 392 |
+
+At step 7000 the hits are in b3–b7 (205/119/64/3/1). Blocks b8–b11 have 0.
+
+**What D97 did and did not do (step 7000):**
+- **Cancellation, b5–b11: fixed and held.** cos(x_norm, conv) is −0.017 to +0.040, against −0.23 to −0.39 in p2diag at step 2000. Mid-norm input RMS is above 256: the norm Jacobian 256/rms has a mean of 0.955–0.985. Rows below 256 are 11–15% in b6–b11.
+- **The carrier gradient still grows by about 1.2× per block, from b11 (0.054) to b4 (0.214).** The forward conv carrier gain 1+Σwc is above 1 in every block: mean 1.04–1.21, per-channel max 1.76–2.57. The penalty does not act on that gain. It only pushes rows whose mid-norm input is below 256.
+- **Amplification in b1–b4: outside the penalty's reach.** cos(x_norm, conv) is +0.30/+0.51/+0.63/+0.55, and sum²/x² is 1.26–1.52. The mid-norm input there is 290–315 (Jacobian 0.81–0.89), above 256, so the one-sided hinge is zero in exactly the blocks where the gradient peaks and the fuses fire.
+- **New: b2 memory-path backward saturation.** At step 7000, b2 has 398 dhmem ±4 hits and 3 d_v hits; the sum over all logged steps is 1,791. In stab7k the memory path had no such hits recorded at step 7000.
+
+**Not run; for Studio and Casey to decide.** These are hypotheses only:
+1. A two-sided version of the same penalty, λ·(1 − r/256)² with no hinge. It would also pull the b1–b4 overshoot (r ≈ 300) back toward 256. It is the smallest change that reaches the blocks where the gradient now peaks.
+2. A bound on the per-channel conv carrier gain 1+Σwc, which is the remaining per-block amplifier.
+
+The P2 diagnostics show that neither the λ sweep nor this run changed the memory path: mix_out RMS is 0.8 in most blocks. That question stays with the separate `memprobe` result.
