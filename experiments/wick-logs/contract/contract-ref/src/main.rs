@@ -6,6 +6,7 @@
 // 2) Val slice: picks a turn-aligned window from the held-out val tail, writes it as a UORT v1
 //    file (64-byte header + u16le) and the trainer's decode of it as the reference text.
 use uor_r4_core::model::{forward_step_exact, SimpleVocabDecoder, UorlV2Model, UorlV2State};
+use uor_r4_core::v10::UorlV10Model;
 use uor_r4_core::SpeakerPhase;
 
 fn json_str(s: &str) -> String {
@@ -28,11 +29,29 @@ fn json_str(s: &str) -> String {
 fn main() {
     let a: Vec<String> = std::env::args().collect();
     let (model_p, tok_p, tail_tok, tail_mask, out) = (&a[1], &a[2], &a[3], &a[4], &a[5]);
-    let model = UorlV2Model::load_file(model_p).expect("model");
-    let hdr = &model.header;
+    // v10 files (bytes 4..8 = 10) run the same forward with the routed experts read from the E8
+    // planes (UorlV10Model::forward_step); every other version runs forward_step_exact.
+    let raw = std::fs::read(model_p).expect("model");
+    let is_v10 = raw.len() >= 8 && u32::from_le_bytes(raw[4..8].try_into().unwrap()) == 10;
+    let (v8, v10) = if is_v10 {
+        (None, Some(UorlV10Model::from_bytes(&raw).expect("v10 model")))
+    } else {
+        (Some(UorlV2Model::from_bytes(&raw).expect("model")), None)
+    };
+    let hdr = match (&v8, &v10) { (Some(m), _) => &m.header, (_, Some(m)) => &m.base.header, _ => unreachable!() };
+    let step = |st: &mut UorlV2State, t: u32, ph: SpeakerPhase| -> u32 {
+        match (&v8, &v10) {
+            (Some(m), _) => forward_step_exact(m, st, t, ph, false).0,
+            (_, Some(m)) => m.forward_step(st, t, ph, false).0,
+            _ => unreachable!(),
+        }
+    };
     let vocab = hdr.vocab_size as usize;
     let dec = SimpleVocabDecoder::load_hf_json(tok_p, vocab).expect("tokenizer");
-    println!("model v{} vocab {}", hdr.version, vocab);
+    println!("model v{} vocab {}{}", hdr.version, vocab, match &v10 {
+        Some(m) => format!(" | parity_probe=0x{:016x} header_parity=0x{:016x}", m.parity_probe(), hdr.parity_checksum),
+        None => String::new(),
+    });
 
     let cases: [(&str, usize, bool); 5] = [
         ("The quick brown fox", 32, false),
@@ -52,7 +71,7 @@ fn main() {
         let mut st = UorlV2State::new(hdr);
         let mut next = 1u32;
         for &t in &ids {
-            next = forward_step_exact(&model, &mut st, t, SpeakerPhase::User, false).0;
+            next = step(&mut st, t, SpeakerPhase::User);
         }
         let mut gen: Vec<u32> = Vec::new();
         let mut reply = String::new();
@@ -61,7 +80,7 @@ fn main() {
             gen.push(next);
             reply.push_str(&dec.decode(&[next]));
             if let Some(i) = reply.find("\nUser:") { reply.truncate(i); break; }
-            next = forward_step_exact(&model, &mut st, next, SpeakerPhase::Assistant, false).0;
+            next = step(&mut st, next, SpeakerPhase::Assistant);
         }
         let joint = dec.decode(&gen);
         println!("case {ci}: prompt_ids={:?}\n  reply(per-piece)={:?}\n  joint_decode_equal_prefix={}", ids, reply, joint.starts_with(&reply));
