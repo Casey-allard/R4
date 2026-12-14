@@ -128,6 +128,20 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                 }
             }
             if bi + 1 == b.blocks.len() {
+                // Full q check (harmonic + projection): rebuild the read acc_h[c] = Σ_m (q*next)>>12
+                // and compare with mix_acc, which still holds the last block's read after the step.
+                for h in 0..nh {
+                    for c in 0..dh {
+                        let mut acc = 0i32;
+                        for mm in 0..shm {
+                            let next = st.harmonic_mem[bi][(h * shm + mm) * dh + c];
+                            acc += (q[h * shm + mm] as i32 * next) >> 12;
+                        }
+                        if acc != st.mix_acc[h * dh + c] {
+                            bad += 1;
+                        }
+                    }
+                }
                 for i in 0..qk {
                     if kp[i] != st.k_proj[i] || qp[i] != st.q_proj[i] {
                         bad += 1;

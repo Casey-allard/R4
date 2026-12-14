@@ -13,6 +13,7 @@ only when the mismatch count is 0.
 
 - Defect: `ksh[i] = ks >> 18` (harmonic part doubled). `logs/defect.log`:
   `mismatches = 5104974 (must be 0)` and `self-check FAILED: numbers not printed`.
+- Second defect, q only (`qsh[i] = qs >> 18`), after the last block was given a full q check (its read `Σ_m (q·next)>>12` is rebuilt and compared with `state.mix_acc`): `logs/defect-q.log`, `mismatches = 35586`, FAILED. q in the other blocks cannot be checked against the state; it uses the same code path as the last block.
 - Restored: `logs/restored.log`: `mismatches = 0`.
 - Real runs: `logs/kq-armA.log` and `logs/kq-combo7k.log`, 0 mismatches at L = 16 and 64, ~5 s each on wick CPU.
 
