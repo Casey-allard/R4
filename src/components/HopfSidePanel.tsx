@@ -187,10 +187,10 @@ export function HopfSidePanel({
   return (
     <aside
       aria-label="Live Interactive 4D Hopf and CSR Admittance Panel"
-      className="flex h-full w-full flex-col border-l border-[#1C1F28] bg-[#0D0F14] lg:w-[328px] xl:w-[356px]"
+      className="flex h-full w-full flex-col border-l border-white/[0.05] bg-[#090B0F]/85 backdrop-blur-md lg:w-[320px] xl:w-[344px]"
     >
-      {/* Clean Header: No tabs on Agent view; minimal 2-tab switch only when sidebar Agent chat is available */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#1C1F28] px-3">
+      {/* Clean Header */}
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.05] px-3">
         {chatContent ? (
           <div className="flex items-center gap-1" role="tablist" aria-label="Side panel view">
             <button
@@ -198,13 +198,13 @@ export function HopfSidePanel({
               role="tab"
               aria-selected={activeView === 'hopf'}
               onClick={() => setActiveView('hopf')}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                 activeView === 'hopf'
-                  ? 'bg-[#1A1F2B] text-white'
-                  : 'text-[#848B9B] hover:bg-[#141720] hover:text-[#D2D7E0]'
+                  ? 'bg-[#151A26] text-white'
+                  : 'text-[#788194] hover:text-[#D2D7E0]'
               }`}
             >
-              <Orbit className="h-3.5 w-3.5 text-[#7AA8FF]" />
+              <Orbit className="h-3.5 w-3.5 text-[#38BDF8]" />
               <span>4D Hopf</span>
             </button>
             <button
@@ -212,26 +212,26 @@ export function HopfSidePanel({
               role="tab"
               aria-selected={activeView === 'chat'}
               onClick={() => setActiveView('chat')}
-              className={`flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
+              className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors ${
                 activeView === 'chat'
-                  ? 'bg-[#1A1F2B] text-white'
-                  : 'text-[#848B9B] hover:bg-[#141720] hover:text-[#D2D7E0]'
+                  ? 'bg-[#151A26] text-white'
+                  : 'text-[#788194] hover:text-[#D2D7E0]'
               }`}
             >
-              <MessageSquare className="h-3.5 w-3.5 text-[#7AA8FF]" />
+              <MessageSquare className="h-3.5 w-3.5 text-[#38BDF8]" />
               <span>Agent</span>
             </button>
           </div>
         ) : (
           <div className="flex items-center gap-2">
-            <Orbit className="h-3.5 w-3.5 text-[#7AA8FF]" />
-            <span className="text-xs font-medium text-white">4D Hopf · Interactive</span>
+            <Orbit className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <span className="text-xs font-medium text-[#E6ECF8]">4D Hopf</span>
           </div>
         )}
 
-        <div className="flex items-center gap-1.5">
-          <span className="font-mono text-[10.5px] tabular-nums text-[#7A8499]">
-            {isStreaming ? 'Tracing' : `${displayTokens.length} tok · f${activeFrame}`}
+        <div className="flex items-center gap-1">
+          <span className="mr-1 font-mono text-[10px] tabular-nums text-[#667085]">
+            {isStreaming ? 'Live' : `f${activeFrame}`}
           </span>
           {onOpenTelemetry && (
             <button
@@ -239,7 +239,7 @@ export function HopfSidePanel({
               onClick={onOpenTelemetry}
               title="Open OpenTelemetry System & LLM Monitor"
               aria-label="Open OpenTelemetry System & LLM Monitor"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#848B9B] transition-colors hover:bg-[#1A1F2B] hover:text-[#38BDF8]"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#6E778B] transition-colors hover:bg-[#151A26] hover:text-[#38BDF8]"
             >
               <Activity className="h-3.5 w-3.5" />
             </button>
@@ -250,7 +250,7 @@ export function HopfSidePanel({
               onClick={onExpandHopf}
               title="Open full 4D Hopf Trace Explorer"
               aria-label="Open full 4D Hopf Trace Explorer"
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#848B9B] transition-colors hover:bg-[#1A1F2B] hover:text-white"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-[#6E778B] transition-colors hover:bg-[#151A26] hover:text-white"
             >
               <Maximize2 className="h-3.5 w-3.5" />
             </button>
@@ -267,7 +267,7 @@ export function HopfSidePanel({
       {activeView === 'hopf' && (
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
           {/* Interactive 4D Hopf Fibration Canvas */}
-          <div className="relative h-[226px] shrink-0 overflow-hidden border-b border-[#1C1F28] bg-[#080A0F]">
+          <div className="relative h-[236px] shrink-0 overflow-hidden border-b border-white/[0.05] bg-[#07090D]">
             <InteractiveHopfCanvas
               variant="sidebar"
               manifold={manifold}
@@ -280,26 +280,22 @@ export function HopfSidePanel({
               paused={paused}
               resetCameraSignal={resetCamSignal}
             />
-            <div className="pointer-events-none absolute inset-x-3 top-2 flex items-center justify-between font-mono text-[10px]">
-              <span className={preserve4DFiber ? 'text-[#8E96A8]' : 'text-[#FBBF24]/90'}>
-                {preserve4DFiber ? 'S³ → S² × S¹ · Drag / Click node' : '2D Planar Collapse · r = 1'}
+            <div className="pointer-events-none absolute inset-x-3 top-2.5 flex items-center justify-between font-mono text-[10px]">
+              <span className={preserve4DFiber ? 'text-[#788194]' : 'text-[#FBBF24]/90'}>
+                {preserve4DFiber ? 'S³ → S² × S¹' : '2D Ablated'}
               </span>
-              <span className={`tabular-nums ${preserve4DFiber ? 'text-[#7AA8FF]' : 'text-[#F59E0B]'}`}>
-                {isStreaming
-                  ? 'Live trace'
-                  : preserve4DFiber
-                    ? `Shell ${activeShell} · f${activeFrame}`
-                    : `Collapsed · f${activeFrame}`}
+              <span className={`tabular-nums ${preserve4DFiber ? 'text-[#38BDF8]' : 'text-[#F59E0B]'}`}>
+                {isStreaming ? 'Live' : `Shell ${activeShell}`}
               </span>
             </div>
-            <div className="absolute inset-x-3 bottom-2 flex items-center justify-between font-mono text-[10.5px]">
+            <div className="absolute inset-x-3 bottom-2.5 flex items-center justify-between font-mono text-[10px]">
               <button
                 type="button"
                 data-testid="hopf-side-toggle-4d"
                 onClick={onToggle4DFiber}
                 className={`transition-colors whitespace-nowrap ${
                   preserve4DFiber
-                    ? 'text-[#7AA8FF] hover:text-white'
+                    ? 'text-[#38BDF8] hover:text-white'
                     : 'text-[#F59E0B] hover:text-[#FCD34D]'
                 }`}
               >
@@ -312,26 +308,26 @@ export function HopfSidePanel({
                   setResetCamSignal((n) => n + 1);
                   onResetManifold();
                 }}
-                className="text-[#7A8499] transition-colors hover:text-white whitespace-nowrap"
+                className="text-[#667085] transition-colors hover:text-white whitespace-nowrap"
               >
-                Reset View
+                Reset
               </button>
             </div>
           </div>
 
           {/* Phase Legend Strip */}
-          <div className="flex items-center justify-between border-b border-[#1C1F28] bg-[#0A0C12] px-3 py-1.5 font-mono text-[10px]">
+          <div className="flex items-center justify-between border-b border-white/[0.05] px-3 py-1.5 font-mono text-[10px]">
             {PHASE_LEGEND.map((phase) => {
               const meta = TOKEN_PHASE_META[phase];
               const count = displayTokens.filter((t) => t.phase === phase).length;
               return (
-                <div key={phase} className="flex items-center gap-1.5 text-[#9AA3B5]">
+                <div key={phase} className="flex items-center gap-1.5 text-[#7E879A]">
                   <span
                     className="inline-block h-1.5 w-1.5 rounded-full"
                     style={{ backgroundColor: meta.hex }}
                   />
                   <span>{meta.shortLabel}</span>
-                  <span className="tabular-nums text-[#677084]">{count}</span>
+                  <span className="tabular-nums text-[#535C6E]">{count}</span>
                 </div>
               );
             })}
@@ -341,7 +337,7 @@ export function HopfSidePanel({
           {selectedToken && (
             <div
               data-testid="hopf-side-token-inspector"
-              className="border-b border-[#1C1F28] bg-[#0E1118] px-3.5 py-2.5"
+              className="border-b border-white/[0.05] bg-white/[0.02] px-3.5 py-2.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-1.5 font-mono text-[11px]">
@@ -400,7 +396,7 @@ export function HopfSidePanel({
 
               {/* Quick action to jump directly into full Traces Explorer */}
               {onInspectTokenInTraces && (
-                <div className="mt-2.5 flex items-center justify-between border-t border-[#1A1F2B] pt-2">
+                <div className="mt-2.5 flex items-center justify-between border-t border-white/[0.05] pt-2">
                   <span className="truncate font-mono text-[10px] text-[#7A8499]">
                     id {selectedToken.tokenId} · {selectedToken.cellHex}
                   </span>
@@ -419,31 +415,26 @@ export function HopfSidePanel({
           )}
 
           {/* Quaternion & Fiber Coordinates */}
-          <div className="border-b border-[#1C1F28] px-3.5 py-2.5 font-mono text-[11px] tabular-nums">
-            <div className="flex items-center justify-between text-[#848B9B]">
-              <span>Quaternion S³</span>
-              <span className="text-[#D2D7E0]">
+          <div className="border-b border-white/[0.05] px-3.5 py-2 font-mono text-[10.5px] tabular-nums">
+            <div className="flex items-center justify-between text-[#6E778B]">
+              <span>S³</span>
+              <span className="text-[#C8D1E3]">
                 ({qa}, {qb}, {qc}, {qd})
               </span>
             </div>
-            <div className="mt-1 flex items-center justify-between text-[#848B9B]">
-              <span>Fiber Phase · Icosian</span>
-              <span className="text-[#D2D7E0]">
+            <div className="mt-1 flex items-center justify-between text-[#6E778B]">
+              <span>Fiber · Icosian</span>
+              <span className="text-[#C8D1E3]">
                 {activeFiberDeg}° · #{activeIcosian}
               </span>
             </div>
           </div>
 
           {/* 256-Cell Sparse CSR Admittance Matrix (16×16 Integer Serving Grid) */}
-          <div className="flex flex-1 flex-col gap-3 p-3.5">
-            <div className="flex items-baseline justify-between gap-2">
-              <div>
-                <div className="text-xs font-medium text-white">256-Cell CSR Admittance</div>
-                <div className="text-[11px] text-[#7D8596]">
-                  Z/256Z sparse CSR admittance grid (routing telemetry)
-                </div>
-              </div>
-              <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-[#60A5FA]">
+          <div className="flex flex-1 flex-col gap-2.5 p-3.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[11.5px] font-medium text-[#E6ECF8]">256-Cell CSR Admittance</div>
+              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[#38BDF8]">
                 {admittedSet.size} / 256
               </span>
             </div>
@@ -452,7 +443,7 @@ export function HopfSidePanel({
             <div
               data-testid="csr-256-grid"
               onMouseLeave={() => setHoveredCell(null)}
-              className="rounded-lg border border-[#1C212E] bg-[#0A0C11] p-2"
+              className="rounded-xl border border-white/[0.05] bg-[#07090D]/80 p-2"
             >
               <div className="grid grid-cols-[repeat(16,minmax(0,1fr))] gap-[3px]">
                 {ALL_256_CELLS.map((cell) => {
@@ -481,7 +472,7 @@ export function HopfSidePanel({
                             ? 'bg-[#2E6FF2]'
                             : isRecent
                               ? 'bg-[#1A3363]'
-                              : 'bg-[#141822]'
+                              : 'bg-[#121620]'
                       }`}
                     />
                   );
@@ -490,36 +481,32 @@ export function HopfSidePanel({
             </div>
 
             {/* Live CSR Readout & Active Hex Cells */}
-            <div className="space-y-2 pb-4 font-mono text-[11px] tabular-nums">
-              <div className="flex items-center justify-between text-[#848B9B]">
+            <div className="space-y-1.5 pb-3 font-mono text-[10.5px] tabular-nums">
+              <div className="flex items-center justify-between text-[#6E778B]">
                 <span>
                   {hoveredCell !== null
-                    ? `Cell 0x${hoveredCell.toString(16).padStart(2, '0')}`
+                    ? `0x${hoveredCell.toString(16).padStart(2, '0')}`
                     : 'Scan Reduction'}
                 </span>
-                <span className="text-[#D2D7E0]">
+                <span className="text-[#C8D1E3]">
                   {hoveredCell !== null
                     ? admittedSet.has(hoveredCell)
-                      ? 'Admitted (dp4a active)'
+                      ? 'Admitted'
                       : recentSet.has(hoveredCell)
-                        ? 'Recent trail cell'
-                        : 'Pruned (0 ops)'
-                    : `${scanReduction}× fewer grid cells scanned`}
+                        ? 'Recent trail'
+                        : 'Pruned'
+                    : `${scanReduction}× fewer cells`}
                 </span>
               </div>
 
               {activeList.length > 0 && (
-                <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[10.5px]">
+                <div className="truncate text-[10px] text-[#667085]">
                   {activeList.slice(0, 8).map((c, idx) => (
-                    <span
-                      key={c}
-                      className={`rounded border px-1.5 py-0.5 ${
-                        idx === 0
-                          ? 'border-[#3B6AC9] bg-[#142341] text-[#93C5FD]'
-                          : 'border-[#1E2534] bg-[#10141D] text-[#8E9BB2]'
-                      }`}
-                    >
-                      0x{c.toString(16).padStart(2, '0')}
+                    <span key={c}>
+                      {idx > 0 && <span className="mx-1 text-[#2A3142]">·</span>}
+                      <span className={idx === 0 ? 'text-[#38BDF8]' : 'text-[#8B95AA]'}>
+                        0x{c.toString(16).padStart(2, '0')}
+                      </span>
                     </span>
                   ))}
                 </div>

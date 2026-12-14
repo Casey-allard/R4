@@ -119,7 +119,7 @@ function TimeSeriesChart({
   const activeIdx = hoverIdx !== null && hoverIdx < count ? hoverIdx : count > 0 ? count - 1 : null;
 
   return (
-    <div className="bg-[#10131B] border border-[#1C212E] rounded-lg p-3.5 flex flex-col">
+    <div className="bg-white/[0.02] border border-white/[0.055] rounded-2xl p-4 flex flex-col">
       <div className="flex items-start justify-between gap-2 mb-2.5">
         <div className="min-w-0">
           <div className="text-[12px] font-medium text-[#E6ECF8] truncate">{title}</div>
@@ -147,7 +147,7 @@ function TimeSeriesChart({
       </div>
 
       {count === 0 || visibleSeries.length === 0 ? (
-        <div className="h-[148px] flex items-center justify-center text-[11px] text-[#6A7387] border border-dashed border-[#1E2433] rounded-md">
+        <div className="h-[148px] flex items-center justify-center text-[11px] text-[#6A7387] border border-dashed border-white/[0.06] rounded-xl">
           {emptyMessage}
         </div>
       ) : (
@@ -688,17 +688,17 @@ export function OtelObservabilityView({
   );
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#0A0C10] text-[#E6ECF8] overflow-y-auto">
-      <div className="w-full max-w-[1440px] mx-auto px-5 py-4 space-y-4">
+    <div className="flex-1 min-h-0 flex flex-col bg-[#090B0F] text-[#E6ECF8] overflow-y-auto">
+      <div className="w-full max-w-[1440px] mx-auto px-6 py-5 space-y-4">
         {/* Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#1C212E]">
-          <div className="flex items-center gap-3 min-w-0">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.055]">
+          <div className="flex items-center gap-2.5 min-w-0">
             <Activity className="w-4 h-4 text-[#38BDF8] shrink-0" />
             <div className="min-w-0">
-              <h1 className="text-[15px] font-semibold tracking-tight text-[#F1F5FD] leading-tight">
-                OpenTelemetry Observability
+              <h1 className="text-base font-semibold tracking-tight text-white leading-tight">
+                OpenTelemetry
               </h1>
-              <div className="flex items-center gap-2 text-[11px] text-[#7D879B] mt-0.5 flex-wrap">
+              <div className="flex items-center gap-2 text-[11px] text-[#788296] mt-0.5 flex-wrap">
                 <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
@@ -713,9 +713,9 @@ export function OtelObservabilityView({
                     ? 'Paused'
                     : hostReachable
                       ? 'Live 1.5s · Host + Browser'
-                      : 'Live 1.5s · Browser only'}
+                      : 'Live 1.5s · Browser'}
                 </span>
-                <span className="text-[#2B3345]">·</span>
+                <span className="text-[#232A3A]">·</span>
                 <span className="font-mono tabular-nums">
                   {history.length} samples · {unifiedTraces.length} traces
                 </span>
@@ -723,11 +723,11 @@ export function OtelObservabilityView({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1 flex-wrap">
             <button
               type="button"
               onClick={() => setSamplingPaused((p) => !p)}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11.5px] font-medium text-[#C8D1E3] bg-[#10131B] border border-[#1C212E] hover:border-[#2C3548] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs text-[#A8B4CA] hover:bg-[#141925] hover:text-white transition-colors"
             >
               {samplingPaused ? <Play className="w-3.5 h-3.5 text-[#34D399]" /> : <Pause className="w-3.5 h-3.5 text-[#F59E0B]" />}
               {samplingPaused ? 'Resume' : 'Pause'}
@@ -735,7 +735,7 @@ export function OtelObservabilityView({
             <button
               type="button"
               onClick={() => setHistory([])}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11.5px] text-[#9AA4B8] bg-[#10131B] border border-[#1C212E] hover:border-[#2C3548] hover:text-[#E6ECF8] transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs text-[#8A94A8] hover:bg-[#141925] hover:text-white transition-colors"
               title="Clear rolling chart history"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -744,24 +744,24 @@ export function OtelObservabilityView({
             <button
               type="button"
               onClick={handleCopyOtlp}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11.5px] text-[#C8D1E3] bg-[#10131B] border border-[#1C212E] hover:border-[#2C3548] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs text-[#A8B4CA] hover:bg-[#141925] hover:text-white transition-colors"
             >
               {copiedOtlp ? <Check className="w-3.5 h-3.5 text-[#34D399]" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedOtlp ? 'Copied OTLP' : 'Copy OTLP'}
+              {copiedOtlp ? 'Copied' : 'Copy OTLP'}
             </button>
             <button
               type="button"
               onClick={handleExportOtlp}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-[11.5px] text-[#C8D1E3] bg-[#10131B] border border-[#1C212E] hover:border-[#2C3548] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs text-[#A8B4CA] hover:bg-[#141925] hover:text-white transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
-              Export JSON
+              Export
             </button>
-            <div className="h-4 w-px bg-[#1C212E] mx-0.5 hidden sm:block" />
+            <div className="h-3.5 w-px bg-[#1C212E] mx-1 hidden sm:block" />
             <button
               type="button"
               onClick={onOpenTraces}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11.5px] text-[#38BDF8] hover:bg-[#10131B] transition-colors"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs text-[#38BDF8] hover:bg-[#141925] transition-colors"
             >
               Traces
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -769,7 +769,7 @@ export function OtelObservabilityView({
             <button
               type="button"
               onClick={onOpenScoreboard}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-[11.5px] text-[#9AA4B8] hover:text-[#E6ECF8] hover:bg-[#10131B] transition-colors"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs text-[#8A94A8] hover:text-white hover:bg-[#141925] transition-colors"
             >
               Scoreboard
               <ArrowUpRight className="w-3.5 h-3.5" />
@@ -778,7 +778,7 @@ export function OtelObservabilityView({
         </div>
 
         {/* Active Model Verification & Live Geometric State Strip */}
-        <div className="bg-[#10131B] border border-[#1C212E] rounded-lg px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+        <div className="bg-white/[0.02] border border-white/[0.055] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <span
               className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
@@ -862,7 +862,7 @@ export function OtelObservabilityView({
         </div>
 
         {/* 4-Column Live System KPI Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 bg-[#10131B] border border-[#1C212E] rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-[#1C212E]">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 bg-white/[0.02] border border-white/[0.055] rounded-2xl divide-y sm:divide-y-0 sm:divide-x divide-white/[0.05]">
           {/* CPU */}
           <div className="p-3.5">
             <div className="flex items-center justify-between text-[11px] text-[#7D879B]">
@@ -1125,8 +1125,8 @@ export function OtelObservabilityView({
         {/* Bottom 12-Column Detail Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
           {/* Connected OTel Traces Table (8 cols) */}
-          <div className="lg:col-span-8 bg-[#10131B] border border-[#1C212E] rounded-lg flex flex-col min-h-[280px]">
-            <div className="px-3.5 py-2.5 border-b border-[#1C212E] flex flex-wrap items-center justify-between gap-2">
+          <div className="lg:col-span-8 bg-white/[0.02] border border-white/[0.055] rounded-2xl flex flex-col min-h-[280px]">
+            <div className="px-4 py-3 border-b border-white/[0.05] flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-[12px] font-medium text-[#E6ECF8]">
                   Recorded Inference Traces
@@ -1136,15 +1136,15 @@ export function OtelObservabilityView({
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <div className="flex items-center text-[11px] bg-[#0A0C10] border border-[#1C212E] rounded-md p-0.5">
+                <div className="flex items-center text-[11px] bg-white/[0.03] border border-white/[0.06] rounded-lg p-0.5">
                   {(['all', 'studio', 'api'] as const).map((src) => (
                     <button
                       key={src}
                       type="button"
                       onClick={() => setSourceFilter(src)}
-                      className={`px-2 py-0.5 rounded text-[10.5px] capitalize transition-colors ${
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] capitalize transition-colors ${
                         sourceFilter === src
-                          ? 'bg-[#1A2030] text-[#F1F5FD]'
+                          ? 'bg-white/[0.1] text-[#F1F5FD]'
                           : 'text-[#7D879B] hover:text-[#C8D1E3]'
                       }`}
                     >
@@ -1159,7 +1159,7 @@ export function OtelObservabilityView({
                     value={traceFilter}
                     onChange={(e) => setTraceFilter(e.target.value)}
                     placeholder="Filter trace or model…"
-                    className="w-40 pl-6 pr-2 py-1 text-[11px] bg-[#0A0C10] border border-[#1C212E] rounded-md text-[#E6ECF8] placeholder-[#586278] focus:outline-none focus:border-[#38BDF8]"
+                    className="w-40 pl-6 pr-2 py-1 text-[11px] bg-white/[0.03] border border-white/[0.06] rounded-lg text-[#E6ECF8] placeholder-[#586278] focus:outline-none focus:border-white/[0.18]"
                   />
                 </div>
               </div>
@@ -1254,7 +1254,7 @@ export function OtelObservabilityView({
           {/* Hardware Inventory & Browser Network Activity (4 cols) */}
           <div className="lg:col-span-4 space-y-3.5">
             {/* Hardware Inventory */}
-            <div className="bg-[#10131B] border border-[#1C212E] rounded-lg p-3.5">
+            <div className="bg-white/[0.02] border border-white/[0.055] rounded-2xl p-4">
               <div className="text-[12px] font-medium text-[#E6ECF8] mb-2.5">
                 Host & Browser Hardware
               </div>
@@ -1297,7 +1297,7 @@ export function OtelObservabilityView({
                 ].map((row) => (
                   <div
                     key={row.k}
-                    className="flex items-baseline justify-between gap-3 py-1 border-b border-[#161B26] last:border-b-0"
+                    className="flex items-baseline justify-between gap-3 py-1 border-b border-white/[0.045] last:border-b-0"
                   >
                     <dt className="text-[#7D879B] shrink-0">{row.k}</dt>
                     <dd className="text-[#D4DCEB] font-mono tabular-nums text-right truncate">
@@ -1309,7 +1309,7 @@ export function OtelObservabilityView({
             </div>
 
             {/* Live Browser Network Requests */}
-            <div className="bg-[#10131B] border border-[#1C212E] rounded-lg p-3.5">
+            <div className="bg-white/[0.02] border border-white/[0.055] rounded-2xl p-4">
               <div className="flex items-center justify-between mb-2">
                 <div className="text-[12px] font-medium text-[#E6ECF8]">
                   Recent Browser Network

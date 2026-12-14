@@ -121,9 +121,9 @@ export function CursorEditor({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#0B0C10]">
+    <div className="flex min-h-0 flex-1 flex-col bg-[#090B0F]">
       {/* Multi-File Open Tab Strip + Review Controls */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#1C1F28] bg-[#0F1117]">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-[#151923] bg-[#0B0D12]">
         <div
           className="flex h-full min-w-0 items-center overflow-x-auto"
           role="tablist"
@@ -135,10 +135,10 @@ export function CursorEditor({
             return (
               <div
                 key={file.path}
-                className={`group flex h-full shrink-0 items-center border-r border-[#1C1F28] transition-colors ${
+                className={`group flex h-full shrink-0 items-center border-r border-[#151923] transition-colors ${
                   isActive
-                    ? 'bg-[#0B0C10] text-white'
-                    : 'bg-[#0F1117] text-[#848B9B] hover:bg-[#141720] hover:text-[#D2D7E0]'
+                    ? 'bg-[#090B0F] text-white'
+                    : 'bg-[#0B0D12] text-[#788296] hover:bg-[#11151E] hover:text-[#D2D7E0]'
                 }`}
               >
                 <button
@@ -475,7 +475,7 @@ export function CursorEditor({
           <div
             ref={gutterRef}
             aria-hidden="true"
-            className="w-12 shrink-0 select-none overflow-hidden border-r border-[#171A22] bg-[#0B0C10] py-4 pr-3 text-right font-mono text-[12px] leading-6 tabular-nums text-[#4E5566]"
+            className="w-12 shrink-0 select-none overflow-hidden border-r border-[#151923] bg-[#090B0F] py-4 pr-3 text-right font-mono text-[12px] leading-6 tabular-nums text-[#464E60]"
           >
             {Array.from({ length: Math.max(1, lineCount) }, (_, i) => {
               const ln = i + 1;
@@ -503,7 +503,7 @@ export function CursorEditor({
             spellCheck={false}
             wrap="off"
             aria-label={`Code editor for ${activeFile.path}`}
-            className="h-full w-full flex-1 resize-none overflow-auto whitespace-pre bg-[#0B0C10] px-5 py-4 font-mono text-[13px] leading-6 text-[#E2E6EE] focus:outline-none"
+            className="h-full w-full flex-1 resize-none overflow-auto whitespace-pre bg-[#090B0F] px-5 py-4 font-mono text-[13px] leading-6 text-[#E2E6EE] focus:outline-none"
           />
         </div>
       )}

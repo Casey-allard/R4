@@ -5,7 +5,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Activity,
   PanelLeft,
   PanelRight,
   Plus,
@@ -4841,9 +4840,9 @@ export default function App() {
   ] as const;
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#0A0C10] text-[#E6E8EC]">
-      {/* Clean 3-Zone Studio Top Bar */}
-      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[#1C212E] bg-[#0D0F14] px-3 sm:gap-6 sm:px-5">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090B0F] text-[#E6E8EC]">
+      {/* Minimal Antigravity Top Bar */}
+      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[#151923] bg-[#090B0F]/95 px-3 sm:px-5 backdrop-blur-md">
         <a
           href="#agent"
           onClick={(e) => {
@@ -4851,40 +4850,49 @@ export default function App() {
             setCenterView('agent');
             setMobilePane('main');
           }}
-          className="shrink-0 whitespace-nowrap text-xs font-semibold tracking-tight text-white sm:text-sm"
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold tracking-tight text-white sm:text-[13px]"
         >
-          UOR-R4
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              activeNativeUorl ? 'bg-[#34D399]' : 'bg-[#38BDF8]'
+            }`}
+          />
+          <span>UOR-R4</span>
         </a>
 
         <nav
           aria-label="Workspace views"
-          className="flex min-w-0 items-center gap-3 overflow-x-auto text-xs font-medium sm:gap-7"
+          className="flex min-w-0 items-center gap-1 overflow-x-auto text-xs font-medium"
         >
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setCenterView(item.id);
-                setMobilePane('main');
-              }}
-              className={`shrink-0 whitespace-nowrap py-1 transition-colors ${
-                centerView === item.id && mobilePane === 'main'
-                  ? 'text-white underline decoration-[#38BDF8] decoration-2 underline-offset-[11px]'
-                  : 'text-[#848B9B] hover:text-white'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          {navItems.map((item) => {
+            const active = centerView === item.id && mobilePane === 'main';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setCenterView(item.id);
+                  setMobilePane('main');
+                }}
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
+                  active
+                    ? 'bg-[#151A25] text-white'
+                    : 'text-[#788194] hover:bg-[#10141D] hover:text-[#D5DCEB]'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             data-testid="header-terminal-toggle"
             aria-pressed={showTerminal}
-            title="Toggle Mini-Linux Terminal (Ctrl+`)"
+            aria-label="Toggle Terminal"
+            title="Terminal (Ctrl+`)"
             onClick={() => {
               if (centerView === 'traces' || centerView === 'telemetry' || centerView === 'scoreboard') {
                 setCenterView('agent');
@@ -4892,14 +4900,13 @@ export default function App() {
               setMobilePane('main');
               setShowTerminal((v) => !v);
             }}
-            className={`flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] whitespace-nowrap transition-colors ${
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
               showTerminal
-                ? 'bg-[#10241A] text-[#6EE7B7] border border-[#234736]'
-                : 'text-[#9AA4B8] hover:text-white hover:bg-[#141822]'
+                ? 'bg-[#11241B] text-[#6EE7B7]'
+                : 'text-[#788194] hover:bg-[#141822] hover:text-white'
             }`}
           >
-            <Terminal className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">Terminal</span>
+            <Terminal className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -4908,7 +4915,7 @@ export default function App() {
             aria-label="Open Settings"
             title="Settings (⌘,)"
             onClick={() => openSettings('general')}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#9AA4B8] transition-colors hover:bg-[#141822] hover:text-white"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#788194] transition-colors hover:bg-[#141822] hover:text-white"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
@@ -4916,10 +4923,10 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
-            className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2.5 sm:text-xs lg:hidden ${
+            className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors lg:hidden ${
               mobilePane === 'telemetry'
-                ? 'border-[#38BDF8] bg-[#38BDF8] text-[#0A0C10]'
-                : 'border-[#1C212E] bg-[#121620] text-[#CFD5E2] hover:border-[#2E384D] hover:text-white'
+                ? 'bg-[#38BDF8] text-[#090B0F]'
+                : 'text-[#9AA4B8] hover:bg-[#141822] hover:text-white'
             }`}
           >
             {mobilePane === 'telemetry' ? 'Back' : 'Hopf'}
@@ -4928,10 +4935,11 @@ export default function App() {
           <button
             type="button"
             onClick={handleNewSession}
-            className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#222837] bg-[#131722] px-2.5 py-1 text-xs font-medium whitespace-nowrap text-[#E2E8F4] transition-colors hover:border-[#34405A] hover:text-white"
+            title="New Session"
+            className="ml-0.5 flex shrink-0 items-center gap-1 rounded-md border border-[#1E2432] bg-[#11151E] px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap text-[#D8DFEC] transition-colors hover:border-[#2E384D] hover:bg-[#161B27] hover:text-white"
           >
-            <Plus className="h-3.5 w-3.5 text-[#38BDF8]" />
-            <span className="hidden sm:inline">New Session</span>
+            <Plus className="h-3.5 w-3.5 text-[#788194]" />
+            <span className="hidden sm:inline">New</span>
           </button>
         </div>
       </header>
@@ -5033,61 +5041,27 @@ export default function App() {
                 />
               </div>
 
-              {/* Minimal Top Agent Bar (non-redundant with HopfSidePanel) */}
-              <div className="relative z-10 flex shrink-0 items-center justify-between gap-4 px-5 pt-3 pb-1 font-mono text-[11px]">
-                <div className="flex min-w-0 items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAgentRail((v) => !v)}
-                    aria-label="Toggle workspace rail"
-                    title="Toggle Conversations & Artifacts rail"
-                    className="hidden shrink-0 items-center text-[#7D8698] transition-colors hover:text-white xl:flex"
-                  >
-                    <PanelLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openSettings('models')}
-                    title="Active inference engine · click to configure models"
-                    className="flex min-w-0 items-center gap-2 text-[#8C96AA] transition-colors hover:text-white"
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        activeNativeUorl ? 'bg-[#34D399]' : 'bg-[#38BDF8]'
-                      }`}
-                    />
-                    <span className="truncate">{activeModelLabel}</span>
-                    {activeNativeUorl?.v2Model?.fullWasmEngine && (
-                      <span className="hidden text-[#646E84] sm:inline">· WASM SIMD128</span>
-                    )}
-                  </button>
-                </div>
-                <div className="flex shrink-0 items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setCenterView('telemetry');
-                      setMobilePane('main');
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-[#7D8698] transition-colors hover:text-[#38BDF8]"
-                    title="Open live OpenTelemetry System & LLM Monitor"
-                  >
-                    <Activity className="h-3 w-3" />
-                    <span>Telemetry</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowRightPanel((v) => !v)}
-                    aria-label="Toggle right 4D Hopf panel"
-                    title={showRightPanel ? 'Hide 4D Hopf panel' : 'Show 4D Hopf panel'}
-                    className={`hidden shrink-0 items-center transition-colors hover:text-white lg:flex ${
-                      showRightPanel ? 'text-[#7D8698]' : 'text-[#38BDF8]'
-                    }`}
-                  >
-                    <PanelRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
+              {/* Whisper-Quiet Floating Corner Rail Toggles */}
+              <button
+                type="button"
+                onClick={() => setShowAgentRail((v) => !v)}
+                aria-label="Toggle workspace rail"
+                title={showAgentRail ? 'Hide left rail' : 'Show left rail'}
+                className="absolute top-3 left-3 z-20 hidden h-7 w-7 items-center justify-center rounded-md text-[#626B7E] transition-colors hover:bg-[#141822]/80 hover:text-white xl:flex"
+              >
+                <PanelLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRightPanel((v) => !v)}
+                aria-label="Toggle right 4D Hopf panel"
+                title={showRightPanel ? 'Hide 4D Hopf panel' : 'Show 4D Hopf panel'}
+                className={`absolute top-3 right-3 z-20 hidden h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[#141822]/80 hover:text-white lg:flex ${
+                  showRightPanel ? 'text-[#626B7E]' : 'text-[#38BDF8]'
+                }`}
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+              </button>
 
               {renderChatPanel('center')}
             </div>

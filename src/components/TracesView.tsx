@@ -310,40 +310,38 @@ export function TracesView({
   return (
     <div
       data-testid="traces-explorer-view"
-      className="min-h-0 flex-1 overflow-y-auto bg-[#0B0C10] px-5 py-6 md:px-8"
+      className="min-h-0 flex-1 overflow-y-auto bg-[#090B0F] px-5 py-6 md:px-8"
     >
-      <div className="mx-auto max-w-[1440px] space-y-5">
+      <div className="mx-auto max-w-[1440px] space-y-4">
         {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#1C1F28] pb-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.055] pb-4">
           <div>
-            <h1 className="text-lg font-semibold tracking-tight text-white">
-              4D Hopf Trace Explorer &amp; OTel Audit
+            <h1 className="text-base font-semibold tracking-tight text-white">
+              4D Hopf Traces
             </h1>
-            <p className="mt-1 text-xs text-[#8B92A0]">
-              Token-by-token geometric audit across{' '}
+            <p className="mt-0.5 text-xs text-[#788296]">
               <span className="font-mono text-[#38BDF8]">Ingest</span> →{' '}
               <span className="font-mono text-[#818CF8]">Thought</span> →{' '}
               <span className="font-mono text-[#F59E0B]">Tool</span> →{' '}
-              <span className="font-mono text-[#34D399]">Answer</span> with OpenTelemetry spans &amp;
-              canonical UOR addressing.
+              <span className="font-mono text-[#34D399]">Answer</span> · OpenTelemetry spans &amp; UOR addressing
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1">
             {onOpenTelemetry && (
               <button
                 type="button"
                 onClick={onOpenTelemetry}
-                className="flex items-center gap-1.5 rounded border border-[#1E2C3E] bg-[#101824] px-2.5 py-1.5 text-xs font-medium text-[#38BDF8] transition-colors hover:border-[#38BDF8]/60 hover:text-white whitespace-nowrap"
+                className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium text-[#38BDF8] transition-colors hover:bg-[#141925] hover:text-white whitespace-nowrap"
               >
                 <Activity className="h-3.5 w-3.5" />
-                <span>System Telemetry</span>
+                <span>Telemetry</span>
               </button>
             )}
             <button
               type="button"
               onClick={refreshServerTraces}
               aria-label="Refresh traces"
-              className="flex items-center gap-1.5 rounded border border-[#242834] bg-[#12151D] px-2.5 py-1.5 text-xs font-medium text-[#C5CBD6] transition-colors hover:border-[#3A4358] hover:text-white whitespace-nowrap"
+              className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#94A0B8] transition-colors hover:bg-[#141925] hover:text-white whitespace-nowrap"
             >
               <RefreshCw className="h-3.5 w-3.5" />
               <span>Refresh</span>
@@ -354,23 +352,23 @@ export function TracesView({
                   type="button"
                   data-testid="traces-copy-otlp"
                   onClick={handleCopyOtlp}
-                  className="flex items-center gap-1.5 rounded border border-[#242834] bg-[#12151D] px-2.5 py-1.5 text-xs font-medium text-[#D2D7E0] transition-colors hover:border-[#4F8BFF]/60 hover:text-white whitespace-nowrap"
+                  className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#94A0B8] transition-colors hover:bg-[#141925] hover:text-white whitespace-nowrap"
                 >
                   {copiedOtlp ? (
                     <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
                   ) : (
                     <Copy className="h-3.5 w-3.5 text-[#7AA8FF]" />
                   )}
-                  <span>{copiedOtlp ? 'Copied OTLP' : 'Copy OTLP JSON'}</span>
+                  <span>{copiedOtlp ? 'Copied' : 'Copy OTLP'}</span>
                 </button>
                 <button
                   type="button"
                   data-testid="traces-download-otlp"
                   onClick={handleDownloadOtlp}
-                  className="flex items-center gap-1.5 rounded border border-[#242834] bg-[#12151D] px-2.5 py-1.5 text-xs font-medium text-[#D2D7E0] transition-colors hover:border-[#4F8BFF]/60 hover:text-white whitespace-nowrap"
+                  className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#94A0B8] transition-colors hover:bg-[#141925] hover:text-white whitespace-nowrap"
                 >
                   <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
-                  <span>Export .json</span>
+                  <span>Export</span>
                 </button>
               </>
             )}
@@ -378,25 +376,25 @@ export function TracesView({
         </div>
 
         {/* 4-Column Audit KPI Strip */}
-        <div className="grid grid-cols-2 divide-y divide-[#1C1F28] rounded-lg border border-[#1E222D] bg-[#101219] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="grid grid-cols-2 divide-y divide-white/[0.05] rounded-2xl border border-white/[0.055] bg-white/[0.02] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
           <div className="px-4 py-3">
-            <div className="text-[11px] text-[#8B92A0]">Recorded Traces</div>
+            <div className="text-[11px] text-[#7D879B]">Recorded Traces</div>
             <div className="mt-1 font-mono text-base font-semibold tabular-nums text-white">
               {mergedTraces.length}
             </div>
-            <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#7A8499]">
+            <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#6B7487]">
               {activeTrace
-                ? `${activeTrace.spans.length} OTel spans · ${activeTrace.modelId ?? activeTrace.model ?? 'UOR-R4'}`
+                ? `${activeTrace.spans.length} spans · ${activeTrace.modelId ?? activeTrace.model ?? 'UOR-R4'}`
                 : 'Waiting for turn'}
             </div>
           </div>
 
           <div className="px-4 py-3">
-            <div className="text-[11px] text-[#8B92A0]">Audited Turn Tokens</div>
+            <div className="text-[11px] text-[#7D879B]">Audited Tokens</div>
             <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#7AA8FF]">
               {traceTokens.length}
             </div>
-            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#7A8499]">
+            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#6B7487]">
               <span className="text-[#38BDF8]">{auditStats.counts.ingest} in</span> ·{' '}
               <span className="text-[#818CF8]">{auditStats.counts.thought} thk</span> ·{' '}
               <span className="text-[#F59E0B]">{auditStats.counts.tool} tool</span> ·{' '}
@@ -405,16 +403,16 @@ export function TracesView({
           </div>
 
           <div className="px-4 py-3">
-            <div className="text-[11px] text-[#8B92A0]">Selection Confidence &amp; Spec</div>
+            <div className="text-[11px] text-[#7D879B]">Confidence &amp; Spec</div>
             <div className="mt-1 font-mono text-base font-semibold tabular-nums text-white">
               {traceTokens.length > 0 ? `${Math.round(auditStats.meanProb * 100)}%` : '—'}
               {traceTokens.length > 0 && (
-                <span className="ml-2 text-xs font-normal text-[#8B92A0]">
+                <span className="ml-2 text-xs font-normal text-[#7D879B]">
                   H {auditStats.meanEntropy.toFixed(2)}b
                 </span>
               )}
             </div>
-            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#7A8499]">
+            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#6B7487]">
               {activeTrace?.speculativeStats && activeTrace.speculativeStats.drafted > 0
                 ? `D11 Spec ${activeTrace.speculativeStats.accepted}/${activeTrace.speculativeStats.drafted} (${Math.round(
                     (activeTrace.speculativeStats.accepted / activeTrace.speculativeStats.drafted) *
@@ -425,11 +423,11 @@ export function TracesView({
           </div>
 
           <div className="px-4 py-3">
-            <div className="text-[11px] text-[#8B92A0]">Trace Latency &amp; Invariants</div>
+            <div className="text-[11px] text-[#7D879B]">Latency</div>
             <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#4ADE80]">
               {activeTrace ? formatDuration(activeTrace.totalDurationUs) : 'Ready'}
             </div>
-            <div className="mt-0.5 font-mono text-[10.5px] text-[#7A8499]">
+            <div className="mt-0.5 font-mono text-[10.5px] text-[#6B7487]">
               {activeTrace?.backend
                 ? activeTrace.backend
                 : activeTrace
@@ -443,7 +441,7 @@ export function TracesView({
         {activeTrace && (
           <div
             data-testid="traces-anomaly-strip"
-            className="flex flex-wrap items-center gap-2 rounded-lg border border-[#1E222D] bg-[#0E1118] px-3.5 py-2 text-[11px]"
+            className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.055] bg-white/[0.02] px-3.5 py-2 text-[11px]"
           >
             {traceAnomalies.length === 0 ? (
               <div className="flex items-center gap-2 text-[#86EFAC]">
@@ -495,7 +493,7 @@ export function TracesView({
 
         {/* Main Asymmetric Interactive Explorer */}
         {!activeTrace ? (
-          <div className="rounded-lg border border-[#1E222D] bg-[#101219] p-10 text-center">
+          <div className="rounded-2xl border border-dashed border-white/[0.06] bg-white/[0.015] p-10 text-center">
             <p className="text-sm font-medium text-[#D2D7E0]">No inference traces yet</p>
             <p className="mt-1 text-xs text-[#8B92A0]">
               Send a message in Agent to inspect interactive 4D Hopf token trajectories, Top-K
@@ -512,7 +510,7 @@ export function TracesView({
                   {mergedTraces.length} total
                 </span>
               </div>
-              <div className="max-h-[680px] space-y-1 overflow-y-auto rounded-lg border border-[#1E222D] bg-[#101219] p-1.5">
+              <div className="max-h-[680px] space-y-1 overflow-y-auto rounded-2xl border border-white/[0.055] bg-white/[0.02] p-1.5">
                 {mergedTraces.slice(0, 30).map((t) => {
                   const isSel = t.traceId === activeTrace.traceId;
                   const tokCount = t.tokens?.length ?? 0;
@@ -527,10 +525,10 @@ export function TracesView({
                         setReplayIndex(null);
                         setIsReplaying(false);
                       }}
-                      className={`w-full rounded px-2.5 py-2 text-left transition-colors ${
+                      className={`w-full rounded-xl px-2.5 py-2 text-left transition-colors ${
                         isSel
-                          ? 'border border-[#2B3750] bg-[#182030] text-white'
-                          : 'border border-transparent text-[#B4BAC6] hover:bg-[#151923] hover:text-white'
+                          ? 'border border-white/[0.1] bg-white/[0.06] text-white'
+                          : 'border border-transparent text-[#B4BAC6] hover:bg-white/[0.03] hover:text-white'
                       }`}
                     >
                       <div className="truncate text-xs font-medium text-[#E5E9F0]">
@@ -552,9 +550,9 @@ export function TracesView({
             {/* Column 2: Large Interactive 4D Hopf Manifold + Token Ribbon / OTel Span Waterfall */}
             <div className="space-y-4 lg:col-span-5">
               {/* Interactive 4D Hopf Explorer Viewport */}
-              <div className="overflow-hidden rounded-lg border border-[#1E222D] bg-[#080A0F]">
+              <div className="overflow-hidden rounded-2xl border border-white/[0.06] bg-[#080A0F]">
                 {/* Top Filter & Camera Toolbar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1A1E29] bg-[#0E1118] px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.05] bg-white/[0.02] px-3 py-2">
                   <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter Hopf tokens by phase">
                     {PHASE_FILTER_OPTIONS.map((phase) => {
                       const active = phaseFilter === phase;
