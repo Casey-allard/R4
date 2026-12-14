@@ -391,14 +391,18 @@ pub fn v10_layout(
 }
 
 /// Groups in all routed-expert matrices: `nb · ne · (inter·d/64 + d·inter/64)`.
-pub fn v10_total_groups(h: &UorlV2Header) -> u64 {
+/// `None` when the count does not fit in `u64` (only a hostile header can do that).
+pub fn v10_total_groups(h: &UorlV2Header) -> Option<u64> {
     let (nb, ne, d, inter) = (
         h.num_blocks as u64,
         h.num_experts as u64,
         h.d_model as u64,
         h.expert_inter as u64,
     );
-    nb * ne * 2 * (inter * d / V10_GROUP_SIZE as u64)
+    (inter.checked_mul(d)? / V10_GROUP_SIZE as u64)
+        .checked_mul(2)?
+        .checked_mul(ne)?
+        .checked_mul(nb)
 }
 
 fn check_shape_header(h: &UorlV2Header) -> Result<(), V10Error> {
@@ -469,7 +473,7 @@ fn is_sha256_hex(s: &str) -> bool {
 impl V10Manifest {
     /// `round(val_bpb · 1000)`, halves rounding up: the v8 header's `val_bpb_x1000`.
     pub fn val_bpb_x1000(&self) -> u32 {
-        (self.val_bpb_x10000 + 5) / 10
+        ((self.val_bpb_x10000 as u64 + 5) / 10) as u32
     }
 
     pub fn to_json(&self) -> Result<String, V10Error> {
@@ -719,6 +723,16 @@ impl UorlV10Model {
             return Err(V10Error::ManifestMismatch { field: "val_bpb" });
         }
         check_provenance(man)?;
+        // write_body picks tensors by version: only a v8 or v10 base writes the body read_body reads.
+        if h.version != crate::model::UORL_V8_VERSION && h.version != UORL_V10_VERSION {
+            return Err(V10Error::WrongVersion(h.version));
+        }
+        if self.tokenizer.as_ref().is_some_and(|t| t.is_empty()) {
+            return Err(V10Error::BadExtField {
+                field: "tokenizer_bytes",
+                value: 0,
+            });
+        }
         let tok_len = self.tokenizer.as_ref().map_or(0, |t| t.len());
         if let Some(tok) = &self.tokenizer {
             if sha256_hex(tok) != man.tokenizer_sha256 {
@@ -728,7 +742,18 @@ impl UorlV10Model {
         let manifest = man.to_json()?;
         let mut body = Vec::new();
         self.base.write_body(&mut body, false);
-        let total = v10_total_groups(h);
+        let total = v10_total_groups(h).ok_or(V10Error::UnsupportedShape {
+            what: "routed-expert group count",
+            value: u64::MAX,
+        })?;
+        let manifest_bytes = u32::try_from(manifest.len()).map_err(|_| V10Error::BadExtField {
+            field: "manifest_bytes",
+            value: manifest.len() as u64,
+        })?;
+        let tokenizer_bytes = u32::try_from(tok_len).map_err(|_| V10Error::BadExtField {
+            field: "tokenizer_bytes",
+            value: tok_len as u64,
+        })?;
         let lay = v10_layout(
             manifest.len() as u64,
             tok_len as u64,
@@ -744,8 +769,8 @@ impl UorlV10Model {
             gscale_shift: V10_GSCALE_SHIFT,
             flags,
             val_nll_x10000: man.val_nll_x10000,
-            manifest_bytes: manifest.len() as u32,
-            tokenizer_bytes: tok_len as u32,
+            manifest_bytes,
+            tokenizer_bytes,
             body_offset: lay.body_offset,
             body_bytes: lay.body_bytes,
             expert_offset: lay.expert_offset,
@@ -839,7 +864,20 @@ impl UorlV10Model {
             });
         }
 
-        let total = v10_total_groups(&header);
+        // Every offset below is a sum of these terms; bounding each by the file length first keeps
+        // the arithmetic far from u64 overflow on hostile headers.
+        if ext.body_bytes > len {
+            return Err(V10Error::BadExtField {
+                field: "body_bytes",
+                value: ext.body_bytes,
+            });
+        }
+        let total = v10_total_groups(&header)
+            .filter(|&t| t.checked_mul(22).is_some_and(|b| b <= len))
+            .ok_or(V10Error::UnsupportedShape {
+                what: "routed-expert group count",
+                value: v10_total_groups(&header).unwrap_or(u64::MAX),
+            })?;
         let lay = v10_layout(
             ext.manifest_bytes as u64,
             ext.tokenizer_bytes as u64,

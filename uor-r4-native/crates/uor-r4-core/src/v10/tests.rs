@@ -144,7 +144,7 @@ fn layout_of(bytes: &[u8]) -> (UorlV10Ext, V10Layout) {
         ext.manifest_bytes as u64,
         ext.tokenizer_bytes as u64,
         ext.body_bytes,
-        v10_total_groups(&h),
+        v10_total_groups(&h).unwrap(),
     );
     (ext, lay)
 }
@@ -180,7 +180,7 @@ fn v10_v3_round_trip() {
 fn v10_v5_size() {
     // 6m tier, as in spec §4.2.
     let h6 = UorlV2Header::from_config(&TIER_6M, 0, 0, 0);
-    let total = v10_total_groups(&h6);
+    let total = v10_total_groups(&h6).unwrap();
     assert_eq!(total, 4_423_680);
     assert_eq!(total * 64, 12 * 120 * 2 * 192 * 512);
     let lay = v10_layout(500, 0, 1_000_000, total);
@@ -748,4 +748,82 @@ fn v10_v8_forward_unchanged_by_generic_backbone() {
         csum += st.carrier.iter().map(|&v| v as i64).sum::<i64>();
     }
     assert_eq!((chk, csum), (0x5b21b5884576f31a, -16111));
+}
+
+// ---- Review fixes (format review of cd9ab2c) ----
+
+#[test]
+fn v10_writer_rejects_pre_v8_base() {
+    // write_body picks tensors by the base's version; a v7 base would write a body the reader
+    // (which always reads the v10 tensor set) cannot read.
+    let mut m = fixture(tiny_cfg(), 31, true, Some(TOKENIZER));
+    m.base.header.version = 7;
+    assert!(matches!(m.to_bytes(), Err(V10Error::WrongVersion(7))));
+}
+
+#[test]
+fn v10_writer_rejects_empty_tokenizer() {
+    let mut m = fixture(tiny_cfg(), 32, true, Some(TOKENIZER));
+    m.tokenizer = Some(Vec::new());
+    m.manifest.tokenizer_sha256 = sha256_hex(b"");
+    assert!(matches!(
+        m.to_bytes(),
+        Err(V10Error::BadExtField { field: "tokenizer_bytes", value: 0 })
+    ));
+}
+
+#[test]
+fn v10_max_val_bpb_round_trips() {
+    // val_bpb 429496.7295 is u32::MAX in x10000; its x1000 rounding must not overflow.
+    let mut m = fixture(tiny_cfg(), 33, true, Some(TOKENIZER));
+    m.manifest.val_bpb_x10000 = u32::MAX;
+    m.base.header.val_bpb_x1000 = 429_496_730;
+    let b = m.to_bytes().expect("writer");
+    let back = UorlV10Model::from_bytes(&b).expect("reader");
+    assert_eq!(back.manifest.val_bpb_x10000, u32::MAX);
+}
+
+#[test]
+fn v10_v7_rejects_body_bytes_past_eof() {
+    let (_, b) = valid_bytes();
+    for v in [u64::MAX, u64::MAX - 4095, b.len() as u64 + 1] {
+        let mut b2 = b.clone();
+        b2[104..112].copy_from_slice(&v.to_le_bytes());
+        assert!(
+            matches!(
+                UorlV10Model::from_bytes(&b2),
+                Err(V10Error::BadExtField { field: "body_bytes", .. })
+            ),
+            "body_bytes={v}"
+        );
+    }
+}
+
+#[test]
+fn v10_v7_rejects_group_count_past_file_or_u64() {
+    let (_, b) = valid_bytes();
+    let header_with = |ne: u32, dim: u32| {
+        let mut hb: [u8; 64] = b[..64].try_into().unwrap();
+        hb[4..8].copy_from_slice(&8u32.to_le_bytes());
+        let mut h = UorlV2Header::from_bytes(&hb).unwrap();
+        h.num_experts = ne;
+        h.d_model = dim;
+        h.expert_inter = dim;
+        let mut out = h.to_bytes();
+        out[4..8].copy_from_slice(&10u32.to_le_bytes());
+        out
+    };
+    // 1: more groups than the file could hold; 2: a count that overflows u64.
+    for (ne, dim) in [(1_000_000u32, 4096u32), (u32::MAX, 0xFFFF_FFC0)] {
+        let mut b2 = b.clone();
+        b2[..64].copy_from_slice(&header_with(ne, dim));
+        assert!(
+            matches!(
+                UorlV10Model::from_bytes(&b2),
+                Err(V10Error::UnsupportedShape { what: "routed-expert group count", .. })
+            ),
+            "ne={ne} dim={dim}: {:?}",
+            UorlV10Model::from_bytes(&b2).err()
+        );
+    }
 }
