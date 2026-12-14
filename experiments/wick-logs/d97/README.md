@@ -89,12 +89,14 @@ The checkpoint stays on wick (`/mnt/nvme2tb/claude/uor-native/runs/d97-runs/l4-7
 | ±4 fuse hits, d_carrier, all blocks, per step | near 0 | 851 at 7000, 1,746 at 6500 | **392** at 7000, **1,394** at 6500 | **FAIL** |
 | val NLL, step 7000 | ≤ 2.5637 | 2.5437 | **2.5573** | PASS (0.0136 worse than stab7k) |
 
-The peak/b11 ratio over the run, every 1,000 steps:
+The peak/b11 ratio over the run, every 1,000 steps, peak taken over blocks b0–b11 only:
 
 | step | 1000 | 2000 | 3000 | 4000 | 5000 | 6000 | 7000 |
 |---|---|---|---|---|---|---|---|
-| stab7k | 1.70 | 1.88 | 2.25 | 3.05 | 3.71 | 4.63 | 5.47 |
-| D97 λ=4 | 1.70 | 1.87 | 2.07 | 2.42 | 2.89 | 3.46 | 3.97 |
+| stab7k | 1.09 | 1.57 | 2.25 | 3.05 | 3.71 | 4.63 | 5.47 |
+| D97 λ=4 | 1.10 | 1.45 | 1.92 | 2.42 | 2.89 | 3.46 | 3.97 |
+
+Corrected 14 Dec (gainbound PR). The first version of this table took the peak over every field of the diag line, including `into_embed` (the gradient into the embedding, which is not a block). That inflated steps 1000–3000: stab7k read 1.70 / 1.88 and λ=4 read 1.70 / 1.87 / 2.07. From step 3000 (stab7k) and 4000 (λ=4) onward a block is the peak, so those values and the 7k verdict are unchanged.
 
 d_carrier fuse hits per logged step:
 
