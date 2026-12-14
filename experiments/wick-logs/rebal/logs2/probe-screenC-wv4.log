@@ -1,0 +1,7 @@
+5a05fc74aa88d2daf09479b032d721db84f4e2a9e9503d0baf8d9170aff7e500  /mnt/nvme2tb/claude/uor-native/runs/rr2-runs/screenC-wv4.uor-lut
+[RECALLPROBE] model=/mnt/nvme2tb/claude/uor-native/runs/rr2-runs/screenC-wv4.uor-lut vocab=4096 blocks=12 mean|w_sh_out| (Q10)=1030.0 trials=128 lengths=[16, 64] (User phase, Clifford store OFF)
+[RECALLPROBE] mean w_attn_v row scale (Q15/512 = 1.0) = 554.5
+[RECALL L=   16] hit%: M=  0.8 M0(no mem)=  3.1 alt(v unseen)=  0.8 | median rank of v: shown=245 alt=304 nomem=260 | P(shown<alt)=0.64 P(shown<nomem)=0.50 | mean log2-rank gain vs alt=+0.22 vs nomem=-0.01
+[RECALL L=   64] hit%: M=  0.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=369 alt=405 nomem=294 | P(shown<alt)=0.49 P(shown<nomem)=0.40 | mean log2-rank gain vs alt=+0.05 vs nomem=-0.31
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0

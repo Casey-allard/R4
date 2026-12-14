@@ -1,0 +1,34 @@
+worktree head f79fa80 15:39:49
+build-ok exit=0
+smoke-plain exit=0 sha=8a470c28c5e1a58b wv_mean=128.1 | wv_scale_mult=1 (w_attn_v init row scale x this, max_scale_v 512; 1 = off)
+smoke-wv1 exit=0 sha=8a470c28c5e1a58b wv_mean=128.1 | wv_scale_mult=1 (w_attn_v init row scale x this, max_scale_v 512; 1 = off)
+smoke-wv4 exit=0 sha=f4fbb14d56c4d410 wv_mean=511.3 | wv_scale_mult=4 (w_attn_v init row scale x this, max_scale_v 2048; 1 = off)
+G1-G4 pass
+--- planted defect: the init row-scale multiply is skipped
+build-def exit=0
+smoke-wv4def exit=0 sha=8a470c28c5e1a58b wv_mean=128.1 | wv_scale_mult=4 (w_attn_v init row scale x this, max_scale_v 2048; 1 = off)
+G4 fails on the defect (as it must)
+build-final exit=0
+smoke-wv4again exit=0 sha=e1508598ff4c00d3 wv_mean=511.3 | wv_scale_mult=4 (w_attn_v init row scale x this, max_scale_v 2048; 1 = off)
+STOPPED: restored wv4 smoke differs
+RR_STOPPED
+--- restore check: same binary gives both M=4 smoke shas (rep a e1508598ff4c00d3, rep b f4fbb14d56c4d410; 1 byte of 8932224 differs; train/val losses identical); plain reps both 8a470c28c5e1a58b
+GATES_PASS restored head f79fa80 (diff 0 lines)
+=== relaunch 15:42:29
+worktree head f79fa80 15:42:29
+=== screen-2k start 15:42:29
+=== screen-2k exit=0 end 16:14:09
+[VAL step=   0] NLL=8.4492 (Uniform=8.318) | BPT=12.190 | est_BPB=6.564 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.2697 | BPT=4.717 | est_BPB=2.540 (vs Uni=-2.170, Bi=-0.577) | Serve_Top1=36.70% (n=63836)
+[VAL   step=2000/20000] NLL=2.9320 | BPT=4.230 | est_BPB=2.278 (vs Uni=-2.432, Bi=-0.840) | Serve_Top1=40.50% (n=63836)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rr-runs/screen-2k.uor-lut | 104411136 bytes | steps=2000 val_nll=2.9320 val_bpb=2.2777 | GPU==CPU parity=0x09eae111c8ca0fa7 | disk reload parity=0x09ea
+recallgen src=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 total=30000040 episode_tokens=22499970 (75.0%) episodes_by_L=[273835, 274535] lengths=[16, 64] prose_spans=23532 supervised_targets=5481851 seed_in=1
+=== recall-2k start 16:14:11
+=== recall-2k exit=0 end 16:34:38
+[VAL step=   0] NLL=8.4586 (Uniform=8.318) | BPT=12.203 | est_BPB=6.026 | Serve_Top1=0.02%
+[VAL   step= 500/20000] NLL=4.3459 | BPT=6.270 | est_BPB=3.096 (vs Uni=-1.214, Bi=-0.015) | Serve_Top1=25.75% (n=19527)
+[VAL   step=1000/20000] NLL=3.9908 | BPT=5.757 | est_BPB=2.843 (vs Uni=-1.467, Bi=-0.268) | Serve_Top1=29.68% (n=19527)
+[VAL   step=1500/20000] NLL=3.7942 | BPT=5.474 | est_BPB=2.703 (vs Uni=-1.607, Bi=-0.408) | Serve_Top1=32.21% (n=19527)
+[VAL   step=2000/20000] NLL=3.6884 | BPT=5.321 | est_BPB=2.628 (vs Uni=-1.683, Bi=-0.483) | Serve_Top1=33.27% (n=19527)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rr-runs/recall-2k.uor-lut | 104411136 bytes | steps=2000 val_nll=3.6884 val_bpb=2.6277 | GPU==CPU parity=0xdc7cc788ca8f1305 | disk reload parity=0xdc7c
+RR_DONE

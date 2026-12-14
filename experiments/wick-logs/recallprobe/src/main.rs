@@ -76,6 +76,24 @@ fn main() {
         std::process::exit(2);
     }
     let raw = fs::read(&a[1]).expect("read model");
+    if UorlV10Model::from_bytes(&raw).is_err() {
+        // Not v10 (e.g. a v8 smoke export): print only the v row-scale readout, for the flag gate.
+        let b = uor_r4_core::model::UorlV2Model::from_bytes(&raw)
+            .expect("neither v10 nor v2..v8 model");
+        let (s, n) = b.blocks.iter().fold((0i64, 0usize), |(s, n), k| {
+            (
+                s + k
+                    .w_attn_v
+                    .row_scale_q15
+                    .iter()
+                    .map(|&x| x as i64)
+                    .sum::<i64>(),
+                n + k.w_attn_v.row_scale_q15.len(),
+            )
+        });
+        println!("[RECALLPROBE] non-v10 model: no recall run; mean w_attn_v row scale (Q15/512 = 1.0) = {:.1}", s as f64 / n.max(1) as f64);
+        return;
+    }
     let trials: usize = a.get(3).map(|s| s.parse().expect("TRIALS")).unwrap_or(64);
     let threads: usize = a.get(4).map(|s| s.parse().expect("THREADS")).unwrap_or(16);
     let lengths: Vec<usize> = a
@@ -105,6 +123,21 @@ fn main() {
         sh_sum as f64 / m.base.blocks.iter().map(|b| b.w_sh_out.len()).sum::<usize>().max(1) as f64,
         trials,
         lengths
+    );
+    let (wv_sum, wv_n) = m.base.blocks.iter().fold((0i64, 0usize), |(s, n), b| {
+        (
+            s + b
+                .w_attn_v
+                .row_scale_q15
+                .iter()
+                .map(|&x| x as i64)
+                .sum::<i64>(),
+            n + b.w_attn_v.row_scale_q15.len(),
+        )
+    });
+    println!(
+        "[RECALLPROBE] mean w_attn_v row scale (Q15/512 = 1.0) = {:.1}",
+        wv_sum as f64 / wv_n.max(1) as f64
     );
     let mismatch = AtomicUsize::new(0);
     for &len in &lengths {

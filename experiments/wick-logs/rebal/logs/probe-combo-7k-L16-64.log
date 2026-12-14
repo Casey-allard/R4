@@ -1,0 +1,7 @@
+f9947e9d4a0c94b61848aa7bf58c3211e508df31e7d81060b80bc3978141daa5  /mnt/nvme2tb/claude/uor-native/runs/gb-runs/combo-7k.uor-lut
+[RECALLPROBE] model=/mnt/nvme2tb/claude/uor-native/runs/gb-runs/combo-7k.uor-lut vocab=4096 blocks=12 mean|w_sh_out| (Q10)=3406.7 trials=128 lengths=[16, 64] (User phase, Clifford store OFF)
+[RECALLPROBE] mean w_attn_v row scale (Q15/512 = 1.0) = 130.7
+[RECALL L=   16] hit%: M=  0.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=259 alt=279 nomem=274 | P(shown<alt)=0.73 P(shown<nomem)=0.56 | mean log2-rank gain vs alt=+0.30 vs nomem=+0.07
+[RECALL L=   64] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=473 alt=535 nomem=348 | P(shown<alt)=0.51 P(shown<nomem)=0.40 | mean log2-rank gain vs alt=+0.06 vs nomem=-0.39
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
