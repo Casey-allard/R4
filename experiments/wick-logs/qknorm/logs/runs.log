@@ -1,0 +1,46 @@
+=== 2026-12-14T21:20:19Z head 9cc5480 trainer e49e3bf10e2705ee
+=== d1 start 21:20:19
+=== d1 exit=0 end 21:40:31
+[VAL step=   0] NLL=8.4655 (Uniform=8.318) | BPT=12.213 | est_BPB=6.021 | Serve_Top1=0.04%
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000 | b2 0.0000/0.0000/0.0000/0.0000 | b3 0.0000/0.0000/0.0000/0.0000 | b4 0.0000/0.0000/0
+[VAL   step= 250/20000] NLL=6.3263 | BPT=9.127 | est_BPB=4.499 (vs Uni=-0.048, Bi=-0.685) | Serve_Top1=3.80% (n=2420)
+[VAL   step= 500/20000] NLL=6.3124 | BPT=9.107 | est_BPB=4.489 (vs Uni=-0.058, Bi=-0.694) | Serve_Top1=3.80% (n=2420)
+[WCONV step=  500] RMS wc0/wc1/wc2/wc3 per block: b0 0.0104/0.0105/0.0099/0.0097 | b1 0.0104/0.0103/0.0102/0.0105 | b2 0.0107/0.0109/0.0108/0.0114 | b3 0.0123/0.0115/0.0112/0.0118 | b4 0.0127/0.0120/0
+[VAL   step= 750/20000] NLL=6.3195 | BPT=9.117 | est_BPB=4.494 (vs Uni=-0.053, Bi=-0.689) | Serve_Top1=4.17% (n=2420)
+[VAL   step=1000/20000] NLL=6.3023 | BPT=9.092 | est_BPB=4.482 (vs Uni=-0.065, Bi=-0.702) | Serve_Top1=4.38% (n=2420)
+[WCONV step= 1000] RMS wc0/wc1/wc2/wc3 per block: b0 0.0158/0.0158/0.0158/0.0152 | b1 0.0152/0.0155/0.0159/0.0155 | b2 0.0162/0.0182/0.0173/0.0179 | b3 0.0177/0.0188/0.0180/0.0192 | b4 0.0193/0.0206/0
+[VAL   step=1250/20000] NLL=6.2862 | BPT=9.069 | est_BPB=4.471 (vs Uni=-0.076, Bi=-0.713) | Serve_Top1=4.92% (n=2420)
+[VAL   step=1500/20000] NLL=6.2948 | BPT=9.082 | est_BPB=4.477 (vs Uni=-0.070, Bi=-0.707) | Serve_Top1=4.67% (n=2420)
+[VAL   step=1750/20000] NLL=6.2834 | BPT=9.065 | est_BPB=4.469 (vs Uni=-0.078, Bi=-0.715) | Serve_Top1=4.79% (n=2420)
+[VAL   step=2000/20000] NLL=6.2805 | BPT=9.061 | est_BPB=4.467 (vs Uni=-0.080, Bi=-0.717) | Serve_Top1=4.71% (n=2420)
+[WCONV step= 2000] RMS wc0/wc1/wc2/wc3 per block: b0 0.0219/0.0244/0.0235/0.0227 | b1 0.0225/0.0240/0.0240/0.0241 | b2 0.0241/0.0281/0.0282/0.0276 | b3 0.0263/0.0301/0.0304/0.0297 | b4 0.0307/0.0332/0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/qk-runs/d1.uor-lut | 104411136 bytes | steps=2000 val_nll=6.2805 val_bpb=4.4666 | GPU==CPU parity=0x2f242a3badee4a6f | disk reload parity=0x2f242a3bade
+[RECALL L=   16] hit%: M=  8.6 M0(no mem)=  8.6 alt(v unseen)=  9.4 | median rank of v: shown=84 alt=87 nomem=
+[RECALL L=   64] hit%: M=  1.6 M0(no mem)=  2.3 alt(v unseen)=  1.6 | median rank of v: shown=130 alt=139 nome
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  1.6 alt(v unseen)=  0.0 | median rank of v: shown=205 alt=206 nome
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+exit=0
+=== d2 start 21:41:10
+=== d2 exit=0 end 21:57:30
+[VAL step=   0] NLL=8.4442 (Uniform=8.318) | BPT=12.182 | est_BPB=6.005 | Serve_Top1=0.04%
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000 | b2 0.0000/0.0000/0.0000/0.0000 | b3 0.0000/0.0000/0.0000/0.0000 | b4 0.0000/0.0000/0
+[VAL   step= 250/20000] NLL=6.3176 | BPT=9.114 | est_BPB=4.493 (vs Uni=-0.054, Bi=-0.691) | Serve_Top1=3.80% (n=2420)
+[VAL   step= 500/20000] NLL=6.3031 | BPT=9.093 | est_BPB=4.483 (vs Uni=-0.064, Bi=-0.701) | Serve_Top1=4.63% (n=2420)
+[WCONV step=  500] RMS wc0/wc1/wc2/wc3 per block: b0 0.0143/0.0181/0.0176/0.0185 | b1 0.0146/0.0191/0.0185/0.0197 | b2 0.0154/0.0204/0.0199/0.0207 | b3 0.0158/0.0214/0.0210/0.0215 | b4 0.0168/0.0225/0
+[VAL   step= 750/20000] NLL=6.3150 | BPT=9.111 | est_BPB=4.491 (vs Uni=-0.056, Bi=-0.693) | Serve_Top1=4.83% (n=2420)
+[VAL   step=1000/20000] NLL=6.2926 | BPT=9.078 | est_BPB=4.475 (vs Uni=-0.072, Bi=-0.709) | Serve_Top1=5.12% (n=2420)
+[WCONV step= 1000] RMS wc0/wc1/wc2/wc3 per block: b0 0.0233/0.0264/0.0252/0.0245 | b1 0.0237/0.0280/0.0265/0.0258 | b2 0.0251/0.0297/0.0282/0.0275 | b3 0.0265/0.0311/0.0298/0.0287 | b4 0.0283/0.0322/0
+[VAL   step=1250/20000] NLL=6.2675 | BPT=9.042 | est_BPB=4.457 (vs Uni=-0.090, Bi=-0.726) | Serve_Top1=4.75% (n=2420)
+[VAL   step=1500/20000] NLL=6.2539 | BPT=9.022 | est_BPB=4.448 (vs Uni=-0.099, Bi=-0.736) | Serve_Top1=5.04% (n=2420)
+[VAL   step=1750/20000] NLL=6.2348 | BPT=8.995 | est_BPB=4.434 (vs Uni=-0.113, Bi=-0.750) | Serve_Top1=5.70% (n=2420)
+[VAL   step=2000/20000] NLL=6.2046 | BPT=8.951 | est_BPB=4.413 (vs Uni=-0.134, Bi=-0.771) | Serve_Top1=6.69% (n=2420)
+[WCONV step= 2000] RMS wc0/wc1/wc2/wc3 per block: b0 0.0435/0.0524/0.0393/0.0374 | b1 0.0489/0.0568/0.0415/0.0393 | b2 0.0559/0.0660/0.0457/0.0405 | b3 0.0568/0.0643/0.0457/0.0394 | b4 0.0568/0.0590/0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/qk-runs/d2.uor-lut | 104411136 bytes | steps=2000 val_nll=6.2046 val_bpb=4.4126 | GPU==CPU parity=0xf0373f8375e1efb2 | disk reload parity=0xf0373f8375e
+[RECALL L=   16] hit%: M= 11.7 M0(no mem)=  9.4 alt(v unseen)=  5.5 | median rank of v: shown=89 alt=94 nomem=
+[RECALL L=   64] hit%: M=  2.3 M0(no mem)=  2.3 alt(v unseen)=  0.8 | median rank of v: shown=107 alt=114 nome
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.8 alt(v unseen)=  0.8 | median rank of v: shown=218 alt=214 nome
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+exit=0
+QKRUN_DONE
