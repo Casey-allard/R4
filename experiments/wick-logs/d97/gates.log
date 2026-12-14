@@ -1,0 +1,15 @@
+worktree 9796450
+build-ok exit=0
+selftest exit=0 [D97-SELFTEST] PASS: penalty gradient matches the finite difference; rows >= 256 untouched
+smoke-plain exit=0 sha=8a470c28c5e1a58b
+smoke-nts exit=0 sha=2606804a8d53beb5
+smoke-nts0 exit=0 sha=2606804a8d53beb5
+smoke-nts16 exit=0 sha=2c243b02e9342664
+--- planted defect: penalty sign flipped in the kernel
+perl exit=0 diff lines 2
+build-defect exit=0
+selftest-defect exit=1 Error: "[D97-SELFTEST] FAIL"
+restored: diff lines 0 head 9796450
+build-final exit=0
+selftest-final exit=0 [D97-SELFTEST] PASS: penalty gradient matches the finite difference; rows >= 256 untouched
+GATES_DONE

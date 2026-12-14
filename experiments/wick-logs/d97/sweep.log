@@ -1,0 +1,20 @@
+head 9796450
+=== l1 start 02:00:40
+=== l1 exit=0 end 02:32:01
+[VAL step=   0] NLL=8.4468 (Uniform=8.318) | BPT=12.186 | est_BPB=6.562 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.2929 | BPT=4.751 | est_BPB=2.558 (vs Uni=-2.152, Bi=-0.559) | Serve_Top1=36.37% (n=63836)
+[VAL   step=2000/20000] NLL=2.9675 | BPT=4.281 | est_BPB=2.305 (vs Uni=-2.404, Bi=-0.812) | Serve_Top1=40.00% (n=63836)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/d97-runs/l1.uor-lut | 104411136 bytes | steps=2000 val_nll=2.9675 val_bpb=2.3053 | GPU==CPU parity=0xa1da63cdb5
+=== l4 start 02:32:01
+=== l4 exit=0 end 03:03:22
+[VAL step=   0] NLL=8.4468 (Uniform=8.318) | BPT=12.186 | est_BPB=6.562 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.2921 | BPT=4.750 | est_BPB=2.557 (vs Uni=-2.152, Bi=-0.560) | Serve_Top1=36.41% (n=63836)
+[VAL   step=2000/20000] NLL=2.9609 | BPT=4.272 | est_BPB=2.300 (vs Uni=-2.410, Bi=-0.817) | Serve_Top1=40.13% (n=63836)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/d97-runs/l4.uor-lut | 104411136 bytes | steps=2000 val_nll=2.9609 val_bpb=2.3002 | GPU==CPU parity=0x550f21549b
+=== l16 start 03:03:22
+=== l16 exit=0 end 03:34:43
+[VAL step=   0] NLL=8.4468 (Uniform=8.318) | BPT=12.186 | est_BPB=6.562 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.2908 | BPT=4.748 | est_BPB=2.556 (vs Uni=-2.153, Bi=-0.561) | Serve_Top1=36.24% (n=63836)
+[VAL   step=2000/20000] NLL=2.9663 | BPT=4.279 | est_BPB=2.304 (vs Uni=-2.405, Bi=-0.813) | Serve_Top1=39.93% (n=63836)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/d97-runs/l16.uor-lut | 104411136 bytes | steps=2000 val_nll=2.9663 val_bpb=2.3043 | GPU==CPU parity=0xba9169149
+SWEEP_DONE
