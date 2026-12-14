@@ -258,6 +258,8 @@ struct Gate1Kernels {
     // P1 (carrier-grad-fix); launched only when the P1 flags or diagnostics are on.
     hopf_sh_bwd_exact: CUfunction,
     hopf_clamp_stats: CUfunction,
+    p2_mix_diag: CUfunction,
+    p2_expert_diag: CUfunction,
     row_rms: CUfunction,
     rmsnorm_bwd_inscale: CUfunction,
 }
@@ -281,6 +283,10 @@ struct BlockGrads<'a> {
 
 /// P1: counters per block written by hopf_clamp_stats_kernel (conv, mix, v, k, q, x_norm).
 const HOPF_CLAMP_STATS: usize = 6;
+/// P2: sums per block written by p2_mix_diag_kernel (x^2, c^2, m^2, xc, xm, cm, recompute mismatches)
+/// and p2_expert_diag_kernel (n^2, e^2, ne).
+const P2_MIX_SUMS: usize = 7;
+const P2_EXP_SUMS: usize = 3;
 
 /// CTAs per gradient buffer in the sum-of-squares reduction (one partial per CTA).
 const NORM_GRID: usize = 64;
@@ -1485,6 +1491,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         code: gcfg.weight_code,
         hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
+        p2_mix_diag: drv.get_function(module, "p2_mix_diag_kernel")?,
+        p2_expert_diag: drv.get_function(module, "p2_expert_diag_kernel")?,
         row_rms: drv.get_function(module, "row_rms_q8_kernel")?,
         rmsnorm_bwd_inscale: drv.get_function(module, "centered_rmsnorm_bwd_inscale_kernel")?,
     };
@@ -1779,6 +1787,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         (0..nb).map(|_| drv.alloc_zeros::<f32>(rms_len)).collect::<Result<_, _>>()?;
     let mut d_clamp_stats = drv.alloc_zeros::<u64>(HOPF_CLAMP_STATS * nb.max(1))?;
     let mut d_fuse_cnt = drv.alloc_zeros::<u32>(4 * nb.max(1))?;
+    // P2 (read-only diag): mid-norm input split and expert share, per block.
+    let mut d_p2_mix = drv.alloc_zeros::<u64>(P2_MIX_SUMS * nb.max(1))?;
+    let mut d_p2_exp = drv.alloc_zeros::<u64>(P2_EXP_SUMS * nb.max(1))?;
     if gcfg.diag_every > 0 {
         if gcfg.clip_norm <= 0.0 {
             return Err("--diag-every needs --clip-norm > 0 (use 1e30 to measure without clipping)".into());
@@ -1962,6 +1973,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
             drv.zero_buf(&mut d_clamp_stats)?;
             drv.zero_buf(&mut d_fuse_cnt)?;
+            drv.zero_buf(&mut d_p2_mix)?;
+            drv.zero_buf(&mut d_p2_exp)?;
         }
         let record_rms = gcfg.norm_true_scale || diag_now;
         if gcfg.turn_aligned {
@@ -2098,6 +2111,24 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 unsafe {
                     drv.launch(kernels.hopf_clamp_stats, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut cs_params)?;
                 }
+                // P2 diag (read-only): exact split of x_norm + conv_out + mix_out, checked against the carrier.
+                let mut p2m_params = [
+                    d_carriers.as_param(),
+                    gb.saved_normed.as_param(),
+                    gb.saved_kq_sh.as_param(),
+                    gb.saved_hmem.as_param(),
+                    gb.w_conv.as_param(),
+                    gb.w_sh_out.as_param(),
+                    d_p2_mix.as_param(),
+                    arg_ptr(&mut slot_i),
+                    arg_ptr(&mut b_i32),
+                    arg_ptr(&mut t_i32),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut nh_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.p2_mix_diag, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut p2m_params)?;
+                }
             }
 
             let mut pack_params = [
@@ -2192,6 +2223,21 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 unsafe {
                     drv.launch(kernels.experts_fwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut exp_params)?;
+                }
+            }
+            if diag_now {
+                // P2 diag (read-only): expert output (carrier - mid-norm output) against the mid-norm output.
+                let mut slot_i = fbi as i32;
+                let mut p2e_params = [
+                    d_carriers.as_param(),
+                    gb.saved_exp_normed.as_param(),
+                    d_p2_exp.as_param(),
+                    arg_ptr(&mut slot_i),
+                    arg_ptr(&mut n_i32),
+                    arg_ptr(&mut d_i32),
+                ];
+                unsafe {
+                    drv.launch(kernels.p2_expert_diag, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2e_params)?;
                 }
             }
         }
@@ -2862,6 +2908,28 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 );
                 if gcfg.carrier_exact_bwd {
                     println!("[P1    step={:5}] exact mixer backward +-4 fuse hits this step: {}", step, fz_parts.join(" | "));
+                }
+
+                // P2 (read-only): split of the mid-norm input and the expert share. Last block first.
+                // sum^2/x^2 = 1 + (c^2 + 2xc)/x^2 + (m^2 + 2xm)/x^2 + 2cm/x^2: how much each part adds to
+                // (or, negative, cancels) the energy of x_norm going into the mid-norm.
+                let pm = drv.dtoh_copy(&d_p2_mix)?;
+                let pe = drv.dtoh_copy(&d_p2_exp)?;
+                let cosf = |a: f64, b: f64, ab: f64| if a > 0.0 && b > 0.0 { ab / (a * b).sqrt() } else { 0.0 };
+                let rmsf = |v: f64| (v.max(0.0) / n_el).sqrt();
+                for k in (0..nb).rev() {
+                    let s: Vec<f64> = pm[k * P2_MIX_SUMS..k * P2_MIX_SUMS + 6].iter().map(|&v| v as i64 as f64).collect();
+                    let e: Vec<f64> = pe[k * P2_EXP_SUMS..(k + 1) * P2_EXP_SUMS].iter().map(|&v| v as i64 as f64).collect();
+                    let (sxx, scc, smm, sxc, sxm, scm) = (s[0], s[1], s[2], s[3], s[4], s[5]);
+                    let out2 = sxx + scc + smm + 2.0 * (sxc + sxm + scm);
+                    let x2 = sxx.max(1.0);
+                    println!(
+                        "[P2    step={:5}] b{} rms x_norm={:.1} conv={:.1} mix={:.1} sum={:.1} | cos(x,conv)={:+.3} cos(x,mix)={:+.3} cos(conv,mix)={:+.3} | sum^2/x^2={:.3} = 1 {:+.3} conv {:+.3} mix {:+.3} conv*mix | rms(experts)/rms(normed)={:.3} cos(normed,experts)={:+.3} | recompute_mismatch={}",
+                        step, k, rmsf(sxx), rmsf(scc), rmsf(smm), rmsf(out2),
+                        cosf(sxx, scc, sxc), cosf(sxx, smm, sxm), cosf(scc, smm, scm),
+                        out2 / x2, (scc + 2.0 * sxc) / x2, (smm + 2.0 * sxm) / x2, 2.0 * scm / x2,
+                        (e[1] / e[0].max(1.0)).sqrt(), cosf(e[0], e[1], e[2]), pm[k * P2_MIX_SUMS + 6]
+                    );
                 }
             }
         }

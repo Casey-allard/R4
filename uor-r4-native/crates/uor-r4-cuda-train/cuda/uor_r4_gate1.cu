@@ -2897,3 +2897,112 @@ extern "C" __global__ void e8_v10_selftest_kernel(
     ovf[i] = o;
     for (int c = 0; c < 64; ++c) q[static_cast<size_t>(i) * 64 + c] = q64[c];
 }
+
+// ---------------------------------------------------------------------------------------------
+// P2 diagnostics (read-only; launched only on --diag-every steps). They recompute, never write
+// model state: the mid-norm input x_norm + conv_out + mix_out split into its parts, and the
+// expert output against the mid-norm output.
+// ---------------------------------------------------------------------------------------------
+
+/// P2a. Exact split of the mid-norm input. x = x_norm (saved_normed), c = conv_out, m = mix_out, each
+/// recomputed exactly as h4 hopf_sh forward does (both clamped to +-512). Adds to sums[slot*7 + i]
+/// (int64 in two's complement): 0 sum x^2, 1 sum c^2, 2 sum m^2, 3 sum x*c, 4 sum x*m, 5 sum c*m over
+/// B*T*d_model, and 6 the count of elements where the forward's carrier != clamp(x + c + m, +-32767)
+/// (must be 0: it checks the recomputation against what the forward wrote).
+/// Launch right after hopf_sh forward, before the mid pack overwrites the carrier.
+/// Launch: grid=(B, 1, 1), block=(d_model, 1, 1), d_model a multiple of 32.
+static constexpr int P2_MIX_SUMS = 7;
+extern "C" __global__ __launch_bounds__(512, 2) void p2_mix_diag_kernel(
+    const int32_t* __restrict__ carriers,       // [B * T * d_model] forward output of hopf_sh
+    const int32_t* __restrict__ saved_normed,   // [B * T * d_model]
+    const int16_t* __restrict__ saved_kq_sh,    // [B * T * num_heads * 16]
+    const int16_t* __restrict__ saved_hmem,     // [B * T * d_model * 8]
+    const int16_t* __restrict__ w_conv,         // [4 * d_model] Q10
+    const int16_t* __restrict__ w_sh_out,       // [d_model] Q10
+    unsigned long long* __restrict__ sums,      // [num_slots * P2_MIX_SUMS]
+    int32_t slot,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    int b = blockIdx.x;
+    int dim = threadIdx.x;
+    int64_t s[P2_MIX_SUMS] = {0, 0, 0, 0, 0, 0, 0};
+    if (b < B && dim < d_model) {
+        int d_head = d_model / num_heads;
+        int head = dim / d_head;
+        const int64_t wc0_i = w_conv[dim];
+        const int64_t wc1_i = w_conv[d_model + dim];
+        const int64_t wc2_i = w_conv[2 * d_model + dim];
+        const int64_t wc3_i = w_conv[3 * d_model + dim];
+        const int64_t wout_i = w_sh_out[dim];
+        int64_t h1 = 0, h2 = 0, h3 = 0;
+        for (int t = 0; t < T; ++t) {
+            size_t tok_idx = static_cast<size_t>(b) * T + t;
+            int64_t x = saved_normed[tok_idx * d_model + dim];
+            int64_t c = (x * wc0_i + h1 * wc1_i + h2 * wc2_i + h3 * wc3_i) >> 10;
+            c = c > 512 ? 512 : (c < -512 ? -512 : c);
+            h3 = h2;
+            h2 = h1;
+            h1 = x;
+            const int16_t* kq = saved_kq_sh + (tok_idx * num_heads + head) * (2 * SH_MODES);
+            const int16_t* hm_ptr = saved_hmem + (tok_idx * d_model + dim) * SH_MODES;
+            int64_t acc = 0;
+            for (int mm = 0; mm < SH_MODES; ++mm) {
+                acc += (static_cast<int64_t>(kq[SH_MODES + mm]) * static_cast<int64_t>(hm_ptr[mm])) >> 12;
+            }
+            int64_t m = (acc * wout_i) >> 10;
+            m = m > 512 ? 512 : (m < -512 ? -512 : m);
+            s[0] += x * x;
+            s[1] += c * c;
+            s[2] += m * m;
+            s[3] += x * c;
+            s[4] += x * m;
+            s[5] += c * m;
+            int64_t sum = x + c + m;
+            sum = sum > 32767 ? 32767 : (sum < -32767 ? -32767 : sum);
+            if (static_cast<int64_t>(carriers[tok_idx * d_model + dim]) != sum) ++s[6];
+        }
+    }
+    unsigned long long* out = sums + slot * P2_MIX_SUMS;
+    for (int i = 0; i < P2_MIX_SUMS; ++i) {
+        int64_t v = warp_sum_i64(s[i]);
+        if ((threadIdx.x & 31) == 0 && v != 0) atomicAdd(&out[i], static_cast<unsigned long long>(v));
+    }
+}
+
+/// P2b. Expert share of the block output. n = mid-norm output (saved_exp_normed), e = carrier after the
+/// experts - n (shared + routed, as added). Adds to sums[slot*3 + i]: 0 sum n^2, 1 sum e^2, 2 sum n*e.
+/// Launch at the end of the block, after the expert forward. Launch: grid=(N, 1, 1), block=(256, 1, 1).
+static constexpr int P2_EXP_SUMS = 3;
+extern "C" __global__ __launch_bounds__(256, 2) void p2_expert_diag_kernel(
+    const int32_t* __restrict__ carriers,     // [N * dim] block output
+    const int32_t* __restrict__ exp_normed,   // [N * dim] mid-norm output
+    unsigned long long* __restrict__ sums,    // [num_slots * P2_EXP_SUMS]
+    int32_t slot,
+    int32_t N,
+    int32_t dim
+) {
+    int n = blockIdx.x;
+    int64_t s0 = 0, s1 = 0, s2 = 0;
+    if (n < N) {
+        for (int i = threadIdx.x; i < dim; i += blockDim.x) {
+            size_t k = static_cast<size_t>(n) * dim + i;
+            int64_t a = exp_normed[k];
+            int64_t e = static_cast<int64_t>(carriers[k]) - a;
+            s0 += a * a;
+            s1 += e * e;
+            s2 += a * e;
+        }
+    }
+    s0 = warp_sum_i64(s0);
+    s1 = warp_sum_i64(s1);
+    s2 = warp_sum_i64(s2);
+    if ((threadIdx.x & 31) == 0) {
+        unsigned long long* out = sums + slot * P2_EXP_SUMS;
+        if (s0) atomicAdd(&out[0], static_cast<unsigned long long>(s0));
+        if (s1) atomicAdd(&out[1], static_cast<unsigned long long>(s1));
+        if (s2) atomicAdd(&out[2], static_cast<unsigned long long>(s2));
+    }
+}
