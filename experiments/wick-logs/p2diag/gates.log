@@ -1,0 +1,37 @@
+worktree 0d0d4ac
+build-ok exit=0
+smoke exit=0 sha=8a470c28c5e1a58b (main 8a470c28c5e1a58b)
+diag40 exit=1
+24
+     24 recompute_mismatch=0
+build-defect exit=0
+defect exit=1
+b11 recompute_mismatch=0
+b10 recompute_mismatch=0
+b9 recompute_mismatch=0
+b8 recompute_mismatch=0
+b7 recompute_mismatch=0
+b6 recompute_mismatch=0
+b5 recompute_mismatch=0
+b4 recompute_mismatch=0
+b3 recompute_mismatch=0
+b2 recompute_mismatch=0
+b1 recompute_mismatch=0
+b0 recompute_mismatch=0
+build-restored exit=0
+GATES_DONE
+--- defect 2: P2 kernel mix acc >>12 -> >>11
+perl exit=0 diff lines 2
+build-defect2 exit=0
+defect2 exit=0
+s20 b11 mismatch=10084 s20 b10 mismatch=8216 s20 b9 mismatch=9642 s20 b8 mismatch=15639 s20 b7 mismatch=6989 s20 b6 mismatch=10970 s20 b5 mismatch=6964 s20 b4 mismatch=7435 s20 b3 mismatch=6409 s20 b2 mismatch=6659 s20 b1 mismatch=7995 s20 b0 mismatch=10942 s40 b11 mismatch=8069 s40 b10 mismatch=6966 s40 b9 mismatch=9108 s40 b8 mismatch=13738 s40 b7 mismatch=6058 s40 b6 mismatch=9107 s40 b5 mismatch=6639 s40 b4 mismatch=7548 s40 b3 mismatch=6053 s40 b2 mismatch=6340 s40 b1 mismatch=6805 s40 b0 mismatch=8961 
+restored: diff lines 0 head 0d0d4ac
+build-final exit=0
+=== p2diag2000 start 01:19:34
+=== p2diag2000 exit=0 end 01:50:37
+[VAL step=   0] NLL=8.4468 (Uniform=8.318) | BPT=12.186 | est_BPB=6.562 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.2927 | BPT=4.750 | est_BPB=2.558 (vs Uni=-2.152, Bi=-0.560) | Serve_Top1=36.18% (n=63836)
+[VAL   step=2000/20000] NLL=2.9639 | BPT=4.276 | est_BPB=2.302 (vs Uni=-2.407, Bi=-0.815) | Serve_Top1=39.87% (n=63836)
+[STOP  step= 2000/20000] --stop-at-step reached (LR schedule kept for 20000 steps)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/p2diag-runs/p2diag2000.uor-lut | 104411136 bytes | steps=2000 val_nll=2.9639 val_bpb=2.3025 | GPU==CPU parity=0x67de4a4d75a4186e | disk reload parity=0
+RUN_DONE
