@@ -5,6 +5,7 @@
 //! - `uor-r4-cuda-train` (RTX 4090 SM_89 Rust + CUDA Tensor Core native training)
 
 pub mod model;
+pub mod v10;
 pub mod v9;
 pub mod weight_codes;
 

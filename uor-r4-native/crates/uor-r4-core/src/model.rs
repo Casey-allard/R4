@@ -631,40 +631,62 @@ impl UorlV2Model {
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
         out.extend_from_slice(&self.header.to_bytes());
-        write_i16_slice(&mut out, &self.embed_q8);
+        self.write_body(&mut out, true);
+        out
+    }
+
+    /// Writes everything after the 64-byte header, in v8 order. With
+    /// `include_routed_experts == false` each block's `experts_up`/`experts_down` loop is left
+    /// out: that is the UORL v10 body (`docs/uorl-v10-e8-spec.md` §2).
+    pub fn write_body(&self, out: &mut Vec<u8>, include_routed_experts: bool) {
+        write_i16_slice(out, &self.embed_q8);
         let is_v6 = self.header.version >= UORL_V6_VERSION;
         let is_v8 = self.header.version >= UORL_V8_VERSION;
         for blk in &self.blocks {
-            write_i16_slice(&mut out, &blk.w_conv);
-            write_i16_slice(&mut out, &blk.w_rotor);
-            write_i16_slice(&mut out, &blk.w_sh_k);
-            write_i16_slice(&mut out, &blk.w_sh_q);
-            write_i16_slice(&mut out, &blk.w_sh_out);
-            write_i16_slice(&mut out, &blk.router_bias);
+            write_i16_slice(out, &blk.w_conv);
+            write_i16_slice(out, &blk.w_rotor);
+            write_i16_slice(out, &blk.w_sh_k);
+            write_i16_slice(out, &blk.w_sh_q);
+            write_i16_slice(out, &blk.w_sh_out);
+            write_i16_slice(out, &blk.router_bias);
             if is_v6 {
-                write_bitplane(&mut out, &blk.w_attn_q);
-                write_bitplane(&mut out, &blk.w_attn_k);
+                write_bitplane(out, &blk.w_attn_q);
+                write_bitplane(out, &blk.w_attn_k);
             }
             if is_v8 {
-                write_bitplane(&mut out, &blk.w_attn_v);
-                write_bitplane(&mut out, &blk.w_gate);
+                write_bitplane(out, &blk.w_attn_v);
+                write_bitplane(out, &blk.w_gate);
             }
-            write_bitplane(&mut out, &blk.shared_up);
-            write_bitplane(&mut out, &blk.shared_down);
-            for e in 0..blk.experts_up.len() {
-                write_bitplane(&mut out, &blk.experts_up[e]);
-                write_bitplane(&mut out, &blk.experts_down[e]);
+            write_bitplane(out, &blk.shared_up);
+            write_bitplane(out, &blk.shared_down);
+            if include_routed_experts {
+                for e in 0..blk.experts_up.len() {
+                    write_bitplane(out, &blk.experts_up[e]);
+                    write_bitplane(out, &blk.experts_down[e]);
+                }
             }
         }
-        write_bitplane(&mut out, &self.ro_proj);
-        write_bitplane(&mut out, &self.vocab_rows);
-        write_i16_slice(&mut out, &self.vocab_bias_q8);
-        out
+        write_bitplane(out, &self.ro_proj);
+        write_bitplane(out, &self.vocab_rows);
+        write_i16_slice(out, &self.vocab_bias_q8);
     }
 
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, String> {
         let header = UorlV2Header::from_bytes(bytes)?;
         let mut pos = HEADER_BYTES_V2;
+        Self::read_body(header, bytes, &mut pos, true)
+    }
+
+    /// Reads the body that `write_body` writes, starting at `*pos_io`, and leaves `*pos_io` just
+    /// past it. With `include_routed_experts == false` the blocks' `experts_up`/`experts_down`
+    /// stay empty (the UORL v10 body).
+    pub fn read_body(
+        header: UorlV2Header,
+        bytes: &[u8],
+        pos_io: &mut usize,
+        include_routed_experts: bool,
+    ) -> Result<Self, String> {
+        let mut pos = *pos_io;
         let nb = header.num_blocks as usize;
         let d = header.d_model as usize;
         let inter = header.expert_inter as usize;
@@ -721,11 +743,15 @@ impl UorlV2Model {
             };
             let shared_up = read_bitplane(bytes, &mut pos, s_inter, d)?;
             let shared_down = read_bitplane(bytes, &mut pos, d, s_inter)?;
-            let mut experts_up = Vec::with_capacity(ne);
-            let mut experts_down = Vec::with_capacity(ne);
-            for _ in 0..ne {
-                experts_up.push(read_bitplane(bytes, &mut pos, inter, d)?);
-                experts_down.push(read_bitplane(bytes, &mut pos, d, inter)?);
+            let mut experts_up = Vec::new();
+            let mut experts_down = Vec::new();
+            if include_routed_experts {
+                experts_up.reserve(ne);
+                experts_down.reserve(ne);
+                for _ in 0..ne {
+                    experts_up.push(read_bitplane(bytes, &mut pos, inter, d)?);
+                    experts_down.push(read_bitplane(bytes, &mut pos, d, inter)?);
+                }
             }
             blocks.push(LearnedBlock {
                 w_conv,
@@ -747,6 +773,7 @@ impl UorlV2Model {
         let ro_proj = read_bitplane(bytes, &mut pos, ro_dim, d)?;
         let vocab_rows = read_bitplane(bytes, &mut pos, vocab, ro_dim)?;
         let vocab_bias_q8 = read_i16_vec(bytes, &mut pos, vocab)?;
+        *pos_io = pos;
         Ok(Self {
             header,
             embed_q8,
