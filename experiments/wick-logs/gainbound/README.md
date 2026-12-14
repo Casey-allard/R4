@@ -16,7 +16,7 @@ For reference, D97 λ=4 at 7k with no bound reached val 2.5573, peak/b11 3.97 an
 
 ## What changed in `45b49c7`
 
-- **Option 2 gain bound, `--conv-gain-max G`.** After each conv AdamW step, `conv_l1_project_kernel` projects every channel's transfer taps u = (1+wc₀, wc₁, wc₂, wc₃) onto ‖u‖₁ ≤ G, on the f32 shadow. The result is then re-committed to i16 Q10. Because |H(e^{iω})| ≤ ‖u‖₁, this bounds the conv's gain at every frequency. G = 0 means off.
+- **Option 2 gain bound, `--conv-gain-max G`.** After each conv AdamW step, `conv_l1_project_kernel` bounds every channel's transfer taps u = (1+wc₀, wc₁, wc₂, wc₃) to ‖u‖₁ ≤ G on the f32 shadow. It does this by rescaling: when ‖u‖₁ > G, all four taps are multiplied by G/‖u‖₁. This is not the Euclidean projection onto the L1 ball, which would soft-threshold the taps; rescaling shrinks the identity tap and the lag taps by the same fraction. The G=1.20 and G=1.35 results below are results for this rescale. The result is then re-committed to i16 Q10. Because |H(e^{iω})| ≤ ‖u‖₁, this bounds the conv's gain at every frequency. G = 0 means off.
 - **D97 +64 epsilon fix (issue #11).** r = isqrt(var+64), and the penalty uses y/256, with the ±4 bound kept.
 - **`--w-sh-out-init-q10 N`.** A training-only init for `w_sh_out`. When it is set, `w_sh_out` gets its own commit bound `max_q10_sh_out = 16384`.
 - **P1 line** gains ‖u‖₁ mean and max_ch per block.
@@ -39,7 +39,7 @@ For reference, D97 λ=4 at 7k with no bound reached val 2.5573, peak/b11 3.97 an
 
   **g1000 = plain byte for byte**: a bound that never binds changes nothing.
 - **Planted defect A** (the D97 kernel from origin/main, with no +64): the D97 self-test fails on row 6, r = 21.55 for a target of 20. The gain self-test also fails, because the old kernel file has no `conv_l1_project_kernel`.
-- **Planted defects B+C** (±4 clamp removed, and the projection drops the −1 on tap 0):
+- **Planted defects B+C** (±4 clamp removed, and the rescale drops the −1 on tap 0):
   - the D97 self-test fails on row 7, with 238 gradients above 4;
   - the gain self-test fails on 4 channels (DC gain 1.15, alternating taps, lag-0 +1.0, and u₀ = 0.6 with alternating lags).
 - **Restored:** the diff is back to 0 lines at `45b49c7`, and the rebuilt self-tests pass.
