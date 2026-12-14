@@ -60,6 +60,8 @@ interface SettingsModalProps {
   onToggleOnlineTools: () => void;
   preserve4DFiber: boolean;
   onToggle4DFiber: () => void;
+  gpuInferencePriority: boolean;
+  onToggleGpuInferencePriority: () => void;
   showAgentRail: boolean;
   onToggleAgentRail: () => void;
   showRightPanel: boolean;
@@ -161,6 +163,8 @@ export function SettingsModal({
   onToggleOnlineTools,
   preserve4DFiber,
   onToggle4DFiber,
+  gpuInferencePriority,
+  onToggleGpuInferencePriority,
   showAgentRail,
   onToggleAgentRail,
   showRightPanel,
@@ -266,21 +270,21 @@ export function SettingsModal({
       role="dialog"
       aria-modal="true"
       aria-label="Antigravity Workspace Settings"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="flex h-[84vh] w-full max-w-5xl overflow-hidden rounded-xl border border-[#232836] bg-[#0B0D12] shadow-2xl"
+        className="flex h-[84vh] w-full max-w-5xl overflow-hidden rounded-2xl border border-white/[0.08] bg-[#090B0F]/92 shadow-[0_24px_80px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Antigravity Settings Left Sidebar */}
-        <aside className="flex w-[204px] shrink-0 flex-col border-r border-[#1B1F2A] bg-[#0D1017] p-3">
+        <aside className="flex w-[196px] shrink-0 flex-col border-r border-white/[0.055] bg-white/[0.015] p-3">
           <div className="flex items-center gap-2 px-2 pb-3 pt-1">
-            <Settings className="h-4 w-4 text-[#7AA8FF]" />
-            <span className="text-sm font-semibold tracking-tight text-white">Settings</span>
+            <Settings className="h-3.5 w-3.5 text-[#7AA8FF]" />
+            <span className="text-xs font-semibold tracking-tight text-white">Settings</span>
           </div>
 
-          <nav aria-label="Settings sections" className="flex-1 space-y-1">
+          <nav aria-label="Settings sections" className="flex-1 space-y-0.5">
             {navItems.map((item) => {
               const Icon = item.icon;
               const selected = activeTab === item.id;
@@ -290,20 +294,20 @@ export function SettingsModal({
                   type="button"
                   data-testid={`settings-tab-${item.id}`}
                   onClick={() => onChangeTab(item.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs font-medium transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors ${
                     selected
-                      ? 'bg-[#171E2E] text-white'
-                      : 'text-[#8E96A8] hover:bg-[#131722] hover:text-[#E2E6F0]'
+                      ? 'bg-white/[0.07] text-white'
+                      : 'text-[#848E9F] hover:bg-white/[0.035] hover:text-[#E2E6F0]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5">
                     <Icon
-                      className={`h-3.5 w-3.5 ${selected ? 'text-[#7AA8FF]' : 'text-[#6C7587]'}`}
+                      className={`h-3.5 w-3.5 ${selected ? 'text-[#7AA8FF]' : 'text-[#626B7E]'}`}
                     />
                     <span>{item.label}</span>
                   </span>
                   {item.id === 'tools' && (
-                    <span className="font-mono text-[10px] tabular-nums text-[#6E778A]">
+                    <span className="font-mono text-[10px] tabular-nums text-[#636D82]">
                       {enabledCount}/{AGENT_TOOL_REGISTRY.length}
                     </span>
                   )}
@@ -320,24 +324,23 @@ export function SettingsModal({
             })}
           </nav>
 
-          <div className="border-t border-[#1A1E28] px-2 pt-3 font-mono text-[10.5px] text-[#687182]">
-            <div>UOR-R4 Antigravity</div>
-            <div className="mt-0.5 text-[#535B6B]">Local browser storage</div>
+          <div className="border-t border-white/[0.05] px-2 pt-3 font-mono text-[10px] text-[#5B6478]">
+            <div>UOR-R4 Studio</div>
           </div>
         </aside>
 
         {/* Settings Main Content Area */}
-        <div className="flex min-w-0 flex-1 flex-col bg-[#0B0C10]">
+        <div className="flex min-w-0 flex-1 flex-col bg-transparent">
           {/* Modal Top Bar */}
-          <div className="flex h-12 shrink-0 items-center justify-between border-b border-[#1B1F2A] px-6">
-            <h2 className="text-sm font-semibold text-white">
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.055] px-6">
+            <h2 className="text-xs font-semibold text-white">
               {navItems.find((n) => n.id === activeTab)?.label ?? 'Settings'}
             </h2>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close settings"
-              className="rounded-md p-1.5 text-[#848B9B] transition-colors hover:bg-[#171C28] hover:text-white"
+              className="rounded-md p-1.5 text-[#7E8799] transition-colors hover:bg-white/[0.06] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
@@ -348,29 +351,26 @@ export function SettingsModal({
             {activeTab === 'general' && (
               <div className="mx-auto max-w-2xl space-y-6 p-6">
                 <div>
-                  <h3 className="text-sm font-semibold text-white">Agent Autonomy &amp; Sandbox</h3>
-                  <p className="mt-0.5 text-xs text-[#848B9B]">
-                    Control how the Agent executes shell commands, edits workspace files, and accesses open-web references.
-                  </p>
+                  <h3 className="text-xs font-medium text-[#98A3B8]">Agent &amp; Workspace</h3>
                 </div>
 
-                <div className="divide-y divide-[#1A1E29] rounded-lg border border-[#1E2330] bg-[#0F1219]">
+                <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.055] bg-white/[0.02]">
                   {/* Execution Policy */}
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <div>
                       <div className="text-xs font-medium text-white">Tool Execution Policy</div>
-                      <div className="mt-0.5 text-[11.5px] text-[#7F889B]">
-                        Auto runs tools seamlessly; Review asks before shell commands or file edits.
+                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                        Auto runs tools seamlessly; Review asks before edits or commands.
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center rounded-md border border-[#242A38] bg-[#0B0D13] p-0.5 text-xs">
+                    <div className="flex shrink-0 items-center rounded-lg border border-[#1A202E] bg-[#0A0C12] p-0.5 text-xs">
                       <button
                         type="button"
                         onClick={() => onChangeToolPolicy('auto')}
-                        className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                        className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                           toolPolicy === 'auto'
-                            ? 'bg-[#1D2434] text-white'
-                            : 'text-[#848B9B] hover:text-white'
+                            ? 'bg-[#192030] text-white'
+                            : 'text-[#7E889C] hover:text-white'
                         }`}
                       >
                         Auto
@@ -378,10 +378,10 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => onChangeToolPolicy('review')}
-                        className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                        className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
                           toolPolicy === 'review'
-                            ? 'bg-[#1D2434] text-white'
-                            : 'text-[#848B9B] hover:text-white'
+                            ? 'bg-[#192030] text-white'
+                            : 'text-[#7E889C] hover:text-white'
                         }`}
                       >
                         Review
@@ -396,8 +396,8 @@ export function SettingsModal({
                         <Globe className="h-3.5 w-3.5 text-[#4ADE80]" />
                         <span>Open-Web &amp; GitHub Tools</span>
                       </div>
-                      <div className="mt-0.5 text-[11.5px] text-[#7F889B]">
-                        Allow public Wikipedia search and GitHub repository inspection (zero Google APIs).
+                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                        Public Wikipedia search and GitHub repository inspection.
                       </div>
                     </div>
                     <button
@@ -407,7 +407,7 @@ export function SettingsModal({
                       aria-label="Toggle Open-Web tools"
                       onClick={onToggleOnlineTools}
                       className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        allowOnlineTools ? 'bg-[#4F8BFF]' : 'bg-[#232836]'
+                        allowOnlineTools ? 'bg-[#4F8BFF]' : 'bg-[#212735]'
                       }`}
                     >
                       <span
@@ -422,8 +422,8 @@ export function SettingsModal({
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <div>
                       <div className="text-xs font-medium text-white">4D Hopf Radial Fiber</div>
-                      <div className="mt-0.5 text-[11.5px] text-[#7F889B]">
-                        Preserve the U(1) radial phase fiber on S³ → S² × S¹ (disable for 2D Ablated control).
+                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                        Preserve the U(1) radial phase fiber on S³ → S² × S¹ (off = 2D Ablated).
                       </div>
                     </div>
                     <button
@@ -433,7 +433,7 @@ export function SettingsModal({
                       aria-label="Toggle 4D Kept-Fibre"
                       onClick={onToggle4DFiber}
                       className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        preserve4DFiber ? 'bg-[#4F8BFF]' : 'bg-[#232836]'
+                        preserve4DFiber ? 'bg-[#38BDF8]' : 'bg-[#212735]'
                       }`}
                     >
                       <span
@@ -444,12 +444,39 @@ export function SettingsModal({
                     </button>
                   </div>
 
+                  {/* GPU Inference Priority */}
+                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+                    <div>
+                      <div className="text-xs font-medium text-white">GPU Inference Priority</div>
+                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                        Pause background 4D Hopf animation during generation to save GPU headroom.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      data-testid="gpu-priority-toggle"
+                      aria-checked={gpuInferencePriority}
+                      aria-label="Toggle GPU Inference Priority"
+                      onClick={onToggleGpuInferencePriority}
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                        gpuInferencePriority ? 'bg-[#38BDF8]' : 'bg-[#212735]'
+                      }`}
+                    >
+                      <span
+                        className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                          gpuInferencePriority ? 'translate-x-[18px]' : 'translate-x-1'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
                   {/* Conversations Rail */}
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <div>
                       <div className="text-xs font-medium text-white">Left Workspace Rail</div>
-                      <div className="mt-0.5 text-[11.5px] text-[#7F889B]">
-                        Show Conversations and Artifacts rail on wide viewports.
+                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                        Show threads and artifacts rail on wide viewports.
                       </div>
                     </div>
                     <button
@@ -459,7 +486,7 @@ export function SettingsModal({
                       aria-label="Toggle left workspace rail"
                       onClick={onToggleAgentRail}
                       className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        showAgentRail ? 'bg-[#4F8BFF]' : 'bg-[#232836]'
+                        showAgentRail ? 'bg-[#4F8BFF]' : 'bg-[#212735]'
                       }`}
                     >
                       <span
@@ -474,8 +501,8 @@ export function SettingsModal({
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <div>
                       <div className="text-xs font-medium text-white">Right 4D Hopf &amp; CSR Panel</div>
-                      <div className="mt-0.5 text-[11.5px] text-[#7F889B]">
-                        Show the live 4D Hopf fibration and 256-cell CSR admittance grid panel.
+                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                        Show the live 4D Hopf fibration and 256-cell CSR admittance grid.
                       </div>
                     </div>
                     <button
@@ -485,7 +512,7 @@ export function SettingsModal({
                       aria-label="Toggle right 4D Hopf panel"
                       onClick={onToggleRightPanel}
                       className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        showRightPanel ? 'bg-[#4F8BFF]' : 'bg-[#232836]'
+                        showRightPanel ? 'bg-[#4F8BFF]' : 'bg-[#212735]'
                       }`}
                     >
                       <span
@@ -499,13 +526,8 @@ export function SettingsModal({
 
                 {/* Custom System Instructions */}
                 <div data-testid="custom-instructions-section" className="space-y-2.5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-white">Custom System Instructions</h3>
-                      <p className="mt-0.5 text-xs text-[#848B9B]">
-                        Appended to the system prompt for local models and saved endpoints. Saved in your browser.
-                      </p>
-                    </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-medium text-[#98A3B8]">Custom System Instructions</h3>
                     {generationSettings.customInstructions.trim() && (
                       <button
                         type="button"
@@ -515,14 +537,14 @@ export function SettingsModal({
                             customInstructions: '',
                           })
                         }
-                        className="font-mono text-[11px] text-[#8B92A0] transition-colors hover:text-white"
+                        className="font-mono text-[11px] text-[#7E889C] hover:text-white"
                       >
                         Clear
                       </button>
                     )}
                   </div>
 
-                  <div className="space-y-2.5 rounded-lg border border-[#1E2330] bg-[#0F1219] p-3.5">
+                  <div className="space-y-2.5 rounded-2xl border border-white/[0.055] bg-white/[0.02] p-3.5">
                     <textarea
                       data-testid="custom-instructions-input"
                       rows={3}
@@ -533,12 +555,12 @@ export function SettingsModal({
                           customInstructions: e.target.value,
                         })
                       }
-                      placeholder="e.g. Always reply concisely, explain trade-offs before editing files, and prefer TypeScript strict types…"
+                      placeholder="Always reply concisely, explain trade-offs before editing files…"
                       aria-label="Custom system instructions"
-                      className="w-full resize-y rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-2 text-xs leading-relaxed text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+                      className="w-full resize-y rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2 text-xs leading-relaxed text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none"
                     />
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 text-[11px] text-[#7A8499]">Presets:</span>
+                      <span className="mr-1 text-[11px] text-[#6B7487]">Presets:</span>
                       {SYSTEM_INSTRUCTION_PRESETS.map((preset) => (
                         <button
                           key={preset.id}
@@ -549,7 +571,7 @@ export function SettingsModal({
                               customInstructions: preset.text,
                             })
                           }
-                          className="rounded border border-[#242B3A] bg-[#141824] px-2 py-1 text-[11px] text-[#C5CBD6] transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
+                          className="rounded-lg border border-white/[0.05] bg-white/[0.03] px-2.5 py-1 text-[11px] text-[#B8C2D6] transition-colors hover:border-white/[0.12] hover:bg-white/[0.07] hover:text-white"
                         >
                           {preset.label}
                         </button>
@@ -560,20 +582,20 @@ export function SettingsModal({
 
                 {/* Local Browser Data */}
                 <div className="space-y-2.5">
-                  <h3 className="text-sm font-semibold text-white">Local Browser Storage</h3>
-                  <div className="divide-y divide-[#1A1E29] rounded-lg border border-[#1E2330] bg-[#0F1219]">
+                  <h3 className="text-xs font-medium text-[#98A3B8]">Local Browser Storage</h3>
+                  <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.055] bg-white/[0.02]">
                     <div className="flex items-center justify-between gap-4 px-4 py-3">
                       <div>
                         <div className="text-xs font-medium text-white">Conversations</div>
-                        <div className="font-mono text-[11px] tabular-nums text-[#7F889B]">
-                          {sessionCount} saved thread{sessionCount === 1 ? '' : 's'} in localStorage
+                        <div className="font-mono text-[11px] tabular-nums text-[#747E93]">
+                          {sessionCount} saved thread{sessionCount === 1 ? '' : 's'}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={onExportConversation}
-                          className="flex items-center gap-1.5 rounded-md border border-[#2A2F3D] bg-[#141822] px-3 py-1.5 text-xs text-[#CFD5E2] transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
+                          className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#A8B4CA] transition-colors hover:bg-[#151A26] hover:text-white"
                         >
                           <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
                           <span>Export .md</span>
@@ -581,28 +603,28 @@ export function SettingsModal({
                         <button
                           type="button"
                           onClick={onClearSessions}
-                          className="flex items-center gap-1.5 rounded-md border border-[#2A2F3D] bg-[#141822] px-3 py-1.5 text-xs text-[#CFD5E2] transition-colors hover:border-[#FCA5A5]/50 hover:text-[#FCA5A5]"
+                          className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-[#221317] hover:text-[#FCA5A5]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                          <span>Reset Threads</span>
+                          <span>Reset</span>
                         </button>
                       </div>
                     </div>
                     <div className="flex items-center justify-between gap-4 px-4 py-3">
                       <div>
                         <div className="text-xs font-medium text-white">Published Artifacts</div>
-                        <div className="font-mono text-[11px] tabular-nums text-[#7F889B]">
-                          {artifactCount} Markdown artifact{artifactCount === 1 ? '' : 's'} stored locally
+                        <div className="font-mono text-[11px] tabular-nums text-[#747E93]">
+                          {artifactCount} Markdown artifact{artifactCount === 1 ? '' : 's'}
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={onClearArtifacts}
                         disabled={artifactCount === 0}
-                        className="flex items-center gap-1.5 rounded-md border border-[#2A2F3D] bg-[#141822] px-3 py-1.5 text-xs text-[#CFD5E2] transition-colors hover:border-[#FCA5A5]/50 hover:text-[#FCA5A5] disabled:opacity-40"
+                        className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-[#221317] hover:text-[#FCA5A5] disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        <span>Clear Artifacts</span>
+                        <span>Clear</span>
                       </button>
                     </div>
                   </div>
@@ -614,9 +636,9 @@ export function SettingsModal({
               <div className="mx-auto max-w-3xl space-y-5 p-6">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-semibold text-white">Non-Google Tool Harness</h3>
-                    <p className="mt-0.5 text-xs text-[#848B9B]">
-                      Shared across the 4D Hopf Agent, local .uor-r4 weights, and browser-local OpenAI-compatible endpoints.
+                    <h3 className="text-sm font-semibold text-white">Agent Tool Harness</h3>
+                    <p className="mt-0.5 text-xs text-[#7D879B]">
+                      Shared across the 4D Hopf Agent, local checkpoints, and saved endpoints.
                     </p>
                   </div>
                   <span className="font-mono text-xs tabular-nums text-[#7AA8FF]">
@@ -625,16 +647,16 @@ export function SettingsModal({
                 </div>
 
                 {/* Category Filter Tabs */}
-                <div className="flex flex-wrap items-center gap-1.5 border-b border-[#1A1E29] pb-3">
+                <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.055] pb-3">
                   {TOOL_CATEGORIES.map((cat) => (
                     <button
                       key={cat.id}
                       type="button"
                       onClick={() => setToolCategory(cat.id)}
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
                         toolCategory === cat.id
-                          ? 'bg-[#192133] text-white'
-                          : 'text-[#848B9B] hover:bg-[#131722] hover:text-white'
+                          ? 'bg-white/[0.09] text-white'
+                          : 'text-[#7D879B] hover:bg-white/[0.04] hover:text-white'
                       }`}
                     >
                       {cat.label}
@@ -643,41 +665,39 @@ export function SettingsModal({
                 </div>
 
                 {/* Tool List */}
-                <div className="space-y-2">
+                <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.055] bg-white/[0.02]">
                   {visibleTools.map((tool) => {
                     const isOn = Boolean(enabledTools[tool.name]);
                     const blockedOffline = Boolean(tool.requiresOnline && !allowOnlineTools);
                     return (
                       <div
                         key={tool.name}
-                        className="flex items-center justify-between gap-4 rounded-lg border border-[#1E2330] bg-[#0F1219] px-4 py-3"
+                        className="flex items-center justify-between gap-4 px-4 py-3"
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs font-semibold text-white">
+                            <span className="font-mono text-xs font-medium text-white">
                               {tool.name}
                             </span>
-                            <span className="font-mono text-[10.5px] text-[#6E7789]">
+                            <span className="font-mono text-[10.5px] text-[#636C80]">
                               {tool.category}
                             </span>
                             {tool.requiresReviewInSafeMode && (
-                              <span className="font-mono text-[10px] text-[#9AA5BC]">
+                              <span className="font-mono text-[10px] text-[#7D88A0]">
                                 · reviewable
                               </span>
                             )}
                           </div>
-                          <div className="mt-1 text-xs leading-relaxed text-[#848D9F]">
-                            {tool.description}
-                          </div>
+                          <div className="mt-0.5 text-xs text-[#7C869A]">{tool.description}</div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-2.5">
+                        <div className="flex shrink-0 items-center gap-2">
                           <button
                             type="button"
                             onClick={() => onRunToolSample(tool.name)}
                             disabled={!isOn || blockedOffline}
                             aria-label={`Run ${tool.name}`}
-                            className="flex h-7 items-center gap-1.5 rounded-md border border-[#262E3F] bg-[#151A26] px-2.5 text-xs font-medium text-[#CFD5E2] transition-colors hover:border-[#4F8BFF]/60 hover:text-white disabled:opacity-40"
+                            className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[#A8B4CA] transition-colors hover:bg-[#171C28] hover:text-white disabled:opacity-35"
                           >
                             <Play className="h-3 w-3 text-[#4ADE80]" />
                             <span>Run</span>
@@ -689,7 +709,7 @@ export function SettingsModal({
                             aria-label={`Toggle ${tool.name}`}
                             onClick={() => onToggleTool(tool.name)}
                             className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                              isOn ? 'bg-[#4F8BFF]' : 'bg-[#232836]'
+                              isOn ? 'bg-[#4F8BFF]' : 'bg-[#212735]'
                             }`}
                           >
                             <span
@@ -706,10 +726,10 @@ export function SettingsModal({
 
                 {/* Recent Tool Output */}
                 {recentToolCalls.length > 0 && (
-                  <div className="space-y-2 border-t border-[#1A1E29] pt-4">
+                  <div className="space-y-2 border-t border-white/[0.055] pt-4">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold text-white">Recent Tool Runs</span>
-                      <span className="font-mono text-[11px] tabular-nums text-[#7A8499]">
+                      <span className="font-medium text-[#98A3B8]">Recent Tool Runs</span>
+                      <span className="font-mono text-[11px] tabular-nums text-[#6E778B]">
                         {recentToolCalls.length}
                       </span>
                     </div>
@@ -717,7 +737,7 @@ export function SettingsModal({
                       {recentToolCalls.slice(0, 6).map((tc, i) => (
                         <div
                           key={`${tc.name}-${i}`}
-                          className="rounded-md border border-[#1C212E] bg-[#0D1017] px-3 py-2 font-mono text-[11px]"
+                          className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2 font-mono text-[11px]"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-medium text-[#DCE1EC]">{tc.name}</span>
@@ -725,7 +745,7 @@ export function SettingsModal({
                               {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
                             </span>
                           </div>
-                          <div className="mt-1 truncate text-[#818A9D]">{tc.output}</div>
+                          <div className="mt-1 truncate text-[#7A8499]">{tc.output}</div>
                         </div>
                       ))}
                     </div>

@@ -5,15 +5,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FolderOpen,
-  GitBranch,
   PanelLeft,
   PanelRight,
-  Plug,
   Plus,
   Settings,
   Terminal,
-  Zap,
 } from 'lucide-react';
 import { INITIAL_WORKSPACE_FILES } from './data/workspaceSeed';
 import {
@@ -183,6 +179,7 @@ import {
 } from './components/CursorChatPanel';
 import { HopfSidePanel } from './components/HopfSidePanel';
 import { TracesView } from './components/TracesView';
+import { OtelObservabilityView } from './components/OtelObservabilityView';
 import { ScoreboardView } from './components/ScoreboardView';
 import { mergeUniqueTraces } from './engine/traceMerging';
 import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRail';
@@ -191,7 +188,7 @@ import { CommandPalette } from './components/CommandPalette';
 import { SettingsModal, SettingsTab } from './components/SettingsModal';
 import { GitHubConnectionState } from './components/GitHubSettingsPanel';
 
-type CenterView = 'agent' | 'files' | 'traces' | 'scoreboard';
+type CenterView = 'agent' | 'files' | 'traces' | 'telemetry' | 'scoreboard';
 type MobilePane = 'main' | 'telemetry';
 
 interface StoredAgentSession {
@@ -4745,10 +4742,6 @@ export default function App() {
   const shouldPause4DCanvases =
     settingsOpen || showCommandPalette || Boolean(activeArtifactId) || (gpuInferencePriority && isGenerating);
   const workspacePaths = useMemo(() => files.map((f) => f.path), [files]);
-  const enabledMcpCount = useMemo(
-    () => mcpServers.filter((s) => s.enabled).length,
-    [mcpServers]
-  );
 
   const [queuedTerminalCommand, setQueuedTerminalCommand] = useState<QueuedTerminalCommand | null>(
     null
@@ -4757,7 +4750,9 @@ export default function App() {
   const handleRunCommandInTerminal = useCallback((command: string) => {
     const trimmed = command.trim();
     if (!trimmed) return;
-    setCenterView((prev) => (prev === 'traces' ? 'agent' : prev));
+    setCenterView((prev) =>
+      prev === 'traces' || prev === 'telemetry' || prev === 'scoreboard' ? 'agent' : prev
+    );
     setMobilePane('main');
     setShowTerminal(true);
     setQueuedTerminalCommand({ id: Date.now(), command: trimmed });
@@ -4840,13 +4835,14 @@ export default function App() {
     { id: 'agent', label: 'Agent' },
     { id: 'files', label: 'Files' },
     { id: 'traces', label: 'Traces' },
+    { id: 'telemetry', label: 'Telemetry' },
     { id: 'scoreboard', label: 'Scoreboard' },
   ] as const;
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#0B0C10] text-[#E6E8EC]">
-      {/* Single Unified Antigravity Top Bar */}
-      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[#1C1F28] bg-[#0D0F14] px-2.5 sm:gap-6 sm:px-5">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090B0F] text-[#E6E8EC]">
+      {/* Minimal Antigravity Top Bar */}
+      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-[#151923] bg-[#090B0F]/95 px-3 sm:px-5 backdrop-blur-md">
         <a
           href="#agent"
           onClick={(e) => {
@@ -4854,127 +4850,72 @@ export default function App() {
             setCenterView('agent');
             setMobilePane('main');
           }}
-          className="shrink-0 whitespace-nowrap text-xs font-semibold tracking-tight text-white sm:text-sm"
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold tracking-tight text-white sm:text-[13px]"
         >
-          UOR-R4
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              activeNativeUorl ? 'bg-[#34D399]' : 'bg-[#38BDF8]'
+            }`}
+          />
+          <span>UOR-R4</span>
         </a>
 
         <nav
           aria-label="Workspace views"
-          className="flex min-w-0 items-center gap-2.5 overflow-x-auto text-xs font-medium sm:gap-7"
+          className="flex min-w-0 items-center gap-1 overflow-x-auto text-xs font-medium"
         >
-          {navItems.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setCenterView(item.id);
-                setMobilePane('main');
-              }}
-              className={`shrink-0 whitespace-nowrap py-1 transition-colors ${
-                centerView === item.id && mobilePane === 'main'
-                  ? 'text-white underline decoration-[#4F8BFF] decoration-2 underline-offset-[11px]'
-                  : 'text-[#848B9B] hover:text-white'
-              }`}
-            >
-              {item.label}
-            </button>
-          ))}
+          {navItems.map((item) => {
+            const active = centerView === item.id && mobilePane === 'main';
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setCenterView(item.id);
+                  setMobilePane('main');
+                }}
+                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
+                  active
+                    ? 'bg-[#151A25] text-white'
+                    : 'text-[#788194] hover:bg-[#10141D] hover:text-[#D5DCEB]'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
-          {/* Local Folder or GitHub Repo Badge */}
-          {localFolderName ? (
-            <button
-              type="button"
-              data-testid="header-workspace-badge"
-              onClick={() => {
-                setCenterView('files');
-                setMobilePane('main');
-              }}
-              title={`Local folder attached: ${localFolderName}`}
-              className="hidden max-w-[140px] items-center gap-1 rounded-md border border-[#22354D] bg-[#101A28] px-2 py-1 font-mono text-[10.5px] text-[#86C5FF] transition-colors hover:border-[#4F8BFF] xl:flex"
-            >
-              <FolderOpen className="h-3 w-3 shrink-0" />
-              <span className="truncate">{localFolderName}</span>
-            </button>
-          ) : githubConnection.activeRepo ? (
-            <button
-              type="button"
-              data-testid="header-workspace-badge"
-              onClick={() => openSettings('github')}
-              title={`GitHub repo: ${githubConnection.activeRepo.repo}`}
-              className="hidden max-w-[150px] items-center gap-1 rounded-md border border-[#22354D] bg-[#101A28] px-2 py-1 font-mono text-[10.5px] text-[#86C5FF] transition-colors hover:border-[#4F8BFF] xl:flex"
-            >
-              <GitBranch className="h-3 w-3 shrink-0" />
-              <span className="truncate">{githubConnection.activeRepo.branch}</span>
-            </button>
-          ) : null}
-
-          {/* Active MCP Servers Badge */}
-          {enabledMcpCount > 0 && (
-            <button
-              type="button"
-              data-testid="header-mcp-badge"
-              onClick={() => openSettings('plugins')}
-              title={`${enabledMcpCount} MCP server(s) enabled · ${activeMcpTools.length} tools`}
-              className="hidden items-center gap-1 rounded-md border border-[#233E35] bg-[#0F201B] px-2 py-1 font-mono text-[10.5px] text-[#6EE7B7] transition-colors hover:border-[#34D399] xl:flex"
-            >
-              <Plug className="h-3 w-3 shrink-0" />
-              <span>MCP {enabledMcpCount}</span>
-            </button>
-          )}
-
-          {/* Global Mini-Linux Terminal Toggle (always accessible across Agent & Files) */}
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             data-testid="header-terminal-toggle"
             aria-pressed={showTerminal}
-            title="Toggle Mini-Linux Terminal (Ctrl+`)"
+            aria-label="Toggle Terminal"
+            title="Terminal (Ctrl+`)"
             onClick={() => {
-              if (centerView === 'traces' || centerView === 'scoreboard') setCenterView('agent');
+              if (centerView === 'traces' || centerView === 'telemetry' || centerView === 'scoreboard') {
+                setCenterView('agent');
+              }
               setMobilePane('main');
               setShowTerminal((v) => !v);
             }}
-            className={`flex items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-[10.5px] whitespace-nowrap transition-colors ${
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors ${
               showTerminal
-                ? 'border-[#2B5942] bg-[#10241A] text-[#6EE7B7] hover:border-[#34D399]'
-                : 'border-[#242936] bg-[#141720] text-[#CFD5E2] hover:border-[#3A4766] hover:text-white'
+                ? 'bg-[#11241B] text-[#6EE7B7]'
+                : 'text-[#788194] hover:bg-[#141822] hover:text-white'
             }`}
           >
-            <Terminal className="h-3 w-3 shrink-0" />
-            <span className="hidden sm:inline">Terminal</span>
+            <Terminal className="h-3.5 w-3.5" />
           </button>
 
-          {/* GPU Inference Priority Toggle */}
-          <button
-            type="button"
-            data-testid="gpu-priority-toggle"
-            onClick={toggleGpuInferencePriority}
-            aria-pressed={gpuInferencePriority}
-            title={
-              gpuInferencePriority
-                ? 'Inference Priority ON: 4D Hopf canvases pause during generation and modals to reserve GPU compute'
-                : '60fps Visuals ON: 4D Hopf canvases stay live during inference'
-            }
-            className={`hidden items-center gap-1 rounded-md border px-2 py-1 font-mono text-[10.5px] whitespace-nowrap transition-colors sm:flex ${
-              gpuInferencePriority
-                ? 'border-[#253B5E] bg-[#121D32] text-[#8AB4FF] hover:border-[#4F8BFF]'
-                : 'border-[#242936] bg-[#141720] text-[#8E96A8] hover:border-[#3A4766] hover:text-white'
-            }`}
-          >
-            <Zap className="h-3 w-3 shrink-0" />
-            <span>{gpuInferencePriority ? 'GPU Priority' : '60fps Viz'}</span>
-          </button>
-
-          {/* Persistent Settings Gear (always accessible across Agent, Files, Traces) */}
           <button
             type="button"
             data-testid="header-settings-btn"
             aria-label="Open Settings"
             title="Settings (⌘,)"
             onClick={() => openSettings('general')}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[#242936] bg-[#141720] text-[#CFD5E2] transition-colors hover:border-[#3A4766] hover:text-white"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#788194] transition-colors hover:bg-[#141822] hover:text-white"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
@@ -4982,21 +4923,23 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
-            className={`shrink-0 rounded-md border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors sm:px-2.5 sm:text-xs lg:hidden ${
+            className={`shrink-0 rounded-md px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors lg:hidden ${
               mobilePane === 'telemetry'
-                ? 'border-[#4F8BFF] bg-[#4F8BFF] text-white'
-                : 'border-[#242936] bg-[#141720] text-[#CFD5E2] hover:border-[#3A4766] hover:text-white'
+                ? 'bg-[#38BDF8] text-[#090B0F]'
+                : 'text-[#9AA4B8] hover:bg-[#141822] hover:text-white'
             }`}
           >
             {mobilePane === 'telemetry' ? 'Back' : 'Hopf'}
           </button>
+
           <button
             type="button"
             onClick={handleNewSession}
-            className="flex shrink-0 items-center gap-1.5 rounded-md border border-[#242936] bg-[#141720] px-2 py-1 text-xs font-medium whitespace-nowrap text-[#CFD5E2] transition-colors hover:border-[#3A4766] hover:text-white sm:px-3"
+            title="New Session"
+            className="ml-0.5 flex shrink-0 items-center gap-1 rounded-md border border-[#1E2432] bg-[#11151E] px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap text-[#D8DFEC] transition-colors hover:border-[#2E384D] hover:bg-[#161B27] hover:text-white"
           >
-            <Plus className="h-3.5 w-3.5 text-[#7AA8FF]" />
-            <span className="hidden sm:inline">New Session</span>
+            <Plus className="h-3.5 w-3.5 text-[#788194]" />
+            <span className="hidden sm:inline">New</span>
           </button>
         </div>
       </header>
@@ -5098,65 +5041,27 @@ export default function App() {
                 />
               </div>
 
-              {/* Subtle Top Manifold Overlay Bar */}
-              <div className="relative z-10 flex shrink-0 items-center justify-between gap-4 px-5 pt-3.5 pb-1 font-mono text-[11px]">
-                <div className="flex min-w-0 items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => setShowAgentRail((v) => !v)}
-                    aria-label="Toggle workspace rail"
-                    title="Toggle Conversations & Artifacts rail"
-                    className="hidden shrink-0 items-center gap-1 text-[#7D8698] transition-colors hover:text-white xl:flex"
-                  >
-                    <PanelLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <span className="truncate text-[#848D9F]">
-                    4D Hopf · S³ → S² × S¹ · Cl(0,6) f{manifold.cl06Frame} · Shell{' '}
-                    {manifold.radialShell}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-3.5">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPaletteMode('all');
-                      setShowCommandPalette(true);
-                    }}
-                    className="shrink-0 whitespace-nowrap text-[#7D8698] transition-colors hover:text-white"
-                  >
-                    ⌘K
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleToggle4DFiber()}
-                    className={`shrink-0 whitespace-nowrap transition-colors ${
-                      preserve4DFiber
-                        ? 'text-[#7AA8FF] hover:text-white'
-                        : 'text-[#F59E0B] hover:text-[#FCD34D]'
-                    }`}
-                  >
-                    {preserve4DFiber ? '4D Kept-Fibre' : '2D Ablated'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleResetManifold}
-                    className="shrink-0 whitespace-nowrap text-[#7A8499] transition-colors hover:text-white"
-                  >
-                    Reset Trail
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowRightPanel((v) => !v)}
-                    aria-label="Toggle right 4D Hopf panel"
-                    title={showRightPanel ? 'Hide 4D Hopf panel' : 'Show 4D Hopf panel'}
-                    className={`hidden shrink-0 items-center gap-1 transition-colors hover:text-white lg:flex ${
-                      showRightPanel ? 'text-[#7D8698]' : 'text-[#7AA8FF]'
-                    }`}
-                  >
-                    <PanelRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
+              {/* Whisper-Quiet Floating Corner Rail Toggles */}
+              <button
+                type="button"
+                onClick={() => setShowAgentRail((v) => !v)}
+                aria-label="Toggle workspace rail"
+                title={showAgentRail ? 'Hide left rail' : 'Show left rail'}
+                className="absolute top-3 left-3 z-20 hidden h-7 w-7 items-center justify-center rounded-md text-[#626B7E] transition-colors hover:bg-[#141822]/80 hover:text-white xl:flex"
+              >
+                <PanelLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRightPanel((v) => !v)}
+                aria-label="Toggle right 4D Hopf panel"
+                title={showRightPanel ? 'Hide 4D Hopf panel' : 'Show 4D Hopf panel'}
+                className={`absolute top-3 right-3 z-20 hidden h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-[#141822]/80 hover:text-white lg:flex ${
+                  showRightPanel ? 'text-[#626B7E]' : 'text-[#38BDF8]'
+                }`}
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+              </button>
 
               {renderChatPanel('center')}
             </div>
@@ -5212,7 +5117,7 @@ export default function App() {
           )}
 
           {centerView === 'traces' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0B0C10]">
+            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
               <TracesView
                 traces={traces}
                 manifold={manifold}
@@ -5222,19 +5127,52 @@ export default function App() {
                 initialTokenIndex={focusedTokenIndex}
                 workspacePaths={workspacePaths}
                 onJumpToCode={(path, line) => handleSelectFileAtLine(path, line)}
+                onOpenTelemetry={() => {
+                  setCenterView('telemetry');
+                  setMobilePane('main');
+                }}
                 paused={shouldPause4DCanvases}
               />
             </div>
           )}
 
+          {centerView === 'telemetry' && (
+            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
+              <OtelObservabilityView
+                traces={traces}
+                activeNativeUorl={activeNativeUorl}
+                activeModelLabel={activeModelLabel}
+                manifold={manifold}
+                preserve4DFiber={preserve4DFiber}
+                gpuInferencePriority={gpuInferencePriority}
+                onToggleGpuInferencePriority={toggleGpuInferencePriority}
+                onInspectTrace={(traceId) => {
+                  setFocusedTraceId(traceId);
+                  setFocusedTokenIndex(null);
+                  setCenterView('traces');
+                  setMobilePane('main');
+                }}
+                onOpenTraces={() => {
+                  setCenterView('traces');
+                  setMobilePane('main');
+                }}
+                onOpenScoreboard={() => {
+                  setCenterView('scoreboard');
+                  setMobilePane('main');
+                }}
+                onTriggerLoadUorLut={() => openSettings('models')}
+              />
+            </div>
+          )}
+
           {centerView === 'scoreboard' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0B0C10]">
+            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
               <ScoreboardView />
             </div>
           )}
 
           {/* Persistent Global Mini-Linux Terminal Drawer (shared across Agent & Files views) */}
-          {centerView !== 'traces' && centerView !== 'scoreboard' && (
+          {centerView !== 'traces' && centerView !== 'telemetry' && centerView !== 'scoreboard' && (
             <WorkspaceTerminalDrawer
               open={showTerminal}
               onClose={() => setShowTerminal(false)}
@@ -5246,8 +5184,8 @@ export default function App() {
           )}
         </div>
 
-        {/* Collapsible Right-Hand Side Telemetry Window (Interactive 4D Hopf + 256-Cell CSR Matrix; hidden inside full Traces/Scoreboard views) */}
-        {centerView !== 'traces' && centerView !== 'scoreboard' && (
+        {/* Collapsible Right-Hand Side Telemetry Window (Interactive 4D Hopf + 256-Cell CSR Matrix; hidden inside full Traces/Telemetry/Scoreboard views) */}
+        {centerView !== 'traces' && centerView !== 'telemetry' && centerView !== 'scoreboard' && (
           <div
             className={`min-h-0 overflow-hidden ${
               mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
@@ -5284,6 +5222,10 @@ export default function App() {
                 setCenterView('traces');
                 setMobilePane('main');
               }}
+              onOpenTelemetry={() => {
+                setCenterView('telemetry');
+                setMobilePane('main');
+              }}
               paused={shouldPause4DCanvases}
               chatContent={centerView !== 'agent' ? renderChatPanel('sidebar') : undefined}
             />
@@ -5303,6 +5245,8 @@ export default function App() {
         onToggleOnlineTools={() => setAllowOnlineTools((v) => !v)}
         preserve4DFiber={preserve4DFiber}
         onToggle4DFiber={() => handleToggle4DFiber()}
+        gpuInferencePriority={gpuInferencePriority}
+        onToggleGpuInferencePriority={toggleGpuInferencePriority}
         showAgentRail={showAgentRail}
         onToggleAgentRail={() => setShowAgentRail((v) => !v)}
         showRightPanel={showRightPanel}

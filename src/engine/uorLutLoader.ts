@@ -15,12 +15,14 @@ import {
   type UorlV10ExpertSection,
   type UorlV10ExtHeader,
   type UorlV10Manifest,
+  WasmSimd128E8Engine,
   assembleUorlV10Bytes,
   e8MatvecDownAccumScalarI64,
   e8MatvecUpScalarI64,
   getV10MatrixGroupOffset,
   parseUorlV10Sections,
 } from './uorlV10E8.ts';
+import { WasmSimd128FullUorlEngine } from './uorlWasmSimd128Full.ts';
 
 export const UORL_V2_VERSION = 2;
 export const UORL_V3_VERSION = 3;
@@ -108,6 +110,7 @@ export interface UorlV2Model {
   v10ManifestJson?: string;
   v10EmbeddedTokenizerJson?: string | null;
   v10Experts?: UorlV10ExpertSection;
+  fullWasmEngine?: WasmSimd128FullUorlEngine;
 }
 
 export interface UorlV2VerificationReport {
@@ -280,9 +283,10 @@ export function parseUorlV2Model(
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
   const isV10 = header.version === UORL_V10_VERSION;
-  const v10 = isV10
-    ? parseUorlV10Sections(bytes, header, opts?.mountWasmSimd ?? true)
-    : null;
+  const wantWasm = opts?.mountWasmSimd ?? true;
+  const canFullWasm =
+    wantWasm && (header.version === UORL_V8_VERSION || header.version === UORL_V10_VERSION);
+  const v10 = isV10 ? parseUorlV10Sections(bytes, header, wantWasm && !canFullWasm) : null;
   const cursor = { pos: v10 ? v10.ext.bodyOffset : UORL_HEADER_BYTES_V2 };
 
   const {
@@ -390,7 +394,7 @@ export function parseUorlV2Model(
     }
   }
 
-  return {
+  const model: UorlV2Model = {
     header,
     fileBytes: bytes.byteLength,
     embedQ8,
@@ -410,6 +414,30 @@ export function parseUorlV2Model(
         }
       : {}),
   };
+
+  if (canFullWasm) {
+    try {
+      model.fullWasmEngine = new WasmSimd128FullUorlEngine(model);
+      if (model.v10Experts) {
+        model.v10Experts.wasmEngine = model.fullWasmEngine.createE8Adapter();
+      }
+    } catch {
+      if (model.v10Experts && model.v10Experts.totalGroups > 0) {
+        try {
+          model.v10Experts.wasmEngine = new WasmSimd128E8Engine(
+            model.v10Experts.planeI,
+            model.v10Experts.planeQ,
+            model.v10Experts.planeG,
+            Math.max(header.dModel, header.expertInter)
+          );
+        } catch {
+          // Pure scalar JS fallback
+        }
+      }
+    }
+  }
+
+  return model;
 }
 
 function writeI16Array(out: Uint8Array, dv: DataView, cursor: { pos: number }, arr: Int16Array): void {
@@ -849,6 +877,9 @@ export function forwardStepExactUorlV2(
   speakerIsAssistant: boolean,
   forceScalarE8 = false
 ): number {
+  if (!forceScalarE8 && model.fullWasmEngine) {
+    return model.fullWasmEngine.forwardStep(state, tokenId);
+  }
   const {
     version,
     dModel: d,
@@ -1400,11 +1431,21 @@ export function forwardStepWithRepPenaltyUorlV2(
   tokenId: number,
   speakerIsAssistant: boolean,
   recentTokens: number[],
-  penaltyQ8 = 48
+  penaltyQ8 = 48,
+  forceScalar = false
 ): number {
+  if (!forceScalar && model.fullWasmEngine) {
+    return model.fullWasmEngine.forwardStepWithRepPenalty(state, tokenId, recentTokens, penaltyQ8);
+  }
   const { version, vocabSize: vocab } = model.header;
   // Run exact backbone + readout preparation by calling forwardStepExactUorlV2 when no penalty or legacy
-  const greedyPred = forwardStepExactUorlV2(model, state, tokenId, speakerIsAssistant);
+  const greedyPred = forwardStepExactUorlV2(
+    model,
+    state,
+    tokenId,
+    speakerIsAssistant,
+    forceScalar
+  );
   if (version < UORL_V4_VERSION || penaltyQ8 <= 0 || recentTokens.length === 0) {
     return greedyPred;
   }

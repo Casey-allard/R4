@@ -36,7 +36,7 @@ interface CommandPaletteProps {
   files: readonly WorkspaceFile[];
   artifacts: readonly AgentArtifact[];
   workflows?: readonly DiscoveredSlashWorkflow[];
-  onNavigateView: (view: 'agent' | 'files' | 'traces') => void;
+  onNavigateView: (view: 'agent' | 'files' | 'traces' | 'telemetry' | 'scoreboard') => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenFile: (path: string) => void;
   onOpenArtifact: (artifact: AgentArtifact) => void;
@@ -104,6 +104,20 @@ export function CommandPalette({
         label: 'Open 4D Hopf Trace Explorer',
         detail: 'Inspect OpenTelemetry + UOR canonical spans & anomalies',
         run: () => onNavigateView('traces'),
+      },
+      {
+        id: 'v-telemetry',
+        group: 'Views',
+        label: 'Open OpenTelemetry Observability',
+        detail: 'Live CPU, GPU, memory, network traffic & LLM stats over time',
+        run: () => onNavigateView('telemetry'),
+      },
+      {
+        id: 'v-scoreboard',
+        group: 'Views',
+        label: 'Open Eval Scoreboard',
+        detail: 'Verified JSON eval receipts, baselines & null ablations',
+        run: () => onNavigateView('scoreboard'),
       },
     ];
 

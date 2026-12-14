@@ -22,10 +22,12 @@ import {
 import {
   type LearnedBlockV2,
   type TernaryBitPlaneMatrixU32,
+  UORL_V8_VERSION,
   type UorlV2Header,
   type UorlV2Model,
   UorlV2RuntimeState,
   forwardStepExactUorlV2,
+  forwardStepWithRepPenaltyUorlV2,
   parseUorlV2Model,
   serializeUorlV10Model,
   verifyLoadedUorlV2Model,
@@ -523,10 +525,11 @@ test('Gate V5: 6m tier E8 expert plane offsets have zero inter-plane padding and
 test('Gate V3 + V5 + V6 + WO-04: full v10 roundtrip, parity seed, WASM==scalar 48-tok rollout, and contract suite', async () => {
   const { bytes, tokenizerJson, model } = buildSyntheticV10ModelBytes({ embedTokenizer: true });
 
-  // WASM SIMD128 engine must be instantiated on Node/V8
+  // Full WASM SIMD128 engine AND E8 adapter must be instantiated on Node/V8 (no silent scalar fallback)
   assert.ok(model.v10Ext);
   assert.ok(model.v10Experts);
-  assert.ok(model.v10Experts.wasmEngine, 'WasmSimd128E8Engine must instantiate cleanly');
+  assert.ok(model.fullWasmEngine, 'WasmSimd128FullUorlEngine must instantiate cleanly');
+  assert.ok(model.v10Experts.wasmEngine, 'E8 WASM adapter must be mounted');
   assert.equal(model.header.version, UORL_V10_VERSION);
 
   // Gate V5 size formula
@@ -749,4 +752,146 @@ test('Gate V7: parser rejects every planted canonical-form, header, padding, EOF
       /non-zero padding byte/
     );
   }
+});
+
+test('Full WASM SIMD128: v10 rep-penalty + multi-state swap and v8 odd wordsPerRow (192) match JS scalar bit-for-bit', () => {
+  // 1. UORL v10: interleaved multi-state swap + fused repetition penalty parity
+  const { model: v10Model } = buildSyntheticV10ModelBytes({ embedTokenizer: true });
+  assert.ok(v10Model.fullWasmEngine, 'v10 fullWasmEngine must be active');
+
+  const stW1 = new UorlV2RuntimeState(v10Model.header);
+  const stS1 = new UorlV2RuntimeState(v10Model.header);
+  const stW2 = new UorlV2RuntimeState(v10Model.header);
+  const stS2 = new UorlV2RuntimeState(v10Model.header);
+  const recent1: number[] = [];
+  const recent2: number[] = [];
+  let tW1 = 3;
+  let tS1 = 3;
+  let tW2 = 17;
+  let tS2 = 17;
+
+  for (let step = 0; step < 24; step++) {
+    recent1.push(tW1);
+    const win1 = recent1.slice(-12);
+    tW1 = forwardStepWithRepPenaltyUorlV2(v10Model, stW1, tW1, true, win1, 48, false);
+    tS1 = forwardStepWithRepPenaltyUorlV2(v10Model, stS1, tS1, true, win1, 48, true);
+    assert.equal(tW1, tS1, `v10 state-1 rep-penalty mismatch at step ${step}`);
+
+    // Interleave second independent state on the SAME model instance (tests snapshot/restore)
+    recent2.push(tW2);
+    const win2 = recent2.slice(-12);
+    tW2 = forwardStepWithRepPenaltyUorlV2(v10Model, stW2, tW2, false, win2, 64, false);
+    tS2 = forwardStepWithRepPenaltyUorlV2(v10Model, stS2, tS2, false, win2, 64, true);
+    assert.equal(tW2, tS2, `v10 state-2 rep-penalty mismatch at step ${step}`);
+  }
+  assert.deepEqual(Array.from(stW1.carrier), Array.from(stS1.carrier));
+  assert.deepEqual(Array.from(stW2.carrier), Array.from(stS2.carrier));
+
+  // 2. UORL v8 with odd wordsPerRow = 3 (cols = 192 -> SIMD128 16B loop + 8B i64.popcnt tail)
+  const rng = makeRng(0x88776655);
+  const numBlocks = 2;
+  const dModel = 192;
+  const expertInter = 192;
+  const sharedInter = 192;
+  const numExperts = 4;
+  const numHeads = 4;
+  const shModes = 8;
+  const vocabSize = 48;
+  const roDim = 192;
+
+  const bpBytes = (rows: number, cols: number) => rows * Math.ceil(cols / 64) * 16 + rows * 2;
+  let bodyLen = vocabSize * dModel * 2;
+  for (let b = 0; b < numBlocks; b++) {
+    bodyLen +=
+      4 * dModel * 2 +
+      4 * dModel * 2 +
+      numHeads * shModes * 25 * 2 * 2 +
+      dModel * 2 +
+      numExperts * 2 +
+      bpBytes(numHeads * shModes, dModel) * 2 +
+      bpBytes(dModel, dModel) +
+      bpBytes(numExperts, dModel) +
+      bpBytes(sharedInter, dModel) +
+      bpBytes(dModel, sharedInter) +
+      numExperts * (bpBytes(expertInter, dModel) + bpBytes(dModel, expertInter));
+  }
+  bodyLen += bpBytes(roDim, dModel) + bpBytes(vocabSize, roDim) + vocabSize * 2;
+
+  const v8Bytes = new Uint8Array(64 + bodyLen);
+  const dv = new DataView(v8Bytes.buffer);
+  v8Bytes.set([0x55, 0x4f, 0x52, 0x4c], 0);
+  dv.setUint32(4, UORL_V8_VERSION, true);
+  dv.setUint32(8, numBlocks, true);
+  dv.setUint32(12, dModel, true);
+  dv.setUint32(16, expertInter, true);
+  dv.setUint32(20, numExperts, true);
+  dv.setUint32(24, 2, true);
+  dv.setUint32(28, numHeads, true);
+  dv.setUint32(32, vocabSize, true);
+  dv.setUint32(36, roDim, true);
+  dv.setUint32(56, sharedInter, true);
+  dv.setUint32(60, shModes, true);
+
+  let pos = 64;
+  const writeI16 = (arr: Int16Array) => {
+    for (let i = 0; i < arr.length; i++) dv.setInt16(pos + i * 2, arr[i], true);
+    pos += arr.length * 2;
+  };
+  const writeBp = (m: TernaryBitPlaneMatrixU32) => {
+    for (let i = 0; i < m.posU32.length; i++) dv.setUint32(pos + i * 4, m.posU32[i], true);
+    pos += m.posU32.length * 4;
+    for (let i = 0; i < m.negU32.length; i++) dv.setUint32(pos + i * 4, m.negU32[i], true);
+    pos += m.negU32.length * 4;
+    writeI16(m.rowScaleQ15);
+  };
+
+  writeI16(makeI16(vocabSize * dModel, 240, rng));
+  for (let b = 0; b < numBlocks; b++) {
+    writeI16(makeI16(4 * dModel, 180, rng));
+    writeI16(makeI16(4 * dModel, 180, rng));
+    writeI16(makeI16(numHeads * shModes * 25, 160, rng));
+    writeI16(makeI16(numHeads * shModes * 25, 160, rng));
+    writeI16(makeI16(dModel, 160, rng));
+    writeI16(makeI16(numExperts, 120, rng));
+    writeBp(makeBitPlaneMatrix(numHeads * shModes, dModel, rng));
+    writeBp(makeBitPlaneMatrix(numHeads * shModes, dModel, rng));
+    writeBp(makeBitPlaneMatrix(dModel, dModel, rng));
+    writeBp(makeBitPlaneMatrix(numExperts, dModel, rng));
+    writeBp(makeBitPlaneMatrix(sharedInter, dModel, rng));
+    writeBp(makeBitPlaneMatrix(dModel, sharedInter, rng));
+    for (let e = 0; e < numExperts; e++) {
+      writeBp(makeBitPlaneMatrix(expertInter, dModel, rng));
+      writeBp(makeBitPlaneMatrix(dModel, expertInter, rng));
+    }
+  }
+  writeBp(makeBitPlaneMatrix(roDim, dModel, rng));
+  writeBp(makeBitPlaneMatrix(vocabSize, roDim, rng));
+  writeI16(makeI16(vocabSize, 120, rng));
+  assert.equal(pos, v8Bytes.byteLength);
+
+  const v8Model = parseUorlV2Model(v8Bytes);
+  assert.ok(v8Model.fullWasmEngine, 'v8 fullWasmEngine must be active');
+
+  // Mutate an embedding & block weight in-place to prove zero-copy shared WASM memory coherence
+  v8Model.embedQ8[0] = 211;
+  v8Model.blocks[0].wConv[3] = -145;
+
+  const v8W = new UorlV2RuntimeState(v8Model.header);
+  const v8S = new UorlV2RuntimeState(v8Model.header);
+  let tokV8W = 0;
+  let tokV8S = 0;
+  const v8Recent: number[] = [];
+  for (let step = 0; step < 24; step++) {
+    v8Recent.push(tokV8W);
+    if (step < 12) {
+      tokV8W = forwardStepExactUorlV2(v8Model, v8W, tokV8W, false, false);
+      tokV8S = forwardStepExactUorlV2(v8Model, v8S, tokV8S, false, true);
+    } else {
+      const win = v8Recent.slice(-10);
+      tokV8W = forwardStepWithRepPenaltyUorlV2(v8Model, v8W, tokV8W, true, win, 52, false);
+      tokV8S = forwardStepWithRepPenaltyUorlV2(v8Model, v8S, tokV8S, true, win, 52, true);
+    }
+    assert.equal(tokV8W, tokV8S, `v8 odd-wordsPerRow mismatch at step ${step}`);
+  }
+  assert.deepEqual(Array.from(v8W.carrier), Array.from(v8S.carrier));
 });

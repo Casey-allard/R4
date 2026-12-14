@@ -94,7 +94,7 @@ export function CursorExplorer({
   const [searchRegex, setSearchRegex] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newPath, setNewPath] = useState('src/engine/custom_kernel.ts');
-  const [showClifford, setShowClifford] = useState(true);
+  const [showClifford, setShowClifford] = useState(false);
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({
     'src/engine': true,
     'crates/uor-r4-core/src': true,
@@ -150,23 +150,24 @@ export function CursorExplorer({
   return (
     <aside
       aria-label="Workspace Explorer"
-      className="flex h-full w-[264px] shrink-0 flex-col border-r border-[#262932] bg-[#14161C]/86"
+      className="flex h-full w-[256px] shrink-0 flex-col border-r border-[#151923] bg-[#090B0F]"
     >
       {/* Explorer Header */}
-      <div className="flex items-center justify-between border-b border-[#262932] px-3 py-2">
-        <span className="text-xs font-semibold tracking-wide text-[#B4BAC6]">Workspace</span>
-        <div className="flex items-center gap-1">
+      <div className="flex h-10 items-center justify-between border-b border-[#151923] px-3">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-[#6D778B]">
+          Workspace
+        </span>
+        <div className="flex items-center gap-0.5">
           {onOpenLocalFolder && (
             <button
               type="button"
               onClick={onOpenLocalFolder}
               data-testid="open-local-folder-btn"
-              title="Attach a folder from your PC into the workspace & Linux sandbox"
+              title="Open local PC folder"
               aria-label="Open local PC folder"
-              className="flex h-6 items-center gap-1 rounded border border-[#2A2E3A] bg-[#1A1D25] px-1.5 text-[10.5px] font-medium text-[#C8CDD8] transition-colors hover:border-[#4F8BFF]/60 hover:text-white cursor-pointer"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[#7C869A] transition-colors hover:bg-[#141925] hover:text-white cursor-pointer"
             >
-              <FolderInput className="h-3 w-3 text-[#7AA8FF]" />
-              <span>PC Folder</span>
+              <FolderInput className="h-3.5 w-3.5" />
             </button>
           )}
           {onUploadLocalFiles && (
@@ -174,11 +175,11 @@ export function CursorExplorer({
               type="button"
               onClick={onUploadLocalFiles}
               data-testid="explorer-upload-files-btn"
-              title="Upload files from your PC (code, text, Markdown, CSV, JSON, PDF)"
+              title="Upload files from PC"
               aria-label="Upload files from PC"
-              className="flex h-6 w-6 items-center justify-center rounded border border-[#2A2E3A] bg-[#1A1D25] text-[#8B92A0] transition-colors hover:border-[#4F8BFF]/60 hover:text-white cursor-pointer"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-[#7C869A] transition-colors hover:bg-[#141925] hover:text-white cursor-pointer"
             >
-              <Upload className="h-3 w-3" />
+              <Upload className="h-3.5 w-3.5" />
             </button>
           )}
           <button
@@ -187,19 +188,20 @@ export function CursorExplorer({
               setTab('files');
               setCreating((v) => !v);
             }}
+            title="New file"
             aria-label="Create new workspace file"
-            className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] transition-colors hover:bg-[#222631] hover:text-white focus-visible:outline-2 focus-visible:outline-[#4F8BFF]"
+            className="flex h-6 w-6 items-center justify-center rounded-md text-[#7C869A] transition-colors hover:bg-[#141925] hover:text-white focus-visible:outline-2 focus-visible:outline-[#4F8BFF]"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
         </div>
       </div>
 
-      {/* 3-Tab IDE Switcher: Files | Search (Cmd+Shift+F) | Changes */}
+      {/* 3-Tab IDE Switcher: Files | Search | Changes */}
       <div
         role="tablist"
         aria-label="Explorer sections"
-        className="grid grid-cols-3 border-b border-[#22252F] bg-[#101218] p-1 text-[11px]"
+        className="grid grid-cols-3 border-b border-[#151923] bg-[#0B0D12] p-1 text-[11px]"
       >
         <button
           type="button"
@@ -207,10 +209,10 @@ export function CursorExplorer({
           aria-selected={activeTab === 'files'}
           data-testid="explorer-tab-files"
           onClick={() => setTab('files')}
-          className={`rounded py-1 font-medium transition-colors cursor-pointer ${
+          className={`rounded-md py-1 font-medium transition-colors cursor-pointer ${
             activeTab === 'files'
-              ? 'bg-[#1D2332] text-white'
-              : 'text-[#848B9B] hover:text-[#D2D7E0]'
+              ? 'bg-[#171C28] text-white'
+              : 'text-[#788296] hover:text-[#D2D7E0]'
           }`}
         >
           Files
@@ -221,10 +223,10 @@ export function CursorExplorer({
           aria-selected={activeTab === 'search'}
           data-testid="explorer-tab-search"
           onClick={() => setTab('search')}
-          className={`rounded py-1 font-medium transition-colors cursor-pointer ${
+          className={`rounded-md py-1 font-medium transition-colors cursor-pointer ${
             activeTab === 'search'
-              ? 'bg-[#1D2332] text-white'
-              : 'text-[#848B9B] hover:text-[#D2D7E0]'
+              ? 'bg-[#171C28] text-white'
+              : 'text-[#788296] hover:text-[#D2D7E0]'
           }`}
         >
           Search
@@ -235,28 +237,26 @@ export function CursorExplorer({
           aria-selected={activeTab === 'changes'}
           data-testid="explorer-tab-changes"
           onClick={() => setTab('changes')}
-          className={`flex items-center justify-center gap-1 rounded py-1 font-medium transition-colors cursor-pointer ${
+          className={`flex items-center justify-center gap-1 rounded-md py-1 font-medium transition-colors cursor-pointer ${
             activeTab === 'changes'
-              ? 'bg-[#1D2332] text-white'
-              : 'text-[#848B9B] hover:text-[#D2D7E0]'
+              ? 'bg-[#171C28] text-white'
+              : 'text-[#788296] hover:text-[#D2D7E0]'
           }`}
         >
           <span>Changes</span>
           {changedFiles.length > 0 && (
-            <span className="rounded bg-[#E5A93B]/20 px-1 font-mono text-[9.5px] text-[#FCD34D]">
-              {changedFiles.length}
-            </span>
+            <span className="font-mono text-[10px] text-[#F59E0B]">{changedFiles.length}</span>
           )}
         </button>
       </div>
 
       {/* Mounted Local PC Folder / Linked GitHub Status Bar */}
       {(localFolderName || localImportNotice || githubRepoLabel || onOpenGitHubSettings) && (
-        <div className="space-y-1.5 border-b border-[#22252F] bg-[#111319] px-2.5 py-2 text-[11px]">
+        <div className="space-y-1 border-b border-[#151923] px-2 py-1.5 text-[11px]">
           {localFolderName && (
             <div
               data-testid="mounted-local-folder-bar"
-              className="flex items-center justify-between gap-1.5 rounded border border-indigo-500/30 bg-indigo-500/10 px-2 py-1 text-indigo-200"
+              className="flex items-center justify-between gap-1.5 rounded-md bg-[#121726] px-2 py-1 text-[#B7CAFA]"
             >
               <span className="flex min-w-0 items-center gap-1.5 truncate font-mono text-[10.5px]">
                 <FolderOpen className="h-3 w-3 shrink-0 text-indigo-400" />
@@ -332,13 +332,13 @@ export function CursorExplorer({
               type="button"
               onClick={onOpenGitHubSettings}
               data-testid="explorer-github-btn"
-              className="flex w-full items-center justify-between gap-1.5 rounded border border-[#242834] bg-[#161922] px-2 py-1 text-left text-[10.5px] text-[#C5CBD8] transition-colors hover:border-[#3A4357] hover:text-white cursor-pointer"
+              className="flex w-full items-center justify-between gap-1.5 rounded-md px-2 py-1 text-left text-[11px] text-[#8E98AC] transition-colors hover:bg-[#141925] hover:text-white cursor-pointer"
             >
               <span className="flex min-w-0 items-center gap-1.5 truncate">
                 {githubRepoLabel ? (
                   <GitBranch className="h-3 w-3 shrink-0 text-emerald-400" />
                 ) : (
-                  <Github className="h-3 w-3 shrink-0 text-[#8B92A0]" />
+                  <Github className="h-3 w-3 shrink-0 text-[#6F788C]" />
                 )}
                 <span className="truncate font-mono">
                   {githubRepoLabel
@@ -350,7 +350,7 @@ export function CursorExplorer({
               </span>
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  githubConnected ? 'bg-emerald-400' : 'bg-[#4B5263]'
+                  githubConnected ? 'bg-emerald-400' : 'bg-[#363E50]'
                 }`}
               />
             </button>
@@ -361,16 +361,16 @@ export function CursorExplorer({
       {/* TAB 1: FILE TREE */}
       {activeTab === 'files' && (
         <>
-          <div className="border-b border-[#262932] px-2.5 py-2">
+          <div className="border-b border-[#151923] px-2.5 py-2">
             <div className="relative flex items-center">
-              <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[#6D7483]" />
+              <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[#5D6679]" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder="Filter files..."
+                placeholder="Filter files…"
                 aria-label="Filter workspace files"
-                className="w-full rounded border border-[#262932] bg-[#111215]/90 py-1 pr-2 pl-7 text-xs text-[#E6E8EC] placeholder-[#6D7483] focus:border-[#4F8BFF] focus:outline-none"
+                className="w-full rounded-md border border-[#191E2A] bg-[#0D1017] py-1 pr-2 pl-7 text-xs text-[#E6E8EC] placeholder-[#586174] focus:border-[#344363] focus:outline-none"
               />
             </div>
           </div>
@@ -648,18 +648,18 @@ export function CursorExplorer({
       )}
 
       {/* Exact Clifford Object Store Outline */}
-      <div className="border-t border-[#262932]">
+      <div className="border-t border-[#151923]">
         <button
           type="button"
           onClick={() => setShowClifford((v) => !v)}
           aria-expanded={showClifford}
-          className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-semibold text-[#B4BAC6] hover:bg-[#1C1F27]"
+          className="flex w-full items-center justify-between px-3 py-2 text-left text-[11px] font-medium text-[#8C96AA] hover:bg-[#121620] hover:text-white"
         >
           <span className="flex items-center gap-1.5">
             <Database className="h-3.5 w-3.5 text-[#5C9CE6]" />
             <span>Clifford Store</span>
           </span>
-          <span className="font-mono text-[11px] tabular-nums text-[#7C8496]">
+          <span className="font-mono text-[10.5px] tabular-nums text-[#677084]">
             {cliffordFacts.length}
           </span>
         </button>

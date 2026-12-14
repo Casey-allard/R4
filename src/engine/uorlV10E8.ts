@@ -366,6 +366,24 @@ export interface UorlV10Manifest {
   readonly created_utc: string;
 }
 
+export interface E8WasmSimdLike {
+  matvecUp(
+    matrixGroupOffset: number,
+    rows: number,
+    cols: number,
+    actI16: Int16Array,
+    outHidden: Int32Array
+  ): void;
+  matvecDownAccum(
+    matrixGroupOffset: number,
+    rows: number,
+    cols: number,
+    hidI16: Int16Array,
+    wQ15: number,
+    outExpert: Int32Array
+  ): void;
+}
+
 export interface UorlV10ExpertSection {
   readonly numBlocks: number;
   readonly numExperts: number;
@@ -382,7 +400,7 @@ export interface UorlV10ExpertSection {
   readonly padItoQ: number;
   readonly padQtoG: number;
   readonly expertBytes: number;
-  readonly wasmEngine?: WasmSimd128E8Engine;
+  wasmEngine?: E8WasmSimdLike;
 }
 
 export interface UorlV10ParsedMetadata {
