@@ -1,0 +1,1235 @@
+//! UORL v10: the UORL v8 file with the routed experts stored as E8 two-level share-half codes
+//! (group 64, 2.75 bits per weight). Normative spec: `docs/uorl-v10-e8-spec.md`.
+//!
+//! This module is the file format only: the extension header, the manifest, the layout, the
+//! canonical-form rules and the E8 root table. The integer expert forward lives with the
+//! serving code.
+
+use crate::model::{
+    forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State, HEADER_BYTES_V2,
+};
+use crate::{HopfFiberPointQ30, SpeakerPhase};
+use std::fmt;
+
+pub const UORL_V10_VERSION: u32 = 10;
+pub const V10_EXT_BYTES: usize = 64;
+pub const V10_MANIFEST_OFFSET: usize = HEADER_BYTES_V2 + V10_EXT_BYTES;
+pub const V10_WEIGHT_CODE_E8: u32 = 1;
+pub const V10_GROUP_SIZE: usize = 64;
+pub const V10_GSCALE_SHIFT: u32 = 17;
+pub const V10_G_MAX: u16 = 32_767;
+pub const V10_ZERO_INDEX: u8 = 240;
+pub const V10_FLAG_TRAINED: u32 = 1;
+pub const V10_FLAG_TOKENIZER_EMBEDDED: u32 = 2;
+/// Seed of the 32-token parity probe for v10 files (spec §7).
+pub const V10_PARITY_SEED: u64 = 0x554F_524C_000A_0000;
+pub const V10_WEIGHT_CODE_NAME: &str = "e8-2level-sharehalf-g64";
+
+/// `align4096(x) = (x + 4095) & !4095`: an aligned `x` maps to itself.
+pub const fn align4096(x: u64) -> u64 {
+    (x + 4095) & !4095
+}
+
+// ---------------------------------------------------------------------------------------------
+// E8 roots, doubled to integers (spec §5.1)
+// ---------------------------------------------------------------------------------------------
+
+const fn build_e8_roots_2x() -> [[i8; 8]; 241] {
+    let mut t = [[0i8; 8]; 241];
+    // Type A: pairs (i, j), i < j, in lexicographic order; idx = 4*pair + s.
+    let mut pair = 0usize;
+    let mut i = 0usize;
+    while i < 8 {
+        let mut j = i + 1;
+        while j < 8 {
+            let mut s = 0usize;
+            while s < 4 {
+                let idx = 4 * pair + s;
+                t[idx][i] = if s & 2 != 0 { -2 } else { 2 };
+                t[idx][j] = if s & 1 != 0 { -2 } else { 2 };
+                s += 1;
+            }
+            pair += 1;
+            j += 1;
+        }
+        i += 1;
+    }
+    // Type B: m = idx - 112; coordinate k < 7 negative if bit k set; coordinate 7 negative on
+    // odd popcount (an even number of minus signs overall).
+    let mut m = 0usize;
+    while m < 128 {
+        let idx = 112 + m;
+        let mut k = 0usize;
+        while k < 7 {
+            t[idx][k] = if (m >> k) & 1 == 1 { -1 } else { 1 };
+            k += 1;
+        }
+        t[idx][7] = if (m as u32).count_ones() % 2 == 1 {
+            -1
+        } else {
+            1
+        };
+        m += 1;
+    }
+    // Index 240 stays all zero (the sentinel).
+    t
+}
+
+/// `R[i] = 2·root_i` for i in 0..240, and `R[240] = 0`.
+pub static E8_ROOTS_2X: [[i8; 8]; 241] = build_e8_roots_2x();
+
+// ---------------------------------------------------------------------------------------------
+// Errors
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Matrix {
+    Up,
+    Down,
+}
+
+/// Why one group breaks the canonical form of spec §4.1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CanonicalFault {
+    IndexOutOfRange { block: u8, value: u8 },
+    NonCanonicalZeroBlock { block: u8 },
+    GTooLarge { g: u16 },
+    GPositiveAllZero,
+    GZeroWithNonzeroBlock { block: u8 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum V10Error {
+    Truncated {
+        need: u64,
+        have: u64,
+    },
+    Header(String),
+    WrongVersion(u32),
+    BadExtField {
+        field: &'static str,
+        value: u64,
+    },
+    UnsupportedShape {
+        what: &'static str,
+        value: u64,
+    },
+    OffsetMismatch {
+        what: &'static str,
+        expected: u64,
+        found: u64,
+    },
+    NonzeroPadding {
+        offset: u64,
+    },
+    TrailingBytes {
+        expected_len: u64,
+        found_len: u64,
+    },
+    Body(String),
+    NonCanonical {
+        block: usize,
+        expert: usize,
+        matrix: Matrix,
+        group: usize,
+        fault: CanonicalFault,
+    },
+    Manifest(String),
+    ManifestMismatch {
+        field: &'static str,
+    },
+    TokenizerShaMismatch,
+    /// Writer only: a matrix or plane does not have the size the header implies.
+    ShapeMismatch(String),
+}
+
+impl fmt::Display for V10Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "UORL v10: {self:?}")
+    }
+}
+
+impl std::error::Error for V10Error {}
+
+// ---------------------------------------------------------------------------------------------
+// One E8-coded matrix
+// ---------------------------------------------------------------------------------------------
+
+/// One routed-expert matrix in the v10 group format. Group `n = row * (cols/64) + g`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct E8ExpertMatrix {
+    pub rows: usize,
+    pub cols: usize,
+    /// 16 bytes per group: `idx1[0..8]`, then `idx2[0..8]`.
+    pub idx: Vec<u8>,
+    /// 4 bytes per group: byte `k>>1` holds `q1[k]`, low nibble for even `k`.
+    pub q: Vec<u8>,
+    /// One group scale `G` per group.
+    pub g: Vec<u16>,
+}
+
+impl E8ExpertMatrix {
+    /// The canonical all-zero matrix (every group `G = 0`, every block zero).
+    pub fn zeros(rows: usize, cols: usize) -> Self {
+        let n = rows * (cols / V10_GROUP_SIZE);
+        Self {
+            rows,
+            cols,
+            idx: vec![V10_ZERO_INDEX; 16 * n],
+            q: vec![0; 4 * n],
+            g: vec![0; n],
+        }
+    }
+
+    pub fn groups_per_row(&self) -> usize {
+        self.cols / V10_GROUP_SIZE
+    }
+
+    pub fn num_groups(&self) -> usize {
+        self.rows * self.groups_per_row()
+    }
+
+    #[inline]
+    pub fn q1(&self, group: usize, k: usize) -> u8 {
+        let byte = self.q[4 * group + (k >> 1)];
+        if k & 1 == 0 {
+            byte & 0x0F
+        } else {
+            byte >> 4
+        }
+    }
+
+    pub fn check_group(&self, group: usize) -> Result<(), CanonicalFault> {
+        let idx = &self.idx[16 * group..16 * group + 16];
+        for (pos, &v) in idx.iter().enumerate() {
+            if v > V10_ZERO_INDEX {
+                return Err(CanonicalFault::IndexOutOfRange {
+                    block: (pos & 7) as u8,
+                    value: v,
+                });
+            }
+        }
+        let g = self.g[group];
+        if g > V10_G_MAX {
+            return Err(CanonicalFault::GTooLarge { g });
+        }
+        let mut first_nonzero: Option<u8> = None;
+        for k in 0..8 {
+            let q1 = self.q1(group, k);
+            let (i1, i2) = (idx[k], idx[8 + k]);
+            let zero = q1 == 0 || i1 == V10_ZERO_INDEX;
+            if zero {
+                if q1 != 0 || i1 != V10_ZERO_INDEX || i2 != V10_ZERO_INDEX {
+                    return Err(CanonicalFault::NonCanonicalZeroBlock { block: k as u8 });
+                }
+            } else if first_nonzero.is_none() {
+                first_nonzero = Some(k as u8);
+            }
+        }
+        match (g, first_nonzero) {
+            (0, Some(block)) => Err(CanonicalFault::GZeroWithNonzeroBlock { block }),
+            (g, None) if g > 0 => Err(CanonicalFault::GPositiveAllZero),
+            _ => Ok(()),
+        }
+    }
+
+    /// Checks every group; returns the first faulty group's index.
+    pub fn validate_canonical(&self) -> Result<(), (usize, CanonicalFault)> {
+        for n in 0..self.num_groups() {
+            self.check_group(n).map_err(|f| (n, f))?;
+        }
+        Ok(())
+    }
+
+    /// `W̃ = q1·(2·R[idx1] + R[idx2])` for the 64 columns of one group, each in [−90, 90].
+    pub fn w_tilde_group(&self, group: usize) -> [i8; 64] {
+        let mut out = [0i8; 64];
+        let idx = &self.idx[16 * group..16 * group + 16];
+        for k in 0..8 {
+            let q1 = self.q1(group, k) as i32;
+            let r1 = &E8_ROOTS_2X[idx[k] as usize];
+            let r2 = &E8_ROOTS_2X[idx[8 + k] as usize];
+            for j in 0..8 {
+                out[8 * k + j] = (q1 * (2 * r1[j] as i32 + r2[j] as i32)) as i8;
+            }
+        }
+        out
+    }
+
+    fn check_shape(&self, rows: usize, cols: usize, what: &str) -> Result<(), V10Error> {
+        let n = rows * (cols / V10_GROUP_SIZE);
+        if self.rows != rows
+            || self.cols != cols
+            || self.idx.len() != 16 * n
+            || self.q.len() != 4 * n
+            || self.g.len() != n
+        {
+            return Err(V10Error::ShapeMismatch(format!(
+                "{what}: expected {rows}x{cols} ({n} groups), found {}x{} with planes {}/{}/{}",
+                self.rows,
+                self.cols,
+                self.idx.len(),
+                self.q.len(),
+                self.g.len()
+            )));
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Extension header and layout (spec §2, §3, §4.2)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UorlV10Ext {
+    pub ext_bytes: u32,
+    pub weight_code: u32,
+    pub group_size: u32,
+    pub gscale_shift: u32,
+    pub flags: u32,
+    pub val_nll_x10000: u32,
+    pub manifest_bytes: u32,
+    pub tokenizer_bytes: u32,
+    pub body_offset: u64,
+    pub body_bytes: u64,
+    pub expert_offset: u64,
+    pub expert_bytes: u64,
+}
+
+impl UorlV10Ext {
+    pub fn to_bytes(&self) -> [u8; V10_EXT_BYTES] {
+        let mut b = [0u8; V10_EXT_BYTES];
+        let words = [
+            self.ext_bytes,
+            self.weight_code,
+            self.group_size,
+            self.gscale_shift,
+            self.flags,
+            self.val_nll_x10000,
+            self.manifest_bytes,
+            self.tokenizer_bytes,
+        ];
+        for (i, w) in words.iter().enumerate() {
+            b[4 * i..4 * i + 4].copy_from_slice(&w.to_le_bytes());
+        }
+        let longs = [
+            self.body_offset,
+            self.body_bytes,
+            self.expert_offset,
+            self.expert_bytes,
+        ];
+        for (i, l) in longs.iter().enumerate() {
+            b[32 + 8 * i..40 + 8 * i].copy_from_slice(&l.to_le_bytes());
+        }
+        b
+    }
+
+    pub fn from_bytes(b: &[u8; V10_EXT_BYTES]) -> Self {
+        let w = |i: usize| u32::from_le_bytes(b[4 * i..4 * i + 4].try_into().unwrap());
+        let l = |i: usize| u64::from_le_bytes(b[32 + 8 * i..40 + 8 * i].try_into().unwrap());
+        Self {
+            ext_bytes: w(0),
+            weight_code: w(1),
+            group_size: w(2),
+            gscale_shift: w(3),
+            flags: w(4),
+            val_nll_x10000: w(5),
+            manifest_bytes: w(6),
+            tokenizer_bytes: w(7),
+            body_offset: l(0),
+            body_bytes: l(1),
+            expert_offset: l(2),
+            expert_bytes: l(3),
+        }
+    }
+}
+
+/// Where everything sits in a v10 file. All offsets are from the file start.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct V10Layout {
+    pub body_offset: u64,
+    pub body_bytes: u64,
+    pub expert_offset: u64,
+    pub i_offset: u64,
+    pub i_bytes: u64,
+    pub q_offset: u64,
+    pub q_bytes: u64,
+    pub g_offset: u64,
+    pub g_bytes: u64,
+    pub expert_bytes: u64,
+    pub file_bytes: u64,
+}
+
+pub fn v10_layout(
+    manifest_bytes: u64,
+    tokenizer_bytes: u64,
+    body_bytes: u64,
+    total_groups: u64,
+) -> V10Layout {
+    let body_offset = align4096(V10_MANIFEST_OFFSET as u64 + manifest_bytes + tokenizer_bytes);
+    let expert_offset = align4096(body_offset + body_bytes);
+    let i_offset = expert_offset;
+    let i_bytes = 16 * total_groups;
+    let q_offset = align4096(i_offset + i_bytes);
+    let q_bytes = 4 * total_groups;
+    let g_offset = align4096(q_offset + q_bytes);
+    let g_bytes = 2 * total_groups;
+    V10Layout {
+        body_offset,
+        body_bytes,
+        expert_offset,
+        i_offset,
+        i_bytes,
+        q_offset,
+        q_bytes,
+        g_offset,
+        g_bytes,
+        expert_bytes: g_offset + g_bytes - expert_offset,
+        file_bytes: g_offset + g_bytes,
+    }
+}
+
+/// Groups in all routed-expert matrices: `nb · ne · (inter·d/64 + d·inter/64)`.
+pub fn v10_total_groups(h: &UorlV2Header) -> u64 {
+    let (nb, ne, d, inter) = (
+        h.num_blocks as u64,
+        h.num_experts as u64,
+        h.d_model as u64,
+        h.expert_inter as u64,
+    );
+    nb * ne * 2 * (inter * d / V10_GROUP_SIZE as u64)
+}
+
+fn check_shape_header(h: &UorlV2Header) -> Result<(), V10Error> {
+    let g = V10_GROUP_SIZE as u32;
+    for (what, v) in [
+        ("num_blocks", h.num_blocks),
+        ("num_experts", h.num_experts),
+        ("d_model", h.d_model),
+        ("expert_inter", h.expert_inter),
+    ] {
+        if v == 0 {
+            return Err(V10Error::UnsupportedShape { what, value: 0 });
+        }
+    }
+    if h.d_model % g != 0 {
+        return Err(V10Error::UnsupportedShape {
+            what: "d_model % 64",
+            value: h.d_model as u64,
+        });
+    }
+    if h.expert_inter % g != 0 {
+        return Err(V10Error::UnsupportedShape {
+            what: "expert_inter % 64",
+            value: h.expert_inter as u64,
+        });
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Manifest (spec §6)
+// ---------------------------------------------------------------------------------------------
+
+/// The provenance manifest. Its JSON form is canonical: fixed key order, no whitespace, integers
+/// bare, `val_nll`/`val_bpb` with exactly 4 decimals, strings without escapes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct V10Manifest {
+    pub trained: bool,
+    pub steps: u32,
+    pub val_nll_x10000: u32,
+    pub val_bpb_x10000: u32,
+    pub trainer_commit: String,
+    pub run: String,
+    pub data: String,
+    pub tokenizer_sha256: String,
+    pub created_utc: String,
+}
+
+fn fmt_fixed4(x: u32) -> String {
+    format!("{}.{:04}", x / 10_000, x % 10_000)
+}
+
+fn check_plain_string(field: &str, s: &str) -> Result<(), V10Error> {
+    if s.bytes().any(|c| c == b'"' || c == b'\\' || c < 0x20) {
+        return Err(V10Error::Manifest(format!(
+            "{field}: quotes, backslashes and control characters are not allowed"
+        )));
+    }
+    Ok(())
+}
+
+fn is_sha256_hex(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+impl V10Manifest {
+    /// `round(val_bpb · 1000)`, halves rounding up: the v8 header's `val_bpb_x1000`.
+    pub fn val_bpb_x1000(&self) -> u32 {
+        (self.val_bpb_x10000 + 5) / 10
+    }
+
+    pub fn to_json(&self) -> Result<String, V10Error> {
+        for (f, s) in [
+            ("trainer_commit", &self.trainer_commit),
+            ("run", &self.run),
+            ("data", &self.data),
+            ("tokenizer_sha256", &self.tokenizer_sha256),
+            ("created_utc", &self.created_utc),
+        ] {
+            check_plain_string(f, s)?;
+        }
+        Ok(format!(
+            concat!(
+                "{{\"format\":\"uorl\",\"version\":10,\"trained\":{},\"steps\":{},",
+                "\"val_nll\":{},\"val_bpb\":{},\"weight_code\":\"{}\",\"expert_bpw\":2.75,",
+                "\"other_tensors\":\"uorl-v8-hopf-lut\",\"trainer\":\"uor-r4-cuda-train\",",
+                "\"trainer_commit\":\"{}\",\"run\":\"{}\",\"data\":\"{}\",",
+                "\"tokenizer_sha256\":\"{}\",\"created_utc\":\"{}\"}}"
+            ),
+            self.trained,
+            self.steps,
+            fmt_fixed4(self.val_nll_x10000),
+            fmt_fixed4(self.val_bpb_x10000),
+            V10_WEIGHT_CODE_NAME,
+            self.trainer_commit,
+            self.run,
+            self.data,
+            self.tokenizer_sha256,
+            self.created_utc
+        ))
+    }
+
+    /// Parses a manifest and requires it to be byte-identical to its own canonical form.
+    pub fn parse(bytes: &[u8]) -> Result<Self, V10Error> {
+        let bad = |m: String| V10Error::Manifest(m);
+        let text = std::str::from_utf8(bytes).map_err(|_| bad("not UTF-8".into()))?;
+        let fields = parse_flat_json(text).map_err(bad)?;
+        let get = |k: &str| {
+            fields
+                .iter()
+                .find(|(key, _)| key == k)
+                .map(|(_, v)| v)
+                .ok_or_else(|| V10Error::Manifest(format!("missing key {k}")))
+        };
+        let string = |k: &str| match get(k)? {
+            JVal::Str(s) => Ok(s.clone()),
+            _ => Err(V10Error::Manifest(format!("{k} must be a string"))),
+        };
+        let number = |k: &str| match get(k)? {
+            JVal::Num(s) => Ok(s.clone()),
+            _ => Err(V10Error::Manifest(format!("{k} must be a number"))),
+        };
+        let trained = match get("trained")? {
+            JVal::Bool(b) => *b,
+            _ => return Err(bad("trained must be true or false".into())),
+        };
+        let steps: u32 = number("steps")?.parse().map_err(|_| bad("steps".into()))?;
+        let val_nll_x10000 =
+            parse_fixed4(&number("val_nll")?).ok_or_else(|| bad("val_nll".into()))?;
+        let val_bpb_x10000 =
+            parse_fixed4(&number("val_bpb")?).ok_or_else(|| bad("val_bpb".into()))?;
+        let m = Self {
+            trained,
+            steps,
+            val_nll_x10000,
+            val_bpb_x10000,
+            trainer_commit: string("trainer_commit")?,
+            run: string("run")?,
+            data: string("data")?,
+            tokenizer_sha256: string("tokenizer_sha256")?,
+            created_utc: string("created_utc")?,
+        };
+        if m.to_json()?.as_bytes() != bytes {
+            return Err(bad("not in canonical form (spec §6)".into()));
+        }
+        Ok(m)
+    }
+}
+
+enum JVal {
+    Str(String),
+    Num(String),
+    Bool(bool),
+}
+
+/// A flat JSON object of strings (no escapes), unsigned decimal numbers and booleans.
+fn parse_flat_json(s: &str) -> Result<Vec<(String, JVal)>, String> {
+    let b = s.as_bytes();
+    let mut i = 0usize;
+    let expect = |i: &mut usize, c: u8| -> Result<(), String> {
+        if *i < b.len() && b[*i] == c {
+            *i += 1;
+            Ok(())
+        } else {
+            Err(format!("expected '{}' at byte {}", c as char, *i))
+        }
+    };
+    let mut out = Vec::new();
+    expect(&mut i, b'{')?;
+    loop {
+        let key = parse_json_str(b, &mut i)?;
+        expect(&mut i, b':')?;
+        let val = if i < b.len() && b[i] == b'"' {
+            JVal::Str(parse_json_str(b, &mut i)?)
+        } else if b[i..].starts_with(b"true") {
+            i += 4;
+            JVal::Bool(true)
+        } else if b[i..].starts_with(b"false") {
+            i += 5;
+            JVal::Bool(false)
+        } else {
+            let start = i;
+            while i < b.len() && (b[i].is_ascii_digit() || b[i] == b'.') {
+                i += 1;
+            }
+            if start == i {
+                return Err(format!("bad value at byte {start}"));
+            }
+            JVal::Num(s[start..i].to_string())
+        };
+        out.push((key, val));
+        if i < b.len() && b[i] == b',' {
+            i += 1;
+            continue;
+        }
+        expect(&mut i, b'}')?;
+        break;
+    }
+    if i != b.len() {
+        return Err(format!("trailing bytes after byte {i}"));
+    }
+    Ok(out)
+}
+
+fn parse_json_str(b: &[u8], i: &mut usize) -> Result<String, String> {
+    if *i >= b.len() || b[*i] != b'"' {
+        return Err(format!("expected a string at byte {}", *i));
+    }
+    *i += 1;
+    let start = *i;
+    while *i < b.len() && b[*i] != b'"' {
+        if b[*i] == b'\\' || b[*i] < 0x20 {
+            return Err(format!("escape or control character at byte {}", *i));
+        }
+        *i += 1;
+    }
+    if *i >= b.len() {
+        return Err("unterminated string".into());
+    }
+    let s = std::str::from_utf8(&b[start..*i]).map_err(|_| "string not UTF-8".to_string())?;
+    *i += 1;
+    Ok(s.to_string())
+}
+
+/// `"D.DDDD"` (exactly 4 decimals) to `D·10000 + DDDD`.
+fn parse_fixed4(s: &str) -> Option<u32> {
+    let (int, frac) = s.split_once('.')?;
+    if int.is_empty() || frac.len() != 4 || !frac.bytes().all(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let int: u32 = int.parse().ok()?;
+    let frac: u32 = frac.parse().ok()?;
+    int.checked_mul(10_000)?.checked_add(frac)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The model file
+// ---------------------------------------------------------------------------------------------
+
+/// A whole v10 file. `base` holds the header and every tensor except the routed experts: its
+/// blocks' `experts_up`/`experts_down` are empty, so `base` must not be served on its own (the
+/// v8 forward would fall back to its non-learned routing).
+#[derive(Clone, Debug)]
+pub struct UorlV10Model {
+    pub base: UorlV2Model,
+    pub manifest: V10Manifest,
+    pub tokenizer: Option<Vec<u8>>,
+    /// `[block][expert]`, each `expert_inter × d_model`.
+    pub e8_up: Vec<Vec<E8ExpertMatrix>>,
+    /// `[block][expert]`, each `d_model × expert_inter`.
+    pub e8_down: Vec<Vec<E8ExpertMatrix>>,
+}
+
+fn pad_to(out: &mut Vec<u8>, offset: u64) {
+    out.resize(offset as usize, 0);
+}
+
+fn check_zero(bytes: &[u8], from: u64, to: u64) -> Result<(), V10Error> {
+    match bytes[from as usize..to as usize]
+        .iter()
+        .position(|&b| b != 0)
+    {
+        Some(p) => Err(V10Error::NonzeroPadding {
+            offset: from + p as u64,
+        }),
+        None => Ok(()),
+    }
+}
+
+impl UorlV10Model {
+    /// Serializes the file. The header's `train_steps` and `val_bpb_x1000` must already agree
+    /// with the manifest; the version is written as 10.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, V10Error> {
+        let h = &self.base.header;
+        check_shape_header(h)?;
+        let (nb, ne) = (h.num_blocks as usize, h.num_experts as usize);
+        let (d, inter) = (h.d_model as usize, h.expert_inter as usize);
+        if self.e8_up.len() != nb || self.e8_down.len() != nb || self.base.blocks.len() != nb {
+            return Err(V10Error::ShapeMismatch("block count".into()));
+        }
+        for b in 0..nb {
+            if self.e8_up[b].len() != ne || self.e8_down[b].len() != ne {
+                return Err(V10Error::ShapeMismatch(format!(
+                    "expert count in block {b}"
+                )));
+            }
+            if !self.base.blocks[b].experts_up.is_empty()
+                || !self.base.blocks[b].experts_down.is_empty()
+            {
+                return Err(V10Error::ShapeMismatch(format!(
+                    "block {b}: base must not hold v8 routed experts"
+                )));
+            }
+            for e in 0..ne {
+                for (m, mat, rows, cols) in [
+                    (Matrix::Up, &self.e8_up[b][e], inter, d),
+                    (Matrix::Down, &self.e8_down[b][e], d, inter),
+                ] {
+                    mat.check_shape(rows, cols, &format!("block {b} expert {e} {m:?}"))?;
+                    mat.validate_canonical()
+                        .map_err(|(group, fault)| V10Error::NonCanonical {
+                            block: b,
+                            expert: e,
+                            matrix: m,
+                            group,
+                            fault,
+                        })?;
+                }
+            }
+        }
+        let man = &self.manifest;
+        if man.steps != h.train_steps {
+            return Err(V10Error::ManifestMismatch { field: "steps" });
+        }
+        if man.val_bpb_x1000() != h.val_bpb_x1000 {
+            return Err(V10Error::ManifestMismatch { field: "val_bpb" });
+        }
+        check_provenance(man)?;
+        let tok_len = self.tokenizer.as_ref().map_or(0, |t| t.len());
+        if let Some(tok) = &self.tokenizer {
+            if sha256_hex(tok) != man.tokenizer_sha256 {
+                return Err(V10Error::TokenizerShaMismatch);
+            }
+        }
+        let manifest = man.to_json()?;
+        let mut body = Vec::new();
+        self.base.write_body(&mut body, false);
+        let total = v10_total_groups(h);
+        let lay = v10_layout(
+            manifest.len() as u64,
+            tok_len as u64,
+            body.len() as u64,
+            total,
+        );
+        let flags = (man.trained as u32) * V10_FLAG_TRAINED
+            + (self.tokenizer.is_some() as u32) * V10_FLAG_TOKENIZER_EMBEDDED;
+        let ext = UorlV10Ext {
+            ext_bytes: V10_EXT_BYTES as u32,
+            weight_code: V10_WEIGHT_CODE_E8,
+            group_size: V10_GROUP_SIZE as u32,
+            gscale_shift: V10_GSCALE_SHIFT,
+            flags,
+            val_nll_x10000: man.val_nll_x10000,
+            manifest_bytes: manifest.len() as u32,
+            tokenizer_bytes: tok_len as u32,
+            body_offset: lay.body_offset,
+            body_bytes: lay.body_bytes,
+            expert_offset: lay.expert_offset,
+            expert_bytes: lay.expert_bytes,
+        };
+        let mut header = h.clone();
+        header.version = UORL_V10_VERSION;
+
+        let mut out = Vec::with_capacity(lay.file_bytes as usize);
+        out.extend_from_slice(&header.to_bytes());
+        out.extend_from_slice(&ext.to_bytes());
+        out.extend_from_slice(manifest.as_bytes());
+        if let Some(tok) = &self.tokenizer {
+            out.extend_from_slice(tok);
+        }
+        pad_to(&mut out, lay.body_offset);
+        out.extend_from_slice(&body);
+        pad_to(&mut out, lay.i_offset);
+        for b in 0..nb {
+            for e in 0..ne {
+                out.extend_from_slice(&self.e8_up[b][e].idx);
+                out.extend_from_slice(&self.e8_down[b][e].idx);
+            }
+        }
+        pad_to(&mut out, lay.q_offset);
+        for b in 0..nb {
+            for e in 0..ne {
+                out.extend_from_slice(&self.e8_up[b][e].q);
+                out.extend_from_slice(&self.e8_down[b][e].q);
+            }
+        }
+        pad_to(&mut out, lay.g_offset);
+        for b in 0..nb {
+            for e in 0..ne {
+                for m in [&self.e8_up[b][e], &self.e8_down[b][e]] {
+                    for &g in &m.g {
+                        out.extend_from_slice(&g.to_le_bytes());
+                    }
+                }
+            }
+        }
+        debug_assert_eq!(out.len() as u64, lay.file_bytes);
+        Ok(out)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self, V10Error> {
+        let len = bytes.len() as u64;
+        if len < V10_MANIFEST_OFFSET as u64 {
+            return Err(V10Error::Truncated {
+                need: V10_MANIFEST_OFFSET as u64,
+                have: len,
+            });
+        }
+        let version = u32::from_le_bytes(bytes[4..8].try_into().unwrap());
+        if &bytes[0..4] == b"UORL" && version != UORL_V10_VERSION {
+            return Err(V10Error::WrongVersion(version));
+        }
+        // The v8 header parser accepts v4..v8 only; parse the fields through it and restore 10.
+        let mut hb = [0u8; HEADER_BYTES_V2];
+        hb.copy_from_slice(&bytes[..HEADER_BYTES_V2]);
+        hb[4..8].copy_from_slice(&8u32.to_le_bytes());
+        let mut header = UorlV2Header::from_bytes(&hb).map_err(V10Error::Header)?;
+        header.version = UORL_V10_VERSION;
+        check_shape_header(&header)?;
+
+        let ext = UorlV10Ext::from_bytes(bytes[64..128].try_into().unwrap());
+        for (field, value, want) in [
+            ("ext_bytes", ext.ext_bytes, V10_EXT_BYTES as u32),
+            ("weight_code", ext.weight_code, V10_WEIGHT_CODE_E8),
+            ("group_size", ext.group_size, V10_GROUP_SIZE as u32),
+            ("gscale_shift", ext.gscale_shift, V10_GSCALE_SHIFT),
+        ] {
+            if value != want {
+                return Err(V10Error::BadExtField {
+                    field,
+                    value: value as u64,
+                });
+            }
+        }
+        if ext.flags & !(V10_FLAG_TRAINED | V10_FLAG_TOKENIZER_EMBEDDED) != 0 {
+            return Err(V10Error::BadExtField {
+                field: "flags",
+                value: ext.flags as u64,
+            });
+        }
+        let embedded = ext.flags & V10_FLAG_TOKENIZER_EMBEDDED != 0;
+        if embedded != (ext.tokenizer_bytes > 0) {
+            return Err(V10Error::BadExtField {
+                field: "tokenizer_bytes",
+                value: ext.tokenizer_bytes as u64,
+            });
+        }
+
+        let total = v10_total_groups(&header);
+        let lay = v10_layout(
+            ext.manifest_bytes as u64,
+            ext.tokenizer_bytes as u64,
+            ext.body_bytes,
+            total,
+        );
+        for (what, expected, found) in [
+            ("body_offset", lay.body_offset, ext.body_offset),
+            ("expert_offset", lay.expert_offset, ext.expert_offset),
+            ("expert_bytes", lay.expert_bytes, ext.expert_bytes),
+        ] {
+            if expected != found {
+                return Err(V10Error::OffsetMismatch {
+                    what,
+                    expected,
+                    found,
+                });
+            }
+        }
+        if len < lay.file_bytes {
+            return Err(V10Error::Truncated {
+                need: lay.file_bytes,
+                have: len,
+            });
+        }
+        if len > lay.file_bytes {
+            return Err(V10Error::TrailingBytes {
+                expected_len: lay.file_bytes,
+                found_len: len,
+            });
+        }
+
+        let man_end = V10_MANIFEST_OFFSET as u64 + ext.manifest_bytes as u64;
+        let tok_end = man_end + ext.tokenizer_bytes as u64;
+        let body_end = lay.body_offset + lay.body_bytes;
+        check_zero(bytes, tok_end, lay.body_offset)?;
+        check_zero(bytes, body_end, lay.expert_offset)?;
+        check_zero(bytes, lay.i_offset + lay.i_bytes, lay.q_offset)?;
+        check_zero(bytes, lay.q_offset + lay.q_bytes, lay.g_offset)?;
+
+        let mut pos = lay.body_offset as usize;
+        let base = UorlV2Model::read_body(header, &bytes[..body_end as usize], &mut pos, false)
+            .map_err(V10Error::Body)?;
+        if pos as u64 != body_end {
+            return Err(V10Error::OffsetMismatch {
+                what: "body_bytes",
+                expected: pos as u64 - lay.body_offset,
+                found: lay.body_bytes,
+            });
+        }
+
+        let h = &base.header;
+        let (nb, ne) = (h.num_blocks as usize, h.num_experts as usize);
+        let (d, inter) = (h.d_model as usize, h.expert_inter as usize);
+        let (mut ip, mut qp, mut gp) = (
+            lay.i_offset as usize,
+            lay.q_offset as usize,
+            lay.g_offset as usize,
+        );
+        let mut e8_up = Vec::with_capacity(nb);
+        let mut e8_down = Vec::with_capacity(nb);
+        for b in 0..nb {
+            let mut ups = Vec::with_capacity(ne);
+            let mut downs = Vec::with_capacity(ne);
+            for e in 0..ne {
+                for (m, rows, cols) in [(Matrix::Up, inter, d), (Matrix::Down, d, inter)] {
+                    let n = rows * (cols / V10_GROUP_SIZE);
+                    let mat = E8ExpertMatrix {
+                        rows,
+                        cols,
+                        idx: bytes[ip..ip + 16 * n].to_vec(),
+                        q: bytes[qp..qp + 4 * n].to_vec(),
+                        g: bytes[gp..gp + 2 * n]
+                            .chunks_exact(2)
+                            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                            .collect(),
+                    };
+                    ip += 16 * n;
+                    qp += 4 * n;
+                    gp += 2 * n;
+                    mat.validate_canonical()
+                        .map_err(|(group, fault)| V10Error::NonCanonical {
+                            block: b,
+                            expert: e,
+                            matrix: m,
+                            group,
+                            fault,
+                        })?;
+                    if m == Matrix::Up {
+                        ups.push(mat);
+                    } else {
+                        downs.push(mat);
+                    }
+                }
+            }
+            e8_up.push(ups);
+            e8_down.push(downs);
+        }
+
+        let manifest = V10Manifest::parse(&bytes[V10_MANIFEST_OFFSET..man_end as usize])?;
+        if manifest.steps != h.train_steps {
+            return Err(V10Error::ManifestMismatch { field: "steps" });
+        }
+        if manifest.val_nll_x10000 != ext.val_nll_x10000 {
+            return Err(V10Error::ManifestMismatch { field: "val_nll" });
+        }
+        if manifest.val_bpb_x1000() != h.val_bpb_x1000 {
+            return Err(V10Error::ManifestMismatch { field: "val_bpb" });
+        }
+        if manifest.trained != (ext.flags & V10_FLAG_TRAINED != 0) {
+            return Err(V10Error::ManifestMismatch { field: "trained" });
+        }
+        check_provenance(&manifest)?;
+        let tokenizer = if embedded {
+            let tok = bytes[man_end as usize..tok_end as usize].to_vec();
+            if sha256_hex(&tok) != manifest.tokenizer_sha256 {
+                return Err(V10Error::TokenizerShaMismatch);
+            }
+            Some(tok)
+        } else {
+            None
+        };
+        Ok(Self {
+            base,
+            manifest,
+            tokenizer,
+            e8_up,
+            e8_down,
+        })
+    }
+
+    pub fn save_file(&self, path: &str) -> Result<usize, Box<dyn std::error::Error>> {
+        let data = self.to_bytes()?;
+        std::fs::write(path, &data)?;
+        Ok(data.len())
+    }
+
+    pub fn load_file(path: &str) -> Result<Self, Box<dyn std::error::Error>> {
+        let bytes = std::fs::read(path)?;
+        Ok(Self::from_bytes(&bytes)?)
+    }
+}
+
+/// Spec §6: a trained file has steps > 0, a nonzero val_nll and a tokenizer hash; an untrained
+/// file has val_nll 0.
+fn check_provenance(m: &V10Manifest) -> Result<(), V10Error> {
+    if m.trained {
+        if m.steps == 0 {
+            return Err(V10Error::ManifestMismatch {
+                field: "trained file with steps 0",
+            });
+        }
+        if m.val_nll_x10000 == 0 {
+            return Err(V10Error::ManifestMismatch {
+                field: "trained file with val_nll 0",
+            });
+        }
+        if !is_sha256_hex(&m.tokenizer_sha256) {
+            return Err(V10Error::ManifestMismatch {
+                field: "tokenizer_sha256",
+            });
+        }
+    } else if m.val_nll_x10000 != 0 {
+        return Err(V10Error::ManifestMismatch {
+            field: "untrained file with val_nll",
+        });
+    }
+    if !m.tokenizer_sha256.is_empty() && !is_sha256_hex(&m.tokenizer_sha256) {
+        return Err(V10Error::ManifestMismatch {
+            field: "tokenizer_sha256",
+        });
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Integer expert forward (spec §5.3)
+// ---------------------------------------------------------------------------------------------
+
+/// Signed INT4 activations `a[c] = Σ_p 2^p (pos_p[c] − neg_p[c])` ∈ [−7, 7] from the three
+/// planes `encode_int4_bitplane` writes (plane-major, `n.div_ceil(64)` words per plane).
+pub fn int4_from_planes(act_pos: &[u64], act_neg: &[u64], out: &mut [i32]) {
+    let n = out.len();
+    let wpr = n.div_ceil(64);
+    for (c, dst) in out.iter_mut().enumerate() {
+        let (w, bit) = (c >> 6, c & 63);
+        let mut a = 0i32;
+        for p in 0..3 {
+            let pos = ((act_pos[p * wpr + w] >> bit) & 1) as i32;
+            let neg = ((act_neg[p * wpr + w] >> bit) & 1) as i32;
+            a += (pos - neg) << p;
+        }
+        *dst = a;
+    }
+}
+
+/// `acc = Σ_g G_g · D_g` for one row, with `D_g = Σ_c x[c]·W̃[c]` exact in i32.
+#[inline]
+fn e8_row_acc(m: &E8ExpertMatrix, row: usize, x: &[i32]) -> i64 {
+    let gpr = m.groups_per_row();
+    let mut acc = 0i64;
+    for g in 0..gpr {
+        let n = row * gpr + g;
+        let gs = m.g[n];
+        if gs == 0 {
+            continue;
+        }
+        let wt = m.w_tilde_group(n);
+        let xs = &x[64 * g..64 * g + 64];
+        let mut dg = 0i32;
+        for c in 0..64 {
+            dg += xs[c] * wt[c] as i32;
+        }
+        acc += gs as i64 * dg as i64;
+    }
+    acc
+}
+
+/// Up projection: `hidden[r] = acc > 0 ? min(acc >> 16, 4096) : 0`.
+pub fn e8_matvec_up(m: &E8ExpertMatrix, a: &[i32], hidden: &mut [i32]) {
+    for (r, h) in hidden.iter_mut().enumerate().take(m.rows) {
+        let acc = e8_row_acc(m, r, a);
+        *h = if acc > 0 {
+            (acc >> 16).min(4096) as i32
+        } else {
+            0
+        };
+    }
+}
+
+/// Down projection: `out[i] += ((acc >> 18) · w_q15) >> 15`, with `h[c] = min(7, (hv·3+128)>>8)`.
+pub fn e8_matvec_down_accum(m: &E8ExpertMatrix, h: &[i32], w_q15: i64, out: &mut [i32]) {
+    for (i, o) in out.iter_mut().enumerate().take(m.rows) {
+        let scaled = e8_row_acc(m, i, h) >> 18;
+        *o += ((scaled * w_q15) >> 15) as i32;
+    }
+}
+
+/// The 3-bit hidden magnitude the down projection reads (v8's uint4 encode, as values).
+pub fn hidden_magnitude(hv: i32) -> i32 {
+    if hv > 0 {
+        ((hv * 3 + 128) >> 8).min(7)
+    } else {
+        0
+    }
+}
+
+/// A v10 file's routed experts as the expert source of the exact integer forward.
+pub struct V10RoutedExperts<'a>(pub &'a UorlV10Model);
+
+impl RoutedExperts for V10RoutedExperts<'_> {
+    fn num_experts(&self, block: usize) -> usize {
+        self.0.e8_up[block].len()
+    }
+
+    fn apply(&self, block: usize, eid: usize, w_q15: i64, state: &mut UorlV2State) {
+        let up = &self.0.e8_up[block][eid];
+        let down = &self.0.e8_down[block][eid];
+        let mut a = vec![0i32; up.cols];
+        int4_from_planes(&state.act_pos, &state.act_neg, &mut a);
+        e8_matvec_up(up, &a, &mut state.hidden[..up.rows]);
+        let h: Vec<i32> = state.hidden[..up.rows]
+            .iter()
+            .map(|&v| hidden_magnitude(v))
+            .collect();
+        e8_matvec_down_accum(down, &h, w_q15, &mut state.expert_out);
+    }
+}
+
+impl UorlV10Model {
+    /// One exact integer step: the v8 forward with the routed experts read from the E8 planes.
+    pub fn forward_step(
+        &self,
+        state: &mut UorlV2State,
+        token_id: u32,
+        speaker: SpeakerPhase,
+        use_clifford_store: bool,
+    ) -> (u32, i32, HopfFiberPointQ30) {
+        forward_step_exact_with(
+            &self.base,
+            &V10RoutedExperts(self),
+            state,
+            token_id,
+            speaker,
+            use_clifford_store,
+        )
+    }
+
+    pub fn new_state(&self) -> UorlV2State {
+        UorlV2State::new(&self.base.header)
+    }
+
+    /// The 32-token parity probe of spec §7: tokens `(t·173 + 29) mod vocab`, User on even `t`,
+    /// Assistant on odd, no Clifford store; `checksum = checksum·6364136223846793005 + pred`
+    /// (wrapping) from `V10_PARITY_SEED`.
+    pub fn parity_probe(&self) -> u64 {
+        let vocab = self.base.header.vocab_size as usize;
+        let mut state = self.new_state();
+        let mut checksum = V10_PARITY_SEED;
+        for t in 0..32usize {
+            let tok = ((t * 173 + 29) % vocab) as u32;
+            let phase = if t & 1 == 0 {
+                SpeakerPhase::User
+            } else {
+                SpeakerPhase::Assistant
+            };
+            let (pred, _, _) = self.forward_step(&mut state, tok, phase, false);
+            checksum = checksum
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(pred as u64);
+        }
+        checksum
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// SHA-256 (FIPS 180-4), for `tokenizer_sha256`
+// ---------------------------------------------------------------------------------------------
+
+const SHA256_K: [u32; 64] = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+];
+
+pub fn sha256(data: &[u8]) -> [u8; 32] {
+    let mut h: [u32; 8] = [
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
+    ];
+    let mut msg = data.to_vec();
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    msg.push(0x80);
+    while msg.len() % 64 != 56 {
+        msg.push(0);
+    }
+    msg.extend_from_slice(&bit_len.to_be_bytes());
+    for chunk in msg.chunks_exact(64) {
+        let mut w = [0u32; 64];
+        for t in 0..16 {
+            w[t] = u32::from_be_bytes(chunk[4 * t..4 * t + 4].try_into().unwrap());
+        }
+        for t in 16..64 {
+            let s0 = w[t - 15].rotate_right(7) ^ w[t - 15].rotate_right(18) ^ (w[t - 15] >> 3);
+            let s1 = w[t - 2].rotate_right(17) ^ w[t - 2].rotate_right(19) ^ (w[t - 2] >> 10);
+            w[t] = w[t - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[t - 7])
+                .wrapping_add(s1);
+        }
+        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
+        for t in 0..64 {
+            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+            let ch = (e & f) ^ (!e & g);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(SHA256_K[t])
+                .wrapping_add(w[t]);
+            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+            let maj = (a & b) ^ (a & c) ^ (b & c);
+            let t2 = s0.wrapping_add(maj);
+            hh = g;
+            g = f;
+            f = e;
+            e = d.wrapping_add(t1);
+            d = c;
+            c = b;
+            b = a;
+            a = t1.wrapping_add(t2);
+        }
+        for (i, v) in [a, b, c, d, e, f, g, hh].iter().enumerate() {
+            h[i] = h[i].wrapping_add(*v);
+        }
+    }
+    let mut out = [0u8; 32];
+    for i in 0..8 {
+        out[4 * i..4 * i + 4].copy_from_slice(&h[i].to_be_bytes());
+    }
+    out
+}
+
+pub fn sha256_hex(data: &[u8]) -> String {
+    sha256(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[cfg(test)]
+mod tests;
