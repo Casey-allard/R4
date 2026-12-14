@@ -1678,7 +1678,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 } else {
                     (gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param(), gb.down_deq.as_param())
                 };
-                let mut p = [
+                let p = [
                     sh, m, v, sh, dq,
                     arg_ptr(&mut rows), arg_ptr(&mut cols),
                     arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
@@ -4042,7 +4042,7 @@ fn utc_now_iso8601() -> String {
     format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", sod / 3600, (sod % 3600) / 60, sod % 60)
 }
 
-/// `--v10-selftest`: the v10 group quantizer (spec 8 R1) on five planted groups, checked on the
+/// `--v10-selftest`: the v10 group quantizer (spec 8 R1) on six planted groups, checked on the
 /// host against the core crate's canonical-form rules and the exact `q64 = G·W̃·2^−19`.
 pub fn run_v10_selftest() -> Result<(), Box<dyn std::error::Error>> {
     let drv = CudaDriver::new(0)?;
@@ -4056,7 +4056,7 @@ pub fn run_v10_selftest() -> Result<(), Box<dyn std::error::Error>> {
         s ^= s << 17;
         ((s >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) as f32
     };
-    const NG: usize = 5;
+    const NG: usize = 6;
     let mut w = vec![0f32; NG * 64];
     for c in 0..64 {
         w[c] = 0.05 * uni(); // a: ordinary group
@@ -4064,6 +4064,8 @@ pub fn run_v10_selftest() -> Result<(), Box<dyn std::error::Error>> {
         w[128 + c] = if c / 8 == 3 { 0.0 } else { 0.05 * uni() }; // c: block 3 exactly zero
         w[192 + c] = 1.0e6 * uni(); // d: raw G far above 32767
         w[256 + c] = 1.0e-9 * uni(); // e: G rounds to 0 with nonzero blocks
+        // f: block 5 is nonzero but its gain rounds to q1 = 0, so it must be coded as a zero block
+        w[320 + c] = if c / 8 == 5 { 1.0e-4 * uni() } else { 0.05 * uni() };
     }
     let mut d_w = drv.htod_copy(&w)?;
     let mut d_q = drv.alloc_zeros::<f32>(NG * 64)?;
@@ -4098,12 +4100,14 @@ pub fn run_v10_selftest() -> Result<(), Box<dyn std::error::Error>> {
         (a + e * e, b + (w[c] as f64) * (w[c] as f64))
     });
     let c_block3 = m.q1(2, 3) == 0 && m.idx[2 * 16 + 3] == 240 && m.idx[2 * 16 + 8 + 3] == 240;
+    let f_block5 = m.q1(5, 5) == 0 && m.idx[5 * 16 + 5] == 240 && m.idx[5 * 16 + 8 + 5] == 240;
     let cases = [
         ("a ordinary", m.check_group(0).is_ok() && exact(0) && ovf[0] == 0 && m.g[0] > 0 && num / den < 0.25),
         ("b all-zero", m.check_group(1).is_ok() && all_zero(1) && ovf[1] == 0),
         ("c zero block", m.check_group(2).is_ok() && exact(2) && c_block3 && m.g[2] > 0 && ovf[2] == 0),
         ("d overflow", ovf[3] != 0),
         ("e G rounds to 0", m.check_group(4).is_ok() && all_zero(4) && ovf[4] == 0),
+        ("f small block codes as zero", m.check_group(5).is_ok() && exact(5) && f_block5 && m.g[5] > 0 && ovf[5] == 0),
     ];
     println!(
         "[V10-SELFTEST] a: G={} rel_sq_err={:.4} | c: G={} | d: overflow flag={} G={} | e: G={}",
@@ -4115,8 +4119,8 @@ pub fn run_v10_selftest() -> Result<(), Box<dyn std::error::Error>> {
         failed += (!ok) as usize;
     }
     if failed > 0 {
-        return Err(format!("V10 SELFTEST FAILED: {failed} of 5 cases").into());
+        return Err(format!("V10 SELFTEST FAILED: {failed} of 6 cases").into());
     }
-    println!("[V10-SELFTEST] all 5 cases PASS");
+    println!("[V10-SELFTEST] all 6 cases PASS");
     Ok(())
 }
