@@ -13,6 +13,7 @@
 
 import {
   type SimpleHfBpeTokenizer,
+  UORL_V10_VERSION,
   UorlV2RuntimeState,
   decodeIdsHfBpe,
   encodeTextGreedyHfBpe,
@@ -21,6 +22,7 @@ import {
   parseUorlV2Model,
   verifyLoadedUorlV2Model,
 } from './uorLutLoader.ts';
+import { verifyExternalTokenizerSha256V10 } from './uorlV10E8.ts';
 import {
   type UorlPackageIntegrityReport,
   UorlV9WasmRunner,
@@ -227,7 +229,7 @@ export async function runUorlContractSuite(params: {
     };
   }
 
-  // UORL v2–v8 path (e.g. v18.1 / v19 checkpoints from wick)
+  // UORL v2–v8 and v10 E8 path (e.g. v18.1 / v19 / v10 checkpoints from wick)
   const model = parseUorlV2Model(modelBytes);
   const verification = verifyLoadedUorlV2Model(model, 'contract-checkpoint.uor-lut');
   if (!verification.parityMatchesGpuHeader) {
@@ -236,8 +238,20 @@ export async function runUorlContractSuite(params: {
       `UORL v${model.header.version} parity checksum mismatch (expected ${expectedHex}, got ${verification.computedParityHex})`
     );
   }
-  const tokenizer = params.externalTokenizerJson
-    ? parseHfTokenizerJson(params.externalTokenizerJson, model.header.vocabSize)
+  let tokenizerJsonForV2: string | null = params.externalTokenizerJson ?? null;
+  if (model.header.version === UORL_V10_VERSION && model.v10Manifest) {
+    if (model.v10EmbeddedTokenizerJson) {
+      tokenizerJsonForV2 = model.v10EmbeddedTokenizerJson;
+    } else if (params.externalTokenizerJson) {
+      try {
+        verifyExternalTokenizerSha256V10(model.v10Manifest, params.externalTokenizerJson);
+      } catch (err) {
+        failures.push(err instanceof Error ? err.message : String(err));
+      }
+    }
+  }
+  const tokenizer = tokenizerJsonForV2
+    ? parseHfTokenizerJson(tokenizerJsonForV2, model.header.vocabSize)
     : null;
   const results: GreedyContractCaseResult[] = [];
 
@@ -308,8 +322,11 @@ export async function runUorlContractSuite(params: {
     packageSha256,
     manifestIntegrity: null,
     v2ParityOk: verification.parityMatchesGpuHeader,
-    trained: null,
-    weightEncoding: 'bitplane-2bit',
+    trained: model.v10Ext ? model.v10Ext.trained : null,
+    weightEncoding:
+      model.header.version === UORL_V10_VERSION
+        ? 'e8-2level-sharehalf-g64'
+        : 'bitplane-2bit',
     greedyCases: results,
     tokenizerCheck,
     passed: failures.length === 0,
