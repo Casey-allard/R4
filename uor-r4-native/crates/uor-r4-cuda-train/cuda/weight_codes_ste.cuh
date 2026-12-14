@@ -199,6 +199,110 @@ __device__ __forceinline__ void e8_ste_quantize_group64(
   }
 }
 
+// Integer E8 root scaled by 2 (exact): type-A entries are +-2, type-B entries are +-1,
+// index >= 240 gives all zeros. Derived from e8_decode_root_float.
+__device__ __forceinline__ void e8_root2x_i8(uint8_t idx, int8_t out[8]) {
+  float r[8];
+  e8_decode_root_float(idx, r);
+  #pragma unroll
+  for (int k = 0; k < 8; ++k) out[k] = (int8_t)lrintf(2.0f * r[k]);
+}
+
+// .uor-lut v10 E8 group-64 quantizer: 2-level E8 with dyadic g2 = g1/2, emitting the
+// integer code planes alongside the dequantized weights.
+//   idx_out[0..8)  = level-1 root index per block, idx_out[8..16) = level-2 root index
+//   q_out[b>>1]    = 4-bit q1 of block b (low nibble even b, high nibble odd b)
+//   *g_out         = integer group scale G (gs = G / 131072), G == 0 iff all blocks zero
+//   q64_out[k]     = G * q1 * (2*R1[k] + R2[k]) / 524288, with R = root x 2 as an integer
+//   *g_overflow    = 1 when the unclamped G exceeded 32767
+__device__ void e8_ste_quantize_group64_v10(
+    const float w64[64],
+    float q64_out[64],
+    uint8_t idx_out[16],
+    uint8_t q_out[4],
+    uint16_t* g_out,
+    int* g_overflow) {
+  uint8_t idx1[8];
+  uint8_t idx2[8];
+  int q1[8];
+  float raw_g1[8];
+  float max_g = 0.0f;
+
+  for (int b = 0; b < 8; ++b) {
+    float dot1 = 0.0f;
+    e8_find_nearest_root(&w64[b * 8], &idx1[b], &dot1, &raw_g1[b]);
+    if (raw_g1[b] > max_g) max_g = raw_g1[b];
+  }
+
+  float g_scale = (max_g > 1e-12f) ? (max_g / 15.0f) : 0.0f;
+  int Graw = (int)lrintf(g_scale * 131072.0f);
+  *g_overflow = (Graw > 32767) ? 1 : 0;
+  int G = (Graw < 32767) ? Graw : 32767;
+
+  // Guard: a zero group scale codes the whole group as zero.
+  if (G == 0) {
+    for (int i = 0; i < 16; ++i) idx_out[i] = 240;
+    for (int i = 0; i < 4; ++i) q_out[i] = 0;
+    for (int i = 0; i < 64; ++i) q64_out[i] = 0.0f;
+    *g_out = 0;
+    return;
+  }
+
+  float gs = (float)G / 131072.0f;
+  bool all_zero = true;
+
+  for (int b = 0; b < 8; ++b) {
+    idx2[b] = 240;
+    q1[b] = 0;
+    if (idx1[b] >= 240) {
+      idx1[b] = 240;
+      continue;
+    }
+    int q = (int)lrintf(raw_g1[b] / gs);
+    if (q < 0) q = 0;
+    if (q > 15) q = 15;
+    // Canonicalization: a block whose gain rounds to 0 is a zero block.
+    if (q == 0) {
+      idx1[b] = 240;
+      idx2[b] = 240;
+      continue;
+    }
+    q1[b] = q;
+    all_zero = false;
+
+    float r1[8];
+    e8_decode_root_float(idx1[b], r1);
+    float g1 = (float)q * gs;
+    float res[8];
+    #pragma unroll
+    for (int k = 0; k < 8; ++k) res[k] = w64[b * 8 + k] - g1 * r1[k];
+    uint8_t i2 = 240;
+    float dot2 = 0.0f, unused = 0.0f;
+    e8_find_nearest_root(res, &i2, &dot2, &unused);
+    float g2 = 0.5f * g1;
+    idx2[b] = (i2 < 240 && dot2 * g2 - g2 * g2 > 0.0f) ? i2 : (uint8_t)240;
+  }
+
+  if (all_zero) G = 0;
+
+  for (int b = 0; b < 8; ++b) {
+    int8_t R1[8], R2[8];
+    e8_root2x_i8(idx1[b], R1);
+    e8_root2x_i8(idx2[b], R2);
+    #pragma unroll
+    for (int k = 0; k < 8; ++k) {
+      int v = 2 * (int)R1[k] + (int)R2[k];
+      q64_out[b * 8 + k] = (float)(G * q1[b] * v) * (1.0f / 524288.0f);
+    }
+    idx_out[b] = idx1[b];
+    idx_out[8 + b] = idx2[b];
+  }
+  for (int i = 0; i < 4; ++i) {
+    q_out[i] = (uint8_t)((q1[2 * i] & 0xF) | ((q1[2 * i + 1] & 0xF) << 4));
+  }
+  *g_out = (uint16_t)G;
+}
+
 // ============================================================================
 // 2. 4D HOPF S^3 -> S^2 x S^1 ICOSIAN QUANTIZER (120 UNIT QUATERNIONS OF 2I)
 //    Uses exact antipodal symmetry (60 half-space directions -> 120 signed unit

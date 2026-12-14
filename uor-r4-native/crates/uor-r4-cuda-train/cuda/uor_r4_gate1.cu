@@ -2612,3 +2612,104 @@ extern "C" __global__ __launch_bounds__(256, 2) void adamw_ste_commit_code_kerne
         for (int c = 0; c < 64; ++c) dst[c] = q64[c];
     }
 }
+
+// .uor-lut v10: same AdamW step as adamw_ste_commit_code_kernel, always E8 v10, and it
+// writes the integer code planes. Group g of row r owns idx_plane[(r*gpr+g)*16 ..+16),
+// q_plane[(r*gpr+g)*4 ..+4) and g_plane[r*gpr+g], gpr = cols/64. `code` is accepted for
+// launch parity and ignored.
+extern "C" __global__ __launch_bounds__(256, 2) void adamw_ste_commit_v10_kernel(
+    float* __restrict__ shadow,
+    float* __restrict__ m_buf,
+    float* __restrict__ v_buf,
+    const float* __restrict__ grad,
+    float* __restrict__ deq,
+    int32_t rows,
+    int32_t cols,
+    float lr,
+    float inv_tokens,
+    float weight_decay,
+    float bc1_inv,
+    float bc2_inv,
+    int32_t max_row_scale,
+    int32_t code,
+    int32_t init_only,
+    uint8_t* __restrict__ idx_plane,
+    uint8_t* __restrict__ q_plane,
+    uint16_t* __restrict__ g_plane,
+    int* __restrict__ overflow_count
+) {
+    int r = blockIdx.x;
+    if (r >= rows) return;
+
+    __shared__ float s_red[256];
+    float* s_row = shadow + static_cast<size_t>(r) * cols;
+
+    if (init_only == 0) {
+        float* m_row = m_buf + static_cast<size_t>(r) * cols;
+        float* v_row = v_buf + static_cast<size_t>(r) * cols;
+        const float* g_row = grad + static_cast<size_t>(r) * cols;
+
+        float local_g = 0.0f;
+        for (int c = threadIdx.x; c < cols; c += blockDim.x) {
+            local_g += fabsf(g_row[c]);
+        }
+        s_red[threadIdx.x] = local_g;
+        __syncthreads();
+        for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+            if (threadIdx.x < stride) s_red[threadIdx.x] += s_red[threadIdx.x + stride];
+            __syncthreads();
+        }
+        if (s_red[0] == 0.0f) return;
+
+        float max_w = fminf(4.0f, static_cast<float>(max_row_scale) / 256.0f);
+        for (int c = threadIdx.x; c < cols; c += blockDim.x) {
+            float g = fminf(fmaxf(g_row[c] * inv_tokens, -2.0f), 2.0f);
+            float m = 0.9f * m_row[c] + 0.1f * g;
+            float v = 0.999f * v_row[c] + 0.001f * g * g;
+            m_row[c] = m;
+            v_row[c] = v;
+            float step = (m * bc1_inv) / (sqrtf(v * bc2_inv) + 1e-6f);
+            float w = s_row[c] * (1.0f - lr * weight_decay) - lr * step;
+            w = fminf(fmaxf(w, -max_w), max_w);
+            s_row[c] = w;
+        }
+        __syncthreads();
+    }
+
+    int ngroups = cols >> 6;
+    if (threadIdx.x < ngroups) {
+        float w64[64];
+        float q64[64];
+        const float* src = s_row + threadIdx.x * 64;
+        for (int c = 0; c < 64; ++c) w64[c] = src[c];
+        size_t gidx = static_cast<size_t>(r) * ngroups + threadIdx.x;
+        int ovf = 0;
+        e8_ste_quantize_group64_v10(
+            w64, q64, idx_plane + gidx * 16, q_plane + gidx * 4, g_plane + gidx, &ovf);
+        if (ovf) atomicAdd(overflow_count, 1);
+        float* dst = deq + static_cast<size_t>(r) * cols + threadIdx.x * 64;
+        for (int c = 0; c < 64; ++c) dst[c] = q64[c];
+    }
+}
+
+// v10 self-test: one thread per 64-weight group i, runs the v10 helper on w[i*64 ..+64).
+extern "C" __global__ void e8_v10_selftest_kernel(
+    const float* w,
+    float* q,
+    uint8_t* idx,
+    uint8_t* qn,
+    uint16_t* g,
+    int* ovf,
+    int ngroups
+) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= ngroups) return;
+    float w64[64];
+    float q64[64];
+    for (int c = 0; c < 64; ++c) w64[c] = w[static_cast<size_t>(i) * 64 + c];
+    int o = 0;
+    e8_ste_quantize_group64_v10(w64, q64, idx + static_cast<size_t>(i) * 16,
+                                qn + static_cast<size_t>(i) * 4, g + i, &o);
+    ovf[i] = o;
+    for (int c = 0; c < 64; ++c) q[static_cast<size_t>(i) * 64 + c] = q64[c];
+}
