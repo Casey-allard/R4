@@ -61,3 +61,21 @@ The format and forward follow the frozen spec `docs/uorl-v10-e8-spec.md`. All ru
   - Ternary falls inside main's spread.
   - The single e8 run is 0.003 below main's lowest. That is one sample against a 3-run range of 0.004, so it is not evidence of a change.
   - The reviewer found the code-1 kernels, parameters and buffers unchanged.
+
+## Studio-side gates on the real 6m checkpoint (wick, main `cc82443`, Node v22.23.4, Ryzen 9 9950X)
+
+Command 1 sets `UOR_CONTRACT_MODEL`, `UOR_CONTRACT_TOKENIZER` and `UOR_CONTRACT_GREEDY_LOG` (all three pointing at `v10smoke50`) and runs `node --test src/engine/uorlContract.test.ts src/engine/uorlV10E8.test.ts`. It passes **11 of 11**, including the live-checkpoint hook on the v10 file (`wo04-node-test.log`).
+
+Command 2 is `v10check.mjs`. It uses Studio's own loader and only reads files. Its output is in `v10check.log`.
+
+| Gate | Result |
+|---|---|
+| WASM SIMD128 engine mounted | `model.v10Experts.wasmEngine` is defined, so the scalar fallback was not used. |
+| Three-way parity (§7 probe) | `0x7e3ae319c5b3730b` on all three paths: GPU export, Rust CPU, and Studio WASM SIMD128 (3 of 3 verify runs). |
+| V6: WASM SIMD128 vs scalar i64, 48 tokens alternating User/Assistant | **Self-fed:** no token mismatch and the final carrier is equal, but only 6 distinct outputs (it collapses to spaces). **Inputs forced to the probe sequence:** no token mismatch, the final carrier is equal, and there are 47 distinct outputs. |
+| V3: `serializeUorlV10Model` | 104,411,136 bytes, byte-identical to the file. |
+| Throughput, single thread | WASM SIMD128 runs at 91–100 tok/s in `verifyLoadedUorlV2Model` (32 tokens, about 10 ms/token) and 100.5 tok/s over 256 warm tokens. Scalar i64 runs at 60.4 tok/s over 256 tokens. |
+
+With these, all of V2–V8 have a recorded passing result on a real checkpoint. The only gap is the `G == 0` quantizer guard, which has no defect that can make it fail, as noted above.
+
+**Speed is far from the metric.** 100 tok/s on the 6m tier is about 10 ms per token single-threaded. This build was not profiled for where that time goes.
