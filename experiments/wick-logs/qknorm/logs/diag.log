@@ -1,0 +1,23 @@
+=== 2026-12-14T21:05:59Z kqprobe 9cc5480
+pre-combo7k exit=0
+pre-armA exit=0
+smoke-armA-main-2 exit=0 sha=081e254b56f60791
+smoke-armA-main-3 exit=0 sha=081e254b56f60791
+smoke-armA-br-2 exit=0 sha=081e254b56f60791
+smoke-armA-br-3 exit=0 sha=7c7d3c16ac97dcfb
+gradcheck-main exit=0 | [GRADCHECK] RESULT: exact+norm outside tolerance on 1 check(s):
+[GRADCHECK] RESULT: exact+norm outside tolerance on 1 check(s):
+[GRADCHECK]   saturated b0 k: slope 0.131 (want 0.125), corr 0.89
+=== done 2026-12-14T21:06:39Z
+armA-main-4 exit=0 081e254b56f60791
+armA-br-4 exit=0 081e254b56f60791
+armA-main-5 exit=0 081e254b56f60791
+armA-br-5 exit=0 081e254b56f60791
+armA-main-6 exit=0 081e254b56f60791
+armA-br-6 exit=0 081e254b56f60791
+armA-main-7 exit=0 081e254b56f60791
+armA-br-7 exit=0 081e254b56f60791
+armA-main-8 exit=0 081e254b56f60791
+armA-br-8 exit=0 081e254b56f60791
+armA-main-9 exit=0 7c7d3c16ac97dcfb
+armA-br-9 exit=0 081e254b56f60791

@@ -1,0 +1,49 @@
+[GRADCHECK] tier=uor-hopf-6m d_model=512 heads=8 d_head=64 | chain: 2 x (norm -> mixer -> norm -> + residual) | B=8 T=64 | 24 directions
+
+[GRADCHECK] scenario: unsaturated
+  b0 forward clamp saturation: conv 0.0% | mix 0.0% | v 0.0% | k 0.0% | q 0.0% | x_norm 0.00%  (stats kernel vs host recount: match)
+  b1 forward clamp saturation: conv 0.0% | mix 0.0% | v 0.0% | k 0.0% | q 0.0% | x_norm 0.00%  (stats kernel vs host recount: match)
+  slope = analytic / finite difference over 24 random +-1 directions (1.00 = exact; k and q expect 0.125 = 1/sqrt(d_head)); correlation in ()
+  gradient of                      v19            v19+norm               exact          exact+norm
+  input carrier          0.598 (+0.97)       0.937 (+0.98)       0.655 (+1.00)       1.020 (+1.00)
+  b0 w_conv              1.062 (+0.98)       0.904 (+0.98)       1.080 (+0.99)       0.919 (+0.99)
+  b0 w_sh_out            1.111 (+0.94)       0.952 (+0.94)       1.154 (+0.98)       0.987 (+0.98)
+  b0 v                   1.148 (+1.00)       0.975 (+1.00)       1.169 (+1.00)       0.992 (+1.00)
+  b0 k                   0.149 (+0.99)       0.127 (+0.99)       0.152 (+0.99)       0.130 (+0.99)
+  b0 q                   0.133 (+0.98)       0.113 (+0.98)       0.142 (+0.99)       0.121 (+0.99)
+  b1 w_conv              1.044 (+1.00)       1.004 (+1.00)       1.045 (+1.00)       1.004 (+1.00)
+  b1 w_sh_out            0.982 (+0.98)       0.946 (+0.98)       1.012 (+0.99)       0.974 (+0.99)
+  b1 v                   1.026 (+1.00)       0.991 (+1.00)       1.026 (+1.00)       0.991 (+1.00)
+  b1 k                   0.135 (+0.98)       0.130 (+0.98)       0.135 (+0.98)       0.130 (+0.98)
+  b1 q                   0.127 (+1.00)       0.122 (+1.00)       0.127 (+1.00)       0.122 (+1.00)
+  carrier-gradient rms into -> out of each mixer backward:
+    v19         b1 0.0498 -> 0.0504 (1.01x)  b0 0.0502 -> 0.0505 (1.01x)
+    v19+norm    b1 0.0479 -> 0.0485 (1.01x)  b0 0.0426 -> 0.0428 (1.01x)
+    exact       b1 0.0498 -> 0.0520 (1.04x)  b0 0.0517 -> 0.0534 (1.03x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]]
+    exact+norm  b1 0.0479 -> 0.0499 (1.04x)  b0 0.0439 -> 0.0452 (1.03x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]]
+
+[GRADCHECK] scenario: saturated
+  b0 forward clamp saturation: conv 18.8% | mix 21.1% | v 14.3% | k 13.1% | q 13.1% | x_norm 0.00%  (stats kernel vs host recount: match)
+  b1 forward clamp saturation: conv 20.0% | mix 21.7% | v 14.2% | k 13.6% | q 13.3% | x_norm 0.00%  (stats kernel vs host recount: match)
+  slope = analytic / finite difference over 24 random +-1 directions (1.00 = exact; k and q expect 0.125 = 1/sqrt(d_head)); correlation in ()
+  gradient of                      v19            v19+norm               exact          exact+norm
+  input carrier          1.739 (+0.86)       0.466 (+0.88)       3.839 (+0.99)       1.021 (+1.00)
+  b0 w_conv              6.223 (+0.80)       0.885 (+0.81)       6.592 (+0.95)       0.946 (+0.95)
+  b0 w_sh_out            7.029 (+0.66)       0.989 (+0.66)       7.209 (+0.99)       1.022 (+0.99)
+  b0 v                   5.823 (+0.65)       0.816 (+0.65)       6.966 (+0.97)       0.979 (+0.97)
+  b0 k                   0.922 (+0.75)       0.132 (+0.76)       0.900 (+0.88)       0.131 (+0.89)
+  b0 q                   0.729 (+0.89)       0.104 (+0.89)       0.874 (+0.97)       0.124 (+0.97)
+  b1 w_conv              2.729 (+0.79)       1.065 (+0.79)       2.347 (+0.98)       0.923 (+0.98)
+  b1 w_sh_out            2.690 (+0.55)       1.050 (+0.55)       2.504 (+0.99)       0.990 (+0.99)
+  b1 v                   2.997 (+0.75)       1.157 (+0.75)       2.564 (+0.98)       0.991 (+0.98)
+  b1 k                   0.336 (+0.79)       0.132 (+0.80)       0.337 (+0.98)       0.133 (+0.98)
+  b1 q                   0.288 (+0.78)       0.113 (+0.79)       0.315 (+0.98)       0.123 (+0.98)
+  carrier-gradient rms into -> out of each mixer backward:
+    v19         b1 0.0500 -> 0.0875 (1.75x)  b0 0.0872 -> 0.1526 (1.75x)
+    v19+norm    b1 0.0196 -> 0.0342 (1.75x)  b0 0.0123 -> 0.0215 (1.75x)
+    exact       b1 0.0500 -> 0.1132 (2.26x)  b0 0.1128 -> 0.2644 (2.34x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]]
+    exact+norm  b1 0.0196 -> 0.0442 (2.26x)  b0 0.0159 -> 0.0373 (2.35x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]]
+
+[GRADCHECK] clamp-stats kernel vs host recount: match
+[GRADCHECK] RESULT: exact+norm outside tolerance on 1 check(s):
+[GRADCHECK]   saturated b0 k: slope 0.131 (want 0.125), corr 0.89
