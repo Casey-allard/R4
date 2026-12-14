@@ -651,8 +651,10 @@ fn qkn_section(
     failures: &mut Vec<String>,
     stats_ok: &mut bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    for mode in [1i32, 2] {
-        let mname = if mode == 1 { "D1" } else { "D2" };
+    // 3 = S1 (D2 + write key k_hat[t-1]), 4 = S2 (S1 + tied Q = K): the FD slope on k covers the t -> t-1
+    // gradient shift and, for S2, the sum d_q_read(t) + d_k_write(t+1) on k_hat[t].
+    for mode in [1i32, 2, 3, 4] {
+        let mname = ["", "D1", "D2", "S1", "S2"][mode as usize];
         for (scen, saturated, small_r, seed, kq_delta) in [
             ("unsaturated", false, false, 0x0B5Eu64, 8i64),
             ("saturated", true, false, 0x5A7u64, 16i64),
@@ -731,7 +733,9 @@ fn qkn_section(
                 checks.push((format!("b{bi} w_sh_out"), Target::WShOut(bi), 128, d));
                 checks.push((format!("b{bi} v"), Target::V(bi), 256, n_tok * d));
                 checks.push((format!("b{bi} k"), Target::K(bi), kq_delta, n_tok * qk));
-                checks.push((format!("b{bi} q"), Target::Q(bi), kq_delta, n_tok * qk));
+                if mode != 4 {
+                    checks.push((format!("b{bi} q"), Target::Q(bi), kq_delta, n_tok * qk));
+                }
             }
             for (label, target, delta, len) in &checks {
                 let mut drng = Rng(0xD1C0 ^ (*len as u64) ^ ((mode as u64) << 40));
@@ -765,6 +769,18 @@ fn qkn_section(
                     failures.push(format!("QKN {mname} {scen} {label}: slope {slope:.3} (want {want:.3}), corr {corr:.2}"));
                 }
                 println!("  {:<16}{:>20}{}", label, format!("{slope:.3} ({corr:+.2})"), if ok { "" } else { "  <- OUTSIDE" });
+            }
+            if mode == 4 {
+                // Tied Q = K: q_in is unused, so its analytic gradient and its finite difference are both exactly 0.
+                let qmax = analytic.d_q.iter().flatten().fold(0.0f32, |a, x| a.max(x.abs()));
+                let mut drng = Rng(0x5E2);
+                let u: Vec<i64> = (0..n_tok * qk).map(|_| drng.sign()).collect();
+                let (xp, bpq) = perturb(&blocks, &x0, Target::Q(0), &u, kq_delta.max(8));
+                let fdq = h.loss(&xp, &bpq, &g)? - h.loss(&x0, &blocks, &g)?;
+                if qmax != 0.0 || fdq != 0.0 {
+                    failures.push(format!("QKN S2 {scen}: tied Q = K but max|d_q| = {qmax}, q-perturbed loss change = {fdq}"));
+                }
+                println!("  q (tied, unused)  max|d_q| = {qmax} | loss change under a q_in perturbation = {fdq} (both must be 0)");
             }
             let parts: Vec<String> = analytic
                 .gain

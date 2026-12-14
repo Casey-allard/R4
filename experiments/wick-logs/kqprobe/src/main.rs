@@ -75,6 +75,8 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
     let mut st = m.new_state();
     let mut out = Vec::new();
     let mut bad = 0usize;
+    // --mem-mode d2_kshift|d2_kshift_tied: per block, k_hat of the previous token (the write key at this token).
+    let mut prevk = vec![vec![0i64; qk]; b.blocks.len()];
     let mut pos = vec![0u64; st.act_pos.len()];
     let mut neg = vec![0u64; st.act_neg.len()];
     let mut sh = [0i16; SPHERICAL_HARMONICS_L4];
@@ -124,10 +126,22 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                     let kh = qk_norm_head_q8(&kp[h * shm..(h + 1) * shm]);
                     let qh = qk_norm_head_q8(&qp[h * shm..(h + 1) * shm]);
                     for mm in 0..shm {
-                        ksh[h * shm + mm] = 0;
-                        qsh[h * shm + mm] = 0;
-                        k[h * shm + mm] = kh[mm];
-                        q[h * shm + mm] = qh[mm];
+                        let i = h * shm + mm;
+                        ksh[i] = 0;
+                        qsh[i] = 0;
+                        k[i] = kh[mm];
+                        q[i] = qh[mm];
+                        if b.mem_mode >= 3 {
+                            // S1/S2: k is the write key k_hat[t-1]; S2 reads with q = k_hat[t].
+                            if b.mem_mode == 4 {
+                                q[i] = kh[mm];
+                            }
+                            k[i] = prevk[bi][i];
+                            prevk[bi][i] = kh[mm];
+                            if st.prev_k_hat[bi][i] != kh[mm] {
+                                bad += 1;
+                            }
+                        }
                     }
                 }
             }
@@ -140,7 +154,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                         let dm: Vec<i64> = (0..shm)
                             .map(|mm| (prev[bi][(h * shm + mm) * dh + c] as i64 * decay as i64) >> 8)
                             .collect();
-                        let err = if b.mem_mode == 2 {
+                        let err = if b.mem_mode >= 2 {
                             let vold: i64 = (0..shm).map(|mm| k[h * shm + mm] * dm[mm]).sum();
                             (v0 - (vold >> 10)).clamp(-2048, 2048)
                         } else {
@@ -258,13 +272,15 @@ fn main() {
             Some("v10") | Some("0") => 0,
             Some("d1") | Some("1") => 1,
             Some("d2") | Some("2") => 2,
-            other => panic!("--mem-mode takes v10, d1 or d2 (got {other:?})"),
+            Some("d2_kshift") | Some("s1") | Some("3") => 3,
+            Some("d2_kshift_tied") | Some("s2") | Some("4") => 4,
+            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift or d2_kshift_tied (got {other:?})"),
         };
         a.drain(p..p + 2);
     }
     if a.len() < 3 {
         eprintln!(
-            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2]"
+            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied]"
         );
         std::process::exit(2);
     }

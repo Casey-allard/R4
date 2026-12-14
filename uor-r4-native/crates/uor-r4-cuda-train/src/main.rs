@@ -703,7 +703,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "v10" | "0" => 0,
                     "d1" | "1" => 1,
                     "d2" | "2" => 2,
-                    other => panic!("--mem-mode takes v10, d1 or d2 (got {other})"),
+                    "d2_kshift" | "s1" | "3" => 3,
+                    "d2_kshift_tied" | "s2" | "4" => 4,
+                    other => panic!("--mem-mode takes v10, d1, d2, d2_kshift or d2_kshift_tied (got {other})"),
                 };
                 i += 2;
             }
