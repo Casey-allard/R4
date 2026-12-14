@@ -1,0 +1,11 @@
+=== start 22:17:40 commit b8d8ea0
+=== exit=0 end 00:05:21
+[VAL step=   0] NLL=8.4475 (Uniform=8.318) | BPT=12.187 | est_BPB=6.562 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.2955 | BPT=4.754 | est_BPB=2.560 (vs Uni=-2.150, Bi=-0.557) | Serve_Top1=36.21% (n=63836)
+[VAL   step=2000/20000] NLL=2.9643 | BPT=4.277 | est_BPB=2.303 (vs Uni=-2.407, Bi=-0.815) | Serve_Top1=39.93% (n=63836)
+[VAL   step=3000/20000] NLL=2.8070 | BPT=4.050 | est_BPB=2.181 (vs Uni=-2.529, Bi=-0.937) | Serve_Top1=42.47% (n=63836)
+[VAL   step=4000/20000] NLL=2.7128 | BPT=3.914 | est_BPB=2.107 (vs Uni=-2.602, Bi=-1.010) | Serve_Top1=43.83% (n=63836)
+[VAL   step=5000/20000] NLL=2.6406 | BPT=3.810 | est_BPB=2.051 (vs Uni=-2.658, Bi=-1.066) | Serve_Top1=45.00% (n=63836)
+[VAL   step=6000/20000] NLL=2.5909 | BPT=3.738 | est_BPB=2.013 (vs Uni=-2.697, Bi=-1.105) | Serve_Top1=46.07% (n=63836)
+[VAL   step=7000/20000] NLL=2.5437 | BPT=3.670 | est_BPB=1.976 (vs Uni=-2.734, Bi=-1.141) | Serve_Top1=46.75% (n=63836)
+STAB_DONE

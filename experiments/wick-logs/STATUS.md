@@ -108,3 +108,17 @@ Logs: `carrier-ab/`. Run on wick from a fresh clone of main.
 - **Both fix arms beat A on validation at step 1000:** B by 0.050 and C by 0.041. Top-block `max|w_conv|` at step 1000 was A 0.333, B 0.264 and C 0.236.
 - **Speed:** all three arms ran at 18k–28k tok/s.
 - **Next:** a 7,000-step run with C's flags and `--weight-code e8` (`runs/stab7k` on wick).
+
+## stab7k: carrier fix + E8, 7,000 steps (13 Dec)
+
+Logs and full tables: `stab7k/README.md`. Flags: `--carrier-exact-bwd --norm-true-scale --weight-code e8`, from the same data and seed as `pair7k/`.
+
+- **Gate (b) passes.** Val NLL falls at every eval: 3.2955 / 2.9643 / 2.8070 / 2.7128 / 2.6406 / 2.5909 / **2.5437** at steps 1000–7000. That ends 0.246 below v19's best (2.7897 at step 4000).
+- **Gate (a) fails as written.** There was no collapse: experts stayed healthy (H4_alive ≥ 119.8, route entropy ≥ 0.955) and grad norm rose smoothly from 5.4 to 13.2, against v19's 222.7. But the carrier gradient still amplifies, and the amplification keeps growing:
+  - **End-to-end per-block gain:** 1.002 at step 1000, 1.040 at step 7000.
+  - **Hump from block 11 to block 5:** 1.09× at step 1000, 5.47× at step 7000.
+  - **Backward ±4 fuse hits:** 0 per step before step 1300, 660–1,746 per step over steps 6500–7000.
+  
+  The mechanism is slower and higher in the stack than in v19, not removed.
+- Nothing was patched. The all-E8 check stays held.
+
