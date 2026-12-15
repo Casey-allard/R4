@@ -1,0 +1,9 @@
+b77bbb509a15d00a28f9080b6b80d605479f7f0b840a4ad3ade16e7bafc33c55  /mnt/nvme2tb/claude/uor-native/runs/v11-runs/d-rfc-recall.uor-lut
+[RECALLPROBE] mem_mode=7 (0 = v10 memory, 1 = D1, 2 = D2)
+[RECALLPROBE] model=/mnt/nvme2tb/claude/uor-native/runs/v11-runs/d-rfc-recall.uor-lut vocab=4096 blocks=12 mean|w_sh_out| (Q10)=1963.0 trials=128 lengths=[16, 64, 512] (User phase, Clifford store OFF)
+[RECALLPROBE] mean w_attn_v row scale (Q15/512 = 1.0) = 134.3
+[RECALL L=   16] hit%: M= 97.7 M0(no mem)=  3.1 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=428 nomem=152 | P(shown<alt)=1.00 P(shown<nomem)=0.97 | mean log2-rank gain vs alt=+8.53 vs nomem=+6.70
+[RECALL L=   64] hit%: M= 96.1 M0(no mem)=  1.6 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=375 nomem=160 | P(shown<alt)=1.00 P(shown<nomem)=0.98 | mean log2-rank gain vs alt=+8.38 vs nomem=+6.97
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.8 alt(v unseen)=  0.8 | median rank of v: shown=426 alt=472 nomem=280 | P(shown<alt)=0.57 P(shown<nomem)=0.34 | mean log2-rank gain vs alt=+0.08 vs nomem=-0.82
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0

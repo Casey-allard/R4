@@ -1,0 +1,1 @@
+recallgen src=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 total=30000102 episode_tokens=30000102 (100.0%) episodes_by_L=[30668, 30886, 30604, 30543, 30553] lengths=[16, 64, 128, 256, 512] prose_spans=0 supervised_targets=153254 seed_in=1
