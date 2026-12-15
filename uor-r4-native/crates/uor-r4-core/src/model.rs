@@ -25,6 +25,11 @@ pub const UORL_V7_VERSION: u32 = 7;
 pub const UORL_V8_VERSION: u32 = 8;
 pub const SH_MODES: usize = 4;
 pub const ASSOC_MODES_V6: usize = 8;
+/// V11-B (`mem_mode` 6): 16 content modes per head (d_k = 16). A model with `sh_modes == 16` stores tied keys:
+/// `w_attn_q` has 0 rows (on disk and in memory) and the read query is the QK-normed key.
+pub const ASSOC_MODES_V11B: usize = 16;
+/// Largest per-head mode count any path uses (sizes the per-head scratch arrays).
+pub const ASSOC_MODES_MAX: usize = 16;
 pub const CONV_TAPS: usize = 4;
 pub const ACT_PLANES: usize = 3; // 3-plane signed-magnitude INT4 {-7..+7}
 pub const HEADER_BYTES_V2: usize = 64;
@@ -198,14 +203,17 @@ impl UorlV2Header {
 /// (truncating toward zero), and a zero vector stays zero. |x_hat| <= 256 because r >= |x| for every element.
 pub fn qk_norm_head_q8(raw: &[i32]) -> [i64; ASSOC_MODES_V6] {
     let mut out = [0i64; ASSOC_MODES_V6];
+    qk_norm_head_q8_into(raw, &mut out);
+    out
+}
+
+/// The same QK-Norm for any per-head width (V11-B: 16): writes `out[..raw.len()]`; `out` must be at least as long.
+pub fn qk_norm_head_q8_into(raw: &[i32], out: &mut [i64]) {
     let r2: u64 = raw.iter().map(|&x| ((x as i64) * (x as i64)) as u64).sum();
     let r = isqrt_u64(r2) as i64;
-    if r > 0 {
-        for (o, &x) in out.iter_mut().zip(raw.iter()) {
-            *o = ((x as i64) * 256) / r;
-        }
+    for (o, &x) in out.iter_mut().zip(raw.iter()) {
+        *o = if r > 0 { ((x as i64) * 256) / r } else { 0 };
     }
-    out
 }
 
 /// V11-A (`mem_mode` 5) hmem bound at Q18: +-(16384 << 8).
@@ -554,7 +562,8 @@ pub struct UorlV2Model {
     /// Training/probe-only memory mode, NOT serialized (the .uor-lut format is unchanged): 0 = the v10
     /// gated-erase memory (default, bit-identical); 1 = D1 content QK-Norm + pure decay; 2 = D2 content
     /// QK-Norm + rank-1 integer delta rule; 3 = S1 (D2, write key k_hat[t-1]); 4 = S2 (S1, tied Q = K);
-    /// 5 = V11-A (S2 with Q18 hmem and round-half-away decay). Set by the trainer (`--mem-mode`) and by the probes.
+    /// 5 = V11-A (S2 with Q18 hmem and round-half-away decay); 6 = V11-B (V11-A at d_k = 16: `sh_modes` 16, tied keys,
+    /// `w_attn_q` 0 rows). Set by the trainer (`--mem-mode`) and by the probes.
     pub mem_mode: u8,
 }
 
@@ -564,6 +573,33 @@ fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16)
         *sc = init_scale_q15;
     }
     m
+}
+
+impl UorlV2Model {
+    /// V11-B fresh init: turns a `new_deterministic` model into the d_k = 16 shape. `sh_modes` becomes 16; per block
+    /// `w_attn_q` is dropped (0 rows: tied keys) and `w_attn_k` is re-drawn with `num_heads * 16` rows from the same
+    /// seed and scale the v6 init uses for it, so the Q/K projection parameter count equals v10 (2 x 64 rows = 128
+    /// rows). `w_sh_k`/`w_sh_q` (unused by the QKN path) are resized to the new mode count and zeroed.
+    pub fn to_v11b(&mut self, seed_base: u64) {
+        let d = self.header.d_model as usize;
+        let nh = self.header.num_heads as usize;
+        let qk_dim = nh * ASSOC_MODES_V11B;
+        self.header.sh_modes = ASSOC_MODES_V11B as u32;
+        for (b, blk) in self.blocks.iter_mut().enumerate() {
+            let qk_seed = seed_base ^ ((b as u64 + 1) << 44) ^ 0x4153_534F_4356_3600;
+            blk.w_attn_q = TernaryBitPlaneMatrix {
+                rows: 0,
+                cols: d,
+                words_per_row: (d + 63) / 64,
+                pos_bits: Vec::new(),
+                neg_bits: Vec::new(),
+                row_scale_q15: Vec::new(),
+            };
+            blk.w_attn_k = new_scaled_bitplane(qk_dim, d, qk_seed ^ 0x9E37_79B9_7F4A_7C15, 128);
+            blk.w_sh_k = vec![0i16; qk_dim * SPHERICAL_HARMONICS_L4];
+            blk.w_sh_q = vec![0i16; qk_dim * SPHERICAL_HARMONICS_L4];
+        }
+    }
 }
 
 impl UorlV2Model {
@@ -742,8 +778,10 @@ impl UorlV2Model {
             let w_sh_out = read_i16_vec(bytes, &mut pos, d)?;
             let router_bias = read_i16_vec(bytes, &mut pos, ne)?;
             let (w_attn_q, w_attn_k) = if is_v6 {
+                // V11-B (sh_modes 16) stores tied keys: w_attn_q has 0 rows.
+                let q_rows = if shm == ASSOC_MODES_V11B { 0 } else { qk_dim };
                 (
-                    read_bitplane(bytes, &mut pos, qk_dim, d)?,
+                    read_bitplane(bytes, &mut pos, q_rows, d)?,
                     read_bitplane(bytes, &mut pos, qk_dim, d)?,
                 )
             } else {
@@ -1078,9 +1116,13 @@ pub fn forward_backbone_with<E: RoutedExperts>(
     for b in 0..model.blocks.len() {
         let blk = &model.blocks[b];
         rms_norm_q8(&state.carrier, &mut state.normed);
-        if is_v6 && blk.w_attn_q.rows == qk_dim {
+        // V11-B (sh_modes 16): tied keys, w_attn_q has 0 rows and only k_proj is computed.
+        let tied_qk = shm == ASSOC_MODES_V11B && blk.w_attn_q.rows == 0 && blk.w_attn_k.rows == qk_dim;
+        if is_v6 && (blk.w_attn_q.rows == qk_dim || tied_qk) {
             encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
-            matvec_int4_q8_clamped(&blk.w_attn_q, &state.act_pos, &state.act_neg, &mut state.q_proj[..qk_dim]);
+            if !tied_qk {
+                matvec_int4_q8_clamped(&blk.w_attn_q, &state.act_pos, &state.act_neg, &mut state.q_proj[..qk_dim]);
+            }
             matvec_int4_q8_clamped(&blk.w_attn_k, &state.act_pos, &state.act_neg, &mut state.k_proj[..qk_dim]);
             if is_v8 && blk.w_attn_v.rows == d {
                 matvec_int4_q8_clamped(&blk.w_attn_v, &state.act_pos, &state.act_neg, &mut state.v_proj[..d]);
@@ -1127,8 +1169,8 @@ pub fn forward_backbone_with<E: RoutedExperts>(
             } else {
                 HEAD_DECAY_Q8[h & 7]
             };
-            let mut k_sh = [0i64; ASSOC_MODES_V6];
-            let mut q_sh = [0i64; ASSOC_MODES_V6];
+            let mut k_sh = [0i64; ASSOC_MODES_MAX];
+            let mut q_sh = [0i64; ASSOC_MODES_MAX];
             for m in 0..shm {
                 let hm_idx = h * shm + m;
                 let w_off = hm_idx * SPHERICAL_HARMONICS_L4;
@@ -1148,10 +1190,12 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 q_sh[m] = (q_raw * phase_sign).clamp(-256, 256);
             }
             // --mem-mode 1|2 (training/probe only): pure content keys/queries, per-head QK-Norm, no S^2 terms.
-            let qkn = model.mem_mode != 0 && is_v8 && blk.w_attn_v.rows == d && shm == ASSOC_MODES_V6;
+            // V11-B (mem_mode 6): the same path at 16 modes per head.
+            let qkn_modes = if model.mem_mode == 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 };
+            let qkn = model.mem_mode != 0 && is_v8 && blk.w_attn_v.rows == d && shm == qkn_modes;
             if qkn {
-                k_sh = qk_norm_head_q8(&state.k_proj[h * shm..(h + 1) * shm]);
-                q_sh = qk_norm_head_q8(&state.q_proj[h * shm..(h + 1) * shm]);
+                qk_norm_head_q8_into(&state.k_proj[h * shm..(h + 1) * shm], &mut k_sh);
+                qk_norm_head_q8_into(&state.q_proj[h * shm..(h + 1) * shm], &mut q_sh);
                 // S1 (mem_mode 3): write with k_hat[t-1], read with q_hat[t]. S2 (mem_mode 4): the same, with tied
                 // Q = K (q_read[t] = k_hat[t]). Both use the D2 delta rule. k_sh becomes the write key.
                 if model.mem_mode >= 3 {
@@ -1160,8 +1204,8 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                         q_sh = k_sh;
                     }
                     let cur = k_sh;
-                    k_sh.copy_from_slice(prev);
-                    prev.copy_from_slice(&cur);
+                    k_sh[..shm].copy_from_slice(prev);
+                    prev.copy_from_slice(&cur[..shm]);
                 }
             }
 
@@ -1176,12 +1220,12 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 // the 8 modes, then one >> 10 (unit gain), stored in mix_acc for the shared w_sh_out step below.
                 // V11-A (mem_mode 5): hmem Q18, round-half-away decay, read-back and read >> 18, write >> 6,
                 // clamp +-HMEM_Q18_MAX. Modes 1-4: Q10, floor decay, >> 10, write >> 14, clamp +-16384.
-                let q18 = model.mem_mode == 5;
+                let q18 = model.mem_mode >= 5;  // V11-A and V11-B
                 let hm_shift = if q18 { 18 } else { 10 };
                 let v_slice = &state.v_proj[c_start..c_start + d_head];
                 for c in 0..d_head {
                     let v0 = (v_slice[c] as i64).clamp(-2048, 2048);
-                    let mut dm = [0i64; ASSOC_MODES_V6];
+                    let mut dm = [0i64; ASSOC_MODES_MAX];
                     for m in 0..shm {
                         let x = hmem[(h * shm + m) * d_head + c] as i64;
                         dm[m] = if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
@@ -3701,6 +3745,45 @@ mod tests {
         assert_eq!(ids[0], 260);
         assert_eq!(ids[1], 261);
         assert_eq!(dec.decode(&ids), "Hello world!\n");
+    }
+
+    #[test]
+    fn v11b_shape_round_trips_and_runs_tied_d_k_16() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 2;
+        cfg.vocab_size = 256;
+        let mut model = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
+        model.to_v11b(0x554F_524C_2026_0008);
+        let qk_dim = cfg.num_heads * ASSOC_MODES_V11B;
+        assert_eq!(model.header.sh_modes, ASSOC_MODES_V11B as u32);
+        for blk in &model.blocks {
+            assert_eq!(blk.w_attn_q.rows, 0);
+            assert_eq!(blk.w_attn_k.rows, qk_dim);
+        }
+        // Q/K projection rows equal the v8 shape (2 x heads x 8).
+        assert_eq!(qk_dim, 2 * cfg.num_heads * ASSOC_MODES_V6);
+        let bytes = model.to_bytes();
+        let mut loaded = UorlV2Model::from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.header.sh_modes, ASSOC_MODES_V11B as u32);
+        assert_eq!(loaded.blocks[1].w_attn_q.rows, 0);
+        assert_eq!(loaded.blocks[1].w_attn_k.pos_bits, model.blocks[1].w_attn_k.pos_bits);
+        assert_eq!(loaded.to_bytes(), bytes);
+        model.mem_mode = 6;
+        loaded.mem_mode = 6;
+        let (mut st_a, mut st_b) = (UorlV2State::new(&model.header), UorlV2State::new(&loaded.header));
+        let mut touched = false;
+        for tok in [17u32, 3, 99, 17, 42, 5, 17, 200] {
+            let (pa, la, _) = forward_step_exact(&model, &mut st_a, tok, SpeakerPhase::User, false);
+            let (pb, lb, _) = forward_step_exact(&loaded, &mut st_b, tok, SpeakerPhase::User, false);
+            assert_eq!((pa, la), (pb, lb));
+            assert!(st_a.q_proj.iter().all(|&x| x == 0), "tied keys: q_proj stays 0");
+            touched |= st_a.harmonic_mem.iter().flatten().any(|&x| x != 0);
+            for hm in &st_a.harmonic_mem {
+                assert!(hm.iter().all(|&x| (x as i64).abs() <= HMEM_Q18_MAX));
+            }
+        }
+        assert!(touched, "the 16-mode Q18 memory is written");
+        assert_eq!(st_a.harmonic_mem, st_b.harmonic_mem);
     }
 
     #[test]

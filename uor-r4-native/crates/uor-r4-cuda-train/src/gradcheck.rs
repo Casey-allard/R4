@@ -18,7 +18,7 @@
 //! finite differences cannot check a straight-through estimator). The d_q/d_k outputs carry the v19
 //! 1/sqrt(d_head) factor in every arm, so their expected slope is 1/sqrt(d_head), not 1.
 
-use crate::cuda_driver::{CUdeviceptr, CUfunction, CudaDriver, DeviceBuf};
+use crate::cuda_driver::{CUdeviceptr, CUfunction, CUmodule, CudaDriver, DeviceBuf};
 use crate::gate1::GATE1_PTX;
 use std::ffi::c_void;
 use uor_r4_core::TierConfig;
@@ -139,6 +139,8 @@ struct Harness<'a> {
     null_ptr: CUdeviceptr,
     /// 0 = v10 mixer kernels; 1|2 = QKN D1|D2 kernels (hopf_qkn_seq_fwd/bwd).
     mem_mode: i32,
+    /// Content modes per head: 8, or 16 for the V11-B harness (the *_dk16 QKN kernels).
+    shm: usize,
 }
 
 fn rms_f32(v: &[f32]) -> f64 {
@@ -188,7 +190,7 @@ impl<'a> Harness<'a> {
                     s.normed.as_param(), self.carriers.as_param(), s.q_in.as_param(), s.k_in.as_param(),
                     s.v_in.as_param(), s.w_conv.as_param(), self.w_rotor.as_param(), self.w_sh_kq.as_param(),
                     self.w_sh_kq.as_param(), s.w_sh_out.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
-                    (if self.mem_mode == 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
+                    (if self.mem_mode >= 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
                 ];
                 if self.mem_mode == 0 {
                     self.drv.launch(self.k.hopf_fwd, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut p)?;
@@ -201,9 +203,9 @@ impl<'a> Harness<'a> {
                 }
                 if with_stats {
                     let mut slot = bi as i32;
-                    let mut read_mode: i32 = match self.mem_mode { 0 => 0, 5 => 2, _ => 1 };
+                    let mut read_mode: i32 = match self.mem_mode { 0 => 0, 5 => 2, 6 => 3, _ => 1 };
                     let mut p = [
-                        s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), (if self.mem_mode == 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }),
+                        s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), (if self.mem_mode >= 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }),
                         s.w_conv.as_param(), s.w_sh_out.as_param(), self.stats.as_param(), arg(&mut slot),
                         arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i), arg(&mut read_mode),
                     ];
@@ -284,7 +286,7 @@ impl<'a> Harness<'a> {
                     let mut slot = bi as i32;
                     let mut p = [
                         s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
-                        (if self.mem_mode == 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
+                        (if self.mem_mode >= 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
                         dq.as_param(), dk.as_param(), dv.as_param(), gwc.as_param(), gwo.as_param(),
                         gshq.as_param(), gshk.as_param(), fuse.as_param(), arg(&mut slot),
                         arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
@@ -301,7 +303,7 @@ impl<'a> Harness<'a> {
                 } else {
                     let mut p = [
                         s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
-                        (if self.mem_mode == 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
+                        (if self.mem_mode >= 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
                         dq.as_param(), dk.as_param(), dv.as_param(), gwc.as_param(), gwo.as_param(),
                         gshq.as_param(), gshk.as_param(), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i),
                         arg(&mut nh_i),
@@ -340,7 +342,8 @@ impl<'a> Harness<'a> {
         let s = &self.saved[bi];
         let xn = self.drv.dtoh_copy(&s.normed)?;
         let kq = self.drv.dtoh_copy(&s.kq_sh)?;
-        let hm: Vec<i64> = if self.mem_mode == 5 {
+        let sm = self.shm;
+        let hm: Vec<i64> = if self.mem_mode >= 5 {
             self.drv.dtoh_copy(&s.hmem_q18)?.iter().map(|&x| x as i64).collect()
         } else {
             self.drv.dtoh_copy(&s.hmem)?.iter().map(|&x| x as i64).collect()
@@ -358,13 +361,13 @@ impl<'a> Harness<'a> {
                         c[0] += 1;
                     }
                     let mut acc = 0i64;
-                    for m in 0..SH_MODES {
-                        let q = kq[(tok * nh + head) * 2 * SH_MODES + SH_MODES + m] as i64;
-                        let p = q * hm[(tok * d + dim) * SH_MODES + m];
+                    for m in 0..sm {
+                        let q = kq[(tok * nh + head) * 2 * sm + sm + m] as i64;
+                        let p = q * hm[(tok * d + dim) * sm + m];
                         acc += if self.mem_mode != 0 { p } else { p >> 12 };
                     }
                     if self.mem_mode != 0 {
-                        acc >>= if self.mem_mode == 5 { 18 } else { 10 };
+                        acc >>= if self.mem_mode >= 5 { 18 } else { 10 };
                     }
                     let mix = (acc * bp.w_sh_out[dim] as i64) >> 10;
                     if !(-512..=512).contains(&mix) {
@@ -382,11 +385,11 @@ impl<'a> Harness<'a> {
             for tt in 0..t {
                 let tok = bb * t + tt;
                 for h in 0..nh {
-                    for m in 0..SH_MODES {
-                        if (kq[(tok * nh + h) * 2 * SH_MODES + m] as i32).abs() >= 256 {
+                    for m in 0..sm {
+                        if (kq[(tok * nh + h) * 2 * sm + m] as i32).abs() >= 256 {
                             c[3] += 1;
                         }
-                        if (kq[(tok * nh + h) * 2 * SH_MODES + SH_MODES + m] as i32).abs() >= 256 {
+                        if (kq[(tok * nh + h) * 2 * sm + sm + m] as i32).abs() >= 256 {
                             c[4] += 1;
                         }
                     }
@@ -466,22 +469,21 @@ fn analytic_dot(a: &Analytic, target: Target, u: &[i64], delta: i64) -> f64 {
     g.iter().zip(u.iter()).map(|(&gi, &ui)| (gi as f64) * (ui * delta) as f64 * unit).sum()
 }
 
-pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
-    let (b, t) = (8usize, 64usize);
-    let d = cfg.d_model;
-    let nh = cfg.num_heads;
-    let qk = nh * SH_MODES;
+/// One harness: kernels and buffers for `shm` content modes per head (8: the v10 and QKN D1..V11-A kernels;
+/// 16: the V11-B `*_dk16` QKN kernels).
+#[allow(clippy::too_many_arguments)]
+fn new_harness<'a>(
+    drv: &'a CudaDriver,
+    module: CUmodule,
+    shm: usize,
+    b: usize,
+    t: usize,
+    d: usize,
+    nh: usize,
+) -> Result<Harness<'a>, String> {
     let n_tok = b * t;
-    let n_dirs = 24usize;
-    if d % 64 != 0 || d > 512 || (d / nh) % 32 != 0 {
-        return Err(format!("grad check needs d_model % 64 == 0, <= 512, d_head % 32 == 0 (got d={d}, heads={nh})").into());
-    }
-    println!(
-        "[GRADCHECK] tier={} d_model={} heads={} d_head={} | chain: 2 x (norm -> mixer -> norm -> + residual) | B={} T={} | {} directions",
-        cfg.name, d, nh, d / nh, b, t, n_dirs
-    );
-    let drv = CudaDriver::new(0)?;
-    let module = drv.load_ptx(GATE1_PTX)?;
+    let qk = nh * shm;
+    let dk16 = shm == 16;
     let k = Kern {
         pack: drv.get_function(module, "pack_rms_int4_kernel")?,
         hopf_fwd: drv.get_function(module, "hopf_sh_seq_fwd_kernel")?,
@@ -491,18 +493,18 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
         hopf_bwd: drv.get_function(module, "hopf_sh_seq_bwd_kernel")?,
         hopf_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
-        qkn_fwd: drv.get_function(module, "hopf_qkn_seq_fwd_kernel")?,
-        qkn_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_kernel")?,
+        qkn_fwd: drv.get_function(module, if dk16 { "hopf_qkn_seq_fwd_dk16_kernel" } else { "hopf_qkn_seq_fwd_kernel" })?,
+        qkn_bwd: drv.get_function(module, if dk16 { "hopf_qkn_seq_bwd_dk16_kernel" } else { "hopf_qkn_seq_bwd_kernel" })?,
     };
     let mut saved = Vec::new();
     for _ in 0..2 {
         saved.push(Saved {
             normed: drv.alloc_zeros::<i32>(n_tok * d)?,
             exp_normed: drv.alloc_zeros::<i32>(n_tok * d)?,
-            kq_sh: drv.alloc_zeros::<i16>(n_tok * nh * 2 * SH_MODES)?,
+            kq_sh: drv.alloc_zeros::<i16>(n_tok * nh * 2 * shm)?,
             sh_basis: drv.alloc_zeros::<i16>(n_tok * SH_L4)?,
-            hmem: drv.alloc_zeros::<i16>(n_tok * d * SH_MODES)?,
-            hmem_q18: drv.alloc_zeros::<i32>(n_tok * d * SH_MODES)?,
+            hmem: drv.alloc_zeros::<i16>(n_tok * d * shm)?,
+            hmem_q18: drv.alloc_zeros::<i32>(n_tok * d * shm)?,
             kq_r: drv.alloc_zeros::<f32>(n_tok * nh * 2)?,
             rms_pre: drv.alloc_zeros::<f32>(n_tok)?,
             rms_mid: drv.alloc_zeros::<f32>(n_tok)?,
@@ -513,8 +515,8 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
             q_in: drv.alloc_zeros::<i32>(n_tok * qk)?,
         });
     }
-    let mut h = Harness {
-        drv: &drv,
+    Ok(Harness {
+        drv,
         k,
         b,
         t,
@@ -531,7 +533,27 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
         stats: drv.alloc_zeros::<u64>(2 * N_STATS)?,
         null_ptr: 0,
         mem_mode: 0,
-    };
+        shm,
+    })
+}
+
+pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    let (b, t) = (8usize, 64usize);
+    let d = cfg.d_model;
+    let nh = cfg.num_heads;
+    let qk = nh * SH_MODES;
+    let n_tok = b * t;
+    let n_dirs = 24usize;
+    if d % 64 != 0 || d > 512 || (d / nh) % 32 != 0 {
+        return Err(format!("grad check needs d_model % 64 == 0, <= 512, d_head % 32 == 0 (got d={d}, heads={nh})").into());
+    }
+    println!(
+        "[GRADCHECK] tier={} d_model={} heads={} d_head={} | chain: 2 x (norm -> mixer -> norm -> + residual) | B={} T={} | {} directions",
+        cfg.name, d, nh, d / nh, b, t, n_dirs
+    );
+    let drv = CudaDriver::new(0)?;
+    let module = drv.load_ptx(GATE1_PTX)?;
+    let mut h = new_harness(&drv, module, SH_MODES, b, t, d, nh)?;
 
     let arms: [(&str, bool, bool); 4] =
         [("v19", false, false), ("v19+norm", false, true), ("exact", true, false), ("exact+norm", true, true)];
@@ -626,13 +648,16 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
         }
     }
     // Studio 14 Dec QKN memory A/B: D1 and D2 kernels, exact + true-norm backward (the Arm A flags).
-    qkn_section(&mut h, n_tok, d, nh, qk, n_dirs, expected_qk, &mut failures, &mut stats_ok)?;
+    qkn_section(&mut h, n_tok, d, nh, qk, n_dirs, expected_qk, &mut failures, &mut stats_ok, &[1, 2, 3, 4, 5])?;
     h.mem_mode = 0;
+    // V11-B: the same checks at d_k = 16 on a 16-mode harness (the *_dk16 kernels).
+    let mut h16 = new_harness(&drv, module, 16, b, t, d, nh)?;
+    qkn_section(&mut h16, n_tok, d, nh, nh * 16, n_dirs, expected_qk, &mut failures, &mut stats_ok, &[6])?;
 
     println!();
     println!("[GRADCHECK] clamp-stats kernel vs host recount: {}", if stats_ok { "match" } else { "MISMATCH" });
     if failures.is_empty() {
-        println!("[GRADCHECK] RESULT: exact+norm (v10) and QKN D1/D2/S1/S2/V11A match finite differences on every check (within 20%, corr >= 0.9; V11A also cos >= 0.995 and 0 sign flips; QKN zero heads stay zero, no non-finite gradients).");
+        println!("[GRADCHECK] RESULT: exact+norm (v10) and QKN D1/D2/S1/S2/V11A/V11B match finite differences on every check (within 20%, corr >= 0.9; V11A also cos >= 0.995 and 0 sign flips; QKN zero heads stay zero, no non-finite gradients).");
     } else {
         println!("[GRADCHECK] RESULT: outside tolerance on {} check(s):", failures.len());
         for f in &failures {
@@ -657,14 +682,19 @@ fn qkn_section(
     expected_qk: f64,
     failures: &mut Vec<String>,
     stats_ok: &mut bool,
+    modes: &[i32],
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let sm = h.shm;
     // 3 = S1 (D2 + write key k_hat[t-1]), 4 = S2 (S1 + tied Q = K): the FD slope on k covers the t -> t-1
     // gradient shift and, for S2, the sum d_q_read(t) + d_k_write(t+1) on k_hat[t].
     // 5 = V11-A (S2 with Q18 hmem and round-half-away decay), also held to Studio's 15 Dec gate: cosine
     // similarity >= 0.995 between the analytic and finite-difference directional derivatives, and no direction
     // where their signs differ. The same two numbers are printed for modes 1-4 as a reference, not enforced.
-    for mode in [1i32, 2, 3, 4, 5] {
-        let mname = ["", "D1", "D2", "S1", "S2", "V11A"][mode as usize];
+    // 6 = V11-B (V11-A at d_k = 16; run on the 16-mode harness). Studio 15 Dec rule for V11-A/V11-B: every check
+    // inside the slope/corr bar, and per mode no worse than S2 (cos < 0.995 count and lowest cos, summarized below).
+    for &mode in modes {
+        let mname = ["", "D1", "D2", "S1", "S2", "V11A", "V11B"][mode as usize];
+        let (mut cos_miss, mut cos_n, mut cos_min) = (0usize, 0usize, f64::INFINITY);
         for (scen, saturated, small_r, seed, kq_delta) in [
             ("unsaturated", false, false, 0x0B5Eu64, 8i64),
             ("saturated", true, false, 0x5A7u64, 16i64),
@@ -682,9 +712,9 @@ fn qkn_section(
                     for tok in (0..n_tok).step_by(5) {
                         for hh in 0..nh {
                             zero_group[tok * nh + hh] = true;
-                            for m in 0..SH_MODES {
-                                bp.k_in[tok * qk + hh * SH_MODES + m] = 0;
-                                bp.q_in[tok * qk + hh * SH_MODES + m] = 0;
+                            for m in 0..sm {
+                                bp.k_in[tok * qk + hh * sm + m] = 0;
+                                bp.q_in[tok * qk + hh * sm + m] = 0;
                             }
                         }
                     }
@@ -706,10 +736,10 @@ fn qkn_section(
                 let (mut nsum, mut ncnt, mut zero_bad) = (0.0f64, 0usize, 0usize);
                 for tok in 0..n_tok {
                     for hh in 0..nh {
-                        let base = (tok * nh + hh) * 2 * SH_MODES;
-                        let kn: f64 = (0..SH_MODES).map(|m| (kq[base + m] as f64).powi(2)).sum::<f64>().sqrt();
+                        let base = (tok * nh + hh) * 2 * sm;
+                        let kn: f64 = (0..sm).map(|m| (kq[base + m] as f64).powi(2)).sum::<f64>().sqrt();
                         if zero_group[tok * nh + hh] {
-                            zero_bad += (0..2 * SH_MODES).filter(|&j| kq[base + j] != 0).count();
+                            zero_bad += (0..2 * sm).filter(|&j| kq[base + j] != 0).count();
                         } else {
                             nsum += kn;
                             ncnt += 1;
@@ -754,7 +784,7 @@ fn qkn_section(
                     let mut u: Vec<i64> = (0..*len).map(|_| drng.sign()).collect();
                     if matches!(target, Target::K(_) | Target::Q(_)) {
                         for (i, ui) in u.iter_mut().enumerate() {
-                            if zero_group[(i / qk) * nh + (i % qk) / SH_MODES] {
+                            if zero_group[(i / qk) * nh + (i % qk) / sm] {
                                 *ui = 0;
                             }
                         }
@@ -784,6 +814,9 @@ fn qkn_section(
                 let cos = an.iter().zip(fd.iter()).map(|(x, y)| x * y).sum::<f64>() / (aa.sqrt() * ff.sqrt()).max(1e-300);
                 let flips = an.iter().zip(fd.iter()).filter(|(x, y)| *x * *y < 0.0).count();
                 let v11_ok = cos >= 0.995 && flips == 0;
+                cos_n += 1;
+                cos_miss += (!v11_ok) as usize;
+                cos_min = cos_min.min(cos);
                 if mode == 5 && !v11_ok {
                     failures.push(format!("QKN {mname} {scen} {label}: V11-A gate cos {cos:.4} (want >= 0.995), sign flips {flips} (want 0)"));
                 }
@@ -814,6 +847,7 @@ fn qkn_section(
                 .collect();
             println!("  carrier-gradient rms: {} | +-4 fuse hits {:?} | non-finite {}", parts.join("  "), analytic.fuses, nonfinite);
         }
+        println!("[GRADCHECK] QKN {mname} cos/flip summary: {cos_miss}/{cos_n} checks with cos < 0.995 or a sign flip, lowest cos {cos_min:.4}");
     }
     Ok(())
 }

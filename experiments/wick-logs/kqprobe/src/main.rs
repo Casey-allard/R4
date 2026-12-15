@@ -26,7 +26,7 @@
 
 use std::fs;
 use uor_r4_core::model::{
-    decay_q18, dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8, HEAD_DECAY_Q8_V6, HMEM_Q18_MAX,
+    decay_q18, dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8_into, ASSOC_MODES_MAX, HEAD_DECAY_Q8_V6, HMEM_Q18_MAX,
 };
 use uor_r4_core::v10::UorlV10Model;
 use uor_r4_core::{
@@ -126,8 +126,10 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             if qkn {
                 // --mem-mode d1|d2: pure content keys/queries, per-head QK-Norm (no S^2 term).
                 for h in 0..nh {
-                    let kh = qk_norm_head_q8(&kp[h * shm..(h + 1) * shm]);
-                    let qh = qk_norm_head_q8(&qp[h * shm..(h + 1) * shm]);
+                    // V11-B (mode 6): 16 modes per head; W_q has 0 rows (qp = 0) and the read uses q = k_hat.
+                    let (mut kh, mut qh) = ([0i64; ASSOC_MODES_MAX], [0i64; ASSOC_MODES_MAX]);
+                    qk_norm_head_q8_into(&kp[h * shm..(h + 1) * shm], &mut kh);
+                    qk_norm_head_q8_into(&qp[h * shm..(h + 1) * shm], &mut qh);
                     for mm in 0..shm {
                         let i = h * shm + mm;
                         ksh[i] = 0;
@@ -153,7 +155,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                 let decay = HEAD_DECAY_Q8_V6[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }] as i32;
                 if qkn {
                     // Mode 5 (V11-A): Q18 hmem, round-half-away decay, >> 18 read-back, >> 6 write.
-                    let q18 = b.mem_mode == 5;
+                    let q18 = b.mem_mode >= 5;
                     let sh = if q18 { 18 } else { 10 };
                     for c in 0..dh {
                         let v0 = (vp[h * dh + c] as i64).clamp(-2048, 2048);
@@ -292,7 +294,8 @@ fn main() {
             Some("d2_kshift") | Some("s1") | Some("3") => 3,
             Some("d2_kshift_tied") | Some("s2") | Some("4") => 4,
             Some("v11a") | Some("d2_kshift_tied_q18") | Some("5") => 5,
-            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied or v11a (got {other:?})"),
+            Some("v11b") | Some("d2_kshift_tied_q18_dk16") | Some("6") => 6,
+            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a or v11b (got {other:?})"),
         };
         a.drain(p..p + 2);
     }
@@ -665,7 +668,7 @@ fn survival(res: &[Trial], len: usize, nb: usize, nh: usize, shm: usize, dh: usi
                 }
                 let (mut sx, mut sy, mut nz, mut gone) = (0f64, 0f64, 0usize, 0usize);
                 // Mode 5 (V11-A): Q18 values and the round-half-away decay; "gone" = |y| <= 1 Q10 step (256).
-                let (q18, unit) = (mem_mode == 5, if mem_mode == 5 { 256i64 } else { 1 });
+                let (q18, unit) = (mem_mode >= 5, if mem_mode >= 5 { 256i64 } else { 1 });
                 for &x in &tr[1].hm[bi][hs.clone()] {
                     let mut y = x as i64;
                     for _ in 0..n {
