@@ -26,7 +26,7 @@
 
 use std::fs;
 use uor_r4_core::model::{
-    beta_gate_q8, decay_q18, decay_q18_q10, dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8_into, ASSOC_MODES_MAX, HEAD_DECAY_Q10_V11D,
+    beta_gate_q8, beta_gate_q8_v11e, decay_q18, decay_q18_q10, dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8_into, ASSOC_MODES_MAX, HEAD_DECAY_Q10_V11D,
     HEAD_DECAY_Q8_V6, HMEM_Q18_MAX,
 };
 use uor_r4_core::v10::UorlV10Model;
@@ -143,7 +143,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             }
             let qkn = b.mem_mode != 0;
             // V11-C and V11-D (modes 7, 8): W_q has num_heads rows, the write-gate input z per head (qp[..nh]).
-            let beta: Vec<i64> = (0..nh).map(|h| if b.mem_mode >= 7 { beta_gate_q8(qp[h]) } else { 128 }).collect();
+            let beta: Vec<i64> = (0..nh).map(|h| match b.mem_mode { 9.. => beta_gate_q8_v11e(qp[h]), 7..=8 => beta_gate_q8(qp[h]), _ => 128 }).collect();
             if qkn {
                 // --mem-mode d1|d2: pure content keys/queries, per-head QK-Norm (no S^2 term).
                 for h in 0..nh {
@@ -320,13 +320,14 @@ fn main() {
             Some("v11b") | Some("d2_kshift_tied_q18_dk16") | Some("6") => 6,
             Some("v11c") | Some("d2_kshift_tied_q18_dk16_gate") | Some("7") => 7,
             Some("v11d") | Some("d2_kshift_tied_q18_dk16_gate_q10") | Some("8") => 8,
-            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c or v11d (got {other:?})"),
+            Some("v11e") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3") | Some("9") => 9,
+            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d or v11e (got {other:?})"),
         };
         a.drain(p..p + 2);
     }
     if a.len() < 3 {
         eprintln!(
-            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d]"
+            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e]"
         );
         std::process::exit(2);
     }

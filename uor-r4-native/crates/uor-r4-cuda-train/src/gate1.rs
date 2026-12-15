@@ -84,7 +84,8 @@ pub struct Gate1Config {
     /// 1 = D1 content QK-Norm + pure decay; 2 = D2 content QK-Norm + rank-1 integer delta rule; 3 = S1; 4 = S2;
     /// 5 = V11-A (S2 with Q18 hmem, round-half-away decay, i32 saved hmem); 6 = V11-B (V11-A at 16 modes per head,
     /// tied keys, no W_q); 7 = V11-C (V11-B with the learned per-head write gate in w_attn_q);
-    /// 8 = V11-D (V11-C with the Q10 /1024 per-head decays HEAD_DECAY_Q10_V11D). Needs
+    /// 8 = V11-D (V11-C with the Q10 /1024 per-head decays HEAD_DECAY_Q10_V11D);
+    /// 9 = V11-E (V11-D with the cubic write gate beta_gate_q8_v11e). Needs
     /// --carrier-exact-bwd, no --resume.
     pub mem_mode: u8,
 }
@@ -1576,8 +1577,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
         p2_mix_diag: drv.get_function(module, "p2_mix_diag_kernel")?,
-        hopf_qkn_fwd: drv.get_function(module, match gcfg.mem_mode { 8 => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_fwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_fwd_dk16_kernel", _ => "hopf_qkn_seq_fwd_kernel" })?,
-        hopf_qkn_bwd: drv.get_function(module, match gcfg.mem_mode { 8 => "hopf_qkn_seq_bwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_bwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_bwd_dk16_kernel", _ => "hopf_qkn_seq_bwd_kernel" })?,
+        hopf_qkn_fwd: drv.get_function(module, match gcfg.mem_mode { 9 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_fwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_fwd_dk16_kernel", _ => "hopf_qkn_seq_fwd_kernel" })?,
+        hopf_qkn_bwd: drv.get_function(module, match gcfg.mem_mode { 9 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_bwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_bwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_bwd_dk16_kernel", _ => "hopf_qkn_seq_bwd_kernel" })?,
         shm: if gcfg.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 },
         mem_mode: gcfg.mem_mode as i32,
         p2_expert_diag: drv.get_function(module, "p2_expert_diag_kernel")?,
@@ -1589,8 +1590,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
     let shm = kernels.shm;
     let qk_dim = nh * shm;
-    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 8) {
-        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d needs --carrier-exact-bwd and a fresh init (no --resume)".into());
+    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 9) {
+        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e needs --carrier-exact-bwd and a fresh init (no --resume)".into());
     }
     if gcfg.w_sh_out_init_q10 != 0 && gcfg.resume_path.is_some() {
         return Err("--w-sh-out-init-q10 sets a fresh init and cannot be combined with --resume".into());
@@ -1633,7 +1634,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         init_model.to_v11b(0x554F_524C_2026_0008);
     }
     if gcfg.mem_mode >= 7 {
-        // V11-C and V11-D: the V11-B init plus the write-gate rows (num_heads) in w_attn_q.
+        // V11-C, V11-D and V11-E: the V11-B init plus the write-gate rows (num_heads) in w_attn_q.
         init_model.to_v11c(0x554F_524C_2026_0008);
     }
     if gcfg.w_sh_out_init_q10 > 0 {
@@ -2235,7 +2236,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let mut read_mode_i: i32 = match kernels.mem_mode {
                     0 => 0,
                     5 => 2,
-                    6..=8 => 3,
+                    6..=9 => 3,
                     _ => 1,
                 };
                 let mut cs_params = [

@@ -1,12 +1,12 @@
-//! Forward determinism check (`--fwd-check`) for the QKN memory kernels, mem_mode 1..=8 (Studio ruling, 15 Dec).
+//! Forward determinism check (`--fwd-check`) for the QKN memory kernels, mem_mode 1..=9 (Studio ruling, 15 Dec).
 //!
 //! The forward pass is integer-only, so on fixed inputs every run must give the same bits. Each mode runs once as
 //! the reference and then REPEATS more times. In every second repeat the input rows that the mode never uses are
-//! perturbed (q_in for the tied modes 4..=6, the q_in rows past the per-head gate input for modes 7 and 8); modes
+//! perturbed (q_in for the tied modes 4..=6, the q_in rows past the per-head gate input for modes 7 to 9); modes
 //! 1..=3 use all of q_in and are repeated unchanged. A repeat passes only if the output carrier, the saved hmem and
 //! the saved keys are bit-identical to the reference, which also makes the loss difference exactly 0.0.
 //!
-//! It runs at the gradcheck shape and at both training shapes: the kernels are only under real contention with many
+//! It runs at the gradcheck shape and at every training shape: the kernels are only under real contention with many
 //! blocks, and the 1 x 32 parity smoke does not see an ordering bug. This is a determinism check, not a correctness
 //! check (the GPU == CPU parity smoke covers that).
 
@@ -17,7 +17,7 @@ use uor_r4_core::TierConfig;
 
 /// The bar is 10/10. The missing barrier showed in only 4 of 240 repeats, so 10 per case would usually miss it.
 const REPEATS: usize = 50;
-const SHAPES: [(usize, usize); 3] = [(8, 64), (24, 512), (12, 1024)];
+const SHAPES: [(usize, usize); 4] = [(8, 64), (24, 512), (12, 1024), (6, 2048)];
 
 fn arg<T>(v: &mut T) -> *mut c_void {
     (v as *mut T) as *mut c_void
@@ -73,7 +73,7 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
         let mut v_in = drv.htod_copy(&v_h)?;
         let mut w_conv = drv.htod_copy(&w_conv_h)?;
         let mut w_out = drv.htod_copy(&w_out_h)?;
-        for mode in 1i32..=8 {
+        for mode in 1i32..=9 {
             let dk = if mode >= 6 { 16usize } else { 8 };
             let qk = nh * dk;
             let func = drv.get_function(
@@ -82,7 +82,8 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
                     1..=5 => "hopf_qkn_seq_fwd_kernel",
                     6 => "hopf_qkn_seq_fwd_dk16_kernel",
                     7 => "hopf_qkn_seq_fwd_dk16_gate_kernel",
-                    _ => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel",
+                    8 => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel",
+                    _ => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel",
                 },
             )?;
             let k_h = rng.normals_i32(n_tok * qk, 60.0);
@@ -100,7 +101,7 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
             let mut carriers = drv.alloc_zeros::<i32>(n_tok * d)?;
             let mut kq_sh = drv.alloc_zeros::<i16>(n_tok * nh * 2 * dk)?;
             let mut kq_r = drv.alloc_zeros::<f32>(n_tok * nh * 2)?;
-            // Modes 1..=4 store int16 and modes 5..=8 int32; either way the buffer is compared as raw 32-bit words.
+            // Modes 1..=4 store int16 and modes 5..=9 int32; either way the buffer is compared as raw 32-bit words.
             let mut hmem = drv.alloc_zeros::<i32>(if mode >= 5 { n_tok * d * dk } else { n_tok * d * dk / 2 })?;
             let mut null: CUdeviceptr = 0;
             let (mut b_i, mut t_i, mut d_i, mut nh_i, mut mm) = (b as i32, t as i32, d as i32, nh as i32, mode);
@@ -146,7 +147,7 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
             );
         }
     }
-    println!("[FWDCHECK] RESULT: {failed} of {} mode/shape cases not deterministic", 8 * SHAPES.len());
+    println!("[FWDCHECK] RESULT: {failed} of {} mode/shape cases not deterministic", 9 * SHAPES.len());
     if failed > 0 {
         return Err("forward pass is not deterministic".into());
     }

@@ -249,6 +249,22 @@ pub fn beta_gate_q8(z: i32) -> i64 {
     (128 + delta).clamp(0, 256)
 }
 
+/// V11-E (`mem_mode` 9) write gate: the cubic rational tail 0.5 * 128^3 / (128 + |z|)^3 for z < 0 and its mirror for
+/// z > 0, in Q8, rounding half away from zero. `beta_gate_q8_v11e(0) == 128` and `beta(-z) == 256 - beta(z)`.
+/// |z| is capped at 65535 so d^3 fits i64 for every i32 input (the gate is already 0 or 256 from |z| = 685).
+/// Bit-identical to the CUDA `beta_gate_q8_v11e_dev`.
+#[inline]
+pub fn beta_gate_q8_v11e(z: i32) -> i64 {
+    let d = 128 + (z as i64).abs().min(65_535);
+    let d3 = d * d * d;
+    let t = (268_435_456 + d3 / 2) / d3; // 268_435_456 = 128^4
+    match z {
+        0 => 128,
+        z if z < 0 => t,
+        _ => 256 - t,
+    }
+}
+
 pub fn rms_norm_q8(x: &[i32], out: &mut [i32]) {
     let n = x.len();
     let denom = n.max(1) as i64;
@@ -586,7 +602,8 @@ pub struct UorlV2Model {
     /// QK-Norm + rank-1 integer delta rule; 3 = S1 (D2, write key k_hat[t-1]); 4 = S2 (S1, tied Q = K);
     /// 5 = V11-A (S2 with Q18 hmem and round-half-away decay); 6 = V11-B (V11-A at d_k = 16: `sh_modes` 16, tied keys,
     /// `w_attn_q` 0 rows). 7 = V11-C (V11-B + per-head write gate in `w_attn_q`); 8 = V11-D (V11-C with the Q10 decays
-    /// `HEAD_DECAY_Q10_V11D`; same tensors). Set by the trainer (`--mem-mode`) and by the probes.
+    /// `HEAD_DECAY_Q10_V11D`; same tensors); 9 = V11-E (V11-D with the cubic write gate `beta_gate_q8_v11e`; same
+    /// tensors). Set by the trainer (`--mem-mode`) and by the probes.
     pub mem_mode: u8,
 }
 
@@ -1253,7 +1270,7 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 q_sh[m] = (q_raw * phase_sign).clamp(-256, 256);
             }
             // --mem-mode 1|2 (training/probe only): pure content keys/queries, per-head QK-Norm, no S^2 terms.
-            // V11-B|C|D (mem_mode 6|7|8): the same path at 16 modes per head.
+            // V11-B|C|D|E (mem_mode 6|7|8|9): the same path at 16 modes per head.
             let qkn_modes = if model.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 };
             let qkn = model.mem_mode != 0 && is_v8 && blk.w_attn_v.rows == d && shm == qkn_modes;
             if qkn {
@@ -1283,12 +1300,15 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 // the 8 modes, then one >> 10 (unit gain), stored in mix_acc for the shared w_sh_out step below.
                 // V11-A (mem_mode 5): hmem Q18, round-half-away decay, read-back and read >> 18, write >> 6,
                 // clamp +-HMEM_Q18_MAX. Modes 1-4: Q10, floor decay, >> 10, write >> 14, clamp +-16384.
-                let q18 = model.mem_mode >= 5;  // V11-A to V11-D
-                // V11-D (mem_mode 8): the per-head decay is Q10 (/1024) instead of Q8.
+                let q18 = model.mem_mode >= 5;  // V11-A to V11-E
+                // V11-D|E (mem_mode 8|9): the per-head decay is Q10 (/1024) instead of Q8.
                 let decay_q10 = HEAD_DECAY_Q10_V11D[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }];
                 let q10_decay = model.mem_mode >= 8;
-                // V11-C|D (mem_mode 7|8): learned per-head write strength; every other mode writes with 128/256.
-                let beta_q8 = if model.mem_mode >= 7 && blk.w_attn_q.rows == nh {
+                // V11-C|D|E (mem_mode 7|8|9): learned per-head write strength; every other mode writes with 128/256.
+                let gated = model.mem_mode >= 7 && blk.w_attn_q.rows == nh;
+                let beta_q8 = if gated && model.mem_mode >= 9 {
+                    beta_gate_q8_v11e(state.q_proj[h])
+                } else if gated {
                     beta_gate_q8(state.q_proj[h])
                 } else {
                     128
@@ -3973,6 +3993,63 @@ mod tests {
         assert!(decay_moved, "mode 8 decays differently from mode 7");
         assert!(gate_moved, "mode 8 uses the write gate");
         assert!(st[1].harmonic_mem.iter().flatten().all(|&x| (x as i64).abs() <= HMEM_Q18_MAX));
+    }
+
+    #[test]
+    fn v11e_cubic_gate_is_antisymmetric_monotone_and_hits_the_spec_points() {
+        assert_eq!(beta_gate_q8_v11e(0), 128);
+        for (z, want) in [(-118, 18), (-171, 10), (-278, 4), (118, 238), (171, 246), (278, 252), (i32::MIN, 0), (i32::MAX, 256)] {
+            assert_eq!(beta_gate_q8_v11e(z), want, "z = {z}");
+        }
+        // The rounding rule itself, recomputed in i128 without the |z| cap.
+        for z in (-70_000..=70_000).chain([i32::MIN + 1, i32::MIN / 2, i32::MAX / 2, i32::MAX]) {
+            let b = beta_gate_q8_v11e(z);
+            assert!((0..=256).contains(&b));
+            assert_eq!(beta_gate_q8_v11e(-z) + b, 256, "z = {z}");
+            assert!(b >= beta_gate_q8_v11e(z - 1), "z = {z}");
+            let d3 = (128 + (z as i128).abs()).pow(3);
+            let t = (128i128.pow(4) * 2 + d3) / (2 * d3);
+            assert_eq!(b as i128, if z < 0 { t } else if z == 0 { 128 } else { 256 - t }, "z = {z}");
+        }
+    }
+
+    #[test]
+    fn v11e_matches_v11d_at_a_zero_gate_and_differs_otherwise() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 2;
+        cfg.vocab_size = 256;
+        let seed = 0x554F_524C_2026_0008;
+        let mut d = UorlV2Model::new_deterministic(cfg, seed);
+        d.to_v11c(seed);
+        for blk in d.blocks.iter_mut() {
+            blk.w_sh_out.fill(512);
+        }
+        let mut d0 = d.clone();
+        for blk in d0.blocks.iter_mut() {
+            blk.w_attn_q.pos_bits.fill(0);
+            blk.w_attn_q.neg_bits.fill(0);
+        }
+        let (mut e, mut e0) = (d.clone(), d0.clone());
+        d.mem_mode = 8;
+        d0.mem_mode = 8;
+        e.mem_mode = 9;
+        e0.mem_mode = 9;
+        let models = [&d0, &e0, &d, &e];
+        let mut st = models.map(|m| UorlV2State::new(&m.header));
+        let mut gate_moved = false;
+        for tok in [17u32, 3, 99, 17, 42, 5, 17, 200] {
+            let mut out = Vec::new();
+            for (m, s) in models.into_iter().zip(st.iter_mut()) {
+                let (p, l, _) = forward_step_exact(m, s, tok, SpeakerPhase::User, false);
+                out.push((p, l));
+            }
+            assert_eq!(out[0], out[1]);
+            assert_eq!(st[0].carrier, st[1].carrier);
+            assert_eq!(st[0].harmonic_mem, st[1].harmonic_mem);
+            gate_moved |= st[2].harmonic_mem != st[3].harmonic_mem;
+        }
+        assert!(st[0].harmonic_mem.iter().flatten().any(|&x| x != 0));
+        assert!(gate_moved, "mode 9 uses the cubic gate");
     }
 
     #[test]
