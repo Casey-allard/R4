@@ -1,7 +1,7 @@
 //! Forward determinism check (`--fwd-check`) for the QKN memory kernels, mem_mode 1..=8 (Studio ruling, 15 Dec).
 //!
 //! The forward pass is integer-only, so on fixed inputs every run must give the same bits. Each mode runs once as
-//! the reference and then 10 more times. In every second repeat the input rows that the mode never uses are
+//! the reference and then REPEATS more times. In every second repeat the input rows that the mode never uses are
 //! perturbed (q_in for the tied modes 4..=6, the q_in rows past the per-head gate input for modes 7 and 8); modes
 //! 1..=3 use all of q_in and are repeated unchanged. A repeat passes only if the output carrier, the saved hmem and
 //! the saved keys are bit-identical to the reference, which also makes the loss difference exactly 0.0.
@@ -15,7 +15,8 @@ use crate::gate1::GATE1_PTX;
 use std::ffi::c_void;
 use uor_r4_core::TierConfig;
 
-const REPEATS: usize = 10;
+/// The bar is 10/10. The missing barrier showed in only 4 of 240 repeats, so 10 per case would usually miss it.
+const REPEATS: usize = 50;
 const SHAPES: [(usize, usize); 3] = [(8, 64), (24, 512), (12, 1024)];
 
 fn arg<T>(v: &mut T) -> *mut c_void {
