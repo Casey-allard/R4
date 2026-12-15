@@ -3281,6 +3281,7 @@ __device__ __forceinline__ void hopf_qkn_seq_fwd_body(
         }
         int32_t mix_out = clamp_i32(((acc >> hm_shift) * static_cast<int64_t>(w_sh_out[dim])) >> 10, -512, 512);
         c_ptr[dim] = clamp_i32(static_cast<int64_t>(x_norm) + static_cast<int64_t>(conv_out) + static_cast<int64_t>(mix_out), -32767, 32767);
+        __syncthreads();  // every warp must finish reading sh_k/sh_q for t before any thread writes them for t+1
     }
 }
 
