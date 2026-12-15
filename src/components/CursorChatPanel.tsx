@@ -31,6 +31,10 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
+import {
+  AntigravityTaskBoundaryCard,
+  AntigravityTurnReviewCard,
+} from './AntigravityTurnCards';
 import { ChangedFilesReviewBar } from './ChangedFilesReviewBar';
 import { ComposerContextMeter } from './ComposerContextMeter';
 import { AgentTaskStep, DynamicAgentToolName } from '../engine/agentToolHarness';
@@ -623,7 +627,6 @@ export function CursorChatPanel({
   const [showContextPicker, setShowContextPicker] = useState(false);
   const [showModelPopover, setShowModelPopover] = useState(false);
   const [showRulesPopover, setShowRulesPopover] = useState(false);
-  const [expandedToolKey, setExpandedToolKey] = useState<string | null>(null);
   const [toggledThoughtIds, setToggledThoughtIds] = useState<Record<string, boolean>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
@@ -759,16 +762,57 @@ export function CursorChatPanel({
     [input, cursorPos, dismissedAutocomplete, slashMatches.length]
   );
 
-  const mentionMatches = useMemo(() => {
+  interface MentionOption {
+    readonly kind: 'file' | 'active' | 'modified';
+    readonly id: string;
+    readonly label: string;
+    readonly detail?: string;
+    readonly path?: string;
+    readonly attached?: boolean;
+  }
+
+  const mentionMatches = useMemo<MentionOption[]>(() => {
     if (!activeMention) return [];
     const q = activeMention.query.toLowerCase();
-    return files
+    const specials: MentionOption[] = [];
+    if (activeFilePath && (!q || 'active'.includes(q) || activeFilePath.toLowerCase().includes(q))) {
+      specials.push({
+        kind: 'active',
+        id: '__active__',
+        label: '@active',
+        detail: activeFilePath,
+        path: activeFilePath,
+        attached: attachedPaths.includes(activeFilePath),
+      });
+    }
+    if (modifiedPaths.length > 0 && (!q || 'modified'.includes(q) || 'diff'.includes(q))) {
+      specials.push({
+        kind: 'modified',
+        id: '__modified__',
+        label: '@modified',
+        detail: `Attach all ${modifiedPaths.length} modified file${modifiedPaths.length === 1 ? '' : 's'}`,
+      });
+    }
+    const fileOpts: MentionOption[] = files
       .filter((f) => {
         const short = (f.path.split('/').pop() ?? f.path).toLowerCase();
         return !q || short.includes(q) || f.path.toLowerCase().includes(q);
       })
-      .slice(0, 6);
-  }, [activeMention, files]);
+      .slice(0, 6)
+      .map((f) => ({
+        kind: 'file',
+        id: f.path,
+        label: f.path,
+        detail: modifiedPaths.includes(f.path)
+          ? 'modified'
+          : f.path === activeFilePath
+            ? 'active'
+            : undefined,
+        path: f.path,
+        attached: attachedPaths.includes(f.path),
+      }));
+    return [...specials, ...fileOpts].slice(0, 7);
+  }, [activeMention, activeFilePath, attachedPaths, files, modifiedPaths]);
 
   useEffect(() => {
     setPopupIndex(0);
@@ -798,8 +842,25 @@ export function CursorChatPanel({
     });
   };
 
-  const selectMentionFile = (filePath: string) => {
+  const selectMentionOption = (opt: MentionOption) => {
     if (!activeMention) return;
+    if (opt.kind === 'modified') {
+      for (const p of modifiedPaths) {
+        if (!attachedPaths.includes(p)) {
+          onToggleAttachFile(p);
+        }
+      }
+      const { nextText, nextCursor } = applyMentionSelection(input, activeMention, 'modified');
+      setInput(nextText);
+      setCursorPos(nextCursor);
+      setDismissedAutocomplete(false);
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(nextCursor, nextCursor);
+      });
+      return;
+    }
+    const filePath = opt.path ?? opt.id;
     if (!attachedPaths.includes(filePath)) {
       onToggleAttachFile(filePath);
     }
@@ -906,7 +967,7 @@ export function CursorChatPanel({
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
         e.preventDefault();
         const chosen = mentionMatches[Math.min(popupIndex, mentionMatches.length - 1)];
-        if (chosen) selectMentionFile(chosen.path);
+        if (chosen) selectMentionOption(chosen);
         return;
       }
       if (e.key === 'Escape') {
@@ -994,7 +1055,7 @@ export function CursorChatPanel({
       className={
         isCenter
           ? 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden'
-          : 'flex min-h-0 flex-1 flex-col bg-[#0D0F14]'
+          : 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]/68 backdrop-blur-md'
       }
     >
       {/* Transient slim progress line ONLY while actively downloading/converting a local model */}
@@ -1142,7 +1203,7 @@ export function CursorChatPanel({
               </div>
             )
           ) : (
-            messages.map((msg) => (
+            messages.map((msg, msgIdx) => (
               <div
                 key={msg.id}
                 className={
@@ -1382,275 +1443,43 @@ export function CursorChatPanel({
                         );
                       })()}
 
-                    {/* Antigravity Live Task Plan Checklist Card */}
-                    {msg.taskSteps && msg.taskSteps.length > 0 && (
-                      <div className="rounded-xl border border-white/[0.05] bg-white/[0.02] p-3 backdrop-blur-sm">
-                        <div className="mb-2 flex items-center justify-between text-[11px]">
-                          <span className="font-medium text-white">Task Plan</span>
-                          <span className="font-mono tabular-nums text-[#7A8499]">
-                            {msg.taskSteps.filter((s) => s.status === 'done').length}/
-                            {msg.taskSteps.length} complete
-                          </span>
-                        </div>
-                        <div className="space-y-1.5">
-                          {msg.taskSteps.map((step, sIdx) => (
-                            <div
-                              key={`${step.title}-${sIdx}`}
-                              className="flex items-center gap-2 text-xs"
-                            >
-                              {step.status === 'done' ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
-                              ) : step.status === 'in_progress' ? (
-                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#4F8BFF]" />
-                              ) : (
-                                <Circle className="h-3.5 w-3.5 shrink-0 text-[#596275]" />
-                              )}
-                              <span
-                                className={
-                                  step.status === 'done'
-                                    ? 'text-[#9BA2B0]'
-                                    : step.status === 'in_progress'
-                                      ? 'font-medium text-white'
-                                      : 'text-[#7F889B]'
-                                }
-                              >
-                                {step.title}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
+                    {/* Antigravity Grouped Task Boundary & Action Timeline */}
+                    <AntigravityTaskBoundaryCard
+                      messageId={msg.id}
+                      taskSteps={msg.taskSteps}
+                      toolCalls={msg.toolCalls}
+                      isStreaming={msg.isStreaming}
+                      activeToolName={msg.activeToolName}
+                      onOpenFile={onOpenFile}
+                      onOpenDiffForFile={onOpenDiffForFile}
+                      onRunCommandInTerminal={onRunCommandInTerminal}
+                      onOpenArtifactByName={onOpenArtifactByName}
+                    />
 
-                    {/* Antigravity Non-Google Tool Execution Timeline */}
-                    {msg.toolCalls && msg.toolCalls.length > 0 && (
-                      <div className="space-y-1.5">
-                        {msg.toolCalls.map((tc, tIdx) => {
-                          const tKey = `${msg.id}-t-${tIdx}`;
-                          const isOpen = expandedToolKey === tKey;
-                          const argPreview =
-                            tc.name === 'linux_exec'
-                              ? String(tc.args.command ?? '')
-                              : tc.name === 'workspace_grep'
-                                ? String(tc.args.query ?? '')
-                                : tc.name === 'workspace_list'
-                                  ? String(tc.args.prefix ?? 'all files')
-                                  : tc.name === 'task_plan'
-                                    ? (() => {
-                                        const count = Array.isArray(tc.args.steps)
-                                          ? tc.args.steps.length
-                                          : 0;
-                                        return `${count} ${count === 1 ? 'step' : 'steps'}`;
-                                      })()
-                                    : tc.name === 'studio_view'
-                                      ? String(tc.args.view ?? '')
-                                      : tc.name === 'artifact_write'
-                                        ? String(tc.args.name ?? '')
-                                        : tc.name === 'workspace_read' ||
-                                            tc.name === 'workspace_write' ||
-                                            tc.name === 'workspace_replace' ||
-                                            tc.name === 'workspace_delete'
-                                          ? String(tc.args.path ?? '')
-                                          : tc.name === 'web_search'
-                                            ? String(tc.args.query ?? '')
-                                            : tc.name === 'github_fetch' ||
-                                                tc.name === 'github_clone' ||
-                                                tc.name === 'github_pull'
-                                              ? String(tc.args.repo ?? 'active repo')
-                                              : tc.name === 'github_push'
-                                                ? String(tc.args.message ?? '')
-                                                : tc.name === 'github_status'
-                                                  ? String(tc.args.dir ?? 'active repo')
-                                                  : JSON.stringify(tc.args).slice(0, 60);
-                          const actionTitle =
-                            tc.name === 'linux_exec'
-                              ? 'Ran command'
-                              : tc.name === 'workspace_grep'
-                                ? 'Searched workspace'
-                                : tc.name === 'workspace_list'
-                                  ? 'Listed files'
-                                  : tc.name === 'workspace_read'
-                                    ? 'Read file'
-                                    : tc.name === 'workspace_replace'
-                                      ? 'Edited file'
-                                      : tc.name === 'workspace_write'
-                                        ? 'Wrote file'
-                                        : tc.name === 'workspace_delete'
-                                          ? 'Deleted file'
-                                          : tc.name === 'task_plan'
-                                            ? 'Updated plan'
-                                            : tc.name === 'artifact_write'
-                                              ? 'Published artifact'
-                                              : tc.name === 'web_search'
-                                                ? 'Searched open web'
-                                                : tc.name === 'github_fetch'
-                                                  ? 'Inspected GitHub'
-                                                  : tc.name === 'github_clone'
-                                                    ? 'Cloned GitHub'
-                                                    : tc.name === 'github_pull'
-                                                      ? 'Pulled GitHub repo'
-                                                      : tc.name === 'github_status'
-                                                        ? 'Checked git status'
-                                                        : tc.name === 'github_push'
-                                                          ? 'Pushed to GitHub'
-                                                          : tc.name === 'studio_view'
-                                                            ? 'Switched view'
-                                                            : tc.name;
-
-                          const isFileTool =
-                            (tc.name === 'workspace_read' ||
-                              tc.name === 'workspace_write' ||
-                              tc.name === 'workspace_replace') &&
-                            typeof tc.args.path === 'string' &&
-                            tc.args.path.length > 0;
-
-                          return (
-                            <div
-                              key={tKey}
-                              className="overflow-hidden rounded-xl border border-white/[0.05] bg-white/[0.02] backdrop-blur-sm"
-                            >
-                              <div className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs">
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedToolKey(isOpen ? null : tKey)}
-                                  aria-expanded={isOpen}
-                                  className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:text-white"
-                                >
-                                  {isOpen ? (
-                                    <ChevronDown className="h-3 w-3 shrink-0 text-[#6D7483]" />
-                                  ) : (
-                                    <ChevronRight className="h-3 w-3 shrink-0 text-[#6D7483]" />
-                                  )}
-                                  {tc.name === 'linux_exec' ? (
-                                    <Terminal className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
-                                  ) : tc.name === 'workspace_grep' ? (
-                                    <Search className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
-                                  ) : tc.name === 'artifact_write' ? (
-                                    <FileText className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
-                                  ) : (
-                                    <Wrench className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
-                                  )}
-                                  <span className="shrink-0 whitespace-nowrap font-medium text-[#E2E6EE]">
-                                    {actionTitle}
-                                  </span>
-                                  <span className="truncate font-mono text-[11px] text-[#8B92A0]">
-                                    {argPreview}
-                                  </span>
-                                </button>
-                                <div className="flex shrink-0 items-center gap-2">
-                                  {isFileTool && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpenFile(String(tc.args.path))}
-                                      className="text-[10.5px] text-[#7AA8FF] hover:underline whitespace-nowrap"
-                                    >
-                                      Open
-                                    </button>
-                                  )}
-                                  {(tc.name === 'workspace_write' || tc.name === 'workspace_replace') &&
-                                    typeof tc.args.path === 'string' &&
-                                    onOpenDiffForFile && (
-                                      <button
-                                        type="button"
-                                        onClick={() => onOpenDiffForFile(String(tc.args.path))}
-                                        className="text-[10.5px] text-[#F59E0B] hover:underline whitespace-nowrap"
-                                      >
-                                        Diff
-                                      </button>
-                                    )}
-                                  {tc.name === 'linux_exec' &&
-                                    typeof tc.args.command === 'string' &&
-                                    tc.args.command.trim().length > 0 &&
-                                    onRunCommandInTerminal && (
-                                      <button
-                                        type="button"
-                                        data-testid="tool-run-in-terminal"
-                                        onClick={() =>
-                                          onRunCommandInTerminal(String(tc.args.command).trim())
-                                        }
-                                        className="text-[10.5px] text-[#6EE7B7] hover:underline whitespace-nowrap"
-                                      >
-                                        Run in Terminal
-                                      </button>
-                                    )}
-                                  {tc.name === 'artifact_write' && typeof tc.args.name === 'string' && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpenArtifactByName(String(tc.args.name))}
-                                      className="text-[10.5px] text-[#4ADE80] hover:underline whitespace-nowrap"
-                                    >
-                                      View
-                                    </button>
-                                  )}
-                                  <span
-                                    className={`font-mono text-[10.5px] tabular-nums ${
-                                      tc.ok ? 'text-[#6D7483]' : 'text-[#FCA5A5]'
-                                    }`}
-                                  >
-                                    {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
-                                  </span>
-                                </div>
-                              </div>
-                              {isOpen && (
-                                <div className="max-h-52 overflow-auto border-t border-white/[0.05] bg-[#07090F]/45 p-3 font-mono text-[11px] leading-relaxed">
-                                  {tc.name === 'workspace_replace' &&
-                                  typeof tc.args.old_text === 'string' &&
-                                  typeof tc.args.new_text === 'string' ? (
-                                    <div className="space-y-2">
-                                      <div className="overflow-x-auto rounded-lg border border-white/[0.05] bg-[#080A10]/55">
-                                        {String(tc.args.old_text)
-                                          .split('\n')
-                                          .slice(0, 12)
-                                          .map((line, li) => (
-                                            <div
-                                              key={`del-${li}`}
-                                              className="bg-[#261419]/80 px-2 py-0.5 whitespace-pre text-[#FCA5A5]"
-                                            >
-                                              - {line}
-                                            </div>
-                                          ))}
-                                        {String(tc.args.new_text)
-                                          .split('\n')
-                                          .slice(0, 12)
-                                          .map((line, li) => (
-                                            <div
-                                              key={`add-${li}`}
-                                              className="bg-[#12261C]/80 px-2 py-0.5 whitespace-pre text-[#86EFAC]"
-                                            >
-                                              + {line}
-                                            </div>
-                                          ))}
-                                      </div>
-                                      <div className="text-[10.5px] text-[#8E96A8]">{tc.output}</div>
-                                    </div>
-                                  ) : (
-                                    <pre className="whitespace-pre-wrap text-[#C5CBD6]">{tc.output}</pre>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Published Artifact Quick-Open Cards */}
-                    {msg.artifactNames && msg.artifactNames.length > 0 && (
-                      <div className="flex flex-wrap gap-2">
-                        {msg.artifactNames.map((artName) => (
-                          <button
-                            key={artName}
-                            type="button"
-                            onClick={() => onOpenArtifactByName(artName)}
-                            className="flex items-center gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3 py-1.5 text-xs text-[#DCE4F2] backdrop-blur-sm transition-colors hover:border-[#38BDF8]/40 hover:bg-white/[0.06] hover:text-white"
-                          >
-                            <FileText className="h-3.5 w-3.5 text-[#4ADE80]" />
-                            <span className="font-mono text-[11.5px]">{artName}</span>
-                            <span className="text-[11px] text-[#7AA8FF]">Open Artifact</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
+                    {/* Antigravity Per-Turn Diff & Artifact Review Card */}
+                    {(() => {
+                      const prevUserMsg =
+                        msgIdx > 0 && messages[msgIdx - 1]?.role === 'user'
+                          ? messages[msgIdx - 1]
+                          : null;
+                      const turnCheckpoint = prevUserMsg
+                        ? checkpointsByMessageId[prevUserMsg.id]
+                        : undefined;
+                      return (
+                        <AntigravityTurnReviewCard
+                          toolCalls={msg.toolCalls}
+                          artifactNames={msg.artifactNames}
+                          modifiedPaths={modifiedPaths}
+                          checkpointForTurn={turnCheckpoint}
+                          isGenerating={isGenerating}
+                          onOpenArtifactByName={onOpenArtifactByName}
+                          onOpenFile={onOpenFile}
+                          onOpenDiffForFile={onOpenDiffForFile}
+                          onAcceptAllFiles={onAcceptAllFiles}
+                          onRewindToCheckpoint={onRewindToCheckpoint}
+                        />
+                      );
+                    })()}
 
                     {msg.isError ? (
                       <div className="rounded-xl border border-rose-400/20 bg-rose-950/25 p-3 text-xs text-[#FCA5A5] backdrop-blur-sm">
@@ -1926,22 +1755,22 @@ export function CursorChatPanel({
             </div>
           )}
 
-          {/* Inline `@file` Autocomplete Menu */}
+          {/* Inline `@` Smart Context Autocomplete Menu */}
           {mentionMatches.length > 0 && (
             <div
               data-testid="mention-file-menu"
-              className="studio-popover-in mb-2 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+              className="studio-popover-in mb-2 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
             >
               <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
-                Attach Workspace File · Tab or Enter
+                Attach Context (@file, @active, @modified) · Tab or Enter
               </div>
-              {mentionMatches.map((f, idx) => (
+              {mentionMatches.map((opt, idx) => (
                 <button
-                  key={f.path}
+                  key={opt.id}
                   type="button"
                   onMouseDown={(e) => {
                     e.preventDefault();
-                    selectMentionFile(f.path);
+                    selectMentionOption(opt);
                   }}
                   className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11.5px] transition-colors ${
                     idx === popupIndex
@@ -1950,12 +1779,33 @@ export function CursorChatPanel({
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2 truncate">
-                    <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#6B8FD4]" />
-                    <span className="truncate">{f.path}</span>
+                    <FileCode2
+                      className={`h-3.5 w-3.5 shrink-0 ${
+                        opt.kind === 'modified'
+                          ? 'text-[#FBBF24]'
+                          : opt.kind === 'active'
+                            ? 'text-[#38BDF8]'
+                            : 'text-[#6B8FD4]'
+                      }`}
+                    />
+                    <span className="truncate">{opt.label}</span>
                   </span>
-                  {attachedPaths.includes(f.path) && (
-                    <span className="shrink-0 text-[10px] text-[#4ADE80]">attached</span>
-                  )}
+                  <span className="flex shrink-0 items-center gap-2 text-[10px]">
+                    {opt.detail && (
+                      <span
+                        className={
+                          opt.detail === 'modified'
+                            ? 'text-[#FBBF24]'
+                            : opt.detail === 'active'
+                              ? 'text-[#38BDF8]'
+                              : 'max-w-[160px] truncate text-[#7A8499]'
+                        }
+                      >
+                        {opt.detail}
+                      </span>
+                    )}
+                    {opt.attached && <span className="text-[#4ADE80]">attached</span>}
+                  </span>
                 </button>
               ))}
             </div>

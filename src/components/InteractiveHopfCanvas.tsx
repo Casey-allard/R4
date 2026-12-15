@@ -163,7 +163,14 @@ export function InteractiveHopfCanvas({
     };
 
     resize();
-    const ro = new ResizeObserver(resize);
+    let resizeRafId = 0;
+    const ro = new ResizeObserver(() => {
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        resize();
+      });
+    });
     ro.observe(container);
 
     let lastTs = performance.now();
@@ -615,6 +622,7 @@ export function InteractiveHopfCanvas({
     }
     return () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
       ro.disconnect();
     };
   }, [variant, paused, selectedTokenIndex, visibleTokens.length, preserve4DFiber, cameraZoom, resetCameraSignal]);

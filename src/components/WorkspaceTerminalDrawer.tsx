@@ -160,13 +160,19 @@ function LinuxV86Pane({
       // ignore initial hidden fit
     }
 
+    let fitRafId = 0;
     const observer = new ResizeObserver(() => {
       if (!el.offsetWidth || !el.offsetHeight) return;
-      try {
-        fit.fit();
-      } catch {
-        // ignore
-      }
+      if (fitRafId) cancelAnimationFrame(fitRafId);
+      fitRafId = requestAnimationFrame(() => {
+        fitRafId = 0;
+        if (!el.offsetWidth || !el.offsetHeight) return;
+        try {
+          fit.fit();
+        } catch {
+          // ignore
+        }
+      });
     });
     observer.observe(el);
 
@@ -215,6 +221,7 @@ function LinuxV86Pane({
 
     return () => {
       onRegisterActions(null);
+      if (fitRafId) cancelAnimationFrame(fitRafId);
       observer.disconnect();
       unsubOutput();
       unsubWs();

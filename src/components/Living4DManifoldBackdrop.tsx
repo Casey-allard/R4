@@ -472,8 +472,15 @@ export function Living4DManifoldBackdrop({
     window.addEventListener('resize', render);
 
     let ro: ResizeObserver | null = null;
+    let resizeRafId = 0;
     if (typeof ResizeObserver !== 'undefined' && canvas.parentElement) {
-      ro = new ResizeObserver(() => render());
+      ro = new ResizeObserver(() => {
+        if (resizeRafId) cancelAnimationFrame(resizeRafId);
+        resizeRafId = requestAnimationFrame(() => {
+          resizeRafId = 0;
+          render();
+        });
+      });
       ro.observe(canvas.parentElement);
     }
 
@@ -491,6 +498,7 @@ export function Living4DManifoldBackdrop({
     return () => {
       renderFnRef.current = null;
       window.removeEventListener('resize', render);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
       if (timer) window.clearInterval(timer);
     };

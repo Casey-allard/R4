@@ -5,6 +5,7 @@
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Columns2,
   Keyboard,
   PanelLeft,
   PanelRight,
@@ -262,15 +263,18 @@ interface StudioPaneWidths {
   leftRail: number;
   explorer: number;
   rightPanel: number;
+  splitChat: number;
 }
 
 const DEFAULT_PANE_WIDTHS: StudioPaneWidths = {
   leftRail: 224,
   explorer: 256,
   rightPanel: 344,
+  splitChat: 460,
 };
 
 const STORAGE_PANE_WIDTHS_KEY = 'uor_r4_studio_pane_widths_v1';
+const STORAGE_SPLIT_WORKSPACE_KEY = 'uor_r4_studio_split_workspace_v1';
 
 function loadStudioPaneWidths(): StudioPaneWidths {
   try {
@@ -283,6 +287,7 @@ function loadStudioPaneWidths(): StudioPaneWidths {
       leftRail: clamp(parsed.leftRail, DEFAULT_PANE_WIDTHS.leftRail, 180, 340),
       explorer: clamp(parsed.explorer, DEFAULT_PANE_WIDTHS.explorer, 190, 400),
       rightPanel: clamp(parsed.rightPanel, DEFAULT_PANE_WIDTHS.rightPanel, 280, 520),
+      splitChat: clamp(parsed.splitChat, DEFAULT_PANE_WIDTHS.splitChat, 340, 720),
     };
   } catch {
     return DEFAULT_PANE_WIDTHS;
@@ -509,7 +514,26 @@ export default function App() {
   const [showShortcutsModal, setShowShortcutsModal] = useState<boolean>(false);
   const [toasts, setToasts] = useState<StudioToastItem[]>([]);
   const [paneWidths, setPaneWidths] = useState<StudioPaneWidths>(() => loadStudioPaneWidths());
+  const [splitWorkspace, setSplitWorkspace] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem(STORAGE_SPLIT_WORKSPACE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [loadedCheckpoints, setLoadedCheckpoints] = useState<LoadedCheckpointRecord[]>([]);
+
+  const toggleSplitWorkspace = useCallback((next?: boolean) => {
+    setSplitWorkspace((prev) => {
+      const resolved = typeof next === 'boolean' ? next : !prev;
+      try {
+        window.localStorage.setItem(STORAGE_SPLIT_WORKSPACE_KEY, resolved ? '1' : '0');
+      } catch {
+        // Ignore storage error
+      }
+      return resolved;
+    });
+  }, []);
 
   const pushToast = useCallback(
     (message: string, tone: StudioToastTone = 'info', detail?: string) => {
@@ -1215,6 +1239,11 @@ export default function App() {
         setMobilePane('main');
         setShowExplorer(true);
         setExplorerTab('search');
+      } else if (e.key === '\\') {
+        e.preventDefault();
+        setCenterView((prev) => (prev === 'agent' || prev === 'files' ? prev : 'agent'));
+        setMobilePane('main');
+        toggleSplitWorkspace();
       } else if (e.key === ',') {
         e.preventDefault();
         setSettingsOpen((v) => !v);
@@ -1225,7 +1254,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [toggleSplitWorkspace]);
 
   // Persist active conversation into multi-session inbox
   useEffect(() => {
@@ -1280,13 +1309,41 @@ export default function App() {
 
   const sessionSummaries = useMemo<AgentSessionSummary[]>(
     () =>
-      sessions.map((s) => ({
-        id: s.id,
-        title: s.title,
-        updatedAt: s.updatedAt,
-        messageCount: s.messages.length,
-      })),
-    [sessions]
+      sessions.map((s) => {
+        const editedSet = new Set<string>();
+        const artifactSet = new Set<string>();
+        let lastPreview = '';
+        for (const m of s.messages) {
+          if (m.content?.trim()) {
+            lastPreview = m.content.trim().slice(0, 72);
+          }
+          if (m.toolCalls) {
+            for (const tc of m.toolCalls) {
+              if (
+                (tc.name === 'workspace_write' || tc.name === 'workspace_replace') &&
+                typeof tc.args.path === 'string'
+              ) {
+                editedSet.add(tc.args.path);
+              }
+            }
+          }
+          if (m.artifactNames) {
+            for (const a of m.artifactNames) artifactSet.add(a);
+          }
+        }
+        const isActiveRunning = s.id === activeSessionId && isGenerating;
+        return {
+          id: s.id,
+          title: s.title,
+          updatedAt: s.updatedAt,
+          messageCount: s.messages.length,
+          status: isActiveRunning ? 'running' : 'idle',
+          editedFilesCount: editedSet.size,
+          artifactCount: artifactSet.size,
+          preview: lastPreview,
+        };
+      }),
+    [sessions, activeSessionId, isGenerating]
   );
 
   const activeArtifact = useMemo(
@@ -1662,12 +1719,17 @@ export default function App() {
     setLocalImportNotice(null);
   }, []);
 
-  const handleSelectFile = useCallback((path: string) => {
-    setActiveFilePath(path);
-    setOpenPaths((prev) => (prev.includes(path) ? prev : [...prev, path]));
-    setCenterView('files');
-    setMobilePane('main');
-  }, []);
+  const handleSelectFile = useCallback(
+    (path: string) => {
+      setActiveFilePath(path);
+      setOpenPaths((prev) => (prev.includes(path) ? prev : [...prev, path]));
+      if (!splitWorkspace || (centerView !== 'agent' && centerView !== 'files')) {
+        setCenterView('files');
+      }
+      setMobilePane('main');
+    },
+    [splitWorkspace, centerView]
+  );
 
   const handleSelectFileAtLine = useCallback(
     (path: string, line?: number, openDiff?: boolean) => {
@@ -1928,8 +1990,13 @@ export default function App() {
       setCliffordVersion((v) => v + 1);
       setPulseCounter((c) => c + 1);
       GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
+      pushToast(
+        'Rewound workspace & thread',
+        'info',
+        `Restored ${restoredFiles.length} workspace files to before "${checkpoint.promptPreview.slice(0, 42)}"`
+      );
     },
-    [isGenerating, syncFileToLinuxWorkspace]
+    [isGenerating, pushToast, syncFileToLinuxWorkspace]
   );
 
   const handleToggleAttachFile = useCallback((path: string) => {
@@ -4935,6 +5002,52 @@ export default function App() {
         );
         return;
       }
+      if (name === 'split') {
+        setCenterView((prev) => (prev === 'agent' || prev === 'files' ? prev : 'agent'));
+        setMobilePane('main');
+        toggleSplitWorkspace();
+        pushToast(
+          splitWorkspace ? 'Single-pane view active' : 'Dual-pane Split active',
+          'info',
+          'Agent & Code Editor side-by-side (⌘\\)'
+        );
+        return;
+      }
+      if (name === 'diff') {
+        if (modifiedPaths.length > 0) {
+          if (!splitWorkspace) toggleSplitWorkspace(true);
+          handleSelectFileAtLine(modifiedPaths[0], undefined, true);
+          pushToast(`Reviewing ${modifiedPaths.length} modified file(s)`, 'info', modifiedPaths[0]);
+        } else {
+          pushToast('No pending workspace diffs', 'info', 'All workspace files are clean');
+        }
+        return;
+      }
+      if (name === 'hopf') {
+        handleToggle4DFiber();
+        pushToast(
+          preserve4DFiber ? 'Switched to 2D Ablated Hopf control' : 'Enabled 4D Kept-Fibre Hopf manifold',
+          'info'
+        );
+        return;
+      }
+      if (name === 'bench') {
+        setCenterView('scoreboard');
+        setMobilePane('main');
+        return;
+      }
+      if (name === 'rewind') {
+        const latestCp = [...messages]
+          .reverse()
+          .map((m) => checkpointsByMessageId[m.id])
+          .find((cp): cp is TurnCheckpoint => Boolean(cp));
+        if (latestCp) {
+          handleRewindToCheckpoint(latestCp);
+        } else {
+          pushToast('No turn checkpoint available yet', 'warning');
+        }
+        return;
+      }
       if (name === 'run') {
         void handleSendMessage(
           args
@@ -4943,7 +5056,22 @@ export default function App() {
         );
       }
     },
-    [handleExportConversation, handleNewSession, handleSendMessage]
+    [
+      chatMode,
+      checkpointsByMessageId,
+      handleExportConversation,
+      handleNewSession,
+      handleRewindToCheckpoint,
+      handleSelectFileAtLine,
+      handleSendMessage,
+      handleToggle4DFiber,
+      messages,
+      modifiedPaths,
+      preserve4DFiber,
+      pushToast,
+      splitWorkspace,
+      toggleSplitWorkspace,
+    ]
   );
 
   const handleExecuteWorkflow = useCallback(
@@ -5149,6 +5277,31 @@ export default function App() {
         <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
+            data-testid="header-split-toggle"
+            aria-pressed={splitWorkspace && (centerView === 'agent' || centerView === 'files')}
+            aria-label="Toggle Dual-Pane Split (Agent + Editor)"
+            title="Dual-Pane Split: Agent + Editor (⌘\)"
+            onClick={() => {
+              if (centerView !== 'agent' && centerView !== 'files') {
+                setCenterView('agent');
+                toggleSplitWorkspace(true);
+              } else {
+                toggleSplitWorkspace();
+              }
+              setMobilePane('main');
+            }}
+            className={`hidden h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 lg:flex ${
+              splitWorkspace && (centerView === 'agent' || centerView === 'files')
+                ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
+                : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+            }`}
+          >
+            <Columns2 className="h-3.5 w-3.5" />
+            <span className="hidden xl:inline">Split</span>
+          </button>
+
+          <button
+            type="button"
             data-testid="header-terminal-toggle"
             aria-pressed={showTerminal}
             aria-label="Toggle Terminal"
@@ -5238,8 +5391,8 @@ export default function App() {
 
       {/* Main Antigravity Workspace Shell */}
       <main className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Antigravity Conversations + Artifacts Rail (on Agent view) */}
-        {centerView === 'agent' && showAgentRail && (
+        {/* Left Antigravity Mission Inbox + Artifacts Rail (on Agent view or Split mode) */}
+        {(centerView === 'agent' || (splitWorkspace && centerView === 'files')) && showAgentRail && (
           <>
             <div className="hidden xl:flex">
               <AntigravityRail
@@ -5253,6 +5406,13 @@ export default function App() {
                 onOpenArtifact={(art) => setActiveArtifactId(art.id)}
                 onOpenCommandPalette={() => setShowCommandPalette(true)}
                 onOpenSettings={() => openSettings('general')}
+                modifiedFilesCount={modifiedPaths.length}
+                onOpenDiffReview={() => {
+                  if (modifiedPaths.length > 0) {
+                    toggleSplitWorkspace(true);
+                    handleSelectFileAtLine(modifiedPaths[0], undefined, true);
+                  }
+                }}
                 widthPx={paneWidths.leftRail}
               />
             </div>
@@ -5317,109 +5477,216 @@ export default function App() {
             mobilePane === 'main' ? 'flex' : 'hidden'
           } min-w-0 flex-1 flex-col overflow-hidden lg:flex`}
         >
-          {/* Homepage: Centered Antigravity Agent Floating Over Live Full-Bleed 4D Hopf */}
-          {centerView === 'agent' && (
+          {/* True Antigravity Dual-Pane Split Mode: Live Agent + Live Code Editor Side-by-Side */}
+          {splitWorkspace && (centerView === 'agent' || centerView === 'files') ? (
             <div
-              data-testid="hopf-hero-stage"
-              className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]"
+              data-testid="antigravity-dual-pane"
+              className="relative flex min-h-0 flex-1 overflow-hidden bg-[#090B0F]"
             >
-              <div className="pointer-events-none absolute inset-0 z-0">
-                <StudioErrorBoundary paneName="4D Hopf Canvas" compact>
-                  <Living4DManifoldBackdrop
-                    manifold={manifold}
-                    intensity="live"
-                    pulseCounter={pulseCounter}
-                    liveTokens={liveBackdropTokens}
-                    isStreaming={isGenerating}
-                    streamPhase={activeStreamPhase}
-                    heroStage
-                    embedded
-                    activeModelLabel={activeModelLabel}
-                    paused={shouldPause4DCanvases}
-                  />
+              {/* Left Split Pane: Live Agent Conversation over subtle 4D Hopf Backdrop */}
+              <div
+                style={{ width: `${paneWidths.splitChat}px` }}
+                className="relative flex min-h-0 shrink-0 flex-col overflow-hidden bg-[#090B0F]"
+              >
+                <div className="pointer-events-none absolute inset-0 z-0 opacity-65">
+                  <StudioErrorBoundary paneName="4D Hopf Canvas" compact>
+                    <Living4DManifoldBackdrop
+                      manifold={manifold}
+                      intensity="subtle"
+                      pulseCounter={pulseCounter}
+                      liveTokens={liveBackdropTokens}
+                      isStreaming={isGenerating}
+                      streamPhase={activeStreamPhase}
+                      embedded
+                      activeModelLabel={activeModelLabel}
+                      paused={shouldPause4DCanvases}
+                    />
+                  </StudioErrorBoundary>
+                </div>
+                {renderChatPanel('sidebar')}
+              </div>
+
+              <PaneResizeHandle
+                ariaLabel="Resize split agent and editor panes"
+                onMouseDown={startPaneResize('splitChat', 1, 340, 720)}
+                onDoubleClick={() => resetPaneWidth('splitChat')}
+              />
+
+              {/* Right Split Pane: Live Code Editor & Diff Hunk Reviewer */}
+              <div className="relative flex min-w-0 flex-1 flex-col bg-[#090B0F]">
+                <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 px-3 backdrop-blur-xl">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCenterView('files');
+                        setShowExplorer((v) => !v);
+                      }}
+                      aria-label="Toggle workspace explorer"
+                      className="flex shrink-0 items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white"
+                    >
+                      <PanelLeft className="h-3.5 w-3.5" />
+                      <span>Files</span>
+                    </button>
+                    <span className="text-white/15">/</span>
+                    <span className="truncate font-mono text-[11px] text-[#98A4BC]">
+                      {activeFilePath || 'Select a file'}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => toggleSplitWorkspace(false)}
+                      className="rounded-md px-1.5 py-0.5 text-[11px] text-[#848B9B] transition-colors hover:bg-white/[0.06] hover:text-white"
+                    >
+                      Close Split
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowRightPanel((v) => !v)}
+                      aria-label="Toggle right 4D Hopf panel"
+                      className="hidden items-center gap-1 text-xs text-[#848B9B] transition-colors hover:text-white lg:flex"
+                    >
+                      <PanelRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+                <StudioErrorBoundary paneName="Code Editor">
+                  <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
+                    <CursorEditor
+                      openFiles={openFiles}
+                      activeFile={activeFile}
+                      previousContent={activeFile ? fileSnapshots[activeFile.path]?.at(-1) : undefined}
+                      onSelectTab={handleSelectFile}
+                      onCloseTab={handleCloseTab}
+                      onChangeContent={handleChangeFileContent}
+                      onUndoFileEdit={handleUndoFileEdit}
+                      onAcceptHunk={handleAcceptHunk}
+                      onRejectHunk={handleRejectHunk}
+                      onAcceptAllDiff={handleAcceptAllDiff}
+                      jumpToLine={jumpToLine}
+                      openDiffSignal={openDiffSignal}
+                      onOpenQuickFile={() => {
+                        setPaletteMode('files');
+                        setShowCommandPalette(true);
+                      }}
+                      showTerminal={showTerminal}
+                      onToggleTerminal={() => setShowTerminal((v) => !v)}
+                      onNotifySave={(path) =>
+                        pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
+                      }
+                    />
+                  </Suspense>
                 </StudioErrorBoundary>
               </div>
-
-              {/* Whisper-Quiet Floating Corner Rail Toggles */}
-              <button
-                type="button"
-                onClick={() => setShowAgentRail((v) => !v)}
-                aria-label="Toggle workspace rail"
-                title={showAgentRail ? 'Hide left rail' : 'Show left rail'}
-                className="absolute top-3 left-3 z-20 hidden h-7 w-7 items-center justify-center rounded-lg text-[#758096] backdrop-blur-md transition-all hover:bg-white/[0.08] hover:text-white active:scale-95 xl:flex"
-              >
-                <PanelLeft className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowRightPanel((v) => !v)}
-                aria-label="Toggle right 4D Hopf panel"
-                title={showRightPanel ? 'Hide 4D Hopf panel' : 'Show 4D Hopf panel'}
-                className={`absolute top-3 right-3 z-20 hidden h-7 w-7 items-center justify-center rounded-lg backdrop-blur-md transition-all hover:bg-white/[0.08] hover:text-white active:scale-95 lg:flex ${
-                  showRightPanel ? 'text-[#758096]' : 'text-[#38BDF8]'
-                }`}
-              >
-                <PanelRight className="h-3.5 w-3.5" />
-              </button>
-
-              {renderChatPanel('center')}
             </div>
-          )}
+          ) : (
+            <>
+              {/* Homepage: Centered Antigravity Agent Floating Over Live Full-Bleed 4D Hopf */}
+              {centerView === 'agent' && (
+                <div
+                  data-testid="hopf-hero-stage"
+                  className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]"
+                >
+                  <div className="pointer-events-none absolute inset-0 z-0">
+                    <StudioErrorBoundary paneName="4D Hopf Canvas" compact>
+                      <Living4DManifoldBackdrop
+                        manifold={manifold}
+                        intensity="live"
+                        pulseCounter={pulseCounter}
+                        liveTokens={liveBackdropTokens}
+                        isStreaming={isGenerating}
+                        streamPhase={activeStreamPhase}
+                        heroStage
+                        embedded
+                        activeModelLabel={activeModelLabel}
+                        paused={shouldPause4DCanvases}
+                      />
+                    </StudioErrorBoundary>
+                  </div>
 
-          {/* Clean Antigravity Files & Code Editor */}
-          {centerView === 'files' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
-              <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 px-3 backdrop-blur-xl">
-                <button
-                  type="button"
-                  onClick={() => setShowExplorer((v) => !v)}
-                  aria-label="Toggle workspace explorer"
-                  className="flex items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white"
-                >
-                  <PanelLeft className="h-3.5 w-3.5" />
-                  <span>{showExplorer ? 'Hide Files' : 'Show Files'}</span>
-                </button>
-                <span className="truncate font-mono text-[11px] text-[#7A8499]">
-                  {activeFilePath}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setShowRightPanel((v) => !v)}
-                  aria-label="Toggle right 4D Hopf panel"
-                  className="hidden items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white lg:flex"
-                >
-                  <span>{showRightPanel ? 'Hide Hopf' : 'Show Hopf'}</span>
-                  <PanelRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
-              <StudioErrorBoundary paneName="Code Editor">
-                <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
-                  <CursorEditor
-                    openFiles={openFiles}
-                    activeFile={activeFile}
-                    previousContent={activeFile ? fileSnapshots[activeFile.path]?.at(-1) : undefined}
-                    onSelectTab={handleSelectFile}
-                    onCloseTab={handleCloseTab}
-                    onChangeContent={handleChangeFileContent}
-                    onUndoFileEdit={handleUndoFileEdit}
-                    onAcceptHunk={handleAcceptHunk}
-                    onRejectHunk={handleRejectHunk}
-                    onAcceptAllDiff={handleAcceptAllDiff}
-                    jumpToLine={jumpToLine}
-                    openDiffSignal={openDiffSignal}
-                    onOpenQuickFile={() => {
-                      setPaletteMode('files');
-                      setShowCommandPalette(true);
-                    }}
-                    showTerminal={showTerminal}
-                    onToggleTerminal={() => setShowTerminal((v) => !v)}
-                    onNotifySave={(path) =>
-                      pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
-                    }
-                  />
-                </Suspense>
-              </StudioErrorBoundary>
-            </div>
+                  {/* Whisper-Quiet Floating Corner Rail Toggles */}
+                  <button
+                    type="button"
+                    onClick={() => setShowAgentRail((v) => !v)}
+                    aria-label="Toggle workspace rail"
+                    title={showAgentRail ? 'Hide left rail' : 'Show left rail'}
+                    className="absolute top-3 left-3 z-20 hidden h-7 w-7 items-center justify-center rounded-lg text-[#758096] backdrop-blur-md transition-all hover:bg-white/[0.08] hover:text-white active:scale-95 xl:flex"
+                  >
+                    <PanelLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowRightPanel((v) => !v)}
+                    aria-label="Toggle right 4D Hopf panel"
+                    title={showRightPanel ? 'Hide 4D Hopf panel' : 'Show 4D Hopf panel'}
+                    className={`absolute top-3 right-3 z-20 hidden h-7 w-7 items-center justify-center rounded-lg backdrop-blur-md transition-all hover:bg-white/[0.08] hover:text-white active:scale-95 lg:flex ${
+                      showRightPanel ? 'text-[#758096]' : 'text-[#38BDF8]'
+                    }`}
+                  >
+                    <PanelRight className="h-3.5 w-3.5" />
+                  </button>
+
+                  {renderChatPanel('center')}
+                </div>
+              )}
+
+              {/* Clean Antigravity Files & Code Editor */}
+              {centerView === 'files' && (
+                <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
+                  <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 px-3 backdrop-blur-xl">
+                    <button
+                      type="button"
+                      onClick={() => setShowExplorer((v) => !v)}
+                      aria-label="Toggle workspace explorer"
+                      className="flex items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white"
+                    >
+                      <PanelLeft className="h-3.5 w-3.5" />
+                      <span>{showExplorer ? 'Hide Files' : 'Show Files'}</span>
+                    </button>
+                    <span className="truncate font-mono text-[11px] text-[#7A8499]">
+                      {activeFilePath}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowRightPanel((v) => !v)}
+                      aria-label="Toggle right 4D Hopf panel"
+                      className="hidden items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white lg:flex"
+                    >
+                      <span>{showRightPanel ? 'Hide Hopf' : 'Show Hopf'}</span>
+                      <PanelRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <StudioErrorBoundary paneName="Code Editor">
+                    <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
+                      <CursorEditor
+                        openFiles={openFiles}
+                        activeFile={activeFile}
+                        previousContent={activeFile ? fileSnapshots[activeFile.path]?.at(-1) : undefined}
+                        onSelectTab={handleSelectFile}
+                        onCloseTab={handleCloseTab}
+                        onChangeContent={handleChangeFileContent}
+                        onUndoFileEdit={handleUndoFileEdit}
+                        onAcceptHunk={handleAcceptHunk}
+                        onRejectHunk={handleRejectHunk}
+                        onAcceptAllDiff={handleAcceptAllDiff}
+                        jumpToLine={jumpToLine}
+                        openDiffSignal={openDiffSignal}
+                        onOpenQuickFile={() => {
+                          setPaletteMode('files');
+                          setShowCommandPalette(true);
+                        }}
+                        showTerminal={showTerminal}
+                        onToggleTerminal={() => setShowTerminal((v) => !v)}
+                        onNotifySave={(path) =>
+                          pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
+                        }
+                      />
+                    </Suspense>
+                  </StudioErrorBoundary>
+                </div>
+              )}
+            </>
           )}
 
           {centerView === 'traces' && (

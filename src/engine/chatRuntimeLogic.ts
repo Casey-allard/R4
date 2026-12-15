@@ -1358,7 +1358,18 @@ export function buildAvailableChatModels(params: {
 
 // --- Slash Commands, Inline @file Mentions & Markdown Export ---
 
-export type SlashCommandName = 'plan' | 'run' | 'files' | 'compact' | 'clear' | 'export';
+export type SlashCommandName =
+  | 'plan'
+  | 'run'
+  | 'files'
+  | 'split'
+  | 'diff'
+  | 'hopf'
+  | 'bench'
+  | 'rewind'
+  | 'compact'
+  | 'clear'
+  | 'export';
 
 export interface SlashCommandDef {
   readonly command: `/${SlashCommandName}`;
@@ -1375,6 +1386,41 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     description: 'Create an implementation plan artifact for a task',
     usage: '/plan <goal>',
     takesArg: true,
+  },
+  {
+    command: '/split',
+    name: 'split',
+    description: 'Toggle Dual-Pane Split View (Agent + Code Editor side-by-side)',
+    usage: '/split',
+    takesArg: false,
+  },
+  {
+    command: '/diff',
+    name: 'diff',
+    description: 'Open pending workspace file changes in Diff review mode',
+    usage: '/diff',
+    takesArg: false,
+  },
+  {
+    command: '/hopf',
+    name: 'hopf',
+    description: 'Toggle 4D Kept-Fibre vs 2D Ablated Hopf manifold mode',
+    usage: '/hopf',
+    takesArg: false,
+  },
+  {
+    command: '/bench',
+    name: 'bench',
+    description: 'Open the Scoreboard & checkpoint comparison view',
+    usage: '/bench',
+    takesArg: false,
+  },
+  {
+    command: '/rewind',
+    name: 'rewind',
+    description: 'Restore conversation & workspace files to the last turn checkpoint',
+    usage: '/rewind',
+    takesArg: false,
   },
   {
     command: '/run',

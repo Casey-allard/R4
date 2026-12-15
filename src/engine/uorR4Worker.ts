@@ -60,18 +60,26 @@ interface StoredD11DraftMeta {
 
 function openModelDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(META_STORE)) {
-        db.createObjectStore(META_STORE, { keyPath: 'id' });
-      }
-      if (!db.objectStoreNames.contains(CHUNK_STORE)) {
-        db.createObjectStore(CHUNK_STORE);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    try {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(META_STORE)) {
+          db.createObjectStore(META_STORE, { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains(CHUNK_STORE)) {
+          db.createObjectStore(CHUNK_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error ?? new Error('IndexedDB open failed'));
+    } catch (err) {
+      reject(err instanceof Error ? err : new Error('IndexedDB open failed'));
+    }
   });
 }
 
@@ -412,16 +420,21 @@ self.onmessage = async (event: MessageEvent) => {
         activeDistilledDraftName = null;
       }
 
-      const stored = await loadCheckpointFromIndexedDb((percent, message) => {
-        post({
-          type: 'progress',
-          event: {
-            phase: 'caching',
-            message,
-            percent,
-          } satisfies ConversionProgressEvent,
+      let stored: { meta: StoredModelMeta; checkpoint: ConvertedUorR4Checkpoint } | null = null;
+      try {
+        stored = await loadCheckpointFromIndexedDb((percent, message) => {
+          post({
+            type: 'progress',
+            event: {
+              phase: 'caching',
+              message,
+              percent,
+            } satisfies ConversionProgressEvent,
+          });
         });
-      });
+      } catch {
+        stored = null;
+      }
       if (!stored) {
         sendStatus(false);
         post({ type: 'response', reqId, ok: true, restored: false });

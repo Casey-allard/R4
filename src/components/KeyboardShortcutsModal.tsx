@@ -17,6 +17,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
       { keys: ['⌘', 'P'], label: 'Quick Open Workspace File' },
       { keys: ['⌘', '⇧', 'F'], label: 'Search Across All Workspace Files' },
       { keys: ['⌘', ','], label: 'Open Studio Settings' },
+      { keys: ['⌘', '\\'], label: 'Toggle Dual-Pane Split (Agent + Editor)' },
       { keys: ['Ctrl', '`'], label: 'Toggle Integrated Linux Terminal' },
       { keys: ['⌘', '/'], label: 'Show Keyboard Shortcuts' },
     ],

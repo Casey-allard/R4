@@ -52,13 +52,9 @@ async function startServer() {
   const app = express();
   // CRITICAL: Reverse proxy terminates TLS and forwards X-Forwarded-Proto: https.
   app.set('trust proxy', 1);
-  app.use((req, res, next) => {
-    if (!req.path.startsWith('/auth/callback')) {
-      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
-      res.setHeader('Cross-Origin-Embedder-Policy', 'credentialless');
-    } else {
-      res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
-    }
+  app.use((_req, res, next) => {
+    // Allow OAuth popups to keep window.opener and prevent cross-origin iframe COOP/COEP console errors.
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
     next();
   });
   app.use(express.json({ limit: '2mb' }));
@@ -1584,6 +1580,8 @@ async function startServer() {
     }
   });
 
+  const httpServer = http.createServer(app);
+
   // --- Mount Vite Dev Middleware or Static Production Build ---
 
   if (!IS_PROD) {
@@ -1591,7 +1589,7 @@ async function startServer() {
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
-        hmr: process.env.DISABLE_HMR !== 'true',
+        hmr: process.env.ENABLE_HMR === 'true' ? { server: httpServer } : false,
       },
       appType: 'spa',
     });
@@ -1604,7 +1602,6 @@ async function startServer() {
     });
   }
 
-  const httpServer = http.createServer(app);
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`[UOR-R4 Sovereign Studio] Listening on http://0.0.0.0:${PORT} (Client-side Wasm shell; server shell disabled)`);
   });

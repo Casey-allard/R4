@@ -1,0 +1,594 @@
+import { useMemo, useState } from 'react';
+import {
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  FileCode2,
+  FileDiff,
+  FileText,
+  History,
+  Layers,
+  Loader2,
+  Search,
+  Terminal,
+  Wrench,
+  XCircle,
+} from 'lucide-react';
+import { AgentTaskStep } from '../engine/agentToolHarness';
+import { StudioToolCallLog } from '../engine/d11Runtime';
+import { TurnCheckpoint } from '../engine/diffAndCheckpoints';
+
+interface TouchedFileSummary {
+  readonly path: string;
+  readonly kind: 'edit' | 'write' | 'delete';
+  readonly addedLines: number;
+  readonly removedLines: number;
+}
+
+function summarizeTouchedFiles(toolCalls: readonly StudioToolCallLog[]): TouchedFileSummary[] {
+  const byPath = new Map<string, TouchedFileSummary>();
+  for (const tc of toolCalls) {
+    if (
+      tc.name !== 'workspace_write' &&
+      tc.name !== 'workspace_replace' &&
+      tc.name !== 'workspace_delete'
+    ) {
+      continue;
+    }
+    const path = typeof tc.args.path === 'string' ? tc.args.path.trim() : '';
+    if (!path) continue;
+
+    let added = 0;
+    let removed = 0;
+    let kind: TouchedFileSummary['kind'] = 'edit';
+
+    if (tc.name === 'workspace_replace') {
+      const oldText = typeof tc.args.old_text === 'string' ? tc.args.old_text : '';
+      const newText = typeof tc.args.new_text === 'string' ? tc.args.new_text : '';
+      removed = oldText ? oldText.split('\n').length : 0;
+      added = newText ? newText.split('\n').length : 0;
+      kind = 'edit';
+    } else if (tc.name === 'workspace_write') {
+      const content = typeof tc.args.content === 'string' ? tc.args.content : '';
+      added = content ? content.split('\n').length : 0;
+      kind = 'write';
+    } else {
+      kind = 'delete';
+    }
+
+    const prev = byPath.get(path);
+    if (prev) {
+      byPath.set(path, {
+        path,
+        kind: kind === 'delete' ? 'delete' : prev.kind,
+        addedLines: prev.addedLines + added,
+        removedLines: prev.removedLines + removed,
+      });
+    } else {
+      byPath.set(path, { path, kind, addedLines: added, removedLines: removed });
+    }
+  }
+  return Array.from(byPath.values());
+}
+
+function getToolActionMeta(tc: StudioToolCallLog): { title: string; preview: string } {
+  const preview =
+    tc.name === 'linux_exec'
+      ? String(tc.args.command ?? '')
+      : tc.name === 'workspace_grep'
+        ? String(tc.args.query ?? '')
+        : tc.name === 'workspace_list'
+          ? String(tc.args.prefix ?? 'all files')
+          : tc.name === 'task_plan'
+            ? (() => {
+                const count = Array.isArray(tc.args.steps) ? tc.args.steps.length : 0;
+                return `${count} ${count === 1 ? 'step' : 'steps'}`;
+              })()
+            : tc.name === 'studio_view'
+              ? String(tc.args.view ?? '')
+              : tc.name === 'artifact_write'
+                ? String(tc.args.name ?? '')
+                : tc.name === 'workspace_read' ||
+                    tc.name === 'workspace_write' ||
+                    tc.name === 'workspace_replace' ||
+                    tc.name === 'workspace_delete'
+                  ? String(tc.args.path ?? '')
+                  : tc.name === 'web_search'
+                    ? String(tc.args.query ?? '')
+                    : tc.name === 'github_fetch' ||
+                        tc.name === 'github_clone' ||
+                        tc.name === 'github_pull'
+                      ? String(tc.args.repo ?? 'active repo')
+                      : tc.name === 'github_push'
+                        ? String(tc.args.message ?? '')
+                        : tc.name === 'github_status'
+                          ? String(tc.args.dir ?? 'active repo')
+                          : JSON.stringify(tc.args).slice(0, 60);
+
+  const title =
+    tc.name === 'linux_exec'
+      ? 'Ran command'
+      : tc.name === 'workspace_grep'
+        ? 'Searched workspace'
+        : tc.name === 'workspace_list'
+          ? 'Listed files'
+          : tc.name === 'workspace_read'
+            ? 'Read file'
+            : tc.name === 'workspace_replace'
+              ? 'Edited file'
+              : tc.name === 'workspace_write'
+                ? 'Wrote file'
+                : tc.name === 'workspace_delete'
+                  ? 'Deleted file'
+                  : tc.name === 'task_plan'
+                    ? 'Updated plan'
+                    : tc.name === 'artifact_write'
+                      ? 'Published artifact'
+                      : tc.name === 'web_search'
+                        ? 'Searched web'
+                        : tc.name === 'github_fetch'
+                          ? 'Inspected GitHub'
+                          : tc.name === 'github_clone'
+                            ? 'Cloned repo'
+                            : tc.name === 'github_pull'
+                              ? 'Pulled repo'
+                              : tc.name === 'github_status'
+                                ? 'Checked git status'
+                                : tc.name === 'github_push'
+                                  ? 'Pushed to GitHub'
+                                  : tc.name === 'studio_view'
+                                    ? 'Switched view'
+                                    : tc.name;
+
+  return { title, preview };
+}
+
+interface AntigravityTaskBoundaryCardProps {
+  messageId: string;
+  taskSteps?: readonly AgentTaskStep[];
+  toolCalls?: readonly StudioToolCallLog[];
+  isStreaming?: boolean;
+  activeToolName?: string;
+  onOpenFile: (path: string) => void;
+  onOpenDiffForFile?: (path: string) => void;
+  onRunCommandInTerminal?: (command: string) => void;
+  onOpenArtifactByName: (name: string) => void;
+}
+
+export function AntigravityTaskBoundaryCard({
+  messageId,
+  taskSteps = [],
+  toolCalls = [],
+  isStreaming = false,
+  activeToolName,
+  onOpenFile,
+  onOpenDiffForFile,
+  onRunCommandInTerminal,
+  onOpenArtifactByName,
+}: AntigravityTaskBoundaryCardProps) {
+  const hasSteps = taskSteps.length > 0;
+  const hasTools = toolCalls.length > 0;
+  const [expanded, setExpanded] = useState<boolean>(isStreaming || hasSteps);
+  const [expandedToolIdx, setExpandedToolIdx] = useState<number | null>(null);
+
+  const visibleTools = useMemo(
+    () => toolCalls.filter((tc) => tc.name !== 'task_plan' || !hasSteps),
+    [toolCalls, hasSteps]
+  );
+
+  if (!hasSteps && !hasTools) return null;
+
+  const doneCount = taskSteps.filter((s) => s.status === 'done').length;
+  const activeStep = taskSteps.find((s) => s.status === 'in_progress');
+  const totalDurationMs = toolCalls.reduce((acc, tc) => acc + (tc.durationMs || 0), 0);
+  const progressPct = hasSteps
+    ? Math.round((doneCount / Math.max(1, taskSteps.length)) * 100)
+    : isStreaming
+      ? 62
+      : 100;
+
+  const headerTitle = isStreaming
+    ? activeStep?.title ?? (activeToolName ? `Running ${activeToolName}…` : 'Executing task…')
+    : hasSteps
+      ? doneCount === taskSteps.length
+        ? `Completed ${doneCount}/${taskSteps.length} steps`
+        : `${doneCount}/${taskSteps.length} steps complete`
+      : `Completed ${visibleTools.length} ${visibleTools.length === 1 ? 'action' : 'actions'}`;
+
+  return (
+    <div
+      data-testid="antigravity-task-card"
+      className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0B0F17]/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl"
+    >
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          {expanded ? (
+            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6F7B91]" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6F7B91]" />
+          )}
+          {isStreaming ? (
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#38BDF8]" />
+          ) : (
+            <Layers className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+          )}
+          <span className="truncate text-[12px] font-medium text-[#EEF2FA]">{headerTitle}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums text-[#7C879C]">
+          {visibleTools.length > 0 && (
+            <span>
+              {visibleTools.length} {visibleTools.length === 1 ? 'action' : 'actions'}
+            </span>
+          )}
+          {totalDurationMs > 0 && <span>{totalDurationMs}ms</span>}
+        </span>
+      </button>
+
+      {/* Subtle 2px Task Progress Bar */}
+      <div className="h-[2px] w-full bg-white/[0.04]">
+        <div
+          className={`h-full transition-all duration-300 ${
+            isStreaming ? 'bg-[#38BDF8]' : 'bg-[#34D399]/75'
+          }`}
+          style={{ width: `${Math.max(8, progressPct)}%` }}
+        />
+      </div>
+
+      {expanded && (
+        <div className="divide-y divide-white/[0.05]">
+          {hasSteps && (
+            <div className="space-y-1.5 px-3.5 py-2.5">
+              {taskSteps.map((step, sIdx) => (
+                <div
+                  key={`${messageId}-step-${sIdx}-${step.title}`}
+                  className="flex items-center gap-2 text-[12px]"
+                >
+                  {step.status === 'done' ? (
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                  ) : step.status === 'in_progress' ? (
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#38BDF8]" />
+                  ) : step.status === 'failed' ? (
+                    <XCircle className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
+                  ) : (
+                    <Circle className="h-3.5 w-3.5 shrink-0 text-[#556075]" />
+                  )}
+                  <span
+                    className={
+                      step.status === 'done'
+                        ? 'text-[#8F99AD]'
+                        : step.status === 'in_progress'
+                          ? 'font-medium text-white'
+                          : step.status === 'failed'
+                            ? 'text-[#FCA5A5]'
+                            : 'text-[#747F95]'
+                    }
+                  >
+                    {step.title}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {visibleTools.length > 0 && (
+            <div className="divide-y divide-white/[0.04] bg-[#080B12]/45">
+              {visibleTools.map((tc, tIdx) => {
+                const { title, preview } = getToolActionMeta(tc);
+                const isOpen = expandedToolIdx === tIdx;
+                const isFileTool =
+                  (tc.name === 'workspace_read' ||
+                    tc.name === 'workspace_write' ||
+                    tc.name === 'workspace_replace') &&
+                  typeof tc.args.path === 'string' &&
+                  tc.args.path.length > 0;
+
+                return (
+                  <div key={`${messageId}-tool-${tIdx}`}>
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 text-[11.5px]">
+                      <button
+                        type="button"
+                        onClick={() => setExpandedToolIdx(isOpen ? null : tIdx)}
+                        aria-expanded={isOpen}
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:text-white"
+                      >
+                        {isOpen ? (
+                          <ChevronDown className="h-3 w-3 shrink-0 text-[#667085]" />
+                        ) : (
+                          <ChevronRight className="h-3 w-3 shrink-0 text-[#667085]" />
+                        )}
+                        {tc.name === 'linux_exec' ? (
+                          <Terminal className="h-3 w-3 shrink-0 text-[#34D399]" />
+                        ) : tc.name === 'workspace_grep' ? (
+                          <Search className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                        ) : tc.name === 'artifact_write' ? (
+                          <FileText className="h-3 w-3 shrink-0 text-[#34D399]" />
+                        ) : isFileTool ? (
+                          <FileCode2 className="h-3 w-3 shrink-0 text-[#7AA8FF]" />
+                        ) : (
+                          <Wrench className="h-3 w-3 shrink-0 text-[#7AA8FF]" />
+                        )}
+                        <span className="shrink-0 whitespace-nowrap font-medium text-[#DDE3F0]">
+                          {title}
+                        </span>
+                        <span className="truncate font-mono text-[11px] text-[#848EA4]">
+                          {preview}
+                        </span>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-2">
+                        {isFileTool && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenFile(String(tc.args.path))}
+                            className="whitespace-nowrap text-[10.5px] text-[#7AA8FF] transition-colors hover:text-white"
+                          >
+                            Open
+                          </button>
+                        )}
+                        {(tc.name === 'workspace_write' || tc.name === 'workspace_replace') &&
+                          typeof tc.args.path === 'string' &&
+                          onOpenDiffForFile && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenDiffForFile(String(tc.args.path))}
+                              className="whitespace-nowrap text-[10.5px] text-[#FBBF24] transition-colors hover:text-[#FDE68A]"
+                            >
+                              Diff
+                            </button>
+                          )}
+                        {tc.name === 'linux_exec' &&
+                          typeof tc.args.command === 'string' &&
+                          tc.args.command.trim().length > 0 &&
+                          onRunCommandInTerminal && (
+                            <button
+                              type="button"
+                              data-testid="tool-run-in-terminal"
+                              onClick={() =>
+                                onRunCommandInTerminal(String(tc.args.command).trim())
+                              }
+                              className="whitespace-nowrap text-[10.5px] text-[#6EE7B7] transition-colors hover:text-white"
+                            >
+                              Run
+                            </button>
+                          )}
+                        {tc.name === 'artifact_write' && typeof tc.args.name === 'string' && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenArtifactByName(String(tc.args.name))}
+                            className="whitespace-nowrap text-[10.5px] text-[#34D399] transition-colors hover:text-white"
+                          >
+                            View
+                          </button>
+                        )}
+                        <span
+                          className={`font-mono text-[10px] tabular-nums ${
+                            tc.ok ? 'text-[#667085]' : 'text-[#FCA5A5]'
+                          }`}
+                        >
+                          {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {isOpen && (
+                      <div className="max-h-52 overflow-auto border-t border-white/[0.04] bg-[#06080E]/75 p-3 font-mono text-[11px] leading-relaxed">
+                        {tc.name === 'workspace_replace' &&
+                        typeof tc.args.old_text === 'string' &&
+                        typeof tc.args.new_text === 'string' ? (
+                          <div className="space-y-2">
+                            <div className="overflow-x-auto rounded-lg border border-white/[0.05] bg-[#090C13]">
+                              {String(tc.args.old_text)
+                                .split('\n')
+                                .slice(0, 14)
+                                .map((line, li) => (
+                                  <div
+                                    key={`del-${li}`}
+                                    className="bg-[#261419]/80 px-2.5 py-0.5 whitespace-pre text-[#FCA5A5]"
+                                  >
+                                    - {line}
+                                  </div>
+                                ))}
+                              {String(tc.args.new_text)
+                                .split('\n')
+                                .slice(0, 14)
+                                .map((line, li) => (
+                                  <div
+                                    key={`add-${li}`}
+                                    className="bg-[#11261C]/80 px-2.5 py-0.5 whitespace-pre text-[#86EFAC]"
+                                  >
+                                    + {line}
+                                  </div>
+                                ))}
+                            </div>
+                            <div className="text-[10.5px] text-[#8A94A8]">{tc.output}</div>
+                          </div>
+                        ) : (
+                          <pre className="whitespace-pre-wrap text-[#C5CBD6]">{tc.output}</pre>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface AntigravityTurnReviewCardProps {
+  toolCalls?: readonly StudioToolCallLog[];
+  artifactNames?: readonly string[];
+  modifiedPaths?: readonly string[];
+  checkpointForTurn?: TurnCheckpoint;
+  isGenerating?: boolean;
+  onOpenArtifactByName: (name: string) => void;
+  onOpenFile: (path: string) => void;
+  onOpenDiffForFile?: (path: string) => void;
+  onAcceptAllFiles?: () => void;
+  onRewindToCheckpoint?: (checkpoint: TurnCheckpoint) => void;
+}
+
+export function AntigravityTurnReviewCard({
+  toolCalls = [],
+  artifactNames = [],
+  modifiedPaths = [],
+  checkpointForTurn,
+  isGenerating = false,
+  onOpenArtifactByName,
+  onOpenFile,
+  onOpenDiffForFile,
+  onAcceptAllFiles,
+  onRewindToCheckpoint,
+}: AntigravityTurnReviewCardProps) {
+  const touchedFiles = useMemo(() => summarizeTouchedFiles(toolCalls), [toolCalls]);
+  const hasArtifacts = artifactNames.length > 0;
+  const hasEdits = touchedFiles.length > 0;
+
+  if (!hasArtifacts && !hasEdits) return null;
+
+  const totalAdded = touchedFiles.reduce((s, f) => s + f.addedLines, 0);
+  const totalRemoved = touchedFiles.reduce((s, f) => s + f.removedLines, 0);
+  const hasPendingModifications = touchedFiles.some((f) => modifiedPaths.includes(f.path));
+
+  return (
+    <div
+      data-testid="antigravity-review-card"
+      className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0F18]/78 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_32px_rgba(0,0,0,0.34)] backdrop-blur-xl"
+    >
+      {/* Header Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3.5 py-2 text-[11.5px]">
+        <div className="flex min-w-0 items-center gap-2">
+          <FileDiff className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+          <span className="font-medium text-white">
+            {hasEdits && hasArtifacts
+              ? 'Changes & Artifacts'
+              : hasEdits
+                ? `Edited ${touchedFiles.length} ${touchedFiles.length === 1 ? 'file' : 'files'}`
+                : `${artifactNames.length} ${artifactNames.length === 1 ? 'Artifact' : 'Artifacts'} ready`}
+          </span>
+          {hasEdits && (totalAdded > 0 || totalRemoved > 0) && (
+            <span className="flex items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
+              {totalAdded > 0 && <span className="text-[#4ADE80]">+{totalAdded}</span>}
+              {totalRemoved > 0 && <span className="text-[#F87171]">−{totalRemoved}</span>}
+            </span>
+          )}
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          {hasPendingModifications && onAcceptAllFiles && !isGenerating && (
+            <button
+              type="button"
+              onClick={onAcceptAllFiles}
+              className="flex items-center gap-1 rounded-lg bg-[#34D399]/14 px-2.5 py-1 text-[11px] font-medium text-[#6EE7B7] ring-1 ring-inset ring-[#34D399]/25 transition-colors hover:bg-[#34D399]/24 hover:text-white"
+            >
+              <Check className="h-3 w-3" />
+              <span>Accept All</span>
+            </button>
+          )}
+          {checkpointForTurn && onRewindToCheckpoint && !isGenerating && (
+            <button
+              type="button"
+              onClick={() => onRewindToCheckpoint(checkpointForTurn)}
+              title="Restore conversation & workspace files to before this turn"
+              className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-[#FBBF24] transition-colors hover:border-[#FBBF24]/35 hover:bg-[#FBBF24]/10 hover:text-[#FDE68A]"
+            >
+              <History className="h-3 w-3" />
+              <span>Rewind</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Body Rows: Artifacts + Edited Files */}
+      <div className="divide-y divide-white/[0.05]">
+        {artifactNames.map((artName) => (
+          <div
+            key={`art-${artName}`}
+            className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs transition-colors hover:bg-white/[0.03]"
+          >
+            <button
+              type="button"
+              onClick={() => onOpenArtifactByName(artName)}
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+              <span className="truncate font-mono text-[11.5px] font-medium text-[#E8EEF9]">
+                {artName}
+              </span>
+              <span className="shrink-0 text-[10.5px] text-[#7A859A]">Artifact</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenArtifactByName(artName)}
+              className="shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-[#7AA8FF] transition-colors hover:border-[#38BDF8]/40 hover:text-white"
+            >
+              Review
+            </button>
+          </div>
+        ))}
+
+        {touchedFiles.map((file) => {
+          const isStillModified = modifiedPaths.includes(file.path);
+          return (
+            <div
+              key={`edit-${file.path}`}
+              className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs transition-colors hover:bg-white/[0.03]"
+            >
+              <button
+                type="button"
+                onClick={() =>
+                  isStillModified && onOpenDiffForFile
+                    ? onOpenDiffForFile(file.path)
+                    : onOpenFile(file.path)
+                }
+                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              >
+                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
+                <span className="truncate font-mono text-[11.5px] text-[#E2E8F5]">
+                  {file.path}
+                </span>
+                <span className="flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums">
+                  {file.addedLines > 0 && (
+                    <span className="text-[#4ADE80]">+{file.addedLines}</span>
+                  )}
+                  {file.removedLines > 0 && (
+                    <span className="text-[#F87171]">−{file.removedLines}</span>
+                  )}
+                </span>
+              </button>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {isStillModified && onOpenDiffForFile ? (
+                  <button
+                    type="button"
+                    onClick={() => onOpenDiffForFile(file.path)}
+                    className="rounded-md border border-[#FBBF24]/25 bg-[#FBBF24]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#FCD34D] transition-colors hover:bg-[#FBBF24]/20 hover:text-white"
+                  >
+                    Review Diff
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => onOpenFile(file.path)}
+                    className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-[#9BA6BC] transition-colors hover:text-white"
+                  >
+                    Open
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

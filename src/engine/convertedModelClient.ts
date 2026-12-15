@@ -104,6 +104,8 @@ export class ConvertedUorR4Client {
     };
 
     worker.onerror = (err) => {
+      err.preventDefault?.();
+      this.worker = null;
       for (const [, p] of this.pending) {
         p.reject(new Error(err.message || 'UOR-R4 worker crashed'));
       }

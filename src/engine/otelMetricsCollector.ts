@@ -176,6 +176,7 @@ export async function probeBrowserGpuCapabilities(): Promise<BrowserGpuProbe> {
           webglRenderer = String(gl.getParameter(gl.RENDERER) ?? '') || null;
           webglVendor = String(gl.getParameter(gl.VENDOR) ?? '') || null;
         }
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
       }
     }
   } catch {
