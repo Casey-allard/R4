@@ -1,0 +1,33 @@
+=== 2026-12-15T01:21:46Z head f21f510 trainer 6aa92a1932448f3c kqprobe 2ff0557de8195f31
+=== init1 (Q10 4096, stop 1) start 01:21:46
+=== init1 exit=0 end 01:21:51
+[VAL step=   0] NLL=8.4408 (Uniform=8.318) | BPT=12.178 | est_BPB=6.557 | Serve_Top1=0.02%
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/ks-runs/init1.uor-lut | 104411136 bytes | steps=1 val_nll=8.4408 val_bpb=6.5572 | GPU==CPU parity=0xbea1122b64d98c9d | disk reload parity=0xbea1122b64d
+=== cal2048 (Q10 2048, stop 100) start 01:21:51
+=== cal2048 exit=0 end 01:23:10
+[VAL step=   0] NLL=8.4489 (Uniform=8.318) | BPT=12.189 | est_BPB=6.564 | Serve_Top1=0.01%
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/ks-runs/cal2048.uor-lut | 104411136 bytes | steps=100 val_nll=8.4489 val_bpb=6.5635 | GPU==CPU parity=0xf4e74ef1ecc127d3 | disk reload parity=0xf4e74ef
+=== cal1024 (Q10 1024, stop 100) start 01:23:10
+=== cal1024 exit=0 end 01:24:25
+[VAL step=   0] NLL=8.4534 (Uniform=8.318) | BPT=12.196 | est_BPB=6.567 | Serve_Top1=0.02%
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/ks-runs/cal1024.uor-lut | 104411136 bytes | steps=100 val_nll=8.4534 val_bpb=6.5670 | GPU==CPU parity=0x9bd622c4345db840 | disk reload parity=0x9bd622c
+mix100 combo: b0=16.1 b1=16.3 b2=16.0 b3=16.1 b4=16.4 b5=16.2 b6=16.3 b7=16.0 b8=16.0 b9=16.4 b10=16.2 b11=16.4 
+mix100 2048: b0=21.0 b1=20.8 b2=20.9 b3=20.9 b4=20.8 b5=20.8 b6=20.8 b7=20.8 b8=20.8 b9=21.2 b10=21.0 b11=20.9 
+mix100 1024: b0=10.5 b1=10.4 b2=10.5 b3=10.5 b4=10.5 b5=10.4 b6=10.4 b7=10.4 b8=10.5 b9=10.7 b10=10.6 b11=10.5 
+choice: Q10 2048 mean|ln ratio to combo@100|=0.2544 band distance=0.000 | Q10 1024 0.4344 7.008
+chosen Q10 2048
+=== p2 (Q10 2048, stop 2000) start 01:24:25
+=== p2 exit=0 end 01:55:55
+[VAL step=   0] NLL=8.4489 (Uniform=8.318) | BPT=12.189 | est_BPB=6.564 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.2207 | BPT=4.647 | est_BPB=2.502 (vs Uni=-2.208, Bi=-0.615) | Serve_Top1=37.76% (n=63836)
+[VAL   step=2000/20000] NLL=2.8992 | BPT=4.183 | est_BPB=2.252 (vs Uni=-2.457, Bi=-0.865) | Serve_Top1=41.31% (n=63836)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/ks-runs/p2.uor-lut | 104411136 bytes | steps=2000 val_nll=2.8992 val_bpb=2.2522 | GPU==CPU parity=0xcca36253c7348168 | disk reload parity=0xcca36253c73
+[RECALL L=   16] hit%: M=  0.8 M0(no mem)=  2.3 alt(v unseen)=  0.8 | median rank of v: shown=158 alt=277 nomem=206 | P(
+[RECALL L=   64] hit%: M=  0.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=353 alt=327 nomem=316 | P(
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) | erase ||E k1|| | read q.k1, q.E k1, ratio | total ratio*int
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) | erase ||E k1|| | read q.k1, q.E k1, ratio | total ratio*int
+exit=0
+P2_DONE

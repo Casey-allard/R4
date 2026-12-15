@@ -3131,6 +3131,7 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_fwd_kernel(
     __shared__ int64_t sh_q[8 * SH_MODES];
 
     int32_t hmem[SH_MODES] = {0, 0, 0, 0, 0, 0, 0, 0};
+    int64_t prev_k_hat = 0;  // mem_mode 3|4: k_hat[t-1] of this thread's (head, mode); 0 before token 0
     int32_t c_h1 = 0, c_h2 = 0, c_h3 = 0;
     int64_t wc0 = w_conv[dim];
     int64_t wc1 = w_conv[d_model + dim];
@@ -3172,8 +3173,16 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_fwd_kernel(
         if (dim < total_modes) {
             int h = dim / SH_MODES;
             int m = dim % SH_MODES;
+            if (mem_mode == 4) {  // S2: tied Q = K, read with k_hat[t]
+                qv_own = kv_own;
+                rq = rk;
+            }
             sh_k[dim] = kv_own;
             sh_q[dim] = qv_own;
+            if (mem_mode >= 3) {  // S1/S2: write with k_hat[t-1]; saved slot 0 keeps k_hat[t] for the backward
+                sh_k[dim] = prev_k_hat;
+                prev_k_hat = kv_own;
+            }
             if (saved_kq_sh != nullptr) {
                 saved_kq_sh[(tok_idx * num_heads + h) * (2 * SH_MODES) + m] = static_cast<int16_t>(kv_own);
                 saved_kq_sh[(tok_idx * num_heads + h) * (2 * SH_MODES) + SH_MODES + m] = static_cast<int16_t>(qv_own);
@@ -3199,7 +3208,7 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_fwd_kernel(
             dm[m] = (static_cast<int64_t>(hmem[m]) * decay) >> 8;
         }
         int64_t err = v0;
-        if (mem_mode == 2) {
+        if (mem_mode >= 2) {
             int64_t vold = 0;
             for (int m = 0; m < SH_MODES; ++m) {
                 vold += sh_k[head * SH_MODES + m] * dm[m];
@@ -3265,6 +3274,8 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_bwd_kernel(
     __shared__ float sh_dk[16 * SH_MODES];
     __shared__ float sh_gq[8 * SH_MODES];
     __shared__ float sh_gk[8 * SH_MODES];
+    __shared__ float sh_gt[8 * SH_MODES];    // total gradient on k_hat[t] (after 1/sqrt(d_head))
+    __shared__ float sh_pend[8 * SH_MODES];  // mem_mode 3|4: gradient on k_hat[t] from the write at t+1
 
     int d_head = d_model / num_heads;
     int head = dim / d_head;
@@ -3293,6 +3304,8 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_bwd_kernel(
     float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
     float g_wout_acc = 0.0f;
     uint32_t n_fuse_hm = 0, n_fuse_v = 0, n_fuse_qk = 0, n_fuse_dc = 0;
+    if (dim < num_heads * SH_MODES) sh_pend[dim] = 0.0f;
+    __syncthreads();
 
     for (int t = T - 1; t >= 0; --t) {
         size_t tok_idx = static_cast<size_t>(b) * T + t;
@@ -3306,6 +3319,15 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_bwd_kernel(
         const int16_t* kq = saved_kq_sh + (tok_idx * num_heads + head) * (2 * SH_MODES);
         const int16_t* hm_ptr = saved_hmem + (tok_idx * d_model + dim) * SH_MODES;
         float dc = d_carrier[tok_idx * d_model + dim];
+        // Write key at t: k_hat[t] (modes 1|2) or k_hat[t-1] (modes 3|4, zero at t = 0).
+        int64_t kw[SH_MODES];
+        for (int m = 0; m < SH_MODES; ++m) {
+            if (mem_mode >= 3) {
+                kw[m] = (t > 0) ? static_cast<int64_t>(saved_kq_sh[((tok_idx - 1) * num_heads + head) * (2 * SH_MODES) + m]) : 0;
+            } else {
+                kw[m] = kq[m];
+            }
+        }
 
         const int64_t conv_raw = (x0_i * wc0_i + x1_i * wc1_i + x2_i * wc2_i + x3_i * wc3_i) >> 10;
         const bool conv_live = (conv_raw >= -512) && (conv_raw <= 512);
@@ -3335,7 +3357,7 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_bwd_kernel(
         for (int m = 0; m < SH_MODES; ++m) {
             int64_t hp = (t > 0) ? static_cast<int64_t>(saved_hmem[((tok_idx - 1) * d_model + dim) * SH_MODES + m]) : 0;
             int64_t dmi = (hp * decay_q8) >> 8;
-            vold_i += static_cast<int64_t>(kq[m]) * dmi;
+            vold_i += kw[m] * dmi;
             dfm[m] = decay_f * static_cast<float>(hp) * (1.0f / 1024.0f);
         }
         const int64_t err_raw = v0_i - (vold_i >> 10);
@@ -3348,7 +3370,7 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_bwd_kernel(
         float proj = 0.0f;
         for (int m = 0; m < SH_MODES; ++m) {
             float qm = static_cast<float>(kq[SH_MODES + m]) * (1.0f / 256.0f);
-            float km = static_cast<float>(kq[m]) * (1.0f / 256.0f);
+            float km = static_cast<float>(kw[m]) * (1.0f / 256.0f);
             float hm = static_cast<float>(hm_ptr[m]) * (1.0f / 1024.0f);
             d_qm[m] = d_read * hm;
             float x = dhmem[m] + d_read * qm;
@@ -3358,15 +3380,15 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_bwd_kernel(
         }
         float d_val_v = 0.0f;
         float d_err = 0.0f;
-        if (mem_mode == 2) {
+        if (mem_mode >= 2) {
             d_err = err_live ? 0.5f * proj : 0.0f;
             d_val_v = d_err;
         }
         #pragma unroll 1
         for (int m = 0; m < SH_MODES; ++m) {
-            float km = static_cast<float>(kq[m]) * (1.0f / 256.0f);
+            float km = static_cast<float>(kw[m]) * (1.0f / 256.0f);
             float d_km;
-            if (mem_mode == 2) {
+            if (mem_mode >= 2) {
                 d_km = 0.5f * err_f * dh[m] - d_err * dfm[m];
                 dhmem[m] = decay_f * (dh[m] - d_err * km);
             } else {
@@ -3400,20 +3422,33 @@ extern "C" __global__ __launch_bounds__(512, 2) void hopf_qkn_seq_bwd_kernel(
         }
         __syncthreads();
         if (dim < total_modes) {
+            // sh_gk is the gradient on the write key used at t. Modes 1|2: that is k_hat[t]. Modes 3|4: it is
+            // k_hat[t-1] (held in sh_pend for the next, earlier, step); k_hat[t] gets the pending gradient from
+            // the write at t+1, plus (mode 4, tied Q = K) the read gradient at t.
+            if (mem_mode >= 3) {
+                sh_gt[dim] = sh_pend[dim] + ((mem_mode == 4) ? sh_gq[dim] : 0.0f);
+                sh_pend[dim] = sh_gk[dim];
+            } else {
+                sh_gt[dim] = sh_gk[dim];
+            }
+        }
+        __syncthreads();
+        if (dim < total_modes) {
             int h = dim / SH_MODES;
             int m = dim % SH_MODES;
             const int16_t* kq_h = saved_kq_sh + (tok_idx * num_heads + h) * (2 * SH_MODES);
             float dotk = 0.0f, dotq = 0.0f;
             for (int mm = 0; mm < SH_MODES; ++mm) {
-                dotk += sh_gk[h * SH_MODES + mm] * (static_cast<float>(kq_h[mm]) * (1.0f / 256.0f));
+                dotk += sh_gt[h * SH_MODES + mm] * (static_cast<float>(kq_h[mm]) * (1.0f / 256.0f));
                 dotq += sh_gq[h * SH_MODES + mm] * (static_cast<float>(kq_h[SH_MODES + mm]) * (1.0f / 256.0f));
             }
             float rk = saved_kq_r[(tok_idx * num_heads + h) * 2] * (1.0f / 256.0f);
             float rq = saved_kq_r[(tok_idx * num_heads + h) * 2 + 1] * (1.0f / 256.0f);
             float uk = static_cast<float>(kq_h[m]) * (1.0f / 256.0f);
             float uq = static_cast<float>(kq_h[SH_MODES + m]) * (1.0f / 256.0f);
-            float dk_raw = (sh_gk[dim] - dotk * uk) * rsqrtf(rk * rk + 1e-3f);
+            float dk_raw = (sh_gt[dim] - dotk * uk) * rsqrtf(rk * rk + 1e-3f);
             float dq_raw = (sh_gq[dim] - dotq * uq) * rsqrtf(rq * rq + 1e-3f);
+            if (mem_mode == 4) dq_raw = 0.0f;  // tied: W_q is unused, its read gradient went to k_hat[t]
             if (fabsf(dq_raw) > 4.0f) ++n_fuse_qk;
             if (fabsf(dk_raw) > 4.0f) ++n_fuse_qk;
             d_q_out[tok_idx * total_modes + dim] = fminf(fmaxf(dq_raw, -4.0f), 4.0f);

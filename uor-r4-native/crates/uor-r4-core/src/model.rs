@@ -915,6 +915,9 @@ pub struct UorlV2State {
     pub v_proj: Vec<i32>,
     /// Contiguous per-channel mixer accumulator [d_model] enabling NEON/AVX2 vectorization across d_head
     pub mix_acc: Vec<i32>,
+    /// --mem-mode 3|4 (training/probe only): per block, the previous token's QK-normed key k_hat[t-1] [nh * shm],
+    /// the 1-step-lagged write key. Zero before token 0, so token 0 writes nothing.
+    pub prev_k_hat: Vec<Vec<i64>>,
 }
 
 impl UorlV2State {
@@ -954,6 +957,7 @@ impl UorlV2State {
             k_proj: vec![0i32; nh * shm],
             v_proj: vec![0i32; d],
             mix_acc: vec![0i32; d],
+            prev_k_hat: vec![vec![0i64; nh * shm]; nb],
         }
     }
 }
@@ -1136,6 +1140,17 @@ pub fn forward_backbone_with<E: RoutedExperts>(
             if qkn {
                 k_sh = qk_norm_head_q8(&state.k_proj[h * shm..(h + 1) * shm]);
                 q_sh = qk_norm_head_q8(&state.q_proj[h * shm..(h + 1) * shm]);
+                // S1 (mem_mode 3): write with k_hat[t-1], read with q_hat[t]. S2 (mem_mode 4): the same, with tied
+                // Q = K (q_read[t] = k_hat[t]). Both use the D2 delta rule. k_sh becomes the write key.
+                if model.mem_mode >= 3 {
+                    let prev = &mut state.prev_k_hat[b][h * shm..(h + 1) * shm];
+                    if model.mem_mode == 4 {
+                        q_sh = k_sh;
+                    }
+                    let cur = k_sh;
+                    k_sh.copy_from_slice(prev);
+                    prev.copy_from_slice(&cur);
+                }
             }
 
             let c_start = h * d_head;
@@ -1154,7 +1169,7 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                     for m in 0..shm {
                         dm[m] = (hmem[(h * shm + m) * d_head + c] as i64 * decay) >> 8;
                     }
-                    let err = if model.mem_mode == 2 {
+                    let err = if model.mem_mode >= 2 {
                         let mut vold = 0i64;
                         for m in 0..shm {
                             vold += k_sh[m] * dm[m];
