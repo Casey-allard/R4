@@ -1,0 +1,41 @@
+=== 2026-12-14T23:23:45Z head f21f510 trainer 6aa92a1932448f3c
+=== p1 start 23:23:45
+=== p1 exit=0 end 23:56:26
+[VAL step=   0] NLL=8.4408 (Uniform=8.318) | BPT=12.177 | est_BPB=6.557 | Serve_Top1=0.02%
+[VAL   step=1000/20000] NLL=3.2296 | BPT=4.659 | est_BPB=2.509 (vs Uni=-2.201, Bi=-0.609) | Serve_Top1=37.66% (n=63836)
+[VAL   step=2000/20000] NLL=2.9186 | BPT=4.211 | est_BPB=2.267 (vs Uni=-2.442, Bi=-0.850) | Serve_Top1=41.32% (n=63836)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/ks-runs/p1.uor-lut | 104411136 bytes | steps=2000 val_nll=2.9186 val_bpb=2.2673 | GPU==CPU parity=0x4a336c0a733e9d68 | disk reload parity=0x4a336c0a733
+[RECALL L=   16] hit%: M=  1.6 M0(no mem)=  2.3 alt(v unseen)=  0.0 | median rank of v: shown=149 alt=297 nomem=279 | P(
+[RECALL L=   64] hit%: M=  0.0 M0(no mem)=  0.8 alt(v unseen)=  0.8 | median rank of v: shown=375 alt=449 nomem=254 | P(
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+exit=0
+=== s2-4k start 23:56:39
+=== s2-4k exit=0 end 00:41:57
+[VAL step=   0] NLL=8.4490 (Uniform=8.318) | BPT=12.189 | est_BPB=6.009 | Serve_Top1=0.04%
+[VAL   step= 250/20000] NLL=6.3092 | BPT=9.102 | est_BPB=4.487 (vs Uni=-0.060, Bi=-0.697) | Serve_Top1=3.80% (n=2420)
+[VAL   step= 500/20000] NLL=6.1320 | BPT=8.847 | est_BPB=4.361 (vs Uni=-0.186, Bi=-0.823) | Serve_Top1=8.10% (n=2420)
+[VAL   step= 750/20000] NLL=5.7003 | BPT=8.224 | est_BPB=4.054 (vs Uni=-0.493, Bi=-1.130) | Serve_Top1=15.87% (n=2420)
+[VAL   step=1000/20000] NLL=5.3221 | BPT=7.678 | est_BPB=3.785 (vs Uni=-0.762, Bi=-1.399) | Serve_Top1=21.12% (n=2420)
+[VAL   step=1250/20000] NLL=4.9929 | BPT=7.203 | est_BPB=3.551 (vs Uni=-0.996, Bi=-1.633) | Serve_Top1=27.48% (n=2420)
+[VAL   step=1500/20000] NLL=4.7332 | BPT=6.829 | est_BPB=3.366 (vs Uni=-1.181, Bi=-1.818) | Serve_Top1=31.90% (n=2420)
+[VAL   step=1750/20000] NLL=4.5367 | BPT=6.545 | est_BPB=3.226 (vs Uni=-1.320, Bi=-1.957) | Serve_Top1=34.79% (n=2420)
+[VAL   step=2000/20000] NLL=4.3550 | BPT=6.283 | est_BPB=3.097 (vs Uni=-1.450, Bi=-2.087) | Serve_Top1=37.69% (n=2420)
+[VAL   step=2250/20000] NLL=4.2053 | BPT=6.067 | est_BPB=2.991 (vs Uni=-1.556, Bi=-2.193) | Serve_Top1=40.91% (n=2420)
+[VAL   step=2500/20000] NLL=4.0592 | BPT=5.856 | est_BPB=2.887 (vs Uni=-1.660, Bi=-2.297) | Serve_Top1=42.77% (n=2420)
+[VAL   step=2750/20000] NLL=3.9427 | BPT=5.688 | est_BPB=2.804 (vs Uni=-1.743, Bi=-2.380) | Serve_Top1=44.46% (n=2420)
+[VAL   step=3000/20000] NLL=3.8611 | BPT=5.570 | est_BPB=2.746 (vs Uni=-1.801, Bi=-2.438) | Serve_Top1=45.58% (n=2420)
+[VAL   step=3250/20000] NLL=3.7711 | BPT=5.440 | est_BPB=2.682 (vs Uni=-1.865, Bi=-2.502) | Serve_Top1=47.11% (n=2420)
+[VAL   step=3500/20000] NLL=3.6576 | BPT=5.277 | est_BPB=2.601 (vs Uni=-1.946, Bi=-2.583) | Serve_Top1=48.18% (n=2420)
+[VAL   step=3750/20000] NLL=3.6040 | BPT=5.199 | est_BPB=2.563 (vs Uni=-1.984, Bi=-2.621) | Serve_Top1=49.92% (n=2420)
+[VAL   step=4000/20000] NLL=3.5336 | BPT=5.098 | est_BPB=2.513 (vs Uni=-2.034, Bi=-2.671) | Serve_Top1=50.66% (n=2420)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/ks-runs/s2-4k.uor-lut | 104411136 bytes | steps=4000 val_nll=3.5336 val_bpb=2.5130 | GPU==CPU parity=0x443a7f2f5f6638c2 | disk reload parity=0x443a7f2f
+[RECALL L=   16] hit%: M= 87.5 M0(no mem)=  8.6 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=258 nomem=135 | P(sh
+[RECALL L=   64] hit%: M= 18.0 M0(no mem)=  1.6 alt(v unseen)=  2.3 | median rank of v: shown=46 alt=283 nomem=166 | P(s
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=349 alt=370 nomem=259 | P(
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+exit=0
+KS2_DONE

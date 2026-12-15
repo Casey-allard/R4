@@ -57,3 +57,71 @@ The L=64 row ("plateaus at L=64") is open: 8.6% is low, but the run was not conv
 - Probe self-checks: rebuilt hmem / k / q mismatches 0; recallprobe argmax mismatches 0.
 
 No prose screen or 7k run has been started (Studio: stop after this report).
+
+---
+
+# P1 (S2 on prose, 2k) and S2-4k (S2 on recall, 4k): Studio, 14 Dec 2026
+
+Same branch, head `f21f510`, trainer sha `6aa92a1932448f3c`, no code change (`ks2run.sh`, `logs/runs2.log`).
+Both runs use the combined-run flags (`gainbound/gbcombo.sh`: λ4, `--conv-gain-max 1.20`,
+`--w-sh-out-init-q10 4096`, `--steps 20000`) plus `--mem-mode d2_kshift_tied`.
+
+Two choices made here, for Studio to check:
+- **Q10 4096, not Q10 1024.** The 2k baseline val 2.8967 is the combined run, and it used `--w-sh-out-init-q10 4096`
+  (its peak/b11 at 2k is 1.20, the reference Studio quoted). Q10 1024 was the rebal prose arm, which also needed
+  `--wv-scale-mult 4` and gave 2.8921.
+- **S2-4k is fresh with `--steps 20000 --stop-at-step 4000`.** The LR is cosine over `--steps`, so `--steps 4000` would
+  decay to the floor by 4k and change the schedule as well as the length. With 20000, steps 0–2k match the 2k S2 run
+  (val 4.3550 here vs 4.3442 there; the trainer is not bit-deterministic on corpus runs).
+
+## P1: S2 trained on prose (`clean_direct`), 2,000 steps
+
+| Bar | P1 (S2) | Combined baseline | Verdict |
+|---|---|---|---|
+| val NLL @1k | 3.2296 | 3.2414 | (log) |
+| val NLL @2k ≤ 2.897 ± 0.01 | **2.9186** | 2.8967 | **FAIL** (+0.012 over 2.907) |
+| mix RMS ≥ 10, every block | 43.3 (b0) – 64.9 (b11) at 2k | 17.5 – 39.9 | pass |
+| dhmem fuse = 0 | **4,776 hits** over the run; first at step 500; 16 of 20 logged steps; peak 913 at step 1,800; all in b0–b6, most in b0–b3 | 0 at every step to 2k | **FAIL** |
+| d_v / d_qk / d_carrier fuse | 0 / 24 (b11, b4, b6) / 0 | 0 / 0 / 0 | d_qk FAIL |
+| peak/b11 | 1.45 @1k, 1.58 @2k | 1.04, 1.20 | higher than baseline |
+| b11 max\|hmem\| / sat | 416 / 0.00% | 607 / 0.00% | pass |
+| GPU == CPU parity | `0x4a336c0a733e9d68`, disk reload equal | | pass |
+
+Recall on the prose-trained export (128 trials, `probe-p1.log`): **no spontaneous recall.**
+- L=16: M 1.6 / M0 2.3 / alt 0.0 → M−alt +1.6, and M is below M0. Median rank of the shown value 149 vs 297 unseen
+  (log2-rank gain +0.89): a weak ranking effect, no hits.
+- L=64: M 0.0 / M0 0.8 / alt 0.8 → M−alt −0.8.
+
+kqprobe (`kq-p1.log`): matched cosine stays 0.85–1.00 in every block (the tie), but the **mismatched** cosine rises
+with depth, from 0.01 at b0 to 0.10 at b4 and 0.26–0.33 at b9–b11. Prose-trained keys are much less
+selective in the upper blocks than recall-trained S2 keys (mismatched ≤ 0.07 at 2k).
+
+## S2-4k: S2 trained on `recall-synth-16-64-p100` to 4,000 steps
+
+val: 4.3550 @2k → 3.8611 @3k → 3.5336 @4k (top-1 37.7% → 50.7%), still falling ~0.07 per 250 steps at 4k.
+Fuse: 2 dhmem hits in the whole run (max 1 in a step); d_v, d_qk, d_carrier 0. b11 max|hmem| 315, sat 0.00%.
+GPU == CPU parity `0x443a7f2f5f6638c2`, disk reload equal. peak/b11 2.05 @2k, 2.21 @4k (carrier gradients ~10×
+smaller than on prose, so the ratio is of small numbers).
+
+| Recall (128 trials) | S2 @2k (2k run) | **S2 @4k** |
+|---|---|---|
+| L=16 M / M0 / alt | 66.4 / 4.7 / 0.0 | **87.5 / 8.6 / 0.0** |
+| L=16 M−alt, median rank shown/alt | +66.4, 0 / 192 | **+87.5, 0 / 258** |
+| L=64 M / M0 / alt | 8.6 / 0.8 / 0.8 | **18.0 / 1.6 / 2.3** |
+| L=64 M−alt, median rank shown/alt | +7.8, 75 / 195 | **+15.7, 46 / 283** |
+| L=64 mean log2-rank gain vs alt | +1.59 | +2.41 |
+| L=512 M / alt | 0.8 / 0.8 | 0.0 / 0.8 (chance) |
+
+kqprobe (`kq-s2-4k.log`), b11 matched / mismatched: L=16 0.69 / 0.16, L=64 0.78 / 0.19 (2k: 0.66 / 0.07, 0.74 / 0.08).
+Blocks b0–b8 mismatched stay ≤ 0.03.
+
+### Against Studio's two readings
+
+- "L=64 M−alt ≥ +25% by 4k → mainly undertrained": **not met** (+15.7).
+- "L=16 toward 85%+ while L=64 stalls under ~15–20% → contraction ceiling": **met by the numbers** (L=16 87.5,
+  L=64 18.0).
+- But L=64 has **not stalled**: it doubled from 8.6 to 18.0 in 2,000 steps, the median rank fell 75 → 46, and the
+  L=64 / L=16 ratio rose from 0.13 to 0.21. Two checkpoints cannot separate "slow climb toward a low ceiling" from
+  "plateau at ~20%". The pre-registered branch is the ceiling one; the curve is still moving.
+
+No 7k run, no v11 format bump, no code change (Studio: stop after this report). PR 14 and PR 15 stay unmerged.
