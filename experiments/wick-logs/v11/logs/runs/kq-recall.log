@@ -1,0 +1,20 @@
+3d1f3c0cc34f340b9d580b477b93128b13b1dc897ac13e986ba585518ccf2cf7  /mnt/nvme2tb/claude/uor-native/runs/v11-runs/recall.uor-lut
+[KQPROBE] model=/mnt/nvme2tb/claude/uor-native/runs/v11-runs/recall.uor-lut blocks=12 heads=8 modes=8 trials=128 lengths=[16, 64] mem_mode=5
+[GEOM] d_model=512 heads=8 key modes per head=8 d_head=64 | hmem per head = modes x d_head = 512 i32, per block = 4096
+[WCONV] b0  RMS wc0 0.1503 | wc1 0.0225 | wc2 0.0244 | wc3 0.0213
+[WCONV] b1  RMS wc0 0.1071 | wc1 0.0166 | wc2 0.0183 | wc3 0.0162
+[WCONV] b2  RMS wc0 0.0711 | wc1 0.0169 | wc2 0.0166 | wc3 0.0159
+[WCONV] b3  RMS wc0 0.0555 | wc1 0.0188 | wc2 0.0162 | wc3 0.0162
+[WCONV] b4  RMS wc0 0.0621 | wc1 0.0183 | wc2 0.0175 | wc3 0.0178
+[WCONV] b5  RMS wc0 0.0690 | wc1 0.0196 | wc2 0.0172 | wc3 0.0171
+[WCONV] b6  RMS wc0 0.0790 | wc1 0.0194 | wc2 0.0175 | wc3 0.0185
+[WCONV] b7  RMS wc0 0.0852 | wc1 0.0190 | wc2 0.0172 | wc3 0.0189
+[WCONV] b8  RMS wc0 0.0931 | wc1 0.0193 | wc2 0.0185 | wc3 0.0197
+[WCONV] b9  RMS wc0 0.1065 | wc1 0.0203 | wc2 0.0192 | wc3 0.0209
+[WCONV] b10 RMS wc0 0.1299 | wc1 0.0209 | wc2 0.0208 | wc3 0.0222
+[WCONV] b11 RMS wc0 0.1789 | wc1 0.0202 | wc2 0.0208 | wc3 0.0214
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 2026723 (must be 0)
+[KQPROBE L=16] self-check FAILED: numbers not printed
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 8315225 (must be 0)
+[KQPROBE L=64] self-check FAILED: numbers not printed
+exit=0
