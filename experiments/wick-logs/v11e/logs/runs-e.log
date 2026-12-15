@@ -1,0 +1,74 @@
+=== 2026-12-15T21:35:16Z head 4947b06 trainer 2cd899552cae8b90
+--- G5 recall data
+recallgen default mode reproduces recall-synth-16-64-p100 byte for byte
+recallgen --interleave src=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 total=30000000 lengths=[16, 64, 128, 256, 512] stride=40 seed_in=1 candidates=750000 skipped=5 supervised_targets=749995 targets_by_L=[149905, 150388, 149900, 149821, 149981] targets_per_12288_tokens=307.2 episodes_verified=749995
+a09e569907ecfa0b489e74670022376dc38c5f305fa6823f963eb799c0bc5544  train.tokens.u16
+2fe9b95f08dc2ab3dbfd27149f0e5da7cb4b8d0ef2e48e39f10bbb514f98621e  train.mask.u8
+gpu memory in use before vram smokes: 4 MiB
+--- G5 VRAM and timing smokes
+=== vram (--batch 24 --seq-len 512, 10 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 8.4 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-vram.uor-lut | 104501248 bytes | steps=10 val_nll=8.4515 val_bpb=6.5655 | GPU==CPU parity=0x963daaabe28b3936 | disk reload parity=0x963daaabe28b3936 | overflow_groups=0 |
+=== vram2048 (--batch 6 --seq-len 2048, 10 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 10.0 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-vram2048.uor-lut | 104501248 bytes | steps=10 val_nll=8.4484 val_bpb=5.9192 | GPU==CPU parity=0x1f1e8cd5a9ad8fdb | disk reload parity=0x1f1e8cd5a9ad8fdb | overflow_groups
+=== t2048 (--batch 6 --seq-len 2048, 60 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 58.6 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-t2048.uor-lut | 104501248 bytes | steps=60 val_nll=8.4484 val_bpb=5.9192 | GPU==CPU parity=0xdd634a49603a7f5d | disk reload parity=0xdd634a49603a7f5d | overflow_groups=0 
+=== vram1024 (--batch 12 --seq-len 1024, 10 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 7.0 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-vram1024.uor-lut | 104501248 bytes | steps=10 val_nll=8.4465 val_bpb=5.9179 | GPU==CPU parity=0xa493707db863d88b | disk reload parity=0xa493707db863d88b | overflow_groups
+=== t1024 (--batch 12 --seq-len 1024, 60 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 40.7 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-t1024.uor-lut | 104501248 bytes | steps=60 val_nll=8.4465 val_bpb=5.9179 | GPU==CPU parity=0x0da397f4e71918be | disk reload parity=0x0da397f4e71918be | overflow_groups=0 
+projected 4k wall: 6x2048 67.6 min (VRAM 13022 MiB) | 12x1024 46.9 min (VRAM 13022 MiB)
+chosen recall shape: --batch 6 --seq-len 2048
+--- G5 probe self-checks
+[RECALL L=   16] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=1140 alt=841 nomem=777 | P(shown<alt)=0.38 P(s
+[RECALL L=   64] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=2247 alt=2279 nomem=1676 | P(shown<alt)=0.50 P
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=3061 alt=2879 nomem=2847 | P(shown<alt)=0.44 P
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 16] ALL    | fact 125 /  92 / 164 | filler 125 /  90 / 164 | med gap +0
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 64] ALL    | fact 128 /  90 / 164 | filler 125 /  90 / 164 | med gap +3
+[KQPROBE L=512] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=512] binding write t=1 -> read t=511 (n=510 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=
+[BETA L=512] ALL    | fact 128 /  92 / 164 | filler 125 /  90 / 164 | med gap +3
+exit=0
+--- G5 calibration
+=== cal2048 (v11e, Q10 2048, stop 100, --batch 24 --seq-len 512, clean_direct) start 21:37:53
+=== cal2048 exit=0 end 21:39:22 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-cal2048.uor-lut | 104501248 bytes | steps=100 val_nll=8.4515 val_bpb=6.5655 | GPU==CPU parity=0x70f81abc077a220e | disk reload parity=0x70f81abc077a220e | overflow_groups
+=== cal1024 (v11e, Q10 1024, stop 100, --batch 24 --seq-len 512, clean_direct) start 21:39:22
+=== cal1024 exit=0 end 21:40:49 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4544 (Uniform=8.318) | BPT=12.197 | est_BPB=6.568 | Serve_Top1=0.02%
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-cal1024.uor-lut | 104501248 bytes | steps=100 val_nll=8.4544 val_bpb=6.5678 | GPU==CPU parity=0x81b671ec2553d8fc | disk reload parity=0x81b671ec2553d8fc | overflow_groups
+mix100 combo: b0=16.1 b1=16.3 b2=16.0 b3=16.1 b4=16.4 b5=16.2 b6=16.3 b7=16.0 b8=16.0 b9=16.4 b10=16.2 b11=16.4 
+mix100 2048: b0=20.6 b1=20.7 b2=21.1 b3=20.9 b4=20.6 b5=20.9 b6=20.7 b7=20.7 b8=20.9 b9=21.1 b10=20.7 b11=20.6 
+mix100 1024: b0=10.3 b1=10.4 b2=10.6 b3=10.5 b4=10.4 b5=10.5 b6=10.4 b7=10.4 b8=10.5 b9=10.6 b10=10.5 b11=10.3 
+choice: Q10 2048 mean|ln ratio to combo@100|=0.2496 band distance=0.000 | Q10 1024 0.4384 7.050
+chosen Q10 2048 (both rules)
+G5_PASS 2026-12-15T21:40:49Z
+=== prose (v11e, Q10 2048, stop 2000, --batch 24 --seq-len 512, clean_direct) start 21:40:49
+=== prose exit=0 end 22:16:22 dhmem-fuse-total=17 d_qk-fuse-total=3
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[VAL   step=1000/20000] NLL=3.1270 | BPT=4.511 | est_BPB=2.429 (vs Uni=-2.281, Bi=-0.688) | Serve_Top1=39.16% (n=63836)
+[VAL   step=2000/20000] NLL=2.7931 | BPT=4.030 | est_BPB=2.170 (vs Uni=-2.540, Bi=-0.948) | Serve_Top1=43.31% (n=63836)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-prose.uor-lut | 104501248 bytes | steps=2000 val_nll=2.7931 val_bpb=2.1698 | GPU==CPU parity=0x17f31d4baa3f4c13 | disk reload parity=0x17f31d4baa3f4c13 | overflow_groups=
+[RECALL L=   16] hit%: M=  8.6 M0(no mem)=  0.8 alt(v unseen)=  0.8 | median rank of v: shown=91 alt=337 nomem=313 | P(shown<alt)=0.92 P(sho
+[RECALL L=   64] hit%: M=  1.6 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=153 alt=424 nomem=292 | P(shown<alt)=0.88 P(sh
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=631 alt=656 nomem=582 | P(shown<alt)=0.50 P(sh
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 16] ALL    | fact 149 /  35 / 223 | filler 156 /  31 / 226 | med gap -7
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 64] ALL    | fact 149 /  37 / 222 | filler 154 /  30 / 226 | med gap -5
+[KQPROBE L=512] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=512] binding write t=1 -> read t=511 (n=510 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=
+[BETA L=512] ALL    | fact 147 /  37 / 221 | filler 154 /  29 / 227 | med gap -7
+exit=0
+STOPPED: prose fuse count over 10
+V11E_STOPPED

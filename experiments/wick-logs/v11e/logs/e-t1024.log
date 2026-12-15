@@ -1,0 +1,24 @@
+[DATA] Loaded UORT v1 stream: 30000000 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 0.05s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E FULL | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=12 x Seq=1024 (12288 tok/step) | Steps=20000 | EvalEvery=1000 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-t1024.uor-lut
+============================================================================
+[SPLIT] Train=28000000 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.09s, n=49998) Uniform: NLL=8.318 BPB=5.828 | Unigram: NLL=6.889 BPB=4.827 | Bigram: NLL=7.757 BPB=5.435 Top1=0.54%
+[BAKEOFF] routed-expert weight code 3 (UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw); starting shadows quantized
+[VAL step=   0] NLL=8.4465 (Uniform=8.318) | BPT=12.186 | est_BPB=5.918 | Serve_Top1=0.04%
+[XRAY  step=   0] embed_rms=148.2 | carrier_rms=256.4 | carrier_mean=-1.9
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=150 (v19 rule) | router_ema=false | log_every=100
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000 | b2 0.0000/0.0000/0.0000/0.0000 | b3 0.0000/0.0000/0.0000/0.0000 | b4 0.0000/0.0000/0.0000/0.0000 | b5 0.0000/0.0000/0.0000/0.0000 | b6 0.0000/0.0000/0.0000/0.0000 | b7 0.0000/0.0000/0.0000/0.0000 | b8 0.0000/0.0000/0.0000/0.0000 | b9 0.0000/0.0000/0.0000/0.0000 | b10 0.0000/0.0000/0.0000/0.0000 | b11 0.0000/0.0000/0.0000/0.0000
+[TRAIN step=   1/20000] NLL=8.4549 | BPT=12.198 | Top1=0.34% | H4_alive=120.0/120 | lr=0.00001 | 13433 tok/s
+[P0    step=   1] route_entropy mean=0.9703 min_block_step=0.9578 (1.0=uniform over 120 experts, 12 samples) | grad_norm mean=10.5345 max=10.5345 clipped=0/1 steps
+[STOP  step=   60/20000] --stop-at-step reached (LR schedule kept for 20000 steps)
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=737280) in 40.7s (6038364 train tok/s) | train NLL 8.4549 -> 8.4549 | val NLL 8.4465 -> 8.4465
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-t1024.uor-lut | 104501248 bytes | steps=60 val_nll=8.4465 val_bpb=5.9179 | GPU==CPU parity=0x0da397f4e71918be | disk reload parity=0x0da397f4e71918be | overflow_groups=0 | trainer_commit=4947b061dea1b588c6b502b387cb58960168b379
