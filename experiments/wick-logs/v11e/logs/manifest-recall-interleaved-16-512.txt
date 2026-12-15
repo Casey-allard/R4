@@ -1,0 +1,1 @@
+recallgen --interleave src=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 total=30000000 lengths=[16, 64, 128, 256, 512] stride=40 seed_in=1 candidates=750000 skipped=5 supervised_targets=749995 targets_by_L=[149905, 150388, 149900, 149821, 149981] targets_per_12288_tokens=307.2 episodes_verified=749995
