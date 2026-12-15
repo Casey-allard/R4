@@ -5,8 +5,8 @@
 #   G1 mode 0 byte-for-byte PR 17, forward determinism of modes 1-8, legacy smoke parity and hash counts (stated at G1 below)
 #   G2 core unit tests + V11-D smoke GPU == CPU == reload, twice, identical file sha, different from the V11-C smoke
 #   G3 planted forward defect A: CPU mode 8 decays with HEAD_DECAY_Q8_V6 + decay_q18 -> parity must fail; restore, rebuild
-#   G4 gradcheck: all 27 V11D checks and 6 z_in checks inside slope +-20% / corr >= 0.9; strict cos < 0.995 count <= 14/27,
-#      lowest cos >= 0.919; legacy outside-tolerance list identical to PR 17 (gradcheck-c.log)
+#   G4 paired gradcheck (Studio 15 Dec): all 27 V11D checks and 6 z_in checks at h = 16 inside slope +-20% / corr >= 0.9; strict cos < 0.995 count <= 14/27,
+#      lowest cos >= 0.919, all on the paired 3-seed check; legacy outside-tolerance list identical to PR 17 (gradcheck-c.log)
 #      planted backward defect B: the V11-D backward decay divided by 256 -> V11D checks must fail; restore, rebuild,
 #      binary sha == G2 binary, smoke sha == G2 smoke
 #   Then G5 and the runs: exec v11drun.sh.
@@ -84,17 +84,25 @@ grep -q "QKN V11D strict cos summary" $O/gradcheck-d.log || stop "G4 no V11D sec
 [ "$(sed -n '/QKN V11D scenario/,$p' $O/gradcheck-d.log | grep -cE ' cos -?[0-9.]+ flips ')" = 33 ] || stop "G4 expected 33 V11D check lines"
 cmp -s <(fl $O/gradcheck-c.log) <(fl $O/gradcheck-d.log) && echo "  legacy modes: same outside-tolerance list as PR 17 (gradcheck-c.log), $(fl $O/gradcheck-d.log | wc -l) lines" >> $S || { diff <(fl $O/gradcheck-c.log) <(fl $O/gradcheck-d.log) >> $S; MISS="$MISS legacy-list"; }
 grep -q "MISMATCH" $O/gradcheck-d.log && MISS="$MISS clamp-stats"
-[ "$(bad $O/gradcheck-d.log .)" = 0 ] || { sed -n '/RESULT/,$p' $O/gradcheck-d.log | grep V11D >> $S; MISS="$MISS slope/corr"; }
-read CM CL <<< "$(grep 'QKN V11D strict cos' $O/gradcheck-d.log | sed -E 's/.*summary: ([0-9]+)\/27 .*lowest cos (-?[0-9.]+).*/\1 \2/')"
-awk -v m="$CM" -v l="$CL" 'BEGIN{exit !(m != "" && l != "" && m+0 <= 14 && l+0 >= 0.919)}' || MISS="$MISS strict-cos($CM,$CL)"
+[ "$(bad $O/gradcheck-d.log .)" = 0 ] || { sed -n '/RESULT/,$p' $O/gradcheck-d.log | grep V11D >> $S; }
+[ "$(sed -n "/RESULT/,\$p" $O/gradcheck-d.log | grep "QKN V11D" | grep -vc slope)" = 0 ] || MISS="$MISS v11d-nonfinite-or-unused-input"
 [ -z "$MISS" ] || stop "G4 missed:$MISS"
+# Studio 15 Dec: the single-seed 24-direction V11D slope/corr/cos above is logged only. The gate is the paired check,
+# V11-C vs V11-D on the same inputs, 3 seeds x 256 directions (bars in run_grad_check_paired).
+echo "--- G4 paired V11-C vs V11-D" >> $S
+$TB --grad-check-paired --tier 6m > $O/gradcheck-d-paired.log 2>&1; e=$?; echo "paired exit=$e" >> $S
+grep -vE "^$" $O/gradcheck-d-paired.log >> $S
+[ $e = 0 ] && grep -q "^\[PAIRED\] RESULT: PASS" $O/gradcheck-d-paired.log && [ "$(grep -c 'PAIRED\] seed .* summary: .*/27 .*/27 ' $O/gradcheck-d-paired.log)" = 3 ] || stop "G4 paired check"
 echo "--- G4 planted defect B: V11-D backward decay / 256" >> $S
 plant $K 's/static_cast<float>\(decay_q\) \* \(1\.0f \/ 1024\.0f\)/static_cast<float>(decay_q) * (1.0f \/ 256.0f)/'
 build defB; $TB --grad-check --tier 6m > $O/gradcheck-d-defB.log 2>&1; echo "gradcheck-defB exit=$? | $(grep RESULT $O/gradcheck-d-defB.log)" >> $S
 z=$(bad $O/gradcheck-d-defB.log slope); echo "gradcheck-defB: $z V11D slope/corr checks of 33 outside tolerance" >> $S
 sed -n '/RESULT/,$p' $O/gradcheck-d-defB.log | grep "QKN V11D" | head -40 >> $S
 grep "strict cos summary" $O/gradcheck-d-defB.log | grep V11D >> $S
-[ "$z" -gt 0 ] || stop "G4 defect B was not caught"
+# Clean code already misses some single-seed V11D checks, so B must add new ones: 18 of the 33 (v, k, z_in) pass through the decay.
+vl() { sed -n "/RESULT/,\$p" $1 | grep "QKN V11D" | grep slope | sed -E "s/: slope.*//" | sort; }
+new=$(comm -13 <(vl $O/gradcheck-d.log) <(vl $O/gradcheck-d-defB.log) | wc -l); echo "gradcheck-defB: $new checks fail that pass on clean code (bar 9)" >> $S
+[ "$new" -ge 9 ] || stop "G4 defect B was not caught sharply"
 git -C $W checkout -- $K; clean "after G4"
 build final; [ "$(bsha)" = "$BIN" ] || stop "final rebuild is not the G2 binary $BIN"
 sm v11d-final "$Q --mem-mode v11d" || stop "final smoke"; [ "$(sha v11d-final)" = "$(sha v11d-1)" ] || stop "final smoke differs from the G2 smoke"

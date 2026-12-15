@@ -566,6 +566,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mem_mode: u8 = 0;
     let mut grad_check = false;
     let mut fwd_check = false;
+    let mut grad_check_paired = false;
     let mut v10_selftest = false;
     let mut d97_selftest = false;
     let mut conv_bound_selftest = false;
@@ -743,6 +744,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 grad_check = true;
                 i += 1;
             }
+            "--grad-check-paired" => {
+                grad_check_paired = true;
+                i += 1;
+            }
             "--fwd-check" => {
                 fwd_check = true;
                 i += 1;
@@ -759,6 +764,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if grad_check {
         return gradcheck::run_grad_check(cfg);
+    }
+    if grad_check_paired {
+        return gradcheck::run_grad_check_paired(cfg);
     }
     if fwd_check {
         return fwdcheck::run_fwd_check(cfg);

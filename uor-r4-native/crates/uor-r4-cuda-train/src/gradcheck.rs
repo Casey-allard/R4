@@ -892,3 +892,155 @@ fn qkn_section(
     }
     Ok(())
 }
+
+/// Slope, correlation, cosine and sign flips of one check (same definitions as `qkn_section`).
+#[derive(Clone, Copy)]
+struct FdStats {
+    slope: f64,
+    corr: f64,
+    cos: f64,
+    flips: usize,
+}
+
+fn fd_stats(an: &[f64], fd: &[f64]) -> FdStats {
+    let n = an.len() as f64;
+    let dot = |x: &[f64], y: &[f64]| x.iter().zip(y).map(|(a, b)| a * b).sum::<f64>();
+    let (aa, ff, af) = (dot(an, an), dot(fd, fd), dot(an, fd));
+    let (ma, mf) = (an.iter().sum::<f64>() / n, fd.iter().sum::<f64>() / n);
+    let (va, vf) = (aa - n * ma * ma, ff - n * mf * mf);
+    FdStats {
+        slope: af / ff.max(1e-300),
+        corr: (af - n * ma * mf) / (va.sqrt() * vf.sqrt()).max(1e-300),
+        cos: af / (aa.sqrt() * ff.sqrt()).max(1e-300),
+        flips: an.iter().zip(fd).filter(|(x, y)| *x * *y < 0.0).count(),
+    }
+}
+
+/// `--grad-check-paired` (Studio ruling, 15 Dec): V11-C (mode 7) against V11-D (mode 8) on identical inputs,
+/// gradient seeds and perturbation directions, over 3 shared seeds and 256 directions. `--grad-check` seeds its
+/// inputs by mode, so it cannot compare two modes. Scenarios and step sizes are those of `qkn_section`, plus z_in at
+/// h = 8, 16 and 32 in every scenario; only h = 16 is gated. Bars, each on every seed:
+///   V11-D slope +-20% and corr >= 0.90 on the 27 base checks and the 6 z_in checks at h = 16;
+///   |slope(V11-D) - slope(V11-C)| <= 0.03 on w_conv and <= 0.015 on z_in at h = 16;
+///   V11-D base checks with cos < 0.995: <= 14 of 27 and <= V11-C + 1; lowest cos >= 0.919 and >= V11-C - 0.01.
+pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    const SEEDS: [u64; 3] = [0x11, 0x12, 0x13];
+    const N_DIRS: usize = 256;
+    const SM: usize = 16;
+    let (b, t, d, nh) = (8usize, 64usize, cfg.d_model, cfg.num_heads);
+    let (n_tok, qk) = (b * t, nh * SM);
+    if d % 64 != 0 || d > 512 || (d / nh) % 32 != 0 {
+        return Err(format!("grad check needs d_model % 64 == 0, <= 512, d_head % 32 == 0 (got d={d}, heads={nh})").into());
+    }
+    let drv = CudaDriver::new(0)?;
+    let module = drv.load_ptx(GATE1_PTX)?;
+    let mut h = new_harness(&drv, module, SM, b, t, d, nh)?;
+    let want_qk = 1.0 / ((d / nh) as f64).sqrt();
+    let mut failures: Vec<String> = Vec::new();
+    println!("[PAIRED] V11C (mode 7) vs V11D (mode 8), B={b} T={t}, {N_DIRS} shared directions, seeds {SEEDS:x?}; k and z_in expect slope {want_qk:.3}, the rest 1.000");
+    for seed in SEEDS {
+        // Per mode (V11-C, V11-D): base checks with cos < 0.995 and the lowest cos.
+        let (mut misses, mut cos_min, mut n_base) = ([0usize; 2], [f64::INFINITY; 2], 0usize);
+        for (scen, saturated, small_r, sseed, k_delta) in
+            [("unsaturated", false, false, 0x0B5Eu64, 8i64), ("saturated", true, false, 0x5A7, 16), ("small-r", false, true, 0x5EA1, 1)]
+        {
+            let mut rng = Rng(sseed ^ (seed << 32));
+            let mut blocks = make_blocks(&mut rng, saturated, n_tok, d, qk);
+            if small_r {
+                // As in qkn_section: small keys, and every head exactly zero at every 5th token.
+                for bp in blocks.iter_mut() {
+                    for v in bp.k_in.iter_mut().chain(bp.q_in.iter_mut()) {
+                        *v = (rng.normal() * 6.0) as i32;
+                    }
+                    for tok in (0..n_tok).step_by(5) {
+                        bp.k_in[tok * qk..(tok + 1) * qk].fill(0);
+                        bp.q_in[tok * qk..(tok + 1) * qk].fill(0);
+                    }
+                }
+            }
+            let x0: Vec<i32> = (0..n_tok * d).map(|_| (rng.normal() * 140.0) as i32).collect();
+            let g: Vec<f32> = (0..n_tok * d).map(|_| (rng.normal() * 0.05) as f32).collect();
+            let mut analytic = Vec::with_capacity(2);
+            for mode in [7, 8] {
+                h.mem_mode = mode;
+                h.forward(&x0, &blocks, false)?;
+                analytic.push(h.backward(&g, true, true)?);
+            }
+            // (label, target, step, length, allowed |slope difference|, gated)
+            let mut checks: Vec<(String, Target, i64, usize, f64, bool)> =
+                vec![("input carrier".into(), Target::Input, 8, n_tok * d, f64::INFINITY, true)];
+            for bi in 0..2 {
+                checks.push((format!("b{bi} w_conv"), Target::WConv(bi), 8, 4 * d, 0.03, true));
+                checks.push((format!("b{bi} w_sh_out"), Target::WShOut(bi), 128, d, f64::INFINITY, true));
+                checks.push((format!("b{bi} v"), Target::V(bi), 256, n_tok * d, f64::INFINITY, true));
+                checks.push((format!("b{bi} k"), Target::K(bi), k_delta, n_tok * qk, f64::INFINITY, true));
+                for zh in [8i64, 16, 32] {
+                    checks.push((format!("b{bi} z_in h={zh}"), Target::Z(bi), zh, n_tok * qk, 0.015, zh == 16));
+                }
+            }
+            println!("\n[PAIRED] seed {seed:#x} scenario: {scen}\n  {:<16} {:>34} | {:>34} | {:>8}", "check", "V11C slope corr cos flips", "V11D slope corr cos flips", "D - C");
+            for (label, target, delta, len, max_gap, gated) in &checks {
+                let is_z = matches!(target, Target::Z(_));
+                let is_k = matches!(target, Target::K(_));
+                let mut drng = Rng(0xD1C0 ^ (*len as u64) ^ (seed << 40));
+                let mut fd = [Vec::with_capacity(N_DIRS), Vec::with_capacity(N_DIRS)];
+                let mut an = [Vec::with_capacity(N_DIRS), Vec::with_capacity(N_DIRS)];
+                for _ in 0..N_DIRS {
+                    let mut u: Vec<i64> = (0..*len).map(|_| drng.sign()).collect();
+                    for (i, ui) in u.iter_mut().enumerate() {
+                        if (is_z && i % qk >= nh) || (is_k && small_r && (i / qk) % 5 == 0) {
+                            *ui = 0;
+                        }
+                    }
+                    let (xp, bp) = perturb(&blocks, &x0, *target, &u, *delta);
+                    let (xm, bm) = perturb(&blocks, &x0, *target, &u, -*delta);
+                    for (mi, mode) in [7, 8].into_iter().enumerate() {
+                        h.mem_mode = mode;
+                        fd[mi].push((h.loss(&xp, &bp, &g)? - h.loss(&xm, &bm, &g)?) / 2.0);
+                        an[mi].push(analytic_dot(&analytic[mi], *target, &u, *delta));
+                    }
+                }
+                let s = [fd_stats(&an[0], &fd[0]), fd_stats(&an[1], &fd[1])];
+                let gap = s[1].slope - s[0].slope;
+                let want = if is_z || is_k { want_qk } else { 1.0 };
+                let mut bad = Vec::new();
+                if *gated {
+                    if !((s[1].slope / want - 1.0).abs() <= 0.2 && s[1].corr >= 0.9) {
+                        bad.push(format!("V11D slope {:.4} (want {want:.3}) corr {:.3}", s[1].slope, s[1].corr));
+                    }
+                    if !(gap.abs() <= *max_gap) && max_gap.is_finite() {
+                        bad.push(format!("slope difference {gap:+.4} (bar {max_gap})"));
+                    }
+                }
+                if !is_z {
+                    n_base += 1;
+                    for mi in 0..2 {
+                        misses[mi] += usize::from(!(s[mi].cos >= 0.995));
+                        cos_min[mi] = if s[mi].cos.is_nan() { f64::NEG_INFINITY } else { cos_min[mi].min(s[mi].cos) };
+                    }
+                }
+                let cell = |x: &FdStats| format!("{:.4} {:+.3} {:.4} {:>3}", x.slope, x.corr, x.cos, x.flips);
+                println!(
+                    "  {label:<16} {:>34} | {:>34} | {gap:+.4}{}{}",
+                    cell(&s[0]), cell(&s[1]), if *gated { "" } else { "  (logged only)" }, if bad.is_empty() { "" } else { "  <- FAIL" }
+                );
+                failures.extend(bad.into_iter().map(|m| format!("seed {seed:#x} {scen} {label}: {m}")));
+            }
+        }
+        println!(
+            "\n[PAIRED] seed {seed:#x} summary: cos < 0.995 on V11C {}/{n_base} V11D {}/{n_base} | lowest cos V11C {:.4} V11D {:.4}",
+            misses[0], misses[1], cos_min[0], cos_min[1]
+        );
+        if misses[1] > 14 || misses[1] > misses[0] + 1 {
+            failures.push(format!("seed {seed:#x}: V11D cos count {} (bars: 14, V11C {} + 1)", misses[1], misses[0]));
+        }
+        if !(cos_min[1] >= 0.919 && cos_min[1] >= cos_min[0] - 0.01) {
+            failures.push(format!("seed {seed:#x}: V11D lowest cos {:.4} (bars: 0.919, V11C {:.4} - 0.01)", cos_min[1], cos_min[0]));
+        }
+    }
+    println!("[PAIRED] RESULT: {} ({} miss(es))", if failures.is_empty() { "PASS" } else { "FAIL" }, failures.len());
+    for f in &failures {
+        println!("[PAIRED]   {f}");
+    }
+    Ok(())
+}
