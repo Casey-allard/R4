@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { LiveManifoldSnapshot } from '../engine/d11Runtime';
 import { TOKEN_PHASE_META } from '../engine/hopfProjection';
+import { isStaticDeployment, probeResponseLooksStatic } from '../engine/runtimeEnv';
 import {
   analyzeTraceAnomalies,
   exportTraceToOtlpJson,
@@ -112,10 +113,11 @@ export function TracesView({
   const [copiedOtlp, setCopiedOtlp] = useState(false);
 
   const refreshServerTraces = () => {
+    if (isStaticDeployment()) return;
     fetch('/api/v1/traces?limit=40', {
       headers: { 'X-Requested-With': 'uor-r4-studio' },
     })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (!probeResponseLooksStatic(r) && r.ok ? r.json() : null))
       .then((data: { data?: ServerTraceEntry[] } | null) => {
         if (data && Array.isArray(data.data)) {
           setApiTraces(data.data);

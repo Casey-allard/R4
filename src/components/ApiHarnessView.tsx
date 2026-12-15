@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Loader2, Play, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { EndpointProfile } from '../engine/chatRuntimeLogic';
+import { isStaticDeployment, probeResponseLooksStatic } from '../engine/runtimeEnv';
 import { HarnessTarget } from './CursorChatPanel';
 
 interface HarnessHealth {
@@ -92,12 +93,14 @@ export function ApiHarnessView({
       : 'http://localhost:3000';
   const baseUrl = `${origin}/api/v1`;
   const hostedModel = loadedModelId || health?.loadedModel || 'uor-r4-hopf-local';
+  const staticMode = isStaticDeployment();
 
   const fetchHealth = () => {
+    if (isStaticDeployment()) return;
     fetch('/api/v1/health', {
       headers: { 'X-Requested-With': 'uor-r4-studio' },
     })
-      .then((r) => (r.ok ? r.json() : null))
+      .then((r) => (!probeResponseLooksStatic(r) && r.ok ? r.json() : null))
       .then((data: HarnessHealth | null) => {
         if (data) setHealth(data);
       })
@@ -164,6 +167,16 @@ print(resp.choices[0].message.content)`,
     e.preventDefault();
     const prompt = testPrompt.trim();
     if (!prompt || isTesting) return;
+    if (isStaticDeployment()) {
+      setTestResponse({
+        status: 0,
+        latencyMs: 0,
+        traceId: '',
+        rootKappa: '',
+        body: 'Browser-Only Static Mode (GitHub Pages): the local /api/v1/* HTTP gateway is only active when running Studio locally (`npm run dev`). Use the Local Endpoints tab to connect directly to Ollama, LM Studio, or vLLM, or run models directly in-browser via Agent / Models.',
+      });
+      return;
+    }
     setIsTesting(true);
     const t0 = performance.now();
     try {
@@ -442,6 +455,15 @@ print(resp.choices[0].message.content)`,
         {/* TAB 2: GATEWAY & SNIPPETS */}
         {apiTab === 'gateway' && (
           <div className="space-y-6">
+            {staticMode && (
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                <span className="font-medium">Browser-Only Static Mode:</span> The hosted{' '}
+                <code className="font-mono text-amber-100">/api/v1/*</code> Express gateway is active
+                when running locally (<code className="font-mono text-amber-100">npm run dev</code>
+                ). In-browser WASM/WebGPU models and the Local Endpoints tab work directly without a
+                server.
+              </div>
+            )}
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-medium text-[#98A3B8]">Hosted Gateway Endpoints</h2>
@@ -519,6 +541,13 @@ print(resp.choices[0].message.content)`,
         {/* TAB 3: LIVE TEST */}
         {apiTab === 'test' && (
           <section className="space-y-3">
+            {staticMode && (
+              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                <span className="font-medium">Browser-Only Static Mode:</span>{' '}
+                <code className="font-mono text-amber-100">POST /api/v1/chat/completions</code>{' '}
+                requires running the optional local server (<code className="font-mono text-amber-100">npm run dev</code>).
+              </div>
+            )}
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs text-[#7D879B]">
                 Dispatch a live request to{' '}

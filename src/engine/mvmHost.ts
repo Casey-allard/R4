@@ -3,6 +3,7 @@
 // bidirectional Studio /workspace sync, and direct zero-cost browser networking.
 
 import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './browserIndexedDbFs';
+import { withBase } from './runtimeEnv';
 import {
   GLOBAL_STITCH_BRIDGE,
   describeNetworkMode,
@@ -291,7 +292,7 @@ export class MvmHost {
     this.emitStatus();
 
     this.readyPromise = (async () => {
-      const worker = new Worker('/vm/mvm-worker.mjs', { type: 'module' });
+      const worker = new Worker(withBase('vm/mvm-worker.mjs'), { type: 'module' });
       this.worker = worker;
 
       worker.addEventListener('message', ({ data }) => {

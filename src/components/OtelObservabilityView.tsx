@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import type { LiveManifoldSnapshot } from '../engine/d11Runtime';
 import type { NativeUorlLoadedSession } from '../engine/nativeUorlChat';
+import { isStaticDeployment, probeResponseLooksStatic } from '../engine/runtimeEnv';
 import type { OtelUorTrace } from '../engine/telemetry';
 import {
   buildOtlpTelemetryBundleJson,
@@ -446,14 +447,16 @@ export function OtelObservabilityView({
 
   // Fetch server-recorded API traces so Telemetry ties into external OpenAI-compatible traffic too
   useEffect(() => {
+    if (isStaticDeployment()) return;
     let active = true;
     const loadServerTraces = async () => {
+      if (isStaticDeployment()) return;
       try {
         const resp = await fetch('/api/v1/traces?limit=40', {
           headers: { 'X-Requested-With': 'uor-r4-studio' },
           cache: 'no-store',
         });
-        if (!resp.ok || !active) return;
+        if (probeResponseLooksStatic(resp) || !resp.ok || !active) return;
         const json = (await resp.json()) as {
           data?: Array<OtelUorTrace & { source?: 'api' | 'studio'; model?: string }>;
         };
@@ -487,22 +490,26 @@ export function OtelObservabilityView({
 
     const sampleOnce = async () => {
       let host: HostSystemMetricsSnapshot | null = null;
-      try {
-        const resp = await fetch('/api/otel/system', {
-          headers: { 'X-Requested-With': 'uor-r4-studio' },
-          cache: 'no-store',
-        });
-        if (resp.ok) {
-          host = (await resp.json()) as HostSystemMetricsSnapshot;
-          if (!cancelled) {
-            setHostSnapshot(host);
-            setHostReachable(true);
+      if (!isStaticDeployment()) {
+        try {
+          const resp = await fetch('/api/otel/system', {
+            headers: { 'X-Requested-With': 'uor-r4-studio' },
+            cache: 'no-store',
+          });
+          if (!probeResponseLooksStatic(resp) && resp.ok) {
+            host = (await resp.json()) as HostSystemMetricsSnapshot;
+            if (!cancelled) {
+              setHostSnapshot(host);
+              setHostReachable(true);
+            }
+          } else if (!cancelled) {
+            setHostReachable(false);
           }
-        } else if (!cancelled) {
-          setHostReachable(false);
+        } catch {
+          if (!cancelled) setHostReachable(false);
         }
-      } catch {
-        if (!cancelled) setHostReachable(false);
+      } else if (!cancelled) {
+        setHostReachable(false);
       }
 
       if (cancelled) return;

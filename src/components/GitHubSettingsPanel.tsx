@@ -14,6 +14,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { isTrustedOAuthOrigin } from '../lib/oauthOrigin';
+import { isStaticDeployment } from '../engine/runtimeEnv';
 
 export interface GitHubAuthUser {
   login: string;
@@ -73,6 +74,8 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
 
   const [commitMessage, setCommitMessage] = useState('');
   const [pushing, setPushing] = useState(false);
+  const [publicRepoInput, setPublicRepoInput] = useState('casey-allard/R4');
+  const staticMode = isStaticDeployment();
   const [gitChanges, setGitChanges] = useState<Array<{ status: string; path: string }>>([]);
   const [loadingGitStatus, setLoadingGitStatus] = useState(false);
 
@@ -309,6 +312,10 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 <span>{disconnecting ? 'Signing out…' : 'Disconnect'}</span>
               </button>
             </div>
+          ) : staticMode ? (
+            <span className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300">
+              Browser-Only Public Import
+            </span>
           ) : (
             <button
               type="button"
@@ -327,32 +334,67 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
           )}
         </div>
 
-        {!connection.configured && !connection.connected && (
-          <div className="rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-[11px] text-amber-200 space-y-2">
-            <div className="font-medium">One-time OAuth App Setup Required</div>
-            <p className="text-amber-200/85 leading-relaxed">
-              Create a GitHub OAuth App in GitHub Developer Settings, add the callback URL below,
-              and save <code className="font-mono text-amber-100">GITHUB_CLIENT_ID</code> and{' '}
-              <code className="font-mono text-amber-100">GITHUB_CLIENT_SECRET</code> in your app secrets.
+        {staticMode ? (
+          <div className="rounded-md border border-white/[0.08] bg-white/[0.03] px-3 py-3 text-[11px] text-[#c7cdd9] space-y-2.5">
+            <div className="font-medium text-[#f3f4f6]">
+              Public Repository Import (Browser-Only)
+            </div>
+            <p className="text-[#8d94a3] leading-relaxed">
+              Hosted statically on GitHub Pages with zero backend servers or API keys. Import any public GitHub repository directly into your browser&apos;s IndexedDB workspace via GitHub&apos;s HTTPS API.
             </p>
-            <div className="flex items-center gap-2 rounded border border-amber-500/25 bg-[#0d0e11]/80 px-2.5 py-1.5 font-mono text-[10.5px] text-[#d5dae6]">
-              <span className="truncate flex-1" data-testid="github-callback-url">
-                {displayCallbackUrl}
-              </span>
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <input
+                type="text"
+                value={publicRepoInput}
+                onChange={(e) => setPublicRepoInput(e.target.value)}
+                aria-label="Public GitHub repository owner/repo"
+                placeholder="casey-allard/R4"
+                className="min-w-0 flex-1 rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1.5 font-mono text-[11.5px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-indigo-500/60 focus:outline-none"
+              />
               <button
                 type="button"
-                onClick={handleCopyCallback}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1b1f29] hover:bg-[#252a36] text-[#d5dae6] cursor-pointer shrink-0"
+                onClick={() => void handlePull(publicRepoInput)}
+                disabled={pullingRepo !== null || !publicRepoInput.trim()}
+                className="flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-[#EDF2FC] px-3 py-1.5 text-[11.5px] font-medium text-[#090B0F] transition-colors hover:bg-white disabled:opacity-50 cursor-pointer"
               >
-                {copiedCallback ? (
-                  <Check className="w-3 h-3 text-emerald-400" />
+                {pullingRepo ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Copy className="w-3 h-3" />
+                  <GitPullRequestArrow className="w-3.5 h-3.5" />
                 )}
-                <span>{copiedCallback ? 'Copied' : 'Copy'}</span>
+                <span>{pullingRepo ? 'Importing…' : 'Import into Workspace'}</span>
               </button>
             </div>
           </div>
+        ) : (
+          !connection.configured &&
+          !connection.connected && (
+            <div className="rounded-md border border-amber-500/25 bg-amber-500/10 px-3 py-2.5 text-[11px] text-amber-200 space-y-2">
+              <div className="font-medium">One-time OAuth App Setup Required</div>
+              <p className="text-amber-200/85 leading-relaxed">
+                Create a GitHub OAuth App in GitHub Developer Settings, add the callback URL below,
+                and save <code className="font-mono text-amber-100">GITHUB_CLIENT_ID</code> and{' '}
+                <code className="font-mono text-amber-100">GITHUB_CLIENT_SECRET</code> in your app secrets.
+              </p>
+              <div className="flex items-center gap-2 rounded border border-amber-500/25 bg-[#0d0e11]/80 px-2.5 py-1.5 font-mono text-[10.5px] text-[#d5dae6]">
+                <span className="truncate flex-1" data-testid="github-callback-url">
+                  {displayCallbackUrl}
+                </span>
+                <button
+                  type="button"
+                  onClick={handleCopyCallback}
+                  className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1b1f29] hover:bg-[#252a36] text-[#d5dae6] cursor-pointer shrink-0"
+                >
+                  {copiedCallback ? (
+                    <Check className="w-3 h-3 text-emerald-400" />
+                  ) : (
+                    <Copy className="w-3 h-3" />
+                  )}
+                  <span>{copiedCallback ? 'Copied' : 'Copy'}</span>
+                </button>
+              </div>
+            </div>
+          )
         )}
 
         {error && (

@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import qatGemma4ScriptRaw from '../../scripts/qat_gemma4_uor_r4.py?raw';
 import { ConvertedModelStatus } from '../engine/convertedModelClient';
+import { isStaticDeployment } from '../engine/runtimeEnv';
 import { D11BenchmarkResult } from '../engine/d11Runtime';
 import { RadialComparisonReport } from '../engine/hopf';
 import {
@@ -785,8 +786,14 @@ export function ModelsView({
                     <span>{runningGate0 ? 'Measuring…' : 'Gate 0 Multi-Core'}</span>
                   </button>
                   <a
-                    href="/api/gate1/bundle.tar.gz"
+                    href={
+                      isStaticDeployment()
+                        ? 'https://github.com/casey-allard/R4/archive/refs/heads/main.tar.gz'
+                        : '/api/gate1/bundle.tar.gz'
+                    }
                     download="uor-r4-native-v20-uorlv9.tar.gz"
+                    target={isStaticDeployment() ? '_blank' : undefined}
+                    rel={isStaticDeployment() ? 'noreferrer' : undefined}
                     data-testid="download-gate1-bundle"
                     className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#8D98AE] transition-colors hover:bg-[#141925] hover:text-white whitespace-nowrap"
                   >

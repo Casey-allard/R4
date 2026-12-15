@@ -41,6 +41,12 @@ import {
 import { SovereignUorR4Engine } from './engine/sovereignModel';
 import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './engine/browserIndexedDbFs';
 import {
+  fetchPublicGitHubRepoFiles,
+  fetchPublicGitHubRepoSummary,
+  isStaticDeployment,
+  probeResponseLooksStatic,
+} from './engine/runtimeEnv';
+import {
   GLOBAL_VM_ROUTER,
   type BrowserVmEngineId,
   type BrowserVmExecTarget,
@@ -1003,7 +1009,7 @@ export default function App() {
   >('done');
 
   const recordTraceToServer = useCallback((trace: OtelUorTrace | undefined) => {
-    if (!trace) return;
+    if (!trace || isStaticDeployment()) return;
     const redactedTrace: OtelUorTrace = {
       ...trace,
       promptSummary: '[redacted]',
@@ -1529,9 +1535,10 @@ export default function App() {
   }, []);
 
   const refreshGitHubStatus = useCallback(async () => {
+    if (isStaticDeployment()) return;
     try {
       const resp = await fetch('/api/auth/github/status', { credentials: 'include' });
-      if (!resp.ok) return;
+      if (probeResponseLooksStatic(resp) || !resp.ok) return;
       const data = (await resp.json()) as GitHubConnectionState;
       setGithubConnection({
         configured: Boolean(data.configured),
@@ -1552,25 +1559,39 @@ export default function App() {
   const handlePullGitHubRepo = useCallback(
     async (repo: string, _branch?: string): Promise<{ ok: boolean; message: string }> => {
       try {
-        const resp = await fetch('/api/net/github-clone', {
-          method: 'POST',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'uor-r4-studio',
-          },
-          body: JSON.stringify({ repo, maxFiles: 20 }),
-        });
-        const data = (await resp.json()) as {
+        let data: {
           ok?: boolean;
           files?: WorkspaceFile[];
           summary?: string;
           error?: string;
         };
-        if (!resp.ok || !data.ok) {
+        let httpStatus = 200;
+        if (isStaticDeployment()) {
+          data = await fetchPublicGitHubRepoFiles(repo, 20);
+        } else {
+          const resp = await fetch('/api/net/github-clone', {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'uor-r4-studio',
+            },
+            body: JSON.stringify({ repo, maxFiles: 20 }),
+          });
+          httpStatus = resp.status;
+          if (probeResponseLooksStatic(resp)) {
+            data = await fetchPublicGitHubRepoFiles(repo, 20);
+          } else {
+            data = (await resp.json()) as typeof data;
+            if (!resp.ok && !data.error) {
+              data.ok = false;
+            }
+          }
+        }
+        if (!data.ok) {
           return {
             ok: false,
-            message: data.error || data.summary || `GitHub import failed (HTTP ${resp.status}).`,
+            message: data.error || data.summary || `GitHub import failed (HTTP ${httpStatus}).`,
           };
         }
         if (Array.isArray(data.files) && data.files.length > 0) {
@@ -2980,6 +3001,18 @@ export default function App() {
 
         if (call.name === 'web_search') {
           const query = String(call.arguments.query ?? '').trim();
+          if (isStaticDeployment()) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output:
+                  'Web search requires a local Studio server (npm run dev). Public GitHub repos, Linux VM, Pyodide, and local WASM/WebGPU models work directly in-browser.',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
           const res = await fetch('/api/net/search', {
             method: 'POST',
             headers: {
@@ -2988,6 +3021,18 @@ export default function App() {
             },
             body: JSON.stringify({ query }),
           });
+          if (probeResponseLooksStatic(res)) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output:
+                  'Web search requires a local Studio server (npm run dev). Public GitHub repos, Linux VM, Pyodide, and local WASM/WebGPU models work directly in-browser.',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
           if (!res.ok) throw new Error(`Search HTTP ${res.status}`);
           const data = (await res.json()) as {
             ok?: boolean;
@@ -3013,16 +3058,7 @@ export default function App() {
 
         if (call.name === 'github_fetch') {
           const repo = String(call.arguments.repo ?? '').trim();
-          const res = await fetch('/api/net/github', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'uor-r4-studio',
-            },
-            body: JSON.stringify({ repo }),
-          });
-          if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
-          const data = (await res.json()) as {
+          let data: {
             ok?: boolean;
             description?: string;
             stars?: number;
@@ -3030,6 +3066,24 @@ export default function App() {
             readmeExcerpt?: string;
             error?: string;
           };
+          if (isStaticDeployment()) {
+            data = await fetchPublicGitHubRepoSummary(repo);
+          } else {
+            const res = await fetch('/api/net/github', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'uor-r4-studio',
+              },
+              body: JSON.stringify({ repo }),
+            });
+            if (probeResponseLooksStatic(res)) {
+              data = await fetchPublicGitHubRepoSummary(repo);
+            } else {
+              if (!res.ok) throw new Error(`GitHub HTTP ${res.status}`);
+              data = (await res.json()) as typeof data;
+            }
+          }
           const out = data.ok
             ? `${repo} (${data.language ?? 'unknown'}, ★${data.stars ?? 0})\n${data.description ?? ''}\n${data.readmeExcerpt ?? ''}`.trim()
             : data.error ?? 'Failed to inspect GitHub repo.';
@@ -3047,20 +3101,29 @@ export default function App() {
         if (call.name === 'github_clone') {
           const repo = String(call.arguments.repo ?? '').trim();
           const maxFiles = Number(call.arguments.maxFiles ?? 12) || 12;
-          const res = await fetch('/api/net/github-clone', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'uor-r4-studio',
-            },
-            body: JSON.stringify({ repo, maxFiles }),
-          });
-          if (!res.ok) throw new Error(`Clone HTTP ${res.status}`);
-          const data = (await res.json()) as {
+          let data: {
             ok?: boolean;
             files?: Array<{ path: string; content: string }>;
             error?: string;
           };
+          if (isStaticDeployment()) {
+            data = await fetchPublicGitHubRepoFiles(repo, maxFiles);
+          } else {
+            const res = await fetch('/api/net/github-clone', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'uor-r4-studio',
+              },
+              body: JSON.stringify({ repo, maxFiles }),
+            });
+            if (probeResponseLooksStatic(res)) {
+              data = await fetchPublicGitHubRepoFiles(repo, maxFiles);
+            } else {
+              if (!res.ok) throw new Error(`Clone HTTP ${res.status}`);
+              data = (await res.json()) as typeof data;
+            }
+          }
           const imported = data.files ?? [];
           let nextFiles = [...workingFiles];
           for (const imp of imported) {
@@ -3103,23 +3166,35 @@ export default function App() {
 
         if (call.name === 'github_pull') {
           const repo = String(call.arguments.repo ?? githubConnection.activeRepo?.repo ?? '').trim();
-          const res = await fetch('/api/net/github-clone', {
-            method: 'POST',
-            credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'uor-r4-studio',
-            },
-            body: JSON.stringify({ repo, maxFiles: 20 }),
-          });
-          const data = (await res.json()) as {
+          let data: {
             ok?: boolean;
             files?: WorkspaceFile[];
             summary?: string;
             error?: string;
           };
+          let httpStatus = 200;
+          if (isStaticDeployment()) {
+            data = await fetchPublicGitHubRepoFiles(repo, 20);
+          } else {
+            const res = await fetch('/api/net/github-clone', {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'uor-r4-studio',
+              },
+              body: JSON.stringify({ repo, maxFiles: 20 }),
+            });
+            httpStatus = res.status;
+            if (probeResponseLooksStatic(res)) {
+              data = await fetchPublicGitHubRepoFiles(repo, 20);
+            } else {
+              data = (await res.json()) as typeof data;
+              if (!res.ok) data.ok = false;
+            }
+          }
           let nextFiles = workingFiles;
-          if (res.ok && data.ok && Array.isArray(data.files) && data.files.length > 0) {
+          if (data.ok && Array.isArray(data.files) && data.files.length > 0) {
             for (const f of data.files) {
               GLOBAL_BROWSER_FS.writeTextFile(f.path, f.content, WORKSPACE_MOUNT, true);
             }
@@ -3135,8 +3210,8 @@ export default function App() {
               args: argsObj,
               output: data.ok
                 ? data.summary ?? `Imported ${repo} into browser IndexedDB workspace.`
-                : data.error ?? data.summary ?? `GitHub import failed (HTTP ${res.status}).`,
-              ok: Boolean(res.ok && data.ok),
+                : data.error ?? data.summary ?? `GitHub import failed (HTTP ${httpStatus}).`,
+              ok: Boolean(data.ok),
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
             nextFiles,
@@ -4772,6 +4847,14 @@ export default function App() {
               };
             },
             webSearch: async (query) => {
+              if (isStaticDeployment()) {
+                return {
+                  ok: false,
+                  summary:
+                    'Web search requires a local Studio server (npm run dev). Public GitHub repos, Linux VM, Pyodide, and local WASM/WebGPU models work directly in-browser.',
+                  sources: [],
+                };
+              }
               try {
                 const res = await fetch('/api/net/search', {
                   method: 'POST',
@@ -4781,7 +4864,7 @@ export default function App() {
                   },
                   body: JSON.stringify({ query }),
                 });
-                if (res.ok) {
+                if (!probeResponseLooksStatic(res) && res.ok) {
                   return (await res.json()) as {
                     ok: boolean;
                     summary: string;
@@ -4794,6 +4877,9 @@ export default function App() {
               return { ok: false, summary: 'Network unavailable.', sources: [] };
             },
             githubFetch: async (repoSpec) => {
+              if (isStaticDeployment()) {
+                return fetchPublicGitHubRepoSummary(repoSpec);
+              }
               try {
                 const res = await fetch('/api/net/github', {
                   method: 'POST',
@@ -4803,6 +4889,9 @@ export default function App() {
                   },
                   body: JSON.stringify({ repo: repoSpec }),
                 });
+                if (probeResponseLooksStatic(res)) {
+                  return fetchPublicGitHubRepoSummary(repoSpec);
+                }
                 if (res.ok) {
                   return (await res.json()) as {
                     ok: boolean;

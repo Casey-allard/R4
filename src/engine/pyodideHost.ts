@@ -3,6 +3,7 @@
 // Bidirectional /workspace sync with IndexedDB BrowserFS — zero Google Cloud backend!
 
 import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './browserIndexedDbFs';
+import { withBase } from './runtimeEnv';
 import type { ParsedPythonCommand } from './unifiedShellRouting';
 import { loadVmNetworkConfig, type VmNetworkConfig } from './vmNetworking';
 
@@ -132,7 +133,7 @@ export class PyodideHost {
       if (typeof Worker === 'undefined') {
         throw new Error('Web Workers are unavailable in this environment');
       }
-      const worker = new Worker('/vm/pyodide-worker.mjs', { type: 'module' });
+      const worker = new Worker(withBase('vm/pyodide-worker.mjs'), { type: 'module' });
       this.worker = worker;
 
       worker.onmessage = (ev: MessageEvent) => {

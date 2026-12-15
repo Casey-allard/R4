@@ -25,6 +25,7 @@ import {
 } from './linuxRpcBridge';
 import { GLOBAL_MVM_HOST } from './mvmHost';
 import { GLOBAL_PYODIDE_HOST } from './pyodideHost';
+import { withBase } from './runtimeEnv';
 import {
   GLOBAL_STITCH_BRIDGE,
   buildV86NetDeviceConfig,
@@ -86,7 +87,7 @@ const enc = new TextEncoder();
 const dec = new TextDecoder();
 
 export const INTERNAL_9P_SENTINEL_RE = /^\.uor_(boot|cmd|out|err|rc|pwd|rpc|stdin)_/;
-const SNAPSHOT_URL = '/vm/images/linux-6.18.7-snapshot.bin.gz';
+const SNAPSHOT_URL = withBase('vm/images/linux-6.18.7-snapshot.bin.gz');
 const BINARY_EXT_RE =
   /\.(png|jpe?g|gif|webp|ico|woff2?|ttf|otf|wasm|bin|lut|d11|holo|zip|gz|xz|tar|pdf|rv64)$/i;
 const MAX_SYNC_FILE_BYTES = 512 * 1024;
@@ -190,7 +191,7 @@ function loadBundledLibV86(): Promise<V86Constructor> {
       return;
     }
     const script = document.createElement('script');
-    script.src = '/vm/v86/libv86.js';
+    script.src = withBase('vm/v86/libv86.js');
     script.async = false;
     script.onload = () => {
       const Ctor = g.V86 || g.V86Starter;
@@ -802,12 +803,12 @@ export class LinuxV86Host {
     const bootMode: 'snapshot' | 'cold' = canRestoreSnapshot ? 'snapshot' : 'cold';
 
     const options: Record<string, unknown> = {
-      wasm_path: '/vm/v86/v86.wasm',
+      wasm_path: withBase('vm/v86/v86.wasm'),
       memory_size: 64 * 1024 * 1024,
       vga_memory_size: 2 * 1024 * 1024,
       screen_container: this.screenContainer || undefined,
-      bios: { url: '/vm/v86/seabios.bin' },
-      vga_bios: { url: '/vm/v86/vgabios.bin' },
+      bios: { url: withBase('vm/v86/seabios.bin') },
+      vga_bios: { url: withBase('vm/v86/vgabios.bin') },
       filesystem: {},
       autostart: false,
     };
@@ -815,7 +816,7 @@ export class LinuxV86Host {
     if (canRestoreSnapshot && snapshotBuf) {
       options.initial_state = { buffer: snapshotBuf.slice(0) };
     } else {
-      options.bzimage = { url: '/vm/images/buildroot-bzimage.bin' };
+      options.bzimage = { url: withBase('vm/images/buildroot-bzimage.bin') };
       options.cmdline = 'console=tty0 console=ttyS0,115200 rdinit=/init nomodeset';
     }
     if (netDevice) {
