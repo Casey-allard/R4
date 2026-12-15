@@ -1,0 +1,12 @@
+V11C unsaturated b0 z: min -232 max 190 |z| p10/50/90 6/40/100 share |z|<32 41.2% | expected ratio h=32 1.070 h=16* 1.025 h=8 1.009 h=4 0.998
+V11C unsaturated b1 z: min -196 max 252 |z| p10/50/90 7/40/98 share |z|<32 40.3% | expected ratio h=32 1.063 h=16* 1.024 h=8 1.008 h=4 0.999
+V11C saturated   b0 z: min -664 max 705 |z| p10/50/90 21/112/278 share |z|<32 14.8% | expected ratio h=32* 1.039 h=16 1.013 h=8 1.004 h=4 0.995
+V11C saturated   b1 z: min -607 max 621 |z| p10/50/90 21/115/280 share |z|<32 15.2% | expected ratio h=32* 1.049 h=16 1.022 h=8 1.006 h=4 0.996
+V11C small-r     b0 z: min -19 max 20 |z| p10/50/90 0/2/8 share |z|<32 100.0% | expected ratio h=32 1.369 h=16 1.151 h=8* 1.063 h=4 1.003
+V11C small-r     b1 z: min -21 max 24 |z| p10/50/90 0/2/9 share |z|<32 100.0% | expected ratio h=32 1.366 h=16 1.150 h=8* 1.063 h=4 1.003
+V11D unsaturated b0 z: min -217 max 216 |z| p10/50/90 7/41/101 share |z|<32 40.7% | expected ratio h=32 1.062 h=16* 1.022 h=8 1.008 h=4 1.000
+V11D unsaturated b1 z: min -216 max 213 |z| p10/50/90 7/40/99 share |z|<32 39.9% | expected ratio h=32 1.057 h=16* 1.021 h=8 1.008 h=4 0.999
+V11D saturated   b0 z: min -642 max 601 |z| p10/50/90 20/114/278 share |z|<32 15.4% | expected ratio h=32* 1.041 h=16 1.015 h=8 1.004 h=4 0.996
+V11D saturated   b1 z: min -566 max 641 |z| p10/50/90 20/114/276 share |z|<32 15.4% | expected ratio h=32* 1.051 h=16 1.021 h=8 1.007 h=4 0.994
+V11D small-r     b0 z: min -21 max 19 |z| p10/50/90 0/2/8 share |z|<32 100.0% | expected ratio h=32 1.370 h=16 1.152 h=8* 1.064 h=4 1.003
+V11D small-r     b1 z: min -24 max 20 |z| p10/50/90 0/2/9 share |z|<32 100.0% | expected ratio h=32 1.368 h=16 1.151 h=8* 1.064 h=4 1.002
