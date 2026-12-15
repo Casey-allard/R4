@@ -1,0 +1,48 @@
+=== 2026-12-15T05:44:37Z branch 37217cc diff 0
+build-start exit=0 binary edc4aba78e1a03f7
+--- G2 core unit tests
+test model::tests::v11c_beta_gate_is_odd_monotone_and_centered_on_the_v11b_strength ... ok
+test model::tests::v11c_round_trips_and_a_zero_gate_reproduces_v11b ... ok
+test result: ok. 61 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.28s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+--- G1 legacy smokes vs 3d06979
+smoke-plain exit=0 sha=8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e
+  G1 plain want 8a470c28c5e1a58b got 8a470c28c5e1a58b
+smoke-nts exit=0 sha=2606804a8d53beb5 | BIT-EXACT checksum=0x1c52987958600436
+  G1 nts want 2606804a8d53beb5 got 2606804a8d53beb5
+smoke-exact exit=0 sha=f4a721de55c5fd92 | BIT-EXACT checksum=0x8bdd9876a2373a51
+  G1 exact want f4a721de55c5fd92 got f4a721de55c5fd92
+smoke-d1 exit=0 sha=41ef18ef987e16c8 | BIT-EXACT checksum=0x3bba032b8b4ac78f
+  G1 d1 want 41ef18ef987e16c8 got 41ef18ef987e16c8
+smoke-d2 exit=0 sha=4e006dd14270e343 | BIT-EXACT checksum=0xd10b3a87c74e8a25
+  G1 d2 want 4e006dd14270e343 got 4e006dd14270e343
+smoke-s1 exit=0 sha=404712997d015117 | BIT-EXACT checksum=0x890d0e3d49b37bfa
+  G1 s1 want 0x890d0e3d49b37bfa got 0x890d0e3d49b37bfa
+smoke-s2 exit=0 sha=dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd
+  G1 s2 want dfe23955fc145b89 got dfe23955fc145b89
+smoke-v11a exit=0 sha=962beeadb3273d1f | BIT-EXACT checksum=0xd03e12fa158b5458
+  G1 v11a want 962beeadb3273d1f got 962beeadb3273d1f
+smoke-v11b exit=0 sha=69f975eaf053c086 | BIT-EXACT checksum=0xb32831f189483c17
+  G1 v11b want 69f975eaf053c086 got 69f975eaf053c086
+--- G2 V11-C smoke parity
+smoke-v11c-1 exit=0 sha=7b79e2c57a5f98d4 | BIT-EXACT checksum=0x9ae4fa9fce0b2034
+smoke-v11c-2 exit=0 sha=7b79e2c57a5f98d4 | BIT-EXACT checksum=0x9ae4fa9fce0b2034
+--- G4 gradcheck
+gradcheck exit=0 | [GRADCHECK] RESULT: outside tolerance on 18 check(s):
+[GRADCHECK] QKN D1 cos/flip summary: 26/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9537
+[GRADCHECK] QKN D2 cos/flip summary: 17/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9734
+[GRADCHECK] QKN S1 cos/flip summary: 19/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9429
+[GRADCHECK] QKN S2 cos/flip summary: 17/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9187
+[GRADCHECK] QKN V11A cos/flip summary: 16/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9482
+[GRADCHECK] QKN V11B cos/flip summary: 15/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9574
+[GRADCHECK] QKN V11C cos/flip summary: 18/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9294
+[GRADCHECK] QKN V11C z_in cos/flip summary: 6/6 checks with cos < 0.995 or a sign flip, lowest cos 0.9675
+  b0 z_in                0.130 (+0.99)  cos 0.9902 flips 2
+  b1 z_in                0.133 (+0.99)  cos 0.9940 flips 1
+  b0 z_in                0.137 (+0.97)  cos 0.9675 flips 2
+  b1 z_in                0.135 (+0.97)  cos 0.9729 flips 0
+  b0 z_in                0.130 (+0.99)  cos 0.9906 flips 0
+  b1 z_in                0.134 (+0.99)  cos 0.9933 flips 0
+  legacy modes: same outside-tolerance list as V11-B (gradcheck-b.log)
+STOPPED: G4 V11C worse than S2 (misses 18, lowest cos 0.9294)
+GATES_STOPPED
