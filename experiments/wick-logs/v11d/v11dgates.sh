@@ -2,14 +2,14 @@
 # V11-D gates G1-G4 (Studio 15 Dec), --mem-mode v11d (8) = V11-C + per-head decays in Q10 (HEAD_DECAY_Q10_V11D / 1024).
 # Usage: v11dgates.sh HEAD. Exits at the first failed gate (GATES_STOPPED); GATES_PASS only when every gate below held.
 # Nothing is repaired here: the only edits are the planted defects, and each is reverted with git checkout.
-#   G1 legacy smokes (modes 0..7) vs the PR 17 shas (gates-c.log); mode 3 (S1) by parity checksum
+#   G1 legacy smokes (modes 0..7) vs the PR 17 shas under the rule Studio approved 15 Dec (stated at G1 below)
 #   G2 core unit tests + V11-D smoke GPU == CPU == reload, twice, identical file sha, different from the V11-C smoke
 #   G3 planted forward defect A: CPU mode 8 decays with HEAD_DECAY_Q8_V6 + decay_q18 -> parity must fail; restore, rebuild
 #   G4 gradcheck: all 27 V11D checks and 6 z_in checks inside slope +-20% / corr >= 0.9; strict cos < 0.995 count <= 14/27,
 #      lowest cos >= 0.919; legacy outside-tolerance list identical to PR 17 (gradcheck-c.log)
 #      planted backward defect B: the V11-D backward decay divided by 256 -> V11D checks must fail; restore, rebuild,
 #      binary sha == G2 binary, smoke sha == G2 smoke
-#   (G5 runs in v11drun.sh.)
+#   Then G5 and the runs: exec v11drun.sh.
 set -uo pipefail
 export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH
 R=/mnt/nvme2tb/claude/uor-native/runs; O=$R/v11-runs; S=$O/gates-d.log; W=$R/v11d
@@ -30,13 +30,35 @@ build start; BIN=$(bsha)
 for p in kqprobe recallprobe recallgen; do (cd $W/experiments/wick-logs/$p && cargo build -q --release) >> $O/build-d.log 2>&1 || stop "build $p"; done
 Q="--carrier-exact-bwd --norm-true-scale"
 echo "--- G1 legacy smokes vs PR 17" >> $S
+# G1 rule approved by Studio 15 Dec: D1 may give either hash PR 17's binary gives; S1 by parity checksum; any other mode
+# that misses is rerun 20 times on both unmodified binaries and passes only if V11-D gives no hash PR 17 does not give.
+# Every smoke must be GPU == CPU == disk bit-exact. All 46 PR 17 kernels must have the same PTX up to symbol names/labels.
+A=$R/v11c/uor-r4-native/target/release/uor-r4-cuda-train
+[ "$(sha256sum $A | cut -c1-16)" = edc4aba78e1a03f7 ] && [ "$(git -C $R/v11c diff | wc -l)" = 0 ] || stop "G1 PR 17 binary is not edc4aba78e1a03f7"
+G=$O/g1rerun; mkdir -p $G
+ptx() { find $R/$1/uor-r4-native/target/release/build -name uor_r4_gate1.ptx -printf "%T@ %p\n" | sort -n | tail -1 | cut -d' ' -f2; }
+for v in v11c v11d; do rm -rf $G/k_$v; mkdir $G/k_$v; awk -v d=$G/k_$v '/^\.visible \.entry|^\.entry/ {n=$0; sub(/.*\.entry /,"",n); sub(/\(.*/,"",n); f=d"/"n} f{print > f} /^}/{if(f){close(f); f=""}}' $(ptx $v); done
+norm() { sed -E 's/(hopf_qkn_seq_(fwd|bwd)_bodyILi[0-9]+ELb[01])ELb0E/\1E/g; s/__local_depot[0-9]+/__local_depot/g; s/L__BB[0-9]+_/L__BB_/g' $1; }
+same=0; for k in $(ls $G/k_v11c); do cmp -s <(norm $G/k_v11c/$k) <(norm $G/k_v11d/$k) && same=$((same+1)); done
+echo "  G1 PTX: $same of $(ls $G/k_v11c | wc -l) PR 17 kernels identical" >> $S
+[ "$same" = 46 ] && [ "$(ls $G/k_v11c | wc -l)" = 46 ] || stop "G1 legacy kernel PTX differs"
+rerun() { # name flags first-hash: both binaries 20 times; 0 when every V11-D hash is also a PR 17 hash
+  local v T i; : > $G/$1.A; echo "$3" > $G/$1.B
+  for i in $(seq 1 20); do for v in A B; do T=$A; [ $v = B ] && T=$TB
+    (cd $G && $T --gate1 --smoke-test $2 --out $G/r.uor-lut > $G/r.log 2>&1) && grep -q BIT-EXACT $G/r.log || stop "G1 rerun $1 $v$i not bit-exact"
+    sha256sum $G/r.uor-lut | cut -c1-16 >> $G/$1.$v; done; done
+  for v in A B; do echo "  G1 rerun $1 $v: $(sort $G/$1.$v | uniq -c | awk '{printf "%s x%s  ", $2, $1}')" >> $S; done
+  [ -z "$(comm -13 <(sort -u $G/$1.A) <(sort -u $G/$1.B))" ]; }
 for a in "plain:8a470c28c5e1a58b:" "nts:2606804a8d53beb5:--norm-true-scale" "exact:f4a721de55c5fd92:$Q" "d1:41ef18ef987e16c8:$Q --mem-mode d1" \
          "d2:4e006dd14270e343:$Q --mem-mode d2" "s1:0x890d0e3d49b37bfa:$Q --mem-mode d2_kshift" "s2:dfe23955fc145b89:$Q --mem-mode d2_kshift_tied" \
          "v11a:962beeadb3273d1f:$Q --mem-mode v11a" "v11b:69f975eaf053c086:$Q --mem-mode v11b" "v11c:7b79e2c57a5f98d4:$Q --mem-mode v11c"; do
   n=${a%%:*}; r=${a#*:}; want=${r%%:*}; f=${r#*:}
-  sm $n "$f" || stop "G1 $n exit"; got=$(sha $n)
+  sm $n "$f" || stop "G1 $n exit"; grep -q BIT-EXACT $O/smoked-$n.log || stop "G1 $n not bit-exact"; got=$(sha $n)
   [ $n = s1 ] && got=$(grep -m1 BIT-EXACT $O/smoked-s1.log | grep -o '0x[0-9a-f]*' | head -1)
-  echo "  G1 $n want $want got $got" >> $S; [ "$got" = "$want" ] || stop "G1 $n differs"
+  echo "  G1 $n want $want got $got" >> $S; [ "$got" = "$want" ] && continue
+  [ $n = d1 ] && [ "$got" = b172c2e6a9f5b554 ] && { echo "  G1 d1: the second PR 17 hash (accepted)" >> $S; continue; }
+  [ $n = s1 ] && stop "G1 s1 parity checksum differs"
+  rerun $n "$f" "$got" || stop "G1 $n gives a hash PR 17 does not give"
 done
 echo "--- G2 core unit tests + V11-D smoke parity" >> $S
 (cd $W/uor-r4-native && RUST_MIN_STACK=33554432 cargo test --release -p uor-r4-core) > $O/coretest-d.log 2>&1; e=$?
@@ -78,3 +100,4 @@ git -C $W checkout -- $K; clean "after G4"
 build final; [ "$(bsha)" = "$BIN" ] || stop "final rebuild is not the G2 binary $BIN"
 sm v11d-final "$Q --mem-mode v11d" || stop "final smoke"; [ "$(sha v11d-final)" = "$(sha v11d-1)" ] || stop "final smoke differs from the G2 smoke"
 echo "GATES_PASS $(date -u +%FT%TZ) binary $BIN smoke $(sha v11d-1)" >> $S
+exec bash $O/v11drun.sh $1 $BIN
