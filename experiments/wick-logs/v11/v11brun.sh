@@ -41,10 +41,10 @@ nvidia-smi --query-gpu=memory.used --format=csv,noheader | sed 's/^/gpu memory i
 ( cd $O && $T $B --w-sh-out-init-q10 2048 --tokens-path $D/clean_direct/train.tokens.u16 --mask-path $D/clean_direct/train.mask.u8 --stop-at-step 10 --eval-every 1000 --v10-run v11b-vram --v10-data clean_direct --out $O/b-vram.uor-lut > $O/b-vram.log 2>&1 ) &
 P=$!; PK=0
 while kill -0 $P 2>/dev/null; do
-  m=$(nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits | awk -F', ' -v p=$(pgrep -P $P -f uor-r4-cuda-train | head -1) '$1==p{print $2}')
+  m=0; while IFS=", " read -r gp gm; do grep -qa b-vram.uor-lut /proc/$gp/cmdline 2>/dev/null && m=$gm; done < <(nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits)
   [ -n "$m" ] && [ "$m" -gt "$PK" ] && PK=$m; sleep 0.5
 done
-wait $P; echo "=== vram exit=$? peak trainer VRAM ${PK} MiB (bar 21504 MiB)" >> $S
+wait $P; E=$?; [ "$PK" -gt 0 ] || stop "VRAM poll never saw the trainer process"; echo "=== vram exit=$E peak trainer VRAM ${PK} MiB (bar 21504 MiB)" >> $S
 grep -E "BIT-EXACT|PARITY FAILURE|^Error|panicked" $O/b-vram.log | cut -c1-200 >> $S
 probes vram 16,64 16 16 || stop "vram smoke did not export"
 grep -q "mismatches = 0" $O/kq-b-vram.log || stop "kqprobe self-check not clean on the vram export"
