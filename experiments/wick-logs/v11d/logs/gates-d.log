@@ -1,5 +1,5 @@
-=== 2026-12-15T16:04:50Z branch b6701b7 diff 0
-build-start exit=0 binary 909fb9c897bfc7bc
+=== 2026-12-15T16:35:49Z branch 213ddd0 diff 0
+build-start exit=0 binary 3783402044f10f17
 --- G1 (barrier fix in; rule approved by Studio 15 Dec)
   G1 PTX: 43 of 46 PR 17 kernels identical; changed: hopf_qkn_seq_fwd_dk16_gate_kernel hopf_qkn_seq_fwd_dk16_kernel hopf_qkn_seq_fwd_kernel
   [FWDCHECK] mode 1 B=8 T=64: 50/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
@@ -43,15 +43,15 @@ smoke-v11b exit=0 sha=69f975eaf053c086 | BIT-EXACT checksum=0xb32831f189483c17
   G1 v11b PR 17 69f975eaf053c086 got 69f975eaf053c086 same
 smoke-v11c exit=0 sha=7b79e2c57a5f98d4 | BIT-EXACT checksum=0x9ae4fa9fce0b2034
   G1 v11c PR 17 7b79e2c57a5f98d4 got 7b79e2c57a5f98d4 same
-  G1 d1 x20, all bit-exact, 2 unique: 41ef18ef987e16c8/0x3bba032b8b4ac78f x10  b172c2e6a9f5b554/0xa0d28e4df291f277 x10  
-  G1 s1 x20, all bit-exact, 2 unique: 2a233bef3fe05cef/0x890d0e3d49b37bfa x5  404712997d015117/0x890d0e3d49b37bfa x15  
+  G1 d1 x20, all bit-exact, 2 unique: 41ef18ef987e16c8/0x3bba032b8b4ac78f x16  b172c2e6a9f5b554/0xa0d28e4df291f277 x4  
+  G1 s1 x20, all bit-exact, 2 unique: 2a233bef3fe05cef/0x890d0e3d49b37bfa x3  404712997d015117/0x890d0e3d49b37bfa x17  
 --- G2 core unit tests + V11-D smoke parity
 test model::tests::v11c_beta_gate_is_odd_monotone_and_centered_on_the_v11b_strength ... ok
 test model::tests::v11d_decay_q18_q10_is_odd_and_needs_i64 ... ok
 test model::tests::v11d_uses_the_q10_decays_and_keeps_the_v11c_gate ... ok
 test model::tests::v11b_shape_round_trips_and_runs_tied_d_k_16 ... ok
 test model::tests::v11c_round_trips_and_a_zero_gate_reproduces_v11b ... ok
-test result: ok. 63 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+test result: ok. 63 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.33s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 smoke-v11d-1 exit=0 sha=cdec8cb106ae8cb1 | BIT-EXACT checksum=0x2aa9daf87718e315
 smoke-v11d-2 exit=0 sha=cdec8cb106ae8cb1 | BIT-EXACT checksum=0x2aa9daf87718e315
@@ -59,9 +59,9 @@ smoke-v11d-2 exit=0 sha=cdec8cb106ae8cb1 | BIT-EXACT checksum=0x2aa9daf87718e315
 planted: 2 changed lines
 -                        dm[m] = if q10_decay { decay_q18_q10(x, decay_q10) } else if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
 +                        dm[m] = if q10_decay { decay_q18(x, decay) } else if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
-build-defA exit=0 binary cc2c6865fbb058f5
-smoke-defA exit=1 sha=db8b5bb8dad5abd1 | FULL-MODEL PARITY FAILURE at step t=3, dim=129: CPU carrier=206 vs GPU carrier=205 
-build-after-G3 exit=0 binary 909fb9c897bfc7bc
+build-defA exit=0 binary d14ac7a1b2602cb4
+smoke-defA exit=1 sha=6e475809d77c7241 | FULL-MODEL PARITY FAILURE at step t=3, dim=129: CPU carrier=206 vs GPU carrier=205 
+build-after-G3 exit=0 binary 3783402044f10f17
 --- G4 gradcheck
 gradcheck exit=0 | [GRADCHECK] RESULT: outside tolerance on 20 check(s):
 [GRADCHECK] QKN D1 cos/flip summary: 26/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9537
@@ -91,5 +91,194 @@ gradcheck exit=0 | [GRADCHECK] RESULT: outside tolerance on 20 check(s):
   legacy modes: same outside-tolerance list as PR 17 (gradcheck-c.log), 18 lines
 [GRADCHECK]   QKN V11D saturated b0 w_conv: slope 0.828 (want 1.000), corr 0.89
 [GRADCHECK]   QKN V11D saturated b1 z_in: slope 0.153 (want 0.125), corr 0.97
-STOPPED: G4 missed: slope/corr strict-cos(12,0.8975)
-GATES_STOPPED
+--- G4 paired V11-C vs V11-D
+paired exit=0
+[PAIRED] V11C (mode 7) vs V11D (mode 8), B=8 T=64, 256 shared directions, seeds [11, 12, 13]; k and z_in expect slope 0.125, the rest 1.000
+[PAIRED] seed 0x11 scenario: unsaturated
+  check                     V11C slope corr cos flips |          V11D slope corr cos flips |    D - C
+  input carrier              1.0036 +0.999 0.9989   2 |           0.9979 +0.999 0.9989   9 | -0.0057
+  b0 w_conv                  0.9840 +0.989 0.9886  15 |           0.9932 +0.990 0.9900  13 | +0.0091
+  b0 w_sh_out                0.9922 +0.999 0.9986   4 |           0.9963 +0.999 0.9989   4 | +0.0040
+  b0 v                       1.0178 +1.000 0.9999   0 |           1.0234 +1.000 0.9998   1 | +0.0056
+  b0 k                       0.1273 +0.998 0.9978   4 |           0.1284 +0.998 0.9978   2 | +0.0011
+  b0 z_in h=8                0.1201 +0.978 0.9786  15 |           0.1223 +0.984 0.9844   7 | +0.0021  (logged only)
+  b0 z_in h=16               0.1274 +0.990 0.9899  13 |           0.1267 +0.992 0.9921   6 | -0.0006
+  b0 z_in h=32               0.1333 +0.981 0.9814  14 |           0.1334 +0.981 0.9809  12 | +0.0002  (logged only)
+  b1 w_conv                  0.9857 +0.996 0.9963   6 |           0.9903 +0.995 0.9954  14 | +0.0046
+  b1 w_sh_out                0.9991 +0.999 0.9992   3 |           1.0000 +0.999 0.9993   4 | +0.0009
+  b1 v                       1.0177 +1.000 0.9999   3 |           1.0239 +1.000 0.9998   3 | +0.0062
+  b1 k                       0.1283 +0.999 0.9987   4 |           0.1288 +0.999 0.9988   3 | +0.0005
+  b1 z_in h=8                0.1243 +0.992 0.9918   8 |           0.1250 +0.994 0.9939  10 | +0.0007  (logged only)
+  b1 z_in h=16               0.1278 +0.994 0.9939   7 |           0.1275 +0.995 0.9948   8 | -0.0002
+  b1 z_in h=32               0.1325 +0.984 0.9839  15 |           0.1326 +0.983 0.9829  21 | +0.0001  (logged only)
+[PAIRED] seed 0x11 scenario: saturated
+  check                     V11C slope corr cos flips |          V11D slope corr cos flips |    D - C
+  input carrier              0.9969 +0.998 0.9979   3 |           0.9981 +0.998 0.9980   0 | +0.0012
+  b0 w_conv                  0.9083 +0.954 0.9540  28 |           0.9246 +0.946 0.9462  19 | +0.0162
+  b0 w_sh_out                0.9940 +0.971 0.9709  22 |           1.0195 +0.978 0.9784   7 | +0.0255
+  b0 v                       1.0280 +0.966 0.9661  18 |           1.0374 +0.959 0.9588  28 | +0.0094
+  b0 k                       0.1328 +0.975 0.9750  12 |           0.1310 +0.965 0.9649  25 | -0.0018
+  b0 z_in h=8                0.1267 +0.989 0.9890  11 |           0.1235 +0.987 0.9866  17 | -0.0032  (logged only)
+  b0 z_in h=16               0.1289 +0.984 0.9836  17 |           0.1273 +0.980 0.9800  21 | -0.0016
+  b0 z_in h=32               0.1344 +0.961 0.9609  18 |           0.1347 +0.959 0.9588  30 | +0.0003  (logged only)
+  b1 w_conv                  0.9893 +0.981 0.9813  16 |           0.9789 +0.981 0.9814  19 | -0.0104
+  b1 w_sh_out                1.0216 +0.974 0.9739  11 |           1.0158 +0.977 0.9768  14 | -0.0058
+  b1 v                       1.0219 +0.979 0.9787  21 |           1.0231 +0.967 0.9671  18 | +0.0012
+  b1 k                       0.1271 +0.976 0.9756  21 |           0.1299 +0.969 0.9693  24 | +0.0028
+  b1 z_in h=8                0.1257 +0.993 0.9931  11 |           0.1268 +0.990 0.9903   8 | +0.0010  (logged only)
+  b1 z_in h=16               0.1287 +0.986 0.9861  11 |           0.1298 +0.983 0.9830  11 | +0.0012
+  b1 z_in h=32               0.1349 +0.965 0.9645  23 |           0.1334 +0.957 0.9571  18 | -0.0015  (logged only)
+[PAIRED] seed 0x11 scenario: small-r
+  check                     V11C slope corr cos flips |          V11D slope corr cos flips |    D - C
+  input carrier              1.0041 +0.999 0.9987   3 |           1.0010 +0.999 0.9990   5 | -0.0031
+  b0 w_conv                  0.9861 +0.989 0.9893  13 |           0.9773 +0.990 0.9900  16 | -0.0088
+  b0 w_sh_out                0.9930 +0.998 0.9979   2 |           1.0013 +0.998 0.9984   9 | +0.0083
+  b0 v                       1.0122 +1.000 0.9999   0 |           1.0186 +1.000 0.9999   1 | +0.0064
+  b0 k                       0.1207 +0.996 0.9956   8 |           0.1200 +0.996 0.9963   6 | -0.0007
+  b0 z_in h=8                0.1305 +0.991 0.9912  17 |           0.1328 +0.993 0.9926   7 | +0.0023  (logged only)
+  b0 z_in h=16               0.1436 +0.995 0.9950  14 |           0.1434 +0.995 0.9950  10 | -0.0002
+  b0 z_in h=32               0.1708 +0.995 0.9946  14 |           0.1715 +0.995 0.9946   5 | +0.0007  (logged only)
+  b1 w_conv                  0.9890 +0.994 0.9942   9 |           0.9912 +0.995 0.9951   6 | +0.0022
+  b1 w_sh_out                1.0017 +0.999 0.9993   3 |           0.9985 +1.000 0.9996   2 | -0.0032
+  b1 v                       1.0126 +1.000 0.9999   2 |           1.0180 +1.000 0.9999   3 | +0.0054
+  b1 k                       0.1197 +0.996 0.9960   3 |           0.1200 +0.996 0.9961   7 | +0.0002
+  b1 z_in h=8                0.1335 +0.997 0.9969   6 |           0.1335 +0.997 0.9966   4 | -0.0001  (logged only)
+  b1 z_in h=16               0.1450 +0.997 0.9967   3 |           0.1455 +0.997 0.9972   3 | +0.0005
+  b1 z_in h=32               0.1734 +0.996 0.9963   4 |           0.1739 +0.996 0.9964   4 | +0.0005  (logged only)
+[PAIRED] seed 0x11 summary: cos < 0.995 on V11C 11/27 V11D 10/27 | lowest cos V11C 0.9540 V11D 0.9462
+[PAIRED] seed 0x12 scenario: unsaturated
+  check                     V11C slope corr cos flips |          V11D slope corr cos flips |    D - C
+  input carrier              1.0003 +0.999 0.9990   6 |           0.9978 +0.999 0.9990   8 | -0.0025
+  b0 w_conv                  0.9689 +0.989 0.9886   9 |           0.9749 +0.989 0.9891  11 | +0.0060
+  b0 w_sh_out                1.0004 +0.999 0.9986   6 |           0.9922 +0.999 0.9990   4 | -0.0082
+  b0 v                       1.0174 +1.000 0.9999   0 |           1.0225 +1.000 0.9998   1 | +0.0051
+  b0 k                       0.1280 +0.997 0.9975   6 |           0.1288 +0.998 0.9981   4 | +0.0008
+  b0 z_in h=8                0.1235 +0.983 0.9826  19 |           0.1233 +0.986 0.9862  19 | -0.0003  (logged only)
+  b0 z_in h=16               0.1282 +0.992 0.9915   9 |           0.1264 +0.993 0.9927   9 | -0.0018
+  b0 z_in h=32               0.1344 +0.982 0.9815  13 |           0.1343 +0.985 0.9838  19 | -0.0001  (logged only)
+  b1 w_conv                  0.9909 +0.994 0.9944  10 |           0.9938 +0.995 0.9947  12 | +0.0029
+  b1 w_sh_out                0.9986 +0.999 0.9994   1 |           0.9979 +0.999 0.9995   3 | -0.0007
+  b1 v                       1.0151 +1.000 0.9999   0 |           1.0204 +1.000 0.9998   1 | +0.0053
+  b1 k                       0.1295 +0.999 0.9989   4 |           0.1296 +0.999 0.9987   5 | +0.0002
+  b1 z_in h=8                0.1239 +0.992 0.9917  10 |           0.1241 +0.993 0.9933   7 | +0.0002  (logged only)
+  b1 z_in h=16               0.1294 +0.994 0.9938   5 |           0.1294 +0.994 0.9943  11 | +0.0001
+  b1 z_in h=32               0.1353 +0.984 0.9839   9 |           0.1352 +0.983 0.9833  10 | -0.0001  (logged only)
+[PAIRED] seed 0x12 scenario: saturated
+  check                     V11C slope corr cos flips |          V11D slope corr cos flips |    D - C
+  input carrier              1.0026 +0.998 0.9978   2 |           1.0049 +0.998 0.9979   4 | +0.0023
+  b0 w_conv                  0.9286 +0.956 0.9571  20 |           0.9098 +0.964 0.9646  23 | -0.0188
+  b0 w_sh_out                0.9948 +0.982 0.9819  19 |           1.0227 +0.981 0.9815  16 | +0.0279
+  b0 v                       1.0375 +0.967 0.9673  16 |           1.0629 +0.957 0.9568  33 | +0.0253
+  b0 k                       0.1311 +0.974 0.9740  20 |           0.1303 +0.972 0.9716  23 | -0.0008
+  b0 z_in h=8                0.1275 +0.989 0.9889  11 |           0.1256 +0.988 0.9879  13 | -0.0019  (logged only)
+  b0 z_in h=16               0.1302 +0.984 0.9839  13 |           0.1281 +0.981 0.9809  15 | -0.0022
+  b0 z_in h=32               0.1369 +0.958 0.9582  21 |           0.1350 +0.953 0.9534  27 | -0.0019  (logged only)
+  b1 w_conv                  0.9656 +0.983 0.9836  12 |           0.9725 +0.985 0.9847  13 | +0.0069
+  b1 w_sh_out                1.0209 +0.981 0.9809  15 |           1.0084 +0.980 0.9802  19 | -0.0125
+  b1 v                       1.0158 +0.963 0.9632  22 |           1.0357 +0.958 0.9583  24 | +0.0200
+  b1 k                       0.1306 +0.975 0.9746  26 |           0.1323 +0.966 0.9665  22 | +0.0016
+  b1 z_in h=8                0.1258 +0.989 0.9887  15 |           0.1244 +0.988 0.9884  11 | -0.0014  (logged only)
+  b1 z_in h=16               0.1282 +0.980 0.9802  19 |           0.1257 +0.979 0.9792  16 | -0.0026
+  b1 z_in h=32               0.1314 +0.959 0.9599  29 |           0.1285 +0.951 0.9517  31 | -0.0029  (logged only)
+[PAIRED] seed 0x12 scenario: small-r
+  check                     V11C slope corr cos flips |          V11D slope corr cos flips |    D - C
+  input carrier              1.0032 +0.999 0.9990   6 |           1.0002 +0.999 0.9990   5 | -0.0029
+  b0 w_conv                  0.9934 +0.987 0.9872  15 |           0.9786 +0.987 0.9873  12 | -0.0147
+  b0 w_sh_out                0.9988 +0.998 0.9983   8 |           1.0006 +0.998 0.9985   4 | +0.0018
+  b0 v                       1.0130 +1.000 0.9999   3 |           1.0176 +1.000 0.9999   2 | +0.0046
+  b0 k                       0.1197 +0.997 0.9966   6 |           0.1190 +0.996 0.9963   5 | -0.0007
+  b0 z_in h=8                0.1327 +0.991 0.9911  12 |           0.1340 +0.993 0.9934   9 | +0.0013  (logged only)
+  b0 z_in h=16               0.1451 +0.996 0.9965   8 |           0.1443 +0.996 0.9960   6 | -0.0008
+  b0 z_in h=32               0.1725 +0.996 0.9961  11 |           0.1731 +0.996 0.9960   7 | +0.0006  (logged only)
+  b1 w_conv                  0.9845 +0.995 0.9947   8 |           0.9934 +0.994 0.9940   7 | +0.0089
+  b1 w_sh_out                0.9954 +0.999 0.9993   2 |           0.9970 +0.999 0.9994   4 | +0.0016
+  b1 v                       1.0121 +1.000 0.9999   0 |           1.0183 +1.000 0.9999   1 | +0.0062
+  b1 k                       0.1199 +0.997 0.9967   5 |           0.1198 +0.996 0.9964   6 | -0.0001
+  b1 z_in h=8                0.1322 +0.996 0.9956   7 |           0.1314 +0.996 0.9963  11 | -0.0008  (logged only)
+  b1 z_in h=16               0.1431 +0.996 0.9961   8 |           0.1436 +0.997 0.9966   4 | +0.0005
+  b1 z_in h=32               0.1711 +0.995 0.9951   4 |           0.1718 +0.995 0.9952   8 | +0.0008  (logged only)
+[PAIRED] seed 0x12 summary: cos < 0.995 on V11C 12/27 V11D 12/27 | lowest cos V11C 0.9571 V11D 0.9568
+[PAIRED] seed 0x13 scenario: unsaturated
+  check                     V11C slope corr cos flips |          V11D slope corr cos flips |    D - C
+  input carrier              1.0017 +0.999 0.9987   3 |           1.0048 +0.999 0.9986   5 | +0.0031
+  b0 w_conv                  0.9878 +0.989 0.9891   5 |           0.9839 +0.987 0.9869  10 | -0.0039
+  b0 w_sh_out                1.0058 +0.999 0.9985   4 |           1.0022 +0.999 0.9989   3 | -0.0036
+  b0 v                       1.0173 +1.000 0.9999   1 |           1.0231 +1.000 0.9998   1 | +0.0058
+  b0 k                       0.1283 +0.998 0.9979   4 |           0.1279 +0.998 0.9982   3 | -0.0004
+  b0 z_in h=8                0.1224 +0.986 0.9862  11 |           0.1253 +0.988 0.9879  16 | +0.0030  (logged only)
+  b0 z_in h=16               0.1278 +0.993 0.9932   9 |           0.1276 +0.992 0.9925   6 | -0.0002
+  b0 z_in h=32               0.1316 +0.986 0.9858  11 |           0.1327 +0.984 0.9845  12 | +0.0011  (logged only)
+  b1 w_conv                  0.9912 +0.994 0.9941  11 |           0.9842 +0.994 0.9942   9 | -0.0070
+  b1 w_sh_out                0.9977 +0.999 0.9993   2 |           1.0022 +0.999 0.9994   3 | +0.0045
+  b1 v                       1.0179 +1.000 0.9999   1 |           1.0241 +1.000 0.9998   1 | +0.0062
+  b1 k                       0.1281 +0.999 0.9986   7 |           0.1281 +0.999 0.9988   1 | -0.0001
+  b1 z_in h=8                0.1263 +0.993 0.9926  14 |           0.1242 +0.994 0.9937   5 | -0.0022  (logged only)
+  b1 z_in h=16               0.1288 +0.995 0.9949  12 |           0.1290 +0.995 0.9950   7 | +0.0002
+  b1 z_in h=32               0.1335 +0.986 0.9859  19 |           0.1336 +0.985 0.9850  13 | +0.0001  (logged only)
+[PAIRED] seed 0x13 scenario: saturated
+  check                     V11C slope corr cos flips |          V11D slope corr cos flips |    D - C
+  input carrier              0.9992 +0.998 0.9976   4 |           1.0025 +0.998 0.9976   6 | +0.0033
+  b0 w_conv                  0.8950 +0.957 0.9576  25 |           0.9170 +0.953 0.9541  22 | +0.0220
+  b0 w_sh_out                1.0390 +0.979 0.9789  15 |           1.0256 +0.979 0.9784  18 | -0.0134
+  b0 v                       1.0540 +0.966 0.9659  13 |           1.0803 +0.960 0.9602  29 | +0.0263
+  b0 k                       0.1320 +0.970 0.9702  22 |           0.1346 +0.970 0.9694  23 | +0.0026
+  b0 z_in h=8                0.1277 +0.989 0.9891  12 |           0.1280 +0.988 0.9880  12 | +0.0003  (logged only)
+  b0 z_in h=16               0.1295 +0.982 0.9816  20 |           0.1321 +0.983 0.9832  13 | +0.0026
+  b0 z_in h=32               0.1367 +0.963 0.9626  18 |           0.1388 +0.960 0.9597  19 | +0.0022  (logged only)
+  b1 w_conv                  0.9636 +0.983 0.9828  13 |           0.9806 +0.985 0.9848  25 | +0.0170
+  b1 w_sh_out                1.0201 +0.982 0.9820  17 |           1.0231 +0.979 0.9797  17 | +0.0030
+  b1 v                       1.0255 +0.969 0.9686  20 |           1.0184 +0.959 0.9588  29 | -0.0071
+  b1 k                       0.1316 +0.978 0.9778  21 |           0.1291 +0.973 0.9726  17 | -0.0026
+  b1 z_in h=8                0.1267 +0.992 0.9919  14 |           0.1259 +0.992 0.9921  12 | -0.0008  (logged only)
+  b1 z_in h=16               0.1306 +0.984 0.9841  16 |           0.1287 +0.984 0.9841  18 | -0.0019
+  b1 z_in h=32               0.1399 +0.959 0.9598  29 |           0.1351 +0.961 0.9611  28 | -0.0048  (logged only)
+[PAIRED] seed 0x13 scenario: small-r
+  check                     V11C slope corr cos flips |          V11D slope corr cos flips |    D - C
+  input carrier              1.0003 +0.999 0.9990   3 |           0.9974 +0.999 0.9992   4 | -0.0029
+  b0 w_conv                  0.9729 +0.984 0.9836  16 |           0.9859 +0.984 0.9845  20 | +0.0131
+  b0 w_sh_out                0.9911 +0.998 0.9981   5 |           1.0066 +0.998 0.9985   5 | +0.0155
+  b0 v                       1.0148 +1.000 0.9999   1 |           1.0182 +1.000 0.9999   1 | +0.0034
+  b0 k                       0.1192 +0.996 0.9957  12 |           0.1196 +0.996 0.9956   8 | +0.0004
+  b0 z_in h=8                0.1313 +0.991 0.9911  12 |           0.1331 +0.992 0.9917  11 | +0.0019  (logged only)
+  b0 z_in h=16               0.1443 +0.995 0.9955  11 |           0.1447 +0.996 0.9956   6 | +0.0005
+  b0 z_in h=32               0.1735 +0.996 0.9957   9 |           0.1729 +0.996 0.9959   7 | -0.0006  (logged only)
+  b1 w_conv                  0.9872 +0.993 0.9930  13 |           0.9926 +0.994 0.9937   9 | +0.0054
+  b1 w_sh_out                0.9948 +0.999 0.9991   2 |           1.0002 +0.999 0.9994   4 | +0.0053
+  b1 v                       1.0120 +1.000 0.9999   1 |           1.0162 +1.000 0.9999   0 | +0.0042
+  b1 k                       0.1195 +0.996 0.9962   7 |           0.1193 +0.996 0.9960   3 | -0.0002
+  b1 z_in h=8                0.1342 +0.995 0.9948  12 |           0.1332 +0.995 0.9950  13 | -0.0010  (logged only)
+  b1 z_in h=16               0.1435 +0.996 0.9959  11 |           0.1432 +0.995 0.9953   9 | -0.0004
+  b1 z_in h=32               0.1712 +0.994 0.9941  10 |           0.1711 +0.994 0.9938  12 | -0.0001  (logged only)
+[PAIRED] seed 0x13 summary: cos < 0.995 on V11C 12/27 V11D 12/27 | lowest cos V11C 0.9576 V11D 0.9541
+[PAIRED] RESULT: PASS (0 miss(es))
+--- G4 planted defect B: V11-D backward decay / 256
+planted: 2 changed lines
+-    const float decay_f = DECAY_Q10 ? static_cast<float>(decay_q) * (1.0f / 1024.0f) : static_cast<float>(decay_q) * (1.0f / 256.0f);
++    const float decay_f = DECAY_Q10 ? static_cast<float>(decay_q) * (1.0f / 256.0f) : static_cast<float>(decay_q) * (1.0f / 256.0f);
+build-defB exit=0 binary 77574bd2b91cd514
+gradcheck-defB exit=0 | [GRADCHECK] RESULT: outside tolerance on 37 check(s):
+gradcheck-defB: 19 V11D slope/corr checks of 33 outside tolerance
+[GRADCHECK]   QKN V11D unsaturated b0 v: slope 26.899 (want 1.000), corr 0.28
+[GRADCHECK]   QKN V11D unsaturated b0 k: slope -0.857 (want 0.125), corr -0.04
+[GRADCHECK]   QKN V11D unsaturated b0 z_in: slope -1.903 (want 0.125), corr -0.21
+[GRADCHECK]   QKN V11D unsaturated b1 v: slope 24.527 (want 1.000), corr 0.12
+[GRADCHECK]   QKN V11D unsaturated b1 k: slope 0.934 (want 0.125), corr 0.04
+[GRADCHECK]   QKN V11D unsaturated b1 z_in: slope -1.541 (want 0.125), corr -0.09
+[GRADCHECK]   QKN V11D saturated b0 w_conv: slope 0.828 (want 1.000), corr 0.89
+[GRADCHECK]   QKN V11D saturated b0 v: slope 135.268 (want 1.000), corr 0.43
+[GRADCHECK]   QKN V11D saturated b0 k: slope -1.381 (want 0.125), corr 0.01
+[GRADCHECK]   QKN V11D saturated b0 z_in: slope 4.532 (want 0.125), corr 0.32
+[GRADCHECK]   QKN V11D saturated b1 v: slope 45.880 (want 1.000), corr 0.16
+[GRADCHECK]   QKN V11D saturated b1 k: slope 2.674 (want 0.125), corr 0.17
+[GRADCHECK]   QKN V11D saturated b1 z_in: slope 1.212 (want 0.125), corr 0.15
+[GRADCHECK]   QKN V11D small-r b0 v: slope 59.780 (want 1.000), corr 0.38
+[GRADCHECK]   QKN V11D small-r b0 k: slope -0.024 (want 0.125), corr 0.02
+[GRADCHECK]   QKN V11D small-r b0 z_in: slope -1.010 (want 0.125), corr -0.10
+[GRADCHECK]   QKN V11D small-r b1 v: slope -13.542 (want 1.000), corr -0.12
+[GRADCHECK]   QKN V11D small-r b1 k: slope 0.262 (want 0.125), corr 0.13
+[GRADCHECK]   QKN V11D small-r b1 z_in: slope -1.443 (want 0.125), corr -0.20
+[GRADCHECK] QKN V11D strict cos summary: 20/27 checks with cos < 0.995, lowest cos -0.0704
+gradcheck-defB: 17 checks fail that pass on clean code (bar 9)
+build-final exit=0 binary 3783402044f10f17
+smoke-v11d-final exit=0 sha=cdec8cb106ae8cb1 | BIT-EXACT checksum=0x2aa9daf87718e315
+GATES_PASS 2026-12-15T16:57:11Z binary 3783402044f10f17 smoke cdec8cb106ae8cb1
