@@ -1,0 +1,395 @@
+[GRADCHECK] tier=uor-hopf-6m d_model=512 heads=8 d_head=64 | chain: 2 x (norm -> mixer -> norm -> + residual) | B=8 T=64 | 24 directions
+
+[GRADCHECK] scenario: unsaturated
+  b0 forward clamp saturation: conv 0.0% | mix 0.0% | v 0.0% | k 0.0% | q 0.0% | x_norm 0.00%  (stats kernel vs host recount: match)
+  b1 forward clamp saturation: conv 0.0% | mix 0.0% | v 0.0% | k 0.0% | q 0.0% | x_norm 0.00%  (stats kernel vs host recount: match)
+  slope = analytic / finite difference over 24 random +-1 directions (1.00 = exact; k and q expect 0.125 = 1/sqrt(d_head)); correlation in ()
+  gradient of                      v19            v19+norm               exact          exact+norm
+  input carrier          0.598 (+0.97)       0.937 (+0.98)       0.655 (+1.00)       1.020 (+1.00)
+  b0 w_conv              1.062 (+0.98)       0.904 (+0.98)       1.080 (+0.99)       0.919 (+0.99)
+  b0 w_sh_out            1.111 (+0.94)       0.952 (+0.94)       1.154 (+0.98)       0.987 (+0.98)
+  b0 v                   1.148 (+1.00)       0.975 (+1.00)       1.169 (+1.00)       0.992 (+1.00)
+  b0 k                   0.149 (+0.99)       0.127 (+0.99)       0.152 (+0.99)       0.130 (+0.99)
+  b0 q                   0.133 (+0.98)       0.113 (+0.98)       0.142 (+0.99)       0.121 (+0.99)
+  b1 w_conv              1.044 (+1.00)       1.004 (+1.00)       1.045 (+1.00)       1.004 (+1.00)
+  b1 w_sh_out            0.982 (+0.98)       0.946 (+0.98)       1.012 (+0.99)       0.974 (+0.99)
+  b1 v                   1.026 (+1.00)       0.991 (+1.00)       1.026 (+1.00)       0.991 (+1.00)
+  b1 k                   0.135 (+0.98)       0.130 (+0.98)       0.135 (+0.98)       0.130 (+0.98)
+  b1 q                   0.127 (+1.00)       0.122 (+1.00)       0.127 (+1.00)       0.122 (+1.00)
+  carrier-gradient rms into -> out of each mixer backward:
+    v19         b1 0.0498 -> 0.0504 (1.01x)  b0 0.0502 -> 0.0505 (1.01x)
+    v19+norm    b1 0.0479 -> 0.0485 (1.01x)  b0 0.0426 -> 0.0428 (1.01x)
+    exact       b1 0.0498 -> 0.0520 (1.04x)  b0 0.0517 -> 0.0534 (1.03x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]]
+    exact+norm  b1 0.0479 -> 0.0499 (1.04x)  b0 0.0439 -> 0.0452 (1.03x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]]
+
+[GRADCHECK] scenario: saturated
+  b0 forward clamp saturation: conv 18.8% | mix 21.1% | v 14.3% | k 13.1% | q 13.1% | x_norm 0.00%  (stats kernel vs host recount: match)
+  b1 forward clamp saturation: conv 20.0% | mix 21.7% | v 14.2% | k 13.6% | q 13.3% | x_norm 0.00%  (stats kernel vs host recount: match)
+  slope = analytic / finite difference over 24 random +-1 directions (1.00 = exact; k and q expect 0.125 = 1/sqrt(d_head)); correlation in ()
+  gradient of                      v19            v19+norm               exact          exact+norm
+  input carrier          1.739 (+0.86)       0.466 (+0.88)       3.839 (+0.99)       1.021 (+1.00)
+  b0 w_conv              6.223 (+0.80)       0.885 (+0.81)       6.592 (+0.95)       0.946 (+0.95)
+  b0 w_sh_out            7.029 (+0.66)       0.989 (+0.66)       7.209 (+0.99)       1.022 (+0.99)
+  b0 v                   5.823 (+0.65)       0.816 (+0.65)       6.966 (+0.97)       0.979 (+0.97)
+  b0 k                   0.922 (+0.75)       0.132 (+0.76)       0.900 (+0.88)       0.131 (+0.89)
+  b0 q                   0.729 (+0.89)       0.104 (+0.89)       0.874 (+0.97)       0.124 (+0.97)
+  b1 w_conv              2.729 (+0.79)       1.065 (+0.79)       2.347 (+0.98)       0.923 (+0.98)
+  b1 w_sh_out            2.690 (+0.55)       1.050 (+0.55)       2.504 (+0.99)       0.990 (+0.99)
+  b1 v                   2.997 (+0.75)       1.157 (+0.75)       2.564 (+0.98)       0.991 (+0.98)
+  b1 k                   0.336 (+0.79)       0.132 (+0.80)       0.337 (+0.98)       0.133 (+0.98)
+  b1 q                   0.288 (+0.78)       0.113 (+0.79)       0.315 (+0.98)       0.123 (+0.98)
+  carrier-gradient rms into -> out of each mixer backward:
+    v19         b1 0.0500 -> 0.0875 (1.75x)  b0 0.0872 -> 0.1526 (1.75x)
+    v19+norm    b1 0.0196 -> 0.0342 (1.75x)  b0 0.0123 -> 0.0215 (1.75x)
+    exact       b1 0.0500 -> 0.1132 (2.26x)  b0 0.1128 -> 0.2644 (2.34x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]]
+    exact+norm  b1 0.0196 -> 0.0442 (2.26x)  b0 0.0159 -> 0.0373 (2.35x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]]
+
+[GRADCHECK] QKN D1 scenario: unsaturated
+  b0 clamps: conv 3 mix 294 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 4 mix 287 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  input carrier          0.985 (+1.00)  cos 0.9990 flips 0
+  b0 w_conv              0.975 (+0.98)  cos 0.9843 flips 1
+  b0 w_sh_out            1.010 (+1.00)  cos 0.9962 flips 1
+  b0 v                   1.051 (+1.00)  cos 0.9979 flips 1
+  b0 k                   0.126 (+1.00)  cos 0.9986 flips 1
+  b0 q                   0.129 (+1.00)  cos 0.9973 flips 0
+  b1 w_conv              0.962 (+0.99)  cos 0.9930 flips 2
+  b1 w_sh_out            0.983 (+1.00)  cos 0.9960 flips 1
+  b1 v                   1.077 (+0.99)  cos 0.9928 flips 3
+  b1 k                   0.126 (+1.00)  cos 0.9991 flips 0
+  b1 q                   0.127 (+1.00)  cos 0.9989 flips 1
+  carrier-gradient rms: b1 0.0460 -> 0.0476 (1.03x)  b0 0.0391 -> 0.0410 (1.05x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN D1 scenario: saturated
+  b0 clamps: conv 49166 mix 100993 v 37675 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.1 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 50322 mix 103574 v 37606 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.2 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.001 (+1.00)  cos 0.9977 flips 0
+  b0 w_conv              0.926 (+0.95)  cos 0.9537 flips 2
+  b0 w_sh_out            0.915 (+0.98)  cos 0.9829 flips 1
+  b0 v                   1.093 (+0.97)  cos 0.9698 flips 4
+  b0 k                   0.128 (+0.97)  cos 0.9739 flips 4
+  b0 q                   0.124 (+0.97)  cos 0.9742 flips 2
+  b1 w_conv              0.947 (+0.98)  cos 0.9826 flips 0
+  b1 w_sh_out            1.023 (+0.99)  cos 0.9860 flips 0
+  b1 v                   1.171 (+0.97)  cos 0.9715 flips 2
+  b1 k                   0.131 (+0.96)  cos 0.9625 flips 1
+  b1 q                   0.129 (+0.98)  cos 0.9734 flips 2
+  carrier-gradient rms: b1 0.0186 -> 0.0420 (2.25x)  b0 0.0144 -> 0.0336 (2.34x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN D1 scenario: small-r
+  b0 clamps: conv 7 mix 237 v 0 k 20 q 25 (stats vs host: match) | mean ||k_hat|| = 264.5 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 1 mix 180 v 0 k 23 q 31 (stats vs host: match) | mean ||k_hat|| = 264.4 (256 = unit) | zero-head entries != 0: 0
+  input carrier          0.991 (+1.00)  cos 0.9984 flips 0
+  b0 w_conv              0.925 (+0.98)  cos 0.9815 flips 1
+  b0 w_sh_out            0.999 (+1.00)  cos 0.9983 flips 1
+  b0 v                   1.047 (+1.00)  cos 0.9965 flips 0
+  b0 k                   0.102 (+0.99)  cos 0.9938 flips 1
+  b0 q                   0.102 (+0.99)  cos 0.9948 flips 0
+  b1 w_conv              1.022 (+0.99)  cos 0.9925 flips 2
+  b1 w_sh_out            1.001 (+1.00)  cos 0.9973 flips 0
+  b1 v                   1.036 (+1.00)  cos 0.9974 flips 1
+  b1 k                   0.098 (+0.99)  cos 0.9880 flips 1  <- OUTSIDE
+  b1 q                   0.107 (+0.99)  cos 0.9876 flips 0
+  carrier-gradient rms: b1 0.0464 -> 0.0480 (1.04x)  b0 0.0401 -> 0.0417 (1.04x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+[GRADCHECK] QKN D1 cos/flip summary: 26/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9537
+
+[GRADCHECK] QKN D2 scenario: unsaturated
+  b0 clamps: conv 2 mix 2 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 8 mix 0 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.015 (+1.00)  cos 0.9994 flips 0
+  b0 w_conv              1.004 (+0.99)  cos 0.9923 flips 1
+  b0 w_sh_out            1.003 (+1.00)  cos 0.9987 flips 0
+  b0 v                   1.020 (+1.00)  cos 0.9997 flips 0
+  b0 k                   0.127 (+1.00)  cos 0.9959 flips 0
+  b0 q                   0.126 (+1.00)  cos 0.9959 flips 0
+  b1 w_conv              0.968 (+1.00)  cos 0.9971 flips 0
+  b1 w_sh_out            0.996 (+1.00)  cos 0.9995 flips 0
+  b1 v                   1.019 (+1.00)  cos 1.0000 flips 0
+  b1 k                   0.128 (+1.00)  cos 0.9975 flips 0
+  b1 q                   0.126 (+1.00)  cos 0.9990 flips 0
+  carrier-gradient rms: b1 0.0468 -> 0.0485 (1.04x)  b0 0.0411 -> 0.0425 (1.03x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN D2 scenario: saturated
+  b0 clamps: conv 47446 mix 81103 v 37551 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.1 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 50658 mix 82447 v 37255 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.2 (256 = unit) | zero-head entries != 0: 0
+  input carrier          0.991 (+1.00)  cos 0.9964 flips 0
+  b0 w_conv              1.092 (+0.98)  cos 0.9737 flips 0
+  b0 w_sh_out            1.074 (+0.98)  cos 0.9809 flips 1
+  b0 v                   1.024 (+0.98)  cos 0.9817 flips 1
+  b0 k                   0.128 (+0.99)  cos 0.9910 flips 1
+  b0 q                   0.128 (+0.99)  cos 0.9880 flips 0
+  b1 w_conv              0.965 (+0.99)  cos 0.9867 flips 0
+  b1 w_sh_out            0.946 (+0.99)  cos 0.9871 flips 3
+  b1 v                   1.047 (+0.98)  cos 0.9756 flips 0
+  b1 k                   0.129 (+0.97)  cos 0.9734 flips 1
+  b1 q                   0.121 (+0.99)  cos 0.9886 flips 1
+  carrier-gradient rms: b1 0.0189 -> 0.0428 (2.26x)  b0 0.0149 -> 0.0347 (2.33x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN D2 scenario: small-r
+  b0 clamps: conv 4 mix 2 v 0 k 27 q 33 (stats vs host: match) | mean ||k_hat|| = 264.3 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 7 mix 1 v 0 k 25 q 25 (stats vs host: match) | mean ||k_hat|| = 264.4 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.010 (+1.00)  cos 0.9990 flips 0
+  b0 w_conv              0.973 (+0.98)  cos 0.9798 flips 1
+  b0 w_sh_out            1.037 (+1.00)  cos 0.9987 flips 0
+  b0 v                   1.018 (+1.00)  cos 0.9999 flips 0
+  b0 k                   0.103 (+0.99)  cos 0.9868 flips 2
+  b0 q                   0.106 (+0.99)  cos 0.9881 flips 3
+  b1 w_conv              1.023 (+0.99)  cos 0.9941 flips 2
+  b1 w_sh_out            1.005 (+1.00)  cos 0.9990 flips 0
+  b1 v                   1.023 (+1.00)  cos 0.9999 flips 0
+  b1 k                   0.104 (+0.99)  cos 0.9907 flips 0
+  b1 q                   0.101 (+0.99)  cos 0.9926 flips 0
+  carrier-gradient rms: b1 0.0466 -> 0.0487 (1.05x)  b0 0.0417 -> 0.0432 (1.04x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+[GRADCHECK] QKN D2 cos/flip summary: 17/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9734
+
+[GRADCHECK] QKN S1 scenario: unsaturated
+  b0 clamps: conv 1 mix 2 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 5 mix 0 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.010 (+1.00)  cos 0.9994 flips 0
+  b0 w_conv              1.008 (+0.99)  cos 0.9885 flips 0
+  b0 w_sh_out            0.975 (+1.00)  cos 0.9986 flips 0
+  b0 v                   1.018 (+1.00)  cos 0.9999 flips 0
+  b0 k                   0.128 (+1.00)  cos 0.9971 flips 0
+  b0 q                   0.127 (+1.00)  cos 0.9987 flips 0
+  b1 w_conv              0.960 (+0.99)  cos 0.9944 flips 1
+  b1 w_sh_out            0.993 (+1.00)  cos 0.9989 flips 0
+  b1 v                   1.018 (+1.00)  cos 0.9999 flips 0
+  b1 k                   0.128 (+1.00)  cos 0.9979 flips 0
+  b1 q                   0.124 (+1.00)  cos 0.9986 flips 0
+  carrier-gradient rms: b1 0.0462 -> 0.0484 (1.05x)  b0 0.0409 -> 0.0426 (1.04x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN S1 scenario: saturated
+  b0 clamps: conv 49544 mix 80706 v 37839 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.2 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 52608 mix 80891 v 37472 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.2 (256 = unit) | zero-head entries != 0: 0
+  input carrier          0.991 (+1.00)  cos 0.9960 flips 0
+  b0 w_conv              0.874 (+0.94)  cos 0.9429 flips 1
+  b0 w_sh_out            1.008 (+0.98)  cos 0.9814 flips 1
+  b0 v                   1.068 (+0.98)  cos 0.9751 flips 3
+  b0 k                   0.127 (+0.97)  cos 0.9735 flips 2
+  b0 q                   0.135 (+0.99)  cos 0.9932 flips 0
+  b1 w_conv              1.006 (+0.99)  cos 0.9869 flips 3
+  b1 w_sh_out            0.933 (+0.98)  cos 0.9845 flips 1
+  b1 v                   1.013 (+0.96)  cos 0.9604 flips 2
+  b1 k                   0.126 (+0.97)  cos 0.9722 flips 1
+  b1 q                   0.130 (+0.99)  cos 0.9888 flips 0
+  carrier-gradient rms: b1 0.0190 -> 0.0429 (2.26x)  b0 0.0150 -> 0.0353 (2.36x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN S1 scenario: small-r
+  b0 clamps: conv 0 mix 1 v 0 k 24 q 37 (stats vs host: match) | mean ||k_hat|| = 264.2 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 1 mix 0 v 0 k 20 q 29 (stats vs host: match) | mean ||k_hat|| = 264.3 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.005 (+1.00)  cos 0.9995 flips 1
+  b0 w_conv              0.913 (+0.99)  cos 0.9902 flips 0
+  b0 w_sh_out            1.009 (+1.00)  cos 0.9975 flips 0
+  b0 v                   1.026 (+1.00)  cos 0.9999 flips 0
+  b0 k                   0.103 (+0.99)  cos 0.9871 flips 2
+  b0 q                   0.102 (+0.97)  cos 0.9729 flips 0
+  b1 w_conv              0.988 (+0.99)  cos 0.9950 flips 1
+  b1 w_sh_out            0.993 (+1.00)  cos 0.9996 flips 0
+  b1 v                   1.030 (+1.00)  cos 0.9999 flips 0
+  b1 k                   0.106 (+0.99)  cos 0.9918 flips 2
+  b1 q                   0.103 (+0.98)  cos 0.9813 flips 1
+  carrier-gradient rms: b1 0.0471 -> 0.0488 (1.04x)  b0 0.0421 -> 0.0433 (1.03x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+[GRADCHECK] QKN S1 cos/flip summary: 19/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9429
+
+[GRADCHECK] QKN S2 scenario: unsaturated
+  b0 clamps: conv 1 mix 1 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 6 mix 0 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  input carrier          0.995 (+1.00)  cos 0.9991 flips 0
+  b0 w_conv              0.993 (+0.99)  cos 0.9884 flips 0
+  b0 w_sh_out            1.015 (+1.00)  cos 0.9978 flips 0
+  b0 v                   1.022 (+1.00)  cos 0.9999 flips 1
+  b0 k                   0.132 (+1.00)  cos 0.9980 flips 0
+  b1 w_conv              1.018 (+0.99)  cos 0.9914 flips 1
+  b1 w_sh_out            0.992 (+1.00)  cos 0.9994 flips 0
+  b1 v                   1.021 (+1.00)  cos 1.0000 flips 0
+  b1 k                   0.128 (+1.00)  cos 0.9990 flips 0
+  q (tied, unused)  max|d_q| = 0 | loss change under a q_in perturbation = 0 (both must be 0)
+  carrier-gradient rms: b1 0.0471 -> 0.0486 (1.03x)  b0 0.0410 -> 0.0428 (1.04x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN S2 scenario: saturated
+  b0 clamps: conv 47599 mix 78158 v 37721 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.1 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 50436 mix 80535 v 37580 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.2 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.048 (+1.00)  cos 0.9956 flips 1
+  b0 w_conv              0.819 (+0.96)  cos 0.9564 flips 5
+  b0 w_sh_out            0.934 (+0.96)  cos 0.9659 flips 3
+  b0 v                   1.063 (+0.91)  cos 0.9187 flips 4
+  b0 k                   0.128 (+0.98)  cos 0.9836 flips 0
+  b1 w_conv              0.980 (+0.98)  cos 0.9839 flips 2
+  b1 w_sh_out            1.017 (+0.97)  cos 0.9772 flips 2
+  b1 v                   1.105 (+0.97)  cos 0.9648 flips 2
+  b1 k                   0.124 (+0.93)  cos 0.9268 flips 3
+  q (tied, unused)  max|d_q| = 0 | loss change under a q_in perturbation = 0 (both must be 0)
+  carrier-gradient rms: b1 0.0190 -> 0.0428 (2.25x)  b0 0.0151 -> 0.0351 (2.33x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN S2 scenario: small-r
+  b0 clamps: conv 0 mix 0 v 0 k 27 q 27 (stats vs host: match) | mean ||k_hat|| = 264.2 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 3 mix 1 v 0 k 27 q 27 (stats vs host: match) | mean ||k_hat|| = 264.5 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.000 (+1.00)  cos 0.9996 flips 0
+  b0 w_conv              1.000 (+0.99)  cos 0.9887 flips 0
+  b0 w_sh_out            1.012 (+1.00)  cos 0.9995 flips 0
+  b0 v                   1.016 (+1.00)  cos 0.9999 flips 0
+  b0 k                   0.105 (+0.99)  cos 0.9857 flips 0
+  b1 w_conv              1.013 (+0.99)  cos 0.9948 flips 0
+  b1 w_sh_out            0.988 (+1.00)  cos 0.9994 flips 1
+  b1 v                   1.020 (+1.00)  cos 0.9999 flips 0
+  b1 k                   0.104 (+0.99)  cos 0.9855 flips 2
+  q (tied, unused)  max|d_q| = 0 | loss change under a q_in perturbation = 0 (both must be 0)
+  carrier-gradient rms: b1 0.0469 -> 0.0490 (1.05x)  b0 0.0416 -> 0.0434 (1.04x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+[GRADCHECK] QKN S2 cos/flip summary: 17/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9187
+
+[GRADCHECK] QKN V11A scenario: unsaturated
+  b0 clamps: conv 2 mix 0 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 9 mix 0 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.7 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.015 (+1.00)  cos 0.9991 flips 0
+  b0 w_conv              1.004 (+0.99)  cos 0.9892 flips 1  <- V11-A GATE
+  b0 w_sh_out           -0.008 (-0.02)  cos -0.0066 flips 12  <- OUTSIDE  <- V11-A GATE
+  b0 v                   0.016 (+0.24)  cos 0.2406 flips 7  <- OUTSIDE  <- V11-A GATE
+  b0 k                   0.013 (+0.12)  cos 0.1148 flips 12  <- OUTSIDE  <- V11-A GATE
+  b1 w_conv              0.995 (+0.99)  cos 0.9940 flips 0  <- V11-A GATE
+  b1 w_sh_out           -0.176 (-0.20)  cos -0.1842 flips 14  <- OUTSIDE  <- V11-A GATE
+  b1 v                   0.017 (+0.22)  cos 0.2191 flips 11  <- OUTSIDE  <- V11-A GATE
+  b1 k                   0.021 (+0.15)  cos 0.1708 flips 11  <- OUTSIDE  <- V11-A GATE
+  q (tied, unused)  max|d_q| = 0 | loss change under a q_in perturbation = 0 (both must be 0)
+  carrier-gradient rms: b1 0.0468 -> 0.0486 (1.04x)  b0 0.0413 -> 0.0427 (1.03x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN V11A scenario: saturated
+  b0 clamps: conv 48650 mix 79885 v 37650 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.2 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 50673 mix 79673 v 37771 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.2 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.013 (+1.00)  cos 0.9986 flips 0
+  b0 w_conv              0.952 (+0.95)  cos 0.9511 flips 3  <- V11-A GATE
+  b0 w_sh_out            0.003 (+0.03)  cos 0.0298 flips 10  <- OUTSIDE  <- V11-A GATE
+  b0 v                  -0.005 (-0.26)  cos -0.2582 flips 12  <- OUTSIDE  <- V11-A GATE
+  b0 k                   0.006 (+0.33)  cos 0.3462 flips 8  <- OUTSIDE  <- V11-A GATE
+  b1 w_conv              0.948 (+0.98)  cos 0.9746 flips 4  <- V11-A GATE
+  b1 w_sh_out           -0.004 (-0.06)  cos -0.0590 flips 16  <- OUTSIDE  <- V11-A GATE
+  b1 v                   0.006 (+0.27)  cos 0.2882 flips 9  <- OUTSIDE  <- V11-A GATE
+  b1 k                   0.003 (+0.14)  cos 0.1982 flips 7  <- OUTSIDE  <- V11-A GATE
+  q (tied, unused)  max|d_q| = 0 | loss change under a q_in perturbation = 0 (both must be 0)
+  carrier-gradient rms: b1 0.0191 -> 0.0430 (2.25x)  b0 0.0151 -> 0.0353 (2.34x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN V11A scenario: small-r
+  b0 clamps: conv 0 mix 2 v 0 k 19 q 19 (stats vs host: match) | mean ||k_hat|| = 264.3 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 2 mix 1 v 0 k 24 q 24 (stats vs host: match) | mean ||k_hat|| = 264.3 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.000 (+1.00)  cos 0.9993 flips 1  <- V11-A GATE
+  b0 w_conv              0.949 (+0.98)  cos 0.9814 flips 3  <- V11-A GATE
+  b0 w_sh_out           -0.214 (-0.35)  cos -0.1886 flips 13  <- OUTSIDE  <- V11-A GATE
+  b0 v                   0.017 (+0.27)  cos 0.2697 flips 10  <- OUTSIDE  <- V11-A GATE
+  b0 k                   0.032 (+0.29)  cos 0.3706 flips 8  <- OUTSIDE  <- V11-A GATE
+  b1 w_conv              0.951 (+1.00)  cos 0.9961 flips 0
+  b1 w_sh_out           -0.104 (-0.15)  cos -0.1223 flips 16  <- OUTSIDE  <- V11-A GATE
+  b1 v                   0.001 (-0.03)  cos 0.0090 flips 12  <- OUTSIDE  <- V11-A GATE
+  b1 k                   0.002 (+0.01)  cos 0.0291 flips 9  <- OUTSIDE  <- V11-A GATE
+  q (tied, unused)  max|d_q| = 0 | loss change under a q_in perturbation = 0 (both must be 0)
+  carrier-gradient rms: b1 0.0468 -> 0.0488 (1.04x)  b0 0.0417 -> 0.0433 (1.04x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+[GRADCHECK] QKN V11A cos/flip summary: 24/27 checks with cos < 0.995 or a sign flip, lowest cos -0.2582
+
+[GRADCHECK] QKN V11B scenario: unsaturated
+  b0 clamps: conv 4 mix 0 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.0 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 9 mix 0 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 255.0 (256 = unit) | zero-head entries != 0: 0
+  input carrier          0.986 (+1.00)  cos 0.9978 flips 0
+  b0 w_conv              0.960 (+0.99)  cos 0.9820 flips 1
+  b0 w_sh_out            0.143 (+0.10)  cos 0.0891 flips 7  <- OUTSIDE
+  b0 v                  -0.011 (-0.14)  cos -0.1141 flips 16  <- OUTSIDE
+  b0 k                   0.015 (+0.18)  cos 0.1446 flips 11  <- OUTSIDE
+  b1 w_conv              0.972 (+1.00)  cos 0.9956 flips 0
+  b1 w_sh_out            0.465 (+0.25)  cos 0.2519 flips 7  <- OUTSIDE
+  b1 v                   0.005 (+0.05)  cos 0.0496 flips 10  <- OUTSIDE
+  b1 k                   0.020 (+0.16)  cos 0.1615 flips 10  <- OUTSIDE
+  q (tied, unused)  max|d_q| = 0 | loss change under a q_in perturbation = 0 (both must be 0)
+  carrier-gradient rms: b1 0.0467 -> 0.0487 (1.04x)  b0 0.0417 -> 0.0435 (1.04x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN V11B scenario: saturated
+  b0 clamps: conv 47205 mix 55307 v 37809 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 254.6 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 50546 mix 53687 v 37582 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 254.6 (256 = unit) | zero-head entries != 0: 0
+  input carrier          1.035 (+1.00)  cos 0.9979 flips 0
+  b0 w_conv              0.924 (+0.96)  cos 0.9574 flips 2
+  b0 w_sh_out            0.021 (+0.25)  cos 0.2531 flips 8  <- OUTSIDE
+  b0 v                  -0.003 (-0.24)  cos -0.2355 flips 15  <- OUTSIDE
+  b0 k                   0.003 (+0.23)  cos 0.2343 flips 11  <- OUTSIDE
+  b1 w_conv              0.991 (+0.98)  cos 0.9788 flips 1
+  b1 w_sh_out            0.029 (+0.24)  cos 0.2704 flips 13  <- OUTSIDE
+  b1 v                   0.005 (+0.15)  cos 0.1856 flips 11  <- OUTSIDE
+  b1 k                  -0.002 (-0.12)  cos -0.1168 flips 11  <- OUTSIDE
+  q (tied, unused)  max|d_q| = 0 | loss change under a q_in perturbation = 0 (both must be 0)
+  carrier-gradient rms: b1 0.0196 -> 0.0440 (2.25x)  b0 0.0159 -> 0.0371 (2.33x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+
+[GRADCHECK] QKN V11B scenario: small-r
+  b0 clamps: conv 0 mix 0 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 260.7 (256 = unit) | zero-head entries != 0: 0
+  b1 clamps: conv 4 mix 0 v 0 k 0 q 0 (stats vs host: match) | mean ||k_hat|| = 260.6 (256 = unit) | zero-head entries != 0: 0
+  input carrier          0.994 (+1.00)  cos 0.9994 flips 1
+  b0 w_conv              0.983 (+0.98)  cos 0.9775 flips 3
+  b0 w_sh_out            0.007 (+0.03)  cos 0.0037 flips 11  <- OUTSIDE
+  b0 v                   0.009 (+0.03)  cos 0.1528 flips 10  <- OUTSIDE
+  b0 k                  -0.000 (-0.05)  cos -0.0019 flips 10  <- OUTSIDE
+  b1 w_conv              0.963 (+1.00)  cos 0.9955 flips 3
+  b1 w_sh_out            0.380 (+0.16)  cos 0.1624 flips 10  <- OUTSIDE
+  b1 v                   0.020 (+0.26)  cos 0.2298 flips 9  <- OUTSIDE
+  b1 k                   0.027 (+0.31)  cos 0.3138 flips 7  <- OUTSIDE
+  q (tied, unused)  max|d_q| = 0 | loss change under a q_in perturbation = 0 (both must be 0)
+  carrier-gradient rms: b1 0.0470 -> 0.0493 (1.05x)  b0 0.0425 -> 0.0441 (1.04x) | +-4 fuse hits [[0, 0, 0, 0], [0, 0, 0, 0]] | non-finite 0
+[GRADCHECK] QKN V11B cos/flip summary: 24/27 checks with cos < 0.995 or a sign flip, lowest cos -0.2355
+
+[GRADCHECK] clamp-stats kernel vs host recount: match
+[GRADCHECK] RESULT: outside tolerance on 62 check(s):
+[GRADCHECK]   saturated b0 k: slope 0.131 (want 0.125), corr 0.89
+[GRADCHECK]   QKN D1 small-r b1 k: slope 0.098 (want 0.125), corr 0.99
+[GRADCHECK]   QKN V11A unsaturated b0 w_conv: V11-A gate cos 0.9892 (want >= 0.995), sign flips 1 (want 0)
+[GRADCHECK]   QKN V11A unsaturated b0 w_sh_out: slope -0.008 (want 1.000), corr -0.02
+[GRADCHECK]   QKN V11A unsaturated b0 w_sh_out: V11-A gate cos -0.0066 (want >= 0.995), sign flips 12 (want 0)
+[GRADCHECK]   QKN V11A unsaturated b0 v: slope 0.016 (want 1.000), corr 0.24
+[GRADCHECK]   QKN V11A unsaturated b0 v: V11-A gate cos 0.2406 (want >= 0.995), sign flips 7 (want 0)
+[GRADCHECK]   QKN V11A unsaturated b0 k: slope 0.013 (want 0.125), corr 0.12
+[GRADCHECK]   QKN V11A unsaturated b0 k: V11-A gate cos 0.1148 (want >= 0.995), sign flips 12 (want 0)
+[GRADCHECK]   QKN V11A unsaturated b1 w_conv: V11-A gate cos 0.9940 (want >= 0.995), sign flips 0 (want 0)
+[GRADCHECK]   QKN V11A unsaturated b1 w_sh_out: slope -0.176 (want 1.000), corr -0.20
+[GRADCHECK]   QKN V11A unsaturated b1 w_sh_out: V11-A gate cos -0.1842 (want >= 0.995), sign flips 14 (want 0)
+[GRADCHECK]   QKN V11A unsaturated b1 v: slope 0.017 (want 1.000), corr 0.22
+[GRADCHECK]   QKN V11A unsaturated b1 v: V11-A gate cos 0.2191 (want >= 0.995), sign flips 11 (want 0)
+[GRADCHECK]   QKN V11A unsaturated b1 k: slope 0.021 (want 0.125), corr 0.15
+[GRADCHECK]   QKN V11A unsaturated b1 k: V11-A gate cos 0.1708 (want >= 0.995), sign flips 11 (want 0)
+[GRADCHECK]   QKN V11A saturated b0 w_conv: V11-A gate cos 0.9511 (want >= 0.995), sign flips 3 (want 0)
+[GRADCHECK]   QKN V11A saturated b0 w_sh_out: slope 0.003 (want 1.000), corr 0.03
+[GRADCHECK]   QKN V11A saturated b0 w_sh_out: V11-A gate cos 0.0298 (want >= 0.995), sign flips 10 (want 0)
+[GRADCHECK]   QKN V11A saturated b0 v: slope -0.005 (want 1.000), corr -0.26
+[GRADCHECK]   QKN V11A saturated b0 v: V11-A gate cos -0.2582 (want >= 0.995), sign flips 12 (want 0)
+[GRADCHECK]   QKN V11A saturated b0 k: slope 0.006 (want 0.125), corr 0.33
+[GRADCHECK]   QKN V11A saturated b0 k: V11-A gate cos 0.3462 (want >= 0.995), sign flips 8 (want 0)
+[GRADCHECK]   QKN V11A saturated b1 w_conv: V11-A gate cos 0.9746 (want >= 0.995), sign flips 4 (want 0)
+[GRADCHECK]   QKN V11A saturated b1 w_sh_out: slope -0.004 (want 1.000), corr -0.06
+[GRADCHECK]   QKN V11A saturated b1 w_sh_out: V11-A gate cos -0.0590 (want >= 0.995), sign flips 16 (want 0)
+[GRADCHECK]   QKN V11A saturated b1 v: slope 0.006 (want 1.000), corr 0.27
+[GRADCHECK]   QKN V11A saturated b1 v: V11-A gate cos 0.2882 (want >= 0.995), sign flips 9 (want 0)
+[GRADCHECK]   QKN V11A saturated b1 k: slope 0.003 (want 0.125), corr 0.14
+[GRADCHECK]   QKN V11A saturated b1 k: V11-A gate cos 0.1982 (want >= 0.995), sign flips 7 (want 0)
+[GRADCHECK]   QKN V11A small-r input carrier: V11-A gate cos 0.9993 (want >= 0.995), sign flips 1 (want 0)
+[GRADCHECK]   QKN V11A small-r b0 w_conv: V11-A gate cos 0.9814 (want >= 0.995), sign flips 3 (want 0)
+[GRADCHECK]   QKN V11A small-r b0 w_sh_out: slope -0.214 (want 1.000), corr -0.35
+[GRADCHECK]   QKN V11A small-r b0 w_sh_out: V11-A gate cos -0.1886 (want >= 0.995), sign flips 13 (want 0)
+[GRADCHECK]   QKN V11A small-r b0 v: slope 0.017 (want 1.000), corr 0.27
+[GRADCHECK]   QKN V11A small-r b0 v: V11-A gate cos 0.2697 (want >= 0.995), sign flips 10 (want 0)
+[GRADCHECK]   QKN V11A small-r b0 k: slope 0.032 (want 0.125), corr 0.29
+[GRADCHECK]   QKN V11A small-r b0 k: V11-A gate cos 0.3706 (want >= 0.995), sign flips 8 (want 0)
+[GRADCHECK]   QKN V11A small-r b1 w_sh_out: slope -0.104 (want 1.000), corr -0.15
+[GRADCHECK]   QKN V11A small-r b1 w_sh_out: V11-A gate cos -0.1223 (want >= 0.995), sign flips 16 (want 0)
+[GRADCHECK]   QKN V11A small-r b1 v: slope 0.001 (want 1.000), corr -0.03
+[GRADCHECK]   QKN V11A small-r b1 v: V11-A gate cos 0.0090 (want >= 0.995), sign flips 12 (want 0)
+[GRADCHECK]   QKN V11A small-r b1 k: slope 0.002 (want 0.125), corr 0.01
+[GRADCHECK]   QKN V11A small-r b1 k: V11-A gate cos 0.0291 (want >= 0.995), sign flips 9 (want 0)
+[GRADCHECK]   QKN V11B unsaturated b0 w_sh_out: slope 0.143 (want 1.000), corr 0.10
+[GRADCHECK]   QKN V11B unsaturated b0 v: slope -0.011 (want 1.000), corr -0.14
+[GRADCHECK]   QKN V11B unsaturated b0 k: slope 0.015 (want 0.125), corr 0.18
+[GRADCHECK]   QKN V11B unsaturated b1 w_sh_out: slope 0.465 (want 1.000), corr 0.25
+[GRADCHECK]   QKN V11B unsaturated b1 v: slope 0.005 (want 1.000), corr 0.05
+[GRADCHECK]   QKN V11B unsaturated b1 k: slope 0.020 (want 0.125), corr 0.16
+[GRADCHECK]   QKN V11B saturated b0 w_sh_out: slope 0.021 (want 1.000), corr 0.25
+[GRADCHECK]   QKN V11B saturated b0 v: slope -0.003 (want 1.000), corr -0.24
+[GRADCHECK]   QKN V11B saturated b0 k: slope 0.003 (want 0.125), corr 0.23
+[GRADCHECK]   QKN V11B saturated b1 w_sh_out: slope 0.029 (want 1.000), corr 0.24
+[GRADCHECK]   QKN V11B saturated b1 v: slope 0.005 (want 1.000), corr 0.15
+[GRADCHECK]   QKN V11B saturated b1 k: slope -0.002 (want 0.125), corr -0.12
+[GRADCHECK]   QKN V11B small-r b0 w_sh_out: slope 0.007 (want 1.000), corr 0.03
+[GRADCHECK]   QKN V11B small-r b0 v: slope 0.009 (want 1.000), corr 0.03
+[GRADCHECK]   QKN V11B small-r b0 k: slope -0.000 (want 0.125), corr -0.05
+[GRADCHECK]   QKN V11B small-r b1 w_sh_out: slope 0.380 (want 1.000), corr 0.16
+[GRADCHECK]   QKN V11B small-r b1 v: slope 0.020 (want 1.000), corr 0.26
+[GRADCHECK]   QKN V11B small-r b1 k: slope 0.027 (want 0.125), corr 0.31

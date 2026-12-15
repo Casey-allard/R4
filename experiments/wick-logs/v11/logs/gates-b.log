@@ -1,0 +1,60 @@
+=== 2026-12-15T03:04:22Z branch d974acd diff 0
+build-start exit=0 binary 409bbec21700b5c1
+build-kqprobe exit=0
+build-recallprobe exit=0
+--- G1 legacy smokes vs recorded shas
+smoke-plain exit=0 sha=8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e
+  G1 plain want 8a470c28c5e1a58b got 8a470c28c5e1a58b SAME
+smoke-nts exit=0 sha=2606804a8d53beb5 | BIT-EXACT checksum=0x1c52987958600436
+  G1 nts want 2606804a8d53beb5 got 2606804a8d53beb5 SAME
+smoke-exact exit=0 sha=f4a721de55c5fd92 | BIT-EXACT checksum=0x8bdd9876a2373a51
+  G1 exact want f4a721de55c5fd92 got f4a721de55c5fd92 SAME
+smoke-d1 exit=0 sha=41ef18ef987e16c8 | BIT-EXACT checksum=0x3bba032b8b4ac78f
+  G1 d1 want 41ef18ef987e16c8 got 41ef18ef987e16c8 SAME
+smoke-d2 exit=0 sha=4e006dd14270e343 | BIT-EXACT checksum=0xd10b3a87c74e8a25
+  G1 d2 want 4e006dd14270e343 got 4e006dd14270e343 SAME
+smoke-s1 exit=0 sha=2a233bef3fe05cef | BIT-EXACT checksum=0x890d0e3d49b37bfa
+  G1 s1 want 404712997d015117 got 2a233bef3fe05cef DIFFERENT
+smoke-s2 exit=0 sha=dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd
+  G1 s2 want dfe23955fc145b89 got dfe23955fc145b89 SAME
+smoke-v11a exit=0 sha=962beeadb3273d1f | BIT-EXACT checksum=0xd03e12fa158b5458
+  G1 v11a want 962beeadb3273d1f got 962beeadb3273d1f SAME
+--- G2 V11-B smoke parity
+smoke-v11b-1 exit=0 sha=69f975eaf053c086 | BIT-EXACT checksum=0xb32831f189483c17
+smoke-v11b-2 exit=0 sha=69f975eaf053c086 | BIT-EXACT checksum=0xb32831f189483c17
+11541 MiB
+--- G4 gradcheck (all modes, V11B on the 16-mode harness)
+gradcheck exit=0 | [GRADCHECK] RESULT: outside tolerance on 18 check(s):
+[GRADCHECK] QKN D1 cos/flip summary: 26/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9537
+[GRADCHECK] QKN D2 cos/flip summary: 17/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9734
+[GRADCHECK] QKN S1 cos/flip summary: 19/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9429
+[GRADCHECK] QKN S2 cos/flip summary: 17/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9187
+[GRADCHECK] QKN V11A cos/flip summary: 16/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9482
+[GRADCHECK] QKN V11B cos/flip summary: 15/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9574
+[GRADCHECK] RESULT: outside tolerance on 18 check(s):
+[GRADCHECK]   saturated b0 k: slope 0.131 (want 0.125), corr 0.89
+[GRADCHECK]   QKN D1 small-r b1 k: slope 0.098 (want 0.125), corr 0.99
+--- G3 planted defect: CPU QK-Norm over the first 8 of 16 modes
+diff lines 2
+build-defC exit=0 binary 8849010e951a4222
+smoke-defC exit=1 sha=7e775062e4a44cf5 | FULL-MODEL PARITY FAILURE at step t=1, dim=0: CPU carrier=-436 vs GPU carrier=-438 
+smoke-defC-s2 exit=0 sha=dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd
+restored C: diff 0
+--- G4 planted defect B-scale: backward Q18 scale left at Q10
+diff lines 2
+build-defB-scale exit=0 binary 7ae4ff16e83a4a65
+gradcheck-defB-scale exit=0 | [GRADCHECK] RESULT: outside tolerance on 31 check(s):
+[GRADCHECK] QKN V11B cos/flip summary: 16/27 checks with cos < 0.995 or a sign flip, lowest cos 0.2721
+  V11B outside-tolerance lines: 6
+restored B-scale: diff 0
+--- G4 planted defect B-shift: backward Q18 shift left at Q10
+diff lines 2
+build-defB-shift exit=0 binary 8ce6f50c047cf500
+gradcheck-defB-shift exit=0 | [GRADCHECK] RESULT: outside tolerance on 62 check(s):
+[GRADCHECK] QKN V11B cos/flip summary: 24/27 checks with cos < 0.995 or a sign flip, lowest cos -0.2355
+  V11B outside-tolerance lines: 18
+restored B-shift: diff 0
+build-final exit=0 binary 409bbec21700b5c1
+smoke-v11b-final exit=0 sha=69f975eaf053c086 | BIT-EXACT checksum=0xb32831f189483c17
+smoke-s2-final exit=0 sha=dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd
+=== done 2026-12-15T03:14:25Z
