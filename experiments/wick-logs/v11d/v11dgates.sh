@@ -2,7 +2,7 @@
 # V11-D gates G1-G4 (Studio 15 Dec), --mem-mode v11d (8) = V11-C + per-head decays in Q10 (HEAD_DECAY_Q10_V11D / 1024).
 # Usage: v11dgates.sh HEAD. Exits at the first failed gate (GATES_STOPPED); GATES_PASS only when every gate below held.
 # Nothing is repaired here: the only edits are the planted defects, and each is reverted with git checkout.
-#   G1 legacy smokes (modes 0..7) vs the PR 17 shas under the rule Studio approved 15 Dec (stated at G1 below)
+#   G1 mode 0 byte-for-byte PR 17, forward determinism of modes 1-8, legacy smoke parity and hash counts (stated at G1 below)
 #   G2 core unit tests + V11-D smoke GPU == CPU == reload, twice, identical file sha, different from the V11-C smoke
 #   G3 planted forward defect A: CPU mode 8 decays with HEAD_DECAY_Q8_V6 + decay_q18 -> parity must fail; restore, rebuild
 #   G4 gradcheck: all 27 V11D checks and 6 z_in checks inside slope +-20% / corr >= 0.9; strict cos < 0.995 count <= 14/27,
@@ -29,36 +29,35 @@ clean start
 build start; BIN=$(bsha)
 for p in kqprobe recallprobe recallgen; do (cd $W/experiments/wick-logs/$p && cargo build -q --release) >> $O/build-d.log 2>&1 || stop "build $p"; done
 Q="--carrier-exact-bwd --norm-true-scale"
-echo "--- G1 legacy smokes vs PR 17" >> $S
-# G1 rule approved by Studio 15 Dec: D1 may give either hash PR 17's binary gives; S1 by parity checksum; any other mode
-# that misses is rerun 20 times on both unmodified binaries and passes only if V11-D gives no hash PR 17 does not give.
-# Every smoke must be GPU == CPU == disk bit-exact. All 46 PR 17 kernels must have the same PTX up to symbol names/labels.
+echo "--- G1 (barrier fix in; rule approved by Studio 15 Dec)" >> $S
+# PTX: the barrier changes exactly the three PR 17 QKN forward kernels; the other 43 stay identical up to symbol names/labels.
+# Mode 0: byte-for-byte PR 17 files. Modes 1-8: --fwd-check, every repeat bit-identical (hard bar).
+# Smokes: D1 and S1 x20, modes 2, 4, 5, 6, 7 x1; every one GPU == CPU == disk. Their hashes are reported, not gated:
+# PR 17's own hashes came from the raced kernel, and a float atomicAdd flip in the backward is not a forward race.
 A=$R/v11c/uor-r4-native/target/release/uor-r4-cuda-train
 [ "$(sha256sum $A | cut -c1-16)" = edc4aba78e1a03f7 ] && [ "$(git -C $R/v11c diff | wc -l)" = 0 ] || stop "G1 PR 17 binary is not edc4aba78e1a03f7"
 G=$O/g1rerun; mkdir -p $G
 ptx() { find $R/$1/uor-r4-native/target/release/build -name uor_r4_gate1.ptx -printf "%T@ %p\n" | sort -n | tail -1 | cut -d' ' -f2; }
 for v in v11c v11d; do rm -rf $G/k_$v; mkdir $G/k_$v; awk -v d=$G/k_$v '/^\.visible \.entry|^\.entry/ {n=$0; sub(/.*\.entry /,"",n); sub(/\(.*/,"",n); f=d"/"n} f{print > f} /^}/{if(f){close(f); f=""}}' $(ptx $v); done
 norm() { sed -E 's/(hopf_qkn_seq_(fwd|bwd)_bodyILi[0-9]+ELb[01])ELb0E/\1E/g; s/__local_depot[0-9]+/__local_depot/g; s/L__BB[0-9]+_/L__BB_/g' $1; }
-same=0; for k in $(ls $G/k_v11c); do cmp -s <(norm $G/k_v11c/$k) <(norm $G/k_v11d/$k) && same=$((same+1)); done
-echo "  G1 PTX: $same of $(ls $G/k_v11c | wc -l) PR 17 kernels identical" >> $S
-[ "$same" = 46 ] && [ "$(ls $G/k_v11c | wc -l)" = 46 ] || stop "G1 legacy kernel PTX differs"
-rerun() { # name flags first-hash: both binaries 20 times; 0 when every V11-D hash is also a PR 17 hash
-  local v T i; : > $G/$1.A; echo "$3" > $G/$1.B
-  for i in $(seq 1 20); do for v in A B; do T=$A; [ $v = B ] && T=$TB
-    (cd $G && $T --gate1 --smoke-test $2 --out $G/r.uor-lut > $G/r.log 2>&1) && grep -q BIT-EXACT $G/r.log || stop "G1 rerun $1 $v$i not bit-exact"
-    sha256sum $G/r.uor-lut | cut -c1-16 >> $G/$1.$v; done; done
-  for v in A B; do echo "  G1 rerun $1 $v: $(sort $G/$1.$v | uniq -c | awk '{printf "%s x%s  ", $2, $1}')" >> $S; done
-  [ -z "$(comm -13 <(sort -u $G/$1.A) <(sort -u $G/$1.B))" ]; }
-for a in "plain:8a470c28c5e1a58b:" "nts:2606804a8d53beb5:--norm-true-scale" "exact:f4a721de55c5fd92:$Q" "d1:41ef18ef987e16c8:$Q --mem-mode d1" \
-         "d2:4e006dd14270e343:$Q --mem-mode d2" "s1:0x890d0e3d49b37bfa:$Q --mem-mode d2_kshift" "s2:dfe23955fc145b89:$Q --mem-mode d2_kshift_tied" \
-         "v11a:962beeadb3273d1f:$Q --mem-mode v11a" "v11b:69f975eaf053c086:$Q --mem-mode v11b" "v11c:7b79e2c57a5f98d4:$Q --mem-mode v11c"; do
+same=0; df=""; for k in $(ls $G/k_v11c | LC_ALL=C sort); do cmp -s <(norm $G/k_v11c/$k) <(norm $G/k_v11d/$k) && same=$((same+1)) || df="$df $k"; done
+echo "  G1 PTX: $same of $(ls $G/k_v11c | wc -l) PR 17 kernels identical; changed:$df" >> $S
+[ "$same" = 43 ] && [ "$df" = " hopf_qkn_seq_fwd_dk16_gate_kernel hopf_qkn_seq_fwd_dk16_kernel hopf_qkn_seq_fwd_kernel" ] || stop "G1 PTX: not exactly the three forward kernels changed"
+$TB --fwd-check --tier 6m > $O/fwdcheck-d.log 2>&1; e=$?; sed 's/^/  /' $O/fwdcheck-d.log | cut -c1-230 >> $S
+[ $e = 0 ] && [ "$(grep -c ' 50/50 repeats bit-identical' $O/fwdcheck-d.log)" = 24 ] || stop "G1 forward determinism"
+for a in "plain:8a470c28c5e1a58b:" "nts:2606804a8d53beb5:--norm-true-scale" "exact:f4a721de55c5fd92:$Q" \
+         "d2:4e006dd14270e343:$Q --mem-mode d2" "s2:dfe23955fc145b89:$Q --mem-mode d2_kshift_tied" "v11a:962beeadb3273d1f:$Q --mem-mode v11a" \
+         "v11b:69f975eaf053c086:$Q --mem-mode v11b" "v11c:7b79e2c57a5f98d4:$Q --mem-mode v11c"; do
   n=${a%%:*}; r=${a#*:}; want=${r%%:*}; f=${r#*:}
   sm $n "$f" || stop "G1 $n exit"; grep -q BIT-EXACT $O/smoked-$n.log || stop "G1 $n not bit-exact"; got=$(sha $n)
-  [ $n = s1 ] && got=$(grep -m1 BIT-EXACT $O/smoked-s1.log | grep -o '0x[0-9a-f]*' | head -1)
-  echo "  G1 $n want $want got $got" >> $S; [ "$got" = "$want" ] && continue
-  [ $n = d1 ] && [ "$got" = b172c2e6a9f5b554 ] && { echo "  G1 d1: the second PR 17 hash (accepted)" >> $S; continue; }
-  [ $n = s1 ] && stop "G1 s1 parity checksum differs"
-  rerun $n "$f" "$got" || stop "G1 $n gives a hash PR 17 does not give"
+  echo "  G1 $n PR 17 $want got $got $([ $got = $want ] && echo same || echo DIFFERENT)" >> $S
+  case $n in plain|nts|exact) [ "$got" = "$want" ] || stop "G1 mode 0 $n differs from PR 17";; esac
+done
+for a in "d1:d1" "s1:d2_kshift"; do n=${a%%:*}; : > $G/$n.txt
+  for i in $(seq 1 20); do
+    (cd $G && $TB --gate1 --smoke-test $Q --mem-mode ${a#*:} --out $G/r.uor-lut > $G/r.log 2>&1) && grep -q BIT-EXACT $G/r.log || { cp $G/r.log $O/smoked-$n-fail.log; stop "G1 $n repeat $i not bit-exact"; }
+    echo "$(sha256sum $G/r.uor-lut | cut -c1-16) $(grep -m1 BIT-EXACT $G/r.log | grep -o '0x[0-9a-f]*' | head -1)" >> $G/$n.txt; done
+  echo "  G1 $n x20, all bit-exact, $(sort -u $G/$n.txt | wc -l) unique: $(sort $G/$n.txt | uniq -c | awk '{printf "%s/%s x%s  ", $2, $3, $1}')" >> $S
 done
 echo "--- G2 core unit tests + V11-D smoke parity" >> $S
 (cd $W/uor-r4-native && RUST_MIN_STACK=33554432 cargo test --release -p uor-r4-core) > $O/coretest-d.log 2>&1; e=$?
@@ -75,7 +74,7 @@ build defA; sm defA "$Q --mem-mode v11d" && stop "G3 defect A was not caught"
 grep -q "PARITY FAILURE" $O/smoked-defA.log || stop "G3 defect A failed without a parity failure"
 git -C $W checkout -- $M; clean "after G3"
 build after-G3; [ "$(bsha)" = "$BIN" ] || stop "G3 clean rebuild is not $BIN"
-echo "--- G4 gradcheck" >> $S
+MISS=""; echo "--- G4 gradcheck" >> $S
 $TB --grad-check --tier 6m > $O/gradcheck-d.log 2>&1; e=$?; echo "gradcheck exit=$e | $(grep RESULT $O/gradcheck-d.log)" >> $S; [ $e = 0 ] || stop "G4 gradcheck exit"
 grep -E "cos/flip summary|strict cos summary" $O/gradcheck-d.log >> $S
 sed -n '/QKN V11D scenario/,/QKN V11D z_in/p' $O/gradcheck-d.log | grep "z_in" | grep -v summary >> $S
@@ -83,12 +82,12 @@ bad() { sed -n '/RESULT/,$p' $1 | grep "QKN V11D" | grep -c "$2"; }
 fl() { sed -n '/RESULT/,$p' $1 | grep '^\[GRADCHECK\]   ' | grep -v 'QKN V11D'; }
 grep -q "QKN V11D strict cos summary" $O/gradcheck-d.log || stop "G4 no V11D section"
 [ "$(sed -n '/QKN V11D scenario/,$p' $O/gradcheck-d.log | grep -cE ' cos -?[0-9.]+ flips ')" = 33 ] || stop "G4 expected 33 V11D check lines"
-cmp -s <(fl $O/gradcheck-c.log) <(fl $O/gradcheck-d.log) || { diff <(fl $O/gradcheck-c.log) <(fl $O/gradcheck-d.log) >> $S; stop "G4 legacy outside-tolerance list differs from PR 17"; }
-echo "  legacy modes: same outside-tolerance list as PR 17 (gradcheck-c.log), $(fl $O/gradcheck-d.log | wc -l) lines" >> $S
-grep -q "MISMATCH" $O/gradcheck-d.log && stop "G4 clamp-stats mismatch"
-[ "$(bad $O/gradcheck-d.log .)" = 0 ] || { sed -n '/RESULT/,$p' $O/gradcheck-d.log | grep V11D >> $S; stop "G4 V11D checks outside slope/corr tolerance"; }
+cmp -s <(fl $O/gradcheck-c.log) <(fl $O/gradcheck-d.log) && echo "  legacy modes: same outside-tolerance list as PR 17 (gradcheck-c.log), $(fl $O/gradcheck-d.log | wc -l) lines" >> $S || { diff <(fl $O/gradcheck-c.log) <(fl $O/gradcheck-d.log) >> $S; MISS="$MISS legacy-list"; }
+grep -q "MISMATCH" $O/gradcheck-d.log && MISS="$MISS clamp-stats"
+[ "$(bad $O/gradcheck-d.log .)" = 0 ] || { sed -n '/RESULT/,$p' $O/gradcheck-d.log | grep V11D >> $S; MISS="$MISS slope/corr"; }
 read CM CL <<< "$(grep 'QKN V11D strict cos' $O/gradcheck-d.log | sed -E 's/.*summary: ([0-9]+)\/27 .*lowest cos (-?[0-9.]+).*/\1 \2/')"
-awk -v m="$CM" -v l="$CL" 'BEGIN{exit !(m != "" && l != "" && m+0 <= 14 && l+0 >= 0.919)}' || stop "G4 V11D strict cos misses $CM (bar 14), lowest cos $CL (bar 0.919)"
+awk -v m="$CM" -v l="$CL" 'BEGIN{exit !(m != "" && l != "" && m+0 <= 14 && l+0 >= 0.919)}' || MISS="$MISS strict-cos($CM,$CL)"
+[ -z "$MISS" ] || stop "G4 missed:$MISS"
 echo "--- G4 planted defect B: V11-D backward decay / 256" >> $S
 plant $K 's/static_cast<float>\(decay_q\) \* \(1\.0f \/ 1024\.0f\)/static_cast<float>(decay_q) * (1.0f \/ 256.0f)/'
 build defB; $TB --grad-check --tier 6m > $O/gradcheck-d-defB.log 2>&1; echo "gradcheck-defB exit=$? | $(grep RESULT $O/gradcheck-d-defB.log)" >> $S

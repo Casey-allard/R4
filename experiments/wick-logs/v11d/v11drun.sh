@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
-# V11-D G5 + runs (Studio 15 Dec), --mem-mode v11d, --steps 20000, V11-C flags otherwise. Usage: v11drun.sh HEAD TRAINER_SHA16
+# V11-D G5 + both arms (Studio 15 Dec), one barrier-fixed binary, --steps 20000. Usage: v11drun.sh HEAD TRAINER_SHA16
 # G5  synth      kqprobe --surv-synth --mem-mode v11d
 #     data       recall-synth-16-64-128-256-512-p100 with recallgen (30M tokens, seed 1)
 #     vram       10 steps at --batch 24 --seq-len 512; peak trainer VRAM <= 21504 MiB; probe self-checks at 16,64,512 = 0
 #     vram1024   10 steps at --batch 12 --seq-len 1024 on the recall data; the same VRAM bar, parity bit-exact
 #     cal2048/cal1024  100-step prose smokes, the V11-C two-rule Q10 choice; stop if the rules disagree
+# Arm 1  race-free V11-C anchor (--mem-mode v11c, PR 17 flags, Q10 2048): rfc-prose = clean_direct 24 x 512 stop 2000;
+#        rfc-recall = recall-synth-16-64-p100 24 x 512 stop 4000. No score bars; parity, fuse and self-check failures stop.
+# Arm 2  V11-D:
 # Run 1 prose    clean_direct, 24 x 512, stop 2000, eval 1000   bar: val <= 2.840 (target 2.830), dhmem and d_qk fuse <= 10, parity
 #                (a val miss is reported and Run 2 still runs; parity, fuse or self-check failures stop)
 # Run 2 recall   16..512 data, 12 x 1024, stop 4000, eval 250   bars: M-alt L=16 >= +95, L=64 >= +85, L=512 >= +50;
@@ -23,21 +26,22 @@ RP=$W/experiments/wick-logs/recallprobe/target/release/recallprobe
 KQ=$W/experiments/wick-logs/kqprobe/target/release/kqprobe
 RG=$W/experiments/wick-logs/recallgen/target/release/recallgen
 C=$R/gb-runs/combo-7k.log
-B="--gate1 --tier 6m --tokenizer $D/tokenizer.json --lr 0.0020 --clip-norm 1e30 --carrier-exact-bwd --norm-true-scale --weight-code e8v10 --steps 20000 --diag-every 100 --mid-norm-penalty 4 --conv-gain-max 1.20 --mem-mode v11d"
+B="--gate1 --tier 6m --tokenizer $D/tokenizer.json --lr 0.0020 --clip-norm 1e30 --carrier-exact-bwd --norm-true-scale --weight-code e8v10 --steps 20000 --diag-every 100 --mid-norm-penalty 4 --conv-gain-max 1.20"
+MM=v11d
 P24="--batch 24 --seq-len 512"; P12="--batch 12 --seq-len 1024"
 fuse() { grep "fuse hits this step" $1 | grep -oE "$2=[0-9]+" | cut -d= -f2 | awk '{s+=$1} END{print s+0}'; } # log counter (logged steps only)
 mix100() { grep "^\[P2    step=  100\]" $1 | sed -E 's/.* (b[0-9]+) rms x_norm=[0-9.]+ conv=[0-9.]+ mix=([0-9.]+).*/\1 \2/' | sort -V; }
 parity() { grep -q "BIT-EXACT" $O/d-$1.log && ! grep -qE "PARITY FAILURE|panicked|^Error" $O/d-$1.log; }
 train() { # name data q10 stop eval shape
-  echo "=== $1 (Q10 $3, stop $4, $6, $2) start $(date -u +%H:%M:%S)" >> $S
-  (cd $O && $T $B $6 --w-sh-out-init-q10 $3 --tokens-path $D/$2/train.tokens.u16 --mask-path $D/$2/train.mask.u8 --stop-at-step $4 --eval-every $5 --v10-run v11d-$1 --v10-data $2 --out $O/d-$1.uor-lut > $O/d-$1.log 2>&1)
+  echo "=== $1 ($MM, Q10 $3, stop $4, $6, $2) start $(date -u +%H:%M:%S)" >> $S
+  (cd $O && $T $B --mem-mode $MM $6 --w-sh-out-init-q10 $3 --tokens-path $D/$2/train.tokens.u16 --mask-path $D/$2/train.mask.u8 --stop-at-step $4 --eval-every $5 --v10-run $MM-$1 --v10-data $2 --out $O/d-$1.uor-lut > $O/d-$1.log 2>&1)
   local e=$?; echo "=== $1 exit=$e end $(date -u +%H:%M:%S) dhmem-fuse-total=$(fuse $O/d-$1.log dhmem) d_qk-fuse-total=$(fuse $O/d-$1.log d_qk)" >> $S
   grep -E "^\[VAL|V10-EXPORT|BIT-EXACT|PARITY FAILURE|^Error|panicked" $O/d-$1.log | cut -c1-200 >> $S
   [ $e = 0 ] || stop "$1 trainer exit $e"; parity $1 || stop "$1 parity"
 }
 vram() { # name data shape : 10 steps, polling the trainer's own memory every 0.5 s
   rm -f $O/d-$1.uor-lut
-  ( cd $O && exec $T $B $3 --w-sh-out-init-q10 2048 --tokens-path $D/$2/train.tokens.u16 --mask-path $D/$2/train.mask.u8 --stop-at-step 10 --eval-every 1000 --v10-run v11d-$1 --v10-data $2 --out $O/d-$1.uor-lut > $O/d-$1.log 2>&1 ) &
+  ( cd $O && exec $T $B --mem-mode $MM $3 --w-sh-out-init-q10 2048 --tokens-path $D/$2/train.tokens.u16 --mask-path $D/$2/train.mask.u8 --stop-at-step 10 --eval-every 1000 --v10-run $MM-$1 --v10-data $2 --out $O/d-$1.uor-lut > $O/d-$1.log 2>&1 ) &
   local P=$! PK=0 m
   while kill -0 $P 2>/dev/null; do
     m=0; while IFS=", " read -r gp gm; do grep -qa d-$1.uor-lut /proc/$gp/cmdline 2>/dev/null && m=$gm; done < <(nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits)
@@ -51,9 +55,9 @@ vram() { # name data shape : 10 steps, polling the trainer's own memory every 0.
 }
 probes() { # name rp_lengths kq_lengths trials
   [ -e $O/d-$1.uor-lut ] || stop "$1 did not export"
-  ( sha256sum $O/d-$1.uor-lut; $RP $O/d-$1.uor-lut $D/clean_direct/train.tokens.u16 $4 16 $2 --mem-mode v11d; echo "exit=$?" ) > $O/probe-d-$1.log 2>&1
+  ( sha256sum $O/d-$1.uor-lut; $RP $O/d-$1.uor-lut $D/clean_direct/train.tokens.u16 $4 16 $2 --mem-mode $MM; echo "exit=$?" ) > $O/probe-d-$1.log 2>&1
   grep -E "RECALL L=|self-check|panicked|^exit" $O/probe-d-$1.log | cut -c1-140 >> $S
-  ( sha256sum $O/d-$1.uor-lut; $KQ $O/d-$1.uor-lut $D/clean_direct/train.tokens.u16 $4 16 $3 --mem-mode v11d; echo "exit=$?" ) > $O/kq-d-$1.log 2>&1
+  ( sha256sum $O/d-$1.uor-lut; $KQ $O/d-$1.uor-lut $D/clean_direct/train.tokens.u16 $4 16 $3 --mem-mode $MM; echo "exit=$?" ) > $O/kq-d-$1.log 2>&1
   grep -E "self-check|t=0 hmem|BETA L= *[0-9]+\] ALL|panicked|^exit" $O/kq-d-$1.log | cut -c1-200 >> $S
   local n; n=$(tr ',' '\n' <<< "$3" | wc -l)
   [ "$(grep -c 'mismatches = 0 ' $O/kq-d-$1.log)" = "$n" ] || stop "$1 kqprobe self-check"
@@ -84,6 +88,15 @@ echo "choice: Q10 2048 mean|ln ratio to combo@100|=$L2 band distance=$B2 | Q10 1
 R1=$(awk -v a=$L2 -v b=$L1 'BEGIN{print (a<=b)?2048:1024}'); R2=$(awk -v a=$B2 -v b=$B1 'BEGIN{print (a<=b)?2048:1024}')
 [ "$R1" = "$R2" ] || stop "calibration rules disagree (ratio rule $R1, band rule $R2)"
 QC=$R1; echo "chosen Q10 $QC (both rules)" >> $S; echo "G5_PASS $(date -u +%FT%TZ)" >> $S
+MM=v11c
+train rfc-prose clean_direct 2048 2000 1000 "$P24"
+probes rfc-prose 16,64,512 16,64,512 128
+fusebar rfc-prose
+train rfc-recall recall-synth-16-64-p100 2048 4000 250 "$P24"
+probes rfc-recall 16,64,512 16,64,512 128
+fusebar rfc-recall
+echo "ARM1_DONE $(date -u +%FT%TZ)" >> $S
+MM=v11d
 train prose clean_direct $QC 2000 1000 "$P24"
 probes prose 16,64,512 16,64,512 128
 fusebar prose
