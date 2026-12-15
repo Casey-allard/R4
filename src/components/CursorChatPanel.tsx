@@ -357,7 +357,7 @@ function SimpleMarkdown({
             return (
               <pre
                 key={idx}
-                className="overflow-x-auto rounded-lg border border-white/[0.06] bg-[#07090F]/45 px-2.5 py-2 font-mono text-[11px] leading-[1.55] text-[#D6DCE8] backdrop-blur-sm"
+                className="overflow-x-auto rounded-lg border border-white/[0.06] bg-[#06080D]/84 px-2.5 py-2 font-mono text-[11px] leading-[1.55] text-[#D6DCE8] backdrop-blur-sm"
               >
                 <code>{code}</code>
               </pre>
@@ -368,7 +368,7 @@ function SimpleMarkdown({
             <div
               key={idx}
               data-testid="code-window"
-              className="overflow-hidden rounded-xl border border-white/[0.06] bg-[#080A10]/48 backdrop-blur-md"
+              className="overflow-hidden rounded-xl border border-white/[0.06] bg-[#07090F]/86 backdrop-blur-md"
             >
               <div className="flex items-center justify-between border-b border-white/[0.05] bg-white/[0.025] px-3 py-1.5 text-[11px] text-[#8B92A0]">
                 <div className="flex items-center gap-2">
@@ -533,7 +533,7 @@ function SimpleMarkdown({
             elements.push(
               <blockquote
                 key={`bq-${i}`}
-                className="rounded-lg bg-white/[0.025] px-3.5 py-2 text-[13px] italic text-[#B8C2D6] ring-1 ring-inset ring-white/[0.04] backdrop-blur-sm"
+                className="rounded-lg bg-[#07090D]/72 px-3.5 py-2 text-[13px] italic text-[#B8C2D6] ring-1 ring-inset ring-white/[0.04] backdrop-blur-sm"
               >
                 {quoteLines.map((ql, qi) => (
                   <p key={qi}>{renderInline(ql)}</p>
@@ -560,7 +560,7 @@ function SimpleMarkdown({
               i++;
             }
             elements.push(
-              <div key={`tbl-${i}`} className="overflow-x-auto rounded-xl border border-white/[0.06] bg-white/[0.015] backdrop-blur-sm">
+              <div key={`tbl-${i}`} className="overflow-x-auto rounded-xl border border-white/[0.06] bg-[#07090D]/75 backdrop-blur-sm">
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-white/[0.06] bg-white/[0.025] text-[#A2ACC0]">
@@ -1204,7 +1204,7 @@ export function CursorChatPanel({
       className={
         isCenter
           ? 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden'
-          : 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]/68 backdrop-blur-md'
+          : 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]/82 backdrop-blur-md'
       }
     >
       {/* Transient slim progress line ONLY while actively downloading/converting a local model */}
@@ -1343,7 +1343,7 @@ export function CursorChatPanel({
                       key={prompt}
                       type="button"
                       onClick={() => onSendMessage(prompt)}
-                      className="rounded-xl border border-white/[0.06] bg-white/[0.025] px-3.5 py-2 text-left text-[11.5px] text-[#A8B2C6] backdrop-blur-md transition-all hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white"
+                      className="rounded-xl border border-white/[0.06] bg-[#090B0F]/72 px-3.5 py-2 text-left text-[11.5px] text-[#A8B2C6] backdrop-blur-md transition-all hover:border-white/[0.14] hover:bg-[#0D111A]/85 hover:text-white"
                     >
                       {prompt}
                     </button>
@@ -1357,12 +1357,12 @@ export function CursorChatPanel({
                 key={msg.id}
                 className={
                   isCenter && msg.role === 'assistant'
-                    ? 'space-y-3 rounded-2xl bg-gradient-to-b from-[#090B0F]/42 via-[#090B0F]/28 to-[#090B0F]/16 px-4 py-3.5 backdrop-blur-[8px] shadow-[0_8px_40px_rgba(5,7,11,0.32)]'
+                    ? 'space-y-3 rounded-2xl border border-white/[0.05] bg-gradient-to-b from-[#07090D]/82 via-[#07090D]/76 to-[#07090D]/70 px-4 py-3.5 backdrop-blur-md shadow-[0_8px_40px_rgba(5,7,11,0.52)]'
                     : 'space-y-2.5'
                 }
               >
                 {msg.role === 'user' ? (
-                  <div className="group rounded-2xl border border-white/[0.06] bg-white/[0.035] px-4 py-3 backdrop-blur-md shadow-[0_4px_24px_rgba(0,0,0,0.2)] transition-colors hover:border-white/[0.1] hover:bg-white/[0.05]">
+                  <div className="group rounded-2xl border border-white/[0.06] bg-[#0C1018]/78 px-4 py-3 backdrop-blur-md shadow-[0_4px_24px_rgba(0,0,0,0.32)] transition-colors hover:border-white/[0.1] hover:bg-[#101520]/84">
                     {editingMsgId === msg.id ? (
                       <div className="space-y-2.5">
                         <textarea
