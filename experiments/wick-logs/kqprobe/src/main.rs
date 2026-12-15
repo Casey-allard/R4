@@ -61,6 +61,8 @@ struct Tok {
     sb: Vec<Vec<i64>>,
     /// Per block: the normed block input (positions 0 and 1 only; empty later).
     xin: Vec<Vec<i64>>,
+    /// Per block: harmonic_mem after this step (positions 0 and 1 only; empty later).
+    hm: Vec<Vec<i32>>,
 }
 
 /// Runs `seq`, rebuilding every block's k/q per token; returns them and the self-check mismatch count.
@@ -92,6 +94,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             qin: vec![],
             sb: vec![],
             xin: vec![],
+            hm: vec![],
         };
         for (bi, blk) in b.blocks.iter().enumerate() {
             let normed = &st.conv_hist[bi][0..d];
@@ -216,6 +219,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             tk.sb.push(sh.iter().map(|&x| x as i64).collect());
             if pi < 2 {
                 tk.xin.push(st.conv_hist[bi][0..d].iter().map(|&x| x as i64).collect());
+                tk.hm.push(st.harmonic_mem[bi].clone());
             }
         }
         out.push(tk);
@@ -310,6 +314,10 @@ fn main() {
     );
     // Pre-flight (Studio 14 Dec): RMS of each causal-conv tap, Q10 -> float (wc1 = the 1-step shift tap).
     let dm = b.header.d_model as usize;
+    println!(
+        "[GEOM] d_model={} heads={} key modes per head={} d_head={} | hmem per head = modes x d_head = {} i32, per block = {}",
+        dm, nh, shm, dm / nh, shm * (dm / nh), nh * shm * (dm / nh)
+    );
     for (bi, blk) in b.blocks.iter().enumerate() {
         let rms: Vec<String> = (0..4)
             .map(|tp| {
@@ -489,6 +497,7 @@ fn main() {
             }
         }
         separability(&res, len, nb, nh, shm);
+        survival(&res, len, nb, nh, shm, dm / nh, mem_mode);
     }
 }
 
@@ -574,5 +583,132 @@ fn separability(res: &[Trial], len: usize, nb: usize, nh: usize, shm: usize) {
                 g(4), mean(x[4], x[12]), g(6), mean(x[6], x[14])
             );
         }
+    }
+}
+
+/// Studio 15 Dec, checks 1A (key radius) and 1B (decay vs overwrite), over the same matched traces.
+///
+/// RNORM: pre-norm key radius r = ||k_in|| per head (k_in = the token's own raw projection, before QK-Norm),
+/// over every token, head and trial. The QK-Norm backward scales the key gradient by about 256 / r.
+///
+/// SURV (mem_mode >= 2 only): the binding write is the t = 1 write (for S1/S2 its key is k_hat[0], the key
+/// token's own key; its value is v_proj at t = 1). For S1/S2 the t = 0 write key is 0, so hmem after t = 0
+/// must be all zero and hmem after t = 1 is exactly that write (checked; a nonzero t = 0 hmem is counted).
+/// Between that write and the read at t = L-1 there are n = L-2 steps, each `dm = (hmem*decay)>>8` then the
+/// delta rule, which acts on the stored key direction as (I - 0.5 k_t k_t^T) with unit k_t (hmem holds 2 k v,
+/// the read is q.hmem/4). Per head, medians over trials:
+///   decay float   (decay/256)^n;
+///   decay int     ||y|| / ||x|| with x the exact t = 1 write (every mode and channel) and y = x after n
+///                 integer steps y <- (y*decay)>>8 (floor; negative values stop at -1), and the share of
+///                 nonzero elements left with |y| <= 1;
+///   erase         ||E k1|| / ||k1||, E = prod_{t=2}^{L-1} (I - 0.5 k_t k_t^T), the exact write keys / 256
+///                 (float, no rounding; the overwrite part alone);
+///   read          q.k1 (no erase), q.E k1, their ratio (trials with |q.k1| > 0.05), q = the read query at
+///                 t = L-1, all / 256;
+///   total         ratio * decay int, per trial.
+fn survival(res: &[Trial], len: usize, nb: usize, nh: usize, shm: usize, dh: usize, mem_mode: u8) {
+    let last = len - 1;
+    let pct = |v: &[f64], f: f64| v[((v.len() - 1) as f64 * f) as usize];
+    println!(
+        "[RNORM L={}] pre-norm key radius r = ||k_in|| per head, all tokens/heads/trials: min / p5 / p50 / p95 | share r<64, r<256",
+        len
+    );
+    for bi in 0..nb {
+        let mut rs: Vec<f64> = vec![];
+        for r in res {
+            let (tr, _, _, _) = r.as_ref().unwrap();
+            for tok in tr {
+                for h in 0..nh {
+                    let s: i64 = tok.kin[bi][h * shm..(h + 1) * shm].iter().map(|x| x * x).sum();
+                    rs.push((s as f64).sqrt());
+                }
+            }
+        }
+        rs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let share = |t: f64| rs.iter().filter(|&&x| x < t).count() as f64 * 100.0 / rs.len() as f64;
+        println!(
+            "[RNORM L={:>3}] b{:<2} min {:7.1} p5 {:7.1} p50 {:7.1} p95 {:7.1} | r<64 {:6.2}% r<256 {:6.2}%",
+            len, bi, rs[0], pct(&rs, 0.05), pct(&rs, 0.5), pct(&rs, 0.95), share(64.0), share(256.0)
+        );
+    }
+    if mem_mode < 2 {
+        return;
+    }
+    let n = len - 2;
+    let mut bad = 0usize;
+    let mut rows = vec![];
+    for bi in 0..nb {
+        for h in 0..nh {
+            let decay = HEAD_DECAY_Q8_V6[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }] as i64;
+            let sl = h * shm..(h + 1) * shm;
+            let hs = h * shm * dh..(h + 1) * shm * dh;
+            let (mut di, mut dz, mut en, mut r0, mut r1, mut ra, mut tot) =
+                (vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+            for r in res {
+                let (tr, _, _, _) = r.as_ref().unwrap();
+                if mem_mode >= 3 && tr[0].hm[bi][hs.clone()].iter().any(|&x| x != 0) {
+                    bad += 1;
+                }
+                let (mut sx, mut sy, mut nz, mut gone) = (0f64, 0f64, 0usize, 0usize);
+                for &x in &tr[1].hm[bi][hs.clone()] {
+                    let mut y = x as i64;
+                    for _ in 0..n {
+                        if y == 0 || y == -1 {
+                            break;
+                        }
+                        y = (y * decay) >> 8;
+                    }
+                    sx += (x as f64) * (x as f64);
+                    sy += (y as f64) * (y as f64);
+                    if x != 0 {
+                        nz += 1;
+                        gone += (y.abs() <= 1) as usize;
+                    }
+                }
+                if sx == 0.0 {
+                    continue;
+                }
+                let d_int = (sy / sx).sqrt();
+                di.push(d_int);
+                dz.push(gone as f64 * 100.0 / nz as f64);
+                let k1: Vec<f64> = tr[1].k[bi][sl.clone()].iter().map(|&x| x as f64 / 256.0).collect();
+                let n1 = k1.iter().map(|x| x * x).sum::<f64>().sqrt();
+                if n1 == 0.0 {
+                    continue;
+                }
+                let mut u = k1.clone();
+                for tok in tr.iter().take(last + 1).skip(2) {
+                    let kt: Vec<f64> = tok.k[bi][sl.clone()].iter().map(|&x| x as f64 / 256.0).collect();
+                    let dot: f64 = kt.iter().zip(u.iter()).map(|(a, b)| a * b).sum();
+                    for (ui, ki) in u.iter_mut().zip(kt.iter()) {
+                        *ui -= 0.5 * dot * ki;
+                    }
+                }
+                en.push(u.iter().map(|x| x * x).sum::<f64>().sqrt() / n1);
+                let q: Vec<f64> = tr[last].q[bi][sl.clone()].iter().map(|&x| x as f64 / 256.0).collect();
+                let a0: f64 = q.iter().zip(k1.iter()).map(|(a, b)| a * b).sum();
+                let a1: f64 = q.iter().zip(u.iter()).map(|(a, b)| a * b).sum();
+                r0.push(a0);
+                r1.push(a1);
+                if a0.abs() > 0.05 {
+                    ra.push(a1 / a0);
+                    tot.push(a1 / a0 * d_int);
+                }
+            }
+            let m = |v: &mut Vec<f64>| if v.is_empty() { f64::NAN } else { med(v) };
+            rows.push(format!(
+                "[SURV L={:>3}] b{:<2} h{} d{} | decay float {:.4} int {:.4} gone {:5.1}% | erase {:.4} | read q.k1 {:+.3} q.Ek1 {:+.4} ratio {:+.4} (n {}) | total {:+.5}",
+                len, bi, h, decay,
+                (decay as f64 / 256.0).powi(n as i32), m(&mut di), m(&mut dz), m(&mut en),
+                m(&mut r0), m(&mut r1), m(&mut ra), ra.len(), m(&mut tot)
+            ));
+        }
+    }
+    println!(
+        "[SURV L={}] binding write t=1 -> read t={} (n={} steps); t=0 hmem nonzero (S1/S2 must be 0): {} | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) | erase ||E k1|| | read q.k1, q.E k1, ratio | total ratio*int",
+        len, last, n, bad
+    );
+    for r in rows {
+        println!("{r}");
     }
 }

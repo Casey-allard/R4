@@ -125,3 +125,53 @@ Blocks b0–b8 mismatched stay ≤ 0.03.
   "plateau at ~20%". The pre-registered branch is the ceiling one; the curve is still moving.
 
 No 7k run, no v11 format bump, no code change (Studio: stop after this report). PR 14 and PR 15 stay unmerged.
+
+## Step 1 diagnostics + P2 (gain-matched S2 on prose, 2k) — 15 Dec 2026
+
+Head `f21f510`, trainer sha `6aa92a1932448f3c`, no trainer or format change. Driver `p2run.sh`; per-block table `t1a.sh`; probe = `kqprobe` with new `[GEOM]`, `[RNORM]`, `[SURV]` rows (self-checks 0, t=0 hmem nonzero 0 in every run).
+
+### P2 result (Q10 2048, chosen automatically)
+
+Calibration at step 100 (mix RMS, all 12 blocks): combined 16.0–16.4; Q10 2048 20.8–21.2; Q10 1024 10.4–10.7. Mean |ln(mix/combined)|: 2048 0.254, 1024 0.434; distance to the 17.5–39.9 band: 2048 0.0, 1024 7.0. Both rules pick 2048.
+
+| | P2 (S2, Q10 2048) | P1 (S2, Q10 4096) | combined |
+|---|---|---|---|
+| val 1k / 2k (bar ≤ 2.907) | 3.2207 / **2.8992 PASS** | 3.2296 / 2.9186 | 3.2414 / 2.907 |
+| dhmem fuse, whole run | **3** (b1, step 1600) | 4,776 (onset 500, b0–b6) | 0 |
+| d_qk / d_v / d_carrier | 0 / 0 / 0 | 24 / 0 / 0 | 0 |
+| mix RMS at 2k | 27.8–37.3 | 43.3–64.9 | 17.5–39.9 |
+| peak/b11 1k / 2k | 1.16 / 1.29 | 1.45 / 1.58 | 1.04 / 1.20 |
+| b11 max\|hmem\| 2k, sat | 522, 0% | 416, 0% | 607, 0% |
+| parity / disk reload | 0xcca36253c7348168 both | | |
+| kq b11 matched/mismatched L=16 | 0.83 / 0.19 | | |
+
+P2 recall (prose-only model, not expected): L=16 M 0.8 / M0 2.3 / alt 0.8; L=64 0.0 / 0.8 / 0.0.
+
+### Check 1A — per block, P1 vs combined (mix RMS; dhmem fuse)
+
+| step | P1 mix b0..b11 | P1 dhmem b0..b5 | combined mix b0..b11 |
+|---|---|---|---|
+| 200 | 43.4–48.4 | 0 | 15.9–16.5 |
+| 500 | 42.4–54.1 | b1 1 | 15.7–19.6 |
+| 1000 | 45.6–60.8 | 17 42 45 15 11 0 | 16.7–28.5 |
+| 2000 | 43.3–64.9 | 116 160 250 86 58 12 | 17.5–39.9 |
+
+Fuse hits fall in b0–b5, the blocks with P1's *lowest* mix RMS; b6–b11 (highest mix) have none. Per-block hmem RMS is not logged during training (XRAY gives b11 only).
+
+Pre-norm key radius r = ‖k_raw‖ (per head, over all tokens), median: init (1 step) 32.5–33.6 in b0–b3; S2-4k 41.3–41.7; P1 47.8–51.2; P2 49.6–50.9. p5 never below 20 and no r < 9 except isolated minima. S2-4k has *smaller* keys than P1 yet no pileup, so small-norm keys do not explain the b0–b3 hits.
+
+### Check 1B — S2-4k geometry and single-write survival
+
+d_model 512, 8 heads, d_k 8 key modes, d_v 64; hmem 512 i32/head, 4,096/block. Decay per head fixed, same in every block: [128,176,208,224,236,244,250,254]/256; β = 0.5 fixed. Recall data: episodes of length 16 and 64 only (367,014 / 365,551), packed in 512-token windows; L=512 never trained.
+
+Binding write at t=1, read at t=L−1 (n = L−2 later writes). Medians over 128 trials:
+
+| L | erase ‖E k₁‖ (all heads, median) | h7 erase | read ratio q·Ek₁/q·k₁ | random-key prediction √(1−0.75/8)^n |
+|---|---|---|---|---|
+| 16 | 0.528 | 0.545 | 0.430 | 0.506 |
+| 64 | 0.080 | 0.142 | 0.037 | 0.050 |
+| 512 | 0.000 | 0.0005 | 0.000 | ~0 |
+
+Decay alone (integer, measured on the exact write) at L=64: h7 0.73, h6 0.61, h0 0.04. So with the actual intermediate writes the fact is gone by L=64 in every head while pure decay alone keeps 0.6–0.7 in h6/h7: **intermediate-write overwrite, not decay, is the L=64 bottleneck.** At L=512 both kill it.
+
+Integer decay `(x*d)>>8` floors toward −∞: in h7 any negative |x| < 128 never decays and every positive value loses ≥ 1 per step (x₀ = −60 → −60, +60 → 0 after 62 steps). About half the stored elements in the slow heads are frozen at small negatives (column "gone" ≈ 50%).
