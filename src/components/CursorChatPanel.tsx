@@ -2717,26 +2717,33 @@ export function CursorChatPanel({
                         </button>
                       </>
                     )}
-                    {!convertedStatus.loaded &&
-                      !convertedStatus.savedOffline &&
-                      onQuickLoadPresetModel &&
-                      PREBUILT_UOR_R4_MODELS[0] && (
+                    {(() => {
+                      const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
+                        (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
+                      );
+                      if (
+                        convertedStatus.loaded ||
+                        convertedStatus.savedOffline ||
+                        !onQuickLoadPresetModel ||
+                        !qwenPreset
+                      ) {
+                        return null;
+                      }
+                      return (
                         <>
                           <span className="text-white/20">·</span>
                           <button
                             type="button"
                             data-testid="hero-quick-load-qwen-btn"
-                            onClick={() => {
-                              const p = PREBUILT_UOR_R4_MODELS[0];
-                              onQuickLoadPresetModel(p.url, p.label);
-                            }}
+                            onClick={() => onQuickLoadPresetModel(qwenPreset.url, qwenPreset.label)}
                             disabled={isConvertingModel}
                             className="rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-2.5 py-0.5 text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white disabled:opacity-50"
                           >
-                            Load Qwen2.5-1.5B ({PREBUILT_UOR_R4_MODELS[0].sizeLabel})
+                            Load Qwen2.5-1.5B ({qwenPreset.sizeLabel})
                           </button>
                         </>
-                      )}
+                      );
+                    })()}
                     <span className="text-white/20">·</span>
                     <button
                       type="button"
