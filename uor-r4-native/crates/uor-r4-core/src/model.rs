@@ -40,6 +40,9 @@ pub const HEAD_DECAY_Q8: [i64; 8] = [128, 160, 192, 208, 224, 236, 244, 250];
 /// Extended multi-scale decays in Q8 for UORL v6 content-addressed associative memory (up to ~88-token half-life).
 pub const HEAD_DECAY_Q8_V6: [i64; 8] = [128, 176, 208, 224, 236, 244, 250, 254];
 
+/// V11-D (`mem_mode` 8) per-head decays in Q10 (/1024): half-lives 1.0, 1.9, 3.3, 7.0, 14.4, 44, 177 and 709 tokens.
+pub const HEAD_DECAY_Q10_V11D: [i64; 8] = [512, 704, 832, 928, 976, 1008, 1020, 1023];
+
 #[inline]
 pub fn default_ro_dim(d_model: usize) -> usize {
     if d_model >= 512 {
@@ -225,6 +228,14 @@ pub const HMEM_Q18_MAX: i64 = 4_194_304;
 #[inline]
 pub fn decay_q18(x: i64, decay_q8: i64) -> i64 {
     (x * decay_q8 + if x >= 0 { 128 } else { -128 }) / 256
+}
+
+/// V11-D (`mem_mode` 8) decay of one Q18 hmem element by `decay_q10`/1024, rounding half away from zero: odd in `x`,
+/// and 0 stays 0. The product needs i64 (HMEM_Q18_MAX * 1023 > i32::MAX). At 1023/1024 values with |x| <= 512 are fixed
+/// points. Bit-identical to the CUDA `decay_q18_q10_dev`.
+#[inline]
+pub fn decay_q18_q10(x: i64, decay_q10: i64) -> i64 {
+    (x * decay_q10 + if x >= 0 { 512 } else { -512 }) / 1024
 }
 
 /// V11-C (`mem_mode` 7) write gate: beta(z) = 0.5 * (1 + z / (64 + |z|)) in Q8, rounding half away from zero.
@@ -574,7 +585,8 @@ pub struct UorlV2Model {
     /// gated-erase memory (default, bit-identical); 1 = D1 content QK-Norm + pure decay; 2 = D2 content
     /// QK-Norm + rank-1 integer delta rule; 3 = S1 (D2, write key k_hat[t-1]); 4 = S2 (S1, tied Q = K);
     /// 5 = V11-A (S2 with Q18 hmem and round-half-away decay); 6 = V11-B (V11-A at d_k = 16: `sh_modes` 16, tied keys,
-    /// `w_attn_q` 0 rows). Set by the trainer (`--mem-mode`) and by the probes.
+    /// `w_attn_q` 0 rows). 7 = V11-C (V11-B + per-head write gate in `w_attn_q`); 8 = V11-D (V11-C with the Q10 decays
+    /// `HEAD_DECAY_Q10_V11D`; same tensors). Set by the trainer (`--mem-mode`) and by the probes.
     pub mem_mode: u8,
 }
 
@@ -1241,7 +1253,7 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 q_sh[m] = (q_raw * phase_sign).clamp(-256, 256);
             }
             // --mem-mode 1|2 (training/probe only): pure content keys/queries, per-head QK-Norm, no S^2 terms.
-            // V11-B|C (mem_mode 6|7): the same path at 16 modes per head.
+            // V11-B|C|D (mem_mode 6|7|8): the same path at 16 modes per head.
             let qkn_modes = if model.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 };
             let qkn = model.mem_mode != 0 && is_v8 && blk.w_attn_v.rows == d && shm == qkn_modes;
             if qkn {
@@ -1271,9 +1283,12 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 // the 8 modes, then one >> 10 (unit gain), stored in mix_acc for the shared w_sh_out step below.
                 // V11-A (mem_mode 5): hmem Q18, round-half-away decay, read-back and read >> 18, write >> 6,
                 // clamp +-HMEM_Q18_MAX. Modes 1-4: Q10, floor decay, >> 10, write >> 14, clamp +-16384.
-                let q18 = model.mem_mode >= 5;  // V11-A, V11-B and V11-C
-                // V11-C (mem_mode 7): learned per-head write strength; every other mode writes with 128/256.
-                let beta_q8 = if model.mem_mode == 7 && blk.w_attn_q.rows == nh {
+                let q18 = model.mem_mode >= 5;  // V11-A to V11-D
+                // V11-D (mem_mode 8): the per-head decay is Q10 (/1024) instead of Q8.
+                let decay_q10 = HEAD_DECAY_Q10_V11D[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }];
+                let q10_decay = model.mem_mode >= 8;
+                // V11-C|D (mem_mode 7|8): learned per-head write strength; every other mode writes with 128/256.
+                let beta_q8 = if model.mem_mode >= 7 && blk.w_attn_q.rows == nh {
                     beta_gate_q8(state.q_proj[h])
                 } else {
                     128
@@ -1285,7 +1300,7 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                     let mut dm = [0i64; ASSOC_MODES_MAX];
                     for m in 0..shm {
                         let x = hmem[(h * shm + m) * d_head + c] as i64;
-                        dm[m] = if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
+                        dm[m] = if q10_decay { decay_q18_q10(x, decay_q10) } else if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
                     }
                     let err = if model.mem_mode >= 2 {
                         let mut vold = 0i64;
@@ -3903,6 +3918,61 @@ mod tests {
         }
         assert!(st[0].harmonic_mem.iter().flatten().any(|&x| x != 0));
         assert!(gate_moved, "an untouched gate init changes the write strength");
+    }
+
+    #[test]
+    fn v11d_decay_q18_q10_is_odd_and_needs_i64() {
+        assert_eq!(HEAD_DECAY_Q10_V11D, [512, 704, 832, 928, 976, 1008, 1020, 1023]);
+        assert!(HMEM_Q18_MAX * 1023 > i32::MAX as i64);
+        for d in HEAD_DECAY_Q10_V11D {
+            assert_eq!(decay_q18_q10(0, d), 0);
+            for x in (0..=HMEM_Q18_MAX).step_by(97).chain(0..=2048).chain([HMEM_Q18_MAX]) {
+                let y = decay_q18_q10(x, d);
+                assert_eq!(decay_q18_q10(-x, d), -y, "x = {x}, d = {d}");
+                assert!((0..=x).contains(&y));
+                // Within half a unit of x * d / 1024, computed in i128 (no overflow in the i64 product).
+                let err = y as i128 * 1024 - x as i128 * d as i128;
+                assert!(err.abs() <= 512, "x = {x}, d = {d}");
+            }
+        }
+        assert_eq!(decay_q18_q10(HMEM_Q18_MAX, 1023), 4_190_208);
+        assert_eq!(decay_q18_q10(-HMEM_Q18_MAX, 1023), -4_190_208);
+        assert_eq!((decay_q18_q10(512, 1023), decay_q18_q10(513, 1023)), (512, 512));
+    }
+
+    #[test]
+    fn v11d_uses_the_q10_decays_and_keeps_the_v11c_gate() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 1;
+        cfg.vocab_size = 256;
+        let seed = 0x554F_524C_2026_0008;
+        let mut d = UorlV2Model::new_deterministic(cfg, seed);
+        d.to_v11c(seed);
+        d.blocks[0].w_sh_out.fill(512);
+        let mut c = d.clone();
+        let mut ungated = d.clone();
+        ungated.blocks[0].w_attn_q.pos_bits.fill(0);
+        ungated.blocks[0].w_attn_q.neg_bits.fill(0);
+        c.mem_mode = 7;
+        d.mem_mode = 8;
+        ungated.mem_mode = 8;
+        let mut st = [&c, &d, &ungated].map(|m| UorlV2State::new(&m.header));
+        let toks = [17u32, 3, 99, 17, 42, 5, 17, 200];
+        let (mut decay_moved, mut gate_moved) = (false, false);
+        for (t, tok) in toks.into_iter().enumerate() {
+            for (m, s) in [&c, &d, &ungated].into_iter().zip(st.iter_mut()) {
+                forward_step_exact(m, s, tok, SpeakerPhase::User, false);
+            }
+            if t <= 1 {
+                // The first write lands at t = 1, so no nonzero memory has been decayed yet.
+                assert_eq!(st[0].harmonic_mem, st[1].harmonic_mem);
+            }
+            decay_moved |= st[0].harmonic_mem != st[1].harmonic_mem;
+            gate_moved |= st[2].harmonic_mem != st[1].harmonic_mem;
+        }
+        assert!(decay_moved, "mode 8 decays differently from mode 7");
+        assert!(gate_moved, "mode 8 uses the write gate");
+        assert!(st[1].harmonic_mem.iter().flatten().all(|&x| (x as i64).abs() <= HMEM_Q18_MAX));
     }
 
     #[test]

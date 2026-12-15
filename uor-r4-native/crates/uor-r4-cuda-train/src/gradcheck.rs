@@ -93,6 +93,9 @@ struct Kern {
     /// V11-C (mem_mode 7) write-gate kernels.
     qkn_gate_fwd: CUfunction,
     qkn_gate_bwd: CUfunction,
+    /// V11-D (mem_mode 8): the write-gate kernels with the Q10 decays.
+    qkn_gate_q10_fwd: CUfunction,
+    qkn_gate_q10_bwd: CUfunction,
 }
 
 struct Saved<'a> {
@@ -204,11 +207,11 @@ impl<'a> Harness<'a> {
                     let mut pq: Vec<*mut c_void> = p.to_vec();
                     pq.push(s.kq_r.as_param());
                     pq.push(arg(&mut mm));
-                    self.drv.launch(if mm == 7 { self.k.qkn_gate_fwd } else { self.k.qkn_fwd }, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut pq)?;
+                    self.drv.launch(match mm { 8 => self.k.qkn_gate_q10_fwd, 7 => self.k.qkn_gate_fwd, _ => self.k.qkn_fwd }, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut pq)?;
                 }
                 if with_stats {
                     let mut slot = bi as i32;
-                    let mut read_mode: i32 = match self.mem_mode { 0 => 0, 5 => 2, 6 | 7 => 3, _ => 1 };
+                    let mut read_mode: i32 = match self.mem_mode { 0 => 0, 5 => 2, 6..=8 => 3, _ => 1 };
                     let mut p = [
                         s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), (if self.mem_mode >= 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }),
                         s.w_conv.as_param(), s.w_sh_out.as_param(), self.stats.as_param(), arg(&mut slot),
@@ -303,7 +306,7 @@ impl<'a> Harness<'a> {
                         let mut pq: Vec<*mut c_void> = p.to_vec();
                         pq.push(s.kq_r.as_param());
                         pq.push(arg(&mut mm));
-                        drv.launch(if mm == 7 { self.k.qkn_gate_bwd } else { self.k.qkn_bwd }, (self.b as u32, 1, 1), (d as u32, 1, 1), 0, &mut pq)?;
+                        drv.launch(match mm { 8 => self.k.qkn_gate_q10_bwd, 7 => self.k.qkn_gate_bwd, _ => self.k.qkn_bwd }, (self.b as u32, 1, 1), (d as u32, 1, 1), 0, &mut pq)?;
                     }
                 } else {
                     let mut p = [
@@ -502,6 +505,8 @@ fn new_harness<'a>(
         qkn_bwd: drv.get_function(module, if dk16 { "hopf_qkn_seq_bwd_dk16_kernel" } else { "hopf_qkn_seq_bwd_kernel" })?,
         qkn_gate_fwd: drv.get_function(module, "hopf_qkn_seq_fwd_dk16_gate_kernel")?,
         qkn_gate_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_dk16_gate_kernel")?,
+        qkn_gate_q10_fwd: drv.get_function(module, "hopf_qkn_seq_fwd_dk16_gate_q10_kernel")?,
+        qkn_gate_q10_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_dk16_gate_q10_kernel")?,
     };
     let mut saved = Vec::new();
     for _ in 0..2 {
@@ -657,14 +662,14 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
     // Studio 14 Dec QKN memory A/B: D1 and D2 kernels, exact + true-norm backward (the Arm A flags).
     qkn_section(&mut h, n_tok, d, nh, qk, n_dirs, expected_qk, &mut failures, &mut stats_ok, &[1, 2, 3, 4, 5])?;
     h.mem_mode = 0;
-    // V11-B and V11-C: the same checks at d_k = 16 on a 16-mode harness (the *_dk16 and *_dk16_gate kernels).
+    // V11-B, V11-C and V11-D: the same checks at d_k = 16 on a 16-mode harness (the *_dk16, *_dk16_gate and *_dk16_gate_q10 kernels).
     let mut h16 = new_harness(&drv, module, 16, b, t, d, nh)?;
-    qkn_section(&mut h16, n_tok, d, nh, nh * 16, n_dirs, expected_qk, &mut failures, &mut stats_ok, &[6, 7])?;
+    qkn_section(&mut h16, n_tok, d, nh, nh * 16, n_dirs, expected_qk, &mut failures, &mut stats_ok, &[6, 7, 8])?;
 
     println!();
     println!("[GRADCHECK] clamp-stats kernel vs host recount: {}", if stats_ok { "match" } else { "MISMATCH" });
     if failures.is_empty() {
-        println!("[GRADCHECK] RESULT: exact+norm (v10) and QKN D1/D2/S1/S2/V11A/V11B/V11C match finite differences on every check (within 20%, corr >= 0.9; V11A also cos >= 0.995 and 0 sign flips; QKN zero heads stay zero, no non-finite gradients).");
+        println!("[GRADCHECK] RESULT: exact+norm (v10) and QKN D1/D2/S1/S2/V11A/V11B/V11C/V11D match finite differences on every check (within 20%, corr >= 0.9; V11A also cos >= 0.995 and 0 sign flips; QKN zero heads stay zero, no non-finite gradients).");
     } else {
         println!("[GRADCHECK] RESULT: outside tolerance on {} check(s):", failures.len());
         for f in &failures {
@@ -701,9 +706,11 @@ fn qkn_section(
     // inside the slope/corr bar, and per mode no worse than S2 (cos < 0.995 count and lowest cos, summarized below).
     // 7 = V11-C (V11-B + write gate): the same 27 checks plus z_in (q_in rows 0..num_heads), summarized apart so the
     // cos count stays comparable with S2's 27. d_q row h carries the 1/sqrt(d_head) factor, like k.
+    // 8 = V11-D (V11-C with the Q10 decays): the same checks as mode 7.
     for &mode in modes {
-        let mname = ["", "D1", "D2", "S1", "S2", "V11A", "V11B", "V11C"][mode as usize];
+        let mname = ["", "D1", "D2", "S1", "S2", "V11A", "V11B", "V11C", "V11D"][mode as usize];
         let (mut cos_miss, mut cos_n, mut cos_min) = (0usize, 0usize, f64::INFINITY);
+        let mut cos_only = 0usize; // cos < 0.995 alone, sign flips not counted
         let (mut z_miss, mut z_n, mut z_min) = (0usize, 0usize, f64::INFINITY);
         // z_delta: several beta_q8 steps at the scenario's |z|, small against the gate's 64 + |z| scale.
         for (scen, saturated, small_r, seed, kq_delta, z_delta) in [
@@ -787,7 +794,7 @@ fn qkn_section(
                 if mode < 4 {
                     checks.push((format!("b{bi} q"), Target::Q(bi), kq_delta, n_tok * qk));
                 }
-                if mode == 7 {
+                if mode >= 7 {
                     checks.push((format!("b{bi} z_in"), Target::Z(bi), z_delta, n_tok * qk));
                 }
             }
@@ -842,6 +849,7 @@ fn qkn_section(
                 } else {
                     cos_n += 1;
                     cos_miss += (!v11_ok) as usize;
+                    cos_only += (cos < 0.995) as usize;
                     cos_min = cos_min.min(cos);
                 }
                 if mode == 5 && !v11_ok {
@@ -858,7 +866,7 @@ fn qkn_section(
             if mode >= 4 {
                 // Tied Q = K: q_in is unused (V11-C: past its num_heads gate rows), so its analytic gradient and its
                 // finite difference are both exactly 0.
-                let used = if mode == 7 { nh } else { 0 };
+                let used = if mode >= 7 { nh } else { 0 };
                 let qmax = analytic.d_q.iter().flat_map(|v| v.iter().enumerate()).filter(|(i, _)| i % qk >= used).fold(0.0f32, |a, (_, x)| a.max(x.abs()));
                 let mut drng = Rng(0x5E2);
                 let u: Vec<i64> = (0..n_tok * qk).map(|i| if i % qk >= used { drng.sign() } else { 0 }).collect();
@@ -877,6 +885,7 @@ fn qkn_section(
             println!("  carrier-gradient rms: {} | +-4 fuse hits {:?} | non-finite {}", parts.join("  "), analytic.fuses, nonfinite);
         }
         println!("[GRADCHECK] QKN {mname} cos/flip summary: {cos_miss}/{cos_n} checks with cos < 0.995 or a sign flip, lowest cos {cos_min:.4}");
+        println!("[GRADCHECK] QKN {mname} strict cos summary: {cos_only}/{cos_n} checks with cos < 0.995, lowest cos {cos_min:.4}");
         if z_n > 0 {
             println!("[GRADCHECK] QKN {mname} z_in cos/flip summary: {z_miss}/{z_n} checks with cos < 0.995 or a sign flip, lowest cos {z_min:.4}");
         }
