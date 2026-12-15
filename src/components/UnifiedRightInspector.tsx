@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import {
   Check,
   ChevronDown,
@@ -84,8 +84,8 @@ export function UnifiedRightInspector({
   return (
     <aside
       aria-label="Unified Right Inspector"
-      style={{ width: `${widthPx}px` }}
-      className="flex h-full shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-[#090B0F]/84 backdrop-blur-2xl"
+      style={{ '--inspector-w': `${widthPx}px` } as CSSProperties}
+      className="flex h-full w-full shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-[#090B0F]/95 backdrop-blur-2xl lg:w-[var(--inspector-w)] lg:bg-[#090B0F]/84"
     >
       {/* Crisp Unified 3-Tab Inspector Bar */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] px-2.5">

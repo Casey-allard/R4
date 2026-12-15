@@ -629,6 +629,9 @@ export default function App() {
     setActiveArtifactId(id);
     setRightInspectorTab('artifact');
     setShowRightPanel(true);
+    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+      setMobilePane('telemetry');
+    }
   }, []);
 
   const dismissToast = useCallback((id: string) => {
@@ -5676,17 +5679,41 @@ export default function App() {
             <Settings className="h-3.5 w-3.5" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
-            className={`shrink-0 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-all active:scale-95 lg:hidden ${
-              mobilePane === 'telemetry'
-                ? 'bg-[#38BDF8] text-[#090B0F]'
-                : 'text-[#9AA4B8] hover:bg-white/[0.07] hover:text-white'
-            }`}
-          >
-            {mobilePane === 'telemetry' ? 'Back' : 'Inspect'}
-          </button>
+          {!isLabView && (
+            <>
+              <button
+                type="button"
+                aria-pressed={mobilePane === 'telemetry'}
+                aria-label={mobilePane === 'telemetry' ? 'Close Right Inspector' : 'Open Right Inspector'}
+                title="Toggle Right Inspector"
+                onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
+                className={`flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-medium whitespace-nowrap transition-all active:scale-95 lg:hidden ${
+                  mobilePane === 'telemetry'
+                    ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
+                    : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+                }`}
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+                <span>Inspect</span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={showRightPanel}
+                aria-label={showRightPanel ? 'Hide Right Inspector' : 'Show Right Inspector'}
+                title="Toggle Right Inspector"
+                onClick={() => setShowRightPanel((v) => !v)}
+                className={`hidden h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium whitespace-nowrap transition-all active:scale-95 lg:flex ${
+                  showRightPanel
+                    ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
+                    : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+                }`}
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">Inspect</span>
+              </button>
+            </>
+          )}
 
           <button
             type="button"
@@ -5802,11 +5829,7 @@ export default function App() {
         )}
 
         {/* Primary Center Stage */}
-        <div
-          className={`${
-            mobilePane === 'main' ? 'flex' : 'hidden'
-          } min-w-0 flex-1 flex-col overflow-hidden lg:flex`}
-        >
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
           {/* True Antigravity Dual-Pane Split Mode: Live Agent + Live Code Editor Side-by-Side */}
           {splitWorkspace && (centerView === 'agent' || centerView === 'files') ? (
             <div
@@ -6151,6 +6174,13 @@ export default function App() {
         {/* Unified Right Inspector (Hopf · Artifact · Diff) */}
         {!isLabView && (
           <>
+            {mobilePane === 'telemetry' && (
+              <div
+                aria-hidden="true"
+                onClick={() => setMobilePane('main')}
+                className="absolute inset-0 z-30 bg-black/50 backdrop-blur-[1px] lg:hidden"
+              />
+            )}
             {showRightPanel && (
               <PaneResizeHandle
                 ariaLabel="Resize right inspector"
@@ -6161,8 +6191,14 @@ export default function App() {
             )}
             <div
               className={`min-h-0 overflow-hidden ${
-                mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
-              } ${showRightPanel ? 'lg:flex lg:w-auto' : 'lg:hidden'}`}
+                mobilePane === 'telemetry'
+                  ? 'absolute inset-y-0 right-0 z-40 flex w-[min(380px,92vw)] shadow-2xl shadow-black/70'
+                  : 'hidden'
+              } ${
+                showRightPanel
+                  ? 'lg:static lg:z-auto lg:flex lg:w-auto lg:shadow-none'
+                  : 'lg:hidden'
+              }`}
             >
               <StudioErrorBoundary paneName="Unified Right Inspector" compact>
                 <UnifiedRightInspector
@@ -6232,7 +6268,13 @@ export default function App() {
                   onRevertFile={handleUndoFileEdit}
                   onAcceptAllFiles={handleAcceptAllModifiedFiles}
                   onRevertAllFiles={handleRevertAllModifiedFiles}
-                  onClosePanel={() => setShowRightPanel(false)}
+                  onClosePanel={() => {
+                    if (mobilePane === 'telemetry') {
+                      setMobilePane('main');
+                    } else {
+                      setShowRightPanel(false);
+                    }
+                  }}
                 />
               </StudioErrorBoundary>
             </div>
