@@ -632,7 +632,7 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
     println!();
     println!("[GRADCHECK] clamp-stats kernel vs host recount: {}", if stats_ok { "match" } else { "MISMATCH" });
     if failures.is_empty() {
-        println!("[GRADCHECK] RESULT: exact+norm (v10) and QKN D1/D2 match finite differences on every check (within 20%, corr >= 0.9; QKN zero heads stay zero, no non-finite gradients).");
+        println!("[GRADCHECK] RESULT: exact+norm (v10) and QKN D1/D2/S1/S2/V11A match finite differences on every check (within 20%, corr >= 0.9; V11A also cos >= 0.995 and 0 sign flips; QKN zero heads stay zero, no non-finite gradients).");
     } else {
         println!("[GRADCHECK] RESULT: outside tolerance on {} check(s):", failures.len());
         for f in &failures {
