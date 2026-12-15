@@ -31,7 +31,12 @@ MM=v11d
 P24="--batch 24 --seq-len 512"; P12="--batch 12 --seq-len 1024"
 fuse() { grep "fuse hits this step" $1 | grep -oE "$2=[0-9]+" | cut -d= -f2 | awk '{s+=$1} END{print s+0}'; } # log counter (logged steps only)
 mix100() { grep "^\[P2    step=  100\]" $1 | sed -E 's/.* (b[0-9]+) rms x_norm=[0-9.]+ conv=[0-9.]+ mix=([0-9.]+).*/\1 \2/' | sort -V; }
-parity() { grep -q "BIT-EXACT" $O/d-$1.log && ! grep -qE "PARITY FAILURE|panicked|^Error" $O/d-$1.log; }
+# A trainer run reports parity on its V10-EXPORT line (GPU==CPU and disk reload; it exits with an error on a mismatch).
+# BIT-EXACT is printed only by --smoke-test.
+parity() {
+  local l g r; l=$(grep "^\[V10-EXPORT\]" $O/d-$1.log | tail -1)
+  g=$(grep -oE "GPU==CPU parity=0x[0-9a-f]{16}" <<< "$l" | cut -d= -f4); r=$(grep -oE "disk reload parity=0x[0-9a-f]{16}" <<< "$l" | cut -d= -f2)
+  [ -n "$g" ] && [ "$g" = "$r" ] && ! grep -qE "PARITY FAILURE|panicked|^Error" $O/d-$1.log; }
 train() { # name data q10 stop eval shape
   echo "=== $1 ($MM, Q10 $3, stop $4, $6, $2) start $(date -u +%H:%M:%S)" >> $S
   (cd $O && $T $B --mem-mode $MM $6 --w-sh-out-init-q10 $3 --tokens-path $D/$2/train.tokens.u16 --mask-path $D/$2/train.mask.u8 --stop-at-step $4 --eval-every $5 --v10-run $MM-$1 --v10-data $2 --out $O/d-$1.uor-lut > $O/d-$1.log 2>&1)
@@ -48,7 +53,7 @@ vram() { # name data shape : 10 steps, polling the trainer's own memory every 0.
     [ -n "$m" ] && [ "$m" -gt "$PK" ] && PK=$m; sleep 0.5
   done
   wait $P; local e=$?; echo "=== $1 ($3) exit=$e peak trainer VRAM ${PK} MiB (bar 21504 MiB)" >> $S
-  grep -E "BIT-EXACT|PARITY FAILURE|^Error|panicked" $O/d-$1.log | cut -c1-200 >> $S
+  grep -E "V10-EXPORT|PARITY FAILURE|^Error|panicked" $O/d-$1.log | cut -c1-200 >> $S
   [ "$PK" -gt 0 ] || stop "VRAM poll never saw the trainer process ($1)"
   [ "$PK" -le 21504 ] || stop "$1 peak VRAM ${PK} MiB > 21504 MiB"
   [ $e = 0 ] || stop "$1 trainer exit $e"; parity $1 || stop "$1 parity"
