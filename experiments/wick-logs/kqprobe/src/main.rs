@@ -210,7 +210,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                             let p = q[h * shm + mm] * next as i64;
                             acc += if qkn { p } else { p >> 12 };
                         }
-                        let acc = (if qkn { acc >> 10 } else { acc }) as i32;
+                        let acc = (if qkn { acc >> (if b.mem_mode >= 5 { 18 } else { 10 }) } else { acc }) as i32;
                         if acc != st.mix_acc[h * dh + c] {
                             bad += 1;
                         }
