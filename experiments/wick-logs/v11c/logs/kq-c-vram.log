@@ -1,0 +1,848 @@
+f7464a334cab7d485069a8b461ce5487dbba810495d9522b73e28c3b91d8332a  /mnt/nvme2tb/claude/uor-native/runs/v11-runs/c-vram.uor-lut
+[KQPROBE] model=/mnt/nvme2tb/claude/uor-native/runs/v11-runs/c-vram.uor-lut blocks=12 heads=8 modes=16 trials=16 lengths=[16, 64] mem_mode=7
+[GEOM] d_model=512 heads=8 key modes per head=16 d_head=64 | hmem per head = modes x d_head = 1024 i32, per block = 8192
+[WCONV] b0  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b1  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b2  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b3  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b4  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b5  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b6  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b7  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b8  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b9  RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b10 RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[WCONV] b11 RMS wc0 0.0000 | wc1 0.0000 | wc2 0.0000 | wc3 0.0000
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[KQPROBE L=16] cols: blk head decay | mean|k| key/val/filler/query | mean|q|query | sat% k/q | RMS ks>>19 / k_in | RMS qs>>19 / q_in | log10 retention t=1->15 med/max over modes (decay-only) | wipe% | cos k1·q match / k1·q mismatch / k0·q match / filler k·q
+[KQ L=16] b0  h0 d128 | k    0.0   51.5   52.0   52.5 | q   51.5 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    8.7 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +1.000 / -0.066 / NaN / -0.010
+[KQ L=16] b0  h1 d176 | k    0.0   52.0   51.9   53.1 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +1.000 / +0.016 / NaN / +0.016
+[KQ L=16] b0  h2 d208 | k    0.0   52.5   51.8   50.8 | q   52.5 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +1.000 / -0.022 / NaN / -0.008
+[KQ L=16] b0  h3 d224 | k    0.0   51.4   52.2   52.0 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +1.000 / +0.069 / NaN / -0.025
+[KQ L=16] b0  h4 d236 | k    0.0   52.4   52.4   51.8 | q   52.4 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +1.000 / +0.065 / NaN / -0.003
+[KQ L=16] b0  h5 d244 | k    0.0   51.3   52.1   52.0 | q   51.3 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +1.000 / -0.068 / NaN / +0.001
+[KQ L=16] b0  h6 d250 | k    0.0   51.5   51.7   52.1 | q   51.5 | sat   0.0   0.0 | k    0.0 /   12.9 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +1.000 / +0.147 / NaN / -0.016
+[KQ L=16] b0  h7 d254 | k    0.0   50.8   51.6   51.2 | q   50.8 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +1.000 / -0.079 / NaN / -0.002
+[KQ L=16] b1  h0 d128 | k    0.0   51.4   52.1   52.3 | q   51.5 | sat   0.0   0.0 | k    0.0 /   12.5 | q    0.0 /    8.8 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.993 / +0.088 / NaN / +0.003
+[KQ L=16] b1  h1 d176 | k    0.0   51.2   51.7   50.5 | q   51.2 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.993 / +0.003 / NaN / -0.014
+[KQ L=16] b1  h2 d208 | k    0.0   51.5   52.0   51.4 | q   51.2 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.990 / -0.010 / NaN / -0.017
+[KQ L=16] b1  h3 d224 | k    0.0   52.4   51.8   51.9 | q   52.5 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.990 / -0.117 / NaN / +0.006
+[KQ L=16] b1  h4 d236 | k    0.0   52.4   51.9   52.2 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.993 / +0.059 / NaN / -0.013
+[KQ L=16] b1  h5 d244 | k    0.0   52.3   52.2   51.8 | q   52.3 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.992 / +0.010 / NaN / -0.013
+[KQ L=16] b1  h6 d250 | k    0.0   51.4   51.9   52.0 | q   51.6 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.991 / -0.012 / NaN / -0.004
+[KQ L=16] b1  h7 d254 | k    0.0   51.2   52.3   53.6 | q   51.1 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.989 / -0.036 / NaN / +0.014
+[KQ L=16] b2  h0 d128 | k    0.0   52.5   52.1   52.3 | q   52.7 | sat   0.0   0.0 | k    0.0 /   12.9 | q    0.0 /    9.2 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.990 / -0.103 / NaN / +0.006
+[KQ L=16] b2  h1 d176 | k    0.0   52.8   52.2   51.5 | q   52.2 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.990 / +0.073 / NaN / -0.008
+[KQ L=16] b2  h2 d208 | k    0.0   51.9   51.8   53.5 | q   52.2 | sat   0.0   0.0 | k    0.0 /   11.5 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.988 / -0.080 / NaN / +0.004
+[KQ L=16] b2  h3 d224 | k    0.0   53.2   52.7   51.2 | q   53.3 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.988 / +0.004 / NaN / +0.019
+[KQ L=16] b2  h4 d236 | k    0.0   51.3   51.0   51.5 | q   50.9 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.988 / -0.001 / NaN / +0.038
+[KQ L=16] b2  h5 d244 | k    0.0   53.0   51.6   52.8 | q   52.9 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.988 / -0.055 / NaN / -0.031
+[KQ L=16] b2  h6 d250 | k    0.0   51.4   51.9   52.4 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.8 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.990 / +0.003 / NaN / +0.023
+[KQ L=16] b2  h7 d254 | k    0.0   51.3   51.3   51.4 | q   51.6 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.992 / +0.018 / NaN / +0.003
+[KQ L=16] b3  h0 d128 | k    0.0   51.5   51.6   52.5 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.5 | q    0.0 /    8.7 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.983 / +0.001 / NaN / +0.034
+[KQ L=16] b3  h1 d176 | k    0.0   52.7   51.9   51.0 | q   52.9 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.984 / +0.044 / NaN / -0.005
+[KQ L=16] b3  h2 d208 | k    0.0   52.7   51.4   52.6 | q   52.4 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.984 / -0.007 / NaN / -0.022
+[KQ L=16] b3  h3 d224 | k    0.0   52.3   51.4   52.1 | q   51.8 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.985 / -0.078 / NaN / +0.026
+[KQ L=16] b3  h4 d236 | k    0.0   51.4   51.9   50.6 | q   51.2 | sat   0.0   0.0 | k    0.0 /   12.5 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.988 / -0.083 / NaN / -0.008
+[KQ L=16] b3  h5 d244 | k    0.0   50.6   51.2   51.5 | q   50.8 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.986 / +0.118 / NaN / +0.000
+[KQ L=16] b3  h6 d250 | k    0.0   52.4   52.2   51.1 | q   52.3 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.984 / +0.055 / NaN / +0.008
+[KQ L=16] b3  h7 d254 | k    0.0   51.6   51.9   53.4 | q   51.2 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.985 / +0.067 / NaN / -0.014
+[KQ L=16] b4  h0 d128 | k    0.0   51.3   51.7   50.0 | q   51.9 | sat   0.0   0.0 | k    0.0 /   11.7 | q    0.0 /    8.6 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.984 / -0.008 / NaN / +0.005
+[KQ L=16] b4  h1 d176 | k    0.0   52.1   51.9   51.4 | q   52.4 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.984 / -0.049 / NaN / +0.034
+[KQ L=16] b4  h2 d208 | k    0.0   52.4   52.0   51.5 | q   52.6 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.982 / +0.009 / NaN / -0.023
+[KQ L=16] b4  h3 d224 | k    0.0   51.2   51.4   50.7 | q   51.3 | sat   0.0   0.0 | k    0.0 /   12.7 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.986 / -0.052 / NaN / -0.008
+[KQ L=16] b4  h4 d236 | k    0.0   51.6   51.9   51.7 | q   50.7 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.984 / -0.023 / NaN / -0.030
+[KQ L=16] b4  h5 d244 | k    0.0   51.1   51.6   51.7 | q   51.2 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.984 / +0.077 / NaN / +0.023
+[KQ L=16] b4  h6 d250 | k    0.0   51.5   52.4   52.3 | q   51.9 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.988 / +0.037 / NaN / +0.040
+[KQ L=16] b4  h7 d254 | k    0.0   52.7   51.8   50.9 | q   52.2 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.979 / +0.094 / NaN / +0.002
+[KQ L=16] b5  h0 d128 | k    0.0   51.8   51.6   52.4 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    8.4 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.979 / +0.063 / NaN / -0.044
+[KQ L=16] b5  h1 d176 | k    0.0   53.0   51.4   50.8 | q   52.5 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.980 / -0.064 / NaN / +0.037
+[KQ L=16] b5  h2 d208 | k    0.0   51.7   51.9   51.5 | q   51.2 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.986 / +0.042 / NaN / -0.014
+[KQ L=16] b5  h3 d224 | k    0.0   51.6   51.6   51.5 | q   51.9 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.980 / +0.042 / NaN / -0.013
+[KQ L=16] b5  h4 d236 | k    0.0   51.3   51.8   51.8 | q   51.0 | sat   0.0   0.0 | k    0.0 /   12.7 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.986 / -0.003 / NaN / -0.011
+[KQ L=16] b5  h5 d244 | k    0.0   51.1   51.8   53.0 | q   51.8 | sat   0.0   0.0 | k    0.0 /   11.3 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.982 / -0.016 / NaN / -0.023
+[KQ L=16] b5  h6 d250 | k    0.0   51.1   51.2   52.8 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.986 / -0.031 / NaN / -0.018
+[KQ L=16] b5  h7 d254 | k    0.0   51.7   52.2   51.4 | q   52.3 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.980 / -0.050 / NaN / -0.018
+[KQ L=16] b6  h0 d128 | k    0.0   51.2   51.8   50.1 | q   51.2 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    8.1 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.976 / -0.016 / NaN / +0.015
+[KQ L=16] b6  h1 d176 | k    0.0   53.0   52.3   50.7 | q   53.4 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.982 / -0.005 / NaN / +0.031
+[KQ L=16] b6  h2 d208 | k    0.0   52.3   51.7   52.6 | q   52.1 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.981 / +0.029 / NaN / +0.005
+[KQ L=16] b6  h3 d224 | k    0.0   52.0   52.4   52.3 | q   52.7 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.978 / +0.029 / NaN / +0.032
+[KQ L=16] b6  h4 d236 | k    0.0   51.5   50.7   48.5 | q   51.3 | sat   0.0   0.0 | k    0.0 /   11.5 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.981 / +0.114 / NaN / +0.009
+[KQ L=16] b6  h5 d244 | k    0.0   51.3   51.6   52.1 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.982 / -0.113 / NaN / +0.017
+[KQ L=16] b6  h6 d250 | k    0.0   52.4   51.9   51.7 | q   52.3 | sat   0.0   0.0 | k    0.0 /   12.8 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.982 / -0.034 / NaN / -0.008
+[KQ L=16] b6  h7 d254 | k    0.0   50.8   52.4   51.1 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.982 / +0.052 / NaN / -0.018
+[KQ L=16] b7  h0 d128 | k    0.0   51.5   52.0   52.1 | q   51.3 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    8.7 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.974 / +0.055 / NaN / -0.001
+[KQ L=16] b7  h1 d176 | k    0.0   51.0   51.5   52.2 | q   50.5 | sat   0.0   0.0 | k    0.0 /   12.9 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.978 / -0.063 / NaN / +0.000
+[KQ L=16] b7  h2 d208 | k    0.0   51.5   52.0   50.7 | q   51.6 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.974 / +0.058 / NaN / -0.007
+[KQ L=16] b7  h3 d224 | k    0.0   51.7   52.2   52.4 | q   52.3 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.980 / -0.073 / NaN / +0.001
+[KQ L=16] b7  h4 d236 | k    0.0   53.0   51.7   50.6 | q   52.0 | sat   0.0   0.0 | k    0.0 /   11.7 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.976 / +0.016 / NaN / +0.008
+[KQ L=16] b7  h5 d244 | k    0.0   51.9   51.9   52.7 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.978 / -0.026 / NaN / -0.002
+[KQ L=16] b7  h6 d250 | k    0.0   53.3   52.8   52.6 | q   53.8 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.976 / -0.042 / NaN / +0.013
+[KQ L=16] b7  h7 d254 | k    0.0   52.8   52.3   51.9 | q   53.1 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.979 / -0.032 / NaN / -0.014
+[KQ L=16] b8  h0 d128 | k    0.0   51.5   51.7   52.6 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    8.9 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.980 / -0.018 / NaN / +0.032
+[KQ L=16] b8  h1 d176 | k    0.0   53.3   52.1   52.8 | q   52.9 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.978 / -0.076 / NaN / +0.008
+[KQ L=16] b8  h2 d208 | k    0.0   52.6   51.7   51.6 | q   52.7 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.977 / -0.078 / NaN / +0.011
+[KQ L=16] b8  h3 d224 | k    0.0   51.9   51.4   51.8 | q   52.6 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.979 / +0.045 / NaN / -0.022
+[KQ L=16] b8  h4 d236 | k    0.0   50.7   51.6   51.9 | q   50.1 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.975 / +0.074 / NaN / +0.022
+[KQ L=16] b8  h5 d244 | k    0.0   52.6   51.7   53.0 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.973 / -0.063 / NaN / -0.017
+[KQ L=16] b8  h6 d250 | k    0.0   51.9   51.6   50.2 | q   51.5 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.973 / -0.029 / NaN / -0.012
+[KQ L=16] b8  h7 d254 | k    0.0   52.3   52.3   51.9 | q   51.7 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.975 / -0.121 / NaN / +0.016
+[KQ L=16] b9  h0 d128 | k    0.0   50.7   51.7   52.2 | q   50.9 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    8.0 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.977 / -0.056 / NaN / -0.003
+[KQ L=16] b9  h1 d176 | k    0.0   51.9   52.0   51.7 | q   52.2 | sat   0.0   0.0 | k    0.0 /   12.7 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.979 / -0.018 / NaN / +0.025
+[KQ L=16] b9  h2 d208 | k    0.0   52.5   52.1   52.1 | q   51.9 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.969 / +0.016 / NaN / +0.034
+[KQ L=16] b9  h3 d224 | k    0.0   50.6   51.5   51.9 | q   50.3 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.972 / +0.008 / NaN / +0.000
+[KQ L=16] b9  h4 d236 | k    0.0   51.1   52.4   52.7 | q   51.0 | sat   0.0   0.0 | k    0.0 /   11.6 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.970 / +0.020 / NaN / -0.019
+[KQ L=16] b9  h5 d244 | k    0.0   51.5   51.9   52.4 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.977 / +0.010 / NaN / +0.002
+[KQ L=16] b9  h6 d250 | k    0.0   51.4   51.4   51.1 | q   51.6 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.974 / -0.061 / NaN / -0.004
+[KQ L=16] b9  h7 d254 | k    0.0   50.5   51.2   52.7 | q   49.5 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.970 / -0.056 / NaN / +0.008
+[KQ L=16] b10 h0 d128 | k    0.0   52.1   52.2   52.0 | q   52.5 | sat   0.0   0.0 | k    0.0 /   11.7 | q    0.0 /    8.5 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.970 / +0.005 / NaN / -0.022
+[KQ L=16] b10 h1 d176 | k    0.0   51.0   51.5   53.5 | q   51.0 | sat   0.0   0.0 | k    0.0 /   12.8 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.971 / +0.030 / NaN / +0.012
+[KQ L=16] b10 h2 d208 | k    0.0   52.1   51.6   50.9 | q   52.5 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.971 / -0.042 / NaN / +0.010
+[KQ L=16] b10 h3 d224 | k    0.0   51.7   51.9   52.6 | q   53.2 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.967 / +0.113 / NaN / -0.041
+[KQ L=16] b10 h4 d236 | k    0.0   52.1   52.1   53.1 | q   52.1 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.977 / +0.051 / NaN / +0.018
+[KQ L=16] b10 h5 d244 | k    0.0   51.3   51.7   52.6 | q   50.6 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.972 / +0.009 / NaN / -0.006
+[KQ L=16] b10 h6 d250 | k    0.0   50.8   51.5   50.9 | q   50.8 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.976 / +0.016 / NaN / +0.006
+[KQ L=16] b10 h7 d254 | k    0.0   52.9   51.7   51.2 | q   52.8 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.974 / -0.080 / NaN / +0.008
+[KQ L=16] b11 h0 d128 | k    0.0   52.4   52.4   52.0 | q   52.2 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    9.1 | ret    -4.21 /    -4.21 ( -4.21) | wipe   0.0 | cos +0.974 / +0.069 / NaN / -0.019
+[KQ L=16] b11 h1 d176 | k    0.0   50.9   51.7   53.3 | q   50.8 | sat   0.0   0.0 | k    0.0 /   12.8 | q    0.0 /    0.0 | ret    -2.28 /    -2.28 ( -2.28) | wipe   0.0 | cos +0.976 / -0.041 / NaN / +0.007
+[KQ L=16] b11 h2 d208 | k    0.0   51.9   51.8   53.1 | q   52.2 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -1.26 /    -1.26 ( -1.26) | wipe   0.0 | cos +0.972 / +0.009 / NaN / -0.004
+[KQ L=16] b11 h3 d224 | k    0.0   50.3   50.9   50.4 | q   50.5 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.81 /    -0.81 ( -0.81) | wipe   0.0 | cos +0.966 / -0.015 / NaN / +0.023
+[KQ L=16] b11 h4 d236 | k    0.0   50.7   51.5   50.9 | q   51.4 | sat   0.0   0.0 | k    0.0 /   11.6 | q    0.0 /    0.0 | ret    -0.49 /    -0.49 ( -0.49) | wipe   0.0 | cos +0.963 / -0.021 / NaN / +0.010
+[KQ L=16] b11 h5 d244 | k    0.0   53.9   51.7   52.3 | q   53.6 | sat   0.0   0.0 | k    0.0 /   12.7 | q    0.0 /    0.0 | ret    -0.29 /    -0.29 ( -0.29) | wipe   0.0 | cos +0.971 / -0.057 / NaN / +0.015
+[KQ L=16] b11 h6 d250 | k    0.0   53.0   51.7   50.4 | q   51.8 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -0.14 /    -0.14 ( -0.14) | wipe   0.0 | cos +0.970 / -0.042 / NaN / +0.003
+[KQ L=16] b11 h7 d254 | k    0.0   51.8   51.7   51.6 | q   51.6 | sat   0.0   0.0 | k    0.0 /   11.3 | q    0.0 /    0.0 | ret    -0.05 /    -0.05 ( -0.05) | wipe   0.0 | cos +0.963 / +0.040 / NaN / -0.000
+[SEP L=16] check 1 (1-step carry): block input at t=1, [k,v] vs [k2,v]: cos and ||x-x'||/||x|| | check 3b: S^2 basis cos t=0 vs query, matched / mismatched / gap
+[SEPB L=16] b0  carry cos 1.000000 reldiff 0.00000 | sb cos +0.3721 / +0.4042 gap -0.0322
+[SEPB L=16] b1  carry cos 0.999423 reldiff 0.03236 | sb cos +0.3277 / +0.2691 gap +0.0586
+[SEPB L=16] b2  carry cos 0.998779 reldiff 0.04861 | sb cos +0.3829 / +0.3470 gap +0.0360
+[SEPB L=16] b3  carry cos 0.998156 reldiff 0.05957 | sb cos +0.4180 / +0.4219 gap -0.0039
+[SEPB L=16] b4  carry cos 0.997573 reldiff 0.06897 | sb cos +0.3380 / +0.3713 gap -0.0333
+[SEPB L=16] b5  carry cos 0.996977 reldiff 0.07705 | sb cos +0.4023 / +0.4180 gap -0.0157
+[SEPB L=16] b6  carry cos 0.996353 reldiff 0.08463 | sb cos +0.5165 / +0.4584 gap +0.0581
+[SEPB L=16] b7  carry cos 0.995768 reldiff 0.09137 | sb cos +0.5007 / +0.4858 gap +0.0149
+[SEPB L=16] b8  carry cos 0.995131 reldiff 0.09797 | sb cos +0.5776 / +0.6107 gap -0.0331
+[SEPB L=16] b9  carry cos 0.994549 reldiff 0.10373 | sb cos +0.5758 / +0.5780 gap -0.0022
+[SEPB L=16] b10 carry cos 0.993861 reldiff 0.10993 | sb cos +0.4880 / +0.4923 gap -0.0043
+[SEPB L=16] b11 carry cos 0.993233 reldiff 0.11553 | sb cos +0.4604 / +0.4069 gap +0.0535
+[SEP L=16] checks 2 and 3a: matched - mismatched cosine (n = trials with nonzero vectors) | t=1 key: proj (k_in.q_in) gap, harm (ks>>19.qs>>19) gap | t=0 key (same token): proj gap, harm gap
+[SEPH L=16] b0  h0 | t=1 proj +0.0190 (m +0.020) harm NaN (m NaN, n 0) | t=0 proj -0.0345 (m -0.009) harm NaN (m NaN)
+[SEPH L=16] b0  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b0  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b0  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b0  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b0  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b0  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b0  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b1  h0 | t=1 proj +0.0684 (m +0.037) harm NaN (m NaN, n 0) | t=0 proj -0.0873 (m -0.075) harm NaN (m NaN)
+[SEPH L=16] b1  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b1  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b1  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b1  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b1  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b1  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b1  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b2  h0 | t=1 proj +0.0521 (m +0.098) harm NaN (m NaN, n 0) | t=0 proj +0.0254 (m +0.012) harm NaN (m NaN)
+[SEPH L=16] b2  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b2  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b2  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b2  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b2  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b2  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b2  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b3  h0 | t=1 proj +0.0545 (m -0.041) harm NaN (m NaN, n 0) | t=0 proj -0.0584 (m -0.064) harm NaN (m NaN)
+[SEPH L=16] b3  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b3  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b3  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b3  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b3  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b3  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b3  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b4  h0 | t=1 proj -0.0036 (m +0.029) harm NaN (m NaN, n 0) | t=0 proj +0.0145 (m +0.100) harm NaN (m NaN)
+[SEPH L=16] b4  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b4  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b4  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b4  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b4  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b4  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b4  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b5  h0 | t=1 proj +0.0275 (m -0.025) harm NaN (m NaN, n 0) | t=0 proj +0.0176 (m -0.150) harm NaN (m NaN)
+[SEPH L=16] b5  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b5  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b5  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b5  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b5  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b5  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b5  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b6  h0 | t=1 proj +0.0777 (m +0.019) harm NaN (m NaN, n 0) | t=0 proj +0.0017 (m -0.013) harm NaN (m NaN)
+[SEPH L=16] b6  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b6  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b6  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b6  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b6  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b6  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b6  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b7  h0 | t=1 proj -0.0698 (m -0.031) harm NaN (m NaN, n 0) | t=0 proj -0.0930 (m -0.050) harm NaN (m NaN)
+[SEPH L=16] b7  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b7  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b7  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b7  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b7  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b7  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b7  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b8  h0 | t=1 proj -0.0046 (m +0.125) harm NaN (m NaN, n 0) | t=0 proj +0.0208 (m -0.037) harm NaN (m NaN)
+[SEPH L=16] b8  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b8  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b8  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b8  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b8  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b8  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b8  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b9  h0 | t=1 proj +0.0772 (m +0.047) harm NaN (m NaN, n 0) | t=0 proj -0.2134 (m -0.083) harm NaN (m NaN)
+[SEPH L=16] b9  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b9  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b9  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b9  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b9  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b9  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b9  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b10 h0 | t=1 proj -0.1047 (m -0.039) harm NaN (m NaN, n 0) | t=0 proj -0.1178 (m +0.018) harm NaN (m NaN)
+[SEPH L=16] b10 h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b10 h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b10 h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b10 h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b10 h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b10 h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b10 h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b11 h0 | t=1 proj +0.0050 (m -0.022) harm NaN (m NaN, n 0) | t=0 proj +0.1314 (m +0.087) harm NaN (m NaN)
+[SEPH L=16] b11 h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b11 h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b11 h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b11 h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b11 h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b11 h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=16] b11 h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[RNORM L=16] pre-norm key radius r = ||k_in|| per head, all tokens/heads/trials: min / p5 / p50 / p95 | share r<64, r<256
+[RNORM L= 16] b0  min    21.2 p5    33.8 p50    47.4 p95    62.2 | r<64  96.63% r<256 100.00%
+[RNORM L= 16] b1  min    24.6 p5    35.0 p50    47.8 p95    62.8 | r<64  95.95% r<256 100.00%
+[RNORM L= 16] b2  min    24.4 p5    33.1 p50    47.8 p95    62.4 | r<64  96.58% r<256 100.00%
+[RNORM L= 16] b3  min    24.4 p5    35.0 p50    48.7 p95    62.6 | r<64  96.34% r<256 100.00%
+[RNORM L= 16] b4  min    21.9 p5    34.8 p50    47.7 p95    61.7 | r<64  96.78% r<256 100.00%
+[RNORM L= 16] b5  min    20.2 p5    33.6 p50    47.5 p95    61.2 | r<64  97.31% r<256 100.00%
+[RNORM L= 16] b6  min    19.5 p5    33.8 p50    47.9 p95    61.3 | r<64  97.71% r<256 100.00%
+[RNORM L= 16] b7  min    25.1 p5    35.4 p50    47.4 p95    62.7 | r<64  96.14% r<256 100.00%
+[RNORM L= 16] b8  min    23.6 p5    34.0 p50    47.8 p95    62.5 | r<64  96.44% r<256 100.00%
+[RNORM L= 16] b9  min    22.2 p5    34.1 p50    47.6 p95    63.0 | r<64  96.00% r<256 100.00%
+[RNORM L= 16] b10 min    21.9 p5    34.5 p50    47.2 p95    62.5 | r<64  95.90% r<256 100.00%
+[RNORM L= 16] b11 min    23.3 p5    34.0 p50    47.1 p95    63.3 | r<64  95.61% r<256 100.00%
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) | erase ||E k1|| | read q.k1, q.E k1, ratio | total ratio*int
+[SURV L= 16] b0  h0 d128 | decay float 0.0001 int 0.0004 gone 100.0% | erase 0.7754 | read q.k1 +1.000 q.Ek1 +0.7225 ratio +0.7134 (n 16) | total +0.00026
+[SURV L= 16] b0  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7579 | read q.k1 +1.000 q.Ek1 +0.6824 ratio +0.6800 (n 16) | total +0.00360
+[SURV L= 16] b0  h2 d208 | decay float 0.0546 int 0.0547 gone  89.8% | erase 0.8070 | read q.k1 +1.016 q.Ek1 +0.7207 ratio +0.7091 (n 16) | total +0.03877
+[SURV L= 16] b0  h3 d224 | decay float 0.1542 int 0.1543 gone  63.9% | erase 0.7145 | read q.k1 +1.008 q.Ek1 +0.6312 ratio +0.6374 (n 16) | total +0.09835
+[SURV L= 16] b0  h4 d236 | decay float 0.3202 int 0.3202 gone  37.2% | erase 0.7406 | read q.k1 +1.009 q.Ek1 +0.6749 ratio +0.6591 (n 16) | total +0.21104
+[SURV L= 16] b0  h5 d244 | decay float 0.5106 int 0.5106 gone  25.0% | erase 0.7302 | read q.k1 +1.017 q.Ek1 +0.6604 ratio +0.6497 (n 16) | total +0.33177
+[SURV L= 16] b0  h6 d250 | decay float 0.7175 int 0.7175 gone  20.3% | erase 0.7554 | read q.k1 +1.011 q.Ek1 +0.6870 ratio +0.6817 (n 16) | total +0.48914
+[SURV L= 16] b0  h7 d254 | decay float 0.8960 int 0.8960 gone  15.8% | erase 0.7154 | read q.k1 +1.022 q.Ek1 +0.6633 ratio +0.6647 (n 16) | total +0.59557
+[SURV L= 16] b1  h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.7711 | read q.k1 +1.003 q.Ek1 +0.7129 ratio +0.7136 (n 16) | total +0.00024
+[SURV L= 16] b1  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7036 | read q.k1 +0.998 q.Ek1 +0.6239 ratio +0.6180 (n 16) | total +0.00328
+[SURV L= 16] b1  h2 d208 | decay float 0.0546 int 0.0547 gone  90.0% | erase 0.7542 | read q.k1 +1.002 q.Ek1 +0.6938 ratio +0.6832 (n 16) | total +0.03734
+[SURV L= 16] b1  h3 d224 | decay float 0.1542 int 0.1543 gone  55.9% | erase 0.7769 | read q.k1 +1.002 q.Ek1 +0.7551 ratio +0.7509 (n 16) | total +0.11586
+[SURV L= 16] b1  h4 d236 | decay float 0.3202 int 0.3202 gone  36.7% | erase 0.6729 | read q.k1 +1.006 q.Ek1 +0.6351 ratio +0.6247 (n 16) | total +0.20003
+[SURV L= 16] b1  h5 d244 | decay float 0.5106 int 0.5106 gone  27.2% | erase 0.6919 | read q.k1 +1.007 q.Ek1 +0.6347 ratio +0.6372 (n 16) | total +0.32538
+[SURV L= 16] b1  h6 d250 | decay float 0.7175 int 0.7175 gone  19.5% | erase 0.7440 | read q.k1 +1.002 q.Ek1 +0.6645 ratio +0.6632 (n 16) | total +0.47587
+[SURV L= 16] b1  h7 d254 | decay float 0.8960 int 0.8960 gone  15.1% | erase 0.7320 | read q.k1 +1.001 q.Ek1 +0.6913 ratio +0.6899 (n 16) | total +0.61813
+[SURV L= 16] b2  h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.7384 | read q.k1 +0.995 q.Ek1 +0.6610 ratio +0.6629 (n 16) | total +0.00022
+[SURV L= 16] b2  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7432 | read q.k1 +0.996 q.Ek1 +0.6522 ratio +0.6564 (n 16) | total +0.00348
+[SURV L= 16] b2  h2 d208 | decay float 0.0546 int 0.0547 gone  86.2% | erase 0.7174 | read q.k1 +1.006 q.Ek1 +0.6103 ratio +0.6065 (n 16) | total +0.03315
+[SURV L= 16] b2  h3 d224 | decay float 0.1542 int 0.1543 gone  58.2% | erase 0.7762 | read q.k1 +0.995 q.Ek1 +0.6946 ratio +0.7033 (n 16) | total +0.10850
+[SURV L= 16] b2  h4 d236 | decay float 0.3202 int 0.3202 gone  38.0% | erase 0.7172 | read q.k1 +0.993 q.Ek1 +0.6705 ratio +0.6694 (n 16) | total +0.21433
+[SURV L= 16] b2  h5 d244 | decay float 0.5106 int 0.5106 gone  24.8% | erase 0.6926 | read q.k1 +0.998 q.Ek1 +0.6133 ratio +0.6276 (n 16) | total +0.32048
+[SURV L= 16] b2  h6 d250 | decay float 0.7175 int 0.7175 gone  20.6% | erase 0.7152 | read q.k1 +0.999 q.Ek1 +0.6369 ratio +0.6351 (n 16) | total +0.45567
+[SURV L= 16] b2  h7 d254 | decay float 0.8960 int 0.8960 gone  19.5% | erase 0.7344 | read q.k1 +1.002 q.Ek1 +0.6497 ratio +0.6500 (n 16) | total +0.58239
+[SURV L= 16] b3  h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.6946 | read q.k1 +0.995 q.Ek1 +0.5980 ratio +0.6077 (n 16) | total +0.00018
+[SURV L= 16] b3  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7331 | read q.k1 +0.996 q.Ek1 +0.6850 ratio +0.6808 (n 16) | total +0.00361
+[SURV L= 16] b3  h2 d208 | decay float 0.0546 int 0.0547 gone  89.8% | erase 0.7562 | read q.k1 +1.000 q.Ek1 +0.6695 ratio +0.6692 (n 16) | total +0.03659
+[SURV L= 16] b3  h3 d224 | decay float 0.1542 int 0.1543 gone  61.6% | erase 0.7440 | read q.k1 +0.996 q.Ek1 +0.6563 ratio +0.6534 (n 16) | total +0.10083
+[SURV L= 16] b3  h4 d236 | decay float 0.3202 int 0.3202 gone  41.7% | erase 0.7904 | read q.k1 +0.998 q.Ek1 +0.7231 ratio +0.7157 (n 16) | total +0.22920
+[SURV L= 16] b3  h5 d244 | decay float 0.5106 int 0.5106 gone  29.1% | erase 0.6874 | read q.k1 +1.001 q.Ek1 +0.6001 ratio +0.6082 (n 16) | total +0.31057
+[SURV L= 16] b3  h6 d250 | decay float 0.7175 int 0.7175 gone  20.3% | erase 0.6953 | read q.k1 +0.990 q.Ek1 +0.6140 ratio +0.6206 (n 16) | total +0.44528
+[SURV L= 16] b3  h7 d254 | decay float 0.8960 int 0.8960 gone  17.7% | erase 0.6879 | read q.k1 +0.992 q.Ek1 +0.6011 ratio +0.6059 (n 16) | total +0.54293
+[SURV L= 16] b4  h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.7812 | read q.k1 +0.997 q.Ek1 +0.6913 ratio +0.6912 (n 16) | total +0.00023
+[SURV L= 16] b4  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7390 | read q.k1 +0.995 q.Ek1 +0.6236 ratio +0.6274 (n 16) | total +0.00332
+[SURV L= 16] b4  h2 d208 | decay float 0.0546 int 0.0547 gone  88.2% | erase 0.8036 | read q.k1 +0.994 q.Ek1 +0.7205 ratio +0.7353 (n 16) | total +0.04020
+[SURV L= 16] b4  h3 d224 | decay float 0.1542 int 0.1543 gone  57.4% | erase 0.7118 | read q.k1 +0.998 q.Ek1 +0.6145 ratio +0.6098 (n 16) | total +0.09410
+[SURV L= 16] b4  h4 d236 | decay float 0.3202 int 0.3202 gone  36.7% | erase 0.7327 | read q.k1 +0.989 q.Ek1 +0.6620 ratio +0.6592 (n 16) | total +0.21108
+[SURV L= 16] b4  h5 d244 | decay float 0.5106 int 0.5106 gone  27.1% | erase 0.7303 | read q.k1 +0.995 q.Ek1 +0.6422 ratio +0.6464 (n 16) | total +0.33009
+[SURV L= 16] b4  h6 d250 | decay float 0.7175 int 0.7175 gone  21.9% | erase 0.7227 | read q.k1 +0.992 q.Ek1 +0.6343 ratio +0.6405 (n 16) | total +0.45953
+[SURV L= 16] b4  h7 d254 | decay float 0.8960 int 0.8960 gone  14.0% | erase 0.7667 | read q.k1 +0.991 q.Ek1 +0.6915 ratio +0.6914 (n 16) | total +0.61946
+[SURV L= 16] b5  h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.7563 | read q.k1 +0.991 q.Ek1 +0.7028 ratio +0.7105 (n 16) | total +0.00020
+[SURV L= 16] b5  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7419 | read q.k1 +0.988 q.Ek1 +0.6518 ratio +0.6607 (n 16) | total +0.00350
+[SURV L= 16] b5  h2 d208 | decay float 0.0546 int 0.0547 gone  87.6% | erase 0.7191 | read q.k1 +0.996 q.Ek1 +0.6584 ratio +0.6663 (n 16) | total +0.03643
+[SURV L= 16] b5  h3 d224 | decay float 0.1542 int 0.1543 gone  56.5% | erase 0.7224 | read q.k1 +0.992 q.Ek1 +0.6359 ratio +0.6446 (n 16) | total +0.09947
+[SURV L= 16] b5  h4 d236 | decay float 0.3202 int 0.3202 gone  36.7% | erase 0.6590 | read q.k1 +0.991 q.Ek1 +0.5945 ratio +0.5996 (n 16) | total +0.19200
+[SURV L= 16] b5  h5 d244 | decay float 0.5106 int 0.5106 gone  28.5% | erase 0.7767 | read q.k1 +0.994 q.Ek1 +0.6882 ratio +0.6879 (n 16) | total +0.35127
+[SURV L= 16] b5  h6 d250 | decay float 0.7175 int 0.7175 gone  19.8% | erase 0.7183 | read q.k1 +0.997 q.Ek1 +0.6355 ratio +0.6489 (n 16) | total +0.46558
+[SURV L= 16] b5  h7 d254 | decay float 0.8960 int 0.8960 gone  15.4% | erase 0.7409 | read q.k1 +0.992 q.Ek1 +0.6400 ratio +0.6493 (n 16) | total +0.58180
+[SURV L= 16] b6  h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.7231 | read q.k1 +0.994 q.Ek1 +0.6430 ratio +0.6519 (n 16) | total +0.00021
+[SURV L= 16] b6  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.6880 | read q.k1 +0.990 q.Ek1 +0.5661 ratio +0.5807 (n 16) | total +0.00308
+[SURV L= 16] b6  h2 d208 | decay float 0.0546 int 0.0547 gone  87.4% | erase 0.7086 | read q.k1 +0.997 q.Ek1 +0.6347 ratio +0.6358 (n 16) | total +0.03476
+[SURV L= 16] b6  h3 d224 | decay float 0.1542 int 0.1543 gone  54.8% | erase 0.7274 | read q.k1 +0.991 q.Ek1 +0.6478 ratio +0.6503 (n 16) | total +0.10036
+[SURV L= 16] b6  h4 d236 | decay float 0.3202 int 0.3202 gone  34.7% | erase 0.7727 | read q.k1 +0.989 q.Ek1 +0.7154 ratio +0.7256 (n 16) | total +0.23233
+[SURV L= 16] b6  h5 d244 | decay float 0.5106 int 0.5106 gone  29.2% | erase 0.7359 | read q.k1 +0.990 q.Ek1 +0.6553 ratio +0.6685 (n 16) | total +0.34138
+[SURV L= 16] b6  h6 d250 | decay float 0.7175 int 0.7175 gone  20.4% | erase 0.7851 | read q.k1 +0.993 q.Ek1 +0.6982 ratio +0.7043 (n 16) | total +0.50528
+[SURV L= 16] b6  h7 d254 | decay float 0.8960 int 0.8960 gone  16.8% | erase 0.7751 | read q.k1 +0.997 q.Ek1 +0.7204 ratio +0.7154 (n 16) | total +0.64103
+[SURV L= 16] b7  h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.7388 | read q.k1 +0.982 q.Ek1 +0.6721 ratio +0.6774 (n 16) | total +0.00022
+[SURV L= 16] b7  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7600 | read q.k1 +0.990 q.Ek1 +0.6980 ratio +0.7020 (n 16) | total +0.00371
+[SURV L= 16] b7  h2 d208 | decay float 0.0546 int 0.0547 gone  90.2% | erase 0.7331 | read q.k1 +0.985 q.Ek1 +0.6774 ratio +0.6814 (n 16) | total +0.03726
+[SURV L= 16] b7  h3 d224 | decay float 0.1542 int 0.1543 gone  56.5% | erase 0.7249 | read q.k1 +0.986 q.Ek1 +0.6485 ratio +0.6619 (n 16) | total +0.10214
+[SURV L= 16] b7  h4 d236 | decay float 0.3202 int 0.3202 gone  40.1% | erase 0.7837 | read q.k1 +0.993 q.Ek1 +0.7148 ratio +0.7208 (n 16) | total +0.23079
+[SURV L= 16] b7  h5 d244 | decay float 0.5106 int 0.5106 gone  30.2% | erase 0.7380 | read q.k1 +0.987 q.Ek1 +0.6492 ratio +0.6575 (n 16) | total +0.33573
+[SURV L= 16] b7  h6 d250 | decay float 0.7175 int 0.7175 gone  18.6% | erase 0.6996 | read q.k1 +0.991 q.Ek1 +0.5773 ratio +0.5869 (n 16) | total +0.42106
+[SURV L= 16] b7  h7 d254 | decay float 0.8960 int 0.8960 gone  15.7% | erase 0.7746 | read q.k1 +0.992 q.Ek1 +0.7158 ratio +0.7262 (n 16) | total +0.65068
+[SURV L= 16] b8  h0 d128 | decay float 0.0001 int 0.0004 gone 100.0% | erase 0.7607 | read q.k1 +0.989 q.Ek1 +0.6954 ratio +0.7055 (n 16) | total +0.00023
+[SURV L= 16] b8  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7330 | read q.k1 +0.992 q.Ek1 +0.6357 ratio +0.6384 (n 16) | total +0.00338
+[SURV L= 16] b8  h2 d208 | decay float 0.0546 int 0.0547 gone  90.1% | erase 0.7428 | read q.k1 +0.992 q.Ek1 +0.6928 ratio +0.6966 (n 16) | total +0.03808
+[SURV L= 16] b8  h3 d224 | decay float 0.1542 int 0.1543 gone  56.7% | erase 0.7532 | read q.k1 +0.989 q.Ek1 +0.6926 ratio +0.7018 (n 16) | total +0.10828
+[SURV L= 16] b8  h4 d236 | decay float 0.3202 int 0.3202 gone  36.7% | erase 0.7325 | read q.k1 +0.987 q.Ek1 +0.6593 ratio +0.6731 (n 16) | total +0.21553
+[SURV L= 16] b8  h5 d244 | decay float 0.5106 int 0.5106 gone  24.1% | erase 0.7176 | read q.k1 +0.985 q.Ek1 +0.6642 ratio +0.6751 (n 16) | total +0.34471
+[SURV L= 16] b8  h6 d250 | decay float 0.7175 int 0.7175 gone  19.1% | erase 0.7603 | read q.k1 +0.989 q.Ek1 +0.6456 ratio +0.6543 (n 16) | total +0.46946
+[SURV L= 16] b8  h7 d254 | decay float 0.8960 int 0.8960 gone  13.8% | erase 0.7130 | read q.k1 +0.984 q.Ek1 +0.6165 ratio +0.6363 (n 16) | total +0.57018
+[SURV L= 16] b9  h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.7651 | read q.k1 +0.988 q.Ek1 +0.7011 ratio +0.7063 (n 16) | total +0.00023
+[SURV L= 16] b9  h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7777 | read q.k1 +0.992 q.Ek1 +0.7155 ratio +0.7131 (n 16) | total +0.00378
+[SURV L= 16] b9  h2 d208 | decay float 0.0546 int 0.0547 gone  87.5% | erase 0.7620 | read q.k1 +0.981 q.Ek1 +0.6947 ratio +0.7134 (n 16) | total +0.03900
+[SURV L= 16] b9  h3 d224 | decay float 0.1542 int 0.1543 gone  63.8% | erase 0.7279 | read q.k1 +0.986 q.Ek1 +0.6409 ratio +0.6577 (n 16) | total +0.10149
+[SURV L= 16] b9  h4 d236 | decay float 0.3202 int 0.3202 gone  35.9% | erase 0.7387 | read q.k1 +0.982 q.Ek1 +0.6624 ratio +0.6748 (n 16) | total +0.21605
+[SURV L= 16] b9  h5 d244 | decay float 0.5106 int 0.5106 gone  25.1% | erase 0.7580 | read q.k1 +0.989 q.Ek1 +0.6565 ratio +0.6639 (n 16) | total +0.33903
+[SURV L= 16] b9  h6 d250 | decay float 0.7175 int 0.7175 gone  20.5% | erase 0.7512 | read q.k1 +0.985 q.Ek1 +0.6710 ratio +0.6848 (n 16) | total +0.49131
+[SURV L= 16] b9  h7 d254 | decay float 0.8960 int 0.8960 gone  16.7% | erase 0.7192 | read q.k1 +0.987 q.Ek1 +0.6230 ratio +0.6426 (n 16) | total +0.57578
+[SURV L= 16] b10 h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.7365 | read q.k1 +0.985 q.Ek1 +0.6270 ratio +0.6446 (n 16) | total +0.00020
+[SURV L= 16] b10 h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.7117 | read q.k1 +0.977 q.Ek1 +0.6141 ratio +0.6289 (n 16) | total +0.00333
+[SURV L= 16] b10 h2 d208 | decay float 0.0546 int 0.0547 gone  90.3% | erase 0.7253 | read q.k1 +0.989 q.Ek1 +0.6676 ratio +0.6742 (n 16) | total +0.03684
+[SURV L= 16] b10 h3 d224 | decay float 0.1542 int 0.1543 gone  62.9% | erase 0.7685 | read q.k1 +0.974 q.Ek1 +0.7033 ratio +0.7156 (n 16) | total +0.11043
+[SURV L= 16] b10 h4 d236 | decay float 0.3202 int 0.3202 gone  32.9% | erase 0.7767 | read q.k1 +0.984 q.Ek1 +0.6924 ratio +0.7048 (n 16) | total +0.22568
+[SURV L= 16] b10 h5 d244 | decay float 0.5106 int 0.5106 gone  26.5% | erase 0.7157 | read q.k1 +0.984 q.Ek1 +0.6044 ratio +0.6088 (n 16) | total +0.31088
+[SURV L= 16] b10 h6 d250 | decay float 0.7175 int 0.7175 gone  21.3% | erase 0.7281 | read q.k1 +0.989 q.Ek1 +0.6468 ratio +0.6500 (n 16) | total +0.46633
+[SURV L= 16] b10 h7 d254 | decay float 0.8960 int 0.8960 gone  14.5% | erase 0.7161 | read q.k1 +0.981 q.Ek1 +0.6487 ratio +0.6612 (n 16) | total +0.59249
+[SURV L= 16] b11 h0 d128 | decay float 0.0001 int 0.0003 gone 100.0% | erase 0.7486 | read q.k1 +0.989 q.Ek1 +0.6693 ratio +0.6752 (n 16) | total +0.00021
+[SURV L= 16] b11 h1 d176 | decay float 0.0053 int 0.0053 gone 100.0% | erase 0.6921 | read q.k1 +0.986 q.Ek1 +0.6077 ratio +0.6161 (n 16) | total +0.00326
+[SURV L= 16] b11 h2 d208 | decay float 0.0546 int 0.0547 gone  87.0% | erase 0.7257 | read q.k1 +0.984 q.Ek1 +0.6139 ratio +0.6183 (n 16) | total +0.03379
+[SURV L= 16] b11 h3 d224 | decay float 0.1542 int 0.1543 gone  63.5% | erase 0.6924 | read q.k1 +0.985 q.Ek1 +0.5580 ratio +0.5648 (n 16) | total +0.08714
+[SURV L= 16] b11 h4 d236 | decay float 0.3202 int 0.3202 gone  41.3% | erase 0.7553 | read q.k1 +0.975 q.Ek1 +0.6273 ratio +0.6419 (n 16) | total +0.20555
+[SURV L= 16] b11 h5 d244 | decay float 0.5106 int 0.5106 gone  26.0% | erase 0.6743 | read q.k1 +0.977 q.Ek1 +0.6268 ratio +0.6438 (n 16) | total +0.32872
+[SURV L= 16] b11 h6 d250 | decay float 0.7175 int 0.7175 gone  19.3% | erase 0.7520 | read q.k1 +0.983 q.Ek1 +0.6632 ratio +0.6744 (n 16) | total +0.48387
+[SURV L= 16] b11 h7 d254 | decay float 0.8960 int 0.8960 gone  17.8% | erase 0.7540 | read q.k1 +0.974 q.Ek1 +0.6860 ratio +0.7082 (n 16) | total +0.63457
+[BETA L=16] beta_q8 at the fact-value write (t=1) vs filler writes (t=2..14): med / p10 / p90
+[BETA L= 16] b0  h0 | fact 111 /  95 / 141 | filler 120 / 105 / 152 | med gap -9
+[BETA L= 16] b0  h1 | fact 122 / 100 / 141 | filler 128 / 104 / 150 | med gap -6
+[BETA L= 16] b0  h2 | fact 120 / 106 / 141 | filler 128 / 106 / 147 | med gap -8
+[BETA L= 16] b0  h3 | fact 122 /  95 / 144 | filler 124 / 100 / 154 | med gap -2
+[BETA L= 16] b0  h4 | fact 117 /  94 / 144 | filler 122 /  94 / 155 | med gap -5
+[BETA L= 16] b0  h5 | fact 120 /  89 / 152 | filler 132 / 105 / 154 | med gap -12
+[BETA L= 16] b0  h6 | fact 119 / 104 / 134 | filler 124 / 105 / 147 | med gap -5
+[BETA L= 16] b0  h7 | fact 122 / 108 / 147 | filler 124 /  98 / 148 | med gap -2
+[BETA L= 16] b1  h0 | fact 130 /  90 / 144 | filler 120 / 101 / 152 | med gap +10
+[BETA L= 16] b1  h1 | fact 124 / 105 / 137 | filler 130 / 108 / 152 | med gap -6
+[BETA L= 16] b1  h2 | fact 117 / 111 / 136 | filler 122 / 104 / 148 | med gap -5
+[BETA L= 16] b1  h3 | fact 124 / 104 / 144 | filler 126 /  98 / 155 | med gap -2
+[BETA L= 16] b1  h4 | fact 120 / 104 / 148 | filler 130 / 105 / 157 | med gap -10
+[BETA L= 16] b1  h5 | fact 130 / 102 / 150 | filler 122 / 105 / 151 | med gap +8
+[BETA L= 16] b1  h6 | fact 122 / 108 / 150 | filler 130 /  98 / 158 | med gap -8
+[BETA L= 16] b1  h7 | fact 130 / 102 / 144 | filler 124 / 102 / 151 | med gap +6
+[BETA L= 16] b2  h0 | fact 134 / 104 / 145 | filler 126 / 104 / 158 | med gap +8
+[BETA L= 16] b2  h1 | fact 130 / 117 / 147 | filler 132 / 100 / 158 | med gap -2
+[BETA L= 16] b2  h2 | fact 139 /  99 / 154 | filler 136 / 105 / 155 | med gap +3
+[BETA L= 16] b2  h3 | fact 126 / 105 / 141 | filler 124 /  95 / 148 | med gap +2
+[BETA L= 16] b2  h4 | fact 134 / 105 / 152 | filler 132 / 104 / 152 | med gap +2
+[BETA L= 16] b2  h5 | fact 120 /  95 / 147 | filler 132 / 100 / 157 | med gap -12
+[BETA L= 16] b2  h6 | fact 130 / 119 / 151 | filler 128 / 104 / 152 | med gap +2
+[BETA L= 16] b2  h7 | fact 120 / 112 / 148 | filler 130 / 106 / 156 | med gap -10
+[BETA L= 16] b3  h0 | fact 132 / 109 / 152 | filler 128 / 102 / 148 | med gap +4
+[BETA L= 16] b3  h1 | fact 132 / 105 / 158 | filler 128 / 102 / 152 | med gap +4
+[BETA L= 16] b3  h2 | fact 115 /  93 / 144 | filler 130 / 104 / 160 | med gap -15
+[BETA L= 16] b3  h3 | fact 122 /  94 / 150 | filler 126 /  98 / 154 | med gap -4
+[BETA L= 16] b3  h4 | fact 114 / 104 / 154 | filler 130 / 101 / 150 | med gap -16
+[BETA L= 16] b3  h5 | fact 120 / 100 / 144 | filler 124 / 102 / 151 | med gap -4
+[BETA L= 16] b3  h6 | fact 124 / 101 / 144 | filler 130 / 102 / 152 | med gap -6
+[BETA L= 16] b3  h7 | fact 124 /  93 / 144 | filler 124 / 105 / 148 | med gap +0
+[BETA L= 16] b4  h0 | fact 120 / 102 / 148 | filler 120 / 102 / 154 | med gap +0
+[BETA L= 16] b4  h1 | fact 117 / 104 / 142 | filler 124 / 104 / 161 | med gap -7
+[BETA L= 16] b4  h2 | fact 124 / 112 / 136 | filler 122 / 105 / 147 | med gap +2
+[BETA L= 16] b4  h3 | fact 122 / 111 / 137 | filler 126 /  99 / 145 | med gap -4
+[BETA L= 16] b4  h4 | fact 139 / 104 / 154 | filler 134 / 106 / 154 | med gap +5
+[BETA L= 16] b4  h5 | fact 134 /  98 / 155 | filler 124 /  98 / 148 | med gap +10
+[BETA L= 16] b4  h6 | fact 117 / 111 / 136 | filler 126 / 102 / 147 | med gap -9
+[BETA L= 16] b4  h7 | fact 134 / 104 / 158 | filler 124 /  99 / 155 | med gap +10
+[BETA L= 16] b5  h0 | fact 128 / 100 / 145 | filler 134 / 106 / 154 | med gap -6
+[BETA L= 16] b5  h1 | fact 119 /  99 / 155 | filler 132 / 102 / 156 | med gap -13
+[BETA L= 16] b5  h2 | fact 130 / 117 / 147 | filler 132 / 105 / 148 | med gap -2
+[BETA L= 16] b5  h3 | fact 128 / 102 / 148 | filler 128 / 101 / 151 | med gap +0
+[BETA L= 16] b5  h4 | fact 122 / 109 / 155 | filler 128 / 106 / 148 | med gap -6
+[BETA L= 16] b5  h5 | fact 124 /  95 / 150 | filler 128 / 100 / 161 | med gap -4
+[BETA L= 16] b5  h6 | fact 128 / 106 / 141 | filler 128 / 105 / 148 | med gap +0
+[BETA L= 16] b5  h7 | fact 128 / 106 / 154 | filler 126 / 105 / 155 | med gap +2
+[BETA L= 16] b6  h0 | fact 132 /  96 / 145 | filler 120 /  99 / 147 | med gap +12
+[BETA L= 16] b6  h1 | fact 114 / 102 / 147 | filler 126 / 104 / 151 | med gap -12
+[BETA L= 16] b6  h2 | fact 124 / 105 / 141 | filler 124 / 104 / 155 | med gap +0
+[BETA L= 16] b6  h3 | fact 124 / 112 / 144 | filler 124 / 105 / 148 | med gap +0
+[BETA L= 16] b6  h4 | fact 126 / 109 / 155 | filler 128 / 105 / 152 | med gap -2
+[BETA L= 16] b6  h5 | fact 119 / 112 / 137 | filler 126 / 105 / 148 | med gap -7
+[BETA L= 16] b6  h6 | fact 120 / 101 / 147 | filler 122 / 102 / 151 | med gap -2
+[BETA L= 16] b6  h7 | fact 128 / 100 / 145 | filler 122 / 106 / 147 | med gap +6
+[BETA L= 16] b7  h0 | fact 119 / 104 / 139 | filler 128 / 106 / 154 | med gap -9
+[BETA L= 16] b7  h1 | fact 120 /  99 / 137 | filler 126 / 105 / 148 | med gap -6
+[BETA L= 16] b7  h2 | fact 114 /  95 / 141 | filler 128 / 104 / 152 | med gap -14
+[BETA L= 16] b7  h3 | fact 130 /  98 / 141 | filler 130 / 102 / 157 | med gap +0
+[BETA L= 16] b7  h4 | fact 108 /  96 / 141 | filler 122 / 100 / 147 | med gap -14
+[BETA L= 16] b7  h5 | fact 132 / 100 / 150 | filler 130 / 102 / 154 | med gap +2
+[BETA L= 16] b7  h6 | fact 114 /  98 / 162 | filler 124 /  98 / 152 | med gap -10
+[BETA L= 16] b7  h7 | fact 119 /  96 / 145 | filler 124 /  98 / 152 | med gap -5
+[BETA L= 16] b8  h0 | fact 124 / 109 / 152 | filler 134 / 102 / 157 | med gap -10
+[BETA L= 16] b8  h1 | fact 128 / 102 / 148 | filler 132 / 104 / 148 | med gap -4
+[BETA L= 16] b8  h2 | fact 126 / 105 / 145 | filler 120 / 100 / 150 | med gap +6
+[BETA L= 16] b8  h3 | fact 134 / 105 / 152 | filler 134 / 101 / 160 | med gap +0
+[BETA L= 16] b8  h4 | fact 119 / 105 / 150 | filler 126 / 102 / 147 | med gap -7
+[BETA L= 16] b8  h5 | fact 115 /  98 / 145 | filler 126 / 102 / 151 | med gap -11
+[BETA L= 16] b8  h6 | fact 130 /  90 / 147 | filler 132 / 105 / 156 | med gap -2
+[BETA L= 16] b8  h7 | fact 122 / 104 / 142 | filler 128 / 102 / 151 | med gap -6
+[BETA L= 16] b9  h0 | fact 122 / 106 / 144 | filler 126 / 104 / 150 | med gap -4
+[BETA L= 16] b9  h1 | fact 124 / 114 / 144 | filler 119 / 102 / 145 | med gap +5
+[BETA L= 16] b9  h2 | fact 130 / 105 / 144 | filler 132 / 102 / 158 | med gap -2
+[BETA L= 16] b9  h3 | fact 120 /  95 / 137 | filler 124 / 102 / 147 | med gap -4
+[BETA L= 16] b9  h4 | fact 128 / 114 / 156 | filler 132 / 106 / 152 | med gap -4
+[BETA L= 16] b9  h5 | fact 124 / 109 / 145 | filler 126 / 104 / 147 | med gap -2
+[BETA L= 16] b9  h6 | fact 119 /  92 / 147 | filler 120 / 105 / 147 | med gap -1
+[BETA L= 16] b9  h7 | fact 130 /  99 / 150 | filler 128 / 102 / 154 | med gap +2
+[BETA L= 16] b10 h0 | fact 120 / 102 / 154 | filler 124 / 101 / 148 | med gap -4
+[BETA L= 16] b10 h1 | fact 128 / 117 / 148 | filler 130 / 102 / 154 | med gap -2
+[BETA L= 16] b10 h2 | fact 122 / 102 / 141 | filler 126 / 101 / 154 | med gap -4
+[BETA L= 16] b10 h3 | fact 117 / 102 / 141 | filler 122 / 100 / 148 | med gap -5
+[BETA L= 16] b10 h4 | fact 145 / 111 / 158 | filler 122 / 100 / 150 | med gap +23
+[BETA L= 16] b10 h5 | fact 136 / 111 / 147 | filler 126 / 104 / 148 | med gap +10
+[BETA L= 16] b10 h6 | fact 130 / 111 / 151 | filler 120 /  99 / 151 | med gap +10
+[BETA L= 16] b10 h7 | fact 128 /  91 / 151 | filler 128 / 101 / 154 | med gap +0
+[BETA L= 16] b11 h0 | fact 134 / 106 / 154 | filler 132 / 100 / 155 | med gap +2
+[BETA L= 16] b11 h1 | fact 130 / 101 / 137 | filler 128 / 100 / 150 | med gap +2
+[BETA L= 16] b11 h2 | fact 141 /  91 / 147 | filler 130 /  96 / 152 | med gap +11
+[BETA L= 16] b11 h3 | fact 117 / 105 / 152 | filler 128 / 100 / 155 | med gap -11
+[BETA L= 16] b11 h4 | fact 128 /  98 / 144 | filler 122 / 101 / 147 | med gap +6
+[BETA L= 16] b11 h5 | fact 132 / 109 / 155 | filler 120 / 100 / 156 | med gap +12
+[BETA L= 16] b11 h6 | fact 126 /  94 / 152 | filler 119 /  94 / 145 | med gap +7
+[BETA L= 16] b11 h7 | fact 115 / 106 / 144 | filler 126 / 104 / 151 | med gap -11
+[BETA L= 16] ALL    | fact 126 / 104 / 152 | filler 126 / 102 / 152 | med gap +0
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[KQPROBE L=64] cols: blk head decay | mean|k| key/val/filler/query | mean|q|query | sat% k/q | RMS ks>>19 / k_in | RMS qs>>19 / q_in | log10 retention t=1->63 med/max over modes (decay-only) | wipe% | cos k1·q match / k1·q mismatch / k0·q match / filler k·q
+[KQ L=64] b0  h0 d128 | k    0.0   53.1   52.1   52.6 | q   53.1 | sat   0.0   0.0 | k    0.0 /   11.6 | q    0.0 /    9.0 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +1.000 / +0.049 / NaN / +0.039
+[KQ L=64] b0  h1 d176 | k    0.0   53.6   52.0   51.9 | q   53.6 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +1.000 / +0.056 / NaN / -0.009
+[KQ L=64] b0  h2 d208 | k    0.0   52.0   51.9   53.4 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +1.000 / -0.002 / NaN / +0.020
+[KQ L=64] b0  h3 d224 | k    0.0   51.1   52.3   51.7 | q   51.1 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +1.000 / -0.097 / NaN / +0.009
+[KQ L=64] b0  h4 d236 | k    0.0   51.3   52.2   52.7 | q   51.3 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +1.000 / +0.030 / NaN / -0.010
+[KQ L=64] b0  h5 d244 | k    0.0   51.5   52.2   52.3 | q   51.5 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +1.000 / +0.002 / NaN / -0.003
+[KQ L=64] b0  h6 d250 | k    0.0   51.1   51.4   51.9 | q   51.1 | sat   0.0   0.0 | k    0.0 /   12.8 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +1.000 / -0.148 / NaN / -0.001
+[KQ L=64] b0  h7 d254 | k    0.0   52.5   51.8   51.8 | q   52.5 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +1.000 / +0.075 / NaN / +0.000
+[KQ L=64] b1  h0 d128 | k    0.0   50.2   52.1   51.5 | q   49.6 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    8.7 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.992 / -0.038 / NaN / +0.002
+[KQ L=64] b1  h1 d176 | k    0.0   52.4   51.0   51.7 | q   52.2 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.992 / -0.010 / NaN / -0.007
+[KQ L=64] b1  h2 d208 | k    0.0   52.0   52.2   53.4 | q   52.4 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.992 / -0.054 / NaN / +0.032
+[KQ L=64] b1  h3 d224 | k    0.0   52.2   51.7   52.1 | q   51.8 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.994 / -0.043 / NaN / +0.013
+[KQ L=64] b1  h4 d236 | k    0.0   49.9   52.0   52.2 | q   50.8 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.992 / -0.038 / NaN / +0.004
+[KQ L=64] b1  h5 d244 | k    0.0   51.8   51.7   50.8 | q   51.9 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.994 / -0.004 / NaN / -0.012
+[KQ L=64] b1  h6 d250 | k    0.0   52.1   52.1   52.4 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.993 / -0.031 / NaN / -0.011
+[KQ L=64] b1  h7 d254 | k    0.0   52.0   52.3   52.7 | q   52.2 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.994 / -0.049 / NaN / +0.006
+[KQ L=64] b2  h0 d128 | k    0.0   51.1   52.7   51.6 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.7 | q    0.0 /    8.9 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.989 / +0.001 / NaN / +0.017
+[KQ L=64] b2  h1 d176 | k    0.0   50.3   52.2   52.6 | q   50.2 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.989 / +0.051 / NaN / -0.015
+[KQ L=64] b2  h2 d208 | k    0.0   50.7   51.1   51.2 | q   51.0 | sat   0.0   0.0 | k    0.0 /   11.1 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.990 / -0.001 / NaN / -0.012
+[KQ L=64] b2  h3 d224 | k    0.0   54.0   52.3   51.1 | q   53.6 | sat   0.0   0.0 | k    0.0 /   11.6 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.986 / +0.057 / NaN / -0.007
+[KQ L=64] b2  h4 d236 | k    0.0   51.1   51.5   50.7 | q   50.9 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.989 / +0.056 / NaN / -0.004
+[KQ L=64] b2  h5 d244 | k    0.0   53.0   51.7   50.3 | q   52.6 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.989 / +0.046 / NaN / +0.001
+[KQ L=64] b2  h6 d250 | k    0.0   51.4   51.5   51.5 | q   52.5 | sat   0.0   0.0 | k    0.0 /   12.8 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.989 / +0.006 / NaN / -0.011
+[KQ L=64] b2  h7 d254 | k    0.0   51.9   51.3   50.4 | q   51.2 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.989 / +0.057 / NaN / +0.016
+[KQ L=64] b3  h0 d128 | k    0.0   52.3   52.0   51.4 | q   52.3 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    8.6 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.985 / -0.024 / NaN / +0.003
+[KQ L=64] b3  h1 d176 | k    0.0   51.7   52.7   53.0 | q   51.9 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.987 / +0.072 / NaN / -0.026
+[KQ L=64] b3  h2 d208 | k    0.0   52.2   51.4   50.2 | q   52.5 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.985 / +0.025 / NaN / +0.027
+[KQ L=64] b3  h3 d224 | k    0.0   51.0   51.1   51.6 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.986 / -0.048 / NaN / +0.019
+[KQ L=64] b3  h4 d236 | k    0.0   52.0   51.6   51.3 | q   51.7 | sat   0.0   0.0 | k    0.0 /   12.8 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.988 / -0.025 / NaN / -0.000
+[KQ L=64] b3  h5 d244 | k    0.0   53.3   51.1   51.8 | q   53.1 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.988 / -0.127 / NaN / +0.002
+[KQ L=64] b3  h6 d250 | k    0.0   50.4   52.1   53.4 | q   50.8 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.989 / +0.134 / NaN / -0.012
+[KQ L=64] b3  h7 d254 | k    0.0   53.5   52.3   52.0 | q   53.6 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.988 / -0.029 / NaN / +0.016
+[KQ L=64] b4  h0 d128 | k    0.0   51.4   51.6   51.6 | q   51.1 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    8.2 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.986 / -0.053 / NaN / -0.041
+[KQ L=64] b4  h1 d176 | k    0.0   51.3   51.6   51.0 | q   51.8 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.982 / +0.013 / NaN / +0.019
+[KQ L=64] b4  h2 d208 | k    0.0   51.7   52.2   52.6 | q   51.6 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.987 / +0.034 / NaN / -0.007
+[KQ L=64] b4  h3 d224 | k    0.0   51.2   51.6   50.4 | q   51.7 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.982 / -0.022 / NaN / +0.004
+[KQ L=64] b4  h4 d236 | k    0.0   51.9   51.8   50.6 | q   52.3 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.982 / -0.150 / NaN / +0.035
+[KQ L=64] b4  h5 d244 | k    0.0   51.3   51.8   51.8 | q   51.0 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.981 / +0.042 / NaN / +0.035
+[KQ L=64] b4  h6 d250 | k    0.0   52.4   52.1   52.2 | q   52.2 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.983 / +0.003 / NaN / -0.005
+[KQ L=64] b4  h7 d254 | k    0.0   49.6   52.0   52.0 | q   50.7 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.982 / -0.007 / NaN / -0.011
+[KQ L=64] b5  h0 d128 | k    0.0   52.2   51.4   52.9 | q   52.0 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    8.5 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.977 / +0.052 / NaN / -0.002
+[KQ L=64] b5  h1 d176 | k    0.0   51.3   51.5   51.6 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.983 / -0.087 / NaN / +0.013
+[KQ L=64] b5  h2 d208 | k    0.0   51.9   51.6   51.9 | q   51.3 | sat   0.0   0.0 | k    0.0 /   11.7 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.983 / +0.008 / NaN / -0.052
+[KQ L=64] b5  h3 d224 | k    0.0   51.5   51.0   51.1 | q   52.2 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.980 / -0.138 / NaN / -0.012
+[KQ L=64] b5  h4 d236 | k    0.0   51.9   51.9   51.6 | q   52.1 | sat   0.0   0.0 | k    0.0 /   12.8 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.978 / +0.086 / NaN / +0.011
+[KQ L=64] b5  h5 d244 | k    0.0   51.6   51.5   51.5 | q   52.1 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.985 / -0.051 / NaN / -0.026
+[KQ L=64] b5  h6 d250 | k    0.0   51.8   51.0   51.1 | q   52.3 | sat   0.0   0.0 | k    0.0 /   12.5 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.984 / -0.015 / NaN / +0.011
+[KQ L=64] b5  h7 d254 | k    0.0   52.2   52.3   51.6 | q   52.8 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.981 / -0.042 / NaN / +0.023
+[KQ L=64] b6  h0 d128 | k    0.0   52.2   52.2   51.6 | q   52.5 | sat   0.0   0.0 | k    0.0 /   11.6 | q    0.0 /    8.3 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.976 / +0.050 / NaN / +0.002
+[KQ L=64] b6  h1 d176 | k    0.0   50.6   52.4   52.9 | q   51.1 | sat   0.0   0.0 | k    0.0 /   11.6 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.977 / +0.038 / NaN / +0.005
+[KQ L=64] b6  h2 d208 | k    0.0   51.2   51.8   51.8 | q   51.6 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.973 / +0.073 / NaN / +0.017
+[KQ L=64] b6  h3 d224 | k    0.0   53.0   52.0   51.4 | q   52.6 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.977 / -0.019 / NaN / +0.001
+[KQ L=64] b6  h4 d236 | k    0.0   52.2   51.1   52.9 | q   51.9 | sat   0.0   0.0 | k    0.0 /   11.7 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.982 / +0.010 / NaN / -0.001
+[KQ L=64] b6  h5 d244 | k    0.0   52.0   50.9   52.3 | q   52.1 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.984 / +0.091 / NaN / -0.019
+[KQ L=64] b6  h6 d250 | k    0.0   52.0   52.0   52.0 | q   52.4 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.981 / +0.016 / NaN / -0.014
+[KQ L=64] b6  h7 d254 | k    0.0   51.3   52.6   53.4 | q   50.5 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.980 / -0.089 / NaN / +0.011
+[KQ L=64] b7  h0 d128 | k    0.0   54.0   52.0   53.6 | q   53.9 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    8.8 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.979 / -0.008 / NaN / -0.008
+[KQ L=64] b7  h1 d176 | k    0.0   53.0   51.9   50.4 | q   52.8 | sat   0.0   0.0 | k    0.0 /   13.0 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.983 / +0.012 / NaN / -0.003
+[KQ L=64] b7  h2 d208 | k    0.0   52.0   52.4   53.9 | q   52.2 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.974 / +0.069 / NaN / +0.015
+[KQ L=64] b7  h3 d224 | k    0.0   51.0   52.4   51.1 | q   50.6 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.979 / -0.017 / NaN / +0.005
+[KQ L=64] b7  h4 d236 | k    0.0   50.8   51.7   51.4 | q   51.3 | sat   0.0   0.0 | k    0.0 /   11.5 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.981 / +0.064 / NaN / +0.007
+[KQ L=64] b7  h5 d244 | k    0.0   51.1   52.5   53.0 | q   51.3 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.979 / +0.022 / NaN / -0.006
+[KQ L=64] b7  h6 d250 | k    0.0   51.3   52.5   53.8 | q   52.5 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.980 / +0.006 / NaN / -0.018
+[KQ L=64] b7  h7 d254 | k    0.0   51.7   52.2   52.2 | q   52.7 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.979 / +0.033 / NaN / -0.010
+[KQ L=64] b8  h0 d128 | k    0.0   53.0   51.3   50.1 | q   52.4 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    9.1 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.974 / +0.122 / NaN / -0.008
+[KQ L=64] b8  h1 d176 | k    0.0   51.1   52.3   52.3 | q   51.0 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.977 / +0.082 / NaN / -0.006
+[KQ L=64] b8  h2 d208 | k    0.0   50.9   52.2   53.1 | q   51.1 | sat   0.0   0.0 | k    0.0 /   12.5 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.973 / -0.112 / NaN / +0.008
+[KQ L=64] b8  h3 d224 | k    0.0   51.6   51.4   52.0 | q   51.6 | sat   0.0   0.0 | k    0.0 /   13.0 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.979 / +0.029 / NaN / +0.023
+[KQ L=64] b8  h4 d236 | k    0.0   52.2   51.1   51.3 | q   52.3 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.978 / +0.023 / NaN / +0.003
+[KQ L=64] b8  h5 d244 | k    0.0   50.0   52.1   52.0 | q   49.7 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.978 / +0.020 / NaN / +0.035
+[KQ L=64] b8  h6 d250 | k    0.0   51.8   51.7   52.1 | q   52.1 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.978 / -0.033 / NaN / -0.008
+[KQ L=64] b8  h7 d254 | k    0.0   51.4   52.6   53.1 | q   51.7 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.974 / -0.077 / NaN / +0.012
+[KQ L=64] b9  h0 d128 | k    0.0   52.0   51.6   50.7 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    7.9 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.979 / +0.088 / NaN / +0.047
+[KQ L=64] b9  h1 d176 | k    0.0   51.5   52.1   52.8 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.7 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.977 / -0.036 / NaN / +0.008
+[KQ L=64] b9  h2 d208 | k    0.0   51.6   52.3   52.3 | q   50.7 | sat   0.0   0.0 | k    0.0 /   12.3 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.979 / +0.040 / NaN / -0.004
+[KQ L=64] b9  h3 d224 | k    0.0   50.8   51.7   51.7 | q   50.5 | sat   0.0   0.0 | k    0.0 /   11.7 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.972 / +0.046 / NaN / -0.022
+[KQ L=64] b9  h4 d236 | k    0.0   52.2   52.6   53.2 | q   53.1 | sat   0.0   0.0 | k    0.0 /   11.6 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.966 / -0.040 / NaN / +0.008
+[KQ L=64] b9  h5 d244 | k    0.0   52.0   51.5   51.4 | q   52.5 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.972 / +0.061 / NaN / +0.015
+[KQ L=64] b9  h6 d250 | k    0.0   52.2   51.5   51.8 | q   51.7 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.977 / -0.102 / NaN / -0.002
+[KQ L=64] b9  h7 d254 | k    0.0   51.6   51.1   51.3 | q   51.1 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.974 / +0.008 / NaN / +0.004
+[KQ L=64] b10 h0 d128 | k    0.0   52.2   52.0   53.6 | q   52.6 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    8.7 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.973 / +0.124 / NaN / -0.017
+[KQ L=64] b10 h1 d176 | k    0.0   52.3   51.7   50.9 | q   52.1 | sat   0.0   0.0 | k    0.0 /   13.3 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.974 / +0.073 / NaN / +0.030
+[KQ L=64] b10 h2 d208 | k    0.0   50.9   51.8   52.5 | q   51.9 | sat   0.0   0.0 | k    0.0 /   12.2 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.970 / -0.030 / NaN / +0.007
+[KQ L=64] b10 h3 d224 | k    0.0   51.7   51.8   52.0 | q   51.7 | sat   0.0   0.0 | k    0.0 /   11.7 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.969 / +0.003 / NaN / +0.003
+[KQ L=64] b10 h4 d236 | k    0.0   51.4   52.3   50.6 | q   51.1 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.971 / +0.038 / NaN / +0.023
+[KQ L=64] b10 h5 d244 | k    0.0   52.3   51.9   51.9 | q   52.4 | sat   0.0   0.0 | k    0.0 /   12.1 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.976 / +0.064 / NaN / -0.016
+[KQ L=64] b10 h6 d250 | k    0.0   53.7   51.8   51.9 | q   53.4 | sat   0.0   0.0 | k    0.0 /   12.5 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.977 / +0.004 / NaN / +0.022
+[KQ L=64] b10 h7 d254 | k    0.0   52.1   51.9   51.2 | q   51.1 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.977 / -0.035 / NaN / +0.011
+[KQ L=64] b11 h0 d128 | k    0.0   50.4   52.4   54.0 | q   51.4 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    9.3 | ret   -18.66 /   -18.66 (-18.66) | wipe   0.0 | cos +0.969 / +0.047 / NaN / +0.008
+[KQ L=64] b11 h1 d176 | k    0.0   52.8   51.3   49.6 | q   52.6 | sat   0.0   0.0 | k    0.0 /   12.9 | q    0.0 /    0.0 | ret   -10.09 /   -10.09 (-10.09) | wipe   0.0 | cos +0.975 / -0.061 / NaN / +0.007
+[KQ L=64] b11 h2 d208 | k    0.0   50.3   51.5   52.5 | q   50.0 | sat   0.0   0.0 | k    0.0 /   12.4 | q    0.0 /    0.0 | ret    -5.59 /    -5.59 ( -5.59) | wipe   0.0 | cos +0.971 / +0.037 / NaN / +0.016
+[KQ L=64] b11 h3 d224 | k    0.0   52.1   50.1   49.9 | q   51.8 | sat   0.0   0.0 | k    0.0 /   12.0 | q    0.0 /    0.0 | ret    -3.60 /    -3.60 ( -3.60) | wipe   0.0 | cos +0.973 / +0.003 / NaN / +0.013
+[KQ L=64] b11 h4 d236 | k    0.0   53.7   51.7   51.3 | q   53.1 | sat   0.0   0.0 | k    0.0 /   11.8 | q    0.0 /    0.0 | ret    -2.19 /    -2.19 ( -2.19) | wipe   0.0 | cos +0.971 / -0.058 / NaN / +0.011
+[KQ L=64] b11 h5 d244 | k    0.0   49.7   51.8   51.5 | q   50.6 | sat   0.0   0.0 | k    0.0 /   12.6 | q    0.0 /    0.0 | ret    -1.29 /    -1.29 ( -1.29) | wipe   0.0 | cos +0.976 / -0.028 / NaN / +0.036
+[KQ L=64] b11 h6 d250 | k    0.0   50.8   51.8   52.4 | q   50.9 | sat   0.0   0.0 | k    0.0 /   11.9 | q    0.0 /    0.0 | ret    -0.64 /    -0.64 ( -0.64) | wipe   0.0 | cos +0.974 / -0.018 / NaN / +0.032
+[KQ L=64] b11 h7 d254 | k    0.0   52.9   51.6   52.2 | q   53.0 | sat   0.0   0.0 | k    0.0 /   11.5 | q    0.0 /    0.0 | ret    -0.21 /    -0.21 ( -0.21) | wipe   0.0 | cos +0.973 / +0.004 / NaN / -0.007
+[SEP L=64] check 1 (1-step carry): block input at t=1, [k,v] vs [k2,v]: cos and ||x-x'||/||x|| | check 3b: S^2 basis cos t=0 vs query, matched / mismatched / gap
+[SEPB L=64] b0  carry cos 1.000000 reldiff 0.00000 | sb cos +0.0190 / +0.0060 gap +0.0129
+[SEPB L=64] b1  carry cos 0.999322 reldiff 0.03572 | sb cos +0.0919 / +0.0995 gap -0.0077
+[SEPB L=64] b2  carry cos 0.998688 reldiff 0.05058 | sb cos +0.0855 / +0.0432 gap +0.0423
+[SEPB L=64] b3  carry cos 0.998128 reldiff 0.06057 | sb cos +0.0167 / +0.0052 gap +0.0115
+[SEPB L=64] b4  carry cos 0.997426 reldiff 0.07135 | sb cos +0.0461 / +0.0296 gap +0.0165
+[SEPB L=64] b5  carry cos 0.996717 reldiff 0.08067 | sb cos +0.1158 / +0.0968 gap +0.0190
+[SEPB L=64] b6  carry cos 0.995940 reldiff 0.08972 | sb cos +0.0659 / +0.0573 gap +0.0086
+[SEPB L=64] b7  carry cos 0.995202 reldiff 0.09764 | sb cos +0.1197 / +0.0996 gap +0.0200
+[SEPB L=64] b8  carry cos 0.994532 reldiff 0.10414 | sb cos +0.1297 / +0.0913 gap +0.0385
+[SEPB L=64] b9  carry cos 0.994039 reldiff 0.10879 | sb cos +0.0953 / +0.1417 gap -0.0464
+[SEPB L=64] b10 carry cos 0.993447 reldiff 0.11412 | sb cos +0.0280 / +0.0261 gap +0.0019
+[SEPB L=64] b11 carry cos 0.992757 reldiff 0.11995 | sb cos +0.0962 / +0.0964 gap -0.0002
+[SEP L=64] checks 2 and 3a: matched - mismatched cosine (n = trials with nonzero vectors) | t=1 key: proj (k_in.q_in) gap, harm (ks>>19.qs>>19) gap | t=0 key (same token): proj gap, harm gap
+[SEPH L=64] b0  h0 | t=1 proj +0.1321 (m +0.019) harm NaN (m NaN, n 0) | t=0 proj -0.0232 (m -0.047) harm NaN (m NaN)
+[SEPH L=64] b0  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b0  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b0  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b0  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b0  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b0  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b0  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b1  h0 | t=1 proj -0.1484 (m -0.152) harm NaN (m NaN, n 0) | t=0 proj -0.0376 (m +0.013) harm NaN (m NaN)
+[SEPH L=64] b1  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b1  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b1  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b1  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b1  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b1  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b1  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b2  h0 | t=1 proj +0.0164 (m +0.017) harm NaN (m NaN, n 0) | t=0 proj +0.0083 (m -0.000) harm NaN (m NaN)
+[SEPH L=64] b2  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b2  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b2  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b2  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b2  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b2  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b2  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b3  h0 | t=1 proj -0.0992 (m +0.070) harm NaN (m NaN, n 0) | t=0 proj +0.0673 (m +0.038) harm NaN (m NaN)
+[SEPH L=64] b3  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b3  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b3  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b3  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b3  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b3  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b3  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b4  h0 | t=1 proj -0.0202 (m -0.010) harm NaN (m NaN, n 0) | t=0 proj +0.0966 (m -0.010) harm NaN (m NaN)
+[SEPH L=64] b4  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b4  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b4  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b4  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b4  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b4  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b4  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b5  h0 | t=1 proj +0.0655 (m +0.026) harm NaN (m NaN, n 0) | t=0 proj +0.0927 (m -0.030) harm NaN (m NaN)
+[SEPH L=64] b5  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b5  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b5  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b5  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b5  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b5  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b5  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b6  h0 | t=1 proj +0.0643 (m +0.044) harm NaN (m NaN, n 0) | t=0 proj -0.1560 (m -0.119) harm NaN (m NaN)
+[SEPH L=64] b6  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b6  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b6  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b6  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b6  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b6  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b6  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b7  h0 | t=1 proj -0.1019 (m +0.009) harm NaN (m NaN, n 0) | t=0 proj +0.0080 (m -0.058) harm NaN (m NaN)
+[SEPH L=64] b7  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b7  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b7  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b7  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b7  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b7  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b7  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b8  h0 | t=1 proj -0.1152 (m -0.111) harm NaN (m NaN, n 0) | t=0 proj -0.0531 (m -0.106) harm NaN (m NaN)
+[SEPH L=64] b8  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b8  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b8  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b8  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b8  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b8  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b8  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b9  h0 | t=1 proj -0.0915 (m -0.072) harm NaN (m NaN, n 0) | t=0 proj -0.0853 (m -0.020) harm NaN (m NaN)
+[SEPH L=64] b9  h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b9  h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b9  h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b9  h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b9  h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b9  h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b9  h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b10 h0 | t=1 proj -0.0767 (m -0.036) harm NaN (m NaN, n 0) | t=0 proj +0.1506 (m +0.102) harm NaN (m NaN)
+[SEPH L=64] b10 h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b10 h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b10 h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b10 h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b10 h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b10 h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b10 h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b11 h0 | t=1 proj +0.0363 (m +0.019) harm NaN (m NaN, n 0) | t=0 proj -0.0219 (m -0.011) harm NaN (m NaN)
+[SEPH L=64] b11 h1 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b11 h2 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b11 h3 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b11 h4 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b11 h5 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b11 h6 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[SEPH L=64] b11 h7 | t=1 proj NaN (m NaN) harm NaN (m NaN, n 0) | t=0 proj NaN (m NaN) harm NaN (m NaN)
+[RNORM L=64] pre-norm key radius r = ||k_in|| per head, all tokens/heads/trials: min / p5 / p50 / p95 | share r<64, r<256
+[RNORM L= 64] b0  min    21.2 p5    34.3 p50    47.4 p95    62.2 | r<64  96.67% r<256 100.00%
+[RNORM L= 64] b1  min    21.4 p5    34.6 p50    47.6 p95    61.8 | r<64  97.07% r<256 100.00%
+[RNORM L= 64] b2  min    20.2 p5    32.5 p50    47.5 p95    62.6 | r<64  96.61% r<256 100.00%
+[RNORM L= 64] b3  min    22.8 p5    35.2 p50    49.0 p95    62.5 | r<64  96.70% r<256 100.00%
+[RNORM L= 64] b4  min    20.8 p5    35.2 p50    47.9 p95    62.1 | r<64  96.83% r<256 100.00%
+[RNORM L= 64] b5  min    20.8 p5    34.6 p50    48.0 p95    61.3 | r<64  97.36% r<256 100.00%
+[RNORM L= 64] b6  min    19.1 p5    33.4 p50    47.6 p95    60.9 | r<64  98.02% r<256 100.00%
+[RNORM L= 64] b7  min    22.7 p5    35.4 p50    47.0 p95    62.0 | r<64  96.91% r<256 100.00%
+[RNORM L= 64] b8  min    20.8 p5    34.1 p50    47.8 p95    64.0 | r<64  95.00% r<256 100.00%
+[RNORM L= 64] b9  min    21.6 p5    33.9 p50    47.4 p95    63.2 | r<64  95.69% r<256 100.00%
+[RNORM L= 64] b10 min    20.0 p5    34.1 p50    47.6 p95    63.1 | r<64  95.83% r<256 100.00%
+[RNORM L= 64] b11 min    20.1 p5    34.2 p50    47.6 p95    63.1 | r<64  95.96% r<256 100.00%
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) | erase ||E k1|| | read q.k1, q.E k1, ratio | total ratio*int
+[SURV L= 64] b0  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3261 | read q.k1 +1.012 q.Ek1 +0.2172 ratio +0.2157 (n 16) | total +0.00007
+[SURV L= 64] b0  h1 d176 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3427 | read q.k1 +1.002 q.Ek1 +0.2304 ratio +0.2242 (n 16) | total +0.00006
+[SURV L= 64] b0  h2 d208 | decay float 0.0000 int 0.0006 gone 100.0% | erase 0.3733 | read q.k1 +1.019 q.Ek1 +0.2548 ratio +0.2490 (n 16) | total +0.00019
+[SURV L= 64] b0  h3 d224 | decay float 0.0003 int 0.0013 gone 100.0% | erase 0.3125 | read q.k1 +1.012 q.Ek1 +0.2239 ratio +0.2229 (n 16) | total +0.00028
+[SURV L= 64] b0  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3925 | read q.k1 +1.017 q.Ek1 +0.2540 ratio +0.2518 (n 16) | total +0.00170
+[SURV L= 64] b0  h5 d244 | decay float 0.0510 int 0.0510 gone  90.6% | erase 0.4163 | read q.k1 +1.007 q.Ek1 +0.2710 ratio +0.2679 (n 16) | total +0.01367
+[SURV L= 64] b0  h6 d250 | decay float 0.2298 int 0.2299 gone  45.7% | erase 0.3480 | read q.k1 +1.015 q.Ek1 +0.2188 ratio +0.2131 (n 16) | total +0.04897
+[SURV L= 64] b0  h7 d254 | decay float 0.6149 int 0.6150 gone  20.1% | erase 0.3887 | read q.k1 +1.009 q.Ek1 +0.2830 ratio +0.2747 (n 16) | total +0.16898
+[SURV L= 64] b1  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3393 | read q.k1 +0.997 q.Ek1 +0.1622 ratio +0.1620 (n 16) | total +0.00006
+[SURV L= 64] b1  h1 d176 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3851 | read q.k1 +1.000 q.Ek1 +0.2415 ratio +0.2415 (n 16) | total +0.00009
+[SURV L= 64] b1  h2 d208 | decay float 0.0000 int 0.0006 gone 100.0% | erase 0.3416 | read q.k1 +1.006 q.Ek1 +0.2562 ratio +0.2536 (n 16) | total +0.00016
+[SURV L= 64] b1  h3 d224 | decay float 0.0003 int 0.0014 gone 100.0% | erase 0.3493 | read q.k1 +1.004 q.Ek1 +0.2498 ratio +0.2511 (n 16) | total +0.00040
+[SURV L= 64] b1  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3187 | read q.k1 +1.003 q.Ek1 +0.2579 ratio +0.2556 (n 16) | total +0.00169
+[SURV L= 64] b1  h5 d244 | decay float 0.0510 int 0.0510 gone  89.2% | erase 0.3338 | read q.k1 +1.007 q.Ek1 +0.2137 ratio +0.2119 (n 16) | total +0.01081
+[SURV L= 64] b1  h6 d250 | decay float 0.2298 int 0.2299 gone  48.3% | erase 0.3460 | read q.k1 +1.007 q.Ek1 +0.2617 ratio +0.2638 (n 16) | total +0.06064
+[SURV L= 64] b1  h7 d254 | decay float 0.6149 int 0.6150 gone  20.8% | erase 0.3831 | read q.k1 +1.003 q.Ek1 +0.2689 ratio +0.2674 (n 16) | total +0.16446
+[SURV L= 64] b2  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3829 | read q.k1 +0.998 q.Ek1 +0.2394 ratio +0.2372 (n 16) | total +0.00007
+[SURV L= 64] b2  h1 d176 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3489 | read q.k1 +1.001 q.Ek1 +0.2182 ratio +0.2202 (n 16) | total +0.00006
+[SURV L= 64] b2  h2 d208 | decay float 0.0000 int 0.0007 gone 100.0% | erase 0.2802 | read q.k1 +0.995 q.Ek1 +0.1819 ratio +0.1839 (n 16) | total +0.00012
+[SURV L= 64] b2  h3 d224 | decay float 0.0003 int 0.0013 gone 100.0% | erase 0.3788 | read q.k1 +1.000 q.Ek1 +0.2581 ratio +0.2581 (n 16) | total +0.00034
+[SURV L= 64] b2  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.2876 | read q.k1 +0.999 q.Ek1 +0.1987 ratio +0.1957 (n 16) | total +0.00128
+[SURV L= 64] b2  h5 d244 | decay float 0.0510 int 0.0510 gone  88.0% | erase 0.3788 | read q.k1 +0.996 q.Ek1 +0.2004 ratio +0.2017 (n 16) | total +0.01029
+[SURV L= 64] b2  h6 d250 | decay float 0.2298 int 0.2299 gone  49.4% | erase 0.3589 | read q.k1 +1.000 q.Ek1 +0.2199 ratio +0.2230 (n 16) | total +0.05125
+[SURV L= 64] b2  h7 d254 | decay float 0.6149 int 0.6150 gone  21.9% | erase 0.3510 | read q.k1 +1.002 q.Ek1 +0.2635 ratio +0.2599 (n 16) | total +0.15983
+[SURV L= 64] b3  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3690 | read q.k1 +1.000 q.Ek1 +0.2866 ratio +0.2937 (n 16) | total +0.00008
+[SURV L= 64] b3  h1 d176 | decay float 0.0000 int 0.0004 gone 100.0% | erase 0.3500 | read q.k1 +0.996 q.Ek1 +0.2247 ratio +0.2200 (n 16) | total +0.00009
+[SURV L= 64] b3  h2 d208 | decay float 0.0000 int 0.0007 gone 100.0% | erase 0.3535 | read q.k1 +0.997 q.Ek1 +0.2136 ratio +0.2107 (n 16) | total +0.00014
+[SURV L= 64] b3  h3 d224 | decay float 0.0003 int 0.0012 gone 100.0% | erase 0.3336 | read q.k1 +0.990 q.Ek1 +0.2049 ratio +0.2087 (n 16) | total +0.00024
+[SURV L= 64] b3  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3874 | read q.k1 +1.003 q.Ek1 +0.2813 ratio +0.2864 (n 16) | total +0.00188
+[SURV L= 64] b3  h5 d244 | decay float 0.0510 int 0.0510 gone  89.6% | erase 0.3688 | read q.k1 +0.991 q.Ek1 +0.2449 ratio +0.2471 (n 16) | total +0.01260
+[SURV L= 64] b3  h6 d250 | decay float 0.2298 int 0.2299 gone  47.2% | erase 0.3737 | read q.k1 +0.998 q.Ek1 +0.2718 ratio +0.2705 (n 16) | total +0.06219
+[SURV L= 64] b3  h7 d254 | decay float 0.6149 int 0.6150 gone  20.3% | erase 0.3648 | read q.k1 +0.995 q.Ek1 +0.2513 ratio +0.2507 (n 16) | total +0.15420
+[SURV L= 64] b4  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3254 | read q.k1 +0.999 q.Ek1 +0.2115 ratio +0.2165 (n 16) | total +0.00006
+[SURV L= 64] b4  h1 d176 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3803 | read q.k1 +0.997 q.Ek1 +0.2506 ratio +0.2513 (n 16) | total +0.00008
+[SURV L= 64] b4  h2 d208 | decay float 0.0000 int 0.0006 gone 100.0% | erase 0.3993 | read q.k1 +1.001 q.Ek1 +0.2836 ratio +0.2849 (n 16) | total +0.00019
+[SURV L= 64] b4  h3 d224 | decay float 0.0003 int 0.0013 gone 100.0% | erase 0.4091 | read q.k1 +0.991 q.Ek1 +0.2945 ratio +0.2935 (n 16) | total +0.00033
+[SURV L= 64] b4  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3657 | read q.k1 +0.997 q.Ek1 +0.2310 ratio +0.2306 (n 16) | total +0.00150
+[SURV L= 64] b4  h5 d244 | decay float 0.0510 int 0.0510 gone  91.3% | erase 0.4277 | read q.k1 +0.996 q.Ek1 +0.2879 ratio +0.2905 (n 16) | total +0.01482
+[SURV L= 64] b4  h6 d250 | decay float 0.2298 int 0.2299 gone  45.4% | erase 0.4457 | read q.k1 +0.995 q.Ek1 +0.3379 ratio +0.3396 (n 16) | total +0.07808
+[SURV L= 64] b4  h7 d254 | decay float 0.6149 int 0.6150 gone  23.3% | erase 0.3384 | read q.k1 +0.995 q.Ek1 +0.2400 ratio +0.2432 (n 16) | total +0.14958
+[SURV L= 64] b5  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3453 | read q.k1 +0.991 q.Ek1 +0.2607 ratio +0.2691 (n 16) | total +0.00008
+[SURV L= 64] b5  h1 d176 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3752 | read q.k1 +0.992 q.Ek1 +0.2114 ratio +0.2114 (n 16) | total +0.00008
+[SURV L= 64] b5  h2 d208 | decay float 0.0000 int 0.0007 gone 100.0% | erase 0.3259 | read q.k1 +0.993 q.Ek1 +0.2177 ratio +0.2196 (n 16) | total +0.00013
+[SURV L= 64] b5  h3 d224 | decay float 0.0003 int 0.0014 gone 100.0% | erase 0.3110 | read q.k1 +0.995 q.Ek1 +0.2113 ratio +0.2106 (n 16) | total +0.00028
+[SURV L= 64] b5  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.2988 | read q.k1 +0.987 q.Ek1 +0.1986 ratio +0.2027 (n 16) | total +0.00134
+[SURV L= 64] b5  h5 d244 | decay float 0.0510 int 0.0510 gone  88.8% | erase 0.3221 | read q.k1 +0.995 q.Ek1 +0.1935 ratio +0.1944 (n 16) | total +0.00992
+[SURV L= 64] b5  h6 d250 | decay float 0.2298 int 0.2299 gone  47.7% | erase 0.3925 | read q.k1 +0.993 q.Ek1 +0.2167 ratio +0.2182 (n 16) | total +0.05016
+[SURV L= 64] b5  h7 d254 | decay float 0.6149 int 0.6150 gone  23.2% | erase 0.3568 | read q.k1 +0.997 q.Ek1 +0.2520 ratio +0.2526 (n 16) | total +0.15535
+[SURV L= 64] b6  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3207 | read q.k1 +0.995 q.Ek1 +0.2041 ratio +0.2063 (n 16) | total +0.00006
+[SURV L= 64] b6  h1 d176 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3714 | read q.k1 +0.991 q.Ek1 +0.2546 ratio +0.2542 (n 16) | total +0.00006
+[SURV L= 64] b6  h2 d208 | decay float 0.0000 int 0.0006 gone 100.0% | erase 0.3232 | read q.k1 +0.991 q.Ek1 +0.1830 ratio +0.1834 (n 16) | total +0.00010
+[SURV L= 64] b6  h3 d224 | decay float 0.0003 int 0.0014 gone 100.0% | erase 0.3368 | read q.k1 +0.987 q.Ek1 +0.2350 ratio +0.2389 (n 16) | total +0.00034
+[SURV L= 64] b6  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3627 | read q.k1 +0.993 q.Ek1 +0.2034 ratio +0.2050 (n 16) | total +0.00135
+[SURV L= 64] b6  h5 d244 | decay float 0.0510 int 0.0510 gone  88.5% | erase 0.3013 | read q.k1 +0.995 q.Ek1 +0.2229 ratio +0.2210 (n 16) | total +0.01127
+[SURV L= 64] b6  h6 d250 | decay float 0.2298 int 0.2299 gone  49.2% | erase 0.3621 | read q.k1 +0.993 q.Ek1 +0.2240 ratio +0.2271 (n 16) | total +0.05222
+[SURV L= 64] b6  h7 d254 | decay float 0.6149 int 0.6150 gone  21.1% | erase 0.3359 | read q.k1 +0.991 q.Ek1 +0.1886 ratio +0.1943 (n 16) | total +0.11949
+[SURV L= 64] b7  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.2920 | read q.k1 +0.994 q.Ek1 +0.2108 ratio +0.2130 (n 16) | total +0.00006
+[SURV L= 64] b7  h1 d176 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3980 | read q.k1 +0.994 q.Ek1 +0.2686 ratio +0.2681 (n 16) | total +0.00008
+[SURV L= 64] b7  h2 d208 | decay float 0.0000 int 0.0006 gone 100.0% | erase 0.3554 | read q.k1 +0.990 q.Ek1 +0.2362 ratio +0.2400 (n 16) | total +0.00013
+[SURV L= 64] b7  h3 d224 | decay float 0.0003 int 0.0013 gone 100.0% | erase 0.3648 | read q.k1 +0.992 q.Ek1 +0.2603 ratio +0.2622 (n 16) | total +0.00029
+[SURV L= 64] b7  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3760 | read q.k1 +0.992 q.Ek1 +0.2383 ratio +0.2398 (n 16) | total +0.00158
+[SURV L= 64] b7  h5 d244 | decay float 0.0510 int 0.0510 gone  89.0% | erase 0.3517 | read q.k1 +0.989 q.Ek1 +0.2465 ratio +0.2534 (n 16) | total +0.01292
+[SURV L= 64] b7  h6 d250 | decay float 0.2298 int 0.2299 gone  45.7% | erase 0.3405 | read q.k1 +0.988 q.Ek1 +0.2024 ratio +0.2064 (n 16) | total +0.04744
+[SURV L= 64] b7  h7 d254 | decay float 0.6149 int 0.6150 gone  24.8% | erase 0.2830 | read q.k1 +0.988 q.Ek1 +0.1761 ratio +0.1787 (n 16) | total +0.10988
+[SURV L= 64] b8  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3035 | read q.k1 +0.989 q.Ek1 +0.2174 ratio +0.2199 (n 16) | total +0.00008
+[SURV L= 64] b8  h1 d176 | decay float 0.0000 int 0.0004 gone 100.0% | erase 0.3221 | read q.k1 +0.992 q.Ek1 +0.2080 ratio +0.2140 (n 16) | total +0.00007
+[SURV L= 64] b8  h2 d208 | decay float 0.0000 int 0.0007 gone 100.0% | erase 0.3275 | read q.k1 +0.988 q.Ek1 +0.2643 ratio +0.2620 (n 16) | total +0.00016
+[SURV L= 64] b8  h3 d224 | decay float 0.0003 int 0.0012 gone 100.0% | erase 0.3410 | read q.k1 +0.989 q.Ek1 +0.2215 ratio +0.2269 (n 16) | total +0.00028
+[SURV L= 64] b8  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3181 | read q.k1 +0.989 q.Ek1 +0.2074 ratio +0.2060 (n 16) | total +0.00137
+[SURV L= 64] b8  h5 d244 | decay float 0.0510 int 0.0510 gone  87.5% | erase 0.4509 | read q.k1 +0.989 q.Ek1 +0.2507 ratio +0.2561 (n 16) | total +0.01306
+[SURV L= 64] b8  h6 d250 | decay float 0.2298 int 0.2299 gone  42.6% | erase 0.3605 | read q.k1 +0.991 q.Ek1 +0.2508 ratio +0.2540 (n 16) | total +0.05837
+[SURV L= 64] b8  h7 d254 | decay float 0.6149 int 0.6150 gone  24.5% | erase 0.3276 | read q.k1 +0.983 q.Ek1 +0.1862 ratio +0.1936 (n 16) | total +0.11905
+[SURV L= 64] b9  h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3210 | read q.k1 +0.988 q.Ek1 +0.2084 ratio +0.2112 (n 16) | total +0.00007
+[SURV L= 64] b9  h1 d176 | decay float 0.0000 int 0.0004 gone 100.0% | erase 0.4109 | read q.k1 +0.993 q.Ek1 +0.2606 ratio +0.2636 (n 16) | total +0.00008
+[SURV L= 64] b9  h2 d208 | decay float 0.0000 int 0.0007 gone 100.0% | erase 0.3299 | read q.k1 +0.983 q.Ek1 +0.2095 ratio +0.2102 (n 16) | total +0.00016
+[SURV L= 64] b9  h3 d224 | decay float 0.0003 int 0.0014 gone 100.0% | erase 0.3830 | read q.k1 +0.985 q.Ek1 +0.2398 ratio +0.2501 (n 16) | total +0.00034
+[SURV L= 64] b9  h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3643 | read q.k1 +0.976 q.Ek1 +0.2517 ratio +0.2626 (n 16) | total +0.00176
+[SURV L= 64] b9  h5 d244 | decay float 0.0510 int 0.0510 gone  89.6% | erase 0.3085 | read q.k1 +0.985 q.Ek1 +0.2109 ratio +0.2141 (n 16) | total +0.01092
+[SURV L= 64] b9  h6 d250 | decay float 0.2298 int 0.2299 gone  45.6% | erase 0.3239 | read q.k1 +0.993 q.Ek1 +0.2083 ratio +0.2093 (n 16) | total +0.04812
+[SURV L= 64] b9  h7 d254 | decay float 0.6149 int 0.6150 gone  19.5% | erase 0.3532 | read q.k1 +0.989 q.Ek1 +0.2408 ratio +0.2433 (n 16) | total +0.14965
+[SURV L= 64] b10 h0 d128 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3820 | read q.k1 +0.987 q.Ek1 +0.2906 ratio +0.2922 (n 16) | total +0.00010
+[SURV L= 64] b10 h1 d176 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3469 | read q.k1 +0.988 q.Ek1 +0.2374 ratio +0.2506 (n 16) | total +0.00008
+[SURV L= 64] b10 h2 d208 | decay float 0.0000 int 0.0006 gone 100.0% | erase 0.2849 | read q.k1 +0.990 q.Ek1 +0.2255 ratio +0.2278 (n 16) | total +0.00015
+[SURV L= 64] b10 h3 d224 | decay float 0.0003 int 0.0012 gone 100.0% | erase 0.3038 | read q.k1 +0.985 q.Ek1 +0.1974 ratio +0.2006 (n 16) | total +0.00029
+[SURV L= 64] b10 h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3725 | read q.k1 +0.982 q.Ek1 +0.2539 ratio +0.2612 (n 16) | total +0.00172
+[SURV L= 64] b10 h5 d244 | decay float 0.0510 int 0.0510 gone  90.1% | erase 0.3956 | read q.k1 +0.984 q.Ek1 +0.2518 ratio +0.2616 (n 16) | total +0.01334
+[SURV L= 64] b10 h6 d250 | decay float 0.2298 int 0.2299 gone  44.7% | erase 0.3618 | read q.k1 +0.988 q.Ek1 +0.2470 ratio +0.2478 (n 16) | total +0.05697
+[SURV L= 64] b10 h7 d254 | decay float 0.6149 int 0.6150 gone  20.3% | erase 0.3463 | read q.k1 +0.985 q.Ek1 +0.2308 ratio +0.2351 (n 16) | total +0.14459
+[SURV L= 64] b11 h0 d128 | decay float 0.0000 int 0.0004 gone 100.0% | erase 0.3881 | read q.k1 +0.983 q.Ek1 +0.2302 ratio +0.2409 (n 16) | total +0.00008
+[SURV L= 64] b11 h1 d176 | decay float 0.0000 int 0.0003 gone 100.0% | erase 0.3667 | read q.k1 +0.985 q.Ek1 +0.2736 ratio +0.2779 (n 16) | total +0.00009
+[SURV L= 64] b11 h2 d208 | decay float 0.0000 int 0.0006 gone 100.0% | erase 0.3561 | read q.k1 +0.985 q.Ek1 +0.2238 ratio +0.2297 (n 16) | total +0.00013
+[SURV L= 64] b11 h3 d224 | decay float 0.0003 int 0.0014 gone 100.0% | erase 0.3588 | read q.k1 +0.991 q.Ek1 +0.2292 ratio +0.2317 (n 16) | total +0.00033
+[SURV L= 64] b11 h4 d236 | decay float 0.0065 int 0.0066 gone 100.0% | erase 0.3345 | read q.k1 +0.979 q.Ek1 +0.2293 ratio +0.2457 (n 16) | total +0.00162
+[SURV L= 64] b11 h5 d244 | decay float 0.0510 int 0.0510 gone  89.0% | erase 0.3542 | read q.k1 +0.987 q.Ek1 +0.2031 ratio +0.2021 (n 16) | total +0.01031
+[SURV L= 64] b11 h6 d250 | decay float 0.2298 int 0.2299 gone  52.8% | erase 0.3585 | read q.k1 +0.986 q.Ek1 +0.2325 ratio +0.2395 (n 16) | total +0.05506
+[SURV L= 64] b11 h7 d254 | decay float 0.6149 int 0.6150 gone  21.3% | erase 0.3038 | read q.k1 +0.985 q.Ek1 +0.1723 ratio +0.1767 (n 16) | total +0.10871
+[BETA L=64] beta_q8 at the fact-value write (t=1) vs filler writes (t=2..62): med / p10 / p90
+[BETA L= 64] b0  h0 | fact 130 / 109 / 155 | filler 120 / 108 / 152 | med gap +10
+[BETA L= 64] b0  h1 | fact 141 / 126 / 150 | filler 122 / 102 / 148 | med gap +19
+[BETA L= 64] b0  h2 | fact 128 / 100 / 148 | filler 128 / 106 / 148 | med gap +0
+[BETA L= 64] b0  h3 | fact 136 / 117 / 148 | filler 120 / 105 / 154 | med gap +16
+[BETA L= 64] b0  h4 | fact 128 /  87 / 141 | filler 120 /  81 / 155 | med gap +8
+[BETA L= 64] b0  h5 | fact 120 /  98 / 155 | filler 136 / 102 / 154 | med gap -16
+[BETA L= 64] b0  h6 | fact 130 / 106 / 145 | filler 124 / 106 / 147 | med gap +6
+[BETA L= 64] b0  h7 | fact 114 / 108 / 150 | filler 122 /  90 / 145 | med gap -8
+[BETA L= 64] b1  h0 | fact 124 / 105 / 154 | filler 120 / 102 / 154 | med gap +4
+[BETA L= 64] b1  h1 | fact 119 / 102 / 136 | filler 134 / 106 / 148 | med gap -15
+[BETA L= 64] b1  h2 | fact 117 / 100 / 141 | filler 122 / 105 / 150 | med gap -5
+[BETA L= 64] b1  h3 | fact 115 /  96 / 147 | filler 124 / 101 / 154 | med gap -9
+[BETA L= 64] b1  h4 | fact 117 / 111 / 148 | filler 130 / 106 / 155 | med gap -13
+[BETA L= 64] b1  h5 | fact 136 / 100 / 154 | filler 120 / 104 / 151 | med gap +16
+[BETA L= 64] b1  h6 | fact 139 / 109 / 151 | filler 124 /  90 / 150 | med gap +15
+[BETA L= 64] b1  h7 | fact 128 /  91 / 151 | filler 122 / 102 / 148 | med gap +6
+[BETA L= 64] b2  h0 | fact 134 / 114 / 147 | filler 132 / 104 / 157 | med gap +2
+[BETA L= 64] b2  h1 | fact 134 / 101 / 154 | filler 134 / 100 / 151 | med gap +0
+[BETA L= 64] b2  h2 | fact 114 / 100 / 144 | filler 137 / 105 / 158 | med gap -23
+[BETA L= 64] b2  h3 | fact 119 / 109 / 132 | filler 132 / 102 / 151 | med gap -13
+[BETA L= 64] b2  h4 | fact 134 / 102 / 156 | filler 132 / 105 / 148 | med gap +2
+[BETA L= 64] b2  h5 | fact 130 / 112 / 160 | filler 132 / 105 / 157 | med gap -2
+[BETA L= 64] b2  h6 | fact 126 / 106 / 142 | filler 128 / 105 / 155 | med gap -2
+[BETA L= 64] b2  h7 | fact 132 /  94 / 141 | filler 122 / 104 / 151 | med gap +10
+[BETA L= 64] b3  h0 | fact 130 / 104 / 137 | filler 132 / 102 / 150 | med gap -2
+[BETA L= 64] b3  h1 | fact 114 /  89 / 142 | filler 126 / 104 / 156 | med gap -12
+[BETA L= 64] b3  h2 | fact 120 /  95 / 139 | filler 132 / 102 / 160 | med gap -12
+[BETA L= 64] b3  h3 | fact 126 / 104 / 157 | filler 128 /  99 / 155 | med gap -2
+[BETA L= 64] b3  h4 | fact 132 / 120 / 139 | filler 132 / 102 / 151 | med gap +0
+[BETA L= 64] b3  h5 | fact 120 / 105 / 154 | filler 126 / 104 / 150 | med gap -6
+[BETA L= 64] b3  h6 | fact 120 / 102 / 134 | filler 126 / 105 / 152 | med gap -6
+[BETA L= 64] b3  h7 | fact 119 / 108 / 130 | filler 128 / 106 / 147 | med gap -9
+[BETA L= 64] b4  h0 | fact 124 / 100 / 152 | filler 120 / 101 / 150 | med gap +4
+[BETA L= 64] b4  h1 | fact 117 /  95 / 144 | filler 124 / 102 / 156 | med gap -7
+[BETA L= 64] b4  h2 | fact 130 / 122 / 142 | filler 124 / 106 / 145 | med gap +6
+[BETA L= 64] b4  h3 | fact 124 / 101 / 147 | filler 124 / 104 / 150 | med gap +0
+[BETA L= 64] b4  h4 | fact 114 / 101 / 139 | filler 130 / 104 / 148 | med gap -16
+[BETA L= 64] b4  h5 | fact 122 /  99 / 139 | filler 124 /  95 / 151 | med gap -2
+[BETA L= 64] b4  h6 | fact 124 / 102 / 142 | filler 128 / 104 / 145 | med gap -4
+[BETA L= 64] b4  h7 | fact 137 / 104 / 154 | filler 124 / 105 / 150 | med gap +13
+[BETA L= 64] b5  h0 | fact 132 / 101 / 145 | filler 137 / 105 / 155 | med gap -5
+[BETA L= 64] b5  h1 | fact 136 / 109 / 142 | filler 134 / 105 / 160 | med gap +2
+[BETA L= 64] b5  h2 | fact 128 / 108 / 141 | filler 126 / 102 / 148 | med gap +2
+[BETA L= 64] b5  h3 | fact 117 /  90 / 144 | filler 130 / 104 / 154 | med gap -13
+[BETA L= 64] b5  h4 | fact 136 / 104 / 150 | filler 132 / 108 / 151 | med gap +4
+[BETA L= 64] b5  h5 | fact 128 / 102 / 152 | filler 130 / 101 / 160 | med gap -2
+[BETA L= 64] b5  h6 | fact 122 / 100 / 142 | filler 130 / 108 / 145 | med gap -8
+[BETA L= 64] b5  h7 | fact 132 / 117 / 148 | filler 128 / 104 / 152 | med gap +4
+[BETA L= 64] b6  h0 | fact 119 /  99 / 145 | filler 120 /  99 / 150 | med gap -1
+[BETA L= 64] b6  h1 | fact 132 / 106 / 144 | filler 120 / 105 / 151 | med gap +12
+[BETA L= 64] b6  h2 | fact 134 / 111 / 150 | filler 126 / 104 / 151 | med gap +8
+[BETA L= 64] b6  h3 | fact 114 /  95 / 141 | filler 124 / 105 / 148 | med gap -10
+[BETA L= 64] b6  h4 | fact 130 / 105 / 148 | filler 126 / 100 / 152 | med gap +4
+[BETA L= 64] b6  h5 | fact 137 /  90 / 154 | filler 130 / 104 / 148 | med gap +7
+[BETA L= 64] b6  h6 | fact 124 / 114 / 137 | filler 128 / 102 / 154 | med gap -4
+[BETA L= 64] b6  h7 | fact 134 / 111 / 151 | filler 124 / 106 / 150 | med gap +10
+[BETA L= 64] b7  h0 | fact 136 / 102 / 144 | filler 124 / 106 / 150 | med gap +12
+[BETA L= 64] b7  h1 | fact 124 / 111 / 144 | filler 128 / 105 / 147 | med gap -4
+[BETA L= 64] b7  h2 | fact 126 / 115 / 141 | filler 132 / 109 / 154 | med gap -6
+[BETA L= 64] b7  h3 | fact 115 / 104 / 141 | filler 130 / 102 / 157 | med gap -15
+[BETA L= 64] b7  h4 | fact 128 / 104 / 150 | filler 119 /  99 / 148 | med gap +9
+[BETA L= 64] b7  h5 | fact 141 /  94 / 147 | filler 132 / 104 / 155 | med gap +9
+[BETA L= 64] b7  h6 | fact 130 / 112 / 151 | filler 120 /  99 / 152 | med gap +10
+[BETA L= 64] b7  h7 | fact 128 / 102 / 148 | filler 120 /  89 / 151 | med gap +8
+[BETA L= 64] b8  h0 | fact 147 / 112 / 154 | filler 134 / 106 / 156 | med gap +13
+[BETA L= 64] b8  h1 | fact 122 / 100 / 141 | filler 134 / 104 / 155 | med gap -12
+[BETA L= 64] b8  h2 | fact 124 / 102 / 148 | filler 120 /  99 / 152 | med gap +4
+[BETA L= 64] b8  h3 | fact 134 /  92 / 147 | filler 134 / 104 / 163 | med gap +0
+[BETA L= 64] b8  h4 | fact 111 /  90 / 152 | filler 126 / 101 / 147 | med gap -15
+[BETA L= 64] b8  h5 | fact 136 / 100 / 148 | filler 128 / 102 / 152 | med gap +8
+[BETA L= 64] b8  h6 | fact 151 / 105 / 165 | filler 134 / 108 / 157 | med gap +17
+[BETA L= 64] b8  h7 | fact 124 / 106 / 152 | filler 122 / 100 / 148 | med gap +2
+[BETA L= 64] b9  h0 | fact 128 / 102 / 154 | filler 126 / 105 / 152 | med gap +2
+[BETA L= 64] b9  h1 | fact 126 / 104 / 142 | filler 122 / 104 / 148 | med gap +4
+[BETA L= 64] b9  h2 | fact 124 / 101 / 141 | filler 134 / 108 / 154 | med gap -10
+[BETA L= 64] b9  h3 | fact 112 /  74 / 136 | filler 124 / 104 / 147 | med gap -12
+[BETA L= 64] b9  h4 | fact 134 /  99 / 150 | filler 124 / 106 / 150 | med gap +10
+[BETA L= 64] b9  h5 | fact 132 /  98 / 152 | filler 126 / 106 / 151 | med gap +6
+[BETA L= 64] b9  h6 | fact 117 / 106 / 136 | filler 120 / 104 / 151 | med gap -3
+[BETA L= 64] b9  h7 | fact 126 / 108 / 148 | filler 124 / 101 / 155 | med gap +2
+[BETA L= 64] b10 h0 | fact 124 / 105 / 142 | filler 119 /  94 / 147 | med gap +5
+[BETA L= 64] b10 h1 | fact 122 / 102 / 144 | filler 132 / 106 / 155 | med gap -10
+[BETA L= 64] b10 h2 | fact 128 / 104 / 144 | filler 128 / 100 / 154 | med gap +0
+[BETA L= 64] b10 h3 | fact 128 / 108 / 157 | filler 122 / 101 / 150 | med gap +6
+[BETA L= 64] b10 h4 | fact 124 / 104 / 147 | filler 122 /  99 / 150 | med gap +2
+[BETA L= 64] b10 h5 | fact 130 / 114 / 136 | filler 124 / 105 / 148 | med gap +6
+[BETA L= 64] b10 h6 | fact 122 /  99 / 148 | filler 126 / 102 / 154 | med gap -4
+[BETA L= 64] b10 h7 | fact 141 / 117 / 150 | filler 132 / 102 / 154 | med gap +9
+[BETA L= 64] b11 h0 | fact 112 / 100 / 142 | filler 130 / 100 / 155 | med gap -18
+[BETA L= 64] b11 h1 | fact 130 / 100 / 144 | filler 128 /  99 / 151 | med gap +2
+[BETA L= 64] b11 h2 | fact 139 / 100 / 168 | filler 126 /  90 / 151 | med gap +13
+[BETA L= 64] b11 h3 | fact 112 /  96 / 141 | filler 132 / 102 / 157 | med gap -20
+[BETA L= 64] b11 h4 | fact 117 / 102 / 132 | filler 120 / 101 / 148 | med gap -3
+[BETA L= 64] b11 h5 | fact 141 / 101 / 152 | filler 120 / 104 / 152 | med gap +21
+[BETA L= 64] b11 h6 | fact 108 /  99 / 139 | filler 119 /  92 / 145 | med gap -11
+[BETA L= 64] b11 h7 | fact 122 /  98 / 137 | filler 128 / 102 / 148 | med gap -6
+[BETA L= 64] ALL    | fact 128 / 102 / 152 | filler 126 / 102 / 152 | med gap +2
+exit=0

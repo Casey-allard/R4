@@ -46,3 +46,19 @@ gradcheck exit=0 | [GRADCHECK] RESULT: outside tolerance on 18 check(s):
   legacy modes: same outside-tolerance list as V11-B (gradcheck-b.log)
 STOPPED: G4 V11C worse than S2 (misses 18, lowest cos 0.9294)
 GATES_STOPPED
+=== part 2 2026-12-15T05:49:55Z branch 37217cc (G4 accepted by Studio)
+--- G3 planted defect A: CPU beta_q8 = 128
+planted: 2 changed lines
+build-defA exit=0 binary 5276dbeb1ea9ee0f
+smoke-defA exit=1 sha=40ce8a3f690829cd | FULL-MODEL PARITY FAILURE at step t=1, dim=98: CPU carrier=-58 vs GPU carrier=-59 
+--- G4 planted defect B-drop
+planted: 2 changed lines
+build-defB-drop exit=0 binary e12a80811e5d0319
+gradcheck-defB-drop: 6 of 6 z_in checks outside tolerance
+--- G4 planted defect B-slope
+planted: 2 changed lines
+build-defB-slope exit=0 binary e5d9a3b69cb77f6a
+gradcheck-defB-slope: 6 of 6 z_in checks outside tolerance
+build-final exit=0 binary edc4aba78e1a03f7
+smoke-v11c-final exit=0 sha=7b79e2c57a5f98d4 | BIT-EXACT checksum=0x9ae4fa9fce0b2034
+GATES2_PASS 2026-12-15T05:51:27Z
