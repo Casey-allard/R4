@@ -25,7 +25,9 @@
 //! Usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64]
 
 use std::fs;
-use uor_r4_core::model::{dot_bitplane_int4_row, encode_int4_bitplane, HEAD_DECAY_Q8_V6};
+use uor_r4_core::model::{
+    dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8, HEAD_DECAY_Q8_V6,
+};
 use uor_r4_core::v10::UorlV10Model;
 use uor_r4_core::{
     eval_spherical_harmonics_l4_q15, hopf_project_q30, SpeakerPhase, TernaryBitPlaneMatrix,
@@ -55,6 +57,10 @@ struct Tok {
     kin: Vec<Vec<i64>>,
     qsh: Vec<Vec<i64>>,
     qin: Vec<Vec<i64>>,
+    /// Per block: the 25 S^2 harmonic basis values this token used.
+    sb: Vec<Vec<i64>>,
+    /// Per block: the normed block input (positions 0 and 1 only; empty later).
+    xin: Vec<Vec<i64>>,
 }
 
 /// Runs `seq`, rebuilding every block's k/q per token; returns them and the self-check mismatch count.
@@ -72,7 +78,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
     let mut pos = vec![0u64; st.act_pos.len()];
     let mut neg = vec![0u64; st.act_neg.len()];
     let mut sh = [0i16; SPHERICAL_HARMONICS_L4];
-    for &t in seq {
+    for (pi, &t) in seq.iter().enumerate() {
         let prev = st.harmonic_mem.clone();
         m.forward_step(&mut st, t, SpeakerPhase::User, false);
         let mut tk = Tok {
@@ -82,6 +88,8 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             kin: vec![],
             qsh: vec![],
             qin: vec![],
+            sb: vec![],
+            xin: vec![],
         };
         for (bi, blk) in b.blocks.iter().enumerate() {
             let normed = &st.conv_hist[bi][0..d];
@@ -109,9 +117,44 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                 k[i] = (ksh[i] + kp[i] as i64).clamp(-256, 256);
                 q[i] = (qsh[i] + qp[i] as i64).clamp(-256, 256);
             }
+            let qkn = b.mem_mode != 0;
+            if qkn {
+                // --mem-mode d1|d2: pure content keys/queries, per-head QK-Norm (no S^2 term).
+                for h in 0..nh {
+                    let kh = qk_norm_head_q8(&kp[h * shm..(h + 1) * shm]);
+                    let qh = qk_norm_head_q8(&qp[h * shm..(h + 1) * shm]);
+                    for mm in 0..shm {
+                        ksh[h * shm + mm] = 0;
+                        qsh[h * shm + mm] = 0;
+                        k[h * shm + mm] = kh[mm];
+                        q[h * shm + mm] = qh[mm];
+                    }
+                }
+            }
             // Self-check: rebuild this block's hmem update exactly.
             for h in 0..nh {
                 let decay = HEAD_DECAY_Q8_V6[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }] as i32;
+                if qkn {
+                    for c in 0..dh {
+                        let v0 = (vp[h * dh + c] as i64).clamp(-2048, 2048);
+                        let dm: Vec<i64> = (0..shm)
+                            .map(|mm| (prev[bi][(h * shm + mm) * dh + c] as i64 * decay as i64) >> 8)
+                            .collect();
+                        let err = if b.mem_mode == 2 {
+                            let vold: i64 = (0..shm).map(|mm| k[h * shm + mm] * dm[mm]).sum();
+                            (v0 - (vold >> 10)).clamp(-2048, 2048)
+                        } else {
+                            v0
+                        };
+                        for mm in 0..shm {
+                            let next = (dm[mm] + ((128 * k[h * shm + mm] * err) >> 14)).clamp(-16384, 16384);
+                            if next != st.harmonic_mem[bi][(h * shm + mm) * dh + c] as i64 {
+                                bad += 1;
+                            }
+                        }
+                    }
+                    continue;
+                }
                 for mm in 0..shm {
                     let kv = k[h * shm + mm] as i32;
                     let keep = 256 - kv.abs();
@@ -132,11 +175,13 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                 // and compare with mix_acc, which still holds the last block's read after the step.
                 for h in 0..nh {
                     for c in 0..dh {
-                        let mut acc = 0i32;
+                        let mut acc = 0i64;
                         for mm in 0..shm {
                             let next = st.harmonic_mem[bi][(h * shm + mm) * dh + c];
-                            acc += (q[h * shm + mm] as i32 * next) >> 12;
+                            let p = q[h * shm + mm] * next as i64;
+                            acc += if qkn { p } else { p >> 12 };
                         }
+                        let acc = (if qkn { acc >> 10 } else { acc }) as i32;
                         if acc != st.mix_acc[h * dh + c] {
                             bad += 1;
                         }
@@ -154,6 +199,10 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             tk.q.push(q);
             tk.ksh.push(ksh);
             tk.qsh.push(qsh);
+            tk.sb.push(sh.iter().map(|&x| x as i64).collect());
+            if pi < 2 {
+                tk.xin.push(st.conv_hist[bi][0..d].iter().map(|&x| x as i64).collect());
+            }
         }
         out.push(tk);
     }
@@ -200,14 +249,27 @@ struct Acc {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().collect();
+    // `--mem-mode v10|d1|d2` may appear anywhere; it is not serialized in the .uor-lut, so a QKN-trained
+    // model must be probed with the mode it was trained with.
+    let mut a: Vec<String> = std::env::args().collect();
+    let mut mem_mode = 0u8;
+    if let Some(p) = a.iter().position(|s| s == "--mem-mode") {
+        mem_mode = match a.get(p + 1).map(|s| s.as_str()) {
+            Some("v10") | Some("0") => 0,
+            Some("d1") | Some("1") => 1,
+            Some("d2") | Some("2") => 2,
+            other => panic!("--mem-mode takes v10, d1 or d2 (got {other:?})"),
+        };
+        a.drain(p..p + 2);
+    }
     if a.len() < 3 {
         eprintln!(
-            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64]"
+            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2]"
         );
         std::process::exit(2);
     }
-    let m = UorlV10Model::from_bytes(&fs::read(&a[1]).expect("read model")).expect("v10 model");
+    let mut m = UorlV10Model::from_bytes(&fs::read(&a[1]).expect("read model")).expect("v10 model");
+    m.base.mem_mode = mem_mode;
     let trials: usize = a.get(3).map(|s| s.parse().expect("TRIALS")).unwrap_or(128);
     let threads: usize = a.get(4).map(|s| s.parse().expect("THREADS")).unwrap_or(16);
     let lengths: Vec<usize> = a
@@ -227,13 +289,24 @@ fn main() {
     );
     let vocab = b.header.vocab_size as usize;
     println!(
-        "[KQPROBE] model={} blocks={} heads={} modes={} trials={} lengths={:?}",
-        a[1], nb, nh, shm, trials, lengths
+        "[KQPROBE] model={} blocks={} heads={} modes={} trials={} lengths={:?} mem_mode={}",
+        a[1], nb, nh, shm, trials, lengths, mem_mode
     );
+    // Pre-flight (Studio 14 Dec): RMS of each causal-conv tap, Q10 -> float (wc1 = the 1-step shift tap).
+    let dm = b.header.d_model as usize;
+    for (bi, blk) in b.blocks.iter().enumerate() {
+        let rms: Vec<String> = (0..4)
+            .map(|tp| {
+                let s: f64 = blk.w_conv[tp * dm..(tp + 1) * dm].iter().map(|&w| (w as f64 / 1024.0).powi(2)).sum();
+                format!("wc{tp} {:.4}", (s / dm as f64).sqrt())
+            })
+            .collect();
+        println!("[WCONV] b{bi:<2} RMS {}", rms.join(" | "));
+    }
     for &len in &lengths {
         let flen = len - 3;
         // Each trial: (matched trace, mismatched query-step k/q per block).
-        let mut res: Vec<Option<(Vec<Tok>, Vec<Vec<i64>>, usize)>> =
+        let mut res: Vec<Option<(Vec<Tok>, Tok, Vec<Vec<i64>>, usize)>> =
             (0..trials).map(|_| None).collect();
         let chunk = trials.div_ceil(threads);
         std::thread::scope(|sc| {
@@ -270,14 +343,17 @@ fn main() {
                         seq.push(k);
                         let (tr, bad1) = trace(m, &seq);
                         *seq.last_mut().unwrap() = k2;
-                        let (tr2, bad2) = trace(m, &seq);
-                        let qmis = tr2.last().unwrap().q.clone();
-                        *r = Some((tr, qmis, bad1 + bad2));
+                        let (mut tr2, bad2) = trace(m, &seq);
+                        let mis = tr2.pop().unwrap();
+                        // Check 1 (Studio addendum): [k2, v] vs [k, v], block inputs at t = 1.
+                        let (mut tr3, bad3) = trace(m, &[k2, v]);
+                        let carry = tr3.pop().unwrap().xin;
+                        *r = Some((tr, mis, carry, bad1 + bad2 + bad3));
                     }
                 });
             }
         });
-        let bad: usize = res.iter().map(|r| r.as_ref().unwrap().2).sum();
+        let bad: usize = res.iter().map(|r| r.as_ref().unwrap().3).sum();
         println!(
             "[KQPROBE L={}] self-check: rebuilt hmem / last-block k,q mismatches = {} (must be 0)",
             len, bad
@@ -292,7 +368,8 @@ fn main() {
             x.wipe = vec![0.0; shm];
         }
         for r in &res {
-            let (tr, qmis, _) = r.as_ref().unwrap();
+            let (tr, mis, _, _) = r.as_ref().unwrap();
+            let qmis = &mis.q;
             let last = len - 1;
             for bi in 0..nb {
                 for h in 0..nh {
@@ -330,7 +407,9 @@ fn main() {
                         let i = h * shm + mm;
                         let (mut lr, mut wiped) = (0f64, false);
                         for tok in tr.iter().take(len).skip(2) {
-                            let keep = 256 - tok.k[bi][i].abs();
+                            // QKN has no (256 - |k|) erase: D1 is decay-only; D2's delta-rule overwrite depends
+                            // on content and is not a per-mode factor, so the column shows decay only there too.
+                            let keep = if b.mem_mode != 0 { 256 } else { 256 - tok.k[bi][i].abs() };
                             wiped |= keep == 0;
                             lr += (decay / 256.0).log10() + ((keep.max(1) as f64) / 256.0).log10();
                         }
@@ -392,6 +471,92 @@ fn main() {
                     c(0), c(1), c(2), c(3)
                 );
             }
+        }
+        separability(&res, len, nb, nh, shm);
+    }
+}
+
+type Trial = Option<(Vec<Tok>, Tok, Vec<Vec<i64>>, usize)>;
+
+/// Studio addendum (14 Dec): where key identity disappears, over the same trials.
+/// Per (block, head), matched minus mismatched query cosine from each part alone: projection (k_in . q_in)
+/// and harmonic (ks>>19 . qs>>19), with the key at t = 1 (the induction target, token v) and at t = 0 (the
+/// same token k as the query). Per block: the S^2 basis cosine t = 0 vs the query position (matched /
+/// mismatched query token) and the 1-step carry, block input at t = 1 for [k, v] vs [k2, v].
+fn separability(res: &[Trial], len: usize, nb: usize, nh: usize, shm: usize) {
+    let last = len - 1;
+    let mut sep = vec![vec![[0f64; 16]; nh]; nb]; // 8 cosine sums, then 8 counts
+    let mut bs = vec![[0f64; 8]; nb]; // sb match, sb mismatch, carry cos, carry rel diff; counts at +4
+    for r in res {
+        let (tr, mis, carry, _) = r.as_ref().unwrap();
+        for bi in 0..nb {
+            for h in 0..nh {
+                let s = h * shm..(h + 1) * shm;
+                let cs = [
+                    cos(&tr[1].kin[bi][s.clone()], &tr[last].qin[bi][s.clone()]),
+                    cos(&tr[1].kin[bi][s.clone()], &mis.qin[bi][s.clone()]),
+                    cos(&tr[1].ksh[bi][s.clone()], &tr[last].qsh[bi][s.clone()]),
+                    cos(&tr[1].ksh[bi][s.clone()], &mis.qsh[bi][s.clone()]),
+                    cos(&tr[0].kin[bi][s.clone()], &tr[last].qin[bi][s.clone()]),
+                    cos(&tr[0].kin[bi][s.clone()], &mis.qin[bi][s.clone()]),
+                    cos(&tr[0].ksh[bi][s.clone()], &tr[last].qsh[bi][s.clone()]),
+                    cos(&tr[0].ksh[bi][s.clone()], &mis.qsh[bi][s.clone()]),
+                ];
+                for (i, c) in cs.into_iter().enumerate() {
+                    if let Some(c) = c {
+                        sep[bi][h][i] += c;
+                        sep[bi][h][8 + i] += 1.0;
+                    }
+                }
+            }
+            for (i, c) in [cos(&tr[0].sb[bi], &tr[last].sb[bi]), cos(&tr[0].sb[bi], &mis.sb[bi])]
+                .into_iter()
+                .enumerate()
+            {
+                if let Some(c) = c {
+                    bs[bi][i] += c;
+                    bs[bi][4 + i] += 1.0;
+                }
+            }
+            let (a, b) = (&tr[1].xin[bi], &carry[bi]);
+            if let Some(c) = cos(a, b) {
+                bs[bi][2] += c;
+                bs[bi][6] += 1.0;
+            }
+            let dd: f64 = a.iter().zip(b.iter()).map(|(x, y)| ((x - y) * (x - y)) as f64).sum();
+            let aa: f64 = a.iter().map(|x| (x * x) as f64).sum();
+            if aa > 0.0 {
+                bs[bi][3] += (dd / aa).sqrt();
+                bs[bi][7] += 1.0;
+            }
+        }
+    }
+    let mean = |s: f64, n: f64| if n > 0.0 { s / n } else { f64::NAN };
+    println!(
+        "[SEP L={}] check 1 (1-step carry): block input at t=1, [k,v] vs [k2,v]: cos and ||x-x'||/||x|| | check 3b: S^2 basis cos t=0 vs query, matched / mismatched / gap",
+        len
+    );
+    for (bi, x) in bs.iter().enumerate() {
+        let (sm, smm) = (mean(x[0], x[4]), mean(x[1], x[5]));
+        println!(
+            "[SEPB L={:>2}] b{:<2} carry cos {:.6} reldiff {:.5} | sb cos {:+.4} / {:+.4} gap {:+.4}",
+            len, bi, mean(x[2], x[6]), mean(x[3], x[7]), sm, smm, sm - smm
+        );
+    }
+    println!(
+        "[SEP L={}] checks 2 and 3a: matched - mismatched cosine (n = trials with nonzero vectors) | t=1 key: proj (k_in.q_in) gap, harm (ks>>19.qs>>19) gap | t=0 key (same token): proj gap, harm gap",
+        len
+    );
+    for bi in 0..nb {
+        for h in 0..nh {
+            let x = &sep[bi][h];
+            let g = |i: usize| mean(x[i], x[8 + i]) - mean(x[i + 1], x[9 + i]);
+            println!(
+                "[SEPH L={:>2}] b{:<2} h{} | t=1 proj {:+.4} (m {:+.3}) harm {:+.4} (m {:+.3}, n {}) | t=0 proj {:+.4} (m {:+.3}) harm {:+.4} (m {:+.3})",
+                len, bi, h,
+                g(0), mean(x[0], x[8]), g(2), mean(x[2], x[10]), x[10],
+                g(4), mean(x[4], x[12]), g(6), mean(x[6], x[14])
+            );
         }
     }
 }

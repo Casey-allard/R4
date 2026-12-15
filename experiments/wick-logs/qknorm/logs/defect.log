@@ -1,0 +1,20 @@
+=== 2026-12-14T21:18:45Z planted defect: CPU QKN write beta 128 -> 120 (GPU kernel unchanged)
+diff lines 2
+-                        let next = (dm[m] + ((128 * k_sh[m] * err) >> 14)).clamp(-16384, 16384);
++                        let next = (dm[m] + ((120 * k_sh[m] * err) >> 14)).clamp(-16384, 16384);
+build exit=0
+defect smoke-d1 exit=127 | 
+defect smoke-d2 exit=127 | 
+restored: diff lines 0 head 9cc5480
+rebuild exit=0 binary e49e3bf10e2705ee
+restored smoke-d1 exit=127 sha= | 
+restored smoke-d2 exit=127 sha= | 
+=== 2026-12-14T21:19:15Z RETRY (first try: relative binary path, exit 127, trainer never ran) planted defect: CPU QKN write beta 128 -> 120
+diff lines 2
+build exit=0 binary 6ca5233e865d424a
+defect smoke-d1 exit=1 | Error: "FULL-MODEL PARITY FAILURE at step t=0, dim=9: CPU carrier=-120 vs GPU carrier=-122" 
+defect smoke-d2 exit=1 | Error: "FULL-MODEL PARITY FAILURE at step t=0, dim=1: CPU carrier=204 vs GPU carrier=203" 
+restored: diff lines 0 head 9cc5480
+rebuild exit=0 binary e49e3bf10e2705ee
+restored smoke-d1 exit=0 sha=41ef18ef987e16c8 | checksum=0x3bba032b8b4ac78f
+restored smoke-d2 exit=0 sha=4e006dd14270e343 | checksum=0xd10b3a87c74e8a25

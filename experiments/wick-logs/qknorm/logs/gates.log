@@ -1,0 +1,20 @@
+=== 2026-12-14T21:02:20Z branch 3859390 main c4a598b
+smoke-plain-main exit=0 sha=8a470c28c5e1a58b | checksum=0xc8e4cbffd7ec249e
+smoke-plain-br exit=0 sha=8a470c28c5e1a58b | checksum=0xc8e4cbffd7ec249e
+smoke-nts-main exit=0 sha=2606804a8d53beb5 | checksum=0x1c52987958600436
+smoke-nts-br exit=0 sha=2606804a8d53beb5 | checksum=0x1c52987958600436
+smoke-exact-main exit=0 sha=f4a721de55c5fd92 | checksum=0x8bdd9876a2373a51
+smoke-exact-br exit=0 sha=f4a721de55c5fd92 | checksum=0x8bdd9876a2373a51
+smoke-armA-main exit=0 sha=081e254b56f60791 | checksum=0x0a7b8c747bbb5e55
+smoke-armA-br exit=0 sha=7c7d3c16ac97dcfb | checksum=0x0a7b8c747bbb5e55
+smoke-d1-1 exit=0 sha=41ef18ef987e16c8 | checksum=0x3bba032b8b4ac78f | WCONV lines 1
+smoke-d1-2 exit=0 sha=41ef18ef987e16c8 | checksum=0x3bba032b8b4ac78f | WCONV lines 1
+smoke-d2-1 exit=0 sha=4e006dd14270e343 | checksum=0xd10b3a87c74e8a25 | WCONV lines 1
+smoke-d2-2 exit=0 sha=4e006dd14270e343 | checksum=0xd10b3a87c74e8a25 | WCONV lines 1
+--- rejected flag combos (must exit nonzero)
+d1 without --carrier-exact-bwd exit=1 mem-mode d1|d2 needs --carrier-exact-bwd and a fresh init (no --resume)"
+gradcheck exit=0 | [GRADCHECK] RESULT: outside tolerance on 2 check(s):
+[GRADCHECK] RESULT: outside tolerance on 2 check(s):
+[GRADCHECK]   saturated b0 k: slope 0.131 (want 0.125), corr 0.89
+[GRADCHECK]   QKN D1 small-r b1 k: slope 0.098 (want 0.125), corr 0.99
+=== done 2026-12-14T21:04:18Z

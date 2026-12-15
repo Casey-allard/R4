@@ -70,9 +70,21 @@ fn median(v: &mut Vec<usize>) -> usize {
 }
 
 fn main() {
-    let a: Vec<String> = std::env::args().collect();
+    // `--mem-mode v10|d1|d2` may appear anywhere; it is not serialized in the .uor-lut, so a QKN-trained
+    // model must be probed with the mode it was trained with.
+    let mut a: Vec<String> = std::env::args().collect();
+    let mut mem_mode = 0u8;
+    if let Some(p) = a.iter().position(|s| s == "--mem-mode") {
+        mem_mode = match a.get(p + 1).map(|s| s.as_str()) {
+            Some("v10") | Some("0") => 0,
+            Some("d1") | Some("1") => 1,
+            Some("d2") | Some("2") => 2,
+            other => panic!("--mem-mode takes v10, d1 or d2 (got {other:?})"),
+        };
+        a.drain(p..p + 2);
+    }
     if a.len() < 3 {
-        eprintln!("usage: recallprobe MODEL.uor-lut TOKENS.u16 [TRIALS=64] [THREADS=16] [LENGTHS=64,512,4096]");
+        eprintln!("usage: recallprobe MODEL.uor-lut TOKENS.u16 [TRIALS=64] [THREADS=16] [LENGTHS=64,512,4096] [--mem-mode v10|d1|d2]");
         std::process::exit(2);
     }
     let raw = fs::read(&a[1]).expect("read model");
@@ -105,7 +117,9 @@ fn main() {
         .chunks_exact(2)
         .map(|c| u16::from_le_bytes([c[0], c[1]]) as u32)
         .collect();
-    let m = UorlV10Model::from_bytes(&raw).expect("v10 model");
+    let mut m = UorlV10Model::from_bytes(&raw).expect("v10 model");
+    m.base.mem_mode = mem_mode;
+    println!("[RECALLPROBE] mem_mode={mem_mode} (0 = v10 memory, 1 = D1, 2 = D2)");
     let mut m0 = m.clone();
     let mut sh_sum = 0i64;
     for blk in m0.base.blocks.iter_mut() {

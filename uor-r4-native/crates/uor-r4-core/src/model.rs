@@ -193,6 +193,21 @@ impl UorlV2Header {
 /// (`sum((x - mean)^2) = sum(x^2) - 2*mean*sum(x) + n*mean^2`) and a single integer reciprocal
 /// (bit-identical across Rust CPU, CUDA SM_89 GPU, and TypeScript UORL v4).
 #[inline(always)]
+/// Content QK-Norm for `mem_mode` 1|2: per-head L2 normalization of the 8 raw projections to norm 256 (the Q8
+/// unit sphere). Integer rule shared bit for bit with the CUDA forward: r = isqrt(sum x^2), x_hat = (x * 256) / r
+/// (truncating toward zero), and a zero vector stays zero. |x_hat| <= 256 because r >= |x| for every element.
+pub fn qk_norm_head_q8(raw: &[i32]) -> [i64; ASSOC_MODES_V6] {
+    let mut out = [0i64; ASSOC_MODES_V6];
+    let r2: u64 = raw.iter().map(|&x| ((x as i64) * (x as i64)) as u64).sum();
+    let r = isqrt_u64(r2) as i64;
+    if r > 0 {
+        for (o, &x) in out.iter_mut().zip(raw.iter()) {
+            *o = ((x as i64) * 256) / r;
+        }
+    }
+    out
+}
+
 pub fn rms_norm_q8(x: &[i32], out: &mut [i32]) {
     let n = x.len();
     let denom = n.max(1) as i64;
@@ -525,6 +540,10 @@ pub struct UorlV2Model {
     pub vocab_rows: TernaryBitPlaneMatrix,
     /// Learned per-token biases [vocab_size] in Q8 logit units
     pub vocab_bias_q8: Vec<i16>,
+    /// Training/probe-only memory mode, NOT serialized (the .uor-lut format is unchanged): 0 = the v10
+    /// gated-erase memory (default, bit-identical); 1 = D1 content QK-Norm + pure decay; 2 = D2 content
+    /// QK-Norm + rank-1 integer delta rule. Set by the trainer (`--mem-mode`) and by the probes.
+    pub mem_mode: u8,
 }
 
 fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
@@ -625,6 +644,7 @@ impl UorlV2Model {
             ro_proj,
             vocab_rows,
             vocab_bias_q8,
+            mem_mode: 0,
         }
     }
 
@@ -781,6 +801,7 @@ impl UorlV2Model {
             ro_proj,
             vocab_rows,
             vocab_bias_q8,
+            mem_mode: 0,
         })
     }
 
@@ -1110,13 +1131,47 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 k_sh[m] = (k_raw * phase_sign).clamp(-256, 256);
                 q_sh[m] = (q_raw * phase_sign).clamp(-256, 256);
             }
+            // --mem-mode 1|2 (training/probe only): pure content keys/queries, per-head QK-Norm, no S^2 terms.
+            let qkn = model.mem_mode != 0 && is_v8 && blk.w_attn_v.rows == d && shm == ASSOC_MODES_V6;
+            if qkn {
+                k_sh = qk_norm_head_q8(&state.k_proj[h * shm..(h + 1) * shm]);
+                q_sh = qk_norm_head_q8(&state.q_proj[h * shm..(h + 1) * shm]);
+            }
 
             let c_start = h * d_head;
             let x_slice = &state.normed[c_start..c_start + d_head];
             let acc_h = &mut state.mix_acc[c_start..c_start + d_head];
             acc_h.fill(0);
 
-            if is_v7 {
+            if qkn {
+                // D1 (mem_mode 1): hmem = decay*hmem + 0.5*k_hat*v0. D2 (mem_mode 2): rank-1 integer delta rule,
+                // err = v0 - k_hat.(decay*hmem), hmem = decay*hmem + 0.5*k_hat*err. Read: accumulate q_hat*next over
+                // the 8 modes, then one >> 10 (unit gain), stored in mix_acc for the shared w_sh_out step below.
+                let v_slice = &state.v_proj[c_start..c_start + d_head];
+                for c in 0..d_head {
+                    let v0 = (v_slice[c] as i64).clamp(-2048, 2048);
+                    let mut dm = [0i64; ASSOC_MODES_V6];
+                    for m in 0..shm {
+                        dm[m] = (hmem[(h * shm + m) * d_head + c] as i64 * decay) >> 8;
+                    }
+                    let err = if model.mem_mode == 2 {
+                        let mut vold = 0i64;
+                        for m in 0..shm {
+                            vold += k_sh[m] * dm[m];
+                        }
+                        (v0 - (vold >> 10)).clamp(-2048, 2048)
+                    } else {
+                        v0
+                    };
+                    let mut acc = 0i64;
+                    for m in 0..shm {
+                        let next = (dm[m] + ((128 * k_sh[m] * err) >> 14)).clamp(-16384, 16384);
+                        hmem[(h * shm + m) * d_head + c] = next as i32;
+                        acc += q_sh[m] * next;
+                    }
+                    acc_h[c] = (acc >> 10) as i32;
+                }
+            } else if is_v7 {
                 // UORL v7/v8 Bounded Shift-Only Gated Delta-Rule (mode-major i32 NEON/AVX2 vectorized):
                 // Zero signed divisions! |wr| <= (256 * 2048) >> 6 = 8192 -> mathematically impossible to saturate ±16384!
                 // In UORL v8, writes learned value projection `v_proj` clamped to [-2048, 2048] instead of raw x_norm.
