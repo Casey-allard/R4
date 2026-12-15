@@ -1,0 +1,13 @@
+=== 2026-12-15T14:57:58Z branch 807ecb5 diff 0
+build-start exit=0 binary 91011b4d7a276c8b
+--- G1 legacy smokes vs PR 17
+smoke-plain exit=0 sha=8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e
+  G1 plain want 8a470c28c5e1a58b got 8a470c28c5e1a58b
+smoke-nts exit=0 sha=2606804a8d53beb5 | BIT-EXACT checksum=0x1c52987958600436
+  G1 nts want 2606804a8d53beb5 got 2606804a8d53beb5
+smoke-exact exit=0 sha=f4a721de55c5fd92 | BIT-EXACT checksum=0x8bdd9876a2373a51
+  G1 exact want f4a721de55c5fd92 got f4a721de55c5fd92
+smoke-d1 exit=0 sha=b172c2e6a9f5b554 | BIT-EXACT checksum=0xa0d28e4df291f277
+  G1 d1 want 41ef18ef987e16c8 got b172c2e6a9f5b554
+STOPPED: G1 d1 differs
+GATES_STOPPED

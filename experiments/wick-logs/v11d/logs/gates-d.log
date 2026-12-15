@@ -11,3 +11,75 @@ smoke-d1 exit=0 sha=b172c2e6a9f5b554 | BIT-EXACT checksum=0xa0d28e4df291f277
   G1 d1 want 41ef18ef987e16c8 got b172c2e6a9f5b554
 STOPPED: G1 d1 differs
 GATES_STOPPED
+=== 2026-12-15T15:15:24Z branch 454762a diff 0
+build-start exit=0 binary 91011b4d7a276c8b
+--- G1 legacy smokes vs PR 17
+  G1 PTX: 46 of 46 PR 17 kernels identical
+smoke-plain exit=0 sha=8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e
+  G1 plain want 8a470c28c5e1a58b got 8a470c28c5e1a58b
+smoke-nts exit=0 sha=2606804a8d53beb5 | BIT-EXACT checksum=0x1c52987958600436
+  G1 nts want 2606804a8d53beb5 got 2606804a8d53beb5
+smoke-exact exit=0 sha=f4a721de55c5fd92 | BIT-EXACT checksum=0x8bdd9876a2373a51
+  G1 exact want f4a721de55c5fd92 got f4a721de55c5fd92
+smoke-d1 exit=0 sha=41ef18ef987e16c8 | BIT-EXACT checksum=0x3bba032b8b4ac78f
+  G1 d1 want 41ef18ef987e16c8 got 41ef18ef987e16c8
+smoke-d2 exit=0 sha=4e006dd14270e343 | BIT-EXACT checksum=0xd10b3a87c74e8a25
+  G1 d2 want 4e006dd14270e343 got 4e006dd14270e343
+smoke-s1 exit=0 sha=404712997d015117 | BIT-EXACT checksum=0x890d0e3d49b37bfa
+  G1 s1 want 0x890d0e3d49b37bfa got 0x890d0e3d49b37bfa
+smoke-s2 exit=0 sha=dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd
+  G1 s2 want dfe23955fc145b89 got dfe23955fc145b89
+smoke-v11a exit=0 sha=962beeadb3273d1f | BIT-EXACT checksum=0xd03e12fa158b5458
+  G1 v11a want 962beeadb3273d1f got 962beeadb3273d1f
+smoke-v11b exit=0 sha=69f975eaf053c086 | BIT-EXACT checksum=0xb32831f189483c17
+  G1 v11b want 69f975eaf053c086 got 69f975eaf053c086
+smoke-v11c exit=0 sha=7b79e2c57a5f98d4 | BIT-EXACT checksum=0x9ae4fa9fce0b2034
+  G1 v11c want 7b79e2c57a5f98d4 got 7b79e2c57a5f98d4
+--- G2 core unit tests + V11-D smoke parity
+test model::tests::v11c_beta_gate_is_odd_monotone_and_centered_on_the_v11b_strength ... ok
+test model::tests::v11d_decay_q18_q10_is_odd_and_needs_i64 ... ok
+test model::tests::v11d_uses_the_q10_decays_and_keeps_the_v11c_gate ... ok
+test model::tests::v11b_shape_round_trips_and_runs_tied_d_k_16 ... ok
+test model::tests::v11c_round_trips_and_a_zero_gate_reproduces_v11b ... ok
+test result: ok. 63 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.73s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+smoke-v11d-1 exit=0 sha=cdec8cb106ae8cb1 | BIT-EXACT checksum=0x2aa9daf87718e315
+smoke-v11d-2 exit=0 sha=cdec8cb106ae8cb1 | BIT-EXACT checksum=0x2aa9daf87718e315
+--- G3 planted defect A: CPU mode 8 = HEAD_DECAY_Q8_V6 + decay_q18
+planted: 2 changed lines
+-                        dm[m] = if q10_decay { decay_q18_q10(x, decay_q10) } else if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
++                        dm[m] = if q10_decay { decay_q18(x, decay) } else if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
+build-defA exit=0 binary e7e099649e0b5807
+smoke-defA exit=1 sha=db8b5bb8dad5abd1 | FULL-MODEL PARITY FAILURE at step t=3, dim=129: CPU carrier=206 vs GPU carrier=205 
+build-after-G3 exit=0 binary 91011b4d7a276c8b
+--- G4 gradcheck
+gradcheck exit=0 | [GRADCHECK] RESULT: outside tolerance on 20 check(s):
+[GRADCHECK] QKN D1 cos/flip summary: 26/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9537
+[GRADCHECK] QKN D1 strict cos summary: 19/33 checks with cos < 0.995, lowest cos 0.9537
+[GRADCHECK] QKN D2 cos/flip summary: 17/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9734
+[GRADCHECK] QKN D2 strict cos summary: 17/33 checks with cos < 0.995, lowest cos 0.9734
+[GRADCHECK] QKN S1 cos/flip summary: 19/33 checks with cos < 0.995 or a sign flip, lowest cos 0.9429
+[GRADCHECK] QKN S1 strict cos summary: 18/33 checks with cos < 0.995, lowest cos 0.9429
+[GRADCHECK] QKN S2 cos/flip summary: 17/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9187
+[GRADCHECK] QKN S2 strict cos summary: 14/27 checks with cos < 0.995, lowest cos 0.9187
+[GRADCHECK] QKN V11A cos/flip summary: 16/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9482
+[GRADCHECK] QKN V11A strict cos summary: 13/27 checks with cos < 0.995, lowest cos 0.9482
+[GRADCHECK] QKN V11B cos/flip summary: 15/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9574
+[GRADCHECK] QKN V11B strict cos summary: 11/27 checks with cos < 0.995, lowest cos 0.9574
+[GRADCHECK] QKN V11C cos/flip summary: 18/27 checks with cos < 0.995 or a sign flip, lowest cos 0.9294
+[GRADCHECK] QKN V11C strict cos summary: 11/27 checks with cos < 0.995, lowest cos 0.9294
+[GRADCHECK] QKN V11C z_in cos/flip summary: 6/6 checks with cos < 0.995 or a sign flip, lowest cos 0.9675
+[GRADCHECK] QKN V11D cos/flip summary: 18/27 checks with cos < 0.995 or a sign flip, lowest cos 0.8911
+[GRADCHECK] QKN V11D strict cos summary: 12/27 checks with cos < 0.995, lowest cos 0.8911
+[GRADCHECK] QKN V11D z_in cos/flip summary: 5/6 checks with cos < 0.995 or a sign flip, lowest cos 0.9635
+  b0 z_in                0.127 (+0.99)  cos 0.9857 flips 0
+  b1 z_in                0.127 (+0.99)  cos 0.9945 flips 0
+  b0 z_in                0.143 (+0.97)  cos 0.9685 flips 1
+  b1 z_in                0.153 (+0.97)  cos 0.9635 flips 2  <- OUTSIDE
+  b0 z_in                0.135 (+0.99)  cos 0.9900 flips 4
+  b1 z_in                0.137 (+1.00)  cos 0.9977 flips 0
+  legacy modes: same outside-tolerance list as PR 17 (gradcheck-c.log), 18 lines
+[GRADCHECK]   QKN V11D saturated b0 w_conv: slope 0.797 (want 1.000), corr 0.89
+[GRADCHECK]   QKN V11D saturated b1 z_in: slope 0.153 (want 0.125), corr 0.97
+STOPPED: G4 V11D checks outside slope/corr tolerance
+GATES_STOPPED
