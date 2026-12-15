@@ -81,7 +81,8 @@ pub struct Gate1Config {
     /// and w_sh_out committed with its own bound +-16384 instead of w_conv's +-2048. 0 = off.
     pub w_sh_out_init_q10: i32,
     /// Studio 14 Dec QKN memory A/B (training/probe only, not serialized): 0 = v10 memory (default, bit-identical);
-    /// 1 = D1 content QK-Norm + pure decay; 2 = D2 content QK-Norm + rank-1 integer delta rule. Needs
+    /// 1 = D1 content QK-Norm + pure decay; 2 = D2 content QK-Norm + rank-1 integer delta rule; 3 = S1; 4 = S2;
+    /// 5 = V11-A (S2 with Q18 hmem, round-half-away decay, i32 saved hmem). Needs
     /// --carrier-exact-bwd, no --resume.
     pub mem_mode: u8,
 }
@@ -265,6 +266,8 @@ struct GpuBlock<'a> {
     saved_kq_r: DeviceBuf<'a, f32>,
     saved_sh_basis: DeviceBuf<'a, i16>,
     saved_hmem: DeviceBuf<'a, i16>,
+    /// V11-A (--mem-mode 5): Q18 hmem saved per token as i32 (saved_hmem is then a 1-element placeholder).
+    saved_hmem_q18: DeviceBuf<'a, i32>,
     saved_act_pos: DeviceBuf<'a, u64>,
     saved_act_neg: DeviceBuf<'a, u64>,
     saved_act_i8: DeviceBuf<'a, i8>,
@@ -1564,8 +1567,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     };
 
     let qk_dim = nh * ASSOC_MODES_V6;
-    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 4) {
-        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied needs --carrier-exact-bwd and a fresh init (no --resume)".into());
+    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 5) {
+        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a needs --carrier-exact-bwd and a fresh init (no --resume)".into());
     }
     if gcfg.w_sh_out_init_q10 != 0 && gcfg.resume_path.is_some() {
         return Err("--w-sh-out-init-q10 sets a fresh init and cannot be combined with --resume".into());
@@ -1744,7 +1747,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             saved_kq_sh: drv.alloc_zeros::<i16>(n_tok * nh * 2 * ASSOC_MODES_V6)?,
             saved_kq_r: drv.alloc_zeros::<f32>(if gcfg.mem_mode != 0 { n_tok * nh * 2 } else { 1 })?,
             saved_sh_basis: drv.alloc_zeros::<i16>(n_tok * SPHERICAL_HARMONICS_L4)?,
-            saved_hmem: drv.alloc_zeros::<i16>(n_tok * d * ASSOC_MODES_V6)?,
+            saved_hmem: drv.alloc_zeros::<i16>(if gcfg.mem_mode == 5 { 1 } else { n_tok * d * ASSOC_MODES_V6 })?,
+            saved_hmem_q18: drv.alloc_zeros::<i32>(if gcfg.mem_mode == 5 { n_tok * d * ASSOC_MODES_V6 } else { 1 })?,
             saved_act_pos: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?,
             saved_act_neg: drv.alloc_zeros::<u64>(n_tok * ACT_PLANES * wpr_d)?,
             saved_act_i8: drv.alloc_zeros::<i8>(n_tok * d)?,
@@ -2182,7 +2186,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 gb.w_sh_out.as_param(),
                 gb.saved_kq_sh.as_param(),
                 gb.saved_sh_basis.as_param(),
-                gb.saved_hmem.as_param(),
+                if kernels.mem_mode == 5 { gb.saved_hmem_q18.as_param() } else { gb.saved_hmem.as_param() },
                 arg_ptr(&mut b_i32),
                 arg_ptr(&mut t_i32),
                 arg_ptr(&mut d_i32),
@@ -2194,12 +2198,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             if diag_now {
                 // P1 diag (read-only): forward clamp saturation of this block's temporal mixer.
                 let mut slot_i = fbi as i32;
-                let mut read_mode_i: i32 = (kernels.mem_mode != 0) as i32;
+                let mut read_mode_i: i32 = match kernels.mem_mode {
+                    0 => 0,
+                    5 => 2,
+                    _ => 1,
+                };
                 let mut cs_params = [
                     gb.saved_normed.as_param(),
                     gb.saved_v_proj.as_param(),
                     gb.saved_kq_sh.as_param(),
-                    gb.saved_hmem.as_param(),
+                    if kernels.mem_mode == 5 { gb.saved_hmem_q18.as_param() } else { gb.saved_hmem.as_param() },
                     gb.w_conv.as_param(),
                     gb.w_sh_out.as_param(),
                     d_clamp_stats.as_param(),
@@ -2218,7 +2226,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     d_carriers.as_param(),
                     gb.saved_normed.as_param(),
                     gb.saved_kq_sh.as_param(),
-                    gb.saved_hmem.as_param(),
+                    if kernels.mem_mode == 5 { gb.saved_hmem_q18.as_param() } else { gb.saved_hmem.as_param() },
                     gb.w_conv.as_param(),
                     gb.w_sh_out.as_param(),
                     d_p2_mix.as_param(),
@@ -2659,7 +2667,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 gb.saved_v_proj.as_param(),
                 gb.saved_kq_sh.as_param(),
                 gb.saved_sh_basis.as_param(),
-                gb.saved_hmem.as_param(),
+                if kernels.mem_mode == 5 { gb.saved_hmem_q18.as_param() } else { gb.saved_hmem.as_param() },
                 gb.w_conv.as_param(),
                 gb.w_sh_out.as_param(),
                 d_dcarrier.as_param(),
@@ -2684,7 +2692,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     gb.saved_v_proj.as_param(),
                     gb.saved_kq_sh.as_param(),
                     gb.saved_sh_basis.as_param(),
-                    gb.saved_hmem.as_param(),
+                    if kernels.mem_mode == 5 { gb.saved_hmem_q18.as_param() } else { gb.saved_hmem.as_param() },
                     gb.w_conv.as_param(),
                     gb.w_sh_out.as_param(),
                     d_dcarrier.as_param(),
@@ -3693,11 +3701,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let wk_h = drv.dtoh_copy(&last_b.wk_scale)?;
                 let wv_h = drv.dtoh_copy(&last_b.wv_scale)?;
                 let wg_h = drv.dtoh_copy(&last_b.wgate_scale)?;
-                let hmem_sample = drv.dtoh_copy_prefix(&last_b.saved_hmem, gcfg.seq_len * d * ASSOC_MODES_V6)?;
+                // Reported in Q10 units in every mode (mode 5: |Q18| >> 8), saturated at the mode's clamp.
+                let hmem_sample: Vec<i32> = if gcfg.mem_mode == 5 {
+                    drv.dtoh_copy_prefix(&last_b.saved_hmem_q18, gcfg.seq_len * d * ASSOC_MODES_V6)?
+                        .iter()
+                        .map(|&x| x.abs() >> 8)
+                        .collect()
+                } else {
+                    drv.dtoh_copy_prefix(&last_b.saved_hmem, gcfg.seq_len * d * ASSOC_MODES_V6)?
+                        .iter()
+                        .map(|&x| x as i32)
+                        .collect()
+                };
                 let mut max_hmem = 0i32;
                 let mut hmem_sat_cnt = 0usize;
                 for &x in &hmem_sample {
-                    let ax = (x as i32).abs();
+                    let ax = x.abs();
                     if ax > max_hmem {
                         max_hmem = ax;
                     }

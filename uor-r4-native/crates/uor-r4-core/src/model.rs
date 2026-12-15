@@ -208,6 +208,17 @@ pub fn qk_norm_head_q8(raw: &[i32]) -> [i64; ASSOC_MODES_V6] {
     out
 }
 
+/// V11-A (`mem_mode` 5) hmem bound at Q18: +-(16384 << 8).
+pub const HMEM_Q18_MAX: i64 = 4_194_304;
+
+/// V11-A (`mem_mode` 5) decay of one Q18 hmem element by `decay_q8`/256, rounding half away from zero:
+/// `decay_q18(-x, d) == -decay_q18(x, d)` and `decay_q18(0, d) == 0`. Bit-identical to the CUDA
+/// `decay_q18_dev` (Rust and C++ signed division both truncate toward zero).
+#[inline]
+pub fn decay_q18(x: i64, decay_q8: i64) -> i64 {
+    (x * decay_q8 + if x >= 0 { 128 } else { -128 }) / 256
+}
+
 pub fn rms_norm_q8(x: &[i32], out: &mut [i32]) {
     let n = x.len();
     let denom = n.max(1) as i64;
@@ -542,7 +553,8 @@ pub struct UorlV2Model {
     pub vocab_bias_q8: Vec<i16>,
     /// Training/probe-only memory mode, NOT serialized (the .uor-lut format is unchanged): 0 = the v10
     /// gated-erase memory (default, bit-identical); 1 = D1 content QK-Norm + pure decay; 2 = D2 content
-    /// QK-Norm + rank-1 integer delta rule. Set by the trainer (`--mem-mode`) and by the probes.
+    /// QK-Norm + rank-1 integer delta rule; 3 = S1 (D2, write key k_hat[t-1]); 4 = S2 (S1, tied Q = K);
+    /// 5 = V11-A (S2 with Q18 hmem and round-half-away decay). Set by the trainer (`--mem-mode`) and by the probes.
     pub mem_mode: u8,
 }
 
@@ -1144,7 +1156,7 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 // Q = K (q_read[t] = k_hat[t]). Both use the D2 delta rule. k_sh becomes the write key.
                 if model.mem_mode >= 3 {
                     let prev = &mut state.prev_k_hat[b][h * shm..(h + 1) * shm];
-                    if model.mem_mode == 4 {
+                    if model.mem_mode >= 4 {
                         q_sh = k_sh;
                     }
                     let cur = k_sh;
@@ -1162,29 +1174,38 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 // D1 (mem_mode 1): hmem = decay*hmem + 0.5*k_hat*v0. D2 (mem_mode 2): rank-1 integer delta rule,
                 // err = v0 - k_hat.(decay*hmem), hmem = decay*hmem + 0.5*k_hat*err. Read: accumulate q_hat*next over
                 // the 8 modes, then one >> 10 (unit gain), stored in mix_acc for the shared w_sh_out step below.
+                // V11-A (mem_mode 5): hmem Q18, round-half-away decay, read-back and read >> 18, write >> 6,
+                // clamp +-HMEM_Q18_MAX. Modes 1-4: Q10, floor decay, >> 10, write >> 14, clamp +-16384.
+                let q18 = model.mem_mode == 5;
+                let hm_shift = if q18 { 18 } else { 10 };
                 let v_slice = &state.v_proj[c_start..c_start + d_head];
                 for c in 0..d_head {
                     let v0 = (v_slice[c] as i64).clamp(-2048, 2048);
                     let mut dm = [0i64; ASSOC_MODES_V6];
                     for m in 0..shm {
-                        dm[m] = (hmem[(h * shm + m) * d_head + c] as i64 * decay) >> 8;
+                        let x = hmem[(h * shm + m) * d_head + c] as i64;
+                        dm[m] = if q18 { decay_q18(x, decay) } else { (x * decay) >> 8 };
                     }
                     let err = if model.mem_mode >= 2 {
                         let mut vold = 0i64;
                         for m in 0..shm {
                             vold += k_sh[m] * dm[m];
                         }
-                        (v0 - (vold >> 10)).clamp(-2048, 2048)
+                        (v0 - (vold >> hm_shift)).clamp(-2048, 2048)
                     } else {
                         v0
                     };
                     let mut acc = 0i64;
                     for m in 0..shm {
-                        let next = (dm[m] + ((128 * k_sh[m] * err) >> 14)).clamp(-16384, 16384);
+                        let next = if q18 {
+                            (dm[m] + ((128 * k_sh[m] * err) >> 6)).clamp(-HMEM_Q18_MAX, HMEM_Q18_MAX)
+                        } else {
+                            (dm[m] + ((128 * k_sh[m] * err) >> 14)).clamp(-16384, 16384)
+                        };
                         hmem[(h * shm + m) * d_head + c] = next as i32;
                         acc += q_sh[m] * next;
                     }
-                    acc_h[c] = (acc >> 10) as i32;
+                    acc_h[c] = (acc >> hm_shift) as i32;
                 }
             } else if is_v7 {
                 // UORL v7/v8 Bounded Shift-Only Gated Delta-Rule (mode-major i32 NEON/AVX2 vectorized):

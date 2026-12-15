@@ -96,6 +96,8 @@ struct Saved<'a> {
     kq_sh: DeviceBuf<'a, i16>,
     sh_basis: DeviceBuf<'a, i16>,
     hmem: DeviceBuf<'a, i16>,
+    /// V11-A (mem_mode 5): Q18 hmem as i32.
+    hmem_q18: DeviceBuf<'a, i32>,
     kq_r: DeviceBuf<'a, f32>,
     rms_pre: DeviceBuf<'a, f32>,
     rms_mid: DeviceBuf<'a, f32>,
@@ -186,7 +188,7 @@ impl<'a> Harness<'a> {
                     s.normed.as_param(), self.carriers.as_param(), s.q_in.as_param(), s.k_in.as_param(),
                     s.v_in.as_param(), s.w_conv.as_param(), self.w_rotor.as_param(), self.w_sh_kq.as_param(),
                     self.w_sh_kq.as_param(), s.w_sh_out.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
-                    s.hmem.as_param(), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
+                    (if self.mem_mode == 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
                 ];
                 if self.mem_mode == 0 {
                     self.drv.launch(self.k.hopf_fwd, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut p)?;
@@ -199,9 +201,9 @@ impl<'a> Harness<'a> {
                 }
                 if with_stats {
                     let mut slot = bi as i32;
-                    let mut read_mode = (self.mem_mode != 0) as i32;
+                    let mut read_mode: i32 = match self.mem_mode { 0 => 0, 5 => 2, _ => 1 };
                     let mut p = [
-                        s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.hmem.as_param(),
+                        s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), (if self.mem_mode == 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }),
                         s.w_conv.as_param(), s.w_sh_out.as_param(), self.stats.as_param(), arg(&mut slot),
                         arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i), arg(&mut read_mode),
                     ];
@@ -282,7 +284,7 @@ impl<'a> Harness<'a> {
                     let mut slot = bi as i32;
                     let mut p = [
                         s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
-                        s.hmem.as_param(), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
+                        (if self.mem_mode == 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
                         dq.as_param(), dk.as_param(), dv.as_param(), gwc.as_param(), gwo.as_param(),
                         gshq.as_param(), gshk.as_param(), fuse.as_param(), arg(&mut slot),
                         arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
@@ -299,7 +301,7 @@ impl<'a> Harness<'a> {
                 } else {
                     let mut p = [
                         s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
-                        s.hmem.as_param(), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
+                        (if self.mem_mode == 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), s.w_conv.as_param(), s.w_sh_out.as_param(), dcar.as_param(),
                         dq.as_param(), dk.as_param(), dv.as_param(), gwc.as_param(), gwo.as_param(),
                         gshq.as_param(), gshk.as_param(), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i),
                         arg(&mut nh_i),
@@ -338,7 +340,11 @@ impl<'a> Harness<'a> {
         let s = &self.saved[bi];
         let xn = self.drv.dtoh_copy(&s.normed)?;
         let kq = self.drv.dtoh_copy(&s.kq_sh)?;
-        let hm = self.drv.dtoh_copy(&s.hmem)?;
+        let hm: Vec<i64> = if self.mem_mode == 5 {
+            self.drv.dtoh_copy(&s.hmem_q18)?.iter().map(|&x| x as i64).collect()
+        } else {
+            self.drv.dtoh_copy(&s.hmem)?.iter().map(|&x| x as i64).collect()
+        };
         let dh = d / nh;
         let mut c = [0u64; N_STATS];
         for bb in 0..b {
@@ -354,11 +360,11 @@ impl<'a> Harness<'a> {
                     let mut acc = 0i64;
                     for m in 0..SH_MODES {
                         let q = kq[(tok * nh + head) * 2 * SH_MODES + SH_MODES + m] as i64;
-                        let p = q * hm[(tok * d + dim) * SH_MODES + m] as i64;
+                        let p = q * hm[(tok * d + dim) * SH_MODES + m];
                         acc += if self.mem_mode != 0 { p } else { p >> 12 };
                     }
                     if self.mem_mode != 0 {
-                        acc >>= 10;
+                        acc >>= if self.mem_mode == 5 { 18 } else { 10 };
                     }
                     let mix = (acc * bp.w_sh_out[dim] as i64) >> 10;
                     if !(-512..=512).contains(&mix) {
@@ -496,6 +502,7 @@ pub fn run_grad_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>>
             kq_sh: drv.alloc_zeros::<i16>(n_tok * nh * 2 * SH_MODES)?,
             sh_basis: drv.alloc_zeros::<i16>(n_tok * SH_L4)?,
             hmem: drv.alloc_zeros::<i16>(n_tok * d * SH_MODES)?,
+            hmem_q18: drv.alloc_zeros::<i32>(n_tok * d * SH_MODES)?,
             kq_r: drv.alloc_zeros::<f32>(n_tok * nh * 2)?,
             rms_pre: drv.alloc_zeros::<f32>(n_tok)?,
             rms_mid: drv.alloc_zeros::<f32>(n_tok)?,
@@ -653,8 +660,11 @@ fn qkn_section(
 ) -> Result<(), Box<dyn std::error::Error>> {
     // 3 = S1 (D2 + write key k_hat[t-1]), 4 = S2 (S1 + tied Q = K): the FD slope on k covers the t -> t-1
     // gradient shift and, for S2, the sum d_q_read(t) + d_k_write(t+1) on k_hat[t].
-    for mode in [1i32, 2, 3, 4] {
-        let mname = ["", "D1", "D2", "S1", "S2"][mode as usize];
+    // 5 = V11-A (S2 with Q18 hmem and round-half-away decay), also held to Studio's 15 Dec gate: cosine
+    // similarity >= 0.995 between the analytic and finite-difference directional derivatives, and no direction
+    // where their signs differ. The same two numbers are printed for modes 1-4 as a reference, not enforced.
+    for mode in [1i32, 2, 3, 4, 5] {
+        let mname = ["", "D1", "D2", "S1", "S2", "V11A"][mode as usize];
         for (scen, saturated, small_r, seed, kq_delta) in [
             ("unsaturated", false, false, 0x0B5Eu64, 8i64),
             ("saturated", true, false, 0x5A7u64, 16i64),
@@ -733,7 +743,7 @@ fn qkn_section(
                 checks.push((format!("b{bi} w_sh_out"), Target::WShOut(bi), 128, d));
                 checks.push((format!("b{bi} v"), Target::V(bi), 256, n_tok * d));
                 checks.push((format!("b{bi} k"), Target::K(bi), kq_delta, n_tok * qk));
-                if mode != 4 {
+                if mode < 4 {
                     checks.push((format!("b{bi} q"), Target::Q(bi), kq_delta, n_tok * qk));
                 }
             }
@@ -768,9 +778,24 @@ fn qkn_section(
                 if !ok {
                     failures.push(format!("QKN {mname} {scen} {label}: slope {slope:.3} (want {want:.3}), corr {corr:.2}"));
                 }
-                println!("  {:<16}{:>20}{}", label, format!("{slope:.3} ({corr:+.2})"), if ok { "" } else { "  <- OUTSIDE" });
+                // Cosine of the analytic and FD vectors, and directions with opposite signs. k/q analytic
+                // gradients carry the 1/sqrt(d_head) factor, which a cosine ignores.
+                let aa: f64 = an.iter().map(|x| x * x).sum();
+                let cos = an.iter().zip(fd.iter()).map(|(x, y)| x * y).sum::<f64>() / (aa.sqrt() * ff.sqrt()).max(1e-300);
+                let flips = an.iter().zip(fd.iter()).filter(|(x, y)| *x * *y < 0.0).count();
+                let v11_ok = cos >= 0.995 && flips == 0;
+                if mode == 5 && !v11_ok {
+                    failures.push(format!("QKN {mname} {scen} {label}: V11-A gate cos {cos:.4} (want >= 0.995), sign flips {flips} (want 0)"));
+                }
+                println!(
+                    "  {:<16}{:>20}  cos {cos:.4} flips {flips}{}{}",
+                    label,
+                    format!("{slope:.3} ({corr:+.2})"),
+                    if ok { "" } else { "  <- OUTSIDE" },
+                    if mode == 5 && !v11_ok { "  <- V11-A GATE" } else { "" }
+                );
             }
-            if mode == 4 {
+            if mode >= 4 {
                 // Tied Q = K: q_in is unused, so its analytic gradient and its finite difference are both exactly 0.
                 let qmax = analytic.d_q.iter().flatten().fold(0.0f32, |a, x| a.max(x.abs()));
                 let mut drng = Rng(0x5E2);
@@ -778,7 +803,7 @@ fn qkn_section(
                 let (xp, bpq) = perturb(&blocks, &x0, Target::Q(0), &u, kq_delta.max(8));
                 let fdq = h.loss(&xp, &bpq, &g)? - h.loss(&x0, &blocks, &g)?;
                 if qmax != 0.0 || fdq != 0.0 {
-                    failures.push(format!("QKN S2 {scen}: tied Q = K but max|d_q| = {qmax}, q-perturbed loss change = {fdq}"));
+                    failures.push(format!("QKN {mname} {scen}: tied Q = K but max|d_q| = {qmax}, q-perturbed loss change = {fdq}"));
                 }
                 println!("  q (tied, unused)  max|d_q| = {qmax} | loss change under a q_in perturbation = {fdq} (both must be 0)");
             }
