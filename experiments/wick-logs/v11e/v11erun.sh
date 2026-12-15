@@ -13,7 +13,7 @@
 # Run 3 recall   v11e, the same as Run 2   bars: M-alt L=16 >= +95, 64 >= +85, 128 >= +75, 256 >= +60, 512 >= +50;
 #                L=512 h7 median erase >= 0.20; fuses <= 10
 # Parity, probe self-check or exit failures stop, as does a fuse count over 10 in Runs 1 and 3. Score misses are reported.
-# Runs 2 and 3 must differ only in --mem-mode, so a calibrated Q10 other than 2048 stops before Run 2.
+# Runs 2 and 3 must differ only in --mem-mode, so a calibrated Q10 other than 2048 fails G5 (Studio resume ruling, 15 Dec).
 set -uo pipefail
 export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH
 R=/mnt/nvme2tb/claude/uor-native/runs; D=/mnt/nvme2tb/claude/uor-native/data; O=$R/v11-runs; S=$O/runs-e.log; W=$R/v11e
@@ -101,12 +101,13 @@ read L2 B2 <<< "$(score 2048)"; read L1 B1 <<< "$(score 1024)"
 echo "choice: Q10 2048 mean|ln ratio to combo@100|=$L2 band distance=$B2 | Q10 1024 $L1 $B1" >> $S
 R1=$(awk -v a=$L2 -v b=$L1 'BEGIN{print (a<=b)?2048:1024}'); R2=$(awk -v a=$B2 -v b=$B1 'BEGIN{print (a<=b)?2048:1024}')
 [ "$R1" = "$R2" ] || stop "calibration rules disagree (ratio rule $R1, band rule $R2)"
-QC=$R1; echo "chosen Q10 $QC (both rules)" >> $S; echo "G5_PASS $(date -u +%FT%TZ)" >> $S
+QC=$R1; echo "chosen Q10 $QC (both rules)" >> $S
+[ "$QC" = 2048 ] || stop "calibrated Q10 is $QC, not 2048 (G5 condition in the resume ruling: Runs 2 and 3 stay single-variable)"
+echo "G5_PASS $(date -u +%FT%TZ)" >> $S
 train prose clean_direct $QC 2000 1000 "$P24"
 probes prose 16,64,512 16,64,512 128
 fusebar prose
 echo "RUN1_DONE $(date -u +%FT%TZ)" >> $S
-[ "$QC" = 2048 ] || stop "calibrated Q10 is $QC but Run 2 is specified at 2048, so Runs 2 and 3 would differ in two variables"
 MM=v11d
 train ctl $RD 2048 4000 250 "$SH"
 probes ctl 16,64,128,256,512 16,64,512 128
