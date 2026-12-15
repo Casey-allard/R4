@@ -11,6 +11,7 @@
 //!   5. Real RTX 4090 SM_89 forward throughput (tok/s) for Tier 1 (`256k`) and Tier 2 (`1.5m`)
 
 mod cuda_driver;
+mod fwdcheck;
 mod gate1;
 mod gradcheck;
 
@@ -564,6 +565,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut w_sh_out_init_q10: i32 = 0;
     let mut mem_mode: u8 = 0;
     let mut grad_check = false;
+    let mut fwd_check = false;
     let mut v10_selftest = false;
     let mut d97_selftest = false;
     let mut conv_bound_selftest = false;
@@ -741,6 +743,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 grad_check = true;
                 i += 1;
             }
+            "--fwd-check" => {
+                fwd_check = true;
+                i += 1;
+            }
             _ => i += 1,
         }
     }
@@ -753,6 +759,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if grad_check {
         return gradcheck::run_grad_check(cfg);
+    }
+    if fwd_check {
+        return fwdcheck::run_fwd_check(cfg);
     }
     if v10_selftest {
         return gate1::run_v10_selftest();
