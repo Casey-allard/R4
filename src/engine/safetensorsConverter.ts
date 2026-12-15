@@ -390,7 +390,8 @@ async function fetchRangeBytes(
   url: string,
   start: number,
   endExclusive: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onChunkBytes?: (deltaBytes: number) => void
 ): Promise<Uint8Array> {
   const res = await fetch(url, {
     headers: { Range: `bytes=${start}-${endExclusive - 1}` },
@@ -399,11 +400,54 @@ async function fetchRangeBytes(
   if (res.status !== 206 && res.status !== 200) {
     throw new Error(`Range fetch failed (${res.status}) for ${url} [${start}-${endExclusive - 1}]`);
   }
-  const buf = new Uint8Array(await res.arrayBuffer());
-  if (res.status === 200 && buf.byteLength > endExclusive - start) {
-    return buf.subarray(start, endExclusive);
+
+  const expectedLen = endExclusive - start;
+  if (res.body && onChunkBytes && expectedLen > 2 * 1024 * 1024 && res.status === 206) {
+    const reader = res.body.getReader();
+    const out = new Uint8Array(expectedLen);
+    let offset = 0;
+    const overflow: Uint8Array[] = [];
+    let overflowLen = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value || value.byteLength === 0) continue;
+        onChunkBytes(value.byteLength);
+        if (overflow.length === 0 && offset + value.byteLength <= out.byteLength) {
+          out.set(value, offset);
+          offset += value.byteLength;
+        } else {
+          if (overflow.length === 0 && offset > 0) {
+            overflow.push(out.subarray(0, offset));
+            overflowLen = offset;
+          }
+          overflow.push(value);
+          overflowLen += value.byteLength;
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    if (overflow.length > 0) {
+      const merged = new Uint8Array(overflowLen);
+      let pos = 0;
+      for (const c of overflow) {
+        merged.set(c, pos);
+        pos += c.byteLength;
+      }
+      return merged;
+    }
+    return offset === out.byteLength ? out : out.subarray(0, offset);
   }
-  return buf;
+
+  const buf = new Uint8Array(await res.arrayBuffer());
+  const sliced =
+    res.status === 200 && buf.byteLength > expectedLen
+      ? buf.subarray(start, endExclusive)
+      : buf;
+  onChunkBytes?.(sliced.byteLength);
+  return sliced;
 }
 
 async function fetchRemoteSafetensorsHeader(
@@ -495,9 +539,14 @@ export async function fetchAndConvertHfModelToUorR4(
   }
 
   let downloadedBytes = 0;
+  const streamStartedAt = performance.now();
+  let lastStreamProgressAt = 0;
 
   // Fetch a small group of tensors using coalesced HTTP Range chunks (max 48 MB gap-coalesced per batch)
-  const fetchTensorBatch = async (names: readonly string[]): Promise<Map<string, Uint8Array>> => {
+  const fetchTensorBatch = async (
+    names: readonly string[],
+    stageLabel?: string
+  ): Promise<Map<string, Uint8Array>> => {
     const result = new Map<string, Uint8Array>();
     // Group by shardUrl and sort by absStart
     const byShard = new Map<string, { name: string; loc: RemoteTensorLoc }[]>();
@@ -530,8 +579,29 @@ export async function fetchAndConvertHfModelToUorR4(
             break;
           }
         }
-        const chunk = await fetchRangeBytes(shardUrl, rangeStart, rangeEnd, signal);
-        downloadedBytes += chunk.byteLength;
+        const label = stageLabel || group[0]?.name || 'tensors';
+        const chunk = await fetchRangeBytes(shardUrl, rangeStart, rangeEnd, signal, (delta) => {
+          downloadedBytes += delta;
+          if (!onProgress) return;
+          const now = performance.now();
+          if (now - lastStreamProgressAt < 250) return;
+          lastStreamProgressAt = now;
+          const elapsedSec = Math.max(0.1, (now - streamStartedAt) / 1000);
+          const mbps = downloadedBytes / 1048576 / elapsedSec;
+          const dlMb = (downloadedBytes / 1048576).toFixed(1);
+          const totMb = Math.max(1, totalOriginalBytes / 1048576).toFixed(0);
+          const pct =
+            totalOriginalBytes > 0
+              ? Math.min(95, Math.max(6, Math.round((downloadedBytes / totalOriginalBytes) * 89) + 6))
+              : 10;
+          onProgress({
+            phase: 'downloading',
+            message: `Streaming ${label}: ${dlMb} / ${totMb} MB (${mbps.toFixed(1)} MB/s)…`,
+            percent: pct,
+            loadedBytes: downloadedBytes,
+            totalBytes: totalOriginalBytes,
+          });
+        });
         for (const item of group) {
           const relStart = item.loc.absStart - rangeStart;
           const relEnd = item.loc.absEnd - rangeStart;
@@ -578,7 +648,7 @@ export async function fetchAndConvertHfModelToUorR4(
   const hasSeparateLmHead = !configJson.tie_word_embeddings && tensorMap.has('lm_head.weight');
   const embedNames = ['model.embed_tokens.weight', 'model.norm.weight'];
   if (hasSeparateLmHead) embedNames.push('lm_head.weight');
-  const embedMap = await fetchTensorBatch(embedNames);
+  const embedMap = await fetchTensorBatch(embedNames, 'embeddings & head');
 
   const embedTokens = track(
     packTensorBytesToTernary(
@@ -628,7 +698,7 @@ export async function fetchAndConvertHfModelToUorR4(
     if (tensorMap.has(kBiasName)) names.push(kBiasName);
     if (tensorMap.has(vBiasName)) names.push(vBiasName);
 
-    const layerData = await fetchTensorBatch(names);
+    const layerData = await fetchTensorBatch(names, `layer ${i + 1}/${numLayers}`);
 
     const getF32 = (n: string) =>
       decodeFloat32Bytes(layerData.get(n)!, tensorMap.get(n)!.meta.dtype, n);

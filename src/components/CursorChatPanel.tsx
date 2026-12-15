@@ -75,7 +75,10 @@ import {
   DiscoveredSlashWorkflow,
 } from '../engine/projectRulesAndWorkflows';
 import { cleanReasoningPreviewLine, parseMarkdownBlocks } from '../engine/markdownBlocks';
+import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
 import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
+
+export type ExtraContextKind = 'terminal' | 'diff' | 'trace' | 'artifact';
 
 export type HarnessTarget = ChatModelTarget;
 
@@ -212,6 +215,13 @@ interface CursorChatPanelProps {
   onChangeThinkingBudget?: (next: ThinkingBudgetSetting) => void;
   toolPolicy?: 'auto' | 'review';
   onChangeToolPolicy?: (next: 'auto' | 'review') => void;
+  extraContextChips?: readonly ExtraContextKind[];
+  onToggleExtraContext?: (kind: ExtraContextKind) => void;
+  hasTerminalOutput?: boolean;
+  hasLatestTrace?: boolean;
+  artifactCount?: number;
+  onQuickLoadPresetModel?: (url: string, label: string) => void;
+  onRestoreOfflineModel?: () => void;
 }
 
 const STARTER_PROMPTS = [
@@ -707,6 +717,13 @@ export function CursorChatPanel({
   onChangeThinkingBudget,
   toolPolicy = 'auto',
   onChangeToolPolicy,
+  extraContextChips = [],
+  onToggleExtraContext,
+  hasTerminalOutput = false,
+  hasLatestTrace = false,
+  artifactCount = 0,
+  onQuickLoadPresetModel,
+  onRestoreOfflineModel,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -806,6 +823,13 @@ export function CursorChatPanel({
   const scrollTrigger = `${messages.length}:${lastMsg?.content.length ?? 0}:${lastMsg?.thoughtText?.length ?? 0}:${lastMsg?.toolCalls?.length ?? 0}`;
 
   const [stickyPlanOpen, setStickyPlanOpen] = useState(false);
+  const [liveFocusExpanded, setLiveFocusExpanded] = useState(false);
+  const latestAssistantMsg = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === 'assistant') return messages[i];
+    }
+    return null;
+  }, [messages]);
   const latestTaskSteps = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
@@ -815,6 +839,34 @@ export function CursorChatPanel({
     }
     return [];
   }, [messages]);
+  const liveFocusInfo = useMemo(() => {
+    const activeStep = latestTaskSteps.find((s) => s.status === 'in_progress');
+    const pendingSteps = latestTaskSteps.filter((s) => s.status === 'pending');
+    const doneCount = latestTaskSteps.filter((s) => s.status === 'done').length;
+    const hasOpenSteps = Boolean(activeStep) || pendingSteps.length > 0;
+    const active = isGenerating || hasOpenSteps;
+    if (!active) return null;
+    const focusLabel = activeStep
+      ? activeStep.title
+      : latestAssistantMsg?.activeToolName
+        ? `Running ${latestAssistantMsg.activeToolName}…`
+        : latestAssistantMsg?.streamPhase === 'thinking'
+          ? chatMode === 'plan'
+            ? 'Exploring codebase to draft plan…'
+            : 'Reasoning on S³ manifold…'
+          : isGenerating
+            ? chatMode === 'plan'
+              ? 'Drafting Implementation Plan…'
+              : 'Generating response…'
+            : pendingSteps[0]?.title ?? 'Task checklist';
+    return {
+      focusLabel,
+      steps: latestTaskSteps,
+      doneCount,
+      totalCount: latestTaskSteps.length,
+      streamStats: latestAssistantMsg?.streamStats,
+    };
+  }, [isGenerating, latestTaskSteps, latestAssistantMsg, chatMode]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -883,7 +935,7 @@ export function CursorChatPanel({
   );
 
   interface MentionOption {
-    readonly kind: 'file' | 'active' | 'modified';
+    readonly kind: 'file' | 'active' | 'modified' | ExtraContextKind;
     readonly id: string;
     readonly label: string;
     readonly detail?: string;
@@ -913,6 +965,47 @@ export function CursorChatPanel({
         detail: `Attach all ${modifiedPaths.length} modified file${modifiedPaths.length === 1 ? '' : 's'}`,
       });
     }
+    if (onToggleExtraContext) {
+      if (!q || 'terminal'.includes(q) || 'shell'.includes(q)) {
+        specials.push({
+          kind: 'terminal',
+          id: '__terminal__',
+          label: '@terminal',
+          detail: hasTerminalOutput ? 'Latest Linux/Pyodide output' : 'Current shell state',
+          attached: extraContextChips.includes('terminal'),
+        });
+      }
+      if (!q || 'diff'.includes(q) || 'changes'.includes(q)) {
+        specials.push({
+          kind: 'diff',
+          id: '__diff__',
+          label: '@diff',
+          detail:
+            modifiedPaths.length > 0
+              ? `${modifiedPaths.length} pending file diff${modifiedPaths.length === 1 ? '' : 's'}`
+              : 'Working tree clean',
+          attached: extraContextChips.includes('diff'),
+        });
+      }
+      if (!q || 'trace'.includes(q) || 'hopf'.includes(q)) {
+        specials.push({
+          kind: 'trace',
+          id: '__trace__',
+          label: '@trace',
+          detail: hasLatestTrace ? 'Latest 4D Hopf token trace' : 'Active manifold snapshot',
+          attached: extraContextChips.includes('trace'),
+        });
+      }
+      if (artifactCount > 0 && (!q || 'artifact'.includes(q) || 'plan'.includes(q))) {
+        specials.push({
+          kind: 'artifact',
+          id: '__artifact__',
+          label: '@artifact',
+          detail: `Active artifact (${artifactCount} total)`,
+          attached: extraContextChips.includes('artifact'),
+        });
+      }
+    }
     const fileOpts: MentionOption[] = files
       .filter((f) => {
         const short = (f.path.split('/').pop() ?? f.path).toLowerCase();
@@ -931,8 +1024,19 @@ export function CursorChatPanel({
         path: f.path,
         attached: attachedPaths.includes(f.path),
       }));
-    return [...specials, ...fileOpts].slice(0, 7);
-  }, [activeMention, activeFilePath, attachedPaths, files, modifiedPaths]);
+    return [...specials, ...fileOpts].slice(0, 8);
+  }, [
+    activeMention,
+    activeFilePath,
+    attachedPaths,
+    files,
+    modifiedPaths,
+    onToggleExtraContext,
+    hasTerminalOutput,
+    hasLatestTrace,
+    artifactCount,
+    extraContextChips,
+  ]);
 
   useEffect(() => {
     setPopupIndex(0);
@@ -964,6 +1068,25 @@ export function CursorChatPanel({
 
   const selectMentionOption = (opt: MentionOption) => {
     if (!activeMention) return;
+    if (
+      opt.kind === 'terminal' ||
+      opt.kind === 'diff' ||
+      opt.kind === 'trace' ||
+      opt.kind === 'artifact'
+    ) {
+      if (onToggleExtraContext && !extraContextChips.includes(opt.kind)) {
+        onToggleExtraContext(opt.kind);
+      }
+      const { nextText, nextCursor } = applyMentionSelection(input, activeMention, opt.kind);
+      setInput(nextText);
+      setCursorPos(nextCursor);
+      setDismissedAutocomplete(false);
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(nextCursor, nextCursor);
+      });
+      return;
+    }
     if (opt.kind === 'modified') {
       for (const p of modifiedPaths) {
         if (!attachedPaths.includes(p)) {
@@ -1845,8 +1968,8 @@ export function CursorChatPanel({
             </div>
           )}
 
-          {/* Attached File Chips (only shown when files are attached) */}
-          {attachedPaths.length > 0 && (
+          {/* Attached File & Runtime Context Chips */}
+          {(attachedPaths.length > 0 || extraContextChips.length > 0) && (
             <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs">
               {attachedPaths.map((p) => (
                 <button
@@ -1857,6 +1980,18 @@ export function CursorChatPanel({
                   className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-[#8AB4FF] backdrop-blur-md transition-colors hover:border-[#38BDF8]/40 hover:bg-white/[0.07] hover:text-white"
                 >
                   <span>@{p.split('/').pop()}</span>
+                  <X className="h-3 w-3" />
+                </button>
+              ))}
+              {extraContextChips.map((kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => onToggleExtraContext?.(kind)}
+                  title={`Remove @${kind} context`}
+                  className="flex items-center gap-1 rounded-lg border border-[#34D399]/25 bg-[#34D399]/10 px-2 py-0.5 font-mono text-[11px] text-[#6EE7B7] backdrop-blur-md transition-colors hover:border-[#34D399]/50 hover:text-white"
+                >
+                  <span>@{kind}</span>
                   <X className="h-3 w-3" />
                 </button>
               ))}
@@ -1961,7 +2096,7 @@ export function CursorChatPanel({
               className="studio-popover-in mb-2 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
             >
               <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
-                Attach Context (@file, @active, @modified) · Tab or Enter
+                Attach Context (@file, @active, @terminal, @diff, @trace, @artifact) · Tab or Enter
               </div>
               {mentionMatches.map((opt, idx) => (
                 <button
@@ -1978,15 +2113,23 @@ export function CursorChatPanel({
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2 truncate">
-                    <FileCode2
-                      className={`h-3.5 w-3.5 shrink-0 ${
-                        opt.kind === 'modified'
-                          ? 'text-[#FBBF24]'
-                          : opt.kind === 'active'
-                            ? 'text-[#38BDF8]'
-                            : 'text-[#6B8FD4]'
-                      }`}
-                    />
+                    {opt.kind === 'terminal' ? (
+                      <Terminal className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                    ) : opt.kind === 'trace' ? (
+                      <Activity className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                    ) : opt.kind === 'artifact' ? (
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-[#6EE7B7]" />
+                    ) : (
+                      <FileCode2
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          opt.kind === 'modified' || opt.kind === 'diff'
+                            ? 'text-[#FBBF24]'
+                            : opt.kind === 'active'
+                              ? 'text-[#38BDF8]'
+                              : 'text-[#6B8FD4]'
+                        }`}
+                      />
+                    )}
                     <span className="truncate">{opt.label}</span>
                   </span>
                   <span className="flex shrink-0 items-center gap-2 text-[10px]">
@@ -2445,6 +2588,97 @@ export function CursorChatPanel({
             </div>
           )}
 
+          {/* Pinned Live Focus & Collapsible Step Checklist above composer */}
+          {liveFocusInfo && (
+            <div
+              data-testid="live-focus-bar"
+              className="mb-2 overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0E16]/88 text-xs shadow-[0_8px_28px_rgba(0,0,0,0.4)] backdrop-blur-xl"
+            >
+              <div className="flex items-center justify-between gap-2 px-3 py-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (liveFocusInfo.steps.length > 0) setLiveFocusExpanded((v) => !v);
+                  }}
+                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                >
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      isGenerating ? 'animate-pulse bg-[#38BDF8]' : 'bg-[#34D399]'
+                    }`}
+                  />
+                  <span className="truncate font-medium text-[#E5ECF8]">
+                    {liveFocusInfo.focusLabel}
+                  </span>
+                  {liveFocusInfo.totalCount > 0 && (
+                    <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[#8490A6]">
+                      {liveFocusInfo.doneCount}/{liveFocusInfo.totalCount}
+                    </span>
+                  )}
+                </button>
+                <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums text-[#7C879D]">
+                  {liveFocusInfo.streamStats && liveFocusInfo.streamStats.streamTokPerSec > 0 && (
+                    <span className="hidden sm:inline text-[#6EE7B7]">
+                      {liveFocusInfo.streamStats.streamTokPerSec.toFixed(1)} tok/s
+                    </span>
+                  )}
+                  {liveFocusInfo.streamStats && liveFocusInfo.streamStats.elapsedMs > 0 && (
+                    <span>{(liveFocusInfo.streamStats.elapsedMs / 1000).toFixed(1)}s</span>
+                  )}
+                  {liveFocusInfo.steps.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setLiveFocusExpanded((v) => !v)}
+                      aria-label={liveFocusExpanded ? 'Collapse steps' : 'Expand steps'}
+                      className="rounded p-0.5 text-[#8490A6] hover:bg-white/[0.06] hover:text-white"
+                    >
+                      {liveFocusExpanded ? (
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      ) : (
+                        <ChevronRight className="h-3.5 w-3.5" />
+                      )}
+                    </button>
+                  )}
+                  {isGenerating && (
+                    <button
+                      type="button"
+                      onClick={onStopGenerating}
+                      className="rounded border border-rose-400/30 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-[#FCA5A5] hover:bg-rose-500/25 hover:text-white"
+                    >
+                      Stop
+                    </button>
+                  )}
+                </div>
+              </div>
+              {liveFocusExpanded && liveFocusInfo.steps.length > 0 && (
+                <div className="space-y-1 border-t border-white/[0.06] bg-white/[0.015] px-3 py-2">
+                  {liveFocusInfo.steps.map((step, sIdx) => (
+                    <div key={sIdx} className="flex items-center gap-2 text-[11px]">
+                      {step.status === 'done' ? (
+                        <CheckCircle2 className="h-3 w-3 shrink-0 text-[#34D399]" />
+                      ) : step.status === 'in_progress' ? (
+                        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#38BDF8]" />
+                      ) : (
+                        <Circle className="h-3 w-3 shrink-0 text-[#525B70]" />
+                      )}
+                      <span
+                        className={
+                          step.status === 'done'
+                            ? 'text-[#7A8499] line-through'
+                            : step.status === 'in_progress'
+                              ? 'font-medium text-white'
+                              : 'text-[#A6B0C4]'
+                        }
+                      >
+                        {step.title}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Antigravity Sticky Multi-File Review Bar */}
           {modifiedPaths.length > 0 && onOpenDiffForFile && onAcceptAllFiles && onRevertAllFiles && (
             <ChangedFilesReviewBar
@@ -2467,8 +2701,42 @@ export function CursorChatPanel({
             mentionMatches.length === 0 && (
               <div className="studio-fade-in mb-3 space-y-2.5">
                 {harnessTarget.kind === 'hopf-local' && (
-                  <div className="flex items-center justify-center gap-2 font-mono text-[11px] text-[#95A0B8] [text-shadow:0_1px_12px_rgba(5,7,11,0.9)]">
+                  <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px] text-[#95A0B8] [text-shadow:0_1px_12px_rgba(5,7,11,0.9)]">
                     <span>{activeTargetLabel}</span>
+                    {!convertedStatus.loaded && convertedStatus.savedOffline && onRestoreOfflineModel && (
+                      <>
+                        <span className="text-white/20">·</span>
+                        <button
+                          type="button"
+                          data-testid="hero-resume-cached-model-btn"
+                          onClick={onRestoreOfflineModel}
+                          disabled={isConvertingModel}
+                          className="rounded-full border border-[#34D399]/35 bg-[#34D399]/12 px-2.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-[#34D399]/22 hover:text-white disabled:opacity-50"
+                        >
+                          Resume Cached Model
+                        </button>
+                      </>
+                    )}
+                    {!convertedStatus.loaded &&
+                      !convertedStatus.savedOffline &&
+                      onQuickLoadPresetModel &&
+                      PREBUILT_UOR_R4_MODELS[0] && (
+                        <>
+                          <span className="text-white/20">·</span>
+                          <button
+                            type="button"
+                            data-testid="hero-quick-load-qwen-btn"
+                            onClick={() => {
+                              const p = PREBUILT_UOR_R4_MODELS[0];
+                              onQuickLoadPresetModel(p.url, p.label);
+                            }}
+                            disabled={isConvertingModel}
+                            className="rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-2.5 py-0.5 text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white disabled:opacity-50"
+                          >
+                            Load Qwen2.5-1.5B ({PREBUILT_UOR_R4_MODELS[0].sizeLabel})
+                          </button>
+                        </>
+                      )}
                     <span className="text-white/20">·</span>
                     <button
                       type="button"
@@ -2476,7 +2744,7 @@ export function CursorChatPanel({
                       onClick={onOpenModels}
                       className="text-[#38BDF8] transition-colors hover:text-white"
                     >
-                      Load model →
+                      All models →
                     </button>
                   </div>
                 )}
@@ -2534,16 +2802,18 @@ export function CursorChatPanel({
                   ? 'Drop files or .uor-lut checkpoint…'
                   : isGenerating
                     ? 'Type next follow-up and press Enter to queue…'
-                    : chatMode === 'ask'
-                      ? 'Ask a question…'
-                      : 'Ask anything, @file for context, / for commands…'
+                    : chatMode === 'plan'
+                      ? 'Plan mode (read-only): describe a feature to draft an interactive Artifact plan…'
+                      : chatMode === 'ask'
+                        ? 'Ask a question…'
+                        : 'Ask anything, @file for context, / for commands…'
               }
               aria-label="Agent chat prompt"
               className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#7A849A]/85 focus:outline-none"
             />
             <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-0.5">
               <div className="flex min-w-0 items-center gap-1">
-                {/* Clean Agent / Ask Switch */}
+                {/* Clean Plan / Agent / Ask Switch */}
                 <div
                   role="group"
                   aria-label="Chat mode"
@@ -2551,12 +2821,26 @@ export function CursorChatPanel({
                 >
                   <button
                     type="button"
+                    data-testid="chat-mode-plan-btn"
+                    aria-pressed={chatMode === 'plan'}
+                    onClick={() => onChangeChatMode('plan')}
+                    title="Plan mode — read-only exploration into an interactive Artifact before executing"
+                    className={`rounded-md px-2 py-0.5 font-medium transition-all ${
+                      chatMode === 'plan'
+                        ? 'bg-[#34D399]/18 text-[#6EE7B7] shadow-[inset_0_1px_0_rgba(110,231,183,0.18)]'
+                        : 'text-[#848EA4] hover:text-[#DCE3F2]'
+                    }`}
+                  >
+                    Plan
+                  </button>
+                  <button
+                    type="button"
                     data-testid="chat-mode-agent-btn"
-                    aria-pressed={chatMode !== 'ask'}
+                    aria-pressed={chatMode !== 'ask' && chatMode !== 'plan'}
                     onClick={() => onChangeChatMode('agent')}
                     title="Agent mode — workspace, shell, and MCP tools enabled"
                     className={`rounded-md px-2 py-0.5 font-medium transition-all ${
-                      chatMode !== 'ask'
+                      chatMode !== 'ask' && chatMode !== 'plan'
                         ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                         : 'text-[#848EA4] hover:text-[#DCE3F2]'
                     }`}

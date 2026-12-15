@@ -174,7 +174,7 @@ export interface ChatResponsePayload {
   readonly engineLabel?: string;
 }
 
-export type ChatMode = 'agent' | 'ask' | 'edit';
+export type ChatMode = 'agent' | 'plan' | 'ask' | 'edit';
 export type ChatEngine = 'converted-uor-r4' | 'sovereign-uor-r4' | 'd11-raw';
 
 export interface MechanismSpecRow {

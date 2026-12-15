@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   Copy,
@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { AgentArtifact } from '../engine/agentToolHarness';
 import { parseMarkdownBlocks } from '../engine/markdownBlocks';
+import { HtmlSandboxPreviewCard, MermaidDiagramCard } from './ArtifactVisualRenderer';
 import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
 
 interface ArtifactDrawerProps {
@@ -51,6 +52,17 @@ export function ArtifactDrawer({
   const [comments, setComments] = useState<string[]>([]);
   const [commentDraft, setCommentDraft] = useState('');
   const [showCommentBox, setShowCommentBox] = useState(false);
+  const commentInputRef = useRef<HTMLInputElement | null>(null);
+
+  const annotateBlock = (excerpt: string) => {
+    const clean = excerpt.replace(/\s+/g, ' ').trim().slice(0, 42);
+    const prefix = clean ? `[${clean}]: ` : '';
+    setShowCommentBox(true);
+    setCommentDraft((prev) => (prev.trim() ? prev : prefix));
+    window.requestAnimationFrame(() => {
+      commentInputRef.current?.focus();
+    });
+  };
 
   useEffect(() => {
     if (!artifact) return;
@@ -229,6 +241,19 @@ export function ArtifactDrawer({
                   return <DisplayMathBlock key={`m-${bIdx}`} tex={block.tex} />;
                 }
                 if (block.kind === 'code') {
+                  const lang = block.lang.trim().toLowerCase();
+                  if (lang === 'mermaid') {
+                    return <MermaidDiagramCard key={`c-${bIdx}`} code={block.code} />;
+                  }
+                  if (lang === 'html' || lang === 'svg') {
+                    return (
+                      <HtmlSandboxPreviewCard
+                        key={`c-${bIdx}`}
+                        code={block.code}
+                        title={lang.toUpperCase()}
+                      />
+                    );
+                  }
                   return (
                     <pre
                       key={`c-${bIdx}`}
@@ -243,63 +268,92 @@ export function ArtifactDrawer({
                   <div key={`t-${bIdx}`} className="space-y-2">
                     {blockLines.map((line, i) => {
                       if (!line.trim()) return <div key={i} className="h-1.5" />;
+                      const commentBtn = (onApproveAndExecute || onRequestRevision) && (
+                        <button
+                          type="button"
+                          onClick={() => annotateBlock(line.replace(/^#+\s*/, ''))}
+                          title="Comment on this line"
+                          aria-label="Comment on this section"
+                          className="mt-0.5 shrink-0 rounded p-1 text-[#5E687D] opacity-0 transition-opacity hover:bg-white/[0.07] hover:text-[#7DD3FC] group-hover/line:opacity-100"
+                        >
+                          <MessageSquarePlus className="h-3 w-3" />
+                        </button>
+                      );
                       if (line.startsWith('# ')) {
                         return (
-                          <h1 key={i} className="text-lg font-semibold tracking-tight text-white">
-                            {renderInlineMarkdown(line.slice(2))}
-                          </h1>
+                          <div key={i} className="group/line flex items-start justify-between gap-2">
+                            <h1 className="text-lg font-semibold tracking-tight text-white">
+                              {renderInlineMarkdown(line.slice(2))}
+                            </h1>
+                            {commentBtn}
+                          </div>
                         );
                       }
                       if (line.startsWith('## ')) {
                         return (
-                          <h2 key={i} className="pt-2 text-sm font-semibold text-white">
-                            {renderInlineMarkdown(line.slice(3))}
-                          </h2>
+                          <div key={i} className="group/line flex items-start justify-between gap-2 pt-2">
+                            <h2 className="text-sm font-semibold text-white">
+                              {renderInlineMarkdown(line.slice(3))}
+                            </h2>
+                            {commentBtn}
+                          </div>
                         );
                       }
                       if (line.startsWith('### ')) {
                         return (
-                          <h3 key={i} className="pt-1 text-xs font-semibold text-[#93B8FF]">
-                            {renderInlineMarkdown(line.slice(4))}
-                          </h3>
+                          <div key={i} className="group/line flex items-start justify-between gap-2 pt-1">
+                            <h3 className="text-xs font-semibold text-[#93B8FF]">
+                              {renderInlineMarkdown(line.slice(4))}
+                            </h3>
+                            {commentBtn}
+                          </div>
                         );
                       }
                       if (/^[-*]\s+\[[ xX]\]\s+/.test(line.trim())) {
                         const checked = /^[-*]\s+\[[xX]\]/.test(line.trim());
                         const label = line.trim().replace(/^[-*]\s+\[[ xX]\]\s+/, '');
                         return (
-                          <div key={i} className="flex items-start gap-2 pl-2 text-[13.5px]">
-                            <span
-                              className={`mt-1 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[10px] ${
-                                checked
-                                  ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
-                                  : 'border-[#394256] bg-[#121622] text-transparent'
-                              }`}
-                            >
-                              ✓
-                            </span>
-                            <span
-                              className={checked ? 'text-[#8B93A5] line-through' : 'text-[#CFD5E2]'}
-                            >
-                              {renderInlineMarkdown(label)}
-                            </span>
+                          <div key={i} className="group/line flex items-start justify-between gap-2 pl-2 text-[13.5px]">
+                            <div className="flex items-start gap-2">
+                              <span
+                                className={`mt-1 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[10px] ${
+                                  checked
+                                    ? 'border-emerald-500/60 bg-emerald-500/20 text-emerald-300'
+                                    : 'border-[#394256] bg-[#121622] text-transparent'
+                                }`}
+                              >
+                                ✓
+                              </span>
+                              <span
+                                className={checked ? 'text-[#8B93A5] line-through' : 'text-[#CFD5E2]'}
+                              >
+                                {renderInlineMarkdown(label)}
+                              </span>
+                            </div>
+                            {commentBtn}
                           </div>
                         );
                       }
                       if (/^[-*]\s+/.test(line.trim())) {
                         return (
-                          <div key={i} className="flex gap-2 pl-2 text-[13.5px] text-[#CFD5E2]">
-                            <span className="text-[#6E7789]">•</span>
-                            <span className="min-w-0 break-words">
-                              {renderInlineMarkdown(line.trim().replace(/^[-*]\s+/, ''))}
-                            </span>
+                          <div key={i} className="group/line flex items-start justify-between gap-2 pl-2 text-[13.5px] text-[#CFD5E2]">
+                            <div className="flex gap-2">
+                              <span className="text-[#6E7789]">•</span>
+                              <span className="min-w-0 break-words">
+                                {renderInlineMarkdown(line.trim().replace(/^[-*]\s+/, ''))}
+                              </span>
+                            </div>
+                            {commentBtn}
                           </div>
                         );
                       }
                       return (
-                        <p key={i} className="text-[13.5px] text-[#CFD5E2]">
-                          {renderInlineMarkdown(line)}
-                        </p>
+                        <div key={i} className="group/line flex items-start justify-between gap-2">
+                          <p className="min-w-0 flex-1 text-[13.5px] text-[#CFD5E2]">
+                            {renderInlineMarkdown(line)}
+                          </p>
+                          {commentBtn}
+                        </div>
                       );
                     })}
                   </div>
@@ -346,6 +400,7 @@ export function ArtifactDrawer({
 
               <form onSubmit={handleAddComment} className="flex items-center gap-2">
                 <input
+                  ref={commentInputRef}
                   type="text"
                   value={commentDraft}
                   onChange={(e) => setCommentDraft(e.target.value)}

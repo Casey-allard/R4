@@ -8,6 +8,7 @@ import {
   ListChecks,
   RotateCcw,
   Search,
+  Sparkles,
   Terminal,
   X,
 } from 'lucide-react';
@@ -35,6 +36,14 @@ interface CursorEditorProps {
   openDiffSignal?: { path: string; nonce: number } | null;
   onOpenQuickFile?: () => void;
   onNotifySave?: (path: string) => void;
+  onAskAboutSelection?: (payload: {
+    path: string;
+    startLine: number;
+    endLine: number;
+    selectedText: string;
+    instruction: string;
+    mode: 'agent' | 'plan' | 'ask';
+  }) => void;
   showTerminal: boolean;
   onToggleTerminal: () => void;
 }
@@ -54,15 +63,73 @@ export function CursorEditor({
   openDiffSignal,
   onOpenQuickFile,
   onNotifySave,
+  onAskAboutSelection,
   showTerminal,
   onToggleTerminal,
 }: CursorEditorProps) {
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<'code' | 'hunks' | 'split'>('code');
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
+  const [selectionRange, setSelectionRange] = useState<{
+    startLine: number;
+    endLine: number;
+    selectedText: string;
+  } | null>(null);
+  const [inlineAskOpen, setInlineAskOpen] = useState(false);
+  const [inlineAskDraft, setInlineAskDraft] = useState('');
+  const inlineAskInputRef = useRef<HTMLInputElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const highlightRef = useRef<HTMLPreElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const captureTextareaSelection = (ta?: HTMLTextAreaElement | null) => {
+    const el = ta ?? textareaRef.current;
+    if (!el || !activeFile) {
+      setSelectionRange(null);
+      return;
+    }
+    const content = activeFile.content;
+    const s = Math.max(0, Math.min(el.selectionStart ?? 0, content.length));
+    const e = Math.max(s, Math.min(el.selectionEnd ?? s, content.length));
+    const startLine = content.slice(0, s).split('\n').length;
+    const endLine = Math.max(startLine, content.slice(0, e).split('\n').length);
+    let selectedText = '';
+    if (e > s) {
+      selectedText = content.slice(s, e);
+    } else {
+      const allLines = content.split('\n');
+      selectedText = allLines[startLine - 1] ?? '';
+    }
+    setSelectionRange({ startLine, endLine, selectedText });
+  };
+
+  const openInlineAsk = () => {
+    if (!activeFile || !onAskAboutSelection) return;
+    captureTextareaSelection();
+    setInlineAskOpen(true);
+    window.requestAnimationFrame(() => inlineAskInputRef.current?.focus());
+  };
+
+  const submitInlineAsk = (mode: 'agent' | 'plan' | 'ask') => {
+    if (!activeFile || !onAskAboutSelection) return;
+    const instruction = inlineAskDraft.trim();
+    if (!instruction) return;
+    const range = selectionRange ?? {
+      startLine: 1,
+      endLine: Math.min(20, lineCount || 1),
+      selectedText: activeFile.content.split('\n').slice(0, 20).join('\n'),
+    };
+    onAskAboutSelection({
+      path: activeFile.path,
+      startLine: range.startLine,
+      endLine: range.endLine,
+      selectedText: range.selectedText,
+      instruction,
+      mode,
+    });
+    setInlineAskDraft('');
+    setInlineAskOpen(false);
+  };
 
   const hasDiff = Boolean(
     activeFile && previousContent !== undefined && previousContent !== activeFile.content
@@ -145,6 +212,11 @@ export function CursorEditor({
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
       onNotifySave?.(activeFile.path);
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i' && onAskAboutSelection) {
+      e.preventDefault();
+      openInlineAsk();
       return;
     }
 
@@ -257,6 +329,26 @@ export function CursorEditor({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 px-3">
+          {activeFile && onAskAboutSelection && (
+            <button
+              type="button"
+              data-testid="editor-cmd-i-btn"
+              onClick={openInlineAsk}
+              title="Inline Edit / Ask on Selection (⌘I)"
+              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+                inlineAskOpen
+                  ? 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#7DD3FC]'
+                  : 'border-white/[0.08] bg-white/[0.04] text-[#C8D1E3] hover:border-[#38BDF8]/40 hover:text-white'
+              }`}
+            >
+              <Sparkles className="h-3 w-3 text-[#38BDF8]" />
+              <span>
+                ⌘I{selectionRange && selectionRange.endLine > selectionRange.startLine
+                  ? ` L${selectionRange.startLine}-${selectionRange.endLine}`
+                  : ''}
+              </span>
+            </button>
+          )}
           {onOpenQuickFile && (
             <button
               type="button"
@@ -555,6 +647,77 @@ export function CursorEditor({
         </div>
       ) : (
         <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#090B0F]">
+          {inlineAskOpen && activeFile && onAskAboutSelection && (
+            <div
+              data-testid="editor-inline-ask-bar"
+              className="absolute top-3 left-1/2 z-30 w-[min(560px,92%)] -translate-x-1/2 rounded-2xl border border-[#38BDF8]/30 bg-[#0B0F1A]/95 p-2.5 shadow-[0_18px_50px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[11px]">
+                <span className="flex items-center gap-1.5 font-mono text-[#7DD3FC]">
+                  <Sparkles className="h-3 w-3" />
+                  <span>
+                    {activeFile.path.split('/').pop()}:L{selectionRange?.startLine ?? 1}
+                    {selectionRange && selectionRange.endLine > selectionRange.startLine
+                      ? `-L${selectionRange.endLine}`
+                      : ''}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setInlineAskOpen(false)}
+                  aria-label="Dismiss inline prompt"
+                  className="rounded p-0.5 text-[#7C869B] hover:bg-white/[0.08] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  submitInlineAsk('agent');
+                }}
+                className="flex flex-wrap items-center gap-1.5"
+              >
+                <input
+                  ref={inlineAskInputRef}
+                  type="text"
+                  value={inlineAskDraft}
+                  onChange={(e) => setInlineAskDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setInlineAskOpen(false);
+                    }
+                  }}
+                  placeholder="Describe an edit, refactor, or question for this selection…"
+                  className="min-w-[200px] flex-1 rounded-xl border border-white/[0.1] bg-[#07090F] px-3 py-1.5 text-xs text-white placeholder-[#6D778B] focus:border-[#38BDF8]/60 focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={!inlineAskDraft.trim()}
+                  className="rounded-lg bg-[#4F8BFF] px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-[#3B7AF5] disabled:opacity-40"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  disabled={!inlineAskDraft.trim()}
+                  onClick={() => submitInlineAsk('plan')}
+                  className="rounded-lg border border-[#34D399]/30 bg-[#34D399]/12 px-2.5 py-1.5 text-[11px] font-medium text-[#6EE7B7] hover:bg-[#34D399]/22 disabled:opacity-40"
+                >
+                  Plan
+                </button>
+                <button
+                  type="button"
+                  disabled={!inlineAskDraft.trim()}
+                  onClick={() => submitInlineAsk('ask')}
+                  className="rounded-lg border border-white/[0.1] bg-white/[0.05] px-2.5 py-1.5 text-[11px] font-medium text-[#D6DCE9] hover:bg-white/[0.1] disabled:opacity-40"
+                >
+                  Ask
+                </button>
+              </form>
+            </div>
+          )}
           <div
             ref={gutterRef}
             aria-hidden="true"
@@ -608,6 +771,9 @@ export function CursorEditor({
               value={activeFile.content}
               onChange={(e) => onChangeContent(activeFile.path, e.target.value)}
               onKeyDown={handleEditorKeyDown}
+              onSelect={(e) => captureTextareaSelection(e.currentTarget)}
+              onMouseUp={(e) => captureTextareaSelection(e.currentTarget)}
+              onKeyUp={(e) => captureTextareaSelection(e.currentTarget)}
               onScroll={(e) => {
                 const top = e.currentTarget.scrollTop;
                 const left = e.currentTarget.scrollLeft;

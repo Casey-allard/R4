@@ -14,6 +14,7 @@ import { AgentArtifact } from '../engine/agentToolHarness';
 import { WorkspaceFile } from '../engine/d11Runtime';
 import { computeDiffHunks } from '../engine/diffAndCheckpoints';
 import { ArtifactDrawer } from './ArtifactDrawer';
+import { WorkspacePreviewPane } from './ArtifactVisualRenderer';
 
 export type RightInspectorTab = 'hopf' | 'artifact' | 'diff';
 
@@ -63,6 +64,11 @@ export function UnifiedRightInspector({
   onClosePanel,
 }: UnifiedRightInspectorProps) {
   const [expandedDiffPath, setExpandedDiffPath] = useState<string | null>(null);
+  const [artifactSubTab, setArtifactSubTab] = useState<'artifacts' | 'preview'>('artifacts');
+  const hasPreviewableFiles = useMemo(
+    () => files.some((f) => /\.(html?|svg)$/i.test(f.path)),
+    [files]
+  );
 
   const diffItems = useMemo(() => {
     return modifiedPaths.map((path) => {
@@ -171,50 +177,87 @@ export function UnifiedRightInspector({
 
         {activeTab === 'artifact' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            {artifacts.length > 1 && (
-              <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-white/[0.05] bg-white/[0.02] px-2.5 py-1.5">
-                {artifacts.map((art) => {
-                  const selected = effectiveArtifact?.id === art.id;
-                  return (
-                    <button
-                      key={art.id}
-                      type="button"
-                      onClick={() => onSelectArtifact(art.id)}
-                      className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-[10.5px] transition-colors ${
-                        selected
-                          ? 'bg-white/[0.1] text-white'
-                          : 'text-[#7F899E] hover:bg-white/[0.05] hover:text-white'
-                      }`}
-                    >
-                      {art.name}
-                    </button>
-                  );
-                })}
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.05] bg-white/[0.015] px-2.5 py-1.5">
+              <div className="inline-flex items-center gap-0.5 rounded-lg bg-white/[0.03] p-0.5 text-[10.5px]">
+                <button
+                  type="button"
+                  onClick={() => setArtifactSubTab('artifacts')}
+                  className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                    artifactSubTab === 'artifacts'
+                      ? 'bg-white/[0.1] text-white'
+                      : 'text-[#828B9E] hover:text-white'
+                  }`}
+                >
+                  Docs{artifacts.length > 0 ? ` (${artifacts.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setArtifactSubTab('preview')}
+                  className={`flex items-center gap-1 rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                    artifactSubTab === 'preview'
+                      ? 'bg-white/[0.1] text-white'
+                      : 'text-[#828B9E] hover:text-white'
+                  }`}
+                >
+                  <span>Live Preview</span>
+                  {hasPreviewableFiles && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+                  )}
+                </button>
               </div>
-            )}
+            </div>
 
-            {effectiveArtifact ? (
-              <ArtifactDrawer
-                embedded
-                artifact={effectiveArtifact}
-                onClose={() => {
-                  onSelectArtifact(null);
-                  onChangeTab('hopf');
-                }}
-                onSaveToWorkspace={onSaveArtifactToWorkspace}
-                onUpdateArtifact={onUpdateArtifact}
-                onApproveAndExecute={onApproveArtifact}
-                onRequestRevision={onRequestArtifactRevision}
-              />
+            {artifactSubTab === 'preview' ? (
+              <WorkspacePreviewPane files={files} />
             ) : (
-              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-                <FileText className="h-5 w-5 text-[#4E576B]" />
-                <div className="text-xs font-medium text-[#C5CEE0]">No artifacts yet</div>
-                <p className="max-w-[220px] text-[11px] leading-relaxed text-[#727D93]">
-                  Ask the Agent to draft an implementation plan or walkthrough with{' '}
-                  <span className="font-mono text-[#93B8FF]">/plan</span> to review it here.
-                </p>
-              </div>
+              <>
+                {artifacts.length > 1 && (
+                  <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-white/[0.05] bg-white/[0.02] px-2.5 py-1.5">
+                    {artifacts.map((art) => {
+                      const selected = effectiveArtifact?.id === art.id;
+                      return (
+                        <button
+                          key={art.id}
+                          type="button"
+                          onClick={() => onSelectArtifact(art.id)}
+                          className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-[10.5px] transition-colors ${
+                            selected
+                              ? 'bg-white/[0.1] text-white'
+                              : 'text-[#7F899E] hover:bg-white/[0.05] hover:text-white'
+                          }`}
+                        >
+                          {art.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {effectiveArtifact ? (
+                  <ArtifactDrawer
+                    embedded
+                    artifact={effectiveArtifact}
+                    onClose={() => {
+                      onSelectArtifact(null);
+                      onChangeTab('hopf');
+                    }}
+                    onSaveToWorkspace={onSaveArtifactToWorkspace}
+                    onUpdateArtifact={onUpdateArtifact}
+                    onApproveAndExecute={onApproveArtifact}
+                    onRequestRevision={onRequestArtifactRevision}
+                  />
+                ) : (
+                  <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
+                    <FileText className="h-5 w-5 text-[#4E576B]" />
+                    <div className="text-xs font-medium text-[#C5CEE0]">No artifacts yet</div>
+                    <p className="max-w-[220px] text-[11px] leading-relaxed text-[#727D93]">
+                      Switch the composer to{' '}
+                      <span className="font-mono text-[#6EE7B7]">Plan</span> mode or ask the Agent to
+                      draft an implementation plan to review and annotate it here.
+                    </p>
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

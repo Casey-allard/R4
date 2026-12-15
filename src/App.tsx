@@ -162,6 +162,7 @@ import {
 } from './engine/localFolderBridge';
 import {
   acceptSingleHunkIntoBaseline,
+  computeDiffHunks,
   createTurnCheckpoint,
   rejectSingleHunk,
   TurnCheckpoint,
@@ -182,6 +183,7 @@ import type {
 import {
   ChatMessage,
   CursorChatPanel,
+  ExtraContextKind,
   HarnessTarget,
   PendingToolApproval,
 } from './components/CursorChatPanel';
@@ -465,7 +467,11 @@ export default function App() {
   const [mobilePane, setMobilePane] = useState<MobilePane>('main');
   const [showExplorer, setShowExplorer] = useState(true);
   const [showAgentRail, setShowAgentRail] = useState(true);
+  const [showMobileRail, setShowMobileRail] = useState(false);
   const [showRightPanel, setShowRightPanel] = useState(true);
+  const [extraContextChips, setExtraContextChips] = useState<ExtraContextKind[]>([]);
+  const centerViewRef = useRef<CenterView>(centerView);
+  centerViewRef.current = centerView;
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'all' | 'files'>('all');
   const [explorerTab, setExplorerTab] = useState<ExplorerTab>('files');
@@ -507,6 +513,8 @@ export default function App() {
   }, []);
 
   const [chatMode, setChatMode] = useState<ChatMode>('agent');
+  const chatModeRef = useRef<ChatMode>(chatMode);
+  chatModeRef.current = chatMode;
   const [allowOnlineTools, setAllowOnlineTools] = useState<boolean>(true);
   const [toolPolicy, setToolPolicy] = useState<'auto' | 'review'>('auto');
   const [enabledTools, setEnabledTools] = useState<Record<AgentToolName, boolean>>(() =>
@@ -629,6 +637,7 @@ export default function App() {
     setActiveArtifactId(id);
     setRightInspectorTab('artifact');
     setShowRightPanel(true);
+    setShowMobileRail(false);
     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
       setMobilePane('telemetry');
     }
@@ -1228,7 +1237,7 @@ export default function App() {
       buildConvertedAgentSystemPrompt({
         modelId: cfg.modelId,
         backend: backendId,
-        mode: chatMode,
+        mode: chatMode === 'plan' ? 'agent' : chatMode,
         allowOnlineTools,
         enabledTools,
         activeFile: null,
@@ -2240,6 +2249,7 @@ export default function App() {
           }
         }
         setHarnessTarget({ kind: 'converted-local' });
+        pushToast('Model ready in browser', 'success', 'Loaded into WebGPU/WASM runtime');
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (!/abort/i.test(msg)) {
@@ -2473,6 +2483,7 @@ export default function App() {
     GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
     setCenterView('agent');
     setMobilePane('main');
+    setShowMobileRail(false);
   }, []);
 
   const handleSelectSession = useCallback(
@@ -2484,6 +2495,7 @@ export default function App() {
       setLiveBackdropTokens([]);
       setCenterView('agent');
       setMobilePane('main');
+      setShowMobileRail(false);
     },
     [sessions]
   );
@@ -2515,7 +2527,7 @@ export default function App() {
   const executeAgentTool = useCallback(
     async (
       call: AgentToolCall,
-      opts?: { currentFiles?: WorkspaceFile[]; skipApproval?: boolean }
+      opts?: { currentFiles?: WorkspaceFile[]; skipApproval?: boolean; readOnlyPlanMode?: boolean }
     ): Promise<{
       log: StudioToolCallLog;
       nextFiles?: WorkspaceFile[];
@@ -2525,6 +2537,25 @@ export default function App() {
     }> => {
       const workingFiles = opts?.currentFiles ?? files;
       const argsObj: Record<string, unknown> = call.arguments ?? {};
+      const isReadOnlyPlan = opts?.readOnlyPlanMode ?? chatModeRef.current === 'plan';
+
+      if (
+        isReadOnlyPlan &&
+        (call.name === 'workspace_write' ||
+          call.name === 'workspace_replace' ||
+          call.name === 'workspace_delete')
+      ) {
+        return {
+          log: {
+            name: call.name,
+            args: argsObj,
+            output:
+              'Planning mode is read-only. Publish or update an Implementation Plan via `artifact_write`; workspace edits unlock once you click Approve & Proceed.',
+            ok: false,
+            durationMs: 1,
+          },
+        };
+      }
 
       // Live MCP Server tool execution (`mcp__<server>__<tool>`)
       if (call.name.startsWith('mcp__')) {
@@ -3427,6 +3458,73 @@ export default function App() {
 
       const attached = files.filter((f) => attachedPaths.includes(f.path));
 
+      const extraBlocks: string[] = [];
+      if (extraContextChips.includes('terminal') && agentExecMirror) {
+        extraBlocks.push(
+          `[Latest Terminal Output (${agentExecMirror.cwd}, exit ${agentExecMirror.exitCode})]\n$ ${agentExecMirror.command}\n${agentExecMirror.output.slice(0, 1400)}`
+        );
+      }
+      if (extraContextChips.includes('diff')) {
+        const diffSummaries = files
+          .filter((f) => f.modified)
+          .slice(0, 6)
+          .map((f) => {
+            const prev = fileSnapshots[f.path]?.at(-1) ?? '';
+            const h = computeDiffHunks(prev, f.content, 1);
+            return `${f.path} (+${h.totalAdded}/-${h.totalRemoved})`;
+          });
+        if (diffSummaries.length > 0) {
+          extraBlocks.push(`[Workspace Pending Diffs]\n${diffSummaries.join('\n')}`);
+        }
+      }
+      if (extraContextChips.includes('trace') && traces[0]) {
+        const lt = traces[0];
+        extraBlocks.push(
+          `[Latest 4D Hopf Trace]\nModel: ${lt.provenance?.modelId ?? 'UOR-R4'} · Shell ${manifold.radialShell} · Tokens ${lt.tokens?.length ?? 0}`
+        );
+      }
+      if (extraContextChips.includes('artifact') && artifacts.length > 0) {
+        const targetArt = artifacts.find((a) => a.id === activeArtifactId) ?? artifacts[0];
+        extraBlocks.push(
+          `[Active Artifact: ${targetArt.name}]\n${targetArt.content.slice(0, 1400)}`
+        );
+      }
+      if (extraContextChips.length > 0) {
+        setExtraContextChips([]);
+      }
+
+      const harnessMode: 'agent' | 'ask' | 'edit' =
+        effectiveMode === 'plan' ? 'agent' : effectiveMode;
+      const planModeDirective =
+        effectiveMode === 'plan'
+          ? '[PLANNING MODE — READ-ONLY: Inspect files/terminal without editing workspace files. Draft a concrete step-by-step Implementation Plan (including verification commands) and publish it with `artifact_write` (`implementation_plan.md`).]'
+          : '';
+      const promptWithContext = [
+        planModeDirective,
+        extraBlocks.join('\n\n'),
+        text,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const finalizePlanArtifactIfNeeded = (
+        replyText: string,
+        alreadyPublishedCount: number
+      ): string | null => {
+        if (effectiveMode !== 'plan' || alreadyPublishedCount > 0 || replyText.trim().length < 48) {
+          return null;
+        }
+        const art = upsertArtifact('implementation_plan.md', 'Implementation Plan', replyText.trim());
+        openArtifactInInspector(art.id);
+        return art.name;
+      };
+
+      const notifyTurnCompleteIfAway = (summaryText: string) => {
+        if (centerViewRef.current !== 'agent') {
+          pushToast('Agent finished', 'success', summaryText.slice(0, 72));
+        }
+      };
+
       // Path 0a: Native UOR-R4 `.uor-lut` (v2–v9) browser binary execution (real tokens + measured tok/s)
       if (isNativeUorl) {
         const abortController = new AbortController();
@@ -3443,7 +3541,7 @@ export default function App() {
             maxOutputTokens === 'auto'
               ? 128
               : Math.min(256, Math.max(16, Number(maxOutputTokens) || 64));
-          const nativeResult = await generateNativeUorlReply(activeNativeUorl, text, {
+          const nativeResult = await generateNativeUorlReply(activeNativeUorl, promptWithContext, {
             maxNewTokens: maxTokensNum,
             signal: abortController.signal,
             onToken: (piece, stats) => {
@@ -3483,6 +3581,7 @@ export default function App() {
           }));
           setPulseCounter((c) => c + 1);
           setActiveStreamPhase('done');
+          notifyTurnCompleteIfAway(nativeResult.text);
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : 'Native UORL inference error.';
           updateAssistant((msg) => ({
@@ -3528,7 +3627,7 @@ export default function App() {
             buildConvertedAgentSystemPrompt({
               modelId: harnessTarget.model,
               backend: 'browser-endpoint',
-              mode: effectiveMode,
+              mode: harnessMode,
               allowOnlineTools,
               enabledTools,
               mcpTools: activeMcpTools,
@@ -3553,14 +3652,14 @@ export default function App() {
                 toolSummary:
                   m.role === 'assistant' ? summarizeTurnToolsForMemory(m.toolCalls) : undefined,
               })),
-            currentUserContent: text,
+            currentUserContent: promptWithContext,
             maxPromptChars: 14000,
             pinnedMemory: pinnedMemoryBySessionRef.current[activeSessionId] ?? null,
             maxTurnChars: 2400,
             keepRecentTurnsOnCompact: 6,
           });
           pinnedMemoryBySessionRef.current[activeSessionId] = endpointPrefix.nextPinnedMemory;
-          updateUser((msg) => ({ ...msg, modelPrompt: text }));
+          updateUser((msg) => ({ ...msg, modelPrompt: promptWithContext }));
 
           const endpointMessages: Array<Record<string, unknown>> = endpointPrefix.messages.map(
             (m) => ({ role: m.role, content: m.content })
@@ -3821,7 +3920,10 @@ export default function App() {
                 streamPhase: 'tool',
                 activeToolName: call.name,
               }));
-              const execRes = await executeAgentTool(call, { currentFiles: currentWorkingFiles });
+              const execRes = await executeAgentTool(call, {
+                currentFiles: currentWorkingFiles,
+                readOnlyPlanMode: effectiveMode === 'plan',
+              });
               if (execRes.nextFiles) currentWorkingFiles = execRes.nextFiles;
               accumToolLogs = [...accumToolLogs, execRes.log];
               setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
@@ -3932,6 +4034,15 @@ export default function App() {
           setManifold(traceReport.manifold);
           setLiveBackdropTokens(live.events.slice(-16));
           setPulseCounter((c) => c + 1);
+          const autoPlanName = finalizePlanArtifactIfNeeded(
+            replyText,
+            publishedArtifactNames.length
+          );
+          if (autoPlanName) {
+            publishedArtifactNames = [...publishedArtifactNames, autoPlanName];
+            updateAssistant((msg) => ({ ...msg, artifactNames: publishedArtifactNames }));
+          }
+          notifyTurnCompleteIfAway(replyText);
 
           const thoughtSummary = [
             `Direct browser request -> ${harnessTarget.model} (${accumToolLogs.length} tool calls)`,
@@ -3985,7 +4096,7 @@ export default function App() {
           const backendId = convertedStatus.backend ?? 'wasm-popcnt-4x';
           const wantsCodeContext = shouldInjectWorkspaceContext({
             text,
-            mode: effectiveMode,
+            mode: harnessMode,
             attachedCount: attachedPaths.length,
           });
           const attachedTotalChars = attached.reduce((s, f) => s + f.content.length, 0);
@@ -4002,7 +4113,7 @@ export default function App() {
           );
           const useLightCasual = shouldUseLightCasualPrompt({
             text,
-            mode: effectiveMode,
+            mode: harnessMode,
             attachedCount: attachedPaths.length,
             allowOnlineTools,
             priorHadToolsOrAttachments,
@@ -4015,7 +4126,7 @@ export default function App() {
               : buildConvertedAgentSystemPrompt({
                   modelId: cfg.modelId,
                   backend: backendId,
-                  mode: effectiveMode,
+                  mode: harnessMode,
                   allowOnlineTools,
                   enabledTools,
                   activeFile: null,
@@ -4057,7 +4168,7 @@ export default function App() {
           const dynamicContextLines = needsDynamicContext
             ? buildLocalDynamicContextLines({
                 text,
-                mode: effectiveMode,
+                mode: harnessMode,
                 wantsCodeContext: workspaceAlreadyInPrefix ? false : wantsCodeContext,
                 projectRulesContext: workspaceAlreadyInPrefix ? '' : projectRulesContext,
                 activeSkillsContext: workspaceAlreadyInPrefix ? '' : activeSkillsContext,
@@ -4076,8 +4187,8 @@ export default function App() {
 
           const userPromptWithFiles =
             dynamicContextLines.length > 0
-              ? `${dynamicContextLines.join('\n')}\n\nUser request:\n${text}`
-              : text;
+              ? `${dynamicContextLines.join('\n')}\n\nUser request:\n${promptWithContext}`
+              : promptWithContext;
 
           const MAX_AGENT_ROUNDS = effectiveMode === 'ask' ? 3 : 6;
           // Match the WebGPU WGSL workgroup KV cap (3072) and the worker's 0.35 output reserve
@@ -4574,7 +4685,10 @@ export default function App() {
                 streamPhase: 'tool',
                 activeToolName: call.name,
               }));
-              const execRes = await executeAgentTool(call, { currentFiles: currentWorkingFiles });
+              const execRes = await executeAgentTool(call, {
+                currentFiles: currentWorkingFiles,
+                readOnlyPlanMode: effectiveMode === 'plan',
+              });
               if (execRes.nextFiles) currentWorkingFiles = execRes.nextFiles;
               accumToolLogs = [...accumToolLogs, execRes.log];
               setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
@@ -4723,6 +4837,17 @@ export default function App() {
             },
           }));
           setActiveStreamPhase('done');
+          const autoPlanName = finalizePlanArtifactIfNeeded(
+            finalReplyText,
+            publishedArtifactNames.length
+          );
+          if (autoPlanName) {
+            updateAssistant((msg) => ({
+              ...msg,
+              artifactNames: [...(msg.artifactNames ?? []), autoPlanName],
+            }));
+          }
+          notifyTurnCompleteIfAway(finalReplyText);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Model inference error.';
           updateAssistant((msg) => ({
@@ -4759,7 +4884,10 @@ export default function App() {
             { title: 'Inspect relevant workspace modules', status: wantsGrep ? ('pending' as const) : ('in_progress' as const) },
             ...(wantsArtifact ? [{ title: 'Publish Markdown artifact to Artifacts rail', status: 'pending' as const }] : []),
           ];
-          const planStart = await executeAgentTool({ name: 'task_plan', arguments: { steps: initialSteps } });
+          const planStart = await executeAgentTool(
+            { name: 'task_plan', arguments: { steps: initialSteps } },
+            { readOnlyPlanMode: effectiveMode === 'plan' }
+          );
           accumTools = [...accumTools, planStart.log];
           localTaskSteps = planStart.taskSteps;
           setRecentToolCalls((prev) => [planStart.log, ...prev].slice(0, 16));
@@ -4769,10 +4897,13 @@ export default function App() {
           if (wantsGrep) {
             const termMatch = text.match(/(?:for|matching|grep)\s+["'`]?([A-Za-z0-9_.-]{2,40})["'`]?/i);
             const queryTerm = termMatch?.[1] ?? 'Hopf';
-            const grepRes = await executeAgentTool({
-              name: 'workspace_grep',
-              arguments: { query: queryTerm },
-            });
+            const grepRes = await executeAgentTool(
+              {
+                name: 'workspace_grep',
+                arguments: { query: queryTerm },
+              },
+              { readOnlyPlanMode: effectiveMode === 'plan' }
+            );
             accumTools = [...accumTools, grepRes.log];
             grepSummary = grepRes.log.output;
             setRecentToolCalls((prev) => [grepRes.log, ...prev].slice(0, 16));
@@ -4798,10 +4929,13 @@ export default function App() {
                 ? ['', '## Workspace Search Matches', ...grepSummary.split('\n').slice(0, 12).map((l) => `- \`${l}\``)]
                 : []),
             ].join('\n');
-            const artRes = await executeAgentTool({
-              name: 'artifact_write',
-              arguments: { name: artName, title: artTitle, content: mdLines },
-            });
+            const artRes = await executeAgentTool(
+              {
+                name: 'artifact_write',
+                arguments: { name: artName, title: artTitle, content: mdLines },
+              },
+              { readOnlyPlanMode: effectiveMode === 'plan' }
+            );
             accumTools = [...accumTools, artRes.log];
             if (artRes.artifact) localArtifactNames = [artRes.artifact.name];
             setRecentToolCalls((prev) => [artRes.log, ...prev].slice(0, 16));
@@ -4813,14 +4947,18 @@ export default function App() {
           }
 
           const completedSteps: AgentTaskStep[] = initialSteps.map((s) => ({ ...s, status: 'done' }));
-          const planDone = await executeAgentTool({ name: 'task_plan', arguments: { steps: completedSteps } });
+          const planDone = await executeAgentTool(
+            { name: 'task_plan', arguments: { steps: completedSteps } },
+            { readOnlyPlanMode: effectiveMode === 'plan' }
+          );
           localTaskSteps = planDone.taskSteps;
           updateAssistant((msg) => ({ ...msg, taskSteps: localTaskSteps }));
         }
 
+        const sovereignMode = effectiveMode === 'plan' ? 'agent' : effectiveMode;
         const result = await GLOBAL_SOVEREIGN_ENGINE.runSovereignTurn(
-          text,
-          effectiveMode,
+          promptWithContext,
+          sovereignMode,
           activeFile ?? undefined,
           attached,
           files,
@@ -5096,6 +5234,17 @@ export default function App() {
         setCliffordVersion((v) => v + 1);
         setPulseCounter((c) => c + 1);
         setActiveStreamPhase('done');
+        const autoPlanName = finalizePlanArtifactIfNeeded(
+          result.reply,
+          localArtifactNames.length
+        );
+        if (autoPlanName) {
+          updateAssistant((msg) => ({
+            ...msg,
+            artifactNames: [...(msg.artifactNames ?? []), autoPlanName],
+          }));
+        }
+        notifyTurnCompleteIfAway(result.reply);
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : 'Local agent error.';
         updateAssistant((msg) => ({
@@ -5111,12 +5260,16 @@ export default function App() {
       }
     },
     [
+      activeArtifactId,
       activeFile,
       activeMcpTools,
       activeModelLabel,
       activeNativeUorl,
+      activeSessionId,
       activeSkillsContext,
+      agentExecMirror,
       allowOnlineTools,
+      artifacts,
       attachedPaths,
       benchmarkResult?.tokensPerSec,
       chatMode,
@@ -5124,6 +5277,8 @@ export default function App() {
       enabledTools,
       endpointProfiles,
       executeAgentTool,
+      extraContextChips,
+      fileSnapshots,
       files,
       generationSettings.customInstructions,
       generationSettings.temperature,
@@ -5131,16 +5286,21 @@ export default function App() {
       githubConnection.activeRepo?.repo,
       harnessTarget,
       localFolderName,
+      manifold.radialShell,
       manifold.tokensPerSec,
       manifold.uorAddress,
       maxOutputTokens,
       messages,
+      openArtifactInInspector,
       preserve4DFiber,
       projectRulesContext,
+      pushToast,
       recordFullTurnTrace,
       recordTraceToServer,
       syncFileToLinuxWorkspace,
       thinkingBudget,
+      traces,
+      upsertArtifact,
       useSparsemax,
       useSpeculativeD11,
     ]
@@ -5370,9 +5530,48 @@ export default function App() {
     [handleSendMessage]
   );
 
+  const handleToggleExtraContext = useCallback((kind: ExtraContextKind) => {
+    setExtraContextChips((prev) =>
+      prev.includes(kind) ? prev.filter((item) => item !== kind) : [...prev, kind]
+    );
+  }, []);
+
+  const handleAskAboutSelection = useCallback(
+    (payload: {
+      path: string;
+      startLine: number;
+      endLine: number;
+      selectedText: string;
+      instruction: string;
+      mode: 'agent' | 'plan' | 'ask';
+    }) => {
+      setAttachedPaths((prev) => (prev.includes(payload.path) ? prev : [...prev, payload.path]));
+      setChatMode(payload.mode);
+      if (centerViewRef.current === 'files' && !splitWorkspace) {
+        toggleSplitWorkspace(true);
+      } else if (centerViewRef.current !== 'agent' && centerViewRef.current !== 'files') {
+        setCenterView('agent');
+      }
+      setMobilePane('main');
+      const lineRef =
+        payload.endLine > payload.startLine
+          ? `${payload.path}:L${payload.startLine}-L${payload.endLine}`
+          : `${payload.path}:L${payload.startLine}`;
+      const quoted = payload.selectedText
+        ? `\n\n\`\`\`\n${payload.selectedText.slice(0, 1800)}\n\`\`\``
+        : '';
+      void handleSendMessage(
+        `[${lineRef}]\n${payload.instruction}${quoted}`,
+        payload.mode
+      );
+    },
+    [handleSendMessage, splitWorkspace, toggleSplitWorkspace]
+  );
+
   const handleApproveArtifact = useCallback(
     (art: AgentArtifact, comments: readonly string[]) => {
       setActiveArtifactId(null);
+      setChatMode('agent');
       setCenterView('agent');
       setMobilePane('main');
       const noteBlock =
@@ -5380,7 +5579,8 @@ export default function App() {
           ? `\n\nIncorporate these review notes:\n${comments.map((c, i) => `${i + 1}. ${c}`).join('\n')}`
           : '';
       void handleSendMessage(
-        `Artifact "${art.title}" (${art.name}) is APPROVED. Proceed to implement the approved plan cleanly in the workspace.${noteBlock}`
+        `Artifact "${art.title}" (${art.name}) is APPROVED. Proceed to implement the approved plan cleanly in the workspace.${noteBlock}`,
+        'agent'
       );
     },
     [handleSendMessage]
@@ -5389,6 +5589,7 @@ export default function App() {
   const handleRequestArtifactRevision = useCallback(
     (art: AgentArtifact, comments: readonly string[]) => {
       setActiveArtifactId(null);
+      setChatMode('plan');
       setCenterView('agent');
       setMobilePane('main');
       const feedback =
@@ -5396,7 +5597,8 @@ export default function App() {
           ? comments.map((c, i) => `${i + 1}. ${c}`).join('\n')
           : 'Refine the plan with clearer file-level changes and verification steps.';
       void handleSendMessage(
-        `Please revise the artifact "${art.title}" (${art.name}) before executing. Feedback:\n${feedback}`
+        `Please revise the artifact "${art.title}" (${art.name}) before executing. Feedback:\n${feedback}`,
+        'plan'
       );
     },
     [handleSendMessage]
@@ -5521,6 +5723,21 @@ export default function App() {
       onChangeThinkingBudget={handleChangeThinkingBudget}
       toolPolicy={toolPolicy}
       onChangeToolPolicy={setToolPolicy}
+      extraContextChips={extraContextChips}
+      onToggleExtraContext={handleToggleExtraContext}
+      hasTerminalOutput={Boolean(agentExecMirror)}
+      hasLatestTrace={traces.length > 0}
+      artifactCount={artifacts.length}
+      onQuickLoadPresetModel={(url) => void handleImportConvertedUrl(url)}
+      onRestoreOfflineModel={() => {
+        void GLOBAL_CONVERTED_MODEL_CLIENT.restoreOfflineModel().then((ok) => {
+          if (ok) {
+            pushToast('Cached model restored', 'success', 'Ready for offline inference');
+          } else {
+            openSettings('models');
+          }
+        });
+      }}
     />
   );
 
@@ -5546,20 +5763,42 @@ export default function App() {
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090B0F] text-[#E6E8EC]">
       {/* Ultra-Clean Obsidian Glass Top Bar */}
       <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#090B0F]/82 px-3 shadow-[inset_0_-1px_0_rgba(255,255,255,0.02)] backdrop-blur-2xl sm:px-5">
-        <a
-          href="#agent"
-          onClick={(e) => {
-            e.preventDefault();
-            setCenterView('agent');
-            setMobilePane('main');
-          }}
-          className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold tracking-tight text-white/95 transition-opacity hover:text-white sm:text-[13px]"
-        >
-          <span>UOR-R4</span>
-          {activeNativeUorl && (
-            <span className="font-mono text-[10px] font-normal text-[#34D399]/90">v9</span>
+        <div className="flex shrink-0 items-center gap-2">
+          {!isLabView && (
+            <button
+              type="button"
+              aria-pressed={showMobileRail}
+              aria-label={showMobileRail ? 'Close Mission Inbox' : 'Open Mission Inbox'}
+              title="Missions"
+              onClick={() => setShowMobileRail((v) => !v)}
+              className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 xl:hidden ${
+                showMobileRail
+                  ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
+                  : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+              }`}
+            >
+              <PanelLeft className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Missions</span>
+              {isGenerating && (
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
+              )}
+            </button>
           )}
-        </a>
+          <a
+            href="#agent"
+            onClick={(e) => {
+              e.preventDefault();
+              setCenterView('agent');
+              setMobilePane('main');
+            }}
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold tracking-tight text-white/95 transition-opacity hover:text-white sm:text-[13px]"
+          >
+            <span>UOR-R4</span>
+            {activeNativeUorl && (
+              <span className="font-mono text-[10px] font-normal text-[#34D399]/90">v9</span>
+            )}
+          </a>
+        </div>
 
         <nav
           aria-label="Workspace views"
@@ -5746,41 +5985,68 @@ export default function App() {
 
       {/* Main Antigravity Workspace Shell */}
       <main className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Antigravity Mission Inbox + Artifacts Rail (on Agent view or Split mode) */}
-        {(centerView === 'agent' || (splitWorkspace && centerView === 'files')) && showAgentRail && (
-          <>
-            <div className="hidden xl:flex">
-              <AntigravityRail
-                sessions={sessionSummaries}
-                activeSessionId={activeSessionId}
-                onSelectSession={handleSelectSession}
-                onCreateSession={handleNewSession}
-                onDeleteSession={handleDeleteSession}
-                artifacts={artifacts}
-                activeArtifactId={activeArtifactId}
-                onOpenArtifact={(art) => openArtifactInInspector(art.id)}
-                onOpenCommandPalette={() => setShowCommandPalette(true)}
-                onOpenSettings={() => openSettings('general')}
-                modifiedFilesCount={modifiedPaths.length}
-                onOpenDiffReview={() => {
-                  setRightInspectorTab('diff');
-                  setShowRightPanel(true);
-                  if (modifiedPaths.length > 0) {
-                    toggleSplitWorkspace(true);
-                    handleSelectFileAtLine(modifiedPaths[0], undefined, true);
-                  }
-                }}
-                widthPx={paneWidths.leftRail}
-              />
-            </div>
-            <PaneResizeHandle
-              ariaLabel="Resize workspace rail"
-              onMouseDown={startPaneResize('leftRail', 1, 180, 340)}
-              onDoubleClick={() => resetPaneWidth('leftRail')}
-              className="hidden xl:block"
-            />
-          </>
-        )}
+        {/* Left Antigravity Mission Inbox + Artifacts Rail (desktop docked xl+ / slide-over drawer < xl) */}
+        {(centerView === 'agent' || (splitWorkspace && centerView === 'files')) &&
+          (showAgentRail || showMobileRail) && (
+            <>
+              {showMobileRail && (
+                <div
+                  aria-hidden="true"
+                  onClick={() => setShowMobileRail(false)}
+                  className="absolute inset-0 z-30 bg-black/50 backdrop-blur-[1px] xl:hidden"
+                />
+              )}
+              <div
+                className={`min-h-0 overflow-hidden ${
+                  showMobileRail
+                    ? 'absolute inset-y-0 left-0 z-40 flex w-[min(272px,86vw)] shadow-2xl shadow-black/70'
+                    : 'hidden'
+                } ${
+                  showAgentRail
+                    ? 'xl:static xl:z-auto xl:flex xl:w-auto xl:shadow-none'
+                    : 'xl:hidden'
+                }`}
+              >
+                <AntigravityRail
+                  sessions={sessionSummaries}
+                  activeSessionId={activeSessionId}
+                  onSelectSession={handleSelectSession}
+                  onCreateSession={handleNewSession}
+                  onDeleteSession={handleDeleteSession}
+                  artifacts={artifacts}
+                  activeArtifactId={activeArtifactId}
+                  onOpenArtifact={(art) => openArtifactInInspector(art.id)}
+                  onOpenCommandPalette={() => {
+                    setShowMobileRail(false);
+                    setShowCommandPalette(true);
+                  }}
+                  onOpenSettings={() => {
+                    setShowMobileRail(false);
+                    openSettings('general');
+                  }}
+                  modifiedFilesCount={modifiedPaths.length}
+                  onOpenDiffReview={() => {
+                    setShowMobileRail(false);
+                    setRightInspectorTab('diff');
+                    setShowRightPanel(true);
+                    if (modifiedPaths.length > 0) {
+                      toggleSplitWorkspace(true);
+                      handleSelectFileAtLine(modifiedPaths[0], undefined, true);
+                    }
+                  }}
+                  widthPx={showMobileRail ? 272 : paneWidths.leftRail}
+                />
+              </div>
+              {showAgentRail && (
+                <PaneResizeHandle
+                  ariaLabel="Resize workspace rail"
+                  onMouseDown={startPaneResize('leftRail', 1, 180, 340)}
+                  onDoubleClick={() => resetPaneWidth('leftRail')}
+                  className="hidden xl:block"
+                />
+              )}
+            </>
+          )}
 
         {/* Left File Explorer (only in Files view) */}
         {centerView === 'files' && showExplorer && (
@@ -5925,6 +6191,7 @@ export default function App() {
                       }}
                       showTerminal={showTerminal}
                       onToggleTerminal={() => setShowTerminal((v) => !v)}
+                      onAskAboutSelection={handleAskAboutSelection}
                       onNotifySave={(path) =>
                         pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
                       }
@@ -6031,6 +6298,7 @@ export default function App() {
                         }}
                         showTerminal={showTerminal}
                         onToggleTerminal={() => setShowTerminal((v) => !v)}
+                        onAskAboutSelection={handleAskAboutSelection}
                         onNotifySave={(path) =>
                           pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
                         }
