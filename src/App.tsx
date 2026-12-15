@@ -7,6 +7,8 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   Columns2,
   Keyboard,
+  Maximize2,
+  Minimize2,
   PanelLeft,
   PanelRight,
   Plus,
@@ -178,6 +180,13 @@ import {
   PendingToolApproval,
 } from './components/CursorChatPanel';
 import { HopfSidePanel } from './components/HopfSidePanel';
+import { RightInspectorTab, UnifiedRightInspector } from './components/UnifiedRightInspector';
+import {
+  createPromptSnippet,
+  loadPromptSnippets,
+  PromptSnippet,
+  savePromptSnippets,
+} from './engine/promptSnippets';
 import { mergeUniqueTraces } from './engine/traceMerging';
 import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRail';
 import { ArtifactDrawer } from './components/ArtifactDrawer';
@@ -522,6 +531,38 @@ export default function App() {
     }
   });
   const [loadedCheckpoints, setLoadedCheckpoints] = useState<LoadedCheckpointRecord[]>([]);
+  const [queuedMessages, setQueuedMessages] = useState<string[]>([]);
+  const [snippets, setSnippets] = useState<PromptSnippet[]>(() => loadPromptSnippets());
+  const [openSnippetsNonce, setOpenSnippetsNonce] = useState(0);
+  const [rightInspectorTab, setRightInspectorTab] = useState<RightInspectorTab>('hopf');
+  const [lastLabView, setLastLabView] = useState<'traces' | 'telemetry' | 'scoreboard'>('traces');
+  const [focusMode, setFocusMode] = useState(false);
+  const focusModeRef = useRef(false);
+  focusModeRef.current = focusMode;
+  const focusSnapshotRef = useRef<{
+    showAgentRail: boolean;
+    showRightPanel: boolean;
+    showTerminal: boolean;
+    showExplorer: boolean;
+  } | null>(null);
+  const panesVisibilityRef = useRef({
+    showAgentRail,
+    showRightPanel,
+    showTerminal,
+    showExplorer,
+  });
+  panesVisibilityRef.current = {
+    showAgentRail,
+    showRightPanel,
+    showTerminal,
+    showExplorer,
+  };
+
+  useEffect(() => {
+    if (centerView === 'traces' || centerView === 'telemetry' || centerView === 'scoreboard') {
+      setLastLabView(centerView);
+    }
+  }, [centerView]);
 
   const toggleSplitWorkspace = useCallback((next?: boolean) => {
     setSplitWorkspace((prev) => {
@@ -545,6 +586,44 @@ export default function App() {
     },
     []
   );
+
+  const toggleFocusMode = useCallback(
+    (next?: boolean) => {
+      const target = typeof next === 'boolean' ? next : !focusModeRef.current;
+      if (target === focusModeRef.current) return;
+      if (target) {
+        focusSnapshotRef.current = { ...panesVisibilityRef.current };
+        setShowAgentRail(false);
+        setShowRightPanel(false);
+        setShowTerminal(false);
+        setShowExplorer(false);
+        setFocusMode(true);
+        pushToast('Zen Focus Mode active', 'info', 'Press ⌘⇧Z or click Focus to restore panes');
+      } else {
+        const snap = focusSnapshotRef.current;
+        if (snap) {
+          setShowAgentRail(snap.showAgentRail);
+          setShowRightPanel(snap.showRightPanel);
+          setShowTerminal(snap.showTerminal);
+          setShowExplorer(snap.showExplorer);
+        } else {
+          setShowAgentRail(true);
+          setShowRightPanel(true);
+          setShowExplorer(true);
+        }
+        focusSnapshotRef.current = null;
+        setFocusMode(false);
+        pushToast('Restored workspace panes', 'info');
+      }
+    },
+    [pushToast]
+  );
+
+  const openArtifactInInspector = useCallback((id: string) => {
+    setActiveArtifactId(id);
+    setRightInspectorTab('artifact');
+    setShowRightPanel(true);
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -1244,6 +1323,9 @@ export default function App() {
         setCenterView((prev) => (prev === 'agent' || prev === 'files' ? prev : 'agent'));
         setMobilePane('main');
         toggleSplitWorkspace();
+      } else if (key === 'z' && e.shiftKey) {
+        e.preventDefault();
+        toggleFocusMode();
       } else if (e.key === ',') {
         e.preventDefault();
         setSettingsOpen((v) => !v);
@@ -1254,7 +1336,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggleSplitWorkspace]);
+  }, [toggleFocusMode, toggleSplitWorkspace]);
 
   // Persist active conversation into multi-session inbox
   useEffect(() => {
@@ -2245,10 +2327,10 @@ export default function App() {
     (name: string) => {
       const target = artifacts.find((a) => a.name.toLowerCase() === name.trim().toLowerCase());
       if (target) {
-        setActiveArtifactId(target.id);
+        openArtifactInInspector(target.id);
       }
     },
-    [artifacts]
+    [artifacts, openArtifactInInspector]
   );
 
   const handleUpdateArtifact = useCallback((id: string, nextContent: string) => {
@@ -2266,6 +2348,78 @@ export default function App() {
       handleSelectFile(wsPath);
     },
     [handleChangeFileContent, handleSelectFile]
+  );
+
+  const handleAddSnippet = useCallback(
+    (title: string, prompt: string) => {
+      const nextItem = createPromptSnippet(title, prompt);
+      setSnippets((prev) => {
+        const updated = [nextItem, ...prev].slice(0, 32);
+        savePromptSnippets(updated);
+        return updated;
+      });
+      pushToast(`Saved snippet "${nextItem.title}"`, 'success');
+    },
+    [pushToast]
+  );
+
+  const handleDeleteSnippet = useCallback((id: string) => {
+    setSnippets((prev) => {
+      const updated = prev.filter((item) => item.id !== id);
+      savePromptSnippets(updated);
+      return updated;
+    });
+  }, []);
+
+  const handleQueueMessage = useCallback(
+    (text: string) => {
+      const cleaned = text.trim();
+      if (!cleaned) return;
+      setQueuedMessages((prev) => [...prev, cleaned]);
+      pushToast('Queued follow-up message', 'info', 'Will send automatically when turn completes');
+    },
+    [pushToast]
+  );
+
+  const handleRemoveQueuedMessage = useCallback((index: number) => {
+    setQueuedMessages((prev) => prev.filter((_, i) => i !== index));
+  }, []);
+
+  const handleForkFromMessage = useCallback(
+    (messageId: string) => {
+      const idx = messages.findIndex((m) => m.id === messageId);
+      if (idx === -1) return;
+      const forkedSlice = messages.slice(0, idx + 1).map((m) => ({ ...m, isStreaming: false }));
+      const sourceTitle =
+        sessions.find((s) => s.id === activeSessionId)?.title ?? 'Mission';
+      const baseTitle = sourceTitle.replace(/^Fork ·\s*/i, '').slice(0, 34);
+      const forkedSession: StoredAgentSession = {
+        id: `session-${Date.now()}-fork`,
+        title: `Fork · ${baseTitle}`,
+        updatedAt: nowTimeLabel(),
+        messages: forkedSlice,
+      };
+      setSessions((prev) => [forkedSession, ...prev].slice(0, 16));
+      setActiveSessionId(forkedSession.id);
+      setMessages(forkedSlice);
+      setLiveBackdropTokens([]);
+      GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
+      setCenterView('agent');
+      setMobilePane('main');
+      pushToast(`Forked thread (${forkedSlice.length} turns)`, 'success', forkedSession.title);
+    },
+    [activeSessionId, messages, pushToast, sessions]
+  );
+
+  const handleApplyCodeBlock = useCallback(
+    (code: string, _lang: string) => {
+      const targetPath = activeFilePath || files[0]?.path || 'src/scratch.ts';
+      handleChangeFileContent(targetPath, code, { forceSnapshot: true });
+      setRightInspectorTab('diff');
+      setShowRightPanel(true);
+      pushToast(`Applied code to ${targetPath}`, 'success', 'Inspect or revert in the Diff tab');
+    },
+    [activeFilePath, files, handleChangeFileContent, pushToast]
   );
 
   const handleStopGenerating = useCallback(() => {
@@ -2289,6 +2443,7 @@ export default function App() {
     setSessions((prev) => [fresh, ...prev].slice(0, 16));
     setActiveSessionId(fresh.id);
     setMessages([]);
+    setQueuedMessages([]);
     setRecentToolCalls([]);
     setLiveBackdropTokens([]);
     GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
@@ -4956,6 +5111,35 @@ export default function App() {
     URL.revokeObjectURL(url);
   }, [activeModelLabel, activeSessionId, messages, sessions]);
 
+  // Auto-dispatch queued follow-up prompts sequentially once the current stream finishes
+  const queuedDispatchLockRef = useRef(false);
+  useEffect(() => {
+    if (isGenerating || queuedMessages.length === 0 || queuedDispatchLockRef.current) return;
+    queuedDispatchLockRef.current = true;
+    const [nextPrompt, ...rest] = queuedMessages;
+    setQueuedMessages(rest);
+    void Promise.resolve(handleSendMessage(nextPrompt)).finally(() => {
+      queuedDispatchLockRef.current = false;
+    });
+  }, [isGenerating, queuedMessages, handleSendMessage]);
+
+  const handleSendQueuedNow = useCallback(
+    (index: number) => {
+      const target = queuedMessages[index];
+      if (!target) return;
+      setQueuedMessages((prev) => prev.filter((_, i) => i !== index));
+      if (isGenerating) {
+        handleStopGenerating();
+        window.setTimeout(() => {
+          void handleSendMessage(target);
+        }, 60);
+      } else {
+        void handleSendMessage(target);
+      }
+    },
+    [handleSendMessage, handleStopGenerating, isGenerating, queuedMessages]
+  );
+
   const handleExecuteSlashCommand = useCallback(
     (name: SlashCommandName, args: string) => {
       if (name === 'clear') {
@@ -5014,6 +5198,8 @@ export default function App() {
         return;
       }
       if (name === 'diff') {
+        setRightInspectorTab('diff');
+        setShowRightPanel(true);
         if (modifiedPaths.length > 0) {
           if (!splitWorkspace) toggleSplitWorkspace(true);
           handleSelectFileAtLine(modifiedPaths[0], undefined, true);
@@ -5034,6 +5220,14 @@ export default function App() {
       if (name === 'bench') {
         setCenterView('scoreboard');
         setMobilePane('main');
+        return;
+      }
+      if (name === 'snippet') {
+        setOpenSnippetsNonce((n) => n + 1);
+        return;
+      }
+      if (name === 'focus') {
+        toggleFocusMode();
         return;
       }
       if (name === 'rewind') {
@@ -5070,6 +5264,7 @@ export default function App() {
       preserve4DFiber,
       pushToast,
       splitWorkspace,
+      toggleFocusMode,
       toggleSplitWorkspace,
     ]
   );
@@ -5218,16 +5413,42 @@ export default function App() {
           ? resolveLocalKvCacheWindow(convertedStatus.config)
           : 4096
       }
+      queuedMessages={queuedMessages}
+      onQueueMessage={handleQueueMessage}
+      onRemoveQueuedMessage={handleRemoveQueuedMessage}
+      onSendQueuedNow={handleSendQueuedNow}
+      onForkFromMessage={handleForkFromMessage}
+      onApplyCodeBlock={handleApplyCodeBlock}
+      snippets={snippets}
+      onAddSnippet={handleAddSnippet}
+      onDeleteSnippet={handleDeleteSnippet}
+      openSnippetsNonce={openSnippetsNonce}
+      preserve4DFiber={preserve4DFiber}
+      onToggle4DFiber={() => handleToggle4DFiber()}
+      thinkingBudget={thinkingBudget}
+      onChangeThinkingBudget={handleChangeThinkingBudget}
+      toolPolicy={toolPolicy}
+      onChangeToolPolicy={setToolPolicy}
     />
   );
 
-  const navItems = [
-    { id: 'agent', label: 'Agent' },
-    { id: 'files', label: 'Files' },
+  const isLabView =
+    centerView === 'traces' || centerView === 'telemetry' || centerView === 'scoreboard';
+
+  const topNavItems = [
+    { id: 'agent' as const, label: 'Agent', active: centerView === 'agent' && mobilePane === 'main' },
+    { id: 'files' as const, label: 'Files', active: centerView === 'files' && mobilePane === 'main' },
+    { id: 'lab' as const, label: 'Lab', active: isLabView && mobilePane === 'main' },
+  ];
+
+  const labSubItems: ReadonlyArray<{
+    readonly id: 'traces' | 'telemetry' | 'scoreboard';
+    readonly label: string;
+  }> = [
     { id: 'traces', label: 'Traces' },
     { id: 'telemetry', label: 'Telemetry' },
     { id: 'scoreboard', label: 'Scoreboard' },
-  ] as const;
+  ];
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090B0F] text-[#E6E8EC]">
@@ -5252,29 +5473,47 @@ export default function App() {
           aria-label="Workspace views"
           className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-white/[0.03] p-0.5 text-xs font-medium ring-1 ring-inset ring-white/[0.05]"
         >
-          {navItems.map((item) => {
-            const active = centerView === item.id && mobilePane === 'main';
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => {
+          {topNavItems.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => {
+                if (item.id === 'lab') {
+                  setCenterView(lastLabView);
+                } else {
                   setCenterView(item.id);
-                  setMobilePane('main');
-                }}
-                className={`shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 transition-all duration-150 ${
-                  active
-                    ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                    : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#E2E8F5]'
-                }`}
-              >
-                {item.label}
-              </button>
-            );
-          })}
+                }
+                setMobilePane('main');
+              }}
+              className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1 transition-all duration-150 ${
+                item.active
+                  ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                  : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#E2E8F5]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            data-testid="header-focus-toggle"
+            aria-pressed={focusMode}
+            aria-label={focusMode ? 'Exit Zen Focus Mode' : 'Enter Zen Focus Mode'}
+            title="Zen Focus Mode (⌘⇧Z)"
+            onClick={() => toggleFocusMode()}
+            className={`hidden h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 lg:flex ${
+              focusMode
+                ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
+                : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+            }`}
+          >
+            {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
+            <span className="hidden xl:inline">Focus</span>
+          </button>
+
           <button
             type="button"
             data-testid="header-split-toggle"
@@ -5307,7 +5546,7 @@ export default function App() {
             aria-label="Toggle Terminal"
             title="Terminal (Ctrl+`)"
             onClick={() => {
-              if (centerView === 'traces' || centerView === 'telemetry' || centerView === 'scoreboard') {
+              if (isLabView) {
                 setCenterView('agent');
               }
               setMobilePane('main');
@@ -5357,7 +5596,7 @@ export default function App() {
                 : 'text-[#9AA4B8] hover:bg-white/[0.07] hover:text-white'
             }`}
           >
-            {mobilePane === 'telemetry' ? 'Back' : 'Hopf'}
+            {mobilePane === 'telemetry' ? 'Back' : 'Inspect'}
           </button>
 
           <button
@@ -5403,11 +5642,13 @@ export default function App() {
                 onDeleteSession={handleDeleteSession}
                 artifacts={artifacts}
                 activeArtifactId={activeArtifactId}
-                onOpenArtifact={(art) => setActiveArtifactId(art.id)}
+                onOpenArtifact={(art) => openArtifactInInspector(art.id)}
                 onOpenCommandPalette={() => setShowCommandPalette(true)}
                 onOpenSettings={() => openSettings('general')}
                 modifiedFilesCount={modifiedPaths.length}
                 onOpenDiffReview={() => {
+                  setRightInspectorTab('diff');
+                  setShowRightPanel(true);
                   if (modifiedPaths.length > 0) {
                     toggleSplitWorkspace(true);
                     handleSelectFileAtLine(modifiedPaths[0], undefined, true);
@@ -5689,6 +5930,43 @@ export default function App() {
             </>
           )}
 
+          {/* Sleek 3-Tab Lab Sub-Bar (Traces · Telemetry · Scoreboard) */}
+          {isLabView && (
+            <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0A0C12]/90 px-4 backdrop-blur-xl">
+              <div
+                role="tablist"
+                aria-label="Lab destinations"
+                className="flex items-center gap-1 text-xs font-medium"
+              >
+                {labSubItems.map((sub) => {
+                  const active = centerView === sub.id;
+                  return (
+                    <button
+                      key={sub.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => {
+                        setCenterView(sub.id);
+                        setMobilePane('main');
+                      }}
+                      className={`rounded-md px-2.5 py-1 transition-colors ${
+                        active
+                          ? 'bg-white/[0.09] text-white'
+                          : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#E2E8F5]'
+                      }`}
+                    >
+                      {sub.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="hidden font-mono text-[10.5px] text-[#6B758B] sm:inline">
+                UOR-R4 Lab · {activeModelLabel}
+              </span>
+            </div>
+          )}
+
           {centerView === 'traces' && (
             <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
               <StudioErrorBoundary paneName="4D Hopf Traces">
@@ -5781,13 +6059,13 @@ export default function App() {
             )}
         </div>
 
-        {/* Collapsible Right-Hand Side Telemetry Window (Interactive 4D Hopf + 256-Cell CSR Matrix; hidden inside full Traces/Telemetry/Scoreboard views) */}
-        {centerView !== 'traces' && centerView !== 'telemetry' && centerView !== 'scoreboard' && (
+        {/* Unified Right Inspector (Hopf · Artifact · Diff) */}
+        {!isLabView && (
           <>
             {showRightPanel && (
               <PaneResizeHandle
-                ariaLabel="Resize 4D Hopf panel"
-                onMouseDown={startPaneResize('rightPanel', -1, 280, 520)}
+                ariaLabel="Resize right inspector"
+                onMouseDown={startPaneResize('rightPanel', -1, 300, 560)}
                 onDoubleClick={() => resetPaneWidth('rightPanel')}
                 className="hidden lg:block"
               />
@@ -5797,45 +6075,75 @@ export default function App() {
                 mobilePane === 'telemetry' ? 'flex w-full' : 'hidden'
               } ${showRightPanel ? 'lg:flex lg:w-auto' : 'lg:hidden'}`}
             >
-              <StudioErrorBoundary paneName="4D Hopf Telemetry" compact>
-                <HopfSidePanel
-                  manifold={manifold}
-                  pulseCounter={pulseCounter}
-                  liveTokens={liveBackdropTokens}
-                  turnTokens={
-                    isGenerating && liveBackdropTokens.length > 0
-                      ? undefined
-                      : traces.find((t) => t.tokens && t.tokens.length > 0)?.tokens
-                  }
-                  selectedTokenIndex={focusedTokenIndex}
-                  onSelectToken={(tok: TokenAuditRecord) => setFocusedTokenIndex(tok.index)}
-                  onInspectTokenInTraces={(tok: TokenAuditRecord) => {
-                    const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
-                    if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
-                    setFocusedTokenIndex(tok.index);
-                    setCenterView('traces');
-                    setMobilePane('main');
-                  }}
-                  isStreaming={isGenerating}
-                  streamPhase={activeStreamPhase}
-                  preserve4DFiber={preserve4DFiber}
-                  onToggle4DFiber={() => handleToggle4DFiber()}
-                  onResetManifold={handleResetManifold}
-                  activeModelLabel={activeModelLabel}
-                  showExpandHopf
-                  onExpandHopf={() => {
-                    const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
-                    if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
-                    setCenterView('traces');
-                    setMobilePane('main');
-                  }}
-                  onOpenTelemetry={() => {
-                    setCenterView('telemetry');
-                    setMobilePane('main');
-                  }}
-                  paused={shouldPause4DCanvases}
-                  chatContent={centerView !== 'agent' ? renderChatPanel('sidebar') : undefined}
+              <StudioErrorBoundary paneName="Unified Right Inspector" compact>
+                <UnifiedRightInspector
+                  activeTab={rightInspectorTab}
+                  onChangeTab={setRightInspectorTab}
                   widthPx={paneWidths.rightPanel}
+                  hopfContent={
+                    <HopfSidePanel
+                      embedded
+                      manifold={manifold}
+                      pulseCounter={pulseCounter}
+                      liveTokens={liveBackdropTokens}
+                      turnTokens={
+                        isGenerating && liveBackdropTokens.length > 0
+                          ? undefined
+                          : traces.find((t) => t.tokens && t.tokens.length > 0)?.tokens
+                      }
+                      selectedTokenIndex={focusedTokenIndex}
+                      onSelectToken={(tok: TokenAuditRecord) => setFocusedTokenIndex(tok.index)}
+                      onInspectTokenInTraces={(tok: TokenAuditRecord) => {
+                        const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
+                        if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
+                        setFocusedTokenIndex(tok.index);
+                        setCenterView('traces');
+                        setMobilePane('main');
+                      }}
+                      isStreaming={isGenerating}
+                      streamPhase={activeStreamPhase}
+                      preserve4DFiber={preserve4DFiber}
+                      onToggle4DFiber={() => handleToggle4DFiber()}
+                      onResetManifold={handleResetManifold}
+                      activeModelLabel={activeModelLabel}
+                      showExpandHopf
+                      onExpandHopf={() => {
+                        const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
+                        if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
+                        setCenterView('traces');
+                        setMobilePane('main');
+                      }}
+                      onOpenTelemetry={() => {
+                        setCenterView('telemetry');
+                        setMobilePane('main');
+                      }}
+                      paused={shouldPause4DCanvases || rightInspectorTab !== 'hopf'}
+                      chatContent={
+                        centerView !== 'agent' && !splitWorkspace
+                          ? renderChatPanel('sidebar')
+                          : undefined
+                      }
+                    />
+                  }
+                  artifacts={artifacts}
+                  activeArtifact={activeArtifact}
+                  onSelectArtifact={setActiveArtifactId}
+                  onSaveArtifactToWorkspace={handleSaveArtifactToWorkspace}
+                  onUpdateArtifact={handleUpdateArtifact}
+                  onApproveArtifact={handleApproveArtifact}
+                  onRequestArtifactRevision={handleRequestArtifactRevision}
+                  modifiedPaths={modifiedPaths}
+                  files={files}
+                  fileSnapshots={fileSnapshots}
+                  onOpenDiffInEditor={(path) => {
+                    if (!splitWorkspace) toggleSplitWorkspace(true);
+                    handleSelectFileAtLine(path, undefined, true);
+                  }}
+                  onAcceptFile={handleAcceptAllDiff}
+                  onRevertFile={handleUndoFileEdit}
+                  onAcceptAllFiles={handleAcceptAllModifiedFiles}
+                  onRevertAllFiles={handleRevertAllModifiedFiles}
+                  onClosePanel={() => setShowRightPanel(false)}
                 />
               </StudioErrorBoundary>
             </div>
@@ -5953,15 +6261,17 @@ export default function App() {
         </StudioErrorBoundary>
       )}
 
-      {/* Antigravity Artifact Drawer, Keyboard Shortcuts Sheet & Quick Command Palette (Cmd+K / Cmd+P / Cmd+/) */}
-      <ArtifactDrawer
-        artifact={activeArtifact}
-        onClose={() => setActiveArtifactId(null)}
-        onSaveToWorkspace={handleSaveArtifactToWorkspace}
-        onUpdateArtifact={handleUpdateArtifact}
-        onApproveAndExecute={handleApproveArtifact}
-        onRequestRevision={handleRequestArtifactRevision}
-      />
+      {/* Fallback Modal Artifact Drawer ONLY when the Unified Right Inspector is hidden (full-width Lab views) */}
+      {isLabView && (
+        <ArtifactDrawer
+          artifact={activeArtifact}
+          onClose={() => setActiveArtifactId(null)}
+          onSaveToWorkspace={handleSaveArtifactToWorkspace}
+          onUpdateArtifact={handleUpdateArtifact}
+          onApproveAndExecute={handleApproveArtifact}
+          onRequestRevision={handleRequestArtifactRevision}
+        />
+      )}
 
       <KeyboardShortcutsModal
         open={showShortcutsModal}
@@ -5983,7 +6293,7 @@ export default function App() {
         }}
         onOpenSettings={openSettings}
         onOpenFile={handleSelectFile}
-        onOpenArtifact={(art) => setActiveArtifactId(art.id)}
+        onOpenArtifact={(art) => openArtifactInInspector(art.id)}
         onRunToolSample={handleRunToolSample}
         onRunWorkflow={(wf) => handleExecuteWorkflow(wf, '')}
       />

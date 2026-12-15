@@ -18,6 +18,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
       { keys: ['⌘', '⇧', 'F'], label: 'Search Across All Workspace Files' },
       { keys: ['⌘', ','], label: 'Open Studio Settings' },
       { keys: ['⌘', '\\'], label: 'Toggle Dual-Pane Split (Agent + Editor)' },
+      { keys: ['⌘', '⇧', 'Z'], label: 'Toggle Zen / Focus Mode' },
       { keys: ['Ctrl', '`'], label: 'Toggle Integrated Linux Terminal' },
       { keys: ['⌘', '/'], label: 'Show Keyboard Shortcuts' },
     ],
@@ -25,7 +26,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
   {
     title: 'Agent Composer',
     items: [
-      { keys: ['Enter'], label: 'Send Prompt' },
+      { keys: ['Enter'], label: 'Send Prompt (or Queue Follow-up While Streaming)' },
       { keys: ['⇧', 'Enter'], label: 'Insert Newline' },
       { keys: ['↑', '↓'], label: 'Cycle Previous Prompt History' },
       { keys: ['/'], label: 'Run Built-in Command or Project Workflow' },

@@ -31,6 +31,7 @@ interface HopfSidePanelProps {
   paused?: boolean;
   chatContent?: React.ReactNode;
   widthPx?: number;
+  embedded?: boolean;
 }
 
 const ALL_256_CELLS: readonly number[] = Array.from({ length: 256 }, (_, i) => i);
@@ -60,6 +61,7 @@ export function HopfSidePanel({
   paused = false,
   chatContent,
   widthPx,
+  embedded = false,
 }: HopfSidePanelProps) {
   const [activeView, setActiveView] = useState<SidePanelView>('hopf');
   const [hoveredCell, setHoveredCell] = useState<number | null>(null);
@@ -189,10 +191,14 @@ export function HopfSidePanel({
   return (
     <aside
       aria-label="Live Interactive 4D Hopf and CSR Admittance Panel"
-      style={widthPx ? { width: `${widthPx}px` } : undefined}
-      className={`flex h-full flex-col border-l border-white/[0.06] bg-[#090B0F]/78 backdrop-blur-2xl ${
-        widthPx ? 'w-full lg:w-auto' : 'w-full lg:w-[320px] xl:w-[344px]'
-      }`}
+      style={!embedded && widthPx ? { width: `${widthPx}px` } : undefined}
+      className={
+        embedded
+          ? 'flex h-full w-full flex-col bg-transparent'
+          : `flex h-full flex-col border-l border-white/[0.06] bg-[#090B0F]/78 backdrop-blur-2xl ${
+              widthPx ? 'w-full lg:w-auto' : 'w-full lg:w-[320px] xl:w-[344px]'
+            }`
+      }
     >
       {/* Clean Header */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">

@@ -25,6 +25,7 @@ interface ArtifactDrawerProps {
   onUpdateArtifact?: (id: string, nextContent: string) => void;
   onApproveAndExecute?: (artifact: AgentArtifact, comments: readonly string[]) => void;
   onRequestRevision?: (artifact: AgentArtifact, comments: readonly string[]) => void;
+  embedded?: boolean;
 }
 
 const ARTIFACT_INLINE_CODE_CLASS =
@@ -41,6 +42,7 @@ export function ArtifactDrawer({
   onUpdateArtifact,
   onApproveAndExecute,
   onRequestRevision,
+  embedded = false,
 }: ArtifactDrawerProps) {
   const [copied, setCopied] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
@@ -61,13 +63,13 @@ export function ArtifactDrawer({
   }, [artifact?.id, artifact?.content]);
 
   useEffect(() => {
-    if (!artifact) return;
+    if (!artifact || embedded) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [artifact, onClose]);
+  }, [artifact, embedded, onClose]);
 
   if (!artifact) return null;
 
@@ -96,19 +98,16 @@ export function ArtifactDrawer({
     ? [...comments, commentDraft.trim()]
     : comments;
 
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label={`Artifact ${artifact.name}`}
-      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-end bg-black/55 backdrop-blur-md"
-      onClick={onClose}
-    >
+  const drawerBody = (
       <div
-        className="studio-drawer-in flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-[#0B0E15]/92 shadow-[-24px_0_80px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+        className={
+          embedded
+            ? 'flex h-full w-full flex-col bg-transparent'
+            : 'studio-drawer-in flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-[#0B0E15]/92 shadow-[-24px_0_80px_rgba(0,0,0,0.65)] backdrop-blur-2xl'
+        }
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3.5">
+        <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-4 py-3">
           <div className="flex min-w-0 items-center gap-2.5">
             <FileText className="h-4 w-4 shrink-0 text-[#34D399]" />
             <div className="min-w-0">
@@ -420,6 +419,21 @@ export function ArtifactDrawer({
           </div>
         )}
       </div>
+  );
+
+  if (embedded) {
+    return drawerBody;
+  }
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Artifact ${artifact.name}`}
+      className="fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      {drawerBody}
     </div>
   );
 }

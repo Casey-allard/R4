@@ -1367,6 +1367,8 @@ export type SlashCommandName =
   | 'hopf'
   | 'bench'
   | 'rewind'
+  | 'snippet'
+  | 'focus'
   | 'compact'
   | 'clear'
   | 'export';
@@ -1395,6 +1397,20 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     takesArg: false,
   },
   {
+    command: '/focus',
+    name: 'focus',
+    description: 'Toggle Zen Focus Mode (hides surrounding panels cleanly)',
+    usage: '/focus',
+    takesArg: false,
+  },
+  {
+    command: '/snippet',
+    name: 'snippet',
+    description: 'Open Saved Prompt Snippets picker or save a template',
+    usage: '/snippet',
+    takesArg: false,
+  },
+  {
     command: '/diff',
     name: 'diff',
     description: 'Open pending workspace file changes in Diff review mode',
@@ -1411,7 +1427,7 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
   {
     command: '/bench',
     name: 'bench',
-    description: 'Open the Scoreboard & checkpoint comparison view',
+    description: 'Open the Lab Scoreboard & checkpoint comparison view',
     usage: '/bench',
     takesArg: false,
   },

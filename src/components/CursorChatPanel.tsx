@@ -4,6 +4,7 @@ import {
   ArrowDown,
   ArrowUp,
   AtSign,
+  Bookmark,
   BookOpen,
   Check,
   CheckCircle2,
@@ -12,20 +13,26 @@ import {
   ChevronRight,
   Circle,
   Copy,
+  FileCheck2,
   FileCode2,
   FileText,
   FolderInput,
+  GitBranch,
   Globe,
+  ListPlus,
   Loader2,
+  Orbit,
   Paperclip,
   Pencil,
   Play,
   RotateCcw,
   Search,
+  SendHorizontal,
   ShieldCheck,
   SlidersHorizontal,
   Square,
   Terminal,
+  Trash2,
   Upload,
   WifiOff,
   Wrench,
@@ -58,7 +65,10 @@ import {
   parseSlashCommand,
   SLASH_COMMANDS,
   SlashCommandName,
+  THINKING_BUDGET_PRESETS,
+  ThinkingBudgetSetting,
 } from '../engine/chatRuntimeLogic';
+import { PromptSnippet } from '../engine/promptSnippets';
 import { TurnCheckpoint } from '../engine/diffAndCheckpoints';
 import {
   DiscoveredProjectRule,
@@ -186,6 +196,22 @@ interface CursorChatPanelProps {
   onAcceptAllFiles?: () => void;
   onRevertAllFiles?: () => void;
   maxContextTokens?: number;
+  queuedMessages?: readonly string[];
+  onQueueMessage?: (text: string) => void;
+  onRemoveQueuedMessage?: (index: number) => void;
+  onSendQueuedNow?: (index: number) => void;
+  onForkFromMessage?: (messageId: string) => void;
+  onApplyCodeBlock?: (code: string, lang: string) => void;
+  snippets?: readonly PromptSnippet[];
+  onAddSnippet?: (title: string, prompt: string) => void;
+  onDeleteSnippet?: (id: string) => void;
+  openSnippetsNonce?: number;
+  preserve4DFiber?: boolean;
+  onToggle4DFiber?: () => void;
+  thinkingBudget?: ThinkingBudgetSetting;
+  onChangeThinkingBudget?: (next: ThinkingBudgetSetting) => void;
+  toolPolicy?: 'auto' | 'review';
+  onChangeToolPolicy?: (next: 'auto' | 'review') => void;
 }
 
 const STARTER_PROMPTS = [
@@ -272,16 +298,33 @@ function highlightCodeLine(line: string): React.ReactNode[] {
 
 const SHELL_CODE_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'console']);
 
+function stripMarkdownToPlainText(markdown: string): string {
+  return markdown
+    .replace(/```[a-zA-Z0-9_-]*\n?([\s\S]*?)```/g, (_, code: string) => code.trimEnd())
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/\*\*(.*?)\*\*/g, '$1')
+    .replace(/__(.*?)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^\s*>\s?/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function SimpleMarkdown({
   text,
   compact = false,
   onRunCommand,
+  onApplyCode,
+  activeFileName,
 }: {
   text: string;
   compact?: boolean;
   onRunCommand?: (command: string) => void;
+  onApplyCode?: (code: string, lang: string) => void;
+  activeFileName?: string;
 }) {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
+  const [appliedIdx, setAppliedIdx] = useState<number | null>(null);
   const blocks = parseMarkdownBlocks(text);
 
   return (
@@ -302,8 +345,12 @@ function SimpleMarkdown({
           const code = block.code;
           const codeLines = code.split('\n');
           const displayLang = CODE_LANG_LABELS[rawLang] ?? (rawLang || 'Code');
+          const isShell = SHELL_CODE_LANGS.has(rawLang.toLowerCase());
           const canRunInTerminal = Boolean(
-            onRunCommand && SHELL_CODE_LANGS.has(rawLang.toLowerCase()) && code.trim().length > 0
+            onRunCommand && isShell && code.trim().length > 0
+          );
+          const canApplyToFile = Boolean(
+            onApplyCode && !isShell && code.trim().length > 0
           );
 
           if (compact) {
@@ -342,6 +389,30 @@ function SimpleMarkdown({
                     >
                       <Play className="h-3 w-3" />
                       <span>Run</span>
+                    </button>
+                  )}
+                  {canApplyToFile && onApplyCode && (
+                    <button
+                      type="button"
+                      data-testid="code-apply-file-btn"
+                      onClick={() => {
+                        onApplyCode(code, rawLang);
+                        setAppliedIdx(idx);
+                        setTimeout(() => setAppliedIdx(null), 1600);
+                      }}
+                      title={
+                        activeFileName
+                          ? `Apply code to ${activeFileName}`
+                          : 'Apply code to active file'
+                      }
+                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#93B8FF] transition-colors hover:bg-[#152238] hover:text-white"
+                    >
+                      {appliedIdx === idx ? (
+                        <Check className="h-3 w-3 text-[#4ADE80]" />
+                      ) : (
+                        <FileCheck2 className="h-3 w-3" />
+                      )}
+                      <span>{appliedIdx === idx ? 'Applied' : 'Apply'}</span>
                     </button>
                   )}
                   <button
@@ -620,6 +691,22 @@ export function CursorChatPanel({
   onAcceptAllFiles,
   onRevertAllFiles,
   maxContextTokens = 4096,
+  queuedMessages = [],
+  onQueueMessage,
+  onRemoveQueuedMessage,
+  onSendQueuedNow,
+  onForkFromMessage,
+  onApplyCodeBlock,
+  snippets = [],
+  onAddSnippet,
+  onDeleteSnippet,
+  openSnippetsNonce = 0,
+  preserve4DFiber = true,
+  onToggle4DFiber,
+  thinkingBudget = 'auto',
+  onChangeThinkingBudget,
+  toolPolicy = 'auto',
+  onChangeToolPolicy,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -627,8 +714,12 @@ export function CursorChatPanel({
   const [showContextPicker, setShowContextPicker] = useState(false);
   const [showModelPopover, setShowModelPopover] = useState(false);
   const [showRulesPopover, setShowRulesPopover] = useState(false);
+  const [showSnippetsPopover, setShowSnippetsPopover] = useState(false);
+  const [showQuickControlsPopover, setShowQuickControlsPopover] = useState(false);
+  const [snippetTitleDraft, setSnippetTitleDraft] = useState('');
   const [toggledThoughtIds, setToggledThoughtIds] = useState<Record<string, boolean>>({});
   const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [copiedPlainMsgId, setCopiedPlainMsgId] = useState<string | null>(null);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [popupIndex, setPopupIndex] = useState(0);
@@ -641,15 +732,36 @@ export function CursorChatPanel({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerContainerRef = useRef<HTMLDivElement | null>(null);
 
+  // Open Saved Snippets popover when triggered via `/snippet` slash command
+  useEffect(() => {
+    if (openSnippetsNonce > 0) {
+      setShowSnippetsPopover(true);
+      setShowContextPicker(false);
+      setShowModelPopover(false);
+      setShowRulesPopover(false);
+      setShowQuickControlsPopover(false);
+    }
+  }, [openSnippetsNonce]);
+
   // Dismiss open composer popovers on outside click or Escape key
   useEffect(() => {
-    if (!showContextPicker && !showModelPopover && !showRulesPopover) return;
+    if (
+      !showContextPicker &&
+      !showModelPopover &&
+      !showRulesPopover &&
+      !showSnippetsPopover &&
+      !showQuickControlsPopover
+    ) {
+      return;
+    }
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (composerContainerRef.current && target && !composerContainerRef.current.contains(target)) {
         setShowContextPicker(false);
         setShowModelPopover(false);
         setShowRulesPopover(false);
+        setShowSnippetsPopover(false);
+        setShowQuickControlsPopover(false);
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
@@ -657,6 +769,8 @@ export function CursorChatPanel({
         setShowContextPicker(false);
         setShowModelPopover(false);
         setShowRulesPopover(false);
+        setShowSnippetsPopover(false);
+        setShowQuickControlsPopover(false);
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -665,7 +779,13 @@ export function CursorChatPanel({
       document.removeEventListener('mousedown', onPointerDown);
       window.removeEventListener('keydown', onKeyDown);
     };
-  }, [showContextPicker, showModelPopover, showRulesPopover]);
+  }, [
+    showContextPicker,
+    showModelPopover,
+    showRulesPopover,
+    showSnippetsPopover,
+    showQuickControlsPopover,
+  ]);
 
   const promptHistory = useMemo(() => {
     const combined: string[] = [];
@@ -877,7 +997,27 @@ export function CursorChatPanel({
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed || isGenerating) return;
+    if (!trimmed) return;
+
+    // If the Agent is actively streaming, queue normal follow-ups cleanly instead of blocking input
+    if (isGenerating) {
+      if (!trimmed.startsWith('/') && onQueueMessage) {
+        onQueueMessage(trimmed);
+        setExtraHistory((prev) =>
+          prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-39), trimmed]
+        );
+        setHistoryCursor(-1);
+        draftBeforeHistoryRef.current = '';
+        setInput('');
+        setShowContextPicker(false);
+        setShowModelPopover(false);
+        setShowRulesPopover(false);
+        setShowSnippetsPopover(false);
+        setShowQuickControlsPopover(false);
+        setDismissedAutocomplete(false);
+      }
+      return;
+    }
 
     // Check auto-discovered project slash workflows first (e.g., `/review src/foo.ts`)
     if (trimmed.startsWith('/') && onExecuteWorkflow) {
@@ -894,6 +1034,9 @@ export function CursorChatPanel({
         setInput('');
         setShowContextPicker(false);
         setShowModelPopover(false);
+        setShowRulesPopover(false);
+        setShowSnippetsPopover(false);
+        setShowQuickControlsPopover(false);
         setDismissedAutocomplete(false);
         onExecuteWorkflow(matchedWf, wfArgs);
         return;
@@ -910,6 +1053,9 @@ export function CursorChatPanel({
       setInput('');
       setShowContextPicker(false);
       setShowModelPopover(false);
+      setShowRulesPopover(false);
+      setShowSnippetsPopover(false);
+      setShowQuickControlsPopover(false);
       setDismissedAutocomplete(false);
       onExecuteSlashCommand(parsedSlash.name, parsedSlash.args);
       return;
@@ -924,6 +1070,9 @@ export function CursorChatPanel({
     setInput('');
     setShowContextPicker(false);
     setShowModelPopover(false);
+    setShowRulesPopover(false);
+    setShowSnippetsPopover(false);
+    setShowQuickControlsPopover(false);
     setDismissedAutocomplete(false);
   };
 
@@ -1280,6 +1429,19 @@ export function CursorChatPanel({
                                   <span>Rewind</span>
                                 </button>
                               )}
+                              {onForkFromMessage && (
+                                <button
+                                  type="button"
+                                  data-testid="fork-user-message-btn"
+                                  onClick={() => onForkFromMessage(msg.id)}
+                                  title="Fork thread from this turn into a new Mission"
+                                  aria-label="Fork thread from this turn"
+                                  className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#7A8499] transition-colors hover:bg-[#1E2536] hover:text-[#38BDF8] cursor-pointer"
+                                >
+                                  <GitBranch className="h-3 w-3" />
+                                  <span>Fork</span>
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 data-testid="edit-user-message-btn"
@@ -1490,6 +1652,8 @@ export function CursorChatPanel({
                         <SimpleMarkdown
                           text={msg.content}
                           onRunCommand={onRunCommandInTerminal}
+                          onApplyCode={onApplyCodeBlock}
+                          activeFileName={activeFilePath.split('/').pop() ?? activeFilePath}
                         />
                         {msg.isStreaming && (
                           <span
@@ -1528,6 +1692,18 @@ export function CursorChatPanel({
                           {msg.timestamp}
                         </span>
                         <div className="flex items-center gap-1">
+                          {!isGenerating && onForkFromMessage && (
+                            <button
+                              type="button"
+                              data-testid="fork-assistant-message-btn"
+                              onClick={() => onForkFromMessage(msg.id)}
+                              title="Fork conversation from this reply into a new Mission"
+                              className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-[#38BDF8]"
+                            >
+                              <GitBranch className="h-3 w-3" />
+                              <span>Fork</span>
+                            </button>
+                          )}
                           {!isGenerating && (
                             <button
                               type="button"
@@ -1541,22 +1717,45 @@ export function CursorChatPanel({
                             </button>
                           )}
                           {msg.content && !msg.isError && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                navigator.clipboard?.writeText(msg.content).catch(() => {});
-                                setCopiedMsgId(msg.id);
-                                setTimeout(() => setCopiedMsgId(null), 1500);
-                              }}
-                              className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
-                            >
-                              {copiedMsgId === msg.id ? (
-                                <Check className="h-3 w-3 text-[#4ADE80]" />
-                              ) : (
-                                <Copy className="h-3 w-3" />
-                              )}
-                              <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                data-testid="copy-plain-message-btn"
+                                onClick={() => {
+                                  navigator.clipboard
+                                    ?.writeText(stripMarkdownToPlainText(msg.content))
+                                    .catch(() => {});
+                                  setCopiedPlainMsgId(msg.id);
+                                  setTimeout(() => setCopiedPlainMsgId(null), 1500);
+                                }}
+                                title="Copy entire reply as clean plain text"
+                                className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
+                              >
+                                {copiedPlainMsgId === msg.id ? (
+                                  <Check className="h-3 w-3 text-[#4ADE80]" />
+                                ) : (
+                                  <FileText className="h-3 w-3" />
+                                )}
+                                <span>{copiedPlainMsgId === msg.id ? 'Copied Plain' : 'Plain'}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(msg.content).catch(() => {});
+                                  setCopiedMsgId(msg.id);
+                                  setTimeout(() => setCopiedMsgId(null), 1500);
+                                }}
+                                title="Copy raw Markdown"
+                                className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
+                              >
+                                {copiedMsgId === msg.id ? (
+                                  <Check className="h-3 w-3 text-[#4ADE80]" />
+                                ) : (
+                                  <Copy className="h-3 w-3" />
+                                )}
+                                <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                              </button>
+                            </>
                           )}
                         </div>
                       </div>
@@ -1982,6 +2181,270 @@ export function CursorChatPanel({
             </div>
           )}
 
+          {/* Saved Prompt Snippets Popover */}
+          {showSnippetsPopover && (
+            <div
+              data-testid="prompt-snippets-popover"
+              className="studio-popover-in mb-2 w-full max-w-[420px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+                <div className="flex items-center gap-1.5">
+                  <Bookmark className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  <span className="text-[11.5px] font-medium text-white">Prompt Snippets</span>
+                </div>
+                <span className="font-mono text-[10px] text-[#7A8499]">/snippet</span>
+              </div>
+
+              <div className="max-h-56 divide-y divide-white/[0.05] overflow-y-auto p-1.5">
+                {snippets.length === 0 ? (
+                  <div className="px-2.5 py-4 text-center text-[11px] text-[#7A8499]">
+                    No saved snippets yet. Type a prompt below to save one.
+                  </div>
+                ) : (
+                  snippets.map((snip) => (
+                    <div
+                      key={snip.id}
+                      className="flex items-start justify-between gap-2 rounded-lg px-2 py-2 hover:bg-white/[0.04]"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setInput(snip.prompt);
+                          setCursorPos(snip.prompt.length);
+                          setShowSnippetsPopover(false);
+                          requestAnimationFrame(() => textareaRef.current?.focus());
+                        }}
+                        className="min-w-0 flex-1 text-left"
+                      >
+                        <div className="truncate text-[11.5px] font-medium text-[#E5ECF9]">
+                          {snip.title}
+                        </div>
+                        <div className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[#848EA4]">
+                          {snip.prompt}
+                        </div>
+                      </button>
+                      <div className="flex shrink-0 items-center gap-1 pt-0.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowSnippetsPopover(false);
+                            if (isGenerating && onQueueMessage) {
+                              onQueueMessage(snip.prompt);
+                            } else {
+                              onSendMessage(snip.prompt);
+                            }
+                          }}
+                          title={isGenerating ? 'Queue snippet' : 'Run snippet now'}
+                          aria-label={`Run ${snip.title}`}
+                          className="flex h-6 w-6 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.04] text-[#6EE7B7] transition-colors hover:bg-[#34D399]/18 hover:text-white"
+                        >
+                          <Play className="h-3 w-3" />
+                        </button>
+                        {onDeleteSnippet && (
+                          <button
+                            type="button"
+                            onClick={() => onDeleteSnippet(snip.id)}
+                            title="Delete snippet"
+                            aria-label={`Delete ${snip.title}`}
+                            className="flex h-6 w-6 items-center justify-center rounded-md text-[#6E778C] transition-colors hover:bg-rose-500/15 hover:text-rose-300"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {onAddSnippet && (
+                <div className="border-t border-white/[0.06] bg-white/[0.02] p-2">
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={snippetTitleDraft}
+                      onChange={(e) => setSnippetTitleDraft(e.target.value)}
+                      placeholder={
+                        input.trim()
+                          ? 'Snippet title for current draft…'
+                          : 'Type a prompt in composer first…'
+                      }
+                      className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#080A10]/70 px-2.5 py-1 text-[11px] text-white placeholder-[#6A748A] focus:border-[#38BDF8]/50 focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      disabled={!input.trim()}
+                      onClick={() => {
+                        const promptText = input.trim();
+                        if (!promptText) return;
+                        onAddSnippet(snippetTitleDraft.trim() || promptText.slice(0, 32), promptText);
+                        setSnippetTitleDraft('');
+                      }}
+                      className="shrink-0 rounded-lg bg-[#38BDF8]/18 px-2.5 py-1 text-[11px] font-medium text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30 transition-colors hover:bg-[#38BDF8]/28 hover:text-white disabled:opacity-40"
+                    >
+                      Save Draft
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Inline Runtime Quick-Controls Popover */}
+          {showQuickControlsPopover && (
+            <div
+              data-testid="quick-controls-popover"
+              className="studio-popover-in mb-2 w-full max-w-[360px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 p-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+            >
+              <div className="space-y-3">
+                {/* 4D / 2D Hopf Fiber */}
+                {onToggle4DFiber && (
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-white">
+                        <Orbit className="h-3.5 w-3.5 text-[#38BDF8]" />
+                        <span>Hopf Manifold Fiber</span>
+                      </div>
+                      <div className="text-[10.5px] text-[#7A8499]">
+                        {preserve4DFiber ? 'Full 4D S³ fiber active' : 'Collapsed 2D S² projection'}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={onToggle4DFiber}
+                      aria-pressed={preserve4DFiber}
+                      className={`shrink-0 rounded-lg px-2.5 py-1 font-mono text-[10.5px] font-medium ring-1 ring-inset transition-colors ${
+                        preserve4DFiber
+                          ? 'bg-[#38BDF8]/16 text-[#7DD3FC] ring-[#38BDF8]/35'
+                          : 'bg-white/[0.05] text-[#9AA4B8] ring-white/[0.08] hover:text-white'
+                      }`}
+                    >
+                      {preserve4DFiber ? '4D S³' : '2D S²'}
+                    </button>
+                  </div>
+                )}
+
+                {/* Thinking Budget */}
+                {onChangeThinkingBudget && (
+                  <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-medium text-[#D6DCEB]">Thinking Budget</span>
+                      <span className="font-mono text-[10px] text-[#7A8499]">
+                        {String(thinkingBudget)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1">
+                      {THINKING_BUDGET_PRESETS.map((preset) => {
+                        const active = thinkingBudget === preset.value;
+                        return (
+                          <button
+                            key={String(preset.value)}
+                            type="button"
+                            onClick={() => onChangeThinkingBudget(preset.value)}
+                            className={`rounded-md px-1.5 py-1 text-center text-[10.5px] font-medium transition-colors ${
+                              active
+                                ? 'bg-white/[0.12] text-white ring-1 ring-inset ring-white/[0.14]'
+                                : 'bg-white/[0.03] text-[#8B95A8] hover:bg-white/[0.07] hover:text-white'
+                            }`}
+                          >
+                            {preset.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Tool Approval & Online Tools */}
+                <div className="grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-2.5">
+                  {onChangeToolPolicy && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onChangeToolPolicy(toolPolicy === 'auto' ? 'review' : 'auto')
+                      }
+                      className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors ${
+                        toolPolicy === 'review'
+                          ? 'border-[#F59E0B]/35 bg-[#F59E0B]/12 text-[#FCD34D]'
+                          : 'border-white/[0.08] bg-white/[0.03] text-[#C8D1E2] hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <span>Tools</span>
+                      <span className="font-mono text-[10px]">
+                        {toolPolicy === 'review' ? 'Review' : 'Auto'}
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onToggleOnlineTools}
+                    className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors ${
+                      allowOnlineTools
+                        ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#6EE7B7]'
+                        : 'border-white/[0.08] bg-white/[0.03] text-[#9AA4B8] hover:bg-white/[0.06]'
+                    }`}
+                  >
+                    <span>Web</span>
+                    <span className="font-mono text-[10px]">
+                      {allowOnlineTools ? 'Online' : 'Offline'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Queued Follow-Up Messages Strip (while streaming) */}
+          {queuedMessages.length > 0 && (
+            <div
+              data-testid="queued-messages-strip"
+              className="mb-2 space-y-1 rounded-xl border border-[#38BDF8]/20 bg-[#0A101B]/72 px-2.5 py-2 backdrop-blur-xl"
+            >
+              <div className="flex items-center justify-between px-1 text-[10.5px] font-medium text-[#7DD3FC]">
+                <span className="flex items-center gap-1.5">
+                  <ListPlus className="h-3 w-3" />
+                  <span>
+                    Queued follow-ups ({queuedMessages.length}) · auto-sends when turn finishes
+                  </span>
+                </span>
+              </div>
+              {queuedMessages.map((qText, idx) => (
+                <div
+                  key={`${idx}-${qText.slice(0, 16)}`}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[11.5px]"
+                >
+                  <span className="min-w-0 flex-1 truncate text-[#DCE5F5]">
+                    <span className="mr-1.5 font-mono text-[10px] text-[#6B768C]">#{idx + 1}</span>
+                    {qText}
+                  </span>
+                  <div className="flex shrink-0 items-center gap-1">
+                    {onSendQueuedNow && (
+                      <button
+                        type="button"
+                        onClick={() => onSendQueuedNow(idx)}
+                        title="Interrupt current stream & send now"
+                        className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/18 hover:text-white"
+                      >
+                        <SendHorizontal className="h-3 w-3" />
+                        <span>Now</span>
+                      </button>
+                    )}
+                    {onRemoveQueuedMessage && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveQueuedMessage(idx)}
+                        aria-label="Remove queued message"
+                        className="rounded p-0.5 text-[#7A8499] transition-colors hover:bg-white/[0.08] hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {/* Antigravity Sticky Multi-File Review Bar */}
           {modifiedPaths.length > 0 && onOpenDiffForFile && onAcceptAllFiles && onRevertAllFiles && (
             <ChangedFilesReviewBar
@@ -1998,6 +2461,8 @@ export function CursorChatPanel({
             !showContextPicker &&
             !showModelPopover &&
             !showRulesPopover &&
+            !showSnippetsPopover &&
+            !showQuickControlsPopover &&
             slashMatches.length === 0 &&
             mentionMatches.length === 0 && (
               <div className="studio-fade-in mb-3 space-y-2.5">
@@ -2067,9 +2532,11 @@ export function CursorChatPanel({
               placeholder={
                 isDraggingFiles
                   ? 'Drop files or .uor-lut checkpoint…'
-                  : chatMode === 'ask'
-                    ? 'Ask a question…'
-                    : 'Ask anything, @file for context, / for commands…'
+                  : isGenerating
+                    ? 'Type next follow-up and press Enter to queue…'
+                    : chatMode === 'ask'
+                      ? 'Ask a question…'
+                      : 'Ask anything, @file for context, / for commands…'
               }
               aria-label="Agent chat prompt"
               className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#7A849A]/85 focus:outline-none"
@@ -2119,6 +2586,8 @@ export function CursorChatPanel({
                     setShowModelPopover((v) => !v);
                     setShowContextPicker(false);
                     setShowRulesPopover(false);
+                    setShowSnippetsPopover(false);
+                    setShowQuickControlsPopover(false);
                   }}
                   aria-expanded={showModelPopover}
                   className="flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
@@ -2136,6 +2605,8 @@ export function CursorChatPanel({
                     setShowContextPicker((v) => !v);
                     setShowModelPopover(false);
                     setShowRulesPopover(false);
+                    setShowSnippetsPopover(false);
+                    setShowQuickControlsPopover(false);
                   }}
                   title="Attach workspace files or local folder (@)"
                   aria-label="Attach workspace context"
@@ -2163,6 +2634,50 @@ export function CursorChatPanel({
                     <Paperclip className="h-3.5 w-3.5" />
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  data-testid="chat-snippets-btn"
+                  aria-expanded={showSnippetsPopover}
+                  aria-label="Prompt snippets"
+                  title="Saved prompt snippets (/snippet)"
+                  onClick={() => {
+                    setShowSnippetsPopover((v) => !v);
+                    setShowModelPopover(false);
+                    setShowContextPicker(false);
+                    setShowRulesPopover(false);
+                    setShowQuickControlsPopover(false);
+                  }}
+                  className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
+                    showSnippetsPopover
+                      ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                      : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
+                  }`}
+                >
+                  <Bookmark className="h-3.5 w-3.5" />
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="chat-quick-controls-btn"
+                  aria-expanded={showQuickControlsPopover}
+                  aria-label="Runtime quick controls"
+                  title="Quick controls (4D Hopf fiber, thinking budget, tool approval)"
+                  onClick={() => {
+                    setShowQuickControlsPopover((v) => !v);
+                    setShowModelPopover(false);
+                    setShowContextPicker(false);
+                    setShowRulesPopover(false);
+                    setShowSnippetsPopover(false);
+                  }}
+                  className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
+                    showQuickControlsPopover
+                      ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                      : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                </button>
 
                 <button
                   type="button"
@@ -2197,6 +2712,8 @@ export function CursorChatPanel({
                       setShowRulesPopover((v) => !v);
                       setShowModelPopover(false);
                       setShowContextPicker(false);
+                      setShowSnippetsPopover(false);
+                      setShowQuickControlsPopover(false);
                     }}
                     title={
                       projectRulesEnabled
@@ -2235,14 +2752,28 @@ export function CursorChatPanel({
                 />
 
                 {isGenerating ? (
-                  <button
-                    type="button"
-                    onClick={onStopGenerating}
-                    aria-label="Stop generation"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-500/20 text-rose-300 ring-1 ring-inset ring-rose-400/25 transition-all hover:bg-rose-500/30 active:scale-95"
-                  >
-                    <Square className="h-3 w-3 fill-current" />
-                  </button>
+                  <>
+                    {input.trim() && onQueueMessage && (
+                      <button
+                        type="submit"
+                        data-testid="queue-message-btn"
+                        aria-label="Queue follow-up message"
+                        title="Queue message (sends automatically when streaming finishes)"
+                        className="flex h-7 items-center gap-1 rounded-lg bg-[#38BDF8]/18 px-2 text-[11px] font-medium text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30 transition-all hover:bg-[#38BDF8]/28 hover:text-white active:scale-95"
+                      >
+                        <ListPlus className="h-3.5 w-3.5" />
+                        <span>Queue</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onStopGenerating}
+                      aria-label="Stop generation"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-500/20 text-rose-300 ring-1 ring-inset ring-rose-400/25 transition-all hover:bg-rose-500/30 active:scale-95"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="submit"
