@@ -12,7 +12,6 @@ import {
   Pause,
   Play,
   RotateCcw,
-  Search,
   Upload,
 } from 'lucide-react';
 import type { LiveManifoldSnapshot } from '../engine/d11Runtime';
@@ -123,8 +122,8 @@ function TimeSeriesChart({
     <div className="flex flex-col rounded-2xl border border-white/[0.065] bg-white/[0.025] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <div className="flex items-start justify-between gap-2 mb-2.5">
         <div className="min-w-0">
-          <div className="text-[12px] font-medium text-[#E6ECF8] truncate">{title}</div>
-          <div className="text-[10.5px] text-[#7D879B] truncate">{subtitle}</div>
+          <div className="text-[12px] font-medium leading-snug text-[#E6ECF8]">{title}</div>
+          <div className="text-[10.5px] leading-snug text-[#7D879B]">{subtitle}</div>
         </div>
         <div className="flex items-center gap-3 flex-wrap justify-end shrink-0">
           {visibleSeries.map((s) => {
@@ -339,6 +338,7 @@ export function OtelObservabilityView({
   gpuInferencePriority,
   onToggleGpuInferencePriority,
   onInspectTrace,
+  onOpenTraces,
   onTriggerLoadUorLut,
 }: OtelObservabilityViewProps) {
   const [samplingPaused, setSamplingPaused] = useState(false);
@@ -347,8 +347,6 @@ export function OtelObservabilityView({
   const [gpuProbe, setGpuProbe] = useState<BrowserGpuProbe | null>(null);
   const [history, setHistory] = useState<TelemetryTimePoint[]>([]);
   const [recentResources, setRecentResources] = useState<BrowserResourceEntry[]>([]);
-  const [traceFilter, setTraceFilter] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<'all' | 'studio' | 'api'>('all');
   const [copiedOtlp, setCopiedOtlp] = useState(false);
 
   // Real browser rAF FPS & frame-time measurement
@@ -587,20 +585,6 @@ export function OtelObservabilityView({
     [unifiedTraces]
   );
 
-  const filteredTraces = useMemo(() => {
-    const q = traceFilter.trim().toLowerCase();
-    return unifiedTraces.filter((item) => {
-      if (sourceFilter !== 'all' && item.source !== sourceFilter) return false;
-      if (!q) return true;
-      return (
-        item.trace.promptSummary.toLowerCase().includes(q) ||
-        item.trace.traceId.toLowerCase().includes(q) ||
-        item.model.toLowerCase().includes(q) ||
-        (item.trace.backend ?? '').toLowerCase().includes(q)
-      );
-    });
-  }, [unifiedTraces, traceFilter, sourceFilter]);
-
   const latestPoint = history.length > 0 ? history[history.length - 1] : null;
   const latestLlm = llmMetrics.length > 0 ? llmMetrics[llmMetrics.length - 1] : null;
   const avgLlmTokSec = useMemo(() => {
@@ -687,10 +671,6 @@ export function OtelObservabilityView({
 
   const timeLabels = useMemo(() => history.map((h) => h.label), [history]);
   const llmLabels = useMemo(() => llmMetrics.map((m) => m.label), [llmMetrics]);
-  const maxTraceDurationUs = useMemo(
-    () => Math.max(1, ...filteredTraces.map((t) => t.trace.totalDurationUs)),
-    [filteredTraces]
-  );
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#090B0F] text-[#E6ECF8] overflow-y-auto">
@@ -873,7 +853,7 @@ export function OtelObservabilityView({
             <div className="mt-1.5 text-[10.5px] font-mono tabular-nums text-[#6E788E] truncate">
               {hostSnapshot
                 ? `Load ${hostSnapshot.cpu.loadAvg1m.toFixed(2)} / ${hostSnapshot.cpu.loadAvg5m.toFixed(2)} / ${hostSnapshot.cpu.loadAvg15m.toFixed(2)}`
-                : 'Host server metrics unavailable'}
+                : 'Browser WebGPU / WASM runtime'}
             </div>
           </div>
 
@@ -935,7 +915,7 @@ export function OtelObservabilityView({
                 Memory & Arena
               </span>
               <span className="font-mono tabular-nums">
-                {wasmArenaMb > 0 ? `WASM ${wasmArenaMb.toFixed(1)} MiB` : 'No WASM model'}
+                {wasmArenaMb > 0 ? `WASM ${wasmArenaMb.toFixed(1)} MiB` : 'Browser runtime active'}
               </span>
             </div>
             <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
@@ -1112,129 +1092,74 @@ export function OtelObservabilityView({
 
         {/* Bottom 12-Column Detail Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
-          {/* Connected OTel Traces Table (8 cols) */}
-          <div className="lg:col-span-8 bg-white/[0.02] border border-white/[0.055] rounded-2xl flex flex-col min-h-[280px]">
+          {/* Compact Recent Turn Summary (links to Lab -> Traces for full inspection) */}
+          <div className="lg:col-span-8 bg-white/[0.02] border border-white/[0.055] rounded-2xl flex flex-col">
             <div className="px-4 py-3 border-b border-white/[0.05] flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-[12px] font-medium text-[#E6ECF8]">
-                  Recorded Inference Traces
+                  Recent Turn Telemetry
                 </div>
                 <div className="text-[10.5px] text-[#7D879B]">
-                  Linked directly to the 4D Hopf token & span inspector
+                  Live per-turn speed and span summary · open Traces for full 4D token inspection
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <div className="flex items-center text-[11px] bg-white/[0.03] border border-white/[0.06] rounded-lg p-0.5">
-                  {(['all', 'studio', 'api'] as const).map((src) => (
-                    <button
-                      key={src}
-                      type="button"
-                      onClick={() => setSourceFilter(src)}
-                      className={`px-2 py-0.5 rounded-md text-[10.5px] capitalize transition-colors ${
-                        sourceFilter === src
-                          ? 'bg-white/[0.1] text-[#F1F5FD]'
-                          : 'text-[#7D879B] hover:text-[#C8D1E3]'
-                      }`}
-                    >
-                      {src}
-                    </button>
-                  ))}
-                </div>
-                <div className="relative">
-                  <Search className="w-3 h-3 text-[#646E84] absolute left-2 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={traceFilter}
-                    onChange={(e) => setTraceFilter(e.target.value)}
-                    placeholder="Filter trace or model…"
-                    className="w-40 pl-6 pr-2 py-1 text-[11px] bg-white/[0.03] border border-white/[0.06] rounded-lg text-[#E6ECF8] placeholder-[#586278] focus:outline-none focus:border-white/[0.18]"
-                  />
-                </div>
-              </div>
+              {onOpenTraces && (
+                <button
+                  type="button"
+                  onClick={onOpenTraces}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-[#9CC7FF] transition-colors hover:border-[#38BDF8]/40 hover:text-white cursor-pointer"
+                >
+                  <span>Open Traces ({unifiedTraces.length})</span>
+                  <ArrowUpRight className="w-3 h-3" />
+                </button>
+              )}
             </div>
 
-            {filteredTraces.length === 0 ? (
+            {unifiedTraces.length === 0 ? (
               <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-[11.5px] text-[#6E788E]">
-                <p>No matching OpenTelemetry traces yet.</p>
+                <p>No inference turns recorded yet.</p>
                 <p className="text-[10.5px] text-[#555F75] mt-1">
-                  Run a prompt in Agent Chat to record spans, token probabilities, and 4D Hopf coordinates.
+                  Send a prompt in Agent Chat to record throughput, confidence, and 4D Hopf metrics.
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-[#1A1F2C] text-[10px] font-mono uppercase tracking-wider text-[#6E788E]">
-                      <th className="py-2 pl-3.5 pr-2 font-medium">Prompt / Trace</th>
-                      <th className="py-2 px-2 font-medium">Model & Backend</th>
-                      <th className="py-2 px-2 font-medium text-right">Tokens</th>
-                      <th className="py-2 px-2 font-medium text-right">Speed</th>
-                      <th className="py-2 px-2 font-medium text-right">Duration</th>
-                      <th className="py-2 pl-2 pr-3.5 font-medium text-right">Inspect</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#161B26] text-[11.5px]">
-                    {filteredTraces.slice(0, 14).map((item) => {
-                      const t = item.trace;
-                      const genCount =
-                        (t.tokens ?? []).filter((tok) => tok.phase !== 'ingest').length ||
-                        (t.tokens?.length ?? 0);
-                      const durMs = Math.max(0.05, t.totalDurationUs / 1000);
-                      const tokSec = genCount > 0 ? (genCount * 1000) / durMs : 0;
-                      const barPct = Math.max(
-                        4,
-                        Math.round((t.totalDurationUs / maxTraceDurationUs) * 100)
-                      );
-                      return (
-                        <tr
-                          key={t.traceId}
-                          onClick={() => onInspectTrace(t.traceId)}
-                          className="hover:bg-[#141925] cursor-pointer transition-colors group"
-                        >
-                          <td className="py-2 pl-3.5 pr-2 max-w-[260px]">
-                            <div className="text-[#E6ECF8] truncate font-medium">
-                              {t.promptSummary || 'Inference turn'}
-                            </div>
-                            <div className="text-[10px] font-mono tabular-nums text-[#646E84] flex items-center gap-1.5 mt-0.5">
-                              <span>{t.traceId.slice(0, 12)}</span>
-                              <span>·</span>
-                              <span>{t.spans.length} spans</span>
-                              <span>·</span>
-                              <span className="uppercase">{item.source}</span>
-                            </div>
-                          </td>
-                          <td className="py-2 px-2 max-w-[180px]">
-                            <div className="text-[#C8D1E3] truncate text-[11px]">{item.model}</div>
-                            <div className="text-[10px] font-mono text-[#6E788E] truncate">
-                              {t.backend ?? 'Local Integer'}
-                            </div>
-                          </td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums text-[#C8D1E3]">
-                            {genCount}
-                          </td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums text-[#38BDF8]">
-                            {tokSec > 0 ? `${tokSec.toFixed(1)}/s` : '—'}
-                          </td>
-                          <td className="py-2 px-2 text-right font-mono tabular-nums">
-                            <div className="text-[#C8D1E3]">{durMs.toFixed(1)} ms</div>
-                            <div className="w-16 h-1 bg-[#1A2030] rounded-full overflow-hidden ml-auto mt-1">
-                              <div
-                                className="h-full bg-[#4F8BFF] rounded-full"
-                                style={{ width: `${barPct}%` }}
-                              />
-                            </div>
-                          </td>
-                          <td className="py-2 pl-2 pr-3.5 text-right">
-                            <span className="inline-flex items-center gap-1 text-[11px] text-[#7D879B] group-hover:text-[#38BDF8] transition-colors">
-                              4D Trace
-                              <ArrowUpRight className="w-3 h-3" />
-                            </span>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+              <div className="divide-y divide-white/[0.045] p-2">
+                {unifiedTraces.slice(0, 5).map((item) => {
+                  const t = item.trace;
+                  const genCount =
+                    (t.tokens ?? []).filter((tok) => tok.phase !== 'ingest').length ||
+                    (t.tokens?.length ?? 0);
+                  const durMs = Math.max(0.05, t.totalDurationUs / 1000);
+                  const tokSec = genCount > 0 ? (genCount * 1000) / durMs : 0;
+                  return (
+                    <button
+                      key={t.traceId}
+                      type="button"
+                      onClick={() => onInspectTrace(t.traceId)}
+                      className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.04] cursor-pointer group"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[11.5px] font-medium text-[#E6ECF8]">
+                          {t.promptSummary || 'Inference turn'}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-[#6E788E]">
+                          <span className="truncate">{item.model}</span>
+                          <span>·</span>
+                          <span>{t.spans.length} spans</span>
+                          <span>·</span>
+                          <span>{genCount} tok</span>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-3 font-mono text-[10.5px] tabular-nums">
+                        <span className="text-[#38BDF8]">
+                          {tokSec > 0 ? `${tokSec.toFixed(1)} tok/s` : '—'}
+                        </span>
+                        <span className="text-[#8E98AE]">{durMs.toFixed(0)} ms</span>
+                        <ArrowUpRight className="w-3.5 h-3.5 text-[#5E687D] group-hover:text-[#38BDF8] transition-colors" />
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -1244,44 +1169,59 @@ export function OtelObservabilityView({
             {/* Hardware Inventory */}
             <div className="bg-white/[0.02] border border-white/[0.055] rounded-2xl p-4">
               <div className="text-[12px] font-medium text-[#E6ECF8] mb-2.5">
-                Host & Browser Hardware
+                {hostSnapshot ? 'Host & Browser Hardware' : 'Browser Compute Environment'}
               </div>
               <dl className="space-y-1.5 text-[11px]">
                 {[
-                  {
-                    k: 'Host OS / Arch',
-                    v: hostSnapshot ? `${hostSnapshot.platform} · ${hostSnapshot.arch}` : 'Unavailable',
-                  },
-                  {
-                    k: 'Host CPU',
-                    v: hostSnapshot ? hostSnapshot.cpu.model : 'Unavailable',
-                  },
-                  {
-                    k: 'Host GPU (NVML)',
-                    v: hostSnapshot?.gpu.available
-                      ? `${hostSnapshot.gpu.name}${hostSnapshot.gpu.powerW !== null ? ` (${hostSnapshot.gpu.powerW.toFixed(0)}W)` : ''}`
-                      : 'Not detected',
-                  },
+                  ...(hostSnapshot
+                    ? [
+                        {
+                          k: 'Host OS / Arch',
+                          v: `${hostSnapshot.platform} · ${hostSnapshot.arch}`,
+                        },
+                        {
+                          k: 'Host CPU',
+                          v: hostSnapshot.cpu.model,
+                        },
+                        {
+                          k: 'Host GPU (NVML)',
+                          v: hostSnapshot.gpu.available
+                            ? `${hostSnapshot.gpu.name}${hostSnapshot.gpu.powerW !== null ? ` (${hostSnapshot.gpu.powerW.toFixed(0)}W)` : ''}`
+                            : 'Not present',
+                        },
+                        {
+                          k: 'Host Uptime',
+                          v: formatUptime(hostSnapshot.uptimeSec),
+                        },
+                      ]
+                    : [
+                        {
+                          k: 'Execution Mode',
+                          v: 'Client-side Browser Sandbox',
+                        },
+                        {
+                          k: 'CPU Threads',
+                          v: gpuProbe?.hardwareConcurrency ? `${gpuProbe.hardwareConcurrency} logical` : 'Browser worker',
+                        },
+                      ]),
                   {
                     k: 'Browser WebGPU',
                     v: gpuProbe?.webgpuSupported
-                      ? gpuProbe.webgpuAdapterName || 'Available'
-                      : 'Unavailable',
+                      ? gpuProbe.webgpuAdapterName || 'Enabled'
+                      : 'WebGL / WASM fallback',
                   },
                   {
                     k: 'WebGL Renderer',
-                    v: gpuProbe?.webglRenderer || 'Unavailable',
+                    v: gpuProbe?.webglRenderer || 'Hardware 2D/3D',
                   },
-                  {
-                    k: 'Host Uptime',
-                    v: hostSnapshot ? formatUptime(hostSnapshot.uptimeSec) : '—',
-                  },
-                  {
-                    k: 'API Traffic',
-                    v: hostSnapshot
-                      ? `${hostSnapshot.network.httpRequestsTotal} req · ${hostSnapshot.network.httpErrorsTotal} err · ${hostSnapshot.network.httpAvgLatencyMs} ms avg`
-                      : '—',
-                  },
+                  ...(hostSnapshot
+                    ? [
+                        {
+                          k: 'API Traffic',
+                          v: `${hostSnapshot.network.httpRequestsTotal} req · ${hostSnapshot.network.httpErrorsTotal} err · ${hostSnapshot.network.httpAvgLatencyMs} ms avg`,
+                        },
+                      ]
+                    : []),
                 ].map((row) => (
                   <div
                     key={row.k}

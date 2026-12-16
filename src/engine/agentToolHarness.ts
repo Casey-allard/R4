@@ -189,7 +189,7 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     label: 'Run Linux 6.18.7 Command',
     category: 'shell',
     description:
-      'Execute a real 100% client-side command inside the fast-boot x86 Linux 6.18.7 VM with /workspace synced via VirtIO 9p. Includes real POSIX shell/pipes, real CPython 3.12 + pip/pytest (python3, pip install, apt install python3), C99 cc/gcc, make, git, jq, curl, vi, dmesg, and ping. Zero server shells.',
+      'Execute a real 100% client-side command inside the fast-boot x86 Linux 6.18.7 VM with /workspace mounted. Includes POSIX shell/pipes, Python 3.12 + pip/pytest, C99 cc/gcc, make, jq, curl, vi, and standard coreutils. Zero server shells.',
     requiresReviewInSafeMode: true,
     sampleArgs: { command: 'uname -sr && python3 --version && ls -la /workspace/' },
     parameters: {
@@ -231,7 +231,7 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     name: 'task_plan',
     label: 'Update Task Plan',
     category: 'planning',
-    description: 'Publish or update a live Antigravity step-by-step task checklist in the workspace.',
+    description: 'Publish or update a live step-by-step task checklist in the workspace.',
     requiresReviewInSafeMode: false,
     sampleArgs: {
       steps: [

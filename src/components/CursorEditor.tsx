@@ -127,6 +127,7 @@ export function CursorEditor({
   const [symbolMenuOpen, setSymbolMenuOpen] = useState(false);
   const [symbolFilter, setSymbolFilter] = useState('');
   const symbolFilterRef = useRef<HTMLInputElement | null>(null);
+  const [tabOverflowOpen, setTabOverflowOpen] = useState(false);
   const [diagnostics, setDiagnostics] = useState<readonly CodeDiagnostic[]>([]);
   const [problemsOpen, setProblemsOpen] = useState(false);
   const [commentPopover, setCommentPopover] = useState<{
@@ -245,22 +246,37 @@ export function CursorEditor({
   useEffect(() => {
     setSymbolMenuOpen(false);
     setSymbolFilter('');
+    setTabOverflowOpen(false);
     setCommentPopover(null);
   }, [activeFile?.path]);
 
-  // Global Escape closes the Find bar even when focus moved back to textarea or line gutter
+  // Global Cmd/Ctrl+F opens Find bar when editor has an active file; Escape closes Find or tab overflow
   useEffect(() => {
-    if (!findOpen) return;
     const onWinKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'f') {
+        if (!activeFile) return;
+        const target = e.target as HTMLElement | null;
+        // Let modal dialogs / inputs keep native search unless focus is inside editor or non-input canvas
+        if (target?.closest('[role="dialog"]')) return;
         e.preventDefault();
-        setFindOpen(false);
-        setHighlightedLine(null);
+        setViewMode('code');
+        openFindBar(false);
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (findOpen) {
+          e.preventDefault();
+          setFindOpen(false);
+          setHighlightedLine(null);
+        }
+        if (tabOverflowOpen) {
+          setTabOverflowOpen(false);
+        }
       }
     };
     window.addEventListener('keydown', onWinKeyDown);
     return () => window.removeEventListener('keydown', onWinKeyDown);
-  }, [findOpen]);
+  }, [activeFile, findOpen, tabOverflowOpen]);
 
   // Auto-scroll active editor tab into view when 3+ tabs are open
   const activeTabRef = useRef<HTMLDivElement | null>(null);
@@ -718,6 +734,73 @@ export function CursorEditor({
           })}
         </div>
 
+        {openFiles.length > 2 && (
+          <div className="relative shrink-0 px-1">
+            <button
+              type="button"
+              data-testid="editor-tabs-overflow-btn"
+              onClick={() => setTabOverflowOpen((v) => !v)}
+              aria-expanded={tabOverflowOpen}
+              aria-label={`All ${openFiles.length} open tabs`}
+              title={`Open tabs (${openFiles.length})`}
+              className={`flex h-6 items-center gap-0.5 rounded-md px-1.5 font-mono text-[10.5px] transition-colors cursor-pointer ${
+                tabOverflowOpen
+                  ? 'bg-white/[0.1] text-white'
+                  : 'text-[#8B92A0] hover:bg-white/[0.07] hover:text-white'
+              }`}
+            >
+              <span>{openFiles.length}</span>
+              <ChevronDown className="h-3 w-3" />
+            </button>
+
+            {tabOverflowOpen && (
+              <div
+                data-testid="editor-tabs-overflow-menu"
+                className="studio-popover-in absolute top-full right-0 z-50 mt-1 w-64 overflow-hidden rounded-xl border border-white/[0.1] bg-[#0B0F1A]/96 p-1 shadow-[0_18px_50px_rgba(0,0,0,0.72)] backdrop-blur-2xl"
+              >
+                <div className="max-h-64 space-y-0.5 overflow-y-auto">
+                  {openFiles.map((file) => {
+                    const name = file.path.split('/').pop() ?? file.path;
+                    const isActive = activeFile?.path === file.path;
+                    return (
+                      <div
+                        key={`overflow-${file.path}`}
+                        className={`flex items-center justify-between gap-1 rounded-lg px-2 py-1 text-xs ${
+                          isActive
+                            ? 'bg-white/[0.1] text-white'
+                            : 'text-[#B8C2D6] hover:bg-white/[0.06] hover:text-white'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onSelectTab(file.path);
+                            setTabOverflowOpen(false);
+                          }}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="truncate font-mono text-[11.5px] font-medium">{name}</div>
+                          <div className="truncate font-mono text-[10px] text-[#6E788E]">
+                            {file.path}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onCloseTab(file.path)}
+                          aria-label={`Close ${name}`}
+                          className="rounded p-0.5 text-[#6D778B] hover:bg-white/[0.08] hover:text-white"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="flex shrink-0 items-center gap-1 pr-2">
           {isRunnableFile && activeFile && (
             <button
@@ -896,14 +979,22 @@ export function CursorEditor({
       {activeFile && (viewMode === 'code' || viewMode === 'preview') && (
         <div className="relative flex h-7 shrink-0 items-center justify-between gap-2 border-b border-white/[0.05] bg-[#0A0D13]/90 px-3.5 text-[11px] text-[#7D879B]">
           <div className="flex min-w-0 items-center gap-1 truncate font-mono">
-            {activeFile.path.split('/').map((seg, idx, arr) => (
-              <span key={`${seg}-${idx}`} className="flex shrink-0 items-center gap-1">
-                {idx > 0 && <ChevronRight className="h-3 w-3 text-[#4B5365]" />}
-                <span className={idx === arr.length - 1 ? 'font-medium text-[#D6DCE9]' : 'text-[#7A8499]'}>
-                  {seg}
+            {activeFile.path.includes('/') ? (
+              activeFile.path.split('/').map((seg, idx, arr) => (
+                <span key={`${seg}-${idx}`} className="flex shrink-0 items-center gap-1">
+                  {idx > 0 && <ChevronRight className="h-3 w-3 text-[#4B5365]" />}
+                  <span className={idx === arr.length - 1 ? 'font-medium text-[#D6DCE9]' : 'text-[#7A8499]'}>
+                    {seg}
+                  </span>
                 </span>
+              ))
+            ) : (
+              <span className="flex items-center gap-1 text-[#7A8499]">
+                <span>workspace</span>
+                <ChevronRight className="h-3 w-3 text-[#4B5365]" />
+                <span className="font-medium text-[#D6DCE9]">{activeFile.path}</span>
               </span>
-            ))}
+            )}
           </div>
           {fileSymbols.length > 0 ? (
             <div className="relative shrink-0">

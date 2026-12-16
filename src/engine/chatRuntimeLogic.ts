@@ -715,7 +715,7 @@ export function buildPostToolFollowupPrompt(params: {
     hasPythonExecResult(executedLogs) &&
     (/\[Saved plot:/i.test(toolResponsesText) || PYTHON_EXEC_REQUEST_RE.test(userPrompt))
   ) {
-    return `${toolResponsesText}\nPython execution succeeded (and any generated plot is already displayed inline to the user). Summarize the exact printed values and findings concisely without repeating the full script or calling more tools. Do NOT emit any Markdown image links like ![](...) — the plot is already rendered inline.`;
+    return `${toolResponsesText}\nPython execution succeeded (and any generated plot is already displayed inline to the user). Answer the user's question directly in 2-3 concise sentences summarizing the plotted geometry, printed values, or findings above—never mention font caches or say "no further text is provided"—without repeating the full script or calling more tools. Do NOT emit any Markdown image links like ![](...) — the plot is already rendered inline.`;
   }
 
   if (

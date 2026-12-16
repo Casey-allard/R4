@@ -36,6 +36,8 @@ interface ApiHarnessViewProps {
     req: BrowserGatewayRequest,
     opts?: { onSseChunk?: (chunk: string) => void },
   ) => Promise<BrowserGatewayResult>;
+  recordedTraceCount?: number;
+  localLoadedModelCount?: number;
   bridgeState?: BrowserLoopbackBridgeState;
   onConnectBridge?: () => void;
   onDisconnectBridge?: () => void;
@@ -82,6 +84,8 @@ export function ApiHarnessView({
   harnessTarget,
   onSelectEndpointModel,
   onExecuteBrowserApiRequest,
+  recordedTraceCount = 0,
+  localLoadedModelCount = 0,
   bridgeState,
   onConnectBridge,
   onDisconnectBridge,
@@ -320,8 +324,10 @@ print(resp.choices[0].message.content)`,
         {/* Minimal Summary Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.055] pb-4">
           <p className="font-mono text-[11px] tabular-nums text-[#7D879B]">
-            <span className="text-[#4ADE80]">{hostedModel}</span> · {health?.tracesRecorded ?? 0}{' '}
-            traces · {totalDiscoveredModels} local models
+            <span className="text-[#4ADE80]">{hostedModel}</span> ·{' '}
+            {Math.max(health?.tracesRecorded ?? 0, recordedTraceCount)} traces ·{' '}
+            {totalDiscoveredModels + localLoadedModelCount}{' '}
+            {totalDiscoveredModels + localLoadedModelCount === 1 ? 'model' : 'models'}
           </p>
           <button
             type="button"
@@ -418,7 +424,7 @@ print(resp.choices[0].message.content)`,
                   aria-label="Bearer token (optional)"
                   placeholder="Bearer token (optional)"
                   autoComplete="off"
-                  className="w-full rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 font-mono text-xs text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none sm:w-44"
+                  className="w-full rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 font-mono text-xs text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none sm:w-52"
                 />
                 <button
                   type="submit"

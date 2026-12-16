@@ -272,8 +272,18 @@ function safeChdir(py, cwd) {
 async function execPythonPayload(py, payload) {
   const stdoutChunks = [];
   const stderrChunks = [];
-  py.setStdout({ batched: (line) => stdoutChunks.push(line) });
-  py.setStderr({ batched: (line) => stderrChunks.push(line) });
+  py.setStdout({
+    batched: (line) => {
+      if (/^Matplotlib is building the font cache/i.test(String(line))) return;
+      stdoutChunks.push(line);
+    },
+  });
+  py.setStderr({
+    batched: (line) => {
+      if (/^Matplotlib is building the font cache/i.test(String(line))) return;
+      stderrChunks.push(line);
+    },
+  });
 
   if (Array.isArray(payload.workspaceFiles)) {
     writeWorkspaceFiles(py, payload.workspaceFiles);
@@ -451,8 +461,18 @@ runpy.run_module(__uor_mod, run_name='__main__', alter_sys=True)
 async function execReplLine(py, payload) {
   const stdoutChunks = [];
   const stderrChunks = [];
-  py.setStdout({ batched: (line) => stdoutChunks.push(line) });
-  py.setStderr({ batched: (line) => stderrChunks.push(line) });
+  py.setStdout({
+    batched: (line) => {
+      if (/^Matplotlib is building the font cache/i.test(String(line))) return;
+      stdoutChunks.push(line);
+    },
+  });
+  py.setStderr({
+    batched: (line) => {
+      if (/^Matplotlib is building the font cache/i.test(String(line))) return;
+      stderrChunks.push(line);
+    },
+  });
 
   if (Array.isArray(payload.workspaceFiles)) {
     writeWorkspaceFiles(py, payload.workspaceFiles);

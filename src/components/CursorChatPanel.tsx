@@ -274,8 +274,8 @@ const STARTER_CARDS = [
   },
   {
     id: 'alpine-vm',
-    title: 'Alpine Linux VM',
-    prompt: 'Boot Alpine Linux VM, run uname -a, and inspect the workspace files.',
+    title: 'Linux 6.18 VM',
+    prompt: 'Boot the Linux VM, run uname -a, and inspect the workspace files.',
     badgeClass: 'bg-[#34D399]/12 text-[#6EE7B7] ring-[#34D399]/25',
     kind: 'terminal' as const,
   },
@@ -2083,7 +2083,7 @@ export function CursorChatPanel({
                       onOpenArtifactByName={onOpenArtifactByName}
                     />
 
-                    {/* Antigravity Per-Turn Diff & Artifact Review Card */}
+                    {/* Antigravity Per-Turn Diff & Inline Visual Outputs (deduplicated) */}
                     {(() => {
                       const prevUserMsg =
                         msgIdx > 0 && messages[msgIdx - 1]?.role === 'user'
@@ -2092,24 +2092,6 @@ export function CursorChatPanel({
                       const turnCheckpoint = prevUserMsg
                         ? checkpointsByMessageId[prevUserMsg.id]
                         : undefined;
-                      return (
-                        <AntigravityTurnReviewCard
-                          toolCalls={msg.toolCalls}
-                          artifactNames={msg.artifactNames}
-                          modifiedPaths={modifiedPaths}
-                          checkpointForTurn={turnCheckpoint}
-                          isGenerating={isGenerating}
-                          onOpenArtifactByName={onOpenArtifactByName}
-                          onOpenFile={onOpenFile}
-                          onOpenDiffForFile={onOpenDiffForFile}
-                          onAcceptAllFiles={onAcceptAllFiles}
-                          onRewindToCheckpoint={onRewindToCheckpoint}
-                        />
-                      );
-                    })()}
-
-                    {/* Inline Python / HTML / SVG Visual Outputs (persisted via artifact rehydration) */}
-                    {(() => {
                       const directVisuals = msg.inlineVisuals ?? [];
                       const seenVisualNames = new Set(directVisuals.map((v) => v.name));
                       const rehydrated: ChatInlineVisual[] = [...directVisuals];
@@ -2151,87 +2133,106 @@ export function CursorChatPanel({
                           }
                         }
                       }
-                      if (rehydrated.length === 0) return null;
+                      const inlineVisualNames = new Set(rehydrated.map((v) => v.name));
+                      const nonVisualArtifactNames = (msg.artifactNames ?? []).filter(
+                        (n) => !inlineVisualNames.has(n)
+                      );
                       return (
-                        <div className="space-y-2.5">
-                          {rehydrated.map((vis) => (
-                            <div
-                              key={vis.name}
-                              data-testid="inline-visual-card"
-                              className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0A0E17]/88 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_16px_44px_rgba(0,0,0,0.48)] backdrop-blur-xl"
-                            >
-                              <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.03] px-3.5 py-2 text-[11px]">
-                                <div className="min-w-0 truncate">
-                                  <span className="font-medium text-[#ECF1FA]">{vis.title}</span>
-                                  <span className="ml-2 font-mono text-[10px] text-[#7F899E]">
-                                    {vis.name}
-                                  </span>
+                        <>
+                          <AntigravityTurnReviewCard
+                            toolCalls={msg.toolCalls}
+                            artifactNames={nonVisualArtifactNames}
+                            modifiedPaths={modifiedPaths}
+                            checkpointForTurn={turnCheckpoint}
+                            isGenerating={isGenerating}
+                            onOpenArtifactByName={onOpenArtifactByName}
+                            onOpenFile={onOpenFile}
+                            onOpenDiffForFile={onOpenDiffForFile}
+                            onAcceptAllFiles={onAcceptAllFiles}
+                            onRewindToCheckpoint={onRewindToCheckpoint}
+                          />
+                          {rehydrated.length > 0 && (
+                            <div className="space-y-2.5">
+                              {rehydrated.map((vis) => (
+                                <div
+                                  key={vis.name}
+                                  data-testid="inline-visual-card"
+                                  className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0A0E17]/88 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_16px_44px_rgba(0,0,0,0.48)] backdrop-blur-xl"
+                                >
+                                  <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.03] px-3.5 py-2 text-[11px]">
+                                    <div className="min-w-0 truncate">
+                                      <span className="font-medium text-[#ECF1FA]">{vis.title}</span>
+                                      <span className="ml-2 font-mono text-[10px] text-[#7F899E]">
+                                        {vis.name}
+                                      </span>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        data-testid="inline-visual-expand-btn"
+                                        onClick={() => setLightboxVisual(vis)}
+                                        title={`Expand ${vis.title} full screen`}
+                                        className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95"
+                                      >
+                                        <Maximize2 className="h-3 w-3" />
+                                        <span>Expand</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          const mime =
+                                            vis.kind === 'svg'
+                                              ? 'image/svg+xml'
+                                              : vis.kind === 'mermaid'
+                                                ? 'text/plain'
+                                                : 'text/html';
+                                          const blob = new Blob([vis.content], { type: mime });
+                                          const url = URL.createObjectURL(blob);
+                                          const a = document.createElement('a');
+                                          a.href = url;
+                                          a.download =
+                                            vis.kind === 'mermaid' && !vis.name.endsWith('.mmd')
+                                              ? `${vis.name.replace(/\.[^.]+$/, '')}.mmd`
+                                              : vis.name;
+                                          a.click();
+                                          URL.revokeObjectURL(url);
+                                        }}
+                                        title={`Download ${vis.name}`}
+                                        className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white"
+                                      >
+                                        <Download className="h-3 w-3" />
+                                        <span>Download</span>
+                                      </button>
+                                      {onOpenArtifactByName && (
+                                        <button
+                                          type="button"
+                                          data-testid="inline-visual-inspect-btn"
+                                          onClick={() => onOpenArtifactByName(vis.name)}
+                                          title="Open in Artifact Inspector"
+                                          className="flex items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10.5px] text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white"
+                                        >
+                                          <ExternalLink className="h-3 w-3" />
+                                          <span>Inspect</span>
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                  <div className="p-2.5">
+                                    {vis.kind === 'mermaid' ? (
+                                      <MermaidDiagramCard code={vis.content} />
+                                    ) : (
+                                      <HtmlSandboxPreviewCard
+                                        code={vis.content}
+                                        title={vis.name}
+                                        heightClass="h-80"
+                                      />
+                                    )}
+                                  </div>
                                 </div>
-                                <div className="flex shrink-0 items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    data-testid="inline-visual-expand-btn"
-                                    onClick={() => setLightboxVisual(vis)}
-                                    title={`Expand ${vis.title} full screen`}
-                                    className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95"
-                                  >
-                                    <Maximize2 className="h-3 w-3" />
-                                    <span>Expand</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      const mime =
-                                        vis.kind === 'svg'
-                                          ? 'image/svg+xml'
-                                          : vis.kind === 'mermaid'
-                                            ? 'text/plain'
-                                            : 'text/html';
-                                      const blob = new Blob([vis.content], { type: mime });
-                                      const url = URL.createObjectURL(blob);
-                                      const a = document.createElement('a');
-                                      a.href = url;
-                                      a.download =
-                                        vis.kind === 'mermaid' && !vis.name.endsWith('.mmd')
-                                          ? `${vis.name.replace(/\.[^.]+$/, '')}.mmd`
-                                          : vis.name;
-                                      a.click();
-                                      URL.revokeObjectURL(url);
-                                    }}
-                                    title={`Download ${vis.name}`}
-                                    className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white"
-                                  >
-                                    <Download className="h-3 w-3" />
-                                    <span>Download</span>
-                                  </button>
-                                  {onOpenArtifactByName && (
-                                    <button
-                                      type="button"
-                                      data-testid="inline-visual-inspect-btn"
-                                      onClick={() => onOpenArtifactByName(vis.name)}
-                                      title="Open in Artifact Inspector"
-                                      className="flex items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10.5px] text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white"
-                                    >
-                                      <ExternalLink className="h-3 w-3" />
-                                      <span>Inspect</span>
-                                    </button>
-                                  )}
-                                </div>
-                              </div>
-                              <div className="p-2.5">
-                                {vis.kind === 'mermaid' ? (
-                                  <MermaidDiagramCard code={vis.content} />
-                                ) : (
-                                  <HtmlSandboxPreviewCard
-                                    code={vis.content}
-                                    title={vis.name}
-                                    heightClass="h-80"
-                                  />
-                                )}
-                              </div>
+                              ))}
                             </div>
-                          ))}
-                        </div>
+                          )}
+                        </>
                       );
                     })()}
 
@@ -2975,7 +2976,7 @@ export function CursorChatPanel({
           {showQuickControlsPopover && (
             <div
               data-testid="quick-controls-popover"
-              className="studio-popover-in mb-2 w-full max-w-[360px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 p-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+              className="studio-popover-in ml-auto mb-2 w-full max-w-[360px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 p-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
             >
               <div className="space-y-3">
                 {/* 4D / 2D Hopf Fiber */}
@@ -3470,8 +3471,8 @@ export function CursorChatPanel({
               aria-label="Agent chat prompt"
               className="w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[13.5px] leading-relaxed text-white placeholder-[#7A849A]/85 focus:outline-none"
             />
-            <div className="flex items-center justify-between gap-1.5 px-2.5 pb-2 pt-0.5">
-              <div className="flex min-w-0 flex-1 items-center gap-1">
+            <div className="flex items-center justify-between gap-1 px-2 pb-2 pt-0.5 sm:gap-1.5 sm:px-2.5">
+              <div className="flex min-w-0 flex-1 items-center gap-0.5 sm:gap-1">
                 {/* Clean Plan / Fast / Ask Switch */}
                 <div
                   role="group"
@@ -3546,7 +3547,7 @@ export function CursorChatPanel({
                       className="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
-                      <span className="max-w-[116px] truncate sm:max-w-[168px]">{activeTargetLabel}</span>
+                      <span className="max-w-[92px] truncate sm:max-w-[168px]">{activeTargetLabel}</span>
                       <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7A90]" />
                     </button>
                   );

@@ -20,7 +20,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
       { keys: ['⌘', '\\'], label: 'Toggle Dual-Pane Split (Agent + Editor)' },
       { keys: ['⌘', '⇧', 'Z'], label: 'Toggle Zen / Focus Mode' },
       { keys: ['Ctrl', '`'], label: 'Toggle Integrated Linux Terminal' },
-      { keys: ['⌘', '/'], label: 'Show Keyboard Shortcuts' },
+      { keys: ['⌘', '⇧', '/'], label: 'Show Keyboard Shortcuts' },
     ],
   },
   {

@@ -214,7 +214,7 @@ export function UnifiedRightInspector({
             ) : (
               <>
                 {artifacts.length > 1 && (
-                  <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-white/[0.05] bg-white/[0.02] px-2.5 py-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-white/[0.05] bg-white/[0.02] px-2.5 py-1.5">
                     {artifacts.map((art) => {
                       const selected = effectiveArtifact?.id === art.id;
                       return (
@@ -222,7 +222,8 @@ export function UnifiedRightInspector({
                           key={art.id}
                           type="button"
                           onClick={() => onSelectArtifact(art.id)}
-                          className={`shrink-0 rounded-md px-2 py-0.5 font-mono text-[10.5px] transition-colors ${
+                          title={art.name}
+                          className={`max-w-[140px] truncate rounded-md px-2 py-0.5 font-mono text-[10.5px] transition-colors ${
                             selected
                               ? 'bg-white/[0.1] text-white'
                               : 'text-[#7F899E] hover:bg-white/[0.05] hover:text-white'

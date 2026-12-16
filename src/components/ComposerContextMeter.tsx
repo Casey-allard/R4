@@ -30,16 +30,19 @@ export function ComposerContextMeter({
   const isHigh = ratio >= 0.88;
   const showCompact = !isGenerating && ratio >= 0.6;
 
+  const tooltip = `Context window: ${pct}% used (~${estimatedTokens.toLocaleString()} / ${safeMax.toLocaleString()} tokens)${
+    cachedKvTokens > 0 ? ` · ${cachedKvTokens.toLocaleString()} KV cached` : ''
+  }`;
+
   return (
     <div
       data-testid="composer-context-meter"
       className="hidden shrink-0 items-center gap-1 sm:flex"
-      title={`Context: ~${estimatedTokens.toLocaleString()} / ${safeMax.toLocaleString()} tokens (${pct}%)${
-        cachedKvTokens > 0 ? ` · ${cachedKvTokens.toLocaleString()} KV cached` : ''
-      }`}
+      title={tooltip}
+      aria-label={tooltip}
     >
       <span
-        className={`px-1 font-mono text-[10px] tabular-nums ${
+        className={`cursor-default px-1 font-mono text-[10px] tabular-nums ${
           isHigh
             ? 'text-rose-300'
             : isWarm

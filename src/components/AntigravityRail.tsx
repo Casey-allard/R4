@@ -1,14 +1,12 @@
 import { useMemo, useState } from 'react';
 import {
   FileDiff,
-  FileText,
   Loader2,
   MessageSquare,
   Pencil,
   Pin,
   Plus,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -53,10 +51,6 @@ export function AntigravityRail({
   onDeleteSession,
   onRenameSession,
   onTogglePinSession,
-  artifacts,
-  activeArtifactId,
-  onOpenArtifact,
-  onOpenCommandPalette,
   modifiedFilesCount = 0,
   onOpenDiffReview,
   widthPx,
@@ -156,14 +150,12 @@ export function AntigravityRail({
                 )}
               </span>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1.5">
-                  <span className="truncate text-[12px] font-medium">{session.title}</span>
-                  <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-[#556075]">
-                    {session.updatedAt}
-                  </span>
+                <div className="truncate text-[12px] font-medium" title={session.title}>
+                  {session.title}
                 </div>
                 <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-[#5E687C]">
                   <span>{session.messageCount} turns</span>
+                  <span>· {session.updatedAt}</span>
                   {Boolean(session.editedFilesCount) && (
                     <span className="text-[#FBBF24]/85">· {session.editedFilesCount}f</span>
                   )}
@@ -294,15 +286,6 @@ export function AntigravityRail({
                   <Search className="h-3 w-3" />
                 </button>
               )}
-              <button
-                type="button"
-                onClick={onOpenCommandPalette}
-                aria-label="Search commands"
-                title="Command Palette (⌘K)"
-                className="flex h-5 w-5 items-center justify-center rounded-md text-[#6B7489] transition-colors hover:bg-white/[0.07] hover:text-white"
-              >
-                <Sparkles className="h-3 w-3" />
-              </button>
             </div>
           </div>
 
@@ -346,42 +329,6 @@ export function AntigravityRail({
             {unpinnedSessions.map(renderSessionRow)}
           </div>
         </section>
-
-        {/* Agent Artifacts */}
-        {artifacts.length > 0 && (
-          <section className="space-y-1 border-t border-white/[0.05] pt-3">
-            <div className="flex items-center justify-between px-1.5 pb-0.5">
-              <span className="text-[11px] font-medium text-[#646D80]">Artifacts</span>
-              <span className="font-mono text-[10px] tabular-nums text-[#525B6E]">
-                {artifacts.length}
-              </span>
-            </div>
-
-            <div className="space-y-0.5">
-              {artifacts.map((art) => {
-                const isOpen = art.id === activeArtifactId;
-                return (
-                  <button
-                    key={art.id}
-                    type="button"
-                    onClick={() => onOpenArtifact(art)}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
-                      isOpen
-                        ? 'bg-white/[0.08] text-white'
-                        : 'text-[#8A93A6] hover:bg-white/[0.03] hover:text-white'
-                    }`}
-                  >
-                    <FileText className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate font-mono text-[11.5px]">{art.name}</div>
-                      <div className="truncate text-[10px] text-[#596275]">{art.title}</div>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-        )}
       </div>
     </aside>
   );

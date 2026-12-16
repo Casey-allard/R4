@@ -454,8 +454,11 @@ export function ScoreboardView({
             </div>
 
             {/* Verified Milestone Table */}
+            <div className="mb-1.5 font-mono text-[10.5px] text-[#6F798E] md:hidden">
+              Swipe horizontally to view all columns →
+            </div>
             <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
-              <table className="w-full border-collapse text-left text-[11.5px]">
+              <table className="w-full min-w-[680px] border-collapse text-left text-[11.5px]">
                 <thead className="bg-white/[0.03] text-[10.5px] uppercase tracking-wider text-[#7D879B]">
                   <tr>
                     <th className="px-3 py-2 font-medium">Track</th>
@@ -725,7 +728,11 @@ export function ScoreboardView({
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-white/[0.055] bg-white/[0.02]">
+        <>
+          <div className="mb-1.5 font-mono text-[10.5px] text-[#6F798E] md:hidden">
+            Swipe horizontally to view all columns →
+          </div>
+          <div className="overflow-x-auto rounded-2xl border border-white/[0.055] bg-white/[0.02]">
           <table className="w-full min-w-[980px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#151923] bg-[#0B0E14] font-mono text-[10px] uppercase tracking-wider text-[#788296]">
@@ -868,6 +875,7 @@ export function ScoreboardView({
             </tbody>
           </table>
         </div>
+        </>
       )}
       </div>
     </div>

@@ -248,6 +248,7 @@ import {
 import { mergeUniqueTraces } from './engine/traceMerging';
 import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRail';
 import { ArtifactDrawer } from './components/ArtifactDrawer';
+import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { CommandPalette, CommandPaletteQuickAction } from './components/CommandPalette';
 import type { SettingsTab, StudioThemeId } from './components/SettingsModal';
 import type { GitHubConnectionState } from './components/GitHubSettingsPanel';
@@ -283,9 +284,6 @@ const ScoreboardView = lazy(() =>
 );
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
-);
-const KeyboardShortcutsModal = lazy(() =>
-  import('./components/KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal }))
 );
 
 function GlassPaneLoader({ label = 'Loading view…' }: { label?: string }) {
@@ -1564,7 +1562,7 @@ export default function App() {
       } else if (e.key === ',') {
         e.preventDefault();
         setSettingsOpen((v) => !v);
-      } else if (e.key === '/' || e.key === '?') {
+      } else if (e.key === '?' || (e.shiftKey && e.key === '/')) {
         const activeEl = (document.activeElement ?? e.target) as HTMLElement | null;
         const isEditingInput =
           activeEl &&
@@ -1572,7 +1570,7 @@ export default function App() {
             activeEl.tagName === 'TEXTAREA' ||
             activeEl.tagName === 'SELECT' ||
             activeEl.isContentEditable);
-        if (isEditingInput && e.key === '/') {
+        if (isEditingInput && e.key !== '?') {
           return;
         }
         e.preventDefault();
@@ -1601,12 +1599,20 @@ export default function App() {
       const firstUser = compact.find((m) => m.role === 'user');
       const nextTitle = firstUser ? firstUser.content.trim().slice(0, 36) : 'New Conversation';
       const exists = prev.some((s) => s.id === activeSessionId);
+      const compactSerialized = JSON.stringify(compact);
       const updated = exists
-        ? prev.map((s) =>
-            s.id === activeSessionId
-              ? { ...s, title: nextTitle, updatedAt: nowTimeLabel(), messages: compact }
-              : s
-          )
+        ? prev.map((s) => {
+            if (s.id !== activeSessionId) return s;
+            const unchanged = JSON.stringify(s.messages) === compactSerialized;
+            return unchanged && s.title === nextTitle
+              ? s
+              : {
+                  ...s,
+                  title: nextTitle,
+                  updatedAt: unchanged ? s.updatedAt : nowTimeLabel(),
+                  messages: compact,
+                };
+          })
         : [{ id: activeSessionId, title: nextTitle, updatedAt: nowTimeLabel(), messages: compact }, ...prev];
       try {
         window.localStorage.setItem(STORAGE_SESSIONS_KEY, JSON.stringify(updated.slice(0, 16)));
@@ -7237,31 +7243,31 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           </a>
 
           {/* Quiet Header Workspace Source Switcher (GitHub / Local Folder / Demo Sandbox) */}
-          <div ref={headerWorkspaceMenuRef} className="relative hidden sm:block">
+          <div ref={headerWorkspaceMenuRef} className="relative">
             <button
               type="button"
               data-testid="header-workspace-pill"
               aria-expanded={headerWorkspaceMenuOpen}
               onClick={() => setHeaderWorkspaceMenuOpen((v) => !v)}
               title="Switch Workspace Source (Local Folder, GitHub Repo, or Sandbox)"
-              className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 font-mono text-[10.5px] text-[#B4C0D4] transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-white cursor-pointer"
+              className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-1.5 py-1 font-mono text-[10.5px] text-[#B4C0D4] transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-white cursor-pointer sm:gap-1.5 sm:px-2"
             >
               {githubConnection.activeRepo?.repo ? (
                 <>
                   <Github className="h-3 w-3 shrink-0 text-[#34D399]" />
-                  <span className="max-w-[140px] truncate">
+                  <span className="hidden max-w-[140px] truncate sm:inline">
                     {githubConnection.activeRepo.repo.split('/').pop()} · {githubConnection.activeRepo.branch || 'main'}
                   </span>
                 </>
               ) : localFolderName ? (
                 <>
                   <FolderOpen className="h-3 w-3 shrink-0 text-[#818CF8]" />
-                  <span className="max-w-[140px] truncate">Local · {localFolderName}</span>
+                  <span className="hidden max-w-[140px] truncate sm:inline">Local · {localFolderName}</span>
                 </>
               ) : (
                 <>
                   <GitBranch className="h-3 w-3 shrink-0 text-[#7C869B]" />
-                  <span>Sandbox</span>
+                  <span className="hidden sm:inline">Sandbox</span>
                 </>
               )}
               <ChevronDown className="h-2.5 w-2.5 shrink-0 text-[#6F798E]" />
@@ -7322,9 +7328,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 if (item.id === 'lab') {
                   setCenterView(lastLabView);
                 } else {
+                  if (splitWorkspace) {
+                    toggleSplitWorkspace(false);
+                  }
                   setCenterView(item.id);
                   if (item.id === 'files') {
                     setLeftSidebarTab('files');
+                  } else if (item.id === 'agent') {
+                    setLeftSidebarTab('chats');
                   }
                 }
                 setMobilePane('main');
@@ -7397,10 +7408,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setPaletteMode('all');
               setShowCommandPalette(true);
             }}
-            className="hidden h-7 items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.025] px-2 text-[11px] font-medium text-[#828B9E] transition-all hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white active:scale-95 md:flex"
+            className="flex h-7 items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.025] px-2 text-[11px] font-medium text-[#828B9E] transition-all hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white active:scale-95"
           >
             <Search className="h-3 w-3" />
-            <span className="font-mono text-[10px]">⌘K</span>
+            <span className="hidden font-mono text-[10px] md:inline">⌘K</span>
           </button>
 
           {!isLabView && (
@@ -8005,9 +8016,11 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       pulseCounter={pulseCounter}
                       liveTokens={liveBackdropTokens}
                       turnTokens={
-                        isGenerating && liveBackdropTokens.length > 0
+                        messages.length === 0
                           ? undefined
-                          : traces.find((t) => t.tokens && t.tokens.length > 0)?.tokens
+                          : isGenerating && liveBackdropTokens.length > 0
+                            ? undefined
+                            : traces.find((t) => t.tokens && t.tokens.length > 0)?.tokens
                       }
                       selectedTokenIndex={focusedTokenIndex}
                       onSelectToken={(tok: TokenAuditRecord) => setFocusedTokenIndex(tok.index)}
@@ -8053,11 +8066,6 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                                 ? ` · M${activeNativeUorl.v2Model.memMode}`
                                 : ''
                             }`
-                          : undefined
-                      }
-                      chatContent={
-                        centerView !== 'agent' && !splitWorkspace
-                          ? renderChatPanel('sidebar')
                           : undefined
                       }
                     />
@@ -8194,6 +8202,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         onGetGitStatus={handleGetGitStatus}
         onCreatePullRequest={handleCreateGitHubPr}
         onExecuteBrowserApiRequest={executeStudioOpenAiRequest}
+        recordedTraceCount={traces.length}
+        localLoadedModelCount={convertedStatus.loaded || activeNativeUorl ? 1 : 0}
         bridgeState={bridgeState}
         onConnectBridge={() => GLOBAL_LOOPBACK_BRIDGE.connect()}
         onDisconnectBridge={() => GLOBAL_LOOPBACK_BRIDGE.disconnect()}
@@ -8242,12 +8252,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       )}
 
       {showShortcutsModal && (
-        <Suspense fallback={null}>
-          <KeyboardShortcutsModal
-            open={showShortcutsModal}
-            onClose={() => setShowShortcutsModal(false)}
-          />
-        </Suspense>
+        <KeyboardShortcutsModal
+          open={showShortcutsModal}
+          onClose={() => setShowShortcutsModal(false)}
+        />
       )}
 
       <StudioToastStack toasts={toasts} onDismiss={dismissToast} />

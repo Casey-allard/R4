@@ -375,7 +375,9 @@ export function TracesView({
             </div>
             <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#6B7487]">
               {activeTrace
-                ? `${activeTrace.spans.length} spans · ${activeTrace.modelId ?? activeTrace.model ?? 'UOR-R4'}`
+                ? `${activeTrace.spans.length} spans · ${
+                    activeTrace.provenance?.modelId ?? activeTrace.modelId ?? activeTrace.model ?? 'UOR-R4'
+                  }`
                 : 'Waiting for turn'}
             </div>
           </div>
@@ -1016,10 +1018,13 @@ export function TracesView({
                           }
                           className="flex w-full items-center justify-between gap-2 rounded border border-[#2A3B5C] bg-[#141D2E] px-2.5 py-1.5 text-left font-mono text-[11px] text-[#9BC0FF] transition-colors hover:border-[#4F8BFF] hover:text-white"
                         >
-                          <span className="flex min-w-0 items-center gap-1.5">
+                          <span
+                            className="flex min-w-0 items-center gap-1.5"
+                            title={activeTokenCodeLink.path}
+                          >
                             <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
                             <span className="truncate">
-                              Jump to {activeTokenCodeLink.path}
+                              Jump to {activeTokenCodeLink.path.split('/').pop() ?? activeTokenCodeLink.path}
                               {activeTokenCodeLink.line ? `:${activeTokenCodeLink.line}` : ''}
                             </span>
                           </span>

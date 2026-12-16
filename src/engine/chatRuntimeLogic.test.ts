@@ -1031,7 +1031,7 @@ test('Starter Prompts 2 and 3 ground workspace_list + artifact_write with Mermai
   });
   assert.deepEqual(afterMermaidPublished, []);
 
-  const vmPrompt = 'Boot Alpine Linux VM, run uname -a, and inspect the workspace files.';
+  const vmPrompt = 'Boot the Linux VM, run uname -a, and inspect the workspace files.';
   const vmRound0 = resolveMandatoryToolPrefix({
     roundAllowedTools: ['linux_exec', 'workspace_list', 'workspace_read'],
     userPrompt: vmPrompt,

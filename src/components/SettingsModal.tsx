@@ -140,6 +140,8 @@ interface SettingsModalProps {
     req: BrowserGatewayRequest,
     opts?: { onSseChunk?: (chunk: string) => void },
   ) => Promise<BrowserGatewayResult>;
+  recordedTraceCount?: number;
+  localLoadedModelCount?: number;
   bridgeState?: BrowserLoopbackBridgeState;
   onConnectBridge?: () => void;
   onDisconnectBridge?: () => void;
@@ -270,6 +272,8 @@ export function SettingsModal({
   harnessTarget,
   onSelectEndpointModel,
   onExecuteBrowserApiRequest,
+  recordedTraceCount,
+  localLoadedModelCount,
   bridgeState,
   onConnectBridge,
   onDisconnectBridge,
@@ -355,22 +359,25 @@ export function SettingsModal({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Antigravity Workspace Settings"
-      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md"
+      aria-label="UOR-R4 Studio Settings"
+      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2 backdrop-blur-md sm:p-4"
       onClick={onClose}
     >
       <div
-        className="studio-modal-in flex h-[84vh] w-full max-w-5xl overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_28px_90px_rgba(0,0,0,0.72)] backdrop-blur-2xl"
+        className="studio-modal-in flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_28px_90px_rgba(0,0,0,0.72)] backdrop-blur-2xl sm:h-[84vh] md:flex-row"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Antigravity Settings Left Sidebar */}
-        <aside className="flex w-[196px] shrink-0 flex-col border-r border-white/[0.06] bg-white/[0.015] p-3">
-          <div className="flex items-center gap-2 px-2 pb-3 pt-1">
+        {/* Settings Navigation (horizontal strip on mobile, left sidebar on md+) */}
+        <aside className="flex w-full shrink-0 flex-col border-b border-white/[0.06] bg-white/[0.015] p-2 md:w-[196px] md:border-r md:border-b-0 md:p-3">
+          <div className="hidden items-center gap-2 px-2 pb-3 pt-1 md:flex">
             <Settings className="h-3.5 w-3.5 text-[#38BDF8]" />
             <span className="text-xs font-semibold tracking-tight text-white">Settings</span>
           </div>
 
-          <nav aria-label="Settings sections" className="flex-1 space-y-0.5">
+          <nav
+            aria-label="Settings sections"
+            className="flex flex-row gap-1 overflow-x-auto md:flex-1 md:flex-col md:gap-0 md:space-y-0.5"
+          >
             {navItems.map((item) => {
               const Icon = item.icon;
               const selected = activeTab === item.id;
@@ -380,7 +387,7 @@ export function SettingsModal({
                   type="button"
                   data-testid={`settings-tab-${item.id}`}
                   onClick={() => onChangeTab(item.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-all ${
+                  className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium whitespace-nowrap transition-all md:w-full md:py-2 ${
                     selected
                       ? 'bg-white/[0.085] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
                       : 'text-[#848E9F] hover:bg-white/[0.04] hover:text-[#E2E6F0]'
@@ -415,7 +422,7 @@ export function SettingsModal({
             })}
           </nav>
 
-          <div className="border-t border-white/[0.05] px-2 pt-3 font-mono text-[10px] text-[#5B6478]">
+          <div className="hidden border-t border-white/[0.05] px-2 pt-3 font-mono text-[10px] text-[#5B6478] md:block">
             <div>UOR-R4 Studio</div>
           </div>
         </aside>
@@ -527,7 +534,7 @@ export function SettingsModal({
                         }}
                         className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-[#D6DCE9] transition-colors hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white cursor-pointer"
                       >
-                        Keyboard Shortcuts (⌘/)
+                        Keyboard Shortcuts (⌘⇧/)
                       </button>
                     )}
                   </div>
@@ -1321,6 +1328,8 @@ export function SettingsModal({
                   onClose();
                 }}
                 onExecuteBrowserApiRequest={onExecuteBrowserApiRequest}
+                recordedTraceCount={recordedTraceCount}
+                localLoadedModelCount={localLoadedModelCount}
                 bridgeState={bridgeState}
                 onConnectBridge={onConnectBridge}
                 onDisconnectBridge={onDisconnectBridge}

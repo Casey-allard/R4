@@ -490,7 +490,7 @@ export function CursorExplorer({
       </div>
 
       {/* Mounted Local PC Folder / Linked GitHub Status Bar */}
-      {(localFolderName || localImportNotice || githubRepoLabel || onOpenGitHubSettings) && (
+      {(localFolderName || localImportNotice || (activeTab !== 'changes' && onOpenGitHubSettings)) && (
         <div className="space-y-1 border-b border-white/[0.06] px-2 py-1.5 text-[11px]">
           {localFolderName && (
             <div
@@ -566,7 +566,7 @@ export function CursorExplorer({
             </div>
           )}
 
-          {onOpenGitHubSettings && (
+          {activeTab !== 'changes' && onOpenGitHubSettings && (
             <button
               type="button"
               onClick={onOpenGitHubSettings}
@@ -917,28 +917,6 @@ export function CursorExplorer({
               <p className="mt-1 text-[11px] text-[#7A8499]">
                 Edited files appear here for diff review, revert, or push.
               </p>
-              {!githubRepoLabel && !localFolderName && (onOpenLocalFolder || onOpenGitHubSettings) && (
-                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
-                  {onOpenLocalFolder && (
-                    <button
-                      type="button"
-                      onClick={onOpenLocalFolder}
-                      className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[10.5px] text-[#CFD8EA] hover:text-white cursor-pointer"
-                    >
-                      Open Folder
-                    </button>
-                  )}
-                  {onOpenGitHubSettings && (
-                    <button
-                      type="button"
-                      onClick={onOpenGitHubSettings}
-                      className="rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2.5 py-1 text-[10.5px] text-[#7DD3FC] hover:text-white cursor-pointer"
-                    >
-                      Connect GitHub
-                    </button>
-                  )}
-                </div>
-              )}
             </div>
           ) : (
             <div className="space-y-1.5">
