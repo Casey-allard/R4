@@ -271,3 +271,17 @@ export function parseMarkdownBlocks(raw: string): MarkdownBlock[] {
   flushText();
   return blocks;
 }
+
+/**
+ * Extracts a Mermaid diagram block from Markdown (supporting both closed ```` ```mermaid ... ``` ````
+ * fences and unclosed EOF fences emitted by small local models).
+ */
+export function extractMermaidCodeFromMarkdown(markdown: string): string | null {
+  if (!markdown) return null;
+  const closed = /```mermaid\s*\n([\s\S]*?)```/i.exec(markdown);
+  const candidate =
+    closed?.[1]?.trim() ??
+    /```mermaid\s*\n([\s\S]+)$/i.exec(markdown)?.[1]?.trim() ??
+    '';
+  return candidate.length >= 10 ? candidate : null;
+}

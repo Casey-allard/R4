@@ -1,6 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { Code2, Eye, Globe, RefreshCw, Workflow } from 'lucide-react';
 import { WorkspaceFile } from '../engine/d11Runtime';
+import { extractMermaidCodeFromMarkdown } from '../engine/markdownBlocks';
+
+export { extractMermaidCodeFromMarkdown };
 
 interface ParsedNode {
   readonly id: string;
@@ -34,7 +37,12 @@ type MermaidDiagramParsed =
     };
 
 function parseNodeToken(raw: string): ParsedNode {
-  const s = raw.trim();
+  let s = raw.trim();
+  // Normalize numbered or labeled prefix typos like `1: [phi*H4]` -> `n1[phi*H4]`
+  const prefixColon = /^(\d+|[A-Za-z0-9_.*+-]+)\s*:\s*([\[({].*)$/.exec(s);
+  if (prefixColon) {
+    s = `${prefixColon[1]}${prefixColon[2]}`;
+  }
   const diamond = s.match(/^([A-Za-z0-9_.*+-]+)\s*\{\s*(.+?)\s*\}$/);
   if (diamond) return { id: diamond[1], label: diamond[2].replace(/^["']|["']$/g, ''), shape: 'diamond' };
   const circle = s.match(/^([A-Za-z0-9_.*+-]+)\s*\(\(\s*(.+?)\s*\)\)$/);
@@ -43,8 +51,10 @@ function parseNodeToken(raw: string): ParsedNode {
   if (round) return { id: round[1], label: round[2].replace(/^["']|["']$/g, ''), shape: 'round' };
   const rect = s.match(/^([A-Za-z0-9_.*+-]+)\s*\[\s*(.+?)\s*\]$/);
   if (rect) return { id: rect[1], label: rect[2].replace(/^["']|["']$/g, ''), shape: 'rect' };
-  const cleanId = s.split(/[\s[{(-]/)[0] || s;
-  return { id: cleanId, label: cleanId, shape: 'rect' };
+  const stripped = s.replace(/^[\[\]()]+|[\[\]()]+$/g, '').trim();
+  const cleanId = (stripped.split(/[\s[{(-]/)[0] || s).replace(/^[\[\]()]+|[\[\]()]+$/g, '');
+  const cleanLabel = (stripped || cleanId).replace(/:$/, '');
+  return { id: cleanId || s, label: cleanLabel || cleanId || s, shape: 'rect' };
 }
 
 function parseMermaid(rawCode: string): MermaidDiagramParsed | null {
@@ -171,6 +181,7 @@ function parseMermaid(rawCode: string): MermaidDiagramParsed | null {
 
 export function MermaidDiagramCard({ code }: { code: string }) {
   const [showSource, setShowSource] = useState(false);
+  const svgUid = useId().replace(/:/g, '');
   const parsed = useMemo(() => parseMermaid(code), [code]);
 
   if (!parsed || showSource) {
@@ -394,7 +405,7 @@ export function MermaidDiagramCard({ code }: { code: string }) {
       : Math.max(140, (maxLevel + 1) * (nodeH + gapY) + 12);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-[#232D42] bg-[#080B12]">
+    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#070A11]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
       <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-[11px] text-[#8B95A8]">
         <span className="flex items-center gap-1.5 font-mono text-[#93C5FD]">
           <Workflow className="h-3.5 w-3.5 text-[#38BDF8]" />
@@ -403,13 +414,13 @@ export function MermaidDiagramCard({ code }: { code: string }) {
         <button
           type="button"
           onClick={() => setShowSource(true)}
-          className="flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] text-[#9AA4B8] hover:bg-white/[0.06] hover:text-white"
+          className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.07] hover:text-white"
         >
           <Code2 className="h-3 w-3" />
           <span>Source</span>
         </button>
       </div>
-      <div className="overflow-x-auto p-3">
+      <div className="overflow-x-auto p-3.5">
         <svg
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           className="mx-auto h-auto w-full max-w-full"
@@ -417,16 +428,27 @@ export function MermaidDiagramCard({ code }: { code: string }) {
           aria-label="Mermaid flowchart diagram"
         >
           <defs>
+            <linearGradient id={`${svgUid}-node-fill`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#162033" />
+              <stop offset="100%" stopColor="#0C111C" />
+            </linearGradient>
+            <linearGradient id={`${svgUid}-diamond-fill`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stopColor="#102724" />
+              <stop offset="100%" stopColor="#091514" />
+            </linearGradient>
+            <filter id={`${svgUid}-shadow`} x="-10%" y="-15%" width="120%" height="140%">
+              <feDropShadow dx="0" dy="3" stdDeviation="3.5" floodColor="#020408" floodOpacity="0.65" />
+            </filter>
             <marker
-              id="mmd-graph-arrow"
+              id={`${svgUid}-arrow`}
               viewBox="0 0 10 10"
-              refX="9"
+              refX="8.5"
               refY="5"
               markerWidth="6"
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#7DD3FC" />
+              <path d="M 0 1.2 L 9.5 5 L 0 8.8 z" fill="#7DD3FC" />
             </marker>
           </defs>
           {parsed.edges.map((edge, idx) => {
@@ -439,33 +461,41 @@ export function MermaidDiagramCard({ code }: { code: string }) {
             const y2 = parsed.direction === 'LR' ? p2.y : p2.y - nodeH / 2;
             const mx = (x1 + x2) / 2;
             const my = (y1 + y2) / 2;
+            const curveD =
+              parsed.direction === 'LR'
+                ? `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`
+                : `M ${x1} ${y1} C ${x1} ${my}, ${x2} ${my}, ${x2} ${y2}`;
             return (
               <g key={idx}>
                 <path
-                  d={`M ${x1} ${y1} Q ${mx} ${my} ${x2} ${y2}`}
+                  d={curveD}
                   fill="none"
-                  stroke="#5B86C9"
-                  strokeWidth="1.5"
+                  stroke="#5F92D9"
+                  strokeOpacity="0.82"
+                  strokeWidth="1.6"
                   strokeDasharray={edge.dashed ? '4 4' : undefined}
-                  markerEnd="url(#mmd-graph-arrow)"
+                  markerEnd={`url(#${svgUid}-arrow)`}
                 />
                 {edge.label && (
                   <g>
                     <rect
-                      x={mx - Math.min(48, edge.label.length * 3.4 + 6)}
+                      x={mx - Math.min(48, edge.label.length * 3.4 + 7)}
                       y={my - 9}
-                      width={Math.min(96, edge.label.length * 6.8 + 12)}
-                      height={16}
-                      rx={4}
-                      fill="#0B101B"
+                      width={Math.min(96, edge.label.length * 6.8 + 14)}
+                      height={18}
+                      rx={9}
+                      fill="#0C1220"
+                      stroke="#38BDF8"
+                      strokeOpacity="0.24"
+                      strokeWidth="0.9"
                     />
                     <text
                       x={mx}
-                      y={my + 3}
+                      y={my + 3.2}
                       textAnchor="middle"
-                      fill="#93C5FD"
+                      fill="#BAE6FD"
                       fontSize="9.5"
-                      fontFamily="ui-monospace, monospace"
+                      fontFamily="var(--font-mono), ui-monospace, monospace"
                     >
                       {edge.label.slice(0, 16)}
                     </text>
@@ -477,27 +507,29 @@ export function MermaidDiagramCard({ code }: { code: string }) {
           {parsed.nodes.map((node) => {
             const pos = coords.get(node.id);
             if (!pos) return null;
-            const rx = node.shape === 'round' || node.shape === 'circle' ? 18 : 8;
+            const rx = node.shape === 'round' || node.shape === 'circle' ? 20 : 10;
+            const isDiamond = node.shape === 'diamond';
             return (
-              <g key={node.id}>
+              <g key={node.id} filter={`url(#${svgUid}-shadow)`}>
                 <rect
                   x={pos.x - nodeW / 2}
                   y={pos.y - nodeH / 2}
                   width={nodeW}
                   height={nodeH}
                   rx={rx}
-                  fill="#101625"
-                  stroke={node.shape === 'diamond' ? '#34D399' : '#38BDF8'}
-                  strokeOpacity="0.45"
-                  strokeWidth="1.2"
+                  fill={`url(#${svgUid}-${isDiamond ? 'diamond' : 'node'}-fill)`}
+                  stroke={isDiamond ? '#34D399' : '#38BDF8'}
+                  strokeOpacity="0.34"
+                  strokeWidth="1.15"
                 />
                 <text
                   x={pos.x}
                   y={pos.y + 4}
                   textAnchor="middle"
-                  fill="#E6ECF8"
-                  fontSize="11"
-                  fontFamily="ui-sans-serif, system-ui, sans-serif"
+                  fill="#EDF2FB"
+                  fontSize="11.2"
+                  fontWeight="500"
+                  fontFamily="var(--font-sans), system-ui, sans-serif"
                 >
                   {node.label.slice(0, 20)}
                 </text>

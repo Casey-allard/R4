@@ -155,8 +155,8 @@ test('detectOpenThoughtCloseTag identifies unclosed Gemma-4 and DeepSeek/Qwen th
   );
 });
 
-test('agentToolHarness keeps 16 built-in tools and accepts dynamic mcp__* tools', () => {
-  assert.equal(AGENT_TOOL_REGISTRY.length, 16);
+test('agentToolHarness keeps 18 built-in tools and accepts dynamic mcp__* tools', () => {
+  assert.equal(AGENT_TOOL_REGISTRY.length, 18);
 
   const extraMcpTools = [
     {
@@ -605,14 +605,15 @@ test('ByteLevelBpeTokenizer preserves <tool_call> and </tool_call> in decode(ids
   assert.equal(roundTripped.decode([10, 2, 11], true), '<tool_call>hi</tool_call>');
 });
 
-test('Tsallis-256 compact-support attention avoids Q15 sink wipeout at d=-8..-10 while preserving exact cutoff at d<=-16', () => {
+test('Tsallis-16 compact-support attention keeps non-zero tail at d=-8..-10 and exact cutoff at d<=-16', () => {
   const scores = new Float32Array([20.0, 12.0, 10.0, 4.0, 0.0]); // d = [0, -8, -10, -16, -20]
   const out = new Float32Array(5);
   const support = epanechnikovSparsemaxAttention(scores, 5, out);
 
   assert.equal(support, 3);
-  assert.ok(out[1] > 2.5e-4 && out[1] < 3.5e-4, `expected ~0.000297 at d=-8, got ${out[1]}`);
-  assert.ok(out[2] > 3.0e-5 && out[2] < 5.0e-5, `expected ~0.000037 at d=-10, got ${out[2]}`);
+  // Exact Tsallis-16 kernel: u = (1 + d/16)^16 -> (0.5)^16 ≈ 1.526e-5 at d=-8, (0.375)^16 ≈ 1.527e-7 at d=-10
+  assert.ok(out[1] > 1.4e-5 && out[1] < 1.7e-5, `expected ~1.526e-5 at d=-8, got ${out[1]}`);
+  assert.ok(out[2] > 1.0e-7 && out[2] < 2.0e-7, `expected ~1.527e-7 at d=-10, got ${out[2]}`);
   assert.equal(out[3], 0, 'd == -16 must be exact 0');
   assert.equal(out[4], 0, 'd < -16 must be exact 0');
   const sum = out.reduce((a, b) => a + b, 0);

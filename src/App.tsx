@@ -15,9 +15,11 @@ import {
   PanelLeft,
   PanelRight,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Terminal,
+  X,
 } from 'lucide-react';
 import { INITIAL_WORKSPACE_FILES } from './data/workspaceSeed';
 import {
@@ -153,6 +155,7 @@ import {
   formatRetrievedChunksForPrompt,
   retrieveRelevantFileChunks,
 } from './engine/localRagRetriever';
+import { extractMermaidCodeFromMarkdown } from './engine/markdownBlocks';
 import {
   PinnedConversationMemory,
   buildPrefixStableMessages,
@@ -586,6 +589,46 @@ export default function App() {
   const [isRestoringOfflineModel, setIsRestoringOfflineModel] = useState(true);
   const [rightInspectorTab, setRightInspectorTab] = useState<RightInspectorTab>('hopf');
   const [lastLabView, setLastLabView] = useState<'traces' | 'telemetry' | 'scoreboard'>('traces');
+  const [updateAvailable, setUpdateAvailable] = useState(false);
+  const [updateDismissed, setUpdateDismissed] = useState(false);
+
+  // Detect fresh production GitHub Pages deploys when the tab regains focus so open tabs never stay stale.
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const entryScript = document
+      .querySelector('script[type="module"][src]')
+      ?.getAttribute('src');
+    if (!entryScript || !entryScript.includes('/assets/')) return;
+    const initialAsset = entryScript.split('?')[0];
+    let lastCheckedAt = 0;
+
+    const checkForUpdate = async () => {
+      if (document.visibilityState !== 'visible' || !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastCheckedAt < 60_000) return;
+      lastCheckedAt = now;
+      try {
+        const res = await fetch('./index.html', { cache: 'no-cache' });
+        if (!res.ok) return;
+        const html = await res.text();
+        const match = /<script\s+type="module"[^>]+src="([^"]+)"/i.exec(html);
+        const liveAsset = match?.[1]?.split('?')[0];
+        if (liveAsset && liveAsset.includes('/assets/') && liveAsset !== initialAsset) {
+          setUpdateAvailable(true);
+        }
+      } catch {
+        // Offline or transient network error — keep silent
+      }
+    };
+
+    const onVisibility = () => void checkForUpdate();
+    window.addEventListener('focus', onVisibility);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onVisibility);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, []);
   const [focusMode, setFocusMode] = useState(false);
   const focusModeRef = useRef(false);
   focusModeRef.current = focusMode;
@@ -3581,7 +3624,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               ''
           ).trim();
           const artifact = upsertArtifact(name, title, content || `# ${title}\n`);
-          const mermaidMatch = /```mermaid\s*\n([\s\S]*?)```/i.exec(artifact.content);
+          const mermaidCode = extractMermaidCodeFromMarkdown(artifact.content);
           return {
             log: {
               name: call.name,
@@ -3591,17 +3634,16 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
             artifact,
-            visuals:
-              mermaidMatch && mermaidMatch[1].trim().length >= 10
-                ? [
-                    {
-                      name: artifact.name,
-                      title: artifact.title,
-                      kind: 'mermaid' as const,
-                      content: mermaidMatch[1].trim(),
-                    },
-                  ]
-                : undefined,
+            visuals: mermaidCode
+              ? [
+                  {
+                    name: artifact.name,
+                    title: artifact.title,
+                    kind: 'mermaid' as const,
+                    content: mermaidCode,
+                  },
+                ]
+              : undefined,
           };
         }
 
@@ -6800,7 +6842,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090B0F] text-[#E6E8EC]">
       {/* Ultra-Clean Obsidian Glass Top Bar */}
-      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#090B0F]/82 px-3 shadow-[inset_0_-1px_0_rgba(255,255,255,0.02)] backdrop-blur-2xl sm:px-5">
+      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#080A0F]/76 px-3 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150 sm:px-5">
         <div className="flex shrink-0 items-center gap-2">
           {!isLabView && (
             <button
@@ -6867,7 +6909,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
         <nav
           aria-label="Workspace views"
-          className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-white/[0.03] p-0.5 text-xs font-medium ring-1 ring-inset ring-white/[0.05]"
+          className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl bg-white/[0.035] p-0.5 text-xs font-medium ring-1 ring-inset ring-white/[0.06]"
         >
           {topNavItems.map((item) => (
             <button
@@ -6881,10 +6923,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 }
                 setMobilePane('main');
               }}
-              className={`shrink-0 whitespace-nowrap rounded-md px-3 py-1 transition-all duration-150 ${
+              className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                 item.active
-                  ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                  : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#E2E8F5]'
+                  ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_3px_rgba(0,0,0,0.4)]'
+                  : 'text-[#828B9E] hover:bg-white/[0.045] hover:text-[#E2E8F5]'
               }`}
             >
               {item.label}
@@ -7870,6 +7912,32 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           e.target.value = '';
         }}
       />
+      {updateAvailable && !updateDismissed && (
+        <div
+          role="status"
+          data-testid="studio-update-pill"
+          className="studio-popover-in studio-glass-elevated fixed right-4 bottom-4 z-50 flex items-center gap-2 rounded-full border border-[#38BDF8]/30 px-3 py-1.5 text-[11.5px] text-[#DCE6F7]"
+        >
+          <span className="h-2 w-2 rounded-full bg-[#38BDF8] shadow-[0_0_8px_rgba(56,189,248,0.85)]" />
+          <span className="font-medium">Update ready</span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="flex items-center gap-1 rounded-full bg-[#38BDF8]/18 px-2.5 py-0.5 text-[11px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/28 hover:text-white active:scale-95"
+          >
+            <RefreshCw className="h-3 w-3" />
+            <span>Reload</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Dismiss update notification"
+            onClick={() => setUpdateDismissed(true)}
+            className="rounded-full p-0.5 text-[#7F899E] transition-colors hover:bg-white/[0.08] hover:text-white"
+          >
+            <X className="h-3 w-3" />
+          </button>
+        </div>
+      )}
     </div>
   );
 }

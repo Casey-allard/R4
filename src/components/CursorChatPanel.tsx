@@ -23,6 +23,7 @@ import {
   Globe,
   ListPlus,
   Loader2,
+  Maximize2,
   Orbit,
   Paperclip,
   Pencil,
@@ -37,6 +38,7 @@ import {
   Trash2,
   Upload,
   WifiOff,
+  Workflow,
   Wrench,
   X,
 } from 'lucide-react';
@@ -76,10 +78,11 @@ import {
   DiscoveredProjectRule,
   DiscoveredSlashWorkflow,
 } from '../engine/projectRulesAndWorkflows';
-import { cleanReasoningPreviewLine, parseMarkdownBlocks } from '../engine/markdownBlocks';
+import { cleanReasoningPreviewLine, extractMermaidCodeFromMarkdown, parseMarkdownBlocks } from '../engine/markdownBlocks';
 import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
 import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
 import { HtmlSandboxPreviewCard, MermaidDiagramCard } from './ArtifactVisualRenderer';
+import { VisualLightboxModal } from './VisualLightboxModal';
 
 export interface ChatInlineVisual {
   readonly name: string;
@@ -240,12 +243,38 @@ interface CursorChatPanelProps {
   pendingComposerInsert?: { readonly text: string; readonly nonce: number } | null;
 }
 
-const STARTER_PROMPTS = [
-  'Run Python to plot a 4D Hopf fibration projection and summarize the fiber twist.',
-  'Boot Alpine Linux VM, run uname -a, and inspect the workspace files.',
-  'Explain E8 = H4 + phi*H4 with a live Mermaid architecture diagram artifact.',
-  'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+const STARTER_CARDS = [
+  {
+    id: 'hopf-python',
+    title: '4D Hopf Python Plot',
+    prompt: 'Run Python to plot a 4D Hopf fibration projection and summarize the fiber twist.',
+    badgeClass: 'bg-[#38BDF8]/12 text-[#7DD3FC] ring-[#38BDF8]/25',
+    kind: 'orbit' as const,
+  },
+  {
+    id: 'alpine-vm',
+    title: 'Alpine Linux VM',
+    prompt: 'Boot Alpine Linux VM, run uname -a, and inspect the workspace files.',
+    badgeClass: 'bg-[#34D399]/12 text-[#6EE7B7] ring-[#34D399]/25',
+    kind: 'terminal' as const,
+  },
+  {
+    id: 'e8-mermaid',
+    title: 'E8 Mermaid Architecture',
+    prompt: 'Explain E8 = H4 + phi*H4 with a live Mermaid architecture diagram artifact.',
+    badgeClass: 'bg-[#A78BFA]/12 text-[#C4B5FD] ring-[#A78BFA]/25',
+    kind: 'mermaid' as const,
+  },
+  {
+    id: 'hopf-audit',
+    title: 'Hopf Q30 Code Audit',
+    prompt: 'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
+    badgeClass: 'bg-[#FBBF24]/12 text-[#FDE68A] ring-[#FBBF24]/25',
+    kind: 'code' as const,
+  },
 ];
+
+const STARTER_PROMPTS = STARTER_CARDS.map((c) => c.prompt);
 
 const CODE_LANG_LABELS: Record<string, string> = {
   ts: 'TypeScript',
@@ -827,6 +856,7 @@ export function CursorChatPanel({
   const [popupIndex, setPopupIndex] = useState(0);
   const [dismissedAutocomplete, setDismissedAutocomplete] = useState(false);
   const [isAtBottom, setIsAtBottom] = useState(true);
+  const [lightboxVisual, setLightboxVisual] = useState<ChatInlineVisual | null>(null);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [extraHistory, setExtraHistory] = useState<string[]>([]);
   const draftBeforeHistoryRef = useRef<string>('');
@@ -1573,12 +1603,12 @@ export function CursorChatPanel({
                 key={msg.id}
                 className={
                   isCenter && msg.role === 'assistant'
-                    ? 'space-y-3 rounded-2xl border border-white/[0.05] bg-gradient-to-b from-[#07090D]/82 via-[#07090D]/76 to-[#07090D]/70 px-4 py-3.5 backdrop-blur-md shadow-[0_8px_40px_rgba(5,7,11,0.52)]'
+                    ? 'space-y-3 rounded-2xl border border-white/[0.06] bg-gradient-to-b from-[#080B10]/82 via-[#080B10]/76 to-[#07090E]/72 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_40px_rgba(4,6,10,0.52)] backdrop-blur-xl'
                     : 'space-y-2.5'
                 }
               >
                 {msg.role === 'user' ? (
-                  <div className="group rounded-2xl border border-white/[0.06] bg-[#0C1018]/78 px-4 py-3 backdrop-blur-md shadow-[0_4px_24px_rgba(0,0,0,0.32)] transition-colors hover:border-white/[0.1] hover:bg-[#101520]/84">
+                  <div className="group rounded-2xl border border-white/[0.07] bg-[#0C1018]/78 px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_26px_rgba(0,0,0,0.34)] backdrop-blur-xl transition-all duration-150 hover:border-white/[0.12] hover:bg-[#101520]/84">
                     {editingMsgId === msg.id ? (
                       <div className="space-y-2.5">
                         <textarea
@@ -1879,9 +1909,9 @@ export function CursorChatPanel({
                             !isSvgArt &&
                             (matchedArt.name.toLowerCase().endsWith('.html') ||
                               /^<!doctype\s+html\b|^<html\b/i.test(trimmed));
-                          const mermaidMatch =
+                          const mermaidCode =
                             !isSvgArt && !isHtmlArt
-                              ? /```mermaid\s*\n([\s\S]*?)```/i.exec(matchedArt.content)
+                              ? extractMermaidCodeFromMarkdown(matchedArt.content)
                               : null;
                           if (isSvgArt || isHtmlArt) {
                             seenVisualNames.add(matchedArt.name);
@@ -1891,13 +1921,13 @@ export function CursorChatPanel({
                               kind: isHtmlArt ? 'html' : 'svg',
                               content: matchedArt.content,
                             });
-                          } else if (mermaidMatch && mermaidMatch[1].trim().length >= 10) {
+                          } else if (mermaidCode) {
                             seenVisualNames.add(matchedArt.name);
                             rehydrated.push({
                               name: matchedArt.name,
                               title: matchedArt.title,
                               kind: 'mermaid',
-                              content: mermaidMatch[1].trim(),
+                              content: mermaidCode,
                             });
                           }
                         }
@@ -1909,9 +1939,9 @@ export function CursorChatPanel({
                             <div
                               key={vis.name}
                               data-testid="inline-visual-card"
-                              className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0F17]/90 shadow-lg backdrop-blur-xl"
+                              className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0A0E17]/88 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_16px_44px_rgba(0,0,0,0.48)] backdrop-blur-xl"
                             >
-                              <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.03] px-3 py-2 text-[11px]">
+                              <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.03] px-3.5 py-2 text-[11px]">
                                 <div className="min-w-0 truncate">
                                   <span className="font-medium text-[#ECF1FA]">{vis.title}</span>
                                   <span className="ml-2 font-mono text-[10px] text-[#7F899E]">
@@ -1919,6 +1949,16 @@ export function CursorChatPanel({
                                   </span>
                                 </div>
                                 <div className="flex shrink-0 items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    data-testid="inline-visual-expand-btn"
+                                    onClick={() => setLightboxVisual(vis)}
+                                    title={`Expand ${vis.title} full screen`}
+                                    className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95"
+                                  >
+                                    <Maximize2 className="h-3 w-3" />
+                                    <span>Expand</span>
+                                  </button>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -2953,15 +2993,38 @@ export function CursorChatPanel({
                       </div>
                     );
                   })()}
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {STARTER_PROMPTS.map((prompt) => (
+                <div
+                  data-testid="hero-starter-grid"
+                  className="grid grid-cols-1 gap-2 sm:grid-cols-2"
+                >
+                  {STARTER_CARDS.map((card) => (
                     <button
-                      key={prompt}
+                      key={card.id}
                       type="button"
-                      onClick={() => onSendMessage(prompt)}
-                      className="rounded-xl border border-white/[0.08] bg-[#0A0D14]/44 px-3.5 py-1.5 text-left text-[11.5px] text-[#C4CDE0] shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_24px_rgba(0,0,0,0.28)] backdrop-blur-xl transition-all duration-150 hover:-translate-y-[1px] hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.985]"
+                      onClick={() => onSendMessage(card.prompt)}
+                      className="group flex items-start gap-2.5 rounded-2xl border border-white/[0.08] bg-[#0B0E17]/62 px-3.5 py-2.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_28px_rgba(0,0,0,0.3)] backdrop-blur-xl backdrop-saturate-150 transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] hover:border-white/[0.16] hover:bg-[#111725]/78 active:scale-[0.985]"
                     >
-                      {prompt}
+                      <span
+                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${card.badgeClass}`}
+                      >
+                        {card.kind === 'orbit' ? (
+                          <Orbit className="h-3.5 w-3.5" />
+                        ) : card.kind === 'terminal' ? (
+                          <Terminal className="h-3.5 w-3.5" />
+                        ) : card.kind === 'mermaid' ? (
+                          <Workflow className="h-3.5 w-3.5" />
+                        ) : (
+                          <FileCode2 className="h-3.5 w-3.5" />
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block text-[12px] font-semibold tracking-[-0.01em] text-[#EEF3FC] transition-colors group-hover:text-white">
+                          {card.title}
+                        </span>
+                        <span className="mt-0.5 block line-clamp-2 text-[10.8px] leading-snug text-[#8D98AE] group-hover:text-[#AEB9CE]">
+                          {card.prompt}
+                        </span>
+                      </span>
                     </button>
                   ))}
                 </div>
@@ -2985,7 +3048,7 @@ export function CursorChatPanel({
                 onDropFilesToChat(e.dataTransfer.files);
               }
             }}
-            className={`rounded-2xl border bg-[#0A0D14]/52 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_16px_52px_rgba(0,0,0,0.48)] backdrop-blur-2xl transition-all duration-200 focus-within:border-white/[0.18] focus-within:bg-[#0A0D14]/70 focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_20px_60px_rgba(0,0,0,0.56),0_0_0_1px_rgba(56,189,248,0.14)] ${
+            className={`rounded-2xl border bg-[#0A0D14]/62 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_18px_54px_rgba(0,0,0,0.52)] backdrop-blur-2xl backdrop-saturate-150 transition-all duration-200 focus-within:border-white/[0.19] focus-within:bg-[#0B0F18]/78 focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.11),0_22px_64px_rgba(0,0,0,0.58),0_0_0_1px_rgba(56,189,248,0.16)] ${
               isDraggingFiles ? 'border-[#38BDF8]/70 ring-1 ring-[#38BDF8]/30' : 'border-white/[0.09]'
             }`}
           >
@@ -3291,6 +3354,10 @@ export function CursorChatPanel({
           </form>
         </div>
       </div>
+      <VisualLightboxModal
+        visual={lightboxVisual}
+        onClose={() => setLightboxVisual(null)}
+      />
     </div>
   );
 }

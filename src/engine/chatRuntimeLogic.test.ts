@@ -39,6 +39,7 @@ import { buildPrefixStableMessages } from './conversationMemory';
 import { parseAgentToolCalls } from './agentToolHarness';
 import {
   cleanReasoningPreviewLine,
+  extractMermaidCodeFromMarkdown,
   looksLikeProseNotShell,
   parseMarkdownBlocks,
 } from './markdownBlocks';
@@ -1046,6 +1047,20 @@ test('Starter Prompts 2 and 3 ground workspace_list + artifact_write with Mermai
     taskStepCount: 0,
   });
   assert.deepEqual(afterVmList, []);
+});
+
+test('extractMermaidCodeFromMarkdown rescues closed and unclosed mermaid fences', () => {
+  const closed = extractMermaidCodeFromMarkdown(
+    '# E8\n\n```mermaid\ngraph TD\n  H4 --> E8\n```\nDone.'
+  );
+  assert.equal(closed, 'graph TD\n  H4 --> E8');
+
+  const unclosed = extractMermaidCodeFromMarkdown(
+    '# E8\n\n```mermaid\ngraph TD\n  H4[H4 600-cell] --> E8[E8 Lattice]'
+  );
+  assert.equal(unclosed, 'graph TD\n  H4[H4 600-cell] --> E8[E8 Lattice]');
+
+  assert.equal(extractMermaidCodeFromMarkdown('Plain text with no diagram'), null);
 });
 
 
