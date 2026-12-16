@@ -4,6 +4,8 @@ import { CheckCheck, ChevronDown, ChevronUp, FileDiff, RotateCcw } from 'lucide-
 interface ChangedFilesReviewBarProps {
   readonly modifiedPaths: readonly string[];
   readonly onReviewFile: (path: string) => void;
+  readonly onAcceptFile?: (path: string) => void;
+  readonly onRevertFile?: (path: string) => void;
   readonly onAcceptAll: () => void;
   readonly onRevertAll: () => void;
 }
@@ -15,6 +17,8 @@ interface ChangedFilesReviewBarProps {
 export function ChangedFilesReviewBar({
   modifiedPaths,
   onReviewFile,
+  onAcceptFile,
+  onRevertFile,
   onAcceptAll,
   onRevertAll,
 }: ChangedFilesReviewBarProps) {
@@ -81,15 +85,47 @@ export function ChangedFilesReviewBar({
       {expanded && (
         <div className="max-h-36 divide-y divide-white/[0.05] overflow-y-auto border-t border-white/[0.06] bg-[#0B0E16]/90">
           {modifiedPaths.map((p) => (
-            <button
+            <div
               key={p}
-              type="button"
-              onClick={() => onReviewFile(p)}
-              className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left font-mono text-[11px] text-[#C8D0E0] transition-colors hover:bg-white/[0.05] hover:text-white"
+              className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left font-mono text-[11px] text-[#C8D0E0] transition-colors hover:bg-white/[0.04]"
             >
-              <span className="truncate">{p}</span>
-              <span className="shrink-0 text-[10px] text-[#FBBF24]">Diff</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => onReviewFile(p)}
+                className="min-w-0 flex-1 truncate text-left hover:text-white cursor-pointer"
+              >
+                {p}
+              </button>
+              <div className="flex shrink-0 items-center gap-1 font-sans">
+                <button
+                  type="button"
+                  onClick={() => onReviewFile(p)}
+                  className="rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] text-[#93C5FD] hover:text-white cursor-pointer"
+                >
+                  Diff
+                </button>
+                {onRevertFile && (
+                  <button
+                    type="button"
+                    data-testid={`review-bar-undo-${p}`}
+                    onClick={() => onRevertFile(p)}
+                    className="rounded border border-rose-500/25 bg-rose-500/10 px-1.5 py-0.5 text-[10px] text-[#FCA5A5] hover:text-white cursor-pointer"
+                  >
+                    Undo
+                  </button>
+                )}
+                {onAcceptFile && (
+                  <button
+                    type="button"
+                    data-testid={`review-bar-keep-${p}`}
+                    onClick={() => onAcceptFile(p)}
+                    className="rounded border border-emerald-500/25 bg-emerald-500/12 px-1.5 py-0.5 text-[10px] text-[#6EE7B7] hover:text-white cursor-pointer"
+                  >
+                    Keep
+                  </button>
+                )}
+              </div>
+            </div>
           ))}
         </div>
       )}

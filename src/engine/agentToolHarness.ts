@@ -29,7 +29,10 @@ export type AgentToolName =
   | 'github_pull'
   | 'github_status'
   | 'github_push'
+  | 'github_create_branch'
+  | 'github_list_prs'
   | 'github_create_pr'
+  | 'github_merge_pr'
   | 'studio_view';
 
 export type AgentToolCategory = 'workspace' | 'shell' | 'planning' | 'open-web' | 'studio';
@@ -383,6 +386,47 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     },
   },
   {
+    name: 'github_create_branch',
+    label: 'Create GitHub Branch',
+    category: 'open-web',
+    description:
+      'Create a new branch on the connected GitHub repository from a base branch (defaults to active/default branch) using pure-browser REST.',
+    requiresReviewInSafeMode: false,
+    requiresOnline: true,
+    sampleArgs: {
+      branch: 'feat/studio-change',
+      from_branch: 'main',
+    },
+    parameters: {
+      type: 'object',
+      properties: {
+        branch: { type: 'string', description: 'New branch name (e.g. feat/hopf-update)' },
+        from_branch: { type: 'string', description: 'Optional base branch to branch off (defaults to active/default branch)' },
+        repo: { type: 'string', description: 'Optional owner/repo slug (defaults to active connected repo)' },
+      },
+      required: ['branch'],
+    },
+  },
+  {
+    name: 'github_list_prs',
+    label: 'List GitHub Pull Requests',
+    category: 'open-web',
+    description:
+      'List open or closed Pull Requests on the active or specified GitHub repository, including PR numbers, head/base branches, and URLs.',
+    requiresReviewInSafeMode: false,
+    requiresOnline: true,
+    sampleArgs: {
+      state: 'open',
+    },
+    parameters: {
+      type: 'object',
+      properties: {
+        repo: { type: 'string', description: 'Optional owner/repo slug (defaults to active connected repo)' },
+        state: { type: 'string', enum: ['open', 'closed', 'all'], description: 'Filter PRs by state' },
+      },
+    },
+  },
+  {
     name: 'github_create_pr',
     label: 'Create GitHub Pull Request',
     category: 'open-web',
@@ -407,6 +451,29 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
         draft: { type: 'boolean', description: 'Whether to open as a draft PR' },
       },
       required: ['title', 'head'],
+    },
+  },
+  {
+    name: 'github_merge_pr',
+    label: 'Merge GitHub Pull Request',
+    category: 'open-web',
+    description:
+      'Merge an open GitHub Pull Request via GitHub REST API using squash, merge commit, or rebase.',
+    requiresReviewInSafeMode: true,
+    requiresOnline: true,
+    sampleArgs: {
+      pull_number: 1,
+      merge_method: 'squash',
+    },
+    parameters: {
+      type: 'object',
+      properties: {
+        pull_number: { type: 'number', description: 'Pull Request number to merge' },
+        merge_method: { type: 'string', enum: ['squash', 'merge', 'rebase'], description: 'Merge strategy (default: squash)' },
+        commit_title: { type: 'string', description: 'Optional custom merge commit title' },
+        repo: { type: 'string', description: 'Optional owner/repo slug (defaults to active connected repo)' },
+      },
+      required: ['pull_number'],
     },
   },
   {
@@ -873,10 +940,18 @@ const TOOL_NAME_ALIASES: Record<string, AgentToolName> = {
   eval_python: 'python_exec',
   py_exec: 'python_exec',
   code_interpreter: 'python_exec',
+  create_branch: 'github_create_branch',
+  new_branch: 'github_create_branch',
+  git_branch: 'github_create_branch',
+  list_prs: 'github_list_prs',
+  github_prs: 'github_list_prs',
+  list_pull_requests: 'github_list_prs',
   create_pr: 'github_create_pr',
   open_pr: 'github_create_pr',
   github_pr: 'github_create_pr',
   create_pull_request: 'github_create_pr',
+  merge_pr: 'github_merge_pr',
+  merge_pull_request: 'github_merge_pr',
   clone_repo: 'github_clone',
   git_clone: 'github_clone',
   write_artifact: 'artifact_write',
@@ -1205,6 +1280,25 @@ function normalizeResolvedToolCall(
     if (typeof args.branch !== 'string' || !args.branch.trim()) {
       const altBranch = args.ref ?? args.target_branch;
       if (typeof altBranch === 'string' && altBranch.trim()) args.branch = altBranch.trim();
+    }
+  } else if (name === 'github_create_branch') {
+    if (typeof args.branch !== 'string' || !args.branch.trim()) {
+      const altBranch = args.name ?? args.ref ?? args.head;
+      if (typeof altBranch === 'string' && altBranch.trim()) args.branch = altBranch.trim();
+    }
+    if (typeof args.from_branch !== 'string' || !args.from_branch.trim()) {
+      const altFrom = args.base ?? args.fromBranch ?? args.source;
+      if (typeof altFrom === 'string' && altFrom.trim()) args.from_branch = altFrom.trim();
+    }
+  } else if (name === 'github_merge_pr') {
+    if (args.pull_number === undefined) {
+      const altNum = args.number ?? args.pr ?? args.pr_number ?? args.pullNumber;
+      if (typeof altNum === 'number' || (typeof altNum === 'string' && altNum.trim())) {
+        args.pull_number = Number(altNum);
+      }
+    }
+    if (typeof args.merge_method !== 'string' && typeof args.method === 'string') {
+      args.merge_method = args.method;
     }
   } else if (name === 'github_create_pr') {
     if (typeof args.title !== 'string' || !args.title.trim()) {
@@ -2379,7 +2473,10 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     if (enabled.github_pull) toolSpecs.push('github_pull: repo, branch');
     if (enabled.github_status) toolSpecs.push('github_status');
     if (enabled.github_push) toolSpecs.push('github_push: message');
+    if (enabled.github_create_branch) toolSpecs.push('github_create_branch: branch');
+    if (enabled.github_list_prs) toolSpecs.push('github_list_prs: state');
     if (enabled.github_create_pr) toolSpecs.push('github_create_pr: title, head, base, body');
+    if (enabled.github_merge_pr) toolSpecs.push('github_merge_pr: pull_number, merge_method');
   }
   if (opts.allowOnlineTools) {
     if (enabled.web_search) toolSpecs.push('web_search: query');

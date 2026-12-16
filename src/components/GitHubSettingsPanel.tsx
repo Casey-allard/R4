@@ -20,13 +20,23 @@ import { isTrustedOAuthOrigin } from '../lib/oauthOrigin';
 import { isStaticDeployment } from '../engine/runtimeEnv';
 import {
   clearStoredGitHubToken,
+  createGitHubBranch,
   createGitHubPullRequest,
   fetchGitHubUser,
+  GITHUB_OAUTH_CLOUDFLARE_WORKER_SNIPPET,
+  GITHUB_OAUTH_PKCE_STATE_KEY,
+  buildGitHubOAuthAuthorizeUrl,
+  generatePkceVerifierAndChallenge,
   listGitHubBranches,
+  listGitHubPullRequestsDetailed,
   listGitHubUserRepos,
+  loadGitHubOAuthConfig,
   loadStoredGitHubToken,
+  mergeGitHubPullRequest,
+  saveGitHubOAuthConfig,
   saveStoredGitHubToken,
   type GitHubBranchSummary,
+  type GitHubPullRequestSummary,
   type GitHubRepoSummary,
 } from '../engine/githubBrowserClient';
 
@@ -71,6 +81,15 @@ interface GitHubSettingsPanelProps {
     base?: string;
     draft?: boolean;
   }) => Promise<{ ok: boolean; message: string; htmlUrl?: string }>;
+  onCreateBranch?: (
+    branch: string,
+    fromBranch?: string,
+  ) => Promise<{ ok: boolean; message: string; branch?: string }>;
+  onMergePullRequest?: (opts: {
+    pullNumber: number;
+    mergeMethod?: 'squash' | 'merge' | 'rebase';
+    commitTitle?: string;
+  }) => Promise<{ ok: boolean; message: string; sha?: string }>;
 }
 
 const CREATE_PAT_URL =
@@ -85,6 +104,8 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
   onTokenDisconnect,
   onGetGitStatus,
   onCreatePullRequest,
+  onCreateBranch,
+  onMergePullRequest,
 }) => {
   const [connecting, setConnecting] = useState(false);
   const [disconnecting, setDisconnecting] = useState(false);
@@ -106,8 +127,18 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
   const [branches, setBranches] = useState<GitHubBranchSummary[]>([]);
   const [selectedPullBranch, setSelectedPullBranch] = useState('');
   const [targetPushBranch, setTargetPushBranch] = useState('');
+  const [newBranchName, setNewBranchName] = useState('');
+  const [creatingBranch, setCreatingBranch] = useState(false);
   const [commitMessage, setCommitMessage] = useState('');
   const [pushing, setPushing] = useState(false);
+
+  const [openPrs, setOpenPrs] = useState<GitHubPullRequestSummary[]>([]);
+  const [loadingPrs, setLoadingPrs] = useState(false);
+  const [mergingPrNumber, setMergingPrNumber] = useState<number | null>(null);
+
+  const [oauthCfg, setOauthCfg] = useState(() => loadGitHubOAuthConfig());
+  const [showWorkerSnippet, setShowWorkerSnippet] = useState(false);
+  const [copiedWorker, setCopiedWorker] = useState(false);
 
   const [showPrForm, setShowPrForm] = useState(false);
   const [prTitle, setPrTitle] = useState('');
@@ -193,6 +224,28 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
     }
   }, [connection.activeRepo?.repo]);
 
+  const loadActivePullRequests = useCallback(async () => {
+    if (!connection.activeRepo?.repo) {
+      setOpenPrs([]);
+      return;
+    }
+    const token = loadStoredGitHubToken();
+    setLoadingPrs(true);
+    try {
+      const list = await listGitHubPullRequestsDetailed({
+        repo: connection.activeRepo.repo,
+        state: 'open',
+        perPage: 15,
+        token,
+      });
+      setOpenPrs(list);
+    } catch {
+      setOpenPrs([]);
+    } finally {
+      setLoadingPrs(false);
+    }
+  }, [connection.activeRepo?.repo]);
+
   useEffect(() => {
     if (connection.connected) {
       void loadRepos();
@@ -208,11 +261,19 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
       setPrBase((prev) => prev || connection.activeRepo?.branch || 'main');
       void loadGitStatus();
       void loadActiveBranches();
+      void loadActivePullRequests();
     } else {
       setGitChanges([]);
       setBranches([]);
+      setOpenPrs([]);
     }
-  }, [connection.activeRepo?.repo, connection.activeRepo?.branch, loadGitStatus, loadActiveBranches]);
+  }, [
+    connection.activeRepo?.repo,
+    connection.activeRepo?.branch,
+    loadGitStatus,
+    loadActiveBranches,
+    loadActivePullRequests,
+  ]);
 
   useEffect(() => {
     const handleMessage = (event: MessageEvent) => {
@@ -310,6 +371,110 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
     } catch (err) {
       setConnecting(false);
       setError(err instanceof Error ? err.message : 'Unable to start GitHub OAuth.');
+    }
+  };
+
+  const handlePkceOAuthLogin = async () => {
+    setError(null);
+    setNotice(null);
+    setNoticeUrl(null);
+    const cleanClient = oauthCfg.clientId.trim();
+    const cleanExchange = oauthCfg.exchangeUrl.trim();
+    if (!cleanClient) {
+      setError('Enter your GitHub OAuth App Client ID first.');
+      return;
+    }
+    if (!cleanExchange) {
+      setError('Enter your OAuth token exchange Worker URL (GitHub token exchange requires client_secret server-side).');
+      return;
+    }
+    saveGitHubOAuthConfig({ clientId: cleanClient, exchangeUrl: cleanExchange });
+    try {
+      const { codeVerifier, codeChallenge, state } = await generatePkceVerifierAndChallenge();
+      const redirectUri = `${window.location.origin}${window.location.pathname}`;
+      window.sessionStorage.setItem(
+        GITHUB_OAUTH_PKCE_STATE_KEY,
+        JSON.stringify({
+          state,
+          codeVerifier,
+          clientId: cleanClient,
+          exchangeUrl: cleanExchange,
+          redirectUri,
+        }),
+      );
+      const authUrl = buildGitHubOAuthAuthorizeUrl({
+        clientId: cleanClient,
+        redirectUri,
+        state,
+        codeChallenge,
+      });
+      window.location.assign(authUrl);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to start GitHub OAuth PKCE flow.');
+    }
+  };
+
+  const handleCreateNewBranch = async () => {
+    if (!connection.activeRepo) return;
+    const branch = newBranchName.trim();
+    if (!branch) return;
+    setCreatingBranch(true);
+    setError(null);
+    setNotice(null);
+    try {
+      if (onCreateBranch) {
+        const res = await onCreateBranch(branch, selectedPullBranch || connection.activeRepo.branch);
+        if (!res.ok) throw new Error(res.message);
+        setNotice(res.message);
+      } else {
+        const token = loadStoredGitHubToken();
+        if (!token) throw new Error('Connect a GitHub token before creating a branch.');
+        const res = await createGitHubBranch({
+          repo: connection.activeRepo.repo,
+          branch,
+          fromBranch: selectedPullBranch || connection.activeRepo.branch,
+          token,
+        });
+        setNotice(`Created branch ${res.branch} from ${selectedPullBranch || connection.activeRepo.branch}.`);
+      }
+      setTargetPushBranch(branch);
+      setPrHead(branch);
+      setNewBranchName('');
+      await loadActiveBranches();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create branch.');
+    } finally {
+      setCreatingBranch(false);
+    }
+  };
+
+  const handleMergePr = async (prNumber: number, method: 'squash' | 'merge' | 'rebase' = 'squash') => {
+    if (!connection.activeRepo) return;
+    setMergingPrNumber(prNumber);
+    setError(null);
+    setNotice(null);
+    try {
+      if (onMergePullRequest) {
+        const res = await onMergePullRequest({ pullNumber: prNumber, mergeMethod: method });
+        if (!res.ok) throw new Error(res.message);
+        setNotice(res.message);
+      } else {
+        const token = loadStoredGitHubToken();
+        if (!token) throw new Error('Connect a GitHub token before merging a Pull Request.');
+        const res = await mergeGitHubPullRequest({
+          repo: connection.activeRepo.repo,
+          pullNumber: prNumber,
+          mergeMethod: method,
+          token,
+        });
+        setNotice(res.merged ? `Merged PR #${prNumber} (${method}).` : res.message);
+      }
+      await loadActivePullRequests();
+      await loadActiveBranches();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : `Failed to merge PR #${prNumber}.`);
+    } finally {
+      setMergingPrNumber(null);
     }
   };
 
@@ -476,8 +641,40 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               <div className="text-[11px] text-[#8d94a3]">
                 Pure-browser GitHub REST &amp; Git Data sync directly into IndexedDB + Linux <code className="font-mono text-[#c7cdd9]">/workspace</code>. Zero backend proxy required.
               </div>
+                <button
+                  type="button"
+                  onClick={() => void loadActivePullRequests()}
+                  disabled={loadingPrs}
+                  className="px-2 py-1 rounded border border-[#2a2f3a] bg-[#161922] text-[10.5px] text-[#8d94a3] hover:text-white cursor-pointer"
+                  title="Refresh Pull Requests"
+                >
+                  PRs ({openPrs.length})
+                </button>
+              </div>
             </div>
-          </div>
+
+          {(hasBrowserToken || !staticMode) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                data-testid="github-new-branch-input"
+                value={newBranchName}
+                onChange={(e) => setNewBranchName(e.target.value)}
+                placeholder="New remote branch (e.g. feat/studio-ui)"
+                className="min-w-0 flex-1 rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1 font-mono text-[11px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-indigo-500/60 focus:outline-none"
+              />
+              <button
+                type="button"
+                data-testid="github-create-branch-btn"
+                disabled={creatingBranch || !newBranchName.trim()}
+                onClick={() => void handleCreateNewBranch()}
+                className="flex shrink-0 items-center gap-1 rounded-md border border-[#2a2f3a] bg-[#161922] px-2.5 py-1 text-[11px] text-[#DCE4F5] hover:text-white cursor-pointer disabled:opacity-45"
+              >
+                <GitBranch className="h-3 w-3 text-[#38BDF8]" />
+                <span>{creatingBranch ? 'Creating…' : '+ New Branch'}</span>
+              </button>
+            </div>
+          )}
 
           {connection.connected && connection.user ? (
             <div className="flex items-center gap-2">
@@ -582,6 +779,98 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               <span>Remember token in browser localStorage on this device</span>
             </label>
           </form>
+        )}
+
+        {/* OAuth 2.0 + PKCE Native Login Setup (optional CORS Worker shim for Static Sites) */}
+        {!connection.connected && (
+          <div
+            data-testid="github-oauth-pkce-card"
+            className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3.5 py-3 text-[11px] text-[#c7cdd9] space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-medium text-[#f3f4f6]">
+                <Github className="h-3.5 w-3.5 text-[#34D399]" />
+                <span>Sign in with GitHub (OAuth / PKCE)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowWorkerSnippet((v) => !v)}
+                className="text-[10.5px] text-[#7DD3FC] hover:text-white underline underline-offset-2 cursor-pointer"
+              >
+                {showWorkerSnippet ? 'Hide Cloudflare Worker' : 'Why an exchange URL?'}
+              </button>
+            </div>
+            <p className="text-[#8d94a3] leading-relaxed">
+              Point to your GitHub OAuth App Client ID + lightweight CORS exchange endpoint (GitHub’s{' '}
+              <code className="font-mono text-[#c7cdd9]">/login/oauth/access_token</code> blocks direct browser CORS without a secret relay).
+            </p>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <input
+                type="text"
+                data-testid="github-oauth-client-id-input"
+                value={oauthCfg.clientId}
+                onChange={(e) => {
+                  const next = { ...oauthCfg, clientId: e.target.value };
+                  setOauthCfg(next);
+                  saveGitHubOAuthConfig(next);
+                }}
+                aria-label="GitHub OAuth Client ID"
+                placeholder="GitHub OAuth Client ID (Ov23li...)"
+                className="rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1.5 font-mono text-[11px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-[#34D399]/60 focus:outline-none"
+              />
+              <input
+                type="url"
+                data-testid="github-oauth-exchange-url-input"
+                value={oauthCfg.exchangeUrl}
+                onChange={(e) => {
+                  const next = { ...oauthCfg, exchangeUrl: e.target.value };
+                  setOauthCfg(next);
+                  saveGitHubOAuthConfig(next);
+                }}
+                aria-label="OAuth Token Exchange URL"
+                placeholder="https://your-worker.workers.dev/exchange"
+                className="rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1.5 font-mono text-[11px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-[#34D399]/60 focus:outline-none"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="truncate font-mono text-[10px] text-[#7A8499]">
+                Callback: {typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '/'}
+              </span>
+              <button
+                type="button"
+                data-testid="github-pkce-login-btn"
+                onClick={() => void handlePkceOAuthLogin()}
+                className="flex items-center gap-1.5 rounded-md border border-[#34D399]/35 bg-[#34D399]/14 px-3 py-1.5 text-[11.5px] font-medium text-[#6EE7B7] transition-colors hover:bg-[#34D399]/24 hover:text-white cursor-pointer"
+              >
+                <Github className="h-3.5 w-3.5" />
+                <span>Sign in with GitHub (PKCE)</span>
+              </button>
+            </div>
+            {showWorkerSnippet && (
+              <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#090B0F] p-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-[10px] text-[#9AA4B8]">
+                    Cloudflare Worker (Free tier · zero secrets in browser)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(GITHUB_OAUTH_CLOUDFLARE_WORKER_SNIPPET).catch(() => {});
+                      setCopiedWorker(true);
+                      setTimeout(() => setCopiedWorker(false), 1600);
+                    }}
+                    className="flex items-center gap-1 rounded border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[10px] text-[#DCE4F4] hover:text-white cursor-pointer"
+                  >
+                    {copiedWorker ? <Check className="h-3 w-3 text-[#34D399]" /> : <Copy className="h-3 w-3" />}
+                    <span>{copiedWorker ? 'Copied' : 'Copy Worker'}</span>
+                  </button>
+                </div>
+                <pre className="max-h-40 overflow-auto font-mono text-[10px] leading-relaxed text-[#B8C4DA]">
+                  {GITHUB_OAUTH_CLOUDFLARE_WORKER_SNIPPET}
+                </pre>
+              </div>
+            )}
+          </div>
         )}
 
         {/* Public Repository Quick Import */}
@@ -722,8 +1011,40 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               >
                 <RefreshCw className={`w-3 h-3 ${loadingGitStatus ? 'animate-spin' : ''}`} />
               </button>
+                <button
+                  type="button"
+                  onClick={() => void loadActivePullRequests()}
+                  disabled={loadingPrs}
+                  className="px-2 py-1 rounded border border-[#2a2f3a] bg-[#161922] text-[10.5px] text-[#8d94a3] hover:text-white cursor-pointer"
+                  title="Refresh Pull Requests"
+                >
+                  PRs ({openPrs.length})
+                </button>
+              </div>
             </div>
-          </div>
+
+          {(hasBrowserToken || !staticMode) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                data-testid="github-new-branch-input"
+                value={newBranchName}
+                onChange={(e) => setNewBranchName(e.target.value)}
+                placeholder="New remote branch (e.g. feat/studio-ui)"
+                className="min-w-0 flex-1 rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1 font-mono text-[11px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-indigo-500/60 focus:outline-none"
+              />
+              <button
+                type="button"
+                data-testid="github-create-branch-btn"
+                disabled={creatingBranch || !newBranchName.trim()}
+                onClick={() => void handleCreateNewBranch()}
+                className="flex shrink-0 items-center gap-1 rounded-md border border-[#2a2f3a] bg-[#161922] px-2.5 py-1 text-[11px] text-[#DCE4F5] hover:text-white cursor-pointer disabled:opacity-45"
+              >
+                <GitBranch className="h-3 w-3 text-[#38BDF8]" />
+                <span>{creatingBranch ? 'Creating…' : '+ New Branch'}</span>
+              </button>
+            </div>
+          )}
 
           <div className="text-[11px] text-[#8d94a3]">
             {gitChanges.length === 0 ? (
@@ -858,6 +1179,74 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               </div>
             </form>
           )}
+
+          {/* Open Pull Requests + 1-Click Squash/Merge */}
+          <div
+            data-testid="github-open-prs-section"
+            className="space-y-2 border-t border-white/[0.06] pt-3"
+          >
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="font-medium text-[#DCE4F5]">
+                Open Pull Requests ({openPrs.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadActivePullRequests()}
+                disabled={loadingPrs}
+                className="flex items-center gap-1 text-[10.5px] text-[#8d94a3] hover:text-white cursor-pointer"
+              >
+                <RefreshCw className={`h-3 w-3 ${loadingPrs ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+            {openPrs.length === 0 ? (
+              <div className="text-[11px] text-[#6E788E]">
+                No open Pull Requests on {connection.activeRepo.repo}.
+              </div>
+            ) : (
+              <div className="max-h-44 space-y-1.5 overflow-y-auto">
+                {openPrs.map((pr) => (
+                  <div
+                    key={pr.number}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#1f2430] bg-[#0d0e11] px-2.5 py-1.5 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <a
+                          href={pr.htmlUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="truncate font-medium text-[#E6ECF8] hover:text-[#7DD3FC] hover:underline"
+                        >
+                          #{pr.number} {pr.title}
+                        </a>
+                        {pr.draft && (
+                          <span className="rounded bg-white/[0.07] px-1 py-0.2 font-mono text-[9.5px] text-[#9AA4B8]">
+                            draft
+                          </span>
+                        )}
+                      </div>
+                      <div className="font-mono text-[10px] text-[#7A8499]">
+                        {pr.head} → {pr.base} · @{pr.author}
+                      </div>
+                    </div>
+                    {(hasBrowserToken || !staticMode) && (
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          disabled={mergingPrNumber !== null || pr.draft}
+                          onClick={() => void handleMergePr(pr.number, 'squash')}
+                          className="rounded border border-emerald-500/30 bg-emerald-500/14 px-2 py-0.5 text-[10.5px] font-medium text-[#6EE7B7] hover:bg-emerald-500/24 hover:text-white cursor-pointer disabled:opacity-40"
+                        >
+                          {mergingPrNumber === pr.number ? 'Merging…' : 'Squash & Merge'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -963,9 +1352,12 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
         <span className="text-[#d5dae6] font-medium">Agent Access:</span> Every loaded model gets real{' '}
         <code className="font-mono text-[#c7cdd9]">github_pull</code>,{' '}
         <code className="font-mono text-[#c7cdd9]">github_status</code>,{' '}
+        <code className="font-mono text-[#c7cdd9]">github_create_branch</code>,{' '}
         <code className="font-mono text-[#c7cdd9]">github_push</code>,{' '}
-        <code className="font-mono text-[#c7cdd9]">github_create_pr</code>, and{' '}
-        <code className="font-mono text-[#c7cdd9]">python_exec</code> tools to pull, edit, test, commit, and open Pull Requests directly from the browser.
+        <code className="font-mono text-[#c7cdd9]">github_list_prs</code>,{' '}
+        <code className="font-mono text-[#c7cdd9]">github_create_pr</code>,{' '}
+        <code className="font-mono text-[#c7cdd9]">github_merge_pr</code>, and{' '}
+        <code className="font-mono text-[#c7cdd9]">python_exec</code> tools to branch, edit, test, commit, open PRs, and merge directly from the browser.
       </div>
     </div>
   );

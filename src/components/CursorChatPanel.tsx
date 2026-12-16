@@ -129,11 +129,14 @@ export interface LiveStreamMetrics {
   readonly modelName?: string;
 }
 
+export type ToolApprovalDecision = 'allow' | 'allow-session' | 'reject';
+
 export interface PendingToolApproval {
   readonly id: string;
   readonly name: DynamicAgentToolName;
   readonly summary: string;
   readonly args: Record<string, unknown>;
+  readonly argsPreview?: string;
 }
 
 export interface ChatMessage {
@@ -208,7 +211,7 @@ interface CursorChatPanelProps {
   } | null;
   endpointProfiles: readonly EndpointProfile[];
   pendingApproval: PendingToolApproval | null;
-  onResolveApproval: (approved: boolean) => void;
+  onResolveApproval: (decision: ToolApprovalDecision) => void;
   onOpenArtifactByName: (name: string) => void;
   onOpenFile: (path: string) => void;
   onOpenFileAtLine?: (path: string, line?: number) => void;
@@ -230,6 +233,8 @@ interface CursorChatPanelProps {
   onRunCommandInTerminal?: (command: string) => void;
   onRunPythonCode?: (code: string) => void;
   modifiedPaths?: readonly string[];
+  onAcceptFile?: (path: string) => void;
+  onRevertFile?: (path: string) => void;
   onAcceptAllFiles?: () => void;
   onRevertAllFiles?: () => void;
   maxContextTokens?: number;
@@ -258,6 +263,7 @@ interface CursorChatPanelProps {
   artifactCount?: number;
   artifacts?: readonly AgentArtifact[];
   onQuickLoadPresetModel?: (url: string, label: string) => void;
+  onImportModelUrl?: (url: string) => void;
   onRestoreOfflineModel?: () => void;
   isRestoringOfflineModel?: boolean;
   /** Optional external prompt injection request (e.g. snippet inserted from Command Palette). */
@@ -868,6 +874,8 @@ export function CursorChatPanel({
   onRunCommandInTerminal,
   onRunPythonCode,
   modifiedPaths = [],
+  onAcceptFile,
+  onRevertFile,
   onAcceptAllFiles,
   onRevertAllFiles,
   maxContextTokens = 4096,
@@ -896,6 +904,7 @@ export function CursorChatPanel({
   artifactCount = 0,
   artifacts = [],
   onQuickLoadPresetModel,
+  onImportModelUrl,
   onRestoreOfflineModel,
   isRestoringOfflineModel = false,
   pendingComposerInsert = null,
@@ -922,6 +931,8 @@ export function CursorChatPanel({
   const [isVoiceListening, setIsVoiceListening] = useState(false);
   const speechRecRef = useRef<{ stop: () => void } | null>(null);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
+  const [approvalDetailsOpen, setApprovalDetailsOpen] = useState(false);
+  const [modelUrlDraft, setModelUrlDraft] = useState('');
 
   const speechApiSupported =
     typeof window !== 'undefined' &&
@@ -2442,34 +2453,75 @@ export function CursorChatPanel({
         >
           {/* Pending Antigravity Tool Approval Prompt (Review Mode) */}
           {pendingApproval && (
-            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-[#4F8BFF]/25 bg-[#0C1220]/65 px-3.5 py-2.5 text-xs shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-2xl">
-              <div className="flex min-w-0 items-center gap-2.5">
-                <ShieldCheck className="h-4 w-4 shrink-0 text-[#7AA8FF]" />
-                <div className="min-w-0">
-                  <div className="font-medium text-white">
-                    Allow tool <span className="font-mono text-[#93B8FF]">{pendingApproval.name}</span>?
-                  </div>
-                  <div className="truncate font-mono text-[11px] text-[#9BA5B8]">
-                    {pendingApproval.summary}
+            <div
+              data-testid="tool-approval-banner"
+              className="mb-2.5 overflow-hidden rounded-2xl border border-[#4F8BFF]/25 bg-[#0C1220]/82 text-xs shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-2xl"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
+                <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-[#7AA8FF]" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2 font-medium text-white">
+                      <span>
+                        Allow tool{' '}
+                        <span className="font-mono text-[#93B8FF]">{pendingApproval.name}</span>?
+                      </span>
+                      {pendingApproval.argsPreview && (
+                        <button
+                          type="button"
+                          onClick={() => setApprovalDetailsOpen((v) => !v)}
+                          className="rounded px-1.5 py-0.5 text-[10px] font-normal text-[#7DD3FC] hover:bg-white/[0.06] cursor-pointer"
+                        >
+                          {approvalDetailsOpen ? 'Hide details' : 'Details'}
+                        </button>
+                      )}
+                    </div>
+                    <div className="truncate font-mono text-[11px] text-[#9BA5B8]">
+                      {pendingApproval.summary}
+                    </div>
                   </div>
                 </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="approval-reject-btn"
+                    onClick={() => {
+                      setApprovalDetailsOpen(false);
+                      onResolveApproval('reject');
+                    }}
+                    className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-[#C5CBD6] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                  >
+                    Skip
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="approval-allow-once-btn"
+                    onClick={() => {
+                      setApprovalDetailsOpen(false);
+                      onResolveApproval('allow');
+                    }}
+                    className="rounded-lg border border-[#4F8BFF]/40 bg-[#4F8BFF]/20 px-2.5 py-1 text-xs font-medium text-[#B8D4FF] transition-colors hover:bg-[#4F8BFF]/35 hover:text-white cursor-pointer"
+                  >
+                    Allow once
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="approval-allow-session-btn"
+                    onClick={() => {
+                      setApprovalDetailsOpen(false);
+                      onResolveApproval('allow-session');
+                    }}
+                    className="rounded-lg bg-[#4F8BFF] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] cursor-pointer"
+                  >
+                    Allow for this chat
+                  </button>
+                </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onResolveApproval(false)}
-                  className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-[#C5CBD6] transition-colors hover:bg-white/[0.08] hover:text-white"
-                >
-                  Reject
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onResolveApproval(true)}
-                  className="rounded-lg bg-[#4F8BFF] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5]"
-                >
-                  Allow
-                </button>
-              </div>
+              {approvalDetailsOpen && pendingApproval.argsPreview && (
+                <pre className="max-h-36 overflow-auto border-t border-white/[0.06] bg-[#07090F]/85 px-3.5 py-2 font-mono text-[10.5px] leading-relaxed text-[#CBD5E1]">
+                  {pendingApproval.argsPreview}
+                </pre>
+              )}
             </div>
           )}
 
@@ -2769,7 +2821,38 @@ export function CursorChatPanel({
                 )}
               </div>
 
-              <div className="space-y-0.5 border-t border-white/[0.06] bg-white/[0.02] p-1.5">
+              <div className="space-y-1 border-t border-white/[0.06] bg-white/[0.02] p-1.5">
+                {onImportModelUrl && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      const clean = modelUrlDraft.trim();
+                      if (!clean) return;
+                      setShowModelPopover(false);
+                      onImportModelUrl(clean);
+                      setModelUrlDraft('');
+                    }}
+                    className="flex items-center gap-1 px-1 pb-1"
+                  >
+                    <input
+                      type="url"
+                      data-testid="model-menu-url-input"
+                      value={modelUrlDraft}
+                      onChange={(e) => setModelUrlDraft(e.target.value)}
+                      placeholder="Paste HF / .uor-r4 checkpoint URL…"
+                      aria-label="HuggingFace or .uor-r4 URL"
+                      className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#07090F] px-2 py-1 font-mono text-[10.5px] text-white placeholder-[#5C667A] focus:border-[#38BDF8]/50 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      data-testid="model-menu-url-load-btn"
+                      disabled={!modelUrlDraft.trim()}
+                      className="shrink-0 rounded-lg bg-[#38BDF8]/18 px-2 py-1 text-[10.5px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/30 hover:text-white disabled:opacity-40 cursor-pointer"
+                    >
+                      Load
+                    </button>
+                  </form>
+                )}
                 {onQuickLoadCheckpoint && (
                   <button
                     type="button"
@@ -3262,6 +3345,8 @@ export function CursorChatPanel({
             <ChangedFilesReviewBar
               modifiedPaths={modifiedPaths}
               onReviewFile={onOpenDiffForFile}
+              onAcceptFile={onAcceptFile}
+              onRevertFile={onRevertFile}
               onAcceptAll={onAcceptAllFiles}
               onRevertAll={onRevertAllFiles}
             />

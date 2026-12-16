@@ -120,9 +120,15 @@ function getToolActionMeta(tc: StudioToolCallLog): { title: string; preview: str
                           ? String(tc.args.message ?? '')
                           : tc.name === 'github_create_pr'
                             ? String(tc.args.title ?? tc.args.head ?? '')
-                            : tc.name === 'github_status'
-                              ? String(tc.args.dir ?? 'active repo')
-                              : JSON.stringify(tc.args).slice(0, 60);
+                            : tc.name === 'github_create_branch'
+                              ? String(tc.args.branch ?? '')
+                              : tc.name === 'github_list_prs'
+                                ? String(tc.args.state ?? 'open')
+                                : tc.name === 'github_merge_pr'
+                                  ? `#${String(tc.args.pull_number ?? '')} (${String(tc.args.merge_method ?? 'squash')})`
+                                  : tc.name === 'github_status'
+                                    ? String(tc.args.dir ?? 'active repo')
+                                    : JSON.stringify(tc.args).slice(0, 60);
 
   const title =
     tc.name === 'python_exec'
@@ -159,9 +165,15 @@ function getToolActionMeta(tc: StudioToolCallLog): { title: string; preview: str
                                     ? 'Pushed to GitHub'
                                     : tc.name === 'github_create_pr'
                                       ? 'Created PR'
-                                      : tc.name === 'studio_view'
-                                        ? 'Switched view'
-                                        : tc.name;
+                                      : tc.name === 'github_create_branch'
+                                        ? 'Created branch'
+                                        : tc.name === 'github_list_prs'
+                                          ? 'Listed PRs'
+                                          : tc.name === 'github_merge_pr'
+                                            ? 'Merged PR'
+                                            : tc.name === 'studio_view'
+                                              ? 'Switched view'
+                                              : tc.name;
 
   return { title, preview };
 }

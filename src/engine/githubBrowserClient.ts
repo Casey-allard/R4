@@ -877,3 +877,353 @@ export async function commentOnGitHubIssueOrPr(
     body: data.body,
   };
 }
+
+export interface GitHubCreateBranchResult {
+  ref: string;
+  branch: string;
+  commitSha: string;
+}
+
+export interface GitHubPullRequestSummary {
+  number: number;
+  title: string;
+  state: string;
+  htmlUrl: string;
+  author: string;
+  head: string;
+  base: string;
+  draft: boolean;
+  createdAt: string;
+  updatedAt: string;
+  mergeableState?: string;
+}
+
+export interface GitHubMergeResult {
+  merged: boolean;
+  sha: string;
+  message: string;
+}
+
+function encodeBranchPath(branch: string): string {
+  return branch
+    .trim()
+    .split('/')
+    .map((s) => encodeURIComponent(s))
+    .join('/');
+}
+
+/**
+ * Create a new remote branch on GitHub from `fromBranch` (or repository default branch).
+ */
+export async function createGitHubBranch(
+  opts: { repo: string; branch: string; fromBranch?: string; token: string },
+  fetchImpl?: FetchLike,
+): Promise<GitHubCreateBranchResult> {
+  const token = opts.token.trim();
+  if (!token) {
+    throw new Error('GitHub token required to create a branch.');
+  }
+  const branch = opts.branch.trim().replace(/^refs\/heads\//, '');
+  if (!branch) {
+    throw new Error('Branch name is required.');
+  }
+  const { owner, repo: repoName } = parseGitHubRepoSlug(opts.repo);
+  let baseBranch = opts.fromBranch?.trim() || '';
+  if (!baseBranch) {
+    const meta = await githubRequest<{ default_branch?: string }>(
+      `/repos/${owner}/${repoName}`,
+      { token, fetchImpl },
+    );
+    baseBranch = meta.data.default_branch || 'main';
+  }
+  const baseRef = await githubRequest<{ object?: { sha?: string } }>(
+    `/repos/${owner}/${repoName}/git/ref/heads/${encodeBranchPath(baseBranch)}`,
+    { token, fetchImpl },
+  );
+  const baseSha = baseRef.data.object?.sha;
+  if (!baseSha) {
+    throw new Error(`Could not resolve base branch "${baseBranch}" SHA.`);
+  }
+  const { data } = await githubRequest<{ ref: string; object?: { sha?: string } }>(
+    `/repos/${owner}/${repoName}/git/refs`,
+    {
+      method: 'POST',
+      token,
+      body: {
+        ref: `refs/heads/${branch}`,
+        sha: baseSha,
+      },
+      fetchImpl,
+    },
+  );
+  return {
+    ref: data.ref || `refs/heads/${branch}`,
+    branch,
+    commitSha: data.object?.sha || baseSha,
+  };
+}
+
+/**
+ * List Pull Requests with head/base branch, author, draft, and mergeable metadata.
+ */
+export async function listGitHubPullRequestsDetailed(
+  opts: { repo: string; state?: 'open' | 'closed' | 'all'; perPage?: number; token?: string | null },
+  fetchImpl?: FetchLike,
+): Promise<GitHubPullRequestSummary[]> {
+  const { owner, repo: repoName } = parseGitHubRepoSlug(opts.repo);
+  const state = opts.state ?? 'open';
+  const perPage = Math.min(50, Math.max(1, opts.perPage ?? 20));
+  const { data } = await githubRequest<
+    Array<{
+      number: number;
+      title: string;
+      state: string;
+      html_url: string;
+      user?: { login?: string };
+      head?: { ref?: string };
+      base?: { ref?: string };
+      draft?: boolean;
+      created_at: string;
+      updated_at?: string;
+      mergeable_state?: string;
+    }>
+  >(`/repos/${owner}/${repoName}/pulls?state=${state}&per_page=${perPage}`, {
+    token: opts.token,
+    fetchImpl,
+  });
+
+  return (Array.isArray(data) ? data : []).map((pr) => ({
+    number: pr.number,
+    title: pr.title,
+    state: pr.state,
+    htmlUrl: pr.html_url,
+    author: pr.user?.login || 'unknown',
+    head: pr.head?.ref || '',
+    base: pr.base?.ref || '',
+    draft: Boolean(pr.draft),
+    createdAt: pr.created_at,
+    updatedAt: pr.updated_at || pr.created_at,
+    mergeableState: pr.mergeable_state,
+  }));
+}
+
+/**
+ * Merge a Pull Request directly via GitHub REST API (`squash`, `merge`, or `rebase`).
+ */
+export async function mergeGitHubPullRequest(
+  opts: {
+    repo: string;
+    pullNumber: number;
+    mergeMethod?: 'squash' | 'merge' | 'rebase';
+    commitTitle?: string;
+    commitMessage?: string;
+    token: string;
+  },
+  fetchImpl?: FetchLike,
+): Promise<GitHubMergeResult> {
+  const token = opts.token.trim();
+  if (!token) {
+    throw new Error('GitHub token required to merge a Pull Request.');
+  }
+  const { owner, repo: repoName } = parseGitHubRepoSlug(opts.repo);
+  const pullNumber = Math.floor(Number(opts.pullNumber));
+  if (!Number.isFinite(pullNumber) || pullNumber <= 0) {
+    throw new Error(`Invalid pull request number: ${opts.pullNumber}`);
+  }
+  const { data } = await githubRequest<{ merged?: boolean; sha?: string; message?: string }>(
+    `/repos/${owner}/${repoName}/pulls/${pullNumber}/merge`,
+    {
+      method: 'PUT',
+      token,
+      body: {
+        merge_method: opts.mergeMethod ?? 'squash',
+        ...(opts.commitTitle?.trim() ? { commit_title: opts.commitTitle.trim() } : {}),
+        ...(opts.commitMessage?.trim() ? { commit_message: opts.commitMessage.trim() } : {}),
+      },
+      fetchImpl,
+    },
+  );
+  return {
+    merged: Boolean(data.merged),
+    sha: data.sha || '',
+    message: data.message || 'Pull Request merged.',
+  };
+}
+
+export const GITHUB_OAUTH_CONFIG_KEY = 'uor-r4-github-oauth-cfg-v1';
+export const GITHUB_OAUTH_PKCE_STATE_KEY = 'uor-r4-github-pkce-state-v1';
+
+export interface GitHubOAuthClientConfig {
+  clientId: string;
+  exchangeUrl: string;
+}
+
+export function loadGitHubOAuthConfig(): GitHubOAuthClientConfig {
+  if (!hasLocalStorage()) return { clientId: '', exchangeUrl: '' };
+  try {
+    const raw = globalThis.localStorage.getItem(GITHUB_OAUTH_CONFIG_KEY);
+    if (!raw) return { clientId: '', exchangeUrl: '' };
+    const parsed = JSON.parse(raw) as Partial<GitHubOAuthClientConfig>;
+    return {
+      clientId: typeof parsed.clientId === 'string' ? parsed.clientId : '',
+      exchangeUrl: typeof parsed.exchangeUrl === 'string' ? parsed.exchangeUrl : '',
+    };
+  } catch {
+    return { clientId: '', exchangeUrl: '' };
+  }
+}
+
+export function saveGitHubOAuthConfig(cfg: GitHubOAuthClientConfig): void {
+  if (!hasLocalStorage()) return;
+  try {
+    globalThis.localStorage.setItem(
+      GITHUB_OAUTH_CONFIG_KEY,
+      JSON.stringify({
+        clientId: cfg.clientId.trim(),
+        exchangeUrl: cfg.exchangeUrl.trim(),
+      }),
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const b64 =
+    typeof globalThis.btoa === 'function'
+      ? globalThis.btoa(binary)
+      : (globalThis as { Buffer?: { from: (b: Uint8Array) => { toString: (e: string) => string } } }).Buffer?.from(bytes).toString('base64') ?? '';
+  return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+export async function generatePkceVerifierAndChallenge(): Promise<{
+  codeVerifier: string;
+  codeChallenge: string;
+  state: string;
+}> {
+  const randomBytes = new Uint8Array(32);
+  const stateBytes = new Uint8Array(16);
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.getRandomValues) {
+    globalThis.crypto.getRandomValues(randomBytes);
+    globalThis.crypto.getRandomValues(stateBytes);
+  } else {
+    for (let i = 0; i < randomBytes.length; i++) randomBytes[i] = Math.floor(Math.random() * 256);
+    for (let i = 0; i < stateBytes.length; i++) stateBytes[i] = Math.floor(Math.random() * 256);
+  }
+  const codeVerifier = toBase64Url(randomBytes);
+  const state = toBase64Url(stateBytes);
+
+  let codeChallenge = codeVerifier;
+  if (typeof globalThis.crypto !== 'undefined' && globalThis.crypto.subtle) {
+    const digest = await globalThis.crypto.subtle.digest(
+      'SHA-256',
+      new TextEncoder().encode(codeVerifier),
+    );
+    codeChallenge = toBase64Url(new Uint8Array(digest));
+  }
+  return { codeVerifier, codeChallenge, state };
+}
+
+export function buildGitHubOAuthAuthorizeUrl(opts: {
+  clientId: string;
+  redirectUri: string;
+  state: string;
+  codeChallenge: string;
+  scope?: string;
+}): string {
+  const cleanClient = opts.clientId.trim();
+  if (!cleanClient) {
+    throw new Error('GitHub OAuth Client ID is required.');
+  }
+  const params = new URLSearchParams({
+    client_id: cleanClient,
+    redirect_uri: opts.redirectUri,
+    scope: opts.scope ?? 'repo read:user user:email',
+    state: opts.state,
+    code_challenge: opts.codeChallenge,
+    code_challenge_method: 'S256',
+  });
+  return `https://github.com/login/oauth/authorize?${params.toString()}`;
+}
+
+export async function exchangeGitHubOAuthCode(
+  opts: {
+    exchangeUrl: string;
+    code: string;
+    codeVerifier: string;
+    clientId: string;
+    redirectUri: string;
+  },
+  fetchImpl?: FetchLike,
+): Promise<{ accessToken: string; scope: string; tokenType: string }> {
+  const cleanUrl = opts.exchangeUrl.trim();
+  if (!cleanUrl) {
+    throw new Error('OAuth token exchange URL is required for pure-browser OAuth login.');
+  }
+  const fetchFn = fetchImpl ?? globalThis.fetch;
+  const resp = await fetchFn(cleanUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      code: opts.code,
+      code_verifier: opts.codeVerifier,
+      client_id: opts.clientId.trim(),
+      redirect_uri: opts.redirectUri,
+    }),
+  });
+  const payload = (await resp.json().catch(() => ({}))) as {
+    access_token?: string;
+    scope?: string;
+    token_type?: string;
+    error?: string;
+    error_description?: string;
+  };
+  if (!resp.ok || !payload.access_token) {
+    throw new Error(
+      payload.error_description ||
+        payload.error ||
+        `OAuth exchange failed (HTTP ${resp.status}).`,
+    );
+  }
+  return {
+    accessToken: payload.access_token,
+    scope: payload.scope || '',
+    tokenType: payload.token_type || 'bearer',
+  };
+}
+
+export const GITHUB_OAUTH_CLOUDFLARE_WORKER_SNIPPET = `// Free Cloudflare Worker CORS OAuth/PKCE exchange for UOR-R4 Studio
+// Secrets: npx wrangler secret put GITHUB_CLIENT_SECRET
+export default {
+  async fetch(req, env) {
+    const cors = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    };
+    if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
+    const { code, code_verifier, client_id, redirect_uri } = await req.json();
+    const res = await fetch('https://github.com/login/oauth/access_token', {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_id,
+        client_secret: env.GITHUB_CLIENT_SECRET,
+        code,
+        code_verifier,
+        redirect_uri,
+      }),
+    });
+    return new Response(await res.text(), {
+      status: res.status,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+    });
+  },
+};`;

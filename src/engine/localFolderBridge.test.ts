@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  clearRememberedFolderHandle,
   hasIgnoredDirSegment,
   isPathIgnoredByGitignore,
+  loadRememberedFolderHandle,
   parseSimpleGitignore,
+  saveRememberedFolderHandle,
 } from './localFolderBridge.ts';
 
 test('hasIgnoredDirSegment allows .antigravity, .agent, .cursor, and .github while skipping .git and node_modules', () => {
@@ -33,4 +36,11 @@ out/bin
 
   assert.equal(isPathIgnoredByGitignore('src/engine/hopf.ts', patterns), false);
   assert.equal(isPathIgnoredByGitignore('.agent/rules/uor-r4.md', patterns), false);
+});
+
+test('remembered folder handle helpers degrade safely when indexedDB is absent', async () => {
+  const loaded = await loadRememberedFolderHandle();
+  assert.equal(loaded, null);
+  await clearRememberedFolderHandle();
+  await saveRememberedFolderHandle({ name: 'R4' } as FileSystemDirectoryHandle);
 });

@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildGitHubOAuthAuthorizeUrl,
   clearStoredGitHubToken,
   commitAndPushToGitHub,
   computeGitWorkspaceStatus,
+  createGitHubBranch,
   createGitHubPullRequest,
   decodeBase64Utf8,
+  exchangeGitHubOAuthCode,
   fetchGitHubUser,
+  generatePkceVerifierAndChallenge,
   isScratchOrIgnoredPath,
+  listGitHubPullRequestsDetailed,
   loadStoredGitHubToken,
+  mergeGitHubPullRequest,
   parseGitHubRepoSlug,
   pullGitHubRepoTree,
   saveStoredGitHubToken,
@@ -251,4 +257,105 @@ test('fetchGitHubUser and session memory token persistence work cleanly', async 
 
   clearStoredGitHubToken();
   assert.equal(loadStoredGitHubToken(), null);
+});
+
+test('createGitHubBranch, listGitHubPullRequestsDetailed, and mergeGitHubPullRequest call exact GitHub REST routes', async () => {
+  const calls: Array<{ method: string; url: string; body: unknown }> = [];
+  const mockFetch: FetchLike = async (input, init) => {
+    const url = String(input);
+    const method = init?.method || 'GET';
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ method, url, body });
+
+    if (method === 'GET' && url.endsWith('/git/ref/heads/main')) {
+      return jsonResponse({ object: { sha: 'base-sha-99' } });
+    }
+    if (method === 'POST' && url.endsWith('/git/refs')) {
+      return jsonResponse({ ref: 'refs/heads/feat/oidc', object: { sha: 'base-sha-99' } }, 201);
+    }
+    if (method === 'GET' && url.includes('/pulls?state=open')) {
+      return jsonResponse([
+        {
+          number: 77,
+          title: 'Add OIDC PKCE + Merge tools',
+          state: 'open',
+          html_url: 'https://github.com/casey/demo/pull/77',
+          user: { login: 'casey-allard' },
+          head: { ref: 'feat/oidc' },
+          base: { ref: 'main' },
+          draft: false,
+          created_at: '2026-12-16T10:00:00Z',
+          updated_at: '2026-12-16T10:15:00Z',
+          mergeable_state: 'clean',
+        },
+      ]);
+    }
+    if (method === 'PUT' && url.endsWith('/pulls/77/merge')) {
+      return jsonResponse({
+        merged: true,
+        sha: 'merge-sha-123',
+        message: 'Pull Request successfully merged',
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const created = await createGitHubBranch(
+    { repo: 'casey/demo', branch: 'feat/oidc', fromBranch: 'main', token: 'ghp_123' },
+    mockFetch,
+  );
+  assert.equal(created.branch, 'feat/oidc');
+  assert.equal(created.commitSha, 'base-sha-99');
+
+  const prs = await listGitHubPullRequestsDetailed(
+    { repo: 'casey/demo', state: 'open', token: 'ghp_123' },
+    mockFetch,
+  );
+  assert.equal(prs.length, 1);
+  assert.equal(prs[0].number, 77);
+  assert.equal(prs[0].head, 'feat/oidc');
+  assert.equal(prs[0].base, 'main');
+
+  const merged = await mergeGitHubPullRequest(
+    { repo: 'casey/demo', pullNumber: 77, mergeMethod: 'squash', token: 'ghp_123' },
+    mockFetch,
+  );
+  assert.equal(merged.merged, true);
+  assert.equal(merged.sha, 'merge-sha-123');
+  assert.ok(calls.some((c) => c.method === 'PUT' && c.url.endsWith('/pulls/77/merge')));
+});
+
+test('PKCE OAuth URL generation and exchangeGitHubOAuthCode work cleanly', async () => {
+  const { codeVerifier, codeChallenge, state } = await generatePkceVerifierAndChallenge();
+  assert.ok(codeVerifier.length >= 32);
+  assert.ok(codeChallenge.length >= 32);
+  assert.ok(state.length >= 16);
+
+  const authUrl = buildGitHubOAuthAuthorizeUrl({
+    clientId: 'Iv1.testclient',
+    redirectUri: 'https://casey-allard.github.io/R4/',
+    state,
+    codeChallenge,
+  });
+  assert.ok(authUrl.startsWith('https://github.com/login/oauth/authorize?'));
+  assert.ok(authUrl.includes('code_challenge_method=S256'));
+  assert.ok(authUrl.includes('client_id=Iv1.testclient'));
+
+  const tokenRes = await exchangeGitHubOAuthCode(
+    {
+      exchangeUrl: 'https://oauth.example.workers.dev/exchange',
+      code: 'gh_code_abc',
+      codeVerifier,
+      clientId: 'Iv1.testclient',
+      redirectUri: 'https://casey-allard.github.io/R4/',
+    },
+    async () =>
+      jsonResponse({
+        access_token: 'gho_pkce_token',
+        scope: 'repo,read:user',
+        token_type: 'bearer',
+      }),
+  );
+  assert.equal(tokenRes.accessToken, 'gho_pkce_token');
+  assert.equal(tokenRes.scope, 'repo,read:user');
 });

@@ -61,9 +61,14 @@ import {
   clearStoredGitHubToken,
   commitAndPushToGitHub,
   computeGitWorkspaceStatus,
+  createGitHubBranch,
   createGitHubPullRequest,
+  exchangeGitHubOAuthCode,
   fetchGitHubUser,
+  GITHUB_OAUTH_PKCE_STATE_KEY,
+  listGitHubPullRequestsDetailed,
   loadStoredGitHubToken,
+  mergeGitHubPullRequest,
   pullGitHubRepoTree,
   saveStoredGitHubToken,
   type GitHubRepoSnapshot,
@@ -185,15 +190,19 @@ import {
 } from './engine/pluginMarketplace';
 import {
   canUseDirectDiskPicker,
+  clearRememberedFolderHandle,
   deleteLocalPcFile,
   downloadWorkspaceFileToPc,
   formatAttachedFilesForPrompt,
   ingestFolderFileList,
   ingestUploadedFiles,
+  loadRememberedFolderHandle,
   LocalFolderSession,
   LocalFolderSyncMode,
   pickLocalPcFolderDirect,
   readLocalPcFolderFiles,
+  reconnectRememberedFolderHandle,
+  saveRememberedFolderHandle,
   writeLocalPcFile,
 } from './engine/localFolderBridge';
 import {
@@ -224,6 +233,7 @@ import {
   ExtraContextKind,
   HarnessTarget,
   PendingToolApproval,
+  ToolApprovalDecision,
 } from './components/CursorChatPanel';
 import {
   formatReviewCommentsPrompt,
@@ -609,7 +619,13 @@ export default function App() {
     getDefaultEnabledTools()
   );
   const [pendingApproval, setPendingApproval] = useState<PendingToolApproval | null>(null);
-  const approvalResolverRef = useRef<((approved: boolean) => void) | null>(null);
+  const approvalResolverRef = useRef<((decision: ToolApprovalDecision) => void) | null>(null);
+  const sessionApprovedToolsRef = useRef<Set<string>>(new Set());
+  const [rememberedFolder, setRememberedFolder] = useState<{
+    name: string;
+    handle: FileSystemDirectoryHandle;
+  } | null>(null);
+  const [checkpointDragOver, setCheckpointDragOver] = useState(false);
 
   const [harnessTarget, setHarnessTarget] = useState<HarnessTarget>({ kind: 'hopf-local' });
   const [endpointProfiles, setEndpointProfiles] = useState<EndpointProfile[]>(() =>
@@ -645,6 +661,23 @@ export default function App() {
   const [lastLabView, setLastLabView] = useState<'traces' | 'telemetry' | 'scoreboard'>('traces');
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateDismissed, setUpdateDismissed] = useState(false);
+
+  // Restore remembered local PC folder handle from IndexedDB so users can reconnect in one click.
+  useEffect(() => {
+    let active = true;
+    void loadRememberedFolderHandle()
+      .then((entry) => {
+        if (active && entry) {
+          setRememberedFolder(entry);
+        }
+      })
+      .catch(() => {
+        // IndexedDB handle store is optional in private/sandboxed contexts.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Detect fresh production GitHub Pages deploys when the tab regains focus so open tabs never stay stale.
   useEffect(() => {
@@ -2092,8 +2125,102 @@ export default function App() {
     [githubConnection.activeRepo?.repo],
   );
 
+  const handleCreateGitHubBranch = useCallback(
+    async (
+      branch: string,
+      fromBranch?: string,
+      repoArg?: string
+    ): Promise<{ ok: boolean; message: string; branch?: string }> => {
+      const token = loadStoredGitHubToken();
+      if (!token) {
+        return {
+          ok: false,
+          message: 'Connect a GitHub token (Settings -> GitHub) before creating a branch.',
+        };
+      }
+      const repo = (repoArg || githubSnapshotRef.current?.repo || githubConnection.activeRepo?.repo || '').trim();
+      if (!repo) {
+        return { ok: false, message: 'No active GitHub repository selected.' };
+      }
+      try {
+        const res = await createGitHubBranch({
+          repo,
+          branch,
+          fromBranch: fromBranch || githubConnection.activeRepo?.branch,
+          token,
+        });
+        setGithubConnection((prev) =>
+          prev.activeRepo
+            ? { ...prev, activeRepo: { ...prev.activeRepo, branch: res.branch } }
+            : prev
+        );
+        if (githubSnapshotRef.current) {
+          githubSnapshotRef.current = { ...githubSnapshotRef.current, branch: res.branch };
+        }
+        return {
+          ok: true,
+          message: `Created & switched to branch ${res.branch} (${res.commitSha.slice(0, 7)}).`,
+          branch: res.branch,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Failed to create branch.',
+        };
+      }
+    },
+    [githubConnection.activeRepo?.branch, githubConnection.activeRepo?.repo]
+  );
+
+  const handleMergeGitHubPr = useCallback(
+    async (opts: {
+      pullNumber: number;
+      mergeMethod?: 'squash' | 'merge' | 'rebase';
+      commitTitle?: string;
+      repo?: string;
+    }): Promise<{ ok: boolean; message: string; sha?: string }> => {
+      const token = loadStoredGitHubToken();
+      if (!token) {
+        return {
+          ok: false,
+          message: 'Connect a GitHub token (Settings -> GitHub) before merging a Pull Request.',
+        };
+      }
+      const repo = (opts.repo || githubSnapshotRef.current?.repo || githubConnection.activeRepo?.repo || '').trim();
+      if (!repo) {
+        return { ok: false, message: 'No active GitHub repository selected.' };
+      }
+      try {
+        const res = await mergeGitHubPullRequest({
+          repo,
+          pullNumber: opts.pullNumber,
+          mergeMethod: opts.mergeMethod ?? 'squash',
+          commitTitle: opts.commitTitle,
+          token,
+        });
+        return {
+          ok: res.merged,
+          message: res.merged
+            ? `Merged PR #${opts.pullNumber} (${opts.mergeMethod ?? 'squash'}) · ${res.sha.slice(0, 7)}`
+            : res.message,
+          sha: res.sha,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : `Failed to merge PR #${opts.pullNumber}.`,
+        };
+      }
+    },
+    [githubConnection.activeRepo?.repo]
+  );
+
   const applyLocalFolderSession = useCallback((session: LocalFolderSession) => {
     localFolderHandleRef.current = session.rootHandle;
+    if (session.mode === 'direct-disk' && session.rootHandle) {
+      setRememberedFolder({ name: session.name, handle: session.rootHandle });
+      void saveRememberedFolderHandle(session.rootHandle);
+    }
     setLocalFolderName(session.name);
     setLocalFolderMode(session.mode);
     if (session.files.length === 0) {
@@ -2286,7 +2413,24 @@ export default function App() {
     setLocalFolderName(null);
     setLocalFolderMode(null);
     setLocalImportNotice(null);
+    setRememberedFolder(null);
+    void clearRememberedFolderHandle();
   }, []);
+
+  const handleReconnectRememberedFolder = useCallback(async () => {
+    if (!rememberedFolder) return;
+    try {
+      const session = await reconnectRememberedFolderHandle(rememberedFolder.handle);
+      applyLocalFolderSession(session);
+      pushToast(`Reconnected ${session.name}`, 'success', `${session.files.length} files synced`);
+    } catch (err) {
+      pushToast(
+        'Could not reconnect folder',
+        'error',
+        err instanceof Error ? err.message : 'Folder permission declined.'
+      );
+    }
+  }, [rememberedFolder, applyLocalFolderSession, pushToast]);
 
   const handleSelectFile = useCallback(
     (path: string, preserveSplit = false) => {
@@ -2784,6 +2928,164 @@ export default function App() {
     []
   );
 
+  // Handle GitHub OAuth / OIDC PKCE redirect callback (?code=...&state=...).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    const code = url.searchParams.get('code');
+    const state = url.searchParams.get('state');
+    if (!code || !state) return;
+
+    let rawPending: string | null = null;
+    try {
+      rawPending = window.sessionStorage.getItem(GITHUB_OAUTH_PKCE_STATE_KEY);
+    } catch {
+      rawPending = null;
+    }
+    if (!rawPending) return;
+
+    let pending: {
+      state?: string;
+      codeVerifier?: string;
+      clientId?: string;
+      exchangeUrl?: string;
+      redirectUri?: string;
+    } | null = null;
+    try {
+      pending = JSON.parse(rawPending) as {
+        state?: string;
+        codeVerifier?: string;
+        clientId?: string;
+        exchangeUrl?: string;
+        redirectUri?: string;
+      };
+    } catch {
+      pending = null;
+    }
+    if (
+      !pending ||
+      pending.state !== state ||
+      !pending.codeVerifier ||
+      !pending.clientId ||
+      !pending.exchangeUrl ||
+      !pending.redirectUri
+    ) {
+      return;
+    }
+
+    try {
+      window.sessionStorage.removeItem(GITHUB_OAUTH_PKCE_STATE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+
+    const cleanSearchParams = new URLSearchParams(url.search);
+    cleanSearchParams.delete('code');
+    cleanSearchParams.delete('state');
+    const nextSearch = cleanSearchParams.toString();
+    const cleanUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ''}${url.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+
+    void exchangeGitHubOAuthCode({
+      exchangeUrl: pending.exchangeUrl,
+      code,
+      codeVerifier: pending.codeVerifier,
+      clientId: pending.clientId,
+      redirectUri: pending.redirectUri,
+    })
+      .then(async (exchanged) => {
+        const res = await handleGitHubTokenConnect(exchanged.accessToken, true);
+        if (res.ok) {
+          pushToast('Signed in with GitHub', 'success', res.message);
+        } else {
+          pushToast('GitHub sign-in failed', 'error', res.message);
+        }
+      })
+      .catch((err) => {
+        pushToast(
+          'GitHub OAuth exchange failed',
+          'error',
+          err instanceof Error ? err.message : String(err)
+        );
+      });
+  }, [handleGitHubTokenConnect, pushToast]);
+
+  // Global drag-and-drop overlay for .uor-lut / .uor-r4 / .bin model checkpoints anywhere in Studio.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let dragDepth = 0;
+
+    const isFileDrag = (e: DragEvent): boolean =>
+      Boolean(e.dataTransfer?.types && Array.from(e.dataTransfer.types).includes('Files'));
+
+    const hasSupportedCheckpointFile = (files: FileList | null | undefined): File | null => {
+      if (!files || files.length === 0) return null;
+      for (const file of Array.from(files)) {
+        const lower = file.name.toLowerCase();
+        if (lower.endsWith('.uor-lut') || lower.endsWith('.uor-r4') || lower.endsWith('.bin')) {
+          return file;
+        }
+      }
+      return null;
+    };
+
+    const onDragEnter = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      dragDepth += 1;
+      setCheckpointDragOver(true);
+    };
+
+    const onDragOver = (e: DragEvent) => {
+      if (!isFileDrag(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) {
+        e.dataTransfer.dropEffect = 'copy';
+      }
+    };
+
+    const onDragLeave = (e: DragEvent) => {
+      if (!isFileDrag(e) && dragDepth === 0) return;
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) {
+        setCheckpointDragOver(false);
+      }
+    };
+
+    const onDragEndOrReset = () => {
+      dragDepth = 0;
+      setCheckpointDragOver(false);
+    };
+
+    const onDrop = (e: DragEvent) => {
+      dragDepth = 0;
+      setCheckpointDragOver(false);
+      if (!isFileDrag(e)) return;
+      const checkpointFile = hasSupportedCheckpointFile(e.dataTransfer?.files);
+      if (!checkpointFile) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const lower = checkpointFile.name.toLowerCase();
+      if (lower.endsWith('.uor-lut')) {
+        void handleLoadCheckpointFile(checkpointFile, true);
+      } else {
+        void handleImportConvertedBinary(checkpointFile);
+      }
+    };
+
+    window.addEventListener('dragenter', onDragEnter);
+    window.addEventListener('dragover', onDragOver);
+    window.addEventListener('dragleave', onDragLeave);
+    window.addEventListener('dragend', onDragEndOrReset);
+    window.addEventListener('drop', onDrop);
+    return () => {
+      window.removeEventListener('dragenter', onDragEnter);
+      window.removeEventListener('dragover', onDragOver);
+      window.removeEventListener('dragleave', onDragLeave);
+      window.removeEventListener('dragend', onDragEndOrReset);
+      window.removeEventListener('drop', onDrop);
+    };
+  }, [handleImportConvertedBinary, handleLoadCheckpointFile]);
+
   const handleImportDistilledDraftFile = useCallback(async (file: File) => {
     setConvertError(null);
     try {
@@ -2808,16 +3110,17 @@ export default function App() {
     setConvertProgress(null);
   }, []);
 
-  const handleResolveApproval = useCallback((approved: boolean) => {
+  const handleResolveApproval = useCallback((decision: ToolApprovalDecision) => {
     const resolver = approvalResolverRef.current;
     approvalResolverRef.current = null;
     setPendingApproval(null);
-    if (resolver) resolver(approved);
+    if (resolver) resolver(decision);
   }, []);
 
   const requestToolApprovalIfNeeded = useCallback(
     async (call: AgentToolCall, skipApproval = false): Promise<boolean> => {
       if (skipApproval || toolPolicy !== 'review') return true;
+      if (sessionApprovedToolsRef.current.has(call.name)) return true;
       const isMcp = call.name.startsWith('mcp__');
       const def = isMcp ? undefined : TOOL_BY_NAME[call.name as AgentToolName];
       if (!isMcp && !def?.requiresReviewInSafeMode) return true;
@@ -2836,16 +3139,39 @@ export default function App() {
                   ? `Clone ${String(call.arguments.repo ?? '')}`
                   : call.name === 'github_push'
                     ? `Commit & push "${String(call.arguments.message ?? '').slice(0, 60)}"`
-                    : def?.label ?? call.name;
-      return new Promise<boolean>((resolve) => {
+                    : call.name === 'github_merge_pr'
+                      ? `Merge PR #${String(call.arguments.pull_number ?? '')} (${String(call.arguments.merge_method ?? 'squash')})`
+                      : def?.label ?? call.name;
+      const argsPreview = (() => {
+        if (call.name === 'workspace_replace') {
+          const oldT = String(call.arguments.old_text ?? '');
+          const newT = String(call.arguments.new_text ?? '');
+          return `--- old\n${oldT.slice(0, 360)}\n+++ new\n${newT.slice(0, 360)}`;
+        }
+        if (call.name === 'workspace_write') {
+          return String(call.arguments.content ?? '').slice(0, 600);
+        }
+        try {
+          return JSON.stringify(call.arguments, null, 2).slice(0, 600);
+        } catch {
+          return '';
+        }
+      })();
+      const decision = await new Promise<ToolApprovalDecision>((resolve) => {
         approvalResolverRef.current = resolve;
         setPendingApproval({
           id: `appr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           name: call.name,
           summary: summary || def?.label || call.name,
           args: call.arguments,
+          argsPreview: argsPreview || undefined,
         });
       });
+      if (decision === 'allow-session') {
+        sessionApprovedToolsRef.current.add(call.name);
+        return true;
+      }
+      return decision === 'allow';
     },
     [toolPolicy]
   );
@@ -2988,13 +3314,14 @@ export default function App() {
       const resolve = approvalResolverRef.current;
       approvalResolverRef.current = null;
       setPendingApproval(null);
-      resolve(false);
+      resolve('reject');
     }
     setIsGenerating(false);
     setActiveStreamPhase('done');
   }, []);
 
   const handleNewSession = useCallback(() => {
+    sessionApprovedToolsRef.current.clear();
     const fresh = createEmptySession();
     setSessions((prev) => [fresh, ...prev].slice(0, 16));
     setActiveSessionId(fresh.id);
@@ -4014,6 +4341,70 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           };
         }
 
+        if (call.name === 'github_create_branch') {
+          const branchRes = await handleCreateGitHubBranch(
+            String(call.arguments.branch ?? '').trim(),
+            typeof call.arguments.from_branch === 'string'
+              ? call.arguments.from_branch.trim()
+              : undefined,
+            typeof call.arguments.repo === 'string' ? call.arguments.repo.trim() : undefined
+          );
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: branchRes.message,
+              ok: branchRes.ok,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'github_list_prs') {
+          const repo = (
+            typeof call.arguments.repo === 'string' && call.arguments.repo.trim()
+              ? call.arguments.repo.trim()
+              : githubSnapshotRef.current?.repo || githubConnection.activeRepo?.repo || ''
+          ).trim();
+          if (!repo) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: 'No active GitHub repository selected (pass repo="owner/name" or pull a repo first).',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          const stateRaw = String(call.arguments.state ?? 'open').trim().toLowerCase();
+          const state = stateRaw === 'closed' || stateRaw === 'all' ? stateRaw : 'open';
+          const prs = await listGitHubPullRequestsDetailed({
+            repo,
+            state,
+            perPage: 15,
+            token: loadStoredGitHubToken(),
+          });
+          const summary =
+            prs.length === 0
+              ? `No ${state} Pull Requests on ${repo}.`
+              : prs
+                  .map(
+                    (p) =>
+                      `#${p.number} [${p.state}${p.draft ? ', draft' : ''}] ${p.title} (${p.head} -> ${p.base}) by @${p.author}\n  ${p.htmlUrl}`
+                  )
+                  .join('\n');
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: summary.slice(0, 3200),
+              ok: true,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
         if (call.name === 'github_create_pr') {
           const prRes = await handleCreateGitHubPr({
             title: String(call.arguments.title ?? '').trim(),
@@ -4029,6 +4420,30 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               args: argsObj,
               output: prRes.htmlUrl ? `${prRes.message}\n${prRes.htmlUrl}` : prRes.message,
               ok: prRes.ok,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'github_merge_pr') {
+          const rawMethod = String(call.arguments.merge_method ?? 'squash').trim().toLowerCase();
+          const mergeMethod =
+            rawMethod === 'merge' || rawMethod === 'rebase' ? rawMethod : 'squash';
+          const mergeRes = await handleMergeGitHubPr({
+            pullNumber: Number(call.arguments.pull_number ?? 0),
+            mergeMethod,
+            commitTitle:
+              typeof call.arguments.commit_title === 'string'
+                ? call.arguments.commit_title.trim()
+                : undefined,
+            repo: typeof call.arguments.repo === 'string' ? call.arguments.repo.trim() : undefined,
+          });
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: mergeRes.message,
+              ok: mergeRes.ok,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
           };
@@ -6908,8 +7323,11 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       onRunCommandInTerminal={handleRunCommandInTerminal}
       onRunPythonCode={(code) => void handleRunPythonCode(code)}
       modifiedPaths={modifiedPaths}
+      onAcceptFile={handleAcceptAllDiff}
+      onRevertFile={handleUndoFileEdit}
       onAcceptAllFiles={handleAcceptAllModifiedFiles}
       onRevertAllFiles={handleRevertAllModifiedFiles}
+      onImportModelUrl={(url) => void handleImportConvertedUrl(url)}
       maxContextTokens={
         harnessTarget.kind === 'converted-local' && convertedStatus.config
           ? resolveLocalKvCacheWindow(convertedStatus.config)
@@ -7194,6 +7612,21 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--studio-bg-stage)] text-[var(--studio-text-primary)]">
+      {checkpointDragOver && (
+        <div
+          data-testid="global-checkpoint-dropzone"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#060911]/80 backdrop-blur-md transition-opacity"
+        >
+          <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[#38BDF8]/60 bg-[#0D1322]/92 px-8 py-6 text-center shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
+            <span className="text-sm font-semibold text-white">
+              Drop .uor-lut or .uor-r4 model checkpoint to load immediately
+            </span>
+            <span className="text-xs text-[#94A3B8]">
+              Supports native .uor-lut LUT weights and converted .uor-r4 / .bin bundles
+            </span>
+          </div>
+        </div>
+      )}
       {/* Whisper-Quiet Obsidian Glass Header */}
       <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-white/[0.06] bg-[#07090D]/82 px-2 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150 sm:gap-3 sm:px-4">
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
@@ -7278,6 +7711,20 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 data-testid="header-workspace-menu"
                 className="studio-popover-in absolute top-full left-0 z-50 mt-1.5 w-56 overflow-hidden rounded-xl border border-white/[0.1] bg-[#0B0F1A]/96 p-1 shadow-[0_18px_50px_rgba(0,0,0,0.72)] backdrop-blur-2xl"
               >
+                {rememberedFolder && !localFolderName && (
+                  <button
+                    type="button"
+                    data-testid="header-reconnect-folder-btn"
+                    onClick={() => {
+                      setHeaderWorkspaceMenuOpen(false);
+                      void handleReconnectRememberedFolder();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/15 hover:text-white cursor-pointer"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">Reconnect {rememberedFolder.name}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -7631,6 +8078,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       githubBranch={githubConnection.activeRepo?.branch ?? null}
                       githubConnected={githubConnection.connected}
                       onOpenGitHubSettings={() => openSettings('github')}
+                      onCreateGitHubBranch={handleCreateGitHubBranch}
                       onPushGitHubRepo={handlePushGitHubRepo}
                     />
                   </Suspense>
@@ -7649,8 +8097,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     setShowMobileRail(false);
                     openSettings('models');
                   }}
-                  title={`Configure model (${activeModelLabel})`}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.05] hover:text-white cursor-pointer"
+                  title={
+                    isConvertingModel && convertProgress
+                      ? `Loading model (${convertProgress.percent}%): ${convertProgress.message}`
+                      : `Configure model (${activeModelLabel})`
+                  }
+                  className="relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.05] hover:text-white cursor-pointer"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span
@@ -7666,7 +8118,22 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     />
                     <span className="truncate font-mono text-[11px]">{activeModelLabel}</span>
                   </span>
-                  <span className="shrink-0 text-[10px] text-[#5F697D]">Models</span>
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#5F697D]">
+                    {isConvertingModel && convertProgress
+                      ? `${Math.round(convertProgress.percent)}%`
+                      : 'Models'}
+                  </span>
+                  {isConvertingModel && convertProgress && (
+                    <span
+                      className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] bg-white/[0.06]"
+                      aria-hidden="true"
+                    >
+                      <span
+                        className="block h-full bg-[#38BDF8] transition-all duration-200"
+                        style={{ width: `${Math.min(100, Math.max(4, convertProgress.percent))}%` }}
+                      />
+                    </span>
+                  )}
                 </button>
 
                 <div className="flex items-center gap-1">
@@ -8268,6 +8735,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         onTokenDisconnect={handleGitHubTokenDisconnect}
         onGetGitStatus={handleGetGitStatus}
         onCreatePullRequest={handleCreateGitHubPr}
+        onCreateGitHubBranch={handleCreateGitHubBranch}
+        onMergeGitHubPr={handleMergeGitHubPr}
         onExecuteBrowserApiRequest={executeStudioOpenAiRequest}
         recordedTraceCount={traces.length}
         localLoadedModelCount={convertedStatus.loaded || activeNativeUorl ? 1 : 0}
@@ -8336,6 +8805,53 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         workflows={projectWorkflows}
         quickActions={(() => {
           const actions: CommandPaletteQuickAction[] = [];
+          const activeFileObj = files.find((f) => f.path === activeFilePath);
+          if (activeFileObj && /\.(py|sh|js|mjs)$/i.test(activeFileObj.path)) {
+            const base = activeFileObj.path.split('/').pop() ?? activeFileObj.path;
+            actions.push({
+              id: 'run-active-file',
+              label: `Run ${base}`,
+              detail: `Execute ${activeFileObj.path} in the client-side Terminal`,
+              run: () => {
+                setCenterView('files');
+                handleRunCommandInTerminal(
+                  activeFileObj.path.endsWith('.py')
+                    ? `python3 ${activeFileObj.path}`
+                    : activeFileObj.path.endsWith('.sh')
+                      ? `sh ${activeFileObj.path}`
+                      : `node ${activeFileObj.path}`
+                );
+              },
+            });
+          }
+          if (modifiedPaths.length > 0) {
+            actions.push({
+              id: 'review-pending-diffs',
+              label: `Review ${modifiedPaths.length} Pending File ${modifiedPaths.length === 1 ? 'Change' : 'Changes'}`,
+              detail: modifiedPaths.slice(0, 3).join(', '),
+              run: () => {
+                setRightInspectorTab('diff');
+                setShowRightPanel(true);
+                handleSelectFileAtLine(modifiedPaths[0], undefined, true);
+              },
+            });
+          }
+          if (rememberedFolder && !localFolderName) {
+            actions.push({
+              id: 'reconnect-local-folder',
+              label: `Reconnect Local Folder: ${rememberedFolder.name}`,
+              detail: 'Re-mount your last PC workspace folder with live disk sync',
+              run: () => void handleReconnectRememberedFolder(),
+            });
+          }
+          if (githubConnection.activeRepo?.repo) {
+            actions.push({
+              id: 'github-prs-merge',
+              label: `GitHub: Branches, PRs & Merge (${githubConnection.activeRepo.repo})`,
+              detail: `Active branch ${githubConnection.activeRepo.branch} · push, open PR, or squash & merge`,
+              run: () => openSettings('github'),
+            });
+          }
           const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
             (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
           );
@@ -8410,7 +8926,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             },
             {
               id: 'shortcuts-modal',
-              label: 'Show Keyboard Shortcuts (⌘/)',
+              label: 'Show Keyboard Shortcuts (⌘⇧/)',
               detail: 'View all Studio navigation, composer, and code editor shortcuts',
               run: () => setShowShortcutsModal(true),
             }

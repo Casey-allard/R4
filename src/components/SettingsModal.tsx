@@ -163,6 +163,15 @@ interface SettingsModalProps {
     base?: string;
     draft?: boolean;
   }) => Promise<{ ok: boolean; message: string; htmlUrl?: string }>;
+  onCreateGitHubBranch?: (
+    branch: string,
+    fromBranch?: string,
+  ) => Promise<{ ok: boolean; message: string; branch?: string }>;
+  onMergeGitHubPr?: (opts: {
+    pullNumber: number;
+    mergeMethod?: 'squash' | 'merge' | 'rebase';
+    commitTitle?: string;
+  }) => Promise<{ ok: boolean; message: string; sha?: string }>;
   // Plugins, Skills & MCP tab
   installedSkills: readonly SkillAddon[];
   mcpServers: readonly McpServerConfig[];
@@ -285,6 +294,8 @@ export function SettingsModal({
   onTokenDisconnect,
   onGetGitStatus,
   onCreatePullRequest,
+  onCreateGitHubBranch,
+  onMergeGitHubPr,
   installedSkills,
   mcpServers,
   syncingMcpServerId,
@@ -1304,6 +1315,8 @@ export function SettingsModal({
                 onTokenDisconnect={onTokenDisconnect}
                 onGetGitStatus={onGetGitStatus}
                 onCreatePullRequest={onCreatePullRequest}
+                onCreateBranch={onCreateGitHubBranch}
+                onMergePullRequest={onMergeGitHubPr}
               />
             )}
 

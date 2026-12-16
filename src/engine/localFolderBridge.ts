@@ -677,3 +677,111 @@ export function downloadWorkspaceFileToPc(filePath: string, content: string): vo
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+const FOLDER_HANDLE_DB = 'uor-r4-folder-handles-v1';
+const FOLDER_HANDLE_STORE = 'handles';
+const LAST_FOLDER_KEY = 'last-folder';
+
+function openFolderHandleDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(FOLDER_HANDLE_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(FOLDER_HANDLE_STORE)) {
+          db.createObjectStore(FOLDER_HANDLE_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function saveRememberedFolderHandle(handle: FileSystemDirectoryHandle): Promise<void> {
+  const db = await openFolderHandleDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(FOLDER_HANDLE_STORE, 'readwrite');
+      tx.objectStore(FOLDER_HANDLE_STORE).put(handle, LAST_FOLDER_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function loadRememberedFolderHandle(): Promise<{
+  name: string;
+  handle: FileSystemDirectoryHandle;
+} | null> {
+  const db = await openFolderHandleDb();
+  if (!db) return null;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(FOLDER_HANDLE_STORE, 'readonly');
+      const req = tx.objectStore(FOLDER_HANDLE_STORE).get(LAST_FOLDER_KEY);
+      req.onsuccess = () => {
+        const handle = req.result as FileSystemDirectoryHandle | undefined;
+        if (handle && typeof handle.name === 'string') {
+          resolve({ name: handle.name, handle });
+        } else {
+          resolve(null);
+        }
+      };
+      req.onerror = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+export async function clearRememberedFolderHandle(): Promise<void> {
+  const db = await openFolderHandleDb();
+  if (!db) return;
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(FOLDER_HANDLE_STORE, 'readwrite');
+      tx.objectStore(FOLDER_HANDLE_STORE).delete(LAST_FOLDER_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
+}
+
+export async function reconnectRememberedFolderHandle(
+  handle: FileSystemDirectoryHandle
+): Promise<LocalFolderSession> {
+  type PermissionCapable = FileSystemDirectoryHandle & {
+    queryPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
+    requestPermission?: (opts: { mode: 'read' | 'readwrite' }) => Promise<PermissionState>;
+  };
+  const h = handle as PermissionCapable;
+  let perm: PermissionState = 'granted';
+  if (typeof h.queryPermission === 'function') {
+    perm = await h.queryPermission({ mode: 'readwrite' });
+  }
+  if (perm !== 'granted' && typeof h.requestPermission === 'function') {
+    perm = await h.requestPermission({ mode: 'readwrite' });
+  }
+  if (perm !== 'granted') {
+    throw new Error(`Permission denied to reconnect "${handle.name}".`);
+  }
+  const files: MountedLocalFile[] = [];
+  const stats = { skipped: 0 };
+  await walkDirectoryHandle(handle, '', files, stats);
+  return {
+    name: handle.name,
+    rootHandle: handle,
+    mode: 'direct-disk',
+    files,
+    skippedCount: stats.skipped,
+  };
+}

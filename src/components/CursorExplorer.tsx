@@ -64,6 +64,10 @@ interface CursorExplorerProps {
   githubBranch?: string | null;
   githubConnected?: boolean;
   onOpenGitHubSettings?: () => void;
+  onCreateGitHubBranch?: (
+    branch: string,
+    fromBranch?: string
+  ) => Promise<{ ok: boolean; message: string; branch?: string }>;
   onPushGitHubRepo?: (
     message: string,
     branch?: string
@@ -104,6 +108,7 @@ export function CursorExplorer({
   githubBranch,
   githubConnected,
   onOpenGitHubSettings,
+  onCreateGitHubBranch,
   onPushGitHubRepo,
   onReplaceAcrossFiles,
   widthPx,
@@ -128,6 +133,8 @@ export function CursorExplorer({
   const [renameDraft, setRenameDraft] = useState('');
   const [showClifford, setShowClifford] = useState(false);
   const [gitCommitMsg, setGitCommitMsg] = useState('');
+  const [gitNewBranch, setGitNewBranch] = useState('');
+  const [isCreatingBranch, setIsCreatingBranch] = useState(false);
   const [isPushingGit, setIsPushingGit] = useState(false);
   const [gitFeedback, setGitFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({
@@ -847,6 +854,39 @@ export function CursorExplorer({
                     <span>Download File</span>
                   </button>
                 )}
+              </div>
+            )}
+
+            {githubConnected && githubRepoLabel && onCreateGitHubBranch && (
+              <div className="mt-2 flex items-center gap-1 border-t border-white/[0.06] pt-2">
+                <input
+                  type="text"
+                  value={gitNewBranch}
+                  onChange={(e) => setGitNewBranch(e.target.value)}
+                  placeholder="New branch…"
+                  aria-label="New GitHub branch name"
+                  className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#070A10] px-2 py-1 font-mono text-[10.5px] text-white placeholder-[#5C667A] focus:border-[#38BDF8]/50 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={isCreatingBranch || !gitNewBranch.trim()}
+                  onClick={async () => {
+                    const clean = gitNewBranch.trim();
+                    if (!clean) return;
+                    setIsCreatingBranch(true);
+                    setGitFeedback(null);
+                    try {
+                      const res = await onCreateGitHubBranch(clean, githubBranch || undefined);
+                      setGitFeedback({ ok: res.ok, text: res.message });
+                      if (res.ok) setGitNewBranch('');
+                    } finally {
+                      setIsCreatingBranch(false);
+                    }
+                  }}
+                  className="shrink-0 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-[10.5px] font-medium text-[#7DD3FC] hover:text-white disabled:opacity-40 cursor-pointer"
+                >
+                  {isCreatingBranch ? '…' : '+ Branch'}
+                </button>
               </div>
             )}
 
