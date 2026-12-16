@@ -212,10 +212,10 @@ html[data-studio-theme="daylight"] {
 }
 
 html[data-studio-theme="daylight"] header,
-html[data-studio-theme="daylight"] aside,
 html[data-studio-theme="daylight"] [data-testid="unified-left-sidebar"],
+html[data-studio-theme="daylight"] [aria-label="Unified Right Inspector"],
 html[data-studio-theme="daylight"] [data-testid="studio-update-pill"] {
-  background-color: rgba(255, 255, 255, 0.86) !important;
+  background-color: rgba(255, 255, 255, 0.88) !important;
   color: #0f172a !important;
   border-color: rgba(15, 23, 42, 0.1) !important;
 }
