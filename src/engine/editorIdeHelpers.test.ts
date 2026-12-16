@@ -13,6 +13,7 @@ import {
   extractTerminalFileLinks,
   findAndReplaceInText,
   moveSelectedLines,
+  parseInlineFileCitation,
   toggleLineComment,
 } from './editorIdeHelpers.ts';
 
@@ -213,4 +214,26 @@ test('extractTerminalFileLinks & detectTerminalErrorBlock resolve stack-trace fi
   assert.equal(err.filePath, 'scripts/plot_hopf.py');
   assert.equal(err.line, 14);
   assert.match(err.summary, /ValueError/);
+});
+
+test('parseInlineFileCitation resolves known workspace paths and line citations safely', () => {
+  const known = ['CHARTER.md', 'src/engine/d11_integer_serve.ts', 'src/App.tsx'];
+  assert.deepEqual(parseInlineFileCitation('src/engine/d11_integer_serve.ts:28', known), {
+    path: 'src/engine/d11_integer_serve.ts',
+    line: 28,
+    label: 'd11_integer_serve.ts:28',
+  });
+  assert.deepEqual(parseInlineFileCitation('d11_integer_serve.ts:L15', known), {
+    path: 'src/engine/d11_integer_serve.ts',
+    line: 15,
+    label: 'd11_integer_serve.ts:15',
+  });
+  assert.deepEqual(parseInlineFileCitation('./CHARTER.md', known), {
+    path: 'CHARTER.md',
+    line: undefined,
+    label: 'CHARTER.md',
+  });
+  assert.equal(parseInlineFileCitation('https://example.com/a.ts', known), null);
+  assert.equal(parseInlineFileCitation('unknown.ts:10', known), null);
+  assert.equal(parseInlineFileCitation('foo(bar)', known), null);
 });

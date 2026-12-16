@@ -1149,3 +1149,33 @@ export function detectTerminalErrorBlock(
     line: foundLine,
   };
 }
+
+export interface InlineFileCitation {
+  readonly path: string;
+  readonly line?: number;
+  readonly label: string;
+}
+
+export function parseInlineFileCitation(
+  rawCode: string,
+  knownPaths: readonly string[]
+): InlineFileCitation | null {
+  const trimmed = rawCode.trim();
+  if (!trimmed || trimmed.length > 220 || /\s/.test(trimmed) || trimmed.includes('://')) {
+    return null;
+  }
+  const m =
+    /^((?:\/workspace\/|\.\/)?[A-Za-z0-9_.\-/]+\.[A-Za-z0-9]+)(?::L?(\d+)(?::\d+)?(?:-L?\d+)?)?$/.exec(
+      trimmed
+    );
+  if (!m) return null;
+
+  const resolvedPath = resolveWorkspaceCandidate(m[1], knownPaths);
+  if (!resolvedPath) return null;
+
+  const lineNum = m[2] ? Number(m[2]) : undefined;
+  const line = lineNum && Number.isFinite(lineNum) && lineNum >= 1 ? lineNum : undefined;
+  const baseName = resolvedPath.split('/').pop() ?? resolvedPath;
+  const label = line ? `${baseName}:${line}` : baseName;
+  return { path: resolvedPath, line, label };
+}

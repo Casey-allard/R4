@@ -247,14 +247,21 @@ export function UnifiedRightInspector({
                     onRequestRevision={onRequestArtifactRevision}
                   />
                 ) : (
-                  <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-                    <FileText className="h-5 w-5 text-[#4E576B]" />
-                    <div className="text-xs font-medium text-[#C5CEE0]">No artifacts yet</div>
-                    <p className="max-w-[220px] text-[11px] leading-relaxed text-[#727D93]">
-                      Switch the composer to{' '}
-                      <span className="font-mono text-[#6EE7B7]">Plan</span> mode or ask the Agent to
-                      draft an implementation plan to review and annotate it here.
-                    </p>
+                  <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+                    <div className="w-full max-w-[248px] rounded-2xl border border-white/[0.07] bg-white/[0.025] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+                      <FileText className="mx-auto h-5 w-5 text-[#34D399]/80" />
+                      <div className="mt-2.5 text-xs font-medium text-white">No artifacts yet</div>
+                      <p className="mt-1 text-[11px] leading-relaxed text-[#7E899F]">
+                        Plans, diagrams, and interactive plots saved by the Agent appear here for review.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => onChangeTab('hopf')}
+                        className="mt-3 w-full rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#CFD8EA] transition-colors hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                      >
+                        View Live 4D Hopf Manifold
+                      </button>
+                    </div>
                   </div>
                 )}
               </>
@@ -265,12 +272,14 @@ export function UnifiedRightInspector({
         {activeTab === 'diff' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {diffItems.length === 0 ? (
-              <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center">
-                <FileDiff className="h-5 w-5 text-[#4E576B]" />
-                <div className="text-xs font-medium text-[#C5CEE0]">Working tree clean</div>
-                <p className="max-w-[220px] text-[11px] leading-relaxed text-[#727D93]">
-                  Edited workspace files appear here for instant hunk preview, accept, or revert.
-                </p>
+              <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
+                <div className="w-full max-w-[248px] rounded-2xl border border-white/[0.07] bg-white/[0.025] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+                  <FileDiff className="mx-auto h-5 w-5 text-[#FBBF24]/75" />
+                  <div className="mt-2.5 text-xs font-medium text-white">Working tree clean</div>
+                  <p className="mt-1 text-[11px] leading-relaxed text-[#7E899F]">
+                    Pending edits appear here with per-hunk review, accept, or one-click revert.
+                  </p>
+                </div>
               </div>
             ) : (
               <>

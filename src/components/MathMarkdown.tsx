@@ -1,4 +1,6 @@
 import { Fragment, ReactNode } from 'react';
+import { FileCode2 } from 'lucide-react';
+import { parseInlineFileCitation } from '../engine/editorIdeHelpers';
 import {
   InlineMarkdownToken,
   renderLatexToHtml,
@@ -36,19 +38,40 @@ export function DisplayMathBlock({
 function renderTokens(
   tokens: readonly InlineMarkdownToken[],
   codeClassName: string,
-  keyPrefix = ''
+  keyPrefix = '',
+  workspacePaths?: readonly string[],
+  onOpenFileAtLine?: (path: string, line?: number) => void
 ): ReactNode[] {
   return tokens.map((token, idx) => {
     const key = `${keyPrefix}${idx}`;
     switch (token.kind) {
       case 'text':
         return <Fragment key={key}>{token.value}</Fragment>;
-      case 'code':
+      case 'code': {
+        if (workspacePaths && onOpenFileAtLine) {
+          const hit = parseInlineFileCitation(token.value, workspacePaths);
+          if (hit) {
+            return (
+              <button
+                key={key}
+                type="button"
+                data-testid="inline-file-citation"
+                title={`Open ${hit.path}${hit.line ? `:${hit.line}` : ''}`}
+                onClick={() => onOpenFileAtLine(hit.path, hit.line)}
+                className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[#38BDF8]/25 bg-[#38BDF8]/10 px-1.5 py-0.5 align-baseline font-mono text-[11.5px] text-[#7DD3FC] transition-colors hover:border-[#38BDF8]/55 hover:bg-[#38BDF8]/18 hover:text-white cursor-pointer"
+              >
+                <FileCode2 className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                <span>{hit.label}</span>
+              </button>
+            );
+          }
+        }
         return (
           <code key={key} className={codeClassName}>
             {token.value}
           </code>
         );
+      }
       case 'math_inline': {
         const rendered = renderLatexToHtml(token.tex, false);
         if (!rendered.html) {
@@ -101,13 +124,25 @@ function renderTokens(
       case 'bold':
         return (
           <strong key={key} className="font-semibold text-white">
-            {renderTokens(token.children, codeClassName, `${key}-b-`)}
+            {renderTokens(
+              token.children,
+              codeClassName,
+              `${key}-b-`,
+              workspacePaths,
+              onOpenFileAtLine
+            )}
           </strong>
         );
       case 'italic':
         return (
           <em key={key} className="italic text-[#B4BCCB]">
-            {renderTokens(token.children, codeClassName, `${key}-i-`)}
+            {renderTokens(
+              token.children,
+              codeClassName,
+              `${key}-i-`,
+              workspacePaths,
+              onOpenFileAtLine
+            )}
           </em>
         );
     }
@@ -117,10 +152,14 @@ function renderTokens(
 export function InlineMarkdownWithMath({
   text,
   codeClassName = 'rounded bg-[#191E2A] px-1.5 py-0.5 font-mono text-[12px] text-[#93B8FF]',
+  workspacePaths,
+  onOpenFileAtLine,
 }: {
   text: string;
   codeClassName?: string;
+  workspacePaths?: readonly string[];
+  onOpenFileAtLine?: (path: string, line?: number) => void;
 }) {
   const tokens = tokenizeInlineMarkdownWithMath(text);
-  return <>{renderTokens(tokens, codeClassName)}</>;
+  return <>{renderTokens(tokens, codeClassName, '', workspacePaths, onOpenFileAtLine)}</>;
 }

@@ -52,12 +52,18 @@ import {
 import { PluginsMarketplacePanel } from './PluginsMarketplacePanel';
 
 export type SettingsTab = 'general' | 'tools' | 'plugins' | 'models' | 'github' | 'api';
+export type StudioThemeId = 'obsidian' | 'midnight' | 'daylight';
 
 interface SettingsModalProps {
   open: boolean;
   activeTab: SettingsTab;
   onChangeTab: (tab: SettingsTab) => void;
   onClose: () => void;
+  // Appearance & Quick Actions
+  studioTheme?: StudioThemeId;
+  onChangeStudioTheme?: (theme: StudioThemeId) => void;
+  onToggleFocusMode?: () => void;
+  onOpenShortcuts?: () => void;
   // General preferences
   toolPolicy: 'auto' | 'review';
   onChangeToolPolicy: (policy: 'auto' | 'review') => void;
@@ -182,6 +188,10 @@ export function SettingsModal({
   activeTab,
   onChangeTab,
   onClose,
+  studioTheme = 'obsidian',
+  onChangeStudioTheme,
+  onToggleFocusMode,
+  onOpenShortcuts,
   toolPolicy,
   onChangeToolPolicy,
   allowOnlineTools,
@@ -383,6 +393,98 @@ export function SettingsModal({
           <div className="min-h-0 flex-1 overflow-y-auto">
             {activeTab === 'general' && (
               <div className="mx-auto max-w-2xl space-y-6 p-6">
+                {onChangeStudioTheme && (
+                  <div className="space-y-2.5">
+                    <h3 className="text-xs font-medium text-[#98A3B8]">Appearance Theme</h3>
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                      {(
+                        [
+                          {
+                            id: 'obsidian',
+                            label: 'Obsidian Glass',
+                            desc: 'Deep graphite & crisp hairlines',
+                            swatch: 'bg-[#07090d] border-white/15',
+                            chip: 'bg-[#38bdf8]',
+                          },
+                          {
+                            id: 'midnight',
+                            label: 'Midnight Slate',
+                            desc: 'Cool slate-blue contrast',
+                            swatch: 'bg-[#0f1726] border-sky-400/25',
+                            chip: 'bg-[#60a5fa]',
+                          },
+                          {
+                            id: 'daylight',
+                            label: 'Daylight Glass',
+                            desc: 'Clean frosted light mode',
+                            swatch: 'bg-[#eef2f7] border-slate-300',
+                            chip: 'bg-[#0284c7]',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = studioTheme === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            data-testid={`settings-theme-${opt.id}`}
+                            onClick={() => onChangeStudioTheme(opt.id)}
+                            className={`flex flex-col gap-1.5 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
+                              selected
+                                ? 'border-[#38BDF8]/65 bg-[#38BDF8]/12 ring-1 ring-[#38BDF8]/35'
+                                : 'border-white/[0.07] bg-white/[0.025] hover:border-white/[0.15] hover:bg-white/[0.05]'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between">
+                              <span
+                                className={`flex h-5 w-8 items-center justify-end rounded-md border px-1 ${opt.swatch}`}
+                              >
+                                <span className={`h-2 w-2 rounded-full ${opt.chip}`} />
+                              </span>
+                              {selected && (
+                                <span className="font-mono text-[10px] font-medium text-[#7DD3FC]">
+                                  Active
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs font-medium text-white">{opt.label}</div>
+                            <div className="text-[10.5px] text-[#788296]">{opt.desc}</div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {(onToggleFocusMode || onOpenShortcuts) && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {onToggleFocusMode && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onToggleFocusMode();
+                        }}
+                        className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-[#D6DCE9] transition-colors hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                      >
+                        Toggle Zen Focus Mode (⌘⇧Z)
+                      </button>
+                    )}
+                    {onOpenShortcuts && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenShortcuts();
+                        }}
+                        className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-[#D6DCE9] transition-colors hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                      >
+                        Keyboard Shortcuts (⌘/)
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div>
                   <h3 className="text-xs font-medium text-[#98A3B8]">Agent &amp; Workspace</h3>
                 </div>

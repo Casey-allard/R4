@@ -664,7 +664,7 @@ export function CursorEditor({
           })}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 px-3">
+        <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto px-3 studio-scrollbar-none">
           {isRunnableFile && activeFile && (
             <button
               type="button"
@@ -929,10 +929,23 @@ export function CursorEditor({
       {/* Main Code, Per-Hunk Review, or Side-by-Side Diff Surface */}
       {!activeFile ? (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <p className="text-sm font-medium text-[#C5CBD6]">No file selected</p>
-          <p className="mt-1 text-xs text-[#7A8499]">
-            Select any workspace file on the left, press ⌘P to quick open, or ask the Agent to edit code.
-          </p>
+          <div className="w-full max-w-sm rounded-2xl border border-white/[0.07] bg-white/[0.025] p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
+            <FileCode2 className="mx-auto h-6 w-6 text-[#38BDF8]/85" />
+            <p className="mt-3 text-sm font-medium text-white">No file selected</p>
+            <p className="mt-1 text-xs leading-relaxed text-[#7E899F]">
+              Pick any file from the left sidebar, open a diff, or quick-jump straight to code.
+            </p>
+            {onOpenQuickFile && (
+              <button
+                type="button"
+                onClick={onOpenQuickFile}
+                className="mt-4 inline-flex items-center gap-2 rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-3.5 py-1.5 text-xs font-medium text-[#7DD3FC] transition-colors hover:border-[#38BDF8]/55 hover:bg-[#38BDF8]/20 hover:text-white cursor-pointer"
+              >
+                <span>Quick Open File</span>
+                <kbd className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">⌘P</kbd>
+              </button>
+            )}
+          </div>
         </div>
       ) : viewMode === 'hunks' && hunkDiff && !hunkDiff.identical ? (
         <div
@@ -1690,7 +1703,7 @@ export function CursorEditor({
                   : `${diagnostics.length} ${diagnostics.length === 1 ? 'problem' : 'problems'}`}
               </span>
             </button>
-            <span className="truncate text-[#A5B0C4]">
+            <span className="hidden truncate text-[#A5B0C4] xl:inline">
               {activeFile.path.split('/').join(' › ')}
             </span>
           </div>

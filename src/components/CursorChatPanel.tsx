@@ -193,6 +193,7 @@ interface CursorChatPanelProps {
   onResolveApproval: (approved: boolean) => void;
   onOpenArtifactByName: (name: string) => void;
   onOpenFile: (path: string) => void;
+  onOpenFileAtLine?: (path: string, line?: number) => void;
   onUploadFilesFromChat?: () => void;
   onDropFilesToChat?: (files: FileList) => void;
   onOpenLocalFolder?: () => void;
@@ -374,6 +375,8 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
   onRunPython,
   onApplyCode,
   activeFileName,
+  workspacePaths,
+  onOpenFileAtLine,
 }: {
   text: string;
   compact?: boolean;
@@ -381,6 +384,8 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
   onRunPython?: (code: string) => void;
   onApplyCode?: (code: string, lang: string) => void;
   activeFileName?: string;
+  workspacePaths?: readonly string[];
+  onOpenFileAtLine?: (path: string, line?: number) => void;
 }) {
   const [copiedIdx, setCopiedIdx] = useState<number | null>(null);
   const [appliedIdx, setAppliedIdx] = useState<number | null>(null);
@@ -539,7 +544,13 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
         const elements: React.ReactNode[] = [];
         let i = 0;
 
-        const renderInline = (line: string) => <InlineMarkdownWithMath text={line} />;
+        const renderInline = (line: string) => (
+          <InlineMarkdownWithMath
+            text={line}
+            workspacePaths={workspacePaths}
+            onOpenFileAtLine={onOpenFileAtLine}
+          />
+        );
 
         while (i < lines.length) {
           const line = lines[i];
@@ -730,6 +741,8 @@ function DeferredMarkdownMessage({
   onRunPython,
   onApplyCode,
   activeFileName,
+  workspacePaths,
+  onOpenFileAtLine,
 }: {
   text: string;
   isStreaming: boolean;
@@ -737,6 +750,8 @@ function DeferredMarkdownMessage({
   onRunPython?: (code: string) => void;
   onApplyCode?: (code: string, lang: string) => void;
   activeFileName?: string;
+  workspacePaths?: readonly string[];
+  onOpenFileAtLine?: (path: string, line?: number) => void;
 }) {
   const deferredText = useDeferredValue(text);
   const renderedText = isStreaming ? deferredText : text;
@@ -749,6 +764,8 @@ function DeferredMarkdownMessage({
         onRunPython={onRunPython}
         onApplyCode={onApplyCode}
         activeFileName={activeFileName}
+        workspacePaths={workspacePaths}
+        onOpenFileAtLine={onOpenFileAtLine}
       />
       {isStreaming && (
         <span
@@ -791,6 +808,7 @@ export function CursorChatPanel({
   onResolveApproval,
   onOpenArtifactByName,
   onOpenFile,
+  onOpenFileAtLine,
   onUploadFilesFromChat,
   onDropFilesToChat,
   onOpenLocalFolder,
@@ -2028,6 +2046,8 @@ export function CursorChatPanel({
                         onRunPython={onRunPythonCode}
                         onApplyCode={onApplyCodeBlock}
                         activeFileName={activeFilePath.split('/').pop() ?? activeFilePath}
+                        workspacePaths={files.map((f) => f.path)}
+                        onOpenFileAtLine={onOpenFileAtLine}
                       />
                     ) : null}
 
@@ -3155,7 +3175,7 @@ export function CursorChatPanel({
                       className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
-                      <span className="max-w-[160px] truncate">{activeTargetLabel}</span>
+                      <span className="max-w-[122px] truncate sm:max-w-[180px]">{activeTargetLabel}</span>
                       <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7A90]" />
                     </button>
                   );

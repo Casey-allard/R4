@@ -7,6 +7,38 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+:root,
+html[data-studio-theme="obsidian"] {
+  --studio-bg-recessed: #07090d;
+  --studio-bg-stage: #0c1017;
+  --studio-bg-elevated: #121824;
+  --studio-border: rgba(255, 255, 255, 0.075);
+  --studio-text-primary: #e6e8ec;
+  --studio-text-muted: #828b9e;
+  --studio-accent: #38bdf8;
+}
+
+html[data-studio-theme="midnight"] {
+  --studio-bg-recessed: #0a101c;
+  --studio-bg-stage: #0f1726;
+  --studio-bg-elevated: #162136;
+  --studio-border: rgba(148, 179, 255, 0.11);
+  --studio-text-primary: #edf2ff;
+  --studio-text-muted: #8ea0c2;
+  --studio-accent: #60a5fa;
+}
+
+html[data-studio-theme="daylight"] {
+  --studio-bg-recessed: #eef2f7;
+  --studio-bg-stage: #f7f9fc;
+  --studio-bg-elevated: #ffffff;
+  --studio-border: rgba(15, 23, 42, 0.1);
+  --studio-text-primary: #0f172a;
+  --studio-text-muted: #475569;
+  --studio-accent: #0284c7;
+  color-scheme: light;
+}
+
 @layer base {
   html,
   body,
@@ -14,8 +46,8 @@
     height: 100%;
     width: 100%;
     overflow: hidden;
-    background-color: #090b0f;
-    color: #e6e8ec;
+    background-color: var(--studio-bg-stage);
+    color: var(--studio-text-primary);
     font-family: var(--font-sans);
     font-optical-sizing: auto;
     letter-spacing: -0.008em;
@@ -23,6 +55,14 @@
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
     color-scheme: dark;
+  }
+
+  html[data-studio-theme="daylight"],
+  html[data-studio-theme="daylight"] body,
+  html[data-studio-theme="daylight"] #root {
+    background-color: var(--studio-bg-stage);
+    color: var(--studio-text-primary);
+    color-scheme: light;
   }
 
   ::selection {
@@ -148,6 +188,66 @@
   .studio-drawer-in {
     animation: none !important;
   }
+}
+
+.studio-surface-recessed {
+  background-color: color-mix(in srgb, var(--studio-bg-recessed) 92%, transparent);
+}
+
+.studio-surface-stage {
+  background-color: var(--studio-bg-stage);
+}
+
+.studio-surface-elevated {
+  background-color: color-mix(in srgb, var(--studio-bg-elevated) 94%, transparent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.studio-scrollbar-none {
+  scrollbar-width: none;
+}
+
+.studio-scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+html[data-studio-theme="daylight"] header,
+html[data-studio-theme="daylight"] aside,
+html[data-studio-theme="daylight"] [data-testid="unified-left-sidebar"],
+html[data-studio-theme="daylight"] [data-testid="studio-update-pill"] {
+  background-color: rgba(255, 255, 255, 0.86) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+}
+
+html[data-studio-theme="daylight"] [data-testid="hopf-hero-stage"],
+html[data-studio-theme="daylight"] [data-testid="antigravity-dual-pane"],
+html[data-studio-theme="daylight"] main {
+  background-color: #f4f7fb !important;
+}
+
+html[data-studio-theme="daylight"] [data-testid="hopf-hero-stage"] :is(p, span, h1, h2, h3, li, button, label),
+html[data-studio-theme="daylight"] [data-testid="unified-left-sidebar"] :is(p, span, div, button, input),
+html[data-studio-theme="daylight"] header :is(a, button, span) {
+  color: #1e293b;
+}
+
+html[data-studio-theme="daylight"] [data-testid="hopf-hero-stage"] canvas,
+html[data-studio-theme="daylight"] [data-testid="antigravity-dual-pane"] canvas {
+  opacity: 0.22;
+}
+
+html[data-studio-theme="daylight"] .studio-glass,
+html[data-studio-theme="daylight"] .studio-glass-elevated {
+  background-color: rgba(255, 255, 255, 0.9) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.1) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 12px 32px rgba(15, 23, 42, 0.08);
+}
+
+html[data-studio-theme="daylight"] [data-testid="workspace-terminal-drawer"],
+html[data-studio-theme="daylight"] [aria-label^="Code editor"] {
+  color-scheme: dark;
 }
 
 .tabular-nums {

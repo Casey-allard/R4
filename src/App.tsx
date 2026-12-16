@@ -231,7 +231,7 @@ import { mergeUniqueTraces } from './engine/traceMerging';
 import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRail';
 import { ArtifactDrawer } from './components/ArtifactDrawer';
 import { CommandPalette, CommandPaletteQuickAction } from './components/CommandPalette';
-import type { SettingsTab } from './components/SettingsModal';
+import type { SettingsTab, StudioThemeId } from './components/SettingsModal';
 import type { GitHubConnectionState } from './components/GitHubSettingsPanel';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
 import { StudioToastItem, StudioToastStack, StudioToastTone } from './components/StudioToastStack';
@@ -358,6 +358,8 @@ const STORAGE_ARTIFACTS_KEY = 'uor_r4_antigravity_artifacts_v1';
 const LEGACY_PROVIDER_URLS_KEY = 'uor_r4_provider_base_urls_v1';
 const STORAGE_BROWSER_ENDPOINT_KEY = 'uor_r4_browser_endpoint_v2';
 const STORAGE_GPU_PRIORITY_KEY = 'uor_r4_gpu_inference_priority_v1';
+const STORAGE_THEME_KEY = 'uor_r4_studio_theme_v1';
+const STORAGE_PINNED_SESSIONS_KEY = 'uor_r4_studio_pinned_sessions_v1';
 const GLOBAL_SOVEREIGN_ENGINE = new SovereignUorR4Engine(GLOBAL_UOR_RUNTIME);
 
 function normalizeBrowserEndpointUrl(rawBase: string, suffix: '/models' | '/chat/completions'): string {
@@ -509,6 +511,25 @@ export default function App() {
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'all' | 'files'>('all');
   const [explorerTab, setExplorerTab] = useState<ExplorerTab>('files');
+  const [leftSidebarTab, setLeftSidebarTab] = useState<'chats' | 'files'>('chats');
+  const [studioTheme, setStudioTheme] = useState<StudioThemeId>(() => {
+    try {
+      const saved = window.localStorage.getItem(STORAGE_THEME_KEY);
+      if (saved === 'obsidian' || saved === 'midnight' || saved === 'daylight') return saved;
+    } catch {
+      // ignore
+    }
+    return 'obsidian';
+  });
+  const [pinnedSessionIds, setPinnedSessionIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_PINNED_SESSIONS_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [jumpToLine, setJumpToLine] = useState<{ path: string; line: number; nonce: number } | null>(
     null
   );
@@ -545,6 +566,23 @@ export default function App() {
     setSettingsTab(tab);
     setSettingsOpen(true);
   }, []);
+
+  useEffect(() => {
+    document.documentElement.dataset.studioTheme = studioTheme;
+    try {
+      window.localStorage.setItem(STORAGE_THEME_KEY, studioTheme);
+    } catch {
+      // ignore
+    }
+  }, [studioTheme]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_PINNED_SESSIONS_KEY, JSON.stringify(pinnedSessionIds));
+    } catch {
+      // ignore
+    }
+  }, [pinnedSessionIds]);
 
   const [chatMode, setChatMode] = useState<ChatMode>('agent');
   const chatModeRef = useRef<ChatMode>(chatMode);
@@ -1428,10 +1466,10 @@ export default function App() {
         setShowCommandPalette(true);
       } else if (key === 'f' && e.shiftKey) {
         e.preventDefault();
-        setCenterView('files');
-        setMobilePane('main');
-        setShowExplorer(true);
+        setShowAgentRail(true);
+        setLeftSidebarTab('files');
         setExplorerTab('search');
+        setMobilePane('main');
       } else if (e.key === '\\') {
         e.preventDefault();
         setCenterView((prev) => (prev === 'agent' || prev === 'files' ? prev : 'agent'));
@@ -1547,9 +1585,10 @@ export default function App() {
           editedFilesCount: editedSet.size,
           artifactCount: artifactSet.size,
           preview: lastPreview,
+          pinned: pinnedSessionIds.includes(s.id),
         };
       }),
-    [sessions, activeSessionId, isGenerating]
+    [sessions, activeSessionId, isGenerating, pinnedSessionIds]
   );
 
   const activeArtifact = useMemo(
@@ -2893,6 +2932,18 @@ export default function App() {
     },
     [sessions]
   );
+
+  const handleRenameSession = useCallback((sessionId: string, nextTitle: string) => {
+    const clean = nextTitle.trim();
+    if (!clean) return;
+    setSessions((prev) => prev.map((s) => (s.id === sessionId ? { ...s, title: clean } : s)));
+  }, []);
+
+  const handleTogglePinSession = useCallback((sessionId: string) => {
+    setPinnedSessionIds((prev) =>
+      prev.includes(sessionId) ? prev.filter((id) => id !== sessionId) : [sessionId, ...prev]
+    );
+  }, []);
 
   const handleDeleteSession = useCallback(
     (sessionId: string) => {
@@ -6630,6 +6681,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       onOpenArtifactByName={handleOpenArtifactByName}
       artifacts={artifacts}
       onOpenFile={handleSelectFile}
+      onOpenFileAtLine={(path, line) => {
+        const stayingInAgent = centerViewRef.current === 'agent';
+        if (stayingInAgent && !splitWorkspace) {
+          toggleSplitWorkspace(true);
+        }
+        handleSelectFileAtLine(path, line, false, stayingInAgent);
+      }}
       onUploadFilesFromChat={() => handleTriggerUploadFiles(true)}
       onDropFilesToChat={(dropped) => void handleIngestUploadedFiles(dropped, true)}
       onOpenLocalFolder={handleOpenLocalFolder}
@@ -6892,48 +6950,31 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
   }, [activeNativeUorl, convertedStatus.config, convertedStatus.loaded, executeStudioOpenAiRequest]);
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090B0F] text-[#E6E8EC]">
-      {/* Ultra-Clean Obsidian Glass Top Bar */}
-      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-white/[0.06] bg-[#080A0F]/76 px-3 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150 sm:px-5">
-        <div className="flex shrink-0 items-center gap-2">
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--studio-bg-stage)] text-[var(--studio-text-primary)]">
+      {/* Whisper-Quiet Obsidian Glass Header */}
+      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#07090D]/82 px-2.5 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150 sm:gap-3 sm:px-4">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           {!isLabView && (
             <button
               type="button"
               data-testid="header-sidebar-toggle"
-              aria-pressed={
-                centerView === 'files' && !splitWorkspace
-                  ? showExplorer
-                  : showAgentRail || showMobileRail
-              }
-              aria-label={
-                centerView === 'files' && !splitWorkspace
-                  ? 'Toggle Workspace Explorer'
-                  : 'Toggle Chats Rail'
-              }
-              title={
-                centerView === 'files' && !splitWorkspace
-                  ? 'Toggle Workspace Files'
-                  : 'Toggle Chats Rail'
-              }
+              aria-pressed={showAgentRail || showMobileRail}
+              aria-label="Toggle Workspace Sidebar"
+              title="Toggle Sidebar (Chats & Files)"
               onClick={() => {
-                if (centerView === 'files' && !splitWorkspace) {
-                  setShowExplorer((v) => !v);
-                } else if (typeof window !== 'undefined' && window.innerWidth >= 1280) {
+                if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
                   setShowAgentRail((v) => !v);
                 } else {
                   setShowMobileRail((v) => !v);
                 }
               }}
-              className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 ${
-                (centerView === 'files' && !splitWorkspace ? showExplorer : showAgentRail || showMobileRail)
+              className={`flex h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 ${
+                showAgentRail || showMobileRail
                   ? 'bg-white/[0.08] text-white'
                   : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
               }`}
             >
               <PanelLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">
-                {centerView === 'files' && !splitWorkspace ? 'Explorer' : 'Chats'}
-              </span>
               {isGenerating && (
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
               )}
@@ -6946,14 +6987,19 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setCenterView('agent');
               setMobilePane('main');
             }}
-            className="flex shrink-0 items-center gap-2 whitespace-nowrap text-xs font-semibold tracking-tight text-white/95 transition-opacity hover:text-white sm:text-[13px]"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold tracking-tight text-white/95 transition-opacity hover:text-white sm:text-[13px]"
           >
             <span>UOR-R4</span>
             {activeNativeUorl && (
-              <span className="font-mono text-[10px] font-normal text-[#34D399]/90">
+              <span className="hidden font-mono text-[10px] font-normal text-[#34D399]/90 sm:inline">
                 {(activeNativeUorl.v2Model?.memMode ?? 0) >= 5
                   ? 'v11'
                   : `v${activeNativeUorl.version}`}
+              </span>
+            )}
+            {githubConnection.activeRepo?.repo && (
+              <span className="hidden rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] font-normal text-[#8E98AC] md:inline">
+                {githubConnection.activeRepo.repo.split('/').pop()} · {githubConnection.activeRepo.branch || 'main'}
               </span>
             )}
           </a>
@@ -6961,7 +7007,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
         <nav
           aria-label="Workspace views"
-          className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl bg-white/[0.035] p-0.5 text-xs font-medium ring-1 ring-inset ring-white/[0.06]"
+          className="flex shrink-0 items-center gap-0.5 rounded-xl bg-white/[0.035] p-0.5 text-[11px] font-medium ring-1 ring-inset ring-white/[0.06] sm:text-xs"
         >
           {topNavItems.map((item) => (
             <button
@@ -6972,10 +7018,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   setCenterView(lastLabView);
                 } else {
                   setCenterView(item.id);
+                  if (item.id === 'files') {
+                    setLeftSidebarTab('files');
+                  }
                 }
                 setMobilePane('main');
               }}
-              className={`shrink-0 whitespace-nowrap rounded-lg px-3 py-1 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              className={`shrink-0 whitespace-nowrap rounded-lg px-2 py-1 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-3 ${
                 item.active
                   ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_3px_rgba(0,0,0,0.4)]'
                   : 'text-[#828B9E] hover:bg-white/[0.045] hover:text-[#E2E8F5]'
@@ -6987,23 +7036,6 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            data-testid="header-focus-toggle"
-            aria-pressed={focusMode}
-            aria-label={focusMode ? 'Exit Zen Focus Mode' : 'Enter Zen Focus Mode'}
-            title="Zen Focus Mode (⌘⇧Z)"
-            onClick={() => toggleFocusMode()}
-            className={`hidden h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 md:flex ${
-              focusMode
-                ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
-                : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
-            }`}
-          >
-            {focusMode ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-            <span className="hidden xl:inline">Focus</span>
-          </button>
-
           <button
             type="button"
             data-testid="header-split-toggle"
@@ -7066,32 +7098,6 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             <span className="font-mono text-[10px]">⌘K</span>
           </button>
 
-          <button
-            type="button"
-            data-testid="header-shortcuts-btn"
-            aria-label="Keyboard Shortcuts"
-            title="Keyboard Shortcuts (⌘/)"
-            onClick={() => setShowShortcutsModal((v) => !v)}
-            className={`hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 sm:flex ${
-              showShortcutsModal
-                ? 'bg-white/[0.1] text-white'
-                : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
-            }`}
-          >
-            <Keyboard className="h-3.5 w-3.5" />
-          </button>
-
-          <button
-            type="button"
-            data-testid="header-settings-btn"
-            aria-label="Open Settings"
-            title="Settings (⌘,)"
-            onClick={() => openSettings('general')}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#828B9E] transition-all hover:bg-white/[0.07] hover:text-white active:scale-95"
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
-
           {!isLabView && (
             <>
               <button
@@ -7100,14 +7106,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 aria-label={mobilePane === 'telemetry' ? 'Close Right Inspector' : 'Open Right Inspector'}
                 title="Toggle Right Inspector"
                 onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
-                className={`flex h-7 shrink-0 items-center gap-1 rounded-lg px-2 text-[11px] font-medium whitespace-nowrap transition-all active:scale-95 lg:hidden ${
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 lg:hidden ${
                   mobilePane === 'telemetry'
                     ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
                     : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
                 }`}
               >
                 <PanelRight className="h-3.5 w-3.5" />
-                <span>Inspect</span>
               </button>
 
               <button
@@ -7130,12 +7135,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
           <button
             type="button"
-            onClick={handleNewSession}
-            title="New Session"
-            className="ml-0.5 flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.09] bg-white/[0.05] px-2.5 py-1 text-[11.5px] font-medium whitespace-nowrap text-[#E4EBF8] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] transition-all hover:border-white/[0.16] hover:bg-white/[0.09] hover:text-white active:scale-[0.97]"
+            data-testid="header-settings-btn"
+            aria-label="Open Settings"
+            title="Settings & Appearance (⌘,)"
+            onClick={() => openSettings('general')}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#828B9E] transition-all hover:bg-white/[0.07] hover:text-white active:scale-95"
           >
-            <Plus className="h-3.5 w-3.5 text-[#9AA4B8]" />
-            <span className="hidden sm:inline">New</span>
+            <Settings className="h-3.5 w-3.5" />
           </button>
         </div>
       </header>
@@ -7159,34 +7165,93 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
       {/* Main Antigravity Workspace Shell */}
       <main className="relative z-10 flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Antigravity Mission Inbox + Artifacts Rail (desktop docked xl+ / slide-over drawer < xl) */}
-        {(centerView === 'agent' || (splitWorkspace && centerView === 'files')) &&
-          (showAgentRail || showMobileRail) && (
-            <>
-              {showMobileRail && (
-                <div
-                  aria-hidden="true"
-                  onClick={() => setShowMobileRail(false)}
-                  className="absolute inset-0 z-30 bg-black/50 backdrop-blur-[1px] xl:hidden"
-                />
-              )}
+        {/* Unified Calm Left Sidebar (Chats | Files — single docked rail on lg+ / drawer < lg) */}
+        {!isLabView && (showAgentRail || showMobileRail) && (
+          <>
+            {showMobileRail && (
               <div
-                className={`min-h-0 overflow-hidden ${
-                  showMobileRail
-                    ? 'absolute inset-y-0 left-0 z-40 flex w-[min(272px,86vw)] shadow-2xl shadow-black/70'
-                    : 'hidden'
-                } ${
-                  showAgentRail
-                    ? 'xl:static xl:z-auto xl:flex xl:w-auto xl:shadow-none'
-                    : 'xl:hidden'
-                }`}
-              >
+                aria-hidden="true"
+                onClick={() => setShowMobileRail(false)}
+                className="absolute inset-0 z-30 bg-black/50 backdrop-blur-[1px] lg:hidden"
+              />
+            )}
+            <div
+              data-testid="unified-left-sidebar"
+              style={!showMobileRail ? { width: `${paneWidths.leftRail}px` } : undefined}
+              className={`min-h-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#07090D]/90 backdrop-blur-2xl ${
+                showMobileRail
+                  ? 'absolute inset-y-0 left-0 z-40 flex w-[min(276px,86vw)] shadow-2xl shadow-black/75'
+                  : 'hidden'
+              } ${showAgentRail ? 'lg:static lg:z-auto lg:flex lg:shrink-0 lg:shadow-none' : 'lg:hidden'}`}
+            >
+              <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-2">
+                <div
+                  role="tablist"
+                  aria-label="Workspace sidebar tabs"
+                  className="grid flex-1 grid-cols-2 rounded-lg bg-white/[0.03] p-0.5 text-[11px] font-medium ring-1 ring-inset ring-white/[0.05]"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="sidebar-tab-chats"
+                    aria-selected={leftSidebarTab === 'chats'}
+                    onClick={() => setLeftSidebarTab('chats')}
+                    className={`rounded-md py-1 transition-all cursor-pointer ${
+                      leftSidebarTab === 'chats'
+                        ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                        : 'text-[#808A9E] hover:text-[#D8E0F0]'
+                    }`}
+                  >
+                    Chats
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    data-testid="sidebar-tab-files"
+                    aria-selected={leftSidebarTab === 'files'}
+                    onClick={() => setLeftSidebarTab('files')}
+                    className={`flex items-center justify-center gap-1 rounded-md py-1 transition-all cursor-pointer ${
+                      leftSidebarTab === 'files'
+                        ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
+                        : 'text-[#808A9E] hover:text-[#D8E0F0]'
+                    }`}
+                  >
+                    <span>Files</span>
+                    {modifiedPaths.length > 0 && (
+                      <span className="font-mono text-[10px] tabular-nums text-[#FBBF24]">
+                        {modifiedPaths.length}
+                      </span>
+                    )}
+                  </button>
+                </div>
+                {showMobileRail && (
+                  <button
+                    type="button"
+                    onClick={() => setShowMobileRail(false)}
+                    aria-label="Close sidebar"
+                    className="rounded-lg p-1 text-[#7D879B] hover:bg-white/[0.07] hover:text-white lg:hidden"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {leftSidebarTab === 'chats' ? (
                 <AntigravityRail
+                  embedded
                   sessions={sessionSummaries}
                   activeSessionId={activeSessionId}
-                  onSelectSession={handleSelectSession}
-                  onCreateSession={handleNewSession}
+                  onSelectSession={(id) => {
+                    handleSelectSession(id);
+                    setShowMobileRail(false);
+                  }}
+                  onCreateSession={() => {
+                    handleNewSession();
+                    setShowMobileRail(false);
+                  }}
                   onDeleteSession={handleDeleteSession}
+                  onRenameSession={handleRenameSession}
+                  onTogglePinSession={handleTogglePinSession}
                   artifacts={artifacts}
                   activeArtifactId={activeArtifactId}
                   onOpenArtifact={(art) => openArtifactInInspector(art.id)}
@@ -7208,66 +7273,59 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       handleSelectFileAtLine(modifiedPaths[0], undefined, true);
                     }
                   }}
-                  widthPx={showMobileRail ? 272 : paneWidths.leftRail}
                 />
-              </div>
-              {showAgentRail && (
-                <PaneResizeHandle
-                  ariaLabel="Resize workspace rail"
-                  onMouseDown={startPaneResize('leftRail', 1, 180, 340)}
-                  onDoubleClick={() => resetPaneWidth('leftRail')}
-                  className="hidden xl:block"
-                />
+              ) : (
+                <StudioErrorBoundary paneName="File Explorer" compact>
+                  <Suspense fallback={<GlassPaneLoader label="Loading explorer…" />}>
+                    <CursorExplorer
+                      embedded
+                      files={files}
+                      activeFilePath={activeFilePath}
+                      attachedPaths={attachedPaths}
+                      cliffordFacts={cliffordFacts}
+                      onSelectFile={(p) => {
+                        handleSelectFile(p);
+                        setShowMobileRail(false);
+                      }}
+                      onSelectFileAtLine={(p, ln, openDiff) => {
+                        handleSelectFileAtLine(p, ln, openDiff);
+                        setShowMobileRail(false);
+                      }}
+                      onToggleAttachFile={handleToggleAttachFile}
+                      onCreateFile={handleCreateFile}
+                      onDeleteFile={handleDeleteWorkspaceFile}
+                      onRenameFile={handleRenameWorkspaceFile}
+                      explorerTab={explorerTab}
+                      onChangeExplorerTab={setExplorerTab}
+                      modifiedPaths={modifiedPaths}
+                      onRevertFile={handleUndoFileEdit}
+                      onReplaceAcrossFiles={handleReplaceAcrossFiles}
+                      localFolderName={localFolderName}
+                      localFolderMode={localFolderMode}
+                      localImportNotice={localImportNotice}
+                      onClearLocalImportNotice={() => setLocalImportNotice(null)}
+                      onOpenLocalFolder={handleOpenLocalFolder}
+                      onUploadLocalFiles={() => handleTriggerUploadFiles(false)}
+                      onDownloadActiveFile={handleDownloadActiveFile}
+                      onRefreshLocalFolder={() => void handleRefreshLocalFolder()}
+                      onDetachLocalFolder={handleDetachLocalFolder}
+                      githubRepoLabel={githubConnection.activeRepo?.repo ?? null}
+                      githubBranch={githubConnection.activeRepo?.branch ?? null}
+                      githubConnected={githubConnection.connected}
+                      onOpenGitHubSettings={() => openSettings('github')}
+                    />
+                  </Suspense>
+                </StudioErrorBoundary>
               )}
-            </>
-          )}
-
-        {/* Left File Explorer (in Files view OR Dual-Pane Split) */}
-        {(centerView === 'files' || (splitWorkspace && centerView === 'agent')) && showExplorer && (
-          <>
-            <div className="hidden lg:flex">
-              <StudioErrorBoundary paneName="File Explorer" compact>
-                <Suspense fallback={<GlassPaneLoader label="Loading explorer…" />}>
-                  <CursorExplorer
-                    files={files}
-                    activeFilePath={activeFilePath}
-                    attachedPaths={attachedPaths}
-                    cliffordFacts={cliffordFacts}
-                    onSelectFile={handleSelectFile}
-                    onSelectFileAtLine={handleSelectFileAtLine}
-                    onToggleAttachFile={handleToggleAttachFile}
-                    onCreateFile={handleCreateFile}
-                    onDeleteFile={handleDeleteWorkspaceFile}
-                    onRenameFile={handleRenameWorkspaceFile}
-                    explorerTab={explorerTab}
-                    onChangeExplorerTab={setExplorerTab}
-                    modifiedPaths={modifiedPaths}
-                    onRevertFile={handleUndoFileEdit}
-                    onReplaceAcrossFiles={handleReplaceAcrossFiles}
-                    localFolderName={localFolderName}
-                    localFolderMode={localFolderMode}
-                    localImportNotice={localImportNotice}
-                    onClearLocalImportNotice={() => setLocalImportNotice(null)}
-                    onOpenLocalFolder={handleOpenLocalFolder}
-                    onUploadLocalFiles={() => handleTriggerUploadFiles(false)}
-                    onDownloadActiveFile={handleDownloadActiveFile}
-                    onRefreshLocalFolder={() => void handleRefreshLocalFolder()}
-                    onDetachLocalFolder={handleDetachLocalFolder}
-                    githubRepoLabel={githubConnection.activeRepo?.repo ?? null}
-                    githubBranch={githubConnection.activeRepo?.branch ?? null}
-                    githubConnected={githubConnection.connected}
-                    onOpenGitHubSettings={() => openSettings('github')}
-                    widthPx={paneWidths.explorer}
-                  />
-                </Suspense>
-              </StudioErrorBoundary>
             </div>
-            <PaneResizeHandle
-              ariaLabel="Resize file explorer"
-              onMouseDown={startPaneResize('explorer', 1, 190, 400)}
-              onDoubleClick={() => resetPaneWidth('explorer')}
-              className="hidden lg:block"
-            />
+            {showAgentRail && (
+              <PaneResizeHandle
+                ariaLabel="Resize workspace sidebar"
+                onMouseDown={startPaneResize('leftRail', 1, 200, 380)}
+                onDoubleClick={() => resetPaneWidth('leftRail')}
+                className="hidden lg:block"
+              />
+            )}
           </>
         )}
 
@@ -7282,7 +7340,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               {/* Left Split Pane: Live Agent Conversation over subtle 4D Hopf Backdrop */}
               <div
                 style={{ width: `min(${paneWidths.splitChat}px, 46%)` }}
-                className="relative flex min-h-0 min-w-[280px] shrink-0 flex-col overflow-hidden bg-[#090B0F]"
+                className="relative flex min-h-0 min-w-[280px] shrink-0 flex-col overflow-hidden bg-[var(--studio-bg-stage)]"
               >
                 <div className="pointer-events-none absolute inset-0 z-0 opacity-65">
                   <StudioErrorBoundary paneName="4D Hopf Canvas" compact>
@@ -7316,24 +7374,23 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       type="button"
                       data-testid="split-toggle-explorer-btn"
                       onClick={() => {
-                        setShowExplorer((v) => {
-                          const next = !v;
-                          if (next && typeof window !== 'undefined' && window.innerWidth < 1560) {
-                            setShowRightPanel(false);
-                          }
-                          return next;
-                        });
+                        if (showAgentRail && leftSidebarTab === 'files') {
+                          setShowAgentRail(false);
+                        } else {
+                          setShowAgentRail(true);
+                          setLeftSidebarTab('files');
+                        }
                       }}
-                      aria-pressed={showExplorer}
+                      aria-pressed={showAgentRail && leftSidebarTab === 'files'}
                       aria-label="Toggle workspace explorer"
-                      className={`flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs transition-colors ${
-                        showExplorer
+                      className={`flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs transition-colors cursor-pointer ${
+                        showAgentRail && leftSidebarTab === 'files'
                           ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
                           : 'text-[#848B9B] hover:text-white'
                       }`}
                     >
                       <PanelLeft className="h-3.5 w-3.5" />
-                      <span>Explorer</span>
+                      <span>Files</span>
                     </button>
                     <span className="text-white/15">/</span>
                     <span className="truncate font-mono text-[11px] text-[#98A4BC]">
@@ -7730,6 +7787,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         activeTab={settingsTab}
         onChangeTab={setSettingsTab}
         onClose={() => setSettingsOpen(false)}
+        studioTheme={studioTheme}
+        onChangeStudioTheme={setStudioTheme}
+        onToggleFocusMode={() => toggleFocusMode()}
+        onOpenShortcuts={() => setShowShortcutsModal(true)}
         toolPolicy={toolPolicy}
         onChangeToolPolicy={setToolPolicy}
         allowOnlineTools={allowOnlineTools}
@@ -7924,6 +7985,30 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               label: 'Manage Local & Native Models',
               detail: 'Load .uor-lut checkpoints, Qwen2.5, or SmolLM2-135M',
               run: () => openSettings('models'),
+            },
+            {
+              id: 'theme-obsidian',
+              label: 'Theme: Obsidian Glass',
+              detail: 'Switch appearance to deep Obsidian dark glass',
+              run: () => setStudioTheme('obsidian'),
+            },
+            {
+              id: 'theme-midnight',
+              label: 'Theme: Midnight Slate',
+              detail: 'Switch appearance to cool Midnight blue-slate glass',
+              run: () => setStudioTheme('midnight'),
+            },
+            {
+              id: 'theme-daylight',
+              label: 'Theme: Daylight Glass',
+              detail: 'Switch appearance to crisp light glass mode',
+              run: () => setStudioTheme('daylight'),
+            },
+            {
+              id: 'shortcuts-modal',
+              label: 'Show Keyboard Shortcuts (⌘/)',
+              detail: 'View all Studio navigation, composer, and code editor shortcuts',
+              run: () => setShowShortcutsModal(true),
             }
           );
           return actions;

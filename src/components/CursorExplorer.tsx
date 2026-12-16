@@ -69,6 +69,7 @@ interface CursorExplorerProps {
     summary: string
   ) => void;
   widthPx?: number;
+  embedded?: boolean;
 }
 
 export function CursorExplorer({
@@ -101,6 +102,7 @@ export function CursorExplorer({
   onOpenGitHubSettings,
   onReplaceAcrossFiles,
   widthPx,
+  embedded = false,
 }: CursorExplorerProps) {
   const [internalTab, setInternalTab] = useState<ExplorerTab>('files');
   const activeTab = explorerTab ?? internalTab;
@@ -368,10 +370,14 @@ export function CursorExplorer({
   return (
     <aside
       aria-label="Workspace Explorer"
-      style={widthPx ? { width: `${widthPx}px` } : undefined}
-      className={`flex h-full shrink-0 flex-col border-r border-white/[0.06] bg-[#090B0F]/82 backdrop-blur-2xl ${
-        widthPx ? '' : 'w-[256px]'
-      }`}
+      style={!embedded && widthPx ? { width: `${widthPx}px` } : undefined}
+      className={
+        embedded
+          ? 'flex min-h-0 flex-1 flex-col bg-transparent'
+          : `flex h-full shrink-0 flex-col border-r border-white/[0.06] bg-[#07090D]/88 backdrop-blur-2xl ${
+              widthPx ? '' : 'w-[256px]'
+            }`
+      }
     >
       {/* Explorer Header */}
       <div className="flex h-10 items-center justify-between border-b border-white/[0.06] px-3">
