@@ -19,7 +19,7 @@
 //! 1/sqrt(d_head) factor in every arm, so their expected slope is 1/sqrt(d_head), not 1.
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUmodule, CudaDriver, DeviceBuf};
-use crate::gate1::GATE1_PTX;
+use crate::gate1::{qkn_launch_dims, GATE1_PTX};
 use std::ffi::c_void;
 use uor_r4_core::TierConfig;
 
@@ -210,7 +210,8 @@ impl<'a> Harness<'a> {
                     let mut pq: Vec<*mut c_void> = p.to_vec();
                     pq.push(s.kq_r.as_param());
                     pq.push(arg(&mut mm));
-                    self.drv.launch(match mm { 9 => self.k.qkn_gate_l3_fwd, 8 => self.k.qkn_gate_q10_fwd, 7 => self.k.qkn_gate_fwd, _ => self.k.qkn_fwd }, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut pq)?;
+                    let (grid, block) = qkn_launch_dims(self.b, self.d, self.nh);
+                    self.drv.launch(match mm { 9 => self.k.qkn_gate_l3_fwd, 8 => self.k.qkn_gate_q10_fwd, 7 => self.k.qkn_gate_fwd, _ => self.k.qkn_fwd }, grid, block, 0, &mut pq)?;
                 }
                 if with_stats {
                     let mut slot = bi as i32;
@@ -309,7 +310,8 @@ impl<'a> Harness<'a> {
                         let mut pq: Vec<*mut c_void> = p.to_vec();
                         pq.push(s.kq_r.as_param());
                         pq.push(arg(&mut mm));
-                        drv.launch(match mm { 9 => self.k.qkn_gate_l3_bwd, 8 => self.k.qkn_gate_q10_bwd, 7 => self.k.qkn_gate_bwd, _ => self.k.qkn_bwd }, (self.b as u32, 1, 1), (d as u32, 1, 1), 0, &mut pq)?;
+                        let (grid, block) = qkn_launch_dims(self.b, self.d, self.nh);
+                        drv.launch(match mm { 9 => self.k.qkn_gate_l3_bwd, 8 => self.k.qkn_gate_q10_bwd, 7 => self.k.qkn_gate_bwd, _ => self.k.qkn_bwd }, grid, block, 0, &mut pq)?;
                     }
                 } else {
                     let mut p = [

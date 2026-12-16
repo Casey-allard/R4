@@ -11,7 +11,7 @@
 //! check (the GPU == CPU parity smoke covers that).
 
 use crate::cuda_driver::{CUdeviceptr, CudaDriver};
-use crate::gate1::GATE1_PTX;
+use crate::gate1::{qkn_launch_dims, GATE1_PTX};
 use std::ffi::c_void;
 use uor_r4_core::TierConfig;
 
@@ -119,7 +119,8 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
                     w_conv.as_param(), np, np, np, w_out.as_param(), kq_sh.as_param(), np, hmem.as_param(),
                     arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i), kq_r.as_param(), arg(&mut mm),
                 ];
-                unsafe { drv.launch(func, (b as u32, 1, 1), (d as u32, 1, 1), 0, &mut p)? };
+                let (grid, block) = qkn_launch_dims(b, d, nh);
+                unsafe { drv.launch(func, grid, block, 0, &mut p)? };
                 drv.synchronize()?;
                 let out = (drv.dtoh_copy(&carriers)?, drv.dtoh_copy(&hmem)?, drv.dtoh_copy(&kq_sh)?);
                 match &reference {
@@ -151,5 +152,102 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
     if failed > 0 {
         return Err("forward pass is not deterministic".into());
     }
+    Ok(())
+}
+
+/// FNV-1a over the raw bytes of a host buffer.
+fn fnv<T: Copy>(v: &[T]) -> u64 {
+    let bytes = unsafe { std::slice::from_raw_parts(v.as_ptr() as *const u8, std::mem::size_of_val(v)) };
+    bytes.iter().fold(0xCBF2_9CE4_8422_2325u64, |h, &x| (h ^ x as u64).wrapping_mul(0x0000_0100_0000_01B3))
+}
+
+fn l2(v: &[f32]) -> f64 {
+    v.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt()
+}
+
+/// `--mem-equiv`: hashes of every output of the QKN memory kernels, forward and backward, for modes 1..=9 on fixed
+/// inputs. Two builds whose kernels do the same arithmetic print the same `[EQUIV]` lines, so a diff of the two logs
+/// is a bit-for-bit comparison at the training shapes (the parity smoke is 1 x 32 only). grad_w_conv and grad_w_sh_out
+/// are float atomicAdd sums over the batch, so their last bits depend on block order: they are hashed at B = 1 and
+/// given as norms (`~`, compare with a tolerance) at B > 1. The large d_carrier scale makes the +-4 fuses fire.
+pub fn run_mem_equiv(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    let (d, nh) = (cfg.d_model, cfg.num_heads);
+    if d > 512 || d % nh != 0 || nh * 16 > d {
+        return Err(format!("mem equiv needs d_model <= 512 and num_heads * 16 <= d_model (got d={d}, heads={nh})").into());
+    }
+    let drv = CudaDriver::new(0)?;
+    let module = drv.load_ptx(GATE1_PTX)?;
+    for (b, t) in [(1usize, 2048usize), (24, 512), (12, 1024), (6, 2048)] {
+        let n_tok = b * t;
+        let mut rng = Rng(0xE9_01 ^ ((b as u64) << 32) ^ t as u64);
+        let mut normed = drv.htod_copy(&rng.normals_i32(n_tok * d, 256.0))?;
+        let mut v_in = drv.htod_copy(&rng.normals_i32(n_tok * d, 900.0))?;
+        let w_conv_h: Vec<i16> = rng.normals(4 * d, 250.0).into_iter().map(|x| x as i16).collect();
+        let w_out_h: Vec<i16> = rng.normals(d, 2048.0).into_iter().map(|x| x.clamp(-16384.0, 16384.0) as i16).collect();
+        let mut w_conv = drv.htod_copy(&w_conv_h)?;
+        let mut w_out = drv.htod_copy(&w_out_h)?;
+        let dcar_unit: Vec<f64> = rng.normals(n_tok * d, 1.0);
+        for mode in 1i32..=9 {
+            let dk = if mode >= 6 { 16usize } else { 8 };
+            let qk = nh * dk;
+            let sfx = match mode { 1..=5 => "", 6 => "_dk16", 7 => "_dk16_gate", 8 => "_dk16_gate_q10", _ => "_dk16_gate_q10_l3" };
+            let fwd = drv.get_function(module, &format!("hopf_qkn_seq_fwd{sfx}_kernel"))?;
+            let bwd = drv.get_function(module, &format!("hopf_qkn_seq_bwd{sfx}_kernel"))?;
+            let mut k_in = drv.htod_copy(&rng.normals_i32(n_tok * qk, 60.0))?;
+            let mut q_in = drv.htod_copy(&rng.normals_i32(n_tok * qk, 120.0))?;
+            let mut carriers = drv.alloc_zeros::<i32>(n_tok * d)?;
+            let mut kq_sh = drv.alloc_zeros::<i16>(n_tok * nh * 2 * dk)?;
+            let mut kq_r = drv.alloc_zeros::<f32>(n_tok * nh * 2)?;
+            let mut hmem = drv.alloc_zeros::<i32>(if mode >= 5 { n_tok * d * dk } else { n_tok * d * dk / 2 })?;
+            let mut null: CUdeviceptr = 0;
+            let (mut b_i, mut t_i, mut d_i, mut nh_i, mut mm, mut slot) = (b as i32, t as i32, d as i32, nh as i32, mode, 0i32);
+            let np = arg(&mut null);
+            let (grid, block) = qkn_launch_dims(b, d, nh);
+            let mut p = [
+                normed.as_param(), carriers.as_param(), q_in.as_param(), k_in.as_param(), v_in.as_param(),
+                w_conv.as_param(), np, np, np, w_out.as_param(), kq_sh.as_param(), np, hmem.as_param(),
+                arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i), kq_r.as_param(), arg(&mut mm),
+            ];
+            unsafe { drv.launch(fwd, grid, block, 0, &mut p)? };
+            drv.synchronize()?;
+            println!(
+                "[EQUIV] fwd mode {mode} B={b} T={t}: carrier {:016x} hmem {:016x} keys {:016x} r/z {:016x}",
+                fnv(&drv.dtoh_copy(&carriers)?), fnv(&drv.dtoh_copy(&hmem)?), fnv(&drv.dtoh_copy(&kq_sh)?), fnv(&drv.dtoh_copy(&kq_r)?)
+            );
+            for scale in [0.02f64, 1.0] {
+                let dcar_h: Vec<f32> = dcar_unit.iter().map(|&x| (x * scale) as f32).collect();
+                let mut dcar = drv.htod_copy(&dcar_h)?;
+                let mut dq = drv.alloc_zeros::<f32>(n_tok * qk)?;
+                let mut dkk = drv.alloc_zeros::<f32>(n_tok * qk)?;
+                let mut dv = drv.alloc_zeros::<f32>(n_tok * d)?;
+                let mut gwc = drv.alloc_zeros::<f32>(4 * d)?;
+                let mut gwo = drv.alloc_zeros::<f32>(d)?;
+                let mut fuse = drv.alloc_zeros::<u32>(4)?;
+                let mut p = [
+                    normed.as_param(), v_in.as_param(), kq_sh.as_param(), np, hmem.as_param(), w_conv.as_param(),
+                    w_out.as_param(), dcar.as_param(), dq.as_param(), dkk.as_param(), dv.as_param(), gwc.as_param(),
+                    gwo.as_param(), np, np, fuse.as_param(), arg(&mut slot), arg(&mut b_i), arg(&mut t_i),
+                    arg(&mut d_i), arg(&mut nh_i), kq_r.as_param(), arg(&mut mm),
+                ];
+                unsafe { drv.launch(bwd, grid, block, 0, &mut p)? };
+                drv.synchronize()?;
+                let (q, k, v) = (drv.dtoh_copy(&dq)?, drv.dtoh_copy(&dkk)?, drv.dtoh_copy(&dv)?);
+                if [&q, &k, &v].iter().any(|x| x.iter().any(|y| !y.is_finite())) || l2(&k) == 0.0 || l2(&v) == 0.0 {
+                    return Err(format!("mode {mode} B={b} T={t}: zero or non-finite backward output").into());
+                }
+                let (c, o) = (drv.dtoh_copy(&gwc)?, drv.dtoh_copy(&gwo)?);
+                let g = if b == 1 {
+                    format!("w_conv {:016x} w_out {:016x}", fnv(&c), fnv(&o))
+                } else {
+                    format!("w_conv ~{:.6e} w_out ~{:.6e}", l2(&c), l2(&o))
+                };
+                println!(
+                    "[EQUIV] bwd mode {mode} B={b} T={t} scale {scale}: d_carrier {:016x} d_q {:016x} d_k {:016x} d_v {:016x} fuses {:?} {g}",
+                    fnv(&drv.dtoh_copy(&dcar)?), fnv(&q), fnv(&k), fnv(&v), drv.dtoh_copy(&fuse)?
+                );
+            }
+        }
+    }
+    println!("[EQUIV] DONE");
     Ok(())
 }

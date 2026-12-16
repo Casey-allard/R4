@@ -95,6 +95,11 @@ fn arg_ptr<T>(v: &mut T) -> *mut c_void {
     (v as *mut T) as *mut c_void
 }
 
+/// Launch shape (grid, block) of every QKN memory kernel (hopf_qkn_seq_fwd/bwd*), for the trainer and both checks.
+pub fn qkn_launch_dims(batch: usize, d_model: usize, _num_heads: usize) -> ((u32, u32, u32), (u32, u32, u32)) {
+    ((batch as u32, 1, 1), (d_model as u32, 1, 1))
+}
+
 /// Temporal mixer forward: hopf_sh_seq_fwd_kernel at mem_mode 0 (the v10 path, unchanged), else
 /// hopf_qkn_seq_fwd_kernel with the same leading parameters plus `kq_r` (nullable) and the mode.
 unsafe fn launch_mixer_fwd(
@@ -102,17 +107,19 @@ unsafe fn launch_mixer_fwd(
     k: &Gate1Kernels,
     params: &mut [*mut c_void],
     kq_r: *mut c_void,
-    grid: u32,
-    block: u32,
+    batch: usize,
+    d_model: usize,
+    num_heads: usize,
 ) -> Result<(), String> {
     if k.mem_mode == 0 {
-        drv.launch(k.hopf_sh_fwd, (grid, 1, 1), (block, 1, 1), 0, params)
+        drv.launch(k.hopf_sh_fwd, (batch as u32, 1, 1), (d_model as u32, 1, 1), 0, params)
     } else {
         let mut mm = k.mem_mode;
         let mut p: Vec<*mut c_void> = params.to_vec();
         p.push(kq_r);
         p.push(arg_ptr(&mut mm));
-        drv.launch(k.hopf_qkn_fwd, (grid, 1, 1), (block, 1, 1), 0, &mut p)
+        let (grid, block) = qkn_launch_dims(batch, d_model, num_heads);
+        drv.launch(k.hopf_qkn_fwd, grid, block, 0, &mut p)
     }
 }
 
@@ -939,7 +946,7 @@ fn run_eval_pass(
                 arg_ptr(&mut nh_i32),
             ];
             unsafe {
-                launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), b_size as u32, cfg.d_model as u32)?;
+                launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), b_size, cfg.d_model, cfg.num_heads)?;
             }
 
             let mut pack_params = [
@@ -1239,7 +1246,7 @@ fn verify_full_model_gpu_cpu_parity(
             arg_ptr(&mut nh_i32),
         ];
         unsafe {
-            launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), 1, d as u32)?;
+            launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), 1, d, cfg.num_heads)?;
         }
 
         let mut pack_params = [
@@ -2228,7 +2235,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut nh_i32),
             ];
             unsafe {
-                launch_mixer_fwd(&drv, &kernels, &mut hopf_params, gb.saved_kq_r.as_param(), gcfg.batch as u32, d as u32)?;
+                launch_mixer_fwd(&drv, &kernels, &mut hopf_params, gb.saved_kq_r.as_param(), gcfg.batch, d, nh)?;
             }
             if diag_now {
                 // P1 diag (read-only): forward clamp saturation of this block's temporal mixer.
@@ -2751,8 +2758,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let mut qkn_params: Vec<*mut c_void> = exact_params.to_vec();
                     qkn_params.push(gb.saved_kq_r.as_param());
                     qkn_params.push(arg_ptr(&mut mm));
+                    let (grid, block) = qkn_launch_dims(gcfg.batch, d, nh);
                     unsafe {
-                        drv.launch(kernels.hopf_qkn_bwd, (gcfg.batch as u32, 1, 1), (d as u32, 1, 1), 0, &mut qkn_params)?;
+                        drv.launch(kernels.hopf_qkn_bwd, grid, block, 0, &mut qkn_params)?;
                     }
                 } else {
                     unsafe {
