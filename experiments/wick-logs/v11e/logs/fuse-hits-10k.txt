@@ -1,0 +1,68 @@
+# e-recall10k: exact mixer backward +-4 fuse hits, logged steps only (every 100); steps with none are omitted
+step 5200 dhmem 1 | b2=1
+step 5700 dhmem 1 | b4=1
+step 5900 dhmem 4 | b4=1 b3=3
+step 6000 dhmem 10 | b5=2 b4=6 b3=2
+step 6100 dhmem 2 | b3=2
+step 6200 dhmem 7 | b4=4 b3=1 b2=2
+step 6300 dhmem 5 | b3=5
+step 6400 dhmem 56 | b5=2 b4=7 b3=15 b2=29 b1=3
+step 6500 dhmem 10 | b4=6 b3=1 b2=3
+step 6600 dhmem 11 | b4=9 b3=2
+step 6700 dhmem 4 | b3=4
+step 6800 dhmem 3 | b5=2 b3=1
+step 6900 dhmem 13 | b4=6 b3=4 b2=3
+step 7000 dhmem 2 | b4=1 b3=1
+step 7100 dhmem 20 | b4=3 b3=15 b2=2
+step 7200 dhmem 23 | b5=4 b4=12 b3=4 b2=3
+step 7300 dhmem 16 | b5=1 b4=6 b3=3 b2=6
+step 7400 dhmem 48 | b6=1 b5=8 b4=11 b3=15 b2=13
+step 7500 dhmem 73 | b6=4 b5=12 b4=19 b3=26 b2=12
+step 7600 dhmem 62 | b5=7 b4=20 b3=30 b2=5
+step 7700 dhmem 71 | b7=1 b5=11 b4=15 b3=29 b2=11 b1=4
+step 7800 dhmem 100 | b7=2 b6=4 b5=27 b4=39 b3=25 b2=3
+step 7900 dhmem 106 | b6=10 b5=7 b4=20 b3=41 b2=24 b1=4
+step 8000 dhmem 111 | b6=7 b5=9 b4=35 b3=31 b2=29
+step 8100 dhmem 73 | b5=12 b4=26 b3=20 b2=12 b1=3
+step 8200 dhmem 94 | b6=9 b5=14 b4=29 b3=32 b2=10
+step 8300 dhmem 61 | b7=2 b6=2 b5=17 b4=25 b3=9 b2=5 b1=1
+step 8400 dhmem 117 | b6=4 b5=5 b4=35 b3=43 b2=30
+step 8500 dhmem 104 | b7=1 b6=6 b5=11 b4=46 b3=20 b2=20
+step 8600 dhmem 75 | b7=2 b6=4 b5=21 b4=24 b3=17 b2=7
+step 8700 dhmem 218 | b7=2 b6=10 b5=20 b4=94 b3=85 b2=5 b1=2
+step 8800 dhmem 108 | b6=3 b5=30 b4=38 b3=30 b2=7
+step 8900 dhmem 101 | b7=5 b6=1 b5=25 b4=36 b3=22 b2=12
+step 9000 dhmem 87 | b7=4 b6=4 b5=19 b4=28 b3=28 b2=4
+step 9100 dhmem 180 | b7=5 b6=19 b5=32 b4=83 b3=39 b2=2
+step 9200 dhmem 83 | b6=5 b5=17 b4=41 b3=15 b2=5
+step 9300 dhmem 297 | b9=1 b7=4 b6=17 b5=58 b4=97 b3=88 b2=30 b1=2
+step 9400 dhmem 332 | b8=7 b7=3 b6=25 b5=85 b4=105 b3=82 b2=25
+step 9500 dhmem 138 | b7=1 b6=2 b5=36 b4=49 b3=47 b2=3
+step 9600 dhmem 276 | b6=22 b5=52 b4=109 b3=63 b2=30
+step 9700 dhmem 120 | b8=2 b7=4 b6=7 b5=18 b4=34 b3=50 b2=5
+step 9800 dhmem 157 | b7=4 b6=6 b5=33 b4=50 b3=42 b2=20 b1=2
+step 9900 dhmem 213 | b7=2 b6=10 b5=40 b4=99 b3=40 b2=21 b1=1
+step 10000 dhmem 390 | b7=8 b6=48 b5=77 b4=126 b3=94 b2=37
+total dhmem 3983 d_qk 0
+steps 1-1000 dhmem 0
+steps 1001-2000 dhmem 0
+steps 2001-3000 dhmem 0
+steps 3001-4000 dhmem 0
+steps 4001-5000 dhmem 0
+steps 5001-6000 dhmem 16
+steps 6001-7000 dhmem 113
+steps 7001-8000 dhmem 630
+steps 8001-9000 dhmem 1038
+steps 9001-10000 dhmem 2186
+block b0 dhmem 0
+block b1 dhmem 22
+block b2 dhmem 436
+block b3 dhmem 1126
+block b4 dhmem 1395
+block b5 dhmem 714
+block b6 dhmem 230
+block b7 dhmem 50
+block b8 dhmem 9
+block b9 dhmem 1
+block b10 dhmem 0
+block b11 dhmem 0
