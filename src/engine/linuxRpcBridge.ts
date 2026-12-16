@@ -3,7 +3,14 @@
 // get ONE single Linux terminal with full interactive TTY + real CPython 3.12 / pip (Pyodide WASM)
 // + C99 cc/gcc, make, git, jq, curl (RV64IMAC MVM WASM) — 100% client-side, zero GCP backend.
 
-import { parsePythonCommand, type ParsedPythonCommand } from './unifiedShellRouting';
+import {
+  normalizeDebianPythonPkg,
+  parsePythonCommand,
+  PREINSTALLED_SYSTEM_PKGS,
+  sanitizeLinuxCommand,
+  type ParsedPythonCommand,
+} from './unifiedShellRouting.ts';
+export { sanitizeLinuxCommand };
 
 const dec = new TextDecoder();
 
@@ -37,6 +44,8 @@ export const MVM_BRIDGED_TOOLS = [
   'stitch-status',
   'stitch-fetch',
 ] as const;
+
+export const NODE_BRIDGED_TOOLS = ['node', 'js', 'qjs'] as const;
 
 export const PYTHON_BRIDGED_TOOLS = [
   'python3',
@@ -95,6 +104,32 @@ export function buildShellCommandFromArgv(tool: string, args: readonly string[])
   return `${normalizedTool} ${args.map(shellQuoteArg).join(' ')}`;
 }
 
+export function resolveAptNoopMessage(tool: string, args: readonly string[]): string | null {
+  const lowerTool = tool.toLowerCase();
+  if (lowerTool !== 'apt' && lowerTool !== 'apt-get' && lowerTool !== 'apk' && lowerTool !== 'pkg') {
+    return null;
+  }
+  const sub = (args[0] || '').toLowerCase();
+  if (
+    sub === 'update' ||
+    sub === 'upgrade' ||
+    sub === 'dist-upgrade' ||
+    sub === 'full-upgrade' ||
+    sub === 'autoremove' ||
+    sub === 'clean' ||
+    sub === 'autoclean'
+  ) {
+    return 'Package index up to date (Pyodide micropip + preinstalled C99/git/curl/jq/node toolchain).\n';
+  }
+  if (sub === 'install' || sub === 'add') {
+    const pkgs = args.slice(1).filter((t) => !t.startsWith('-'));
+    if (pkgs.length > 0 && pkgs.every((p) => PREINSTALLED_SYSTEM_PKGS.has(p.toLowerCase()))) {
+      return `Already preinstalled in client-side Linux toolchain: ${pkgs.join(', ')}\n`;
+    }
+  }
+  return null;
+}
+
 /**
  * Resolves a bridged Python/pip/apt RPC invocation into a structured `ParsedPythonCommand`,
  * handling `-` piped stdin (`echo "print(1)" | python3 -`) and `apt install <pkg>`.
@@ -121,7 +156,11 @@ export function resolvePythonRpcSpec(
     if (sub === 'install' || sub === 'add') {
       const rest = args.slice(1).filter((t) => !t.startsWith('-'));
       const asksPython = rest.some((t) => /^(?:python3?|python3-pip|pip3?)$/i.test(t));
-      const extraPkgs = rest.filter((t) => !/^(?:python3?|python3-pip|pip3?)$/i.test(t));
+      const extraPkgs = rest
+        .filter((t) => !/^(?:python3?|python3-pip|pip3?)$/i.test(t))
+        .filter((t) => !PREINSTALLED_SYSTEM_PKGS.has(t.toLowerCase()))
+        .map(normalizeDebianPythonPkg)
+        .filter((t) => t.length > 0 && !PREINSTALLED_SYSTEM_PKGS.has(t.toLowerCase()));
       if (asksPython) {
         return { kind: 'install-python', args: args.slice(1), packages: extraPkgs };
       }
@@ -209,6 +248,23 @@ printf '  \\033[38;5;141mDev & Net Tooling\\033[0m    cc / gcc (C99), make, git,
 printf '  \\033[38;5;244mZero Google Cloud backend — 100%% client-side in your browser.\\033[0m\\n'
 `;
 
+  const sudoWrapper = `#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --) shift; break ;;
+    -u|-g|-C|-p|-h|-R|-T) shift 2 2>/dev/null || shift ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+[ "$#" -eq 0 ] && exit 0
+exec "$@"
+`;
+
+  const rgWrapper = `#!/bin/sh
+exec grep -rn "$@"
+`;
+
   const simpleTools = [
     'pip',
     'pip3',
@@ -218,11 +274,12 @@ printf '  \\033[38;5;244mZero Google Cloud backend — 100%% client-side in your
     'apt-get',
     'apk',
     'pkg',
+    ...NODE_BRIDGED_TOOLS,
     ...MVM_BRIDGED_TOOLS,
   ];
 
   const lines: string[] = [
-    'mkdir -p /mnt /usr/bin',
+    'mkdir -p /mnt /usr/bin /bin',
     "cat <<'__UOR_RPC_EOF__' > /usr/bin/_uor_rpc",
     rpcRunner.trimEnd(),
     '__UOR_RPC_EOF__',
@@ -233,6 +290,15 @@ printf '  \\033[38;5;244mZero Google Cloud backend — 100%% client-side in your
     'chmod +x /usr/bin/python3',
     'ln -sf /usr/bin/python3 /usr/bin/python',
     'ln -sf /usr/bin/python3 /usr/bin/py',
+    "cat <<'__UOR_SUDO_EOF__' > /usr/bin/sudo",
+    sudoWrapper.trimEnd(),
+    '__UOR_SUDO_EOF__',
+    'chmod +x /usr/bin/sudo',
+    '[ -x /bin/bash ] || ln -sf /bin/sh /bin/bash',
+    '[ -x /usr/bin/bash ] || ln -sf /bin/sh /usr/bin/bash',
+    '[ -x /usr/bin/rg ] || { cat <<\'__UOR_RG_EOF__\' > /usr/bin/rg\n' +
+      rgWrapper.trimEnd() +
+      '\n__UOR_RG_EOF__\nchmod +x /usr/bin/rg; }',
     "cat <<'__UOR_HELP_EOF__' > /usr/bin/help",
     helpWrapper.trimEnd(),
     '__UOR_HELP_EOF__',
@@ -244,6 +310,8 @@ printf '  \\033[38;5;244mZero Google Cloud backend — 100%% client-side in your
       `printf '#!/bin/sh\\nexec /usr/bin/_uor_rpc ${t} "$@"\\n' > /usr/bin/${t} && chmod +x /usr/bin/${t}`
     );
   }
+
+  lines.push('touch /usr/bin/.uor_rpc_v2');
 
   return `${lines.join('\n')}\n`;
 }

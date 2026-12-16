@@ -12,6 +12,7 @@ import {
   runQuickJsWasm,
   runWasiBinary,
 } from './wasmQuickJsRuntime';
+import { sanitizeLinuxCommand } from './unifiedShellRouting.ts';
 
 export interface WasmShellSession {
   id: string;
@@ -656,7 +657,7 @@ export class WasmBrowserShell {
       }
     }
 
-    const trimmed = rawCommand.trim();
+    const trimmed = sanitizeLinuxCommand(rawCommand).trim();
     if (!trimmed) {
       return {
         ok: true,

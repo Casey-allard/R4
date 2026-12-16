@@ -4,9 +4,10 @@ import {
   tokenizeShellArgs,
   splitShellSegments,
   parsePythonCommand,
+  sanitizeLinuxCommand,
   classifyUnifiedSegment,
   planUnifiedCommand,
-} from './unifiedShellRouting';
+} from './unifiedShellRouting.ts';
 
 describe('unifiedShellRouting', () => {
   describe('tokenizeShellArgs', () => {
@@ -100,6 +101,16 @@ describe('unifiedShellRouting', () => {
       const p3 = parsePythonCommand('install python');
       assert.ok(p3);
       assert.equal(p3.kind, 'install-python');
+
+      const p4 = parsePythonCommand('sudo -E apt-get install -y python3 python3-numpy build-essential');
+      assert.ok(p4);
+      assert.equal(p4.kind, 'install-python');
+      assert.deepEqual(p4.packages, ['numpy']);
+
+      const p5 = parsePythonCommand('pip install --upgrade pip setuptools wheel');
+      assert.ok(p5);
+      assert.equal(p5.kind, 'pip-list');
+      assert.equal(sanitizeLinuxCommand('sudo python3 -V'), 'python3 -V');
     });
 
     it('returns null for non-Python commands', () => {

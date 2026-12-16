@@ -6,8 +6,10 @@ import {
   decodeNullSeparatedArgs,
   buildShellCommandFromArgv,
   resolvePythonRpcSpec,
+  resolveAptNoopMessage,
+  sanitizeLinuxCommand,
   buildGuestRpcBootstrapScript,
-} from './linuxRpcBridge';
+} from './linuxRpcBridge.ts';
 
 const enc = new TextEncoder();
 
@@ -68,10 +70,17 @@ describe('linuxRpcBridge', () => {
     assert.deepEqual(aptPkg.packages, ['six']);
   });
 
-  it('generates a complete guest shim bootstrap script for python3, pip, git, jq, cc, curl, and help', () => {
+  it('generates a complete guest shim bootstrap script for sudo, bash, node, rg, python3, pip, git, jq, cc, curl, and help', () => {
     const script = buildGuestRpcBootstrapScript();
     for (const expected of [
       '/usr/bin/_uor_rpc',
+      '/usr/bin/sudo',
+      '/bin/bash',
+      '/usr/bin/bash',
+      '/usr/bin/node',
+      '/usr/bin/js',
+      '/usr/bin/qjs',
+      '/usr/bin/rg',
       '/usr/bin/python3',
       '/usr/bin/python',
       '/usr/bin/pip',
@@ -83,8 +92,26 @@ describe('linuxRpcBridge', () => {
       '/usr/bin/make',
       '/usr/bin/apt',
       '/usr/bin/help',
+      '/usr/bin/.uor_rpc_v2',
     ]) {
       assert.ok(script.includes(expected), `Missing ${expected} in bootstrap script`);
     }
+  });
+
+  it('sanitizes unquoted sudo and flags while preserving quoted strings', () => {
+    assert.equal(sanitizeLinuxCommand('sudo apt-get update && sudo -E python3 app.py'), 'apt-get update && python3 app.py');
+    assert.equal(sanitizeLinuxCommand('sudo -u root -H ls -la | sudo tee log.txt'), 'ls -la | tee log.txt');
+    assert.equal(sanitizeLinuxCommand('echo "sudo is harmless" && sudo pwd'), 'echo "sudo is harmless" && pwd');
+  });
+
+  it('handles apt-get update / preinstalled system packages and strips python3- prefix', () => {
+    assert.ok(resolveAptNoopMessage('apt-get', ['update'])?.includes('up to date'));
+    assert.ok(resolveAptNoopMessage('apt', ['install', '-y', 'build-essential', 'git'])?.includes('preinstalled'));
+    assert.equal(resolveAptNoopMessage('apt', ['install', '-y', 'python3-numpy']), null);
+
+    const numpySpec = resolvePythonRpcSpec('apt-get', ['install', '-y', 'python3-numpy', 'build-essential'], '');
+    assert.ok(numpySpec);
+    assert.equal(numpySpec.kind, 'pip-install');
+    assert.deepEqual(numpySpec.packages, ['numpy']);
   });
 });

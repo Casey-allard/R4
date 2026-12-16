@@ -79,6 +79,165 @@ const MVM_SPECIALTY_CMDS = new Set([
   'stitch-fetch',
 ]);
 
+export const PREINSTALLED_SYSTEM_PKGS = new Set([
+  'build-essential',
+  'gcc',
+  'g++',
+  'clang',
+  'make',
+  'cmake',
+  'git',
+  'curl',
+  'wget',
+  'jq',
+  'bash',
+  'sh',
+  'sudo',
+  'ca-certificates',
+  'vim',
+  'vi',
+  'nano',
+  'coreutils',
+  'findutils',
+  'grep',
+  'sed',
+  'gawk',
+  'tar',
+  'gzip',
+  'unzip',
+  'nodejs',
+  'npm',
+  'python3-dev',
+  'python3-venv',
+  'python3-setuptools',
+  'python3-wheel',
+  'python3-pip',
+  'pip',
+  'pip3',
+]);
+
+export function normalizeDebianPythonPkg(pkg: string): string {
+  const clean = pkg.trim();
+  const lower = clean.toLowerCase();
+  if (lower.startsWith('python3-') && !PREINSTALLED_SYSTEM_PKGS.has(lower)) {
+    return clean.slice('python3-'.length);
+  }
+  if (lower.startsWith('python-') && !PREINSTALLED_SYSTEM_PKGS.has(lower)) {
+    return clean.slice('python-'.length);
+  }
+  return clean;
+}
+
+/**
+ * Strips leading `sudo` (and flags like `-E`, `-H`, `-n`, `-u <user>`) from the start of
+ * a shell command and after unquoted shell operators (`&&`, `||`, `;`, `|`, `&`, newlines),
+ * while preserving quoted text verbatim.
+ */
+export function sanitizeLinuxCommand(raw: string): string {
+  const src = String(raw || '');
+  let out = '';
+  let i = 0;
+  let quote: '"' | "'" | null = null;
+  let atCmdStart = true;
+
+  const consumeSudoAtCursor = (): boolean => {
+    let j = i;
+    while (j < src.length && (src[j] === ' ' || src[j] === '\t')) j += 1;
+    const slice = src.slice(j);
+    const m = /^(?:\/usr\/bin\/|\/bin\/)?sudo(?=$|[\s;|&])/i.exec(slice);
+    if (!m) return false;
+    j += m[0].length;
+    while (j < src.length) {
+      while (j < src.length && (src[j] === ' ' || src[j] === '\t')) j += 1;
+      const rest = src.slice(j);
+      if (rest.startsWith('--') && (rest.length === 2 || /[\s;|&]/.test(rest[2]))) {
+        j += 2;
+        break;
+      }
+      const argOpt = /^-(?:u|g|C|p|h|R|T)\s+\S+/.exec(rest);
+      if (argOpt) {
+        j += argOpt[0].length;
+        continue;
+      }
+      const boolOpt = /^-[A-Za-z]+(?=$|[\s;|&])/.exec(rest);
+      if (boolOpt) {
+        j += boolOpt[0].length;
+        continue;
+      }
+      break;
+    }
+    while (j < src.length && (src[j] === ' ' || src[j] === '\t')) j += 1;
+    i = j;
+    return true;
+  };
+
+  while (i < src.length) {
+    if (quote === null && atCmdStart) {
+      // Preserve leading spaces before the first real command, only trim sudo prefix
+      let spacesEnd = i;
+      while (spacesEnd < src.length && (src[spacesEnd] === ' ' || src[spacesEnd] === '\t')) {
+        spacesEnd += 1;
+      }
+      if (spacesEnd > i) {
+        out += src.slice(i, spacesEnd);
+        i = spacesEnd;
+      }
+      while (consumeSudoAtCursor()) {
+        // strip repeated sudo prefixes if any
+      }
+      atCmdStart = false;
+      if (i >= src.length) break;
+    }
+
+    const ch = src[i];
+    if (quote) {
+      out += ch;
+      if (ch === '\\' && quote === '"' && i + 1 < src.length) {
+        out += src[i + 1];
+        i += 2;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+
+    if (ch === '\\' && i + 1 < src.length) {
+      out += ch + src[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '&' && src[i + 1] === '&') {
+      out += '&&';
+      i += 2;
+      atCmdStart = true;
+      continue;
+    }
+    if (ch === '|' && src[i + 1] === '|') {
+      out += '||';
+      i += 2;
+      atCmdStart = true;
+      continue;
+    }
+    if (ch === ';' || ch === '|' || ch === '\n') {
+      out += ch;
+      i += 1;
+      atCmdStart = true;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+
+  return out.trim();
+}
+
 /**
  * Splits a shell command line into tokens respecting single/double quotes and backslash escapes.
  */
@@ -182,22 +341,26 @@ export function splitShellSegments(
  * Returns null if the command is not a Python/pip command.
  */
 export function parsePythonCommand(raw: string): ParsedPythonCommand | null {
-  const trimmed = raw.trim();
+  const trimmed = sanitizeLinuxCommand(raw).trim();
   if (!trimmed) return null;
 
   // Handle explicit package-manager requests to install Python (e.g. `apt install python3`, `apk add python3`, `install python`)
   if (
-    /^(?:(?:sudo\s+)?(?:apt(?:-get)?|apk|yum|dnf|brew|pkg)\s+(?:install|add)\s+(?:-[a-zA-Z]+\s+)*(?:python3?|python3-pip|pip3?)|install[-\s]+python3?)(?:\s|$)/i.test(
+    /^(?:(?:apt(?:-get)?|apk|yum|dnf|brew|pkg)\s+(?:install|add)\s+(?:-[a-zA-Z]+\s+)*(?:python3?(?:-[a-z0-9._-]+)?|python3-pip|pip3?)|install[-\s]+python3?)(?:\s|$)/i.test(
       trimmed
     )
   ) {
     const tokens = tokenizeShellArgs(trimmed);
-    const extraPkgs = tokens.filter(
-      (t) =>
-        !/^(sudo|apt|apt-get|apk|yum|dnf|brew|pkg|install|add|install-python3?|python3?|python3-pip|pip3?|-y|--yes|-q|--quiet)$/i.test(
-          t
-        ) && !t.startsWith('-')
-    );
+    const extraPkgs = tokens
+      .filter(
+        (t) =>
+          !/^(apt|apt-get|apk|yum|dnf|brew|pkg|install|add|install-python3?|python3?|python3-pip|pip3?|-y|--yes|-q|--quiet)$/i.test(
+            t
+          ) && !t.startsWith('-')
+      )
+      .filter((t) => !PREINSTALLED_SYSTEM_PKGS.has(t.toLowerCase()))
+      .map(normalizeDebianPythonPkg)
+      .filter((t) => t.length > 0 && !PREINSTALLED_SYSTEM_PKGS.has(t.toLowerCase()));
     return {
       kind: 'install-python',
       args: [],
@@ -306,6 +469,7 @@ function parsePipSubcommand(args: string[]): ParsedPythonCommand {
   const sub = (args[0] || '').toLowerCase();
   const rest = args.slice(1);
   if (sub === 'install' || sub === 'add') {
+    const hasUpgrade = rest.some((t) => t === '-U' || t === '--upgrade');
     const pkgs: string[] = [];
     for (let i = 0; i < rest.length; i += 1) {
       const tok = rest[i];
@@ -318,7 +482,13 @@ function parsePipSubcommand(args: string[]): ParsedPythonCommand {
       if (tok.startsWith('-')) continue;
       pkgs.push(tok);
     }
-    return { kind: 'pip-install', args: rest, packages: pkgs };
+    const filtered = pkgs.filter(
+      (p) => !/^(pip|pip3|setuptools|wheel)$/i.test(p.split(/[=<>!~]/)[0]),
+    );
+    if ((hasUpgrade || pkgs.length > 0) && filtered.length === 0) {
+      return { kind: 'pip-list', args: rest };
+    }
+    return { kind: 'pip-install', args: rest, packages: filtered };
   }
   if (sub === 'uninstall' || sub === 'remove') {
     const pkgs = rest.filter((t) => !t.startsWith('-'));

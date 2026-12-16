@@ -251,3 +251,42 @@ test('extractImplicitShellToolCalls translates CLI-style workspace_grep, workspa
   assert.equal(wsList[0].arguments.prefix, 'src/');
 });
 
+test('linux_exec strips sudo and python_exec / github_create_pr aliases normalize cleanly', () => {
+  const sudoCall = parseAgentToolCalls(
+    `<tool_call>{"name":"linux_exec","arguments":{"command":"sudo -E apt-get update && sudo python3 -V"}}</tool_call>`
+  );
+  assert.equal(sudoCall.calls.length, 1);
+  assert.equal(sudoCall.calls[0].name, 'linux_exec');
+  assert.equal(sudoCall.calls[0].arguments.command, 'apt-get update && python3 -V');
+
+  const pyAlias = parseAgentToolCalls(
+    `<tool_call>{"name":"run_python","arguments":{"script":"\`\`\`python\\nprint(2 + 2)\\n\`\`\`"}}</tool_call>`
+  );
+  assert.equal(pyAlias.calls.length, 1);
+  assert.equal(pyAlias.calls[0].name, 'python_exec');
+  assert.equal(pyAlias.calls[0].arguments.code, 'print(2 + 2)');
+
+  const prAlias = parseAgentToolCalls(
+    `<tool_call>{"name":"create_pr","arguments":{"title":"Fix bug","branch":"feat/fix","base_branch":"main","description":"Done"}}</tool_call>`
+  );
+  assert.equal(prAlias.calls.length, 1);
+  assert.equal(prAlias.calls[0].name, 'github_create_pr');
+  assert.equal(prAlias.calls[0].arguments.head, 'feat/fix');
+  assert.equal(prAlias.calls[0].arguments.base, 'main');
+  assert.equal(prAlias.calls[0].arguments.body, 'Done');
+});
+
+test('buildConvertedAgentSystemPrompt includes python_exec, github_create_pr, and root no-sudo guidance', () => {
+  const sys = buildConvertedAgentSystemPrompt({
+    modelId: 'Qwen/Qwen2.5-1.5B-Instruct',
+    backend: 'webgpu',
+    mode: 'agent',
+    allowOnlineTools: true,
+    activeGithubRepo: 'Casey-allard/R4',
+    filePaths: ['src/App.tsx'],
+  });
+  assert.ok(sys.includes('python_exec: code'));
+  assert.ok(sys.includes('github_create_pr: title, head, base, body'));
+  assert.ok(sys.includes('never use sudo'));
+});
+

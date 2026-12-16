@@ -9,6 +9,7 @@
  */
 
 import type { McpToolDefinition } from './pluginMarketplace';
+import { sanitizeLinuxCommand } from './linuxRpcBridge.ts';
 
 export type AgentToolName =
   | 'workspace_list'
@@ -864,6 +865,17 @@ const TOOL_NAME_ALIASES: Record<string, AgentToolName> = {
   execute_js: 'linux_exec',
   eval_js: 'linux_exec',
   run_javascript: 'linux_exec',
+  python: 'python_exec',
+  python3: 'python_exec',
+  run_python: 'python_exec',
+  execute_python: 'python_exec',
+  eval_python: 'python_exec',
+  py_exec: 'python_exec',
+  code_interpreter: 'python_exec',
+  create_pr: 'github_create_pr',
+  open_pr: 'github_create_pr',
+  github_pr: 'github_create_pr',
+  create_pull_request: 'github_create_pr',
   clone_repo: 'github_clone',
   git_clone: 'github_clone',
   write_artifact: 'artifact_write',
@@ -873,6 +885,12 @@ const TOOL_NAME_ALIASES: Record<string, AgentToolName> = {
 
 function singleQuoteShellArg(value: string): string {
   return `'${value.replace(/'/g, "'\\''")}'`;
+}
+
+function stripCodeFence(val: string): string {
+  const trimmed = val.trim();
+  const match = /^```(?:[a-zA-Z0-9_-]+)?\s*\n([\s\S]*?)```$/.exec(trimmed);
+  return match ? match[1].trim() : trimmed;
 }
 
 function buildNodeSandboxCommand(code: string): string {
@@ -935,6 +953,33 @@ function normalizeResolvedToolCall(
       } else if (typeof args.code === 'string' && args.code.trim()) {
         args.command = buildNodeSandboxCommand(args.code);
       }
+    }
+    if (typeof args.command === 'string') {
+      args.command = sanitizeLinuxCommand(stripCodeFence(args.command));
+    }
+  } else if (name === 'python_exec') {
+    if (typeof args.code !== 'string' || !args.code.trim()) {
+      const altCode =
+        args.script ?? args.python ?? args.command ?? args.cmd ?? args.source ?? args.content;
+      if (typeof altCode === 'string' && altCode.trim()) {
+        args.code = altCode.trim();
+      }
+    }
+    if (typeof args.code === 'string') {
+      args.code = stripCodeFence(args.code);
+    }
+  } else if (name === 'github_create_pr') {
+    if (typeof args.head !== 'string' || !args.head.trim()) {
+      const altHead = args.branch ?? args.head_branch ?? args.source;
+      if (typeof altHead === 'string' && altHead.trim()) args.head = altHead.trim();
+    }
+    if (typeof args.base !== 'string' || !args.base.trim()) {
+      const altBase = args.base_branch ?? args.target;
+      if (typeof altBase === 'string' && altBase.trim()) args.base = altBase.trim();
+    }
+    if (typeof args.body !== 'string') {
+      const altBody = args.description ?? args.summary;
+      if (typeof altBody === 'string') args.body = altBody;
     }
   } else if (name === 'github_clone' || name === 'github_fetch') {
     if (typeof args.repo !== 'string' || !args.repo.trim()) {
@@ -1173,6 +1218,7 @@ function extractToolCallFallback(
     workspace_read: 'path',
     workspace_delete: 'path',
     linux_exec: 'command',
+    python_exec: 'code',
     github_fetch: 'repo',
     github_clone: 'repo',
     studio_view: 'view',
@@ -1284,6 +1330,7 @@ const POSITIONAL_ARG_KEY: Partial<Record<AgentToolName, string>> = {
   workspace_delete: 'path',
   workspace_grep: 'query',
   linux_exec: 'command',
+  python_exec: 'code',
   web_search: 'query',
   github_fetch: 'repo',
   github_clone: 'repo',
@@ -1727,6 +1774,17 @@ const SAFE_LINUX_BINARIES = new Set([
   'node',
   'python',
   'python3',
+  'pip',
+  'pip3',
+  'pytest',
+  'sudo',
+  'apt',
+  'apt-get',
+  'make',
+  'cc',
+  'gcc',
+  'bash',
+  'sh',
   'npm',
   'npx',
   'cargo',
@@ -1837,10 +1895,11 @@ export function extractImplicitShellToolCalls(
       if (/^workspace_grep\b/i.test(line)) {
         if (hasShellPipeline || /\s-[a-zA-Z]*[lcv]/.test(line)) {
           // Run piped or flag-heavy workspace_grep commands directly via real mini-Linux (.linux/bin/workspace_grep)
-          const key = `linux_exec:${line}`;
+          const cleanLine = sanitizeLinuxCommand(line) || line;
+          const key = `linux_exec:${cleanLine}`;
           if (!seen.has(key)) {
             seen.add(key);
-            calls.push({ name: 'linux_exec', arguments: { command: line } });
+            calls.push({ name: 'linux_exec', arguments: { command: cleanLine } });
           }
           continue;
         }
@@ -1890,12 +1949,15 @@ export function extractImplicitShellToolCalls(
       }
 
       if (wantsAction) {
-        const firstWord = line.split(/\s+/)[0]?.toLowerCase() ?? '';
-        if (SAFE_LINUX_BINARIES.has(firstWord)) {
-          const key = `linux_exec:${line}`;
+        const sanitized = sanitizeLinuxCommand(line);
+        const firstWord = (sanitized || line).split(/\s+/)[0]?.toLowerCase() ?? '';
+        const origFirstWord = line.split(/\s+/)[0]?.toLowerCase() ?? '';
+        if (SAFE_LINUX_BINARIES.has(origFirstWord) || SAFE_LINUX_BINARIES.has(firstWord)) {
+          const finalCmd = sanitized || line;
+          const key = `linux_exec:${finalCmd}`;
           if (!seen.has(key)) {
             seen.add(key);
-            calls.push({ name: 'linux_exec', arguments: { command: line } });
+            calls.push({ name: 'linux_exec', arguments: { command: finalCmd } });
           }
         }
       }
@@ -1964,12 +2026,14 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
   if (enabled.workspace_write) toolSpecs.push('workspace_write: path, content');
   if (enabled.workspace_delete) toolSpecs.push('workspace_delete: path');
   if (enabled.linux_exec) toolSpecs.push('linux_exec: command');
+  if (enabled.python_exec) toolSpecs.push('python_exec: code');
   if (enabled.task_plan) toolSpecs.push('task_plan: steps');
   if (enabled.artifact_write) toolSpecs.push('artifact_write: name, title, content');
   if (hasGithubContext) {
     if (enabled.github_pull) toolSpecs.push('github_pull: repo, branch');
     if (enabled.github_status) toolSpecs.push('github_status');
     if (enabled.github_push) toolSpecs.push('github_push: message');
+    if (enabled.github_create_pr) toolSpecs.push('github_create_pr: title, head, base, body');
   }
   if (opts.allowOnlineTools) {
     if (enabled.web_search) toolSpecs.push('web_search: query');
@@ -1993,7 +2057,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     activeFileNote,
     toolSpecs.length > 0 ? `Tools: ${toolSpecs.join(' | ')}.` : '',
     toolSpecs.length > 0
-      ? `You have live tool access—never say you lack tools. Use linux_exec for real client-side shell commands: Python 3.12 & pip (python3, pip install <pkg>, pytest), C99 compiler & dev tools (cc, make, git, jq, curl, grep, find, ls, cat), and real Linux 6.18.7 kernel (linux <cmd>) all synced on /workspace. Use workspace_list for file lists, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
+      ? `You have live tool access—never say you lack tools. Use linux_exec for shell commands and python_exec for multiline Python 3.12 code in /workspace. You are already root in Linux (never use sudo); python3, pip, pytest, git, jq, curl, cc, make, node are preinstalled. Use workspace_list for file lists, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
       : '',
   ]
     .filter((line) => line.length > 0)

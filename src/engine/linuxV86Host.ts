@@ -6,6 +6,7 @@
 import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './browserIndexedDbFs';
 import {
   MVM_BRIDGED_TOOLS,
+  NODE_BRIDGED_TOOLS,
   PYTHON_BRIDGED_TOOLS,
   RPC_DONE_PREFIX,
   RPC_ERR_PREFIX,
@@ -20,11 +21,14 @@ import {
   buildShellCommandFromArgv,
   decodeNullSeparatedArgs,
   extractRpcGoId,
+  resolveAptNoopMessage,
   resolvePythonRpcSpec,
+  sanitizeLinuxCommand,
   shellQuoteArg,
 } from './linuxRpcBridge';
 import { GLOBAL_MVM_HOST } from './mvmHost';
 import { GLOBAL_PYODIDE_HOST } from './pyodideHost';
+import { GLOBAL_WASM_SHELL } from './wasmBrowserShell';
 import { withBase } from './runtimeEnv';
 import {
   GLOBAL_STITCH_BRIDGE,
@@ -95,6 +99,7 @@ const MAX_SYNC_FILES = 256;
 
 const PYTHON_TOOL_SET = new Set<string>(PYTHON_BRIDGED_TOOLS);
 const MVM_TOOL_SET = new Set<string>(MVM_BRIDGED_TOOLS);
+const NODE_TOOL_SET = new Set<string>(NODE_BRIDGED_TOOLS);
 
 export function normalize9pRelPath(raw: string): string {
   return String(raw || '')
@@ -661,37 +666,52 @@ export class LinuxV86Host {
         await GLOBAL_PYODIDE_HOST.resetRepl();
         exitCode = 0;
       } else if (PYTHON_TOOL_SET.has(req.tool.toLowerCase())) {
-        await this.syncVmToWorkspace();
-        const spec = resolvePythonRpcSpec(req.tool, req.args, stdinText);
-        if (!spec) {
-          stderr = `${req.tool}: unsupported invocation. Try python3, pip install <pkg>, or apt install python3.\n`;
-          exitCode = 1;
-        } else if (spec.kind === 'python-repl') {
-          stderr =
-            'Interactive Python REPL requires an interactive TTY. Run bare `python3` in the terminal or pass `-c "..."` / a script path.\n';
-          exitCode = 1;
+        const aptNoop = resolveAptNoopMessage(req.tool, req.args);
+        if (aptNoop !== null) {
+          stdout = aptNoop;
+          exitCode = 0;
         } else {
-          const unsubProgress = GLOBAL_PYODIDE_HOST.subscribeProgress((msg) => {
-            if (GLOBAL_PYODIDE_HOST.getStatus().state === 'loading') {
-              this.emitChunk(`\x1b[38;5;244m[pyodide] ${msg}\x1b[0m\r\n`);
-            }
-          });
-          try {
-            const res = await GLOBAL_PYODIDE_HOST.execParsed(spec, {
-              cwd: req.cwd,
-              networkConfig: this.networkConfig,
+          await this.syncVmToWorkspace();
+          const spec = resolvePythonRpcSpec(req.tool, req.args, stdinText);
+          if (!spec) {
+            stderr = `${req.tool}: unsupported invocation. Try python3, pip install <pkg>, or apt install python3.\n`;
+            exitCode = 1;
+          } else if (spec.kind === 'python-repl') {
+            stderr =
+              'Interactive Python REPL requires an interactive TTY. Run bare `python3` in the terminal or pass `-c "..."` / a script path.\n';
+            exitCode = 1;
+          } else {
+            const unsubProgress = GLOBAL_PYODIDE_HOST.subscribeProgress((msg) => {
+              if (GLOBAL_PYODIDE_HOST.getStatus().state === 'loading') {
+                this.emitChunk(`\x1b[38;5;244m[pyodide] ${msg}\x1b[0m\r\n`);
+              }
             });
-            stdout = res.stdout;
-            stderr = res.stderr;
-            exitCode = res.exitCode;
-            if (res.updatedFiles) {
-              await this.syncWorkspaceToVm();
-              this.emitWorkspaceChanged();
+            try {
+              const res = await GLOBAL_PYODIDE_HOST.execParsed(spec, {
+                cwd: req.cwd,
+                networkConfig: this.networkConfig,
+              });
+              stdout = res.stdout;
+              stderr = res.stderr;
+              exitCode = res.exitCode;
+              if (res.updatedFiles) {
+                await this.syncWorkspaceToVm();
+                this.emitWorkspaceChanged();
+              }
+            } finally {
+              unsubProgress();
             }
-          } finally {
-            unsubProgress();
           }
         }
+      } else if (NODE_TOOL_SET.has(req.tool.toLowerCase())) {
+        await this.syncVmToWorkspace();
+        const nodeCmd = buildShellCommandFromArgv(req.tool.toLowerCase(), req.args);
+        const res = await GLOBAL_WASM_SHELL.exec(nodeCmd, { cwd: req.cwd });
+        stdout = res.stdout;
+        stderr = res.stderr;
+        exitCode = res.exitCode;
+        await this.syncWorkspaceToVm();
+        this.emitWorkspaceChanged();
       } else if (MVM_TOOL_SET.has(req.tool.toLowerCase())) {
         await this.syncVmToWorkspace();
         const lowerTool = req.tool.toLowerCase();
@@ -877,12 +897,10 @@ export class LinuxV86Host {
           `printf 'nameserver 192.168.86.1\\n' > /etc/resolv.conf 2>/dev/null || true; `
         : '';
 
-    const rpcInstallClause = canRestoreSnapshot
-      ? ''
-      : `{ [ -x /usr/bin/_uor_rpc ] || /bin/sh /mnt/${rpcInitName}; } && `;
+    const rpcInstallClause = `{ [ -f /usr/bin/.uor_rpc_v2 ] || /bin/sh /mnt/${rpcInitName}; } && `;
 
     const setupCmd = canRestoreSnapshot
-      ? `mount -t 9p -o trans=virtio host9p /mnt 2>/dev/null; ln -sfn /mnt /workspace && cd /workspace && cp /mnt/${inName} /mnt/${outName}\n`
+      ? `mount -t 9p -o trans=virtio host9p /mnt 2>/dev/null; ln -sfn /mnt /workspace && ${rpcInstallClause}cd /workspace && cp /mnt/${inName} /mnt/${outName}\n`
       : `mkdir -p /mnt; ` +
         `{ grep -q ' /mnt 9p ' /proc/mounts || mount -t 9p -o trans=virtio host9p /mnt; } && ` +
         `{ [ -L /workspace ] || grep -q ' /workspace ' /proc/mounts || { mkdir -p /workspace && mount --bind /mnt /workspace 2>/dev/null; } || { rmdir /workspace 2>/dev/null; ln -sfn /mnt /workspace; }; } && ` +
@@ -954,9 +972,7 @@ export class LinuxV86Host {
           try {
             if (!inFileWritten) {
               await write9pFile(instance.fs9p, inName, enc.encode(nonce));
-              if (!canRestoreSnapshot) {
-                await write9pFile(instance.fs9p, rpcInitName, enc.encode(buildGuestRpcBootstrapScript()));
-              }
+              await write9pFile(instance.fs9p, rpcInitName, enc.encode(buildGuestRpcBootstrapScript()));
               inFileWritten = true;
             }
             instance.run();
@@ -1177,7 +1193,7 @@ export class LinuxV86Host {
     command: string,
     options?: { cwd?: string; timeoutMs?: number; echoToTerminal?: boolean }
   ): Promise<LinuxVmExecResult> {
-    const cmd = String(command || '').trim();
+    const cmd = sanitizeLinuxCommand(String(command || '').trim());
     const timeoutMs = options?.timeoutMs ?? 60000;
     const echoToTerminal = options?.echoToTerminal ?? true;
     const rawCwd = options?.cwd?.trim() || '/workspace';
