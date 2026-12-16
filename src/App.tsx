@@ -74,6 +74,7 @@ import {
   type BrowserVmEngineId,
   type BrowserVmExecTarget,
 } from './engine/browserVmRouter';
+import { parsePythonCommand } from './engine/unifiedShellRouting';
 import { PREBUILT_UOR_R4_MODELS, validateUor4HeaderBytes } from './engine/uorBinaryExport';
 import {
   ConvertedModelStatus,
@@ -102,6 +103,7 @@ import {
   grepWorkspaceFiles,
   areTaskStepsPlaceholders,
   isPlaceholderTaskStepTitle,
+  normalizeAgentToolCall,
   normalizeTaskSteps,
   parseAgentToolCalls,
   parseOpenAiToolCalls,
@@ -2858,7 +2860,7 @@ export default function App() {
 
   const executeAgentTool = useCallback(
     async (
-      call: AgentToolCall,
+      rawCall: AgentToolCall,
       opts?: { currentFiles?: WorkspaceFile[]; skipApproval?: boolean; readOnlyPlanMode?: boolean }
     ): Promise<{
       log: StudioToolCallLog;
@@ -2868,6 +2870,9 @@ export default function App() {
       edit?: ProposedCodeEdit;
     }> => {
       const workingFiles = opts?.currentFiles ?? files;
+      const call = rawCall.name.startsWith('mcp__')
+        ? rawCall
+        : normalizeAgentToolCall(rawCall.name, rawCall.arguments ?? {});
       const argsObj: Record<string, unknown> = call.arguments ?? {};
       const isReadOnlyPlan = opts?.readOnlyPlanMode ?? chatModeRef.current === 'plan';
 
@@ -3112,7 +3117,7 @@ export default function App() {
               log: {
                 name: call.name,
                 args: argsObj,
-                output: applied.error,
+                output: `${applied.error} Call workspace_read on "${targetPath}" first to copy the exact lines.`,
                 ok: false,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
@@ -3270,13 +3275,44 @@ export default function App() {
               log: {
                 name: call.name,
                 args: argsObj,
-                output: 'Missing shell command.',
+                output:
+                  'Missing required "command" argument for linux_exec. Example: {"command": "ls -la /workspace/"}',
                 ok: false,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
             };
           }
           await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
+          if (
+            /^git\s+(?:status|diff|branch)\b/i.test(command) &&
+            !/[|;&<>]/.test(command) &&
+            !GLOBAL_BROWSER_FS.stat('/workspace/.git', '/')
+          ) {
+            const active = githubConnection.activeRepo;
+            const changes = await handleGetGitStatus();
+            const header = active
+              ? `${active.repo}@${active.branch} (${workingFiles.length} workspace files; .scratch/ excluded)`
+              : `No .git directory in /workspace (${workingFiles.length} workspace files). Use github_status/github_pull/github_push for GitHub sync.`;
+            const statusBody =
+              changes.length === 0
+                ? active
+                  ? 'Working tree clean.'
+                  : 'Connect or pull a repo via github_pull or Settings -> GitHub to track Git diffs.'
+                : `${changes.length} uncommitted change(s):\n` +
+                  changes
+                    .slice(0, 30)
+                    .map((c) => `  ${c.status} ${c.path}`)
+                    .join('\n');
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: `${header}\n${statusBody}`,
+                ok: true,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
           const vmRes = await GLOBAL_VM_ROUTER.exec(command, {
             cwd,
             engine: requestedEngine,
@@ -3316,13 +3352,47 @@ export default function App() {
               log: {
                 name: call.name,
                 args: argsObj,
-                output: 'Missing Python code.',
+                output:
+                  'Missing required "code" argument for python_exec. Example: {"code": "print(2 + 2)"}',
                 ok: false,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
             };
           }
           await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
+          const pyCmdSpec = !code.includes('\n') ? parsePythonCommand(code) : null;
+          if (
+            pyCmdSpec &&
+            pyCmdSpec.kind !== 'python-code' &&
+            pyCmdSpec.kind !== 'python-repl'
+          ) {
+            const cliRes = await GLOBAL_VM_ROUTER.exec(code, {
+              cwd,
+              engine: 'pyodide',
+              echoToTerminal: true,
+            });
+            const cliBody = [cliRes.stdout, cliRes.stderr].filter(Boolean).join('\n').trim();
+            const cliOut = `[${cliRes.runtimeLabel}] [cwd: ${cliRes.cwd || cwd}] [exit: ${cliRes.exitCode}]${cliBody ? `\n${cliBody}` : ''}`;
+            setAgentExecMirror({
+              id: Date.now(),
+              command: code,
+              cwd: cliRes.cwd || cwd,
+              output: cliBody,
+              exitCode: cliRes.exitCode,
+              engine: cliRes.engine,
+            });
+            const syncedCli = await refreshWorkspaceFiles();
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: cliOut.slice(0, 3200),
+                ok: cliRes.exitCode === 0,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+              nextFiles: syncedCli ?? undefined,
+            };
+          }
           try {
             GLOBAL_BROWSER_FS.mkdir('/workspace/.scratch', true, '/');
           } catch {
@@ -4361,9 +4431,12 @@ export default function App() {
             }
 
             if (xmlResponses.length > 0) {
+              const hasFailedXml = xmlResponses.some((r) => r.includes('ok="false"'));
               endpointMessages.push({
                 role: 'user',
-                content: `${xmlResponses.join('\n')}\nUse the tool results above to continue or provide a concise final answer.`,
+                content: hasFailedXml
+                  ? `${xmlResponses.join('\n')}\nOne or more tool calls returned ok="false". Inspect the error message, fix the tool name/arguments/syntax (remember: no sudo; no npm/cargo; use workspace_read before workspace_replace; use python_exec for Python and github_* for repo actions), and retry once or explain concisely.`
+                  : `${xmlResponses.join('\n')}\nUse the tool results above to continue or provide a concise final answer.`,
               });
             }
 
@@ -4534,10 +4607,11 @@ export default function App() {
                   mode: harnessMode,
                   allowOnlineTools,
                   enabledTools,
+                  mcpTools: activeMcpTools,
                   activeFile: null,
                   filePaths: undefined,
-                  activeGithubRepo: null,
-                  localFolderName: null,
+                  activeGithubRepo: githubConnection.activeRepo?.repo ?? null,
+                  localFolderName,
                 })) + customInstructionsBlock;
 
           const askModeRetrievedSnippet =

@@ -194,4 +194,19 @@ describe('unifiedShellRouting', () => {
       assert.equal(plan[3].op, null);
     });
   });
+
+  describe('sanitizeLinuxCommand BusyBox ash compatibility', () => {
+    it('strips sudo and normalizes pipefail and source while preserving quoted text', () => {
+      assert.equal(sanitizeLinuxCommand('set -euo pipefail && echo ok'), 'set -eu && echo ok');
+      assert.equal(sanitizeLinuxCommand('set -o pipefail && uname -s'), 'true && uname -s');
+      assert.equal(
+        sanitizeLinuxCommand('sudo source .env && python3 -V'),
+        '. .env && python3 -V'
+      );
+      assert.equal(
+        sanitizeLinuxCommand('echo "set -euo pipefail; source x" && set -eo pipefail && pwd'),
+        'echo "set -euo pipefail; source x" && set -e && pwd'
+      );
+    });
+  });
 });

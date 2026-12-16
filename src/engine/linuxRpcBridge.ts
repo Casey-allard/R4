@@ -36,6 +36,7 @@ export const MVM_BRIDGED_TOOLS = [
   'jq',
   'make',
   'curl',
+  'wget',
   'cc',
   'gcc',
   'clang',
@@ -58,6 +59,9 @@ export const PYTHON_BRIDGED_TOOLS = [
   'apt',
   'apt-get',
   'apk',
+  'yum',
+  'dnf',
+  'brew',
   'pkg',
 ] as const;
 
@@ -104,12 +108,26 @@ export function buildShellCommandFromArgv(tool: string, args: readonly string[])
   return `${normalizedTool} ${args.map(shellQuoteArg).join(' ')}`;
 }
 
+const PKG_MANAGERS = new Set(['apt', 'apt-get', 'apk', 'yum', 'dnf', 'brew', 'pkg']);
+
+function extractPkgSubcommand(args: readonly string[]): {
+  sub: string;
+  rest: readonly string[];
+} {
+  let idx = 0;
+  while (idx < args.length && args[idx].startsWith('-')) {
+    idx += 1;
+  }
+  const sub = (args[idx] || '').toLowerCase();
+  return { sub, rest: args.slice(idx + 1).filter((t) => !t.startsWith('-')) };
+}
+
 export function resolveAptNoopMessage(tool: string, args: readonly string[]): string | null {
   const lowerTool = tool.toLowerCase();
-  if (lowerTool !== 'apt' && lowerTool !== 'apt-get' && lowerTool !== 'apk' && lowerTool !== 'pkg') {
+  if (!PKG_MANAGERS.has(lowerTool)) {
     return null;
   }
-  const sub = (args[0] || '').toLowerCase();
+  const { sub, rest: pkgs } = extractPkgSubcommand(args);
   if (
     sub === 'update' ||
     sub === 'upgrade' ||
@@ -122,7 +140,6 @@ export function resolveAptNoopMessage(tool: string, args: readonly string[]): st
     return 'Package index up to date (Pyodide micropip + preinstalled C99/git/curl/jq/node toolchain).\n';
   }
   if (sub === 'install' || sub === 'add') {
-    const pkgs = args.slice(1).filter((t) => !t.startsWith('-'));
     if (pkgs.length > 0 && pkgs.every((p) => PREINSTALLED_SYSTEM_PKGS.has(p.toLowerCase()))) {
       return `Already preinstalled in client-side Linux toolchain: ${pkgs.join(', ')}\n`;
     }
@@ -150,11 +167,10 @@ export function resolvePythonRpcSpec(
     };
   }
 
-  // `apt install <pkgs>` / `apk add <pkgs>` / `pkg install <pkgs>`
-  if (lowerTool === 'apt' || lowerTool === 'apt-get' || lowerTool === 'apk' || lowerTool === 'pkg') {
-    const sub = (args[0] || '').toLowerCase();
+  // `apt install <pkgs>` / `apt-get -y install <pkgs>` / `apk add <pkgs>` / `brew install <pkgs>`
+  if (PKG_MANAGERS.has(lowerTool)) {
+    const { sub, rest } = extractPkgSubcommand(args);
     if (sub === 'install' || sub === 'add') {
-      const rest = args.slice(1).filter((t) => !t.startsWith('-'));
       const asksPython = rest.some((t) => /^(?:python3?|python3-pip|pip3?)$/i.test(t));
       const extraPkgs = rest
         .filter((t) => !/^(?:python3?|python3-pip|pip3?)$/i.test(t))
@@ -166,6 +182,9 @@ export function resolvePythonRpcSpec(
       }
       if (extraPkgs.length > 0) {
         return { kind: 'pip-install', args: args.slice(1), packages: extraPkgs };
+      }
+      if (rest.length === 0) {
+        return null;
       }
     }
     if (sub === 'list' || sub === 'search') {
@@ -262,7 +281,76 @@ exec "$@"
 `;
 
   const rgWrapper = `#!/bin/sh
-exec grep -rn "$@"
+files_only=0
+case_flag=""
+skip_next=0
+args=""
+set -- "$@"
+while [ "$#" -gt 0 ]; do
+  a="$1"
+  shift
+  if [ "$skip_next" -eq 1 ]; then
+    skip_next=0
+    continue
+  fi
+  case "$a" in
+    --files) files_only=1 ;;
+    -S|--smart-case) case_flag="-i" ;;
+    --no-heading|--with-filename|--line-number|-n|--hidden|--no-ignore|--vimgrep|--no-messages) ;;
+    --color|--color=*|--sort|--sort=*|--max-depth|--max-depth=*)
+      case "$a" in
+        *=*) ;;
+        *) skip_next=1 ;;
+      esac
+      ;;
+    -g|--glob|-t|--type|-T|--type-not|-A|-B|-C|-m|--max-count) skip_next=1 ;;
+    *)
+      esc=$(printf '%s' "$a" | sed "s/'/'\\\\''/g")
+      args="$args '$esc'"
+      ;;
+  esac
+done
+if [ "$files_only" -eq 1 ]; then
+  eval "set -- $args"
+  exec find "\${1:-.}" -type f
+fi
+eval "set -- $case_flag -rn $args"
+exec grep "$@"
+`;
+
+  const treeWrapper = `#!/bin/sh
+dir="."
+for a in "$@"; do
+  case "$a" in
+    -*) ;;
+    *) dir="$a"; break ;;
+  esac
+done
+find "$dir" -maxdepth 4 2>/dev/null | sed 's|^\\./||' | sort
+`;
+
+  const wsListWrapper = `#!/bin/sh
+exec find /workspace/\${1:-} -maxdepth 4 -type f 2>/dev/null | sed 's|^/workspace/||' | sort
+`;
+
+  const wsReadWrapper = `#!/bin/sh
+p="\${1#./}"
+p="\${p#/workspace/}"
+p="\${p#/}"
+[ -z "$p" ] && { echo "Usage: workspace_read <path>" >&2; exit 2; }
+exec cat "/workspace/$p"
+`;
+
+  const wsGrepWrapper = `#!/bin/sh
+q="$1"
+[ -z "$q" ] && { echo "Usage: workspace_grep <query> [path]" >&2; exit 2; }
+shift
+target="\${1:-/workspace}"
+case "$target" in
+  /*) ;;
+  *) target="/workspace/$target" ;;
+esac
+exec grep -rn -i "$q" "$target"
 `;
 
   const simpleTools = [
@@ -273,12 +361,27 @@ exec grep -rn "$@"
     'apt',
     'apt-get',
     'apk',
+    'yum',
+    'dnf',
+    'brew',
     'pkg',
     ...NODE_BRIDGED_TOOLS,
     ...MVM_BRIDGED_TOOLS,
   ];
 
   const bashWrapper = `#!/bin/sh
+filtered=""
+for a in "$@"; do
+  case "$a" in
+    --login|--noprofile|--norc|-l) ;;
+    -lc|-cl) filtered="$filtered '-c'" ;;
+    *)
+      esc=$(printf '%s' "$a" | sed "s/'/'\\\\''/g")
+      filtered="$filtered '$esc'"
+      ;;
+  esac
+done
+eval "set -- $filtered"
 exec /bin/sh "$@"
 `;
 
@@ -298,15 +401,25 @@ exec /bin/sh "$@"
     sudoWrapper.trimEnd(),
     '__UOR_SUDO_EOF__',
     'chmod +x /usr/bin/sudo',
-    "if [ -L /bin/bash ] || [ ! -x /bin/bash ]; then rm -f /bin/bash && cat <<'__UOR_BASH_EOF__' > /bin/bash\n" +
+    "rm -f /bin/bash && cat <<'__UOR_BASH_EOF__' > /bin/bash\n" +
       bashWrapper.trimEnd() +
-      '\n__UOR_BASH_EOF__\nchmod +x /bin/bash; fi',
-    "if [ -L /usr/bin/bash ] || [ ! -x /usr/bin/bash ]; then rm -f /usr/bin/bash && cat <<'__UOR_UBASH_EOF__' > /usr/bin/bash\n" +
+      '\n__UOR_BASH_EOF__\nchmod +x /bin/bash',
+    "rm -f /usr/bin/bash && cat <<'__UOR_UBASH_EOF__' > /usr/bin/bash\n" +
       bashWrapper.trimEnd() +
-      '\n__UOR_UBASH_EOF__\nchmod +x /usr/bin/bash; fi',
-    '[ -x /usr/bin/rg ] || { cat <<\'__UOR_RG_EOF__\' > /usr/bin/rg\n' +
-      rgWrapper.trimEnd() +
-      '\n__UOR_RG_EOF__\nchmod +x /usr/bin/rg; }',
+      '\n__UOR_UBASH_EOF__\nchmod +x /usr/bin/bash',
+    "cat <<'__UOR_RG_EOF__' > /usr/bin/rg\n" + rgWrapper.trimEnd() + '\n__UOR_RG_EOF__\nchmod +x /usr/bin/rg',
+    '[ -x /usr/bin/tree ] || { cat <<\'__UOR_TREE_EOF__\' > /usr/bin/tree\n' +
+      treeWrapper.trimEnd() +
+      '\n__UOR_TREE_EOF__\nchmod +x /usr/bin/tree; }',
+    "cat <<'__UOR_WSL_EOF__' > /usr/bin/workspace_list\n" +
+      wsListWrapper.trimEnd() +
+      '\n__UOR_WSL_EOF__\nchmod +x /usr/bin/workspace_list',
+    "cat <<'__UOR_WSR_EOF__' > /usr/bin/workspace_read\n" +
+      wsReadWrapper.trimEnd() +
+      '\n__UOR_WSR_EOF__\nchmod +x /usr/bin/workspace_read',
+    "cat <<'__UOR_WSG_EOF__' > /usr/bin/workspace_grep\n" +
+      wsGrepWrapper.trimEnd() +
+      '\n__UOR_WSG_EOF__\nchmod +x /usr/bin/workspace_grep',
     "cat <<'__UOR_HELP_EOF__' > /usr/bin/help",
     helpWrapper.trimEnd(),
     '__UOR_HELP_EOF__',
@@ -319,7 +432,7 @@ exec /bin/sh "$@"
     );
   }
 
-  lines.push('touch /usr/bin/.uor_rpc_v3');
+  lines.push('touch /usr/bin/.uor_rpc_v4');
 
   return `${lines.join('\n')}\n`;
 }

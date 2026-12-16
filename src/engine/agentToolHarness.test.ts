@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   AGENT_TOOL_REGISTRY,
+  TOOL_BY_NAME,
   applyWorkspaceReplace,
   buildConvertedAgentSystemPrompt,
   buildOpenAiToolSchemas,
   extractImplicitShellToolCalls,
   getDefaultEnabledTools,
   grepWorkspaceFiles,
+  normalizeAgentToolCall,
   normalizeTaskSteps,
   parseAgentToolCalls,
   parseOpenAiToolCalls,
@@ -285,8 +287,86 @@ test('buildConvertedAgentSystemPrompt includes python_exec, github_create_pr, an
     activeGithubRepo: 'Casey-allard/R4',
     filePaths: ['src/App.tsx'],
   });
-  assert.ok(sys.includes('python_exec: code'));
+  assert.ok(sys.includes('python_exec'));
   assert.ok(sys.includes('github_create_pr: title, head, base, body'));
   assert.ok(sys.includes('never use sudo'));
+  assert.ok(sys.includes('npm/npx/cargo/rustc are NOT installed'));
+});
+
+test('normalizeAgentToolCall normalizes commands/aliases, reroutes misrouted Python/shell/workspace calls, and updates sampleArgs', () => {
+  // workspace_replace sampleArgs points to CHARTER.md which always exists
+  assert.equal(TOOL_BY_NAME.workspace_replace.sampleArgs.path, 'CHARTER.md');
+
+  // linux_exec commands array joins with &&
+  const arrCmd = normalizeAgentToolCall('linux_exec', { commands: ['uname -s', 'pwd'] });
+  assert.equal(arrCmd.name, 'linux_exec');
+  assert.equal(arrCmd.arguments.command, 'uname -s && pwd');
+
+  // Python code passed to linux_exec reroutes to python_exec instead of node -e
+  const pyInLinux = normalizeAgentToolCall('linux_exec', {
+    code: 'import math\nprint(math.pi)',
+  });
+  assert.equal(pyInLinux.name, 'python_exec');
+  assert.equal(pyInLinux.arguments.code, 'import math\nprint(math.pi)');
+
+  // Bare workspace_* commands passed to linux_exec redirect to native workspace tools
+  const wsListInLinux = normalizeAgentToolCall('linux_exec', { command: 'workspace_list src/' });
+  assert.equal(wsListInLinux.name, 'workspace_list');
+  assert.equal(wsListInLinux.arguments.prefix, 'src/');
+
+  // python_exec with `python3 -c "..."` unwraps inline code; pure shell reroutes to linux_exec
+  const unwrappedPy = normalizeAgentToolCall('python_exec', { code: 'python3 -c "print(6 * 7)"' });
+  assert.equal(unwrappedPy.name, 'python_exec');
+  assert.equal(unwrappedPy.arguments.code, 'print(6 * 7)');
+
+  const shellInPy = normalizeAgentToolCall('python_exec', { code: 'sudo ls -la /workspace/' });
+  assert.equal(shellInPy.name, 'linux_exec');
+  assert.equal(shellInPy.arguments.command, 'ls -la /workspace/');
+
+  // Parameter aliases across workspace_list, workspace_read, workspace_grep, workspace_replace, studio_view
+  const listDir = normalizeAgentToolCall('workspace_list', { directory: '/workspace/src/' });
+  assert.equal(listDir.arguments.prefix, 'src/');
+  const listRoot = normalizeAgentToolCall('workspace_list', { path: '/workspace/' });
+  assert.equal(listRoot.arguments.prefix, undefined);
+
+  const readLines = normalizeAgentToolCall('workspace_read', {
+    file: 'CHARTER.md',
+    from_line: 1,
+    to_line: 5,
+  });
+  assert.equal(readLines.arguments.path, 'CHARTER.md');
+  assert.equal(readLines.arguments.startLine, 1);
+  assert.equal(readLines.arguments.endLine, 5);
+
+  const grepAliased = normalizeAgentToolCall('workspace_grep', {
+    pattern: 'Hopf',
+    folder: './src/engine/',
+    case_sensitive: true,
+  });
+  assert.equal(grepAliased.arguments.query, 'Hopf');
+  assert.equal(grepAliased.arguments.pathPrefix, 'src/engine/');
+  assert.equal(grepAliased.arguments.caseSensitive, true);
+
+  const repAliased = normalizeAgentToolCall('workspace_replace', {
+    file: 'CHARTER.md',
+    old_text: 'foo',
+    new_text: 'bar',
+    replace_all: true,
+  });
+  assert.equal(repAliased.arguments.path, 'CHARTER.md');
+  assert.equal(repAliased.arguments.target, 'foo');
+  assert.equal(repAliased.arguments.replacement, 'bar');
+  assert.equal(repAliased.arguments.replaceAll, true);
+
+  const viewAliased = normalizeAgentToolCall('studio_view', { tab: 'telemetry' });
+  assert.equal(viewAliased.arguments.view, 'traces');
+
+  // npm / cargo in fenced bash blocks are NOT auto-executed via extractImplicitShellToolCalls
+  const npmFence = extractImplicitShellToolCalls(
+    '```bash\nnpm test\n```',
+    'Run tests in workspace',
+    ['CHARTER.md']
+  );
+  assert.equal(npmFence.length, 0);
 });
 

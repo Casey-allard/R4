@@ -504,7 +504,7 @@ function hasWorkspaceListResult(logs: readonly ExecutedToolLogLike[]): boolean {
 }
 
 function hasLinuxExecResult(logs: readonly ExecutedToolLogLike[]): boolean {
-  return logs.some((l) => l.ok && l.name === 'linux_exec');
+  return logs.some((l) => l.ok && (l.name === 'linux_exec' || l.name === 'python_exec'));
 }
 
 function areAllRequestedMultiStepsComplete(params: {
@@ -606,11 +606,33 @@ export function buildPostToolFollowupPrompt(params: {
     CHECKLIST_REQUEST_RE.test(userPrompt) &&
     /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt)
   ) {
-    return `${toolResponsesText}\nDo not repeat the code. Call task_plan with 3 to 5 specific, actionable optimization steps referencing real functions, allocations, or operations in the file above (each item has "title" and "status": "pending"). Never use generic titles like "Step 1" or "Step 2".`;
+    return `${toolResponsesText}\nDo not repeat the code. Call task_plan using <tool_call> with 3 to 5 specific, actionable optimization steps referencing real functions, allocations, or operations in the file above (each item has "title" and "status": "pending"). Never use generic titles like "Step 1" or "Step 2".`;
   }
 
   if (!hasUsableToolResult && /\bfile not found\b/i.test(toolResponsesText)) {
     return `${toolResponsesText}\nThat file does not exist. Call workspace_list if you need exact paths, or reply concisely without guessing filenames.`;
+  }
+
+  if (!hasUsableToolResult && /\btarget substring was not found\b/i.test(toolResponsesText)) {
+    return `${toolResponsesText}\nYour workspace_replace target text did not match the file verbatim. Call workspace_read on that file first to inspect the exact lines, then retry workspace_replace.`;
+  }
+
+  if (
+    !hasUsableToolResult &&
+    /\b(?:missing required|missing shell command|missing python code)\b/i.test(toolResponsesText)
+  ) {
+    return `${toolResponsesText}\nYour last tool call omitted a required parameter. Re-emit the <tool_call> using the exact required JSON field shown in the error above.`;
+  }
+
+  if (!hasUsableToolResult && /\boffline mode is active\b/i.test(toolResponsesText)) {
+    return `${toolResponsesText}\nDo NOT retry online tools while Web mode is off. Briefly inform the user and suggest enabling Web in the composer or settings.`;
+  }
+
+  if (
+    !hasUsableToolResult &&
+    /<tool_response\s+name="(?:linux_exec|python_exec)"\s+ok="false">/i.test(toolResponsesText)
+  ) {
+    return `${toolResponsesText}\nThe command failed. Check the exit code and stderr above, fix the syntax or tool choice (you are already root without sudo; npm/cargo/rustc are not installed; use python_exec for Python code and github_status/github_pull for repo status when no .git exists), and retry once with a corrected command or explain the error concisely.`;
   }
 
   if (

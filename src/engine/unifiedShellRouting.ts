@@ -129,8 +129,9 @@ export function normalizeDebianPythonPkg(pkg: string): string {
 }
 
 /**
- * Strips leading `sudo` (and flags like `-E`, `-H`, `-n`, `-u <user>`) from the start of
- * a shell command and after unquoted shell operators (`&&`, `||`, `;`, `|`, `&`, newlines),
+ * Strips leading `sudo` (and flags like `-E`, `-H`, `-n`, `-u <user>`) and normalizes
+ * BusyBox `ash`-incompatible shell constructs (`set -euo pipefail`, `set -o pipefail`,
+ * `source <file>`) at unquoted command-start boundaries (`&&`, `||`, `;`, `|`, newlines),
  * while preserving quoted text verbatim.
  */
 export function sanitizeLinuxCommand(raw: string): string {
@@ -171,6 +172,38 @@ export function sanitizeLinuxCommand(raw: string): string {
     return true;
   };
 
+  const rewriteAshCompatAtCursor = (): boolean => {
+    const rest = src.slice(i);
+    // BusyBox ash does not support bash's `set -o pipefail` / `set -euo pipefail`
+    const setCombined = /^set\s+((?:-[A-Za-z]+\s+)*)-([A-Za-z]*)o([A-Za-z]*)\s+pipefail(?=$|[\s;|&])/.exec(
+      rest
+    );
+    if (setCombined) {
+      const priorFlags = setCombined[1].trim();
+      const mergedFlags = (setCombined[2] + setCombined[3]).trim();
+      const parts = ['set'];
+      if (priorFlags) parts.push(priorFlags);
+      if (mergedFlags) parts.push(`-${mergedFlags}`);
+      out += parts.length > 1 ? parts.join(' ') : 'true';
+      i += setCombined[0].length;
+      return true;
+    }
+    const setPlusO = /^set\s+\+o\s+pipefail(?=$|[\s;|&])/.exec(rest);
+    if (setPlusO) {
+      out += 'true';
+      i += setPlusO[0].length;
+      return true;
+    }
+    // BusyBox ash uses POSIX `. <file>` instead of `source <file>`
+    const sourceMatch = /^source(?=\s+\S)/.exec(rest);
+    if (sourceMatch) {
+      out += '.';
+      i += sourceMatch[0].length;
+      return true;
+    }
+    return false;
+  };
+
   while (i < src.length) {
     if (quote === null && atCmdStart) {
       // Preserve leading spaces before the first real command, only trim sudo prefix
@@ -187,6 +220,9 @@ export function sanitizeLinuxCommand(raw: string): string {
       }
       atCmdStart = false;
       if (i >= src.length) break;
+      if (rewriteAshCompatAtCursor()) {
+        continue;
+      }
     }
 
     const ch = src[i];

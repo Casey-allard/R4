@@ -772,5 +772,51 @@ test('parseMarkdownBlocks rescues prose-filled and unclosed bash fences while ke
   );
 });
 
+test('buildPostToolFollowupPrompt emits targeted recovery guidance on failed tools', () => {
+  const replaceErr = buildPostToolFollowupPrompt({
+    userPrompt: 'Update CHARTER.md',
+    toolResponsesText:
+      '<tool_response name="workspace_replace" ok="false">\nTarget substring was not found in the file.\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+  });
+  assert.ok(replaceErr.includes('workspace_read'));
+
+  const missingArgErr = buildPostToolFollowupPrompt({
+    userPrompt: 'Run pwd',
+    toolResponsesText:
+      '<tool_response name="linux_exec" ok="false">\nMissing required "command" argument for linux_exec.\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+  });
+  assert.ok(missingArgErr.includes('required JSON field'));
+
+  const offlineErr = buildPostToolFollowupPrompt({
+    userPrompt: 'Search web',
+    toolResponsesText:
+      '<tool_response name="web_search" ok="false">\nOffline mode is active. Enable Web in the composer.\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+  });
+  assert.ok(offlineErr.includes('Do NOT retry online tools'));
+
+  const shellErr = buildPostToolFollowupPrompt({
+    userPrompt: 'Run test command',
+    toolResponsesText:
+      '<tool_response name="linux_exec" ok="false">\n[Linux 6.18.7] [cwd: /workspace] [exit: 127]\nsh: cargo: not found\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+  });
+  assert.ok(shellErr.includes('Check the exit code and stderr above'));
+});
+
 
 

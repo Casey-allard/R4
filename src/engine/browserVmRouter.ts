@@ -180,21 +180,54 @@ class BrowserVmRouter {
 
     // Default ('linux-v86' or 'unified'): run inside the single fast Linux 6.18.7 VM,
     // where python3, pip, pytest, cc/gcc, make, git, jq, curl, and full POSIX pipes all work natively.
-    const res = await GLOBAL_LINUX_V86_HOST.execCommand(command, {
-      cwd: options?.cwd,
-      timeoutMs: options?.timeoutMs,
-      echoToTerminal: options?.echoToTerminal,
-    });
-    return {
-      ok: res.ok,
-      exitCode: res.exitCode,
-      stdout: res.stdout,
-      stderr: res.stderr,
-      cwd: res.cwd,
-      engine: 'linux-v86',
-      runtimeLabel: 'Linux 6.18.7',
-      updatedFiles: res.updatedFiles,
-    };
+    // If v86 WASM fails to boot in a constrained browser tab, fall back cleanly to Pyodide or WasmShell.
+    try {
+      const res = await GLOBAL_LINUX_V86_HOST.execCommand(command, {
+        cwd: options?.cwd,
+        timeoutMs: options?.timeoutMs,
+        echoToTerminal: options?.echoToTerminal,
+      });
+      return {
+        ok: res.ok,
+        exitCode: res.exitCode,
+        stdout: res.stdout,
+        stderr: res.stderr,
+        cwd: res.cwd,
+        engine: 'linux-v86',
+        runtimeLabel: 'Linux 6.18.7',
+        updatedFiles: res.updatedFiles,
+      };
+    } catch (vmErr) {
+      const pySpec = parsePythonCommand(command);
+      if (pySpec && pySpec.kind !== 'python-repl') {
+        const res = await GLOBAL_PYODIDE_HOST.execParsed(pySpec, {
+          cwd: options?.cwd,
+          networkConfig: this.networkConfig,
+        });
+        return {
+          ok: res.ok,
+          exitCode: res.exitCode,
+          stdout: res.stdout,
+          stderr: res.stderr,
+          cwd: res.cwd,
+          engine: 'pyodide',
+          runtimeLabel: 'Python 3.12 (Pyodide fallback)',
+          updatedFiles: res.updatedFiles,
+        };
+      }
+      const wasmRes = await GLOBAL_WASM_SHELL.exec(command, { cwd: options?.cwd });
+      const errPrefix = vmErr instanceof Error ? `[linux-v86 fallback: ${vmErr.message}]\n` : '';
+      return {
+        ok: wasmRes.ok,
+        exitCode: wasmRes.exitCode,
+        stdout: wasmRes.stdout,
+        stderr: wasmRes.stderr || (!wasmRes.ok ? `${errPrefix}${wasmRes.stderr}` : ''),
+        cwd: wasmRes.cwd,
+        engine: 'wasm-fallback',
+        runtimeLabel: `${wasmRes.engine} (fallback)`,
+        updatedFiles: true,
+      };
+    }
   }
 }
 

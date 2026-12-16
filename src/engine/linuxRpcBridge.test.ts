@@ -87,16 +87,24 @@ describe('linuxRpcBridge', () => {
       '/usr/bin/git',
       '/usr/bin/jq',
       '/usr/bin/curl',
+      '/usr/bin/wget',
+      '/usr/bin/tree',
+      '/usr/bin/workspace_list',
+      '/usr/bin/workspace_read',
+      '/usr/bin/workspace_grep',
       '/usr/bin/cc',
       '/usr/bin/gcc',
       '/usr/bin/make',
       '/usr/bin/apt',
+      '/usr/bin/brew',
+      '/usr/bin/yum',
       '/usr/bin/help',
-      '/usr/bin/.uor_rpc_v3',
+      '/usr/bin/.uor_rpc_v4',
     ]) {
       assert.ok(script.includes(expected), `Missing ${expected} in bootstrap script`);
     }
     assert.ok(script.includes('exec /bin/sh "$@"'));
+    assert.ok(script.includes('--files) files_only=1 ;;'));
     assert.ok(!script.includes('ln -sf /bin/sh /bin/bash'));
   });
 
@@ -106,14 +114,21 @@ describe('linuxRpcBridge', () => {
     assert.equal(sanitizeLinuxCommand('echo "sudo is harmless" && sudo pwd'), 'echo "sudo is harmless" && pwd');
   });
 
-  it('handles apt-get update / preinstalled system packages and strips python3- prefix', () => {
+  it('handles apt-get update / preinstalled system packages and strips python3- prefix (including leading flags)', () => {
     assert.ok(resolveAptNoopMessage('apt-get', ['update'])?.includes('up to date'));
+    assert.ok(resolveAptNoopMessage('apt', ['-qq', 'update'])?.includes('up to date'));
+    assert.ok(resolveAptNoopMessage('apt-get', ['-y', 'install', 'jq'])?.includes('preinstalled'));
     assert.ok(resolveAptNoopMessage('apt', ['install', '-y', 'build-essential', 'git'])?.includes('preinstalled'));
     assert.equal(resolveAptNoopMessage('apt', ['install', '-y', 'python3-numpy']), null);
 
-    const numpySpec = resolvePythonRpcSpec('apt-get', ['install', '-y', 'python3-numpy', 'build-essential'], '');
+    const numpySpec = resolvePythonRpcSpec('apt-get', ['-y', 'install', 'python3-numpy', 'build-essential'], '');
     assert.ok(numpySpec);
     assert.equal(numpySpec.kind, 'pip-install');
     assert.deepEqual(numpySpec.packages, ['numpy']);
+
+    const brewSympy = resolvePythonRpcSpec('brew', ['install', 'sympy'], '');
+    assert.ok(brewSympy);
+    assert.equal(brewSympy.kind, 'pip-install');
+    assert.deepEqual(brewSympy.packages, ['sympy']);
   });
 });

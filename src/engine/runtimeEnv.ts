@@ -7,7 +7,8 @@ import type { WorkspaceFile } from './d11Runtime';
 let backendUnavailable = false;
 
 export function withBase(relPath: string): string {
-  const rawBase = import.meta.env.BASE_URL || '/';
+  const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  const rawBase = metaEnv?.BASE_URL || '/';
   const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`;
   const clean = String(relPath || '').replace(/^\/+/, '');
   return `${base}${clean}`;
@@ -15,7 +16,8 @@ export function withBase(relPath: string): string {
 
 export function isStaticDeployment(): boolean {
   if (backendUnavailable) return true;
-  if (import.meta.env.VITE_STATIC_PAGES === 'true') return true;
+  const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> }).env;
+  if (metaEnv?.VITE_STATIC_PAGES === 'true') return true;
   if (typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')) {
     return true;
   }

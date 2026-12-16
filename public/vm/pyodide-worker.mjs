@@ -29,6 +29,7 @@ async function ensurePyodide() {
       // Add /workspace to sys.path so `import mymod` works directly from /workspace
       instance.runPython(`
 import sys, os
+os.environ.setdefault('MPLBACKEND', 'Agg')
 if '/workspace' not in sys.path:
     sys.path.insert(0, '/workspace')
 os.chdir('/workspace')

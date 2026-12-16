@@ -897,10 +897,10 @@ export class LinuxV86Host {
           `printf 'nameserver 192.168.86.1\\n' > /etc/resolv.conf 2>/dev/null || true; `
         : '';
 
-    const rpcInstallClause = `{ [ -f /usr/bin/.uor_rpc_v3 ] || /bin/sh /mnt/${rpcInitName}; } && `;
+    const rpcInstallClause = `{ [ -f /usr/bin/.uor_rpc_v4 ] || /bin/sh /mnt/${rpcInitName}; } && `;
 
     const setupCmd = canRestoreSnapshot
-      ? `mount -t 9p -o trans=virtio host9p /mnt 2>/dev/null; ln -sfn /mnt /workspace && ${rpcInstallClause}cd /workspace && cp /mnt/${inName} /mnt/${outName}\n`
+      ? `mount -t 9p -o trans=virtio host9p /mnt 2>/dev/null; { [ -d /workspace ] && [ ! -L /workspace ] || { rm -f /workspace && mkdir -p /workspace; }; } && { grep -q ' /workspace ' /proc/mounts || mount --bind /mnt /workspace 2>/dev/null || { rmdir /workspace 2>/dev/null; ln -sfn /mnt /workspace; }; } && ${rpcInstallClause}cd /workspace && cp /mnt/${inName} /mnt/${outName}\n`
       : `mkdir -p /mnt; ` +
         `{ grep -q ' /mnt 9p ' /proc/mounts || mount -t 9p -o trans=virtio host9p /mnt; } && ` +
         `{ [ -L /workspace ] || grep -q ' /workspace ' /proc/mounts || { mkdir -p /workspace && mount --bind /mnt /workspace 2>/dev/null; } || { rmdir /workspace 2>/dev/null; ln -sfn /mnt /workspace; }; } && ` +
@@ -1234,7 +1234,7 @@ export class LinuxV86Host {
       await write9pFile(instance.fs9p, scriptName, enc.encode(scriptBody));
 
       const invokeLine =
-        `stty -echo 2>/dev/null; ` +
+        `\x15stty -echo 2>/dev/null; ` +
         `/bin/sh /workspace/${scriptName} </dev/null > /workspace/${outName} 2> /workspace/${errName}; ` +
         `printf '%s' "$?" > /workspace/${rcName}; ` +
         `pwd > /workspace/${pwdName}; ` +

@@ -10,6 +10,7 @@
 
 import type { McpToolDefinition } from './pluginMarketplace';
 import { sanitizeLinuxCommand } from './linuxRpcBridge.ts';
+import { parsePythonCommand } from './unifiedShellRouting.ts';
 
 export type AgentToolName =
   | 'workspace_list'
@@ -140,7 +141,7 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     category: 'workspace',
     description: 'Perform a surgical text replacement inside an existing workspace file.',
     requiresReviewInSafeMode: true,
-    sampleArgs: { path: 'README.md', target: 'UOR-R4', replacement: 'UOR-R4 Antigravity' },
+    sampleArgs: { path: 'CHARTER.md', target: 'UOR-R4', replacement: 'UOR-R4' },
     parameters: {
       type: 'object',
       properties: {
@@ -190,7 +191,7 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     description:
       'Execute a real 100% client-side command inside the fast-boot x86 Linux 6.18.7 VM with /workspace synced via VirtIO 9p. Includes real POSIX shell/pipes, real CPython 3.12 + pip/pytest (python3, pip install, apt install python3), C99 cc/gcc, make, git, jq, curl, vi, dmesg, and ping. Zero server shells.',
     requiresReviewInSafeMode: true,
-    sampleArgs: { command: 'uname -sr && python3 --version && ls -la /workspace' },
+    sampleArgs: { command: 'uname -sr && python3 --version && ls -la /workspace/' },
     parameters: {
       type: 'object',
       properties: {
@@ -899,6 +900,75 @@ function buildNodeSandboxCommand(code: string): string {
   return `node -e ${singleQuoteShellArg(wrapper)}`;
 }
 
+const PURE_SHELL_COMMAND_HEADS = new Set([
+  'ls',
+  'uname',
+  'pwd',
+  'cat',
+  'find',
+  'rg',
+  'tree',
+  'echo',
+  'env',
+  'whoami',
+  'wc',
+  'head',
+  'tail',
+  'grep',
+  'mkdir',
+  'rm',
+  'cp',
+  'mv',
+  'touch',
+  'sh',
+  'bash',
+  'node',
+  'cc',
+  'gcc',
+  'make',
+  'git',
+  'jq',
+  'curl',
+  'wget',
+  'df',
+  'du',
+  'ps',
+  'stat',
+  'id',
+  'date',
+  'which',
+  'awk',
+  'sed',
+  'sort',
+  'uniq',
+  'diff',
+]);
+
+function looksLikePythonCode(src: string): boolean {
+  const cleaned = stripCodeFence(src).trim();
+  if (!cleaned) return false;
+  if (/^(?:#!\/bin\/sh|#!\/usr\/bin\/env\s+(?:bash|sh))\b/m.test(cleaned)) return false;
+  if (/\b(?:const|let|var|function)\s+\w+|console\.log\s*\(|=>/.test(cleaned)) return false;
+  const firstCodeLine =
+    cleaned
+      .split('\n')
+      .map((l) => l.trim())
+      .find((l) => l.length > 0 && !l.startsWith('#')) ?? '';
+  if (!firstCodeLine) return false;
+  return (
+    /^(?:import\s+[A-Za-z_]|from\s+[A-Za-z_.0-9]+\s+import\s+|def\s+[A-Za-z_][A-Za-z0-9_]*\s*\(|async\s+def\s+|class\s+[A-Za-z_][A-Za-z0-9_]*[\s:(]|print\s*\(|with\s+open\s*\(|for\s+[A-Za-z_][A-Za-z0-9_]*\s+in\s+)/.test(
+      firstCodeLine
+    ) && !/&&|\|\||;\s*(?:ls|echo|cat|grep|find)\b/.test(firstCodeLine)
+  );
+}
+
+function cleanWorkspacePrefixArg(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().replace(/^\/workspace\/?/, '').replace(/^\.\//, '').replace(/^\/+/, '');
+  if (!trimmed || trimmed === '.') return undefined;
+  return trimmed;
+}
+
 /**
  * Normalizes argument keys and payloads emitted by Gemma-4 / Qwen / DeepSeek tool aliases
  * into the exact parameter schema expected by UOR-R4 Studio's tool executor.
@@ -909,32 +979,71 @@ function normalizeResolvedToolCall(
 ): AgentToolCall {
   const args: Record<string, unknown> = { ...rawArgs };
 
-  if (
+  if (name === 'workspace_list') {
+    const rawPrefix = args.prefix ?? args.dir ?? args.directory ?? args.path ?? args.folder;
+    const cleanPrefix = cleanWorkspacePrefixArg(rawPrefix);
+    if (cleanPrefix) {
+      args.prefix = cleanPrefix;
+    } else {
+      delete args.prefix;
+    }
+  } else if (
     name === 'workspace_read' ||
     name === 'workspace_write' ||
     name === 'workspace_replace' ||
     name === 'workspace_delete'
   ) {
     if (typeof args.path !== 'string' || !args.path.trim()) {
-      const altPath = args.file ?? args.filename ?? args.file_path ?? args.filepath ?? args.target_file;
+      const altPath =
+        args.file ?? args.filename ?? args.file_path ?? args.filepath ?? args.target_file;
       if (typeof altPath === 'string' && altPath.trim()) {
         args.path = altPath.trim();
       }
     }
+    if (name === 'workspace_read') {
+      if (args.startLine === undefined) {
+        const altStart = args.start_line ?? args.from_line ?? args.line_start;
+        if (altStart !== undefined) args.startLine = Number(altStart);
+      }
+      if (args.endLine === undefined) {
+        const altEnd = args.end_line ?? args.to_line ?? args.line_end;
+        if (altEnd !== undefined) args.endLine = Number(altEnd);
+      }
+    }
     if (name === 'workspace_write' && typeof args.content !== 'string') {
-      const altContent = args.body ?? args.text ?? args.code ?? args.markdown;
+      const altContent =
+        args.file_content ?? args.value ?? args.data ?? args.body ?? args.text ?? args.code ?? args.markdown;
       if (typeof altContent === 'string') {
         args.content = altContent;
       }
     }
     if (name === 'workspace_replace') {
       if (typeof args.target !== 'string') {
-        const altTarget = args.old_str ?? args.old_string ?? args.find ?? args.search;
+        const altTarget =
+          args.old_text ??
+          args.old ??
+          args.before ??
+          args.match ??
+          args.old_str ??
+          args.old_string ??
+          args.find ??
+          args.search;
         if (typeof altTarget === 'string') args.target = altTarget;
       }
       if (typeof args.replacement !== 'string') {
-        const altRep = args.new_str ?? args.new_string ?? args.replace;
+        const altRep =
+          args.new_text ??
+          args.new ??
+          args.after ??
+          args.with ??
+          args.new_str ??
+          args.new_string ??
+          args.replace;
         if (typeof altRep === 'string') args.replacement = altRep;
+      }
+      if (args.replaceAll === undefined) {
+        const altAll = args.replace_all ?? args.all ?? args.global;
+        if (altAll !== undefined) args.replaceAll = Boolean(altAll);
       }
     }
   } else if (name === 'workspace_grep' || name === 'web_search') {
@@ -944,18 +1053,92 @@ function normalizeResolvedToolCall(
         args.query = altQuery.trim();
       }
     }
+    if (name === 'workspace_grep') {
+      if (typeof args.pathPrefix !== 'string' || !args.pathPrefix.trim()) {
+        const altPrefix = cleanWorkspacePrefixArg(
+          args.path_prefix ?? args.path ?? args.dir ?? args.directory ?? args.folder ?? args.prefix
+        );
+        if (altPrefix) args.pathPrefix = altPrefix;
+      }
+      if (args.caseSensitive === undefined && args.case_sensitive !== undefined) {
+        args.caseSensitive = Boolean(args.case_sensitive);
+      }
+    }
   } else if (name === 'linux_exec') {
     if (typeof args.command !== 'string' || !args.command.trim()) {
-      if (typeof args.cmd === 'string' && args.cmd.trim()) {
-        args.command = args.cmd.trim();
-      } else if (typeof args.script === 'string' && args.script.trim()) {
-        args.command = args.script.trim();
-      } else if (typeof args.code === 'string' && args.code.trim()) {
-        args.command = buildNodeSandboxCommand(args.code);
+      if (Array.isArray(args.commands)) {
+        const joined = args.commands
+          .map((item) => String(item ?? '').trim())
+          .filter(Boolean)
+          .join(' && ');
+        if (joined) args.command = joined;
+      } else {
+        const altCmd =
+          args.cmd ?? args.script ?? args.shell ?? args.bash ?? args.sh ?? args.input;
+        if (typeof altCmd === 'string' && altCmd.trim()) {
+          args.command = altCmd.trim();
+        } else if (typeof args.code === 'string' && args.code.trim()) {
+          const codeStr = stripCodeFence(args.code);
+          if (looksLikePythonCode(codeStr)) {
+            return {
+              name: 'python_exec',
+              arguments: {
+                code: codeStr,
+                ...(typeof args.cwd === 'string' ? { cwd: args.cwd } : {}),
+              },
+            };
+          }
+          args.command = buildNodeSandboxCommand(args.code);
+        }
       }
     }
     if (typeof args.command === 'string') {
-      args.command = sanitizeLinuxCommand(stripCodeFence(args.command));
+      const strippedCmd = stripCodeFence(args.command);
+      if (strippedCmd.includes('\n') && looksLikePythonCode(strippedCmd)) {
+        return {
+          name: 'python_exec',
+          arguments: {
+            code: strippedCmd,
+            ...(typeof args.cwd === 'string' ? { cwd: args.cwd } : {}),
+          },
+        };
+      }
+      const sanitized = sanitizeLinuxCommand(strippedCmd);
+      args.command = sanitized;
+      if (!/[|;&<>]/.test(sanitized)) {
+        const wsListMatch = /^workspace_list(?:\s+["']?([^\s"']+)["']?)?$/i.exec(sanitized);
+        if (wsListMatch) {
+          const cleanPrefix = cleanWorkspacePrefixArg(wsListMatch[1]);
+          return {
+            name: 'workspace_list',
+            arguments: cleanPrefix ? { prefix: cleanPrefix } : {},
+          };
+        }
+        const wsReadMatch = /^workspace_read\s+["']?([^\s"']+)["']?(?:\s+(\d+))?(?:\s+(\d+))?$/i.exec(
+          sanitized
+        );
+        if (wsReadMatch) {
+          const readArgs: Record<string, unknown> = {
+            path: cleanWorkspacePrefixArg(wsReadMatch[1]) ?? wsReadMatch[1],
+          };
+          if (wsReadMatch[2]) readArgs.startLine = Number(wsReadMatch[2]);
+          if (wsReadMatch[3]) readArgs.endLine = Number(wsReadMatch[3]);
+          return { name: 'workspace_read', arguments: readArgs };
+        }
+        const wsGrepMatch = /^workspace_grep\s+(?:"([^"]+)"|'([^']+)'|(\S+))(?:\s+(\S+))?$/i.exec(
+          sanitized
+        );
+        if (wsGrepMatch) {
+          const q = (wsGrepMatch[1] ?? wsGrepMatch[2] ?? wsGrepMatch[3] ?? '').trim();
+          const p = cleanWorkspacePrefixArg(wsGrepMatch[4]);
+          if (q) {
+            return {
+              name: 'workspace_grep',
+              arguments: p ? { query: q, pathPrefix: p } : { query: q },
+            };
+          }
+        }
+      }
     }
   } else if (name === 'python_exec') {
     if (typeof args.code !== 'string' || !args.code.trim()) {
@@ -966,9 +1149,68 @@ function normalizeResolvedToolCall(
       }
     }
     if (typeof args.code === 'string') {
-      args.code = stripCodeFence(args.code);
+      const stripped = stripCodeFence(args.code);
+      args.code = stripped;
+      const firstLine = stripped.split('\n')[0]?.trim() ?? '';
+      if (!stripped.includes('\n') && firstLine) {
+        const pySpec = parsePythonCommand(firstLine);
+        if (pySpec && pySpec.kind === 'python-code' && typeof pySpec.code === 'string') {
+          args.code = pySpec.code;
+        } else if (!pySpec && !looksLikePythonCode(stripped)) {
+          const sanitizedHead =
+            sanitizeLinuxCommand(firstLine).split(/\s+/)[0]?.replace(/^.*\//, '').toLowerCase() ?? '';
+          if (PURE_SHELL_COMMAND_HEADS.has(sanitizedHead)) {
+            return {
+              name: 'linux_exec',
+              arguments: {
+                command: sanitizeLinuxCommand(stripped),
+                ...(typeof args.cwd === 'string' ? { cwd: args.cwd } : {}),
+              },
+            };
+          }
+        }
+      }
+    }
+  } else if (name === 'task_plan') {
+    if (args.steps === undefined) {
+      const altSteps = args.tasks ?? args.plan ?? args.items ?? args.checklist;
+      if (altSteps !== undefined) args.steps = altSteps;
+    }
+  } else if (name === 'artifact_write') {
+    if (typeof args.name !== 'string' || !args.name.trim()) {
+      const altName = args.filename ?? args.file ?? args.path;
+      if (typeof altName === 'string' && altName.trim()) args.name = altName.trim();
+    }
+    if (typeof args.title !== 'string' && typeof args.heading === 'string') {
+      args.title = args.heading;
+    }
+    if (typeof args.content !== 'string') {
+      const altContent = args.body ?? args.markdown ?? args.text;
+      if (typeof altContent === 'string') args.content = altContent;
+    }
+  } else if (name === 'github_pull') {
+    if (typeof args.repo !== 'string' || !args.repo.trim()) {
+      const altRepo = args.url ?? args.repository;
+      if (typeof altRepo === 'string' && altRepo.trim()) args.repo = altRepo.trim();
+    }
+    if (typeof args.branch !== 'string' || !args.branch.trim()) {
+      const altBranch = args.ref;
+      if (typeof altBranch === 'string' && altBranch.trim()) args.branch = altBranch.trim();
+    }
+  } else if (name === 'github_push') {
+    if (typeof args.message !== 'string' || !args.message.trim()) {
+      const altMsg = args.commit_message ?? args.msg ?? args.summary;
+      if (typeof altMsg === 'string' && altMsg.trim()) args.message = altMsg.trim();
+    }
+    if (typeof args.branch !== 'string' || !args.branch.trim()) {
+      const altBranch = args.ref ?? args.target_branch;
+      if (typeof altBranch === 'string' && altBranch.trim()) args.branch = altBranch.trim();
     }
   } else if (name === 'github_create_pr') {
+    if (typeof args.title !== 'string' || !args.title.trim()) {
+      const altTitle = args.pr_title ?? args.name;
+      if (typeof altTitle === 'string' && altTitle.trim()) args.title = altTitle.trim();
+    }
     if (typeof args.head !== 'string' || !args.head.trim()) {
       const altHead = args.branch ?? args.head_branch ?? args.source;
       if (typeof altHead === 'string' && altHead.trim()) args.head = altHead.trim();
@@ -978,7 +1220,7 @@ function normalizeResolvedToolCall(
       if (typeof altBase === 'string' && altBase.trim()) args.base = altBase.trim();
     }
     if (typeof args.body !== 'string') {
-      const altBody = args.description ?? args.summary;
+      const altBody = args.description ?? args.summary ?? args.content;
       if (typeof altBody === 'string') args.body = altBody;
     }
   } else if (name === 'github_clone' || name === 'github_fetch') {
@@ -988,9 +1230,35 @@ function normalizeResolvedToolCall(
         args.repo = altRepo.trim();
       }
     }
+  } else if (name === 'studio_view') {
+    const rawView = String(args.view ?? args.tab ?? args.page ?? '').trim().toLowerCase();
+    const viewMap: Record<string, string> = {
+      editor: 'files',
+      code: 'files',
+      explorer: 'files',
+      chat: 'agent',
+      chats: 'agent',
+      lab: 'traces',
+      telemetry: 'traces',
+      scoreboard: 'traces',
+      settings: 'models',
+      model: 'models',
+    };
+    if (viewMap[rawView]) {
+      args.view = viewMap[rawView];
+    } else if (rawView) {
+      args.view = rawView;
+    }
   }
 
   return { name, arguments: args };
+}
+
+export function normalizeAgentToolCall(
+  name: DynamicAgentToolName,
+  rawArgs: Record<string, unknown> = {}
+): AgentToolCall {
+  return normalizeResolvedToolCall(name, rawArgs);
 }
 
 /**
@@ -1785,10 +2053,6 @@ const SAFE_LINUX_BINARIES = new Set([
   'gcc',
   'bash',
   'sh',
-  'npm',
-  'npx',
-  'cargo',
-  'rustc',
   'df',
   'du',
   'ps',
@@ -2057,7 +2321,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     activeFileNote,
     toolSpecs.length > 0 ? `Tools: ${toolSpecs.join(' | ')}.` : '',
     toolSpecs.length > 0
-      ? `You have live tool access—never say you lack tools. Use linux_exec for shell commands and python_exec for multiline Python 3.12 code in /workspace. You are already root in Linux (never use sudo); python3, pip, pytest, git, jq, curl, cc, make, node are preinstalled. Use workspace_list for file lists, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
+      ? `You have live tool access—never say you lack tools. Use linux_exec ({"command": "..."}) for shell commands (available: sh, python3, pip, pytest, node, cc/gcc, make, jq, curl, rg, tree) and python_exec ({"code": "..."}) for multiline Python 3.12 code in /workspace. You are already root (never use sudo); npm/npx/cargo/rustc are NOT installed, and for GitHub use github_status/github_pull/github_push/github_create_pr instead of git when no .git exists. Use workspace_list for file lists, read files with workspace_read before workspace_replace, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
       : '',
   ]
     .filter((line) => line.length > 0)
