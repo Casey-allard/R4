@@ -1179,3 +1179,44 @@ export function parseInlineFileCitation(
   const label = line ? `${baseName}:${line}` : baseName;
   return { path: resolvedPath, line, label };
 }
+
+export interface InlineReviewComment {
+  readonly id: string;
+  readonly path: string;
+  readonly line: number;
+  readonly endLine?: number;
+  readonly excerpt?: string;
+  readonly text: string;
+  readonly createdAt: string;
+}
+
+export function formatReviewCommentsPrompt(
+  comments: readonly InlineReviewComment[]
+): string {
+  if (comments.length === 0) return '';
+  const byFile = new Map<string, InlineReviewComment[]>();
+  for (const c of comments) {
+    const list = byFile.get(c.path) ?? [];
+    list.push(c);
+    byFile.set(c.path, list);
+  }
+
+  const sections: string[] = [
+    `Please address ${comments.length} inline code review comment${comments.length === 1 ? '' : 's'}:`,
+  ];
+  for (const [path, list] of byFile.entries()) {
+    const sorted = [...list].sort((a, b) => a.line - b.line);
+    sections.push('', `### \`${path}\``);
+    for (const item of sorted) {
+      const span =
+        item.endLine && item.endLine > item.line
+          ? `L${item.line}-L${item.endLine}`
+          : `L${item.line}`;
+      const excerptPart = item.excerpt?.trim()
+        ? ` (\`${item.excerpt.trim().slice(0, 72)}\`)`
+        : '';
+      sections.push(`- **${span}**${excerptPart}: ${item.text.trim()}`);
+    }
+  }
+  return sections.join('\n').trim();
+}

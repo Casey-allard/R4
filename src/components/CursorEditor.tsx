@@ -15,12 +15,15 @@ import {
   Eye,
   FileCode2,
   ListChecks,
+  MessageSquarePlus,
   Play,
   Regex,
   Replace,
   RotateCcw,
   Search,
+  SendHorizontal,
   Sparkles,
+  Trash2,
   WrapText,
   X,
 } from 'lucide-react';
@@ -36,6 +39,7 @@ import {
   duplicateSelectedLines,
   extractFileSymbols,
   findAndReplaceInText,
+  InlineReviewComment,
   moveSelectedLines,
   toggleLineComment,
 } from '../engine/editorIdeHelpers';
@@ -72,6 +76,11 @@ interface CursorEditorProps {
     instruction: string;
     mode: 'agent' | 'plan' | 'ask';
   }) => void;
+  reviewComments?: readonly InlineReviewComment[];
+  onAddReviewComment?: (comment: Omit<InlineReviewComment, 'id' | 'createdAt'>) => void;
+  onRemoveReviewComment?: (id: string) => void;
+  onSubmitReviewComments?: () => void;
+  onClearReviewComments?: () => void;
   showTerminal?: boolean;
   onToggleTerminal?: () => void;
 }
@@ -93,6 +102,11 @@ export function CursorEditor({
   onRunActiveFile,
   onNotifySave,
   onAskAboutSelection,
+  reviewComments = [],
+  onAddReviewComment,
+  onRemoveReviewComment,
+  onSubmitReviewComments,
+  onClearReviewComments,
 }: CursorEditorProps) {
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<'code' | 'hunks' | 'split' | 'preview'>('code');
@@ -115,6 +129,13 @@ export function CursorEditor({
   const symbolFilterRef = useRef<HTMLInputElement | null>(null);
   const [diagnostics, setDiagnostics] = useState<readonly CodeDiagnostic[]>([]);
   const [problemsOpen, setProblemsOpen] = useState(false);
+  const [commentPopover, setCommentPopover] = useState<{
+    line: number;
+    endLine?: number;
+    excerpt?: string;
+  } | null>(null);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [reviewPillOpen, setReviewPillOpen] = useState(false);
   const [selectionRange, setSelectionRange] = useState<{
     startLine: number;
     endLine: number;
@@ -220,10 +241,11 @@ export function CursorEditor({
     return () => window.clearTimeout(timer);
   }, [activeFile]);
 
-  // Close symbol dropdown when switching files
+  // Close symbol dropdown and comment popover when switching files
   useEffect(() => {
     setSymbolMenuOpen(false);
     setSymbolFilter('');
+    setCommentPopover(null);
   }, [activeFile?.path]);
 
   // Jump & scroll editor to a specific line number (used by Workspace Search & Trace-to-Code jump)
@@ -609,7 +631,7 @@ export function CursorEditor({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#090B0F]">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
       {/* Multi-File Open Tab Strip + Review Controls */}
       <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 backdrop-blur-xl">
         <div
@@ -683,7 +705,7 @@ export function CursorEditor({
               data-testid="editor-cmd-i-btn"
               onClick={openInlineAsk}
               title="Inline Edit / Ask on Selection (⌘I)"
-              className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
+              className={`flex items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors ${
                 inlineAskOpen
                   ? 'border-[#38BDF8]/40 bg-[#38BDF8]/15 text-[#7DD3FC]'
                   : 'border-white/[0.08] bg-white/[0.04] text-[#C8D1E3] hover:border-[#38BDF8]/40 hover:text-white'
@@ -703,7 +725,7 @@ export function CursorEditor({
               data-testid="editor-preview-btn"
               onClick={() => setViewMode((m) => (m === 'preview' ? 'code' : 'preview'))}
               title={viewMode === 'preview' ? 'Switch back to Code Editor' : 'Live Rendered Preview'}
-              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+              className={`flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
                 viewMode === 'preview'
                   ? 'bg-[#38BDF8]/18 text-[#7DD3FC]'
                   : 'text-[#9BA5B8] hover:bg-white/[0.07] hover:text-white'
@@ -712,12 +734,12 @@ export function CursorEditor({
               {viewMode === 'preview' ? (
                 <>
                   <Code2 className="h-3 w-3" />
-                  <span>Code</span>
+                  <span className={hasDiff ? 'hidden 2xl:inline' : ''}>Code</span>
                 </>
               ) : (
                 <>
                   <Eye className="h-3 w-3" />
-                  <span>Preview</span>
+                  <span className={hasDiff ? 'hidden 2xl:inline' : ''}>Preview</span>
                 </>
               )}
             </button>
@@ -729,14 +751,14 @@ export function CursorEditor({
               onClick={() => (findOpen ? setFindOpen(false) : openFindBar(false))}
               title="Find & Replace in file (⌘F / ⌘H)"
               aria-label="Find in file"
-              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] whitespace-nowrap transition-colors ${
+              className={`flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] whitespace-nowrap transition-colors ${
                 findOpen
                   ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
                   : 'text-[#8B92A0] hover:bg-white/[0.07] hover:text-white'
               }`}
             >
               <Search className="h-3 w-3" />
-              <span className="hidden xl:inline">Find</span>
+              <span className="hidden 2xl:inline">Find</span>
             </button>
           )}
           {onOpenQuickFile && (
@@ -745,7 +767,9 @@ export function CursorEditor({
               onClick={onOpenQuickFile}
               title="Quick Open File (⌘P)"
               aria-label="Quick open file"
-              className="hidden items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white md:flex"
+              className={`hidden items-center gap-1 rounded-lg px-1.5 py-1 font-mono text-[11px] text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white ${
+                hasDiff ? '2xl:flex' : 'md:flex'
+              }`}
             >
               <span>⌘P</span>
             </button>
@@ -759,7 +783,7 @@ export function CursorEditor({
                 onClick={() =>
                   setViewMode((m) => (m === 'code' ? 'hunks' : m === 'hunks' ? 'split' : 'code'))
                 }
-                className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition-colors cursor-pointer ${
+                className={`flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] whitespace-nowrap transition-colors cursor-pointer ${
                   viewMode !== 'code'
                     ? 'bg-[#38BDF8]/15 text-[#93C5FD]'
                     : 'text-[#9BA5B8] hover:bg-white/[0.07] hover:text-white'
@@ -772,15 +796,15 @@ export function CursorEditor({
                 )}
                 <span>
                   {viewMode === 'code'
-                    ? `Review Diff (${hunkDiff?.hunks.length ?? 1})`
+                    ? `Diff (${hunkDiff?.hunks.length ?? 1})`
                     : viewMode === 'hunks'
-                      ? 'Split View'
+                      ? 'Split'
                       : 'Code'}
                 </span>
-                <span className="font-mono text-[10.5px] tabular-nums text-[#34D399]">
+                <span className="font-mono text-[10px] tabular-nums text-[#34D399]">
                   +{diffResult.addedCount}
                 </span>
-                <span className="font-mono text-[10.5px] tabular-nums text-[#FCA5A5]">
+                <span className="font-mono text-[10px] tabular-nums text-[#FCA5A5]">
                   -{diffResult.removedCount}
                 </span>
               </button>
@@ -794,10 +818,10 @@ export function CursorEditor({
                     setViewMode('code');
                   }}
                   title="Accept all changes as new clean baseline"
-                  className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#34D399] whitespace-nowrap transition-colors hover:bg-[#34D399]/15 hover:text-[#A7F3D0] cursor-pointer"
+                  className="flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-[#34D399] whitespace-nowrap transition-colors hover:bg-[#34D399]/15 hover:text-[#A7F3D0] cursor-pointer"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">Accept All</span>
+                  <span className="hidden 2xl:inline">Accept All</span>
                 </button>
               )}
 
@@ -810,7 +834,7 @@ export function CursorEditor({
                     setViewMode('code');
                   }}
                   title="Revert this file to its previous baseline"
-                  className="flex items-center gap-1 rounded-lg px-2 py-1 text-xs text-[#FBBF24] whitespace-nowrap transition-colors hover:bg-[#FBBF24]/15 hover:text-[#FDE68A] cursor-pointer"
+                  className="flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-[#FBBF24] whitespace-nowrap transition-colors hover:bg-[#FBBF24]/15 hover:text-[#FDE68A] cursor-pointer"
                 >
                   <RotateCcw className="h-3 w-3" />
                   <span>Revert</span>
@@ -824,14 +848,14 @@ export function CursorEditor({
               type="button"
               onClick={handleCopyFile}
               aria-label="Copy active file contents"
-              className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white whitespace-nowrap"
+              className="flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white whitespace-nowrap"
             >
               {copied ? (
                 <Check className="h-3.5 w-3.5 text-[#34D399]" />
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              <span>{copied ? 'Copied' : 'Copy'}</span>
+              <span className={hasDiff ? 'hidden xl:inline' : ''}>{copied ? 'Copied' : 'Copy'}</span>
             </button>
           )}
         </div>
@@ -993,6 +1017,25 @@ export function CursorEditor({
                     {hunk.index + 1}
                   </span>
                   <div className="flex items-center gap-1.5">
+                    {onAddReviewComment && (
+                      <button
+                        type="button"
+                        data-testid={`comment-hunk-btn-${hunk.index}`}
+                        onClick={() => {
+                          setCommentPopover({
+                            line: hunk.newStart,
+                            endLine: hunk.newStart + Math.max(0, hunk.newCount - 1),
+                            excerpt: `Hunk #${hunk.index + 1}`,
+                          });
+                          setCommentDraft('');
+                        }}
+                        title="Add inline review comment on this hunk"
+                        className="flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-0.5 text-[11px] text-[#93C5FD] transition-colors hover:border-[#38BDF8]/40 hover:bg-[#38BDF8]/15 hover:text-white cursor-pointer"
+                      >
+                        <MessageSquarePlus className="h-3 w-3" />
+                        <span>Comment</span>
+                      </button>
+                    )}
                     {onRejectHunk && (
                       <button
                         type="button"
@@ -1215,6 +1258,19 @@ export function CursorEditor({
               code={activeFile.content}
               title={activeFile.path}
               heightClass="h-[520px]"
+              onFixPreviewError={
+                onAskAboutSelection
+                  ? ({ title, errors }) =>
+                      onAskAboutSelection({
+                        path: activeFile.path,
+                        startLine: 1,
+                        endLine: Math.min(20, lineCount),
+                        selectedText: activeFile.content.slice(0, 1800),
+                        instruction: `Fix runtime preview error(s) in ${title}:\n${errors.map((e) => `- ${e}`).join('\n')}`,
+                        mode: 'agent',
+                      })
+                  : undefined
+              }
             />
           )}
         </div>
@@ -1493,20 +1549,42 @@ export function CursorEditor({
           )}
           <div
             ref={gutterRef}
-            aria-hidden="true"
-            className="w-14 shrink-0 select-none overflow-hidden border-r border-white/[0.06] bg-[#090B0F] py-4 pr-2.5 pl-1.5 text-right font-mono text-[12px] leading-6 tabular-nums text-[#4E586C]"
+            className="w-14 shrink-0 select-none overflow-hidden border-r border-white/[0.06] bg-[#090B0F] py-4 pr-2 pl-1 text-right font-mono text-[12px] leading-6 tabular-nums text-[#4E586C]"
           >
             {Array.from({ length: Math.max(1, lineCount) }, (_, i) => {
               const ln = i + 1;
               const isJump = highlightedLine === ln;
               const lineDiags = diagnosticsByLine.get(ln);
+              const hasComment = reviewComments.some(
+                (c) =>
+                  c.path === activeFile?.path &&
+                  ln >= c.line &&
+                  ln <= (c.endLine ?? c.line)
+              );
               return (
-                <div
+                <button
                   key={i}
-                  title={lineDiags ? lineDiags.map((d) => d.message).join(' | ') : undefined}
-                  className={`flex items-center justify-end gap-1 ${
-                    isJump ? 'rounded bg-[#38BDF8]/25 font-semibold text-[#93C5FD]' : ''
-                  }`}
+                  type="button"
+                  data-testid={`editor-gutter-line-${ln}`}
+                  onClick={() => {
+                    if (!activeFile || !onAddReviewComment) return;
+                    const lines = activeFile.content.split('\n');
+                    setCommentPopover({
+                      line: ln,
+                      excerpt: lines[ln - 1]?.trim().slice(0, 80) || '',
+                    });
+                    setCommentDraft('');
+                  }}
+                  title={
+                    lineDiags
+                      ? lineDiags.map((d) => d.message).join(' | ')
+                      : onAddReviewComment
+                        ? `Click line ${ln} to add inline review comment`
+                        : undefined
+                  }
+                  className={`group/ln flex w-full items-center justify-end gap-1 rounded px-0.5 transition-colors hover:bg-white/[0.06] hover:text-[#93C5FD] ${
+                    isJump ? 'bg-[#38BDF8]/25 font-semibold text-[#93C5FD]' : ''
+                  } ${onAddReviewComment ? 'cursor-pointer' : ''}`}
                 >
                   {lineDiags && (
                     <span
@@ -1515,8 +1593,14 @@ export function CursorEditor({
                       }`}
                     />
                   )}
+                  {hasComment && (
+                    <span
+                      title="Has review comment"
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#38BDF8]"
+                    />
+                  )}
                   <span>{ln}</span>
-                </div>
+                </button>
               );
             })}
           </div>
@@ -1584,6 +1668,167 @@ export function CursorEditor({
                 wrapLines ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
               }`}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Inline Review Comment Popover */}
+      {activeFile && commentPopover && onAddReviewComment && (
+        <form
+          data-testid="editor-line-comment-popover"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const trimmed = commentDraft.trim();
+            if (!trimmed) return;
+            onAddReviewComment({
+              path: activeFile.path,
+              line: commentPopover.line,
+              endLine: commentPopover.endLine,
+              excerpt: commentPopover.excerpt,
+              text: trimmed,
+            });
+            setCommentDraft('');
+            setCommentPopover(null);
+          }}
+          className="absolute top-14 right-4 z-40 w-[min(380px,calc(100%-2rem))] rounded-2xl border border-[#38BDF8]/35 bg-[#0B0F1A]/96 p-3 shadow-[0_18px_50px_rgba(0,0,0,0.72)] backdrop-blur-2xl"
+        >
+          <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px]">
+            <span className="flex items-center gap-1.5 font-mono text-[#7DD3FC]">
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <span>
+                {activeFile.path.split('/').pop()}:L{commentPopover.line}
+                {commentPopover.endLine && commentPopover.endLine > commentPopover.line
+                  ? `-L${commentPopover.endLine}`
+                  : ''}
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setCommentPopover(null)}
+              aria-label="Cancel inline review comment"
+              className="rounded p-0.5 text-[#7C869B] hover:bg-white/[0.08] hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          {commentPopover.excerpt && (
+            <div className="mb-2 truncate rounded-lg border border-white/[0.06] bg-white/[0.03] px-2 py-1 font-mono text-[10.5px] text-[#8E98AC]">
+              {commentPopover.excerpt}
+            </div>
+          )}
+          <div className="flex items-center gap-1.5">
+            <input
+              type="text"
+              value={commentDraft}
+              onChange={(e) => setCommentDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setCommentPopover(null);
+                }
+              }}
+              placeholder="Leave a review note for the Agent…"
+              aria-label="Inline review comment text"
+              autoFocus
+              className="min-w-0 flex-1 rounded-lg border border-white/[0.1] bg-[#07090F] px-2.5 py-1.5 text-xs text-white placeholder-[#5C667A] focus:border-[#38BDF8]/60 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!commentDraft.trim()}
+              data-testid="editor-add-comment-submit"
+              className="rounded-lg bg-[#38BDF8] px-2.5 py-1.5 text-xs font-semibold text-[#090B0F] hover:bg-[#7DD3FC] disabled:opacity-40 cursor-pointer"
+            >
+              Add
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Floating Queued Review Comments Pill */}
+      {reviewComments.length > 0 && (
+        <div
+          data-testid="review-comments-pill"
+          className="absolute right-4 bottom-10 z-30 flex flex-col items-end gap-2"
+        >
+          {reviewPillOpen && (
+            <div className="w-[min(360px,calc(100vw-3rem))] overflow-hidden rounded-2xl border border-white/[0.12] bg-[#0B0F1A]/96 shadow-[0_18px_50px_rgba(0,0,0,0.72)] backdrop-blur-2xl">
+              <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-2 text-[11px]">
+                <span className="font-medium text-white">
+                  Queued Review Comments ({reviewComments.length})
+                </span>
+                {onClearReviewComments && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClearReviewComments();
+                      setReviewPillOpen(false);
+                    }}
+                    className="text-[10.5px] text-[#8B95AA] hover:text-rose-300 cursor-pointer"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+              <div className="max-h-48 space-y-1.5 overflow-y-auto p-2.5">
+                {reviewComments.map((c) => (
+                  <div
+                    key={c.id}
+                    className="flex items-start justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.03] px-2.5 py-1.5 text-[11px]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (activeFile?.path === c.path) jumpToLineNumber(c.line);
+                      }}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="font-mono text-[10px] text-[#7DD3FC]">
+                        {c.path.split('/').pop()}:L{c.line}
+                        {c.endLine && c.endLine > c.line ? `-L${c.endLine}` : ''}
+                      </div>
+                      <div className="mt-0.5 break-words text-[#D6DCE9]">{c.text}</div>
+                    </button>
+                    {onRemoveReviewComment && (
+                      <button
+                        type="button"
+                        onClick={() => onRemoveReviewComment(c.id)}
+                        aria-label="Delete review comment"
+                        className="shrink-0 rounded p-0.5 text-[#707A8F] hover:text-rose-300"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center gap-1 rounded-full border border-[#38BDF8]/35 bg-[#0B101D]/92 p-1 shadow-[0_12px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+            <button
+              type="button"
+              onClick={() => setReviewPillOpen((v) => !v)}
+              className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium text-[#D6E6FF] hover:bg-white/[0.06] cursor-pointer"
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <span>
+                {reviewComments.length} comment{reviewComments.length === 1 ? '' : 's'}
+              </span>
+            </button>
+            {onSubmitReviewComments && (
+              <button
+                type="button"
+                data-testid="submit-review-comments-btn"
+                onClick={() => {
+                  setReviewPillOpen(false);
+                  onSubmitReviewComments();
+                }}
+                className="flex items-center gap-1 rounded-full bg-[#38BDF8] px-3 py-1 text-[11px] font-semibold text-[#090B0F] hover:bg-[#7DD3FC] cursor-pointer"
+              >
+                <SendHorizontal className="h-3 w-3" />
+                <span>Submit to Agent</span>
+              </button>
+            )}
           </div>
         </div>
       )}

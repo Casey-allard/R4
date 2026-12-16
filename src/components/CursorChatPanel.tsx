@@ -12,6 +12,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  Columns2,
   Copy,
   Download,
   ExternalLink,
@@ -24,6 +25,8 @@ import {
   ListPlus,
   Loader2,
   Maximize2,
+  Mic,
+  MicOff,
   Orbit,
   Paperclip,
   Pencil,
@@ -33,6 +36,7 @@ import {
   SendHorizontal,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Square,
   Terminal,
   Trash2,
@@ -83,6 +87,19 @@ import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
 import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
 import { HtmlSandboxPreviewCard, MermaidDiagramCard } from './ArtifactVisualRenderer';
 import { VisualLightboxModal } from './VisualLightboxModal';
+import { InteractiveDecisionCard } from './InteractiveDecisionCard';
+import {
+  extractInteractiveQuestions,
+  stripAskQuestionBlocks,
+} from '../engine/interactiveAgentCards';
+
+export interface ChatImageAttachment {
+  readonly id: string;
+  readonly name: string;
+  readonly mimeType: string;
+  readonly dataUrl: string;
+  readonly sizeBytes: number;
+}
 
 export interface ChatInlineVisual {
   readonly name: string;
@@ -130,6 +147,7 @@ export interface ChatMessage {
   readonly mode: ChatMode;
   readonly engineLabel?: string;
   readonly attachedPaths?: readonly string[];
+  readonly attachedImages?: readonly ChatImageAttachment[];
   readonly proposedEdit?: ProposedCodeEdit;
   readonly stepReport?: D11StepReport;
   readonly toolCalls?: readonly StudioToolCallLog[];
@@ -169,7 +187,7 @@ interface CursorChatPanelProps {
   onToggleOnlineTools: () => void;
   isGenerating: boolean;
   onStopGenerating: () => void;
-  onSendMessage: (text: string) => void;
+  onSendMessage: (text: string, attachedImages?: readonly ChatImageAttachment[]) => void;
   onEditMessage: (messageId: string, newText: string) => void;
   onRegenerateMessage: (messageId: string) => void;
   onExecuteSlashCommand: (name: SlashCommandName, args: string) => void;
@@ -221,6 +239,8 @@ interface CursorChatPanelProps {
   onSendQueuedNow?: (index: number) => void;
   onForkFromMessage?: (messageId: string) => void;
   onApplyCodeBlock?: (code: string, lang: string) => void;
+  onPreviewCodeBlockDiff?: (code: string, lang: string) => void;
+  onApproveArtifactByName?: (name: string) => void;
   snippets?: readonly PromptSnippet[];
   onAddSnippet?: (title: string, prompt: string) => void;
   onDeleteSnippet?: (id: string) => void;
@@ -374,6 +394,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
   onRunCommand,
   onRunPython,
   onApplyCode,
+  onPreviewCodeDiff,
   activeFileName,
   workspacePaths,
   onOpenFileAtLine,
@@ -383,6 +404,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
   onRunCommand?: (command: string) => void;
   onRunPython?: (code: string) => void;
   onApplyCode?: (code: string, lang: string) => void;
+  onPreviewCodeDiff?: (code: string, lang: string) => void;
   activeFileName?: string;
   workspacePaths?: readonly string[];
   onOpenFileAtLine?: (path: string, line?: number) => void;
@@ -477,6 +499,22 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                     >
                       <Play className="h-3 w-3" />
                       <span>Run</span>
+                    </button>
+                  )}
+                  {canApplyToFile && onPreviewCodeDiff && (
+                    <button
+                      type="button"
+                      data-testid="code-review-diff-btn"
+                      onClick={() => onPreviewCodeDiff(code, rawLang)}
+                      title={
+                        activeFileName
+                          ? `Preview diff against ${activeFileName} in Editor`
+                          : 'Preview diff in Editor before committing'
+                      }
+                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#7DD3FC] transition-colors hover:bg-[#152238] hover:text-white"
+                    >
+                      <Columns2 className="h-3 w-3" />
+                      <span>Diff</span>
                     </button>
                   )}
                   {canApplyToFile && onApplyCode && (
@@ -740,6 +778,7 @@ function DeferredMarkdownMessage({
   onRunCommand,
   onRunPython,
   onApplyCode,
+  onPreviewCodeDiff,
   activeFileName,
   workspacePaths,
   onOpenFileAtLine,
@@ -749,6 +788,7 @@ function DeferredMarkdownMessage({
   onRunCommand?: (command: string) => void;
   onRunPython?: (code: string) => void;
   onApplyCode?: (code: string, lang: string) => void;
+  onPreviewCodeDiff?: (code: string, lang: string) => void;
   activeFileName?: string;
   workspacePaths?: readonly string[];
   onOpenFileAtLine?: (path: string, line?: number) => void;
@@ -763,6 +803,7 @@ function DeferredMarkdownMessage({
         onRunCommand={onRunCommand}
         onRunPython={onRunPython}
         onApplyCode={onApplyCode}
+        onPreviewCodeDiff={onPreviewCodeDiff}
         activeFileName={activeFileName}
         workspacePaths={workspacePaths}
         onOpenFileAtLine={onOpenFileAtLine}
@@ -836,6 +877,8 @@ export function CursorChatPanel({
   onSendQueuedNow,
   onForkFromMessage,
   onApplyCodeBlock,
+  onPreviewCodeBlockDiff,
+  onApproveArtifactByName,
   snippets = [],
   onAddSnippet,
   onDeleteSnippet,
@@ -875,7 +918,125 @@ export function CursorChatPanel({
   const [dismissedAutocomplete, setDismissedAutocomplete] = useState(false);
   const [isAtBottom, setIsAtBottom] = useState(true);
   const [lightboxVisual, setLightboxVisual] = useState<ChatInlineVisual | null>(null);
+  const [pendingImages, setPendingImages] = useState<ChatImageAttachment[]>([]);
+  const [isVoiceListening, setIsVoiceListening] = useState(false);
+  const speechRecRef = useRef<{ stop: () => void } | null>(null);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
+
+  const speechApiSupported =
+    typeof window !== 'undefined' &&
+    Boolean(
+      (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+        .SpeechRecognition ||
+        (window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown })
+          .webkitSpeechRecognition
+    );
+
+  const ingestImageFiles = (fileList: FileList | readonly File[]) => {
+    const imgs = Array.from(fileList).filter(
+      (f) => f.type.startsWith('image/') && f.size <= 5 * 1024 * 1024
+    );
+    if (imgs.length === 0) return false;
+    imgs.slice(0, 4).forEach((file) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+        if (!dataUrl) return;
+        setPendingImages((prev) =>
+          [
+            ...prev,
+            {
+              id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              name: file.name || 'screenshot.png',
+              mimeType: file.type || 'image/png',
+              dataUrl,
+              sizeBytes: file.size,
+            },
+          ].slice(-4)
+        );
+      };
+      reader.readAsDataURL(file);
+    });
+    return true;
+  };
+
+  useEffect(() => {
+    return () => {
+      try {
+        speechRecRef.current?.stop();
+      } catch {
+        // ignore cleanup error
+      }
+    };
+  }, []);
+
+  const toggleVoiceDictation = () => {
+    if (isVoiceListening) {
+      try {
+        speechRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
+      setIsVoiceListening(false);
+      return;
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+      webkitSpeechRecognition?: new () => {
+        continuous: boolean;
+        interimResults: boolean;
+        lang: string;
+        onresult: ((ev: { results: ArrayLike<{ 0?: { transcript?: string } }> }) => void) | null;
+        onerror: (() => void) | null;
+        onend: (() => void) | null;
+        start: () => void;
+        stop: () => void;
+      };
+    };
+    const Rec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!Rec) return;
+    try {
+      const rec = new Rec();
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.lang = navigator.language || 'en-US';
+      rec.onresult = (ev) => {
+        const parts: string[] = [];
+        for (let i = 0; i < ev.results.length; i++) {
+          const t = ev.results[i]?.[0]?.transcript?.trim();
+          if (t) parts.push(t);
+        }
+        const spoken = parts.join(' ').trim();
+        if (spoken) {
+          setInput((prev) => (prev.trim() ? `${prev.trimEnd()} ${spoken}` : spoken));
+        }
+      };
+      rec.onerror = () => {
+        speechRecRef.current = null;
+        setIsVoiceListening(false);
+      };
+      rec.onend = () => {
+        speechRecRef.current = null;
+        setIsVoiceListening(false);
+      };
+      speechRecRef.current = rec;
+      setIsVoiceListening(true);
+      rec.start();
+    } catch {
+      speechRecRef.current = null;
+      setIsVoiceListening(false);
+    }
+  };
   const [extraHistory, setExtraHistory] = useState<string[]>([]);
   const draftBeforeHistoryRef = useRef<string>('');
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -1261,18 +1422,32 @@ export function CursorChatPanel({
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const trimmed = input.trim();
-    if (!trimmed) return;
+    if (!trimmed && pendingImages.length === 0) return;
+
+    const outgoingText = trimmed || 'Inspect the attached screenshot(s).';
+    const imagesToSend = pendingImages.length > 0 ? [...pendingImages] : undefined;
+
+    if (isVoiceListening) {
+      try {
+        speechRecRef.current?.stop();
+      } catch {
+        // ignore
+      }
+      speechRecRef.current = null;
+      setIsVoiceListening(false);
+    }
 
     // If the Agent is actively streaming, queue normal follow-ups cleanly instead of blocking input
     if (isGenerating) {
-      if (!trimmed.startsWith('/') && onQueueMessage) {
-        onQueueMessage(trimmed);
+      if (!outgoingText.startsWith('/') && onQueueMessage) {
+        onQueueMessage(outgoingText);
         setExtraHistory((prev) =>
-          prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-39), trimmed]
+          prev[prev.length - 1] === outgoingText ? prev : [...prev.slice(-39), outgoingText]
         );
         setHistoryCursor(-1);
         draftBeforeHistoryRef.current = '';
         setInput('');
+        setPendingImages([]);
         setShowContextPicker(false);
         setShowModelPopover(false);
         setShowRulesPopover(false);
@@ -1284,18 +1459,19 @@ export function CursorChatPanel({
     }
 
     // Check auto-discovered project slash workflows first (e.g., `/review src/foo.ts`)
-    if (trimmed.startsWith('/') && onExecuteWorkflow) {
-      const spaceIdx = trimmed.indexOf(' ');
-      const cmdToken = (spaceIdx === -1 ? trimmed : trimmed.slice(0, spaceIdx)).toLowerCase();
-      const wfArgs = spaceIdx === -1 ? '' : trimmed.slice(spaceIdx + 1).trim();
+    if (outgoingText.startsWith('/') && onExecuteWorkflow) {
+      const spaceIdx = outgoingText.indexOf(' ');
+      const cmdToken = (spaceIdx === -1 ? outgoingText : outgoingText.slice(0, spaceIdx)).toLowerCase();
+      const wfArgs = spaceIdx === -1 ? '' : outgoingText.slice(spaceIdx + 1).trim();
       const matchedWf = projectWorkflows.find((wf) => wf.command.toLowerCase() === cmdToken);
       if (matchedWf) {
         setExtraHistory((prev) =>
-          prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-39), trimmed]
+          prev[prev.length - 1] === outgoingText ? prev : [...prev.slice(-39), outgoingText]
         );
         setHistoryCursor(-1);
         draftBeforeHistoryRef.current = '';
         setInput('');
+        setPendingImages([]);
         setShowContextPicker(false);
         setShowModelPopover(false);
         setShowRulesPopover(false);
@@ -1307,14 +1483,15 @@ export function CursorChatPanel({
       }
     }
 
-    const parsedSlash = parseSlashCommand(trimmed);
+    const parsedSlash = parseSlashCommand(outgoingText);
     if (parsedSlash) {
       setExtraHistory((prev) =>
-        prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-39), trimmed]
+        prev[prev.length - 1] === outgoingText ? prev : [...prev.slice(-39), outgoingText]
       );
       setHistoryCursor(-1);
       draftBeforeHistoryRef.current = '';
       setInput('');
+      setPendingImages([]);
       setShowContextPicker(false);
       setShowModelPopover(false);
       setShowRulesPopover(false);
@@ -1325,13 +1502,14 @@ export function CursorChatPanel({
       return;
     }
     setExtraHistory((prev) =>
-      prev[prev.length - 1] === trimmed ? prev : [...prev.slice(-39), trimmed]
+      prev[prev.length - 1] === outgoingText ? prev : [...prev.slice(-39), outgoingText]
     );
     setHistoryCursor(-1);
     draftBeforeHistoryRef.current = '';
     setIsAtBottom(true);
-    onSendMessage(trimmed);
+    onSendMessage(outgoingText, imagesToSend);
     setInput('');
+    setPendingImages([]);
     setShowContextPicker(false);
     setShowModelPopover(false);
     setShowRulesPopover(false);
@@ -1730,6 +1908,28 @@ export function CursorChatPanel({
                             ))}
                           </div>
                         )}
+                        {msg.attachedImages && msg.attachedImages.length > 0 && (
+                          <div
+                            data-testid="message-image-attachments"
+                            className="mt-2 flex flex-wrap items-center gap-2"
+                          >
+                            {msg.attachedImages.map((img) => (
+                              <div
+                                key={img.id}
+                                className="group/img relative overflow-hidden rounded-xl border border-white/[0.12] bg-[#080B12] p-1"
+                              >
+                                <img
+                                  src={img.dataUrl}
+                                  alt={img.name}
+                                  className="h-14 w-20 rounded-lg object-cover"
+                                />
+                                <div className="mt-0.5 max-w-[80px] truncate px-0.5 font-mono text-[9.5px] text-[#9BA5B8]">
+                                  {img.name}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        )}
                       </>
                     )}
                   </div>
@@ -2039,16 +2239,89 @@ export function CursorChatPanel({
                         {msg.content}
                       </div>
                     ) : msg.content ? (
-                      <DeferredMarkdownMessage
-                        text={msg.content}
-                        isStreaming={Boolean(msg.isStreaming)}
-                        onRunCommand={onRunCommandInTerminal}
-                        onRunPython={onRunPythonCode}
-                        onApplyCode={onApplyCodeBlock}
-                        activeFileName={activeFilePath.split('/').pop() ?? activeFilePath}
-                        workspacePaths={files.map((f) => f.path)}
-                        onOpenFileAtLine={onOpenFileAtLine}
-                      />
+                      (() => {
+                        const questionBlock = !msg.isStreaming
+                          ? extractInteractiveQuestions(msg.content)
+                          : null;
+                        const cleanProse = questionBlock
+                          ? stripAskQuestionBlocks(msg.content)
+                          : msg.content;
+                        const planArtifactName = !msg.isStreaming
+                          ? msg.artifactNames?.find((n) => /plan/i.test(n))
+                          : undefined;
+                        return (
+                          <>
+                            {cleanProse && (
+                              <DeferredMarkdownMessage
+                                text={cleanProse}
+                                isStreaming={Boolean(msg.isStreaming)}
+                                onRunCommand={onRunCommandInTerminal}
+                                onRunPython={onRunPythonCode}
+                                onApplyCode={onApplyCodeBlock}
+                                onPreviewCodeDiff={onPreviewCodeBlockDiff}
+                                activeFileName={activeFilePath.split('/').pop() ?? activeFilePath}
+                                workspacePaths={files.map((f) => f.path)}
+                                onOpenFileAtLine={onOpenFileAtLine}
+                              />
+                            )}
+                            {questionBlock && (
+                              <InteractiveDecisionCard
+                                block={questionBlock}
+                                disabled={isGenerating}
+                                onSubmitAnswer={(ans) => onSendMessage(ans)}
+                              />
+                            )}
+                            {(planArtifactName ||
+                              (!msg.isStreaming &&
+                                msg.mode === 'plan' &&
+                                msgIdx === messages.length - 1)) && (
+                              <div
+                                data-testid="plan-proceed-card"
+                                className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-3 py-2 text-xs"
+                              >
+                                <span className="flex items-center gap-1.5 font-medium text-[#A7F3D0]">
+                                  <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
+                                  <span>
+                                    {planArtifactName
+                                      ? `Plan ready (${planArtifactName})`
+                                      : 'Implementation plan drafted'}
+                                  </span>
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  {planArtifactName && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenArtifactByName(planArtifactName)}
+                                      className="rounded-lg border border-white/[0.12] bg-white/[0.05] px-2.5 py-1 text-[11px] text-[#DCE4F4] hover:bg-white/[0.1] hover:text-white cursor-pointer"
+                                    >
+                                      Inspect Plan
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    data-testid="plan-proceed-btn"
+                                    disabled={isGenerating}
+                                    onClick={() => {
+                                      if (planArtifactName && onApproveArtifactByName) {
+                                        onApproveArtifactByName(planArtifactName);
+                                      } else {
+                                        onChangeChatMode('agent');
+                                        onSendMessage(
+                                          'Approved. Proceed to implement this plan cleanly in the workspace.'
+                                        );
+                                      }
+                                    }}
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[#34D399] px-2.5 py-1 text-[11px] font-semibold text-[#06130C] hover:bg-[#6EE7B7] disabled:opacity-45 cursor-pointer"
+                                  >
+                                    <Play className="h-3 w-3" />
+                                    <span>Proceed</span>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        );
+                      })()
                     ) : null}
 
                     {/* Direct Workspace File Apply (clean, no bulky diff review) */}
@@ -3051,27 +3324,67 @@ export function CursorChatPanel({
               </div>
             )}
 
-          {/* Composer Input Card (supports drag-and-drop local files) */}
+          {/* Composer Input Card (supports drag-and-drop local files & screenshot paste) */}
           <form
             onSubmit={handleSubmit}
             onDragOver={(e) => {
-              if (!onDropFilesToChat) return;
+              const hasFiles = e.dataTransfer?.types?.includes('Files');
+              if (!onDropFilesToChat && !hasFiles) return;
               e.preventDefault();
               setIsDraggingFiles(true);
             }}
             onDragLeave={() => setIsDraggingFiles(false)}
             onDrop={(e) => {
-              if (!onDropFilesToChat) return;
               e.preventDefault();
               setIsDraggingFiles(false);
               if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                onDropFilesToChat(e.dataTransfer.files);
+                const allFiles = Array.from(e.dataTransfer.files);
+                const imageFiles = allFiles.filter((f) => f.type.startsWith('image/'));
+                const nonImageFiles = allFiles.filter((f) => !f.type.startsWith('image/'));
+                if (imageFiles.length > 0) {
+                  ingestImageFiles(imageFiles);
+                }
+                if (nonImageFiles.length > 0 && onDropFilesToChat) {
+                  onDropFilesToChat(e.dataTransfer.files);
+                }
               }
             }}
             className={`rounded-2xl border bg-[#0A0D14]/62 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_18px_54px_rgba(0,0,0,0.52)] backdrop-blur-2xl backdrop-saturate-150 transition-all duration-200 focus-within:border-white/[0.19] focus-within:bg-[#0B0F18]/78 focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.11),0_22px_64px_rgba(0,0,0,0.58),0_0_0_1px_rgba(56,189,248,0.16)] ${
               isDraggingFiles ? 'border-[#38BDF8]/70 ring-1 ring-[#38BDF8]/30' : 'border-white/[0.09]'
             }`}
           >
+            {pendingImages.length > 0 && (
+              <div
+                data-testid="composer-image-chips"
+                className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-3.5 pt-2.5 pb-2"
+              >
+                {pendingImages.map((img) => (
+                  <div
+                    key={img.id}
+                    className="relative flex items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.04] py-1 pr-2 pl-1"
+                  >
+                    <img
+                      src={img.dataUrl}
+                      alt={img.name}
+                      className="h-7 w-7 rounded-lg object-cover"
+                    />
+                    <span className="max-w-[110px] truncate font-mono text-[10.5px] text-[#DCE4F4]">
+                      {img.name}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingImages((prev) => prev.filter((item) => item.id !== img.id))
+                      }
+                      aria-label={`Remove ${img.name}`}
+                      className="rounded p-0.5 text-[#7E899F] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               value={input}
@@ -3081,27 +3394,40 @@ export function CursorChatPanel({
                 setDismissedAutocomplete(false);
                 if (historyCursor !== -1) setHistoryCursor(-1);
               }}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.items ?? []);
+                const pastedImages: File[] = [];
+                for (const item of items) {
+                  if (item.kind === 'file' && item.type.startsWith('image/')) {
+                    const f = item.getAsFile();
+                    if (f) pastedImages.push(f);
+                  }
+                }
+                if (pastedImages.length > 0) {
+                  ingestImageFiles(pastedImages);
+                }
+              }}
               onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? input.length)}
               onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? input.length)}
               onKeyDown={handleKeyDown}
               rows={2}
               placeholder={
                 isDraggingFiles
-                  ? 'Drop files or .uor-lut checkpoint…'
+                  ? 'Drop files, screenshots, or .uor-lut checkpoint…'
                   : isGenerating
                     ? 'Type next follow-up and press Enter to queue…'
                     : chatMode === 'plan'
-                      ? 'Plan mode (read-only): describe a feature to draft an interactive Artifact plan…'
+                      ? 'Plan mode (read-only): research & draft an interactive plan before editing…'
                       : chatMode === 'ask'
                         ? 'Ask a question…'
-                        : 'Ask anything, @file for context, / for commands…'
+                        : 'Fast mode — ask anything, @file for context, / for commands…'
               }
               aria-label="Agent chat prompt"
               className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#7A849A]/85 focus:outline-none"
             />
-            <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-0.5">
-              <div className="flex min-w-0 items-center gap-1">
-                {/* Clean Plan / Agent / Ask Switch */}
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 pb-2.5 pt-0.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                {/* Clean Plan / Fast / Ask Switch */}
                 <div
                   role="group"
                   aria-label="Chat mode"
@@ -3126,14 +3452,14 @@ export function CursorChatPanel({
                     data-testid="chat-mode-agent-btn"
                     aria-pressed={chatMode !== 'ask' && chatMode !== 'plan'}
                     onClick={() => onChangeChatMode('agent')}
-                    title="Agent mode — workspace, shell, and MCP tools enabled"
+                    title="Fast mode (Agent) — workspace, shell, and MCP tools execute directly"
                     className={`rounded-md px-2 py-0.5 font-medium transition-all ${
                       chatMode !== 'ask' && chatMode !== 'plan'
                         ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                         : 'text-[#848EA4] hover:text-[#DCE3F2]'
                     }`}
                   >
-                    Agent
+                    Fast
                   </button>
                   <button
                     type="button"
@@ -3172,16 +3498,16 @@ export function CursorChatPanel({
                         setShowQuickControlsPopover(false);
                       }}
                       aria-expanded={showModelPopover}
-                      className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
+                      className="flex min-w-[108px] items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
-                      <span className="max-w-[122px] truncate sm:max-w-[180px]">{activeTargetLabel}</span>
+                      <span className="max-w-[144px] truncate sm:max-w-[180px]">{activeTargetLabel}</span>
                       <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7A90]" />
                     </button>
                   );
                 })()}
 
-                <span className="mx-0.5 h-3.5 w-px bg-white/[0.08]" />
+                <span className="mx-0.5 hidden h-3.5 w-px bg-white/[0.08] sm:inline-block" />
 
                 {/* Quiet Icon Controls */}
                 <button
@@ -3336,6 +3662,28 @@ export function CursorChatPanel({
                   onCompact={() => onExecuteSlashCommand('compact', '')}
                 />
 
+                {speechApiSupported && (
+                  <button
+                    type="button"
+                    data-testid="composer-voice-btn"
+                    onClick={toggleVoiceDictation}
+                    aria-pressed={isVoiceListening}
+                    aria-label={isVoiceListening ? 'Stop voice dictation' : 'Voice-to-prompt dictation'}
+                    title={isVoiceListening ? 'Stop voice dictation' : 'Dictate prompt with microphone'}
+                    className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                      isVoiceListening
+                        ? 'animate-pulse bg-rose-500/20 text-rose-300'
+                        : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
+                    }`}
+                  >
+                    {isVoiceListening ? (
+                      <MicOff className="h-3.5 w-3.5" />
+                    ) : (
+                      <Mic className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
+
                 {isGenerating ? (
                   <>
                     {input.trim() && onQueueMessage && (
@@ -3362,7 +3710,7 @@ export function CursorChatPanel({
                 ) : (
                   <button
                     type="submit"
-                    disabled={!input.trim()}
+                    disabled={!input.trim() && pendingImages.length === 0}
                     aria-label="Send message"
                     className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EDF2FC] text-[#090B0F] shadow-[0_2px_10px_rgba(255,255,255,0.14)] transition-all hover:bg-white active:scale-95 disabled:bg-white/[0.06] disabled:text-[#555F74] disabled:shadow-none"
                   >

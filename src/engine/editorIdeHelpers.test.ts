@@ -14,6 +14,7 @@ import {
   findAndReplaceInText,
   moveSelectedLines,
   parseInlineFileCitation,
+  formatReviewCommentsPrompt,
   toggleLineComment,
 } from './editorIdeHelpers.ts';
 
@@ -236,4 +237,29 @@ test('parseInlineFileCitation resolves known workspace paths and line citations 
   assert.equal(parseInlineFileCitation('https://example.com/a.ts', known), null);
   assert.equal(parseInlineFileCitation('unknown.ts:10', known), null);
   assert.equal(parseInlineFileCitation('foo(bar)', known), null);
+});
+
+test('formatReviewCommentsPrompt groups multi-line inline review comments cleanly', () => {
+  const prompt = formatReviewCommentsPrompt([
+    {
+      id: 'c1',
+      path: 'src/engine/hopf.ts',
+      line: 42,
+      excerpt: 'const theta = atan2(y, x);',
+      text: 'Replace float atan2 with LUT projection',
+      createdAt: '14:00',
+    },
+    {
+      id: 'c2',
+      path: 'src/engine/hopf.ts',
+      line: 12,
+      endLine: 15,
+      text: 'Add docstring for Q8 scaling',
+      createdAt: '14:01',
+    },
+  ]);
+  assert.match(prompt, /2 inline code review comments/);
+  assert.match(prompt, /### `src\/engine\/hopf\.ts`/);
+  assert.match(prompt, /\*\*L12-L15\*\*: Add docstring for Q8 scaling/);
+  assert.match(prompt, /\*\*L42\*\* \(`const theta = atan2\(y, x\);`\): Replace float atan2/);
 });

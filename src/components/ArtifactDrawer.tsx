@@ -409,6 +409,23 @@ export function ArtifactDrawer({
                       </button>
                     </div>
                   ))}
+                  {onRequestRevision && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        data-testid="artifact-submit-comments-btn"
+                        onClick={() => {
+                          if (isDirty && onUpdateArtifact) {
+                            onUpdateArtifact(artifact.id, draft);
+                          }
+                          onRequestRevision(effectiveArtifact, pendingComments);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-md bg-[#38BDF8] px-2.5 py-1 text-[11px] font-semibold text-[#090B0F] hover:bg-[#7DD3FC] cursor-pointer"
+                      >
+                        <span>Submit Review Comments to Agent</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

@@ -1,5 +1,17 @@
-import { useId, useMemo, useState } from 'react';
-import { Code2, Eye, Globe, RefreshCw, Workflow } from 'lucide-react';
+import { useEffect, useId, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Code2,
+  Eye,
+  Globe,
+  Monitor,
+  RefreshCw,
+  Smartphone,
+  Sparkles,
+  Tablet,
+  Workflow,
+  X,
+} from 'lucide-react';
 import { WorkspaceFile } from '../engine/d11Runtime';
 import { extractMermaidCodeFromMarkdown } from '../engine/markdownBlocks';
 
@@ -542,40 +554,145 @@ export function MermaidDiagramCard({ code }: { code: string }) {
   );
 }
 
-function buildSandboxedDocument(rawCode: string, isSvg: boolean): string {
+type PreviewViewport = 'desktop' | 'tablet' | 'mobile';
+
+function injectPreviewConsoleShim(html: string, previewId: string): string {
+  const shim = `<script>(function(){try{var id=${JSON.stringify(previewId)};var post=function(msg){try{window.parent.postMessage({source:'uor-preview-console',previewId:id,level:'error',message:String(msg).slice(0,400)},'*');}catch(_){}};var origErr=console.error;console.error=function(){try{var s=Array.prototype.map.call(arguments,function(a){return typeof a==='string'?a:JSON.stringify(a);}).join(' ');post(s);}catch(_){}return origErr.apply(console,arguments);};window.addEventListener('error',function(e){post((e.message||'Script error')+(e.lineno?' (L'+e.lineno+')':''));});window.addEventListener('unhandledrejection',function(e){var r=e&&e.reason;post('Unhandled rejection: '+(r&&r.message?r.message:String(r)));});}catch(_){}})();</script>`;
+  if (/<head\b[^>]*>/i.test(html)) {
+    return html.replace(/<head\b[^>]*>/i, (m) => `${m}${shim}`);
+  }
+  if (/<body\b[^>]*>/i.test(html)) {
+    return html.replace(/<body\b[^>]*>/i, (m) => `${shim}${m}`);
+  }
+  return `${shim}${html}`;
+}
+
+function buildSandboxedDocument(rawCode: string, isSvg: boolean, previewId?: string): string {
   if (isSvg || /^\s*(?:<\?xml[\s\S]{0,400}?)?(?:<!doctype\s+svg[\s\S]{0,400}?)?<svg\b/i.test(rawCode)) {
     return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#090B10;color:#E6E8EC;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;}svg{max-width:100%;max-height:100%;width:auto;height:auto;border-radius:8px;}</style></head><body>${rawCode}</body></html>`;
   }
-  if (/<html[\s>]/i.test(rawCode) || /<!doctype/i.test(rawCode)) {
-    return rawCode;
-  }
-  return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:16px;background:#090B10;color:#E6E8EC;font-family:system-ui,-apple-system,sans-serif;}</style></head><body>${rawCode}</body></html>`;
+  const baseDoc =
+    /<html[\s>]/i.test(rawCode) || /<!doctype/i.test(rawCode)
+      ? rawCode
+      : `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:16px;background:#090B10;color:#E6E8EC;font-family:system-ui,-apple-system,sans-serif;}</style></head><body>${rawCode}</body></html>`;
+  return previewId ? injectPreviewConsoleShim(baseDoc, previewId) : baseDoc;
 }
 
 export function HtmlSandboxPreviewCard({
   code,
   title = 'HTML Preview',
   heightClass = 'h-64',
+  onFixPreviewError,
 }: {
   code: string;
   title?: string;
   heightClass?: string;
+  onFixPreviewError?: (payload: { title: string; errors: readonly string[] }) => void;
 }) {
+  const previewId = useId();
   const [showSource, setShowSource] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [viewport, setViewport] = useState<PreviewViewport>('desktop');
+  const [consoleErrors, setConsoleErrors] = useState<string[]>([]);
+  const isSvg = title.toLowerCase().includes('svg');
   const srcDoc = useMemo(
-    () => buildSandboxedDocument(code, title.toLowerCase().includes('svg')),
-    [code, title]
+    () => buildSandboxedDocument(code, isSvg, previewId),
+    [code, isSvg, previewId]
   );
+
+  useEffect(() => {
+    setConsoleErrors([]);
+  }, [code, reloadNonce]);
+
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      const data = ev.data as {
+        source?: string;
+        previewId?: string;
+        level?: string;
+        message?: string;
+      } | null;
+      if (
+        !data ||
+        data.source !== 'uor-preview-console' ||
+        data.previewId !== previewId ||
+        typeof data.message !== 'string'
+      ) {
+        return;
+      }
+      const msg = data.message.trim();
+      if (!msg) return;
+      setConsoleErrors((prev) => (prev.includes(msg) ? prev : [...prev.slice(-11), msg]));
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [previewId]);
+
+  const viewportWidthClass =
+    viewport === 'mobile'
+      ? 'mx-auto w-[390px] max-w-full border-x border-white/[0.1] shadow-[0_0_32px_rgba(0,0,0,0.45)]'
+      : viewport === 'tablet'
+        ? 'mx-auto w-[768px] max-w-full border-x border-white/[0.1] shadow-[0_0_32px_rgba(0,0,0,0.45)]'
+        : 'w-full';
 
   return (
     <div className="overflow-hidden rounded-xl border border-[#232D42] bg-[#080B12]">
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-[11px] text-[#8B95A8]">
-        <span className="flex items-center gap-1.5 font-mono text-[#6EE7B7]">
-          <Globe className="h-3.5 w-3.5" />
-          <span>{title}</span>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-[11px] text-[#8B95A8]">
+        <span className="flex min-w-0 items-center gap-1.5 font-mono text-[#6EE7B7]">
+          <Globe className="h-3.5 w-3.5 shrink-0" />
+          <span className="truncate">{title}</span>
         </span>
         <div className="flex items-center gap-1">
+          {!showSource && (
+            <div
+              role="group"
+              aria-label="Preview viewport width"
+              className="mr-1 flex items-center rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5"
+            >
+              <button
+                type="button"
+                data-testid="preview-viewport-desktop"
+                aria-pressed={viewport === 'desktop'}
+                onClick={() => setViewport('desktop')}
+                title="Desktop viewport (100%)"
+                className={`rounded p-0.5 transition-colors ${
+                  viewport === 'desktop'
+                    ? 'bg-white/[0.14] text-white'
+                    : 'text-[#7C869B] hover:text-white'
+                }`}
+              >
+                <Monitor className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                data-testid="preview-viewport-tablet"
+                aria-pressed={viewport === 'tablet'}
+                onClick={() => setViewport('tablet')}
+                title="Tablet viewport (768px)"
+                className={`rounded p-0.5 transition-colors ${
+                  viewport === 'tablet'
+                    ? 'bg-white/[0.14] text-white'
+                    : 'text-[#7C869B] hover:text-white'
+                }`}
+              >
+                <Tablet className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                data-testid="preview-viewport-mobile"
+                aria-pressed={viewport === 'mobile'}
+                onClick={() => setViewport('mobile')}
+                title="Mobile viewport (390px)"
+                className={`rounded p-0.5 transition-colors ${
+                  viewport === 'mobile'
+                    ? 'bg-white/[0.14] text-white'
+                    : 'text-[#7C869B] hover:text-white'
+                }`}
+              >
+                <Smartphone className="h-3 w-3" />
+              </button>
+            </div>
+          )}
           {!showSource && (
             <button
               type="button"
@@ -596,18 +713,55 @@ export function HtmlSandboxPreviewCard({
           </button>
         </div>
       </div>
+      {consoleErrors.length > 0 && !showSource && (
+        <div
+          data-testid="preview-console-errors"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/25 bg-rose-950/35 px-3 py-1.5 text-[11px] text-[#FECACA]"
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-mono">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <span className="truncate">
+              {consoleErrors.length} runtime error{consoleErrors.length === 1 ? '' : 's'}:{' '}
+              {consoleErrors[consoleErrors.length - 1]}
+            </span>
+          </span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onFixPreviewError && (
+              <button
+                type="button"
+                data-testid="preview-fix-error-btn"
+                onClick={() => onFixPreviewError({ title, errors: consoleErrors })}
+                className="flex items-center gap-1 rounded-md border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-2 py-0.5 text-[10.5px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/25 hover:text-white cursor-pointer"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>Fix with Agent</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setConsoleErrors([])}
+              aria-label="Clear preview console errors"
+              className="rounded p-0.5 text-[#FCA5A5] hover:bg-white/[0.08] hover:text-white"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      )}
       {showSource ? (
         <pre className="max-h-64 overflow-auto px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-[#D8E0EE]">
           <code>{code}</code>
         </pre>
       ) : (
-        <iframe
-          key={reloadNonce}
-          title={title}
-          sandbox="allow-scripts"
-          srcDoc={srcDoc}
-          className={`w-full border-0 bg-[#090B10] ${heightClass}`}
-        />
+        <div className="w-full overflow-x-auto bg-[#06080D]">
+          <iframe
+            key={reloadNonce}
+            title={title}
+            sandbox="allow-scripts"
+            srcDoc={srcDoc}
+            className={`block border-0 bg-[#090B10] ${viewportWidthClass} ${heightClass}`}
+          />
+        </div>
       )}
     </div>
   );
@@ -637,13 +791,22 @@ function inlineRelativeWorkspaceAssets(html: string, files: readonly WorkspaceFi
   return out;
 }
 
-export function WorkspacePreviewPane({ files }: { files: readonly WorkspaceFile[] }) {
+export function WorkspacePreviewPane({
+  files,
+  onFixPreviewError,
+}: {
+  files: readonly WorkspaceFile[];
+  onFixPreviewError?: (payload: { title: string; errors: readonly string[] }) => void;
+}) {
+  const previewId = useId();
   const previewableFiles = useMemo(
     () => files.filter((f) => /\.(html?|svg)$/i.test(f.path)),
     [files]
   );
   const [selectedPath, setSelectedPath] = useState<string>('');
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [viewport, setViewport] = useState<PreviewViewport>('desktop');
+  const [consoleErrors, setConsoleErrors] = useState<string[]>([]);
 
   const active =
     previewableFiles.find((f) => f.path === selectedPath) ?? previewableFiles[0] ?? null;
@@ -651,11 +814,38 @@ export function WorkspacePreviewPane({ files }: { files: readonly WorkspaceFile[
   const srcDoc = useMemo(() => {
     if (!active) return '';
     if (/\.svg$/i.test(active.path)) {
-      return buildSandboxedDocument(active.content, true);
+      return buildSandboxedDocument(active.content, true, previewId);
     }
     const inlined = inlineRelativeWorkspaceAssets(active.content, files);
-    return buildSandboxedDocument(inlined, false);
-  }, [active, files]);
+    return buildSandboxedDocument(inlined, false, previewId);
+  }, [active, files, previewId]);
+
+  useEffect(() => {
+    setConsoleErrors([]);
+  }, [active?.path, active?.content, reloadNonce]);
+
+  useEffect(() => {
+    const onMessage = (ev: MessageEvent) => {
+      const data = ev.data as {
+        source?: string;
+        previewId?: string;
+        message?: string;
+      } | null;
+      if (
+        !data ||
+        data.source !== 'uor-preview-console' ||
+        data.previewId !== previewId ||
+        typeof data.message !== 'string'
+      ) {
+        return;
+      }
+      const msg = data.message.trim();
+      if (!msg) return;
+      setConsoleErrors((prev) => (prev.includes(msg) ? prev : [...prev.slice(-11), msg]));
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [previewId]);
 
   if (!active) {
     return (
@@ -670,6 +860,13 @@ export function WorkspacePreviewPane({ files }: { files: readonly WorkspaceFile[
       </div>
     );
   }
+
+  const viewportWidthClass =
+    viewport === 'mobile'
+      ? 'mx-auto w-[390px] max-w-full border-x border-white/[0.1]'
+      : viewport === 'tablet'
+        ? 'mx-auto w-[768px] max-w-full border-x border-white/[0.1]'
+        : 'w-full';
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -686,6 +883,32 @@ export function WorkspacePreviewPane({ files }: { files: readonly WorkspaceFile[
             </option>
           ))}
         </select>
+        <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5">
+          <button
+            type="button"
+            onClick={() => setViewport('desktop')}
+            title="Desktop viewport"
+            className={`rounded p-0.5 ${viewport === 'desktop' ? 'bg-white/[0.14] text-white' : 'text-[#7C869B] hover:text-white'}`}
+          >
+            <Monitor className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewport('tablet')}
+            title="Tablet viewport (768px)"
+            className={`rounded p-0.5 ${viewport === 'tablet' ? 'bg-white/[0.14] text-white' : 'text-[#7C869B] hover:text-white'}`}
+          >
+            <Tablet className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewport('mobile')}
+            title="Mobile viewport (390px)"
+            className={`rounded p-0.5 ${viewport === 'mobile' ? 'bg-white/[0.14] text-white' : 'text-[#7C869B] hover:text-white'}`}
+          >
+            <Smartphone className="h-3 w-3" />
+          </button>
+        </div>
         <button
           type="button"
           onClick={() => setReloadNonce((n) => n + 1)}
@@ -695,13 +918,36 @@ export function WorkspacePreviewPane({ files }: { files: readonly WorkspaceFile[
           <RefreshCw className="h-3 w-3" />
         </button>
       </div>
-      <iframe
-        key={`${active.path}-${reloadNonce}`}
-        title={`Workspace preview: ${active.path}`}
-        sandbox="allow-scripts"
-        srcDoc={srcDoc}
-        className="min-h-0 w-full flex-1 border-0 bg-[#090B10]"
-      />
+      {consoleErrors.length > 0 && (
+        <div
+          data-testid="workspace-preview-console-errors"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-rose-500/25 bg-rose-950/35 px-3 py-1.5 text-[11px] text-[#FECACA]"
+        >
+          <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-mono">
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <span className="truncate">{consoleErrors[consoleErrors.length - 1]}</span>
+          </span>
+          {onFixPreviewError && (
+            <button
+              type="button"
+              onClick={() => onFixPreviewError({ title: active.path, errors: consoleErrors })}
+              className="flex shrink-0 items-center gap-1 rounded-md border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-2 py-0.5 text-[10.5px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/25 hover:text-white cursor-pointer"
+            >
+              <Sparkles className="h-3 w-3" />
+              <span>Fix</span>
+            </button>
+          )}
+        </div>
+      )}
+      <div className="min-h-0 flex-1 overflow-auto bg-[#06080D]">
+        <iframe
+          key={`${active.path}-${reloadNonce}`}
+          title={`Workspace preview: ${active.path}`}
+          sandbox="allow-scripts"
+          srcDoc={srcDoc}
+          className={`block h-full min-h-[280px] border-0 bg-[#090B10] ${viewportWidthClass}`}
+        />
+      </div>
     </div>
   );
 }

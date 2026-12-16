@@ -1528,6 +1528,7 @@ export type SlashCommandName =
   | 'bench'
   | 'rewind'
   | 'snippet'
+  | 'learn'
   | 'focus'
   | 'compact'
   | 'clear'
@@ -1569,6 +1570,13 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     description: 'Open Saved Prompt Snippets picker or save a template',
     usage: '/snippet',
     takesArg: false,
+  },
+  {
+    command: '/learn',
+    name: 'learn',
+    description: 'Save a persistent rule or memory for future chats (or open Rules & Memory manager)',
+    usage: '/learn <rule or preference>',
+    takesArg: true,
   },
   {
     command: '/diff',

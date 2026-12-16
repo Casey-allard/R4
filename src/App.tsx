@@ -212,6 +212,7 @@ import type {
   QueuedTerminalCommand,
 } from './components/WorkspaceTerminalDrawer';
 import {
+  ChatImageAttachment,
   ChatInlineVisual,
   ChatMessage,
   CursorChatPanel,
@@ -219,6 +220,18 @@ import {
   HarnessTarget,
   PendingToolApproval,
 } from './components/CursorChatPanel';
+import {
+  formatReviewCommentsPrompt,
+  InlineReviewComment,
+} from './engine/editorIdeHelpers';
+import {
+  createStudioMemory,
+  formatUserMemoriesForContext,
+  loadStudioMemories,
+  saveStudioMemories,
+  StudioMemoryItem,
+  StudioMemoryKind,
+} from './engine/studioMemories';
 import { HopfSidePanel } from './components/HopfSidePanel';
 import { RightInspectorTab, UnifiedRightInspector } from './components/UnifiedRightInspector';
 import {
@@ -895,12 +908,67 @@ export default function App() {
     [installedSkills]
   );
   const [projectRulesEnabled, setProjectRulesEnabled] = useState<boolean>(true);
+  const [studioMemories, setStudioMemories] = useState<StudioMemoryItem[]>(() =>
+    loadStudioMemories()
+  );
+  useEffect(() => {
+    saveStudioMemories(studioMemories);
+  }, [studioMemories]);
+
+  const [reviewComments, setReviewComments] = useState<InlineReviewComment[]>([]);
+
+  const handleAddStudioMemory = useCallback(
+    (input: { kind?: StudioMemoryKind; title?: string; content: string }) => {
+      const created = createStudioMemory(input);
+      setStudioMemories((prev) => [created, ...prev]);
+      return created;
+    },
+    []
+  );
+
+  const handleToggleStudioMemory = useCallback((id: string) => {
+    setStudioMemories((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, enabled: !m.enabled } : m))
+    );
+  }, []);
+
+  const handleUpdateStudioMemory = useCallback((id: string, title: string, content: string) => {
+    setStudioMemories((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, title, content } : m))
+    );
+  }, []);
+
+  const handleDeleteStudioMemory = useCallback((id: string) => {
+    setStudioMemories((prev) => prev.filter((m) => m.id !== id));
+  }, []);
+
+  const handleAddReviewComment = useCallback(
+    (comment: Omit<InlineReviewComment, 'id' | 'createdAt'>) => {
+      const next: InlineReviewComment = {
+        ...comment,
+        id: `rev-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      };
+      setReviewComments((prev) => [...prev, next]);
+    },
+    []
+  );
+
+  const handleRemoveReviewComment = useCallback((id: string) => {
+    setReviewComments((prev) => prev.filter((c) => c.id !== id));
+  }, []);
+
+  const handleClearReviewComments = useCallback(() => {
+    setReviewComments([]);
+  }, []);
+
   const projectRules = useMemo(() => discoverProjectRules(files), [files]);
   const projectWorkflows = useMemo(() => discoverProjectWorkflows(files), [files]);
-  const projectRulesContext = useMemo(
-    () => (projectRulesEnabled ? formatProjectRulesForContext(projectRules, 900) : ''),
-    [projectRules, projectRulesEnabled]
-  );
+  const projectRulesContext = useMemo(() => {
+    const fileRulesText = projectRulesEnabled ? formatProjectRulesForContext(projectRules, 720) : '';
+    const memoryRulesText = formatUserMemoriesForContext(studioMemories, 600);
+    return [fileRulesText, memoryRulesText].filter(Boolean).join('\n\n');
+  }, [projectRules, projectRulesEnabled, studioMemories]);
   const modifiedPaths = useMemo(() => {
     const set = new Set<string>();
     for (const p of Object.keys(fileSnapshots)) {
@@ -4051,7 +4119,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
   // Path 1: Loaded Local .uor-r4 Model (Qwen2.5-1.5B or Gemma-4 E4B)
   // Path 2: Built-in 4D Hopf Local Agent with silent Linux sandbox & workspace tools
   const handleSendMessage = useCallback(
-    async (text: string, overrideMode?: ChatMode, historyBaseMessages?: ChatMessage[]) => {
+    async (
+      text: string,
+      overrideMode?: ChatMode,
+      historyBaseMessages?: ChatMessage[],
+      attachedImages?: readonly ChatImageAttachment[]
+    ) => {
       const effectiveMode = overrideMode ?? chatMode;
       const priorHistory = historyBaseMessages ?? messages;
       const nowLabel = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -4073,6 +4146,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         content: text,
         mode: effectiveMode,
         attachedPaths: [...attachedPaths],
+        attachedImages:
+          attachedImages && attachedImages.length > 0 ? [...attachedImages] : undefined,
         timestamp: nowLabel,
       };
 
@@ -4171,9 +4246,16 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         effectiveMode === 'plan'
           ? '[PLANNING MODE — READ-ONLY: Inspect files/terminal without editing workspace files. Draft a concrete step-by-step Implementation Plan (including verification commands) and publish it with `artifact_write` (`implementation_plan.md`).]'
           : '';
+      const imageContextNote =
+        attachedImages && attachedImages.length > 0
+          ? `[Attached screenshot(s): ${attachedImages
+              .map((i) => `${i.name} (${i.mimeType}, ${Math.max(1, Math.round(i.sizeBytes / 1024))} KB)`)
+              .join(', ')}]`
+          : '';
       const promptWithContext = [
         planModeDirective,
         extraBlocks.join('\n\n'),
+        imageContextNote,
         text,
       ]
         .filter(Boolean)
@@ -4340,7 +4422,26 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           updateUser((msg) => ({ ...msg, modelPrompt: promptWithContext }));
 
           const endpointMessages: Array<Record<string, unknown>> = endpointPrefix.messages.map(
-            (m) => ({ role: m.role, content: m.content })
+            (m, idx) => {
+              if (
+                attachedImages &&
+                attachedImages.length > 0 &&
+                idx === endpointPrefix.messages.length - 1 &&
+                m.role === 'user'
+              ) {
+                return {
+                  role: m.role,
+                  content: [
+                    { type: 'text', text: m.content },
+                    ...attachedImages.map((img) => ({
+                      type: 'image_url',
+                      image_url: { url: img.dataUrl },
+                    })),
+                  ],
+                };
+              }
+              return { role: m.role, content: m.content };
+            }
           );
 
           const openAiTools =
@@ -6392,6 +6493,26 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         setOpenSnippetsNonce((n) => n + 1);
         return;
       }
+      if (name === 'learn') {
+        const cleanRule = args.trim();
+        if (!cleanRule) {
+          openSettings('rules');
+          return;
+        }
+        const saved = handleAddStudioMemory({ kind: 'rule', content: cleanRule });
+        pushToast('Saved rule to Studio Memory', 'success', saved.title);
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `learn-${Date.now()}`,
+            role: 'assistant',
+            mode: chatMode,
+            content: `Saved persistent Studio rule **${saved.title}**:\n> ${saved.content}\n\nManage active rules anytime in **Settings → Rules & Memory**.`,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          },
+        ]);
+        return;
+      }
       if (name === 'focus') {
         toggleFocusMode();
         return;
@@ -6419,6 +6540,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     [
       chatMode,
       checkpointsByMessageId,
+      handleAddStudioMemory,
       handleExportConversation,
       handleNewSession,
       handleRewindToCheckpoint,
@@ -6427,6 +6549,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       handleToggle4DFiber,
       messages,
       modifiedPaths,
+      openSettings,
       preserve4DFiber,
       pushToast,
       splitWorkspace,
@@ -6539,6 +6662,57 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     [handleSendMessage]
   );
 
+  const handleApproveArtifactByName = useCallback(
+    (name: string) => {
+      const matched = artifacts.find((a) => a.name === name);
+      if (matched) {
+        handleApproveArtifact(matched, []);
+      } else {
+        setChatMode('agent');
+        void handleSendMessage(
+          `Approved plan (${name}). Proceed to implement the plan cleanly in the workspace.`,
+          'agent'
+        );
+      }
+    },
+    [artifacts, handleApproveArtifact, handleSendMessage]
+  );
+
+  const handlePreviewCodeBlockDiff = useCallback(
+    (code: string, _lang: string) => {
+      const targetPath = activeFilePath || files[0]?.path || 'src/scratch.ts';
+      handleChangeFileContent(targetPath, code, { forceSnapshot: true });
+      if (!splitWorkspace) toggleSplitWorkspace(true);
+      handleSelectFileAtLine(targetPath, undefined, true);
+      pushToast(`Reviewing diff in ${targetPath}`, 'info', 'Accept or revert hunks in the Editor');
+    },
+    [activeFilePath, files, handleChangeFileContent, handleSelectFileAtLine, pushToast, splitWorkspace, toggleSplitWorkspace]
+  );
+
+  const handleSubmitReviewComments = useCallback(() => {
+    if (reviewComments.length === 0) return;
+    const prompt = formatReviewCommentsPrompt(reviewComments);
+    setReviewComments([]);
+    setChatMode('agent');
+    setCenterView('agent');
+    setMobilePane('main');
+    void handleSendMessage(prompt, 'agent');
+  }, [handleSendMessage, reviewComments]);
+
+  const handleFixPreviewError = useCallback(
+    (payload: { title: string; errors: readonly string[] }) => {
+      const errorList = payload.errors.map((e) => `- ${e}`).join('\n');
+      setChatMode('agent');
+      setCenterView('agent');
+      setMobilePane('main');
+      void handleSendMessage(
+        `Fix runtime preview error(s) in \`${payload.title}\`:\n${errorList}`,
+        'agent'
+      );
+    },
+    [handleSendMessage]
+  );
+
   const handleRequestArtifactRevision = useCallback(
     (art: AgentArtifact, comments: readonly string[]) => {
       setActiveArtifactId(null);
@@ -6645,7 +6819,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       onToggleOnlineTools={() => setAllowOnlineTools((v) => !v)}
       isGenerating={isGenerating}
       onStopGenerating={handleStopGenerating}
-      onSendMessage={handleSendMessage}
+      onSendMessage={(text, imgs) => void handleSendMessage(text, undefined, undefined, imgs)}
       onEditMessage={handleEditMessage}
       onRegenerateMessage={handleRegenerateMessage}
       onExecuteSlashCommand={handleExecuteSlashCommand}
@@ -6719,6 +6893,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       onSendQueuedNow={handleSendQueuedNow}
       onForkFromMessage={handleForkFromMessage}
       onApplyCodeBlock={handleApplyCodeBlock}
+      onPreviewCodeBlockDiff={handlePreviewCodeBlockDiff}
+      onApproveArtifactByName={handleApproveArtifactByName}
       snippets={snippets}
       onAddSnippet={handleAddSnippet}
       onDeleteSnippet={handleDeleteSnippet}
@@ -7426,6 +7602,11 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       }}
                       onRunActiveFile={handleRunActiveFile}
                       onAskAboutSelection={handleAskAboutSelection}
+                      reviewComments={reviewComments}
+                      onAddReviewComment={handleAddReviewComment}
+                      onRemoveReviewComment={handleRemoveReviewComment}
+                      onSubmitReviewComments={handleSubmitReviewComments}
+                      onClearReviewComments={handleClearReviewComments}
                       onNotifySave={(path) =>
                         pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
                       }
@@ -7487,6 +7668,11 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                         }}
                         onRunActiveFile={handleRunActiveFile}
                         onAskAboutSelection={handleAskAboutSelection}
+                        reviewComments={reviewComments}
+                        onAddReviewComment={handleAddReviewComment}
+                        onRemoveReviewComment={handleRemoveReviewComment}
+                        onSubmitReviewComments={handleSubmitReviewComments}
+                        onClearReviewComments={handleClearReviewComments}
                         onNotifySave={(path) =>
                           pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
                         }
@@ -7764,6 +7950,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   onRevertFile={handleUndoFileEdit}
                   onAcceptAllFiles={handleAcceptAllModifiedFiles}
                   onRevertAllFiles={handleRevertAllModifiedFiles}
+                  onFixPreviewError={handleFixPreviewError}
                   onClosePanel={() => {
                     if (mobilePane === 'telemetry') {
                       setMobilePane('main');
@@ -7895,6 +8082,21 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         onRemoveMcpServer={handleRemoveMcpServer}
         onSyncMcpServer={(id) => handleSyncMcpServer(id)}
         onImportPluginBundle={handleImportPluginBundle}
+        studioMemories={studioMemories}
+        onAddStudioMemory={handleAddStudioMemory}
+        onToggleStudioMemory={handleToggleStudioMemory}
+        onUpdateStudioMemory={handleUpdateStudioMemory}
+        onDeleteStudioMemory={handleDeleteStudioMemory}
+        projectRules={projectRules}
+        projectRulesEnabled={projectRulesEnabled}
+        onToggleProjectRules={() => setProjectRulesEnabled((v) => !v)}
+        projectWorkflows={projectWorkflows}
+        onOpenFile={(path) => {
+          handleSelectFileAtLine(path, undefined, false, false);
+          setCenterView('files');
+          setMobilePane('main');
+        }}
+        onRunWorkflow={(wf) => handleExecuteWorkflow(wf, '')}
       />
           </Suspense>
         </StudioErrorBoundary>

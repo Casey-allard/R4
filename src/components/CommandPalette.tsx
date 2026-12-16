@@ -167,6 +167,13 @@ export function CommandPalette({
         run: () => onOpenSettings('general'),
       },
       {
+        id: 's-rules',
+        group: 'Settings',
+        label: 'Settings: Rules & Memory',
+        detail: 'Manage persistent Studio rules, memories, AGENTS.md & workflows (/learn)',
+        run: () => onOpenSettings('rules'),
+      },
+      {
         id: 's-tools',
         group: 'Settings',
         label: 'Settings: Agent Tools',

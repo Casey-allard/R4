@@ -38,6 +38,7 @@ interface UnifiedRightInspectorProps {
   onRevertFile: (path: string) => void;
   onAcceptAllFiles: () => void;
   onRevertAllFiles: () => void;
+  onFixPreviewError?: (payload: { title: string; errors: readonly string[] }) => void;
   onClosePanel?: () => void;
 }
 
@@ -61,6 +62,7 @@ export function UnifiedRightInspector({
   onRevertFile,
   onAcceptAllFiles,
   onRevertAllFiles,
+  onFixPreviewError,
   onClosePanel,
 }: UnifiedRightInspectorProps) {
   const [expandedDiffPath, setExpandedDiffPath] = useState<string | null>(null);
@@ -208,7 +210,7 @@ export function UnifiedRightInspector({
             </div>
 
             {artifactSubTab === 'preview' ? (
-              <WorkspacePreviewPane files={files} />
+              <WorkspacePreviewPane files={files} onFixPreviewError={onFixPreviewError} />
             ) : (
               <>
                 {artifacts.length > 1 && (
