@@ -1,0 +1,3 @@
+=== 2026-12-16T19:33:18Z V11-F 10k, head f67b7a5 trainer 17bd1cb53288b186
+STOPPED: the abort guard misses one late NaN
+E10K_STOPPED
