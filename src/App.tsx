@@ -4883,7 +4883,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             const roundTemp = roundTempOverride ?? generationSettings.temperature;
             roundTempOverride = null;
             const roundMaxTokens = mandatoryToolPrefix
-              ? Math.min(resolvedLocalMaxTokens, 420)
+              ? Math.min(
+                  resolvedLocalMaxTokens,
+                  mandatoryToolPrefix.includes('"python_exec"') ? 640 : 420
+                )
               : resolvedLocalMaxTokens;
             const genResult = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(chatHistory, {
               maxNewTokens: roundMaxTokens,

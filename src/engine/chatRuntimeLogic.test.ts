@@ -818,7 +818,7 @@ test('buildPostToolFollowupPrompt emits targeted recovery guidance on failed too
   assert.ok(shellErr.includes('Check the exit code and stderr above'));
 });
 
-test('resolveMandatoryToolPrefix skips linux_exec on Python plotting prompts and buildPostToolFollowupPrompt summarizes saved plots', () => {
+test('resolveMandatoryToolPrefix grounds python_exec on Python plotting prompts and buildPostToolFollowupPrompt summarizes saved plots', () => {
   const hopfPrompt = 'Run Python to plot a 4D Hopf fibration projection and summarize the fiber twist.';
   const hopfPrefix = resolveMandatoryToolPrefix({
     roundAllowedTools: ['python_exec', 'linux_exec', 'workspace_list'],
@@ -827,7 +827,17 @@ test('resolveMandatoryToolPrefix skips linux_exec on Python plotting prompts and
     publishedArtifactCount: 0,
     taskStepCount: 0,
   });
-  assert.equal(hopfPrefix, undefined);
+  assert.equal(hopfPrefix, '<tool_call>\n{"name": "python_exec", "arguments": {"code": "');
+
+  // Tutorial question still skips forced execution
+  const tutorialPrefix = resolveMandatoryToolPrefix({
+    roundAllowedTools: ['python_exec', 'linux_exec', 'workspace_list'],
+    userPrompt: 'How do I run Python to plot a Hopf fibration?',
+    executedLogs: [],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.equal(tutorialPrefix, undefined);
 
   // Explicit CLI version check still grounds linux_exec on round 0
   const cliPrefix = resolveMandatoryToolPrefix({
@@ -851,6 +861,31 @@ test('resolveMandatoryToolPrefix skips linux_exec on Python plotting prompts and
   });
   assert.ok(plotFollowup.includes('already displayed inline to the user'));
   assert.ok(plotFollowup.includes('without repeating the full script or calling more tools'));
+});
+
+test('isPrematureAckOnly catches zero-tool future-tense narration without code', () => {
+  const hopfPrompt = 'Run Python to plot a 4D Hopf fibration projection and summarize the fiber twist.';
+  const narration =
+    "To summarize, I will first run the Python script to plot the 4D Hopf fibration projection. Then, I'll provide a brief summary of the fiber twist.";
+
+  assert.equal(isPrematureAckOnly(narration, hopfPrompt, 0), true);
+  assert.equal(isPrematureAckOnly(narration, hopfPrompt, 1), false);
+  assert.equal(
+    isPrematureAckOnly(
+      `${narration}\n\`\`\`python\nprint(1)\n\`\`\``,
+      hopfPrompt,
+      0
+    ),
+    false
+  );
+  assert.equal(
+    isPrematureAckOnly(
+      'The Hopf fibration maps S^3 to S^2 with circular S^1 fibers twisted across stereographic R^3.',
+      hopfPrompt,
+      0
+    ),
+    false
+  );
 });
 
 

@@ -1488,9 +1488,13 @@ function extractToolCallFallback(
       if (closeTagIdx >= 0) {
         body = body.slice(0, closeTagIdx);
       }
+      body = body.replace(/```\s*$/, '');
+      if (/"\s*\}\s*\}?\s*$/.test(body)) {
+        body = body.replace(/"\s*\}\s*\}?\s*$/, '');
+      } else {
+        body = body.replace(/["}\s]+$/, '');
+      }
       body = body
-        .replace(/```\s*$/, '')
-        .replace(/["}\s]+$/, '')
         .replace(/\\(.)/g, (full, esc: string) => {
           if (esc === '\\') return '\\';
           if (esc === '"') return '"';

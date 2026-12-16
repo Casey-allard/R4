@@ -435,7 +435,18 @@ export function isPrematureAckOnly(
   }
 
   const clean = replyText.trim();
-  if (!clean || clean.length > 48) return false;
+  if (!clean || clean.length > 220) return false;
+
+  if (
+    !clean.includes('```') &&
+    /^(?:(?:to\s+summarize|sure|okay|ok|alright|certainly|great|first)[,:\s]+)?(?:i\s+(?:will|'ll)\s+(?:first\s+)?(?:run|execute|plot|create|write|check|list|search|read|inspect)|let\s+me\s+(?:first\s+)?(?:run|execute|plot|create|write|check|list|search|read|inspect))\b/i.test(
+      clean
+    )
+  ) {
+    return true;
+  }
+
+  if (clean.length > 48) return false;
 
   const normalized = clean
     .toLowerCase()
@@ -923,12 +934,13 @@ export function buildDeterministicToolFallbackSummary(params: {
 /**
  * Returns the exact `<tool_call>` assistant prefix to prefill when a local `.uor-r4` turn
  * must execute a concrete workspace tool:
- * - Round 0: explicit file read (`Read src/engine/hopf_s3_q30.ts ...`), explicit shell run
- *   (`Run uname -a ...`), explicit workspace search (`Search workspace for ...`), or explicit
- *   file listing (`List files in the workspace`) so 1.5B models never skip tools (`Tool 0`)
- *   and hallucinate fake bash snippets.
- * - Round N (>0): narrowed follow-up step (`workspace_list`, `linux_exec`, `artifact_write`,
- *   or `task_plan`).
+ * - Round 0: explicit file read (`Read src/engine/hopf_s3_q30.ts ...`), explicit Python run
+ *   (`Run Python to plot ...` -> `python_exec`), explicit shell run (`Run uname -a ...`),
+ *   explicit workspace search (`Search workspace for ...`), or explicit file listing
+ *   (`List files in the workspace`) so 1.5B models never skip tools (`Tool 0`) and
+ *   hallucinate fake bash/python snippets.
+ * - Round N (>0): narrowed follow-up step (`workspace_list`, `linux_exec`, `python_exec`,
+ *   `artifact_write`, or `task_plan`).
  * Open-ended questions, casual chat, and non-tool prompts always return `undefined`.
  */
 export function resolveMandatoryToolPrefix(params: {
@@ -966,6 +978,13 @@ export function resolveMandatoryToolPrefix(params: {
         if (mentionedPath) {
           return `<tool_call>\n{"name": "workspace_read", "arguments": {"path": ${JSON.stringify(mentionedPath)}`;
         }
+      }
+      if (
+        roundAllowedTools.includes('python_exec') &&
+        PYTHON_EXEC_REQUEST_RE.test(userPrompt) &&
+        !SHELL_COMMAND_REQUEST_RE.test(userPrompt)
+      ) {
+        return `<tool_call>\n{"name": "python_exec", "arguments": {"code": "`;
       }
       if (
         roundAllowedTools.includes('linux_exec') &&
@@ -1011,6 +1030,14 @@ export function resolveMandatoryToolPrefix(params: {
     !hasLinuxExecResult(executedLogs)
   ) {
     return `<tool_call>\n{"name": "linux_exec", "arguments": {"command": "`;
+  }
+
+  if (
+    onlyTool === 'python_exec' &&
+    PYTHON_EXEC_REQUEST_RE.test(userPrompt) &&
+    !hasPythonExecResult(executedLogs)
+  ) {
+    return `<tool_call>\n{"name": "python_exec", "arguments": {"code": "`;
   }
 
   const hasUsableContext = executedLogs.some(
