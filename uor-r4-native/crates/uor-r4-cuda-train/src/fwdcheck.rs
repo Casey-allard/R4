@@ -223,11 +223,12 @@ pub fn run_mem_equiv(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
                 let mut gwc = drv.alloc_zeros::<f32>(4 * d)?;
                 let mut gwo = drv.alloc_zeros::<f32>(d)?;
                 let mut fuse = drv.alloc_zeros::<u32>(4)?;
+                let mut gt4 = drv.alloc_zeros::<u32>(1)?;
                 let mut p = [
                     normed.as_param(), v_in.as_param(), kq_sh.as_param(), np, hmem.as_param(), w_conv.as_param(),
                     w_out.as_param(), dcar.as_param(), dq.as_param(), dkk.as_param(), dv.as_param(), gwc.as_param(),
                     gwo.as_param(), np, np, fuse.as_param(), arg(&mut slot), arg(&mut b_i), arg(&mut t_i),
-                    arg(&mut d_i), arg(&mut nh_i), kq_r.as_param(), arg(&mut mm),
+                    arg(&mut d_i), arg(&mut nh_i), kq_r.as_param(), arg(&mut mm), gt4.as_param(),
                 ];
                 unsafe { drv.launch(bwd, grid, block, 0, &mut p)? };
                 drv.synchronize()?;
@@ -245,6 +246,7 @@ pub fn run_mem_equiv(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
                     "[EQUIV] bwd mode {mode} B={b} T={t} scale {scale}: d_carrier {:016x} d_q {:016x} d_k {:016x} d_v {:016x} fuses {:?} {g}",
                     fnv(&drv.dtoh_copy(&dcar)?), fnv(&q), fnv(&k), fnv(&v), drv.dtoh_copy(&fuse)?
                 );
+                println!("[GT4] bwd mode {mode} B={b} T={t} scale {scale}: dhmem past +-4: {}", drv.dtoh_copy(&gt4)?[0]);
             }
         }
     }

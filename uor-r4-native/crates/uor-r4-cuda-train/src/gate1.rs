@@ -1926,6 +1926,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         (0..nb).map(|_| drv.alloc_zeros::<f32>(rms_len)).collect::<Result<_, _>>()?;
     let mut d_clamp_stats = drv.alloc_zeros::<u64>(HOPF_CLAMP_STATS * nb.max(1))?;
     let mut d_fuse_cnt = drv.alloc_zeros::<u32>(4 * nb.max(1))?;
+    let mut d_dhmem_gt4 = drv.alloc_zeros::<u32>(nb.max(1))?;
     // P2 (read-only diag): mid-norm input split and expert share, per block.
     let mut d_p2_mix = drv.alloc_zeros::<u64>(P2_MIX_SUMS * nb.max(1))?;
     let mut d_p2_exp = drv.alloc_zeros::<u64>(P2_EXP_SUMS * nb.max(1))?;
@@ -2122,6 +2123,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
             drv.zero_buf(&mut d_clamp_stats)?;
             drv.zero_buf(&mut d_fuse_cnt)?;
+            drv.zero_buf(&mut d_dhmem_gt4)?;
             drv.zero_buf(&mut d_p2_mix)?;
             drv.zero_buf(&mut d_p2_exp)?;
         }
@@ -2761,6 +2763,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let mut qkn_params: Vec<*mut c_void> = exact_params.to_vec();
                     qkn_params.push(gb.saved_kq_r.as_param());
                     qkn_params.push(arg_ptr(&mut mm));
+                    qkn_params.push(if diag_now { d_dhmem_gt4.as_param() } else { null_param(&null_ptr) });
                     let (grid, block) = qkn_launch_dims(gcfg.batch, d, nh);
                     unsafe {
                         drv.launch(kernels.hopf_qkn_bwd, grid, block, 0, &mut qkn_params)?;
@@ -3125,7 +3128,12 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     );
                 }
                 if gcfg.carrier_exact_bwd {
-                    println!("[P1    step={:5}] exact mixer backward +-4 fuse hits this step: {}", step, fz_parts.join(" | "));
+                    println!("[P1    step={:5}] exact mixer backward (+-4; dhmem +-16 in the memory modes) fuse hits this step: {}", step, fz_parts.join(" | "));
+                    if gcfg.mem_mode != 0 {
+                        let g = drv.dtoh_copy(&d_dhmem_gt4)?;
+                        let parts: Vec<String> = (0..nb).rev().map(|k| format!("b{k} gt4={}", g[k])).collect();
+                        println!("[P1    step={:5}] dhmem past +-4 this step (the old fuse; counted, not clipped): {}", step, parts.join(" | "));
+                    }
                 }
 
                 // P2 (read-only): split of the mid-norm input and the expert share. Last block first.
