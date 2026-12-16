@@ -96,8 +96,11 @@ fn arg_ptr<T>(v: &mut T) -> *mut c_void {
 }
 
 /// Launch shape (grid, block) of every QKN memory kernel (hopf_qkn_seq_fwd/bwd*), for the trainer and both checks.
-pub fn qkn_launch_dims(batch: usize, d_model: usize, _num_heads: usize) -> ((u32, u32, u32), (u32, u32, u32)) {
-    ((batch as u32, 1, 1), (d_model as u32, 1, 1))
+/// One block per (row, head) and one thread per channel of the head. The kernels hold two warps of shared sums.
+pub fn qkn_launch_dims(batch: usize, d_model: usize, num_heads: usize) -> ((u32, u32, u32), (u32, u32, u32)) {
+    let d_head = d_model / num_heads;
+    assert!(d_model % num_heads == 0 && (d_head == 32 || d_head == 64), "QKN memory kernels need d_head 32 or 64 (got {d_head})");
+    ((batch as u32, num_heads as u32, 1), (d_head as u32, 1, 1))
 }
 
 /// Temporal mixer forward: hopf_sh_seq_fwd_kernel at mem_mode 0 (the v10 path, unchanged), else
