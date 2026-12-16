@@ -28,8 +28,11 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  const fetchReq =
+    req.mode === 'navigate' ? new Request(req, { cache: 'no-cache' }) : req;
+
   event.respondWith(
-    fetch(req)
+    fetch(fetchReq)
       .then((response) => {
         if (!response || response.status === 0) {
           return response;
@@ -43,6 +46,6 @@ self.addEventListener('fetch', (event) => {
           headers,
         });
       })
-      .catch(() => fetch(req))
+      .catch(() => fetch(fetchReq))
   );
 });

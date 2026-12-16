@@ -218,12 +218,18 @@ await micropip.install(list(__uor_pkgs))
     } else if (spec.kind === 'python-code') {
       const code = String(spec.code || '');
       const args = Array.isArray(spec.args) ? spec.args : [];
+      const wantsMpl = /\b(?:matplotlib|plt\.)/.test(code);
+      const wantsNumpy = wantsMpl || /\b(?:numpy|np\.)/.test(code);
+      const wantsMath = /\bmath\./.test(code);
       py.globals.set('__uor_argv', py.toPy(['-c', ...args]));
       py.globals.set('__uor_code', code);
-      py.globals.set('__uor_wants_mpl', /\bmatplotlib\b/.test(code));
+      py.globals.set('__uor_wants_mpl', wantsMpl);
+      py.globals.set('__uor_wants_np', wantsNumpy);
+      py.globals.set('__uor_wants_math', wantsMath);
       if (!payload.offline) {
         try {
-          await py.loadPackagesFromImports(code);
+          const importHints = `${wantsNumpy ? 'import numpy\n' : ''}${wantsMpl ? 'import matplotlib\n' : ''}`;
+          await py.loadPackagesFromImports(importHints + code);
         } catch {
           // Non-pyodide imports will be resolved normally or via micropip
         }
@@ -258,26 +264,43 @@ def __uor_capture_plots():
         print(f'[Saved plot: .scratch/plot_{_uor_plot_seq[0]}.svg]')
     _plt.close('all')
 
+_uor_ns = {'__name__': '__main__'}
+if __uor_wants_np:
+    import numpy as _uor_np
+    _uor_ns['np'] = _uor_np
+if __uor_wants_math:
+    import math as _uor_math
+    _uor_ns['math'] = _uor_math
 if __uor_wants_mpl or 'matplotlib' in sys.modules:
     import matplotlib
     matplotlib.use('Agg', force=True)
     import matplotlib.pyplot as _uor_plt
     _uor_plt.show = lambda *a, **kw: __uor_capture_plots()
+    _uor_ns['plt'] = _uor_plt
 
 sys.argv = list(__uor_argv)
+_uor_ok = False
 try:
-    exec(compile(__uor_code, '<string>', 'exec'), {'__name__': '__main__'})
+    exec(compile(__uor_code, '<string>', 'exec'), _uor_ns)
+    _uor_ok = True
 finally:
-    __uor_capture_plots()
+    if _uor_ok:
+        __uor_capture_plots()
+    elif 'matplotlib.pyplot' in sys.modules:
+        sys.modules['matplotlib.pyplot'].close('all')
 `);
     } else if (spec.kind === 'python-file') {
       const rawFile = String(spec.filePath || '');
       const absFile = rawFile.startsWith('/') ? rawFile : `${cwd}/${rawFile}`;
       const args = Array.isArray(spec.args) ? spec.args : [];
       const source = new TextDecoder().decode(py.FS.readFile(absFile));
+      const wantsMpl = /\b(?:matplotlib|plt\.)/.test(source);
+      const wantsNumpy = wantsMpl || /\b(?:numpy|np\.)/.test(source);
+      const wantsMath = /\bmath\./.test(source);
       if (!payload.offline) {
         try {
-          await py.loadPackagesFromImports(source);
+          const importHints = `${wantsNumpy ? 'import numpy\n' : ''}${wantsMpl ? 'import matplotlib\n' : ''}`;
+          await py.loadPackagesFromImports(importHints + source);
         } catch {
           // ignore
         }
@@ -285,7 +308,9 @@ finally:
       py.globals.set('__uor_argv', py.toPy([absFile, ...args]));
       py.globals.set('__uor_file', absFile);
       py.globals.set('__uor_source', source);
-      py.globals.set('__uor_wants_mpl', /\bmatplotlib\b/.test(source));
+      py.globals.set('__uor_wants_mpl', wantsMpl);
+      py.globals.set('__uor_wants_np', wantsNumpy);
+      py.globals.set('__uor_wants_math', wantsMath);
       await py.runPythonAsync(`
 import sys, os
 os.environ['MPLBACKEND'] = 'Agg'
@@ -316,20 +341,33 @@ def __uor_capture_plots():
         print(f'[Saved plot: .scratch/plot_{_uor_plot_seq[0]}.svg]')
     _plt.close('all')
 
+_uor_ns = {'__name__': '__main__', '__file__': __uor_file}
+if __uor_wants_np:
+    import numpy as _uor_np
+    _uor_ns['np'] = _uor_np
+if __uor_wants_math:
+    import math as _uor_math
+    _uor_ns['math'] = _uor_math
 if __uor_wants_mpl or 'matplotlib' in sys.modules:
     import matplotlib
     matplotlib.use('Agg', force=True)
     import matplotlib.pyplot as _uor_plt
     _uor_plt.show = lambda *a, **kw: __uor_capture_plots()
+    _uor_ns['plt'] = _uor_plt
 
 sys.argv = list(__uor_argv)
 script_dir = os.path.dirname(__uor_file)
 if script_dir and script_dir not in sys.path:
     sys.path.insert(0, script_dir)
+_uor_ok = False
 try:
-    exec(compile(__uor_source, __uor_file, 'exec'), {'__name__': '__main__', '__file__': __uor_file})
+    exec(compile(__uor_source, __uor_file, 'exec'), _uor_ns)
+    _uor_ok = True
 finally:
-    __uor_capture_plots()
+    if _uor_ok:
+        __uor_capture_plots()
+    elif 'matplotlib.pyplot' in sys.modules:
+        sys.modules['matplotlib.pyplot'].close('all')
 `);
     } else if (spec.kind === 'python-module') {
       const modName = String(spec.moduleName || '');

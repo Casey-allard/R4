@@ -651,7 +651,14 @@ export function buildPostToolFollowupPrompt(params: {
 
   if (
     !hasUsableToolResult &&
-    /<tool_response\s+name="(?:linux_exec|python_exec)"\s+ok="false">/i.test(toolResponsesText)
+    /<tool_response\s+name="python_exec"\s+ok="false">/i.test(toolResponsesText)
+  ) {
+    return `${toolResponsesText}\nYour Python script exited with an error and NO plot was saved. Fix the exact bug in the traceback above (include import numpy as np and import matplotlib.pyplot as plt, and use vectorized NumPy operations instead of scalar if-checks on arrays) and re-run python_exec now.`;
+  }
+
+  if (
+    !hasUsableToolResult &&
+    /<tool_response\s+name="linux_exec"\s+ok="false">/i.test(toolResponsesText)
   ) {
     return `${toolResponsesText}\nThe command failed. Check the exit code and stderr above, fix the syntax or tool choice (you are already root without sudo; npm/cargo/rustc are not installed; use python_exec for Python code and github_status/github_pull for repo status when no .git exists), and retry once with a corrected command or explain the error concisely.`;
   }
@@ -661,7 +668,7 @@ export function buildPostToolFollowupPrompt(params: {
     hasPythonExecResult(executedLogs) &&
     (/\[Saved plot:/i.test(toolResponsesText) || PYTHON_EXEC_REQUEST_RE.test(userPrompt))
   ) {
-    return `${toolResponsesText}\nPython execution succeeded (and any generated plot is already displayed inline to the user). Summarize the exact printed values and findings concisely without repeating the full script or calling more tools.`;
+    return `${toolResponsesText}\nPython execution succeeded (and any generated plot is already displayed inline to the user). Summarize the exact printed values and findings concisely without repeating the full script or calling more tools. Do NOT emit any Markdown image links like ![](...) — the plot is already rendered inline.`;
   }
 
   if (
@@ -1013,6 +1020,15 @@ export function resolveMandatoryToolPrefix(params: {
   if (roundAllowedTools.length !== 1) return undefined;
 
   const onlyTool = roundAllowedTools[0];
+  if (
+    onlyTool === 'python_exec' &&
+    executedLogs.length === 1 &&
+    !executedLogs[0].ok &&
+    executedLogs[0].name === 'python_exec'
+  ) {
+    return `<tool_call>\n{"name": "python_exec", "arguments": {"code": "`;
+  }
+
   const hasAnyOkTool = executedLogs.some((l) => l.ok);
   if (!hasAnyOkTool) return undefined;
 
@@ -1173,6 +1189,16 @@ export function resolveRoundAllowedToolNames(params: {
   const available = allAllowedToolNames.filter(
     (name) => !blockedToolNames?.has(name) && (failCounts.get(name) ?? 0) < 2
   );
+
+  // If python_exec just failed and has not hit its retry cap, force a focused python_exec self-repair round
+  if (
+    executedLogs.length > 0 &&
+    executedLogs.every((l) => !l.ok) &&
+    executedLogs[executedLogs.length - 1].name === 'python_exec' &&
+    available.includes('python_exec')
+  ) {
+    return ['python_exec'];
+  }
 
   // After a shell command succeeds on a "run X and list files" prompt, focus strictly on `workspace_list`
   if (
@@ -2066,5 +2092,52 @@ export function getAccumulatedOpenAiToolCalls(
     .map(([, tc]) => tc)
     .filter((tc) => tc.function.name.trim().length > 0);
 }
+
+/**
+ * Returns true for conversational follow-ups asking to run a Python snippet just shown in the
+ * previous assistant turn (e.g. "please run it and show me the picture").
+ */
+export function isFollowupRunPriorCodeRequest(text: string): boolean {
+  const clean = text.trim();
+  if (!clean || clean.length > 180) return false;
+  if (/\b(?:how\s+(?:do\s+i|to)|why\s+did|explain|what\s+does)\b/i.test(clean)) return false;
+  return (
+    /\b(?:please\s+)?(?:run|execute)\s+(?:it|that|this|the\s+(?:code|script|snippet|program)(?:\s+above)?)\b/i.test(
+      clean
+    ) ||
+    /\bshow\s+(?:me\s+)?(?:the\s+)?(?:picture|plot|image|chart|graph|output|result)\b/i.test(clean)
+  );
+}
+
+/**
+ * Extracts the last Python fenced code block from the most recent assistant message that contains
+ * one (ignoring short toy fragments under 12 characters).
+ */
+export function extractLastAssistantPythonCode(
+  priorMessages: readonly { readonly role: string; readonly content: string }[]
+): string | null {
+  for (let i = priorMessages.length - 1; i >= 0; i--) {
+    const msg = priorMessages[i];
+    if (msg.role !== 'assistant' || !msg.content) continue;
+    const matches = Array.from(msg.content.matchAll(/```(?:python|py)\s*\n([\s\S]*?)```/gi));
+    for (let j = matches.length - 1; j >= 0; j--) {
+      const candidate = matches[j][1]?.trim() ?? '';
+      if (candidate.length >= 12) return candidate;
+    }
+  }
+  return null;
+}
+
+/**
+ * Removes hallucinated remote/scratch Markdown image links emitted by small models when the
+ * real `.scratch/plot_*.svg` preview is already displayed inline via `inlineVisuals`.
+ */
+export function stripHallucinatedPlotImageLinks(text: string): string {
+  return text
+    .replace(/!\[[^\]]*\]\((?:https?:\/\/[^)\s]*uor-r4[^)\s]*|[^)\s]*\.?scratch\/plot_[^)\s]+)\)/gi, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 
 

@@ -15,9 +15,11 @@ import {
   createOpenAiSseAccumulator,
   DEFAULT_GENERATION_SETTINGS,
   detectUnfinishedMultiStepReply,
+  extractLastAssistantPythonCode,
   extractMentionQuery,
   formatConversationAsMarkdown,
   getAccumulatedOpenAiToolCalls,
+  isFollowupRunPriorCodeRequest,
   isPrematureAckOnly,
   isTruncatedLoopFragment,
   parseSlashCommand,
@@ -30,6 +32,7 @@ import {
   sanitizeGenerationSettings,
   sanitizeMaxOutputTokens,
   splitModelThinkingOutput,
+  stripHallucinatedPlotImageLinks,
 } from './chatRuntimeLogic';
 import { buildPrefixStableMessages } from './conversationMemory';
 import { parseAgentToolCalls } from './agentToolHarness';
@@ -886,6 +889,58 @@ test('isPrematureAckOnly catches zero-tool future-tense narration without code',
     ),
     false
   );
+});
+
+test('extractLastAssistantPythonCode, isFollowupRunPriorCodeRequest, python_exec retry grounding, and stripHallucinatedPlotImageLinks work cleanly', () => {
+  assert.equal(isFollowupRunPriorCodeRequest('please run it and show me the picture'), true);
+  assert.equal(isFollowupRunPriorCodeRequest('run that code above'), true);
+  assert.equal(isFollowupRunPriorCodeRequest('how do I run it in Python?'), false);
+
+  const extracted = extractLastAssistantPythonCode([
+    { role: 'user', content: 'Run Python to plot a Hopf fibration' },
+    {
+      role: 'assistant',
+      content: 'Here is a script:\n```python\nimport matplotlib.pyplot as plt\nplt.plot([0, 1], [0, 1])\nplt.show()\n```',
+    },
+    { role: 'assistant', content: 'Let me know if you want changes.' },
+  ]);
+  assert.ok(extracted?.includes('plt.plot([0, 1], [0, 1])'));
+
+  const retryAllowed = resolveRoundAllowedToolNames({
+    allAllowedToolNames: ['python_exec', 'linux_exec', 'workspace_list'],
+    userPrompt: 'please run it and show me the picture',
+    executedLogs: [{ name: 'python_exec', ok: false, output: 'NameError: name np is not defined' }],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.deepEqual(retryAllowed, ['python_exec']);
+
+  const retryPrefix = resolveMandatoryToolPrefix({
+    roundAllowedTools: retryAllowed,
+    userPrompt: 'please run it and show me the picture',
+    executedLogs: [{ name: 'python_exec', ok: false, output: 'NameError: name np is not defined' }],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.equal(retryPrefix, '<tool_call>\n{"name": "python_exec", "arguments": {"code": "');
+
+  // Stop forcing after 2 failures so we never infinite-loop
+  const afterTwoFailures = resolveRoundAllowedToolNames({
+    allAllowedToolNames: ['python_exec', 'linux_exec', 'workspace_list'],
+    userPrompt: 'please run it and show me the picture',
+    executedLogs: [
+      { name: 'python_exec', ok: false, output: 'err 1' },
+      { name: 'python_exec', ok: false, output: 'err 2' },
+    ],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.equal(afterTwoFailures.includes('python_exec'), false);
+
+  const cleaned = stripHallucinatedPlotImageLinks(
+    'Here is the plot:\n\n![](https://uor-r4-studio.s3.amazonaws.com/scratch/plot_1.svg)\n\n![local](.scratch/plot_2.svg)\n\nFiber twist links by +1.'
+  );
+  assert.equal(cleaned, 'Here is the plot:\n\nFiber twist links by +1.');
 });
 
 

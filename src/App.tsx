@@ -123,8 +123,10 @@ import {
   createEndpointProfile,
   createOpenAiSseAccumulator,
   detectUnfinishedMultiStepReply,
+  extractLastAssistantPythonCode,
   formatConversationAsMarkdown,
   getAccumulatedOpenAiToolCalls,
+  isFollowupRunPriorCodeRequest,
   isPrematureAckOnly,
   isTruncatedLoopFragment,
   loadEndpointProfiles,
@@ -145,6 +147,7 @@ import {
   saveThinkingBudgetSetting,
   shouldReplaceLoopedReplyWithToolSummary,
   splitModelThinkingOutput,
+  stripHallucinatedPlotImageLinks,
 } from './engine/chatRuntimeLogic';
 import {
   formatRetrievedChunksForPrompt,
@@ -3478,11 +3481,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               engine: cliRes.engine,
             });
             const syncedCli = await refreshWorkspaceFiles();
-            const capturedCli = collectScratchVisuals(
-              beforeCliScratch,
-              syncedCli,
-              'Python Plot Output'
-            );
+            const capturedCli =
+              cliRes.exitCode === 0
+                ? collectScratchVisuals(beforeCliScratch, syncedCli, 'Python Plot Output')
+                : { visuals: [], firstArtifact: undefined };
             return {
               log: {
                 name: call.name,
@@ -3517,7 +3519,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             engine: vmRes.engine,
           });
           const synced = await refreshWorkspaceFiles();
-          const captured = collectScratchVisuals(beforeScratch, synced, 'Python Plot Output');
+          const captured = ok
+            ? collectScratchVisuals(beforeScratch, synced, 'Python Plot Output')
+            : { visuals: [], firstArtifact: undefined };
           return {
             log: {
               name: call.name,
@@ -4683,12 +4687,19 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               (m.toolCalls && m.toolCalls.length > 0) ||
               (m.attachedPaths && m.attachedPaths.length > 0)
           );
+          const priorPythonCodeToRun =
+            effectiveMode !== 'ask' &&
+            Boolean(enabledTools.python_exec) &&
+            isFollowupRunPriorCodeRequest(text)
+              ? extractLastAssistantPythonCode(priorHistory)
+              : null;
           const useLightCasual = shouldUseLightCasualPrompt({
             text,
             mode: harnessMode,
             attachedCount: attachedPaths.length,
             allowOnlineTools,
-            priorHadToolsOrAttachments,
+            priorHadToolsOrAttachments:
+              priorHadToolsOrAttachments || Boolean(priorPythonCodeToRun),
           });
           // Use lightweight conversational prompt for pure casual chat so tool schemas do not
           // provoke inappropriate tool calls; switch seamlessly to full Agent schema when tools apply.
@@ -4860,6 +4871,67 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           let roundTempOverride: number | null = null;
           const seenToolSignatures = new Set<string>();
           const blockedToolNames = new Set<string>();
+
+          if (priorPythonCodeToRun) {
+            setActiveStreamPhase('tool');
+            updateAssistant((msg) => ({
+              ...msg,
+              streamPhase: 'tool',
+              activeToolName: 'python_exec',
+              thoughtText: `${thoughtHeader}\nExecuting previous Python snippet in Pyodide…`,
+            }));
+            const priorPyCall: AgentToolCall = {
+              name: 'python_exec',
+              arguments: { code: priorPythonCodeToRun },
+            };
+            const priorPyRes = await executeAgentTool(priorPyCall, {
+              currentFiles: currentWorkingFiles,
+              readOnlyPlanMode: effectiveMode === 'plan',
+            });
+            if (priorPyRes.nextFiles) currentWorkingFiles = priorPyRes.nextFiles;
+            accumToolLogs = [...accumToolLogs, priorPyRes.log];
+            setRecentToolCalls((prev) => [priorPyRes.log, ...prev].slice(0, 16));
+            if (priorPyRes.visuals && priorPyRes.visuals.length > 0) {
+              for (const vis of priorPyRes.visuals) {
+                if (!publishedArtifactNames.includes(vis.name)) {
+                  publishedArtifactNames = [...publishedArtifactNames, vis.name];
+                }
+                const idx = accumVisuals.findIndex((v) => v.name === vis.name);
+                if (idx >= 0) accumVisuals[idx] = vis;
+                else accumVisuals = [...accumVisuals, vis];
+              }
+            }
+            seenToolSignatures.add(`python_exec:${JSON.stringify(priorPyCall.arguments)}`);
+            updateAssistant((msg) => ({
+              ...msg,
+              toolCalls: accumToolLogs,
+              artifactNames: publishedArtifactNames,
+              inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
+              activeToolName: undefined,
+            }));
+            const compactPriorOut =
+              priorPyRes.log.output.length > 1050
+                ? `${priorPyRes.log.output.slice(0, 1050).trimEnd()}\n…(truncated)`
+                : priorPyRes.log.output;
+            chatHistory.push({
+              role: 'assistant',
+              content: `<tool_call>\n${JSON.stringify({ name: 'python_exec', arguments: priorPyCall.arguments })}\n</tool_call>`,
+            });
+            chatHistory.push({
+              role: 'user',
+              content: buildPostToolFollowupPrompt({
+                userPrompt: text,
+                toolResponsesText: `<tool_response name="python_exec" ok="${priorPyRes.log.ok}">\n${compactPriorOut}\n</tool_response>`,
+                publishedArtifactCount: publishedArtifactNames.length,
+                enabledArtifactWrite: Boolean(enabledTools.artifact_write),
+                taskStepCount: latestTaskSteps?.length ?? 0,
+                enabledTaskPlan: Boolean(enabledTools.task_plan),
+                executedLogs: accumToolLogs,
+                enabledWorkspaceList: Boolean(enabledTools.workspace_list),
+                enabledLinuxExec: Boolean(enabledTools.linux_exec),
+              }),
+            });
+          }
 
           for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
             const roundAllowedTools = resolveRoundAllowedToolNames({
@@ -5186,6 +5258,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 (roundThoughtSplit.thoughtText
                   ? '(Stopped before closing the thinking block — expand Thinking above or raise Max Output Tokens in Settings.)'
                   : '(empty response)');
+              if (accumVisuals.length > 0) {
+                finalReplyText = stripHallucinatedPlotImageLinks(finalReplyText) || cleanToolSummary || finalReplyText;
+              }
               finalRoundRawReply = roundRaw || genResult.text;
               break;
             }
@@ -5326,6 +5401,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             }
           }
 
+          if (accumVisuals.length > 0) {
+            finalReplyText = stripHallucinatedPlotImageLinks(finalReplyText) || finalReplyText;
+          }
+
           const traceReport = GLOBAL_UOR_RUNTIME.runD11ForwardPass(finalReplyText.slice(0, 256));
           const totalElapsed = Math.max(1, Math.round(performance.now() - turnStartMs));
           const localTurnTokens: FullTurnTokenInput[] = [
@@ -5463,13 +5542,21 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         let localArtifactNames: string[] = [];
 
         // Built-in Antigravity tool orchestration for workspace grep, planning checklists, and artifact publishing
-        const wantsPythonHopfPlot =
+        const priorPythonCodeToRun =
           effectiveMode !== 'ask' &&
           Boolean(enabledTools.python_exec) &&
-          /\b(?:run|execute)\s+python\b/i.test(text) &&
-          /\b(?:plot|visualiz|draw|project|hopf|fibration|picture|figure)\b/i.test(text);
+          isFollowupRunPriorCodeRequest(text)
+            ? extractLastAssistantPythonCode(priorHistory)
+            : null;
+        const wantsPythonHopfPlot =
+          Boolean(priorPythonCodeToRun) ||
+          (effectiveMode !== 'ask' &&
+            Boolean(enabledTools.python_exec) &&
+            /\b(?:run|execute)\s+python\b/i.test(text) &&
+            /\b(?:plot|visualiz|draw|project|hopf|fibration|picture|figure)\b/i.test(text));
 
         if (wantsPythonHopfPlot) {
+          const pythonCodeToExecute = priorPythonCodeToRun ?? HOPF_FIBRATION_PLOT_PY;
           setActiveStreamPhase('tool');
           updateAssistant((msg) => ({
             ...msg,
@@ -5478,7 +5565,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             thoughtText: '4D Hopf Local -> Executing Python 3.12 (Pyodide + Matplotlib) in /workspace/.scratch/run.py…',
           }));
           const pyRes = await executeAgentTool(
-            { name: 'python_exec', arguments: { code: HOPF_FIBRATION_PLOT_PY } },
+            { name: 'python_exec', arguments: { code: pythonCodeToExecute } },
             { currentFiles: files, skipApproval: true }
           );
           setRecentToolCalls((prev) => [pyRes.log, ...prev].slice(0, 16));
@@ -5488,13 +5575,20 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             .replace(/^\[[^\]]+\](?:\s*\[[^\]]+\])*\s*/g, '')
             .trim();
           const summaryReply = pyRes.log.ok
-            ? [
-                `Executed the stereographic 4D Hopf fibration projection $S^3 \\to S^2 \\times S^1$ in Python 3.12 (Pyodide WASM) and rendered the ${pyVisuals.length > 0 ? 'plot inline above' : 'script output'}:`,
-                cleanStdout ? `\n\`\`\`\n${cleanStdout}\n\`\`\`` : '',
-                `\n- **Fiber Twist & Topology:** For base latitudes $\\theta \\in \\{\\pi/4, \\pi/2, 3\\pi/4\\}$ on $S^2$, varying the fiber phase $\\beta \\in [0, 2\\pi)$ lifts each base point to a linked Villarceau circle on $S^3$. Every pair of distinct $S^1$ fibers has Gauss linking number $\\mathrm{Lk} = +1$ and accumulates $2\\pi$ total $\\mathrm{U}(1)$ phase twist per closed loop.`,
-              ]
-                .filter(Boolean)
-                .join('\n')
+            ? priorPythonCodeToRun
+              ? [
+                  `Executed the Python code above in Python 3.12 (Pyodide WASM)${pyVisuals.length > 0 ? ' and rendered the plot inline above' : ''}:`,
+                  cleanStdout ? `\n\`\`\`\n${cleanStdout}\n\`\`\`` : '',
+                ]
+                  .filter(Boolean)
+                  .join('\n')
+              : [
+                  `Executed the stereographic 4D Hopf fibration projection $S^3 \\to S^2 \\times S^1$ in Python 3.12 (Pyodide WASM) and rendered the ${pyVisuals.length > 0 ? 'plot inline above' : 'script output'}:`,
+                  cleanStdout ? `\n\`\`\`\n${cleanStdout}\n\`\`\`` : '',
+                  `\n- **Fiber Twist & Topology:** For base latitudes $\\theta \\in \\{\\pi/4, \\pi/2, 3\\pi/4\\}$ on $S^2$, varying the fiber phase $\\beta \\in [0, 2\\pi)$ lifts each base point to a linked Villarceau circle on $S^3$. Every pair of distinct $S^1$ fibers has Gauss linking number $\\mathrm{Lk} = +1$ and accumulates $2\\pi$ total $\\mathrm{U}(1)$ phase twist per closed loop.`,
+                ]
+                  .filter(Boolean)
+                  .join('\n')
             : `Python execution failed:\n\`\`\`\n${cleanStdout}\n\`\`\``;
 
           const traceReport = GLOBAL_UOR_RUNTIME.runD11ForwardPass(summaryReply.slice(0, 256));
