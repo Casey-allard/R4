@@ -943,16 +943,33 @@ fn fd_stats(an: &[f64], fd: &[f64]) -> FdStats {
     }
 }
 
-/// `--grad-check-paired` (Studio, V11-F gate 4): V11-E (mode 9) against V11-F (mode 10, random biases in +-256) on identical inputs,
-/// gradient seeds and perturbation directions, over 3 shared seeds and 256 directions. `--grad-check` seeds its
-/// inputs by mode, so it cannot compare two modes. Scenarios and step sizes are those of `qkn_section`, plus z_in at
-/// h = 8, 16 and 32 in every scenario. z_in is gated at h = 16 (unsaturated, saturated) and h = 8 (small-r): at
-/// z = 0 the cubic gate curves inside the step, so analytic / FD is 1.26 at h = 16 and 1.13 at h = 8.
+/// The V11-E reference arm of `--grad-check-paired`: the same blocks with the gate input z replaced by V11-F's
+/// z_eff = clamp(z + b, +-4096), so both arms run the cubic gate at the same operating point.
+fn matched_gate_input(blocks: &[BlockParams], nh: usize, qk: usize) -> Vec<BlockParams> {
+    let mut bl = blocks.to_vec();
+    for bp in bl.iter_mut() {
+        for row in bp.q_in.chunks_mut(qk) {
+            for (z, &b) in row[..nh].iter_mut().zip(&bp.gate_bias) {
+                *z = (*z + b as i32).clamp(-4096, 4096);
+            }
+        }
+    }
+    bl
+}
+
+/// `--grad-check-paired` (Studio, V11-F gate 4, matched check): V11-F (mode 10) on (z, b) against V11-E (mode 9) on
+/// clamp(z + b, +-4096), random biases b in +-256, over 3 shared seeds and 256 shared directions. The two arms do the
+/// same arithmetic, so this is an identity check. Scenarios and step sizes are those of `qkn_section`, plus z_in at
+/// h = 8, 16 and 32 in every scenario, gated at h = 16 (unsaturated, saturated) and h = 8 (small-r).
 /// Bars, each on every seed:
+///   identity: every finite-difference loss and every element of d_carrier, d_v, d_k and d_q bit-identical; the w_conv and
+///   w_sh_out gradients are float atomicAdd sums over the batch (their last bits depend on block order), so their
+///   relative L2 gap must be <= 1e-5; slope and cos gaps 0.0000 on every check, equal counts of cos < 0.995;
 ///   V11-F slope +-20% and corr >= 0.90 on the 27 base checks and the 6 gated z_in checks;
-///   V11-F base checks with cos < 0.995: <= 14 of 27 and <= V11-E + 1; lowest cos >= 0.919 and >= V11-E - 0.01.
+///   V11-F base checks with cos < 0.995: <= 14 of 27; lowest cos >= 0.919;
 ///   V11-F gate bias (6 checks, h = 16; 8 and 32 are logged): slope within 0.80..1.20 of finite differences, corr >= 0.95.
-/// (PR 18 ran this check as V11-C against V11-D, at 213ddd0; PRs 19 to 21 as V11-D against V11-E.)
+/// (At 8e4c494 V11-E ran without the biases, at a different gate input; PR 18 compared V11-C with V11-D, PRs 19 to 21
+/// V11-D with V11-E.)
 pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
     const SEEDS: [u64; 3] = [0x11, 0x12, 0x13];
     const N_DIRS: usize = 256;
@@ -967,7 +984,11 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
     let mut h = new_harness(&drv, module, SM, b, t, d, nh)?;
     let want_qk = 1.0 / ((d / nh) as f64).sqrt();
     let mut failures: Vec<String> = Vec::new();
-    println!("[PAIRED] V11E (mode 9) vs V11F (mode 10, random gate bias), B={b} T={t}, {N_DIRS} shared directions, seeds {SEEDS:x?}; k and z_in expect slope {want_qk:.3}, the rest 1.000");
+    // Identity totals: FD losses compared and differing, gradient elements compared and differing, the largest
+    // atomicAdd gap, and the largest slope and cos gaps.
+    let (mut n_fd, mut d_fd, mut n_el, mut d_el) = (0usize, 0usize, 0usize, 0usize);
+    let (mut max_atomic, mut max_slope, mut max_cos) = (0f64, 0f64, 0f64);
+    println!("[PAIRED] V11E (mode 9) on clamp(z + b) vs V11F (mode 10) on (z, random gate bias b), B={b} T={t}, {N_DIRS} shared directions, seeds {SEEDS:x?}; k and z_in expect slope {want_qk:.3}, the rest 1.000");
     for seed in SEEDS {
         // Per mode (V11-E, V11-F): base checks with cos < 0.995 and the lowest cos.
         let (mut misses, mut cos_min, mut n_base) = ([0usize; 2], [f64::INFINITY; 2], 0usize);
@@ -998,8 +1019,27 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
             let mut analytic = Vec::with_capacity(2);
             for mode in [9, 10] {
                 h.mem_mode = mode;
-                h.forward(&x0, &blocks, false)?;
+                let bl = if mode == 9 { matched_gate_input(&blocks, nh, qk) } else { blocks.clone() };
+                h.forward(&x0, &bl, false)?;
                 analytic.push(h.backward(&g, true, true)?);
+            }
+            {
+                let (e, f) = (&analytic[0], &analytic[1]);
+                let mut same = |a: &[f32], b: &[f32]| {
+                    n_el += a.len();
+                    d_el += a.len().abs_diff(b.len()) + a.iter().zip(b).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+                };
+                same(&e.d_input, &f.d_input);
+                for bi in 0..2 {
+                    same(&e.d_v[bi], &f.d_v[bi]);
+                    same(&e.d_k[bi], &f.d_k[bi]);
+                    same(&e.d_q[bi], &f.d_q[bi]);
+                    for (a, b) in [(&e.g_wconv[bi], &f.g_wconv[bi]), (&e.g_wout[bi], &f.g_wout[bi])] {
+                        let (num, den) = a.iter().zip(b.iter()).fold((0f64, 0f64), |(n, d), (&x, &y)| (n + ((x - y) as f64).powi(2), d + (x as f64).powi(2)));
+                        let rel = (num / den).sqrt();
+                        max_atomic = if rel.is_nan() { f64::INFINITY } else { max_atomic.max(rel) };
+                    }
+                }
             }
             // (label, target, step, length, gated)
             let mut checks: Vec<(String, Target, i64, usize, bool)> = vec![("input carrier".into(), Target::Input, 8, n_tok * d, true)];
@@ -1037,12 +1077,24 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
                             continue;
                         }
                         h.mem_mode = mode;
-                        fd[mi].push((h.loss(&xp, &bp, &g)? - h.loss(&xm, &bm, &g)?) / 2.0);
+                        let (lp, lm) = if mode == 9 {
+                            (h.loss(&xp, &matched_gate_input(&bp, nh, qk), &g)?, h.loss(&xm, &matched_gate_input(&bm, nh, qk), &g)?)
+                        } else {
+                            (h.loss(&xp, &bp, &g)?, h.loss(&xm, &bm, &g)?)
+                        };
+                        fd[mi].push((lp - lm) / 2.0);
                         an[mi].push(analytic_dot(&analytic[mi], *target, &u, *delta));
                     }
                 }
                 let s = [fd_stats(&an[0], &fd[0]), fd_stats(&an[1], &fd[1])];
                 let gap = if is_b { 0.0 } else { s[1].slope - s[0].slope };
+                if !is_b {
+                    n_fd += fd[0].len();
+                    d_fd += fd[0].iter().zip(&fd[1]).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+                    let cos_gap = (s[1].cos - s[0].cos).abs();
+                    max_slope = if gap.is_nan() { f64::INFINITY } else { max_slope.max(gap.abs()) };
+                    max_cos = if cos_gap.is_nan() { f64::INFINITY } else { max_cos.max(cos_gap) };
+                }
                 let want = if is_z || is_k { want_qk } else { 1.0 };
                 let mut bad = Vec::new();
                 if *gated && !((s[1].slope / want - 1.0).abs() <= 0.2 && s[1].corr >= if is_b { 0.95 } else { 0.9 }) {
@@ -1067,12 +1119,16 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
             "\n[PAIRED] seed {seed:#x} summary: cos < 0.995 on V11E {}/{n_base} V11F {}/{n_base} | lowest cos V11E {:.4} V11F {:.4}",
             misses[0], misses[1], cos_min[0], cos_min[1]
         );
-        if misses[1] > 14 || misses[1] > misses[0] + 1 {
-            failures.push(format!("seed {seed:#x}: V11F cos count {} (bars: 14, V11E {} + 1)", misses[1], misses[0]));
+        if misses[1] > 14 || misses[1] != misses[0] {
+            failures.push(format!("seed {seed:#x}: V11F cos count {} (bars: 14, V11E {} exactly)", misses[1], misses[0]));
         }
-        if !(cos_min[1] >= 0.919 && cos_min[1] >= cos_min[0] - 0.01) {
-            failures.push(format!("seed {seed:#x}: V11F lowest cos {:.4} (bars: 0.919, V11E {:.4} - 0.01)", cos_min[1], cos_min[0]));
+        if !(cos_min[1] >= 0.919 && (cos_min[1] - cos_min[0]).abs() < 5e-5) {
+            failures.push(format!("seed {seed:#x}: V11F lowest cos {:.4} (bars: 0.919, V11E {:.4} exactly)", cos_min[1], cos_min[0]));
         }
+    }
+    println!("[PAIRED] IDENTITY: FD losses differing {d_fd} of {n_fd} | gradient elements differing {d_el} of {n_el} | atomicAdd gradients, largest relative gap {max_atomic:.1e} | largest gap: slope {max_slope:.4} ({max_slope:.1e}) cos {max_cos:.4} ({max_cos:.1e})");
+    if d_fd + d_el > 0 || n_fd == 0 || n_el == 0 || !(max_atomic <= 1e-5 && max_slope < 5e-5 && max_cos < 5e-5) {
+        failures.push("identity: V11F on (z, b) is not V11E on clamp(z + b)".to_string());
     }
     println!("[PAIRED] RESULT: {} ({} miss(es))", if failures.is_empty() { "PASS" } else { "FAIL" }, failures.len());
     for f in &failures {

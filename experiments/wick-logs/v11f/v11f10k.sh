@@ -15,7 +15,7 @@ echo "=== $(date -u +%FT%TZ) V11-F 10k, head $HEAD trainer $TSHA" >> $S
 [ "$(git -C $W rev-parse --short=7 HEAD)" = "$HEAD" ] || stop "worktree head moved"
 [ "$(git -C $W diff | wc -l)" = "0" ] || stop "worktree not clean"
 [ "$(sha256sum $T | cut -c1-16)" = "$TSHA" ] || stop "trainer binary changed"
-grep -q "^V11F_GATES_DONE .* trainer $TSHA kqprobe $(sha256sum $KQ | cut -c1-16) recallprobe $(sha256sum $RP | cut -c1-16)$" $O/gates-f.log || stop "gates did not pass with these binaries"
+grep -q "^V11F_GATES_DONE .* trainer $TSHA kqprobe $(sha256sum $KQ | cut -c1-16) recallprobe $(sha256sum $RP | cut -c1-16)$" $O/gates-f2.log || stop "gates did not pass with these binaries"
 [ "$(sha256sum $D/$RD/train.tokens.u16 | cut -c1-16) $(sha256sum $D/$RD/train.mask.u8 | cut -c1-16)" = "a09e569907ecfa0b 2fe9b95f08dc2ab3" ] || stop "$RD changed since PR 21"
 X=$R/v11dh16-runs/e-dh16.log
 isnan $X && stop "the abort guard fires on PR 21's finite log"
