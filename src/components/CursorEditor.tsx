@@ -248,6 +248,26 @@ export function CursorEditor({
     setCommentPopover(null);
   }, [activeFile?.path]);
 
+  // Global Escape closes the Find bar even when focus moved back to textarea or line gutter
+  useEffect(() => {
+    if (!findOpen) return;
+    const onWinKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setFindOpen(false);
+        setHighlightedLine(null);
+      }
+    };
+    window.addEventListener('keydown', onWinKeyDown);
+    return () => window.removeEventListener('keydown', onWinKeyDown);
+  }, [findOpen]);
+
+  // Auto-scroll active editor tab into view when 3+ tabs are open
+  const activeTabRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    activeTabRef.current?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  }, [activeFile?.path, openFiles.length]);
+
   // Jump & scroll editor to a specific line number (used by Workspace Search & Trace-to-Code jump)
   useEffect(() => {
     if (!jumpToLine || !activeFile || jumpToLine.path !== activeFile.path) return;
@@ -642,9 +662,11 @@ export function CursorEditor({
           {openFiles.map((file) => {
             const name = file.path.split('/').pop() ?? file.path;
             const isActive = activeFile?.path === file.path;
+            const compactTabs = openFiles.length >= 3;
             return (
               <div
                 key={file.path}
+                ref={isActive ? activeTabRef : undefined}
                 className={`group relative flex h-full shrink-0 items-center border-r border-white/[0.05] transition-colors ${
                   isActive
                     ? 'bg-[#090B0F] text-white'
@@ -659,14 +681,24 @@ export function CursorEditor({
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => onSelectTab(file.path)}
-                  className="flex h-full items-center gap-2 px-3.5 font-mono text-xs whitespace-nowrap"
+                  className={`flex h-full items-center gap-1.5 font-mono text-xs whitespace-nowrap ${
+                    compactTabs ? 'px-2.5' : 'px-3.5'
+                  }`}
                 >
                   <FileCode2
-                    className={`h-3.5 w-3.5 ${
+                    className={`h-3.5 w-3.5 shrink-0 ${
                       file.language === 'rust' ? 'text-[#F59E0B]' : 'text-[#38BDF8]'
                     }`}
                   />
-                  <span className="max-w-[140px] truncate @[680px]:max-w-none">{name}</span>
+                  <span
+                    className={
+                      compactTabs
+                        ? 'max-w-[116px] truncate'
+                        : 'max-w-[140px] truncate @[680px]:max-w-none'
+                    }
+                  >
+                    {name}
+                  </span>
                   {file.modified && (
                     <span className="font-mono text-[10px] text-[#FBBF24]" title="Modified">
                       M
@@ -677,7 +709,7 @@ export function CursorEditor({
                   type="button"
                   onClick={() => onCloseTab(file.path)}
                   aria-label={`Close ${name}`}
-                  className="mr-1.5 flex h-5 w-5 items-center justify-center rounded-md text-[#626978] opacity-0 transition-all hover:bg-white/[0.08] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
+                  className="mr-1 flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[#626978] opacity-0 transition-all hover:bg-white/[0.08] hover:text-white group-hover:opacity-100 focus-visible:opacity-100"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -873,7 +905,7 @@ export function CursorEditor({
               </span>
             ))}
           </div>
-          {fileSymbols.length > 0 && (
+          {fileSymbols.length > 0 ? (
             <div className="relative shrink-0">
               <button
                 type="button"
@@ -945,6 +977,8 @@ export function CursorEditor({
                 </div>
               )}
             </div>
+          ) : (
+            <span className="shrink-0 font-mono text-[10px] text-[#5B6478]">0 symbols</span>
           )}
         </div>
       )}
@@ -1278,7 +1312,7 @@ export function CursorEditor({
           {findOpen && activeFile && (
             <div
               data-testid="editor-find-bar"
-              className="absolute top-2.5 right-4 z-30 flex flex-col gap-1.5 rounded-xl border border-white/[0.12] bg-[#0B0F1A]/95 px-2.5 py-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+              className="absolute top-2.5 right-4 z-30 flex max-w-[calc(100%-4.5rem)] flex-col gap-1.5 rounded-xl border border-white/[0.12] bg-[#0B0F1A]/95 px-2.5 py-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
             >
               <div className="flex items-center gap-1">
                 <button

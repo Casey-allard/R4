@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AGENT_TOOL_REGISTRY, AgentArtifact, AgentToolName } from '../engine/agentToolHarness';
 import { WorkspaceFile } from '../engine/d11Runtime';
+import { extractFileSymbols } from '../engine/editorIdeHelpers';
 import { DiscoveredSlashWorkflow } from '../engine/projectRulesAndWorkflows';
 import type { PromptSnippet } from '../engine/promptSnippets';
 import { SettingsTab } from './SettingsModal';
@@ -27,6 +28,7 @@ export interface CommandPaletteAction {
     | 'Snippets'
     | 'Settings'
     | 'Workspace Files'
+    | 'Symbols'
     | 'Artifacts'
     | 'Agent Tools';
   readonly label: string;
@@ -54,6 +56,7 @@ interface CommandPaletteProps {
   onNavigateView: (view: 'agent' | 'files' | 'traces' | 'telemetry' | 'scoreboard') => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenFile: (path: string) => void;
+  onOpenFileAtLine?: (path: string, line?: number) => void;
   onOpenArtifact: (artifact: AgentArtifact) => void;
   onRunToolSample: (tool: AgentToolName) => void;
   onRunWorkflow?: (workflow: DiscoveredSlashWorkflow) => void;
@@ -72,6 +75,7 @@ export function CommandPalette({
   onNavigateView,
   onOpenSettings,
   onOpenFile,
+  onOpenFileAtLine,
   onOpenArtifact,
   onRunToolSample,
   onRunWorkflow,
@@ -268,18 +272,39 @@ export function CommandPalette({
     workflows,
   ]);
 
+  const symbolMatches = useMemo<CommandPaletteAction[]>(() => {
+    const q = query.trim().toLowerCase();
+    if (!open || mode !== 'all' || q.length < 2) return [];
+    const results: CommandPaletteAction[] = [];
+    for (const f of files) {
+      const syms = extractFileSymbols(f.content, f.path, f.language);
+      for (const sym of syms) {
+        if (sym.name.toLowerCase().includes(q)) {
+          results.push({
+            id: `sym-${f.path}-${sym.line}-${sym.name}`,
+            group: 'Symbols',
+            label: `${sym.kind} ${sym.name}`,
+            detail: `${f.path}:${sym.line}`,
+            run: () => (onOpenFileAtLine ? onOpenFileAtLine(f.path, sym.line) : onOpenFile(f.path)),
+          });
+          if (results.length >= 12) return results;
+        }
+      }
+    }
+    return results;
+  }, [files, mode, onOpenFile, onOpenFileAtLine, open, query]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return actions.slice(0, 16);
-    return actions
-      .filter(
-        (a) =>
-          a.label.toLowerCase().includes(q) ||
-          a.detail.toLowerCase().includes(q) ||
-          a.group.toLowerCase().includes(q)
-      )
-      .slice(0, 16);
-  }, [actions, query]);
+    const matched = actions.filter(
+      (a) =>
+        a.label.toLowerCase().includes(q) ||
+        a.detail.toLowerCase().includes(q) ||
+        a.group.toLowerCase().includes(q)
+    );
+    return [...matched, ...symbolMatches].slice(0, 18);
+  }, [actions, query, symbolMatches]);
 
   useEffect(() => {
     setSelectedIndex(0);

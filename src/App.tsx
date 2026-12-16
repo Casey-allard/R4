@@ -7,8 +7,12 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   Activity,
   BarChart3,
+  ChevronDown,
   Columns2,
   Compass,
+  FolderOpen,
+  GitBranch,
+  Github,
   Keyboard,
   Maximize2,
   Minimize2,
@@ -16,6 +20,7 @@ import {
   PanelRight,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Settings,
   Terminal,
@@ -1247,8 +1252,13 @@ export default function App() {
       setDiscoveringEndpointId(id);
       try {
         const modelsUrl = normalizeBrowserEndpointUrl(target.baseUrl, '/models');
+        const headers: Record<string, string> = {};
+        if (target.apiKey?.trim()) {
+          headers.Authorization = `Bearer ${target.apiKey.trim()}`;
+        }
         const res = await fetch(modelsUrl, {
           method: 'GET',
+          headers,
           signal: AbortSignal.timeout(10000),
         });
         if (!res.ok) {
@@ -1301,15 +1311,20 @@ export default function App() {
   );
 
   const handleAddEndpointProfile = useCallback(
-    async (name: string, baseUrl: string) => {
-      const created = createEndpointProfile(name, baseUrl);
+    async (name: string, baseUrl: string, apiKey?: string) => {
+      const created = createEndpointProfile(name, baseUrl, apiKey);
       if (!created.baseUrl) return;
       const existing = endpointProfilesRef.current.find((p) => p.baseUrl === created.baseUrl);
       const targetId = existing ? existing.id : created.id;
       const nextList = existing
         ? endpointProfilesRef.current.map((p) =>
             p.id === existing.id
-              ? { ...p, name: created.name || p.name, lastError: undefined }
+              ? {
+                  ...p,
+                  name: created.name || p.name,
+                  ...(created.apiKey ? { apiKey: created.apiKey } : {}),
+                  lastError: undefined,
+                }
               : p
           )
         : [created, ...endpointProfilesRef.current];
@@ -4479,9 +4494,16 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 top_p: generationSettings.topP,
               });
 
+            const endpointHeaders: Record<string, string> = {
+              'Content-Type': 'application/json',
+            };
+            if (matchedProfile?.apiKey?.trim()) {
+              endpointHeaders.Authorization = `Bearer ${matchedProfile.apiKey.trim()}`;
+            }
+
             let res = await fetch(chatUrl, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: endpointHeaders,
               body: buildRequestBody(endpointSupportsNativeTools),
               signal: AbortSignal.timeout(120000),
             });
@@ -4491,7 +4513,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               endpointSupportsNativeTools = false;
               res = await fetch(chatUrl, {
                 method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
+                headers: endpointHeaders,
                 body: buildRequestBody(false),
                 signal: AbortSignal.timeout(120000),
               });
@@ -6925,6 +6947,45 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     />
   );
 
+  const [headerWorkspaceMenuOpen, setHeaderWorkspaceMenuOpen] = useState(false);
+  const headerWorkspaceMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!headerWorkspaceMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const target = e.target as Node | null;
+      if (headerWorkspaceMenuRef.current && target && !headerWorkspaceMenuRef.current.contains(target)) {
+        setHeaderWorkspaceMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHeaderWorkspaceMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [headerWorkspaceMenuOpen]);
+
+  const handleResetDemoWorkspace = useCallback(async () => {
+    setHeaderWorkspaceMenuOpen(false);
+    await GLOBAL_BROWSER_FS.resetToDefaultWorkspace();
+    const freshFiles = INITIAL_WORKSPACE_FILES.map((f) => ({ ...f, modified: false }));
+    setFiles(freshFiles);
+    filesRef.current = freshFiles;
+    setFileSnapshots({});
+    setOpenPaths(freshFiles.slice(0, 2).map((f) => f.path));
+    setActiveFilePath(freshFiles[0]?.path ?? 'CHARTER.md');
+    setLocalFolderName(null);
+    setLocalFolderMode(null);
+    setLocalImportNotice(null);
+    localFolderHandleRef.current = null;
+    GLOBAL_UOR_RUNTIME.indexWorkspace(freshFiles);
+    pushToast('Reset Demo Sandbox', 'success', 'Restored clean built-in workspace files');
+  }, [pushToast]);
+
   const isLabView =
     centerView === 'traces' || centerView === 'telemetry' || centerView === 'scoreboard';
 
@@ -7173,12 +7234,80 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   : `v${activeNativeUorl.version}`}
               </span>
             )}
-            {githubConnection.activeRepo?.repo && (
-              <span className="hidden rounded-md border border-white/[0.07] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] font-normal text-[#8E98AC] md:inline">
-                {githubConnection.activeRepo.repo.split('/').pop()} · {githubConnection.activeRepo.branch || 'main'}
-              </span>
-            )}
           </a>
+
+          {/* Quiet Header Workspace Source Switcher (GitHub / Local Folder / Demo Sandbox) */}
+          <div ref={headerWorkspaceMenuRef} className="relative hidden sm:block">
+            <button
+              type="button"
+              data-testid="header-workspace-pill"
+              aria-expanded={headerWorkspaceMenuOpen}
+              onClick={() => setHeaderWorkspaceMenuOpen((v) => !v)}
+              title="Switch Workspace Source (Local Folder, GitHub Repo, or Sandbox)"
+              className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 font-mono text-[10.5px] text-[#B4C0D4] transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-white cursor-pointer"
+            >
+              {githubConnection.activeRepo?.repo ? (
+                <>
+                  <Github className="h-3 w-3 shrink-0 text-[#34D399]" />
+                  <span className="max-w-[140px] truncate">
+                    {githubConnection.activeRepo.repo.split('/').pop()} · {githubConnection.activeRepo.branch || 'main'}
+                  </span>
+                </>
+              ) : localFolderName ? (
+                <>
+                  <FolderOpen className="h-3 w-3 shrink-0 text-[#818CF8]" />
+                  <span className="max-w-[140px] truncate">Local · {localFolderName}</span>
+                </>
+              ) : (
+                <>
+                  <GitBranch className="h-3 w-3 shrink-0 text-[#7C869B]" />
+                  <span>Sandbox</span>
+                </>
+              )}
+              <ChevronDown className="h-2.5 w-2.5 shrink-0 text-[#6F798E]" />
+            </button>
+
+            {headerWorkspaceMenuOpen && (
+              <div
+                data-testid="header-workspace-menu"
+                className="studio-popover-in absolute top-full left-0 z-50 mt-1.5 w-56 overflow-hidden rounded-xl border border-white/[0.1] bg-[#0B0F1A]/96 p-1 shadow-[0_18px_50px_rgba(0,0,0,0.72)] backdrop-blur-2xl"
+              >
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHeaderWorkspaceMenuOpen(false);
+                    handleOpenLocalFolder();
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#DCE4F4] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                >
+                  <FolderOpen className="h-3.5 w-3.5 text-[#818CF8]" />
+                  <span>Open Local Folder…</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHeaderWorkspaceMenuOpen(false);
+                    openSettings('github');
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#DCE4F4] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                >
+                  <Github className="h-3.5 w-3.5 text-[#34D399]" />
+                  <span>Connect GitHub Repo…</span>
+                </button>
+                {!localFolderName && !githubConnection.activeRepo?.repo && (
+                  <button
+                    type="button"
+                    data-testid="header-reset-sandbox-btn"
+                    onClick={() => void handleResetDemoWorkspace()}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#FCA5A5] hover:bg-rose-500/15 hover:text-white cursor-pointer"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Reset Demo Sandbox</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         <nav
@@ -7489,6 +7618,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       githubBranch={githubConnection.activeRepo?.branch ?? null}
                       githubConnected={githubConnection.connected}
                       onOpenGitHubSettings={() => openSettings('github')}
+                      onPushGitHubRepo={handlePushGitHubRepo}
                     />
                   </Suspense>
                 </StudioErrorBoundary>
@@ -7986,10 +8116,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         onToggle4DFiber={() => handleToggle4DFiber()}
         gpuInferencePriority={gpuInferencePriority}
         onToggleGpuInferencePriority={toggleGpuInferencePriority}
-        showAgentRail={showAgentRail}
-        onToggleAgentRail={() => setShowAgentRail((v) => !v)}
-        showRightPanel={showRightPanel}
-        onToggleRightPanel={() => setShowRightPanel((v) => !v)}
+        onResetWorkspace={() => void handleResetDemoWorkspace()}
         sessionCount={sessions.length}
         artifactCount={artifacts.length}
         onClearSessions={() => {
@@ -8227,6 +8354,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         }}
         onOpenSettings={openSettings}
         onOpenFile={handleSelectFile}
+        onOpenFileAtLine={(path, line) => handleSelectFileAtLine(path, line, false, false)}
         onOpenArtifact={(art) => openArtifactInInspector(art.id)}
         onRunToolSample={handleRunToolSample}
         onRunWorkflow={(wf) => handleExecuteWorkflow(wf, '')}

@@ -416,13 +416,10 @@ export function ModelsView({
 
         {/* Minimal Antigravity Header */}
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.055] pb-4">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight text-white">Models</h1>
-            <p className="mt-0.5 text-xs text-[#7D879B]">
-              Native <span className="font-mono text-[#B8C2D6]">.uor-lut</span> checkpoints, bridge{' '}
-              <span className="font-mono text-[#B8C2D6]">.uor-r4.bin</span> weights, and decoding controls.
-            </p>
-          </div>
+          <p className="text-xs text-[#7D879B]">
+            Native <span className="font-mono text-[#B8C2D6]">.uor-lut</span> checkpoints, bridge{' '}
+            <span className="font-mono text-[#B8C2D6]">.uor-r4.bin</span> weights, and decoding controls.
+          </p>
           {status.loaded && status.config && (
             <div className="flex items-center gap-1.5 text-xs">
               <button

@@ -162,8 +162,8 @@ export function UnifiedRightInspector({
           <button
             type="button"
             onClick={onClosePanel}
-            aria-label="Hide right inspector"
-            title="Hide inspector"
+            aria-label="Close right inspector panel"
+            title="Close inspector"
             className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#707A8F] transition-colors hover:bg-white/[0.07] hover:text-white"
           >
             <X className="h-3.5 w-3.5" />

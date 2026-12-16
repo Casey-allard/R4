@@ -25,7 +25,7 @@ interface ApiHarnessViewProps {
   onTraceRecorded?: () => void;
   loadedModelId?: string | null;
   endpointProfiles: readonly EndpointProfile[];
-  onAddEndpointProfile: (name: string, baseUrl: string) => Promise<void>;
+  onAddEndpointProfile: (name: string, baseUrl: string, apiKey?: string) => Promise<void>;
   onRemoveEndpointProfile: (id: string) => void;
   onDiscoverEndpointProfile: (id: string) => Promise<void>;
   onDiscoverAllEndpoints: () => Promise<void>;
@@ -92,6 +92,7 @@ export function ApiHarnessView({
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [newProfileName, setNewProfileName] = useState('');
   const [newProfileUrl, setNewProfileUrl] = useState('');
+  const [newProfileApiKey, setNewProfileApiKey] = useState('');
   const [testPrompt, setTestPrompt] = useState(
     'Explain how 4D radial-preserving Hopf fibration prevents state aliasing.'
   );
@@ -156,9 +157,14 @@ export function ApiHarnessView({
     e.preventDefault();
     const cleanUrl = newProfileUrl.trim();
     if (!cleanUrl) return;
-    await onAddEndpointProfile(newProfileName.trim(), cleanUrl);
+    await onAddEndpointProfile(
+      newProfileName.trim(),
+      cleanUrl,
+      newProfileApiKey.trim() || undefined
+    );
     setNewProfileName('');
     setNewProfileUrl('');
+    setNewProfileApiKey('');
   };
 
   const snippets: Record<'curl' | 'typescript' | 'python', string> = {
@@ -311,15 +317,12 @@ print(resp.choices[0].message.content)`,
   return (
     <div className="min-h-0 flex-1 overflow-y-auto bg-[#090B0F] px-6 py-7 md:px-10">
       <div className="mx-auto max-w-3xl space-y-6">
-        {/* Minimal Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.055] pb-4">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight text-white">API Harness</h1>
-            <p className="mt-0.5 font-mono text-[11px] tabular-nums text-[#7D879B]">
-              <span className="text-[#4ADE80]">{hostedModel}</span> · {health?.tracesRecorded ?? 0}{' '}
-              traces · {totalDiscoveredModels} local models
-            </p>
-          </div>
+        {/* Minimal Summary Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.055] pb-4">
+          <p className="font-mono text-[11px] tabular-nums text-[#7D879B]">
+            <span className="text-[#4ADE80]">{hostedModel}</span> · {health?.tracesRecorded ?? 0}{' '}
+            traces · {totalDiscoveredModels} local models
+          </p>
           <button
             type="button"
             onClick={() => copyText('base', baseUrl)}
@@ -396,8 +399,8 @@ print(resp.choices[0].message.content)`,
                   value={newProfileName}
                   onChange={(e) => setNewProfileName(e.target.value)}
                   aria-label="Endpoint profile name"
-                  placeholder="Label (e.g. RTX 4090)"
-                  className="w-full rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-xs text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none sm:w-40"
+                  placeholder="Label (e.g. wick vLLM)"
+                  className="w-full rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-xs text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none sm:w-36"
                 />
                 <input
                   type="url"
@@ -406,6 +409,16 @@ print(resp.choices[0].message.content)`,
                   aria-label="Local OpenAI-compatible Base URL"
                   placeholder="http://localhost:11434/v1"
                   className="min-w-0 flex-1 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 font-mono text-xs text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none"
+                />
+                <input
+                  type="password"
+                  value={newProfileApiKey}
+                  onChange={(e) => setNewProfileApiKey(e.target.value)}
+                  data-testid="endpoint-api-key-input"
+                  aria-label="Bearer token (optional)"
+                  placeholder="Bearer token (optional)"
+                  autoComplete="off"
+                  className="w-full rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 font-mono text-xs text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none sm:w-44"
                 />
                 <button
                   type="submit"
@@ -457,6 +470,11 @@ print(resp.choices[0].message.content)`,
                             <span className="truncate font-mono text-[11px] text-[#6E778B]">
                               {profile.baseUrl}
                             </span>
+                            {profile.apiKey && (
+                              <span className="rounded bg-[#38BDF8]/12 px-1.5 py-0.5 font-mono text-[9.5px] text-[#7DD3FC]">
+                                Bearer auth
+                              </span>
+                            )}
                           </div>
                           <div className="mt-0.5 font-mono text-[11px] tabular-nums">
                             {profile.discovered && profile.models.length > 0 ? (

@@ -84,10 +84,11 @@ interface SettingsModalProps {
   onToggle4DFiber: () => void;
   gpuInferencePriority: boolean;
   onToggleGpuInferencePriority: () => void;
-  showAgentRail: boolean;
-  onToggleAgentRail: () => void;
-  showRightPanel: boolean;
-  onToggleRightPanel: () => void;
+  showAgentRail?: boolean;
+  onToggleAgentRail?: () => void;
+  showRightPanel?: boolean;
+  onToggleRightPanel?: () => void;
+  onResetWorkspace?: () => void;
   sessionCount: number;
   artifactCount: number;
   onClearSessions: () => void;
@@ -128,7 +129,7 @@ interface SettingsModalProps {
   onNativeUorlLoaded?: (session: NativeUorlLoadedSession, openInChat?: boolean) => void;
   // API Harness tab
   endpointProfiles: readonly EndpointProfile[];
-  onAddEndpointProfile: (name: string, baseUrl: string) => Promise<void>;
+  onAddEndpointProfile: (name: string, baseUrl: string, apiKey?: string) => Promise<void>;
   onRemoveEndpointProfile: (id: string) => void;
   onDiscoverEndpointProfile: (id: string) => Promise<void>;
   onDiscoverAllEndpoints: () => Promise<void>;
@@ -223,10 +224,7 @@ export function SettingsModal({
   onToggle4DFiber,
   gpuInferencePriority,
   onToggleGpuInferencePriority,
-  showAgentRail,
-  onToggleAgentRail,
-  showRightPanel,
-  onToggleRightPanel,
+  onResetWorkspace,
   sessionCount,
   artifactCount,
   onClearSessions,
@@ -655,114 +653,6 @@ export function SettingsModal({
                       />
                     </button>
                   </div>
-
-                  {/* Conversations Rail */}
-                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-                    <div>
-                      <div className="text-xs font-medium text-white">Left Workspace Rail</div>
-                      <div className="mt-0.5 text-[11px] text-[#788296]">
-                        Show threads and artifacts rail on wide viewports.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={showAgentRail}
-                      aria-label="Toggle left workspace rail"
-                      onClick={onToggleAgentRail}
-                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        showAgentRail ? 'bg-[#4F8BFF]' : 'bg-[#212735]'
-                      }`}
-                    >
-                      <span
-                        className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                          showAgentRail ? 'translate-x-[18px]' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-
-                  {/* Right 4D Hopf Panel */}
-                  <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-                    <div>
-                      <div className="text-xs font-medium text-white">Right 4D Hopf &amp; CSR Panel</div>
-                      <div className="mt-0.5 text-[11px] text-[#788296]">
-                        Show the live 4D Hopf fibration and 256-cell CSR admittance grid.
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      role="switch"
-                      aria-checked={showRightPanel}
-                      aria-label="Toggle right 4D Hopf panel"
-                      onClick={onToggleRightPanel}
-                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        showRightPanel ? 'bg-[#4F8BFF]' : 'bg-[#212735]'
-                      }`}
-                    >
-                      <span
-                        className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                          showRightPanel ? 'translate-x-[18px]' : 'translate-x-1'
-                        }`}
-                      />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Custom System Instructions */}
-                <div data-testid="custom-instructions-section" className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="text-xs font-medium text-[#98A3B8]">Custom System Instructions</h3>
-                    {generationSettings.customInstructions.trim() && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onChangeGenerationSettings({
-                            ...generationSettings,
-                            customInstructions: '',
-                          })
-                        }
-                        className="font-mono text-[11px] text-[#7E889C] hover:text-white"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="space-y-2.5 rounded-2xl border border-white/[0.055] bg-white/[0.02] p-3.5">
-                    <textarea
-                      data-testid="custom-instructions-input"
-                      rows={3}
-                      value={generationSettings.customInstructions}
-                      onChange={(e) =>
-                        onChangeGenerationSettings({
-                          ...generationSettings,
-                          customInstructions: e.target.value,
-                        })
-                      }
-                      placeholder="Always reply concisely, explain trade-offs before editing files…"
-                      aria-label="Custom system instructions"
-                      className="w-full resize-y rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2 text-xs leading-relaxed text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none"
-                    />
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 text-[11px] text-[#6B7487]">Presets:</span>
-                      {SYSTEM_INSTRUCTION_PRESETS.map((preset) => (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() =>
-                            onChangeGenerationSettings({
-                              ...generationSettings,
-                              customInstructions: preset.text,
-                            })
-                          }
-                          className="rounded-lg border border-white/[0.05] bg-white/[0.03] px-2.5 py-1 text-[11px] text-[#B8C2D6] transition-colors hover:border-white/[0.12] hover:bg-white/[0.07] hover:text-white"
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
                 </div>
 
                 {/* Local Browser Data */}
@@ -812,6 +702,25 @@ export function SettingsModal({
                         <span>Clear</span>
                       </button>
                     </div>
+                    {onResetWorkspace && (
+                      <div className="flex items-center justify-between gap-4 px-4 py-3">
+                        <div>
+                          <div className="text-xs font-medium text-white">Demo Workspace Files</div>
+                          <div className="mt-0.5 text-[11px] text-[#747E93]">
+                            Restore clean built-in files and clear dirty browser edits.
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          data-testid="reset-workspace-btn"
+                          onClick={onResetWorkspace}
+                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-rose-500/15 hover:text-[#FCA5A5] cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Reset Sandbox</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1146,6 +1055,61 @@ export function SettingsModal({
                     </div>
                   </div>
                 )}
+                {/* Consolidated Custom System Instructions */}
+                <div data-testid="custom-instructions-section" className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-xs font-medium text-[#98A3B8]">Custom System Instructions</h4>
+                    {generationSettings.customInstructions.trim() && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onChangeGenerationSettings({
+                            ...generationSettings,
+                            customInstructions: '',
+                          })
+                        }
+                        className="font-mono text-[11px] text-[#7E889C] hover:text-white"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-2.5 rounded-2xl border border-white/[0.055] bg-white/[0.02] p-3.5">
+                    <textarea
+                      data-testid="custom-instructions-input"
+                      rows={3}
+                      value={generationSettings.customInstructions}
+                      onChange={(e) =>
+                        onChangeGenerationSettings({
+                          ...generationSettings,
+                          customInstructions: e.target.value,
+                        })
+                      }
+                      placeholder="Always reply concisely, explain trade-offs before editing files…"
+                      aria-label="Custom system instructions"
+                      className="w-full resize-y rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2 text-xs leading-relaxed text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none"
+                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="mr-1 text-[11px] text-[#6B7487]">Presets:</span>
+                      {SYSTEM_INSTRUCTION_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            onChangeGenerationSettings({
+                              ...generationSettings,
+                              customInstructions: preset.text,
+                            })
+                          }
+                          className="rounded-lg border border-white/[0.05] bg-white/[0.03] px-2.5 py-1 text-[11px] text-[#B8C2D6] transition-colors hover:border-white/[0.12] hover:bg-white/[0.07] hover:text-white"
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 

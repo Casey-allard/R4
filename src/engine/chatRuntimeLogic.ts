@@ -312,6 +312,7 @@ export interface EndpointProfile {
   readonly id: string;
   readonly name: string;
   readonly baseUrl: string;
+  readonly apiKey?: string;
   readonly models: readonly string[];
   readonly discovered: boolean;
   readonly error?: string;
@@ -335,13 +336,19 @@ export function inferEndpointName(baseUrl: string, fallbackIndex = 1): string {
   }
 }
 
-export function createEndpointProfile(name: string, baseUrl: string): EndpointProfile {
+export function createEndpointProfile(
+  name: string,
+  baseUrl: string,
+  apiKey?: string
+): EndpointProfile {
   const normalized = normalizeEndpointBaseUrl(baseUrl);
   const label = name.trim() || inferEndpointName(normalized);
+  const cleanKey = apiKey?.trim();
   return {
     id: `ep-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
     name: label.slice(0, 60),
     baseUrl: normalized,
+    ...(cleanKey ? { apiKey: cleanKey } : {}),
     models: [],
     discovered: false,
   };
@@ -361,6 +368,9 @@ export function loadEndpointProfiles(): EndpointProfile[] {
             const models = Array.isArray(item.models)
               ? item.models.filter((m): m is string => typeof m === 'string' && m.trim().length > 0)
               : [];
+            const cleanKey = typeof item.apiKey === 'string' && item.apiKey.trim()
+              ? item.apiKey.trim()
+              : undefined;
             return {
               id: typeof item.id === 'string' && item.id ? item.id : `ep-migrated-${idx}`,
               name:
@@ -368,6 +378,7 @@ export function loadEndpointProfiles(): EndpointProfile[] {
                   ? item.name.trim().slice(0, 60)
                   : inferEndpointName(baseUrl, idx + 1),
               baseUrl,
+              ...(cleanKey ? { apiKey: cleanKey } : {}),
               models,
               discovered: Boolean(item.discovered) && models.length > 0,
             };

@@ -64,6 +64,10 @@ interface CursorExplorerProps {
   githubBranch?: string | null;
   githubConnected?: boolean;
   onOpenGitHubSettings?: () => void;
+  onPushGitHubRepo?: (
+    message: string,
+    branch?: string
+  ) => Promise<{ ok: boolean; message: string; commitUrl?: string; branch?: string }>;
   onReplaceAcrossFiles?: (
     updates: ReadonlyArray<{ path: string; nextContent: string }>,
     summary: string
@@ -100,6 +104,7 @@ export function CursorExplorer({
   githubBranch,
   githubConnected,
   onOpenGitHubSettings,
+  onPushGitHubRepo,
   onReplaceAcrossFiles,
   widthPx,
   embedded = false,
@@ -122,6 +127,9 @@ export function CursorExplorer({
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [showClifford, setShowClifford] = useState(false);
+  const [gitCommitMsg, setGitCommitMsg] = useState('');
+  const [isPushingGit, setIsPushingGit] = useState(false);
+  const [gitFeedback, setGitFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({
     src: true,
     'src/engine': true,
@@ -443,7 +451,7 @@ export function CursorExplorer({
                 : 'text-[#808A9E] hover:text-[#D2D7E0]'
             }`}
           >
-            Files
+            Tree
           </button>
           <button
             type="button"
@@ -471,7 +479,7 @@ export function CursorExplorer({
                 : 'text-[#808A9E] hover:text-[#D2D7E0]'
             }`}
           >
-            <span>Changes</span>
+            <span>Git</span>
             {changedFiles.length > 0 && (
               <span className="font-mono text-[10px] tabular-nums text-[#FBBF24]">
                 {changedFiles.length}
@@ -774,33 +782,168 @@ export function CursorExplorer({
         </div>
       )}
 
-      {/* TAB 3: GIT CHANGES & MODIFIED FILES */}
+      {/* TAB 3: SOURCE CONTROL (GIT & LOCAL SYNC) */}
       {activeTab === 'changes' && (
         <div
           data-testid="explorer-changes-list"
-          className="flex min-h-0 flex-1 flex-col overflow-y-auto p-2.5"
+          className="flex min-h-0 flex-1 flex-col space-y-3 overflow-y-auto p-2.5"
         >
+          {/* Compact Workspace Source Summary */}
+          <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] p-2.5 text-[11px]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5 font-mono text-[#D6DCE9]">
+                {githubRepoLabel ? (
+                  <>
+                    <Github className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                    <span className="truncate">{githubRepoLabel}</span>
+                    {githubBranch && (
+                      <span className="shrink-0 rounded bg-white/[0.06] px-1 py-0.5 text-[9.5px] text-[#7DD3FC]">
+                        {githubBranch}
+                      </span>
+                    )}
+                  </>
+                ) : localFolderName ? (
+                  <>
+                    <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+                    <span className="truncate">{localFolderName}</span>
+                  </>
+                ) : (
+                  <>
+                    <GitBranch className="h-3.5 w-3.5 shrink-0 text-[#7C869B]" />
+                    <span className="text-[#9BA5B8]">Demo Sandbox</span>
+                  </>
+                )}
+              </span>
+              {onOpenGitHubSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenGitHubSettings}
+                  className="shrink-0 text-[10.5px] text-[#7DD3FC] hover:underline cursor-pointer"
+                >
+                  {githubRepoLabel ? 'Branches / PR' : 'Connect'}
+                </button>
+              )}
+            </div>
+
+            {localFolderName && (
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {localFolderMode === 'direct-disk' && onRefreshLocalFolder && (
+                  <button
+                    type="button"
+                    onClick={onRefreshLocalFolder}
+                    className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-[#C7D2FE] hover:text-white cursor-pointer"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    <span>Sync Disk</span>
+                  </button>
+                )}
+                {localFolderMode !== 'direct-disk' && onDownloadActiveFile && (
+                  <button
+                    type="button"
+                    onClick={onDownloadActiveFile}
+                    className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-[#C7D2FE] hover:text-white cursor-pointer"
+                  >
+                    <Download className="h-3 w-3" />
+                    <span>Download File</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {githubConnected && githubRepoLabel && onPushGitHubRepo && (
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const msg =
+                    gitCommitMsg.trim() ||
+                    `Update ${changedFiles.length || 1} file${changedFiles.length === 1 ? '' : 's'} from Studio`;
+                  setIsPushingGit(true);
+                  setGitFeedback(null);
+                  try {
+                    const res = await onPushGitHubRepo(msg, githubBranch || undefined);
+                    setGitFeedback({ ok: res.ok, text: res.message });
+                    if (res.ok) setGitCommitMsg('');
+                  } finally {
+                    setIsPushingGit(false);
+                  }
+                }}
+                className="mt-2.5 space-y-1.5 border-t border-white/[0.06] pt-2"
+              >
+                <input
+                  type="text"
+                  value={gitCommitMsg}
+                  onChange={(e) => setGitCommitMsg(e.target.value)}
+                  placeholder="Commit message…"
+                  aria-label="Git commit message"
+                  className="w-full rounded-lg border border-white/[0.08] bg-[#070A10] px-2 py-1 text-[11px] text-white placeholder-[#5C667A] focus:border-[#38BDF8]/50 focus:outline-none"
+                />
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="submit"
+                    disabled={isPushingGit || changedFiles.length === 0}
+                    data-testid="explorer-git-push-btn"
+                    className="flex-1 rounded-lg bg-[#38BDF8] px-2 py-1 text-[11px] font-semibold text-[#090B0F] hover:bg-[#7DD3FC] disabled:opacity-40 cursor-pointer"
+                  >
+                    {isPushingGit ? 'Pushing…' : 'Commit & Push'}
+                  </button>
+                  {onOpenGitHubSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenGitHubSettings}
+                      className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-[11px] text-[#DCE4F4] hover:text-white cursor-pointer"
+                    >
+                      PR
+                    </button>
+                  )}
+                </div>
+                {gitFeedback && (
+                  <div
+                    className={`truncate font-mono text-[10px] ${
+                      gitFeedback.ok ? 'text-[#6EE7B7]' : 'text-rose-300'
+                    }`}
+                    title={gitFeedback.text}
+                  >
+                    {gitFeedback.text}
+                  </div>
+                )}
+              </form>
+            )}
+          </div>
+
           {changedFiles.length === 0 ? (
             <div className="rounded-xl border border-white/[0.06] bg-white/[0.025] p-4 text-center">
               <FileDiff className="mx-auto h-5 w-5 text-[#5D6679]" />
               <p className="mt-2 text-xs font-medium text-[#C5CBD6]">Working tree clean</p>
               <p className="mt-1 text-[11px] text-[#7A8499]">
-                Edited files will appear here for one-click hunk diff review or revert.
+                Edited files appear here for diff review, revert, or push.
               </p>
+              {!githubRepoLabel && !localFolderName && (onOpenLocalFolder || onOpenGitHubSettings) && (
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5">
+                  {onOpenLocalFolder && (
+                    <button
+                      type="button"
+                      onClick={onOpenLocalFolder}
+                      className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[10.5px] text-[#CFD8EA] hover:text-white cursor-pointer"
+                    >
+                      Open Folder
+                    </button>
+                  )}
+                  {onOpenGitHubSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenGitHubSettings}
+                      className="rounded-lg border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2.5 py-1 text-[10.5px] text-[#7DD3FC] hover:text-white cursor-pointer"
+                    >
+                      Connect GitHub
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           ) : (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between px-1 text-[11px] text-[#8B92A0]">
                 <span>Modified Files ({changedFiles.length})</span>
-                {onOpenGitHubSettings && (
-                  <button
-                    type="button"
-                    onClick={onOpenGitHubSettings}
-                    className="text-[#7DD3FC] hover:underline"
-                  >
-                    Push…
-                  </button>
-                )}
               </div>
               {changedFiles.map((file) => {
                 const name = file.path.split('/').pop() ?? file.path;

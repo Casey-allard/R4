@@ -49,7 +49,9 @@ const IGNORED_DIRS = new Set([
   'coverage',
 ]);
 
-const MAX_FILES = 180;
+const ALLOWED_DOT_DIRS = new Set(['.github', '.antigravity', '.agent', '.cursor']);
+
+const MAX_FILES = 600;
 const MAX_FILE_BYTES = 512 * 1024;
 const MAX_PDF_BYTES = 4 * 1024 * 1024;
 
@@ -118,10 +120,55 @@ export function isReadableSourceFile(name: string, mimeType?: string): boolean {
   return false;
 }
 
-function hasIgnoredDirSegment(segments: readonly string[]): boolean {
+export function hasIgnoredDirSegment(segments: readonly string[]): boolean {
   for (let i = 0; i < segments.length - 1; i++) {
     const seg = segments[i];
-    if (IGNORED_DIRS.has(seg) || (seg.startsWith('.') && seg !== '.github')) {
+    if (IGNORED_DIRS.has(seg) || (seg.startsWith('.') && !ALLOWED_DOT_DIRS.has(seg))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function parseSimpleGitignore(content: string): string[] {
+  return content
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0 && !line.startsWith('#') && !line.startsWith('!'));
+}
+
+export function isPathIgnoredByGitignore(
+  relPath: string,
+  patterns: readonly string[]
+): boolean {
+  if (patterns.length === 0) return false;
+  const normalized = relPath.replace(/^\/+/, '');
+  const segments = normalized.split('/');
+  const base = segments[segments.length - 1] ?? normalized;
+
+  for (const rawPattern of patterns) {
+    const dirOnly = rawPattern.endsWith('/');
+    const pat = rawPattern.replace(/^\/+/, '').replace(/\/+$/, '');
+    if (!pat) continue;
+
+    if (pat.includes('*')) {
+      const escaped = pat
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*/g, '.*');
+      const rx = new RegExp(`^${escaped}$`);
+      if (pat.includes('/')) {
+        if (rx.test(normalized)) return true;
+      } else if (rx.test(base) || segments.some((seg) => rx.test(seg))) {
+        return true;
+      }
+      continue;
+    }
+
+    if (pat.includes('/')) {
+      if (normalized === pat || normalized.startsWith(`${pat}/`)) return true;
+    } else if (dirOnly) {
+      if (segments.slice(0, -1).includes(pat) || normalized === pat) return true;
+    } else if (segments.includes(pat) || base === pat) {
       return true;
     }
   }
@@ -289,7 +336,8 @@ async function walkDirectoryHandle(
   dirHandle: FileSystemDirectoryHandle,
   prefix: string,
   out: MountedLocalFile[],
-  stats: { skipped: number }
+  stats: { skipped: number },
+  gitignorePatterns: readonly string[] = []
 ): Promise<void> {
   if (out.length >= MAX_FILES) return;
 
@@ -302,17 +350,39 @@ async function walkDirectoryHandle(
   }
   entries.sort((a, b) => a[0].localeCompare(b[0]));
 
+  let activePatterns = gitignorePatterns;
+  if (!prefix) {
+    const giEntry = entries.find(([n, h]) => n === '.gitignore' && h.kind === 'file');
+    if (giEntry) {
+      try {
+        const giFile = await (giEntry[1] as FileSystemFileHandle).getFile();
+        if (giFile.size <= MAX_FILE_BYTES) {
+          activePatterns = parseSimpleGitignore(await giFile.text());
+        }
+      } catch {
+        // ignore unreadable .gitignore
+      }
+    }
+  }
+
   for (const [name, handle] of entries) {
     if (out.length >= MAX_FILES) break;
+    const relPath = prefix ? `${prefix}/${name}` : name;
     if (handle.kind === 'directory') {
-      if (IGNORED_DIRS.has(name) || (name.startsWith('.') && name !== '.github')) continue;
+      if (IGNORED_DIRS.has(name) || (name.startsWith('.') && !ALLOWED_DOT_DIRS.has(name))) continue;
+      if (isPathIgnoredByGitignore(`${relPath}/`, activePatterns)) continue;
       await walkDirectoryHandle(
         handle as FileSystemDirectoryHandle,
-        prefix ? `${prefix}/${name}` : name,
+        relPath,
         out,
-        stats
+        stats,
+        activePatterns
       );
     } else if (handle.kind === 'file') {
+      if (isPathIgnoredByGitignore(relPath, activePatterns)) {
+        stats.skipped++;
+        continue;
+      }
       if (!isReadableSourceFile(name) && !isPdfFileName(name)) {
         stats.skipped++;
         continue;
@@ -324,7 +394,6 @@ async function walkDirectoryHandle(
           stats.skipped++;
           continue;
         }
-        const relPath = prefix ? `${prefix}/${name}` : name;
         const storedPath = result.effectiveExt && !relPath.endsWith(result.effectiveExt)
           ? `${relPath}${result.effectiveExt}`
           : relPath;
@@ -395,6 +464,19 @@ export async function ingestFolderFileList(
     .map((file, idx) => ({ file, rawRel: relPaths[idx] }))
     .sort((a, b) => a.rawRel.localeCompare(b.rawRel));
 
+  let gitignorePatterns: string[] = [];
+  const rootGi = paired.find(({ rawRel }) => {
+    const stripped = rawRel.startsWith(`${rootName}/`) ? rawRel.slice(rootName.length + 1) : rawRel;
+    return stripped === '.gitignore';
+  });
+  if (rootGi && rootGi.file.size <= MAX_FILE_BYTES) {
+    try {
+      gitignorePatterns = parseSimpleGitignore(await rootGi.file.text());
+    } catch {
+      // ignore
+    }
+  }
+
   for (const { file, rawRel } of paired) {
     if (files.length >= MAX_FILES) {
       skippedCount++;
@@ -404,6 +486,11 @@ export async function ingestFolderFileList(
       rawRel.startsWith(`${rootName}/`) ? rawRel.slice(rootName.length + 1) : rawRel;
     const segments = stripped.split('/').filter(Boolean);
     if (segments.length === 0 || hasIgnoredDirSegment(segments)) {
+      continue;
+    }
+    const cleanRel = segments.join('/');
+    if (isPathIgnoredByGitignore(cleanRel, gitignorePatterns)) {
+      skippedCount++;
       continue;
     }
     const fileName = segments[segments.length - 1];
