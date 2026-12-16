@@ -402,6 +402,25 @@ test('extractImplicitShellToolCalls and parseAgentToolCalls handle Python plotti
   assert.equal(parsedFallback.calls[0].name, 'python_exec');
   assert.ok(String(parsedFallback.calls[0].arguments.code).includes('import math'));
   assert.ok(String(parsedFallback.calls[0].arguments.code).includes('print('));
+
+  // python_exec fallback strips trailing JSON junk like `"}; "python_version": "3.12"` while keeping Python dict literals
+  const junkTailFallback =
+    '<tool_call>\n{"name": "python_exec", "arguments": {"code": "import matplotlib.pyplot as plt\nplt.plot([0, 1], [0, 1])\nplt.show()"}; "python_version": "3.12"}\n</tool_call>';
+  const parsedJunk = parseAgentToolCalls(junkTailFallback);
+  assert.equal(parsedJunk.calls.length, 1);
+  assert.equal(
+    parsedJunk.calls[0].arguments.code,
+    'import matplotlib.pyplot as plt\nplt.plot([0, 1], [0, 1])\nplt.show()'
+  );
+
+  const dictPreservingFallback =
+    '<tool_call>\n{"name": "python_exec", "arguments": {"code": "d = {"a": "b"}\nplt.plot([0, 1], [0, 1])\nplt.show()"}}\n</tool_call>';
+  const parsedDict = parseAgentToolCalls(dictPreservingFallback);
+  assert.equal(parsedDict.calls.length, 1);
+  assert.equal(
+    parsedDict.calls[0].arguments.code,
+    'd = {"a": "b"}\nplt.plot([0, 1], [0, 1])\nplt.show()'
+  );
 });
 
 test('shouldUseLightCasualPrompt keeps tools enabled for Python/plot/Linux prompts while staying light for casual chat', () => {

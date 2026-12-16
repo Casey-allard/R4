@@ -1488,6 +1488,28 @@ function extractToolCallFallback(
       if (closeTagIdx >= 0) {
         body = body.slice(0, closeTagIdx);
       }
+      let endQuoteIdx = -1;
+      for (let i = 0; i < body.length; i++) {
+        if (body[i] === '\\') {
+          i++;
+          continue;
+        }
+        if (body[i] === '"') {
+          const rest = body.slice(i + 1);
+          if (
+            /^\s*\}\s*(?:\}|;|$)/.test(rest) ||
+            /^\s*,\s*"(?:cwd|python_version|timeout|engine|args|filename|path|language)"\s*:/i.test(
+              rest
+            )
+          ) {
+            endQuoteIdx = i;
+            break;
+          }
+        }
+      }
+      if (endQuoteIdx >= 0) {
+        body = body.slice(0, endQuoteIdx);
+      }
       body = body.replace(/```\s*$/, '');
       if (/"\s*\}\s*\}?\s*$/.test(body)) {
         body = body.replace(/"\s*\}\s*\}?\s*$/, '');
