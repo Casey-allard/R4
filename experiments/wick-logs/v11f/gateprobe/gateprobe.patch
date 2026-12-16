@@ -1,0 +1,231 @@
+diff --git a/experiments/wick-logs/kqprobe/src/main.rs b/experiments/wick-logs/kqprobe/src/main.rs
+index 57b8092..0dc937f 100644
+--- a/experiments/wick-logs/kqprobe/src/main.rs
++++ b/experiments/wick-logs/kqprobe/src/main.rs
+@@ -106,6 +106,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
+     let mut sh = [0i16; SPHERICAL_HARMONICS_L4];
+     for (pi, &t) in seq.iter().enumerate() {
+         let prev = st.harmonic_mem.clone();
++        uor_r4_core::gate_probe::set_position(pi, seq.len());
+         m.forward_step(&mut st, t, SpeakerPhase::User, false);
+         let mut tk = Tok {
+             k: vec![],
+@@ -152,7 +153,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
+             }
+             let qkn = b.mem_mode != 0;
+             // V11-C and V11-D (modes 7, 8): W_q has num_heads rows, the write-gate input z per head (qp[..nh]).
+-            let beta: Vec<i64> = (0..nh).map(|h| match b.mem_mode { 10.. => beta_gate_q8_v11e(gate_z_eff(qp[h], blk.w_sh_q[h])), 9 => beta_gate_q8_v11e(qp[h]), 7..=8 => beta_gate_q8(qp[h]), _ => 128 }).collect();
++            let beta: Vec<i64> = (0..nh).map(|h| match b.mem_mode { 10.. => uor_r4_core::gate_probe::beta(h, gate_z_eff(qp[h], blk.w_sh_q[h])), 9 => beta_gate_q8_v11e(qp[h]), 7..=8 => beta_gate_q8(qp[h]), _ => 128 }).collect();
+             if qkn {
+                 // --mem-mode d1|d2: pure content keys/queries, per-head QK-Norm (no S^2 term).
+                 for h in 0..nh {
+@@ -557,6 +558,7 @@ fn main() {
+             gate_input(&res, len, nb, nh);
+             if mem_mode >= 10 {
+                 gate_bias(&res, len, &m, nh);
++                gate_cut(&res, len, &m);
+             }
+             gate_geometry(&res, len, &m, nh);
+         }
+@@ -992,3 +994,29 @@ fn surv_synth_q10() -> i32 {
+     println!("[SURV-SYNTH v11d] RESULT {}", if pass { "PASS" } else { "FAIL" });
+     if pass { 0 } else { 1 }
+ }
++
++/// Gate probe: share of h7 fact (t=1) and filler (t=2..len-2) writes, token x block, that are 0 and that the cutoff zeroes.
++fn gate_cut(res: &[Trial], len: usize, m: &UorlV10Model) {
++    let (h, cut) = (uor_r4_core::gate_probe::HEAD, uor_r4_core::gate_probe::rule().cut);
++    let mut per = vec![];
++    for (bi, blk) in m.base.blocks.iter().enumerate() {
++        let mut n = [[0usize; 3]; 2];
++        for r in res {
++            for (t, tok) in r.as_ref().unwrap().0.iter().enumerate().take(len - 1).skip(1) {
++                let c = &mut n[usize::from(t > 1)];
++                c[0] += 1;
++                c[1] += usize::from(tok.beta[bi][h] == 0);
++                c[2] += usize::from(cut.is_some_and(|x| gate_z_eff(tok.z[bi][h] as i32, blk.w_sh_q[h]) < x));
++            }
++        }
++        per.push(n);
++    }
++    let show = |label: String, v: &[[[usize; 3]; 2]]| {
++        let p = |c: usize, j: usize| v.iter().map(|n| n[c][j]).sum::<usize>() as f64 * 100.0 / v.iter().map(|n| n[c][0]).sum::<usize>() as f64;
++        eprintln!("[CUT L={len}] {label} | zeroed by the cutoff: fact {:.1}% filler {:.1}% | beta = 0: fact {:.1}% filler {:.1}%", p(0, 2), p(1, 2), p(0, 1), p(1, 1));
++    };
++    show("ALL".into(), &per);
++    for (bi, n) in per.iter().enumerate() {
++        show(format!("b{bi}"), std::slice::from_ref(n));
++    }
++}
+diff --git a/experiments/wick-logs/recallprobe/src/main.rs b/experiments/wick-logs/recallprobe/src/main.rs
+index 323d291..7b4b719 100644
+--- a/experiments/wick-logs/recallprobe/src/main.rs
++++ b/experiments/wick-logs/recallprobe/src/main.rs
+@@ -36,7 +36,8 @@ fn splitmix(s: &mut u64) -> u64 {
+ fn run(m: &UorlV10Model, seq: &[u32], target: u32, mismatch: &AtomicUsize) -> (u32, usize) {
+     let mut st = m.new_state();
+     let mut pred = 0u32;
+-    for &t in seq {
++    for (pi, &t) in seq.iter().enumerate() {
++        uor_r4_core::gate_probe::set_position(pi, seq.len());
+         pred = m.forward_step(&mut st, t, SpeakerPhase::User, false).0;
+     }
+     let b = &m.base;
+@@ -210,6 +211,7 @@ fn main() {
+                 });
+             }
+         });
++        eprintln!("[HITS L={len}] {}", rows.iter().map(|r| if r.0 { '1' } else { '0' }).collect::<String>());
+         let n = trials as f64;
+         let pct = |f: &dyn Fn(&(bool, bool, bool, usize, usize, usize)) -> bool| {
+             rows.iter().filter(|r| f(r)).count() as f64 * 100.0 / n
+diff --git a/experiments/wick-logs/v11f/biassweep/src/main.rs b/experiments/wick-logs/v11f/biassweep/src/main.rs
+index ac04f4e..4ff3580 100644
+--- a/experiments/wick-logs/v11f/biassweep/src/main.rs
++++ b/experiments/wick-logs/v11f/biassweep/src/main.rs
+@@ -100,6 +100,11 @@ fn val(a: &[String]) {
+     }
+     let (nll, n, hit) = rows.iter().fold((0f64, 0usize, 0usize), |s, r| (s.0 + r.0, s.1 + r.1, s.2 + r.2));
+     println!("[VALCPU] val tokens {val_len} rows {} x {seq} | NLL={:.4} Top1={:.2}% (hits {hit}, n={n})", rows.len(), nll / n as f64, hit as f64 * 100.0 / n as f64);
++    use std::sync::atomic::Ordering::Relaxed;
++    let (calls, cut) = (uor_r4_core::gate_probe::CALLS.load(Relaxed), uor_r4_core::gate_probe::CUT.load(Relaxed));
++    if calls > 0 {
++        println!("[VALCUT] h7 writes zeroed by the cutoff, all tokens x blocks: {:.1}% of {calls}", cut as f64 * 100.0 / calls as f64);
++    }
+ }
+ 
+ fn val_row(m: &UorlV10Model, vt: &[u16], vm: &[u8], off: usize, seq: usize) -> (f64, usize, usize) {
+@@ -179,6 +184,7 @@ fn sat(a: &[String]) {
+                         seq.push(k);
+                         let mut st = m.new_state();
+                         for (t, &tok) in seq.iter().enumerate() {
++                            uor_r4_core::gate_probe::set_position(t, seq.len());
+                             m.forward_step(&mut st, tok, SpeakerPhase::User, false);
+                             for (bi, blk) in b.blocks.iter().enumerate() {
+                                 for h in 0..nh {
+diff --git a/uor-r4-native/crates/uor-r4-core/src/gate_probe.rs b/uor-r4-native/crates/uor-r4-core/src/gate_probe.rs
+new file mode 100644
+index 0000000..21e5191
+--- /dev/null
++++ b/uor-r4-native/crates/uor-r4-core/src/gate_probe.rs
+@@ -0,0 +1,95 @@
++//! PROBE-ONLY copy of the core (experiments/wick-logs/v11f/gateprobe): overrides h7's V11-F write strength in every block.
++//! Rule from the environment variable GATE_PROBE, read once:
++//!   none | [filler_off][,fact=BETA]   oracle: uses the token class set by the probe before each step
++//!   cut=T[,shift=S]                   no labels: z_eff < T writes 0, every other token beta(z_eff + S)
++//! Key (position 0), query and unlabelled tokens always keep the trained gate under the oracle rules.
++
++use crate::model::beta_gate_q8_v11e;
++use std::cell::Cell;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::OnceLock;
++
++pub const HEAD: usize = 7;
++
++#[derive(Clone, Copy, PartialEq, Eq, Debug)]
++pub enum Class {
++    None,
++    Key,
++    Fact,
++    Filler,
++    Query,
++}
++
++#[derive(Clone, Copy, Default, Debug)]
++pub struct Rule {
++    pub filler_off: bool,
++    pub fact: Option<i64>,
++    pub cut: Option<i32>,
++    pub shift: i32,
++}
++
++thread_local!(static CLASS: Cell<Class> = const { Cell::new(Class::None) });
++static RULE: OnceLock<Rule> = OnceLock::new();
++/// h7 gate calls and calls zeroed by the cutoff, over every block (one call per block in forward_step).
++pub static CALLS: AtomicU64 = AtomicU64::new(0);
++pub static CUT: AtomicU64 = AtomicU64::new(0);
++
++pub fn rule() -> Rule {
++    *RULE.get_or_init(|| {
++        let s = std::env::var("GATE_PROBE").expect("GATE_PROBE must be set (none for the trained gate)");
++        let mut r = Rule::default();
++        for p in s.split(',').filter(|p| *p != "none") {
++            match p.split_once('=') {
++                None if p == "filler_off" => r.filler_off = true,
++                Some(("fact", v)) => r.fact = Some(v.parse().expect("fact")),
++                Some(("cut", v)) => r.cut = Some(v.parse().expect("cut")),
++                Some(("shift", v)) => r.shift = v.parse().expect("shift"),
++                _ => panic!("GATE_PROBE: {p}"),
++            }
++        }
++        assert!(r.cut.is_some() || r.shift == 0, "shift needs cut");
++        assert!(r.cut.is_none() || (!r.filler_off && r.fact.is_none()), "oracle and cutoff rules do not mix");
++        r
++    })
++}
++
++/// Sets the class of position `t` in a `[k, v] + filler + [k]` episode of `len` tokens, for this thread's next step.
++pub fn set_position(t: usize, len: usize) {
++    CLASS.with(|c| {
++        c.set(match t {
++            0 => Class::Key,
++            1 => Class::Fact,
++            t if t + 1 == len => Class::Query,
++            _ => Class::Filler,
++        })
++    });
++}
++
++/// The write strength used in place of beta_gate_q8_v11e(z_eff) at head `h`.
++#[inline]
++pub fn beta(h: usize, z_eff: i32) -> i64 {
++    if h != HEAD {
++        return beta_gate_q8_v11e(z_eff);
++    }
++    let r = rule();
++    if let Some(t) = r.cut {
++        return if z_eff < t { 0 } else { beta_gate_q8_v11e((z_eff + r.shift).clamp(-4096, 4096)) };
++    }
++    match (CLASS.with(|c| c.get()), r.fact) {
++        (Class::Filler, _) if r.filler_off => 0,
++        (Class::Fact, Some(b)) => b,
++        _ => beta_gate_q8_v11e(z_eff),
++    }
++}
++
++/// `beta` as called by the forward pass, counting the cutoff.
++#[inline]
++pub fn beta_fwd(h: usize, z_eff: i32) -> i64 {
++    if h == HEAD {
++        if let Some(t) = rule().cut {
++            CALLS.fetch_add(1, Ordering::Relaxed);
++            CUT.fetch_add(u64::from(z_eff < t), Ordering::Relaxed);
++        }
++    }
++    beta(h, z_eff)
++}
+diff --git a/uor-r4-native/crates/uor-r4-core/src/lib.rs b/uor-r4-native/crates/uor-r4-core/src/lib.rs
+index 2914f7b..80f8076 100644
+--- a/uor-r4-native/crates/uor-r4-core/src/lib.rs
++++ b/uor-r4-native/crates/uor-r4-core/src/lib.rs
+@@ -4,6 +4,7 @@
+ //! - `uor-r4-cpu-serve` (laptop & phone CPUs via WASM SIMD128 / AVX2 / NEON, zero WebGPU)
+ //! - `uor-r4-cuda-train` (RTX 4090 SM_89 Rust + CUDA Tensor Core native training)
+ 
++pub mod gate_probe;
+ pub mod model;
+ pub mod v10;
+ pub mod v9;
+diff --git a/uor-r4-native/crates/uor-r4-core/src/model.rs b/uor-r4-native/crates/uor-r4-core/src/model.rs
+index 88e8da1..fade88d 100644
+--- a/uor-r4-native/crates/uor-r4-core/src/model.rs
++++ b/uor-r4-native/crates/uor-r4-core/src/model.rs
+@@ -1320,7 +1320,7 @@ pub fn forward_backbone_with<E: RoutedExperts>(
+                 // V11-C|D|E (mem_mode 7|8|9): learned per-head write strength; every other mode writes with 128/256.
+                 let gated = model.mem_mode >= 7 && blk.w_attn_q.rows == nh;
+                 let beta_q8 = if gated && model.mem_mode >= 10 {
+-                    beta_gate_q8_v11e(gate_z_eff(state.q_proj[h], blk.w_sh_q[h]))
++                    crate::gate_probe::beta_fwd(h, gate_z_eff(state.q_proj[h], blk.w_sh_q[h]))
+                 } else if gated && model.mem_mode == 9 {
+                     beta_gate_q8_v11e(state.q_proj[h])
+                 } else if gated {
