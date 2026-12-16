@@ -3,7 +3,7 @@
 #   ref = PR 21 (worktree v11dh16, trainer 6d240ea5b1d28761) and its logs in v11dh16-runs
 #   G1 PTX: all 50 PR 21 kernels identical, only the 2 bias kernels new; --fwd-check 40 cases x 50 repeats;
 #      --mem-equiv: modes 1-9 equal PR 21, mode 10 with zero bias equals mode 9; mode 0-9 smokes equal PR 21's file hashes
-#   G2 core tests; mode 10 smoke GPU == CPU == disk, twice (the second with --diag-every 5 to show the learned biases)
+#   G2 core tests; mode 10 smoke GPU == CPU == disk, twice (the second with --diag-every 20 --clip-norm 1e30, which clips nothing, to show the learned biases)
 #   G3 planted defect A: the CPU ignores the bias -> the parity check must fail; restore, rebuilt binary equals G2's
 #   G4 --grad-check-paired (mode 9 vs 10, random biases) must PASS, with the V11-E column equal to PR 21's log; planted
 #      defect B: no sqrt(d_head) in the bias gradient -> all 18 gated bias checks must fail; restore, binary equals G2's
@@ -65,7 +65,7 @@ echo "--- G2 core tests and mode 10 smokes" >> $S
 grep -E "v11f_|w_sh_q_|^test result" $O/coretest.log | sed 's/^/  /' >> $S; [ $e = 0 ] || stop "G2 core tests"
 for t in v11f_gate_bias_rounds_half_away_clamps_and_round_trips v11f_bias_survives_the_file_and_adds_no_bytes v11f_matches_v11e_at_zero_bias_and_differs_otherwise w_sh_q_has_no_effect_in_modes_6_to_9; do grep -q "$t ... ok" $O/coretest.log || stop "G2 $t did not run"; done
 [ "$(b16 $T)" = "$NB" ] || stop "G2 trainer binary changed"
-sm v11f "$Q --mem-mode v11f"; e=$?; sm v11f-diag "$Q --mem-mode v11f --diag-every 5"; e2=$?; FS=$(b16 $O/smoke-v11f.uor-lut)
+sm v11f "$Q --mem-mode v11f"; e=$?; sm v11f-diag "$Q --mem-mode v11f --diag-every 20 --clip-norm 1e30"; e2=$?; FS=$(b16 $O/smoke-v11f.uor-lut)
 echo "  v11f exit=$e $(grep -m1 BIT-EXACT $O/smoke-v11f.log | cut -c1-160) | file $FS | second run exit=$e2 file $(b16 $O/smoke-v11f-diag.uor-lut)" >> $S
 g=$(grep '^\[GATEBIAS' $O/smoke-v11f-diag.log | tail -1); echo "  $g" >> $S
 [ $e = 0 ] && [ $e2 = 0 ] && grep -q BIT-EXACT $O/smoke-v11f.log && grep -q BIT-EXACT $O/smoke-v11f-diag.log || stop "G2 v11f smoke"
