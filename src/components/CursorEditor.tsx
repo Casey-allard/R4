@@ -1,14 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
+  AlertTriangle,
+  CaseSensitive,
   Check,
   CheckCheck,
+  CheckCircle2,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
+  Code2,
   Columns2,
   Copy,
+  Eye,
   FileCode2,
   ListChecks,
   Play,
+  Regex,
+  Replace,
   RotateCcw,
   Search,
   Sparkles,
@@ -19,10 +28,25 @@ import { WorkspaceFile } from '../engine/d11Runtime';
 import { computeSideBySideDiff } from '../engine/chatRuntimeLogic';
 import { computeDiffHunks } from '../engine/diffAndCheckpoints';
 import {
+  analyzeCodeDiagnostics,
+  applyAutoClosePair,
+  applyEnterAutoIndent,
+  applyPairBackspace,
+  CodeDiagnostic,
+  duplicateSelectedLines,
+  extractFileSymbols,
+  findAndReplaceInText,
+  moveSelectedLines,
+  toggleLineComment,
+} from '../engine/editorIdeHelpers';
+import { parseMarkdownBlocks } from '../engine/markdownBlocks';
+import {
   resolveSyntaxLanguage,
   SYNTAX_TOKEN_CLASS,
   tokenizeCodeLine,
 } from '../engine/syntaxHighlight';
+import { HtmlSandboxPreviewCard, MermaidDiagramCard } from './ArtifactVisualRenderer';
+import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
 
 interface CursorEditorProps {
   openFiles: readonly WorkspaceFile[];
@@ -71,14 +95,26 @@ export function CursorEditor({
   onAskAboutSelection,
 }: CursorEditorProps) {
   const [copied, setCopied] = useState(false);
-  const [viewMode, setViewMode] = useState<'code' | 'hunks' | 'split'>('code');
+  const [viewMode, setViewMode] = useState<'code' | 'hunks' | 'split' | 'preview'>('code');
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
   const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
   const [wrapLines, setWrapLines] = useState(false);
   const [findOpen, setFindOpen] = useState(false);
+  const [findReplaceOpen, setFindReplaceOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
+  const [replaceQuery, setReplaceQuery] = useState('');
+  const [findMatchCase, setFindMatchCase] = useState(false);
+  const [findRegex, setFindRegex] = useState(false);
   const [findMatchIdx, setFindMatchIdx] = useState(0);
   const findInputRef = useRef<HTMLInputElement | null>(null);
+  const [goToLineOpen, setGoToLineOpen] = useState(false);
+  const [goToLineDraft, setGoToLineDraft] = useState('');
+  const goToLineInputRef = useRef<HTMLInputElement | null>(null);
+  const [symbolMenuOpen, setSymbolMenuOpen] = useState(false);
+  const [symbolFilter, setSymbolFilter] = useState('');
+  const symbolFilterRef = useRef<HTMLInputElement | null>(null);
+  const [diagnostics, setDiagnostics] = useState<readonly CodeDiagnostic[]>([]);
+  const [problemsOpen, setProblemsOpen] = useState(false);
   const [selectionRange, setSelectionRange] = useState<{
     startLine: number;
     endLine: number;
@@ -155,12 +191,40 @@ export function CursorEditor({
     }
   }, [openDiffSignal, activeFile, hasDiff]);
 
-  // Return cleanly to code mode whenever active file has no pending diff
+  const isPreviewableFile = Boolean(
+    activeFile && /\.(md|markdown|svg|html|htm)$/i.test(activeFile.path)
+  );
+  const isMarkdownFile = Boolean(
+    activeFile && (/\.(md|markdown)$/i.test(activeFile.path) || activeFile.language === 'markdown')
+  );
+  const isSvgFile = Boolean(activeFile && /\.svg$/i.test(activeFile.path));
+
+  // Return cleanly to code mode when active file has no pending diff or cannot be previewed
   useEffect(() => {
-    if (!hasDiff && viewMode !== 'code') {
+    if ((viewMode === 'hunks' || viewMode === 'split') && !hasDiff) {
+      setViewMode('code');
+    } else if (viewMode === 'preview' && !isPreviewableFile) {
       setViewMode('code');
     }
-  }, [hasDiff, viewMode, activeFile?.path]);
+  }, [hasDiff, isPreviewableFile, viewMode, activeFile?.path]);
+
+  // Debounced live syntax & delimiter diagnostics for the active file
+  useEffect(() => {
+    if (!activeFile) {
+      setDiagnostics([]);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDiagnostics(analyzeCodeDiagnostics(activeFile.content, activeFile.path, activeFile.language));
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [activeFile]);
+
+  // Close symbol dropdown when switching files
+  useEffect(() => {
+    setSymbolMenuOpen(false);
+    setSymbolFilter('');
+  }, [activeFile?.path]);
 
   // Jump & scroll editor to a specific line number (used by Workspace Search & Trace-to-Code jump)
   useEffect(() => {
@@ -211,21 +275,44 @@ export function CursorEditor({
     activeFile && /\.(py|js|mjs|sh|c)$/i.test(activeFile.path) && onRunActiveFile
   );
 
-  const findMatches = useMemo(() => {
-    if (!activeFile || !findOpen || !findQuery) return [] as Array<{ index: number; line: number }>;
-    const hay = activeFile.content.toLowerCase();
-    const needle = findQuery.toLowerCase();
-    const hits: Array<{ index: number; line: number }> = [];
-    let pos = 0;
-    while (hits.length < 500) {
-      const found = hay.indexOf(needle, pos);
-      if (found === -1) break;
-      const line = activeFile.content.slice(0, found).split('\n').length;
-      hits.push({ index: found, line });
-      pos = found + Math.max(1, needle.length);
+  const findSearchResult = useMemo(() => {
+    if (!activeFile || !findOpen || !findQuery) {
+      return { matches: [] as Array<{ index: number; length: number; line: number }>, error: undefined as string | undefined };
     }
-    return hits;
-  }, [activeFile, findOpen, findQuery]);
+    const res = findAndReplaceInText(activeFile.content, findQuery, '', {
+      matchCase: findMatchCase,
+      useRegex: findRegex,
+    });
+    return { matches: res.matches, error: res.error };
+  }, [activeFile, findMatchCase, findOpen, findQuery, findRegex]);
+
+  const findMatches = findSearchResult.matches;
+
+  const jumpToLineNumber = (targetLineNum: number) => {
+    if (!activeFile) return;
+    setViewMode('code');
+    const clamped = Math.max(1, Math.min(targetLineNum, Math.max(1, lineCount)));
+    setHighlightedLine(clamped);
+    const lines = activeFile.content.split('\n');
+    let offset = 0;
+    for (let i = 0; i < Math.min(clamped - 1, lines.length); i++) {
+      offset += lines[i].length + 1;
+    }
+    setCursorPos({ line: clamped, col: 1 });
+    window.requestAnimationFrame(() => {
+      const ta = textareaRef.current;
+      if (!ta) return;
+      ta.focus();
+      ta.setSelectionRange(offset, offset + (lines[clamped - 1]?.length ?? 0));
+      const approxScrollTop = Math.max(0, (clamped - 5) * 24);
+      ta.scrollTop = approxScrollTop;
+      if (gutterRef.current) gutterRef.current.scrollTop = approxScrollTop;
+      if (highlightRef.current) {
+        highlightRef.current.scrollTop = approxScrollTop;
+        highlightRef.current.scrollLeft = ta.scrollLeft;
+      }
+    });
+  };
 
   const jumpToFindMatch = (idx: number) => {
     if (!activeFile || findMatches.length === 0) return;
@@ -236,7 +323,7 @@ export function CursorEditor({
     const ta = textareaRef.current;
     if (ta) {
       ta.focus();
-      ta.setSelectionRange(hit.index, hit.index + findQuery.length);
+      ta.setSelectionRange(hit.index, hit.index + hit.length);
       const approxScrollTop = Math.max(0, (hit.line - 5) * 24);
       ta.scrollTop = approxScrollTop;
       if (gutterRef.current) gutterRef.current.scrollTop = approxScrollTop;
@@ -247,13 +334,100 @@ export function CursorEditor({
     }
   };
 
-  const openFindBar = () => {
+  const handleReplaceSingle = () => {
+    if (!activeFile || findMatches.length === 0 || findSearchResult.error) return;
+    const res = findAndReplaceInText(activeFile.content, findQuery, replaceQuery, {
+      matchCase: findMatchCase,
+      useRegex: findRegex,
+      matchIndex: findMatchIdx,
+    });
+    if (res.replacedCount > 0) {
+      onChangeContent(activeFile.path, res.nextContent);
+      if (res.nextSelection) {
+        const sel = res.nextSelection;
+        window.requestAnimationFrame(() => {
+          textareaRef.current?.focus();
+          textareaRef.current?.setSelectionRange(sel.start, sel.end);
+        });
+      }
+    }
+  };
+
+  const handleReplaceAllInFile = () => {
+    if (!activeFile || findMatches.length === 0 || findSearchResult.error) return;
+    const res = findAndReplaceInText(activeFile.content, findQuery, replaceQuery, {
+      matchCase: findMatchCase,
+      useRegex: findRegex,
+      replaceAll: true,
+    });
+    if (res.replacedCount > 0) {
+      onChangeContent(activeFile.path, res.nextContent);
+      setFindMatchIdx(0);
+    }
+  };
+
+  const openFindBar = (withReplace = false) => {
     setFindOpen(true);
+    if (withReplace) setFindReplaceOpen(true);
     window.requestAnimationFrame(() => {
       findInputRef.current?.focus();
       findInputRef.current?.select();
     });
   };
+
+  const openGoToLine = () => {
+    setGoToLineDraft(String(cursorPos.line));
+    setGoToLineOpen(true);
+    window.requestAnimationFrame(() => {
+      goToLineInputRef.current?.focus();
+      goToLineInputRef.current?.select();
+    });
+  };
+
+  const openSymbolPicker = () => {
+    setSymbolMenuOpen(true);
+    window.requestAnimationFrame(() => symbolFilterRef.current?.focus());
+  };
+
+  const fileSymbols = useMemo(() => {
+    if (!activeFile) return [];
+    return extractFileSymbols(activeFile.content, activeFile.path, activeFile.language);
+  }, [activeFile]);
+
+  const filteredSymbols = useMemo(() => {
+    const q = symbolFilter.trim().toLowerCase();
+    if (!q) return fileSymbols;
+    return fileSymbols.filter(
+      (s) => s.name.toLowerCase().includes(q) || s.kind.toLowerCase().includes(q)
+    );
+  }, [fileSymbols, symbolFilter]);
+
+  const currentEnclosingSymbol = useMemo(() => {
+    let current = fileSymbols[0] ?? null;
+    for (const sym of fileSymbols) {
+      if (sym.line <= cursorPos.line) current = sym;
+      else break;
+    }
+    return current;
+  }, [cursorPos.line, fileSymbols]);
+
+  const diagnosticsByLine = useMemo(() => {
+    const map = new Map<number, CodeDiagnostic[]>();
+    for (const diag of diagnostics) {
+      const list = map.get(diag.line) ?? [];
+      list.push(diag);
+      map.set(diag.line, list);
+    }
+    return map;
+  }, [diagnostics]);
+
+  const safeSvgDataUrl = useMemo(() => {
+    if (!activeFile || !isSvgFile) return null;
+    const sanitized = activeFile.content
+      .replace(/<script\b[\s\S]*?<\/script>/gi, '')
+      .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '');
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(sanitized)}`;
+  }, [activeFile, isSvgFile]);
 
   const highlightedTokenLines = useMemo(() => {
     if (!activeFile) return [];
@@ -268,23 +442,118 @@ export function CursorEditor({
     setTimeout(() => setCopied(false), 1600);
   };
 
+  const applyTextTransform = (
+    ta: HTMLTextAreaElement,
+    res: { value: string; selectionStart: number; selectionEnd: number } | null
+  ): boolean => {
+    if (!res || !activeFile) return false;
+    onChangeContent(activeFile.path, res.value);
+    requestAnimationFrame(() => {
+      ta.setSelectionRange(res.selectionStart, res.selectionEnd);
+      captureTextareaSelection(ta);
+    });
+    return true;
+  };
+
   const handleEditorKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (!activeFile) return;
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.toLowerCase();
+
+    if (mod && key === 's') {
       e.preventDefault();
       onNotifySave?.(activeFile.path);
       return;
     }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i' && onAskAboutSelection) {
+    if (mod && key === 'i' && onAskAboutSelection) {
       e.preventDefault();
       openInlineAsk();
       return;
     }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+    if (mod && key === 'f' && !e.shiftKey) {
       e.preventDefault();
       setViewMode('code');
-      openFindBar();
+      openFindBar(false);
       return;
+    }
+    if (mod && key === 'h') {
+      e.preventDefault();
+      setViewMode('code');
+      openFindBar(true);
+      return;
+    }
+    if (e.ctrlKey && !e.metaKey && !e.altKey && key === 'g') {
+      e.preventDefault();
+      openGoToLine();
+      return;
+    }
+    if (mod && e.shiftKey && key === 'o') {
+      e.preventDefault();
+      openSymbolPicker();
+      return;
+    }
+    if (mod && !e.shiftKey && !e.altKey && e.key === '/') {
+      e.preventDefault();
+      e.stopPropagation();
+      const ta = e.currentTarget;
+      const res = toggleLineComment(
+        activeFile.content,
+        ta.selectionStart,
+        ta.selectionEnd,
+        activeFile.path,
+        activeFile.language
+      );
+      applyTextTransform(ta, res);
+      return;
+    }
+    if (e.altKey && !mod && e.key === 'ArrowUp' && !e.shiftKey) {
+      e.preventDefault();
+      const ta = e.currentTarget;
+      applyTextTransform(ta, moveSelectedLines(activeFile.content, ta.selectionStart, ta.selectionEnd, 'up'));
+      return;
+    }
+    if (e.altKey && !mod && e.key === 'ArrowDown' && !e.shiftKey) {
+      e.preventDefault();
+      const ta = e.currentTarget;
+      applyTextTransform(ta, moveSelectedLines(activeFile.content, ta.selectionStart, ta.selectionEnd, 'down'));
+      return;
+    }
+    if (e.altKey && e.shiftKey && !mod && e.key === 'ArrowDown') {
+      e.preventDefault();
+      const ta = e.currentTarget;
+      applyTextTransform(ta, duplicateSelectedLines(activeFile.content, ta.selectionStart, ta.selectionEnd));
+      return;
+    }
+    if (e.key === 'Enter' && !mod && !e.altKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      const ta = e.currentTarget;
+      const res = applyEnterAutoIndent(
+        activeFile.content,
+        ta.selectionStart,
+        ta.selectionEnd,
+        activeFile.path,
+        activeFile.language
+      );
+      applyTextTransform(ta, res);
+      return;
+    }
+    if (e.key === 'Backspace' && !mod && !e.altKey) {
+      const ta = e.currentTarget;
+      const res = applyPairBackspace(activeFile.content, ta.selectionStart, ta.selectionEnd);
+      if (res) {
+        e.preventDefault();
+        applyTextTransform(ta, res);
+        return;
+      }
+    }
+    if (!mod && !e.altKey && e.key.length === 1) {
+      const ta = e.currentTarget;
+      const res = applyAutoClosePair(activeFile.content, ta.selectionStart, ta.selectionEnd, e.key);
+      if (res) {
+        e.preventDefault();
+        applyTextTransform(ta, res);
+        return;
+      }
     }
 
     if (e.key === 'Tab') {
@@ -428,12 +697,37 @@ export function CursorEditor({
               </span>
             </button>
           )}
+          {activeFile && isPreviewableFile && (
+            <button
+              type="button"
+              data-testid="editor-preview-btn"
+              onClick={() => setViewMode((m) => (m === 'preview' ? 'code' : 'preview'))}
+              title={viewMode === 'preview' ? 'Switch back to Code Editor' : 'Live Rendered Preview'}
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                viewMode === 'preview'
+                  ? 'bg-[#38BDF8]/18 text-[#7DD3FC]'
+                  : 'text-[#9BA5B8] hover:bg-white/[0.07] hover:text-white'
+              }`}
+            >
+              {viewMode === 'preview' ? (
+                <>
+                  <Code2 className="h-3 w-3" />
+                  <span>Code</span>
+                </>
+              ) : (
+                <>
+                  <Eye className="h-3 w-3" />
+                  <span>Preview</span>
+                </>
+              )}
+            </button>
+          )}
           {activeFile && (
             <button
               type="button"
               data-testid="editor-find-btn"
-              onClick={() => (findOpen ? setFindOpen(false) : openFindBar())}
-              title="Find in file (⌘F)"
+              onClick={() => (findOpen ? setFindOpen(false) : openFindBar(false))}
+              title="Find & Replace in file (⌘F / ⌘H)"
               aria-label="Find in file"
               className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] whitespace-nowrap transition-colors ${
                 findOpen
@@ -542,6 +836,95 @@ export function CursorEditor({
           )}
         </div>
       </div>
+
+      {/* Breadcrumb + Interactive Symbol Outline Bar */}
+      {activeFile && (viewMode === 'code' || viewMode === 'preview') && (
+        <div className="relative flex h-7 shrink-0 items-center justify-between gap-2 border-b border-white/[0.05] bg-[#0A0D13]/90 px-3.5 text-[11px] text-[#7D879B]">
+          <div className="flex min-w-0 items-center gap-1 truncate font-mono">
+            {activeFile.path.split('/').map((seg, idx, arr) => (
+              <span key={`${seg}-${idx}`} className="flex shrink-0 items-center gap-1">
+                {idx > 0 && <ChevronRight className="h-3 w-3 text-[#4B5365]" />}
+                <span className={idx === arr.length - 1 ? 'font-medium text-[#D6DCE9]' : 'text-[#7A8499]'}>
+                  {seg}
+                </span>
+              </span>
+            ))}
+          </div>
+          {fileSymbols.length > 0 && (
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                data-testid="editor-symbol-btn"
+                onClick={() => (symbolMenuOpen ? setSymbolMenuOpen(false) : openSymbolPicker())}
+                aria-expanded={symbolMenuOpen}
+                title="Jump to Symbol (⌘⇧O)"
+                className="flex max-w-[240px] items-center gap-1 rounded-md border border-white/[0.06] bg-white/[0.03] px-2 py-0.5 font-mono text-[10.5px] text-[#9BB0D4] transition-colors hover:border-[#38BDF8]/35 hover:text-white cursor-pointer"
+              >
+                <span className="truncate">
+                  {currentEnclosingSymbol ? `${currentEnclosingSymbol.kind} ${currentEnclosingSymbol.name}` : `Symbols (${fileSymbols.length})`}
+                </span>
+                <ChevronDown className="h-3 w-3 shrink-0 text-[#6F798E]" />
+              </button>
+
+              {symbolMenuOpen && (
+                <div
+                  data-testid="editor-symbol-dropdown"
+                  className="studio-popover-in absolute top-full right-0 z-40 mt-1 w-72 overflow-hidden rounded-xl border border-white/[0.1] bg-[#0B0F1A]/95 shadow-[0_18px_50px_rgba(0,0,0,0.7)] backdrop-blur-2xl"
+                >
+                  <div className="border-b border-white/[0.06] p-2">
+                    <input
+                      ref={symbolFilterRef}
+                      type="text"
+                      value={symbolFilter}
+                      onChange={(e) => setSymbolFilter(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          setSymbolMenuOpen(false);
+                        } else if (e.key === 'Enter' && filteredSymbols[0]) {
+                          e.preventDefault();
+                          jumpToLineNumber(filteredSymbols[0].line);
+                          setSymbolMenuOpen(false);
+                        }
+                      }}
+                      placeholder="Filter symbols…"
+                      aria-label="Filter symbols in active file"
+                      className="w-full rounded-lg border border-white/[0.08] bg-[#07090F] px-2.5 py-1 text-xs text-white placeholder-[#5C667A] focus:border-[#38BDF8]/50 focus:outline-none"
+                    />
+                  </div>
+                  <div className="max-h-60 overflow-y-auto p-1">
+                    {filteredSymbols.length === 0 ? (
+                      <div className="px-3 py-2 text-[11px] text-[#6E778B]">No matching symbols</div>
+                    ) : (
+                      filteredSymbols.map((sym, idx) => (
+                        <button
+                          key={`${sym.kind}-${sym.name}-${sym.line}-${idx}`}
+                          type="button"
+                          onClick={() => {
+                            jumpToLineNumber(sym.line);
+                            setSymbolMenuOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11px] text-[#D6DCE9] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5 truncate">
+                            <span className="shrink-0 rounded bg-[#38BDF8]/12 px-1 py-0.5 text-[9.5px] uppercase text-[#7DD3FC]">
+                              {sym.detail || sym.kind.slice(0, 3)}
+                            </span>
+                            <span className="truncate">{sym.name}</span>
+                          </span>
+                          <span className="shrink-0 tabular-nums text-[10px] text-[#6D778B]">
+                            L{sym.line}
+                          </span>
+                        </button>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Main Code, Per-Hunk Review, or Side-by-Side Diff Surface */}
       {!activeFile ? (
@@ -718,73 +1101,311 @@ export function CursorEditor({
             })}
           </div>
         </div>
+      ) : viewMode === 'preview' && isPreviewableFile ? (
+        <div
+          data-testid="editor-live-preview"
+          className="min-h-0 flex-1 overflow-y-auto bg-[#090B0F] p-5"
+        >
+          {isSvgFile && safeSvgDataUrl ? (
+            <div className="mx-auto max-w-4xl overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0E15] p-5">
+              <div className="mb-3 flex items-center justify-between text-xs text-[#8D97AB]">
+                <span className="font-mono">{activeFile.path}</span>
+                <span className="rounded bg-[#34D399]/15 px-2 py-0.5 font-mono text-[10.5px] text-[#6EE7B7]">
+                  SVG Live Preview
+                </span>
+              </div>
+              <div className="flex min-h-[280px] items-center justify-center rounded-xl border border-white/[0.06] bg-[#06080D] p-4">
+                <img
+                  src={safeSvgDataUrl}
+                  alt={activeFile.path}
+                  className="max-h-[480px] max-w-full object-contain"
+                />
+              </div>
+            </div>
+          ) : isMarkdownFile ? (
+            <div className="mx-auto max-w-4xl space-y-3 rounded-2xl border border-white/[0.07] bg-[#0B0E15]/85 p-6 text-sm leading-relaxed text-[#D8DEE9]">
+              {parseMarkdownBlocks(activeFile.content).map((block, bIdx) => {
+                if (block.kind === 'math') {
+                  return <DisplayMathBlock key={`pm-${bIdx}`} tex={block.tex} />;
+                }
+                if (block.kind === 'code') {
+                  const lang = block.lang.trim().toLowerCase();
+                  if (lang === 'mermaid') {
+                    return <MermaidDiagramCard key={`pc-${bIdx}`} code={block.code} />;
+                  }
+                  if (lang === 'html' || lang === 'svg') {
+                    return (
+                      <HtmlSandboxPreviewCard
+                        key={`pc-${bIdx}`}
+                        code={block.code}
+                        title={lang.toUpperCase()}
+                      />
+                    );
+                  }
+                  return (
+                    <pre
+                      key={`pc-${bIdx}`}
+                      className="overflow-x-auto rounded-lg border border-white/[0.08] bg-[#080A0F] px-3.5 py-2.5 font-mono text-[12px] text-[#D8E0EE]"
+                    >
+                      <code>{block.code}</code>
+                    </pre>
+                  );
+                }
+                return (
+                  <div key={`pt-${bIdx}`} className="space-y-2">
+                    {block.text.split('\n').map((line, lIdx) => {
+                      const trimmed = line.trim();
+                      if (!trimmed) return <div key={lIdx} className="h-1" />;
+                      if (trimmed.startsWith('# ')) {
+                        return (
+                          <h1 key={lIdx} className="text-xl font-semibold tracking-tight text-white">
+                            <InlineMarkdownWithMath text={trimmed.slice(2)} />
+                          </h1>
+                        );
+                      }
+                      if (trimmed.startsWith('## ')) {
+                        return (
+                          <h2 key={lIdx} className="pt-2 text-base font-semibold text-white">
+                            <InlineMarkdownWithMath text={trimmed.slice(3)} />
+                          </h2>
+                        );
+                      }
+                      if (trimmed.startsWith('### ')) {
+                        return (
+                          <h3 key={lIdx} className="pt-1 text-sm font-semibold text-[#93B8FF]">
+                            <InlineMarkdownWithMath text={trimmed.slice(4)} />
+                          </h3>
+                        );
+                      }
+                      if (/^[-*]\s+/.test(trimmed)) {
+                        return (
+                          <div key={lIdx} className="flex items-start gap-2 pl-2 text-[13.5px]">
+                            <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[#38BDF8]" />
+                            <span>
+                              <InlineMarkdownWithMath text={trimmed.replace(/^[-*]\s+/, '')} />
+                            </span>
+                          </div>
+                        );
+                      }
+                      return (
+                        <p key={lIdx} className="text-[13.5px]">
+                          <InlineMarkdownWithMath text={line} />
+                        </p>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <HtmlSandboxPreviewCard
+              code={activeFile.content}
+              title={activeFile.path}
+              heightClass="h-[520px]"
+            />
+          )}
+        </div>
       ) : (
         <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#090B0F]">
           {findOpen && activeFile && (
             <div
               data-testid="editor-find-bar"
-              className="absolute top-2.5 right-4 z-30 flex items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#0B0F1A]/95 px-2.5 py-1.5 shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+              className="absolute top-2.5 right-4 z-30 flex flex-col gap-1.5 rounded-xl border border-white/[0.12] bg-[#0B0F1A]/95 px-2.5 py-2 shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
             >
-              <Search className="h-3.5 w-3.5 shrink-0 text-[#7A8499]" />
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => setFindReplaceOpen((v) => !v)}
+                  title="Toggle Replace (⌘H)"
+                  aria-label="Toggle replace row"
+                  className="rounded p-1 text-[#7A8499] hover:bg-white/[0.08] hover:text-white"
+                >
+                  {findReplaceOpen ? (
+                    <ChevronDown className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <Search className="h-3.5 w-3.5 shrink-0 text-[#7A8499]" />
+                <input
+                  ref={findInputRef}
+                  type="text"
+                  value={findQuery}
+                  onChange={(e) => {
+                    setFindQuery(e.target.value);
+                    setFindMatchIdx(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setFindOpen(false);
+                      setHighlightedLine(null);
+                    } else if (e.key === 'Enter') {
+                      e.preventDefault();
+                      jumpToFindMatch(findMatchIdx + (e.shiftKey ? -1 : 1));
+                    }
+                  }}
+                  placeholder="Find in file…"
+                  aria-label="Find in file"
+                  className="w-36 bg-transparent text-xs text-white placeholder-[#5C667A] focus:outline-none sm:w-44"
+                />
+                <button
+                  type="button"
+                  onClick={() => setFindMatchCase((v) => !v)}
+                  aria-pressed={findMatchCase}
+                  title="Match Case"
+                  className={`rounded p-1 transition-colors ${
+                    findMatchCase
+                      ? 'bg-[#38BDF8]/18 text-[#7DD3FC]'
+                      : 'text-[#7A8499] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <CaseSensitive className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFindRegex((v) => !v)}
+                  aria-pressed={findRegex}
+                  title="Use Regular Expression"
+                  className={`rounded p-1 transition-colors ${
+                    findRegex
+                      ? 'bg-[#38BDF8]/18 text-[#7DD3FC]'
+                      : 'text-[#7A8499] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <Regex className="h-3.5 w-3.5" />
+                </button>
+                <span className="min-w-[34px] text-center font-mono text-[10.5px] tabular-nums text-[#7A8499]">
+                  {findQuery
+                    ? findMatches.length > 0
+                      ? `${(findMatchIdx % findMatches.length) + 1}/${findMatches.length}`
+                      : '0/0'
+                    : '—'}
+                </span>
+                <button
+                  type="button"
+                  disabled={findMatches.length === 0}
+                  onClick={() => jumpToFindMatch(findMatchIdx - 1)}
+                  aria-label="Previous match"
+                  className="rounded p-1 text-[#8D96AA] hover:bg-white/[0.08] hover:text-white disabled:opacity-35"
+                >
+                  <ChevronUp className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  disabled={findMatches.length === 0}
+                  onClick={() => jumpToFindMatch(findMatchIdx + 1)}
+                  aria-label="Next match"
+                  className="rounded p-1 text-[#8D96AA] hover:bg-white/[0.08] hover:text-white disabled:opacity-35"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFindOpen(false);
+                    setHighlightedLine(null);
+                  }}
+                  aria-label="Close find"
+                  className="rounded p-1 text-[#8D96AA] hover:bg-white/[0.08] hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {findSearchResult.error && (
+                <div className="px-1 font-mono text-[10px] text-[#FCA5A5]">
+                  Regex error: {findSearchResult.error}
+                </div>
+              )}
+              {findReplaceOpen && (
+                <div className="flex items-center gap-1 border-t border-white/[0.06] pt-1.5">
+                  <Replace className="ml-1 h-3.5 w-3.5 shrink-0 text-[#7A8499]" />
+                  <input
+                    type="text"
+                    data-testid="editor-replace-input"
+                    value={replaceQuery}
+                    onChange={(e) => setReplaceQuery(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setFindOpen(false);
+                      } else if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleReplaceSingle();
+                      }
+                    }}
+                    placeholder="Replace with…"
+                    aria-label="Replace in file"
+                    className="min-w-0 flex-1 rounded border border-white/[0.08] bg-[#07090F] px-2 py-0.5 text-xs text-white placeholder-[#5C667A] focus:border-[#38BDF8]/50 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    data-testid="editor-replace-one-btn"
+                    disabled={findMatches.length === 0 || Boolean(findSearchResult.error)}
+                    onClick={handleReplaceSingle}
+                    className="rounded-md border border-white/[0.08] bg-white/[0.05] px-2 py-0.5 text-[10.5px] text-[#D6DCE9] hover:bg-white/[0.1] disabled:opacity-35 cursor-pointer"
+                  >
+                    Replace
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="editor-replace-all-btn"
+                    disabled={findMatches.length === 0 || Boolean(findSearchResult.error)}
+                    onClick={handleReplaceAllInFile}
+                    className="rounded-md bg-[#38BDF8]/18 px-2 py-0.5 text-[10.5px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/28 disabled:opacity-35 cursor-pointer"
+                  >
+                    All
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+          {goToLineOpen && activeFile && (
+            <form
+              data-testid="editor-goto-line-bar"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const parsed = Number(goToLineDraft.trim());
+                if (Number.isFinite(parsed) && parsed >= 1) {
+                  jumpToLineNumber(Math.floor(parsed));
+                }
+                setGoToLineOpen(false);
+              }}
+              className="absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-xl border border-white/[0.12] bg-[#0B0F1A]/95 px-3 py-1.5 shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+            >
+              <span className="font-mono text-[11px] text-[#7DD3FC]">Go to Line:</span>
               <input
-                ref={findInputRef}
-                type="text"
-                value={findQuery}
-                onChange={(e) => {
-                  setFindQuery(e.target.value);
-                  setFindMatchIdx(0);
-                }}
+                ref={goToLineInputRef}
+                type="number"
+                min={1}
+                max={Math.max(1, lineCount)}
+                value={goToLineDraft}
+                onChange={(e) => setGoToLineDraft(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === 'Escape') {
                     e.preventDefault();
-                    setFindOpen(false);
-                    setHighlightedLine(null);
-                  } else if (e.key === 'Enter') {
-                    e.preventDefault();
-                    jumpToFindMatch(findMatchIdx + (e.shiftKey ? -1 : 1));
+                    setGoToLineOpen(false);
                   }
                 }}
-                placeholder="Find in file…"
-                aria-label="Find in file"
-                className="w-40 bg-transparent text-xs text-white placeholder-[#5C667A] focus:outline-none sm:w-48"
+                aria-label="Go to line number"
+                className="w-20 rounded border border-white/[0.1] bg-[#07090F] px-2 py-0.5 font-mono text-xs text-white focus:border-[#38BDF8]/60 focus:outline-none"
               />
-              <span className="font-mono text-[10.5px] tabular-nums text-[#7A8499]">
-                {findQuery
-                  ? findMatches.length > 0
-                    ? `${(findMatchIdx % findMatches.length) + 1}/${findMatches.length}`
-                    : '0/0'
-                  : '—'}
-              </span>
+              <span className="font-mono text-[10.5px] text-[#6E778B]">/ {lineCount}</span>
               <button
-                type="button"
-                disabled={findMatches.length === 0}
-                onClick={() => jumpToFindMatch(findMatchIdx - 1)}
-                aria-label="Previous match"
-                className="rounded p-1 text-[#8D96AA] hover:bg-white/[0.08] hover:text-white disabled:opacity-35"
+                type="submit"
+                className="rounded-md bg-[#38BDF8] px-2 py-0.5 text-[11px] font-medium text-[#090B0F] hover:bg-[#7DD3FC] cursor-pointer"
               >
-                <ChevronUp className="h-3.5 w-3.5" />
+                Jump
               </button>
               <button
                 type="button"
-                disabled={findMatches.length === 0}
-                onClick={() => jumpToFindMatch(findMatchIdx + 1)}
-                aria-label="Next match"
-                className="rounded p-1 text-[#8D96AA] hover:bg-white/[0.08] hover:text-white disabled:opacity-35"
-              >
-                <ChevronDown className="h-3.5 w-3.5" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setFindOpen(false);
-                  setHighlightedLine(null);
-                }}
-                aria-label="Close find"
-                className="rounded p-1 text-[#8D96AA] hover:bg-white/[0.08] hover:text-white"
+                onClick={() => setGoToLineOpen(false)}
+                aria-label="Close go to line"
+                className="rounded p-0.5 text-[#7A8499] hover:text-white"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
-            </div>
+            </form>
           )}
           {inlineAskOpen && activeFile && onAskAboutSelection && (
             <div
@@ -860,17 +1481,28 @@ export function CursorEditor({
           <div
             ref={gutterRef}
             aria-hidden="true"
-            className="w-12 shrink-0 select-none overflow-hidden border-r border-white/[0.06] bg-[#090B0F] py-4 pr-3 text-right font-mono text-[12px] leading-6 tabular-nums text-[#4E586C]"
+            className="w-14 shrink-0 select-none overflow-hidden border-r border-white/[0.06] bg-[#090B0F] py-4 pr-2.5 pl-1.5 text-right font-mono text-[12px] leading-6 tabular-nums text-[#4E586C]"
           >
             {Array.from({ length: Math.max(1, lineCount) }, (_, i) => {
               const ln = i + 1;
               const isJump = highlightedLine === ln;
+              const lineDiags = diagnosticsByLine.get(ln);
               return (
                 <div
                   key={i}
-                  className={isJump ? 'rounded bg-[#38BDF8]/25 font-semibold text-[#93C5FD]' : ''}
+                  title={lineDiags ? lineDiags.map((d) => d.message).join(' | ') : undefined}
+                  className={`flex items-center justify-end gap-1 ${
+                    isJump ? 'rounded bg-[#38BDF8]/25 font-semibold text-[#93C5FD]' : ''
+                  }`}
                 >
-                  {ln}
+                  {lineDiags && (
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        lineDiags.some((d) => d.severity === 'error') ? 'bg-rose-400' : 'bg-amber-400'
+                      }`}
+                    />
+                  )}
+                  <span>{ln}</span>
                 </div>
               );
             })}
@@ -943,26 +1575,135 @@ export function CursorEditor({
         </div>
       )}
 
+      {/* Collapsible Live Problems Strip */}
+      {activeFile && problemsOpen && (
+        <div
+          data-testid="editor-problems-panel"
+          className="flex max-h-36 shrink-0 flex-col border-t border-white/[0.07] bg-[#0B0E15]/95 backdrop-blur-xl"
+        >
+          <div className="flex items-center justify-between border-b border-white/[0.05] px-3 py-1.5 text-[11px]">
+            <span className="flex items-center gap-1.5 font-medium text-[#D6DCE9]">
+              <AlertCircle className="h-3.5 w-3.5 text-rose-400" />
+              <span>
+                Problems ({diagnostics.length}) — {activeFile.path}
+              </span>
+            </span>
+            <div className="flex items-center gap-2">
+              {diagnostics.length > 0 && onAskAboutSelection && (
+                <button
+                  type="button"
+                  data-testid="editor-fix-problems-btn"
+                  onClick={() => {
+                    const first = diagnostics[0];
+                    const diagLines = diagnostics
+                      .slice(0, 6)
+                      .map((d) => `- L${d.line}:C${d.col} [${d.source}] ${d.message}`)
+                      .join('\n');
+                    onAskAboutSelection({
+                      path: activeFile.path,
+                      startLine: first.line,
+                      endLine: diagnostics[diagnostics.length - 1]?.line ?? first.line,
+                      selectedText: activeFile.content.slice(0, 1800),
+                      instruction: `Fix these ${diagnostics.length} diagnostic issue(s) in ${activeFile.path}:\n${diagLines}`,
+                      mode: 'agent',
+                    });
+                  }}
+                  className="flex items-center gap-1 rounded-md border border-[#38BDF8]/35 bg-[#38BDF8]/15 px-2 py-0.5 text-[10.5px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/25 hover:text-white cursor-pointer"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  <span>Fix with Agent</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setProblemsOpen(false)}
+                aria-label="Close problems panel"
+                className="rounded p-0.5 text-[#7A8499] hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1">
+            {diagnostics.length === 0 ? (
+              <div className="flex items-center gap-1.5 px-2 py-1 text-[11px] text-[#6EE7B7]">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                <span>No syntax or delimiter issues detected in {activeFile.path}.</span>
+              </div>
+            ) : (
+              diagnostics.map((d, idx) => (
+                <button
+                  key={`${d.line}-${d.col}-${idx}`}
+                  type="button"
+                  onClick={() => jumpToLineNumber(d.line)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1 text-left font-mono text-[11px] text-[#E2E8F5] hover:bg-white/[0.06] cursor-pointer"
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 truncate">
+                    {d.severity === 'error' ? (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+                    ) : (
+                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+                    )}
+                    <span className="truncate">{d.message}</span>
+                  </span>
+                  <span className="shrink-0 tabular-nums text-[10.5px] text-[#7A8499]">
+                    Ln {d.line}, Col {d.col}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Sleek IDE Bottom Status Bar */}
       {activeFile && (
         <div
           data-testid="editor-status-bar"
           className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-white/[0.06] bg-[#0B0E15]/88 px-3 font-mono text-[10.5px] text-[#7D879B] backdrop-blur-xl"
         >
-          <div className="flex min-w-0 items-center gap-1.5 truncate">
+          <div className="flex min-w-0 items-center gap-2 truncate">
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                 activeFile.modified ? 'bg-[#FBBF24]' : 'bg-[#34D399]/75'
               }`}
             />
+            <button
+              type="button"
+              data-testid="editor-problems-btn"
+              onClick={() => setProblemsOpen((v) => !v)}
+              title="Toggle Problems Panel"
+              className={`flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 transition-colors cursor-pointer ${
+                diagnostics.length > 0
+                  ? 'bg-rose-500/15 text-[#FCA5A5] hover:bg-rose-500/25'
+                  : 'text-[#6EE7B7]/85 hover:bg-white/[0.06]'
+              }`}
+            >
+              {diagnostics.length > 0 ? (
+                <AlertCircle className="h-3 w-3" />
+              ) : (
+                <CheckCircle2 className="h-3 w-3" />
+              )}
+              <span>
+                {diagnostics.length === 0
+                  ? '0'
+                  : `${diagnostics.length} ${diagnostics.length === 1 ? 'problem' : 'problems'}`}
+              </span>
+            </button>
             <span className="truncate text-[#A5B0C4]">
               {activeFile.path.split('/').join(' › ')}
             </span>
           </div>
           <div className="flex shrink-0 items-center gap-3 tabular-nums">
-            <span>
+            <button
+              type="button"
+              data-testid="editor-goto-line-btn"
+              onClick={openGoToLine}
+              title="Go to Line (⌃G)"
+              className="rounded px-1 py-0.5 transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+            >
               Ln {cursorPos.line}, Col {cursorPos.col}
-            </span>
+            </button>
             <span className="hidden sm:inline">{lineCount} lines</span>
             <span className="hidden md:inline">Spaces: 2</span>
             <span className="hidden md:inline">UTF-8</span>

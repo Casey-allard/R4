@@ -3,12 +3,14 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import '@xterm/xterm/css/xterm.css';
 import {
+  AlertCircle,
   Check,
   Globe,
   Maximize2,
   Minimize2,
   RotateCcw,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Trash2,
   WifiOff,
@@ -17,6 +19,11 @@ import {
 import { GLOBAL_LINUX_V86_HOST, type LinuxVmStatus } from '../engine/linuxV86Host';
 import { GLOBAL_PYODIDE_HOST, type PyodideStatus } from '../engine/pyodideHost';
 import { GLOBAL_VM_ROUTER, type BrowserVmEngineId } from '../engine/browserVmRouter';
+import {
+  detectTerminalErrorBlock,
+  extractTerminalFileLinks,
+  type TerminalErrorBlock,
+} from '../engine/editorIdeHelpers';
 import {
   GLOBAL_STITCH_BRIDGE,
   describeNetworkMode,
@@ -48,6 +55,14 @@ interface WorkspaceTerminalDrawerProps {
   queuedCommand?: QueuedTerminalCommand | null;
   onConsumeQueuedCommand?: () => void;
   agentExecMirror?: AgentTerminalMirrorEvent | null;
+  workspacePaths?: readonly string[];
+  onJumpToFileLine?: (path: string, line: number) => void;
+  onAskAgentToFixError?: (payload: {
+    command?: string;
+    errorSnippet: string;
+    filePath?: string;
+    line?: number;
+  }) => void;
 }
 
 const XTERM_THEME = {
@@ -90,6 +105,9 @@ interface LinuxPaneActions {
 interface LinuxV86PaneProps {
   open: boolean;
   heightTrigger: number;
+  workspacePaths?: readonly string[];
+  onJumpToFileLine?: (path: string, line: number) => void;
+  onDetectedError?: (error: TerminalErrorBlock & { command?: string }) => void;
   onWorkspaceMayHaveChanged?: () => void;
   onRegisterActions: (actions: LinuxPaneActions | null) => void;
 }
@@ -97,6 +115,9 @@ interface LinuxV86PaneProps {
 function LinuxV86Pane({
   open,
   heightTrigger,
+  workspacePaths = [],
+  onJumpToFileLine,
+  onDetectedError,
   onWorkspaceMayHaveChanged,
   onRegisterActions,
 }: LinuxV86PaneProps) {
@@ -105,6 +126,14 @@ function LinuxV86Pane({
   const fitRef = useRef<FitAddon | null>(null);
   const onWorkspaceRef = useRef(onWorkspaceMayHaveChanged);
   onWorkspaceRef.current = onWorkspaceMayHaveChanged;
+  const workspacePathsRef = useRef(workspacePaths);
+  workspacePathsRef.current = workspacePaths;
+  const onJumpRef = useRef(onJumpToFileLine);
+  onJumpRef.current = onJumpToFileLine;
+  const onDetectedErrorRef = useRef(onDetectedError);
+  onDetectedErrorRef.current = onDetectedError;
+  const recentOutputRef = useRef<string>('');
+  const lastCommandRef = useRef<string>('');
 
   useEffect(() => {
     const el = containerRef.current;
@@ -141,6 +170,46 @@ function LinuxV86Pane({
 
     const unsubOutput = GLOBAL_LINUX_V86_HOST.subscribeOutput((chunk) => {
       term.write(chunk);
+      recentOutputRef.current = `${recentOutputRef.current}${chunk}`.slice(-6000);
+      if (chunk.includes('\n')) {
+        const lines = recentOutputRef.current.split('\n').slice(-24);
+        const detected = detectTerminalErrorBlock(lines, workspacePathsRef.current);
+        if (detected) {
+          onDetectedErrorRef.current?.({
+            ...detected,
+            command: lastCommandRef.current || undefined,
+          });
+        }
+      }
+    });
+
+    const linkDisposable = term.registerLinkProvider({
+      provideLinks(bufferLineNumber, callback) {
+        const lineObj = term.buffer.active.getLine(bufferLineNumber - 1);
+        if (!lineObj) {
+          callback(undefined);
+          return;
+        }
+        const lineText = lineObj.translateToString(true);
+        const matches = extractTerminalFileLinks(lineText, workspacePathsRef.current);
+        if (matches.length === 0) {
+          callback(undefined);
+          return;
+        }
+        callback(
+          matches.map((hit) => ({
+            range: {
+              start: { x: hit.startIndex + 1, y: bufferLineNumber },
+              end: { x: hit.endIndex, y: bufferLineNumber },
+            },
+            text: hit.rawText,
+            decorations: { pointerCursor: true, underline: true },
+            activate: () => {
+              onJumpRef.current?.(hit.resolvedPath, hit.line);
+            },
+          }))
+        );
+      },
     });
 
     const unsubWs = GLOBAL_LINUX_V86_HOST.subscribeWorkspaceChanges(() => {
@@ -180,6 +249,8 @@ function LinuxV86Pane({
       sendCommand: (cmd: string) => {
         const clean = cmd.trim();
         if (!clean) return;
+        lastCommandRef.current = clean;
+        recentOutputRef.current = '';
         void GLOBAL_LINUX_V86_HOST.writeSerial(`${clean}\n`).catch((err) => {
           const msg = err instanceof Error ? err.message : String(err);
           term.writeln(`\r\n\x1b[38;5;203m[linux error] ${msg}\x1b[0m`);
@@ -187,6 +258,7 @@ function LinuxV86Pane({
         term.focus();
       },
       mirrorAgentExec: (ev: AgentTerminalMirrorEvent) => {
+        lastCommandRef.current = ev.command;
         // When linux_exec ran via GLOBAL_LINUX_V86_HOST with echoToTerminal=true,
         // output is already streamed. Only print if it ran via another path.
         if (ev.engine === 'linux-v86') return;
@@ -197,10 +269,12 @@ function LinuxV86Pane({
         term.write('/workspace # ');
       },
       clear: () => {
+        recentOutputRef.current = '';
         term.clear();
         term.focus();
       },
       reset: () => {
+        recentOutputRef.current = '';
         term.reset();
         term.writeln('\x1b[38;5;244m[linux] Rebooting Linux 6.18.7 VM from snapshot...\x1b[0m');
         void GLOBAL_LINUX_V86_HOST.reboot().catch((err) => {
@@ -224,6 +298,7 @@ function LinuxV86Pane({
       if (fitRafId) cancelAnimationFrame(fitRafId);
       observer.disconnect();
       unsubOutput();
+      linkDisposable.dispose();
       unsubWs();
       dataDisposable.dispose();
       term.dispose();
@@ -274,6 +349,9 @@ export function WorkspaceTerminalDrawer({
   queuedCommand,
   onConsumeQueuedCommand,
   agentExecMirror,
+  workspacePaths = [],
+  onJumpToFileLine,
+  onAskAgentToFixError,
 }: WorkspaceTerminalDrawerProps) {
   const [linuxStatus, setLinuxStatus] = useState<LinuxVmStatus>(() =>
     GLOBAL_LINUX_V86_HOST.getStatus()
@@ -298,6 +376,9 @@ export function WorkspaceTerminalDrawer({
   const [customHeight, setCustomHeight] = useState<number | null>(null);
   const [heightTrigger, setHeightTrigger] = useState(0);
   const [hasEverOpened, setHasEverOpened] = useState(open);
+  const [lastTerminalError, setLastTerminalError] = useState<
+    (TerminalErrorBlock & { command?: string }) | null
+  >(null);
 
   const lastMirroredIdRef = useRef<number>(0);
   const actionsRef = useRef<LinuxPaneActions | null>(null);
@@ -347,7 +428,24 @@ export function WorkspaceTerminalDrawer({
     if (!agentExecMirror || agentExecMirror.id === lastMirroredIdRef.current) return;
     lastMirroredIdRef.current = agentExecMirror.id;
     actionsRef.current?.mirrorAgentExec(agentExecMirror);
-  }, [agentExecMirror]);
+    if (agentExecMirror.exitCode !== 0) {
+      const detected = detectTerminalErrorBlock(
+        agentExecMirror.output.split('\n').slice(-24),
+        workspacePaths
+      );
+      setLastTerminalError(
+        detected
+          ? { ...detected, command: agentExecMirror.command }
+          : {
+              summary: `Command exited with code ${agentExecMirror.exitCode}: ${agentExecMirror.command}`,
+              snippet: agentExecMirror.output.trim().slice(-1200) || agentExecMirror.command,
+              command: agentExecMirror.command,
+            }
+      );
+    } else {
+      setLastTerminalError(null);
+    }
+  }, [agentExecMirror, workspacePaths]);
 
   // Execute external queued "Run in Terminal" commands
   useEffect(() => {
@@ -514,8 +612,52 @@ export function WorkspaceTerminalDrawer({
           </span>
         </div>
 
-        {/* Right Controls: Zero-Backend Network Picker + Reboot / Clear / Expand */}
+        {/* Right Controls: Error Fix Pill + Zero-Backend Network Picker + Reboot / Clear / Expand */}
         <div className="flex shrink-0 items-center gap-1.5">
+          {lastTerminalError && onAskAgentToFixError && (
+            <div
+              data-testid="terminal-error-pill"
+              className="flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/12 px-2 py-0.5 text-[10.5px] text-[#FECACA]"
+            >
+              <AlertCircle className="h-3 w-3 shrink-0 text-rose-400" />
+              {lastTerminalError.filePath && lastTerminalError.line && onJumpToFileLine && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onJumpToFileLine(lastTerminalError.filePath!, lastTerminalError.line!)
+                  }
+                  title={`Open ${lastTerminalError.filePath}:${lastTerminalError.line}`}
+                  className="hidden font-mono text-[10px] text-[#93C5FD] underline decoration-[#93C5FD]/40 hover:text-white md:inline cursor-pointer"
+                >
+                  {lastTerminalError.filePath.split('/').pop()}:{lastTerminalError.line}
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="terminal-ask-fix-btn"
+                onClick={() =>
+                  onAskAgentToFixError({
+                    command: lastTerminalError.command,
+                    errorSnippet: lastTerminalError.snippet,
+                    filePath: lastTerminalError.filePath,
+                    line: lastTerminalError.line,
+                  })
+                }
+                className="flex items-center gap-1 font-medium text-[#7DD3FC] hover:text-white cursor-pointer"
+              >
+                <Sparkles className="h-3 w-3" />
+                <span>Ask Agent to Fix</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLastTerminalError(null)}
+                aria-label="Dismiss error indicator"
+                className="ml-0.5 rounded text-[#A6B0C4] hover:text-white cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
           <button
             type="button"
             aria-expanded={showNetworkPopover}
@@ -538,7 +680,10 @@ export function WorkspaceTerminalDrawer({
 
           <button
             type="button"
-            onClick={() => actionsRef.current?.reset()}
+            onClick={() => {
+              setLastTerminalError(null);
+              actionsRef.current?.reset();
+            }}
             title="Reboot Linux 6.18.7 VM"
             aria-label="Reboot Linux VM"
             className="rounded p-1 text-[#7D8596] transition-colors hover:bg-[#171C28] hover:text-white"
@@ -547,7 +692,10 @@ export function WorkspaceTerminalDrawer({
           </button>
           <button
             type="button"
-            onClick={() => actionsRef.current?.clear()}
+            onClick={() => {
+              setLastTerminalError(null);
+              actionsRef.current?.clear();
+            }}
             title="Clear terminal screen"
             aria-label="Clear terminal"
             className="rounded p-1 text-[#7D8596] transition-colors hover:bg-[#171C28] hover:text-white"
@@ -704,6 +852,9 @@ export function WorkspaceTerminalDrawer({
         <LinuxV86Pane
           open={open}
           heightTrigger={heightTrigger}
+          workspacePaths={workspacePaths}
+          onJumpToFileLine={onJumpToFileLine}
+          onDetectedError={setLastTerminalError}
           onWorkspaceMayHaveChanged={onWorkspaceMayHaveChanged}
           onRegisterActions={registerActions}
         />

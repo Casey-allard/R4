@@ -665,6 +665,9 @@ export default function App() {
       } catch {
         // Ignore storage error
       }
+      if (resolved && typeof window !== 'undefined' && window.innerWidth < 1600) {
+        setShowRightPanel(false);
+      }
       return resolved;
     });
   }, []);
@@ -1441,6 +1444,16 @@ export default function App() {
         e.preventDefault();
         setSettingsOpen((v) => !v);
       } else if (e.key === '/' || e.key === '?') {
+        const activeEl = (document.activeElement ?? e.target) as HTMLElement | null;
+        const isEditingInput =
+          activeEl &&
+          (activeEl.tagName === 'INPUT' ||
+            activeEl.tagName === 'TEXTAREA' ||
+            activeEl.tagName === 'SELECT' ||
+            activeEl.isContentEditable);
+        if (isEditingInput && e.key === '/') {
+          return;
+        }
         e.preventDefault();
         setShowShortcutsModal((v) => !v);
       }
@@ -2148,10 +2161,10 @@ export default function App() {
   }, []);
 
   const handleSelectFile = useCallback(
-    (path: string) => {
+    (path: string, preserveSplit = false) => {
       setActiveFilePath(path);
       setOpenPaths((prev) => (prev.includes(path) ? prev : [...prev, path]));
-      if (!splitWorkspace || (centerView !== 'agent' && centerView !== 'files')) {
+      if (!preserveSplit && (!splitWorkspace || (centerView !== 'agent' && centerView !== 'files'))) {
         setCenterView('files');
       }
       setMobilePane('main');
@@ -2160,8 +2173,8 @@ export default function App() {
   );
 
   const handleSelectFileAtLine = useCallback(
-    (path: string, line?: number, openDiff?: boolean) => {
-      handleSelectFile(path);
+    (path: string, line?: number, openDiff?: boolean, preserveSplit = false) => {
+      handleSelectFile(path, preserveSplit);
       if (line && line > 0) {
         setJumpToLine({ path, line, nonce: Date.now() + Math.random() });
       }
@@ -6386,6 +6399,45 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     );
   }, []);
 
+  const handleReplaceAcrossFiles = useCallback(
+    (updates: ReadonlyArray<{ path: string; nextContent: string }>, summary: string) => {
+      for (const u of updates) {
+        handleChangeFileContent(u.path, u.nextContent, { forceSnapshot: true });
+      }
+      pushToast(summary, 'success', 'All replacements synced to workspace with diff undo checkpoints');
+    },
+    [handleChangeFileContent, pushToast]
+  );
+
+  const handleAskAgentToFixError = useCallback(
+    (payload: { command?: string; errorSnippet: string; filePath?: string; line?: number }) => {
+      if (payload.filePath) {
+        setAttachedPaths((prev) =>
+          prev.includes(payload.filePath!) ? prev : [...prev, payload.filePath!]
+        );
+      }
+      if (centerViewRef.current === 'files' && !splitWorkspace) {
+        toggleSplitWorkspace(true);
+      } else if (centerViewRef.current !== 'agent' && centerViewRef.current !== 'files') {
+        setCenterView('agent');
+      }
+      setMobilePane('main');
+      setChatMode('agent');
+      const loc =
+        payload.filePath && payload.line
+          ? ` around ${payload.filePath}:L${payload.line}`
+          : payload.filePath
+            ? ` in ${payload.filePath}`
+            : '';
+      const cmdNote = payload.command ? ` while running \`${payload.command}\`` : '';
+      void handleSendMessage(
+        `Please diagnose and fix the error${cmdNote}${loc}:\n\n\`\`\`\n${payload.errorSnippet}\n\`\`\``,
+        'agent'
+      );
+    },
+    [handleSendMessage, splitWorkspace, toggleSplitWorkspace]
+  );
+
   const handleAskAboutSelection = useCallback(
     (payload: {
       path: string;
@@ -6942,7 +6994,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             aria-label={focusMode ? 'Exit Zen Focus Mode' : 'Enter Zen Focus Mode'}
             title="Zen Focus Mode (⌘⇧Z)"
             onClick={() => toggleFocusMode()}
-            className={`hidden h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 lg:flex ${
+            className={`hidden h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 md:flex ${
               focusMode
                 ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
                 : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
@@ -6967,7 +7019,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               }
               setMobilePane('main');
             }}
-            className={`hidden h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 lg:flex ${
+            className={`hidden h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 md:flex ${
               splitWorkspace && (centerView === 'agent' || centerView === 'files')
                 ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
                 : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
@@ -7170,8 +7222,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             </>
           )}
 
-        {/* Left File Explorer (only in Files view) */}
-        {centerView === 'files' && showExplorer && (
+        {/* Left File Explorer (in Files view OR Dual-Pane Split) */}
+        {(centerView === 'files' || (splitWorkspace && centerView === 'agent')) && showExplorer && (
           <>
             <div className="hidden lg:flex">
               <StudioErrorBoundary paneName="File Explorer" compact>
@@ -7191,6 +7243,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     onChangeExplorerTab={setExplorerTab}
                     modifiedPaths={modifiedPaths}
                     onRevertFile={handleUndoFileEdit}
+                    onReplaceAcrossFiles={handleReplaceAcrossFiles}
                     localFolderName={localFolderName}
                     localFolderMode={localFolderMode}
                     localImportNotice={localImportNotice}
@@ -7228,8 +7281,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             >
               {/* Left Split Pane: Live Agent Conversation over subtle 4D Hopf Backdrop */}
               <div
-                style={{ width: `${paneWidths.splitChat}px` }}
-                className="relative flex min-h-0 shrink-0 flex-col overflow-hidden bg-[#090B0F]"
+                style={{ width: `min(${paneWidths.splitChat}px, 46%)` }}
+                className="relative flex min-h-0 min-w-[280px] shrink-0 flex-col overflow-hidden bg-[#090B0F]"
               >
                 <div className="pointer-events-none absolute inset-0 z-0 opacity-65">
                   <StudioErrorBoundary paneName="4D Hopf Canvas" compact>
@@ -7256,17 +7309,28 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               />
 
               {/* Right Split Pane: Live Code Editor & Diff Hunk Reviewer */}
-              <div className="relative flex min-w-0 flex-1 flex-col bg-[#090B0F]">
+              <div className="relative flex min-w-[300px] flex-1 flex-col bg-[#090B0F]">
                 <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 px-3 backdrop-blur-xl">
                   <div className="flex min-w-0 items-center gap-2">
                     <button
                       type="button"
+                      data-testid="split-toggle-explorer-btn"
                       onClick={() => {
-                        setCenterView('files');
-                        setShowExplorer((v) => !v);
+                        setShowExplorer((v) => {
+                          const next = !v;
+                          if (next && typeof window !== 'undefined' && window.innerWidth < 1560) {
+                            setShowRightPanel(false);
+                          }
+                          return next;
+                        });
                       }}
+                      aria-pressed={showExplorer}
                       aria-label="Toggle workspace explorer"
-                      className="flex shrink-0 items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white"
+                      className={`flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs transition-colors ${
+                        showExplorer
+                          ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
+                          : 'text-[#848B9B] hover:text-white'
+                      }`}
                     >
                       <PanelLeft className="h-3.5 w-3.5" />
                       <span>Explorer</span>
@@ -7512,6 +7576,15 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     queuedCommand={queuedTerminalCommand}
                     onConsumeQueuedCommand={() => setQueuedTerminalCommand(null)}
                     agentExecMirror={agentExecMirror}
+                    workspacePaths={workspacePaths}
+                    onJumpToFileLine={(path, line) => {
+                      const stayingInSplitAgent = centerViewRef.current === 'agent';
+                      if (stayingInSplitAgent && !splitWorkspace) {
+                        toggleSplitWorkspace(true);
+                      }
+                      handleSelectFileAtLine(path, line, false, stayingInSplitAgent);
+                    }}
+                    onAskAgentToFixError={handleAskAgentToFixError}
                   />
                 </Suspense>
               </StudioErrorBoundary>

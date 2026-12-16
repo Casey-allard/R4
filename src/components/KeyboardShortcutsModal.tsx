@@ -37,6 +37,14 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
   {
     title: 'Code Editor & Layout',
     items: [
+      { keys: ['⌘', 'I'], label: 'Inline Edit / Ask Agent About Selection' },
+      { keys: ['⌘', 'F'], label: 'Find in Active File' },
+      { keys: ['⌘', 'H'], label: 'Find & Replace in Active File' },
+      { keys: ['⌃', 'G'], label: 'Go to Line Number' },
+      { keys: ['⌘', '⇧', 'O'], label: 'Jump to Symbol in File Outline' },
+      { keys: ['⌘', '/'], label: 'Toggle Line Comment (in Editor)' },
+      { keys: ['⌥', '↑ / ↓'], label: 'Move Active Line or Selection Up / Down' },
+      { keys: ['⇧', '⌥', '↓'], label: 'Duplicate Active Line or Selection' },
       { keys: ['Tab'], label: 'Indent Selection or Insert 2 Spaces' },
       { keys: ['⇧', 'Tab'], label: 'Outdent Selected Lines' },
       { keys: ['⌘', 'S'], label: 'Confirm Workspace Sync Snapshot' },

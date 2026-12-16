@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
   AtSign,
+  CaseSensitive,
   ChevronDown,
   ChevronRight,
   Database,
@@ -16,6 +17,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Replace,
   RotateCcw,
   Search,
   Trash2,
@@ -23,6 +25,11 @@ import {
   X,
 } from 'lucide-react';
 import { WorkspaceFile } from '../engine/d11Runtime';
+import {
+  buildFileTree,
+  computeWorkspaceReplacements,
+  FileTreeNode,
+} from '../engine/editorIdeHelpers';
 import { CliffordFactEntry } from '../engine/reads';
 import { LocalFolderSyncMode } from '../engine/localFolderBridge';
 import { searchWorkspaceContent } from '../engine/projectRulesAndWorkflows';
@@ -57,6 +64,10 @@ interface CursorExplorerProps {
   githubBranch?: string | null;
   githubConnected?: boolean;
   onOpenGitHubSettings?: () => void;
+  onReplaceAcrossFiles?: (
+    updates: ReadonlyArray<{ path: string; nextContent: string }>,
+    summary: string
+  ) => void;
   widthPx?: number;
 }
 
@@ -88,6 +99,7 @@ export function CursorExplorer({
   githubBranch,
   githubConnected,
   onOpenGitHubSettings,
+  onReplaceAcrossFiles,
   widthPx,
 }: CursorExplorerProps) {
   const [internalTab, setInternalTab] = useState<ExplorerTab>('files');
@@ -99,6 +111,9 @@ export function CursorExplorer({
 
   const [search, setSearch] = useState('');
   const [contentQuery, setContentQuery] = useState('');
+  const [workspaceReplaceOpen, setWorkspaceReplaceOpen] = useState(false);
+  const [workspaceReplaceQuery, setWorkspaceReplaceQuery] = useState('');
+  const [searchMatchCase, setSearchMatchCase] = useState(false);
   const [searchRegex, setSearchRegex] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newPath, setNewPath] = useState('src/engine/custom_kernel.ts');
@@ -106,11 +121,14 @@ export function CursorExplorer({
   const [renameDraft, setRenameDraft] = useState('');
   const [showClifford, setShowClifford] = useState(false);
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({
+    src: true,
     'src/engine': true,
+    crates: true,
+    'crates/uor-r4-core': true,
     'crates/uor-r4-core/src': true,
+    '.agent': true,
     '.agent/rules': true,
     '.agent/workflows': true,
-    root: true,
   });
 
   const filteredFiles = useMemo(() => {
@@ -119,25 +137,26 @@ export function CursorExplorer({
     return files.filter((f) => f.path.toLowerCase().includes(q));
   }, [files, search]);
 
-  const grouped = useMemo(() => {
-    const map = new Map<string, WorkspaceFile[]>();
-    for (const f of filteredFiles) {
-      const idx = f.path.lastIndexOf('/');
-      const dir = idx === -1 ? 'root' : f.path.slice(0, idx);
-      const list = map.get(dir) ?? [];
-      list.push(f);
-      map.set(dir, list);
-    }
-    return Array.from(map.entries());
-  }, [filteredFiles]);
+  const fileTree = useMemo(() => buildFileTree(filteredFiles), [filteredFiles]);
 
   const contentMatches = useMemo(() => {
     if (activeTab !== 'search' || !contentQuery.trim()) return [];
     return searchWorkspaceContent(files, contentQuery, {
+      caseSensitive: searchMatchCase,
       useRegex: searchRegex,
       maxMatches: 80,
     });
-  }, [activeTab, contentQuery, files, searchRegex]);
+  }, [activeTab, contentQuery, files, searchMatchCase, searchRegex]);
+
+  const replacePreview = useMemo(() => {
+    if (activeTab !== 'search' || !workspaceReplaceOpen || !contentQuery.trim()) {
+      return { totalMatches: 0, affectedFiles: [], error: undefined as string | undefined };
+    }
+    return computeWorkspaceReplacements(files, contentQuery, workspaceReplaceQuery, {
+      matchCase: searchMatchCase,
+      useRegex: searchRegex,
+    });
+  }, [activeTab, contentQuery, files, searchMatchCase, searchRegex, workspaceReplaceOpen, workspaceReplaceQuery]);
 
   const changedFiles = useMemo(() => {
     const set = new Set(modifiedPaths);
@@ -180,6 +199,171 @@ export function CursorExplorer({
     if (lower.endsWith('.md') || language === 'markdown') return 'text-[#94A3B8]';
     return 'text-[#38BDF8]';
   };
+
+  const renderTreeNodes = (nodes: readonly FileTreeNode<WorkspaceFile>[], depth = 0) =>
+    nodes.map((node) => {
+      if (node.kind === 'folder') {
+        const isOpen = search.trim() ? true : (openFolders[node.fullPath] ?? true);
+        return (
+          <div key={node.id} className="mb-0.5">
+            <div
+              style={{ paddingLeft: `${depth * 12 + 4}px` }}
+              className="group/folder flex items-center justify-between rounded-lg pr-1 transition-colors hover:bg-white/[0.05]"
+            >
+              <button
+                type="button"
+                onClick={() => toggleFolder(node.fullPath)}
+                aria-expanded={isOpen}
+                className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left text-xs font-medium text-[#9BA2B0] hover:text-[#E6E8EC]"
+              >
+                {isOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6D7483]" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6D7483]" />
+                )}
+                {isOpen ? (
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
+                ) : (
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
+                )}
+                <span className="truncate font-mono text-[11px]">{node.name}</span>
+                {!isOpen && node.hasModifiedDescendant && (
+                  <span
+                    className="ml-1 h-1.5 w-1.5 shrink-0 rounded-full bg-[#FBBF24]"
+                    title="Contains modified files"
+                  />
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setOpenFolders((prev) => ({ ...prev, [node.fullPath]: true }));
+                  setNewPath(`${node.fullPath}/new_file.ts`);
+                  setCreating(true);
+                }}
+                title={`New file in ${node.fullPath}/`}
+                aria-label={`New file in ${node.name}`}
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#6D7483] opacity-0 transition-opacity group-hover/folder:opacity-100 hover:bg-white/[0.08] hover:text-white cursor-pointer"
+              >
+                <Plus className="h-3 w-3" />
+              </button>
+            </div>
+            {isOpen && node.children.length > 0 && (
+              <div className="mt-0.5 space-y-0.5">{renderTreeNodes(node.children, depth + 1)}</div>
+            )}
+          </div>
+        );
+      }
+
+      const file = node.file!;
+      const name = node.name;
+      const isActive = file.path === activeFilePath;
+      const isAttached = attachedPaths.includes(file.path);
+      const isRenaming = renamingPath === file.path;
+      return (
+        <div
+          key={node.id}
+          style={{ paddingLeft: `${depth * 12 + 8}px` }}
+          className={`group relative flex items-center justify-between rounded-lg pr-1 transition-colors ${
+            isActive
+              ? 'bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]'
+              : 'text-[#A9B2C4] hover:bg-white/[0.045] hover:text-white'
+          }`}
+        >
+          {isActive && (
+            <span className="pointer-events-none absolute top-1 bottom-1 left-0 w-[2px] rounded-full bg-[#38BDF8]" />
+          )}
+          {isRenaming ? (
+            <form onSubmit={handleRenameSubmit} className="flex flex-1 items-center gap-1 px-1.5 py-0.5">
+              <input
+                type="text"
+                value={renameDraft}
+                onChange={(e) => setRenameDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setRenamingPath(null);
+                  }
+                }}
+                onBlur={() => setRenamingPath(null)}
+                autoFocus
+                aria-label={`Rename ${file.path}`}
+                className="min-w-0 flex-1 rounded border border-[#38BDF8]/50 bg-[#090B0F] px-1.5 py-0.5 font-mono text-[11.5px] text-white focus:outline-none"
+              />
+            </form>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => onSelectFile(file.path)}
+                className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 py-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-[#38BDF8]"
+              >
+                {file.language === 'markdown' ? (
+                  <FileText className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
+                ) : (
+                  <FileCode2
+                    className={`h-3.5 w-3.5 shrink-0 ${fileIconColor(file.path, file.language)}`}
+                  />
+                )}
+                <span className="truncate font-mono text-[12px]">{name}</span>
+                {file.modified && (
+                  <span
+                    title="Modified"
+                    className="ml-auto shrink-0 font-mono text-[10px] text-[#FBBF24]"
+                  >
+                    M
+                  </span>
+                )}
+              </button>
+              <div className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => onToggleAttachFile(file.path)}
+                  title={
+                    isAttached
+                      ? `Remove @${name} from chat context`
+                      : `Add @${name} to chat context`
+                  }
+                  aria-label={isAttached ? `Detach ${name} from chat` : `Attach ${name} to chat`}
+                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors ${
+                    isAttached
+                      ? 'bg-[#38BDF8]/20 text-[#7DD3FC]'
+                      : 'text-[#6D7483] opacity-0 group-hover:opacity-100 hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <AtSign className="h-3 w-3" />
+                </button>
+                {onRenameFile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenamingPath(file.path);
+                      setRenameDraft(file.path);
+                    }}
+                    title={`Rename ${name}`}
+                    aria-label={`Rename ${name}`}
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#6D7483] opacity-0 transition-colors group-hover:opacity-100 hover:bg-white/[0.08] hover:text-white"
+                  >
+                    <Pencil className="h-2.5 w-2.5" />
+                  </button>
+                )}
+                {onDeleteFile && files.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => onDeleteFile(file.path)}
+                    title={`Delete ${name}`}
+                    aria-label={`Delete ${name}`}
+                    className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#6D7483] opacity-0 transition-colors group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-300"
+                  >
+                    <Trash2 className="h-2.5 w-2.5" />
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      );
+    });
 
   return (
     <aside
@@ -447,165 +631,59 @@ export function CursorExplorer({
             </form>
           )}
 
-          <div className="flex-1 overflow-y-auto px-1.5 py-2">
-            {grouped.map(([dir, dirFiles]) => {
-              const isOpen = openFolders[dir] ?? true;
-              return (
-                <div key={dir} className="mb-1">
-                  <button
-                    type="button"
-                    onClick={() => toggleFolder(dir)}
-                    aria-expanded={isOpen}
-                    className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs font-medium text-[#9BA2B0] transition-colors hover:bg-white/[0.05] hover:text-[#E6E8EC]"
-                  >
-                    {isOpen ? (
-                      <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6D7483]" />
-                    ) : (
-                      <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6D7483]" />
-                    )}
-                    {isOpen ? (
-                      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
-                    ) : (
-                      <Folder className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
-                    )}
-                    <span className="truncate font-mono text-[11px]">{dir}</span>
-                  </button>
-
-                  {isOpen && (
-                    <div className="mt-0.5 space-y-0.5 pl-3">
-                      {dirFiles.map((file) => {
-                        const name = file.path.split('/').pop() ?? file.path;
-                        const isActive = file.path === activeFilePath;
-                        const isAttached = attachedPaths.includes(file.path);
-                        const isRenaming = renamingPath === file.path;
-                        return (
-                          <div
-                            key={file.path}
-                            className={`group relative flex items-center justify-between rounded-lg pr-1 transition-colors ${
-                              isActive
-                                ? 'bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]'
-                                : 'text-[#A9B2C4] hover:bg-white/[0.045] hover:text-white'
-                            }`}
-                          >
-                            {isActive && (
-                              <span className="pointer-events-none absolute top-1 bottom-1 left-0 w-[2px] rounded-full bg-[#38BDF8]" />
-                            )}
-                            {isRenaming ? (
-                              <form onSubmit={handleRenameSubmit} className="flex flex-1 items-center gap-1 px-1.5 py-0.5">
-                                <input
-                                  type="text"
-                                  value={renameDraft}
-                                  onChange={(e) => setRenameDraft(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === 'Escape') {
-                                      e.preventDefault();
-                                      setRenamingPath(null);
-                                    }
-                                  }}
-                                  onBlur={() => setRenamingPath(null)}
-                                  autoFocus
-                                  aria-label={`Rename ${file.path}`}
-                                  className="min-w-0 flex-1 rounded border border-[#38BDF8]/50 bg-[#090B0F] px-1.5 py-0.5 font-mono text-[11.5px] text-white focus:outline-none"
-                                />
-                              </form>
-                            ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  onClick={() => onSelectFile(file.path)}
-                                  className="flex min-w-0 flex-1 items-center gap-1.5 px-2 py-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-[#38BDF8]"
-                                >
-                                  {file.language === 'markdown' ? (
-                                    <FileText className="h-3.5 w-3.5 shrink-0 text-[#94A3B8]" />
-                                  ) : (
-                                    <FileCode2
-                                      className={`h-3.5 w-3.5 shrink-0 ${fileIconColor(file.path, file.language)}`}
-                                    />
-                                  )}
-                                  <span className="truncate font-mono text-[12px]">{name}</span>
-                                  {file.modified && (
-                                    <span
-                                      title="Modified"
-                                      className="ml-auto shrink-0 font-mono text-[10px] text-[#FBBF24]"
-                                    >
-                                      M
-                                    </span>
-                                  )}
-                                </button>
-                                <div className="flex shrink-0 items-center gap-0.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => onToggleAttachFile(file.path)}
-                                    title={
-                                      isAttached
-                                        ? `Remove @${name} from chat context`
-                                        : `Add @${name} to chat context`
-                                    }
-                                    aria-label={isAttached ? `Detach ${name} from chat` : `Attach ${name} to chat`}
-                                    className={`flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors ${
-                                      isAttached
-                                        ? 'bg-[#38BDF8]/20 text-[#7DD3FC]'
-                                        : 'text-[#6D7483] opacity-0 group-hover:opacity-100 hover:bg-white/[0.08] hover:text-white'
-                                    }`}
-                                  >
-                                    <AtSign className="h-3 w-3" />
-                                  </button>
-                                  {onRenameFile && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setRenamingPath(file.path);
-                                        setRenameDraft(file.path);
-                                      }}
-                                      title={`Rename ${name}`}
-                                      aria-label={`Rename ${name}`}
-                                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#6D7483] opacity-0 transition-colors group-hover:opacity-100 hover:bg-white/[0.08] hover:text-white"
-                                    >
-                                      <Pencil className="h-2.5 w-2.5" />
-                                    </button>
-                                  )}
-                                  {onDeleteFile && files.length > 1 && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onDeleteFile(file.path)}
-                                      title={`Delete ${name}`}
-                                      aria-label={`Delete ${name}`}
-                                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-[#6D7483] opacity-0 transition-colors group-hover:opacity-100 hover:bg-rose-500/15 hover:text-rose-300"
-                                    >
-                                      <Trash2 className="h-2.5 w-2.5" />
-                                    </button>
-                                  )}
-                                </div>
-                              </>
-                            )}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+          <div data-testid="explorer-file-tree" className="flex-1 overflow-y-auto px-1.5 py-2">
+            {renderTreeNodes(fileTree)}
           </div>
         </>
       )}
 
-      {/* TAB 2: WORKSPACE-WIDE CONTENT SEARCH (⌘⇧F) */}
+      {/* TAB 2: WORKSPACE-WIDE CONTENT SEARCH & REPLACE (⌘⇧F) */}
       {activeTab === 'search' && (
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="space-y-1.5 border-b border-white/[0.06] px-2.5 py-2">
             <div className="relative flex items-center gap-1">
-              <Search className="pointer-events-none absolute left-2.5 h-3.5 w-3.5 text-[#6D7483]" />
-              <input
-                type="text"
-                value={contentQuery}
-                onChange={(e) => setContentQuery(e.target.value)}
-                autoFocus
-                data-testid="workspace-search-input"
-                placeholder="Search across all files (⌘⇧F)…"
-                aria-label="Search workspace code contents"
-                className="min-w-0 flex-1 rounded-lg border border-white/[0.06] bg-white/[0.03] py-1 pr-2 pl-7 text-xs text-[#E6E8EC] placeholder-[#6D7483] focus:border-[#38BDF8]/50 focus:outline-none"
-              />
+              {onReplaceAcrossFiles && (
+                <button
+                  type="button"
+                  data-testid="workspace-replace-toggle"
+                  onClick={() => setWorkspaceReplaceOpen((v) => !v)}
+                  title="Toggle Replace Across Files"
+                  aria-label="Toggle workspace replace"
+                  className={`rounded-md p-1 transition-colors cursor-pointer ${
+                    workspaceReplaceOpen
+                      ? 'bg-[#38BDF8]/18 text-[#7DD3FC]'
+                      : 'text-[#6D7483] hover:bg-white/[0.06] hover:text-white'
+                  }`}
+                >
+                  <Replace className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <div className="relative flex min-w-0 flex-1 items-center">
+                <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[#6D7483]" />
+                <input
+                  type="text"
+                  value={contentQuery}
+                  onChange={(e) => setContentQuery(e.target.value)}
+                  autoFocus
+                  data-testid="workspace-search-input"
+                  placeholder="Search across all files (⌘⇧F)…"
+                  aria-label="Search workspace code contents"
+                  className="min-w-0 flex-1 rounded-lg border border-white/[0.06] bg-white/[0.03] py-1 pr-2 pl-7 text-xs text-[#E6E8EC] placeholder-[#6D7483] focus:border-[#38BDF8]/50 focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setSearchMatchCase((v) => !v)}
+                aria-pressed={searchMatchCase}
+                title="Match Case"
+                className={`rounded-lg border px-1.5 py-1 transition-colors cursor-pointer ${
+                  searchMatchCase
+                    ? 'border-[#38BDF8]/50 bg-[#38BDF8]/15 text-[#7DD3FC]'
+                    : 'border-white/[0.06] bg-white/[0.03] text-[#7D8596] hover:text-white'
+                }`}
+              >
+                <CaseSensitive className="h-3.5 w-3.5" />
+              </button>
               <button
                 type="button"
                 onClick={() => setSearchRegex((v) => !v)}
@@ -620,10 +698,45 @@ export function CursorExplorer({
                 .*
               </button>
             </div>
+            {workspaceReplaceOpen && onReplaceAcrossFiles && (
+              <div className="flex items-center gap-1 pt-0.5">
+                <input
+                  type="text"
+                  data-testid="workspace-replace-input"
+                  value={workspaceReplaceQuery}
+                  onChange={(e) => setWorkspaceReplaceQuery(e.target.value)}
+                  placeholder="Replace across files…"
+                  aria-label="Replace across workspace files"
+                  className="min-w-0 flex-1 rounded-lg border border-white/[0.06] bg-white/[0.03] px-2 py-1 text-xs text-[#E6E8EC] placeholder-[#6D7483] focus:border-[#38BDF8]/50 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  data-testid="workspace-replace-all-btn"
+                  disabled={replacePreview.affectedFiles.length === 0 || Boolean(replacePreview.error)}
+                  onClick={() => {
+                    if (replacePreview.affectedFiles.length === 0) return;
+                    const summary = `Replaced ${replacePreview.totalMatches} match${replacePreview.totalMatches === 1 ? '' : 'es'} across ${replacePreview.affectedFiles.length} file${replacePreview.affectedFiles.length === 1 ? '' : 's'}`;
+                    onReplaceAcrossFiles(
+                      replacePreview.affectedFiles.map((f) => ({ path: f.path, nextContent: f.nextContent })),
+                      summary
+                    );
+                  }}
+                  className="shrink-0 rounded-lg bg-[#38BDF8]/20 px-2 py-1 text-[10.5px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/30 hover:text-white disabled:opacity-35 cursor-pointer"
+                >
+                  Replace All
+                </button>
+              </div>
+            )}
             <div className="font-mono text-[10px] text-[#7A8499]">
-              {contentQuery.trim()
-                ? `${contentMatches.length} ${contentMatches.length === 1 ? 'match' : 'matches'} across ${files.length} files`
-                : 'Type any symbol, function, or text to jump directly to its line'}
+              {replacePreview.error ? (
+                <span className="text-[#FCA5A5]">Regex error: {replacePreview.error}</span>
+              ) : workspaceReplaceOpen && contentQuery.trim() ? (
+                `${replacePreview.totalMatches} replacement${replacePreview.totalMatches === 1 ? '' : 's'} in ${replacePreview.affectedFiles.length} file${replacePreview.affectedFiles.length === 1 ? '' : 's'}`
+              ) : contentQuery.trim() ? (
+                `${contentMatches.length} ${contentMatches.length === 1 ? 'match' : 'matches'} across ${files.length} files`
+              ) : (
+                'Type any symbol, function, or text to jump directly to its line'
+              )}
             </div>
           </div>
 
