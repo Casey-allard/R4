@@ -633,9 +633,9 @@ export function CursorEditor({
   return (
     <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
       {/* Multi-File Open Tab Strip + Review Controls */}
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 backdrop-blur-xl">
+      <div className="@container flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] bg-[#0B0E15]/85 backdrop-blur-xl">
         <div
-          className="flex h-full min-w-0 items-center overflow-x-auto"
+          className="flex h-full min-w-0 flex-1 items-center overflow-x-auto studio-scrollbar-none"
           role="tablist"
           aria-label="Open files"
         >
@@ -666,7 +666,7 @@ export function CursorEditor({
                       file.language === 'rust' ? 'text-[#F59E0B]' : 'text-[#38BDF8]'
                     }`}
                   />
-                  <span>{name}</span>
+                  <span className="max-w-[140px] truncate @[680px]:max-w-none">{name}</span>
                   {file.modified && (
                     <span className="font-mono text-[10px] text-[#FBBF24]" title="Modified">
                       M
@@ -686,17 +686,17 @@ export function CursorEditor({
           })}
         </div>
 
-        <div className="flex min-w-0 items-center gap-1.5 overflow-x-auto px-3 studio-scrollbar-none">
+        <div className="flex shrink-0 items-center gap-1 pr-2">
           {isRunnableFile && activeFile && (
             <button
               type="button"
               data-testid="editor-run-file-btn"
               onClick={() => onRunActiveFile?.(activeFile.path)}
               title={`Run ${activeFile.path.split('/').pop()} in Linux Terminal`}
-              className="flex items-center gap-1 rounded-lg border border-[#34D399]/30 bg-[#34D399]/12 px-2 py-1 text-[11px] font-medium text-[#6EE7B7] whitespace-nowrap transition-colors hover:bg-[#34D399]/22 hover:text-white cursor-pointer"
+              className="flex items-center gap-1 rounded-lg border border-[#34D399]/30 bg-[#34D399]/12 px-1.5 py-1 text-[11px] font-medium text-[#6EE7B7] whitespace-nowrap transition-colors hover:bg-[#34D399]/22 hover:text-white cursor-pointer"
             >
               <Play className="h-3 w-3" />
-              <span>Run</span>
+              <span className={hasDiff ? 'hidden @[680px]:inline' : ''}>Run</span>
             </button>
           )}
           {activeFile && onAskAboutSelection && (
@@ -734,12 +734,12 @@ export function CursorEditor({
               {viewMode === 'preview' ? (
                 <>
                   <Code2 className="h-3 w-3" />
-                  <span className={hasDiff ? 'hidden 2xl:inline' : ''}>Code</span>
+                  <span className="hidden @[680px]:inline">Code</span>
                 </>
               ) : (
                 <>
                   <Eye className="h-3 w-3" />
-                  <span className={hasDiff ? 'hidden 2xl:inline' : ''}>Preview</span>
+                  <span className="hidden @[680px]:inline">Preview</span>
                 </>
               )}
             </button>
@@ -758,7 +758,7 @@ export function CursorEditor({
               }`}
             >
               <Search className="h-3 w-3" />
-              <span className="hidden 2xl:inline">Find</span>
+              <span className="hidden @[680px]:inline">Find</span>
             </button>
           )}
           {onOpenQuickFile && (
@@ -767,9 +767,7 @@ export function CursorEditor({
               onClick={onOpenQuickFile}
               title="Quick Open File (⌘P)"
               aria-label="Quick open file"
-              className={`hidden items-center gap-1 rounded-lg px-1.5 py-1 font-mono text-[11px] text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white ${
-                hasDiff ? '2xl:flex' : 'md:flex'
-              }`}
+              className="hidden @[680px]:flex items-center gap-1 rounded-lg px-1.5 py-1 font-mono text-[11px] text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white"
             >
               <span>⌘P</span>
             </button>
@@ -813,6 +811,7 @@ export function CursorEditor({
                 <button
                   type="button"
                   data-testid="accept-all-diff-btn"
+                  aria-label="Accept all changes"
                   onClick={() => {
                     onAcceptAllDiff(activeFile.path);
                     setViewMode('code');
@@ -821,7 +820,7 @@ export function CursorEditor({
                   className="flex items-center gap-1 rounded-lg px-1.5 py-1 text-[11px] text-[#34D399] whitespace-nowrap transition-colors hover:bg-[#34D399]/15 hover:text-[#A7F3D0] cursor-pointer"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
-                  <span className="hidden 2xl:inline">Accept All</span>
+                  <span className="hidden @[720px]:inline">Accept All</span>
                 </button>
               )}
 
@@ -855,7 +854,7 @@ export function CursorEditor({
               ) : (
                 <Copy className="h-3.5 w-3.5" />
               )}
-              <span className={hasDiff ? 'hidden xl:inline' : ''}>{copied ? 'Copied' : 'Copy'}</span>
+              <span className="hidden @[680px]:inline">{copied ? 'Copied' : 'Copy'}</span>
             </button>
           )}
         </div>
