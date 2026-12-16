@@ -1,0 +1,8 @@
+=== 2026-12-16T01:23:31Z V11-E 10k test, head 4947b06 trainer 2cd899552cae8b90
+=== recall10k (v11e, Q10 2048, stop 10000, eval 500, --batch 6 --seq-len 2048, recall-interleaved-16-512) start 01:23:31
+=== recall10k exit=1 end 01:32:01 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4484 (Uniform=8.318) | BPT=12.189 | est_BPB=5.919 | Serve_Top1=0.04%
+[VAL   step= 500/20000] NLL=6.7682 | BPT=9.764 | est_BPB=4.742 (vs Uni=-0.085, Bi=-0.693) | Serve_Top1=2.47% (n=2471)
+Error: "EARLY-STOP HEALTH GATE: at step 500 full-model val NLL 6.768 failed to beat Unigram-1.0 (5.889)! Stopping early to save GPU time."
+STOPPED: recall10k trainer exit 1
+E10K_STOPPED
