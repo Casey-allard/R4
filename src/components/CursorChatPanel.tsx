@@ -79,12 +79,12 @@ import {
 import { cleanReasoningPreviewLine, parseMarkdownBlocks } from '../engine/markdownBlocks';
 import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
 import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
-import { HtmlSandboxPreviewCard } from './ArtifactVisualRenderer';
+import { HtmlSandboxPreviewCard, MermaidDiagramCard } from './ArtifactVisualRenderer';
 
 export interface ChatInlineVisual {
   readonly name: string;
   readonly title: string;
-  readonly kind: 'svg' | 'html';
+  readonly kind: 'svg' | 'html' | 'mermaid';
   readonly content: string;
 }
 
@@ -376,6 +376,13 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
           const codeLines = code.split('\n');
           const displayLang = CODE_LANG_LABELS[rawLang] ?? (rawLang || 'Code');
           const lowerLang = rawLang.toLowerCase();
+          if (lowerLang === 'mermaid' && !compact && code.trim().length > 0) {
+            return (
+              <div key={idx} data-testid="inline-mermaid-block">
+                <MermaidDiagramCard code={code} />
+              </div>
+            );
+          }
           const isShell = SHELL_CODE_LANGS.has(lowerLang);
           const isPythonBlock = PYTHON_CODE_LANGS.has(lowerLang);
           const canRunInTerminal = Boolean(
@@ -1872,6 +1879,10 @@ export function CursorChatPanel({
                             !isSvgArt &&
                             (matchedArt.name.toLowerCase().endsWith('.html') ||
                               /^<!doctype\s+html\b|^<html\b/i.test(trimmed));
+                          const mermaidMatch =
+                            !isSvgArt && !isHtmlArt
+                              ? /```mermaid\s*\n([\s\S]*?)```/i.exec(matchedArt.content)
+                              : null;
                           if (isSvgArt || isHtmlArt) {
                             seenVisualNames.add(matchedArt.name);
                             rehydrated.push({
@@ -1879,6 +1890,14 @@ export function CursorChatPanel({
                               title: matchedArt.title,
                               kind: isHtmlArt ? 'html' : 'svg',
                               content: matchedArt.content,
+                            });
+                          } else if (mermaidMatch && mermaidMatch[1].trim().length >= 10) {
+                            seenVisualNames.add(matchedArt.name);
+                            rehydrated.push({
+                              name: matchedArt.name,
+                              title: matchedArt.title,
+                              kind: 'mermaid',
+                              content: mermaidMatch[1].trim(),
                             });
                           }
                         }
@@ -1903,12 +1922,20 @@ export function CursorChatPanel({
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      const mime = vis.kind === 'svg' ? 'image/svg+xml' : 'text/html';
+                                      const mime =
+                                        vis.kind === 'svg'
+                                          ? 'image/svg+xml'
+                                          : vis.kind === 'mermaid'
+                                            ? 'text/plain'
+                                            : 'text/html';
                                       const blob = new Blob([vis.content], { type: mime });
                                       const url = URL.createObjectURL(blob);
                                       const a = document.createElement('a');
                                       a.href = url;
-                                      a.download = vis.name;
+                                      a.download =
+                                        vis.kind === 'mermaid' && !vis.name.endsWith('.mmd')
+                                          ? `${vis.name.replace(/\.[^.]+$/, '')}.mmd`
+                                          : vis.name;
                                       a.click();
                                       URL.revokeObjectURL(url);
                                     }}
@@ -1933,11 +1960,15 @@ export function CursorChatPanel({
                                 </div>
                               </div>
                               <div className="p-2.5">
-                                <HtmlSandboxPreviewCard
-                                  code={vis.content}
-                                  title={vis.name}
-                                  heightClass="h-80"
-                                />
+                                {vis.kind === 'mermaid' ? (
+                                  <MermaidDiagramCard code={vis.content} />
+                                ) : (
+                                  <HtmlSandboxPreviewCard
+                                    code={vis.content}
+                                    title={vis.name}
+                                    heightClass="h-80"
+                                  />
+                                )}
                               </div>
                             </div>
                           ))}

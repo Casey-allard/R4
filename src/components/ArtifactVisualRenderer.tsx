@@ -115,27 +115,45 @@ function parseMermaid(rawCode: string): MermaidDiagramParsed | null {
     ) {
       continue;
     }
-    // Edge formats: A -->|label| B   OR   A -- label --> B   OR   A --> B : label
-    const edgeRe =
-      /^(.+?)\s+(--?>|-.->|==>|--\s+[^-]+\s+-->)(?:\|([^|]+)\|)?\s+(.+?)(?:\s*:\s*(.+))?$/;
-    const m = line.match(edgeRe);
-    if (m) {
-      const left = parseNodeToken(m[1]);
-      const right = parseNodeToken(m[4]);
-      upsertNode(left);
-      upsertNode(right);
-      let label = (m[3] || m[5] || '').trim();
-      if (!label && m[2].startsWith('-- ') && m[2].endsWith(' -->')) {
-        label = m[2].slice(3, -4).trim();
+    const cleanLine = line.replace(/;\s*$/, '').trim();
+    if (!cleanLine) continue;
+    // Edge formats (including chained edges): A -->|label| B --> C  OR  A-- label -->B  OR  A-->B : label
+    const arrowTokenRe = /\s*(-->|-.->|==>|--\s+[^-]+\s+-->)(?:\s*\|([^|]+)\|)?\s*/g;
+    const arrowMatches = Array.from(cleanLine.matchAll(arrowTokenRe));
+    if (arrowMatches.length > 0) {
+      for (let k = 0; k < arrowMatches.length; k++) {
+        const am = arrowMatches[k];
+        const leftStart = k === 0 ? 0 : (arrowMatches[k - 1].index ?? 0) + arrowMatches[k - 1][0].length;
+        const leftRaw = cleanLine.slice(leftStart, am.index).trim();
+        const rightStart = (am.index ?? 0) + am[0].length;
+        const rightEnd = k + 1 < arrowMatches.length ? (arrowMatches[k + 1].index ?? cleanLine.length) : cleanLine.length;
+        let rightRaw = cleanLine.slice(rightStart, rightEnd).trim();
+        let colonLabel = '';
+        if (k === arrowMatches.length - 1) {
+          const colonMatch = /^(.+?)\s*:\s*([^\]\)}]+)$/.exec(rightRaw);
+          if (colonMatch) {
+            rightRaw = colonMatch[1].trim();
+            colonLabel = colonMatch[2].trim();
+          }
+        }
+        if (!leftRaw || !rightRaw) continue;
+        const left = parseNodeToken(leftRaw);
+        const right = parseNodeToken(rightRaw);
+        upsertNode(left);
+        upsertNode(right);
+        let label = (am[2] || colonLabel || '').trim();
+        if (!label && am[1].startsWith('-- ') && am[1].endsWith(' -->')) {
+          label = am[1].slice(3, -4).trim();
+        }
+        edges.push({
+          from: left.id,
+          to: right.id,
+          label,
+          dashed: am[1].includes('.'),
+        });
       }
-      edges.push({
-        from: left.id,
-        to: right.id,
-        label,
-        dashed: m[2].includes('.'),
-      });
     } else {
-      const solo = parseNodeToken(line.replace(/;$/, ''));
+      const solo = parseNodeToken(cleanLine);
       if (solo.id && solo.label !== solo.id) {
         upsertNode(solo);
       }

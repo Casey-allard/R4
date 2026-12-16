@@ -487,9 +487,23 @@ export function isPrematureAckOnly(
 
 const ARTIFACT_REQUEST_RE = /\b(walkthrough|artifact)\b/i;
 const CREATE_VERB_RE = /\b(write|create|generate|make|draft|publish|save|produce|build)\b/i;
+const MERMAID_ARTIFACT_REQUEST_RE =
+  /\bmermaid\b[\s\S]{0,60}\b(?:diagram|artifact|chart|graph)\b|\b(?:live\s+)?(?:mermaid|architecture)\s+diagram\s+artifact\b/i;
+
+function isArtifactCreationRequest(userPrompt: string): boolean {
+  return (
+    (ARTIFACT_REQUEST_RE.test(userPrompt) &&
+      (CREATE_VERB_RE.test(userPrompt) ||
+        /\bwith\s+(?:a|an)\s+(?:live\s+)?(?:mermaid|architecture|walkthrough|diagram|visual)\b/i.test(
+          userPrompt
+        ))) ||
+    MERMAID_ARTIFACT_REQUEST_RE.test(userPrompt)
+  );
+}
+
 const CHECKLIST_REQUEST_RE = /\b(checklist|task\s*plan)\b/i;
 const WORKSPACE_LIST_REQUEST_RE =
-  /\b(list|show|enumerate|display)\s+(?:all\s+|the\s+)?(?:workspace\s+|linux\s+workspace\s+|project\s+)?files?\b|\blist\s+(?:the\s+)?(?:linux\s+)?workspace\b/i;
+  /\b(list|show|enumerate|display|inspect)\s+(?:all\s+|the\s+)?(?:workspace\s+|linux\s+workspace\s+|project\s+)?files?\b|\blist\s+(?:the\s+)?(?:linux\s+)?workspace\b/i;
 const SHELL_COMMAND_REQUEST_RE =
   /\b(?:run|execute)\s+`?(?:uname|ls|pwd|whoami|node|npm|npx|python3?\s+(?:-[Vc]|--version|\S+\.py\b)|git|curl|wget|cat|wc|df|du|env|ps|echo|date|id|head|tail|find|grep|rg)\b|\buname\s+-[a-z]+\b/i;
 const PYTHON_EXEC_REQUEST_RE =
@@ -533,7 +547,7 @@ function areAllRequestedMultiStepsComplete(params: {
   const { userPrompt, executedLogs, publishedArtifactCount, taskStepCount } = params;
   if (executedLogs.length === 0 || !executedLogs.some((l) => l.ok)) return false;
 
-  const wantsArtifact = ARTIFACT_REQUEST_RE.test(userPrompt) && CREATE_VERB_RE.test(userPrompt);
+  const wantsArtifact = isArtifactCreationRequest(userPrompt);
   const wantsChecklist =
     CHECKLIST_REQUEST_RE.test(userPrompt) && /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt);
   const wantsList = WORKSPACE_LIST_REQUEST_RE.test(userPrompt);
@@ -584,8 +598,8 @@ export function buildPostToolFollowupPrompt(params: {
     !/\b(?:no matches for|file not found|duplicate call skipped)\b/i.test(toolResponsesText) &&
     !/ok="false"/.test(toolResponsesText);
 
-  if (publishedArtifactCount > 0 && ARTIFACT_REQUEST_RE.test(userPrompt)) {
-    return `${toolResponsesText}\nThe artifact is now published. Give a concise 2-3 sentence final summary of what you found and wrote, without calling any more tools.`;
+  if (publishedArtifactCount > 0 && isArtifactCreationRequest(userPrompt)) {
+    return `${toolResponsesText}\nThe artifact (and any live Mermaid diagram inside it) is now published and displayed inline. Give a concise 2-3 sentence final summary of what you explained and published, without calling any more tools.`;
   }
 
   if (taskStepCount > 0 && CHECKLIST_REQUEST_RE.test(userPrompt)) {
@@ -614,8 +628,7 @@ export function buildPostToolFollowupPrompt(params: {
     hasUsableToolResult &&
     enabledArtifactWrite &&
     publishedArtifactCount === 0 &&
-    ARTIFACT_REQUEST_RE.test(userPrompt) &&
-    CREATE_VERB_RE.test(userPrompt)
+    isArtifactCreationRequest(userPrompt)
   ) {
     return `${toolResponsesText}\nDo not repeat the search lines. Start immediately with <tool_call> for artifact_write (fields: name, title, content) summarizing the real files, functions, and findings above in Markdown.`;
   }
@@ -1031,6 +1044,16 @@ export function resolveMandatoryToolPrefix(params: {
       ) {
         return `<tool_call>\n{"name": "workspace_list", "arguments": {`;
       }
+      if (
+        roundAllowedTools.includes('artifact_write') &&
+        publishedArtifactCount === 0 &&
+        MERMAID_ARTIFACT_REQUEST_RE.test(userPrompt)
+      ) {
+        const isE8 = /\bE8\b/i.test(userPrompt) && /\bH4\b/i.test(userPrompt);
+        const fileName = isE8 ? 'e8-architecture.md' : 'architecture-diagram.md';
+        const title = isE8 ? 'E8 = H4 + phi*H4 Architecture' : 'Architecture Diagram';
+        return `<tool_call>\n{"name": "artifact_write", "arguments": {"name": "${fileName}", "title": "${title}", "content": "# ${title}\\n\\n\`\`\`mermaid\\ngraph TD\\n`;
+      }
     }
     return undefined;
   }
@@ -1178,8 +1201,7 @@ export function resolveRoundAllowedToolNames(params: {
   } = params;
   if (allAllowedToolNames.length === 0) return [];
 
-  const wantsArtifact =
-    ARTIFACT_REQUEST_RE.test(userPrompt) && CREATE_VERB_RE.test(userPrompt);
+  const wantsArtifact = isArtifactCreationRequest(userPrompt);
   const wantsChecklist =
     CHECKLIST_REQUEST_RE.test(userPrompt) && /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt);
   const wantsList = WORKSPACE_LIST_REQUEST_RE.test(userPrompt);
@@ -1331,8 +1353,7 @@ export function detectUnfinishedMultiStepReply(params: {
   if (
     enabledArtifactWrite &&
     publishedArtifactCount === 0 &&
-    ARTIFACT_REQUEST_RE.test(userPrompt) &&
-    CREATE_VERB_RE.test(userPrompt)
+    isArtifactCreationRequest(userPrompt)
   ) {
     return 'Now publish the requested walkthrough artifact using <tool_call> with artifact_write (name, title, content) based on the actual workspace findings above.';
   }

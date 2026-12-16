@@ -3581,6 +3581,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               ''
           ).trim();
           const artifact = upsertArtifact(name, title, content || `# ${title}\n`);
+          const mermaidMatch = /```mermaid\s*\n([\s\S]*?)```/i.exec(artifact.content);
           return {
             log: {
               name: call.name,
@@ -3590,6 +3591,17 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
             artifact,
+            visuals:
+              mermaidMatch && mermaidMatch[1].trim().length >= 10
+                ? [
+                    {
+                      name: artifact.name,
+                      title: artifact.title,
+                      kind: 'mermaid' as const,
+                      content: mermaidMatch[1].trim(),
+                    },
+                  ]
+                : undefined,
           };
         }
 
@@ -4958,7 +4970,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             const roundMaxTokens = mandatoryToolPrefix
               ? Math.min(
                   resolvedLocalMaxTokens,
-                  mandatoryToolPrefix.includes('"python_exec"') ? 640 : 420
+                  mandatoryToolPrefix.includes('"python_exec"') ||
+                    mandatoryToolPrefix.includes('"artifact_write"')
+                    ? 640
+                    : 420
                 )
               : resolvedLocalMaxTokens;
             const genResult = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(chatHistory, {

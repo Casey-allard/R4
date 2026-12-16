@@ -994,5 +994,51 @@ test('extractLastAssistantPythonCode, isFollowupRunPriorCodeRequest, python_exec
   assert.equal(cleaned, 'Here is the plot:\n\nFiber twist links by +1.');
 });
 
+test('Starter Prompts 2 and 3 ground workspace_list + artifact_write with Mermaid diagram', () => {
+  const mermaidPrompt = 'Explain E8 = H4 + phi*H4 with a live Mermaid architecture diagram artifact.';
+  const mermaidPrefix = resolveMandatoryToolPrefix({
+    roundAllowedTools: ['workspace_list', 'artifact_write', 'linux_exec'],
+    userPrompt: mermaidPrompt,
+    executedLogs: [],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.equal(
+    mermaidPrefix,
+    '<tool_call>\n{"name": "artifact_write", "arguments": {"name": "e8-architecture.md", "title": "E8 = H4 + phi*H4 Architecture", "content": "# E8 = H4 + phi*H4 Architecture\\n\\n```mermaid\\ngraph TD\\n'
+  );
+
+  const afterMermaidPublished = resolveRoundAllowedToolNames({
+    allAllowedToolNames: ['workspace_list', 'artifact_write', 'linux_exec'],
+    userPrompt: mermaidPrompt,
+    executedLogs: [{ name: 'artifact_write', ok: true, output: 'Published artifact e8-architecture.md' }],
+    publishedArtifactCount: 1,
+    taskStepCount: 0,
+  });
+  assert.deepEqual(afterMermaidPublished, []);
+
+  const vmPrompt = 'Boot Alpine Linux VM, run uname -a, and inspect the workspace files.';
+  const afterUname = resolveRoundAllowedToolNames({
+    allAllowedToolNames: ['linux_exec', 'workspace_list', 'workspace_read'],
+    userPrompt: vmPrompt,
+    executedLogs: [{ name: 'linux_exec', ok: true, args: { command: 'uname -a' }, output: 'Linux 6.18.7' }],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.deepEqual(afterUname, ['workspace_list']);
+
+  const afterVmList = resolveRoundAllowedToolNames({
+    allAllowedToolNames: ['linux_exec', 'workspace_list', 'workspace_read'],
+    userPrompt: vmPrompt,
+    executedLogs: [
+      { name: 'linux_exec', ok: true, args: { command: 'uname -a' }, output: 'Linux 6.18.7' },
+      { name: 'workspace_list', ok: true, output: 'README.md\nsrc/engine/hopf_s3_q30.ts' },
+    ],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.deepEqual(afterVmList, []);
+});
+
 
 
