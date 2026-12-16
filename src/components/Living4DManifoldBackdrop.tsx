@@ -73,7 +73,7 @@ export function Living4DManifoldBackdrop({
     stateRef.current.embedded = embedded;
     stateRef.current.paused = paused;
     stateRef.current.pulseEnergy = isStreaming ? 1.0 : heroStage || embedded ? 0.82 : 0.6;
-    if (!paused) {
+    if (!paused && (typeof document === 'undefined' || !document.hidden)) {
       renderFnRef.current?.();
     }
   }, [

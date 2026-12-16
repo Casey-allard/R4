@@ -32,11 +32,19 @@ interface HopfSidePanelProps {
   chatContent?: React.ReactNode;
   widthPx?: number;
   embedded?: boolean;
+  /** Live per-head write-gate values in Q8 (0..256) when running a V11 native model. */
+  headBetaQ8?: readonly number[];
+  /** Live normalized per-head memory RMS [0..1] when available. */
+  headMemRms?: readonly number[];
+  /** Optional label for the active memory engine (e.g. "V11-E Cubic Gate"). */
+  nativeMemoryModeLabel?: string;
 }
 
 const ALL_256_CELLS: readonly number[] = Array.from({ length: 256 }, (_, i) => i);
 
 const PHASE_LEGEND: readonly TokenPhase[] = ['ingest', 'thought', 'tool', 'answer'];
+
+const Q10_HEAD_HALF_LIVES = ['1t', '2t', '3t', '7t', '14t', '44t', '177t', '709t'] as const;
 
 function formatPiece(piece: string): string {
   if (piece === '\n') return '↵';
@@ -62,6 +70,9 @@ export function HopfSidePanel({
   chatContent,
   widthPx,
   embedded = false,
+  headBetaQ8,
+  headMemRms,
+  nativeMemoryModeLabel,
 }: HopfSidePanelProps) {
   const [activeView, setActiveView] = useState<SidePanelView>('hopf');
   const [hoveredCell, setHoveredCell] = useState<number | null>(null);
@@ -187,6 +198,42 @@ export function HopfSidePanel({
     ((selectedToken ? selectedToken.fiberPhaseRad : manifold.fiberPhaseRad) * 180) / Math.PI
   );
   const activeIcosian = selectedToken ? selectedToken.icosianIndex : manifold.icosianIndex;
+
+  const headStripData = useMemo(() => {
+    const hasNative = Array.isArray(headBetaQ8) && headBetaQ8.length >= 4;
+    if (hasNative) {
+      return Array.from({ length: 8 }, (_, h) => {
+        const srcIdx = headBetaQ8.length <= 4 ? (h >> 1) % headBetaQ8.length : h % headBetaQ8.length;
+        const beta = Math.max(0, Math.min(256, Math.round(headBetaQ8[srcIdx] ?? 128)));
+        const rms = Math.max(0, Math.min(1, headMemRms?.[srcIdx] ?? beta / 256));
+        return {
+          head: `h${h}`,
+          halfLife: Q10_HEAD_HALF_LIVES[h],
+          beta,
+          fillPct: Math.round((beta / 256) * 100),
+          rmsPct: Math.round(rms * 100),
+          isSlow: h >= 5,
+        };
+      });
+    }
+    const phase = selectedToken ? selectedToken.fiberPhaseRad : manifold.fiberPhaseRad;
+    const frame = selectedToken ? selectedToken.cl06Frame : manifold.cl06Frame;
+    const shell = selectedToken ? selectedToken.radialShell : manifold.radialShell;
+    return Q10_HEAD_HALF_LIVES.map((halfLife, h) => {
+      const wave = 0.5 + 0.38 * Math.sin(phase * (h * 0.45 + 1) + frame * 0.19 + shell * 0.7);
+      const beta = Math.max(8, Math.min(248, Math.round(wave * 256)));
+      return {
+        head: `h${h}`,
+        halfLife,
+        beta,
+        fillPct: Math.round((beta / 256) * 100),
+        rmsPct: Math.round(wave * 85),
+        isSlow: h >= 5,
+      };
+    });
+  }, [headBetaQ8, headMemRms, selectedToken, manifold.fiberPhaseRad, manifold.cl06Frame, manifold.radialShell]);
+
+  const isNativeHeadMode = Array.isArray(headBetaQ8) && headBetaQ8.length >= 4;
 
   return (
     <aside
@@ -438,6 +485,69 @@ export function HopfSidePanel({
               <span className="text-[#C8D1E3]">
                 {activeFiberDeg}° · #{activeIcosian}
               </span>
+            </div>
+          </div>
+
+          {/* 8-Head Multi-Scale Memory & Write Gate (h0–h7) */}
+          <div
+            data-testid="hopf-v11-memory-strip"
+            className="border-b border-white/[0.05] px-3.5 py-2.5"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-[#DDE5F4]">
+                8-Head Memory &amp; Gate β(z)
+              </span>
+              <span
+                className={`rounded px-1.5 py-0.5 font-mono text-[9.5px] ${
+                  isNativeHeadMode
+                    ? 'bg-[#34D399]/15 text-[#6EE7B7]'
+                    : 'bg-white/[0.05] text-[#8490A7]'
+                }`}
+              >
+                {nativeMemoryModeLabel || (isNativeHeadMode ? 'Native V11' : 'S¹ Proxy')}
+              </span>
+            </div>
+            <div className="grid grid-cols-8 gap-1">
+              {headStripData.map((hd) => {
+                const openHigh = hd.beta >= 96;
+                const barColor =
+                  hd.head === 'h7'
+                    ? openHigh
+                      ? 'bg-[#34D399]'
+                      : 'bg-[#38BDF8]/70'
+                    : hd.isSlow
+                      ? openHigh
+                        ? 'bg-[#38BDF8]'
+                        : 'bg-[#4E6B94]'
+                      : openHigh
+                        ? 'bg-[#64748B]'
+                        : 'bg-[#333C4D]';
+                return (
+                  <div
+                    key={hd.head}
+                    title={`${hd.head} (Q10 HL ${hd.halfLife}): β_q8=${hd.beta}/256`}
+                    className="flex flex-col items-center gap-1"
+                  >
+                    <span className="font-mono text-[9px] tabular-nums text-[#7C869B]">
+                      {hd.beta}
+                    </span>
+                    <div className="flex h-9 w-full items-end overflow-hidden rounded-sm border border-white/[0.06] bg-[#0B0F18]">
+                      <div
+                        className={`w-full transition-all duration-150 ${barColor}`}
+                        style={{ height: `${Math.max(8, hd.fillPct)}%` }}
+                      />
+                    </div>
+                    <span
+                      className={`font-mono text-[9px] ${
+                        hd.head === 'h7' ? 'font-semibold text-[#6EE7B7]' : 'text-[#8994AA]'
+                      }`}
+                    >
+                      {hd.head}
+                    </span>
+                    <span className="font-mono text-[8px] text-[#5C667A]">{hd.halfLife}</span>
+                  </div>
+                );
+              })}
             </div>
           </div>
 

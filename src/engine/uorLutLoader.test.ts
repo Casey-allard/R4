@@ -2,8 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   ASSOC_MODES_V6,
+  ASSOC_MODES_V11B,
   CONV_TAPS_V4,
   E8_CELLS,
+  HEAD_DECAY_Q10_V11D,
+  HMEM_Q18_MAX,
   SH_L4_COUNT,
   SH_MODES,
   SH_MODES_V4,
@@ -15,7 +18,12 @@ import {
   UORL_V6_VERSION,
   UORL_V7_VERSION,
   UORL_V8_VERSION,
+  UORL_V10_VERSION,
   UorlV2RuntimeState,
+  betaGateQ8L1,
+  betaGateQ8L3,
+  decayQ18,
+  decayQ18Q10,
   decodeIdsHfBpe,
   encodeTextGreedyHfBpe,
   forwardStepExactUorlV2,
@@ -23,8 +31,18 @@ import {
   parseHfTokenizerJson,
   parseUorlV2Header,
   parseUorlV2Model,
+  serializeUorlV10Model,
   verifyLoadedUorlV2Model,
 } from './uorLutLoader.ts';
+import {
+  type UorlV10ExpertSection,
+  type UorlV10Manifest,
+  assembleUorlV10Bytes,
+  computeV10ExpertPlaneOffsets,
+  formatCanonicalV10ManifestJson,
+  quantizeE8Group64V10,
+  sha256HexSyncV10,
+} from './uorlV10E8.ts';
 
 function buildMinimalSyntheticUorlBytes(
   version: number,
@@ -736,6 +754,170 @@ test('UORL v8 matches Rust parity seed, learned wAttnV + wGate routing, resLim=5
   const predB = forwardStepExactUorlV2(modelGate, stB, 12, false);
   assert.equal(predA, predB);
   assert.deepEqual(Array.from(stA.carrier), Array.from(stB.carrier));
+});
+
+test('V11 integer Q18 decay, Q10 510-step retention, L1/L3 rational write gates, and body-length dispatch match Rust', () => {
+  // 1. Decay symmetry & i64 non-overflow at +-HMEM_Q18_MAX
+  assert.equal(decayQ18(0n, 254n), 0n);
+  assert.equal(decayQ18Q10(0n, 1023n), 0n);
+  for (const x of [1n, 63n, 512n, 513n, 15_360n, HMEM_Q18_MAX]) {
+    assert.equal(decayQ18(-x, 254n), -decayQ18(x, 254n));
+    assert.equal(decayQ18Q10(-x, 1023n), -decayQ18Q10(x, 1023n));
+  }
+
+  // 2. 510-step synthetic retention at x0 = +-60*256 in h7 (1023/1024 -> 0.6076)
+  let xp = 60n * 256n;
+  let xn = -xp;
+  for (let s = 0; s < 510; s++) {
+    xp = decayQ18Q10(xp, HEAD_DECAY_Q10_V11D[7]);
+    xn = decayQ18Q10(xn, HEAD_DECAY_Q10_V11D[7]);
+    assert.equal(xn, -xp);
+  }
+  const ratio510 = Number(xp) / (60 * 256);
+  assert.ok(Math.abs(ratio510 - 0.6076) < 0.005, `Expected L=512 ratio ~0.6076, got ${ratio510}`);
+
+  // 3. L1 & L3 Charter-legal rational write gates
+  assert.equal(betaGateQ8L1(0), 128n);
+  assert.equal(betaGateQ8L3(0), 128n);
+  assert.equal(betaGateQ8L3(-118), 18n);
+  assert.equal(betaGateQ8L3(-171), 10n);
+  assert.equal(betaGateQ8L3(-278), 4n);
+  for (const z of [1, 17, 64, 118, 171, 278, 1024, 65_535, 2_147_483_647]) {
+    assert.equal(betaGateQ8L1(-z) + betaGateQ8L1(z), 256n);
+    assert.equal(betaGateQ8L3(-z) + betaGateQ8L3(z), 256n);
+  }
+
+  // 4. V10 + V11 body-length shape dispatch: shModes=16 with wAttnQ.rows=0 (V11-B) vs wAttnQ.rows=nh (V11-E)
+  const buildV11SyntheticBytes = (runName: string, wAttnQRows: number): Uint8Array => {
+    const dModel = 64;
+    const expertInter = 64;
+    const sharedInter = 64;
+    const numExperts = 4;
+    const topK = 2;
+    const numHeads = 4;
+    const vocabSize = 256;
+    const roDim = 64;
+    const shModes = ASSOC_MODES_V11B;
+    const qkRows = numHeads * shModes;
+    const wpr = 1;
+    const bpBytes = (rows: number) => rows * wpr * 16 + rows * 2;
+    const hdr = new Uint8Array(UORL_HEADER_BYTES_V2);
+    const hdv = new DataView(hdr.buffer);
+    hdr.set([0x55, 0x4f, 0x52, 0x4c], 0);
+    hdv.setUint32(4, UORL_V10_VERSION, true);
+    hdv.setUint32(8, 1, true);
+    hdv.setUint32(12, dModel, true);
+    hdv.setUint32(16, expertInter, true);
+    hdv.setUint32(20, numExperts, true);
+    hdv.setUint32(24, topK, true);
+    hdv.setUint32(28, numHeads, true);
+    hdv.setUint32(32, vocabSize, true);
+    hdv.setUint32(36, roDim, true);
+    hdv.setUint32(40, 100, true);
+    hdv.setUint32(44, 2800, true);
+    hdv.setUint32(56, sharedInter, true);
+    hdv.setUint32(60, shModes, true);
+
+    const bodyLen =
+      vocabSize * dModel * 2 +
+      (CONV_TAPS_V4 * dModel + 4 * dModel + numHeads * shModes * SH_L4_COUNT * 2 + dModel + numExperts) * 2 +
+      bpBytes(wAttnQRows) +
+      bpBytes(qkRows) +
+      bpBytes(dModel) +
+      bpBytes(numExperts) +
+      bpBytes(sharedInter) +
+      bpBytes(dModel) +
+      bpBytes(roDim) +
+      bpBytes(vocabSize) +
+      vocabSize * 2;
+    const body = new Uint8Array(bodyLen);
+    const bdv = new DataView(body.buffer);
+    for (let i = 0; i < vocabSize * dModel; i++) {
+      bdv.setInt16(i * 2, ((i * 13) % 241) - 120, true);
+    }
+    const expertsCount = numExperts * 2;
+    const groupsPerMatrix = (expertInter * dModel) / 64;
+    const totalGroups = expertsCount * groupsPerMatrix;
+    const planeI = new Uint8Array(totalGroups * 16);
+    const planeQ = new Uint8Array(totalGroups * 4);
+    const planeG = new Uint16Array(totalGroups);
+    const zeroEnc = quantizeE8Group64V10(new Float32Array(64), 0);
+    for (let g = 0; g < totalGroups; g++) {
+      for (let k = 0; k < 8; k++) {
+        planeI[g * 16 + k] = zeroEnc.idx1[k];
+        planeI[g * 16 + 8 + k] = zeroEnc.idx2[k];
+      }
+      for (let p = 0; p < 4; p++) {
+        planeQ[g * 4 + p] = (zeroEnc.q1[2 * p] & 0x0f) | ((zeroEnc.q1[2 * p + 1] & 0x0f) << 4);
+      }
+      planeG[g] = zeroEnc.G;
+    }
+    const planeOffsets = computeV10ExpertPlaneOffsets(0, totalGroups);
+    const experts: UorlV10ExpertSection = {
+      numBlocks: 1,
+      numExperts,
+      dModel,
+      expertInter,
+      groupsPerMatrix,
+      totalGroups,
+      planeI,
+      planeQ,
+      planeG,
+      padItoQ: planeOffsets.padItoQ,
+      padQtoG: planeOffsets.padQtoG,
+      expertBytes: planeOffsets.expertBytes,
+    };
+    const manifest: UorlV10Manifest = {
+      format: 'uorl',
+      version: 10,
+      trained: false,
+      steps: 100,
+      val_nll: 2.8,
+      val_bpb: 2.8,
+      weight_code: 'e8-2level-sharehalf-g64',
+      expert_bpw: 2.75,
+      other_tensors: 'uorl-v8-hopf-lut',
+      trainer: 'uor-r4-studio-test',
+      trainer_commit: '0000000',
+      run: runName,
+      data: 'synthetic',
+      tokenizer_sha256: sha256HexSyncV10(new Uint8Array(0)),
+      created_utc: '2026-12-15T00:00:00Z',
+    };
+    return assembleUorlV10Bytes({
+      headerV8Bytes: hdr,
+      extFlags: 0,
+      valNllX10000: 28000,
+      manifestJson: formatCanonicalV10ManifestJson(manifest),
+      tokenizerJson: null,
+      bodyBytes: body,
+      experts,
+    });
+  };
+
+  const bBytes = buildV11SyntheticBytes('v11b-smoke', 0);
+  const bModel = parseUorlV2Model(bBytes);
+  assert.equal(bModel.memMode, 6);
+  assert.equal(bModel.blocks[0].wAttnQ.rows, 0);
+  assert.deepEqual(serializeUorlV10Model(bModel), bBytes);
+
+  const eBytes = buildV11SyntheticBytes('v11e-smoke', 4);
+  const eModel = parseUorlV2Model(eBytes);
+  assert.equal(eModel.memMode, 9);
+  assert.equal(eModel.blocks[0].wAttnQ.rows, 4);
+  assert.deepEqual(serializeUorlV10Model(eModel), eBytes);
+
+  // Zeroed wAttnQ in V11-E (mode 9) MUST equal V11-D (mode 8) bit-for-bit!
+  const dModelFromSameBytes = parseUorlV2Model(eBytes, { memMode: 8 });
+  const stE = new UorlV2RuntimeState(eModel.header);
+  const stD = new UorlV2RuntimeState(dModelFromSameBytes.header);
+  for (let t = 0; t < 16; t++) {
+    const pE = forwardStepExactUorlV2(eModel, stE, (t * 7 + 3) % 256, (t & 1) === 1);
+    const pD = forwardStepExactUorlV2(dModelFromSameBytes, stD, (t * 7 + 3) % 256, (t & 1) === 1);
+    assert.equal(pE, pD);
+    assert.deepEqual(Array.from(stE.carrier), Array.from(stD.carrier));
+    assert.deepEqual(Array.from(stE.lastHeadBetaQ8), Array.from(stD.lastHeadBetaQ8));
+  }
 });
 
 

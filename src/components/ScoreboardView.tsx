@@ -3,11 +3,14 @@ import {
   AlertTriangle,
   ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   ClipboardCopy,
   Cpu,
   Download,
   FileJson,
   ShieldCheck,
+  TrendingDown,
   Trash2,
   Upload,
   XCircle,
@@ -49,6 +52,75 @@ function fmtDelta(r4Bpb: number, baselineBpb: number | null | undefined): string
   return `${d <= 0 ? '' : '+'}${d.toFixed(3)}`;
 }
 
+interface V11MilestoneRow {
+  readonly id: string;
+  readonly label: string;
+  readonly mechanism: string;
+  readonly proseNll: number;
+  readonly recallSummary: string;
+  readonly gateSummary: string;
+  readonly fuses: string;
+  readonly highlight?: boolean;
+}
+
+const V11_RESEARCH_MILESTONES: readonly V11MilestoneRow[] = [
+  {
+    id: 'baseline',
+    label: 'Baseline (v10)',
+    mechanism: 'gbcombo.sh E8 2.75 bpw',
+    proseNll: 2.8967,
+    recallSummary: '0% (store OFF)',
+    gateSummary: 'fixed',
+    fuses: '0 / 0',
+  },
+  {
+    id: 'v11a',
+    label: 'V11-A (Q18)',
+    mechanism: 'Q18 hmem + round-half-away decay',
+    proseNll: 2.8992,
+    recallSummary: 'L=16 +66.4 (2k)',
+    gateSummary: '128 fixed',
+    fuses: '0 / 0',
+  },
+  {
+    id: 'v11b',
+    label: 'V11-B (d_k=16)',
+    mechanism: 'Wider 16-mode keys, tied Q=K',
+    proseNll: 2.8621,
+    recallSummary: 'L=16 +95.3 · L=64 +50.8',
+    gateSummary: '128 fixed',
+    fuses: '1 / 1',
+  },
+  {
+    id: 'v11c',
+    label: 'V11-C (L1 gate)',
+    mechanism: '0.5*(1 + z/(64+|z|)) rational gate, race-free',
+    proseNll: 2.8312,
+    recallSummary: 'L=16 +97.7 · L=64 +96.1',
+    gateSummary: 'h7 128.5 / 34.5',
+    fuses: '1 / 0',
+  },
+  {
+    id: 'v11d',
+    label: 'V11-D (Q10 decay)',
+    mechanism: 'Multi-scale Q10 decay (h7 1023/1024)',
+    proseNll: 2.8082,
+    recallSummary: '16/64: +99.2 / +96.9 (0.9156) · int: L128 +60.2 · L256 +34.4 · L512 +3.9',
+    gateSummary: 'h7 94.5 / 43.5',
+    fuses: '0 / 0',
+  },
+  {
+    id: 'v11e',
+    label: 'V11-E (L3 cubic)',
+    mechanism: 'Cubic tail 0.5*128^3/(128+|z|)^3 (PR #19)',
+    proseNll: 2.7931,
+    recallSummary: 'int 4k: L16 +80.5 · L64 +76.6 · L128 +68.0 · L256 +44.5 · L512 +13.3 (10k active)',
+    gateSummary: 'h7 27 / 8 (L=512)',
+    fuses: '0 / 0',
+    highlight: true,
+  },
+];
+
 export function ScoreboardView({
   loadedCheckpoints = [],
   activeCheckpointId = null,
@@ -56,6 +128,7 @@ export function ScoreboardView({
   onTriggerLoadCheckpoint,
 }: ScoreboardViewProps) {
   const [receipts, setReceipts] = useState<UorEvalReceipt[]>(() => loadStoredEvalReceipts());
+  const [ledgerExpanded, setLedgerExpanded] = useState(true);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
@@ -237,6 +310,192 @@ export function ScoreboardView({
           )}
         </div>
       </div>
+
+      {/* Verified UOR-R4 V11 Research Ledger */}
+      <section
+        data-testid="v11-research-ledger"
+        className="mb-5 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setLedgerExpanded((v) => !v)}
+            className="flex items-center gap-2 text-left text-xs font-semibold text-white transition-colors hover:text-[#7DD3FC]"
+          >
+            {ledgerExpanded ? (
+              <ChevronDown className="h-3.5 w-3.5 text-[#38BDF8]" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 text-[#38BDF8]" />
+            )}
+            <TrendingDown className="h-3.5 w-3.5 text-[#34D399]" />
+            <span>Verified UOR-R4 V11 Research Ledger (PRs #15–#19)</span>
+          </button>
+          <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
+            <span className="rounded-full border border-[#34D399]/30 bg-[#34D399]/10 px-2 py-0.5 text-[#6EE7B7]">
+              Zero Softmax / Exp / Sigmoid
+            </span>
+            <span className="rounded-full border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-2 py-0.5 text-[#7DD3FC]">
+              Bit-Exact GPU == CPU == Disk
+            </span>
+            <span className="rounded-full border border-white/[0.12] bg-white/[0.04] px-2 py-0.5 text-[#C5CEE0]">
+              Clifford Store OFF
+            </span>
+            <span className="rounded-full border border-purple-400/30 bg-purple-400/10 px-2 py-0.5 text-purple-200">
+              1,200/1,200 Fwd Determinism
+            </span>
+          </div>
+        </div>
+
+        {ledgerExpanded && (
+          <div className="mt-4 space-y-4">
+            {/* Prose 2k NLL Monotonic Descent SVG Chart */}
+            <div className="rounded-xl border border-white/[0.06] bg-[#07090E]/80 p-3">
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="font-medium text-[#D6DFEF]">
+                  Prose 2k Val NLL Progression (zero added parameters vs baseline)
+                </span>
+                <span className="font-mono text-[#34D399]">
+                  2.8967 → 2.7931 (−0.1036 NLL)
+                </span>
+              </div>
+              {(() => {
+                const w = 720;
+                const h = 118;
+                const padL = 42;
+                const padR = 24;
+                const padT = 18;
+                const padB = 26;
+                const minY = 2.78;
+                const maxY = 2.91;
+                const pts = V11_RESEARCH_MILESTONES.map((row, idx) => {
+                  const x =
+                    padL +
+                    (idx / Math.max(1, V11_RESEARCH_MILESTONES.length - 1)) * (w - padL - padR);
+                  const y =
+                    padT + ((maxY - row.proseNll) / (maxY - minY)) * (h - padT - padB);
+                  return { ...row, x, y };
+                });
+                const poly = pts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+                return (
+                  <svg
+                    viewBox={`0 0 ${w} ${h}`}
+                    className="h-28 w-full overflow-visible"
+                    role="img"
+                    aria-label="Prose 2k Val NLL progression from 2.8967 down to 2.7931"
+                  >
+                    {[2.9, 2.85, 2.8].map((tick) => {
+                      const ty = padT + ((maxY - tick) / (maxY - minY)) * (h - padT - padB);
+                      return (
+                        <g key={tick}>
+                          <line
+                            x1={padL}
+                            x2={w - padR}
+                            y1={ty}
+                            y2={ty}
+                            stroke="rgba(255,255,255,0.06)"
+                            strokeDasharray="3 3"
+                          />
+                          <text
+                            x={padL - 6}
+                            y={ty + 3}
+                            textAnchor="end"
+                            fill="#64748B"
+                            fontSize="9"
+                            fontFamily="JetBrains Mono, monospace"
+                          >
+                            {tick.toFixed(2)}
+                          </text>
+                        </g>
+                      );
+                    })}
+                    <polyline
+                      fill="none"
+                      stroke="#38BDF8"
+                      strokeWidth="2.2"
+                      strokeLinejoin="round"
+                      strokeLinecap="round"
+                      points={poly}
+                    />
+                    {pts.map((p) => (
+                      <g key={p.id}>
+                        <circle
+                          cx={p.x}
+                          cy={p.y}
+                          r={p.highlight ? 4.5 : 3.5}
+                          fill={p.highlight ? '#34D399' : '#38BDF8'}
+                          stroke="#07090E"
+                          strokeWidth="1.5"
+                        />
+                        <text
+                          x={p.x}
+                          y={p.y - 7}
+                          textAnchor="middle"
+                          fill={p.highlight ? '#6EE7B7' : '#E2E8F0'}
+                          fontSize="9.5"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {p.proseNll.toFixed(4)}
+                        </text>
+                        <text
+                          x={p.x}
+                          y={h - 6}
+                          textAnchor="middle"
+                          fill="#8D98AE"
+                          fontSize="9.5"
+                          fontFamily="JetBrains Mono, monospace"
+                        >
+                          {p.label.split(' ')[0]}
+                        </text>
+                      </g>
+                    ))}
+                  </svg>
+                );
+              })()}
+            </div>
+
+            {/* Verified Milestone Table */}
+            <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
+              <table className="w-full border-collapse text-left text-[11.5px]">
+                <thead className="bg-white/[0.03] text-[10.5px] uppercase tracking-wider text-[#7D879B]">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Track</th>
+                    <th className="px-3 py-2 font-medium">Single Variable</th>
+                    <th className="px-3 py-2 font-mono font-medium">Prose 2k NLL</th>
+                    <th className="px-3 py-2 font-medium">Pure Neural Recall (M−alt, Store OFF)</th>
+                    <th className="px-3 py-2 font-mono font-medium">Gate (fact/fill)</th>
+                    <th className="px-3 py-2 font-mono font-medium">Recall Fuses</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.05]">
+                  {V11_RESEARCH_MILESTONES.map((row) => (
+                    <tr
+                      key={row.id}
+                      className={row.highlight ? 'bg-[#34D399]/[0.05]' : 'hover:bg-white/[0.02]'}
+                    >
+                      <td className="px-3 py-2 font-mono font-semibold whitespace-nowrap text-white">
+                        {row.label}
+                      </td>
+                      <td className="px-3 py-2 text-[#B8C2D4]">{row.mechanism}</td>
+                      <td className="px-3 py-2 font-mono tabular-nums text-[#7DD3FC]">
+                        {row.proseNll.toFixed(4)}
+                      </td>
+                      <td className="px-3 py-2 font-mono text-[11px] text-[#E2E8F0]">
+                        {row.recallSummary}
+                      </td>
+                      <td className="px-3 py-2 font-mono whitespace-nowrap text-[#A7B2C7]">
+                        {row.gateSummary}
+                      </td>
+                      <td className="px-3 py-2 font-mono whitespace-nowrap text-[#6EE7B7]">
+                        {row.fuses}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Session Loaded .uor-lut Checkpoints & Side-by-Side Compare */}
       {loadedCheckpoints.length > 0 && (

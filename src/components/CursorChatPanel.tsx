@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   ArrowDown,
@@ -222,11 +222,15 @@ interface CursorChatPanelProps {
   artifactCount?: number;
   onQuickLoadPresetModel?: (url: string, label: string) => void;
   onRestoreOfflineModel?: () => void;
+  isRestoringOfflineModel?: boolean;
+  /** Optional external prompt injection request (e.g. snippet inserted from Command Palette). */
+  pendingComposerInsert?: { readonly text: string; readonly nonce: number } | null;
 }
 
 const STARTER_PROMPTS = [
-  'Search workspace for Hopf and write a walkthrough artifact.',
-  'Run uname -a and list files in the Linux workspace.',
+  'Run Python to plot a 4D Hopf fibration projection and summarize the fiber twist.',
+  'Boot Alpine Linux VM, run uname -a, and inspect the workspace files.',
+  'Explain E8 = H4 + phi*H4 with a live Mermaid architecture diagram artifact.',
   'Read src/engine/hopf_s3_q30.ts and plan an optimization checklist.',
 ];
 
@@ -320,7 +324,7 @@ function stripMarkdownToPlainText(markdown: string): string {
     .trim();
 }
 
-function SimpleMarkdown({
+const SimpleMarkdown = memo(function SimpleMarkdown({
   text,
   compact = false,
   onRunCommand,
@@ -648,6 +652,40 @@ function SimpleMarkdown({
       })}
     </div>
   );
+});
+
+function DeferredMarkdownMessage({
+  text,
+  isStreaming,
+  onRunCommand,
+  onApplyCode,
+  activeFileName,
+}: {
+  text: string;
+  isStreaming: boolean;
+  onRunCommand?: (command: string) => void;
+  onApplyCode?: (code: string, lang: string) => void;
+  activeFileName?: string;
+}) {
+  const deferredText = useDeferredValue(text);
+  const renderedText = isStreaming ? deferredText : text;
+
+  return (
+    <div>
+      <SimpleMarkdown
+        text={renderedText}
+        onRunCommand={onRunCommand}
+        onApplyCode={onApplyCode}
+        activeFileName={activeFileName}
+      />
+      {isStreaming && (
+        <span
+          aria-hidden="true"
+          className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-[#7AA8FF] align-middle"
+        />
+      )}
+    </div>
+  );
 }
 
 export function CursorChatPanel({
@@ -724,6 +762,8 @@ export function CursorChatPanel({
   artifactCount = 0,
   onQuickLoadPresetModel,
   onRestoreOfflineModel,
+  isRestoringOfflineModel = false,
+  pendingComposerInsert = null,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -759,6 +799,14 @@ export function CursorChatPanel({
       setShowQuickControlsPopover(false);
     }
   }, [openSnippetsNonce]);
+
+  // Inject prompt text from external triggers (e.g. Command Palette snippets)
+  useEffect(() => {
+    if (!pendingComposerInsert || pendingComposerInsert.nonce <= 0) return;
+    setInput(pendingComposerInsert.text);
+    setCursorPos(pendingComposerInsert.text.length);
+    window.setTimeout(() => textareaRef.current?.focus(), 25);
+  }, [pendingComposerInsert]);
 
   // Dismiss open composer popovers on outside click or Escape key
   useEffect(() => {
@@ -1771,20 +1819,13 @@ export function CursorChatPanel({
                         {msg.content}
                       </div>
                     ) : msg.content ? (
-                      <div>
-                        <SimpleMarkdown
-                          text={msg.content}
-                          onRunCommand={onRunCommandInTerminal}
-                          onApplyCode={onApplyCodeBlock}
-                          activeFileName={activeFilePath.split('/').pop() ?? activeFilePath}
-                        />
-                        {msg.isStreaming && (
-                          <span
-                            aria-hidden="true"
-                            className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-[#7AA8FF] align-middle"
-                          />
-                        )}
-                      </div>
+                      <DeferredMarkdownMessage
+                        text={msg.content}
+                        isStreaming={Boolean(msg.isStreaming)}
+                        onRunCommand={onRunCommandInTerminal}
+                        onApplyCode={onApplyCodeBlock}
+                        activeFileName={activeFilePath.split('/').pop() ?? activeFilePath}
+                      />
                     ) : null}
 
                     {/* Direct Workspace File Apply (clean, no bulky diff review) */}
@@ -2703,7 +2744,22 @@ export function CursorChatPanel({
                 {harnessTarget.kind === 'hopf-local' && (
                   <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px] text-[#95A0B8] [text-shadow:0_1px_12px_rgba(5,7,11,0.9)]">
                     <span>{activeTargetLabel}</span>
-                    {!convertedStatus.loaded && convertedStatus.savedOffline && onRestoreOfflineModel && (
+                    {!convertedStatus.loaded && isRestoringOfflineModel && (
+                      <>
+                        <span className="text-white/20">·</span>
+                        <span
+                          data-testid="hero-restoring-offline-pill"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 text-amber-200"
+                        >
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                          <span>Resuming cached model…</span>
+                        </span>
+                      </>
+                    )}
+                    {!convertedStatus.loaded &&
+                      !isRestoringOfflineModel &&
+                      convertedStatus.savedOffline &&
+                      onRestoreOfflineModel && (
                       <>
                         <span className="text-white/20">·</span>
                         <button
@@ -2871,21 +2927,47 @@ export function CursorChatPanel({
                 </div>
 
                 {/* Model Selector */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowModelPopover((v) => !v);
-                    setShowContextPicker(false);
-                    setShowRulesPopover(false);
-                    setShowSnippetsPopover(false);
-                    setShowQuickControlsPopover(false);
-                  }}
-                  aria-expanded={showModelPopover}
-                  className="flex min-w-0 items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
-                >
-                  <span className="max-w-[160px] truncate">{activeTargetLabel}</span>
-                  <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7A90]" />
-                </button>
+                {(() => {
+                  const statusDotClass = convertedStatus.loaded
+                    ? 'bg-[#34D399] shadow-[0_0_6px_rgba(52,211,153,0.7)]'
+                    : harnessTarget.kind === 'native-uorl'
+                      ? 'bg-[#38BDF8] shadow-[0_0_6px_rgba(56,189,248,0.65)]'
+                      : convertedStatus.savedOffline || isRestoringOfflineModel
+                        ? 'bg-[#F59E0B]'
+                        : 'bg-[#64748B]';
+                  let tokSec: number | null = null;
+                  for (let mi = messages.length - 1; mi >= 0; mi--) {
+                    const m = messages[mi];
+                    if (m.role === 'assistant' && m.streamStats && m.streamStats.streamTokPerSec > 0) {
+                      tokSec = m.streamStats.streamTokPerSec;
+                      break;
+                    }
+                  }
+                  return (
+                    <button
+                      type="button"
+                      data-testid="composer-model-selector-btn"
+                      onClick={() => {
+                        setShowModelPopover((v) => !v);
+                        setShowContextPicker(false);
+                        setShowRulesPopover(false);
+                        setShowSnippetsPopover(false);
+                        setShowQuickControlsPopover(false);
+                      }}
+                      aria-expanded={showModelPopover}
+                      className="flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
+                    >
+                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
+                      <span className="max-w-[160px] truncate">{activeTargetLabel}</span>
+                      {tokSec !== null && (
+                        <span className="hidden rounded bg-white/[0.06] px-1 py-0.25 text-[9.5px] tabular-nums text-[#6EE7B7] sm:inline">
+                          {tokSec >= 100 ? Math.round(tokSec) : tokSec.toFixed(1)} tok/s
+                        </span>
+                      )}
+                      <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7A90]" />
+                    </button>
+                  );
+                })()}
 
                 <span className="mx-0.5 h-3.5 w-px bg-white/[0.08]" />
 

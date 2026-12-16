@@ -36,17 +36,70 @@ export const UORL_HEADER_BYTES_V2 = 64;
 export const SH_MODES = 8;
 export const SH_MODES_V4 = 4;
 export const ASSOC_MODES_V6 = 8;
+export const ASSOC_MODES_V11B = 16;
 export const CONV_TAPS_V4 = 4;
 export const ACT_PLANES_V4 = 3;
 export const SH_L4_COUNT = 25;
 export const E8_CELLS = 256;
 export const Q30_ONE = 1 << 30;
 export const Q15_ONE = 1 << 15;
+export const HMEM_Q18_MAX = 4_194_304n;
 
 const HEAD_DECAY_Q8_V2 = [192n, 224n, 240n, 248n, 252n, 254n, 255n, 255n];
 const HEAD_DECAY_Q8_V4 = [128n, 160n, 192n, 208n, 224n, 236n, 244n, 250n];
 const HEAD_DECAY_Q8_V6 = [128n, 176n, 208n, 224n, 236n, 244n, 250n, 254n];
+export const HEAD_DECAY_Q10_V11D = [512n, 704n, 832n, 928n, 976n, 1008n, 1020n, 1023n] as const;
 const MASK_U64 = (1n << 64n) - 1n;
+
+/** V11-A..C decay of one Q18 hmem element by `decayQ8/256` (round half away from zero). */
+export function decayQ18(x: bigint, decayQ8: bigint): bigint {
+  return (x * decayQ8 + (x >= 0n ? 128n : -128n)) / 256n;
+}
+
+/** V11-D/E decay of one Q18 hmem element by `decayQ10/1024` (round half away from zero). */
+export function decayQ18Q10(x: bigint, decayQ10: bigint): bigint {
+  return (x * decayQ10 + (x >= 0n ? 512n : -512n)) / 1024n;
+}
+
+/** V11-C/D Charter-legal L1 rational write gate `0.5 * (1 + z/(64 + |z|))` in Q8. */
+export function betaGateQ8L1(z: number): bigint {
+  const zi = BigInt(Math.trunc(z));
+  const num = zi * 128n;
+  const az = zi < 0n ? -zi : zi;
+  const den = 64n + az;
+  const half = den / 2n;
+  const delta = (num + (num >= 0n ? half : -half)) / den;
+  return clampBig(128n + delta, 0n, 256n);
+}
+
+/** V11-E Charter-legal L3 cubic rational write gate `0.5 * 128^3/(128+|z|)^3` mirror in Q8. */
+export function betaGateQ8L3(z: number): bigint {
+  const zi = Math.trunc(z);
+  if (zi === 0) return 128n;
+  const az = BigInt(Math.min(Math.abs(zi), 65_535));
+  const d = 128n + az;
+  const d3 = d * d * d;
+  const t = (268_435_456n + d3 / 2n) / d3; // 268_435_456 = 128^4
+  return zi < 0 ? t : 256n - t;
+}
+
+/** Integer L2 per-head QK-Norm matching Rust `qk_norm_head_q8_into`. */
+export function qkNormHeadQ8Into(
+  raw: Int32Array,
+  offset: number,
+  len: number,
+  out: BigInt64Array
+): void {
+  let s2 = 0n;
+  for (let m = 0; m < len; m++) {
+    const v = BigInt(raw[offset + m]);
+    s2 += v * v;
+  }
+  const r = isqrtBigInt(s2);
+  for (let m = 0; m < len; m++) {
+    out[m] = r > 0n ? (BigInt(raw[offset + m]) * 256n) / r : 0n;
+  }
+}
 
 export interface UorlV2Header {
   version: number;
@@ -97,6 +150,7 @@ export interface LearnedBlockV2 {
 
 export interface UorlV2Model {
   header: UorlV2Header;
+  memMode?: number;
   fileBytes: number;
   embedQ8: Int16Array;
   blocks: LearnedBlockV2[];
@@ -274,9 +328,22 @@ function readBitPlaneMatrix(
   return { rows, cols, wordsPerRow, posU32, negU32, rowScaleQ15 };
 }
 
+function inferMemModeFromManifestRun(runName: string | undefined): number | undefined {
+  if (!runName) return undefined;
+  const lower = runName.toLowerCase();
+  if (lower.includes('v11e')) return 9;
+  if (lower.includes('v11d')) return 8;
+  if (lower.includes('v11c')) return 7;
+  if (lower.includes('v11b')) return 6;
+  if (lower.includes('v11a')) return 5;
+  if (lower.includes('d2_kshift_tied') || /\bs2\b/.test(lower)) return 4;
+  if (lower.includes('d2_kshift') || /\bs1\b/.test(lower)) return 3;
+  return undefined;
+}
+
 export function parseUorlV2Model(
   buffer: ArrayBuffer | Uint8Array,
-  opts?: { mountWasmSimd?: boolean }
+  opts?: { mountWasmSimd?: boolean; memMode?: number }
 ): UorlV2Model {
   const bytes = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
   const header = parseUorlV2Header(bytes);
@@ -284,10 +351,14 @@ export function parseUorlV2Model(
 
   const isV10 = header.version === UORL_V10_VERSION;
   const wantWasm = opts?.mountWasmSimd ?? true;
-  const canFullWasm =
-    wantWasm && (header.version === UORL_V8_VERSION || header.version === UORL_V10_VERSION);
-  const v10 = isV10 ? parseUorlV10Sections(bytes, header, wantWasm && !canFullWasm) : null;
-  const cursor = { pos: v10 ? v10.ext.bodyOffset : UORL_HEADER_BYTES_V2 };
+  const prelimFullWasm =
+    wantWasm &&
+    (header.version === UORL_V8_VERSION ||
+      (header.version === UORL_V10_VERSION &&
+        (opts?.memMode ?? 0) === 0 &&
+        header.shModes !== ASSOC_MODES_V11B));
+  const v10 = isV10 ? parseUorlV10Sections(bytes, header, wantWasm && !prelimFullWasm) : null;
+  const manifestMemMode = inferMemModeFromManifestRun(v10?.manifest?.run);
 
   const {
     version,
@@ -302,100 +373,171 @@ export function parseUorlV2Model(
     shModes,
   } = header;
   const isV4 = version >= UORL_V4_VERSION;
-  const embedQ8 = readI16Array(dv, cursor, vocabSize * dModel);
+  const qkRows = numHeads * shModes;
 
-  const blocks: LearnedBlockV2[] = [];
-  for (let b = 0; b < numBlocks; b++) {
-    const wConv = isV4 ? readI16Array(dv, cursor, CONV_TAPS_V4 * dModel) : new Int16Array(0);
-    const wRotor = readI16Array(dv, cursor, 4 * dModel);
-    const wShK = readI16Array(dv, cursor, numHeads * shModes * SH_L4_COUNT);
-    const wShQ = readI16Array(dv, cursor, numHeads * shModes * SH_L4_COUNT);
-    const wShOut = readI16Array(dv, cursor, dModel);
-    const routerBias = readI16Array(dv, cursor, numExperts);
-    const qkRows = numHeads * shModes;
-    const wAttnQ =
-      version >= UORL_V6_VERSION
-        ? readBitPlaneMatrix(dv, cursor, qkRows, dModel)
-        : emptyBitPlaneMatrix(0, dModel);
-    const wAttnK =
-      version >= UORL_V6_VERSION
-        ? readBitPlaneMatrix(dv, cursor, qkRows, dModel)
-        : emptyBitPlaneMatrix(0, dModel);
-    const wAttnV =
-      version >= UORL_V8_VERSION
-        ? readBitPlaneMatrix(dv, cursor, dModel, dModel)
-        : undefined;
-    const wGate =
-      version >= UORL_V8_VERSION
-        ? readBitPlaneMatrix(dv, cursor, numExperts, dModel)
-        : undefined;
-    const sharedUp =
-      version >= UORL_V3_VERSION && sharedInter > 0
-        ? readBitPlaneMatrix(dv, cursor, sharedInter, dModel)
-        : emptyBitPlaneMatrix(0, dModel);
-    const sharedDown =
-      version >= UORL_V3_VERSION && sharedInter > 0
-        ? readBitPlaneMatrix(dv, cursor, dModel, sharedInter)
-        : emptyBitPlaneMatrix(dModel, 0);
-    const expertsUp: TernaryBitPlaneMatrixU32[] = [];
-    const expertsDown: TernaryBitPlaneMatrixU32[] = [];
-    if (!isV10) {
-      for (let e = 0; e < numExperts; e++) {
-        expertsUp.push(readBitPlaneMatrix(dv, cursor, expertInter, dModel));
-        expertsDown.push(readBitPlaneMatrix(dv, cursor, dModel, expertInter));
+  const readBodyWithQRows = (wAttnQRows: number) => {
+    const cursor = { pos: v10 ? v10.ext.bodyOffset : UORL_HEADER_BYTES_V2 };
+    const embedQ8 = readI16Array(dv, cursor, vocabSize * dModel);
+
+    const blocks: LearnedBlockV2[] = [];
+    for (let b = 0; b < numBlocks; b++) {
+      const wConv = isV4 ? readI16Array(dv, cursor, CONV_TAPS_V4 * dModel) : new Int16Array(0);
+      const wRotor = readI16Array(dv, cursor, 4 * dModel);
+      const wShK = readI16Array(dv, cursor, numHeads * shModes * SH_L4_COUNT);
+      const wShQ = readI16Array(dv, cursor, numHeads * shModes * SH_L4_COUNT);
+      const wShOut = readI16Array(dv, cursor, dModel);
+      const routerBias = readI16Array(dv, cursor, numExperts);
+      const wAttnQ =
+        version >= UORL_V6_VERSION
+          ? wAttnQRows > 0
+            ? readBitPlaneMatrix(dv, cursor, wAttnQRows, dModel)
+            : emptyBitPlaneMatrix(0, dModel)
+          : emptyBitPlaneMatrix(0, dModel);
+      const wAttnK =
+        version >= UORL_V6_VERSION
+          ? readBitPlaneMatrix(dv, cursor, qkRows, dModel)
+          : emptyBitPlaneMatrix(0, dModel);
+      const wAttnV =
+        version >= UORL_V8_VERSION
+          ? readBitPlaneMatrix(dv, cursor, dModel, dModel)
+          : undefined;
+      const wGate =
+        version >= UORL_V8_VERSION
+          ? readBitPlaneMatrix(dv, cursor, numExperts, dModel)
+          : undefined;
+      const sharedUp =
+        version >= UORL_V3_VERSION && sharedInter > 0
+          ? readBitPlaneMatrix(dv, cursor, sharedInter, dModel)
+          : emptyBitPlaneMatrix(0, dModel);
+      const sharedDown =
+        version >= UORL_V3_VERSION && sharedInter > 0
+          ? readBitPlaneMatrix(dv, cursor, dModel, sharedInter)
+          : emptyBitPlaneMatrix(dModel, 0);
+      const expertsUp: TernaryBitPlaneMatrixU32[] = [];
+      const expertsDown: TernaryBitPlaneMatrixU32[] = [];
+      if (!isV10) {
+        for (let e = 0; e < numExperts; e++) {
+          expertsUp.push(readBitPlaneMatrix(dv, cursor, expertInter, dModel));
+          expertsDown.push(readBitPlaneMatrix(dv, cursor, dModel, expertInter));
+        }
+      }
+      blocks.push({
+        wConv,
+        wRotor,
+        wShK,
+        wShQ,
+        wShOut,
+        routerBias,
+        wAttnQ,
+        wAttnK,
+        wAttnV,
+        wGate,
+        sharedUp,
+        sharedDown,
+        expertsUp,
+        expertsDown,
+      });
+    }
+
+    let cellCentroids: TernaryBitPlaneMatrixU32;
+    let roProj: TernaryBitPlaneMatrixU32;
+    let vocabRows: TernaryBitPlaneMatrixU32;
+    let cellBiasQ8: Int16Array;
+    let vocabBiasQ8: Int16Array;
+
+    if (isV4) {
+      cellCentroids = emptyBitPlaneMatrix(0, dModel);
+      roProj = readBitPlaneMatrix(dv, cursor, roDim, dModel);
+      vocabRows = readBitPlaneMatrix(dv, cursor, vocabSize, roDim);
+      cellBiasQ8 = new Int16Array(0);
+      vocabBiasQ8 = readI16Array(dv, cursor, vocabSize);
+    } else {
+      cellCentroids = readBitPlaneMatrix(dv, cursor, E8_CELLS, dModel);
+      roProj = emptyBitPlaneMatrix(0, dModel);
+      vocabRows = readBitPlaneMatrix(dv, cursor, vocabSize, dModel);
+      cellBiasQ8 =
+        version >= UORL_V3_VERSION ? readI16Array(dv, cursor, E8_CELLS) : new Int16Array(E8_CELLS);
+      vocabBiasQ8 =
+        version >= UORL_V3_VERSION ? readI16Array(dv, cursor, vocabSize) : new Int16Array(vocabSize);
+    }
+
+    const bodyReadBytes = v10 ? cursor.pos - v10.ext.bodyOffset : cursor.pos;
+    return {
+      embedQ8,
+      blocks,
+      cellCentroids,
+      roProj,
+      vocabRows,
+      cellBiasQ8,
+      vocabBiasQ8,
+      bodyReadBytes,
+    };
+  };
+
+  let parsedBody: ReturnType<typeof readBodyWithQRows> | null = null;
+  if (v10 && shModes === ASSOC_MODES_V11B) {
+    const requestedMode = opts?.memMode ?? manifestMemMode;
+    const candidates =
+      requestedMode === 6
+        ? [0, numHeads, qkRows]
+        : requestedMode !== undefined && requestedMode >= 7
+          ? [numHeads, 0, qkRows]
+          : [0, numHeads, qkRows];
+    let lastRead = 0;
+    for (const qRows of candidates) {
+      try {
+        const attempt = readBodyWithQRows(qRows);
+        lastRead = attempt.bodyReadBytes;
+        if (attempt.bodyReadBytes === v10.ext.bodyBytes) {
+          parsedBody = attempt;
+          break;
+        }
+      } catch {
+        // Try next candidate shape
       }
     }
-    blocks.push({
-      wConv,
-      wRotor,
-      wShK,
-      wShQ,
-      wShOut,
-      routerBias,
-      wAttnQ,
-      wAttnK,
-      wAttnV,
-      wGate,
-      sharedUp,
-      sharedDown,
-      expertsUp,
-      expertsDown,
-    });
-  }
-
-  let cellCentroids: TernaryBitPlaneMatrixU32;
-  let roProj: TernaryBitPlaneMatrixU32;
-  let vocabRows: TernaryBitPlaneMatrixU32;
-  let cellBiasQ8: Int16Array;
-  let vocabBiasQ8: Int16Array;
-
-  if (isV4) {
-    cellCentroids = emptyBitPlaneMatrix(0, dModel);
-    roProj = readBitPlaneMatrix(dv, cursor, roDim, dModel);
-    vocabRows = readBitPlaneMatrix(dv, cursor, vocabSize, roDim);
-    cellBiasQ8 = new Int16Array(0);
-    vocabBiasQ8 = readI16Array(dv, cursor, vocabSize);
-  } else {
-    cellCentroids = readBitPlaneMatrix(dv, cursor, E8_CELLS, dModel);
-    roProj = emptyBitPlaneMatrix(0, dModel);
-    vocabRows = readBitPlaneMatrix(dv, cursor, vocabSize, dModel);
-    cellBiasQ8 =
-      version >= UORL_V3_VERSION ? readI16Array(dv, cursor, E8_CELLS) : new Int16Array(E8_CELLS);
-    vocabBiasQ8 =
-      version >= UORL_V3_VERSION ? readI16Array(dv, cursor, vocabSize) : new Int16Array(vocabSize);
-  }
-
-  if (v10) {
-    const bodyReadBytes = cursor.pos - v10.ext.bodyOffset;
-    if (bodyReadBytes !== v10.ext.bodyBytes) {
+    if (!parsedBody) {
       throw new Error(
-        `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${bodyReadBytes}`
+        `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${lastRead}`
+      );
+    }
+  } else {
+    parsedBody = readBodyWithQRows(qkRows);
+    if (v10 && parsedBody.bodyReadBytes !== v10.ext.bodyBytes) {
+      throw new Error(
+        `UORL v10 body_bytes mismatch: header declares ${v10.ext.bodyBytes}, parsed ${parsedBody.bodyReadBytes}`
       );
     }
   }
 
+  const {
+    embedQ8,
+    blocks,
+    cellCentroids,
+    roProj,
+    vocabRows,
+    cellBiasQ8,
+    vocabBiasQ8,
+  } = parsedBody;
+
+  const detectedMemMode =
+    opts?.memMode ??
+    manifestMemMode ??
+    (isV10 && shModes === ASSOC_MODES_V11B
+      ? blocks[0]?.wAttnQ.rows === numHeads
+        ? 9
+        : blocks[0]?.wAttnQ.rows === 0
+          ? 6
+          : 0
+      : 0);
+  const canFullWasm =
+    wantWasm &&
+    detectedMemMode === 0 &&
+    (header.version === UORL_V8_VERSION || header.version === UORL_V10_VERSION);
+
   const model: UorlV2Model = {
     header,
+    memMode: detectedMemMode,
     fileBytes: bytes.byteLength,
     embedQ8,
     blocks,
@@ -434,6 +576,17 @@ export function parseUorlV2Model(
           // Pure scalar JS fallback
         }
       }
+    }
+  } else if (wantWasm && model.v10Experts && model.v10Experts.totalGroups > 0 && !model.v10Experts.wasmEngine) {
+    try {
+      model.v10Experts.wasmEngine = new WasmSimd128E8Engine(
+        model.v10Experts.planeI,
+        model.v10Experts.planeQ,
+        model.v10Experts.planeG,
+        Math.max(header.dModel, header.expertInter)
+      );
+    } catch {
+      // Pure scalar JS fallback
     }
   }
 
@@ -825,6 +978,9 @@ export class UorlV2RuntimeState {
   qProj: Int32Array;
   kProj: Int32Array;
   vProj: Int32Array;
+  prevKHat: BigInt64Array[];
+  lastHeadBetaQ8: Int16Array;
+  lastHeadMemRms: Float32Array;
   actI16: Int16Array;
   hidI16: Int16Array;
 
@@ -861,6 +1017,9 @@ export class UorlV2RuntimeState {
     this.qProj = new Int32Array(nh * shm);
     this.kProj = new Int32Array(nh * shm);
     this.vProj = new Int32Array(d);
+    this.prevKHat = Array.from({ length: nb }, () => new BigInt64Array(nh * shm));
+    this.lastHeadBetaQ8 = new Int16Array(nh).fill(128);
+    this.lastHeadMemRms = new Float32Array(nh);
     this.actI16 = new Int16Array(d);
     this.hidI16 = new Int16Array(inter);
   }
@@ -896,6 +1055,7 @@ export function forwardStepExactUorlV2(
   const isV7 = version >= UORL_V7_VERSION;
   const isV8 = version >= UORL_V8_VERSION;
   const isV10 = version === UORL_V10_VERSION;
+  const memMode = model.memMode ?? 0;
   const resLim = isV8 ? 512 : isV5 ? 192 : 512;
   const useReciprocalRms = version >= UORL_V3_VERSION;
   const headDecays = isV6 ? HEAD_DECAY_Q8_V6 : isV4 ? HEAD_DECAY_Q8_V4 : HEAD_DECAY_Q8_V2;
@@ -910,6 +1070,8 @@ export function forwardStepExactUorlV2(
 
   const kSh = new BigInt64Array(shm);
   const qSh = new BigInt64Array(shm);
+  const curK = new BigInt64Array(shm);
+  const dmArr = new BigInt64Array(shm);
   const dqRaw = [0n, 0n, 0n, 0n];
   const qkRows = nh * shm;
 
@@ -917,15 +1079,18 @@ export function forwardStepExactUorlV2(
     const blk = model.blocks[b];
     rmsNormQ8(state.carrier, state.normed, useReciprocalRms, isV4);
 
-    if (isV6 && blk.wAttnQ.rows === qkRows) {
+    if (isV6 && blk.wAttnK.rows === qkRows) {
       encodeInt4BitPlaneU32(state.normed, d, state.actPos, state.actNeg);
-      for (let r = 0; r < qkRows; r++) {
+      const qRows = Math.min(blk.wAttnQ.rows, qkRows);
+      for (let r = 0; r < qRows; r++) {
         const rawQ = dotBitPlaneInt4RowU32(blk.wAttnQ, r, state.actPos, state.actNeg);
         state.qProj[r] = clampI32(
           (BigInt(rawQ) * BigInt(blk.wAttnQ.rowScaleQ15[r])) >> 8n,
           -4096,
           4096
         );
+      }
+      for (let r = 0; r < qkRows; r++) {
         const rawK = dotBitPlaneInt4RowU32(blk.wAttnK, r, state.actPos, state.actNeg);
         state.kProj[r] = clampI32(
           (BigInt(rawK) * BigInt(blk.wAttnK.rowScaleQ15[r])) >> 8n,
@@ -997,27 +1162,68 @@ export function forwardStepExactUorlV2(
     evalSphericalHarmonicsL4Q15(bx, by, bz, state.shBasis);
     const hmem = state.harmonicMem[b];
     const chist = state.convHist[b];
+    const prevBlockK = state.prevKHat[b];
+    const qknModes = memMode >= 6 ? ASSOC_MODES_V11B : ASSOC_MODES_V6;
+    const isLastBlock = b === model.blocks.length - 1;
     for (let h = 0; h < nh; h++) {
       const decayIdx = isV6 ? (nh <= 4 ? ((h * 2 + 1) & 7) : (h & 7)) : (h & 7);
       const decay = headDecays[decayIdx];
-      for (let m = 0; m < shm; m++) {
-        const wOff = (h * shm + m) * SH_L4_COUNT;
-        let ks = 0n;
-        let qs = 0n;
-        for (let j = 0; j < SH_L4_COUNT; j++) {
-          const shj = BigInt(state.shBasis[j]);
-          ks += BigInt(blk.wShK[wOff + j]) * shj;
-          qs += BigInt(blk.wShQ[wOff + j]) * shj;
+      const decayQ10 = HEAD_DECAY_Q10_V11D[decayIdx];
+      const qkn =
+        memMode !== 0 &&
+        isV8 &&
+        blk.wAttnV !== undefined &&
+        blk.wAttnV.rows === d &&
+        shm === qknModes;
+
+      if (qkn) {
+        qkNormHeadQ8Into(state.kProj, h * shm, shm, kSh);
+        if (memMode < 4 && blk.wAttnQ.rows >= (h + 1) * shm) {
+          qkNormHeadQ8Into(state.qProj, h * shm, shm, qSh);
         }
-        const ps = isV8 ? 1n : (m & 1) === 1 ? u1Sign : 1n;
-        const kRaw = (ks >> 19n) + (isV6 ? BigInt(state.kProj[h * shm + m]) : 0n);
-        const qRaw = (qs >> 19n) + (isV6 ? BigInt(state.qProj[h * shm + m]) : 0n);
-        kSh[m] = clampBig(kRaw * ps, -256n, 256n);
-        qSh[m] = clampBig(qRaw * ps, -256n, 256n);
+        if (memMode >= 3) {
+          if (memMode >= 4) {
+            for (let m = 0; m < shm; m++) qSh[m] = kSh[m];
+          }
+          for (let m = 0; m < shm; m++) {
+            curK[m] = kSh[m];
+            kSh[m] = prevBlockK[h * shm + m];
+            prevBlockK[h * shm + m] = curK[m];
+          }
+        }
+      } else {
+        for (let m = 0; m < shm; m++) {
+          const wOff = (h * shm + m) * SH_L4_COUNT;
+          let ks = 0n;
+          let qs = 0n;
+          for (let j = 0; j < SH_L4_COUNT; j++) {
+            const shj = BigInt(state.shBasis[j]);
+            ks += BigInt(blk.wShK[wOff + j]) * shj;
+            qs += BigInt(blk.wShQ[wOff + j]) * shj;
+          }
+          const ps = isV8 ? 1n : (m & 1) === 1 ? u1Sign : 1n;
+          const kRaw = (ks >> 19n) + (isV6 ? BigInt(state.kProj[h * shm + m]) : 0n);
+          const qRaw = (qs >> 19n) + (isV6 ? BigInt(state.qProj[h * shm + m]) : 0n);
+          kSh[m] = clampBig(kRaw * ps, -256n, 256n);
+          qSh[m] = clampBig(qRaw * ps, -256n, 256n);
+        }
       }
 
+      const q18 = qkn && memMode >= 5;
+      const q10Decay = qkn && memMode >= 8;
+      const gated = qkn && memMode >= 7 && blk.wAttnQ.rows === nh;
+      const betaQ8 = gated
+        ? memMode >= 9
+          ? betaGateQ8L3(state.qProj[h])
+          : betaGateQ8L1(state.qProj[h])
+        : 128n;
+      if (isLastBlock) {
+        state.lastHeadBetaQ8[h] = Number(betaQ8);
+      }
+      const hmShift = q18 ? 18n : 10n;
       const useVProj = isV8 && blk.wAttnV !== undefined && blk.wAttnV.rows === d;
       const cStart = h * dHead;
+      let headMemSq = 0;
       for (let c = 0; c < dHead; c++) {
         const dim = cStart + c;
         const val = BigInt(state.normed[dim]);
@@ -1039,42 +1245,90 @@ export function forwardStepExactUorlV2(
         }
         const memBase = dim * shm;
         let acc = 0n;
-        for (let m = 0; m < shm; m++) {
-          const prev = BigInt(hmem[memBase + m]);
-          if (isV7) {
-            // UORL v7/v8 Bounded Shift-Only Gated Delta-Rule (zero divisions, bit-identical to Rust & CUDA!)
-            const kv = kSh[m];
-            const qv = qSh[m];
-            const keep = 256n - (kv < 0n ? -kv : kv);
-            const decayed = (prev * decay) >> 8n;
-            const wr = (kv * v0) >> 6n;
-            const next = clampBig(((decayed * keep) >> 8n) + wr, -16384n, 16384n);
-            hmem[memBase + m] = Number(next);
-            acc += (qv * next) >> 12n;
-          } else if (isV6) {
-            // Legacy UORL v6 Gated Delta-Rule (Erase-Before-Write): bit-identical to Rust model.rs & CUDA!
-            const decayed = (prev * decay) / 256n;
-            const beta = kSh[m] < 0n ? -kSh[m] : kSh[m];
-            const wr = (kSh[m] * val) / 16n;
-            const next = clampBig((decayed * (256n - beta)) / 256n + wr, -16384n, 16384n);
-            hmem[memBase + m] = Number(next);
-            acc += (qSh[m] * next) / 16384n;
-          } else if (isV4) {
-            const alpha = 256n - decay;
-            const inp = (kSh[m] * val) >> 4n;
-            const next = clampBig((prev * decay + inp * alpha) >> 8n, -32767n, 32767n);
-            hmem[memBase + m] = Number(next);
-            acc += (qSh[m] * next) >> 12n;
-          } else {
-            const next = clampBig(((prev * decay) >> 8n) + ((kSh[m] * val) >> 8n), -32767n, 32767n);
-            hmem[memBase + m] = Number(next);
-            acc += (qSh[m] * next) >> 8n;
+        if (qkn) {
+          for (let m = 0; m < shm; m++) {
+            const x = BigInt(hmem[memBase + m]);
+            dmArr[m] = q10Decay
+              ? decayQ18Q10(x, decayQ10)
+              : q18
+                ? decayQ18(x, decay)
+                : (x * decay) >> 8n;
           }
+          let err = v0;
+          if (memMode >= 2) {
+            let vold = 0n;
+            for (let m = 0; m < shm; m++) {
+              vold += kSh[m] * dmArr[m];
+            }
+            err = clampBig(v0 - (vold >> hmShift), -2048n, 2048n);
+          }
+          for (let m = 0; m < shm; m++) {
+            const next = q18
+              ? clampBig(
+                  dmArr[m] + ((betaQ8 * kSh[m] * err) >> 6n),
+                  -HMEM_Q18_MAX,
+                  HMEM_Q18_MAX
+                )
+              : clampBig(dmArr[m] + ((128n * kSh[m] * err) >> 14n), -16384n, 16384n);
+            const nv = Number(next);
+            hmem[memBase + m] = nv;
+            headMemSq += nv * nv;
+            acc += qSh[m] * next;
+          }
+          const readVal = acc >> hmShift;
+          const mixOut = clampI32((readVal * BigInt(blk.wShOut[dim])) >> 10n, -resLim, resLim);
+          state.carrier[dim] = clampI32(BigInt(state.normed[dim] + convOut + mixOut), -32767, 32767);
+        } else {
+          for (let m = 0; m < shm; m++) {
+            const prev = BigInt(hmem[memBase + m]);
+            if (isV7) {
+              // UORL v7/v8 Bounded Shift-Only Gated Delta-Rule (zero divisions, bit-identical to Rust & CUDA!)
+              const kv = kSh[m];
+              const qv = qSh[m];
+              const keep = 256n - (kv < 0n ? -kv : kv);
+              const decayed = (prev * decay) >> 8n;
+              const wr = (kv * v0) >> 6n;
+              const next = clampBig(((decayed * keep) >> 8n) + wr, -16384n, 16384n);
+              const nv = Number(next);
+              hmem[memBase + m] = nv;
+              headMemSq += nv * nv;
+              acc += (qv * next) >> 12n;
+            } else if (isV6) {
+              // Legacy UORL v6 Gated Delta-Rule (Erase-Before-Write): bit-identical to Rust model.rs & CUDA!
+              const decayed = (prev * decay) / 256n;
+              const beta = kSh[m] < 0n ? -kSh[m] : kSh[m];
+              const wr = (kSh[m] * val) / 16n;
+              const next = clampBig((decayed * (256n - beta)) / 256n + wr, -16384n, 16384n);
+              const nv = Number(next);
+              hmem[memBase + m] = nv;
+              headMemSq += nv * nv;
+              acc += (qSh[m] * next) / 16384n;
+            } else if (isV4) {
+              const alpha = 256n - decay;
+              const inp = (kSh[m] * val) >> 4n;
+              const next = clampBig((prev * decay + inp * alpha) >> 8n, -32767n, 32767n);
+              const nv = Number(next);
+              hmem[memBase + m] = nv;
+              headMemSq += nv * nv;
+              acc += (qSh[m] * next) >> 12n;
+            } else {
+              const next = clampBig(((prev * decay) >> 8n) + ((kSh[m] * val) >> 8n), -32767n, 32767n);
+              const nv = Number(next);
+              hmem[memBase + m] = nv;
+              headMemSq += nv * nv;
+              acc += (qSh[m] * next) >> 8n;
+            }
+          }
+          const mixLim = isV4 ? resLim : 4096;
+          const mixOut = clampI32((acc * BigInt(blk.wShOut[dim])) >> 10n, -mixLim, mixLim);
+          const baseVal = isV5 ? state.normed[dim] : state.carrier[dim];
+          state.carrier[dim] = clampI32(BigInt(baseVal + convOut + mixOut), -32767, 32767);
         }
-        const mixLim = isV4 ? resLim : 4096;
-        const mixOut = clampI32((acc * BigInt(blk.wShOut[dim])) >> 10n, -mixLim, mixLim);
-        const baseVal = isV5 ? state.normed[dim] : state.carrier[dim];
-        state.carrier[dim] = clampI32(BigInt(baseVal + convOut + mixOut), -32767, 32767);
+      }
+      if (isLastBlock) {
+        const memEntries = Math.max(1, dHead * shm);
+        const rmsScale = q18 ? 65536 : 4096;
+        state.lastHeadMemRms[h] = Math.min(1, Math.sqrt(headMemSq / memEntries) / rmsScale);
       }
     }
 

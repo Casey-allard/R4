@@ -51,7 +51,7 @@ import {
   type BrowserVmEngineId,
   type BrowserVmExecTarget,
 } from './engine/browserVmRouter';
-import { validateUor4HeaderBytes } from './engine/uorBinaryExport';
+import { PREBUILT_UOR_R4_MODELS, validateUor4HeaderBytes } from './engine/uorBinaryExport';
 import {
   ConvertedModelStatus,
   GLOBAL_CONVERTED_MODEL_CLIENT,
@@ -198,12 +198,11 @@ import {
 import { mergeUniqueTraces } from './engine/traceMerging';
 import { AgentSessionSummary, AntigravityRail } from './components/AntigravityRail';
 import { ArtifactDrawer } from './components/ArtifactDrawer';
-import { CommandPalette } from './components/CommandPalette';
+import { CommandPalette, CommandPaletteQuickAction } from './components/CommandPalette';
 import type { SettingsTab } from './components/SettingsModal';
 import type { GitHubConnectionState } from './components/GitHubSettingsPanel';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
 import { StudioToastItem, StudioToastStack, StudioToastTone } from './components/StudioToastStack';
-import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import {
   buildCheckpointRecord,
   LoadedCheckpointRecord,
@@ -234,6 +233,9 @@ const ScoreboardView = lazy(() =>
 );
 const SettingsModal = lazy(() =>
   import('./components/SettingsModal').then((m) => ({ default: m.SettingsModal }))
+);
+const KeyboardShortcutsModal = lazy(() =>
+  import('./components/KeyboardShortcutsModal').then((m) => ({ default: m.KeyboardShortcutsModal }))
 );
 
 function GlassPaneLoader({ label = 'Loading view…' }: { label?: string }) {
@@ -548,6 +550,11 @@ export default function App() {
   const [queuedMessages, setQueuedMessages] = useState<string[]>([]);
   const [snippets, setSnippets] = useState<PromptSnippet[]>(() => loadPromptSnippets());
   const [openSnippetsNonce, setOpenSnippetsNonce] = useState(0);
+  const [pendingComposerInsert, setPendingComposerInsert] = useState<{
+    readonly text: string;
+    readonly nonce: number;
+  } | null>(null);
+  const [isRestoringOfflineModel, setIsRestoringOfflineModel] = useState(true);
   const [rightInspectorTab, setRightInspectorTab] = useState<RightInspectorTab>('hopf');
   const [lastLabView, setLastLabView] = useState<'traces' | 'telemetry' | 'scoreboard'>('traces');
   const [focusMode, setFocusMode] = useState(false);
@@ -1207,7 +1214,9 @@ export default function App() {
     const unsubProg = GLOBAL_CONVERTED_MODEL_CLIENT.onProgress((ev) => {
       setConvertProgress(ev);
     });
-    GLOBAL_CONVERTED_MODEL_CLIENT.restoreOfflineModel().catch(() => {});
+    GLOBAL_CONVERTED_MODEL_CLIENT.restoreOfflineModel()
+      .catch(() => {})
+      .finally(() => setIsRestoringOfflineModel(false));
     return () => {
       unsubStatus();
       unsubProg();
@@ -5738,6 +5747,8 @@ export default function App() {
           }
         });
       }}
+      isRestoringOfflineModel={isRestoringOfflineModel}
+      pendingComposerInsert={pendingComposerInsert}
     />
   );
 
@@ -6511,6 +6522,15 @@ export default function App() {
                         setMobilePane('main');
                       }}
                       paused={shouldPause4DCanvases || rightInspectorTab !== 'hopf'}
+                      nativeMemoryModeLabel={
+                        activeNativeUorl
+                          ? `Native v${activeNativeUorl.version}${
+                              activeNativeUorl.v2Model?.memMode
+                                ? ` · M${activeNativeUorl.v2Model.memMode}`
+                                : ''
+                            }`
+                          : undefined
+                      }
                       chatContent={
                         centerView !== 'agent' && !splitWorkspace
                           ? renderChatPanel('sidebar')
@@ -6672,10 +6692,14 @@ export default function App() {
         />
       )}
 
-      <KeyboardShortcutsModal
-        open={showShortcutsModal}
-        onClose={() => setShowShortcutsModal(false)}
-      />
+      {showShortcutsModal && (
+        <Suspense fallback={null}>
+          <KeyboardShortcutsModal
+            open={showShortcutsModal}
+            onClose={() => setShowShortcutsModal(false)}
+          />
+        </Suspense>
+      )}
 
       <StudioToastStack toasts={toasts} onDismiss={dismissToast} />
 
@@ -6686,6 +6710,71 @@ export default function App() {
         files={files}
         artifacts={artifacts}
         workflows={projectWorkflows}
+        quickActions={(() => {
+          const actions: CommandPaletteQuickAction[] = [];
+          const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
+            (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
+          );
+          if (!convertedStatus.loaded && convertedStatus.savedOffline) {
+            actions.push({
+              id: 'resume-offline',
+              label: 'Resume Cached Offline Model',
+              detail: 'Restore WebGPU/WASM weights from browser IndexedDB',
+              run: () => {
+                void GLOBAL_CONVERTED_MODEL_CLIENT.restoreOfflineModel();
+              },
+            });
+          } else if (!convertedStatus.loaded && qwenPreset) {
+            actions.push({
+              id: 'load-qwen',
+              label: `Load Qwen2.5-1.5B (${qwenPreset.sizeLabel})`,
+              detail: 'Stream pre-converted 4D UOR-R4 model directly into WebGPU',
+              run: () => void handleImportConvertedUrl(qwenPreset.url),
+            });
+          }
+          actions.push(
+            {
+              id: 'new-mission',
+              label: 'New Agent Mission',
+              detail: 'Start a clean Agent conversation in the center workspace',
+              run: () => handleNewSession(),
+            },
+            {
+              id: 'zen-focus',
+              label: focusMode ? 'Exit Zen Focus Mode (⌘⇧Z)' : 'Toggle Zen Focus Mode (⌘⇧Z)',
+              detail: 'Collapse side panels for distraction-free coding & chat',
+              run: () => toggleFocusMode(),
+            },
+            {
+              id: 'split-pane',
+              label: splitWorkspace ? 'Close Split Agent + Editor' : 'Toggle Split Agent + Editor',
+              detail: 'Place live Agent chat side-by-side with the code editor',
+              run: () => toggleSplitWorkspace(),
+            },
+            {
+              id: 'toggle-inspector',
+              label: showRightPanel ? 'Hide Right Inspector' : 'Open Right Inspector (Hopf / Artifact / Diff)',
+              detail: 'Inspect 4D Hopf fiber, artifacts, and git diffs',
+              run: () => {
+                setShowRightPanel((v) => !v);
+                setMobilePane('telemetry');
+              },
+            },
+            {
+              id: 'open-models',
+              label: 'Manage Local & Native Models',
+              detail: 'Load .uor-lut checkpoints, Qwen2.5, or SmolLM2-135M',
+              run: () => openSettings('models'),
+            }
+          );
+          return actions;
+        })()}
+        snippets={snippets}
+        onInsertSnippet={(snippet) => {
+          setCenterView('agent');
+          setMobilePane('main');
+          setPendingComposerInsert({ text: snippet.prompt, nonce: Date.now() });
+        }}
         onNavigateView={(view) => {
           setCenterView(view);
           setMobilePane('main');

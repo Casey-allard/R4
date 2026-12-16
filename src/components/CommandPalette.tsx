@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Bookmark,
   FileCode2,
   FileText,
   Layers,
   Play,
   Search,
   Settings,
+  Sparkles,
   Terminal,
   Wrench,
   X,
@@ -13,17 +15,27 @@ import {
 import { AGENT_TOOL_REGISTRY, AgentArtifact, AgentToolName } from '../engine/agentToolHarness';
 import { WorkspaceFile } from '../engine/d11Runtime';
 import { DiscoveredSlashWorkflow } from '../engine/projectRulesAndWorkflows';
+import type { PromptSnippet } from '../engine/promptSnippets';
 import { SettingsTab } from './SettingsModal';
 
 export interface CommandPaletteAction {
   readonly id: string;
   readonly group:
+    | 'Quick Actions'
     | 'Views'
     | 'Workflows'
+    | 'Snippets'
     | 'Settings'
     | 'Workspace Files'
     | 'Artifacts'
     | 'Agent Tools';
+  readonly label: string;
+  readonly detail: string;
+  readonly run: () => void;
+}
+
+export interface CommandPaletteQuickAction {
+  readonly id: string;
   readonly label: string;
   readonly detail: string;
   readonly run: () => void;
@@ -36,6 +48,9 @@ interface CommandPaletteProps {
   files: readonly WorkspaceFile[];
   artifacts: readonly AgentArtifact[];
   workflows?: readonly DiscoveredSlashWorkflow[];
+  quickActions?: readonly CommandPaletteQuickAction[];
+  snippets?: readonly PromptSnippet[];
+  onInsertSnippet?: (snippet: PromptSnippet) => void;
   onNavigateView: (view: 'agent' | 'files' | 'traces' | 'telemetry' | 'scoreboard') => void;
   onOpenSettings: (tab: SettingsTab) => void;
   onOpenFile: (path: string) => void;
@@ -51,6 +66,9 @@ export function CommandPalette({
   files,
   artifacts,
   workflows = [],
+  quickActions = [],
+  snippets = [],
+  onInsertSnippet,
   onNavigateView,
   onOpenSettings,
   onOpenFile,
@@ -201,9 +219,27 @@ export function CommandPalette({
       run: () => onRunToolSample(t.name),
     }));
 
+    const quickActionEntries: CommandPaletteAction[] = quickActions.map((qa) => ({
+      id: `qa-${qa.id}`,
+      group: 'Quick Actions',
+      label: qa.label,
+      detail: qa.detail,
+      run: qa.run,
+    }));
+
+    const snippetActions: CommandPaletteAction[] = snippets.map((sn) => ({
+      id: `sn-${sn.id}`,
+      group: 'Snippets',
+      label: sn.title,
+      detail: sn.prompt,
+      run: () => onInsertSnippet?.(sn),
+    }));
+
     return [
+      ...quickActionEntries,
       ...views,
       ...workflowActions,
+      ...snippetActions,
       ...settingsActions,
       ...artifactActions,
       ...fileActions,
@@ -213,12 +249,15 @@ export function CommandPalette({
     artifacts,
     files,
     mode,
+    onInsertSnippet,
     onNavigateView,
     onOpenArtifact,
     onOpenFile,
     onOpenSettings,
     onRunToolSample,
     onRunWorkflow,
+    quickActions,
+    snippets,
     workflows,
   ]);
 
@@ -322,17 +361,21 @@ export function CommandPalette({
             filtered.map((item, idx) => {
               const selected = idx === selectedIndex;
               const Icon =
-                item.group === 'Views'
-                  ? Layers
-                  : item.group === 'Workflows'
-                    ? Terminal
-                    : item.group === 'Settings'
-                      ? Settings
-                      : item.group === 'Workspace Files'
-                        ? FileCode2
-                        : item.group === 'Artifacts'
-                          ? FileText
-                          : Wrench;
+                item.group === 'Quick Actions'
+                  ? Sparkles
+                  : item.group === 'Views'
+                    ? Layers
+                    : item.group === 'Workflows'
+                      ? Terminal
+                      : item.group === 'Snippets'
+                        ? Bookmark
+                        : item.group === 'Settings'
+                          ? Settings
+                          : item.group === 'Workspace Files'
+                            ? FileCode2
+                            : item.group === 'Artifacts'
+                              ? FileText
+                              : Wrench;
               return (
                 <button
                   key={item.id}
@@ -358,7 +401,9 @@ export function CommandPalette({
                     </div>
                   </div>
                   <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-[#6B7384]">
-                    {(item.group === 'Agent Tools' || item.group === 'Workflows') && (
+                    {(item.group === 'Agent Tools' ||
+                      item.group === 'Workflows' ||
+                      item.group === 'Quick Actions') && (
                       <Play className="h-2.5 w-2.5 text-[#4ADE80]" />
                     )}
                     <span>{item.group}</span>
