@@ -458,9 +458,7 @@ export function Living4DManifoldBackdrop({
         const leftX = leftInset + 22;
         ctx.font = '11px "JetBrains Mono", monospace';
         ctx.fillStyle = 'rgba(148, 163, 184, 0.72)';
-        const modelTag = modelLabel ? `${modelLabel}  ·  ` : '';
-        const speedTag = m.tokensPerSec > 0 ? `  ·  ${m.tokensPerSec.toLocaleString()} tok/s` : '';
-        const stateLine = `${modelTag}S³ (${qa.toFixed(2)}, ${qb.toFixed(2)}, ${qc.toFixed(2)}, ${qd.toFixed(2)})  ·  S¹ ${Math.round((m.fiberPhaseRad * 180) / Math.PI)}°  ·  shell ${m.radialShell}  ·  Cl(0,6) f${m.cl06Frame}${speedTag}`;
+        const stateLine = `S³ (${qa.toFixed(2)}, ${qb.toFixed(2)}, ${qc.toFixed(2)}, ${qd.toFixed(2)})  ·  S¹ ${Math.round((m.fiberPhaseRad * 180) / Math.PI)}°  ·  shell ${m.radialShell}  ·  Cl(0,6) f${m.cl06Frame}`;
         ctx.fillText(stateLine, leftX, bottomY);
       }
 

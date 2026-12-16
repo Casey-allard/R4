@@ -48,6 +48,8 @@ export interface NativeUorlGenerateOptions {
     elapsedMs: number;
     cl06Frame: number;
     sparsemaxSupport: number;
+    headBetaQ8?: readonly number[];
+    headMemRms?: readonly number[];
   }) => void;
 }
 
@@ -64,6 +66,8 @@ export interface NativeUorlGenerateResult {
   readonly backendLabel: string;
   readonly cl06Frame: number;
   readonly sparsemaxSupport: number;
+  readonly headBetaQ8?: readonly number[];
+  readonly headMemRms?: readonly number[];
   readonly trace: OtelUorTrace;
 }
 
@@ -143,6 +147,8 @@ export async function generateNativeUorlReply(
   const generatedIds: number[] = [];
   let cl06Frame = 0;
   let sparsemaxSupport = 0;
+  let latestHeadBetaQ8: number[] | undefined;
+  let latestHeadMemRms: number[] | undefined;
 
   if (session.v9Model && session.v9Runner) {
     const runner = session.v9Runner;
@@ -229,12 +235,17 @@ export async function generateNativeUorlReply(
       const elapsedMs = Math.max(0.1, now - t0);
       const decodeElapsedMs = Math.max(0.1, now - tPrefillEnd);
       const tokPerSec = Math.round((generatedIds.length / decodeElapsedMs) * 1000);
+      latestHeadBetaQ8 = Array.from(state.lastHeadBetaQ8);
+      latestHeadMemRms = Array.from(state.lastHeadMemRms);
+      cl06Frame = state.cl06Frames[Math.max(0, state.cl06Frames.length - 1)] ?? 0;
       opts.onToken?.(piece, {
         tokensGenerated: generatedIds.length,
         tokensPerSec: tokPerSec,
         elapsedMs,
-        cl06Frame: 0,
+        cl06Frame,
         sparsemaxSupport: 0,
+        headBetaQ8: latestHeadBetaQ8,
+        headMemRms: latestHeadMemRms,
       });
 
       const hitStop = stopSequences.find((s) => s && s !== '<EOS>' && generatedText.includes(s));
@@ -374,6 +385,8 @@ export async function generateNativeUorlReply(
     backendLabel,
     cl06Frame,
     sparsemaxSupport,
+    ...(latestHeadBetaQ8 ? { headBetaQ8: latestHeadBetaQ8 } : {}),
+    ...(latestHeadMemRms ? { headMemRms: latestHeadMemRms } : {}),
     trace,
   };
 }

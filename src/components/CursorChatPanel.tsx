@@ -2658,11 +2658,6 @@ export function CursorChatPanel({
                   )}
                 </button>
                 <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums text-[#7C879D]">
-                  {liveFocusInfo.streamStats && liveFocusInfo.streamStats.streamTokPerSec > 0 && (
-                    <span className="hidden sm:inline text-[#6EE7B7]">
-                      {liveFocusInfo.streamStats.streamTokPerSec.toFixed(1)} tok/s
-                    </span>
-                  )}
                   {liveFocusInfo.streamStats && liveFocusInfo.streamStats.elapsedMs > 0 && (
                     <span>{(liveFocusInfo.streamStats.elapsedMs / 1000).toFixed(1)}s</span>
                   )}
@@ -2730,7 +2725,7 @@ export function CursorChatPanel({
             />
           )}
 
-          {/* Suggested Starter Prompts docked directly above the composer on an empty front page */}
+          {/* Actionable First-Run Banner above Starter Prompts (only shown when action/status exists) */}
           {isCenter &&
             isEmpty &&
             !showContextPicker &&
@@ -2741,53 +2736,47 @@ export function CursorChatPanel({
             slashMatches.length === 0 &&
             mentionMatches.length === 0 && (
               <div className="studio-fade-in mb-3 space-y-2.5">
-                {harnessTarget.kind === 'hopf-local' && (
-                  <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px] text-[#95A0B8] [text-shadow:0_1px_12px_rgba(5,7,11,0.9)]">
-                    <span>{activeTargetLabel}</span>
-                    {!convertedStatus.loaded && isRestoringOfflineModel && (
-                      <>
-                        <span className="text-white/20">·</span>
-                        <span
-                          data-testid="hero-restoring-offline-pill"
-                          className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 text-amber-200"
-                        >
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                          <span>Resuming cached model…</span>
-                        </span>
-                      </>
-                    )}
-                    {!convertedStatus.loaded &&
+                {harnessTarget.kind === 'hopf-local' &&
+                  (() => {
+                    const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
+                      (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
+                    );
+                    const showRestoring = !convertedStatus.loaded && isRestoringOfflineModel;
+                    const showResume =
+                      !convertedStatus.loaded &&
                       !isRestoringOfflineModel &&
                       convertedStatus.savedOffline &&
-                      onRestoreOfflineModel && (
-                      <>
-                        <span className="text-white/20">·</span>
-                        <button
-                          type="button"
-                          data-testid="hero-resume-cached-model-btn"
-                          onClick={onRestoreOfflineModel}
-                          disabled={isConvertingModel}
-                          className="rounded-full border border-[#34D399]/35 bg-[#34D399]/12 px-2.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-[#34D399]/22 hover:text-white disabled:opacity-50"
-                        >
-                          Resume Cached Model
-                        </button>
-                      </>
-                    )}
-                    {(() => {
-                      const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
-                        (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
-                      );
-                      if (
-                        convertedStatus.loaded ||
-                        convertedStatus.savedOffline ||
-                        !onQuickLoadPresetModel ||
-                        !qwenPreset
-                      ) {
-                        return null;
-                      }
-                      return (
-                        <>
-                          <span className="text-white/20">·</span>
+                      Boolean(onRestoreOfflineModel);
+                    const showQuickQwen =
+                      !convertedStatus.loaded &&
+                      !isRestoringOfflineModel &&
+                      !convertedStatus.savedOffline &&
+                      Boolean(onQuickLoadPresetModel) &&
+                      Boolean(qwenPreset);
+                    if (!showRestoring && !showResume && !showQuickQwen) return null;
+                    return (
+                      <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px] text-[#95A0B8] [text-shadow:0_1px_12px_rgba(5,7,11,0.9)]">
+                        {showRestoring && (
+                          <span
+                            data-testid="hero-restoring-offline-pill"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 text-amber-200"
+                          >
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <span>Resuming cached model…</span>
+                          </span>
+                        )}
+                        {showResume && onRestoreOfflineModel && (
+                          <button
+                            type="button"
+                            data-testid="hero-resume-cached-model-btn"
+                            onClick={onRestoreOfflineModel}
+                            disabled={isConvertingModel}
+                            className="rounded-full border border-[#34D399]/35 bg-[#34D399]/12 px-2.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-[#34D399]/22 hover:text-white disabled:opacity-50"
+                          >
+                            Resume Cached Model
+                          </button>
+                        )}
+                        {showQuickQwen && onQuickLoadPresetModel && qwenPreset && (
                           <button
                             type="button"
                             data-testid="hero-quick-load-qwen-btn"
@@ -2797,20 +2786,10 @@ export function CursorChatPanel({
                           >
                             Load Qwen2.5-1.5B ({qwenPreset.sizeLabel})
                           </button>
-                        </>
-                      );
-                    })()}
-                    <span className="text-white/20">·</span>
-                    <button
-                      type="button"
-                      data-testid="empty-load-model-btn"
-                      onClick={onOpenModels}
-                      className="text-[#38BDF8] transition-colors hover:text-white"
-                    >
-                      All models →
-                    </button>
-                  </div>
-                )}
+                        )}
+                      </div>
+                    );
+                  })()}
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   {STARTER_PROMPTS.map((prompt) => (
                     <button
@@ -2935,14 +2914,6 @@ export function CursorChatPanel({
                       : convertedStatus.savedOffline || isRestoringOfflineModel
                         ? 'bg-[#F59E0B]'
                         : 'bg-[#64748B]';
-                  let tokSec: number | null = null;
-                  for (let mi = messages.length - 1; mi >= 0; mi--) {
-                    const m = messages[mi];
-                    if (m.role === 'assistant' && m.streamStats && m.streamStats.streamTokPerSec > 0) {
-                      tokSec = m.streamStats.streamTokPerSec;
-                      break;
-                    }
-                  }
                   return (
                     <button
                       type="button"
@@ -2959,11 +2930,6 @@ export function CursorChatPanel({
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
                       <span className="max-w-[160px] truncate">{activeTargetLabel}</span>
-                      {tokSec !== null && (
-                        <span className="hidden rounded bg-white/[0.06] px-1 py-0.25 text-[9.5px] tabular-nums text-[#6EE7B7] sm:inline">
-                          {tokSec >= 100 ? Math.round(tokSec) : tokSec.toFixed(1)} tok/s
-                        </span>
-                      )}
                       <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7A90]" />
                     </button>
                   );

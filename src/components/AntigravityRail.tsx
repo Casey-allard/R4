@@ -7,7 +7,6 @@ import {
   MessageSquare,
   Plus,
   Search,
-  Settings,
   Trash2,
   X,
 } from 'lucide-react';
@@ -34,7 +33,7 @@ interface AntigravityRailProps {
   activeArtifactId: string | null;
   onOpenArtifact: (artifact: AgentArtifact) => void;
   onOpenCommandPalette: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings?: () => void;
   modifiedFilesCount?: number;
   onOpenDiffReview?: () => void;
   widthPx?: number;
@@ -50,7 +49,6 @@ export function AntigravityRail({
   activeArtifactId,
   onOpenArtifact,
   onOpenCommandPalette,
-  onOpenSettings,
   modifiedFilesCount = 0,
   onOpenDiffReview,
   widthPx,
@@ -288,21 +286,6 @@ export function AntigravityRail({
             </div>
           </section>
         )}
-      </div>
-
-      {/* Bottom Settings Entry */}
-      <div className="border-t border-white/[0.05] p-2.5">
-        <button
-          type="button"
-          onClick={onOpenSettings}
-          className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-[#80899D] transition-colors hover:bg-white/[0.04] hover:text-white"
-        >
-          <span className="flex items-center gap-2">
-            <Settings className="h-3.5 w-3.5 text-[#667085]" />
-            <span>Settings</span>
-          </span>
-          <span className="font-mono text-[10px] text-[#555E70]">⌘,</span>
-        </button>
       </div>
     </aside>
   );

@@ -740,6 +740,10 @@ export default function App() {
     GLOBAL_CONVERTED_MODEL_CLIENT.getStatus()
   );
   const [activeNativeUorl, setActiveNativeUorl] = useState<NativeUorlLoadedSession | null>(null);
+  const [nativeHeadTelemetry, setNativeHeadTelemetry] = useState<{
+    readonly headBetaQ8: readonly number[];
+    readonly headMemRms: readonly number[];
+  } | null>(null);
   const nativeUorlAbortRef = useRef<AbortController | null>(null);
   const [storageQuotaWarning, setStorageQuotaWarning] = useState<string | null>(null);
   const [convertProgress, setConvertProgress] = useState<ConversionProgressEvent | null>(null);
@@ -2150,6 +2154,7 @@ export default function App() {
     GLOBAL_UOR_RUNTIME.holonomy.reset();
     const report = GLOBAL_UOR_RUNTIME.runD11ForwardPass('Reset 4D Hopf trail');
     setManifold(report.manifold);
+    setNativeHeadTelemetry(null);
     setFocusedTokenIndex(null);
     syncMergedTraces();
     setPulseCounter((c) => c + 1);
@@ -3555,6 +3560,12 @@ export default function App() {
             signal: abortController.signal,
             onToken: (piece, stats) => {
               streamedText += piece;
+              if (stats.headBetaQ8) {
+                setNativeHeadTelemetry({
+                  headBetaQ8: stats.headBetaQ8,
+                  headMemRms: stats.headMemRms ?? [],
+                });
+              }
               updateAssistant((msg) => ({
                 ...msg,
                 content: streamedText,
@@ -5778,13 +5789,20 @@ export default function App() {
           {!isLabView && (
             <button
               type="button"
-              aria-pressed={showMobileRail}
-              aria-label={showMobileRail ? 'Close Mission Inbox' : 'Open Mission Inbox'}
-              title="Missions"
-              onClick={() => setShowMobileRail((v) => !v)}
-              className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 xl:hidden ${
-                showMobileRail
-                  ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
+              data-testid="header-missions-toggle"
+              aria-pressed={showAgentRail || showMobileRail}
+              aria-label="Toggle Missions Rail"
+              title="Toggle Missions Rail"
+              onClick={() => {
+                if (typeof window !== 'undefined' && window.innerWidth >= 1280) {
+                  setShowAgentRail((v) => !v);
+                } else {
+                  setShowMobileRail((v) => !v);
+                }
+              }}
+              className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 ${
+                showAgentRail || showMobileRail
+                  ? 'bg-white/[0.08] text-white'
                   : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
               }`}
             >
@@ -5806,7 +5824,11 @@ export default function App() {
           >
             <span>UOR-R4</span>
             {activeNativeUorl && (
-              <span className="font-mono text-[10px] font-normal text-[#34D399]/90">v9</span>
+              <span className="font-mono text-[10px] font-normal text-[#34D399]/90">
+                {(activeNativeUorl.v2Model?.memMode ?? 0) >= 5
+                  ? 'v11'
+                  : `v${activeNativeUorl.version}`}
+              </span>
             )}
           </a>
         </div>
@@ -6236,28 +6258,6 @@ export default function App() {
                     </StudioErrorBoundary>
                   </div>
 
-                  {/* Whisper-Quiet Floating Corner Rail Toggles */}
-                  <button
-                    type="button"
-                    onClick={() => setShowAgentRail((v) => !v)}
-                    aria-label="Toggle workspace rail"
-                    title={showAgentRail ? 'Hide left rail' : 'Show left rail'}
-                    className="absolute top-3 left-3 z-20 hidden h-7 w-7 items-center justify-center rounded-lg text-[#758096] backdrop-blur-md transition-all hover:bg-white/[0.08] hover:text-white active:scale-95 xl:flex"
-                  >
-                    <PanelLeft className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setShowRightPanel((v) => !v)}
-                    aria-label="Toggle right 4D Hopf panel"
-                    title={showRightPanel ? 'Hide 4D Hopf panel' : 'Show 4D Hopf panel'}
-                    className={`absolute top-3 right-3 z-20 hidden h-7 w-7 items-center justify-center rounded-lg backdrop-blur-md transition-all hover:bg-white/[0.08] hover:text-white active:scale-95 lg:flex ${
-                      showRightPanel ? 'text-[#758096]' : 'text-[#38BDF8]'
-                    }`}
-                  >
-                    <PanelRight className="h-3.5 w-3.5" />
-                  </button>
-
                   {renderChatPanel('center')}
                 </div>
               )}
@@ -6522,6 +6522,16 @@ export default function App() {
                         setMobilePane('main');
                       }}
                       paused={shouldPause4DCanvases || rightInspectorTab !== 'hopf'}
+                      headBetaQ8={
+                        harnessTarget.kind === 'native-uorl'
+                          ? nativeHeadTelemetry?.headBetaQ8
+                          : undefined
+                      }
+                      headMemRms={
+                        harnessTarget.kind === 'native-uorl'
+                          ? nativeHeadTelemetry?.headMemRms
+                          : undefined
+                      }
                       nativeMemoryModeLabel={
                         activeNativeUorl
                           ? `Native v${activeNativeUorl.version}${
