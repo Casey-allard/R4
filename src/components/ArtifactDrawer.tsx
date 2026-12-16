@@ -122,7 +122,7 @@ export function ArtifactDrawer({
       <div
         className={
           embedded
-            ? 'flex h-full w-full flex-col bg-transparent'
+            ? 'flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-transparent'
             : 'studio-drawer-in flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-[#0B0E15]/92 shadow-[-24px_0_80px_rgba(0,0,0,0.65)] backdrop-blur-2xl'
         }
         onClick={(e) => e.stopPropagation()}

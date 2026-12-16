@@ -7195,8 +7195,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--studio-bg-stage)] text-[var(--studio-text-primary)]">
       {/* Whisper-Quiet Obsidian Glass Header */}
-      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#07090D]/82 px-2.5 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150 sm:gap-3 sm:px-4">
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-white/[0.06] bg-[#07090D]/82 px-2 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150 sm:gap-3 sm:px-4">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {!isLabView && (
             <button
               type="button"
@@ -7211,7 +7211,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   setShowMobileRail((v) => !v);
                 }
               }}
-              className={`flex h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 ${
+              className={`flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition-all active:scale-95 sm:gap-1.5 sm:px-2 ${
                 showAgentRail || showMobileRail
                   ? 'bg-white/[0.08] text-white'
                   : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
@@ -7340,7 +7340,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 }
                 setMobilePane('main');
               }}
-              className={`shrink-0 whitespace-nowrap rounded-lg px-2 py-1 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-3 ${
+              className={`shrink-0 whitespace-nowrap rounded-lg px-1.5 py-1 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-3 ${
                 item.active
                   ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_3px_rgba(0,0,0,0.4)]'
                   : 'text-[#828B9E] hover:bg-white/[0.045] hover:text-[#E2E8F5]'
@@ -7351,7 +7351,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           ))}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-1">
+        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
           <button
             type="button"
             data-testid="header-split-toggle"
@@ -7390,7 +7390,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setMobilePane('main');
               setShowTerminal((v) => !v);
             }}
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 ${
+            className={`flex h-7 w-6 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 sm:w-7 ${
               showTerminal
                 ? 'bg-[#34D399]/15 text-[#6EE7B7] ring-1 ring-inset ring-[#34D399]/25'
                 : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
@@ -7408,7 +7408,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setPaletteMode('all');
               setShowCommandPalette(true);
             }}
-            className="flex h-7 items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.025] px-2 text-[11px] font-medium text-[#828B9E] transition-all hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white active:scale-95"
+            className="flex h-7 w-6 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.025] text-[11px] font-medium text-[#828B9E] transition-all hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white active:scale-95 md:w-auto md:px-2"
           >
             <Search className="h-3 w-3" />
             <span className="hidden font-mono text-[10px] md:inline">⌘K</span>
@@ -7422,7 +7422,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 aria-label={mobilePane === 'telemetry' ? 'Close Right Inspector' : 'Open Right Inspector'}
                 title="Toggle Right Inspector"
                 onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
-                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 lg:hidden ${
+                className={`flex h-7 w-6 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 sm:w-7 lg:hidden ${
                   mobilePane === 'telemetry'
                     ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
                     : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
@@ -7455,7 +7455,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             aria-label="Open Settings"
             title="Settings & Appearance (⌘,)"
             onClick={() => openSettings('general')}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#828B9E] transition-all hover:bg-white/[0.07] hover:text-white active:scale-95"
+            className="flex h-7 w-6 shrink-0 items-center justify-center rounded-lg text-[#828B9E] transition-all hover:bg-white/[0.07] hover:text-white active:scale-95 sm:w-7"
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
