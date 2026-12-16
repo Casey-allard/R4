@@ -1,0 +1,10 @@
+== e-ctl: 0 dhmem, 0 d_qk
+== e-recall: 0 dhmem, 0 d_qk
+== e-prose: 17 dhmem, 3 d_qk
+  step 1300  b5 dhmem=4 d_v=0 d_qk=0 d_carrier=0
+  step 1500  b7 dhmem=0 d_v=0 d_qk=3 d_carrier=0
+  step 1800  b8 dhmem=7 d_v=0 d_qk=0 d_carrier=0
+  step 1800  b6 dhmem=5 d_v=0 d_qk=0 d_carrier=0
+  step 1800  b4 dhmem=1 d_v=0 d_qk=0 d_carrier=0
+== d-prose: 2 dhmem, 0 d_qk
+  step 1800  b5 dhmem=2 d_v=0 d_qk=0 d_carrier=0
