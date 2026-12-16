@@ -13,6 +13,7 @@ import {
   normalizeTaskSteps,
   parseAgentToolCalls,
   parseOpenAiToolCalls,
+  shouldUseLightCasualPrompt,
 } from './agentToolHarness.ts';
 
 test('AGENT_TOOL_REGISTRY exposes all 18 non-Google Antigravity & GitHub tools', () => {
@@ -401,5 +402,38 @@ test('extractImplicitShellToolCalls and parseAgentToolCalls handle Python plotti
   assert.equal(parsedFallback.calls[0].name, 'python_exec');
   assert.ok(String(parsedFallback.calls[0].arguments.code).includes('import math'));
   assert.ok(String(parsedFallback.calls[0].arguments.code).includes('print('));
+});
+
+test('shouldUseLightCasualPrompt keeps tools enabled for Python/plot/Linux prompts while staying light for casual chat', () => {
+  assert.equal(
+    shouldUseLightCasualPrompt({
+      text: 'Run Python to plot a 4D Hopf fibration projection and summarize the fiber twist.',
+      mode: 'agent',
+      attachedCount: 0,
+      allowOnlineTools: false,
+      priorHadToolsOrAttachments: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldUseLightCasualPrompt({
+      text: 'Boot Alpine Linux VM, run uname -a, and inspect the workspace files.',
+      mode: 'agent',
+      attachedCount: 0,
+      allowOnlineTools: false,
+      priorHadToolsOrAttachments: false,
+    }),
+    false
+  );
+  assert.equal(
+    shouldUseLightCasualPrompt({
+      text: 'hey how are you doing today?',
+      mode: 'agent',
+      attachedCount: 0,
+      allowOnlineTools: false,
+      priorHadToolsOrAttachments: false,
+    }),
+    true
+  );
 });
 

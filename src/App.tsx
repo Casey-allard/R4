@@ -6409,6 +6409,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       pendingApproval={pendingApproval}
       onResolveApproval={handleResolveApproval}
       onOpenArtifactByName={handleOpenArtifactByName}
+      artifacts={artifacts}
       onOpenFile={handleSelectFile}
       onUploadFilesFromChat={() => handleTriggerUploadFiles(true)}
       onDropFilesToChat={(dropped) => void handleIngestUploadedFiles(dropped, true)}

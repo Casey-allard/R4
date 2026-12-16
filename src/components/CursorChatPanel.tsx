@@ -46,7 +46,7 @@ import {
 } from './AntigravityTurnCards';
 import { ChangedFilesReviewBar } from './ChangedFilesReviewBar';
 import { ComposerContextMeter } from './ComposerContextMeter';
-import { AgentTaskStep, DynamicAgentToolName } from '../engine/agentToolHarness';
+import { AgentArtifact, AgentTaskStep, DynamicAgentToolName } from '../engine/agentToolHarness';
 import {
   ChatMode,
   D11StepReport,
@@ -232,6 +232,7 @@ interface CursorChatPanelProps {
   hasTerminalOutput?: boolean;
   hasLatestTrace?: boolean;
   artifactCount?: number;
+  artifacts?: readonly AgentArtifact[];
   onQuickLoadPresetModel?: (url: string, label: string) => void;
   onRestoreOfflineModel?: () => void;
   isRestoringOfflineModel?: boolean;
@@ -796,6 +797,7 @@ export function CursorChatPanel({
   hasTerminalOutput = false,
   hasLatestTrace = false,
   artifactCount = 0,
+  artifacts = [],
   onQuickLoadPresetModel,
   onRestoreOfflineModel,
   isRestoringOfflineModel = false,
@@ -1850,66 +1852,98 @@ export function CursorChatPanel({
                       );
                     })()}
 
-                    {/* Inline Python / HTML / SVG Visual Outputs */}
-                    {msg.inlineVisuals && msg.inlineVisuals.length > 0 && (
-                      <div className="space-y-2.5">
-                        {msg.inlineVisuals.map((vis) => (
-                          <div
-                            key={vis.name}
-                            data-testid="inline-visual-card"
-                            className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0F17]/90 shadow-lg backdrop-blur-xl"
-                          >
-                            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.03] px-3 py-2 text-[11px]">
-                              <div className="min-w-0 truncate">
-                                <span className="font-medium text-[#ECF1FA]">{vis.title}</span>
-                                <span className="ml-2 font-mono text-[10px] text-[#7F899E]">
-                                  {vis.name}
-                                </span>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    const mime = vis.kind === 'svg' ? 'image/svg+xml' : 'text/html';
-                                    const blob = new Blob([vis.content], { type: mime });
-                                    const url = URL.createObjectURL(blob);
-                                    const a = document.createElement('a');
-                                    a.href = url;
-                                    a.download = vis.name;
-                                    a.click();
-                                    URL.revokeObjectURL(url);
-                                  }}
-                                  title={`Download ${vis.name}`}
-                                  className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white"
-                                >
-                                  <Download className="h-3 w-3" />
-                                  <span>Download</span>
-                                </button>
-                                {onOpenArtifactByName && (
+                    {/* Inline Python / HTML / SVG Visual Outputs (persisted via artifact rehydration) */}
+                    {(() => {
+                      const directVisuals = msg.inlineVisuals ?? [];
+                      const seenVisualNames = new Set(directVisuals.map((v) => v.name));
+                      const rehydrated: ChatInlineVisual[] = [...directVisuals];
+                      if (msg.artifactNames && msg.artifactNames.length > 0 && artifacts.length > 0) {
+                        for (const artName of msg.artifactNames) {
+                          if (seenVisualNames.has(artName)) continue;
+                          const matchedArt = artifacts.find((a) => a.name === artName);
+                          if (!matchedArt) continue;
+                          const trimmed = matchedArt.content.trimStart();
+                          const isSvgArt =
+                            matchedArt.name.toLowerCase().endsWith('.svg') ||
+                            /^(?:<\?xml[\s\S]{0,400}?)?(?:<!doctype\s+svg[\s\S]{0,400}?)?<svg\b/i.test(
+                              trimmed
+                            );
+                          const isHtmlArt =
+                            !isSvgArt &&
+                            (matchedArt.name.toLowerCase().endsWith('.html') ||
+                              /^<!doctype\s+html\b|^<html\b/i.test(trimmed));
+                          if (isSvgArt || isHtmlArt) {
+                            seenVisualNames.add(matchedArt.name);
+                            rehydrated.push({
+                              name: matchedArt.name,
+                              title: matchedArt.title,
+                              kind: isHtmlArt ? 'html' : 'svg',
+                              content: matchedArt.content,
+                            });
+                          }
+                        }
+                      }
+                      if (rehydrated.length === 0) return null;
+                      return (
+                        <div className="space-y-2.5">
+                          {rehydrated.map((vis) => (
+                            <div
+                              key={vis.name}
+                              data-testid="inline-visual-card"
+                              className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0F17]/90 shadow-lg backdrop-blur-xl"
+                            >
+                              <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.03] px-3 py-2 text-[11px]">
+                                <div className="min-w-0 truncate">
+                                  <span className="font-medium text-[#ECF1FA]">{vis.title}</span>
+                                  <span className="ml-2 font-mono text-[10px] text-[#7F899E]">
+                                    {vis.name}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-1.5">
                                   <button
                                     type="button"
-                                    data-testid="inline-visual-inspect-btn"
-                                    onClick={() => onOpenArtifactByName(vis.name)}
-                                    title="Open in Artifact Inspector"
-                                    className="flex items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10.5px] text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white"
+                                    onClick={() => {
+                                      const mime = vis.kind === 'svg' ? 'image/svg+xml' : 'text/html';
+                                      const blob = new Blob([vis.content], { type: mime });
+                                      const url = URL.createObjectURL(blob);
+                                      const a = document.createElement('a');
+                                      a.href = url;
+                                      a.download = vis.name;
+                                      a.click();
+                                      URL.revokeObjectURL(url);
+                                    }}
+                                    title={`Download ${vis.name}`}
+                                    className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white"
                                   >
-                                    <ExternalLink className="h-3 w-3" />
-                                    <span>Inspect</span>
+                                    <Download className="h-3 w-3" />
+                                    <span>Download</span>
                                   </button>
-                                )}
+                                  {onOpenArtifactByName && (
+                                    <button
+                                      type="button"
+                                      data-testid="inline-visual-inspect-btn"
+                                      onClick={() => onOpenArtifactByName(vis.name)}
+                                      title="Open in Artifact Inspector"
+                                      className="flex items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10.5px] text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white"
+                                    >
+                                      <ExternalLink className="h-3 w-3" />
+                                      <span>Inspect</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="p-2.5">
+                                <HtmlSandboxPreviewCard
+                                  code={vis.content}
+                                  title={vis.name}
+                                  heightClass="h-80"
+                                />
                               </div>
                             </div>
-                            <div className="p-2.5">
-                              <HtmlSandboxPreviewCard
-                                code={vis.content}
-                                title={vis.name}
-                                heightClass="h-80"
-                              />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                          ))}
+                        </div>
+                      );
+                    })()}
 
                     {msg.isError ? (
                       <div className="rounded-xl border border-rose-400/20 bg-rose-950/25 p-3 text-xs text-[#FCA5A5] backdrop-blur-sm">

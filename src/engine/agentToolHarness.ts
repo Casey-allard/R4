@@ -2477,7 +2477,7 @@ export function buildLocalDynamicContextLines(opts: LocalDynamicContextOptions):
 }
 
 const WORKSPACE_OR_TOOL_INTENT_RE =
-  /@\w|\.(ts|tsx|js|jsx|rs|py|md|json|css|html|wgsl|toml|yaml|yml|sh)\b|hopf_s3|uor-r4|workspace|active file|codebase|editor|refactor|file|folder|repo|github|\bgit\b|debug|\bfix\b|implement|artifact|walkthrough|terminal|shell|command|script|\btest\b|\bbuild\b|compile|lint|search|grep|\bread\b|\bwrite\b|\bedit\b|\bdelete\b|\bmcp\b|\bskill\b|plugin|\btool\b|\bproject\b|\brules?\b|\bcode\b|\bfunction\b|\bclass\b|\bcomponent\b|\bshader\b|webgpu|wasm|kernel|\bengine\b/i;
+  /@\w|\.(ts|tsx|js|jsx|rs|py|md|json|css|html|wgsl|toml|yaml|yml|sh)\b|hopf_s3|uor-r4|workspace|active file|codebase|editor|refactor|file|folder|repo|github|\bgit\b|debug|\bfix\b|implement|artifact|walkthrough|terminal|shell|command|script|\btest\b|\bbuild\b|compile|lint|search|grep|\bread\b|\bwrite\b|\bedit\b|\bdelete\b|\bmcp\b|\bskill\b|plugin|\btool\b|\bproject\b|\brules?\b|\bcode\b|\bfunction\b|\bclass\b|\bcomponent\b|\bshader\b|webgpu|wasm|kernel|\bengine\b|\bpython3?\b|\bpip3?\b|\bpytest\b|\bmatplotlib\b|\bnumpy\b|\blinux\b|\balpine\b|\bplot\b|\bchart\b|\bgraph\b|\bvisualiz|\bvisualis|\bdiagram\b|\bmermaid\b|\bcalculate\b|\bcompute\b|\bsimulate\b|\bfibration\b|\b(?:run|execute)\b/i;
 
 const ONLINE_TOOL_INTENT_RE =
   /\b(latest|news|weather|price|stock|score|today|current|look up|google|web|internet|online|wikipedia|fetch)\b|https?:\/\//i;
