@@ -1,0 +1,26 @@
+=== 2026-12-16T14:38:16Z head e2bd6f4 trainer 6d240ea5b1d28761
+--- G1 PTX
+  45 of 50 PR 20 kernels identical, 50 in total; changed: hopf_qkn_seq_bwd_dk16_gate_kernel hopf_qkn_seq_bwd_dk16_gate_q10_kernel hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel hopf_qkn_seq_bwd_dk16_kernel hopf_qkn_seq_bwd_kernel
+--- G1 fwd-check exit=0 | 36 of 36 cases 50/50
+--- G1 mem-equiv against PR 20: forward lines differing 0 of 36 | backward 72 cases: 36 with nothing past +-4 (0 differ, must be 0), 36 with values past +-4 (36 differ); d_carrier, w_conv, w_out or the d_carrier fuse differ in 0 (must be 0)
+--- G2 smokes
+  plain exit=0 | BIT-EXACT | file 8a470c28c5e1a58b, PR 20 8a470c28c5e1a58b same
+  nts exit=0 | BIT-EXACT | file 2606804a8d53beb5, PR 20 2606804a8d53beb5 same
+  exact exit=0 | BIT-EXACT | file f4a721de55c5fd92, PR 20 f4a721de55c5fd92 same
+  d1 exit=0 | BIT-EXACT | file 41ef18ef987e16c8, PR 20 41ef18ef987e16c8 same
+  d2 exit=0 | BIT-EXACT | file 4e006dd14270e343, PR 20 4e006dd14270e343 same
+  s1 exit=0 | BIT-EXACT | file 404712997d015117, PR 20 404712997d015117 same
+  s2 exit=0 | BIT-EXACT | file dfe23955fc145b89, PR 20 dfe23955fc145b89 same
+  v11a exit=0 | BIT-EXACT | file 962beeadb3273d1f, PR 20 962beeadb3273d1f same
+  v11b exit=0 | BIT-EXACT | file 69f975eaf053c086, PR 20 69f975eaf053c086 same
+  v11c exit=0 | BIT-EXACT | file 7b79e2c57a5f98d4, PR 20 7b79e2c57a5f98d4 same
+  v11d exit=0 | BIT-EXACT | file cdec8cb106ae8cb1, PR 20 cdec8cb106ae8cb1 same
+  v11e exit=0 | BIT-EXACT | file 0e5dd7d72513ee51, PR 20 0e5dd7d72513ee51 same
+--- G3 gradcheck
+  paired exit=0 | [PAIRED] RESULT: FAIL (1 miss(es)) | lines changed from PR 20: 0
+  [PAIRED]   seed 0x11: V11E cos count 12 (bars: 14, V11D 10 + 1)
+  single exit=0 | [GRADCHECK] RESULT: outside tolerance on 21 check(s): (PR 20: 21) | lines changed from PR 20: 0
+--- G4 planted defect: dhmem fuse +-0.1
+  backward lines differing 72 of 72 | dhmem fuse total, clean 247, defect 871343542
+  restored: git diff empty, rebuilt binary 6d240ea5b1d28761 equals G2's
+DH16_DONE 2026-12-16T14:47:51Z

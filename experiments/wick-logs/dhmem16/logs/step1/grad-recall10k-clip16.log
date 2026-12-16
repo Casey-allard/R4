@@ -1,0 +1,238 @@
+[DATA] Loaded UORT v1 stream: 30000000 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 0.06s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E FULL | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=6 x Seq=2048 (12288 tok/step) | Steps=20000 | EvalEvery=250 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/v11-runs/unused.uor-lut
+============================================================================
+[SPLIT] Train=28000000 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.09s, n=49998) Uniform: NLL=8.318 BPB=5.828 | Unigram: NLL=6.889 BPB=4.827 | Bigram: NLL=7.757 BPB=5.435 Top1=0.54%
+[DHMEM] checkpoint /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-recall10k.uor-lut steps=10000 val_nll_x10000=21934 run=v11e-recall10k | clip 16 batches 8
+[BAKEOFF] routed-expert weight code 3 (UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw); starting shadows quantized
+[VAL step=   0] NLL=2.1934 (Uniform=8.318) | BPT=3.164 | est_BPB=1.537 | Serve_Top1=69.81%
+[XRAY  step=   0] embed_rms=124.5 | carrier_rms=117.9 | carrier_mean=-12.3
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=150 (v19 rule) | router_ema=false | log_every=100
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.2844/0.0496/0.0401/0.0256 | b1 0.2347/0.0377/0.0281/0.0228 | b2 0.1591/0.0472/0.0377/0.0326 | b3 0.1193/0.0629/0.0463/0.0268 | b4 0.0676/0.0399/0.0276/0.0211 | b5 0.0667/0.0247/0.0218/0.0192 | b6 0.0775/0.0207/0.0181/0.0185 | b7 0.0903/0.0197/0.0183/0.0192 | b8 0.1114/0.0219/0.0238/0.0230 | b9 0.1784/0.0272/0.0321/0.0312 | b10 0.3299/0.0320/0.0346/0.0331 | b11 0.5080/0.0366/0.0302/0.0285
+[DHMEM DIST] b5 h0 | p50 3.034e-4 p99 9.930e-3 p99.9 2.599e-2 max 1.865e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h1 | p50 4.375e-4 p99 1.091e-2 p99.9 2.638e-2 max 2.677e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h2 | p50 7.176e-4 p99 1.312e-2 p99.9 2.994e-2 max 2.175e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h3 | p50 1.367e-3 p99 1.747e-2 p99.9 3.526e-2 max 2.209e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h4 | p50 2.117e-3 p99 2.245e-2 p99.9 4.363e-2 max 2.436e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h5 | p50 4.553e-3 p99 4.067e-2 p99.9 7.748e-2 max 5.203e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h6 | p50 7.045e-2 p99 7.548e-1 p99.9 1.265e0 max 3.412e0 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h7 | p50 2.460e-1 p99 1.799e0 p99.9 2.819e0 max 5.791e0 | zero 0.37% | >4: 1065
+[DHMEM DIST] b4 h0 | p50 3.500e-4 p99 1.084e-2 p99.9 2.761e-2 max 2.806e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h1 | p50 5.534e-4 p99 1.283e-2 p99.9 2.997e-2 max 2.003e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h2 | p50 8.538e-4 p99 1.479e-2 p99.9 3.291e-2 max 2.544e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h3 | p50 1.478e-3 p99 1.895e-2 p99.9 3.792e-2 max 1.764e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h4 | p50 2.293e-3 p99 2.397e-2 p99.9 4.669e-2 max 2.546e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h5 | p50 4.903e-3 p99 4.152e-2 p99.9 7.509e-2 max 4.090e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h6 | p50 6.952e-2 p99 7.127e-1 p99.9 1.205e0 max 3.377e0 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h7 | p50 2.690e-1 p99 1.939e0 p99.9 2.963e0 max 5.873e0 | zero 0.32% | >4: 1447
+[DHMEM DIST] b3 h0 | p50 4.150e-4 p99 1.226e-2 p99.9 3.127e-2 max 2.382e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h1 | p50 6.007e-4 p99 1.370e-2 p99.9 3.214e-2 max 3.501e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h2 | p50 9.388e-4 p99 1.578e-2 p99.9 3.481e-2 max 3.135e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h3 | p50 1.664e-3 p99 2.017e-2 p99.9 3.987e-2 max 2.272e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h4 | p50 2.633e-3 p99 2.821e-2 p99.9 5.689e-2 max 3.177e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h5 | p50 5.081e-3 p99 4.261e-2 p99.9 7.764e-2 max 2.850e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h6 | p50 5.505e-2 p99 5.943e-1 p99.9 1.049e0 max 3.118e0 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h7 | p50 2.399e-1 p99 1.833e0 p99.9 2.843e0 max 7.291e0 | zero 0.32% | >4: 692
+[DHMEM DIST] b2 h0 | p50 5.021e-4 p99 1.372e-2 p99.9 3.521e-2 max 2.678e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h1 | p50 7.182e-4 p99 1.525e-2 p99.9 3.586e-2 max 3.848e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h2 | p50 1.072e-3 p99 1.720e-2 p99.9 3.767e-2 max 3.090e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h3 | p50 1.830e-3 p99 2.198e-2 p99.9 4.389e-2 max 2.826e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h4 | p50 2.163e-3 p99 2.390e-2 p99.9 5.013e-2 max 3.164e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h5 | p50 5.233e-3 p99 4.364e-2 p99.9 7.891e-2 max 3.078e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h6 | p50 3.723e-2 p99 4.305e-1 p99.9 7.828e-1 max 2.387e0 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h7 | p50 1.939e-1 p99 1.561e0 p99.9 2.405e0 max 4.483e0 | zero 0.32% | >4: 94
+[DHMEM HITS] batch 1 b0 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b1 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b2 total=94 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=94
+[DHMEM HITS] batch 1 b3 total=692 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=692
+[DHMEM HITS] batch 1 b4 total=1447 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1447
+[DHMEM HITS] batch 1 b5 total=1065 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1065
+[DHMEM HITS] batch 1 b6 total=495 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=495
+[DHMEM HITS] batch 1 b7 total=95 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=95
+[DHMEM HITS] batch 1 b8 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b9 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b10 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b11 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b2-b5 total=3298 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=3298
+[DHMEM HITS] batch 1 ALL total=3888 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=3888 | targets=305 accum=[542.6285, 305.0, 224.0]
+[DHMEM MAX] batch 1 all blocks and heads 7.2907
+[DHMEM DIST] b2-b5 h0 | p50 3.857e-4 p99 1.177e-2 p99.9 3.026e-2 max 2.806e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h1 | p50 5.681e-4 p99 1.328e-2 p99.9 3.142e-2 max 3.848e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h2 | p50 8.848e-4 p99 1.532e-2 p99.9 3.409e-2 max 3.135e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h3 | p50 1.574e-3 p99 1.976e-2 p99.9 3.955e-2 max 2.826e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h4 | p50 2.291e-3 p99 2.476e-2 p99.9 4.982e-2 max 3.177e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h5 | p50 4.935e-3 p99 4.216e-2 p99.9 7.731e-2 max 5.203e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h6 | p50 5.584e-2 p99 6.494e-1 p99.9 1.130e0 max 3.412e0 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h7 | p50 2.354e-1 p99 1.799e0 p99.9 2.785e0 max 7.291e0 | zero 0.33% | n=50331648
+[DHMEM] self-check: 0 mismatches after batch 1 (must be 0)
+[DHMEM HITS] batch 2 b0 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 2 b1 total=35 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=35
+[DHMEM HITS] batch 2 b2 total=414 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=414
+[DHMEM HITS] batch 2 b3 total=1625 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1625
+[DHMEM HITS] batch 2 b4 total=1820 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1820
+[DHMEM HITS] batch 2 b5 total=1056 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1056
+[DHMEM HITS] batch 2 b6 total=197 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=197
+[DHMEM HITS] batch 2 b7 total=185 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=185
+[DHMEM HITS] batch 2 b8 total=24 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=24
+[DHMEM HITS] batch 2 b9 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 2 b10 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 2 b11 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 2 b2-b5 total=4915 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=4915
+[DHMEM HITS] batch 2 ALL total=5356 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=5356 | targets=310 accum=[596.8112, 310.0, 222.0]
+[DHMEM MAX] batch 2 all blocks and heads 7.1049
+[DHMEM] self-check: 0 mismatches after batch 2 (must be 0)
+[DHMEM HITS] batch 3 b0 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 3 b1 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 3 b2 total=25 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=25
+[DHMEM HITS] batch 3 b3 total=471 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=471
+[DHMEM HITS] batch 3 b4 total=577 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=577
+[DHMEM HITS] batch 3 b5 total=377 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=377
+[DHMEM HITS] batch 3 b6 total=98 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=98
+[DHMEM HITS] batch 3 b7 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 3 b8 total=1 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1
+[DHMEM HITS] batch 3 b9 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 3 b10 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 3 b11 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 3 b2-b5 total=1450 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1450
+[DHMEM HITS] batch 3 ALL total=1549 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1549 | targets=310 accum=[498.46042, 310.0, 244.0]
+[DHMEM MAX] batch 3 all blocks and heads 5.5781
+[DHMEM] self-check: 0 mismatches after batch 3 (must be 0)
+[DHMEM HITS] batch 4 b0 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 4 b1 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 4 b2 total=179 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=179
+[DHMEM HITS] batch 4 b3 total=523 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=523
+[DHMEM HITS] batch 4 b4 total=1595 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1595
+[DHMEM HITS] batch 4 b5 total=532 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=532
+[DHMEM HITS] batch 4 b6 total=146 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=146
+[DHMEM HITS] batch 4 b7 total=16 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=16
+[DHMEM HITS] batch 4 b8 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 4 b9 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 4 b10 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 4 b11 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 4 b2-b5 total=2829 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=2829
+[DHMEM HITS] batch 4 ALL total=2991 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=2991 | targets=306 accum=[444.6577, 306.0, 242.0]
+[DHMEM MAX] batch 4 all blocks and heads 5.8833
+[DHMEM] self-check: 0 mismatches after batch 4 (must be 0)
+[DHMEM HITS] batch 5 b0 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 5 b1 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 5 b2 total=96 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=96
+[DHMEM HITS] batch 5 b3 total=536 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=536
+[DHMEM HITS] batch 5 b4 total=593 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=593
+[DHMEM HITS] batch 5 b5 total=348 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=348
+[DHMEM HITS] batch 5 b6 total=113 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=113
+[DHMEM HITS] batch 5 b7 total=202 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=202
+[DHMEM HITS] batch 5 b8 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 5 b9 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 5 b10 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 5 b11 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 5 b2-b5 total=1573 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1573
+[DHMEM HITS] batch 5 ALL total=1888 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1888 | targets=309 accum=[478.92496, 309.0, 242.0]
+[DHMEM MAX] batch 5 all blocks and heads 5.6657
+[DHMEM] self-check: 0 mismatches after batch 5 (must be 0)
+[DHMEM HITS] batch 6 b0 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 6 b1 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 6 b2 total=483 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=483
+[DHMEM HITS] batch 6 b3 total=970 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=970
+[DHMEM HITS] batch 6 b4 total=909 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=909
+[DHMEM HITS] batch 6 b5 total=596 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=596
+[DHMEM HITS] batch 6 b6 total=66 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=66
+[DHMEM HITS] batch 6 b7 total=1 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1
+[DHMEM HITS] batch 6 b8 total=20 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=20
+[DHMEM HITS] batch 6 b9 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 6 b10 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 6 b11 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 6 b2-b5 total=2958 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=2958
+[DHMEM HITS] batch 6 ALL total=3045 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=3045 | targets=308 accum=[547.6441, 308.0, 234.0]
+[DHMEM MAX] batch 6 all blocks and heads 6.0723
+[DHMEM] self-check: 0 mismatches after batch 6 (must be 0)
+[DHMEM HITS] batch 7 b0 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 7 b1 total=24 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=24
+[DHMEM HITS] batch 7 b2 total=285 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=285
+[DHMEM HITS] batch 7 b3 total=828 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=828
+[DHMEM HITS] batch 7 b4 total=1984 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1984
+[DHMEM HITS] batch 7 b5 total=861 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=861
+[DHMEM HITS] batch 7 b6 total=798 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=798
+[DHMEM HITS] batch 7 b7 total=26 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=26
+[DHMEM HITS] batch 7 b8 total=8 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=8
+[DHMEM HITS] batch 7 b9 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 7 b10 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 7 b11 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 7 b2-b5 total=3958 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=3958
+[DHMEM HITS] batch 7 ALL total=4814 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=4814 | targets=321 accum=[562.123, 321.0, 244.0]
+[DHMEM MAX] batch 7 all blocks and heads 6.5747
+[DHMEM] self-check: 0 mismatches after batch 7 (must be 0)
+[GRAD] w_attn_q gate row  b2 sum of batches | h7 rel L2 1.165e-2 cos 0.999933 ratio 1.001318 | norm 1.3995e2 | h0-h6 rel L2 3.140e-3 cos 0.999995 ratio 0.999903 | norm 7.1095e1
+[GRAD] w_attn_q gate row  b3 sum of batches | h7 rel L2 1.091e-2 cos 0.999940 ratio 1.000034 | norm 1.6360e2 | h0-h6 rel L2 2.408e-3 cos 0.999997 ratio 1.000076 | norm 7.0330e1
+[GRAD] w_attn_q gate row  b4 sum of batches | h7 rel L2 1.162e-2 cos 0.999932 ratio 0.999994 | norm 1.8362e2 | h0-h6 rel L2 1.994e-3 cos 0.999998 ratio 1.000091 | norm 7.0966e1
+[GRAD] w_attn_q gate row  b5 sum of batches | h7 rel L2 8.627e-3 cos 0.999963 ratio 0.999748 | norm 2.1172e2 | h0-h6 rel L2 8.814e-4 cos 1.000000 ratio 0.999998 | norm 8.1163e1
+[GRAD] w_attn_q gate row  b2-b5 sum of batches | h7 rel L2 1.049e-2 cos 0.999945 ratio 1.000121 | norm 3.5340e2 | h0-h6 rel L2 2.189e-3 cos 0.999998 ratio 1.000015 | norm 1.4705e2
+[GRAD] w_attn_q gate row  b2-b5 batch 1 | h7 rel L2 1.234e-2 cos 0.999925 ratio 1.001569 | norm 1.1466e2 | h0-h6 rel L2 2.340e-3 cos 0.999997 ratio 1.000061 | norm 5.1160e1
+[GRAD] w_attn_q gate row  b2-b5 batch 2 | h7 rel L2 1.633e-2 cos 0.999868 ratio 1.001490 | norm 1.1722e2 | h0-h6 rel L2 3.076e-3 cos 0.999995 ratio 1.000161 | norm 5.3583e1
+[GRAD] w_attn_q gate row  b2-b5 batch 3 | h7 rel L2 7.211e-3 cos 0.999974 ratio 1.000264 | norm 1.1143e2 | h0-h6 rel L2 1.233e-3 cos 0.999999 ratio 1.000010 | norm 5.0292e1
+[GRAD] w_attn_q gate row  b2-b5 batch 4 | h7 rel L2 1.302e-2 cos 0.999917 ratio 1.002145 | norm 1.1372e2 | h0-h6 rel L2 2.318e-3 cos 0.999997 ratio 1.000083 | norm 4.8689e1
+[GRAD] w_attn_q gate row  b2-b5 batch 5 | h7 rel L2 8.200e-3 cos 0.999967 ratio 1.000872 | norm 1.1622e2 | h0-h6 rel L2 1.833e-3 cos 0.999998 ratio 0.999947 | norm 4.7549e1
+[GRAD] w_attn_q gate row  b2-b5 batch 6 | h7 rel L2 9.598e-3 cos 0.999954 ratio 1.000088 | norm 1.1859e2 | h0-h6 rel L2 1.514e-3 cos 0.999999 ratio 1.000028 | norm 5.3179e1
+[GRAD] w_attn_q gate row  b2-b5 batch 7 | h7 rel L2 1.368e-2 cos 0.999909 ratio 1.002402 | norm 1.2636e2 | h0-h6 rel L2 3.241e-3 cos 0.999995 ratio 1.000003 | norm 4.9138e1
+[GRAD] w_attn_q gate row  b2-b5 batch 8 | h7 rel L2 1.102e-2 cos 0.999939 ratio 1.000544 | norm 1.1186e2 | h0-h6 rel L2 1.647e-3 cos 0.999999 ratio 1.000025 | norm 5.5749e1
+[GRAD] w_attn_k           b2 sum of batches | h7 rel L2 8.735e-3 cos 0.999962 ratio 1.000776 | norm 1.2126e3 | h0-h6 rel L2 3.088e-3 cos 0.999995 ratio 1.000138 | norm 7.9104e2
+[GRAD] w_attn_k           b3 sum of batches | h7 rel L2 1.005e-2 cos 0.999950 ratio 1.000697 | norm 1.4084e3 | h0-h6 rel L2 2.021e-3 cos 0.999998 ratio 1.000127 | norm 7.2819e2
+[GRAD] w_attn_k           b4 sum of batches | h7 rel L2 1.012e-2 cos 0.999949 ratio 1.000938 | norm 1.6286e3 | h0-h6 rel L2 1.282e-3 cos 0.999999 ratio 0.999996 | norm 7.4263e2
+[GRAD] w_attn_k           b5 sum of batches | h7 rel L2 8.363e-3 cos 0.999965 ratio 0.999812 | norm 1.5614e3 | h0-h6 rel L2 5.690e-4 cos 1.000000 ratio 1.000001 | norm 7.8614e2
+[GRAD] w_attn_k           b2-b5 sum of batches | h7 rel L2 9.399e-3 cos 0.999956 ratio 1.000532 | norm 2.9231e3 | h0-h6 rel L2 1.993e-3 cos 0.999998 ratio 1.000065 | norm 1.5250e3
+[GRAD] w_attn_k           b2-b5 batch 1 | h7 rel L2 1.138e-2 cos 0.999935 ratio 1.000376 | norm 1.0420e3 | h0-h6 rel L2 2.144e-3 cos 0.999998 ratio 1.000095 | norm 5.4785e2
+[GRAD] w_attn_k           b2-b5 batch 2 | h7 rel L2 1.419e-2 cos 0.999900 ratio 1.000889 | norm 9.8463e2 | h0-h6 rel L2 2.875e-3 cos 0.999996 ratio 0.999967 | norm 5.4550e2
+[GRAD] w_attn_k           b2-b5 batch 3 | h7 rel L2 6.035e-3 cos 0.999982 ratio 1.000376 | norm 9.4286e2 | h0-h6 rel L2 1.078e-3 cos 0.999999 ratio 1.000025 | norm 4.8633e2
+[GRAD] w_attn_k           b2-b5 batch 4 | h7 rel L2 9.530e-3 cos 0.999955 ratio 1.000630 | norm 1.0055e3 | h0-h6 rel L2 2.082e-3 cos 0.999998 ratio 1.000064 | norm 5.1168e2
+[GRAD] w_attn_k           b2-b5 batch 5 | h7 rel L2 7.191e-3 cos 0.999974 ratio 1.000105 | norm 9.5304e2 | h0-h6 rel L2 1.730e-3 cos 0.999999 ratio 1.000057 | norm 4.8850e2
+[GRAD] w_attn_k           b2-b5 batch 6 | h7 rel L2 7.842e-3 cos 0.999969 ratio 1.000317 | norm 1.0196e3 | h0-h6 rel L2 1.587e-3 cos 0.999999 ratio 1.000038 | norm 5.0405e2
+[GRAD] w_attn_k           b2-b5 batch 7 | h7 rel L2 1.056e-2 cos 0.999945 ratio 1.001079 | norm 1.0045e3 | h0-h6 rel L2 2.839e-3 cos 0.999996 ratio 1.000011 | norm 5.3688e2
+[GRAD] w_attn_k           b2-b5 batch 8 | h7 rel L2 8.143e-3 cos 0.999967 ratio 1.000760 | norm 1.1176e3 | h0-h6 rel L2 1.566e-3 cos 0.999999 ratio 1.000023 | norm 5.7048e2
+[GRAD] w_attn_v           b2 sum of batches | h7 rel L2 1.604e-2 cos 0.999871 ratio 1.000598 | norm 1.1429e3 | h0-h6 rel L2 6.005e-3 cos 0.999982 ratio 1.000289 | norm 8.1482e2
+[GRAD] w_attn_v           b3 sum of batches | h7 rel L2 1.783e-2 cos 0.999841 ratio 1.000905 | norm 1.2378e3 | h0-h6 rel L2 4.488e-3 cos 0.999990 ratio 1.000222 | norm 7.7908e2
+[GRAD] w_attn_v           b4 sum of batches | h7 rel L2 1.798e-2 cos 0.999839 ratio 1.001564 | norm 1.2846e3 | h0-h6 rel L2 2.958e-3 cos 0.999996 ratio 1.000102 | norm 8.4950e2
+[GRAD] w_attn_v           b5 sum of batches | h7 rel L2 1.505e-2 cos 0.999888 ratio 1.001510 | norm 1.2171e3 | h0-h6 rel L2 1.589e-3 cos 0.999999 ratio 1.000010 | norm 9.3526e2
+[GRAD] w_attn_v           b2-b5 sum of batches | h7 rel L2 1.683e-2 cos 0.999859 ratio 1.001170 | norm 2.4433e3 | h0-h6 rel L2 3.948e-3 cos 0.999992 ratio 1.000143 | norm 1.6933e3
+[GRAD] w_attn_v           b2-b5 batch 1 | h7 rel L2 1.696e-2 cos 0.999857 ratio 1.001570 | norm 8.9683e2 | h0-h6 rel L2 3.940e-3 cos 0.999992 ratio 1.000143 | norm 6.0812e2
+[GRAD] w_attn_v           b2-b5 batch 2 | h7 rel L2 2.668e-2 cos 0.999647 ratio 1.002963 | norm 8.9810e2 | h0-h6 rel L2 6.011e-3 cos 0.999982 ratio 1.000320 | norm 6.0739e2
+[GRAD] w_attn_v           b2-b5 batch 3 | h7 rel L2 9.631e-3 cos 0.999954 ratio 1.000589 | norm 8.0000e2 | h0-h6 rel L2 2.390e-3 cos 0.999997 ratio 1.000076 | norm 5.3182e2
+[GRAD] w_attn_v           b2-b5 batch 4 | h7 rel L2 1.608e-2 cos 0.999871 ratio 1.001340 | norm 8.7322e2 | h0-h6 rel L2 4.505e-3 cos 0.999990 ratio 1.000202 | norm 5.3140e2
+[GRAD] w_attn_v           b2-b5 batch 5 | h7 rel L2 1.134e-2 cos 0.999936 ratio 1.000974 | norm 8.2108e2 | h0-h6 rel L2 3.196e-3 cos 0.999995 ratio 1.000077 | norm 5.4300e2
+[GRAD] w_attn_v           b2-b5 batch 6 | h7 rel L2 1.303e-2 cos 0.999915 ratio 1.000877 | norm 8.3872e2 | h0-h6 rel L2 2.776e-3 cos 0.999996 ratio 1.000035 | norm 5.5248e2
+[GRAD] w_attn_v           b2-b5 batch 7 | h7 rel L2 1.905e-2 cos 0.999819 ratio 1.001552 | norm 8.8229e2 | h0-h6 rel L2 5.540e-3 cos 0.999985 ratio 1.000191 | norm 5.8393e2
+[GRAD] w_attn_v           b2-b5 batch 8 | h7 rel L2 1.294e-2 cos 0.999917 ratio 1.001199 | norm 9.3942e2 | h0-h6 rel L2 3.101e-3 cos 0.999995 ratio 1.000004 | norm 6.0018e2
+[GRAD] w_sh_out           b2 sum of batches | h7 rel L2 1.005e-3 cos 0.999999 ratio 0.999986 | norm 4.2494e0 | h0-h6 rel L2 5.711e-3 cos 0.999984 ratio 0.999751 | norm 3.8203e0
+[GRAD] w_sh_out           b3 sum of batches | h7 rel L2 7.943e-4 cos 1.000000 ratio 0.999952 | norm 4.7531e0 | h0-h6 rel L2 5.137e-3 cos 0.999987 ratio 0.999991 | norm 3.3584e0
+[GRAD] w_sh_out           b4 sum of batches | h7 rel L2 4.743e-4 cos 1.000000 ratio 0.999974 | norm 5.3038e0 | h0-h6 rel L2 3.206e-3 cos 0.999995 ratio 1.000013 | norm 3.1766e0
+[GRAD] w_sh_out           b5 sum of batches | h7 rel L2 3.612e-4 cos 1.000000 ratio 1.000009 | norm 4.8851e0 | h0-h6 rel L2 1.761e-3 cos 0.999998 ratio 0.999970 | norm 3.4970e0
+[GRAD] w_sh_out           b2-b5 sum of batches | h7 rel L2 6.728e-4 cos 1.000000 ratio 0.999980 | norm 9.6251e0 | h0-h6 rel L2 4.358e-3 cos 0.999991 ratio 0.999918 | norm 6.9421e0
+[GRAD] w_sh_out           b2-b5 batch 1 | h7 rel L2 5.784e-4 cos 1.000000 ratio 0.999970 | norm 3.3569e0 | h0-h6 rel L2 4.153e-3 cos 0.999991 ratio 1.000368 | norm 2.5200e0
+[GRAD] w_sh_out           b2-b5 batch 2 | h7 rel L2 8.889e-4 cos 1.000000 ratio 1.000087 | norm 3.5144e0 | h0-h6 rel L2 9.969e-3 cos 0.999951 ratio 1.001154 | norm 2.1682e0
+[GRAD] w_sh_out           b2-b5 batch 3 | h7 rel L2 4.145e-4 cos 1.000000 ratio 1.000008 | norm 2.7628e0 | h0-h6 rel L2 2.976e-3 cos 0.999996 ratio 1.000170 | norm 2.1041e0
+[GRAD] w_sh_out           b2-b5 batch 4 | h7 rel L2 7.821e-4 cos 1.000000 ratio 1.000025 | norm 3.0431e0 | h0-h6 rel L2 5.205e-3 cos 0.999987 ratio 1.000426 | norm 2.1754e0
+[GRAD] w_sh_out           b2-b5 batch 5 | h7 rel L2 6.884e-4 cos 1.000000 ratio 1.000017 | norm 3.0508e0 | h0-h6 rel L2 3.694e-3 cos 0.999993 ratio 0.999959 | norm 2.1640e0
+[GRAD] w_sh_out           b2-b5 batch 6 | h7 rel L2 4.657e-4 cos 1.000000 ratio 0.999977 | norm 3.3673e0 | h0-h6 rel L2 3.832e-3 cos 0.999993 ratio 0.999534 | norm 2.3435e0
+[GRAD] w_sh_out           b2-b5 batch 7 | h7 rel L2 8.797e-4 cos 1.000000 ratio 1.000022 | norm 3.4762e0 | h0-h6 rel L2 5.470e-3 cos 0.999985 ratio 1.000129 | norm 2.4938e0
+[GRAD] w_sh_out           b2-b5 batch 8 | h7 rel L2 5.862e-4 cos 1.000000 ratio 0.999957 | norm 3.5043e0 | h0-h6 rel L2 3.473e-3 cos 0.999994 ratio 0.999796 | norm 2.5323e0
+[DHMEM HITS] batch 8 b0 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 8 b1 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 8 b2 total=276 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=276
+[DHMEM HITS] batch 8 b3 total=515 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=515
+[DHMEM HITS] batch 8 b4 total=1353 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1353
+[DHMEM HITS] batch 8 b5 total=586 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=586
+[DHMEM HITS] batch 8 b6 total=33 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=33
+[DHMEM HITS] batch 8 b7 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 8 b8 total=2 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=2
+[DHMEM HITS] batch 8 b9 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 8 b10 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 8 b11 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 8 b2-b5 total=2730 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=2730
+[DHMEM HITS] batch 8 ALL total=2765 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=2765 | targets=309 accum=[630.01697, 309.0, 227.0]
+[DHMEM MAX] batch 8 all blocks and heads 5.6837
+[DHMEM] self-check: 0 mismatches after batch 8 (must be 0)
