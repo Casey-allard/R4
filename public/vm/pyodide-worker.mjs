@@ -29,7 +29,7 @@ async function ensurePyodide() {
       // Add /workspace to sys.path so `import mymod` works directly from /workspace
       instance.runPython(`
 import sys, os
-os.environ.setdefault('MPLBACKEND', 'Agg')
+os.environ['MPLBACKEND'] = 'Agg'
 if '/workspace' not in sys.path:
     sys.path.insert(0, '/workspace')
 os.chdir('/workspace')
@@ -228,7 +228,13 @@ await micropip.install(list(__uor_pkgs))
         }
       }
       await py.runPythonAsync(`
-import sys
+import sys, os
+os.environ['MPLBACKEND'] = 'Agg'
+if 'matplotlib' in sys.modules:
+    try:
+        sys.modules['matplotlib'].use('Agg', force=True)
+    except Exception:
+        pass
 sys.argv = list(__uor_argv)
 exec(compile(__uor_code, '<string>', 'exec'), {'__name__': '__main__'})
 `);
@@ -249,6 +255,12 @@ exec(compile(__uor_code, '<string>', 'exec'), {'__name__': '__main__'})
       py.globals.set('__uor_source', source);
       await py.runPythonAsync(`
 import sys, os
+os.environ['MPLBACKEND'] = 'Agg'
+if 'matplotlib' in sys.modules:
+    try:
+        sys.modules['matplotlib'].use('Agg', force=True)
+    except Exception:
+        pass
 sys.argv = list(__uor_argv)
 script_dir = os.path.dirname(__uor_file)
 if script_dir and script_dir not in sys.path:
