@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # V11-E 10k convergence test (Studio review of PR 19, 15 Dec). Usage: v11e10k.sh HEAD TRAINER_SHA16
-# Same binary, data, shape, Q10 and schedule as Runs 2 and 3; only --stop-at-step (4000 -> 10000) and --eval-every (250 -> 500) change.
+# Same binary and flags as Runs 2 and 3, including --eval-every 250; only --stop-at-step changes (4000 -> 10000).
+# The first launch used --eval-every 500, which arms the first-eval early stop at gate1.rs:3788; Studio approved 250 (logs: *-stop500.log).
 # Step 1 recall10k  v11e   bars, judged in the report: M-alt L=16 >= +95, 64 >= +85, 128 >= +75, 256 >= +60, 512 >= +50; dhmem and d_qk fuses <= 10
 # Step 2 ctl10k     v11d   only if Step 1 reaches L=512 M-alt >= +40; otherwise the script ends after Step 1
 # Only a trainer or probe crash, a NaN loss, a parity failure or a probe self-check failure stops. A NaN loss ends training within about 30 s.
@@ -60,7 +61,7 @@ grep -q '^V11E_DONE' $O/runs-e.log || stop "runs-e.log does not end in V11E_DONE
 [ "$(sha256sum $D/$RD/train.tokens.u16 | cut -c1-16) $(sha256sum $D/$RD/train.mask.u8 | cut -c1-16)" = "a09e569907ecfa0b 2fe9b95f08dc2ab3" ] || stop "$RD changed since G5"
 for n in recall10k ctl10k; do [ ! -e $O/e-$n.uor-lut ] && [ ! -e $O/e-$n.log ] || stop "e-$n already exists"; done
 MM=v11e
-train recall10k $RD 2048 10000 500 "$SH"
+train recall10k $RD 2048 10000 250 "$SH"
 probes recall10k 16,64,128,256,512 16,64,512 128
 judge recall10k
 echo "STEP1_DONE $(date -u +%FT%TZ)" >> $S
@@ -69,7 +70,7 @@ m=$(malt $O/probe-e-recall10k.log 512)
 if awk -v m="$m" 'BEGIN{exit !(m >= 40)}'; then
   echo "L=512 M-alt $m >= +40: starting the matched V11-D 10k control" >> $S
   MM=v11d
-  train ctl10k $RD 2048 10000 500 "$SH"
+  train ctl10k $RD 2048 10000 250 "$SH"
   probes ctl10k 16,64,128,256,512 16,64,512 128
   judge ctl10k
   echo "STEP2_DONE $(date -u +%FT%TZ)" >> $S
