@@ -1,0 +1,60 @@
+# e-ctl10k: exact mixer backward +-4 fuse hits, logged steps only (every 100); steps with none are omitted
+step 5300 dhmem 5 | b2=5
+step 6200 dhmem 28 | b6=1 b5=7 b4=19 b3=1
+step 6300 dhmem 3 | b4=2 b2=1
+step 6400 dhmem 11 | b3=4 b2=7
+step 6500 dhmem 1 | b3=1
+step 6600 dhmem 3 | b6=1 b3=2
+step 6700 dhmem 4 | b4=4
+step 7100 dhmem 2 | b4=2
+step 7200 dhmem 8 | b4=2 b2=6
+step 7400 dhmem 8 | b3=5 b2=3
+step 7500 dhmem 4 | b5=1 b4=1 b3=2
+step 7600 dhmem 3 | b5=1 b4=1 b3=1
+step 7700 dhmem 18 | b5=5 b4=6 b3=5 b2=2
+step 7800 dhmem 10 | b6=1 b5=1 b4=6 b3=2
+step 7900 dhmem 27 | b5=2 b4=17 b3=7 b2=1
+step 8000 dhmem 7 | b6=1 b4=2 b3=2 b2=2
+step 8100 dhmem 14 | b6=5 b4=5 b3=3 b2=1
+step 8200 dhmem 36 | b6=5 b5=12 b4=13 b3=6
+step 8300 dhmem 7 | b7=2 b5=4 b4=1
+step 8400 dhmem 14 | b5=5 b4=6 b3=3
+step 8500 dhmem 7 | b5=2 b4=4 b3=1
+step 8600 dhmem 31 | b7=1 b5=14 b4=13 b3=3
+step 8700 dhmem 35 | b6=11 b4=15 b3=7 b2=2
+step 8800 dhmem 41 | b6=2 b5=9 b4=15 b3=13 b2=2
+step 8900 dhmem 20 | b6=2 b5=4 b4=13 b3=1
+step 9000 dhmem 10 | b4=8 b3=2
+step 9100 dhmem 65 | b8=2 b6=8 b5=29 b4=17 b3=9
+step 9200 dhmem 17 | b5=3 b4=11 b3=3
+step 9300 dhmem 75 | b6=5 b5=21 b4=17 b3=15 b2=17
+step 9400 dhmem 41 | b6=5 b5=16 b4=12 b3=7 b2=1
+step 9500 dhmem 11 | b6=1 b5=6 b4=2 b3=1 b2=1
+step 9600 dhmem 50 | b6=6 b5=14 b4=20 b3=3 b2=7
+step 9700 dhmem 9 | b5=1 b4=3 b3=5
+step 9800 dhmem 21 | b6=8 b5=3 b4=1 b3=7 b2=2
+step 9900 dhmem 26 | b7=1 b5=5 b4=14 b3=5 b2=1
+step 10000 dhmem 38 | b7=4 b6=2 b5=15 b4=13 b3=2 b2=2
+total dhmem 710 d_qk 0 d_v 0 d_carrier 0
+steps 1-1000 dhmem 0
+steps 1001-2000 dhmem 0
+steps 2001-3000 dhmem 0
+steps 3001-4000 dhmem 0
+steps 4001-5000 dhmem 0
+steps 5001-6000 dhmem 5
+steps 6001-7000 dhmem 50
+steps 7001-8000 dhmem 87
+steps 8001-9000 dhmem 215
+steps 9001-10000 dhmem 353
+block b0 dhmem 0
+block b1 dhmem 0
+block b2 dhmem 63
+block b3 dhmem 128
+block b4 dhmem 265
+block b5 dhmem 180
+block b6 dhmem 64
+block b7 dhmem 8
+block b8 dhmem 2
+block b9 dhmem 0
+block b10 dhmem 0
+block b11 dhmem 0

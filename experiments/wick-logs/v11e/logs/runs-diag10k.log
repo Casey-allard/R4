@@ -1,0 +1,94 @@
+=== 2026-12-16T08:53:22Z diag head 05b453c trainer 03a5f45ef0553845 kqprobe 18a1838eef8e83d5
+--- recall10k clip4 exit=0 cursor 10888200 | logged val at 10,000 NLL=2.1934, reloaded NLL=2.1934 | [DHMEM] self-check: 0 mismatches after batch 8 (must be 0)
+[DHMEM HITS] batch 1 b2-b5 total=165 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=165
+[DHMEM HITS] batch 1 ALL total=199 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=199 | targets=305 accum=[542.6285, 305.0, 224.0]
+[DHMEM DIST] b2-b5 h0 | p50 3.857e-4 p99 1.177e-2 p99.9 3.026e-2 max 2.801e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h1 | p50 5.680e-4 p99 1.327e-2 p99.9 3.141e-2 max 3.844e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h2 | p50 8.847e-4 p99 1.532e-2 p99.9 3.409e-2 max 3.131e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h3 | p50 1.574e-3 p99 1.975e-2 p99.9 3.954e-2 max 2.834e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h4 | p50 2.291e-3 p99 2.475e-2 p99.9 4.980e-2 max 3.177e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h5 | p50 4.934e-3 p99 4.214e-2 p99.9 7.729e-2 max 5.203e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h6 | p50 5.584e-2 p99 6.494e-1 p99.9 1.130e0 max 3.412e0 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h7 | p50 2.354e-1 p99 1.798e0 p99.9 2.773e0 max 6.626e0 | zero 0.33% | n=50331648
+[DHMEM HITS] batch 2 b2-b5 total=313 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=313
+[DHMEM HITS] batch 2 ALL total=340 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=340 | targets=310 accum=[596.8113, 310.0, 222.0]
+[DHMEM HITS] batch 3 b2-b5 total=90 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=90
+[DHMEM HITS] batch 3 ALL total=99 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=99 | targets=310 accum=[498.46042, 310.0, 244.0]
+[DHMEM HITS] batch 4 b2-b5 total=129 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=129
+[DHMEM HITS] batch 4 ALL total=141 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=141 | targets=306 accum=[444.6577, 306.0, 242.0]
+[DHMEM HITS] batch 5 b2-b5 total=138 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=138
+[DHMEM HITS] batch 5 ALL total=159 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=159 | targets=309 accum=[478.92496, 309.0, 242.0]
+[DHMEM HITS] batch 6 b2-b5 total=161 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=161
+[DHMEM HITS] batch 6 ALL total=172 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=172 | targets=308 accum=[547.6441, 308.0, 234.0]
+[DHMEM HITS] batch 7 b2-b5 total=214 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=214
+[DHMEM HITS] batch 7 ALL total=268 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=268 | targets=321 accum=[562.123, 321.0, 244.0]
+[DHMEM HITS] batch 8 b2-b5 total=141 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=141
+[DHMEM HITS] batch 8 ALL total=150 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=150 | targets=309 accum=[630.01697, 309.0, 227.0]
+--- recall10k noclip exit=0 cursor 10888200 | logged val at 10,000 NLL=2.1934, reloaded NLL=2.1934 | [DHMEM] self-check: 0 mismatches after batch 1 (must be 0)
+[DHMEM HITS] batch 1 b2-b5 total=3298 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=3298
+[DHMEM HITS] batch 1 ALL total=3888 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=3888 | targets=305 accum=[542.6285, 305.0, 224.0]
+[DHMEM DIST] b2-b5 h0 | p50 3.857e-4 p99 1.177e-2 p99.9 3.026e-2 max 2.806e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h1 | p50 5.681e-4 p99 1.328e-2 p99.9 3.142e-2 max 3.848e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h2 | p50 8.848e-4 p99 1.532e-2 p99.9 3.409e-2 max 3.135e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h3 | p50 1.574e-3 p99 1.976e-2 p99.9 3.955e-2 max 2.826e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h4 | p50 2.291e-3 p99 2.476e-2 p99.9 4.982e-2 max 3.177e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h5 | p50 4.935e-3 p99 4.216e-2 p99.9 7.731e-2 max 5.203e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h6 | p50 5.584e-2 p99 6.494e-1 p99.9 1.130e0 max 3.412e0 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h7 | p50 2.354e-1 p99 1.799e0 p99.9 2.785e0 max 7.291e0 | zero 0.33% | n=50331648
+--- recall10k z exit=0 | [BETA] lines equal to the earlier probe: yes (294)
+[Z L= 16] ALL h5 | z fact -47 [-70, -24] filler -52 [-78, -28] | beta fact 50 [35, 76] filler 46 [31, 71]
+[Z L= 16] ALL h6 | z fact -122 [-150, -89] filler -164 [-252, -111] | beta fact 17 [12, 26] filler 11 [5, 20]
+[Z L= 16] ALL h7 | z fact -140 [-177, -102] filler -212 [-316, -146] | beta fact 14 [9, 22] filler 7 [3, 13]
+[Z L= 64] ALL h5 | z fact -50 [-72, -30] filler -56 [-82, -31] | beta fact 48 [34, 68] filler 43 [29, 67]
+[Z L= 64] ALL h6 | z fact -120 [-148, -87] filler -185 [-287, -118] | beta fact 18 [13, 27] filler 9 [4, 18]
+[Z L= 64] ALL h7 | z fact -129 [-165, -93] filler -246 [-370, -161] | beta fact 16 [11, 25] filler 5 [2, 11]
+[Z L=512] ALL h5 | z fact -46 [-68, -27] filler -56 [-82, -32] | beta fact 51 [36, 72] filler 43 [29, 66]
+[Z L=512] ALL h6 | z fact -109 [-139, -76] filler -193 [-292, -119] | beta fact 20 [14, 32] filler 8 [4, 18]
+[Z L=512] ALL h7 | z fact -119 [-151, -83] filler -259 [-385, -169] | beta fact 18 [12, 29] filler 5 [2, 10]
+--- ctl10k clip4 exit=0 cursor 10888200 | logged val at 10,000 NLL=2.4550, reloaded NLL=2.4550 | [DHMEM] self-check: 0 mismatches after batch 8 (must be 0)
+[DHMEM HITS] batch 1 b2-b5 total=13 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=13
+[DHMEM HITS] batch 1 ALL total=17 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=17 | targets=305 accum=[615.7106, 305.0, 221.0]
+[DHMEM DIST] b2-b5 h0 | p50 5.363e-4 p99 1.059e-2 p99.9 2.539e-2 max 1.584e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h1 | p50 7.453e-4 p99 1.231e-2 p99.9 2.766e-2 max 2.222e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h2 | p50 1.041e-3 p99 1.393e-2 p99.9 2.882e-2 max 1.613e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h3 | p50 1.676e-3 p99 1.794e-2 p99.9 3.434e-2 max 1.622e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h4 | p50 2.387e-3 p99 2.170e-2 p99.9 3.963e-2 max 2.017e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h5 | p50 5.320e-3 p99 3.831e-2 p99.9 6.404e-2 max 3.329e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h6 | p50 5.467e-2 p99 6.006e-1 p99.9 1.033e0 max 2.845e0 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h7 | p50 1.708e-1 p99 1.327e0 p99.9 2.087e0 max 4.931e0 | zero 0.36% | n=50331648
+[DHMEM HITS] batch 2 b2-b5 total=61 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=61
+[DHMEM HITS] batch 2 ALL total=69 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=69 | targets=310 accum=[677.3961, 310.0, 217.0]
+[DHMEM HITS] batch 3 b2-b5 total=12 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=12
+[DHMEM HITS] batch 3 ALL total=12 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=12 | targets=310 accum=[559.8887, 310.0, 233.0]
+[DHMEM HITS] batch 4 b2-b5 total=11 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=11
+[DHMEM HITS] batch 4 ALL total=12 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=12 | targets=306 accum=[511.85483, 306.0, 227.0]
+[DHMEM HITS] batch 5 b2-b5 total=17 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=17
+[DHMEM HITS] batch 5 ALL total=20 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=20 | targets=309 accum=[518.57434, 309.0, 232.0]
+[DHMEM HITS] batch 6 b2-b5 total=24 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=24
+[DHMEM HITS] batch 6 ALL total=25 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=25 | targets=308 accum=[647.89923, 308.0, 223.0]
+[DHMEM HITS] batch 7 b2-b5 total=34 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=34
+[DHMEM HITS] batch 7 ALL total=46 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=46 | targets=321 accum=[633.5852, 321.0, 233.0]
+[DHMEM HITS] batch 8 b2-b5 total=19 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=19
+[DHMEM HITS] batch 8 ALL total=21 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=21 | targets=309 accum=[740.63055, 309.0, 201.0]
+--- ctl10k noclip exit=0 cursor 10888200 | logged val at 10,000 NLL=2.4550, reloaded NLL=2.4550 | [DHMEM] self-check: 0 mismatches after batch 1 (must be 0)
+[DHMEM HITS] batch 1 b2-b5 total=112 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=112
+[DHMEM HITS] batch 1 ALL total=174 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=174 | targets=305 accum=[615.71063, 305.0, 221.0]
+[DHMEM DIST] b2-b5 h0 | p50 5.363e-4 p99 1.059e-2 p99.9 2.540e-2 max 1.584e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h1 | p50 7.453e-4 p99 1.231e-2 p99.9 2.766e-2 max 2.222e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h2 | p50 1.041e-3 p99 1.393e-2 p99.9 2.882e-2 max 1.610e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h3 | p50 1.676e-3 p99 1.794e-2 p99.9 3.435e-2 max 1.625e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h4 | p50 2.387e-3 p99 2.170e-2 p99.9 3.963e-2 max 2.019e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h5 | p50 5.320e-3 p99 3.831e-2 p99.9 6.405e-2 max 3.329e-1 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h6 | p50 5.467e-2 p99 6.006e-1 p99.9 1.032e0 max 2.845e0 | zero 0.36% | n=50331648
+[DHMEM DIST] b2-b5 h7 | p50 1.708e-1 p99 1.327e0 p99.9 2.087e0 max 4.931e0 | zero 0.36% | n=50331648
+--- ctl10k z exit=0 | [BETA] lines equal to the earlier probe: yes (294)
+[Z L= 16] ALL h5 | z fact -98 [-129, -62] filler -120 [-177, -69] | beta fact 51 [42, 65] filler 45 [34, 62]
+[Z L= 16] ALL h6 | z fact -322 [-400, -230] filler -456 [-613, -291] | beta fact 21 [18, 28] filler 16 [12, 23]
+[Z L= 16] ALL h7 | z fact -310 [-420, -205] filler -478 [-684, -302] | beta fact 22 [17, 30] filler 15 [11, 22]
+[Z L= 64] ALL h5 | z fact -96 [-128, -64] filler -135 [-192, -73] | beta fact 51 [43, 64] filler 41 [32, 60]
+[Z L= 64] ALL h6 | z fact -303 [-379, -225] filler -527 [-671, -332] | beta fact 22 [18, 28] filler 14 [11, 21]
+[Z L= 64] ALL h7 | z fact -278 [-392, -194] filler -559 [-789, -362] | beta fact 24 [18, 32] filler 13 [10, 19]
+[Z L=512] ALL h5 | z fact -88 [-114, -54] filler -140 [-194, -74] | beta fact 54 [46, 69] filler 40 [32, 59]
+[Z L=512] ALL h6 | z fact -267 [-332, -188] filler -550 [-685, -349] | beta fact 25 [21, 33] filler 13 [11, 20]
+[Z L=512] ALL h7 | z fact -241 [-332, -166] filler -580 [-813, -389] | beta fact 27 [21, 36] filler 13 [9, 18]
+DIAG_DONE 2026-12-16T08:56:47Z
