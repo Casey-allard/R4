@@ -9,6 +9,12 @@
  *   - JSON bundle export/import for sharing plugin sets across workstations
  */
 
+import {
+  getBuiltinBrowserMcpTools,
+  invokeBuiltinBrowserMcpTool,
+  isBuiltinBrowserMcpUrl,
+} from './builtinBrowserMcp.ts';
+
 export type PluginCategory = 'coding' | 'research' | 'devops' | 'data' | 'security' | 'custom';
 
 export interface SkillAddon {
@@ -134,6 +140,74 @@ export const MARKETPLACE_CATALOG: readonly MarketplaceCatalogItem[] = [
     defaultInstructions:
       'Prefer indexed, parameterized SQL queries, explicit column lists, and clear summary metrics with units when analyzing datasets.',
     tags: ['sql', 'analytics', 'schema'],
+  },
+  {
+    id: 'skill-systematic-debugger',
+    kind: 'skill',
+    name: 'Systematic Debugger',
+    description: 'Reproduces failures first, inspects root cause variables, and verifies fixes without guesswork.',
+    category: 'coding',
+    version: '1.0.0',
+    author: 'Antigravity',
+    defaultInstructions:
+      'Always reproduce the failing symptom first, isolate exact root cause from observed files/logs, apply the minimal targeted fix, and run verification before claiming resolution.',
+    tags: ['debugging', 'root-cause', 'antigravity'],
+  },
+  {
+    id: 'skill-verification-before-completion',
+    kind: 'skill',
+    name: 'Verification Before Completion',
+    description: 'Requires fresh test, lint, and build outputs after final edits before declaring any task done.',
+    category: 'coding',
+    version: '1.0.0',
+    author: 'Antigravity',
+    defaultInstructions:
+      'Never report tests or builds as passing from memory; execute the exact verification command after the final edit and cite only observed counts and outputs.',
+    tags: ['verification', 'testing', 'antigravity'],
+  },
+  {
+    id: 'mcp-builtin-memory',
+    kind: 'mcp',
+    name: 'Memory Graph MCP',
+    description: 'Built-in browser persistent Knowledge Graph (entities, observations, relations) with zero external server.',
+    category: 'research',
+    version: '1.0.0',
+    author: 'Antigravity Built-in',
+    defaultEndpointUrl: 'browser://mcp/memory',
+    tags: ['mcp', 'memory', 'graph', 'builtin'],
+  },
+  {
+    id: 'mcp-builtin-sequential-thinking',
+    kind: 'mcp',
+    name: 'Sequential Thinking MCP',
+    description: 'Built-in structured multi-step, branching, and revision reasoning trace server in browser memory.',
+    category: 'coding',
+    version: '1.0.0',
+    author: 'Antigravity Built-in',
+    defaultEndpointUrl: 'browser://mcp/sequential-thinking',
+    tags: ['mcp', 'thinking', 'reasoning', 'builtin'],
+  },
+  {
+    id: 'mcp-builtin-github',
+    kind: 'mcp',
+    name: 'GitHub Issues & PRs MCP (CORS)',
+    description: 'Built-in pure-browser GitHub REST MCP for listing/creating issues, PRs, and comments using your GitHub token.',
+    category: 'devops',
+    version: '1.0.0',
+    author: 'Antigravity Built-in',
+    defaultEndpointUrl: 'browser://mcp/github',
+    tags: ['mcp', 'github', 'pr', 'builtin'],
+  },
+  {
+    id: 'mcp-builtin-open-research',
+    kind: 'mcp',
+    name: 'Open Research & Docs MCP',
+    description: 'Built-in zero-API-key MCP searching Wikipedia, Hacker News, GitHub repos, and raw.githubusercontent.com.',
+    category: 'research',
+    version: '1.0.0',
+    author: 'Antigravity Built-in',
+    defaultEndpointUrl: 'browser://mcp/open-research',
+    tags: ['mcp', 'search', 'docs', 'builtin'],
   },
   {
     id: 'mcp-local-filesystem',
@@ -265,10 +339,57 @@ export function createMcpServerConfig(params: {
   };
 }
 
+function createDefaultSeedSkills(): SkillAddon[] {
+  const starterIds = ['skill-systematic-debugger', 'skill-verification-before-completion'];
+  return MARKETPLACE_CATALOG.filter((item) => starterIds.includes(item.id)).map((item) =>
+    createSkillFromCatalog(item),
+  );
+}
+
+function createDefaultSeedMcpServers(): McpServerConfig[] {
+  const seeds = [
+    {
+      id: 'srv_builtin_memory',
+      name: 'Memory Graph MCP',
+      endpointUrl: 'browser://mcp/memory',
+      description: 'Persistent browser knowledge graph (entities, observations, relations).',
+      category: 'research' as PluginCategory,
+    },
+    {
+      id: 'srv_builtin_open_research',
+      name: 'Open Research & Docs MCP',
+      endpointUrl: 'browser://mcp/open-research',
+      description: 'Zero-API-key live search (Wikipedia, Hacker News, GitHub & raw files).',
+      category: 'research' as PluginCategory,
+    },
+  ];
+  return seeds.map((s) => {
+    const tools = getBuiltinBrowserMcpTools(s.endpointUrl).map((t) => ({
+      serverId: s.id,
+      serverName: s.name,
+      name: t.name,
+      qualifiedName: makeMcpQualifiedToolName(s.id, t.name),
+      description: t.description,
+      inputSchema: t.inputSchema,
+    }));
+    return {
+      ...createMcpServerConfig(s),
+      tools,
+      status: 'connected' as const,
+      lastSyncedAt: new Date().toISOString(),
+    };
+  });
+}
+
 export function loadInstalledSkills(): SkillAddon[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_SKILLS_KEY);
+    if (raw === null) {
+      const seeded = createDefaultSeedSkills();
+      saveInstalledSkills(seeded);
+      return seeded;
+    }
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -305,6 +426,15 @@ export function loadMcpServers(): McpServerConfig[] {
   if (typeof window === 'undefined') return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_MCP_SERVERS_KEY);
+    if (raw === null) {
+      const seeded = createDefaultSeedMcpServers();
+      try {
+        window.localStorage.setItem(STORAGE_MCP_SERVERS_KEY, JSON.stringify(seeded));
+      } catch {
+        // ignore storage quota errors
+      }
+      return seeded;
+    }
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -492,8 +622,20 @@ export async function connectAndListMcpTools(
   server: McpServerConfig,
   fetchImpl: typeof fetch = fetch
 ): Promise<McpToolDefinition[]> {
+  if (isBuiltinBrowserMcpUrl(server.endpointUrl)) {
+    const builtinTools = getBuiltinBrowserMcpTools(server.endpointUrl);
+    return builtinTools.map((t) => ({
+      serverId: server.id,
+      serverName: server.name,
+      name: t.name,
+      qualifiedName: makeMcpQualifiedToolName(server.id, t.name),
+      description: t.description,
+      inputSchema: t.inputSchema,
+    }));
+  }
+
   if (!/^https?:\/\//i.test(server.endpointUrl)) {
-    throw new Error('MCP endpoint URL must start with http:// or https://');
+    throw new Error('MCP endpoint URL must start with http://, https://, or browser://mcp/');
   }
 
   let sessionId: string | undefined;
@@ -560,6 +702,14 @@ export async function invokeMcpTool(
   args: Record<string, unknown>,
   fetchImpl: typeof fetch = fetch
 ): Promise<{ readonly ok: boolean; readonly output: string }> {
+  if (isBuiltinBrowserMcpUrl(server.endpointUrl)) {
+    const res = await invokeBuiltinBrowserMcpTool(server.endpointUrl, toolName, args, { fetchImpl });
+    return {
+      ok: res.ok,
+      output: (res.ok ? res.contentText : res.error || 'Built-in MCP error').slice(0, 8000),
+    };
+  }
+
   try {
     const res = await sendMcpJsonRpc(
       server.endpointUrl,

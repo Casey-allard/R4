@@ -13,8 +13,8 @@ import {
   parseOpenAiToolCalls,
 } from './agentToolHarness.ts';
 
-test('AGENT_TOOL_REGISTRY exposes all 16 non-Google Antigravity & GitHub tools', () => {
-  assert.equal(AGENT_TOOL_REGISTRY.length, 16);
+test('AGENT_TOOL_REGISTRY exposes all 18 non-Google Antigravity & GitHub tools', () => {
+  assert.equal(AGENT_TOOL_REGISTRY.length, 18);
   const names = new Set<string>(AGENT_TOOL_REGISTRY.map((t) => t.name));
   for (const required of [
     'workspace_list',
@@ -24,6 +24,7 @@ test('AGENT_TOOL_REGISTRY exposes all 16 non-Google Antigravity & GitHub tools',
     'workspace_replace',
     'workspace_delete',
     'linux_exec',
+    'python_exec',
     'task_plan',
     'artifact_write',
     'web_search',
@@ -32,6 +33,7 @@ test('AGENT_TOOL_REGISTRY exposes all 16 non-Google Antigravity & GitHub tools',
     'github_pull',
     'github_status',
     'github_push',
+    'github_create_pr',
     'studio_view',
   ]) {
     assert.ok(names.has(required), `missing tool ${required}`);

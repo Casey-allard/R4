@@ -44,6 +44,11 @@ import {
   GitHubConnectionState,
   GitHubSettingsPanel,
 } from './GitHubSettingsPanel';
+import {
+  type BrowserGatewayRequest,
+  type BrowserGatewayResult,
+  type BrowserLoopbackBridgeState,
+} from '../engine/browserOpenAiGateway';
 import { PluginsMarketplacePanel } from './PluginsMarketplacePanel';
 
 export type SettingsTab = 'general' | 'tools' | 'plugins' | 'models' | 'github' | 'api';
@@ -113,11 +118,31 @@ interface SettingsModalProps {
   discoveringEndpointId: string | null;
   harnessTarget: HarnessTarget;
   onSelectEndpointModel: (target: HarnessTarget) => void;
+  onExecuteBrowserApiRequest?: (
+    req: BrowserGatewayRequest,
+    opts?: { onSseChunk?: (chunk: string) => void },
+  ) => Promise<BrowserGatewayResult>;
+  bridgeState?: BrowserLoopbackBridgeState;
+  onConnectBridge?: () => void;
+  onDisconnectBridge?: () => void;
   // GitHub OAuth & Repo Sync tab
   githubConnection: GitHubConnectionState;
   onRefreshGitHubStatus: () => Promise<void>;
   onPullGitHubRepo: (repo: string, branch?: string) => Promise<{ ok: boolean; message: string }>;
-  onPushGitHubRepo: (message: string, branch?: string) => Promise<{ ok: boolean; message: string }>;
+  onPushGitHubRepo: (
+    message: string,
+    branch?: string,
+  ) => Promise<{ ok: boolean; message: string; commitUrl?: string; branch?: string }>;
+  onTokenConnect?: (token: string, remember: boolean) => Promise<{ ok: boolean; message: string }>;
+  onTokenDisconnect?: () => Promise<void>;
+  onGetGitStatus?: () => Promise<Array<{ status: string; path: string }>>;
+  onCreatePullRequest?: (opts: {
+    title: string;
+    body: string;
+    head: string;
+    base?: string;
+    draft?: boolean;
+  }) => Promise<{ ok: boolean; message: string; htmlUrl?: string }>;
   // Plugins, Skills & MCP tab
   installedSkills: readonly SkillAddon[];
   mcpServers: readonly McpServerConfig[];
@@ -213,10 +238,18 @@ export function SettingsModal({
   discoveringEndpointId,
   harnessTarget,
   onSelectEndpointModel,
+  onExecuteBrowserApiRequest,
+  bridgeState,
+  onConnectBridge,
+  onDisconnectBridge,
   githubConnection,
   onRefreshGitHubStatus,
   onPullGitHubRepo,
   onPushGitHubRepo,
+  onTokenConnect,
+  onTokenDisconnect,
+  onGetGitStatus,
+  onCreatePullRequest,
   installedSkills,
   mcpServers,
   syncingMcpServerId,
@@ -809,6 +842,10 @@ export function SettingsModal({
                 onRefreshStatus={onRefreshGitHubStatus}
                 onPullRepo={onPullGitHubRepo}
                 onPushRepo={onPushGitHubRepo}
+                onTokenConnect={onTokenConnect}
+                onTokenDisconnect={onTokenDisconnect}
+                onGetGitStatus={onGetGitStatus}
+                onCreatePullRequest={onCreatePullRequest}
               />
             )}
 
@@ -817,7 +854,9 @@ export function SettingsModal({
                 loadedModelId={
                   convertedStatus.loaded && convertedStatus.config
                     ? convertedStatus.config.modelId
-                    : null
+                    : activeNativeUorl
+                      ? `uorl-v${activeNativeUorl.version}`
+                      : 'uor-r4-d11'
                 }
                 endpointProfiles={endpointProfiles}
                 onAddEndpointProfile={onAddEndpointProfile}
@@ -830,6 +869,10 @@ export function SettingsModal({
                   onSelectEndpointModel(target);
                   onClose();
                 }}
+                onExecuteBrowserApiRequest={onExecuteBrowserApiRequest}
+                bridgeState={bridgeState}
+                onConnectBridge={onConnectBridge}
+                onDisconnectBridge={onDisconnectBridge}
               />
             )}
           </div>

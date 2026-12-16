@@ -18,6 +18,7 @@ export type AgentToolName =
   | 'workspace_replace'
   | 'workspace_delete'
   | 'linux_exec'
+  | 'python_exec'
   | 'task_plan'
   | 'artifact_write'
   | 'web_search'
@@ -26,6 +27,7 @@ export type AgentToolName =
   | 'github_pull'
   | 'github_status'
   | 'github_push'
+  | 'github_create_pr'
   | 'studio_view';
 
 export type AgentToolCategory = 'workspace' | 'shell' | 'planning' | 'open-web' | 'studio';
@@ -202,6 +204,28 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     },
   },
   {
+    name: 'python_exec',
+    label: 'Run Python 3.12 Scratchpad',
+    category: 'shell',
+    description:
+      'Execute multiline Python 3.12 code in a persistent /workspace scratchpad container (numpy/math/json/csv/matplotlib/pytest when installed), capture stdout/stderr, and auto-publish .scratch/*.svg or *.html plot artifacts without polluting git commits.',
+    requiresReviewInSafeMode: false,
+    sampleArgs: {
+      code: 'import math, sys\nprint("Python", sys.version.split()[0], "pi=", round(math.pi, 6))',
+    },
+    parameters: {
+      type: 'object',
+      properties: {
+        code: {
+          type: 'string',
+          description: 'Multiline Python 3.12 script to run in /workspace (.scratch files are excluded from GitHub commits)',
+        },
+        cwd: { type: 'string', description: 'Optional working directory (default /workspace)' },
+      },
+      required: ['code'],
+    },
+  },
+  {
     name: 'task_plan',
     label: 'Update Task Plan',
     category: 'planning',
@@ -258,7 +282,8 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     name: 'web_search',
     label: 'Open Web Search',
     category: 'open-web',
-    description: 'Search public open-web references (Wikipedia REST API, no Google APIs) when Web is enabled.',
+    description:
+      'Search live open-web CORS sources (Wikipedia REST, Hacker News Algolia, and GitHub Repositories — zero API keys) when Web is enabled.',
     requiresReviewInSafeMode: false,
     requiresOnline: true,
     sampleArgs: { query: 'Hopf fibration quaternions' },
@@ -324,7 +349,8 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     name: 'github_status',
     label: 'Git Status',
     category: 'open-web',
-    description: 'Inspect the active linked GitHub repository, current branch, and modified workspace files.',
+    description:
+      'Compare the active workspace against the pulled GitHub snapshot and list real A/M/D file changes (excluding .scratch/).',
     requiresReviewInSafeMode: false,
     requiresOnline: false,
     sampleArgs: {},
@@ -339,18 +365,46 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     name: 'github_push',
     label: 'Commit & Push to GitHub',
     category: 'open-web',
-    description: 'Stage local workspace edits, commit with a message, and push back to the connected GitHub repository.',
+    description:
+      'Stage non-scratch workspace changes (A/M/D), create an atomic GitHub commit via Git Data API, and push to an existing or new branch.',
     requiresReviewInSafeMode: true,
-    requiresOnline: false,
+    requiresOnline: true,
     sampleArgs: { message: 'Update implementation from UOR-R4 Studio' },
     parameters: {
       type: 'object',
       properties: {
         message: { type: 'string', description: 'Git commit message' },
-        branch: { type: 'string', description: 'Optional branch name to push to' },
+        branch: { type: 'string', description: 'Target branch name (creates branch if new)' },
         dir: { type: 'string', description: 'Optional relative repo directory inside the workspace' },
       },
       required: ['message'],
+    },
+  },
+  {
+    name: 'github_create_pr',
+    label: 'Create GitHub Pull Request',
+    category: 'open-web',
+    description:
+      'Open a real GitHub Pull Request from a pushed head branch to a base branch using the connected GitHub token.',
+    requiresReviewInSafeMode: true,
+    requiresOnline: true,
+    sampleArgs: {
+      title: 'feat: update module from UOR-R4 Studio',
+      head: 'feat/studio-update',
+      base: 'main',
+      body: 'Automated PR created from UOR-R4 Studio.',
+    },
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: 'Pull Request title' },
+        head: { type: 'string', description: 'Head branch name containing pushed commits' },
+        base: { type: 'string', description: 'Base branch to merge into (defaults to repo default branch)' },
+        body: { type: 'string', description: 'Pull Request description in Markdown' },
+        repo: { type: 'string', description: 'Optional owner/repo slug (defaults to active connected repo)' },
+        draft: { type: 'boolean', description: 'Whether to open as a draft PR' },
+      },
+      required: ['title', 'head'],
     },
   },
   {

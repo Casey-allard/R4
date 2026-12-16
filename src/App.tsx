@@ -47,6 +47,25 @@ import {
   probeResponseLooksStatic,
 } from './engine/runtimeEnv';
 import {
+  clearStoredGitHubToken,
+  commitAndPushToGitHub,
+  computeGitWorkspaceStatus,
+  createGitHubPullRequest,
+  fetchGitHubUser,
+  loadStoredGitHubToken,
+  pullGitHubRepoTree,
+  saveStoredGitHubToken,
+  type GitHubRepoSnapshot,
+} from './engine/githubBrowserClient';
+import { searchOpenWeb } from './engine/browserWebSearch';
+import {
+  executeBrowserOpenAiRequest,
+  GLOBAL_LOOPBACK_BRIDGE,
+  type BrowserGatewayRequest,
+  type BrowserGatewayResult,
+  type BrowserLoopbackBridgeState,
+} from './engine/browserOpenAiGateway';
+import {
   GLOBAL_VM_ROUTER,
   type BrowserVmEngineId,
   type BrowserVmExecTarget,
@@ -735,6 +754,14 @@ export default function App() {
     activeRepo: null,
     callbackUrl: '',
   });
+  const githubSnapshotRef = useRef<GitHubRepoSnapshot | null>(null);
+  const [bridgeState, setBridgeState] = useState<BrowserLoopbackBridgeState>(() =>
+    GLOBAL_LOOPBACK_BRIDGE.getState(),
+  );
+
+  useEffect(() => {
+    return GLOBAL_LOOPBACK_BRIDGE.subscribe(setBridgeState);
+  }, []);
 
   const [convertedStatus, setConvertedStatus] = useState<ConvertedModelStatus>(() =>
     GLOBAL_CONVERTED_MODEL_CLIENT.getStatus()
@@ -1559,8 +1586,56 @@ export default function App() {
     }
   }, []);
 
+  const collectWorkspaceFileMap = useCallback((): Record<string, string> => {
+    const list = GLOBAL_BROWSER_FS.listWorkspaceFiles();
+    const source = list.length > 0 ? list : filesRef.current;
+    const out: Record<string, string> = {};
+    for (const f of source) {
+      out[f.path] = f.content;
+    }
+    return out;
+  }, []);
+
   const refreshGitHubStatus = useCallback(async () => {
-    if (isStaticDeployment()) return;
+    const token = loadStoredGitHubToken();
+    if (token) {
+      try {
+        const user = await fetchGitHubUser(token);
+        const snap = githubSnapshotRef.current;
+        setGithubConnection((prev) => ({
+          configured: true,
+          connected: true,
+          user,
+          authMode: 'pat',
+          activeRepo: snap
+            ? {
+                repo: snap.repo,
+                branch: snap.branch,
+                dir: '/workspace',
+                lastSyncedAt: snap.pulledAt,
+              }
+            : prev.activeRepo,
+          callbackUrl:
+            prev.callbackUrl ||
+            (typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '/auth/callback'),
+        }));
+        return;
+      } catch {
+        clearStoredGitHubToken();
+      }
+    }
+
+    if (isStaticDeployment()) {
+      setGithubConnection((prev) => ({
+        ...prev,
+        configured: false,
+        connected: false,
+        user: null,
+        authMode: prev.activeRepo ? 'public' : undefined,
+      }));
+      return;
+    }
+
     try {
       const resp = await fetch('/api/auth/github/status', { credentials: 'include' });
       if (probeResponseLooksStatic(resp) || !resp.ok) return;
@@ -1570,6 +1645,7 @@ export default function App() {
         connected: Boolean(data.connected),
         user: data.user ?? null,
         activeRepo: data.activeRepo ?? null,
+        authMode: data.connected ? 'oauth' : undefined,
         callbackUrl: data.callbackUrl || `${window.location.origin}/auth/callback`,
       });
     } catch {
@@ -1581,55 +1657,107 @@ export default function App() {
     void refreshGitHubStatus();
   }, [refreshGitHubStatus]);
 
-  const handlePullGitHubRepo = useCallback(
-    async (repo: string, _branch?: string): Promise<{ ok: boolean; message: string }> => {
+  const handleGitHubTokenConnect = useCallback(
+    async (token: string, remember: boolean): Promise<{ ok: boolean; message: string }> => {
       try {
-        let data: {
-          ok?: boolean;
-          files?: WorkspaceFile[];
-          summary?: string;
-          error?: string;
+        const clean = token.trim();
+        const user = await fetchGitHubUser(clean);
+        saveStoredGitHubToken(clean, remember);
+        const snap = githubSnapshotRef.current;
+        setGithubConnection((prev) => ({
+          configured: true,
+          connected: true,
+          user,
+          authMode: 'pat',
+          activeRepo: snap
+            ? {
+                repo: snap.repo,
+                branch: snap.branch,
+                dir: '/workspace',
+                lastSyncedAt: snap.pulledAt,
+              }
+            : prev.activeRepo,
+          callbackUrl:
+            prev.callbackUrl ||
+            (typeof window !== 'undefined' ? `${window.location.origin}/auth/callback` : '/auth/callback'),
+        }));
+        return {
+          ok: true,
+          message: `Connected as @${user.login} via direct browser GitHub HTTPS API.`,
         };
-        let httpStatus = 200;
-        if (isStaticDeployment()) {
-          data = await fetchPublicGitHubRepoFiles(repo, 20);
-        } else {
-          const resp = await fetch('/api/net/github-clone', {
-            method: 'POST',
-            credentials: 'include',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'uor-r4-studio',
-            },
-            body: JSON.stringify({ repo, maxFiles: 20 }),
-          });
-          httpStatus = resp.status;
-          if (probeResponseLooksStatic(resp)) {
-            data = await fetchPublicGitHubRepoFiles(repo, 20);
-          } else {
-            data = (await resp.json()) as typeof data;
-            if (!resp.ok && !data.error) {
-              data.ok = false;
-            }
-          }
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'GitHub token validation failed.',
+        };
+      }
+    },
+    [],
+  );
+
+  const handleGitHubTokenDisconnect = useCallback(async () => {
+    clearStoredGitHubToken();
+    setGithubConnection((prev) => ({
+      ...prev,
+      connected: false,
+      user: null,
+      authMode: prev.activeRepo ? 'public' : undefined,
+    }));
+    if (!isStaticDeployment()) {
+      await fetch('/api/auth/github/logout', {
+        method: 'POST',
+        credentials: 'include',
+      }).catch(() => {});
+    }
+  }, []);
+
+  const handlePullGitHubRepo = useCallback(
+    async (repo: string, branch?: string): Promise<{ ok: boolean; message: string }> => {
+      try {
+        const token = loadStoredGitHubToken();
+        const pulled = await pullGitHubRepoTree({
+          repo,
+          branch,
+          token,
+          maxFiles: 220,
+        });
+        const entries = Object.entries(pulled.files);
+        for (const [path, content] of entries) {
+          GLOBAL_BROWSER_FS.writeTextFile(path, content, WORKSPACE_MOUNT, true);
         }
-        if (!data.ok) {
-          return {
-            ok: false,
-            message: data.error || data.summary || `GitHub import failed (HTTP ${httpStatus}).`,
-          };
-        }
-        if (Array.isArray(data.files) && data.files.length > 0) {
-          for (const f of data.files) {
-            GLOBAL_BROWSER_FS.writeTextFile(f.path, f.content, WORKSPACE_MOUNT, true);
-          }
-          const merged = GLOBAL_BROWSER_FS.listWorkspaceFiles();
-          setFiles(merged);
-          filesRef.current = merged;
-          GLOBAL_UOR_RUNTIME.indexWorkspace(merged);
-          setCliffordVersion((v) => v + 1);
-        }
-        return { ok: true, message: data.summary || `Imported ${repo} into browser IndexedDB workspace.` };
+        const merged = GLOBAL_BROWSER_FS.listWorkspaceFiles();
+        setFiles(merged);
+        filesRef.current = merged;
+        GLOBAL_UOR_RUNTIME.indexWorkspace(merged);
+        setCliffordVersion((v) => v + 1);
+
+        const pulledAt = new Date().toISOString();
+        const nextSnap: GitHubRepoSnapshot = {
+          repo: pulled.repo,
+          branch: pulled.branch,
+          baseCommitSha: pulled.baseCommitSha,
+          baseTreeSha: pulled.baseTreeSha,
+          files: { ...pulled.files },
+          pulledAt,
+        };
+        githubSnapshotRef.current = nextSnap;
+
+        setGithubConnection((prev) => ({
+          ...prev,
+          activeRepo: {
+            repo: pulled.repo,
+            branch: pulled.branch,
+            dir: '/workspace',
+            lastSyncedAt: pulledAt,
+          },
+        }));
+
+        const skipNote =
+          pulled.skipped.length > 0 ? ` (${pulled.skipped.length} binary/large skipped)` : '';
+        return {
+          ok: true,
+          message: `Pulled ${entries.length} files from ${pulled.repo}@${pulled.branch}${skipNote} into IndexedDB workspace.`,
+        };
       } catch (err) {
         return {
           ok: false,
@@ -1637,18 +1765,137 @@ export default function App() {
         };
       }
     },
-    []
+    [],
   );
 
+  const handleGetGitStatus = useCallback(async (): Promise<
+    Array<{ status: string; path: string }>
+  > => {
+    const snap = githubSnapshotRef.current;
+    if (!snap) return [];
+    const currentMap = collectWorkspaceFileMap();
+    return computeGitWorkspaceStatus(snap.files, currentMap);
+  }, [collectWorkspaceFileMap]);
+
   const handlePushGitHubRepo = useCallback(
-    async (_message: string, _branch?: string): Promise<{ ok: boolean; message: string }> => {
-      return {
-        ok: false,
-        message:
-          'Server-side git push is disabled (no hosted shell). Download modified files or mount a local folder to commit & push with your local git CLI.',
-      };
+    async (
+      message: string,
+      branch?: string,
+    ): Promise<{ ok: boolean; message: string; commitUrl?: string; branch?: string }> => {
+      const token = loadStoredGitHubToken();
+      if (!token) {
+        return {
+          ok: false,
+          message:
+            'Connect a GitHub Personal Access Token (Settings -> GitHub) before committing & pushing.',
+        };
+      }
+      const snap = githubSnapshotRef.current;
+      const targetRepo = snap?.repo || githubConnection.activeRepo?.repo;
+      if (!targetRepo || !snap) {
+        return {
+          ok: false,
+          message: 'Pull a repository into your workspace before committing & pushing.',
+        };
+      }
+      const targetBranch = (branch || snap.branch || githubConnection.activeRepo?.branch || 'main').trim();
+      const currentMap = collectWorkspaceFileMap();
+
+      try {
+        const res = await commitAndPushToGitHub({
+          repo: targetRepo,
+          branch: targetBranch,
+          baseBranch: snap.branch,
+          baseCommitSha: snap.baseCommitSha,
+          baseFiles: snap.files,
+          currentFiles: currentMap,
+          message,
+          token,
+        });
+
+        const nextBaseFiles: Record<string, string> = {};
+        for (const [k, v] of Object.entries(currentMap)) {
+          if (!k.startsWith('.scratch/') && k !== '.scratch') {
+            nextBaseFiles[k] = v;
+          }
+        }
+        githubSnapshotRef.current = {
+          repo: res.repo,
+          branch: res.branch,
+          baseCommitSha: res.commitSha,
+          baseTreeSha: snap.baseTreeSha,
+          files: nextBaseFiles,
+          pulledAt: new Date().toISOString(),
+        };
+        setGithubConnection((prev) => ({
+          ...prev,
+          activeRepo: {
+            repo: res.repo,
+            branch: res.branch,
+            dir: '/workspace',
+            lastSyncedAt: new Date().toISOString(),
+          },
+        }));
+
+        return {
+          ok: true,
+          message: `${res.createdBranch ? 'Created branch & pushed' : 'Pushed'} commit ${res.commitSha.slice(0, 7)} to ${res.repo}@${res.branch} (${res.changedCount} change${res.changedCount === 1 ? '' : 's'}).`,
+          commitUrl: res.commitUrl,
+          branch: res.branch,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'GitHub commit/push failed.',
+        };
+      }
     },
-    []
+    [collectWorkspaceFileMap, githubConnection.activeRepo?.branch, githubConnection.activeRepo?.repo],
+  );
+
+  const handleCreateGitHubPr = useCallback(
+    async (opts: {
+      title: string;
+      body: string;
+      head: string;
+      base?: string;
+      draft?: boolean;
+      repo?: string;
+    }): Promise<{ ok: boolean; message: string; htmlUrl?: string }> => {
+      const token = loadStoredGitHubToken();
+      if (!token) {
+        return {
+          ok: false,
+          message: 'Connect a GitHub Personal Access Token (Settings -> GitHub) to open a Pull Request.',
+        };
+      }
+      const repo = (opts.repo || githubSnapshotRef.current?.repo || githubConnection.activeRepo?.repo || '').trim();
+      if (!repo) {
+        return { ok: false, message: 'No active GitHub repository selected.' };
+      }
+      try {
+        const pr = await createGitHubPullRequest({
+          repo,
+          title: opts.title,
+          body: opts.body,
+          head: opts.head,
+          base: opts.base,
+          draft: opts.draft,
+          token,
+        });
+        return {
+          ok: true,
+          message: `Opened PR #${pr.number} (${pr.head} -> ${pr.base}): ${pr.title}`,
+          htmlUrl: pr.htmlUrl,
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          message: err instanceof Error ? err.message : 'Failed to create Pull Request.',
+        };
+      }
+    },
+    [githubConnection.activeRepo?.repo],
   );
 
   const applyLocalFolderSession = useCallback((session: LocalFolderSession) => {
@@ -2990,6 +3237,79 @@ export default function App() {
           };
         }
 
+        if (call.name === 'python_exec') {
+          const code = String(call.arguments.code ?? call.arguments.script ?? '').trim();
+          const cwd = typeof call.arguments.cwd === 'string' ? call.arguments.cwd : '/workspace';
+          if (!code) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: 'Missing Python code.',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
+          try {
+            GLOBAL_BROWSER_FS.mkdir('/workspace/.scratch', true, '/');
+          } catch {
+            // already exists
+          }
+          const beforeScratch = new Map<string, string>();
+          for (const f of GLOBAL_BROWSER_FS.listWorkspaceFiles()) {
+            if (f.path.startsWith('.scratch/')) {
+              beforeScratch.set(f.path, f.content);
+            }
+          }
+          GLOBAL_BROWSER_FS.writeTextFile('/workspace/.scratch/run.py', code, WORKSPACE_MOUNT, true);
+          const vmRes = await GLOBAL_VM_ROUTER.exec('python3 /workspace/.scratch/run.py', {
+            cwd,
+            engine: 'pyodide',
+            echoToTerminal: true,
+          });
+          const exitCode = vmRes.exitCode;
+          const resolvedCwd = vmRes.cwd || cwd;
+          const ok = exitCode === 0;
+          const body = [vmRes.stdout, vmRes.stderr].filter(Boolean).join('\n').trim();
+          const outText = `[${vmRes.runtimeLabel}] [cwd: ${resolvedCwd}] [exit: ${exitCode}]${body ? `\n${body}` : ''}`;
+          setAgentExecMirror({
+            id: Date.now(),
+            command: 'python3 /workspace/.scratch/run.py',
+            cwd: resolvedCwd,
+            output: body,
+            exitCode,
+            engine: vmRes.engine,
+          });
+          const synced = await refreshWorkspaceFiles();
+          let capturedArtifact: AgentArtifact | undefined;
+          for (const f of synced ?? []) {
+            if (!f.path.startsWith('.scratch/') || f.path === '.scratch/run.py') continue;
+            const prev = beforeScratch.get(f.path);
+            if (prev === f.content) continue;
+            if (/\.(svg|html)$/i.test(f.path)) {
+              const baseName = f.path.split('/').pop() || 'scratch-output.svg';
+              capturedArtifact = upsertArtifact(
+                baseName,
+                `Python Scratchpad Output (${baseName})`,
+                f.content,
+              );
+            }
+          }
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: outText.slice(0, 3200),
+              ok,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+            nextFiles: synced ?? undefined,
+            artifact: capturedArtifact,
+          };
+        }
+
         if (call.name === 'task_plan') {
           const rawSteps = normalizeTaskSteps(call.arguments.steps);
           const steps = rawSteps.filter((s) => !isPlaceholderTaskStepTitle(s.title));
@@ -3049,56 +3369,35 @@ export default function App() {
 
         if (call.name === 'web_search') {
           const query = String(call.arguments.query ?? '').trim();
-          if (isStaticDeployment()) {
+          if (!query) {
             return {
               log: {
                 name: call.name,
                 args: argsObj,
-                output:
-                  'Web search requires a local Studio server (npm run dev). Public GitHub repos, Linux VM, Pyodide, and local WASM/WebGPU models work directly in-browser.',
+                output: 'Missing search query.',
                 ok: false,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
             };
           }
-          const res = await fetch('/api/net/search', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'uor-r4-studio',
-            },
-            body: JSON.stringify({ query }),
-          });
-          if (probeResponseLooksStatic(res)) {
-            return {
-              log: {
-                name: call.name,
-                args: argsObj,
-                output:
-                  'Web search requires a local Studio server (npm run dev). Public GitHub repos, Linux VM, Pyodide, and local WASM/WebGPU models work directly in-browser.',
-                ok: false,
-                durationMs: Math.max(1, Math.round(performance.now() - started)),
-              },
-            };
-          }
-          if (!res.ok) throw new Error(`Search HTTP ${res.status}`);
-          const data = (await res.json()) as {
-            ok?: boolean;
-            summary?: string;
-            sources?: Array<{ title: string; url: string; snippet: string }>;
-          };
-          const out = [
-            data.summary ?? '',
-            ...(data.sources ?? []).slice(0, 4).map((s) => `- ${s.title}: ${s.snippet} (${s.url})`),
-          ]
-            .filter(Boolean)
-            .join('\n');
+          const searchRes = await searchOpenWeb(query, { limitPerSource: 3 });
+          const outLines = searchRes.results
+            .slice(0, 8)
+            .map((r) => `- [${r.source}] ${r.title}: ${r.snippet} (${r.url})`);
+          const errNote =
+            searchRes.errors.length > 0 && outLines.length === 0
+              ? `\nSources unreachable: ${searchRes.errors.join('; ')}`
+              : '';
+          const outText =
+            outLines.length > 0
+              ? `Open-web search for "${query}":\n${outLines.join('\n')}`
+              : `No search results returned for "${query}".${errNote}`;
           return {
             log: {
               name: call.name,
               args: argsObj,
-              output: out || 'No search results returned.',
-              ok: Boolean(data.ok),
+              output: outText.slice(0, 3200),
+              ok: outLines.length > 0 || searchRes.errors.length === 0,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
           };
@@ -3214,52 +3513,26 @@ export default function App() {
 
         if (call.name === 'github_pull') {
           const repo = String(call.arguments.repo ?? githubConnection.activeRepo?.repo ?? '').trim();
-          let data: {
-            ok?: boolean;
-            files?: WorkspaceFile[];
-            summary?: string;
-            error?: string;
-          };
-          let httpStatus = 200;
-          if (isStaticDeployment()) {
-            data = await fetchPublicGitHubRepoFiles(repo, 20);
-          } else {
-            const res = await fetch('/api/net/github-clone', {
-              method: 'POST',
-              credentials: 'include',
-              headers: {
-                'Content-Type': 'application/json',
-                'X-Requested-With': 'uor-r4-studio',
+          const branch = typeof call.arguments.branch === 'string' ? call.arguments.branch.trim() : undefined;
+          if (!repo) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: 'Missing repository slug (owner/repo).',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
-              body: JSON.stringify({ repo, maxFiles: 20 }),
-            });
-            httpStatus = res.status;
-            if (probeResponseLooksStatic(res)) {
-              data = await fetchPublicGitHubRepoFiles(repo, 20);
-            } else {
-              data = (await res.json()) as typeof data;
-              if (!res.ok) data.ok = false;
-            }
+            };
           }
-          let nextFiles = workingFiles;
-          if (data.ok && Array.isArray(data.files) && data.files.length > 0) {
-            for (const f of data.files) {
-              GLOBAL_BROWSER_FS.writeTextFile(f.path, f.content, WORKSPACE_MOUNT, true);
-            }
-            nextFiles = GLOBAL_BROWSER_FS.listWorkspaceFiles();
-            setFiles(nextFiles);
-            filesRef.current = nextFiles;
-            GLOBAL_UOR_RUNTIME.indexWorkspace(nextFiles);
-            setCliffordVersion((v) => v + 1);
-          }
+          const pullRes = await handlePullGitHubRepo(repo, branch);
+          const nextFiles = GLOBAL_BROWSER_FS.listWorkspaceFiles();
           return {
             log: {
               name: call.name,
               args: argsObj,
-              output: data.ok
-                ? data.summary ?? `Imported ${repo} into browser IndexedDB workspace.`
-                : data.error ?? data.summary ?? `GitHub import failed (HTTP ${httpStatus}).`,
-              ok: Boolean(data.ok),
+              output: pullRes.message,
+              ok: pullRes.ok,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
             nextFiles,
@@ -3267,12 +3540,26 @@ export default function App() {
         }
 
         if (call.name === 'github_status') {
-          const stats = GLOBAL_BROWSER_FS.getStorageStats();
+          const active = githubConnection.activeRepo;
+          const changes = await handleGetGitStatus();
+          const header = active
+            ? `${active.repo}@${active.branch} (${files.length} workspace files; .scratch/ excluded)`
+            : `No active GitHub snapshot pulled yet (${files.length} workspace files).`;
+          const body =
+            changes.length === 0
+              ? active
+                ? 'Working tree clean.'
+                : 'Pull a repository first with github_pull or Settings -> GitHub.'
+              : `${changes.length} uncommitted change(s):\n` +
+                changes
+                  .slice(0, 30)
+                  .map((c) => `  ${c.status} ${c.path}`)
+                  .join('\n');
           return {
             log: {
               name: call.name,
               args: argsObj,
-              output: `Client-side IndexedDB VFS active (${stats.fileCount} files). Server-side git status is disabled.`,
+              output: `${header}\n${body}`,
               ok: true,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
@@ -3280,13 +3567,35 @@ export default function App() {
         }
 
         if (call.name === 'github_push') {
+          const message = String(call.arguments.message ?? '').trim();
+          const branch = typeof call.arguments.branch === 'string' ? call.arguments.branch.trim() : undefined;
+          const pushRes = await handlePushGitHubRepo(message, branch);
           return {
             log: {
               name: call.name,
               args: argsObj,
-              output:
-                'Server-side git push is disabled because no hosted shell runs on the server. Download or mount a local folder to push with local git.',
-              ok: false,
+              output: pushRes.commitUrl ? `${pushRes.message}\n${pushRes.commitUrl}` : pushRes.message,
+              ok: pushRes.ok,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
+          };
+        }
+
+        if (call.name === 'github_create_pr') {
+          const prRes = await handleCreateGitHubPr({
+            title: String(call.arguments.title ?? '').trim(),
+            head: String(call.arguments.head ?? '').trim(),
+            base: typeof call.arguments.base === 'string' ? call.arguments.base.trim() : undefined,
+            body: typeof call.arguments.body === 'string' ? call.arguments.body : '',
+            repo: typeof call.arguments.repo === 'string' ? call.arguments.repo.trim() : undefined,
+            draft: Boolean(call.arguments.draft),
+          });
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: prRes.htmlUrl ? `${prRes.message}\n${prRes.htmlUrl}` : prRes.message,
+              ok: prRes.ok,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
           };
@@ -3360,8 +3669,13 @@ export default function App() {
       allowOnlineTools,
       enabledTools,
       files,
+      githubConnection.activeRepo?.branch,
       githubConnection.activeRepo?.repo,
       handleChangeFileContent,
+      handleCreateGitHubPr,
+      handleGetGitStatus,
+      handlePullGitHubRepo,
+      handlePushGitHubRepo,
       manifold.uorAddress,
       mcpServers,
       refreshGitHubStatus,
@@ -5008,34 +5322,28 @@ export default function App() {
               };
             },
             webSearch: async (query) => {
-              if (isStaticDeployment()) {
+              try {
+                const res = await searchOpenWeb(query, { limitPerSource: 3 });
+                const sources = res.results.map((r) => ({
+                  title: `[${r.source}] ${r.title}`,
+                  url: r.url,
+                  snippet: r.snippet,
+                }));
+                return {
+                  ok: sources.length > 0,
+                  summary:
+                    sources.length > 0
+                      ? `Found ${sources.length} open-web result(s) for "${query}".`
+                      : `No results found for "${query}".`,
+                  sources,
+                };
+              } catch (err) {
                 return {
                   ok: false,
-                  summary:
-                    'Web search requires a local Studio server (npm run dev). Public GitHub repos, Linux VM, Pyodide, and local WASM/WebGPU models work directly in-browser.',
+                  summary: err instanceof Error ? err.message : 'Open-web search failed.',
                   sources: [],
                 };
               }
-              try {
-                const res = await fetch('/api/net/search', {
-                  method: 'POST',
-                  headers: {
-                    'Content-Type': 'application/json',
-                    'X-Requested-With': 'uor-r4-studio',
-                  },
-                  body: JSON.stringify({ query }),
-                });
-                if (!probeResponseLooksStatic(res) && res.ok) {
-                  return (await res.json()) as {
-                    ok: boolean;
-                    summary: string;
-                    sources: { title: string; url: string; snippet: string }[];
-                  };
-                }
-              } catch {
-                // Offline
-              }
-              return { ok: false, summary: 'Network unavailable.', sources: [] };
             },
             githubFetch: async (repoSpec) => {
               if (isStaticDeployment()) {
@@ -5780,6 +6088,188 @@ export default function App() {
     { id: 'telemetry', label: 'Telemetry' },
     { id: 'scoreboard', label: 'Scoreboard' },
   ];
+
+  const executeStudioOpenAiRequest = useCallback(
+    async (
+      req: BrowserGatewayRequest,
+      opts?: { onSseChunk?: (chunk: string) => void },
+    ): Promise<BrowserGatewayResult> => {
+      return executeBrowserOpenAiRequest(
+        req,
+        {
+          getModels: () => {
+            const list: Array<{ id: string; owned_by?: string }> = [];
+            if (convertedStatus.loaded && convertedStatus.config) {
+              list.push({ id: convertedStatus.config.modelId, owned_by: 'uor-r4-webgpu' });
+            }
+            if (activeNativeUorl) {
+              list.push({
+                id: `uorl-v${activeNativeUorl.version}`,
+                owned_by: 'uor-r4-native-wasm',
+              });
+            }
+            list.push({ id: 'uor-r4-d11', owned_by: 'uor-r4-hopf-integer' });
+            return list;
+          },
+          generateText: async ({ model, messages, temperature, maxTokens, onToken }) => {
+            const preferConverted =
+              convertedStatus.loaded &&
+              convertedStatus.config &&
+              model !== 'uor-r4-d11' &&
+              !model.startsWith('uorl-v');
+            if (preferConverted && convertedStatus.config) {
+              const chatTurns: ChatTurnMessage[] = messages.map((m) => ({
+                role:
+                  m.role === 'system' || m.role === 'assistant' ? m.role : 'user',
+                content: m.content,
+              }));
+              const res = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(chatTurns, {
+                maxNewTokens: maxTokens ?? 256,
+                temperature: temperature ?? 0.7,
+                topP: generationSettings.topP,
+                useEpanechnikovSparsemax: useSparsemax,
+                preserve4DHopfFiber: preserve4DFiber,
+                useSpeculativeD11,
+                thinkingBudget: 0,
+                onToken: (ev) => onToken?.(ev.piece),
+              });
+              return { text: res.text, model: convertedStatus.config.modelId };
+            }
+
+            const lastPrompt =
+              messages
+                .slice()
+                .reverse()
+                .find((m) => m.role === 'user')?.content ||
+              messages[messages.length - 1]?.content ||
+              'Hello';
+
+            if (activeNativeUorl && model !== 'uor-r4-d11') {
+              const res = await generateNativeUorlReply(activeNativeUorl, lastPrompt, {
+                maxNewTokens: Math.min(256, maxTokens ?? 160),
+                onToken: (piece) => onToken?.(piece),
+              });
+              return { text: res.text, model: `uorl-v${activeNativeUorl.version}` };
+            }
+
+            const activeF = filesRef.current.find((f) => f.path === activeFilePath);
+            const sovRes = await GLOBAL_SOVEREIGN_ENGINE.runSovereignTurn(
+              lastPrompt,
+              'agent',
+              activeF,
+              [],
+              filesRef.current,
+              {
+                allowOnlineTools,
+                execLinux: async (command) => {
+                  const vmRes = await GLOBAL_VM_ROUTER.exec(command, {
+                    cwd: '/workspace',
+                    echoToTerminal: false,
+                  });
+                  return {
+                    stdout: vmRes.stdout,
+                    stderr: vmRes.stderr,
+                    exitCode: vmRes.exitCode,
+                    mode: 'browser-virtual-shell' as const,
+                  };
+                },
+                webSearch: async (q) => {
+                  const res = await searchOpenWeb(q, { limitPerSource: 2 });
+                  return {
+                    ok: res.results.length > 0,
+                    summary: res.results[0]?.snippet || '',
+                    sources: res.results.map((r) => ({
+                      title: r.title,
+                      url: r.url,
+                      snippet: r.snippet,
+                    })),
+                  };
+                },
+                githubFetch: (r) => fetchPublicGitHubRepoSummary(r),
+                runStudioAction: (act) => `Completed ${act.action}`,
+              },
+              {
+                onPhase: () => {},
+                onThoughtChunk: () => {},
+                onToolStart: () => {},
+                onToolResult: () => {},
+                onTextChunk: (delta) => onToken?.(delta),
+              },
+            );
+            return { text: sovRes.reply, model: 'uor-r4-d11' };
+          },
+        },
+        opts,
+      );
+    },
+    [
+      activeFilePath,
+      activeNativeUorl,
+      allowOnlineTools,
+      convertedStatus.config,
+      convertedStatus.loaded,
+      generationSettings.topP,
+      preserve4DFiber,
+      useSparsemax,
+      useSpeculativeD11,
+    ],
+  );
+
+  useEffect(() => {
+    GLOBAL_LOOPBACK_BRIDGE.setExecutor(() => ({
+      getModels: () => {
+        const list: Array<{ id: string; owned_by?: string }> = [];
+        if (convertedStatus.loaded && convertedStatus.config) {
+          list.push({ id: convertedStatus.config.modelId, owned_by: 'uor-r4-webgpu' });
+        }
+        if (activeNativeUorl) {
+          list.push({ id: `uorl-v${activeNativeUorl.version}`, owned_by: 'uor-r4-native-wasm' });
+        }
+        list.push({ id: 'uor-r4-d11', owned_by: 'uor-r4-hopf-integer' });
+        return list;
+      },
+      generateText: async (genOpts) => {
+        const res = await executeStudioOpenAiRequest({
+          method: 'POST',
+          path: '/v1/chat/completions',
+          body: {
+            model: genOpts.model,
+            messages: genOpts.messages,
+            temperature: genOpts.temperature,
+            max_tokens: genOpts.maxTokens,
+            stream: Boolean(genOpts.onToken),
+          },
+        });
+        if (res.isStream && res.sseChunks) {
+          let full = '';
+          for (const ch of res.sseChunks) {
+            if (!ch.startsWith('data: ') || ch.includes('[DONE]')) continue;
+            try {
+              const obj = JSON.parse(ch.slice(6)) as {
+                choices?: Array<{ delta?: { content?: string } }>;
+              };
+              const piece = obj.choices?.[0]?.delta?.content || '';
+              if (piece) {
+                full += piece;
+                genOpts.onToken?.(piece);
+              }
+            } catch {
+              // ignore chunk
+            }
+          }
+          return { text: full, model: genOpts.model };
+        }
+        const payload = res.body as {
+          model?: string;
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        return {
+          text: payload.choices?.[0]?.message?.content || '',
+          model: payload.model || genOpts.model,
+        };
+      },
+    }));
+  }, [activeNativeUorl, convertedStatus.config, convertedStatus.loaded, executeStudioOpenAiRequest]);
 
   return (
     <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[#090B0F] text-[#E6E8EC]">
@@ -6673,6 +7163,14 @@ export default function App() {
         onRefreshGitHubStatus={refreshGitHubStatus}
         onPullGitHubRepo={handlePullGitHubRepo}
         onPushGitHubRepo={handlePushGitHubRepo}
+        onTokenConnect={handleGitHubTokenConnect}
+        onTokenDisconnect={handleGitHubTokenDisconnect}
+        onGetGitStatus={handleGetGitStatus}
+        onCreatePullRequest={handleCreateGitHubPr}
+        onExecuteBrowserApiRequest={executeStudioOpenAiRequest}
+        bridgeState={bridgeState}
+        onConnectBridge={() => GLOBAL_LOOPBACK_BRIDGE.connect()}
+        onDisconnectBridge={() => GLOBAL_LOOPBACK_BRIDGE.disconnect()}
         installedSkills={installedSkills}
         mcpServers={mcpServers}
         syncingMcpServerId={syncingMcpServerId}

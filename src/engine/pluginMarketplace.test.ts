@@ -104,3 +104,22 @@ test('parseMcpRpcResponseText + bundle export/import round-trip cleanly', () => 
   assert.equal(imported.mcpServers.length, 1);
   assert.equal(imported.mcpServers[0].endpointUrl, 'http://127.0.0.1:8789/mcp');
 });
+
+test('browser://mcp/* servers connect and invoke tools natively without fetch', async () => {
+  const srv = createMcpServerConfig({
+    id: 'builtin_seq',
+    name: 'Sequential Thinking',
+    endpointUrl: 'browser://mcp/sequential-thinking',
+  });
+  const tools = await connectAndListMcpTools(srv);
+  assert.ok(tools.some((t) => t.name === 'sequentialthinking'));
+
+  const res = await invokeMcpTool(srv, 'sequentialthinking', {
+    thought: 'Verify built-in dispatch',
+    thoughtNumber: 1,
+    totalThoughts: 1,
+    nextThoughtNeeded: false,
+  });
+  assert.equal(res.ok, true);
+  assert.ok(res.output.includes('"thoughtHistoryLength": 1'));
+});

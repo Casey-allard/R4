@@ -4,6 +4,7 @@ import {
   Check,
   Download,
   Loader2,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -19,8 +20,10 @@ import {
   PluginCategory,
   SkillAddon,
   exportPluginBundleJson,
+  invokeMcpTool,
   parsePluginBundleJson,
 } from '../engine/pluginMarketplace';
+import { isBuiltinBrowserMcpUrl } from '../engine/builtinBrowserMcp';
 
 type PluginsSubTab = 'marketplace' | 'mcp' | 'skills';
 
@@ -90,6 +93,10 @@ export function PluginsMarketplacePanel({
   const [skillInstructions, setSkillInstructions] = useState('');
   const [skillCategory, setSkillCategory] = useState<PluginCategory>('coding');
   const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [testingServerId, setTestingServerId] = useState<string | null>(null);
+  const [testResults, setTestResults] = useState<
+    Record<string, { ok: boolean; tool: string; output: string }>
+  >({});
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const installedSkillCatalogIds = new Set(skills.map((s) => s.builtInCatalogId ?? s.id));
@@ -149,8 +156,8 @@ export function PluginsMarketplacePanel({
     e.preventDefault();
     setMcpFormError(null);
     const url = mcpUrl.trim();
-    if (!/^https?:\/\//i.test(url)) {
-      setMcpFormError('Endpoint URL must start with http:// or https://');
+    if (!/^(https?:\/\/|browser:\/\/mcp\/)/i.test(url)) {
+      setMcpFormError('Endpoint URL must start with http://, https://, or browser://mcp/');
       return;
     }
     await onAddMcpServer({
@@ -162,6 +169,45 @@ export function PluginsMarketplacePanel({
     setMcpName('');
     setMcpDesc('');
     setMcpAuth('');
+  };
+
+  const handleTestServer = async (srv: McpServerConfig) => {
+    setTestingServerId(srv.id);
+    try {
+      let toolName = srv.tools[0]?.name || '';
+      let args: Record<string, unknown> = {};
+      if (srv.endpointUrl === 'browser://mcp/memory') {
+        toolName = 'memory_read_graph';
+      } else if (srv.endpointUrl === 'browser://mcp/sequential-thinking') {
+        toolName = 'sequentialthinking';
+        args = {
+          thought: 'Verify sequential thinking MCP step',
+          thoughtNumber: 1,
+          totalThoughts: 1,
+          nextThoughtNeeded: false,
+        };
+      } else if (srv.endpointUrl === 'browser://mcp/open-research') {
+        toolName = 'web_search';
+        args = { query: 'Hopf fibration', limitPerSource: 2 };
+      } else if (srv.endpointUrl === 'browser://mcp/github') {
+        toolName = 'github_list_issues';
+        args = { repo: 'Casey-allard/R4', perPage: 3 };
+      }
+      if (!toolName) {
+        setTestResults((prev) => ({
+          ...prev,
+          [srv.id]: { ok: false, tool: '(none)', output: 'No tools discovered yet. Click Sync first.' },
+        }));
+        return;
+      }
+      const res = await invokeMcpTool(srv, toolName, args);
+      setTestResults((prev) => ({
+        ...prev,
+        [srv.id]: { ok: res.ok, tool: toolName, output: res.output },
+      }));
+    } finally {
+      setTestingServerId(null);
+    }
   };
 
   const handleSubmitSkill = (e: React.FormEvent) => {
@@ -385,7 +431,7 @@ export function PluginsMarketplacePanel({
             onSubmit={handleSubmitMcp}
             className="space-y-3 rounded-lg border border-[#1E2330] bg-[#0F1219] p-4"
           >
-            <div className="text-xs font-semibold text-white">Connect MCP Server (HTTP / Streamable-HTTP)</div>
+            <div className="text-xs font-semibold text-white">Connect MCP Server (Built-in Browser or HTTP / Streamable-HTTP)</div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <input
                 type="text"
@@ -397,10 +443,10 @@ export function PluginsMarketplacePanel({
                 className="rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-1.5 text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
               />
               <input
-                type="url"
+                type="text"
                 value={mcpUrl}
                 onChange={(e) => setMcpUrl(e.target.value)}
-                placeholder="http://127.0.0.1:8787/mcp"
+                placeholder="browser://mcp/memory or http://127.0.0.1:8787/mcp"
                 aria-label="MCP endpoint URL"
                 data-testid="mcp-url-input"
                 className="rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-1.5 font-mono text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
@@ -449,6 +495,9 @@ export function PluginsMarketplacePanel({
             <div className="space-y-2.5">
               {mcpServers.map((srv) => {
                 const isSyncing = syncingServerId === srv.id;
+                const isTesting = testingServerId === srv.id;
+                const builtin = isBuiltinBrowserMcpUrl(srv.endpointUrl);
+                const testResult = testResults[srv.id];
                 return (
                   <div
                     key={srv.id}
@@ -457,8 +506,13 @@ export function PluginsMarketplacePanel({
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <span className="text-xs font-semibold text-white">{srv.name}</span>
+                          {builtin && (
+                            <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-emerald-300">
+                              Built-in
+                            </span>
+                          )}
                           <span
                             className={`font-mono text-[10.5px] ${
                               srv.status === 'connected'
@@ -484,6 +538,22 @@ export function PluginsMarketplacePanel({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-2">
+                        {srv.status === 'connected' && srv.tools.length > 0 && (
+                          <button
+                            type="button"
+                            disabled={isTesting}
+                            data-testid={`mcp-test-${srv.id}`}
+                            onClick={() => void handleTestServer(srv)}
+                            className="flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
+                          >
+                            {isTesting ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              <Play className="h-3 w-3" />
+                            )}
+                            <span>{isTesting ? 'Testing…' : 'Test'}</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={isSyncing}
@@ -535,6 +605,24 @@ export function PluginsMarketplacePanel({
                             {t.name}
                           </span>
                         ))}
+                      </div>
+                    )}
+
+                    {testResult && (
+                      <div
+                        data-testid={`mcp-test-output-${srv.id}`}
+                        className={`rounded-md border p-2.5 font-mono text-[11px] ${
+                          testResult.ok
+                            ? 'border-emerald-500/25 bg-[#090D12] text-emerald-200'
+                            : 'border-rose-500/30 bg-[#140B0E] text-rose-200'
+                        }`}
+                      >
+                        <div className="mb-1 text-[10px] uppercase tracking-wider text-[#848B9B]">
+                          Test {testResult.tool} → {testResult.ok ? 'OK' : 'ERROR'}
+                        </div>
+                        <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-[10.5px]">
+                          {testResult.output}
+                        </pre>
                       </div>
                     )}
                   </div>

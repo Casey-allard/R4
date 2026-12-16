@@ -1,7 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Loader2, Play, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Check, Copy, Download, Loader2, Play, Plus, Radio, RefreshCw, Trash2 } from 'lucide-react';
 import { EndpointProfile } from '../engine/chatRuntimeLogic';
 import { isStaticDeployment, probeResponseLooksStatic } from '../engine/runtimeEnv';
+import {
+  DEFAULT_BRIDGE_HTTP_URL,
+  type BrowserGatewayRequest,
+  type BrowserGatewayResult,
+  type BrowserLoopbackBridgeState,
+} from '../engine/browserOpenAiGateway';
+import { STUDIO_API_BRIDGE_SOURCE } from '../engine/studioBridgeSource';
 import { HarnessTarget } from './CursorChatPanel';
 
 interface HarnessHealth {
@@ -25,6 +32,13 @@ interface ApiHarnessViewProps {
   discoveringEndpointId: string | null;
   harnessTarget: HarnessTarget;
   onSelectEndpointModel: (target: HarnessTarget) => void;
+  onExecuteBrowserApiRequest?: (
+    req: BrowserGatewayRequest,
+    opts?: { onSseChunk?: (chunk: string) => void },
+  ) => Promise<BrowserGatewayResult>;
+  bridgeState?: BrowserLoopbackBridgeState;
+  onConnectBridge?: () => void;
+  onDisconnectBridge?: () => void;
 }
 
 const ENDPOINTS = [
@@ -67,6 +81,10 @@ export function ApiHarnessView({
   discoveringEndpointId,
   harnessTarget,
   onSelectEndpointModel,
+  onExecuteBrowserApiRequest,
+  bridgeState,
+  onConnectBridge,
+  onDisconnectBridge,
 }: ApiHarnessViewProps) {
   const [apiTab, setApiTab] = useState<'endpoints' | 'gateway' | 'test'>('endpoints');
   const [health, setHealth] = useState<HarnessHealth | null>(null);
@@ -91,9 +109,26 @@ export function ApiHarnessView({
     typeof window !== 'undefined' && window.location?.origin
       ? window.location.origin
       : 'http://localhost:3000';
-  const baseUrl = `${origin}/api/v1`;
-  const hostedModel = loadedModelId || health?.loadedModel || 'uor-r4-hopf-local';
   const staticMode = isStaticDeployment();
+  const baseUrl =
+    staticMode || bridgeState?.status === 'connected'
+      ? DEFAULT_BRIDGE_HTTP_URL
+      : `${origin}/api/v1`;
+  const hostedModel = loadedModelId || health?.loadedModel || 'uor-r4-hopf-local';
+
+  const handleDownloadBridgeScript = () => {
+    const blob = new Blob([STUDIO_API_BRIDGE_SOURCE], {
+      type: 'application/javascript;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'studio-api-bridge.mjs';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const fetchHealth = () => {
     if (isStaticDeployment()) return;
@@ -167,19 +202,65 @@ print(resp.choices[0].message.content)`,
     e.preventDefault();
     const prompt = testPrompt.trim();
     if (!prompt || isTesting) return;
-    if (isStaticDeployment()) {
-      setTestResponse({
-        status: 0,
-        latencyMs: 0,
-        traceId: '',
-        rootKappa: '',
-        body: 'Browser-Only Static Mode (GitHub Pages): the local /api/v1/* HTTP gateway is only active when running Studio locally (`npm run dev`). Use the Local Endpoints tab to connect directly to Ollama, LM Studio, or vLLM, or run models directly in-browser via Agent / Models.',
-      });
-      return;
-    }
+
     setIsTesting(true);
     const t0 = performance.now();
     try {
+      if (onExecuteBrowserApiRequest) {
+        let streamedPreview = '';
+        const res = await onExecuteBrowserApiRequest(
+          {
+            method: 'POST',
+            path: '/v1/chat/completions',
+            body: {
+              model: hostedModel,
+              stream: streamTest,
+              messages: [{ role: 'user', content: prompt }],
+            },
+          },
+          streamTest
+            ? {
+                onSseChunk: (chunk) => {
+                  streamedPreview += chunk;
+                  setTestResponse({
+                    status: 200,
+                    latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+                    traceId: 'browser-openai-gateway',
+                    rootKappa: hostedModel,
+                    body: streamedPreview,
+                  });
+                },
+              }
+            : undefined,
+        );
+
+        const formattedBody =
+          typeof res.body === 'string'
+            ? res.body
+            : JSON.stringify(res.body, null, 2);
+
+        setTestResponse({
+          status: res.status,
+          latencyMs: Math.max(1, Math.round(performance.now() - t0)),
+          traceId: 'browser-openai-gateway',
+          rootKappa: hostedModel,
+          body: formattedBody,
+        });
+        onTraceRecorded?.();
+        return;
+      }
+
+      if (isStaticDeployment()) {
+        setTestResponse({
+          status: 0,
+          latencyMs: 0,
+          traceId: '',
+          rootKappa: '',
+          body: 'Browser OpenAI executor is initializing. Try again in a moment.',
+        });
+        return;
+      }
+
       const res = await fetch('/api/v1/chat/completions', {
         method: 'POST',
         headers: {
@@ -455,15 +536,93 @@ print(resp.choices[0].message.content)`,
         {/* TAB 2: GATEWAY & SNIPPETS */}
         {apiTab === 'gateway' && (
           <div className="space-y-6">
-            {staticMode && (
-              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-                <span className="font-medium">Browser-Only Static Mode:</span> The hosted{' '}
-                <code className="font-mono text-amber-100">/api/v1/*</code> Express gateway is active
-                when running locally (<code className="font-mono text-amber-100">npm run dev</code>
-                ). In-browser WASM/WebGPU models and the Local Endpoints tab work directly without a
-                server.
+            {/* Local Loopback HTTP -> WebSocket Bridge */}
+            <section
+              data-testid="loopback-bridge-card"
+              className="rounded-2xl border border-indigo-500/25 bg-indigo-500/[0.05] p-4 space-y-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <Radio
+                      className={`h-3.5 w-3.5 ${
+                        bridgeState?.status === 'connected'
+                          ? 'text-[#4ADE80]'
+                          : bridgeState?.status === 'connecting'
+                            ? 'text-amber-300 animate-pulse'
+                            : 'text-[#89B0FF]'
+                      }`}
+                    />
+                    <span>Local Loopback Bridge (Use External CLI Harnesses with Browser Models)</span>
+                  </div>
+                  <p className="text-[11.5px] text-[#9AA5BA] leading-relaxed">
+                    Even from <code className="font-mono text-[#D8E0EE]">casey-allard.github.io/R4/</code>, run the zero-dependency Node bridge on your machine so Cursor, Continue, Cline, OpenCode, or Python scripts call{' '}
+                    <code className="font-mono text-[#D8E0EE]">{DEFAULT_BRIDGE_HTTP_URL}</code> directly against the model loaded in this tab.
+                  </p>
+                </div>
+                <span
+                  data-testid="bridge-status-badge"
+                  className={`rounded-lg border px-2.5 py-1 font-mono text-[10.5px] ${
+                    bridgeState?.status === 'connected'
+                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      : bridgeState?.status === 'error'
+                        ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                        : 'border-white/[0.08] bg-white/[0.04] text-[#9BA3B4]'
+                  }`}
+                >
+                  {bridgeState?.status === 'connected'
+                    ? `connected · ${bridgeState.requestsServed} reqs`
+                    : bridgeState?.status || 'disconnected'}
+                </span>
               </div>
-            )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="bridge-download-btn"
+                  onClick={handleDownloadBridgeScript}
+                  className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-[#E6ECF8] transition-colors hover:bg-white/[0.1] hover:text-white cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                  <span>Download studio-api-bridge.mjs</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => copyText('bridge-cmd', 'node studio-api-bridge.mjs')}
+                  className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0B0E14] px-3 py-1.5 font-mono text-[11px] text-[#B8C4D8] hover:text-white cursor-pointer"
+                >
+                  {copiedKey === 'bridge-cmd' ? (
+                    <Check className="h-3 w-3 text-[#4ADE80]" />
+                  ) : (
+                    <Copy className="h-3 w-3 text-[#7AA8FF]" />
+                  )}
+                  <span>node studio-api-bridge.mjs</span>
+                </button>
+                {bridgeState?.status === 'connected' ? (
+                  <button
+                    type="button"
+                    data-testid="bridge-connect-btn"
+                    onClick={onDisconnectBridge}
+                    className="rounded-lg border border-rose-500/30 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                  >
+                    Disconnect Bridge
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="bridge-connect-btn"
+                    onClick={onConnectBridge}
+                    className="rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 cursor-pointer"
+                  >
+                    {bridgeState?.status === 'connecting' ? 'Connecting…' : 'Connect ws://127.0.0.1:11435'}
+                  </button>
+                )}
+              </div>
+
+              {bridgeState?.lastError && (
+                <div className="font-mono text-[11px] text-rose-300">{bridgeState.lastError}</div>
+              )}
+            </section>
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-medium text-[#98A3B8]">Hosted Gateway Endpoints</h2>
@@ -541,12 +700,19 @@ print(resp.choices[0].message.content)`,
         {/* TAB 3: LIVE TEST */}
         {apiTab === 'test' && (
           <section className="space-y-3">
-            {staticMode && (
-              <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-                <span className="font-medium">Browser-Only Static Mode:</span>{' '}
-                <code className="font-mono text-amber-100">POST /api/v1/chat/completions</code>{' '}
-                requires running the optional local server (<code className="font-mono text-amber-100">npm run dev</code>).
+            {onExecuteBrowserApiRequest ? (
+              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+                <span className="font-medium">Browser OpenAI Gateway Ready:</span> Dispatches{' '}
+                <code className="font-mono text-emerald-100">POST /v1/chat/completions</code> directly against your active loaded model ({hostedModel}) with zero server or API key.
               </div>
+            ) : (
+              staticMode && (
+                <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                  <span className="font-medium">Browser-Only Static Mode:</span>{' '}
+                  <code className="font-mono text-amber-100">POST /api/v1/chat/completions</code>{' '}
+                  requires running the optional local server (<code className="font-mono text-amber-100">npm run dev</code>).
+                </div>
+              )
             )}
             <div className="flex items-center justify-between gap-2">
               <p className="text-xs text-[#7D879B]">
