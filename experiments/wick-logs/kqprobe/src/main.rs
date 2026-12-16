@@ -26,7 +26,7 @@
 
 use std::fs;
 use uor_r4_core::model::{
-    beta_gate_q8, beta_gate_q8_v11e, decay_q18, decay_q18_q10, dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8_into, ASSOC_MODES_MAX, HEAD_DECAY_Q10_V11D,
+    beta_gate_q8, beta_gate_q8_v11e, gate_z_eff, decay_q18, decay_q18_q10, dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8_into, ASSOC_MODES_MAX, HEAD_DECAY_Q10_V11D,
     HEAD_DECAY_Q8_V6, HMEM_Q18_MAX,
 };
 use uor_r4_core::v10::UorlV10Model;
@@ -75,6 +75,10 @@ struct Tok {
     qin: Vec<Vec<i64>>,
     /// Per block: the write strength per head in Q8 (128 in every mode but V11-C).
     beta: Vec<Vec<i64>>,
+    /// Write-gate input z per block and head (modes 7 and up) as projected, before the V11-F bias and beta_gate.
+    z: Vec<Vec<i64>>,
+    /// The 4-bit activations (-7..=7, normed * 3 / 256) that W_q reads, blocks GEOM_BLOCKS only.
+    act: Vec<Vec<i8>>,
     /// Per block: the 25 S^2 harmonic basis values this token used.
     sb: Vec<Vec<i64>>,
     /// Per block: the normed block input (positions 0 and 1 only; empty later).
@@ -111,6 +115,8 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             qsh: vec![],
             qin: vec![],
             beta: vec![],
+            z: vec![],
+            act: vec![],
             sb: vec![],
             xin: vec![],
             hm: vec![],
@@ -119,6 +125,9 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             let normed = &st.conv_hist[bi][0..d];
             encode_int4_bitplane(normed, &mut pos, &mut neg);
             let (mut kp, mut qp, mut vp) = (vec![0i32; qk], vec![0i32; qk], vec![0i32; d]);
+            if b.mem_mode >= 7 && GEOM_BLOCKS.contains(&bi) {
+                tk.act.push(normed.iter().map(|&v| (((v.abs() * 3 + 128) >> 8).min(7) * v.signum()) as i8).collect());
+            }
             matvec(&blk.w_attn_k, &pos, &neg, &mut kp);
             matvec(&blk.w_attn_q, &pos, &neg, &mut qp);
             matvec(&blk.w_attn_v, &pos, &neg, &mut vp);
@@ -143,7 +152,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             }
             let qkn = b.mem_mode != 0;
             // V11-C and V11-D (modes 7, 8): W_q has num_heads rows, the write-gate input z per head (qp[..nh]).
-            let beta: Vec<i64> = (0..nh).map(|h| match b.mem_mode { 9.. => beta_gate_q8_v11e(qp[h]), 7..=8 => beta_gate_q8(qp[h]), _ => 128 }).collect();
+            let beta: Vec<i64> = (0..nh).map(|h| match b.mem_mode { 10.. => beta_gate_q8_v11e(gate_z_eff(qp[h], blk.w_sh_q[h])), 9 => beta_gate_q8_v11e(qp[h]), 7..=8 => beta_gate_q8(qp[h]), _ => 128 }).collect();
             if qkn {
                 // --mem-mode d1|d2: pure content keys/queries, per-head QK-Norm (no S^2 term).
                 for h in 0..nh {
@@ -246,6 +255,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             tk.kin.push(kp.iter().map(|&x| x as i64).collect());
             tk.qin.push(qp.iter().map(|&x| x as i64).collect());
             tk.beta.push(beta);
+            tk.z.push(if b.mem_mode >= 7 { qp[..nh].iter().map(|&v| v as i64).collect() } else { vec![0; nh] });
             tk.k.push(k);
             tk.q.push(q);
             tk.ksh.push(ksh);
@@ -321,13 +331,14 @@ fn main() {
             Some("v11c") | Some("d2_kshift_tied_q18_dk16_gate") | Some("7") => 7,
             Some("v11d") | Some("d2_kshift_tied_q18_dk16_gate_q10") | Some("8") => 8,
             Some("v11e") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3") | Some("9") => 9,
-            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d or v11e (got {other:?})"),
+            Some("v11f") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3_bias") | Some("10") => 10,
+            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d, v11e or v11f (got {other:?})"),
         };
         a.drain(p..p + 2);
     }
     if a.len() < 3 {
         eprintln!(
-            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e]"
+            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f]"
         );
         std::process::exit(2);
     }
@@ -543,6 +554,11 @@ fn main() {
         survival(&res, len, nb, nh, shm, dm / nh, mem_mode);
         if mem_mode >= 7 {
             write_gate(&res, len, nb, nh);
+            gate_input(&res, len, nb, nh);
+            if mem_mode >= 10 {
+                gate_bias(&res, len, &m, nh);
+            }
+            gate_geometry(&res, len, &m, nh);
         }
     }
 }
@@ -573,6 +589,118 @@ fn write_gate(res: &[Trial], len: usize, nb: usize, nh: usize) {
     }
     let (a, b) = (stat(&mut all_v), stat(&mut all_f));
     println!("[BETA L={len:>3}] ALL    | fact {:>3} / {:>3} / {:>3} | filler {:>3} / {:>3} / {:>3} | med gap {:+}", a.0, a.1, a.2, b.0, b.1, b.2, a.0 - b.0);
+}
+
+/// Pre-gate z next to beta at the fact-value write (t = 1) and the filler writes (t = 2..L-2): median [q1, q3] per
+/// block and head, then per head pooled over every block and trial.
+fn gate_input(res: &[Trial], len: usize, nb: usize, nh: usize) {
+    let q = |v: &mut Vec<i64>| {
+        v.sort_unstable();
+        let at = |f: f64| v[((v.len() - 1) as f64 * f) as usize];
+        format!("{} [{}, {}]", at(0.5), at(0.25), at(0.75))
+    };
+    let col = |bi: usize, h: usize| {
+        let mut c: [Vec<i64>; 4] = Default::default();
+        for r in res {
+            let tr = &r.as_ref().unwrap().0;
+            c[0].push(tr[1].z[bi][h]);
+            c[2].push(tr[1].beta[bi][h]);
+            c[1].extend(tr[2..len - 1].iter().map(|t| t.z[bi][h]));
+            c[3].extend(tr[2..len - 1].iter().map(|t| t.beta[bi][h]));
+        }
+        c
+    };
+    for h in 0..nh {
+        let mut pool: [Vec<i64>; 4] = Default::default();
+        for bi in 0..nb {
+            let mut c = col(bi, h);
+            for (p, x) in pool.iter_mut().zip(&c) {
+                p.extend_from_slice(x);
+            }
+            println!("[Z L={len:>3}] b{bi:<2} h{h} | z fact {} filler {} | beta fact {} filler {}", q(&mut c[0]), q(&mut c[1]), q(&mut c[2]), q(&mut c[3]));
+        }
+        println!("[Z L={len:>3}] ALL h{h} | z fact {} filler {} | beta fact {} filler {}", q(&mut pool[0]), q(&mut pool[1]), q(&mut pool[2]), q(&mut pool[3]));
+    }
+}
+
+/// V11-F: the learned bias per block and head, and z_eff = clamp(z + b, +-4096) at the fact and filler writes.
+fn gate_bias(res: &[Trial], len: usize, m: &UorlV10Model, nh: usize) {
+    let q = |v: &mut Vec<i64>| {
+        v.sort_unstable();
+        let at = |f: f64| v[((v.len() - 1) as f64 * f) as usize];
+        format!("{} [{}, {}]", at(0.5), at(0.25), at(0.75))
+    };
+    for h in 0..nh {
+        let (mut bs, mut pf, mut pg) = (vec![], vec![], vec![]);
+        for (bi, blk) in m.base.blocks.iter().enumerate() {
+            let b = blk.w_sh_q[h];
+            let e = |t: &Tok| gate_z_eff(t.z[bi][h] as i32, b) as i64;
+            let mut f: Vec<i64> = res.iter().map(|r| e(&r.as_ref().unwrap().0[1])).collect();
+            let mut g: Vec<i64> = res.iter().flat_map(|r| r.as_ref().unwrap().0[2..len - 1].iter().map(e)).collect();
+            bs.push(b as i64);
+            pf.extend_from_slice(&f);
+            pg.extend_from_slice(&g);
+            println!("[ZEFF L={len:>3}] b{bi:<2} h{h} | b_q8 {b} | z_eff fact {} filler {}", q(&mut f), q(&mut g));
+        }
+        println!("[ZEFF L={len:>3}] ALL h{h} | b_q8 {} | z_eff fact {} filler {}", q(&mut bs), q(&mut pf), q(&mut pg));
+    }
+}
+
+const GEOM_BLOCKS: std::ops::RangeInclusive<usize> = 2..=5;
+
+/// Studio step 1c: z = (scale * sum_j t_j a_j) >> 8 with t_j in {-1, 0, 1} and a = 4-bit x_norm (a = 3 x), so
+/// z = w.a with w_j = t_j * scale / 256 and no bias. Per block: cosine of the mean fact input (t = 1) and the mean
+/// filler input (t = 2..L-2). Per head: ||w|| and max |w_j| in weight units (scale / 512, as the trainer's shadow), and
+/// where z comes from: the part shared by both means, and the part that separates them.
+/// `need`: the smallest relative change of w that moves mean z at the fact to 0 with mean z at filler unchanged.
+fn gate_geometry(res: &[Trial], len: usize, m: &UorlV10Model, nh: usize) {
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    for (gi, bi) in GEOM_BLOCKS.enumerate() {
+        let w = &m.base.blocks[bi].w_attn_q;
+        let d = w.cols;
+        let (mut f, mut g, mut n) = (vec![0f64; d], vec![0f64; d], 0f64);
+        let (mut zf, mut zg) = (vec![0f64; nh], vec![0f64; nh]);
+        for r in res {
+            let tr = &r.as_ref().unwrap().0;
+            let put = |s: &mut [f64], z: &mut [f64], t: &Tok| {
+                s.iter_mut().zip(&t.act[gi]).for_each(|(s, &a)| *s += a as f64);
+                z.iter_mut().zip(&t.z[bi]).for_each(|(s, &v)| *s += v as f64);
+            };
+            put(&mut f, &mut zf, &tr[1]);
+            for t in &tr[2..len - 1] {
+                put(&mut g, &mut zg, t);
+                n += 1.0;
+            }
+        }
+        let nf = res.len() as f64;
+        f.iter_mut().chain(zf.iter_mut()).for_each(|x| *x /= nf);
+        g.iter_mut().chain(zg.iter_mut()).for_each(|x| *x /= n);
+        let (ff, gg, fg) = (dot(&f, &f), dot(&g, &g), dot(&f, &g));
+        println!(
+            "[GEOM L={len}] b{bi} | mean x_norm: |fact| {:.2} |filler| {:.2} cos {:+.4} | |fact - filler| {:.2}",
+            ff.sqrt() / 3.0, gg.sqrt() / 3.0, fg / (ff * gg).sqrt(), (ff + gg - 2.0 * fg).sqrt() / 3.0
+        );
+        let mid: Vec<f64> = f.iter().zip(&g).map(|(a, b)| 0.5 * (a + b)).collect();
+        let dif: Vec<f64> = f.iter().zip(&g).map(|(a, b)| a - b).collect();
+        let perp = (ff - fg * fg / gg).sqrt(); // |fact mean| orthogonal to the filler mean
+        for h in 0..nh {
+            let s = w.row_scale_q15[h] as f64;
+            let row: Vec<f64> = (0..d)
+                .map(|c| {
+                    let at = |b: &[u64]| ((b[h * w.words_per_row + (c >> 6)] >> (c & 63)) & 1) as f64;
+                    (at(&w.pos_bits) - at(&w.neg_bits)) * s / 256.0
+                })
+                .collect();
+            let (nn, nnz) = (dot(&row, &row).sqrt(), row.iter().filter(|&&x| x != 0.0).count());
+            let (mz, dz) = (dot(&row, &mid), dot(&row, &dif));
+            let zfa = dot(&row, &f);
+            println!(
+                "[GEOM L={len}] b{bi} h{h} | |w| {:.3} max|w| {:.4} (scale {s} of 256) nonzero {nnz}/{d} | mean z fact {:.1} filler {:.1} (w.mean {:.1} / {:.1}) | shared {mz:+.1} separating {:+.1} | cos(w, shared) {:+.4} cos(w, fact - filler) {:+.4} | need {:.3}",
+                nn / 2.0, s / 512.0, zf[h], zg[h], zfa, dot(&row, &g), dz,
+                mz / nn / dot(&mid, &mid).sqrt(), dz / nn / dot(&dif, &dif).sqrt(), zfa.abs() / perp / nn
+            );
+        }
+    }
 }
 
 type Trial = Option<(Vec<Tok>, Tok, Vec<Vec<i64>>, usize)>;

@@ -65,6 +65,7 @@ struct BlockParams {
     k_in: Vec<i32>,    // [n_tok * qk] Q8
     q_in: Vec<i32>,    // [n_tok * qk] Q8
     resid: Vec<i32>,   // [n_tok * d] Q8
+    gate_bias: Vec<i16>, // [nh] Q8, V11-F only (empty otherwise)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -77,6 +78,8 @@ enum Target {
     Q(usize),
     /// V11-C: the write-gate input z (q_in rows 0..num_heads).
     Z(usize),
+    /// V11-F: the per-head gate bias.
+    GateBias(usize),
 }
 
 struct Kern {
@@ -99,6 +102,9 @@ struct Kern {
     /// V11-E (mem_mode 9): the V11-D kernels with the cubic write gate.
     qkn_gate_l3_fwd: CUfunction,
     qkn_gate_l3_bwd: CUfunction,
+    /// V11-F (mem_mode 10): the V11-E kernels with the per-head gate bias.
+    qkn_gate_bias_fwd: CUfunction,
+    qkn_gate_bias_bwd: CUfunction,
 }
 
 struct Saved<'a> {
@@ -117,6 +123,7 @@ struct Saved<'a> {
     v_in: DeviceBuf<'a, i32>,
     k_in: DeviceBuf<'a, i32>,
     q_in: DeviceBuf<'a, i32>,
+    gate_bias: DeviceBuf<'a, i16>,
 }
 
 /// Analytic gradients of one arm: wrt input carrier (per unit of c/256) and per block.
@@ -127,6 +134,7 @@ struct Analytic {
     d_v: Vec<Vec<f32>>,
     d_k: Vec<Vec<f32>>,
     d_q: Vec<Vec<f32>>,
+    g_bias: Vec<Vec<f32>>,
     gain: Vec<(usize, f64, f64)>,
     fuses: Vec<[u32; 4]>,
 }
@@ -167,6 +175,7 @@ impl<'a> Harness<'a> {
             self.drv.htod_copy_into(&bp.v_in, &mut s.v_in)?;
             self.drv.htod_copy_into(&bp.k_in, &mut s.k_in)?;
             self.drv.htod_copy_into(&bp.q_in, &mut s.q_in)?;
+            self.drv.htod_copy_into(&bp.gate_bias, &mut s.gate_bias)?;
         }
         Ok(())
     }
@@ -200,7 +209,7 @@ impl<'a> Harness<'a> {
                 let mut p = [
                     s.normed.as_param(), self.carriers.as_param(), s.q_in.as_param(), s.k_in.as_param(),
                     s.v_in.as_param(), s.w_conv.as_param(), self.w_rotor.as_param(), self.w_sh_kq.as_param(),
-                    self.w_sh_kq.as_param(), s.w_sh_out.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
+                    if self.mem_mode == 10 { s.gate_bias.as_param() } else { self.w_sh_kq.as_param() }, s.w_sh_out.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
                     (if self.mem_mode >= 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
                 ];
                 if self.mem_mode == 0 {
@@ -211,11 +220,11 @@ impl<'a> Harness<'a> {
                     pq.push(s.kq_r.as_param());
                     pq.push(arg(&mut mm));
                     let (grid, block) = qkn_launch_dims(self.b, self.d, self.nh);
-                    self.drv.launch(match mm { 9 => self.k.qkn_gate_l3_fwd, 8 => self.k.qkn_gate_q10_fwd, 7 => self.k.qkn_gate_fwd, _ => self.k.qkn_fwd }, grid, block, 0, &mut pq)?;
+                    self.drv.launch(match mm { 10 => self.k.qkn_gate_bias_fwd, 9 => self.k.qkn_gate_l3_fwd, 8 => self.k.qkn_gate_q10_fwd, 7 => self.k.qkn_gate_fwd, _ => self.k.qkn_fwd }, grid, block, 0, &mut pq)?;
                 }
                 if with_stats {
                     let mut slot = bi as i32;
-                    let mut read_mode: i32 = match self.mem_mode { 0 => 0, 5 => 2, 6..=9 => 3, _ => 1 };
+                    let mut read_mode: i32 = match self.mem_mode { 0 => 0, 5 => 2, 6..=10 => 3, _ => 1 };
                     let mut p = [
                         s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), (if self.mem_mode >= 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }),
                         s.w_conv.as_param(), s.w_sh_out.as_param(), self.stats.as_param(), arg(&mut slot),
@@ -270,6 +279,7 @@ impl<'a> Harness<'a> {
             d_v: vec![Vec::new(); nb],
             d_k: vec![Vec::new(); nb],
             d_q: vec![Vec::new(); nb],
+            g_bias: vec![Vec::new(); nb],
             gain: Vec::new(),
             fuses: vec![[0; 4]; nb],
         };
@@ -313,7 +323,7 @@ impl<'a> Harness<'a> {
                         let mut no_gt4: u64 = 0;
                         pq.push(arg(&mut no_gt4));
                         let (grid, block) = qkn_launch_dims(self.b, self.d, self.nh);
-                        drv.launch(match mm { 9 => self.k.qkn_gate_l3_bwd, 8 => self.k.qkn_gate_q10_bwd, 7 => self.k.qkn_gate_bwd, _ => self.k.qkn_bwd }, grid, block, 0, &mut pq)?;
+                        drv.launch(match mm { 10 => self.k.qkn_gate_bias_bwd, 9 => self.k.qkn_gate_l3_bwd, 8 => self.k.qkn_gate_q10_bwd, 7 => self.k.qkn_gate_bwd, _ => self.k.qkn_bwd }, grid, block, 0, &mut pq)?;
                     }
                 } else {
                     let mut p = [
@@ -333,6 +343,7 @@ impl<'a> Harness<'a> {
             out.d_v[bi] = drv.dtoh_copy(&dv)?;
             out.d_k[bi] = drv.dtoh_copy(&dk)?;
             out.d_q[bi] = drv.dtoh_copy(&dq)?;
+            out.g_bias[bi] = drv.dtoh_copy_prefix(&gshq, self.nh)?;
             unsafe {
                 if true_norm {
                     let mut p = [s.normed.as_param(), s.rms_pre.as_param(), dcar.as_param(), arg(&mut n_i), arg(&mut d_i)];
@@ -443,6 +454,7 @@ fn make_blocks(rng: &mut Rng, saturated: bool, n_tok: usize, d: usize, qk: usize
                 k_in: (0..n_tok * qk).map(|_| (rng.normal() * ks) as i32).collect(),
                 q_in: (0..n_tok * qk).map(|_| (rng.normal() * ks) as i32).collect(),
                 resid: (0..n_tok * d).map(|_| (rng.normal() * 120.0) as i32).collect(),
+                gate_bias: Vec::new(),
             }
         })
         .collect()
@@ -468,6 +480,7 @@ fn perturb(blocks: &[BlockParams], x0: &[i32], target: Target, u: &[i64], scale:
         Target::V(b) => add32(&mut bl[b].v_in),
         Target::K(b) => add32(&mut bl[b].k_in),
         Target::Q(b) | Target::Z(b) => add32(&mut bl[b].q_in),
+        Target::GateBias(b) => add16(&mut bl[b].gate_bias),
     }
     (x, bl)
 }
@@ -480,6 +493,7 @@ fn analytic_dot(a: &Analytic, target: Target, u: &[i64], delta: i64) -> f64 {
         Target::V(b) => (&a.d_v[b], 1.0 / 256.0),
         Target::K(b) => (&a.d_k[b], 1.0 / 256.0),
         Target::Q(b) | Target::Z(b) => (&a.d_q[b], 1.0 / 256.0),
+        Target::GateBias(b) => (&a.g_bias[b], 1.0 / 256.0),
     };
     g.iter().zip(u.iter()).map(|(&gi, &ui)| (gi as f64) * (ui * delta) as f64 * unit).sum()
 }
@@ -516,6 +530,8 @@ fn new_harness<'a>(
         qkn_gate_q10_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_dk16_gate_q10_kernel")?,
         qkn_gate_l3_fwd: drv.get_function(module, "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel")?,
         qkn_gate_l3_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel")?,
+        qkn_gate_bias_fwd: drv.get_function(module, "hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel")?,
+        qkn_gate_bias_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel")?,
     };
     let mut saved = Vec::new();
     for _ in 0..2 {
@@ -534,6 +550,7 @@ fn new_harness<'a>(
             v_in: drv.alloc_zeros::<i32>(n_tok * d)?,
             k_in: drv.alloc_zeros::<i32>(n_tok * qk)?,
             q_in: drv.alloc_zeros::<i32>(n_tok * qk)?,
+            gate_bias: drv.alloc_zeros::<i16>(nh)?,
         });
     }
     Ok(Harness {
@@ -926,15 +943,16 @@ fn fd_stats(an: &[f64], fd: &[f64]) -> FdStats {
     }
 }
 
-/// `--grad-check-paired` (Studio, V11-E gate 4): V11-D (mode 8) against V11-E (mode 9) on identical inputs,
+/// `--grad-check-paired` (Studio, V11-F gate 4): V11-E (mode 9) against V11-F (mode 10, random biases in +-256) on identical inputs,
 /// gradient seeds and perturbation directions, over 3 shared seeds and 256 directions. `--grad-check` seeds its
 /// inputs by mode, so it cannot compare two modes. Scenarios and step sizes are those of `qkn_section`, plus z_in at
 /// h = 8, 16 and 32 in every scenario. z_in is gated at h = 16 (unsaturated, saturated) and h = 8 (small-r): at
 /// z = 0 the cubic gate curves inside the step, so analytic / FD is 1.26 at h = 16 and 1.13 at h = 8.
 /// Bars, each on every seed:
-///   V11-E slope +-20% and corr >= 0.90 on the 27 base checks and the 6 gated z_in checks;
-///   V11-E base checks with cos < 0.995: <= 14 of 27 and <= V11-D + 1; lowest cos >= 0.919 and >= V11-D - 0.01.
-/// (PR 18 ran this check as V11-C against V11-D; that version is at 213ddd0.)
+///   V11-F slope +-20% and corr >= 0.90 on the 27 base checks and the 6 gated z_in checks;
+///   V11-F base checks with cos < 0.995: <= 14 of 27 and <= V11-E + 1; lowest cos >= 0.919 and >= V11-E - 0.01.
+///   V11-F gate bias (6 checks, h = 16; 8 and 32 are logged): slope within 0.80..1.20 of finite differences, corr >= 0.95.
+/// (PR 18 ran this check as V11-C against V11-D, at 213ddd0; PRs 19 to 21 as V11-D against V11-E.)
 pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
     const SEEDS: [u64; 3] = [0x11, 0x12, 0x13];
     const N_DIRS: usize = 256;
@@ -949,9 +967,9 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
     let mut h = new_harness(&drv, module, SM, b, t, d, nh)?;
     let want_qk = 1.0 / ((d / nh) as f64).sqrt();
     let mut failures: Vec<String> = Vec::new();
-    println!("[PAIRED] V11D (mode 8) vs V11E (mode 9), B={b} T={t}, {N_DIRS} shared directions, seeds {SEEDS:x?}; k and z_in expect slope {want_qk:.3}, the rest 1.000");
+    println!("[PAIRED] V11E (mode 9) vs V11F (mode 10, random gate bias), B={b} T={t}, {N_DIRS} shared directions, seeds {SEEDS:x?}; k and z_in expect slope {want_qk:.3}, the rest 1.000");
     for seed in SEEDS {
-        // Per mode (V11-D, V11-E): base checks with cos < 0.995 and the lowest cos.
+        // Per mode (V11-E, V11-F): base checks with cos < 0.995 and the lowest cos.
         let (mut misses, mut cos_min, mut n_base) = ([0usize; 2], [f64::INFINITY; 2], 0usize);
         for (scen, saturated, small_r, sseed, k_delta) in
             [("unsaturated", false, false, 0x0B5Eu64, 8i64), ("saturated", true, false, 0x5A7, 16), ("small-r", false, true, 0x5EA1, 1)]
@@ -970,10 +988,15 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
                     }
                 }
             }
+            // Its own generator, so every other input equals the earlier V11-D against V11-E check.
+            let mut brng = Rng(0xB1A5 ^ sseed ^ (seed << 32));
+            for bp in blocks.iter_mut() {
+                bp.gate_bias = (0..nh).map(|_| (brng.next_u64() % 513) as i16 - 256).collect();
+            }
             let x0: Vec<i32> = (0..n_tok * d).map(|_| (rng.normal() * 140.0) as i32).collect();
             let g: Vec<f32> = (0..n_tok * d).map(|_| (rng.normal() * 0.05) as f32).collect();
             let mut analytic = Vec::with_capacity(2);
-            for mode in [8, 9] {
+            for mode in [9, 10] {
                 h.mem_mode = mode;
                 h.forward(&x0, &blocks, false)?;
                 analytic.push(h.backward(&g, true, true)?);
@@ -988,11 +1011,15 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
                 for zh in [8i64, 16, 32] {
                     checks.push((format!("b{bi} z_in h={zh}"), Target::Z(bi), zh, n_tok * qk, zh == if small_r { 8 } else { 16 }));
                 }
+                for bh in [8i64, 16, 32] {
+                    checks.push((format!("b{bi} gate_bias h={bh}"), Target::GateBias(bi), bh, nh, bh == 16));
+                }
             }
-            println!("\n[PAIRED] seed {seed:#x} scenario: {scen}\n  {:<16} {:>34} | {:>34} | {:>8}", "check", "V11D slope corr cos flips", "V11E slope corr cos flips", "E - D");
+            println!("\n[PAIRED] seed {seed:#x} scenario: {scen}\n  {:<18} {:>34} | {:>34} | {:>8}", "check", "V11E slope corr cos flips", "V11F slope corr cos flips", "F - E");
             for (label, target, delta, len, gated) in &checks {
                 let is_z = matches!(target, Target::Z(_));
                 let is_k = matches!(target, Target::K(_));
+                let is_b = matches!(target, Target::GateBias(_)); // V11-F only; V11-E has no bias
                 let mut drng = Rng(0xD1C0 ^ (*len as u64) ^ (seed << 40));
                 let mut fd = [Vec::with_capacity(N_DIRS), Vec::with_capacity(N_DIRS)];
                 let mut an = [Vec::with_capacity(N_DIRS), Vec::with_capacity(N_DIRS)];
@@ -1005,20 +1032,23 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
                     }
                     let (xp, bp) = perturb(&blocks, &x0, *target, &u, *delta);
                     let (xm, bm) = perturb(&blocks, &x0, *target, &u, -*delta);
-                    for (mi, mode) in [8, 9].into_iter().enumerate() {
+                    for (mi, mode) in [9, 10].into_iter().enumerate() {
+                        if is_b && mode == 9 {
+                            continue;
+                        }
                         h.mem_mode = mode;
                         fd[mi].push((h.loss(&xp, &bp, &g)? - h.loss(&xm, &bm, &g)?) / 2.0);
                         an[mi].push(analytic_dot(&analytic[mi], *target, &u, *delta));
                     }
                 }
                 let s = [fd_stats(&an[0], &fd[0]), fd_stats(&an[1], &fd[1])];
-                let gap = s[1].slope - s[0].slope;
+                let gap = if is_b { 0.0 } else { s[1].slope - s[0].slope };
                 let want = if is_z || is_k { want_qk } else { 1.0 };
                 let mut bad = Vec::new();
-                if *gated && !((s[1].slope / want - 1.0).abs() <= 0.2 && s[1].corr >= 0.9) {
-                    bad.push(format!("V11E slope {:.4} (want {want:.3}) corr {:.3}", s[1].slope, s[1].corr));
+                if *gated && !((s[1].slope / want - 1.0).abs() <= 0.2 && s[1].corr >= if is_b { 0.95 } else { 0.9 }) {
+                    bad.push(format!("V11F slope {:.4} (want {want:.3}) corr {:.3}", s[1].slope, s[1].corr));
                 }
-                if !is_z {
+                if !is_z && !is_b {
                     n_base += 1;
                     for mi in 0..2 {
                         misses[mi] += usize::from(!(s[mi].cos >= 0.995));
@@ -1027,21 +1057,21 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
                 }
                 let cell = |x: &FdStats| format!("{:.4} {:+.3} {:.4} {:>3}", x.slope, x.corr, x.cos, x.flips);
                 println!(
-                    "  {label:<16} {:>34} | {:>34} | {gap:+.4}{}{}",
-                    cell(&s[0]), cell(&s[1]), if *gated { "" } else { "  (logged only)" }, if bad.is_empty() { "" } else { "  <- FAIL" }
+                    "  {label:<18} {:>34} | {:>34} | {gap:+.4}{}{}",
+                    if is_b { "no bias".to_string() } else { cell(&s[0]) }, cell(&s[1]), if *gated { "" } else { "  (logged only)" }, if bad.is_empty() { "" } else { "  <- FAIL" }
                 );
                 failures.extend(bad.into_iter().map(|m| format!("seed {seed:#x} {scen} {label}: {m}")));
             }
         }
         println!(
-            "\n[PAIRED] seed {seed:#x} summary: cos < 0.995 on V11D {}/{n_base} V11E {}/{n_base} | lowest cos V11D {:.4} V11E {:.4}",
+            "\n[PAIRED] seed {seed:#x} summary: cos < 0.995 on V11E {}/{n_base} V11F {}/{n_base} | lowest cos V11E {:.4} V11F {:.4}",
             misses[0], misses[1], cos_min[0], cos_min[1]
         );
         if misses[1] > 14 || misses[1] > misses[0] + 1 {
-            failures.push(format!("seed {seed:#x}: V11E cos count {} (bars: 14, V11D {} + 1)", misses[1], misses[0]));
+            failures.push(format!("seed {seed:#x}: V11F cos count {} (bars: 14, V11E {} + 1)", misses[1], misses[0]));
         }
         if !(cos_min[1] >= 0.919 && cos_min[1] >= cos_min[0] - 0.01) {
-            failures.push(format!("seed {seed:#x}: V11E lowest cos {:.4} (bars: 0.919, V11D {:.4} - 0.01)", cos_min[1], cos_min[0]));
+            failures.push(format!("seed {seed:#x}: V11F lowest cos {:.4} (bars: 0.919, V11E {:.4} - 0.01)", cos_min[1], cos_min[0]));
         }
     }
     println!("[PAIRED] RESULT: {} ({} miss(es))", if failures.is_empty() { "PASS" } else { "FAIL" }, failures.len());

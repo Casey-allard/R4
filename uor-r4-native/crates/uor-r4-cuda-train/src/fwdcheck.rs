@@ -1,8 +1,8 @@
-//! Forward determinism check (`--fwd-check`) for the QKN memory kernels, mem_mode 1..=9 (Studio ruling, 15 Dec).
+//! Forward determinism check (`--fwd-check`) for the QKN memory kernels, mem_mode 1..=10 (Studio ruling, 15 Dec).
 //!
 //! The forward pass is integer-only, so on fixed inputs every run must give the same bits. Each mode runs once as
 //! the reference and then REPEATS more times. In every second repeat the input rows that the mode never uses are
-//! perturbed (q_in for the tied modes 4..=6, the q_in rows past the per-head gate input for modes 7 to 9); modes
+//! perturbed (q_in for the tied modes 4..=6, the q_in rows past the per-head gate input for modes 7 to 10); modes
 //! 1..=3 use all of q_in and are repeated unchanged. A repeat passes only if the output carrier, the saved hmem and
 //! the saved keys are bit-identical to the reference, which also makes the loss difference exactly 0.0.
 //!
@@ -49,6 +49,11 @@ impl Rng {
     }
 }
 
+/// V11-F: num_heads random gate biases in +-256.
+fn random_bias(rng: &mut Rng, nh: usize) -> Vec<i16> {
+    (0..nh).map(|_| (rng.next_u64() % 513) as i16 - 256).collect()
+}
+
 fn n_diff<T: PartialEq>(a: &[T], b: &[T]) -> usize {
     a.iter().zip(b).filter(|(x, y)| x != y).count()
 }
@@ -73,7 +78,7 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
         let mut v_in = drv.htod_copy(&v_h)?;
         let mut w_conv = drv.htod_copy(&w_conv_h)?;
         let mut w_out = drv.htod_copy(&w_out_h)?;
-        for mode in 1i32..=9 {
+        for mode in 1i32..=10 {
             let dk = if mode >= 6 { 16usize } else { 8 };
             let qk = nh * dk;
             let func = drv.get_function(
@@ -83,11 +88,13 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
                     6 => "hopf_qkn_seq_fwd_dk16_kernel",
                     7 => "hopf_qkn_seq_fwd_dk16_gate_kernel",
                     8 => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel",
-                    _ => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel",
+                    9 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel",
+                    _ => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel",
                 },
             )?;
             let k_h = rng.normals_i32(n_tok * qk, 60.0);
             let q_h = rng.normals_i32(n_tok * qk, 60.0);
+            let mut bias = drv.htod_copy(&random_bias(&mut rng, nh))?; // V11-F gate bias, read by mode 10 only
             // First q_in column (per token) that this mode does not read; qk = all columns are read.
             let unused_from = match mode { 1..=3 => qk, 4..=6 => 0, _ => nh };
             let mut q_pert = q_h.clone();
@@ -114,9 +121,10 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
                 drv.zero_buf(&mut hmem)?;
                 drv.zero_buf(&mut kq_sh)?;
                 let np = arg(&mut null);
+                let bp = if mode == 10 { bias.as_param() } else { np };
                 let mut p = [
                     normed.as_param(), carriers.as_param(), q_in.as_param(), k_in.as_param(), v_in.as_param(),
-                    w_conv.as_param(), np, np, np, w_out.as_param(), kq_sh.as_param(), np, hmem.as_param(),
+                    w_conv.as_param(), np, np, bp, w_out.as_param(), kq_sh.as_param(), np, hmem.as_param(),
                     arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i), kq_r.as_param(), arg(&mut mm),
                 ];
                 let (grid, block) = qkn_launch_dims(b, d, nh);
@@ -148,7 +156,7 @@ pub fn run_fwd_check(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
             );
         }
     }
-    println!("[FWDCHECK] RESULT: {failed} of {} mode/shape cases not deterministic", 9 * SHAPES.len());
+    println!("[FWDCHECK] RESULT: {failed} of {} mode/shape cases not deterministic", 10 * SHAPES.len());
     if failed > 0 {
         return Err("forward pass is not deterministic".into());
     }
@@ -165,11 +173,13 @@ fn l2(v: &[f32]) -> f64 {
     v.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt()
 }
 
-/// `--mem-equiv`: hashes of every output of the QKN memory kernels, forward and backward, for modes 1..=9 on fixed
+/// `--mem-equiv`: hashes of every output of the QKN memory kernels, forward and backward, for modes 1..=10 on fixed
 /// inputs. Two builds whose kernels do the same arithmetic print the same `[EQUIV]` lines, so a diff of the two logs
 /// is a bit-for-bit comparison at the training shapes (the parity smoke is 1 x 32 only). grad_w_conv and grad_w_sh_out
 /// are float atomicAdd sums over the batch, so their last bits depend on block order: they are hashed at B = 1 and
-/// given as norms (`~`, compare with a tolerance) at B > 1. The large d_carrier scale makes the +-4 fuses fire.
+/// given as norms (`~`, compare with a tolerance) at B > 1. `mode 10b0` is V11-F with every bias 0 on mode 9's inputs, so
+/// its lines must equal mode 9's; `mode 10` has random biases. `[BIAS]` compares the bias gradient with the sum of the
+/// per-token gradients it is built from. The large d_carrier scale makes the +-4 fuses fire.
 pub fn run_mem_equiv(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
     let (d, nh) = (cfg.d_model, cfg.num_heads);
     if d > 512 || d % nh != 0 || nh * 16 > d {
@@ -187,14 +197,22 @@ pub fn run_mem_equiv(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
         let mut w_conv = drv.htod_copy(&w_conv_h)?;
         let mut w_out = drv.htod_copy(&w_out_h)?;
         let dcar_unit: Vec<f64> = rng.normals(n_tok * d, 1.0);
-        for mode in 1i32..=9 {
+        let mut last_kq: (Vec<i32>, Vec<i32>) = Default::default();
+        for case in 1i32..=11 {
+            let mode = case.min(10);
+            let label = if case == 10 { "10b0".to_string() } else { mode.to_string() };
             let dk = if mode >= 6 { 16usize } else { 8 };
             let qk = nh * dk;
-            let sfx = match mode { 1..=5 => "", 6 => "_dk16", 7 => "_dk16_gate", 8 => "_dk16_gate_q10", _ => "_dk16_gate_q10_l3" };
+            let sfx = match mode { 1..=5 => "", 6 => "_dk16", 7 => "_dk16_gate", 8 => "_dk16_gate_q10", 9 => "_dk16_gate_q10_l3", _ => "_dk16_gate_q10_l3_bias" };
             let fwd = drv.get_function(module, &format!("hopf_qkn_seq_fwd{sfx}_kernel"))?;
             let bwd = drv.get_function(module, &format!("hopf_qkn_seq_bwd{sfx}_kernel"))?;
-            let mut k_in = drv.htod_copy(&rng.normals_i32(n_tok * qk, 60.0))?;
-            let mut q_in = drv.htod_copy(&rng.normals_i32(n_tok * qk, 120.0))?;
+            if case != 10 {
+                let k_h = rng.normals_i32(n_tok * qk, 60.0);
+                last_kq = (k_h, rng.normals_i32(n_tok * qk, 120.0));
+            }
+            let mut k_in = drv.htod_copy(&last_kq.0)?;
+            let mut q_in = drv.htod_copy(&last_kq.1)?;
+            let mut bias = drv.htod_copy(&if case == 11 { random_bias(&mut rng, nh) } else { vec![0i16; nh] })?;
             let mut carriers = drv.alloc_zeros::<i32>(n_tok * d)?;
             let mut kq_sh = drv.alloc_zeros::<i16>(n_tok * nh * 2 * dk)?;
             let mut kq_r = drv.alloc_zeros::<f32>(n_tok * nh * 2)?;
@@ -203,15 +221,16 @@ pub fn run_mem_equiv(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
             let (mut b_i, mut t_i, mut d_i, mut nh_i, mut mm, mut slot) = (b as i32, t as i32, d as i32, nh as i32, mode, 0i32);
             let np = arg(&mut null);
             let (grid, block) = qkn_launch_dims(b, d, nh);
+            let bp = if mode == 10 { bias.as_param() } else { np };
             let mut p = [
                 normed.as_param(), carriers.as_param(), q_in.as_param(), k_in.as_param(), v_in.as_param(),
-                w_conv.as_param(), np, np, np, w_out.as_param(), kq_sh.as_param(), np, hmem.as_param(),
+                w_conv.as_param(), np, np, bp, w_out.as_param(), kq_sh.as_param(), np, hmem.as_param(),
                 arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i), kq_r.as_param(), arg(&mut mm),
             ];
             unsafe { drv.launch(fwd, grid, block, 0, &mut p)? };
             drv.synchronize()?;
             println!(
-                "[EQUIV] fwd mode {mode} B={b} T={t}: carrier {:016x} hmem {:016x} keys {:016x} r/z {:016x}",
+                "[EQUIV] fwd mode {label} B={b} T={t}: carrier {:016x} hmem {:016x} keys {:016x} r/z {:016x}",
                 fnv(&drv.dtoh_copy(&carriers)?), fnv(&drv.dtoh_copy(&hmem)?), fnv(&drv.dtoh_copy(&kq_sh)?), fnv(&drv.dtoh_copy(&kq_r)?)
             );
             for scale in [0.02f64, 1.0] {
@@ -224,10 +243,12 @@ pub fn run_mem_equiv(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
                 let mut gwo = drv.alloc_zeros::<f32>(d)?;
                 let mut fuse = drv.alloc_zeros::<u32>(4)?;
                 let mut gt4 = drv.alloc_zeros::<u32>(1)?;
+                let mut gbias = drv.alloc_zeros::<f32>(nh)?;
+                let gp = if mode == 10 { gbias.as_param() } else { np };
                 let mut p = [
                     normed.as_param(), v_in.as_param(), kq_sh.as_param(), np, hmem.as_param(), w_conv.as_param(),
                     w_out.as_param(), dcar.as_param(), dq.as_param(), dkk.as_param(), dv.as_param(), gwc.as_param(),
-                    gwo.as_param(), np, np, fuse.as_param(), arg(&mut slot), arg(&mut b_i), arg(&mut t_i),
+                    gwo.as_param(), gp, np, fuse.as_param(), arg(&mut slot), arg(&mut b_i), arg(&mut t_i),
                     arg(&mut d_i), arg(&mut nh_i), kq_r.as_param(), arg(&mut mm), gt4.as_param(),
                 ];
                 unsafe { drv.launch(bwd, grid, block, 0, &mut p)? };
@@ -243,10 +264,24 @@ pub fn run_mem_equiv(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> 
                     format!("w_conv ~{:.6e} w_out ~{:.6e}", l2(&c), l2(&o))
                 };
                 println!(
-                    "[EQUIV] bwd mode {mode} B={b} T={t} scale {scale}: d_carrier {:016x} d_q {:016x} d_k {:016x} d_v {:016x} fuses {:?} {g}",
+                    "[EQUIV] bwd mode {label} B={b} T={t} scale {scale}: d_carrier {:016x} d_q {:016x} d_k {:016x} d_v {:016x} fuses {:?} {g}",
                     fnv(&drv.dtoh_copy(&dcar)?), fnv(&q), fnv(&k), fnv(&v), drv.dtoh_copy(&fuse)?
                 );
-                println!("[GT4] bwd mode {mode} B={b} T={t} scale {scale}: dhmem past +-4: {}", drv.dtoh_copy(&gt4)?[0]);
+                println!("[GT4] bwd mode {label} B={b} T={t} scale {scale}: dhmem past +-4: {}", drv.dtoh_copy(&gt4)?[0]);
+                if mode == 10 {
+                    let gb = drv.dtoh_copy(&gbias)?;
+                    let rel = (0..nh)
+                        .map(|h| {
+                            let (s, a) = q.iter().skip(h).step_by(qk).fold((0f64, 0f64), |(s, a), &x| (s + x as f64, a + x.abs() as f64));
+                            let root = ((d / nh) as f64).sqrt();
+                            (gb[h] as f64 - root * s).abs() / (root * a).max(1e-30)
+                        })
+                        .fold(0.0, f64::max);
+                    println!("[BIAS] bwd mode {label} B={b} T={t} scale {scale}: norm {:.6e} | largest relative gap to the per-token sum {rel:.2e}", l2(&gb));
+                    if !(rel < 1e-4) || l2(&gb) == 0.0 {
+                        return Err(format!("mode {label} B={b} T={t}: bias gradient is not the per-token sum").into());
+                    }
+                }
             }
         }
     }

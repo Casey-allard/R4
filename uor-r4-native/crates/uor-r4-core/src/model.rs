@@ -555,6 +555,18 @@ pub fn route_h4_learned(
     ([best0, best1], [w0, Q15_ONE - w0])
 }
 
+/// V11-F (`mem_mode` 10) gate input: the projected z plus the head's learned Q8 bias, clamped to +-4096.
+#[inline]
+pub fn gate_z_eff(z_proj: i32, bias_q8: i16) -> i32 {
+    (z_proj + bias_q8 as i32).clamp(-4096, 4096)
+}
+
+/// V11-F: the trained bias (Q8 float units, 1.0 = 256) to its served Q8 integer, rounding half away from zero, +-2048.
+#[inline]
+pub fn quantize_gate_bias_q8(b: f32) -> i16 {
+    (b * 256.0).round().clamp(-2048.0, 2048.0) as i16
+}
+
 #[derive(Clone, Debug)]
 pub struct LearnedBlock {
     /// 4-tap causal integer shift-conv [4 * d_model] in Q10 (instant local n-gram mixing!)
@@ -563,7 +575,8 @@ pub struct LearnedBlock {
     pub w_rotor: Vec<i16>,
     /// Learned L=4 spherical harmonic write keys [num_heads * SH_MODES * 25] in Q12
     pub w_sh_k: Vec<i16>,
-    /// Learned L=4 spherical harmonic read queries [num_heads * SH_MODES * 25] in Q12
+    /// Learned L=4 spherical harmonic read queries [num_heads * SH_MODES * 25] in Q12. The QKN modes never use them;
+    /// V11-F (`mem_mode` 10) stores its per-head Q8 gate bias in the first `num_heads` entries (the rest stay 0).
     pub w_sh_q: Vec<i16>,
     /// Learned spherical harmonic output gain [d_model] in Q10
     pub w_sh_out: Vec<i16>,
@@ -603,7 +616,7 @@ pub struct UorlV2Model {
     /// 5 = V11-A (S2 with Q18 hmem and round-half-away decay); 6 = V11-B (V11-A at d_k = 16: `sh_modes` 16, tied keys,
     /// `w_attn_q` 0 rows). 7 = V11-C (V11-B + per-head write gate in `w_attn_q`); 8 = V11-D (V11-C with the Q10 decays
     /// `HEAD_DECAY_Q10_V11D`; same tensors); 9 = V11-E (V11-D with the cubic write gate `beta_gate_q8_v11e`; same
-    /// tensors). Set by the trainer (`--mem-mode`) and by the probes.
+    /// tensors); 10 = V11-F (V11-E with a per-head Q8 gate bias, kept in `w_sh_q[0..num_heads]`). Set by the trainer (`--mem-mode`) and by the probes.
     pub mem_mode: u8,
 }
 
@@ -1306,7 +1319,9 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 let q10_decay = model.mem_mode >= 8;
                 // V11-C|D|E (mem_mode 7|8|9): learned per-head write strength; every other mode writes with 128/256.
                 let gated = model.mem_mode >= 7 && blk.w_attn_q.rows == nh;
-                let beta_q8 = if gated && model.mem_mode >= 9 {
+                let beta_q8 = if gated && model.mem_mode >= 10 {
+                    beta_gate_q8_v11e(gate_z_eff(state.q_proj[h], blk.w_sh_q[h]))
+                } else if gated && model.mem_mode == 9 {
                     beta_gate_q8_v11e(state.q_proj[h])
                 } else if gated {
                     beta_gate_q8(state.q_proj[h])
@@ -4050,6 +4065,116 @@ mod tests {
         }
         assert!(st[0].harmonic_mem.iter().flatten().any(|&x| x != 0));
         assert!(gate_moved, "mode 9 uses the cubic gate");
+    }
+
+    /// Runs each model over the same tokens; per model: (predictions and top logits, every carrier, final memory).
+    fn run_models(models: &[&UorlV2Model]) -> Vec<(Vec<String>, Vec<Vec<i32>>, Vec<Vec<i32>>)> {
+        models
+            .iter()
+            .map(|m| {
+                let mut st = UorlV2State::new(&m.header);
+                let (mut outs, mut cars) = (Vec::new(), Vec::new());
+                for tok in [17u32, 3, 99, 17, 42, 5, 17, 200, 3, 99] {
+                    let (p, l, _) = forward_step_exact(m, &mut st, tok, SpeakerPhase::User, false);
+                    outs.push(format!("{p:?} {l:?}"));
+                    cars.push(st.carrier.iter().map(|&x| x as i32).collect());
+                }
+                (outs, cars, st.harmonic_mem.clone())
+            })
+            .collect()
+    }
+
+    fn v11_gated_model() -> UorlV2Model {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 2;
+        cfg.vocab_size = 256;
+        let seed = 0x554F_524C_2026_0008;
+        let mut m = UorlV2Model::new_deterministic(cfg, seed);
+        m.to_v11c(seed);
+        for blk in m.blocks.iter_mut() {
+            blk.w_sh_out.fill(512);
+        }
+        m
+    }
+
+    #[test]
+    fn v11f_gate_bias_rounds_half_away_clamps_and_round_trips() {
+        for (b, want) in [(0.0f32, 0i16), (0.5 / 256.0, 1), (-0.5 / 256.0, -1), (1.5 / 256.0, 2), (2.5 / 256.0, 3), (-2.5 / 256.0, -3), (0.49 / 256.0, 0), (1.0, 256), (8.0, 2048), (-8.0, -2048), (9.0, 2048)] {
+            assert_eq!(quantize_gate_bias_q8(b), want, "b = {b}");
+        }
+        for q in -2048i16..=2048 {
+            assert_eq!(quantize_gate_bias_q8(q as f32 / 256.0), q);
+        }
+        assert_eq!((gate_z_eff(4090, 100), gate_z_eff(-4090, -100), gate_z_eff(-200, 130)), (4096, -4096, -70));
+    }
+
+    #[test]
+    fn v11f_bias_survives_the_file_and_adds_no_bytes() {
+        let mut m = v11_gated_model();
+        let len = m.to_bytes().len();
+        let nh = m.header.num_heads as usize;
+        for (bi, blk) in m.blocks.iter_mut().enumerate() {
+            assert!(blk.w_sh_q.iter().all(|&x| x == 0));
+            for h in 0..nh {
+                blk.w_sh_q[h] = [-2048, 2048, -1, 1, 0, 77, -300, 115][h % 8] - bi as i16;
+            }
+        }
+        let bytes = m.to_bytes();
+        assert_eq!(bytes.len(), len);
+        let back = UorlV2Model::from_bytes(&bytes).unwrap();
+        for (a, b) in m.blocks.iter().zip(&back.blocks) {
+            assert_eq!(a.w_sh_q, b.w_sh_q);
+            assert_eq!(b.w_attn_q.rows, nh);
+        }
+    }
+
+    #[test]
+    fn v11f_matches_v11e_at_zero_bias_and_differs_otherwise() {
+        let mut e = v11_gated_model();
+        e.mem_mode = 9;
+        let (mut f0, mut f) = (e.clone(), e.clone());
+        f0.mem_mode = 10;
+        f.mem_mode = 10;
+        for blk in f.blocks.iter_mut() {
+            let nh = e.header.num_heads as usize;
+            blk.w_sh_q[..nh].fill(200);
+        }
+        let r = run_models(&[&e, &f0, &f]);
+        assert!(r[0].2.iter().flatten().any(|&x| x != 0));
+        assert_eq!(r[0], r[1]);
+        assert_ne!(r[0].2, r[2].2, "a bias of 200 changes the write strength");
+        // A constant bias with a zero gate row is the same as that z in V11-E.
+        for m in [&mut f, &mut f0] {
+            for blk in m.blocks.iter_mut() {
+                blk.w_attn_q.pos_bits.fill(0);
+                blk.w_attn_q.neg_bits.fill(0);
+            }
+        }
+        let r = run_models(&[&f, &f0]);
+        assert_ne!(r[0].2, r[1].2);
+    }
+
+    /// V11-F keeps its bias in `w_sh_q`. That is safe only if modes 6..=9 give the same output whatever it holds.
+    #[test]
+    fn w_sh_q_has_no_effect_in_modes_6_to_9() {
+        for mode in 6u8..=9 {
+            let mut a = v11_gated_model();
+            if mode == 6 {
+                let seed = 0x554F_524C_2026_0008;
+                a.to_v11b(seed);
+                a.blocks.iter_mut().for_each(|b| b.w_sh_out.fill(512));
+            }
+            a.mem_mode = mode;
+            let mut b = a.clone();
+            for blk in b.blocks.iter_mut() {
+                for (i, x) in blk.w_sh_q.iter_mut().enumerate() {
+                    *x = ((i as i64 * 7919) % 16001 - 8000) as i16;
+                }
+            }
+            let r = run_models(&[&a, &b]);
+            assert!(r[0].2.iter().flatten().any(|&x| x != 0));
+            assert_eq!(r[0], r[1], "mode {mode}");
+        }
     }
 
     #[test]

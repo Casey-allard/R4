@@ -86,12 +86,13 @@ fn main() {
             Some("v11c") | Some("d2_kshift_tied_q18_dk16_gate") | Some("7") => 7,
             Some("v11d") | Some("d2_kshift_tied_q18_dk16_gate_q10") | Some("8") => 8,
             Some("v11e") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3") | Some("9") => 9,
-            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d or v11e (got {other:?})"),
+            Some("v11f") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3_bias") | Some("10") => 10,
+            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d, v11e or v11f (got {other:?})"),
         };
         a.drain(p..p + 2);
     }
     if a.len() < 3 {
-        eprintln!("usage: recallprobe MODEL.uor-lut TOKENS.u16 [TRIALS=64] [THREADS=16] [LENGTHS=64,512,4096] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e]");
+        eprintln!("usage: recallprobe MODEL.uor-lut TOKENS.u16 [TRIALS=64] [THREADS=16] [LENGTHS=64,512,4096] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f]");
         std::process::exit(2);
     }
     let raw = fs::read(&a[1]).expect("read model");
