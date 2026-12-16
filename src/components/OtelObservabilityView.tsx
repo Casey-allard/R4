@@ -48,8 +48,8 @@ interface OtelObservabilityViewProps {
   gpuInferencePriority: boolean;
   onToggleGpuInferencePriority: () => void;
   onInspectTrace: (traceId: string) => void;
-  onOpenTraces: () => void;
-  onOpenScoreboard: () => void;
+  onOpenTraces?: () => void;
+  onOpenScoreboard?: () => void;
   onTriggerLoadUorLut: () => void;
 }
 
@@ -339,8 +339,6 @@ export function OtelObservabilityView({
   gpuInferencePriority,
   onToggleGpuInferencePriority,
   onInspectTrace,
-  onOpenTraces,
-  onOpenScoreboard,
   onTriggerLoadUorLut,
 }: OtelObservabilityViewProps) {
   const [samplingPaused, setSamplingPaused] = useState(false);
@@ -696,9 +694,9 @@ export function OtelObservabilityView({
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#090B0F] text-[#E6ECF8] overflow-y-auto">
-      <div className="w-full max-w-[1440px] mx-auto px-6 py-5 space-y-4">
+      <div className="w-full max-w-[1440px] mx-auto px-5 py-6 md:px-8 space-y-4">
         {/* Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-3.5 border-b border-white/[0.055]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.055]">
           <div className="flex items-center gap-2.5 min-w-0">
             <Activity className="w-4 h-4 text-[#38BDF8] shrink-0" />
             <div className="min-w-0">
@@ -742,7 +740,7 @@ export function OtelObservabilityView({
             <button
               type="button"
               onClick={() => setHistory([])}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs text-[#8A94A8] hover:bg-[#141925] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[#8A94A8] hover:bg-white/[0.07] hover:text-white transition-colors"
               title="Clear rolling chart history"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -751,7 +749,7 @@ export function OtelObservabilityView({
             <button
               type="button"
               onClick={handleCopyOtlp}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs text-[#A8B4CA] hover:bg-[#141925] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[#A8B4CA] hover:bg-white/[0.07] hover:text-white transition-colors"
             >
               {copiedOtlp ? <Check className="w-3.5 h-3.5 text-[#34D399]" /> : <Copy className="w-3.5 h-3.5" />}
               {copiedOtlp ? 'Copied' : 'Copy OTLP'}
@@ -759,27 +757,10 @@ export function OtelObservabilityView({
             <button
               type="button"
               onClick={handleExportOtlp}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs text-[#A8B4CA] hover:bg-[#141925] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[#A8B4CA] hover:bg-white/[0.07] hover:text-white transition-colors"
             >
               <Download className="w-3.5 h-3.5" />
               Export
-            </button>
-            <div className="h-3.5 w-px bg-[#1C212E] mx-1 hidden sm:block" />
-            <button
-              type="button"
-              onClick={onOpenTraces}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs text-[#38BDF8] hover:bg-[#141925] transition-colors"
-            >
-              Traces
-              <ArrowUpRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={onOpenScoreboard}
-              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md text-xs text-[#8A94A8] hover:text-white hover:bg-[#141925] transition-colors"
-            >
-              Scoreboard
-              <ArrowUpRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>

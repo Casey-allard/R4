@@ -2,14 +2,17 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   CheckCheck,
+  ChevronDown,
+  ChevronUp,
   Columns2,
   Copy,
   FileCode2,
   ListChecks,
+  Play,
   RotateCcw,
   Search,
   Sparkles,
-  Terminal,
+  WrapText,
   X,
 } from 'lucide-react';
 import { WorkspaceFile } from '../engine/d11Runtime';
@@ -35,6 +38,7 @@ interface CursorEditorProps {
   jumpToLine?: { path: string; line: number; nonce: number } | null;
   openDiffSignal?: { path: string; nonce: number } | null;
   onOpenQuickFile?: () => void;
+  onRunActiveFile?: (path: string) => void;
   onNotifySave?: (path: string) => void;
   onAskAboutSelection?: (payload: {
     path: string;
@@ -44,8 +48,8 @@ interface CursorEditorProps {
     instruction: string;
     mode: 'agent' | 'plan' | 'ask';
   }) => void;
-  showTerminal: boolean;
-  onToggleTerminal: () => void;
+  showTerminal?: boolean;
+  onToggleTerminal?: () => void;
 }
 
 export function CursorEditor({
@@ -62,14 +66,19 @@ export function CursorEditor({
   jumpToLine,
   openDiffSignal,
   onOpenQuickFile,
+  onRunActiveFile,
   onNotifySave,
   onAskAboutSelection,
-  showTerminal,
-  onToggleTerminal,
 }: CursorEditorProps) {
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<'code' | 'hunks' | 'split'>('code');
   const [highlightedLine, setHighlightedLine] = useState<number | null>(null);
+  const [cursorPos, setCursorPos] = useState<{ line: number; col: number }>({ line: 1, col: 1 });
+  const [wrapLines, setWrapLines] = useState(false);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [findMatchIdx, setFindMatchIdx] = useState(0);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
   const [selectionRange, setSelectionRange] = useState<{
     startLine: number;
     endLine: number;
@@ -91,7 +100,11 @@ export function CursorEditor({
     const content = activeFile.content;
     const s = Math.max(0, Math.min(el.selectionStart ?? 0, content.length));
     const e = Math.max(s, Math.min(el.selectionEnd ?? s, content.length));
-    const startLine = content.slice(0, s).split('\n').length;
+    const before = content.slice(0, s);
+    const startLine = before.split('\n').length;
+    const lastNl = before.lastIndexOf('\n');
+    const col = s - lastNl;
+    setCursorPos({ line: startLine, col });
     const endLine = Math.max(startLine, content.slice(0, e).split('\n').length);
     let selectedText = '';
     if (e > s) {
@@ -194,6 +207,54 @@ export function CursorEditor({
 
   const lineCount = codeLines.length;
 
+  const isRunnableFile = Boolean(
+    activeFile && /\.(py|js|mjs|sh|c)$/i.test(activeFile.path) && onRunActiveFile
+  );
+
+  const findMatches = useMemo(() => {
+    if (!activeFile || !findOpen || !findQuery) return [] as Array<{ index: number; line: number }>;
+    const hay = activeFile.content.toLowerCase();
+    const needle = findQuery.toLowerCase();
+    const hits: Array<{ index: number; line: number }> = [];
+    let pos = 0;
+    while (hits.length < 500) {
+      const found = hay.indexOf(needle, pos);
+      if (found === -1) break;
+      const line = activeFile.content.slice(0, found).split('\n').length;
+      hits.push({ index: found, line });
+      pos = found + Math.max(1, needle.length);
+    }
+    return hits;
+  }, [activeFile, findOpen, findQuery]);
+
+  const jumpToFindMatch = (idx: number) => {
+    if (!activeFile || findMatches.length === 0) return;
+    const wrapped = ((idx % findMatches.length) + findMatches.length) % findMatches.length;
+    setFindMatchIdx(wrapped);
+    const hit = findMatches[wrapped];
+    setHighlightedLine(hit.line);
+    const ta = textareaRef.current;
+    if (ta) {
+      ta.focus();
+      ta.setSelectionRange(hit.index, hit.index + findQuery.length);
+      const approxScrollTop = Math.max(0, (hit.line - 5) * 24);
+      ta.scrollTop = approxScrollTop;
+      if (gutterRef.current) gutterRef.current.scrollTop = approxScrollTop;
+      if (highlightRef.current) {
+        highlightRef.current.scrollTop = approxScrollTop;
+        highlightRef.current.scrollLeft = ta.scrollLeft;
+      }
+    }
+  };
+
+  const openFindBar = () => {
+    setFindOpen(true);
+    window.requestAnimationFrame(() => {
+      findInputRef.current?.focus();
+      findInputRef.current?.select();
+    });
+  };
+
   const highlightedTokenLines = useMemo(() => {
     if (!activeFile) return [];
     const lang = resolveSyntaxLanguage(activeFile.path, activeFile.language);
@@ -217,6 +278,12 @@ export function CursorEditor({
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'i' && onAskAboutSelection) {
       e.preventDefault();
       openInlineAsk();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      setViewMode('code');
+      openFindBar();
       return;
     }
 
@@ -329,6 +396,18 @@ export function CursorEditor({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5 px-3">
+          {isRunnableFile && activeFile && (
+            <button
+              type="button"
+              data-testid="editor-run-file-btn"
+              onClick={() => onRunActiveFile?.(activeFile.path)}
+              title={`Run ${activeFile.path.split('/').pop()} in Linux Terminal`}
+              className="flex items-center gap-1 rounded-lg border border-[#34D399]/30 bg-[#34D399]/12 px-2 py-1 text-[11px] font-medium text-[#6EE7B7] whitespace-nowrap transition-colors hover:bg-[#34D399]/22 hover:text-white cursor-pointer"
+            >
+              <Play className="h-3 w-3" />
+              <span>Run</span>
+            </button>
+          )}
           {activeFile && onAskAboutSelection && (
             <button
               type="button"
@@ -349,6 +428,23 @@ export function CursorEditor({
               </span>
             </button>
           )}
+          {activeFile && (
+            <button
+              type="button"
+              data-testid="editor-find-btn"
+              onClick={() => (findOpen ? setFindOpen(false) : openFindBar())}
+              title="Find in file (⌘F)"
+              aria-label="Find in file"
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] whitespace-nowrap transition-colors ${
+                findOpen
+                  ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
+                  : 'text-[#8B92A0] hover:bg-white/[0.07] hover:text-white'
+              }`}
+            >
+              <Search className="h-3 w-3" />
+              <span className="hidden xl:inline">Find</span>
+            </button>
+          )}
           {onOpenQuickFile && (
             <button
               type="button"
@@ -357,7 +453,6 @@ export function CursorEditor({
               aria-label="Quick open file"
               className="hidden items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white md:flex"
             >
-              <Search className="h-3 w-3" />
               <span>⌘P</span>
             </button>
           )}
@@ -431,42 +526,20 @@ export function CursorEditor({
           )}
 
           {activeFile && (
-            <>
-              <span className="hidden font-mono text-[11px] tabular-nums text-[#6B7282] xl:inline">
-                {highlightedLine ? `Ln ${highlightedLine} · ` : ''}
-                {lineCount}L
-              </span>
-              <button
-                type="button"
-                onClick={handleCopyFile}
-                aria-label="Copy active file contents"
-                className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white whitespace-nowrap"
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5 text-[#34D399]" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-                <span>{copied ? 'Copied' : 'Copy'}</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={handleCopyFile}
+              aria-label="Copy active file contents"
+              className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-[#8B92A0] transition-colors hover:bg-white/[0.07] hover:text-white whitespace-nowrap"
+            >
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-[#34D399]" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
+              <span>{copied ? 'Copied' : 'Copy'}</span>
+            </button>
           )}
-
-          <button
-            type="button"
-            data-testid="toggle-terminal-drawer"
-            onClick={onToggleTerminal}
-            aria-pressed={showTerminal}
-            title="Toggle integrated Linux terminal"
-            className={`flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs whitespace-nowrap transition-colors cursor-pointer ${
-              showTerminal
-                ? 'bg-[#38BDF8]/15 text-[#93C5FD]'
-                : 'text-[#8B92A0] hover:bg-white/[0.07] hover:text-white'
-            }`}
-          >
-            <Terminal className="h-3.5 w-3.5" />
-            <span>Terminal</span>
-          </button>
         </div>
       </div>
 
@@ -647,6 +720,72 @@ export function CursorEditor({
         </div>
       ) : (
         <div className="relative flex min-h-0 flex-1 overflow-hidden bg-[#090B0F]">
+          {findOpen && activeFile && (
+            <div
+              data-testid="editor-find-bar"
+              className="absolute top-2.5 right-4 z-30 flex items-center gap-1.5 rounded-xl border border-white/[0.12] bg-[#0B0F1A]/95 px-2.5 py-1.5 shadow-[0_14px_40px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+            >
+              <Search className="h-3.5 w-3.5 shrink-0 text-[#7A8499]" />
+              <input
+                ref={findInputRef}
+                type="text"
+                value={findQuery}
+                onChange={(e) => {
+                  setFindQuery(e.target.value);
+                  setFindMatchIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    e.preventDefault();
+                    setFindOpen(false);
+                    setHighlightedLine(null);
+                  } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    jumpToFindMatch(findMatchIdx + (e.shiftKey ? -1 : 1));
+                  }
+                }}
+                placeholder="Find in file…"
+                aria-label="Find in file"
+                className="w-40 bg-transparent text-xs text-white placeholder-[#5C667A] focus:outline-none sm:w-48"
+              />
+              <span className="font-mono text-[10.5px] tabular-nums text-[#7A8499]">
+                {findQuery
+                  ? findMatches.length > 0
+                    ? `${(findMatchIdx % findMatches.length) + 1}/${findMatches.length}`
+                    : '0/0'
+                  : '—'}
+              </span>
+              <button
+                type="button"
+                disabled={findMatches.length === 0}
+                onClick={() => jumpToFindMatch(findMatchIdx - 1)}
+                aria-label="Previous match"
+                className="rounded p-1 text-[#8D96AA] hover:bg-white/[0.08] hover:text-white disabled:opacity-35"
+              >
+                <ChevronUp className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={findMatches.length === 0}
+                onClick={() => jumpToFindMatch(findMatchIdx + 1)}
+                aria-label="Next match"
+                className="rounded p-1 text-[#8D96AA] hover:bg-white/[0.08] hover:text-white disabled:opacity-35"
+              >
+                <ChevronDown className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setFindOpen(false);
+                  setHighlightedLine(null);
+                }}
+                aria-label="Close find"
+                className="rounded p-1 text-[#8D96AA] hover:bg-white/[0.08] hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           {inlineAskOpen && activeFile && onAskAboutSelection && (
             <div
               data-testid="editor-inline-ask-bar"
@@ -742,14 +881,24 @@ export function CursorEditor({
             <pre
               ref={highlightRef}
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 m-0 overflow-hidden whitespace-pre px-5 py-4 font-mono text-[13px] leading-6"
+              className={`pointer-events-none absolute inset-0 m-0 overflow-hidden px-5 py-4 font-mono text-[13px] leading-6 ${
+                wrapLines ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+              }`}
             >
               {highlightedTokenLines.map((tokens, lineIdx) => {
-                const isJump = highlightedLine === lineIdx + 1;
+                const ln = lineIdx + 1;
+                const isJump = highlightedLine === ln;
+                const isCursorLine = cursorPos.line === ln;
                 return (
                   <div
                     key={lineIdx}
-                    className={isJump ? '-mx-5 bg-[#38BDF8]/[0.1] px-5' : undefined}
+                    className={
+                      isJump
+                        ? '-mx-5 bg-[#38BDF8]/[0.12] px-5'
+                        : isCursorLine
+                          ? '-mx-5 bg-white/[0.025] px-5'
+                          : undefined
+                    }
                   >
                     {tokens.length === 1 && tokens[0].text === '' ? (
                       ' '
@@ -784,10 +933,56 @@ export function CursorEditor({
                 }
               }}
               spellCheck={false}
-              wrap="off"
+              wrap={wrapLines ? 'soft' : 'off'}
               aria-label={`Code editor for ${activeFile.path}`}
-              className="relative z-10 h-full w-full resize-none overflow-auto whitespace-pre bg-transparent px-5 py-4 font-mono text-[13px] leading-6 text-transparent caret-[#38BDF8] selection:bg-[#38BDF8]/25 focus:outline-none"
+              className={`relative z-10 h-full w-full resize-none overflow-auto bg-transparent px-5 py-4 font-mono text-[13px] leading-6 text-transparent caret-[#38BDF8] selection:bg-[#38BDF8]/25 focus:outline-none ${
+                wrapLines ? 'whitespace-pre-wrap break-words' : 'whitespace-pre'
+              }`}
             />
+          </div>
+        </div>
+      )}
+
+      {/* Sleek IDE Bottom Status Bar */}
+      {activeFile && (
+        <div
+          data-testid="editor-status-bar"
+          className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-white/[0.06] bg-[#0B0E15]/88 px-3 font-mono text-[10.5px] text-[#7D879B] backdrop-blur-xl"
+        >
+          <div className="flex min-w-0 items-center gap-1.5 truncate">
+            <span
+              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                activeFile.modified ? 'bg-[#FBBF24]' : 'bg-[#34D399]/75'
+              }`}
+            />
+            <span className="truncate text-[#A5B0C4]">
+              {activeFile.path.split('/').join(' › ')}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-center gap-3 tabular-nums">
+            <span>
+              Ln {cursorPos.line}, Col {cursorPos.col}
+            </span>
+            <span className="hidden sm:inline">{lineCount} lines</span>
+            <span className="hidden md:inline">Spaces: 2</span>
+            <span className="hidden md:inline">UTF-8</span>
+            <span className="uppercase text-[#94A0B8]">
+              {activeFile.path.split('.').pop() || activeFile.language}
+            </span>
+            <button
+              type="button"
+              onClick={() => setWrapLines((w) => !w)}
+              aria-pressed={wrapLines}
+              title="Toggle word wrap"
+              className={`flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+                wrapLines
+                  ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
+                  : 'text-[#7D879B] hover:bg-white/[0.07] hover:text-white'
+              }`}
+            >
+              <WrapText className="h-3 w-3" />
+              <span className="hidden sm:inline">{wrapLines ? 'Wrap' : 'NoWrap'}</span>
+            </button>
           </div>
         </div>
       )}

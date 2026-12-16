@@ -1605,7 +1605,7 @@ export function CursorChatPanel({
                                   type="button"
                                   data-testid="fork-user-message-btn"
                                   onClick={() => onForkFromMessage(msg.id)}
-                                  title="Fork thread from this turn into a new Mission"
+                                  title="Fork thread into a new chat"
                                   aria-label="Fork thread from this turn"
                                   className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#7A8499] transition-colors hover:bg-[#1E2536] hover:text-[#38BDF8] cursor-pointer"
                                 >
@@ -1861,7 +1861,7 @@ export function CursorChatPanel({
                               type="button"
                               data-testid="fork-assistant-message-btn"
                               onClick={() => onForkFromMessage(msg.id)}
-                              title="Fork conversation from this reply into a new Mission"
+                              title="Fork thread into a new chat"
                               className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-[#38BDF8]"
                             >
                               <GitBranch className="h-3 w-3" />

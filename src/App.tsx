@@ -5,13 +5,17 @@
 
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Activity,
+  BarChart3,
   Columns2,
+  Compass,
   Keyboard,
   Maximize2,
   Minimize2,
   PanelLeft,
   PanelRight,
   Plus,
+  Search,
   Settings,
   Terminal,
 } from 'lucide-react';
@@ -2145,7 +2149,11 @@ export default function App() {
           : path.endsWith('.json')
             ? 'json'
             : 'typescript';
-      const content = `/**\n * Created in UOR-R4 (${manifold.uorAddress})\n */\n\nexport function step(input: Int32Array): Int32Array {\n  return input;\n}\n`;
+      const content = path.endsWith('.py')
+        ? `# Created in UOR-R4 (${manifold.uorAddress})\n\nprint("Hello from Python 3.12")\n`
+        : path.endsWith('.md')
+          ? `# ${path.split('/').pop()}\n\nCreated in UOR-R4 Studio.\n`
+          : `/**\n * Created in UOR-R4 (${manifold.uorAddress})\n */\n\nexport function step(input: Int32Array): Int32Array {\n  return input;\n}\n`;
       const created: WorkspaceFile = { path, language, modified: true, content };
       const updated = [...files, created];
       setFiles(updated);
@@ -2155,6 +2163,69 @@ export default function App() {
       handleSelectFile(path);
     },
     [files, handleSelectFile, manifold.uorAddress, syncFileToLinuxWorkspace]
+  );
+
+  const handleDeleteWorkspaceFile = useCallback(
+    (path: string) => {
+      if (filesRef.current.length <= 1) return;
+      const updated = filesRef.current.filter((f) => f.path !== path);
+      setFiles(updated);
+      filesRef.current = updated;
+      setOpenPaths((prev) => {
+        const next = prev.filter((p) => p !== path);
+        return next.length > 0 ? next : updated.slice(0, 1).map((f) => f.path);
+      });
+      setAttachedPaths((prev) => prev.filter((p) => p !== path));
+      if (activeFilePath === path) {
+        setActiveFilePath(updated[0]?.path ?? '');
+      }
+      GLOBAL_BROWSER_FS.remove(path, { force: true, cwd: WORKSPACE_MOUNT });
+      if (localFolderHandleRef.current) {
+        deleteLocalPcFile(localFolderHandleRef.current, path).catch(() => {});
+      }
+      GLOBAL_UOR_RUNTIME.indexWorkspace(updated);
+      setCliffordVersion((v) => v + 1);
+      pushToast(`Deleted ${path}`, 'info');
+    },
+    [activeFilePath, pushToast]
+  );
+
+  const handleRenameWorkspaceFile = useCallback(
+    (oldPath: string, newPath: string) => {
+      const cleanNew = newPath.trim().replace(/^\/+/, '');
+      if (!cleanNew || cleanNew === oldPath) return;
+      if (filesRef.current.some((f) => f.path === cleanNew)) {
+        pushToast(`Cannot rename: ${cleanNew} already exists`, 'warning');
+        return;
+      }
+      const existing = filesRef.current.find((f) => f.path === oldPath);
+      if (!existing) return;
+      const language: WorkspaceFile['language'] = cleanNew.endsWith('.rs')
+        ? 'rust'
+        : cleanNew.endsWith('.md')
+          ? 'markdown'
+          : cleanNew.endsWith('.json')
+            ? 'json'
+            : 'typescript';
+      const updated = filesRef.current.map((f) =>
+        f.path === oldPath ? { ...f, path: cleanNew, language, modified: true } : f
+      );
+      setFiles(updated);
+      filesRef.current = updated;
+      setOpenPaths((prev) => prev.map((p) => (p === oldPath ? cleanNew : p)));
+      setAttachedPaths((prev) => prev.map((p) => (p === oldPath ? cleanNew : p)));
+      if (activeFilePath === oldPath) setActiveFilePath(cleanNew);
+      GLOBAL_BROWSER_FS.writeTextFile(cleanNew, existing.content, WORKSPACE_MOUNT, true);
+      GLOBAL_BROWSER_FS.remove(oldPath, { force: true, cwd: WORKSPACE_MOUNT });
+      if (localFolderHandleRef.current) {
+        writeLocalPcFile(localFolderHandleRef.current, cleanNew, existing.content).catch(() => {});
+        deleteLocalPcFile(localFolderHandleRef.current, oldPath).catch(() => {});
+      }
+      GLOBAL_UOR_RUNTIME.indexWorkspace(updated);
+      setCliffordVersion((v) => v + 1);
+      pushToast(`Renamed ${oldPath} → ${cleanNew}`, 'success');
+    },
+    [activeFilePath, pushToast]
   );
 
   const refreshWorkspaceFiles = useCallback(async (): Promise<WorkspaceFile[] | null> => {
@@ -2686,7 +2757,7 @@ export default function App() {
       if (idx === -1) return;
       const forkedSlice = messages.slice(0, idx + 1).map((m) => ({ ...m, isStreaming: false }));
       const sourceTitle =
-        sessions.find((s) => s.id === activeSessionId)?.title ?? 'Mission';
+        sessions.find((s) => s.id === activeSessionId)?.title ?? 'Chat';
       const baseTitle = sourceTitle.replace(/^Fork ·\s*/i, '').slice(0, 34);
       const forkedSession: StoredAgentSession = {
         id: `session-${Date.now()}-fork`,
@@ -5964,6 +6035,30 @@ export default function App() {
     setQueuedTerminalCommand({ id: Date.now(), command: trimmed });
   }, []);
 
+  const handleRunActiveFile = useCallback(
+    (path: string) => {
+      const target = filesRef.current.find((f) => f.path === path);
+      if (target) {
+        syncFileToLinuxWorkspace(path, target.content);
+      }
+      const lower = path.toLowerCase();
+      const quoted = `'${path.replace(/'/g, "'\\''")}'`;
+      const cmd = lower.endsWith('.py')
+        ? `python3 ${quoted}`
+        : lower.endsWith('.js') || lower.endsWith('.mjs')
+          ? `node ${quoted}`
+          : lower.endsWith('.sh')
+            ? `sh ${quoted}`
+            : lower.endsWith('.c')
+              ? `cc ${quoted} -o /tmp/uor_run && /tmp/uor_run`
+              : `cat ${quoted}`;
+      setMobilePane('main');
+      setShowTerminal(true);
+      setQueuedTerminalCommand({ id: Date.now(), command: cmd });
+    },
+    [syncFileToLinuxWorkspace]
+  );
+
   const renderChatPanel = (variant: 'center' | 'sidebar') => (
     <CursorChatPanel
       variant={variant}
@@ -6279,25 +6374,41 @@ export default function App() {
           {!isLabView && (
             <button
               type="button"
-              data-testid="header-missions-toggle"
-              aria-pressed={showAgentRail || showMobileRail}
-              aria-label="Toggle Missions Rail"
-              title="Toggle Missions Rail"
+              data-testid="header-sidebar-toggle"
+              aria-pressed={
+                centerView === 'files' && !splitWorkspace
+                  ? showExplorer
+                  : showAgentRail || showMobileRail
+              }
+              aria-label={
+                centerView === 'files' && !splitWorkspace
+                  ? 'Toggle Workspace Explorer'
+                  : 'Toggle Chats Rail'
+              }
+              title={
+                centerView === 'files' && !splitWorkspace
+                  ? 'Toggle Workspace Files'
+                  : 'Toggle Chats Rail'
+              }
               onClick={() => {
-                if (typeof window !== 'undefined' && window.innerWidth >= 1280) {
+                if (centerView === 'files' && !splitWorkspace) {
+                  setShowExplorer((v) => !v);
+                } else if (typeof window !== 'undefined' && window.innerWidth >= 1280) {
                   setShowAgentRail((v) => !v);
                 } else {
                   setShowMobileRail((v) => !v);
                 }
               }}
               className={`flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 ${
-                showAgentRail || showMobileRail
+                (centerView === 'files' && !splitWorkspace ? showExplorer : showAgentRail || showMobileRail)
                   ? 'bg-white/[0.08] text-white'
                   : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
               }`}
             >
               <PanelLeft className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Missions</span>
+              <span className="hidden sm:inline">
+                {centerView === 'files' && !splitWorkspace ? 'Explorer' : 'Chats'}
+              </span>
               {isGenerating && (
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
               )}
@@ -6413,6 +6524,21 @@ export default function App() {
             }`}
           >
             <Terminal className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="header-command-palette-btn"
+            aria-label="Command Palette"
+            title="Command Palette & Quick Open (⌘K)"
+            onClick={() => {
+              setPaletteMode('all');
+              setShowCommandPalette(true);
+            }}
+            className="hidden h-7 items-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.025] px-2 text-[11px] font-medium text-[#828B9E] transition-all hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white active:scale-95 md:flex"
+          >
+            <Search className="h-3 w-3" />
+            <span className="font-mono text-[10px]">⌘K</span>
           </button>
 
           <button
@@ -6586,6 +6712,8 @@ export default function App() {
                     onSelectFileAtLine={handleSelectFileAtLine}
                     onToggleAttachFile={handleToggleAttachFile}
                     onCreateFile={handleCreateFile}
+                    onDeleteFile={handleDeleteWorkspaceFile}
+                    onRenameFile={handleRenameWorkspaceFile}
                     explorerTab={explorerTab}
                     onChangeExplorerTab={setExplorerTab}
                     modifiedPaths={modifiedPaths}
@@ -6668,30 +6796,20 @@ export default function App() {
                       className="flex shrink-0 items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white"
                     >
                       <PanelLeft className="h-3.5 w-3.5" />
-                      <span>Files</span>
+                      <span>Explorer</span>
                     </button>
                     <span className="text-white/15">/</span>
                     <span className="truncate font-mono text-[11px] text-[#98A4BC]">
                       {activeFilePath || 'Select a file'}
                     </span>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => toggleSplitWorkspace(false)}
-                      className="rounded-md px-1.5 py-0.5 text-[11px] text-[#848B9B] transition-colors hover:bg-white/[0.06] hover:text-white"
-                    >
-                      Close Split
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowRightPanel((v) => !v)}
-                      aria-label="Toggle right 4D Hopf panel"
-                      className="hidden items-center gap-1 text-xs text-[#848B9B] transition-colors hover:text-white lg:flex"
-                    >
-                      <PanelRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleSplitWorkspace(false)}
+                    className="rounded-md px-2 py-0.5 text-[11px] text-[#848B9B] transition-colors hover:bg-white/[0.06] hover:text-white"
+                  >
+                    Close Split
+                  </button>
                 </div>
                 <StudioErrorBoundary paneName="Code Editor">
                   <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
@@ -6712,8 +6830,7 @@ export default function App() {
                         setPaletteMode('files');
                         setShowCommandPalette(true);
                       }}
-                      showTerminal={showTerminal}
-                      onToggleTerminal={() => setShowTerminal((v) => !v)}
+                      onRunActiveFile={handleRunActiveFile}
                       onAskAboutSelection={handleAskAboutSelection}
                       onNotifySave={(path) =>
                         pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
@@ -6755,29 +6872,6 @@ export default function App() {
               {/* Clean Antigravity Files & Code Editor */}
               {centerView === 'files' && (
                 <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
-                  <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 px-3 backdrop-blur-xl">
-                    <button
-                      type="button"
-                      onClick={() => setShowExplorer((v) => !v)}
-                      aria-label="Toggle workspace explorer"
-                      className="flex items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white"
-                    >
-                      <PanelLeft className="h-3.5 w-3.5" />
-                      <span>{showExplorer ? 'Hide Files' : 'Show Files'}</span>
-                    </button>
-                    <span className="truncate font-mono text-[11px] text-[#7A8499]">
-                      {activeFilePath}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setShowRightPanel((v) => !v)}
-                      aria-label="Toggle right 4D Hopf panel"
-                      className="hidden items-center gap-1.5 text-xs text-[#848B9B] transition-colors hover:text-white lg:flex"
-                    >
-                      <span>{showRightPanel ? 'Hide Hopf' : 'Show Hopf'}</span>
-                      <PanelRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
                   <StudioErrorBoundary paneName="Code Editor">
                     <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
                       <CursorEditor
@@ -6797,8 +6891,7 @@ export default function App() {
                           setPaletteMode('files');
                           setShowCommandPalette(true);
                         }}
-                        showTerminal={showTerminal}
-                        onToggleTerminal={() => setShowTerminal((v) => !v)}
+                        onRunActiveFile={handleRunActiveFile}
                         onAskAboutSelection={handleAskAboutSelection}
                         onNotifySave={(path) =>
                           pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
@@ -6813,11 +6906,11 @@ export default function App() {
 
           {/* Sleek 3-Tab Lab Sub-Bar (Traces · Telemetry · Scoreboard) */}
           {isLabView && (
-            <div className="flex h-9 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0A0C12]/90 px-4 backdrop-blur-xl">
+            <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/88 px-4 backdrop-blur-xl">
               <div
                 role="tablist"
                 aria-label="Lab destinations"
-                className="flex items-center gap-1 text-xs font-medium"
+                className="flex items-center gap-0.5 rounded-lg bg-white/[0.03] p-0.5 text-xs font-medium ring-1 ring-inset ring-white/[0.05]"
               >
                 {labSubItems.map((sub) => {
                   const active = centerView === sub.id;
@@ -6831,25 +6924,49 @@ export default function App() {
                         setCenterView(sub.id);
                         setMobilePane('main');
                       }}
-                      className={`rounded-md px-2.5 py-1 transition-colors ${
+                      className={`flex items-center gap-1.5 rounded-md px-3 py-1 transition-all ${
                         active
-                          ? 'bg-white/[0.09] text-white'
+                          ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                           : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#E2E8F5]'
                       }`}
                     >
-                      {sub.label}
+                      {sub.id === 'traces' && (
+                        <>
+                          <Compass className="h-3 w-3 text-[#38BDF8]" />
+                          <span>{sub.label}</span>
+                          {traces.length > 0 && (
+                            <span className="font-mono text-[10px] tabular-nums text-[#7D879B]">
+                              {traces.length}
+                            </span>
+                          )}
+                        </>
+                      )}
+                      {sub.id === 'telemetry' && (
+                        <>
+                          <Activity className="h-3 w-3 text-[#34D399]" />
+                          <span>{sub.label}</span>
+                          <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+                        </>
+                      )}
+                      {sub.id === 'scoreboard' && (
+                        <>
+                          <BarChart3 className="h-3 w-3 text-[#A78BFA]" />
+                          <span>{sub.label}</span>
+                          <span className="font-mono text-[10px] text-[#C4B5FD]">V11</span>
+                        </>
+                      )}
                     </button>
                   );
                 })}
               </div>
-              <span className="hidden font-mono text-[10.5px] text-[#6B758B] sm:inline">
+              <span className="hidden font-mono text-[10.5px] text-[#7D879B] sm:inline">
                 UOR-R4 Lab · {activeModelLabel}
               </span>
             </div>
           )}
 
           {centerView === 'traces' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
+            <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
               <StudioErrorBoundary paneName="4D Hopf Traces">
                 <Suspense fallback={<GlassPaneLoader label="Loading traces…" />}>
                   <TracesView
@@ -6861,10 +6978,6 @@ export default function App() {
                     initialTokenIndex={focusedTokenIndex}
                     workspacePaths={workspacePaths}
                     onJumpToCode={(path, line) => handleSelectFileAtLine(path, line)}
-                    onOpenTelemetry={() => {
-                      setCenterView('telemetry');
-                      setMobilePane('main');
-                    }}
                     paused={shouldPause4DCanvases}
                   />
                 </Suspense>
@@ -6873,7 +6986,7 @@ export default function App() {
           )}
 
           {centerView === 'telemetry' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
+            <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
               <StudioErrorBoundary paneName="Telemetry">
                 <Suspense fallback={<GlassPaneLoader label="Loading telemetry…" />}>
                   <OtelObservabilityView
@@ -6890,14 +7003,6 @@ export default function App() {
                       setCenterView('traces');
                       setMobilePane('main');
                     }}
-                    onOpenTraces={() => {
-                      setCenterView('traces');
-                      setMobilePane('main');
-                    }}
-                    onOpenScoreboard={() => {
-                      setCenterView('scoreboard');
-                      setMobilePane('main');
-                    }}
                     onTriggerLoadUorLut={handleTriggerLoadCheckpoint}
                   />
                 </Suspense>
@@ -6906,7 +7011,7 @@ export default function App() {
           )}
 
           {centerView === 'scoreboard' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#0A0C10]">
+            <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
               <StudioErrorBoundary paneName="Scoreboard">
                 <Suspense fallback={<GlassPaneLoader label="Loading scoreboard…" />}>
                   <ScoreboardView
@@ -7242,8 +7347,8 @@ export default function App() {
           }
           actions.push(
             {
-              id: 'new-mission',
-              label: 'New Agent Mission',
+              id: 'new-chat',
+              label: 'New Agent Chat',
               detail: 'Start a clean Agent conversation in the center workspace',
               run: () => handleNewSession(),
             },

@@ -228,11 +228,11 @@ export function ScoreboardView({
   return (
     <div
       data-testid="scoreboard-view"
-      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#090B0F] px-6 py-6 text-[#E6E8EC]"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#090B0F] px-5 py-6 md:px-8 text-[#E6E8EC]"
     >
       <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col">
       {/* Header */}
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.06] pb-4">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.055] pb-4">
         <div>
           <div className="flex flex-wrap items-baseline gap-2.5">
             <h1 className="text-base font-semibold tracking-tight text-white">Scoreboard</h1>

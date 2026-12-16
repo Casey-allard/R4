@@ -628,7 +628,7 @@ export function SettingsModal({
                         <button
                           type="button"
                           onClick={onExportConversation}
-                          className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#A8B4CA] transition-colors hover:bg-[#151A26] hover:text-white"
+                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#A8B4CA] transition-colors hover:bg-white/[0.07] hover:text-white"
                         >
                           <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
                           <span>Export .md</span>
@@ -636,7 +636,7 @@ export function SettingsModal({
                         <button
                           type="button"
                           onClick={onClearSessions}
-                          className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-[#221317] hover:text-[#FCA5A5]"
+                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-rose-500/15 hover:text-[#FCA5A5]"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                           <span>Reset</span>
@@ -654,7 +654,7 @@ export function SettingsModal({
                         type="button"
                         onClick={onClearArtifacts}
                         disabled={artifactCount === 0}
-                        className="flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-[#221317] hover:text-[#FCA5A5] disabled:opacity-40"
+                        className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-rose-500/15 hover:text-[#FCA5A5] disabled:opacity-40"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                         <span>Clear</span>
@@ -708,8 +708,11 @@ export function SettingsModal({
                         className="flex items-center justify-between gap-4 px-4 py-3"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono text-xs font-medium text-white">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-xs font-medium text-white">
+                              {tool.label}
+                            </span>
+                            <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-[#7DD3FC]">
                               {tool.name}
                             </span>
                             <span className="font-mono text-[10.5px] text-[#636C80]">
@@ -730,7 +733,7 @@ export function SettingsModal({
                             onClick={() => onRunToolSample(tool.name)}
                             disabled={!isOn || blockedOffline}
                             aria-label={`Run ${tool.name}`}
-                            className="flex h-7 items-center gap-1 rounded-md px-2 text-xs text-[#A8B4CA] transition-colors hover:bg-[#171C28] hover:text-white disabled:opacity-35"
+                            className="flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-[#A8B4CA] transition-colors hover:bg-white/[0.07] hover:text-white disabled:opacity-35"
                           >
                             <Play className="h-3 w-3 text-[#4ADE80]" />
                             <span>Run</span>

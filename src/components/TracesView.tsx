@@ -97,7 +97,6 @@ export function TracesView({
   initialTokenIndex = null,
   workspacePaths = [],
   onJumpToCode,
-  onOpenTelemetry,
   paused = false,
 }: TracesViewProps) {
   const [apiTraces, setApiTraces] = useState<ServerTraceEntry[]>([]);
@@ -329,16 +328,6 @@ export function TracesView({
             </p>
           </div>
           <div className="flex items-center gap-1">
-            {onOpenTelemetry && (
-              <button
-                type="button"
-                onClick={onOpenTelemetry}
-                className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#38BDF8] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98] whitespace-nowrap"
-              >
-                <Activity className="h-3.5 w-3.5" />
-                <span>Telemetry</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={refreshServerTraces}
