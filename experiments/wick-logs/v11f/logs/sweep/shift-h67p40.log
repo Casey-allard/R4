@@ -1,0 +1,1 @@
+[SHIFT] heads [6, 7] delta +40 | 0 values clamped at +-2048 | 25 of 104501248 bytes differ from the checkpoint | h7 b_q8 [-62, -96, -117, -121, -109, -99, -86, -71, -60, -40, -27, 4] | h6 b_q8 [-9, -47, -58, -76, -73, -66, -61, -56, -57, -64, -76, -101]

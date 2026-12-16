@@ -1,0 +1,124 @@
+=== 2026-12-16T21:59:02Z bias sweep, head 7f6988d
+biassweep b8f93d1021cd0de8
+[SHIFT] heads [7] delta +0 | 0 values clamped at +-2048 | 0 of 104501248 bytes differ from the checkpoint | h7 b_q8 [-102, -136, -157, -161, -149, -139, -126, -111, -100, -80, -67, -36] | h6 b_q8 [-49, -87, -98, -116, -113, -106, -101, -96, -97, -104, -116, -141]
+[RECALL L=   16] hit%: M= 96.1 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=366 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 94.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=412 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 93.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=560 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 79.7 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=538 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 44.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=1 alt=664 nomem=469 | P(sh
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.3175 Top1=67.99% (hits 1680, n=2471)
+[SAT L=512] h6 ALL | query: |M|>512 0.000% median 12 p99 82 max 224 | all tokens: |M|>512 0.000% max 447 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 11 p99 52 max 95 | all tokens: |M|>512 0.000% max 211 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 17 p99 84 max 327 | all tokens: |M|>512 0.000% max 430 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 14 p99 61 max 127 | all tokens: |M|>512 0.000% max 292 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+--- d0 done in 200 s
+anchor probe-e: 0 of 10 lines differ from PR 22
+anchor kq-e: 0 of 1995 lines differ from PR 22
+anchor val: NLL 2.3175, Top1 67.99%, n 2471, as in PR 22
+[SHIFT] heads [7] delta -40 | 0 values clamped at +-2048 | 12 of 104501248 bytes differ from the checkpoint | h7 b_q8 [-142, -176, -197, -201, -189, -179, -166, -151, -140, -120, -107, -76] | h6 b_q8 [-49, -87, -98, -116, -113, -106, -101, -96, -97, -104, -116, -141]
+[RECALL L=   16] hit%: M= 96.9 M0(no mem)=  0.0 alt(v unseen)=  1.6 | median rank of v: shown=0 alt=320 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 94.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=443 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 89.1 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=523 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 75.8 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=513 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 38.3 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=3 alt=556 nomem=469 | P(sh
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.3566 Top1=66.77% (hits 1650, n=2471)
+[SAT L=512] h6 ALL | query: |M|>512 0.000% median 12 p99 83 max 224 | all tokens: |M|>512 0.000% max 447 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 11 p99 52 max 100 | all tokens: |M|>512 0.000% max 215 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 12 p99 63 max 273 | all tokens: |M|>512 0.000% max 412 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 10 p99 45 max 99 | all tokens: |M|>512 0.000% max 221 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+--- h7m40 done in 199 s
+[SHIFT] heads [7] delta +40 | 0 values clamped at +-2048 | 13 of 104501248 bytes differ from the checkpoint | h7 b_q8 [-62, -96, -117, -121, -109, -99, -86, -71, -60, -40, -27, 4] | h6 b_q8 [-49, -87, -98, -116, -113, -106, -101, -96, -97, -104, -116, -141]
+[RECALL L=   16] hit%: M= 96.9 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=451 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 94.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=511 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 92.2 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=573 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 80.5 M0(no mem)=  0.0 alt(v unseen)=  1.6 | median rank of v: shown=0 alt=647 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 42.2 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=2 alt=721 nomem=469 | P(sh
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.4654 Top1=66.25% (hits 1637, n=2471)
+[SAT L=512] h6 ALL | query: |M|>512 0.000% median 12 p99 80 max 213 | all tokens: |M|>512 0.000% max 447 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 11 p99 52 max 95 | all tokens: |M|>512 0.000% max 210 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 23 p99 118 max 407 | all tokens: |M|>512 0.000% max 518 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 19 p99 87 max 175 | all tokens: |M|>512 0.000% max 370 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+--- h7p40 done in 237 s
+[SHIFT] heads [7] delta +80 | 0 values clamped at +-2048 | 15 of 104501248 bytes differ from the checkpoint | h7 b_q8 [-22, -56, -77, -81, -69, -59, -46, -31, -20, 0, 13, 44] | h6 b_q8 [-49, -87, -98, -116, -113, -106, -101, -96, -97, -104, -116, -141]
+[RECALL L=   16] hit%: M= 96.9 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=591 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 93.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=687 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 89.1 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=692 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 72.7 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=734 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 35.2 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=12 alt=759 nomem=469 | P(s
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.9170 Top1=61.31% (hits 1515, n=2471)
+[SAT L=512] h6 ALL | query: |M|>512 0.000% median 12 p99 77 max 210 | all tokens: |M|>512 0.000% max 447 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 11 p99 51 max 89 | all tokens: |M|>512 0.000% max 215 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.001% median 35 p99 173 max 516 | all tokens: |M|>512 0.000% max 627 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 28 p99 132 max 291 | all tokens: |M|>512 0.000% max 508 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+--- h7p80 done in 230 s
+[SHIFT] heads [7] delta +126 | 0 values clamped at +-2048 | 19 of 104501248 bytes differ from the checkpoint | h7 b_q8 [24, -10, -31, -35, -23, -13, 0, 15, 26, 46, 59, 90] | h6 b_q8 [-49, -87, -98, -116, -113, -106, -101, -96, -97, -104, -116, -141]
+[RECALL L=   16] hit%: M= 95.3 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=664 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 91.4 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=772 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 82.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=916 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 50.8 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=819 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 21.9 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=167 alt=756 nomem=469 | P(
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=3.6824 Top1=53.06% (hits 1311, n=2471)
+[SAT L=512] h6 ALL | query: |M|>512 0.000% median 11 p99 72 max 210 | all tokens: |M|>512 0.000% max 447 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 11 p99 51 max 97 | all tokens: |M|>512 0.000% max 213 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.003% median 53 p99 250 max 669 | all tokens: |M|>512 0.001% max 802 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 46 p99 208 max 393 | all tokens: |M|>512 0.000% max 726 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+--- h7p126 done in 177 s
+[SHIFT] heads [7] delta +160 | 0 values clamped at +-2048 | 23 of 104501248 bytes differ from the checkpoint | h7 b_q8 [58, 24, 3, -1, 11, 21, 34, 49, 60, 80, 93, 124] | h6 b_q8 [-49, -87, -98, -116, -113, -106, -101, -96, -97, -104, -116, -141]
+[RECALL L=   16] hit%: M= 95.3 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=782 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 88.3 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=825 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 72.7 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=807 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 35.2 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=16 alt=807 nomem=393 | P(s
+[RECALL L=  512] hit%: M= 13.3 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=393 alt=838 nomem=469 | P(
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=4.3383 Top1=45.97% (hits 1136, n=2471)
+[SAT L=512] h6 ALL | query: |M|>512 0.000% median 11 p99 71 max 210 | all tokens: |M|>512 0.000% max 447 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 11 p99 50 max 102 | all tokens: |M|>512 0.000% max 205 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.009% median 67 p99 303 max 774 | all tokens: |M|>512 0.007% max 808 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 63 p99 272 max 500 | all tokens: |M|>512 0.002% max 722 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+--- h7p160 done in 179 s
+[SHIFT] heads [6, 7] delta +40 | 0 values clamped at +-2048 | 25 of 104501248 bytes differ from the checkpoint | h7 b_q8 [-62, -96, -117, -121, -109, -99, -86, -71, -60, -40, -27, 4] | h6 b_q8 [-9, -47, -58, -76, -73, -66, -61, -56, -57, -64, -76, -101]
+[RECALL L=   16] hit%: M= 96.9 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=498 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 94.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=566 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 93.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=713 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 77.3 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=693 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 39.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=3 alt=710 nomem=469 | P(sh
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.5170 Top1=66.13% (hits 1634, n=2471)
+[SAT L=512] h6 ALL | query: |M|>512 0.000% median 18 p99 109 max 255 | all tokens: |M|>512 0.000% max 493 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 16 p99 79 max 159 | all tokens: |M|>512 0.000% max 287 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 23 p99 117 max 407 | all tokens: |M|>512 0.000% max 508 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 19 p99 87 max 189 | all tokens: |M|>512 0.000% max 355 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+--- h67p40 done in 178 s
+[SHIFT] heads [6, 7] delta +80 | 0 values clamped at +-2048 | 28 of 104501248 bytes differ from the checkpoint | h7 b_q8 [-22, -56, -77, -81, -69, -59, -46, -31, -20, 0, 13, 44] | h6 b_q8 [31, -7, -18, -36, -33, -26, -21, -16, -17, -24, -36, -61]
+[RECALL L=   16] hit%: M= 96.9 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=600 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 94.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=970 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 89.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=815 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 66.4 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=802 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 31.2 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=23 alt=752 nomem=469 | P(s
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=3.0314 Top1=60.14% (hits 1486, n=2471)
+[SAT L=512] h6 ALL | query: |M|>512 0.000% median 26 p99 154 max 411 | all tokens: |M|>512 0.000% max 681 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 25 p99 122 max 216 | all tokens: |M|>512 0.000% max 436 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.001% median 35 p99 170 max 516 | all tokens: |M|>512 0.000% max 617 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 28 p99 130 max 247 | all tokens: |M|>512 0.000% max 495 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+--- h67p80 done in 178 s
+[SHIFT] heads [6, 7] delta +126 | 0 values clamped at +-2048 | 42 of 104501248 bytes differ from the checkpoint | h7 b_q8 [24, -10, -31, -35, -23, -13, 0, 15, 26, 46, 59, 90] | h6 b_q8 [77, 39, 28, 10, 13, 20, 25, 30, 29, 22, 10, -15]
+[RECALL L=   16] hit%: M= 96.9 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=695 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 92.2 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=922 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 78.9 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=840 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 44.5 M0(no mem)=  0.0 alt(v unseen)=  1.6 | median rank of v: shown=1 alt=840 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 18.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=311 alt=891 nomem=469 | P(
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=3.9873 Top1=50.18% (hits 1240, n=2471)
+[SAT L=512] h6 ALL | query: |M|>512 0.001% median 37 p99 202 max 544 | all tokens: |M|>512 0.001% max 775 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 41 p99 186 max 324 | all tokens: |M|>512 0.000% max 553 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.001% median 52 p99 248 max 669 | all tokens: |M|>512 0.001% max 726 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 46 p99 206 max 366 | all tokens: |M|>512 0.000% max 658 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+--- h67p126 done in 180 s
+checkpoint unchanged; temporary copies left: 0
+SWEEP_DONE 2026-12-16T22:28:22Z
