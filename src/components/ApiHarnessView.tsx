@@ -319,7 +319,7 @@ print(resp.choices[0].message.content)`,
   const totalDiscoveredModels = endpointProfiles.reduce((acc, p) => acc + p.models.length, 0);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-[#090B0F] px-6 py-7 md:px-10">
+    <div className="bg-[#090B0F] px-6 py-7 md:px-10">
       <div className="mx-auto max-w-3xl space-y-6">
         {/* Minimal Summary Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.055] pb-4">

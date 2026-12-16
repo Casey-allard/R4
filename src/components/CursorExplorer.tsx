@@ -645,7 +645,7 @@ export function CursorExplorer({
             </form>
           )}
 
-          <div data-testid="explorer-file-tree" className="flex-1 overflow-y-auto px-1.5 py-2">
+          <div data-testid="explorer-file-tree" className="min-h-0 flex-1 overflow-y-auto px-1.5 py-2">
             {renderTreeNodes(fileTree)}
           </div>
         </>

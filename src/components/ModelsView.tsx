@@ -380,7 +380,7 @@ export function ModelsView({
     status.backend === 'webgpu-popcnt' ? 'WebGPU countOneBits' : 'WASM SIMD128 1024-bit';
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto bg-[#090B0F] px-6 py-7 md:px-10">
+    <div className="bg-[#090B0F] px-6 py-7 md:px-10">
       <div className="mx-auto max-w-3xl space-y-6">
         <input
           ref={fileInputRef}

@@ -376,7 +376,7 @@ export function SettingsModal({
 
           <nav
             aria-label="Settings sections"
-            className="flex flex-row gap-1 overflow-x-auto md:flex-1 md:flex-col md:gap-0 md:space-y-0.5"
+            className="flex flex-row gap-1 overflow-x-auto md:min-h-0 md:flex-1 md:flex-col md:gap-0 md:space-y-0.5 md:overflow-x-visible md:overflow-y-auto"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -428,7 +428,7 @@ export function SettingsModal({
         </aside>
 
         {/* Settings Main Content Area */}
-        <div className="flex min-w-0 flex-1 flex-col bg-transparent">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent">
           {/* Modal Top Bar */}
           <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.06] px-6">
             <h2 className="text-xs font-semibold text-white">
@@ -445,7 +445,7 @@ export function SettingsModal({
           </div>
 
           {/* Scrollable Tab Pane */}
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          <div data-testid="settings-scroll-pane" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {activeTab === 'general' && (
               <div className="mx-auto max-w-2xl space-y-6 p-6">
                 {onChangeStudioTheme && (

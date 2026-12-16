@@ -7455,7 +7455,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             aria-label="Open Settings"
             title="Settings & Appearance (⌘,)"
             onClick={() => openSettings('general')}
-            className="flex h-7 w-6 shrink-0 items-center justify-center rounded-lg text-[#828B9E] transition-all hover:bg-white/[0.07] hover:text-white active:scale-95 sm:w-7"
+            className={`flex h-7 w-6 shrink-0 items-center justify-center rounded-lg text-[#828B9E] transition-all hover:bg-white/[0.07] hover:text-white active:scale-95 sm:w-7 ${
+              showAgentRail && !isLabView ? 'lg:hidden' : ''
+            }`}
           >
             <Settings className="h-3.5 w-3.5" />
           </button>
@@ -7634,6 +7636,71 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   </Suspense>
                 </StudioErrorBoundary>
               )}
+
+              {/* Pinned Sidebar Footer: Active Model + Settings + Shortcuts */}
+              <div
+                data-testid="sidebar-bottom-footer"
+                className="shrink-0 space-y-0.5 border-t border-white/[0.06] bg-white/[0.015] p-2"
+              >
+                <button
+                  type="button"
+                  data-testid="sidebar-models-btn"
+                  onClick={() => {
+                    setShowMobileRail(false);
+                    openSettings('models');
+                  }}
+                  title={`Configure model (${activeModelLabel})`}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.05] hover:text-white cursor-pointer"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                        convertedStatus.loaded
+                          ? 'bg-[#34D399] shadow-[0_0_6px_rgba(52,211,153,0.7)]'
+                          : activeNativeUorl
+                            ? 'bg-[#38BDF8] shadow-[0_0_6px_rgba(56,189,248,0.65)]'
+                            : convertedStatus.savedOffline || isConvertingModel
+                              ? 'bg-[#F59E0B]'
+                              : 'bg-[#64748B]'
+                      }`}
+                    />
+                    <span className="truncate font-mono text-[11px]">{activeModelLabel}</span>
+                  </span>
+                  <span className="shrink-0 text-[10px] text-[#5F697D]">Models</span>
+                </button>
+
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    data-testid="sidebar-settings-btn"
+                    onClick={() => {
+                      setShowMobileRail(false);
+                      openSettings('general');
+                    }}
+                    title="Settings & Appearance (⌘,)"
+                    className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[#9AA4B8] transition-colors hover:bg-white/[0.05] hover:text-white cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Settings className="h-3.5 w-3.5 shrink-0 text-[#7C869B]" />
+                      <span>Settings</span>
+                    </span>
+                    <span className="font-mono text-[10px] text-[#586276]">⌘,</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="sidebar-shortcuts-btn"
+                    aria-label="Keyboard Shortcuts"
+                    title="Keyboard Shortcuts (⌘⇧/)"
+                    onClick={() => {
+                      setShowMobileRail(false);
+                      setShowShortcutsModal(true);
+                    }}
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#7C869B] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                  >
+                    <Keyboard className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
             </div>
             {showAgentRail && (
               <PaneResizeHandle
@@ -7647,7 +7714,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         )}
 
         {/* Primary Center Stage */}
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {/* True Antigravity Dual-Pane Split Mode: Live Agent + Live Code Editor Side-by-Side */}
           {splitWorkspace && (centerView === 'agent' || centerView === 'files') ? (
             <div
@@ -7684,7 +7751,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               />
 
               {/* Right Split Pane: Live Code Editor & Diff Hunk Reviewer */}
-              <div className="relative flex min-w-[300px] flex-1 flex-col bg-[#090B0F]">
+              <div className="relative flex min-h-0 min-w-[300px] flex-1 flex-col overflow-hidden bg-[#090B0F]">
                 <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 px-3 backdrop-blur-xl">
                   <div className="flex min-w-0 items-center gap-2">
                     <button
