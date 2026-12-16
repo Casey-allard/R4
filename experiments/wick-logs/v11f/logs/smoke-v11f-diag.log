@@ -1,0 +1,53 @@
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-256k | blocks=6 d=256 qk_dim=128 ro_dim=128 shared=64 expert=64 experts=120 vocab=4096
+Batch=4 x Seq=64 (256 tok/step) | Steps=20 | EvalEvery=10 | Peak AdamW LR=0.0080 | Out=/mnt/nvme2tb/claude/uor-native/runs/v11f-runs/smoke-v11f-diag.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+[VAL step=   0] NLL=8.4077 (Uniform=8.318) | BPT=12.130 | est_BPB=4.852 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=0 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=0 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=5
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000 | b2 0.0000/0.0000/0.0000/0.0000 | b3 0.0000/0.0000/0.0000/0.0000 | b4 0.0000/0.0000/0.0000/0.0000 | b5 0.0000/0.0000/0.0000/0.0000
+[TRAIN step=   1/20] NLL=8.3531 | BPT=12.051 | Top1=0.00% | H4_alive=93.7/120 | lr=0.00160 | 33982 tok/s
+[P0    step=   1] route_entropy mean=0.9014 min_block_step=0.8860 (1.0=uniform over 120 experts, 6 samples) | grad_norm mean=4.2938 max=4.2938 clipped=0/1 steps
+[TRAIN step=   5/20] NLL=8.1941 | BPT=11.822 | Top1=0.00% | lr=0.00800 | 36156 tok/s
+[TRAIN step=  10/20] NLL=7.9808 | BPT=11.514 | Top1=9.62% | lr=0.00606 | 36118 tok/s
+[VAL   step=  10/20] NLL=7.9298 | BPT=11.440 | est_BPB=4.576 (vs Uni=+1.835, Bi=+4.336) | Serve_Top1=3.85% (n=416)
+[TRAIN step=  15/20] NLL=7.6527 | BPT=11.041 | Top1=23.08% | lr=0.00218 | 33566 tok/s
+[DIAG  step=   20] grad_norm=1.8109 (after the per-group 1/active_tokens scale, before AdamW's per-element +-2 clamp; no clip applied) | elements AdamW clamps at +-2: 0 of 26416128 (0.0000%)
+[DIAG  step=   20] top tensor types by share of norm^2: voc 49.5% norm=1.274 max|g|=0.056 clamped=0/524288 || ro 27.0% norm=0.941 max|g|=0.026 clamped=0/32768 || down 17.3% norm=0.753 max|g|=0.007 clamped=0/11796480
+[DIAG  step=   20] top single tensors: voc 49.5% norm=1.274 max|g|=0.056 clamped=0/524288 || ro 27.0% norm=0.941 max|g|=0.026 clamped=0/32768 || b0.down 3.0% norm=0.313 max|g|=0.007 clamped=0/1966080
+[DIAG  step=   20] carrier grad d_dcarrier (raw, per element; block output, last block first): b5 rms=1.493e-2 max=7.790e-2 >3.999:0 | b4 rms=1.481e-2 max=7.700e-2 >3.999:0 | b3 rms=1.475e-2 max=7.672e-2 >3.999:0 | b2 rms=1.473e-2 max=7.642e-2 >3.999:0 | b1 rms=1.477e-2 max=7.674e-2 >3.999:0 | b0 rms=1.485e-2 max=7.804e-2 >3.999:0 | into_embed rms=2.588e-2 max=1.367e-1 >3.999:0
+[P1    step=   20] forward clamp saturation (share outside the clamp): b5 conv=0.00% mix=0.00% v=0.00% k=0.00% q=0.00% xn=0.000% | b4 conv=0.00% mix=0.00% v=0.00% k=0.00% q=0.00% xn=0.000% | b3 conv=0.00% mix=0.00% v=0.00% k=0.00% q=0.00% xn=0.000% | b2 conv=0.00% mix=0.00% v=0.00% k=0.00% q=0.00% xn=0.000% | b1 conv=0.00% mix=0.00% v=0.00% k=0.00% q=0.00% xn=0.000% | b0 conv=0.00% mix=0.00% v=0.00% k=0.00% q=0.00% xn=0.000%
+[P1    step=   20] w_conv carrier gain per channel (unsaturated): b5 max|wc|=0.029 1+sum(wc) mean=1.003 max=1.097 | ||u||_1 mean=1.050 max_ch=1.097 | v19 bwd 1+0.5*sum(wc) mean=1.002 max=1.048 | b4 max|wc|=0.029 1+sum(wc) mean=1.003 max=1.097 | ||u||_1 mean=1.049 max_ch=1.097 | v19 bwd 1+0.5*sum(wc) mean=1.002 max=1.048 | b3 max|wc|=0.029 1+sum(wc) mean=1.003 max=1.095 | ||u||_1 mean=1.049 max_ch=1.097 | v19 bwd 1+0.5*sum(wc) mean=1.002 max=1.047 | b2 max|wc|=0.029 1+sum(wc) mean=1.003 max=1.097 | ||u||_1 mean=1.050 max_ch=1.097 | v19 bwd 1+0.5*sum(wc) mean=1.002 max=1.048 | b1 max|wc|=0.029 1+sum(wc) mean=1.003 max=1.097 | ||u||_1 mean=1.050 max_ch=1.097 | v19 bwd 1+0.5*sum(wc) mean=1.002 max=1.048 | b0 max|wc|=0.028 1+sum(wc) mean=1.003 max=1.097 | ||u||_1 mean=1.049 max_ch=1.097 | v19 bwd 1+0.5*sum(wc) mean=1.001 max=1.048
+[P1    step=   20] true norm Jacobian scale 256/rms(input) (used by the backward): b5 pre-norm 256/rms mean=1.000 [0.996..1.004] mid-norm mean=0.991 [0.985..0.996] | b4 pre-norm 256/rms mean=1.000 [0.996..1.004] mid-norm mean=0.993 [0.985..1.000] | b3 pre-norm 256/rms mean=1.000 [0.996..1.004] mid-norm mean=0.995 [0.988..1.000] | b2 pre-norm 256/rms mean=1.000 [0.996..1.004] mid-norm mean=0.996 [0.988..1.004] | b1 pre-norm 256/rms mean=1.000 [0.996..1.004] mid-norm mean=0.997 [0.988..1.004] | b0 pre-norm 256/rms mean=1.729 [1.652..1.842] mid-norm mean=0.999 [0.988..1.004]
+[D97   step=   20] mid-norm penalty lambda=0 | sum_blocks hinge2=0.00000 | lambda*sum=0.00000 | b5 hinge2=0.00000 below256=0.0% | b4 hinge2=0.00000 below256=0.0% | b3 hinge2=0.00000 below256=0.0% | b2 hinge2=0.00000 below256=2.0% | b1 hinge2=0.00000 below256=4.7% | b0 hinge2=0.00000 below256=8.6%
+[P1    step=   20] exact mixer backward (+-4; dhmem +-16 in the memory modes) fuse hits this step: b5 dhmem=0 d_v=0 d_qk=0 d_carrier=0 | b4 dhmem=0 d_v=0 d_qk=0 d_carrier=0 | b3 dhmem=0 d_v=0 d_qk=0 d_carrier=0 | b2 dhmem=0 d_v=0 d_qk=0 d_carrier=0 | b1 dhmem=0 d_v=0 d_qk=0 d_carrier=0 | b0 dhmem=0 d_v=0 d_qk=0 d_carrier=0
+[P1    step=   20] dhmem past +-4 this step (the old fuse; counted, not clipped): b5 gt4=0 | b4 gt4=0 | b3 gt4=0 | b2 gt4=0 | b1 gt4=0 | b0 gt4=0
+[GATEBIAS step=   20] b_q8 per head used by this step: b5 [-1, -5, 11, -7, 0, 2, -7, 0] | b4 [17, 11, -4, -8, -5, -1, 17, 11] | b3 [8, 15, 13, -2, -2, 17, -3, -12] | b2 [4, 14, 15, 16, 10, 8, 9, -3] | b1 [-2, -7, -8, 3, 4, 12, 11, 13] | b0 [2, 13, -7, 14, 11, -1, -2, 15]
+[P2    step=   20] b5 rms x_norm=256.4 conv=9.4 mix=0.7 sum=258.6 | cos(x,conv)=+0.218 cos(x,mix)=+0.000 cos(conv,mix)=+0.051 | sum^2/x^2=1.017 = 1 +0.017 conv +0.000 mix +0.000 conv*mix | rms(experts)/rms(normed)=0.007 cos(normed,experts)=+0.026 | recompute_mismatch=0
+[P2    step=   20] b4 rms x_norm=256.4 conv=9.3 mix=0.7 sum=258.2 | cos(x,conv)=+0.178 cos(x,mix)=+0.001 cos(conv,mix)=+0.048 | sum^2/x^2=1.014 = 1 +0.014 conv +0.000 mix +0.000 conv*mix | rms(experts)/rms(normed)=0.007 cos(normed,experts)=+0.017 | recompute_mismatch=0
+[P2    step=   20] b3 rms x_norm=256.4 conv=9.2 mix=0.7 sum=257.8 | cos(x,conv)=+0.135 cos(x,mix)=+0.008 cos(conv,mix)=+0.044 | sum^2/x^2=1.011 = 1 +0.011 conv +0.000 mix +0.000 conv*mix | rms(experts)/rms(normed)=0.007 cos(normed,experts)=+0.018 | recompute_mismatch=0
+[P2    step=   20] b2 rms x_norm=256.3 conv=9.2 mix=0.7 sum=257.4 | cos(x,conv)=+0.094 cos(x,mix)=+0.009 cos(conv,mix)=+0.044 | sum^2/x^2=1.008 = 1 +0.008 conv +0.000 mix +0.000 conv*mix | rms(experts)/rms(normed)=0.007 cos(normed,experts)=+0.015 | recompute_mismatch=0
+[P2    step=   20] b1 rms x_norm=256.4 conv=9.1 mix=0.7 sum=257.1 | cos(x,conv)=+0.050 cos(x,mix)=+0.004 cos(conv,mix)=+0.039 | sum^2/x^2=1.005 = 1 +0.005 conv +0.000 mix +0.000 conv*mix | rms(experts)/rms(normed)=0.007 cos(normed,experts)=+0.020 | recompute_mismatch=0
+[P2    step=   20] b0 rms x_norm=256.5 conv=9.1 mix=0.7 sum=256.7 | cos(x,conv)=+0.008 cos(x,mix)=-0.006 cos(conv,mix)=+0.040 | sum^2/x^2=1.002 = 1 +0.002 conv -0.000 mix +0.000 conv*mix | rms(experts)/rms(normed)=0.007 cos(normed,experts)=+0.018 | recompute_mismatch=0
+[DIAG  step=   20] router b1 top_expert=e22 share=5.9% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=38 max|score|=38 token content range mean=46 max=61 tokens_range>1024=0.0%
+[DIAG  step=   20] router b3 top_expert=e32 share=5.1% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=36 max|score|=37 token content range mean=45 max=65 tokens_range>1024=0.0%
+[DIAG  step=   20] router b4 top_expert=e114 share=5.1% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=32 max|score|=34 token content range mean=45 max=59 tokens_range>1024=0.0%
+[DIAG  step=   20] router b5 top_expert=e44 share=4.7% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=38 max|score|=42 token content range mean=45 max=61 tokens_range>1024=0.0%
+[DIAG  step=   20] router b0 top_expert=e42 share=4.3% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=39 max|score|=38 token content range mean=46 max=68 tokens_range>1024=0.0%
+[DIAG  step=   20] router b2 top_expert=e39 share=4.3% (uniform 0.83%) bias_at_+512=0 at_-512=0 max|bias|=4 | max|content|=35 max|score|=36 token content range mean=46 max=64 tokens_range>1024=0.0%
+[TRAIN step=  20/20] NLL=7.5453 | BPT=10.886 | Top1=33.17% | H4_alive=76.2/120 | lr=0.00024 | 33613 tok/s
+[P0    step=  20] route_entropy mean=0.8497 min_block_step=0.8391 (1.0=uniform over 120 experts, 6 samples) | grad_norm mean=1.7259 max=1.8210 clipped=0/19 steps
+[VAL   step=  20/20] NLL=7.6349 | BPT=11.015 | est_BPB=4.406 (vs Uni=+1.665, Bi=+4.166) | Serve_Top1=15.38% (n=416)
+[DONE TRAIN] 20 steps (0.01M tokens, next_cursor=5120) in 0.1s (34171 train tok/s) | train NLL 8.3531 -> 7.5453 | val NLL 8.4077 -> 7.6349
+[FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 256 dims) | checksum=0x987361c73f294bc9 | size=8.56 MB (8973792 bytes)
+[RUNG 1 L-009/L-010] L=64: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=256: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=1024: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | L=4096: OFF=0% -> ON=100% (asst=100%, leaks=0, U1_ok=true) | 
+[RUNG 1 HARD GATE] PASS (emitted-token recall 100% with store=ON vs store=OFF control, 0 leaks at 64..4096!)
+[SAMPLE GREEDY IDS]  [123, 204, 120, 108, 141, 113, 160, 287, 300, 3752, 2893, 77, 136, 116, 125, 168, 81, 287, 300, 113, 160, 287, 300, 113]
+[SAMPLE REP-PEN IDS] [123, 204, 120, 108, 141, 113, 160, 287, 300, 3752, 2893, 77, 96, 171, 125, 168, 81, 110, 2717, 506, 99, 1219, 225, 3938]
+GATE 2E SMOKE-TEST PASS | tier=uor-hopf-256k | val_NLL 8.4077 -> 7.6349 | rung1=100% | full_model_parity=BIT-EXACT | file=/mnt/nvme2tb/claude/uor-native/runs/v11f-runs/smoke-v11f-diag.uor-lut

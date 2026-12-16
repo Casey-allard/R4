@@ -1,0 +1,55 @@
+=== 2026-12-16T17:25:37Z head 8e4c494 trainer 7d997b8611597972 kqprobe 3555ed7e1ea1e449 recallprobe cc3fea937b74030f
+--- G1 PTX
+  50 of 50 PR 21 kernels identical; changed: none; new: hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel 
+  fwd dk16 loads its w_sh_q argument 0 times
+  fwd dk16_gate loads its w_sh_q argument 0 times
+  fwd dk16_gate_q10 loads its w_sh_q argument 0 times
+  fwd dk16_gate_q10_l3 loads its w_sh_q argument 0 times
+  fwd dk16_gate_q10_l3_bias loads its w_sh_q argument 1 times
+  bwd dk16 loads its w_sh_q argument 0 times
+  bwd dk16_gate loads its w_sh_q argument 0 times
+  bwd dk16_gate_q10 loads its w_sh_q argument 0 times
+  bwd dk16_gate_q10_l3 loads its w_sh_q argument 0 times
+  bwd dk16_gate_q10_l3_bias loads its w_sh_q argument 1 times
+--- G1 fwd-check exit=0 | 40 of 40 cases 50/50 (mode 10: 4 of 4)
+--- G1 mem-equiv: modes 1-9, 180 PR 21 lines, 0 differ | mode 10 with zero bias against mode 9, 20 lines, 0 differ | mode 10 with random biases, 16 lines differ (must be > 0)
+  [BIAS] bwd mode 10b0 B=1 T=2048 scale 0.02: norm 7.788131e1 | largest relative gap to the per-token sum 3.73e-8
+  [BIAS] bwd mode 10b0 B=1 T=2048 scale 1: norm 1.957770e3 | largest relative gap to the per-token sum 4.90e-8
+  [BIAS] bwd mode 10 B=1 T=2048 scale 0.02: norm 7.935542e1 | largest relative gap to the per-token sum 5.83e-8
+  [BIAS] bwd mode 10 B=1 T=2048 scale 1: norm 2.005645e3 | largest relative gap to the per-token sum 5.80e-8
+  [BIAS] bwd mode 10b0 B=24 T=512 scale 0.02: norm 2.070393e2 | largest relative gap to the per-token sum 1.59e-8
+  [BIAS] bwd mode 10b0 B=24 T=512 scale 1: norm 5.046703e3 | largest relative gap to the per-token sum 6.80e-9
+  [BIAS] bwd mode 10 B=24 T=512 scale 0.02: norm 1.095007e2 | largest relative gap to the per-token sum 1.51e-8
+  [BIAS] bwd mode 10 B=24 T=512 scale 1: norm 2.872199e3 | largest relative gap to the per-token sum 9.82e-9
+  [BIAS] bwd mode 10b0 B=12 T=1024 scale 0.02: norm 2.104637e2 | largest relative gap to the per-token sum 1.95e-8
+  [BIAS] bwd mode 10b0 B=12 T=1024 scale 1: norm 3.145095e3 | largest relative gap to the per-token sum 1.30e-8
+  [BIAS] bwd mode 10 B=12 T=1024 scale 0.02: norm 1.374608e2 | largest relative gap to the per-token sum 3.59e-8
+  [BIAS] bwd mode 10 B=12 T=1024 scale 1: norm 5.207748e3 | largest relative gap to the per-token sum 8.36e-9
+  [BIAS] bwd mode 10b0 B=6 T=2048 scale 0.02: norm 1.372370e2 | largest relative gap to the per-token sum 2.34e-8
+  [BIAS] bwd mode 10b0 B=6 T=2048 scale 1: norm 3.028199e3 | largest relative gap to the per-token sum 2.16e-8
+  [BIAS] bwd mode 10 B=6 T=2048 scale 0.02: norm 8.153190e1 | largest relative gap to the per-token sum 2.22e-8
+  [BIAS] bwd mode 10 B=6 T=2048 scale 1: norm 1.671206e3 | largest relative gap to the per-token sum 9.71e-9
+--- G1 smokes, modes 0-9
+  plain exit=0 | BIT-EXACT | file 8a470c28c5e1a58b same
+  nts exit=0 | BIT-EXACT | file 2606804a8d53beb5 same
+  exact exit=0 | BIT-EXACT | file f4a721de55c5fd92 same
+  d1 exit=0 | BIT-EXACT | file 41ef18ef987e16c8 same
+  d2 exit=0 | BIT-EXACT | file 4e006dd14270e343 same
+  s1 exit=0 | BIT-EXACT | file 404712997d015117 same
+  s2 exit=0 | BIT-EXACT | file dfe23955fc145b89 same
+  v11a exit=0 | BIT-EXACT | file 962beeadb3273d1f same
+  v11b exit=0 | BIT-EXACT | file 69f975eaf053c086 same
+  v11c exit=0 | BIT-EXACT | file 7b79e2c57a5f98d4 same
+  v11d exit=0 | BIT-EXACT | file cdec8cb106ae8cb1 same
+  v11e exit=0 | BIT-EXACT | file 0e5dd7d72513ee51 same
+--- G2 core tests and mode 10 smokes
+  test model::tests::v11f_gate_bias_rounds_half_away_clamps_and_round_trips ... ok
+  test model::tests::v11f_matches_v11e_at_zero_bias_and_differs_otherwise ... ok
+  test model::tests::v11f_bias_survives_the_file_and_adds_no_bytes ... ok
+  test model::tests::w_sh_q_has_no_effect_in_modes_6_to_9 ... ok
+  test result: ok. 69 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+  v11f exit=0 [FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 256 dims) | checksum=0x987361c73f294bc9 | size=8.56 MB | file e94d4c628e879a7b | second run exit=1 file 
+  
+STOPPED: G2 v11f smoke
+V11F_STOPPED

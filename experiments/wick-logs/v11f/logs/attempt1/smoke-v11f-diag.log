@@ -1,0 +1,9 @@
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-256k | blocks=6 d=256 qk_dim=128 ro_dim=128 shared=64 expert=64 experts=120 vocab=4096
+Batch=4 x Seq=64 (256 tok/step) | Steps=20 | EvalEvery=10 | Peak AdamW LR=0.0080 | Out=/mnt/nvme2tb/claude/uor-native/runs/v11f-runs/smoke-v11f-diag.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=4.800 | Unigram: NLL=4.749 BPB=2.741 | Bigram: NLL=0.416 BPB=0.240 Top1=80.52%
+Error: "--diag-every needs --clip-norm > 0 (use 1e30 to measure without clipping)"
