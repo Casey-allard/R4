@@ -1005,7 +1005,7 @@ test('Starter Prompts 2 and 3 ground workspace_list + artifact_write with Mermai
   });
   assert.equal(
     mermaidPrefix,
-    '<tool_call>\n{"name": "artifact_write", "arguments": {"name": "e8-architecture.md", "title": "E8 = H4 + phi*H4 Architecture", "content": "# E8 = H4 + phi*H4 Architecture\\n\\n```mermaid\\ngraph TD\\n'
+    '<tool_call>\n{"name": "artifact_write", "arguments": {"name": "e8-architecture.md", "title": "E8 = H4 + phi*H4 Architecture", "content": "# E8 = H4 + phi*H4 Architecture\\n\\n```mermaid\\ngraph TD\\n  H4[H4 600-cell] --> '
   );
 
   const afterMermaidPublished = resolveRoundAllowedToolNames({
@@ -1018,6 +1018,14 @@ test('Starter Prompts 2 and 3 ground workspace_list + artifact_write with Mermai
   assert.deepEqual(afterMermaidPublished, []);
 
   const vmPrompt = 'Boot Alpine Linux VM, run uname -a, and inspect the workspace files.';
+  const vmRound0 = resolveMandatoryToolPrefix({
+    roundAllowedTools: ['linux_exec', 'workspace_list', 'workspace_read'],
+    userPrompt: vmPrompt,
+    executedLogs: [],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.equal(vmRound0, '<tool_call>\n{"name": "linux_exec", "arguments": {"command": "uname -a"');
   const afterUname = resolveRoundAllowedToolNames({
     allAllowedToolNames: ['linux_exec', 'workspace_list', 'workspace_read'],
     userPrompt: vmPrompt,

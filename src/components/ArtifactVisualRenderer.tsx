@@ -35,13 +35,13 @@ type MermaidDiagramParsed =
 
 function parseNodeToken(raw: string): ParsedNode {
   const s = raw.trim();
-  const diamond = s.match(/^([A-Za-z0-9_.-]+)\s*\{\s*(.+?)\s*\}$/);
+  const diamond = s.match(/^([A-Za-z0-9_.*+-]+)\s*\{\s*(.+?)\s*\}$/);
   if (diamond) return { id: diamond[1], label: diamond[2].replace(/^["']|["']$/g, ''), shape: 'diamond' };
-  const circle = s.match(/^([A-Za-z0-9_.-]+)\s*\(\(\s*(.+?)\s*\)\)$/);
+  const circle = s.match(/^([A-Za-z0-9_.*+-]+)\s*\(\(\s*(.+?)\s*\)\)$/);
   if (circle) return { id: circle[1], label: circle[2].replace(/^["']|["']$/g, ''), shape: 'circle' };
-  const round = s.match(/^([A-Za-z0-9_.-]+)\s*\(\s*(.+?)\s*\)$/);
+  const round = s.match(/^([A-Za-z0-9_.*+-]+)\s*\(\s*(.+?)\s*\)$/);
   if (round) return { id: round[1], label: round[2].replace(/^["']|["']$/g, ''), shape: 'round' };
-  const rect = s.match(/^([A-Za-z0-9_.-]+)\s*\[\s*(.+?)\s*\]$/);
+  const rect = s.match(/^([A-Za-z0-9_.*+-]+)\s*\[\s*(.+?)\s*\]$/);
   if (rect) return { id: rect[1], label: rect[2].replace(/^["']|["']$/g, ''), shape: 'rect' };
   const cleanId = s.split(/[\s[{(-]/)[0] || s;
   return { id: cleanId, label: cleanId, shape: 'rect' };
@@ -117,8 +117,8 @@ function parseMermaid(rawCode: string): MermaidDiagramParsed | null {
     }
     const cleanLine = line.replace(/;\s*$/, '').trim();
     if (!cleanLine) continue;
-    // Edge formats (including chained edges): A -->|label| B --> C  OR  A-- label -->B  OR  A-->B : label
-    const arrowTokenRe = /\s*(-->|-.->|==>|--\s+[^-]+\s+-->)(?:\s*\|([^|]+)\|)?\s*/g;
+    // Edge formats (including chained edges & ->> fallback): A -->|label| B --> C  OR  E8 ->> H4 : +
+    const arrowTokenRe = /\s*(--?>>?|-.->|==>|--\s+[^-]+\s+-->)(?:\s*\|([^|]+)\|)?\s*/g;
     const arrowMatches = Array.from(cleanLine.matchAll(arrowTokenRe));
     if (arrowMatches.length > 0) {
       for (let k = 0; k < arrowMatches.length; k++) {

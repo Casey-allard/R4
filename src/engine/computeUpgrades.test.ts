@@ -375,7 +375,7 @@ test('multi-step "Run uname -a and list files in the Linux workspace." enforces 
     publishedArtifactCount: 0,
     taskStepCount: 0,
   });
-  assert.equal(prefixForShell, '<tool_call>\n{"name": "linux_exec", "arguments": {"command": "');
+  assert.equal(prefixForShell, '<tool_call>\n{"name": "linux_exec", "arguments": {"command": "uname -a"');
 
   // Both steps complete: stop offering tools so final synthesis stays clean
   const bothDoneLogs = [...afterUnameLogs, ...afterListOnlyLogs];
@@ -526,7 +526,7 @@ test('resolveMandatoryToolPrefix grounds Round-0 explicit file/shell/search acti
       taskStepCount: 0,
       filePaths,
     }),
-    '<tool_call>\n{"name": "linux_exec", "arguments": {"command": "'
+    '<tool_call>\n{"name": "linux_exec", "arguments": {"command": "uname -a"'
   );
 
   // Explicit workspace search -> grounded to workspace_grep on Round 0

@@ -538,6 +538,14 @@ function hasPythonExecResult(logs: readonly ExecutedToolLogLike[]): boolean {
   return logs.some((l) => l.ok && l.name === 'python_exec');
 }
 
+function extractExplicitShellCommand(userPrompt: string): string | null {
+  const m =
+    /\b(?:run|execute)\s+`?((?:uname|ls|pwd|whoami|node|python3?|git|env|ps|date|id|df|du)(?:\s+-[A-Za-z0-9]+)*)`?/i.exec(
+      userPrompt
+    ) ?? /\b(uname\s+-[A-Za-z]+)\b/i.exec(userPrompt);
+  return m?.[1]?.trim() || null;
+}
+
 function areAllRequestedMultiStepsComplete(params: {
   readonly userPrompt: string;
   readonly executedLogs: readonly ExecutedToolLogLike[];
@@ -1028,7 +1036,10 @@ export function resolveMandatoryToolPrefix(params: {
         roundAllowedTools.includes('linux_exec') &&
         SHELL_COMMAND_REQUEST_RE.test(userPrompt)
       ) {
-        return `<tool_call>\n{"name": "linux_exec", "arguments": {"command": "`;
+        const explicitCmd = extractExplicitShellCommand(userPrompt);
+        return explicitCmd
+          ? `<tool_call>\n{"name": "linux_exec", "arguments": {"command": ${JSON.stringify(explicitCmd)}`
+          : `<tool_call>\n{"name": "linux_exec", "arguments": {"command": "`;
       }
       if (
         roundAllowedTools.includes('workspace_grep') &&
@@ -1052,7 +1063,8 @@ export function resolveMandatoryToolPrefix(params: {
         const isE8 = /\bE8\b/i.test(userPrompt) && /\bH4\b/i.test(userPrompt);
         const fileName = isE8 ? 'e8-architecture.md' : 'architecture-diagram.md';
         const title = isE8 ? 'E8 = H4 + phi*H4 Architecture' : 'Architecture Diagram';
-        return `<tool_call>\n{"name": "artifact_write", "arguments": {"name": "${fileName}", "title": "${title}", "content": "# ${title}\\n\\n\`\`\`mermaid\\ngraph TD\\n`;
+        const starterNode = isE8 ? '  H4[H4 600-cell] --> ' : '';
+        return `<tool_call>\n{"name": "artifact_write", "arguments": {"name": "${fileName}", "title": "${title}", "content": "# ${title}\\n\\n\`\`\`mermaid\\ngraph TD\\n${starterNode}`;
       }
     }
     return undefined;
@@ -1086,7 +1098,10 @@ export function resolveMandatoryToolPrefix(params: {
     SHELL_COMMAND_REQUEST_RE.test(userPrompt) &&
     !hasLinuxExecResult(executedLogs)
   ) {
-    return `<tool_call>\n{"name": "linux_exec", "arguments": {"command": "`;
+    const explicitCmd = extractExplicitShellCommand(userPrompt);
+    return explicitCmd
+      ? `<tool_call>\n{"name": "linux_exec", "arguments": {"command": ${JSON.stringify(explicitCmd)}`
+      : `<tool_call>\n{"name": "linux_exec", "arguments": {"command": "`;
   }
 
   if (
