@@ -1177,12 +1177,12 @@ export function CursorChatPanel({
     }
   }, [scrollTrigger, isGenerating, isAtBottom]);
 
-  // Auto-grow composer textarea cleanly up to 180px
+  // Auto-grow composer textarea cleanly from slim 1-line 40px up to 180px
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
     ta.style.height = 'auto';
-    ta.style.height = `${Math.min(180, Math.max(52, ta.scrollHeight))}px`;
+    ta.style.height = `${Math.min(180, Math.max(40, ta.scrollHeight))}px`;
   }, [input]);
 
   const handleScrollStream = () => {
@@ -1740,18 +1740,21 @@ export function CursorChatPanel({
       {/* Conversation Stream */}
       <div
         ref={scrollRef}
+        data-testid={!isEmpty && isCenter ? 'chat-reading-veil' : undefined}
         onScroll={handleScrollStream}
-        className={`relative min-h-0 flex-1 overflow-y-auto ${
+        className={`relative min-h-0 flex-1 overflow-y-auto transition-colors duration-200 ${
+          !isEmpty && isCenter ? 'bg-[#07090E]/72 backdrop-blur-md' : ''
+        } ${
           isCenter ? 'px-5 py-6 md:px-8' : 'px-3.5 py-4'
         }`}
       >
         <div
           className={
             isCenter
-              ? `mx-auto flex min-h-full w-full max-w-[700px] flex-col ${
-                  isEmpty ? 'justify-end' : 'space-y-5'
+              ? `mx-auto flex min-h-full w-full max-w-[720px] flex-col ${
+                  isEmpty ? 'justify-end' : 'space-y-7'
                 }`
-              : 'space-y-4'
+              : 'space-y-5'
           }
         >
           {isEmpty ? (
@@ -1797,14 +1800,10 @@ export function CursorChatPanel({
             messages.map((msg, msgIdx) => (
               <div
                 key={msg.id}
-                className={
-                  isCenter && msg.role === 'assistant'
-                    ? 'space-y-3 rounded-2xl border border-white/[0.06] bg-gradient-to-b from-[#080B10]/82 via-[#080B10]/76 to-[#07090E]/72 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_40px_rgba(4,6,10,0.52)] backdrop-blur-xl'
-                    : 'space-y-2.5'
-                }
+                className="space-y-2.5"
               >
                 {msg.role === 'user' ? (
-                  <div className="group rounded-2xl border border-white/[0.07] bg-[#0C1018]/78 px-4 py-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_6px_26px_rgba(0,0,0,0.34)] backdrop-blur-xl transition-all duration-150 hover:border-white/[0.12] hover:bg-[#101520]/84">
+                  <div className="group rounded-2xl bg-white/[0.055] px-4 py-2.5 transition-colors duration-150 hover:bg-white/[0.075]">
                     {editingMsgId === msg.id ? (
                       <div className="space-y-2.5">
                         <textarea
@@ -1967,52 +1966,59 @@ export function CursorChatPanel({
                             ? `${msg.kvCachedTokens} cached`
                             : '';
 
+                        const tokenCount = stats?.streamedTokens ?? recentTape.length;
+                        const secStr =
+                          stats?.elapsedMs && stats.elapsedMs >= 200
+                            ? `${(stats.elapsedMs / 1000).toFixed(1)}s`
+                            : '';
+
                         const headerLabel = msg.isStreaming
                           ? msg.streamPhase === 'tool'
                             ? `Running ${msg.activeToolName ?? 'tool'}…`
-                            : msg.streamPhase === 'thinking'
-                              ? hasModelReasoning
-                                ? 'Reasoning…'
-                                : isActivelyPrefilling && prefill
-                                  ? `Prefilling ${prefill.done}/${prefill.total}${prefill.cached > 0 ? ` · ${prefill.cached} cached` : ''}…`
-                                  : 'Preparing response…'
-                              : 'Writing response…'
+                            : isActivelyPrefilling && prefill
+                              ? `Prefilling tokens… ${prefill.done}/${prefill.total}`
+                              : hasModelReasoning || msg.streamPhase === 'thinking'
+                                ? 'Thinking…'
+                                : 'Writing…'
                           : hasModelReasoning
-                            ? `Reasoned & traced ${stats?.streamedTokens ?? recentTape.length} tokens on S³`
-                            : `Traced ${stats?.streamedTokens ?? recentTape.length} tokens on S³`;
+                            ? secStr
+                              ? `Thought for ${secStr}`
+                              : 'Thought'
+                            : tokenCount > 0
+                              ? `${tokenCount} tokens`
+                              : 'Ready';
 
                         const latestReasoningLine = hasModelReasoning
                           ? cleanReasoningPreviewLine(msg.modelReasoning!)
                           : '';
 
                         return (
-                          <div
-                            data-testid="live-thinking-panel"
-                            className="overflow-hidden rounded-xl border border-white/[0.05] bg-white/[0.02] backdrop-blur-sm"
-                          >
+                          <div data-testid="live-thinking-panel" className="text-[11px]">
                             <button
                               type="button"
                               onClick={() =>
                                 setToggledThoughtIds((prev) => ({ ...prev, [msg.id]: !isOpen }))
                               }
                               aria-expanded={isOpen}
-                              className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[11px] transition-colors hover:bg-white/[0.035]"
+                              className="flex w-full items-center justify-between gap-2 py-0.5 text-left transition-colors hover:text-white cursor-pointer"
                             >
                               <span className="flex min-w-0 items-center gap-1.5">
-                                {isOpen ? (
+                                {msg.isStreaming ? (
+                                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#4F8BFF]" />
+                                ) : isOpen ? (
                                   <ChevronDown className="h-3 w-3 shrink-0 text-[#6D7483]" />
                                 ) : (
                                   <ChevronRight className="h-3 w-3 shrink-0 text-[#6D7483]" />
                                 )}
-                                {msg.isStreaming && (
-                                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#4F8BFF]" />
-                                )}
-                                <span className="truncate text-[#96A0B4]">{headerLabel}</span>
+                                <span className="truncate font-medium text-[#8E98AC]">
+                                  {headerLabel}
+                                </span>
                               </span>
                               {(cacheTag || speedLabel) && (
-                                <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums text-[#7A8499]">
-                                  {cacheTag && <span className="text-[#5E9C76]">{cacheTag}</span>}
+                                <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums text-[#697387]">
                                   {speedLabel && <span>{speedLabel}</span>}
+                                  {speedLabel && cacheTag && <span className="text-[#454E60]">·</span>}
+                                  {cacheTag && <span className="text-[#5E9C76]">{cacheTag}</span>}
                                 </span>
                               )}
                             </button>
@@ -2021,28 +2027,23 @@ export function CursorChatPanel({
                               msg.isStreaming &&
                               msg.streamPhase === 'thinking' &&
                               latestReasoningLine && (
-                                <div className="truncate border-t border-white/[0.04] px-3 py-1.5 text-[11.5px] italic text-[#848EA4]">
+                                <div className="mt-1 truncate border-l border-white/[0.08] pl-2.5 text-[11px] italic text-[#7D879B]">
                                   {latestReasoningLine}
                                 </div>
                               )}
 
                             {isOpen && (
-                              <div className="space-y-2.5 border-t border-white/[0.05] px-3 py-2.5">
+                              <div className="mt-1.5 ml-1.5 space-y-2 border-l border-white/[0.08] pl-3 py-0.5">
                                 {hasModelReasoning && (
-                                  <div className="space-y-1">
-                                    <div className="text-[10px] font-medium uppercase tracking-wider text-[#6D7689]">
-                                      Reasoning
-                                    </div>
-                                    <div
-                                      data-testid="reasoning-markdown"
-                                      className="max-h-56 overflow-y-auto px-0.5 py-1"
-                                    >
-                                      <SimpleMarkdown text={msg.modelReasoning!} compact />
-                                    </div>
+                                  <div
+                                    data-testid="reasoning-markdown"
+                                    className="max-h-52 overflow-y-auto"
+                                  >
+                                    <SimpleMarkdown text={msg.modelReasoning!} compact />
                                   </div>
                                 )}
 
-                                <div className="flex items-center justify-between font-mono text-[10.5px] text-[#8B92A0]">
+                                <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#7D879B]">
                                   <span className="truncate">
                                     {msg.stepReport
                                       ? `${msg.stepReport.trace.rootKappa} · shell ${msg.stepReport.lastHopfFrame.radialShell} · f${msg.stepReport.cl06Frame}`
@@ -2054,12 +2055,12 @@ export function CursorChatPanel({
                                     className="flex shrink-0 items-center gap-1 text-[#7AA8FF] hover:underline whitespace-nowrap"
                                   >
                                     <Activity className="h-3 w-3" />
-                                    <span>Inspect UOR Trace</span>
+                                    <span>Inspect Trace</span>
                                   </button>
                                 </div>
 
                                 {msg.thoughtText && msg.thoughtText.trim().length > 0 && (
-                                  <div className="max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[10.5px] leading-relaxed text-[#7E889B]">
+                                  <div className="max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-[#727D93]">
                                     {msg.thoughtText}
                                   </div>
                                 )}
@@ -3070,6 +3071,50 @@ export function CursorChatPanel({
                     </span>
                   </button>
                 </div>
+
+                {/* Consolidated Snippets, Rules & Context/KV Actions (moved from footer) */}
+                <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.06] pt-2.5 text-[11px]">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="chat-snippets-btn"
+                      onClick={() => {
+                        setShowQuickControlsPopover(false);
+                        setShowSnippetsPopover(true);
+                      }}
+                      className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[#C8D1E2] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                    >
+                      <Bookmark className="h-3 w-3 text-[#7DD3FC]" />
+                      <span>Snippets</span>
+                    </button>
+                    {projectRules.length > 0 && (
+                      <button
+                        type="button"
+                        data-testid="active-project-rules-badge"
+                        onClick={() => {
+                          setShowQuickControlsPopover(false);
+                          setShowRulesPopover(true);
+                        }}
+                        className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[#C8D1E2] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                      >
+                        <BookOpen className="h-3 w-3 text-[#34D399]" />
+                        <span>Rules ({projectRules.length})</span>
+                      </button>
+                    )}
+                  </div>
+                  {messages.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowQuickControlsPopover(false);
+                        onExecuteSlashCommand('compact', '');
+                      }}
+                      className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 font-mono text-[10px] text-[#9BB0D4] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                    >
+                      Compact ({messages.length})
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -3410,23 +3455,23 @@ export function CursorChatPanel({
               onClick={(e) => setCursorPos(e.currentTarget.selectionStart ?? input.length)}
               onKeyUp={(e) => setCursorPos(e.currentTarget.selectionStart ?? input.length)}
               onKeyDown={handleKeyDown}
-              rows={2}
+              rows={1}
               placeholder={
                 isDraggingFiles
                   ? 'Drop files, screenshots, or .uor-lut checkpoint…'
                   : isGenerating
                     ? 'Type next follow-up and press Enter to queue…'
                     : chatMode === 'plan'
-                      ? 'Plan mode (read-only): research & draft an interactive plan before editing…'
+                      ? 'Plan mode (read-only): describe a feature to plan…'
                       : chatMode === 'ask'
                         ? 'Ask a question…'
-                        : 'Fast mode — ask anything, @file for context, / for commands…'
+                        : 'Ask anything, @file for context, / for commands…'
               }
               aria-label="Agent chat prompt"
-              className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[13.5px] leading-relaxed text-white placeholder-[#7A849A]/85 focus:outline-none"
+              className="w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[13.5px] leading-relaxed text-white placeholder-[#7A849A]/85 focus:outline-none"
             />
-            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 pb-2.5 pt-0.5">
-              <div className="flex min-w-0 flex-wrap items-center gap-1">
+            <div className="flex items-center justify-between gap-1.5 px-2.5 pb-2 pt-0.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1">
                 {/* Clean Plan / Fast / Ask Switch */}
                 <div
                   role="group"
@@ -3439,7 +3484,7 @@ export function CursorChatPanel({
                     aria-pressed={chatMode === 'plan'}
                     onClick={() => onChangeChatMode('plan')}
                     title="Plan mode — read-only exploration into an interactive Artifact before executing"
-                    className={`rounded-md px-2 py-0.5 font-medium transition-all ${
+                    className={`rounded-md px-1.5 py-0.5 font-medium transition-all ${
                       chatMode === 'plan'
                         ? 'bg-[#34D399]/18 text-[#6EE7B7] shadow-[inset_0_1px_0_rgba(110,231,183,0.18)]'
                         : 'text-[#848EA4] hover:text-[#DCE3F2]'
@@ -3453,7 +3498,7 @@ export function CursorChatPanel({
                     aria-pressed={chatMode !== 'ask' && chatMode !== 'plan'}
                     onClick={() => onChangeChatMode('agent')}
                     title="Fast mode (Agent) — workspace, shell, and MCP tools execute directly"
-                    className={`rounded-md px-2 py-0.5 font-medium transition-all ${
+                    className={`rounded-md px-1.5 py-0.5 font-medium transition-all ${
                       chatMode !== 'ask' && chatMode !== 'plan'
                         ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                         : 'text-[#848EA4] hover:text-[#DCE3F2]'
@@ -3467,7 +3512,7 @@ export function CursorChatPanel({
                     aria-pressed={chatMode === 'ask'}
                     onClick={() => onChangeChatMode('ask')}
                     title="Ask mode — direct chat without tool calls"
-                    className={`rounded-md px-2 py-0.5 font-medium transition-all ${
+                    className={`rounded-md px-1.5 py-0.5 font-medium transition-all ${
                       chatMode === 'ask'
                         ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
                         : 'text-[#848EA4] hover:text-[#DCE3F2]'
@@ -3498,18 +3543,16 @@ export function CursorChatPanel({
                         setShowQuickControlsPopover(false);
                       }}
                       aria-expanded={showModelPopover}
-                      className="flex min-w-[108px] items-center gap-1.5 rounded-lg px-2 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
+                      className="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
-                      <span className="max-w-[144px] truncate sm:max-w-[180px]">{activeTargetLabel}</span>
+                      <span className="max-w-[116px] truncate sm:max-w-[168px]">{activeTargetLabel}</span>
                       <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7A90]" />
                     </button>
                   );
                 })()}
 
-                <span className="mx-0.5 hidden h-3.5 w-px bg-white/[0.08] sm:inline-block" />
-
-                {/* Quiet Icon Controls */}
+                {/* Minimal Context & File Attachments */}
                 <button
                   type="button"
                   onClick={() => {
@@ -3521,7 +3564,7 @@ export function CursorChatPanel({
                   }}
                   title="Attach workspace files or local folder (@)"
                   aria-label="Attach workspace context"
-                  className={`flex h-6 items-center gap-1 rounded-lg px-1.5 text-[11px] transition-colors ${
+                  className={`flex h-6 shrink-0 items-center gap-0.5 rounded-lg px-1 text-[11px] transition-colors ${
                     showContextPicker || attachedPaths.length > 0
                       ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
                       : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
@@ -3540,111 +3583,14 @@ export function CursorChatPanel({
                     data-testid="chat-upload-file-btn"
                     title="Attach files from your PC"
                     aria-label="Add files from PC"
-                    className="flex h-6 w-6 items-center justify-center rounded-lg text-[#7C869B] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[#7C869B] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
                   >
                     <Paperclip className="h-3.5 w-3.5" />
                   </button>
                 )}
-
-                <button
-                  type="button"
-                  data-testid="chat-snippets-btn"
-                  aria-expanded={showSnippetsPopover}
-                  aria-label="Prompt snippets"
-                  title="Saved prompt snippets (/snippet)"
-                  onClick={() => {
-                    setShowSnippetsPopover((v) => !v);
-                    setShowModelPopover(false);
-                    setShowContextPicker(false);
-                    setShowRulesPopover(false);
-                    setShowQuickControlsPopover(false);
-                  }}
-                  className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
-                    showSnippetsPopover
-                      ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                      : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
-                  }`}
-                >
-                  <Bookmark className="h-3.5 w-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  data-testid="chat-quick-controls-btn"
-                  aria-expanded={showQuickControlsPopover}
-                  aria-label="Runtime quick controls"
-                  title="Quick controls (4D Hopf fiber, thinking budget, tool approval)"
-                  onClick={() => {
-                    setShowQuickControlsPopover((v) => !v);
-                    setShowModelPopover(false);
-                    setShowContextPicker(false);
-                    setShowRulesPopover(false);
-                    setShowSnippetsPopover(false);
-                  }}
-                  className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
-                    showQuickControlsPopover
-                      ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                      : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onToggleOnlineTools}
-                  aria-pressed={allowOnlineTools}
-                  aria-label={allowOnlineTools ? 'Web tools enabled' : 'Offline mode'}
-                  title={
-                    allowOnlineTools
-                      ? 'Web tools enabled (click for Offline mode)'
-                      : 'Offline mode (click to enable Web tools)'
-                  }
-                  className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
-                    allowOnlineTools
-                      ? 'text-[#34D399] hover:bg-white/[0.07]'
-                      : 'text-[#6F7A90] hover:bg-white/[0.07] hover:text-white'
-                  }`}
-                >
-                  {allowOnlineTools ? (
-                    <Globe className="h-3.5 w-3.5" />
-                  ) : (
-                    <WifiOff className="h-3.5 w-3.5" />
-                  )}
-                </button>
-
-                {projectRules.length > 0 && (
-                  <button
-                    type="button"
-                    data-testid="active-project-rules-badge"
-                    aria-expanded={showRulesPopover}
-                    aria-label="Workspace project rules"
-                    onClick={() => {
-                      setShowRulesPopover((v) => !v);
-                      setShowModelPopover(false);
-                      setShowContextPicker(false);
-                      setShowSnippetsPopover(false);
-                      setShowQuickControlsPopover(false);
-                    }}
-                    title={
-                      projectRulesEnabled
-                        ? `${projectRules.length} workspace rule(s) active`
-                        : 'Workspace rules paused'
-                    }
-                    className={`hidden h-6 w-6 items-center justify-center rounded-lg transition-colors sm:flex ${
-                      showRulesPopover
-                        ? 'bg-[#38BDF8]/15 text-white'
-                        : projectRulesEnabled
-                          ? 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
-                          : 'text-[#525B6F] hover:text-[#8E98AE]'
-                    }`}
-                  >
-                    <BookOpen className="h-3.5 w-3.5" />
-                  </button>
-                )}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5">
+              <div className="flex shrink-0 items-center gap-1">
                 <ComposerContextMeter
                   estimatedTokens={Math.round(
                     messages.reduce((sum, m) => sum + Math.ceil((m.content?.length ?? 0) / 3.8) + 8, 0) +
@@ -3683,6 +3629,28 @@ export function CursorChatPanel({
                     )}
                   </button>
                 )}
+
+                <button
+                  type="button"
+                  data-testid="chat-quick-controls-btn"
+                  aria-expanded={showQuickControlsPopover}
+                  aria-label="Runtime quick controls"
+                  title="Options (Web, Snippets, Rules, Hopf Fiber, Thinking Budget)"
+                  onClick={() => {
+                    setShowQuickControlsPopover((v) => !v);
+                    setShowModelPopover(false);
+                    setShowContextPicker(false);
+                    setShowRulesPopover(false);
+                    setShowSnippetsPopover(false);
+                  }}
+                  className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
+                    showQuickControlsPopover
+                      ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
+                      : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                </button>
 
                 {isGenerating ? (
                   <>

@@ -198,53 +198,33 @@ export function AntigravityTaskBoundaryCard({
       : `Completed ${visibleTools.length} ${visibleTools.length === 1 ? 'action' : 'actions'}`;
 
   return (
-    <div
-      data-testid="antigravity-task-card"
-      className="overflow-hidden rounded-2xl border border-white/[0.07] bg-[#0B0F17]/70 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)] backdrop-blur-xl"
-    >
+    <div data-testid="antigravity-task-card" className="text-[11.5px]">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.03]"
+        className="flex items-center gap-1.5 py-0.5 text-left text-[#8D97AB] transition-colors hover:text-[#E2E8F5] cursor-pointer"
       >
-        <span className="flex min-w-0 items-center gap-2">
-          {expanded ? (
-            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#6F7B91]" />
-          ) : (
-            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#6F7B91]" />
-          )}
-          {isStreaming ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#38BDF8]" />
-          ) : (
-            <Layers className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
-          )}
-          <span className="truncate text-[12px] font-medium text-[#EEF2FA]">{headerTitle}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums text-[#7C879C]">
-          {visibleTools.length > 0 && (
-            <span>
-              {visibleTools.length} {visibleTools.length === 1 ? 'action' : 'actions'}
-            </span>
-          )}
-          {totalDurationMs > 0 && <span>{totalDurationMs}ms</span>}
-        </span>
+        {isStreaming ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#38BDF8]" />
+        ) : expanded ? (
+          <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7B91]" />
+        ) : (
+          <ChevronRight className="h-3 w-3 shrink-0 text-[#6F7B91]" />
+        )}
+        <span className="truncate font-medium text-[#AEB8CC]">{headerTitle}</span>
+        {visibleTools.length > 0 && (
+          <span className="font-mono text-[10.5px] tabular-nums text-[#697489]">
+            · {visibleTools.length} {visibleTools.length === 1 ? 'step' : 'steps'}
+            {totalDurationMs > 0 ? ` (${totalDurationMs}ms)` : ''}
+          </span>
+        )}
       </button>
 
-      {/* Subtle 2px Task Progress Bar */}
-      <div className="h-[2px] w-full bg-white/[0.04]">
-        <div
-          className={`h-full transition-all duration-300 ${
-            isStreaming ? 'bg-[#38BDF8]' : 'bg-[#34D399]/75'
-          }`}
-          style={{ width: `${Math.max(8, progressPct)}%` }}
-        />
-      </div>
-
       {expanded && (
-        <div className="divide-y divide-white/[0.05]">
+        <div className="mt-1.5 ml-1.5 space-y-1.5 border-l border-white/[0.08] pl-3">
           {hasSteps && (
-            <div className="space-y-1.5 px-3.5 py-2.5">
+            <div className="space-y-1 py-0.5">
               {taskSteps.map((step, sIdx) => (
                 <div
                   key={`${messageId}-step-${sIdx}-${step.title}`}
@@ -278,7 +258,7 @@ export function AntigravityTaskBoundaryCard({
           )}
 
           {visibleTools.length > 0 && (
-            <div className="divide-y divide-white/[0.04] bg-[#080B12]/45">
+            <div className="space-y-0.5 py-0.5">
               {visibleTools.map((tc, tIdx) => {
                 const { title, preview } = getToolActionMeta(tc);
                 const isOpen = expandedToolIdx === tIdx;

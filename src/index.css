@@ -226,6 +226,10 @@ html[data-studio-theme="daylight"] main {
   background-color: #f4f7fb !important;
 }
 
+html[data-studio-theme="daylight"] [data-testid="chat-reading-veil"] {
+  background-color: rgba(244, 247, 251, 0.86) !important;
+}
+
 html[data-studio-theme="daylight"] [data-testid="hopf-hero-stage"] :is(p, span, h1, h2, h3, li, button, label),
 html[data-studio-theme="daylight"] [data-testid="unified-left-sidebar"] :is(p, span, div, button, input),
 html[data-studio-theme="daylight"] header :is(a, button, span) {
