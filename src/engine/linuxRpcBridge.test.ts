@@ -92,10 +92,12 @@ describe('linuxRpcBridge', () => {
       '/usr/bin/make',
       '/usr/bin/apt',
       '/usr/bin/help',
-      '/usr/bin/.uor_rpc_v2',
+      '/usr/bin/.uor_rpc_v3',
     ]) {
       assert.ok(script.includes(expected), `Missing ${expected} in bootstrap script`);
     }
+    assert.ok(script.includes('exec /bin/sh "$@"'));
+    assert.ok(!script.includes('ln -sf /bin/sh /bin/bash'));
   });
 
   it('sanitizes unquoted sudo and flags while preserving quoted strings', () => {

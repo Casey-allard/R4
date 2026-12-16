@@ -278,6 +278,10 @@ exec grep -rn "$@"
     ...MVM_BRIDGED_TOOLS,
   ];
 
+  const bashWrapper = `#!/bin/sh
+exec /bin/sh "$@"
+`;
+
   const lines: string[] = [
     'mkdir -p /mnt /usr/bin /bin',
     "cat <<'__UOR_RPC_EOF__' > /usr/bin/_uor_rpc",
@@ -294,8 +298,12 @@ exec grep -rn "$@"
     sudoWrapper.trimEnd(),
     '__UOR_SUDO_EOF__',
     'chmod +x /usr/bin/sudo',
-    '[ -x /bin/bash ] || ln -sf /bin/sh /bin/bash',
-    '[ -x /usr/bin/bash ] || ln -sf /bin/sh /usr/bin/bash',
+    "if [ -L /bin/bash ] || [ ! -x /bin/bash ]; then rm -f /bin/bash && cat <<'__UOR_BASH_EOF__' > /bin/bash\n" +
+      bashWrapper.trimEnd() +
+      '\n__UOR_BASH_EOF__\nchmod +x /bin/bash; fi',
+    "if [ -L /usr/bin/bash ] || [ ! -x /usr/bin/bash ]; then rm -f /usr/bin/bash && cat <<'__UOR_UBASH_EOF__' > /usr/bin/bash\n" +
+      bashWrapper.trimEnd() +
+      '\n__UOR_UBASH_EOF__\nchmod +x /usr/bin/bash; fi',
     '[ -x /usr/bin/rg ] || { cat <<\'__UOR_RG_EOF__\' > /usr/bin/rg\n' +
       rgWrapper.trimEnd() +
       '\n__UOR_RG_EOF__\nchmod +x /usr/bin/rg; }',
@@ -311,7 +319,7 @@ exec grep -rn "$@"
     );
   }
 
-  lines.push('touch /usr/bin/.uor_rpc_v2');
+  lines.push('touch /usr/bin/.uor_rpc_v3');
 
   return `${lines.join('\n')}\n`;
 }

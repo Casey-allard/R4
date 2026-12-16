@@ -897,7 +897,7 @@ export class LinuxV86Host {
           `printf 'nameserver 192.168.86.1\\n' > /etc/resolv.conf 2>/dev/null || true; `
         : '';
 
-    const rpcInstallClause = `{ [ -f /usr/bin/.uor_rpc_v2 ] || /bin/sh /mnt/${rpcInitName}; } && `;
+    const rpcInstallClause = `{ [ -f /usr/bin/.uor_rpc_v3 ] || /bin/sh /mnt/${rpcInitName}; } && `;
 
     const setupCmd = canRestoreSnapshot
       ? `mount -t 9p -o trans=virtio host9p /mnt 2>/dev/null; ln -sfn /mnt /workspace && ${rpcInstallClause}cd /workspace && cp /mnt/${inName} /mnt/${outName}\n`
