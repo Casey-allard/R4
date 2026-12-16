@@ -976,6 +976,19 @@ test('extractLastAssistantPythonCode, isFollowupRunPriorCodeRequest, python_exec
   });
   assert.ok(exhaustedFollowup.includes('Do NOT call python_exec again'));
 
+  const mpl3dRetry = buildPostToolFollowupPrompt({
+    userPrompt: 'Run Python to plot a 4D Hopf fibration projection',
+    toolResponsesText:
+      "<tool_response name=\"python_exec\" ok=\"false\">\n[Python 3.12 (Pyodide)] [exit: 1]\nModuleNotFoundError: No module named 'mpl_3d'\n</tool_response>",
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+    executedLogs: [{ name: 'python_exec', ok: false, output: "ModuleNotFoundError: No module named 'mpl_3d'" }],
+  });
+  assert.ok(mpl3dRetry.includes('fig.add_subplot(111, projection="3d")'));
+  assert.ok(mpl3dRetry.includes('never import mpl_3d'));
+
   const failedFallbackSummary = buildDeterministicToolFallbackSummary({
     executedLogs: [
       {

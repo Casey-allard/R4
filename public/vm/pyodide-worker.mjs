@@ -97,6 +97,167 @@ function collectWorkspaceFiles(py, dirPath = '/workspace', prefix = '', out = []
   return out;
 }
 
+function detectPythonPreambleFlags(source) {
+  const wantsMpl =
+    /\b(?:matplotlib|pyplot|pylab|plt\.|mpl_toolkits|mplot3d|mpl_3d|Axes3D)\b|projection\s*=\s*['"]3d['"]/.test(
+      source
+    );
+  const wantsNumpy = wantsMpl || /\b(?:numpy|np\.)/.test(source);
+  const wantsMath = /\bmath\./.test(source);
+  return { wantsMpl, wantsNumpy, wantsMath };
+}
+
+function buildPythonExecutionScript({ includeFileGlobal = false }) {
+  const nsInit = includeFileGlobal
+    ? `_uor_ns = {'__name__': '__main__', '__file__': __uor_file}`
+    : `_uor_ns = {'__name__': '__main__'}`;
+  const pathSetup = includeFileGlobal
+    ? `script_dir = os.path.dirname(__uor_file)
+if script_dir and script_dir not in sys.path:
+    sys.path.insert(0, script_dir)
+`
+    : '';
+  const compileTarget = includeFileGlobal
+    ? `exec(compile(__uor_source, __uor_file, 'exec'), _uor_ns)`
+    : `exec(compile(__uor_code, '<string>', 'exec'), _uor_ns)`;
+
+  return `
+import sys, os
+os.environ['MPLBACKEND'] = 'Agg'
+_uor_scratch = '/workspace/.scratch'
+os.makedirs(_uor_scratch, exist_ok=True)
+for _f in os.listdir(_uor_scratch):
+    if _f.startswith('plot_') and _f.endswith('.svg'):
+        try:
+            os.remove(os.path.join(_uor_scratch, _f))
+        except Exception:
+            pass
+
+_uor_plot_seq = [0]
+
+def __uor_capture_plots():
+    if 'matplotlib.pyplot' not in sys.modules:
+        return
+    _plt = sys.modules['matplotlib.pyplot']
+    _nums = list(_plt.get_fignums())
+    if not _nums:
+        return
+    os.makedirs(_uor_scratch, exist_ok=True)
+    for _n in _nums:
+        _uor_plot_seq[0] += 1
+        _fig = _plt.figure(_n)
+        _out = f'{_uor_scratch}/plot_{_uor_plot_seq[0]}.svg'
+        _fig.savefig(_out, format='svg', bbox_inches='tight', facecolor=_fig.get_facecolor())
+        print(f'[Saved plot: .scratch/plot_{_uor_plot_seq[0]}.svg]')
+    _plt.close('all')
+
+${nsInit}
+if __uor_wants_np:
+    import numpy as _uor_np
+    _uor_ns['np'] = _uor_np
+if __uor_wants_math:
+    import math as _uor_math
+    _uor_ns['math'] = _uor_math
+if __uor_wants_mpl or 'matplotlib' in sys.modules:
+    import matplotlib
+    matplotlib.use('Agg', force=True)
+    import matplotlib.pyplot as _uor_plt
+    import matplotlib.figure as _uor_mpl_fig
+    _uor_plt.show = lambda *a, **kw: __uor_capture_plots()
+    _uor_ns['plt'] = _uor_plt
+    if not getattr(_uor_mpl_fig.Figure, '_uor_gca_guarded', False):
+        _orig_fig_gca = _uor_mpl_fig.Figure.gca
+        def _uor_safe_fig_gca(self, *args, **kwargs):
+            if 'projection' in kwargs:
+                return self.add_subplot(111, **kwargs)
+            return _orig_fig_gca(self, *args, **kwargs)
+        _uor_mpl_fig.Figure.gca = _uor_safe_fig_gca
+        _uor_mpl_fig.Figure._uor_gca_guarded = True
+    if not getattr(_uor_plt, '_uor_plt_gca_guarded', False):
+        _orig_plt_gca = _uor_plt.gca
+        def _uor_safe_plt_gca(*args, **kwargs):
+            if 'projection' in kwargs:
+                return _uor_plt.gcf().add_subplot(111, **kwargs)
+            return _orig_plt_gca(*args, **kwargs)
+        _uor_plt.gca = _uor_safe_plt_gca
+        _uor_plt._uor_plt_gca_guarded = True
+    try:
+        import mpl_toolkits.mplot3d as _uor_mplot3d
+        from mpl_toolkits.mplot3d import Axes3D as _uor_Axes3D
+        import numpy as _uor_np3d
+        sys.modules.setdefault('mpl_3d', _uor_mplot3d)
+        _uor_ns['Axes3D'] = _uor_Axes3D
+        if not getattr(_uor_Axes3D, '_uor_3d_guarded', False):
+            _orig_axes3d_init = _uor_Axes3D.__init__
+            def _uor_safe_axes3d_init(self, fig, *args, **kwargs):
+                _orig_axes3d_init(self, fig, *args, **kwargs)
+                try:
+                    if fig is not None and self not in fig.axes:
+                        fig.add_axes(self)
+                except Exception:
+                    pass
+            _uor_Axes3D.__init__ = _uor_safe_axes3d_init
+
+            _orig_plot_surface = _uor_Axes3D.plot_surface
+            def _uor_safe_plot_surface(self, X, Y, Z, *args, **kwargs):
+                _z = _uor_np3d.asarray(Z)
+                if _z.ndim == 1:
+                    _plot_kw = {k: v for k, v in kwargs.items() if k in ('color', 'label', 'linewidth', 'lw', 'linestyle', 'ls', 'alpha', 'marker')}
+                    return self.plot(_uor_np3d.asarray(X), _uor_np3d.asarray(Y), _z, **_plot_kw)
+                return _orig_plot_surface(self, X, Y, Z, *args, **kwargs)
+            _uor_Axes3D.plot_surface = _uor_safe_plot_surface
+
+            _orig_plot_wireframe = _uor_Axes3D.plot_wireframe
+            def _uor_safe_plot_wireframe(self, X, Y, Z, *args, **kwargs):
+                _z = _uor_np3d.asarray(Z)
+                if _z.ndim == 1:
+                    _plot_kw = {k: v for k, v in kwargs.items() if k in ('color', 'label', 'linewidth', 'lw', 'linestyle', 'ls', 'alpha', 'marker')}
+                    return self.plot(_uor_np3d.asarray(X), _uor_np3d.asarray(Y), _z, **_plot_kw)
+                return _orig_plot_wireframe(self, X, Y, Z, *args, **kwargs)
+            _uor_Axes3D.plot_wireframe = _uor_safe_plot_wireframe
+
+            _orig_plot_trisurf = _uor_Axes3D.plot_trisurf
+            def _uor_safe_plot_trisurf(self, *args, **kwargs):
+                if len(args) >= 3:
+                    _x, _y, _z = _uor_np3d.asarray(args[0]), _uor_np3d.asarray(args[1]), _uor_np3d.asarray(args[2])
+                    if _x.ndim > 1 or _y.ndim > 1 or _z.ndim > 1:
+                        return _orig_plot_trisurf(self, _x.ravel(), _y.ravel(), _z.ravel(), *args[3:], **kwargs)
+                return _orig_plot_trisurf(self, *args, **kwargs)
+            _uor_Axes3D.plot_trisurf = _uor_safe_plot_trisurf
+
+            _orig_plot_3d = _uor_Axes3D.plot
+            def _uor_safe_plot_3d(self, *args, **kwargs):
+                if len(args) >= 3:
+                    _x = _uor_np3d.asarray(args[0])
+                    _y = _uor_np3d.asarray(args[1])
+                    _z = _uor_np3d.asarray(args[2])
+                    if _x.ndim >= 2 or _y.ndim >= 2 or _z.ndim >= 2:
+                        _rest = args[3:]
+                        if _x.shape == _y.shape == _z.shape and _x.ndim == 2:
+                            _lines = []
+                            for _ri in range(_x.shape[0]):
+                                _lines.extend(_orig_plot_3d(self, _x[_ri], _y[_ri], _z[_ri], *_rest, **kwargs))
+                            return _lines
+                        return _orig_plot_3d(self, _x.ravel(), _y.ravel(), _z.ravel(), *_rest, **kwargs)
+                return _orig_plot_3d(self, *args, **kwargs)
+            _uor_Axes3D.plot = _uor_safe_plot_3d
+            _uor_Axes3D._uor_3d_guarded = True
+    except Exception:
+        pass
+
+sys.argv = list(__uor_argv)
+${pathSetup}_uor_ok = False
+try:
+    ${compileTarget}
+    _uor_ok = True
+finally:
+    if _uor_ok:
+        __uor_capture_plots()
+    elif 'matplotlib.pyplot' in sys.modules:
+        sys.modules['matplotlib.pyplot'].close('all')
+`;
+}
+
 function safeChdir(py, cwd) {
   const target = cwd && cwd.startsWith('/') ? cwd : '/workspace';
   try {
@@ -218,9 +379,7 @@ await micropip.install(list(__uor_pkgs))
     } else if (spec.kind === 'python-code') {
       const code = String(spec.code || '');
       const args = Array.isArray(spec.args) ? spec.args : [];
-      const wantsMpl = /\b(?:matplotlib|plt\.)/.test(code);
-      const wantsNumpy = wantsMpl || /\b(?:numpy|np\.)/.test(code);
-      const wantsMath = /\bmath\./.test(code);
+      const { wantsMpl, wantsNumpy, wantsMath } = detectPythonPreambleFlags(code);
       py.globals.set('__uor_argv', py.toPy(['-c', ...args]));
       py.globals.set('__uor_code', code);
       py.globals.set('__uor_wants_mpl', wantsMpl);
@@ -234,93 +393,13 @@ await micropip.install(list(__uor_pkgs))
           // Non-pyodide imports will be resolved normally or via micropip
         }
       }
-      await py.runPythonAsync(`
-import sys, os
-os.environ['MPLBACKEND'] = 'Agg'
-_uor_scratch = '/workspace/.scratch'
-os.makedirs(_uor_scratch, exist_ok=True)
-for _f in os.listdir(_uor_scratch):
-    if _f.startswith('plot_') and _f.endswith('.svg'):
-        try:
-            os.remove(os.path.join(_uor_scratch, _f))
-        except Exception:
-            pass
-
-_uor_plot_seq = [0]
-
-def __uor_capture_plots():
-    if 'matplotlib.pyplot' not in sys.modules:
-        return
-    _plt = sys.modules['matplotlib.pyplot']
-    _nums = list(_plt.get_fignums())
-    if not _nums:
-        return
-    os.makedirs(_uor_scratch, exist_ok=True)
-    for _n in _nums:
-        _uor_plot_seq[0] += 1
-        _fig = _plt.figure(_n)
-        _out = f'{_uor_scratch}/plot_{_uor_plot_seq[0]}.svg'
-        _fig.savefig(_out, format='svg', bbox_inches='tight', facecolor=_fig.get_facecolor())
-        print(f'[Saved plot: .scratch/plot_{_uor_plot_seq[0]}.svg]')
-    _plt.close('all')
-
-_uor_ns = {'__name__': '__main__'}
-if __uor_wants_np:
-    import numpy as _uor_np
-    _uor_ns['np'] = _uor_np
-if __uor_wants_math:
-    import math as _uor_math
-    _uor_ns['math'] = _uor_math
-if __uor_wants_mpl or 'matplotlib' in sys.modules:
-    import matplotlib
-    matplotlib.use('Agg', force=True)
-    import matplotlib.pyplot as _uor_plt
-    _uor_plt.show = lambda *a, **kw: __uor_capture_plots()
-    _uor_ns['plt'] = _uor_plt
-    try:
-        from mpl_toolkits.mplot3d import Axes3D as _uor_Axes3D
-        import numpy as _uor_np3d
-        if not getattr(_uor_Axes3D, '_uor_3d_guarded', False):
-            _orig_plot_surface = _uor_Axes3D.plot_surface
-            def _uor_safe_plot_surface(self, X, Y, Z, *args, **kwargs):
-                _z = _uor_np3d.asarray(Z)
-                if _z.ndim == 1:
-                    _plot_kw = {k: v for k, v in kwargs.items() if k in ('color', 'label', 'linewidth', 'lw', 'linestyle', 'ls', 'alpha', 'marker')}
-                    return self.plot(_uor_np3d.asarray(X), _uor_np3d.asarray(Y), _z, **_plot_kw)
-                return _orig_plot_surface(self, X, Y, Z, *args, **kwargs)
-            _uor_Axes3D.plot_surface = _uor_safe_plot_surface
-
-            _orig_plot_trisurf = _uor_Axes3D.plot_trisurf
-            def _uor_safe_plot_trisurf(self, *args, **kwargs):
-                if len(args) >= 3:
-                    _x, _y, _z = _uor_np3d.asarray(args[0]), _uor_np3d.asarray(args[1]), _uor_np3d.asarray(args[2])
-                    if _x.ndim > 1 or _y.ndim > 1 or _z.ndim > 1:
-                        return _orig_plot_trisurf(self, _x.ravel(), _y.ravel(), _z.ravel(), *args[3:], **kwargs)
-                return _orig_plot_trisurf(self, *args, **kwargs)
-            _uor_Axes3D.plot_trisurf = _uor_safe_plot_trisurf
-            _uor_Axes3D._uor_3d_guarded = True
-    except Exception:
-        pass
-
-sys.argv = list(__uor_argv)
-_uor_ok = False
-try:
-    exec(compile(__uor_code, '<string>', 'exec'), _uor_ns)
-    _uor_ok = True
-finally:
-    if _uor_ok:
-        __uor_capture_plots()
-    elif 'matplotlib.pyplot' in sys.modules:
-        sys.modules['matplotlib.pyplot'].close('all')
-`);
+      await py.runPythonAsync(buildPythonExecutionScript({ includeFileGlobal: false }));
     } else if (spec.kind === 'python-file') {
       const rawFile = String(spec.filePath || '');
       const absFile = rawFile.startsWith('/') ? rawFile : `${cwd}/${rawFile}`;
       const args = Array.isArray(spec.args) ? spec.args : [];
       const source = new TextDecoder().decode(py.FS.readFile(absFile));
-      const wantsMpl = /\b(?:matplotlib|plt\.)/.test(source);
-      const wantsNumpy = wantsMpl || /\b(?:numpy|np\.)/.test(source);
-      const wantsMath = /\bmath\./.test(source);
+      const { wantsMpl, wantsNumpy, wantsMath } = detectPythonPreambleFlags(source);
       if (!payload.offline) {
         try {
           const importHints = `${wantsNumpy ? 'import numpy\n' : ''}${wantsMpl ? 'import matplotlib\n' : ''}`;
@@ -335,88 +414,7 @@ finally:
       py.globals.set('__uor_wants_mpl', wantsMpl);
       py.globals.set('__uor_wants_np', wantsNumpy);
       py.globals.set('__uor_wants_math', wantsMath);
-      await py.runPythonAsync(`
-import sys, os
-os.environ['MPLBACKEND'] = 'Agg'
-_uor_scratch = '/workspace/.scratch'
-os.makedirs(_uor_scratch, exist_ok=True)
-for _f in os.listdir(_uor_scratch):
-    if _f.startswith('plot_') and _f.endswith('.svg'):
-        try:
-            os.remove(os.path.join(_uor_scratch, _f))
-        except Exception:
-            pass
-
-_uor_plot_seq = [0]
-
-def __uor_capture_plots():
-    if 'matplotlib.pyplot' not in sys.modules:
-        return
-    _plt = sys.modules['matplotlib.pyplot']
-    _nums = list(_plt.get_fignums())
-    if not _nums:
-        return
-    os.makedirs(_uor_scratch, exist_ok=True)
-    for _n in _nums:
-        _uor_plot_seq[0] += 1
-        _fig = _plt.figure(_n)
-        _out = f'{_uor_scratch}/plot_{_uor_plot_seq[0]}.svg'
-        _fig.savefig(_out, format='svg', bbox_inches='tight', facecolor=_fig.get_facecolor())
-        print(f'[Saved plot: .scratch/plot_{_uor_plot_seq[0]}.svg]')
-    _plt.close('all')
-
-_uor_ns = {'__name__': '__main__', '__file__': __uor_file}
-if __uor_wants_np:
-    import numpy as _uor_np
-    _uor_ns['np'] = _uor_np
-if __uor_wants_math:
-    import math as _uor_math
-    _uor_ns['math'] = _uor_math
-if __uor_wants_mpl or 'matplotlib' in sys.modules:
-    import matplotlib
-    matplotlib.use('Agg', force=True)
-    import matplotlib.pyplot as _uor_plt
-    _uor_plt.show = lambda *a, **kw: __uor_capture_plots()
-    _uor_ns['plt'] = _uor_plt
-    try:
-        from mpl_toolkits.mplot3d import Axes3D as _uor_Axes3D
-        import numpy as _uor_np3d
-        if not getattr(_uor_Axes3D, '_uor_3d_guarded', False):
-            _orig_plot_surface = _uor_Axes3D.plot_surface
-            def _uor_safe_plot_surface(self, X, Y, Z, *args, **kwargs):
-                _z = _uor_np3d.asarray(Z)
-                if _z.ndim == 1:
-                    _plot_kw = {k: v for k, v in kwargs.items() if k in ('color', 'label', 'linewidth', 'lw', 'linestyle', 'ls', 'alpha', 'marker')}
-                    return self.plot(_uor_np3d.asarray(X), _uor_np3d.asarray(Y), _z, **_plot_kw)
-                return _orig_plot_surface(self, X, Y, Z, *args, **kwargs)
-            _uor_Axes3D.plot_surface = _uor_safe_plot_surface
-
-            _orig_plot_trisurf = _uor_Axes3D.plot_trisurf
-            def _uor_safe_plot_trisurf(self, *args, **kwargs):
-                if len(args) >= 3:
-                    _x, _y, _z = _uor_np3d.asarray(args[0]), _uor_np3d.asarray(args[1]), _uor_np3d.asarray(args[2])
-                    if _x.ndim > 1 or _y.ndim > 1 or _z.ndim > 1:
-                        return _orig_plot_trisurf(self, _x.ravel(), _y.ravel(), _z.ravel(), *args[3:], **kwargs)
-                return _orig_plot_trisurf(self, *args, **kwargs)
-            _uor_Axes3D.plot_trisurf = _uor_safe_plot_trisurf
-            _uor_Axes3D._uor_3d_guarded = True
-    except Exception:
-        pass
-
-sys.argv = list(__uor_argv)
-script_dir = os.path.dirname(__uor_file)
-if script_dir and script_dir not in sys.path:
-    sys.path.insert(0, script_dir)
-_uor_ok = False
-try:
-    exec(compile(__uor_source, __uor_file, 'exec'), _uor_ns)
-    _uor_ok = True
-finally:
-    if _uor_ok:
-        __uor_capture_plots()
-    elif 'matplotlib.pyplot' in sys.modules:
-        sys.modules['matplotlib.pyplot'].close('all')
-`);
+      await py.runPythonAsync(buildPythonExecutionScript({ includeFileGlobal: true }));
     } else if (spec.kind === 'python-module') {
       const modName = String(spec.moduleName || '');
       const args = Array.isArray(spec.args) ? spec.args : [];

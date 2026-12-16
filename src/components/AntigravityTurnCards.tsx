@@ -73,74 +73,95 @@ function summarizeTouchedFiles(toolCalls: readonly StudioToolCallLog[]): Touched
   return Array.from(byPath.values());
 }
 
+function summarizePythonPreview(rawCode: unknown): string {
+  const lines = String(rawCode ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return 'Python snippet';
+  const meaningful =
+    lines.find((line) => !/^(?:import\s+|from\s+\S+\s+import\s+)/.test(line)) ?? lines[0];
+  const normalized = meaningful.replace(/^#\s*/, '');
+  const snippet = normalized.length > 52 ? `${normalized.slice(0, 49).trimEnd()}…` : normalized;
+  return lines.length > 1 ? `${snippet} · ${lines.length} lines` : snippet;
+}
+
 function getToolActionMeta(tc: StudioToolCallLog): { title: string; preview: string } {
   const preview =
-    tc.name === 'linux_exec'
-      ? String(tc.args.command ?? '')
-      : tc.name === 'workspace_grep'
-        ? String(tc.args.query ?? '')
-        : tc.name === 'workspace_list'
-          ? String(tc.args.prefix ?? 'all files')
-          : tc.name === 'task_plan'
-            ? (() => {
-                const count = Array.isArray(tc.args.steps) ? tc.args.steps.length : 0;
-                return `${count} ${count === 1 ? 'step' : 'steps'}`;
-              })()
-            : tc.name === 'studio_view'
-              ? String(tc.args.view ?? '')
-              : tc.name === 'artifact_write'
-                ? String(tc.args.name ?? '')
-                : tc.name === 'workspace_read' ||
-                    tc.name === 'workspace_write' ||
-                    tc.name === 'workspace_replace' ||
-                    tc.name === 'workspace_delete'
-                  ? String(tc.args.path ?? '')
-                  : tc.name === 'web_search'
-                    ? String(tc.args.query ?? '')
-                    : tc.name === 'github_fetch' ||
-                        tc.name === 'github_clone' ||
-                        tc.name === 'github_pull'
-                      ? String(tc.args.repo ?? 'active repo')
-                      : tc.name === 'github_push'
-                        ? String(tc.args.message ?? '')
-                        : tc.name === 'github_status'
-                          ? String(tc.args.dir ?? 'active repo')
-                          : JSON.stringify(tc.args).slice(0, 60);
+    tc.name === 'python_exec'
+      ? summarizePythonPreview(tc.args.code ?? tc.args.script)
+      : tc.name === 'linux_exec'
+        ? String(tc.args.command ?? '')
+        : tc.name === 'workspace_grep'
+          ? String(tc.args.query ?? '')
+          : tc.name === 'workspace_list'
+            ? String(tc.args.prefix ?? 'all files')
+            : tc.name === 'task_plan'
+              ? (() => {
+                  const count = Array.isArray(tc.args.steps) ? tc.args.steps.length : 0;
+                  return `${count} ${count === 1 ? 'step' : 'steps'}`;
+                })()
+              : tc.name === 'studio_view'
+                ? String(tc.args.view ?? '')
+                : tc.name === 'artifact_write'
+                  ? String(tc.args.name ?? '')
+                  : tc.name === 'workspace_read' ||
+                      tc.name === 'workspace_write' ||
+                      tc.name === 'workspace_replace' ||
+                      tc.name === 'workspace_delete'
+                    ? String(tc.args.path ?? '')
+                    : tc.name === 'web_search'
+                      ? String(tc.args.query ?? '')
+                      : tc.name === 'github_fetch' ||
+                          tc.name === 'github_clone' ||
+                          tc.name === 'github_pull'
+                        ? String(tc.args.repo ?? 'active repo')
+                        : tc.name === 'github_push'
+                          ? String(tc.args.message ?? '')
+                          : tc.name === 'github_create_pr'
+                            ? String(tc.args.title ?? tc.args.head ?? '')
+                            : tc.name === 'github_status'
+                              ? String(tc.args.dir ?? 'active repo')
+                              : JSON.stringify(tc.args).slice(0, 60);
 
   const title =
-    tc.name === 'linux_exec'
-      ? 'Ran command'
-      : tc.name === 'workspace_grep'
-        ? 'Searched workspace'
-        : tc.name === 'workspace_list'
-          ? 'Listed files'
-          : tc.name === 'workspace_read'
-            ? 'Read file'
-            : tc.name === 'workspace_replace'
-              ? 'Edited file'
-              : tc.name === 'workspace_write'
-                ? 'Wrote file'
-                : tc.name === 'workspace_delete'
-                  ? 'Deleted file'
-                  : tc.name === 'task_plan'
-                    ? 'Updated plan'
-                    : tc.name === 'artifact_write'
-                      ? 'Published artifact'
-                      : tc.name === 'web_search'
-                        ? 'Searched web'
-                        : tc.name === 'github_fetch'
-                          ? 'Inspected GitHub'
-                          : tc.name === 'github_clone'
-                            ? 'Cloned repo'
-                            : tc.name === 'github_pull'
-                              ? 'Pulled repo'
-                              : tc.name === 'github_status'
-                                ? 'Checked git status'
-                                : tc.name === 'github_push'
-                                  ? 'Pushed to GitHub'
-                                  : tc.name === 'studio_view'
-                                    ? 'Switched view'
-                                    : tc.name;
+    tc.name === 'python_exec'
+      ? 'Ran Python'
+      : tc.name === 'linux_exec'
+        ? 'Ran command'
+        : tc.name === 'workspace_grep'
+          ? 'Searched workspace'
+          : tc.name === 'workspace_list'
+            ? 'Listed files'
+            : tc.name === 'workspace_read'
+              ? 'Read file'
+              : tc.name === 'workspace_replace'
+                ? 'Edited file'
+                : tc.name === 'workspace_write'
+                  ? 'Wrote file'
+                  : tc.name === 'workspace_delete'
+                    ? 'Deleted file'
+                    : tc.name === 'task_plan'
+                      ? 'Updated plan'
+                      : tc.name === 'artifact_write'
+                        ? 'Published artifact'
+                        : tc.name === 'web_search'
+                          ? 'Searched web'
+                          : tc.name === 'github_fetch'
+                            ? 'Inspected GitHub'
+                            : tc.name === 'github_clone'
+                              ? 'Cloned repo'
+                              : tc.name === 'github_pull'
+                                ? 'Pulled repo'
+                                : tc.name === 'github_status'
+                                  ? 'Checked git status'
+                                  : tc.name === 'github_push'
+                                    ? 'Pushed to GitHub'
+                                    : tc.name === 'github_create_pr'
+                                      ? 'Created PR'
+                                      : tc.name === 'studio_view'
+                                        ? 'Switched view'
+                                        : tc.name;
 
   return { title, preview };
 }
@@ -183,6 +204,7 @@ export function AntigravityTaskBoundaryCard({
   const doneCount = taskSteps.filter((s) => s.status === 'done').length;
   const activeStep = taskSteps.find((s) => s.status === 'in_progress');
   const totalDurationMs = toolCalls.reduce((acc, tc) => acc + (tc.durationMs || 0), 0);
+  const errorCount = visibleTools.filter((tc) => !tc.ok).length;
   const progressPct = hasSteps
     ? Math.round((doneCount / Math.max(1, taskSteps.length)) * 100)
     : isStreaming
@@ -217,6 +239,11 @@ export function AntigravityTaskBoundaryCard({
           <span className="font-mono text-[10.5px] tabular-nums text-[#697489]">
             · {visibleTools.length} {visibleTools.length === 1 ? 'step' : 'steps'}
             {totalDurationMs > 0 ? ` (${totalDurationMs}ms)` : ''}
+          </span>
+        )}
+        {!isStreaming && errorCount > 0 && (
+          <span className="font-mono text-[10.5px] tabular-nums text-[#FCA5A5]">
+            · {errorCount} failed
           </span>
         )}
       </button>
@@ -283,7 +310,9 @@ export function AntigravityTaskBoundaryCard({
                         ) : (
                           <ChevronRight className="h-3 w-3 shrink-0 text-[#667085]" />
                         )}
-                        {tc.name === 'linux_exec' ? (
+                        {tc.name === 'python_exec' ? (
+                          <FileCode2 className="h-3 w-3 shrink-0 text-[#34D399]" />
+                        ) : tc.name === 'linux_exec' ? (
                           <Terminal className="h-3 w-3 shrink-0 text-[#34D399]" />
                         ) : tc.name === 'workspace_grep' ? (
                           <Search className="h-3 w-3 shrink-0 text-[#38BDF8]" />
@@ -388,6 +417,18 @@ export function AntigravityTaskBoundaryCard({
                                 ))}
                             </div>
                             <div className="text-[10.5px] text-[#8A94A8]">{tc.output}</div>
+                          </div>
+                        ) : tc.name === 'python_exec' &&
+                          typeof (tc.args.code ?? tc.args.script) === 'string' &&
+                          String(tc.args.code ?? tc.args.script).trim().length > 0 ? (
+                          <div className="space-y-2">
+                            <pre className="overflow-x-auto rounded-lg border border-white/[0.05] bg-[#090C13] px-2.5 py-2 whitespace-pre-wrap text-[#DCE6FA]">
+                              {String(tc.args.code ?? tc.args.script)
+                                .split(/\r?\n/)
+                                .slice(0, 16)
+                                .join('\n')}
+                            </pre>
+                            <pre className="whitespace-pre-wrap text-[#C5CBD6]">{tc.output}</pre>
                           </div>
                         ) : (
                           <pre className="whitespace-pre-wrap text-[#C5CBD6]">{tc.output}</pre>

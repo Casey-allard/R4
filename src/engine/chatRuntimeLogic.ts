@@ -695,7 +695,12 @@ export function buildPostToolFollowupPrompt(params: {
     const surfaceHint = /2-dimensional|plot_surface/i.test(toolResponsesText)
       ? ' If plotting 1D arrays x, y, z on a 3D axes, use ax.plot(x, y, z) or ax.scatter(x, y, z) instead of ax.plot_surface (or create 2D grids with np.meshgrid).'
       : '';
-    return `${toolResponsesText}\nYour Python script exited with an error and NO plot was saved. Fix the exact bug in the traceback above (include import numpy as np and import matplotlib.pyplot as plt, and use vectorized NumPy operations instead of scalar if-checks on arrays).${surfaceHint} Output ONLY valid <tool_call>\n{"name": "python_exec", "arguments": {"code": "..."}}\n</tool_call> with no extra JSON keys.`;
+    const mpl3dHint = /mpl_toolkits|mpl_3d|Axes3D|projection|gca\(|No module named/i.test(
+      toolResponsesText
+    )
+      ? ' For 3D plots use standard matplotlib: import matplotlib.pyplot as plt; fig = plt.figure(); ax = fig.add_subplot(111, projection="3d") (never import mpl_3d or pass projection to gca()).'
+      : '';
+    return `${toolResponsesText}\nYour Python script exited with an error and NO plot was saved. Fix the exact bug in the traceback above (include import numpy as np and import matplotlib.pyplot as plt, and use vectorized NumPy operations instead of scalar if-checks on arrays).${surfaceHint}${mpl3dHint} Output ONLY valid <tool_call>\n{"name": "python_exec", "arguments": {"code": "..."}}\n</tool_call> with no extra JSON keys.`;
   }
 
   if (
