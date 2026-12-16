@@ -653,6 +653,13 @@ export function buildPostToolFollowupPrompt(params: {
     !hasUsableToolResult &&
     /<tool_response\s+name="python_exec"\s+ok="false">/i.test(toolResponsesText)
   ) {
+    const isRejectedNotice = /\b(?:is not needed for this step|Duplicate call skipped)\b/i.test(
+      toolResponsesText
+    );
+    const pyFailCount = executedLogs.filter((l) => l.name === 'python_exec' && !l.ok).length;
+    if (isRejectedNotice || pyFailCount >= 2) {
+      return `${toolResponsesText}\nDo NOT call python_exec again. Briefly report the exact Python error above (or give a concise summary without calling any more tools).`;
+    }
     const surfaceHint = /2-dimensional|plot_surface/i.test(toolResponsesText)
       ? ' If plotting 1D arrays x, y, z on a 3D axes, use ax.plot(x, y, z) or ax.scatter(x, y, z) instead of ax.plot_surface (or create 2D grids with np.meshgrid).'
       : '';
@@ -905,9 +912,17 @@ export function buildDeterministicToolFallbackSummary(params: {
   }
   const okLogs = executedLogs.filter((l) => l.ok && (l.output ?? '').trim().length > 0);
   if (okLogs.length === 0) {
-    return executedLogs.length > 0
-      ? `Completed ${executedLogs.filter((l) => l.ok).length}/${executedLogs.length} tool step${executedLogs.length === 1 ? '' : 's'} — expand the tool card${executedLogs.length === 1 ? '' : 's'} above for full output.`
-      : '';
+    if (executedLogs.length === 0) return '';
+    const lastFailed = [...executedLogs]
+      .reverse()
+      .find((l) => !l.ok && (l.output ?? '').trim().length > 0);
+    const errLines = (lastFailed?.output ?? '')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0 && !/^\[[^\]]+\](?:\s*\[[^\]]+\])*$/.test(line));
+    const errTail = errLines[errLines.length - 1]?.slice(0, 220);
+    const baseMsg = `Completed ${executedLogs.filter((l) => l.ok).length}/${executedLogs.length} tool step${executedLogs.length === 1 ? '' : 's'} — expand the tool card${executedLogs.length === 1 ? '' : 's'} above for full output.`;
+    return errTail ? `${baseMsg}\n\nLast error: \`${errTail}\`` : baseMsg;
   }
 
   const sections: string[] = [];
@@ -1201,6 +1216,16 @@ export function resolveRoundAllowedToolNames(params: {
     available.includes('python_exec')
   ) {
     return ['python_exec'];
+  }
+
+  // Once python_exec is exhausted/blocked on a Python prompt or after all-failed python_exec attempts,
+  // stop offering unrelated tools so small models synthesize a clean final answer instead of looping.
+  if (
+    (PYTHON_EXEC_REQUEST_RE.test(userPrompt) ||
+      (executedLogs.length > 0 && executedLogs.every((l) => l.name === 'python_exec' && !l.ok))) &&
+    !available.includes('python_exec')
+  ) {
+    return [];
   }
 
   // After a shell command succeeds on a "run X and list files" prompt, focus strictly on `workspace_list`

@@ -9,6 +9,7 @@ import {
   applyMentionSelection,
   applyOpenAiSseLine,
   buildAvailableChatModels,
+  buildDeterministicToolFallbackSummary,
   buildPostToolFollowupPrompt,
   computeSideBySideDiff,
   createEndpointProfile,
@@ -924,7 +925,7 @@ test('extractLastAssistantPythonCode, isFollowupRunPriorCodeRequest, python_exec
   });
   assert.equal(retryPrefix, '<tool_call>\n{"name": "python_exec", "arguments": {"code": "');
 
-  // Stop forcing after 2 failures so we never infinite-loop
+  // Stop offering all unrelated tools after 2 python_exec failures or when python_exec is blocked
   const afterTwoFailures = resolveRoundAllowedToolNames({
     allAllowedToolNames: ['python_exec', 'linux_exec', 'workspace_list'],
     userPrompt: 'please run it and show me the picture',
@@ -935,7 +936,57 @@ test('extractLastAssistantPythonCode, isFollowupRunPriorCodeRequest, python_exec
     publishedArtifactCount: 0,
     taskStepCount: 0,
   });
-  assert.equal(afterTwoFailures.includes('python_exec'), false);
+  assert.deepEqual(afterTwoFailures, []);
+
+  const blockedPython = resolveRoundAllowedToolNames({
+    allAllowedToolNames: ['python_exec', 'linux_exec', 'workspace_list'],
+    userPrompt: 'Run Python to plot a 4D Hopf fibration projection',
+    executedLogs: [{ name: 'python_exec', ok: false, output: 'err 1' }],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+    blockedToolNames: new Set(['python_exec']),
+  });
+  assert.deepEqual(blockedPython, []);
+
+  const dupFollowup = buildPostToolFollowupPrompt({
+    userPrompt: 'Run Python to plot a 4D Hopf fibration',
+    toolResponsesText:
+      '<tool_response name="python_exec" ok="false">\nDuplicate call skipped—do NOT call python_exec again.\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+    executedLogs: [{ name: 'python_exec', ok: false, output: 'SyntaxError: bad' }],
+  });
+  assert.ok(dupFollowup.includes('Do NOT call python_exec again'));
+
+  const exhaustedFollowup = buildPostToolFollowupPrompt({
+    userPrompt: 'Run Python to plot a 4D Hopf fibration',
+    toolResponsesText:
+      '<tool_response name="python_exec" ok="false">\n[Python 3.12 (Pyodide)] [exit: 1]\nValueError: bad shape\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+    executedLogs: [
+      { name: 'python_exec', ok: false, output: 'ValueError: bad 1' },
+      { name: 'python_exec', ok: false, output: 'ValueError: bad shape' },
+    ],
+  });
+  assert.ok(exhaustedFollowup.includes('Do NOT call python_exec again'));
+
+  const failedFallbackSummary = buildDeterministicToolFallbackSummary({
+    executedLogs: [
+      {
+        name: 'python_exec',
+        ok: false,
+        output: '[Python 3.12 (Pyodide)] [cwd: /workspace] [exit: 1]\nTraceback...\nValueError: Argument Z must be 2-dimensional.',
+      },
+    ],
+    publishedArtifactNames: [],
+  });
+  assert.ok(failedFallbackSummary.includes('Completed 0/1 tool step'));
+  assert.ok(failedFallbackSummary.includes('ValueError: Argument Z must be 2-dimensional.'));
 
   const cleaned = stripHallucinatedPlotImageLinks(
     'Here is the plot:\n\n![](https://uor-r4-studio.s3.amazonaws.com/scratch/plot_1.svg)\n\n![local](.scratch/plot_2.svg)\n\nFiber twist links by +1.'

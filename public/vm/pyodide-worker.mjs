@@ -277,6 +277,30 @@ if __uor_wants_mpl or 'matplotlib' in sys.modules:
     import matplotlib.pyplot as _uor_plt
     _uor_plt.show = lambda *a, **kw: __uor_capture_plots()
     _uor_ns['plt'] = _uor_plt
+    try:
+        from mpl_toolkits.mplot3d import Axes3D as _uor_Axes3D
+        import numpy as _uor_np3d
+        if not getattr(_uor_Axes3D, '_uor_3d_guarded', False):
+            _orig_plot_surface = _uor_Axes3D.plot_surface
+            def _uor_safe_plot_surface(self, X, Y, Z, *args, **kwargs):
+                _z = _uor_np3d.asarray(Z)
+                if _z.ndim == 1:
+                    _plot_kw = {k: v for k, v in kwargs.items() if k in ('color', 'label', 'linewidth', 'lw', 'linestyle', 'ls', 'alpha', 'marker')}
+                    return self.plot(_uor_np3d.asarray(X), _uor_np3d.asarray(Y), _z, **_plot_kw)
+                return _orig_plot_surface(self, X, Y, Z, *args, **kwargs)
+            _uor_Axes3D.plot_surface = _uor_safe_plot_surface
+
+            _orig_plot_trisurf = _uor_Axes3D.plot_trisurf
+            def _uor_safe_plot_trisurf(self, *args, **kwargs):
+                if len(args) >= 3:
+                    _x, _y, _z = _uor_np3d.asarray(args[0]), _uor_np3d.asarray(args[1]), _uor_np3d.asarray(args[2])
+                    if _x.ndim > 1 or _y.ndim > 1 or _z.ndim > 1:
+                        return _orig_plot_trisurf(self, _x.ravel(), _y.ravel(), _z.ravel(), *args[3:], **kwargs)
+                return _orig_plot_trisurf(self, *args, **kwargs)
+            _uor_Axes3D.plot_trisurf = _uor_safe_plot_trisurf
+            _uor_Axes3D._uor_3d_guarded = True
+    except Exception:
+        pass
 
 sys.argv = list(__uor_argv)
 _uor_ok = False
@@ -354,6 +378,30 @@ if __uor_wants_mpl or 'matplotlib' in sys.modules:
     import matplotlib.pyplot as _uor_plt
     _uor_plt.show = lambda *a, **kw: __uor_capture_plots()
     _uor_ns['plt'] = _uor_plt
+    try:
+        from mpl_toolkits.mplot3d import Axes3D as _uor_Axes3D
+        import numpy as _uor_np3d
+        if not getattr(_uor_Axes3D, '_uor_3d_guarded', False):
+            _orig_plot_surface = _uor_Axes3D.plot_surface
+            def _uor_safe_plot_surface(self, X, Y, Z, *args, **kwargs):
+                _z = _uor_np3d.asarray(Z)
+                if _z.ndim == 1:
+                    _plot_kw = {k: v for k, v in kwargs.items() if k in ('color', 'label', 'linewidth', 'lw', 'linestyle', 'ls', 'alpha', 'marker')}
+                    return self.plot(_uor_np3d.asarray(X), _uor_np3d.asarray(Y), _z, **_plot_kw)
+                return _orig_plot_surface(self, X, Y, Z, *args, **kwargs)
+            _uor_Axes3D.plot_surface = _uor_safe_plot_surface
+
+            _orig_plot_trisurf = _uor_Axes3D.plot_trisurf
+            def _uor_safe_plot_trisurf(self, *args, **kwargs):
+                if len(args) >= 3:
+                    _x, _y, _z = _uor_np3d.asarray(args[0]), _uor_np3d.asarray(args[1]), _uor_np3d.asarray(args[2])
+                    if _x.ndim > 1 or _y.ndim > 1 or _z.ndim > 1:
+                        return _orig_plot_trisurf(self, _x.ravel(), _y.ravel(), _z.ravel(), *args[3:], **kwargs)
+                return _orig_plot_trisurf(self, *args, **kwargs)
+            _uor_Axes3D.plot_trisurf = _uor_safe_plot_trisurf
+            _uor_Axes3D._uor_3d_guarded = True
+    except Exception:
+        pass
 
 sys.argv = list(__uor_argv)
 script_dir = os.path.dirname(__uor_file)

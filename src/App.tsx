@@ -4871,6 +4871,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           let roundTempOverride: number | null = null;
           const seenToolSignatures = new Set<string>();
           const blockedToolNames = new Set<string>();
+          let forceStopTools = false;
 
           if (priorPythonCodeToRun) {
             setActiveStreamPhase('tool');
@@ -4935,7 +4936,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
           for (let round = 0; round < MAX_AGENT_ROUNDS; round++) {
             const roundAllowedTools = resolveRoundAllowedToolNames({
-              allAllowedToolNames: localAllowedToolNames,
+              allAllowedToolNames: forceStopTools ? [] : localAllowedToolNames,
               userPrompt: text,
               executedLogs: accumToolLogs,
               publishedArtifactCount: publishedArtifactNames.length,
@@ -5122,7 +5123,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     parsed.cleanText || visibleAnswer,
                     text,
                     currentWorkingFiles.map((f) => f.path)
-                  )
+                  ).filter((c) => roundAllowedTools.includes(c.name))
                 : [];
             const roundCalls =
               roundAllowedTools.length === 0 &&
@@ -5314,6 +5315,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               content: stitchedLocalContinuation,
             }));
 
+            let executedToolsThisRound = 0;
             for (const call of resolvedRoundCalls) {
               if (roundAllowedTools.length > 0 && !roundAllowedTools.includes(call.name)) {
                 blockedToolNames.add(call.name);
@@ -5341,8 +5343,16 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 currentFiles: currentWorkingFiles,
                 readOnlyPlanMode: effectiveMode === 'plan',
               });
+              executedToolsThisRound++;
               if (execRes.nextFiles) currentWorkingFiles = execRes.nextFiles;
               accumToolLogs = [...accumToolLogs, execRes.log];
+              if (
+                !execRes.log.ok &&
+                call.name === 'python_exec' &&
+                accumToolLogs.filter((l) => l.name === 'python_exec' && !l.ok).length === 1
+              ) {
+                roundTempOverride = Math.max(generationSettings.temperature, 0.35);
+              }
               setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
               if (execRes.taskSteps && execRes.taskSteps.length > 0) latestTaskSteps = execRes.taskSteps;
               if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
@@ -5375,6 +5385,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 proposedEdit: latestProposedEdit,
                 activeToolName: undefined,
               }));
+            }
+            if (executedToolsThisRound === 0) {
+              forceStopTools = true;
             }
 
             chatHistory.push({
