@@ -493,8 +493,8 @@ export function MermaidDiagramCard({ code }: { code: string }) {
 }
 
 function buildSandboxedDocument(rawCode: string, isSvg: boolean): string {
-  if (isSvg || rawCode.trim().toLowerCase().startsWith('<svg')) {
-    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#090B10;color:#E6E8EC;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;}svg{max-width:100%;max-height:100%;}</style></head><body>${rawCode}</body></html>`;
+  if (isSvg || /^\s*(?:<\?xml[\s\S]{0,400}?)?(?:<!doctype\s+svg[\s\S]{0,400}?)?<svg\b/i.test(rawCode)) {
+    return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;background:#090B10;color:#E6E8EC;display:flex;align-items:center;justify-content:center;font-family:system-ui,sans-serif;}svg{max-width:100%;max-height:100%;width:auto;height:auto;border-radius:8px;}</style></head><body>${rawCode}</body></html>`;
   }
   if (/<html[\s>]/i.test(rawCode) || /<!doctype/i.test(rawCode)) {
     return rawCode;

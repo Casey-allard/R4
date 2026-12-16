@@ -818,5 +818,40 @@ test('buildPostToolFollowupPrompt emits targeted recovery guidance on failed too
   assert.ok(shellErr.includes('Check the exit code and stderr above'));
 });
 
+test('resolveMandatoryToolPrefix skips linux_exec on Python plotting prompts and buildPostToolFollowupPrompt summarizes saved plots', () => {
+  const hopfPrompt = 'Run Python to plot a 4D Hopf fibration projection and summarize the fiber twist.';
+  const hopfPrefix = resolveMandatoryToolPrefix({
+    roundAllowedTools: ['python_exec', 'linux_exec', 'workspace_list'],
+    userPrompt: hopfPrompt,
+    executedLogs: [],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.equal(hopfPrefix, undefined);
+
+  // Explicit CLI version check still grounds linux_exec on round 0
+  const cliPrefix = resolveMandatoryToolPrefix({
+    roundAllowedTools: ['python_exec', 'linux_exec', 'workspace_list'],
+    userPrompt: 'Run python3 -V in the terminal',
+    executedLogs: [],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+  });
+  assert.ok(cliPrefix?.includes('"linux_exec"'));
+
+  const plotFollowup = buildPostToolFollowupPrompt({
+    userPrompt: hopfPrompt,
+    toolResponsesText:
+      '<tool_response name="python_exec" ok="true">\n[Python 3.12 (Pyodide)] [cwd: /workspace] [exit: 0]\n[Saved plot: .scratch/plot_1.svg]\nRendered 18 linked S^1 Hopf fibers.\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+    executedLogs: [{ name: 'python_exec', ok: true, output: '[Saved plot: .scratch/plot_1.svg]' }],
+  });
+  assert.ok(plotFollowup.includes('already displayed inline to the user'));
+  assert.ok(plotFollowup.includes('without repeating the full script or calling more tools'));
+});
+
 
 

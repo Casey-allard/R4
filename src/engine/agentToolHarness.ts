@@ -1480,6 +1480,33 @@ function extractToolCallFallback(
     return null;
   }
 
+  if (resolvedName === 'python_exec') {
+    const codeAnchor = /"(?:code|script|python|source|content)"\s*:\s*"/.exec(tail);
+    if (codeAnchor) {
+      let body = tail.slice(codeAnchor.index + codeAnchor[0].length);
+      const closeTagIdx = body.search(/<\/tool_call\s*>/i);
+      if (closeTagIdx >= 0) {
+        body = body.slice(0, closeTagIdx);
+      }
+      body = body
+        .replace(/```\s*$/, '')
+        .replace(/["}\s]+$/, '')
+        .replace(/\\(.)/g, (full, esc: string) => {
+          if (esc === '\\') return '\\';
+          if (esc === '"') return '"';
+          if (esc === 'n') return '\n';
+          if (esc === 't') return '\t';
+          if (esc === 'r') return '\r';
+          return full;
+        })
+        .trim();
+      if (body.length > 0) {
+        return normalizeResolvedToolCall('python_exec', { code: body });
+      }
+    }
+    return null;
+  }
+
   const singleFieldMap: Partial<Record<AgentToolName, string>> = {
     workspace_grep: 'query',
     web_search: 'query',
@@ -2018,6 +2045,12 @@ const SHELL_TUTORIAL_PROMPT_RE =
 const ACTIONABLE_USER_PROMPT_RE =
   /\b(review|read|open|inspect|check|list|run|exec|execute|show|find|search|grep|count|test|analyze|summarize|look\s+at|what(?:'s|\s+is)\s+in|file|folder|workspace|linux|terminal|repo|attached|upload)\b/i;
 
+const ACTIONABLE_PYTHON_PROMPT_RE =
+  /\b(?:run|execute|use)\s+python3?\b|\b(?:plot|chart|graph|visualize|visualise|draw|render|compute|simulate|calculate|show\s+(?:the\s+|a\s+)?(?:picture|plot|figure|graph|chart|projection))\b/i;
+
+const NO_RUN_PYTHON_PROMPT_RE =
+  /\b(?:without\s+running|do\s+not\s+run|don't\s+run|only\s+show\s+(?:the\s+)?code|example\s+python|just\s+write\s+(?:the\s+)?code)\b/i;
+
 const FILE_OPEN_CMD_RE =
   /^(?:open|xdg-open|start|code|vim|vi|nano|cat|head(?:\s+-n\s*\d+)?|tail(?:\s+-n\s*\d+)?|less|more|bat|nl)\s+["']?([^\s"'|;&<>]+)["']?$/i;
 
@@ -2227,6 +2260,29 @@ export function extractImplicitShellToolCalls(
       }
     }
     if (calls.length >= 2) break;
+  }
+
+  // Fallback for ```python / ```py blocks emitted when user asked to run Python or plot/compute
+  if (
+    calls.length === 0 &&
+    !NO_RUN_PYTHON_PROMPT_RE.test(userPrompt) &&
+    ACTIONABLE_PYTHON_PROMPT_RE.test(userPrompt)
+  ) {
+    const pyFenceRegex = /```(?:python3?|py)\s*\n([\s\S]*?)```/gi;
+    let pyMatch: RegExpExecArray | null;
+    while ((pyMatch = pyFenceRegex.exec(cleanText)) !== null) {
+      const code = pyMatch[1].trim();
+      const lineCount = code.split('\n').length;
+      if (
+        code.length > 0 &&
+        lineCount >= 1 &&
+        lineCount <= 180 &&
+        !/<[a-zA-Z0-9_.-]+>|your[_-]code|TODO:\s*implement/i.test(code)
+      ) {
+        calls.push({ name: 'python_exec', arguments: { code } });
+        break;
+      }
+    }
   }
 
   return calls;

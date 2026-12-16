@@ -86,6 +86,14 @@ export function ArtifactDrawer({
   if (!artifact) return null;
 
   const activeContent = isEditing ? draft : artifact.content;
+  const trimmedArtifact = activeContent.trimStart();
+  const isRawSvgArtifact =
+    artifact.name.toLowerCase().endsWith('.svg') ||
+    /^(?:<\?xml[\s\S]{0,400}?)?(?:<!doctype\s+svg[\s\S]{0,400}?)?<svg\b/i.test(trimmedArtifact);
+  const isRawHtmlArtifact =
+    !isRawSvgArtifact &&
+    (artifact.name.toLowerCase().endsWith('.html') ||
+      /^<!doctype\s+html\b|^<html\b/i.test(trimmedArtifact));
   const blocks = parseMarkdownBlocks(activeContent);
   const isDirty = isEditing && draft !== artifact.content;
   const effectiveArtifact = isDirty ? { ...artifact, content: draft } : artifact;
@@ -233,6 +241,12 @@ export function ArtifactDrawer({
               aria-label="Edit artifact markdown"
               data-testid="artifact-editor-textarea"
               className="h-full min-h-[420px] w-full resize-none rounded-lg border border-[#262C3B] bg-[#0A0C12] p-4 font-mono text-[12.5px] leading-relaxed text-[#E5E9F2] focus:border-[#4F8BFF] focus:outline-none"
+            />
+          ) : isRawSvgArtifact || isRawHtmlArtifact ? (
+            <HtmlSandboxPreviewCard
+              code={activeContent}
+              title={artifact.name}
+              heightClass="h-[440px]"
             />
           ) : (
             <div className="space-y-2.5 text-sm leading-relaxed text-[#D8DEE9]">

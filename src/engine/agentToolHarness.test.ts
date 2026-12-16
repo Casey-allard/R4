@@ -370,3 +370,36 @@ test('normalizeAgentToolCall normalizes commands/aliases, reroutes misrouted Pyt
   assert.equal(npmFence.length, 0);
 });
 
+test('extractImplicitShellToolCalls and parseAgentToolCalls handle Python plotting blocks and multiline python_exec fallback', () => {
+  const hopfPrompt = 'Run Python to plot a 4D Hopf fibration projection and summarize the fiber twist.';
+  const pyReply =
+    'Here is a 4D Hopf fibration script:\n```python\nimport matplotlib.pyplot as plt\nplt.plot([0, 1], [0, 1])\nplt.show()\n```';
+  const implicitPy = extractImplicitShellToolCalls(pyReply, hopfPrompt, ['CHARTER.md']);
+  assert.equal(implicitPy.length, 1);
+  assert.equal(implicitPy[0].name, 'python_exec');
+  assert.ok(String(implicitPy[0].arguments.code).includes('plt.show()'));
+
+  // Tutorial and explicit non-run prompts do NOT auto-execute Python fences
+  const tutorialPy = extractImplicitShellToolCalls(
+    pyReply,
+    'How do I plot a Hopf projection in Python?',
+    ['CHARTER.md']
+  );
+  assert.equal(tutorialPy.length, 0);
+  const noRunPy = extractImplicitShellToolCalls(
+    pyReply,
+    'Show example Python without running it',
+    ['CHARTER.md']
+  );
+  assert.equal(noRunPy.length, 0);
+
+  // Multiline python_exec JSON fallback with unescaped quote + newline
+  const multilineFallback =
+    '<tool_call>\n{"name": "python_exec", "arguments": {"code": "import math\nprint("pi=", round(math.pi, 4))"}}\n</tool_call>';
+  const parsedFallback = parseAgentToolCalls(multilineFallback);
+  assert.equal(parsedFallback.calls.length, 1);
+  assert.equal(parsedFallback.calls[0].name, 'python_exec');
+  assert.ok(String(parsedFallback.calls[0].arguments.code).includes('import math'));
+  assert.ok(String(parsedFallback.calls[0].arguments.code).includes('print('));
+});
+

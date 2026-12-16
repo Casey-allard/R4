@@ -13,6 +13,8 @@ import {
   ChevronRight,
   Circle,
   Copy,
+  Download,
+  ExternalLink,
   FileCheck2,
   FileCode2,
   FileText,
@@ -77,6 +79,14 @@ import {
 import { cleanReasoningPreviewLine, parseMarkdownBlocks } from '../engine/markdownBlocks';
 import { PREBUILT_UOR_R4_MODELS } from '../engine/uorBinaryExport';
 import { DisplayMathBlock, InlineMarkdownWithMath } from './MathMarkdown';
+import { HtmlSandboxPreviewCard } from './ArtifactVisualRenderer';
+
+export interface ChatInlineVisual {
+  readonly name: string;
+  readonly title: string;
+  readonly kind: 'svg' | 'html';
+  readonly content: string;
+}
 
 export type ExtraContextKind = 'terminal' | 'diff' | 'trace' | 'artifact';
 
@@ -122,6 +132,7 @@ export interface ChatMessage {
   readonly toolCalls?: readonly StudioToolCallLog[];
   readonly taskSteps?: readonly AgentTaskStep[];
   readonly artifactNames?: readonly string[];
+  readonly inlineVisuals?: readonly ChatInlineVisual[];
   readonly activeToolName?: string;
   /** Engine telemetry / trace summary lines. */
   readonly thoughtText?: string;
@@ -195,6 +206,7 @@ interface CursorChatPanelProps {
   onExecuteWorkflow?: (workflow: DiscoveredSlashWorkflow, args: string) => void;
   onOpenDiffForFile?: (path: string) => void;
   onRunCommandInTerminal?: (command: string) => void;
+  onRunPythonCode?: (code: string) => void;
   modifiedPaths?: readonly string[];
   onAcceptAllFiles?: () => void;
   onRevertAllFiles?: () => void;
@@ -311,6 +323,7 @@ function highlightCodeLine(line: string): React.ReactNode[] {
 }
 
 const SHELL_CODE_LANGS = new Set(['bash', 'sh', 'shell', 'zsh', 'console']);
+const PYTHON_CODE_LANGS = new Set(['py', 'python', 'python3']);
 
 function stripMarkdownToPlainText(markdown: string): string {
   return markdown
@@ -328,12 +341,14 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
   text,
   compact = false,
   onRunCommand,
+  onRunPython,
   onApplyCode,
   activeFileName,
 }: {
   text: string;
   compact?: boolean;
   onRunCommand?: (command: string) => void;
+  onRunPython?: (code: string) => void;
   onApplyCode?: (code: string, lang: string) => void;
   activeFileName?: string;
 }) {
@@ -359,9 +374,14 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
           const code = block.code;
           const codeLines = code.split('\n');
           const displayLang = CODE_LANG_LABELS[rawLang] ?? (rawLang || 'Code');
-          const isShell = SHELL_CODE_LANGS.has(rawLang.toLowerCase());
+          const lowerLang = rawLang.toLowerCase();
+          const isShell = SHELL_CODE_LANGS.has(lowerLang);
+          const isPythonBlock = PYTHON_CODE_LANGS.has(lowerLang);
           const canRunInTerminal = Boolean(
             onRunCommand && isShell && code.trim().length > 0
+          );
+          const canRunInPython = Boolean(
+            onRunPython && isPythonBlock && code.trim().length > 0
           );
           const canApplyToFile = Boolean(
             onApplyCode && !isShell && code.trim().length > 0
@@ -399,6 +419,18 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                       data-testid="code-run-terminal-btn"
                       onClick={() => onRunCommand(code.trim())}
                       title="Run in Mini-Linux Terminal"
+                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-[#142820] hover:text-white"
+                    >
+                      <Play className="h-3 w-3" />
+                      <span>Run</span>
+                    </button>
+                  )}
+                  {canRunInPython && onRunPython && (
+                    <button
+                      type="button"
+                      data-testid="code-run-python-btn"
+                      onClick={() => onRunPython(code.trim())}
+                      title="Run Python 3.12 in Pyodide & capture plots"
                       className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-[#142820] hover:text-white"
                     >
                       <Play className="h-3 w-3" />
@@ -658,12 +690,14 @@ function DeferredMarkdownMessage({
   text,
   isStreaming,
   onRunCommand,
+  onRunPython,
   onApplyCode,
   activeFileName,
 }: {
   text: string;
   isStreaming: boolean;
   onRunCommand?: (command: string) => void;
+  onRunPython?: (code: string) => void;
   onApplyCode?: (code: string, lang: string) => void;
   activeFileName?: string;
 }) {
@@ -675,6 +709,7 @@ function DeferredMarkdownMessage({
       <SimpleMarkdown
         text={renderedText}
         onRunCommand={onRunCommand}
+        onRunPython={onRunPython}
         onApplyCode={onApplyCode}
         activeFileName={activeFileName}
       />
@@ -735,6 +770,7 @@ export function CursorChatPanel({
   onExecuteWorkflow,
   onOpenDiffForFile,
   onRunCommandInTerminal,
+  onRunPythonCode,
   modifiedPaths = [],
   onAcceptAllFiles,
   onRevertAllFiles,
@@ -1814,6 +1850,67 @@ export function CursorChatPanel({
                       );
                     })()}
 
+                    {/* Inline Python / HTML / SVG Visual Outputs */}
+                    {msg.inlineVisuals && msg.inlineVisuals.length > 0 && (
+                      <div className="space-y-2.5">
+                        {msg.inlineVisuals.map((vis) => (
+                          <div
+                            key={vis.name}
+                            data-testid="inline-visual-card"
+                            className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0F17]/90 shadow-lg backdrop-blur-xl"
+                          >
+                            <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.03] px-3 py-2 text-[11px]">
+                              <div className="min-w-0 truncate">
+                                <span className="font-medium text-[#ECF1FA]">{vis.title}</span>
+                                <span className="ml-2 font-mono text-[10px] text-[#7F899E]">
+                                  {vis.name}
+                                </span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const mime = vis.kind === 'svg' ? 'image/svg+xml' : 'text/html';
+                                    const blob = new Blob([vis.content], { type: mime });
+                                    const url = URL.createObjectURL(blob);
+                                    const a = document.createElement('a');
+                                    a.href = url;
+                                    a.download = vis.name;
+                                    a.click();
+                                    URL.revokeObjectURL(url);
+                                  }}
+                                  title={`Download ${vis.name}`}
+                                  className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white"
+                                >
+                                  <Download className="h-3 w-3" />
+                                  <span>Download</span>
+                                </button>
+                                {onOpenArtifactByName && (
+                                  <button
+                                    type="button"
+                                    data-testid="inline-visual-inspect-btn"
+                                    onClick={() => onOpenArtifactByName(vis.name)}
+                                    title="Open in Artifact Inspector"
+                                    className="flex items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10.5px] text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white"
+                                  >
+                                    <ExternalLink className="h-3 w-3" />
+                                    <span>Inspect</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                            <div className="p-2.5">
+                              <HtmlSandboxPreviewCard
+                                code={vis.content}
+                                title={vis.name}
+                                heightClass="h-80"
+                              />
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     {msg.isError ? (
                       <div className="rounded-xl border border-rose-400/20 bg-rose-950/25 p-3 text-xs text-[#FCA5A5] backdrop-blur-sm">
                         {msg.content}
@@ -1823,6 +1920,7 @@ export function CursorChatPanel({
                         text={msg.content}
                         isStreaming={Boolean(msg.isStreaming)}
                         onRunCommand={onRunCommandInTerminal}
+                        onRunPython={onRunPythonCode}
                         onApplyCode={onApplyCodeBlock}
                         activeFileName={activeFilePath.split('/').pop() ?? activeFilePath}
                       />

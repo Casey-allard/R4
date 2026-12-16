@@ -220,6 +220,7 @@ await micropip.install(list(__uor_pkgs))
       const args = Array.isArray(spec.args) ? spec.args : [];
       py.globals.set('__uor_argv', py.toPy(['-c', ...args]));
       py.globals.set('__uor_code', code);
+      py.globals.set('__uor_wants_mpl', /\bmatplotlib\b/.test(code));
       if (!payload.offline) {
         try {
           await py.loadPackagesFromImports(code);
@@ -230,13 +231,44 @@ await micropip.install(list(__uor_pkgs))
       await py.runPythonAsync(`
 import sys, os
 os.environ['MPLBACKEND'] = 'Agg'
-if 'matplotlib' in sys.modules:
-    try:
-        sys.modules['matplotlib'].use('Agg', force=True)
-    except Exception:
-        pass
+_uor_scratch = '/workspace/.scratch'
+os.makedirs(_uor_scratch, exist_ok=True)
+for _f in os.listdir(_uor_scratch):
+    if _f.startswith('plot_') and _f.endswith('.svg'):
+        try:
+            os.remove(os.path.join(_uor_scratch, _f))
+        except Exception:
+            pass
+
+_uor_plot_seq = [0]
+
+def __uor_capture_plots():
+    if 'matplotlib.pyplot' not in sys.modules:
+        return
+    _plt = sys.modules['matplotlib.pyplot']
+    _nums = list(_plt.get_fignums())
+    if not _nums:
+        return
+    os.makedirs(_uor_scratch, exist_ok=True)
+    for _n in _nums:
+        _uor_plot_seq[0] += 1
+        _fig = _plt.figure(_n)
+        _out = f'{_uor_scratch}/plot_{_uor_plot_seq[0]}.svg'
+        _fig.savefig(_out, format='svg', bbox_inches='tight', facecolor=_fig.get_facecolor())
+        print(f'[Saved plot: .scratch/plot_{_uor_plot_seq[0]}.svg]')
+    _plt.close('all')
+
+if __uor_wants_mpl or 'matplotlib' in sys.modules:
+    import matplotlib
+    matplotlib.use('Agg', force=True)
+    import matplotlib.pyplot as _uor_plt
+    _uor_plt.show = lambda *a, **kw: __uor_capture_plots()
+
 sys.argv = list(__uor_argv)
-exec(compile(__uor_code, '<string>', 'exec'), {'__name__': '__main__'})
+try:
+    exec(compile(__uor_code, '<string>', 'exec'), {'__name__': '__main__'})
+finally:
+    __uor_capture_plots()
 `);
     } else if (spec.kind === 'python-file') {
       const rawFile = String(spec.filePath || '');
@@ -253,19 +285,51 @@ exec(compile(__uor_code, '<string>', 'exec'), {'__name__': '__main__'})
       py.globals.set('__uor_argv', py.toPy([absFile, ...args]));
       py.globals.set('__uor_file', absFile);
       py.globals.set('__uor_source', source);
+      py.globals.set('__uor_wants_mpl', /\bmatplotlib\b/.test(source));
       await py.runPythonAsync(`
 import sys, os
 os.environ['MPLBACKEND'] = 'Agg'
-if 'matplotlib' in sys.modules:
-    try:
-        sys.modules['matplotlib'].use('Agg', force=True)
-    except Exception:
-        pass
+_uor_scratch = '/workspace/.scratch'
+os.makedirs(_uor_scratch, exist_ok=True)
+for _f in os.listdir(_uor_scratch):
+    if _f.startswith('plot_') and _f.endswith('.svg'):
+        try:
+            os.remove(os.path.join(_uor_scratch, _f))
+        except Exception:
+            pass
+
+_uor_plot_seq = [0]
+
+def __uor_capture_plots():
+    if 'matplotlib.pyplot' not in sys.modules:
+        return
+    _plt = sys.modules['matplotlib.pyplot']
+    _nums = list(_plt.get_fignums())
+    if not _nums:
+        return
+    os.makedirs(_uor_scratch, exist_ok=True)
+    for _n in _nums:
+        _uor_plot_seq[0] += 1
+        _fig = _plt.figure(_n)
+        _out = f'{_uor_scratch}/plot_{_uor_plot_seq[0]}.svg'
+        _fig.savefig(_out, format='svg', bbox_inches='tight', facecolor=_fig.get_facecolor())
+        print(f'[Saved plot: .scratch/plot_{_uor_plot_seq[0]}.svg]')
+    _plt.close('all')
+
+if __uor_wants_mpl or 'matplotlib' in sys.modules:
+    import matplotlib
+    matplotlib.use('Agg', force=True)
+    import matplotlib.pyplot as _uor_plt
+    _uor_plt.show = lambda *a, **kw: __uor_capture_plots()
+
 sys.argv = list(__uor_argv)
 script_dir = os.path.dirname(__uor_file)
 if script_dir and script_dir not in sys.path:
     sys.path.insert(0, script_dir)
-exec(compile(__uor_source, __uor_file, 'exec'), {'__name__': '__main__', '__file__': __uor_file})
+try:
+    exec(compile(__uor_source, __uor_file, 'exec'), {'__name__': '__main__', '__file__': __uor_file})
+finally:
+    __uor_capture_plots()
 `);
     } else if (spec.kind === 'python-module') {
       const modName = String(spec.moduleName || '');

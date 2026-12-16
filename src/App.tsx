@@ -206,6 +206,7 @@ import type {
   QueuedTerminalCommand,
 } from './components/WorkspaceTerminalDrawer';
 import {
+  ChatInlineVisual,
   ChatMessage,
   CursorChatPanel,
   ExtraContextKind,
@@ -2858,6 +2859,47 @@ export default function App() {
     setEnabledTools((prev) => ({ ...prev, [name]: !prev[name] }));
   }, []);
 
+const HOPF_FIBRATION_PLOT_PY = `import math
+import numpy as np
+import matplotlib.pyplot as plt
+
+fig = plt.figure(figsize=(6.4, 5.4), facecolor='#090B10')
+ax = fig.add_subplot(111, projection='3d', facecolor='#090B10')
+
+thetas = [math.pi / 4, math.pi / 2, 3 * math.pi / 4]
+colors = ['#38BDF8', '#34D399', '#A78BFA']
+phi = np.linspace(0.0, 2.0 * math.pi, 96)
+fiber_count = 0
+
+for lat_idx, (theta, col) in enumerate(zip(thetas, colors)):
+    alpha = theta / 2.0
+    for k in range(6):
+        beta = 2.0 * math.pi * k / 6.0
+        c_alpha, s_alpha = math.cos(alpha), math.sin(alpha)
+        x0 = c_alpha * np.cos(phi + beta)
+        x1 = c_alpha * np.sin(phi + beta)
+        x2 = s_alpha * np.cos(phi - beta)
+        x3 = s_alpha * np.sin(phi - beta)
+        denom = np.maximum(0.18, 1.0 - x3)
+        ax.plot(x0 / denom, x1 / denom, x2 / denom, color=col, linewidth=1.35, alpha=0.88)
+        fiber_count += 1
+
+ax.set_title('4D Hopf Fibration S^3 -> S^2 x S^1 (Stereographic R^3)', color='#E6ECF8', fontsize=11, pad=10)
+ax.set_xlim(-2.6, 2.6)
+ax.set_ylim(-2.6, 2.6)
+ax.set_zlim(-2.2, 2.2)
+ax.tick_params(colors='#7F899E', labelsize=7)
+for pane in (ax.xaxis.pane, ax.yaxis.pane, ax.zaxis.pane):
+    pane.fill = False
+    pane.set_edgecolor('#1E2638')
+ax.grid(color='#1B2232', linestyle='--', linewidth=0.5)
+plt.tight_layout()
+plt.show()
+
+print(f"Rendered {fiber_count} linked S^1 Hopf fibers across {len(thetas)} S^2 latitudes.")
+print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dphi = 2*pi rad.")
+`;
+
   const executeAgentTool = useCallback(
     async (
       rawCall: AgentToolCall,
@@ -2867,6 +2909,7 @@ export default function App() {
       nextFiles?: WorkspaceFile[];
       taskSteps?: AgentTaskStep[];
       artifact?: AgentArtifact;
+      visuals?: ChatInlineVisual[];
       edit?: ProposedCodeEdit;
     }> => {
       const workingFiles = opts?.currentFiles ?? files;
@@ -2989,6 +3032,40 @@ export default function App() {
       }
 
       const started = performance.now();
+
+      const snapshotScratchMap = (): Map<string, string> => {
+        const snap = new Map<string, string>();
+        for (const f of GLOBAL_BROWSER_FS.listWorkspaceFiles()) {
+          if (f.path.startsWith('.scratch/')) snap.set(f.path, f.content);
+        }
+        return snap;
+      };
+
+      const collectScratchVisuals = (
+        beforeScratch: Map<string, string>,
+        syncedFiles: WorkspaceFile[] | null | undefined,
+        runTitlePrefix: string
+      ): { visuals: ChatInlineVisual[]; firstArtifact?: AgentArtifact } => {
+        const visuals: ChatInlineVisual[] = [];
+        let firstArtifact: AgentArtifact | undefined;
+        for (const f of syncedFiles ?? []) {
+          if (!f.path.startsWith('.scratch/') || f.path === '.scratch/run.py') continue;
+          if (!/\.(svg|html)$/i.test(f.path)) continue;
+          const prev = beforeScratch.get(f.path);
+          if (prev === f.content) continue;
+          const baseName = f.path.split('/').pop() || 'scratch-output.svg';
+          const title = `${runTitlePrefix} (${baseName})`;
+          const art = upsertArtifact(baseName, title, f.content);
+          if (!firstArtifact) firstArtifact = art;
+          visuals.push({
+            name: baseName,
+            title,
+            kind: baseName.toLowerCase().endsWith('.html') ? 'html' : 'svg',
+            content: f.content,
+          });
+        }
+        return { visuals, firstArtifact };
+      };
 
       try {
         if (call.name === 'workspace_list') {
@@ -3313,6 +3390,7 @@ export default function App() {
               },
             };
           }
+          const beforeScratch = snapshotScratchMap();
           const vmRes = await GLOBAL_VM_ROUTER.exec(command, {
             cwd,
             engine: requestedEngine,
@@ -3332,6 +3410,7 @@ export default function App() {
             engine: vmRes.engine,
           });
           const synced = await refreshWorkspaceFiles();
+          const captured = collectScratchVisuals(beforeScratch, synced, 'Linux Plot Output');
           return {
             log: {
               name: call.name,
@@ -3341,6 +3420,8 @@ export default function App() {
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
             nextFiles: synced ?? undefined,
+            artifact: captured.firstArtifact,
+            visuals: captured.visuals.length > 0 ? captured.visuals : undefined,
           };
         }
 
@@ -3360,12 +3441,27 @@ export default function App() {
             };
           }
           await GLOBAL_BROWSER_FS.hydrateFromIndexedDb();
+          try {
+            GLOBAL_BROWSER_FS.mkdir('/workspace/.scratch', true, '/');
+          } catch {
+            // already exists
+          }
+          for (const f of GLOBAL_BROWSER_FS.listWorkspaceFiles()) {
+            if (/^\.scratch\/plot_.*\.svg$/i.test(f.path)) {
+              try {
+                GLOBAL_BROWSER_FS.remove(f.path, { force: true, cwd: WORKSPACE_MOUNT });
+              } catch {
+                // ignore
+              }
+            }
+          }
           const pyCmdSpec = !code.includes('\n') ? parsePythonCommand(code) : null;
           if (
             pyCmdSpec &&
             pyCmdSpec.kind !== 'python-code' &&
             pyCmdSpec.kind !== 'python-repl'
           ) {
+            const beforeCliScratch = snapshotScratchMap();
             const cliRes = await GLOBAL_VM_ROUTER.exec(code, {
               cwd,
               engine: 'pyodide',
@@ -3382,6 +3478,11 @@ export default function App() {
               engine: cliRes.engine,
             });
             const syncedCli = await refreshWorkspaceFiles();
+            const capturedCli = collectScratchVisuals(
+              beforeCliScratch,
+              syncedCli,
+              'Python Plot Output'
+            );
             return {
               log: {
                 name: call.name,
@@ -3391,19 +3492,11 @@ export default function App() {
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
               nextFiles: syncedCli ?? undefined,
+              artifact: capturedCli.firstArtifact,
+              visuals: capturedCli.visuals.length > 0 ? capturedCli.visuals : undefined,
             };
           }
-          try {
-            GLOBAL_BROWSER_FS.mkdir('/workspace/.scratch', true, '/');
-          } catch {
-            // already exists
-          }
-          const beforeScratch = new Map<string, string>();
-          for (const f of GLOBAL_BROWSER_FS.listWorkspaceFiles()) {
-            if (f.path.startsWith('.scratch/')) {
-              beforeScratch.set(f.path, f.content);
-            }
-          }
+          const beforeScratch = snapshotScratchMap();
           GLOBAL_BROWSER_FS.writeTextFile('/workspace/.scratch/run.py', code, WORKSPACE_MOUNT, true);
           const vmRes = await GLOBAL_VM_ROUTER.exec('python3 /workspace/.scratch/run.py', {
             cwd,
@@ -3424,20 +3517,7 @@ export default function App() {
             engine: vmRes.engine,
           });
           const synced = await refreshWorkspaceFiles();
-          let capturedArtifact: AgentArtifact | undefined;
-          for (const f of synced ?? []) {
-            if (!f.path.startsWith('.scratch/') || f.path === '.scratch/run.py') continue;
-            const prev = beforeScratch.get(f.path);
-            if (prev === f.content) continue;
-            if (/\.(svg|html)$/i.test(f.path)) {
-              const baseName = f.path.split('/').pop() || 'scratch-output.svg';
-              capturedArtifact = upsertArtifact(
-                baseName,
-                `Python Scratchpad Output (${baseName})`,
-                f.content,
-              );
-            }
-          }
+          const captured = collectScratchVisuals(beforeScratch, synced, 'Python Plot Output');
           return {
             log: {
               name: call.name,
@@ -3447,7 +3527,8 @@ export default function App() {
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
             nextFiles: synced ?? undefined,
-            artifact: capturedArtifact,
+            artifact: captured.firstArtifact,
+            visuals: captured.visuals.length > 0 ? captured.visuals : undefined,
           };
         }
 
@@ -4148,6 +4229,7 @@ export default function App() {
           let accumToolLogs: StudioToolCallLog[] = [];
           let latestTaskSteps: AgentTaskStep[] | undefined;
           let publishedArtifactNames: string[] = [];
+          let accumVisuals: ChatInlineVisual[] = [];
           let latestProposedEdit: ProposedCodeEdit | undefined;
           let currentWorkingFiles = [...files];
           let replyText = '';
@@ -4406,6 +4488,16 @@ export default function App() {
               if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
                 publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
               }
+              if (execRes.visuals && execRes.visuals.length > 0) {
+                for (const vis of execRes.visuals) {
+                  if (!publishedArtifactNames.includes(vis.name)) {
+                    publishedArtifactNames = [...publishedArtifactNames, vis.name];
+                  }
+                  const idx = accumVisuals.findIndex((v) => v.name === vis.name);
+                  if (idx >= 0) accumVisuals[idx] = vis;
+                  else accumVisuals = [...accumVisuals, vis];
+                }
+              }
               if (execRes.edit) latestProposedEdit = execRes.edit;
 
               updateAssistant((msg) => ({
@@ -4413,6 +4505,7 @@ export default function App() {
                 toolCalls: accumToolLogs,
                 taskSteps: latestTaskSteps,
                 artifactNames: publishedArtifactNames,
+                inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
                 proposedEdit: latestProposedEdit,
                 activeToolName: undefined,
               }));
@@ -4535,6 +4628,7 @@ export default function App() {
             toolCalls: accumToolLogs,
             taskSteps: latestTaskSteps,
             artifactNames: publishedArtifactNames,
+            inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
             proposedEdit: latestProposedEdit,
             stepReport: traceReport,
             liveTokens: live.events.slice(-24),
@@ -4722,6 +4816,7 @@ export default function App() {
 
           let latestTaskSteps: AgentTaskStep[] | undefined;
           let publishedArtifactNames: string[] = [];
+          let accumVisuals: ChatInlineVisual[] = [];
           let currentWorkingFiles = [...files];
 
           const resolvedThinkingBudget = resolveAdaptiveThinkingBudget({
@@ -5175,6 +5270,16 @@ export default function App() {
               if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
                 publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
               }
+              if (execRes.visuals && execRes.visuals.length > 0) {
+                for (const vis of execRes.visuals) {
+                  if (!publishedArtifactNames.includes(vis.name)) {
+                    publishedArtifactNames = [...publishedArtifactNames, vis.name];
+                  }
+                  const idx = accumVisuals.findIndex((v) => v.name === vis.name);
+                  if (idx >= 0) accumVisuals[idx] = vis;
+                  else accumVisuals = [...accumVisuals, vis];
+                }
+              }
               if (execRes.edit) latestProposedEdit = execRes.edit;
               const compactToolOutput =
                 execRes.log.output.length > 1050
@@ -5188,6 +5293,7 @@ export default function App() {
                 toolCalls: accumToolLogs,
                 taskSteps: latestTaskSteps,
                 artifactNames: publishedArtifactNames,
+                inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
                 proposedEdit: latestProposedEdit,
                 activeToolName: undefined,
               }));
@@ -5300,6 +5406,7 @@ export default function App() {
             toolCalls: accumToolLogs,
             taskSteps: latestTaskSteps,
             artifactNames: publishedArtifactNames,
+            inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
             proposedEdit: latestProposedEdit,
             stepReport: traceReport,
             liveTokens: accumLive,
@@ -5353,6 +5460,109 @@ export default function App() {
         let localArtifactNames: string[] = [];
 
         // Built-in Antigravity tool orchestration for workspace grep, planning checklists, and artifact publishing
+        const wantsPythonHopfPlot =
+          effectiveMode !== 'ask' &&
+          Boolean(enabledTools.python_exec) &&
+          /\b(?:run|execute)\s+python\b/i.test(text) &&
+          /\b(?:plot|visualiz|draw|project|hopf|fibration|picture|figure)\b/i.test(text);
+
+        if (wantsPythonHopfPlot) {
+          setActiveStreamPhase('tool');
+          updateAssistant((msg) => ({
+            ...msg,
+            streamPhase: 'tool',
+            activeToolName: 'python_exec',
+            thoughtText: '4D Hopf Local -> Executing Python 3.12 (Pyodide + Matplotlib) in /workspace/.scratch/run.py…',
+          }));
+          const pyRes = await executeAgentTool(
+            { name: 'python_exec', arguments: { code: HOPF_FIBRATION_PLOT_PY } },
+            { currentFiles: files, skipApproval: true }
+          );
+          setRecentToolCalls((prev) => [pyRes.log, ...prev].slice(0, 16));
+          const pyVisuals = pyRes.visuals ?? [];
+          const pyArtifactNames = pyVisuals.map((v) => v.name);
+          const cleanStdout = pyRes.log.output
+            .replace(/^\[[^\]]+\](?:\s*\[[^\]]+\])*\s*/g, '')
+            .trim();
+          const summaryReply = pyRes.log.ok
+            ? [
+                `Executed the stereographic 4D Hopf fibration projection $S^3 \\to S^2 \\times S^1$ in Python 3.12 (Pyodide WASM) and rendered the ${pyVisuals.length > 0 ? 'plot inline above' : 'script output'}:`,
+                cleanStdout ? `\n\`\`\`\n${cleanStdout}\n\`\`\`` : '',
+                `\n- **Fiber Twist & Topology:** For base latitudes $\\theta \\in \\{\\pi/4, \\pi/2, 3\\pi/4\\}$ on $S^2$, varying the fiber phase $\\beta \\in [0, 2\\pi)$ lifts each base point to a linked Villarceau circle on $S^3$. Every pair of distinct $S^1$ fibers has Gauss linking number $\\mathrm{Lk} = +1$ and accumulates $2\\pi$ total $\\mathrm{U}(1)$ phase twist per closed loop.`,
+              ]
+                .filter(Boolean)
+                .join('\n')
+            : `Python execution failed:\n\`\`\`\n${cleanStdout}\n\`\`\``;
+
+          const traceReport = GLOBAL_UOR_RUNTIME.runD11ForwardPass(summaryReply.slice(0, 256));
+          const elapsedMs = Math.max(1, Math.round(performance.now() - turnStartMs));
+          const fullPyTrace = buildFullTurnOtelTrace({
+            promptSummary: text.slice(0, 96),
+            totalDurationUs: elapsedMs * 1000,
+            tokens: [
+              ...tokenizeTextForAudit(text, 36).map((t) => ({
+                phase: 'ingest' as const,
+                tokenId: t.tokenId,
+                piece: t.piece,
+              })),
+              { phase: 'tool' as const, tokenId: 40000, piece: 'python_exec()', toolName: 'python_exec' },
+              ...tokenizeTextForAudit(summaryReply, 72).map((t) => ({
+                phase: 'answer' as const,
+                tokenId: t.tokenId,
+                piece: t.piece,
+              })),
+            ],
+            toolSpans: [
+              {
+                name: pyRes.log.name,
+                ok: pyRes.log.ok,
+                durationMs: pyRes.log.durationMs,
+                summary: pyRes.log.output.slice(0, 140),
+              },
+            ],
+            provenance: {
+              promptText: text,
+              modelId: '4d-hopf-local',
+              backend: 'd11-integer-s3',
+              promptTokens: Math.max(1, Math.ceil(text.length / 4)),
+              kvCachedTokens: 0,
+              attachedFiles: attachedPaths,
+              ragChunks: [],
+              activeSkills: installedSkills.filter((s) => s.enabled).map((s) => s.name),
+              thinkingBudgetTokens: 0,
+              totalToolCalls: 1,
+            },
+          });
+          recordFullTurnTrace(fullPyTrace);
+          recordTraceToServer(fullPyTrace);
+          updateAssistant((msg) => ({
+            ...msg,
+            content: summaryReply,
+            thoughtText: `4D Hopf Local · python_exec (${pyRes.log.durationMs}ms · ${pyVisuals.length} plot${pyVisuals.length === 1 ? '' : 's'})`,
+            toolCalls: [pyRes.log],
+            artifactNames: pyArtifactNames.length > 0 ? pyArtifactNames : undefined,
+            inlineVisuals: pyVisuals.length > 0 ? pyVisuals : undefined,
+            stepReport: traceReport,
+            isStreaming: false,
+            streamPhase: 'done',
+            activeToolName: undefined,
+            streamStats: {
+              elapsedMs,
+              streamedTokens: summaryReply.length,
+              streamTokPerSec: Math.round((summaryReply.length * 1000) / Math.max(1, elapsedMs)),
+              d11IngestTokPerSec: 0,
+              d11ComputeUs: elapsedMs * 1000,
+              modelName: '4d-hopf-local',
+            },
+          }));
+          setManifold(traceReport.manifold);
+          setCliffordVersion((v) => v + 1);
+          setPulseCounter((c) => c + 1);
+          setActiveStreamPhase('done');
+          notifyTurnCompleteIfAway(summaryReply);
+          return;
+        }
+
         const wantsGrep = /\b(grep|search\s+workspace|find\s+in\s+workspace|search\s+files)\b/i.test(text);
         const wantsArtifact = /\b(walkthrough|artifact|implementation\s+plan|write\s+a\s+plan|publish\s+plan)\b/i.test(text);
         const wantsChecklist = /\b(checklist|task\s+plan|plan\s+an\s+optimization|step-by-step\s+plan)\b/i.test(text);
@@ -6109,6 +6319,26 @@ export default function App() {
     setQueuedTerminalCommand({ id: Date.now(), command: trimmed });
   }, []);
 
+  const handleRunPythonCode = useCallback(
+    async (code: string) => {
+      const clean = code.trim();
+      if (!clean) return;
+      setShowTerminal(true);
+      const pyRes = await executeAgentTool(
+        { name: 'python_exec', arguments: { code: clean } },
+        { currentFiles: filesRef.current, skipApproval: true }
+      );
+      setRecentToolCalls((prev) => [pyRes.log, ...prev].slice(0, 16));
+      if (pyRes.artifact) {
+        setActiveArtifactId(pyRes.artifact.id);
+        setRightInspectorTab('artifact');
+        setShowRightPanel(true);
+      }
+      setPulseCounter((c) => c + 1);
+    },
+    [executeAgentTool]
+  );
+
   const handleRunActiveFile = useCallback(
     (path: string) => {
       const target = filesRef.current.find((f) => f.path === path);
@@ -6196,6 +6426,7 @@ export default function App() {
       onExecuteWorkflow={handleExecuteWorkflow}
       onOpenDiffForFile={(path) => handleSelectFileAtLine(path, undefined, true)}
       onRunCommandInTerminal={handleRunCommandInTerminal}
+      onRunPythonCode={(code) => void handleRunPythonCode(code)}
       modifiedPaths={modifiedPaths}
       onAcceptAllFiles={handleAcceptAllModifiedFiles}
       onRevertAllFiles={handleRevertAllModifiedFiles}

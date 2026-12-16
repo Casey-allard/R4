@@ -480,7 +480,9 @@ const CHECKLIST_REQUEST_RE = /\b(checklist|task\s*plan)\b/i;
 const WORKSPACE_LIST_REQUEST_RE =
   /\b(list|show|enumerate|display)\s+(?:all\s+|the\s+)?(?:workspace\s+|linux\s+workspace\s+|project\s+)?files?\b|\blist\s+(?:the\s+)?(?:linux\s+)?workspace\b/i;
 const SHELL_COMMAND_REQUEST_RE =
-  /\b(?:run|execute)\s+`?(?:uname|ls|pwd|whoami|node|npm|npx|python3?|git|curl|wget|cat|wc|df|du|env|ps|echo|date|id|head|tail|find|grep|rg)\b|\buname\s+-[a-z]+\b/i;
+  /\b(?:run|execute)\s+`?(?:uname|ls|pwd|whoami|node|npm|npx|python3?\s+(?:-[Vc]|--version|\S+\.py\b)|git|curl|wget|cat|wc|df|du|env|ps|echo|date|id|head|tail|find|grep|rg)\b|\buname\s+-[a-z]+\b/i;
+const PYTHON_EXEC_REQUEST_RE =
+  /\b(?:run|execute|use)\s+python\b(?!3?\s+(?:-[Vc]|--version))|\b(?:plot|visualiz|draw|graph|chart)\b[\s\S]{0,80}\b(?:python|matplotlib|projection|fibration|hopf)\b/i;
 const UNFINISHED_NARRATION_TAIL_RE =
   /(?:the user wants|next,?\s*i (?:will|need to|should|can)|let me (?:now )?(?:write|create|build|call|draft|list|run)|i will now|now i will|now let's)\b[^\n]{0,140}\.?$/i;
 
@@ -507,6 +509,10 @@ function hasLinuxExecResult(logs: readonly ExecutedToolLogLike[]): boolean {
   return logs.some((l) => l.ok && (l.name === 'linux_exec' || l.name === 'python_exec'));
 }
 
+function hasPythonExecResult(logs: readonly ExecutedToolLogLike[]): boolean {
+  return logs.some((l) => l.ok && l.name === 'python_exec');
+}
+
 function areAllRequestedMultiStepsComplete(params: {
   readonly userPrompt: string;
   readonly executedLogs: readonly ExecutedToolLogLike[];
@@ -521,13 +527,17 @@ function areAllRequestedMultiStepsComplete(params: {
     CHECKLIST_REQUEST_RE.test(userPrompt) && /\b(plan|create|make|build|write|draft)\b/i.test(userPrompt);
   const wantsList = WORKSPACE_LIST_REQUEST_RE.test(userPrompt);
   const wantsShell = SHELL_COMMAND_REQUEST_RE.test(userPrompt);
+  const wantsPython = PYTHON_EXEC_REQUEST_RE.test(userPrompt);
 
   if (wantsArtifact && publishedArtifactCount === 0) return false;
   if (wantsChecklist && taskStepCount === 0) return false;
   if (wantsList && !hasWorkspaceListResult(executedLogs)) return false;
   if (wantsShell && !hasLinuxExecResult(executedLogs)) return false;
+  if (wantsPython && !hasPythonExecResult(executedLogs) && !hasLinuxExecResult(executedLogs)) {
+    return false;
+  }
 
-  return wantsArtifact || wantsChecklist || wantsList || wantsShell;
+  return wantsArtifact || wantsChecklist || wantsList || wantsShell || wantsPython;
 }
 
 /**
@@ -633,6 +643,14 @@ export function buildPostToolFollowupPrompt(params: {
     /<tool_response\s+name="(?:linux_exec|python_exec)"\s+ok="false">/i.test(toolResponsesText)
   ) {
     return `${toolResponsesText}\nThe command failed. Check the exit code and stderr above, fix the syntax or tool choice (you are already root without sudo; npm/cargo/rustc are not installed; use python_exec for Python code and github_status/github_pull for repo status when no .git exists), and retry once with a corrected command or explain the error concisely.`;
+  }
+
+  if (
+    hasUsableToolResult &&
+    hasPythonExecResult(executedLogs) &&
+    (/\[Saved plot:/i.test(toolResponsesText) || PYTHON_EXEC_REQUEST_RE.test(userPrompt))
+  ) {
+    return `${toolResponsesText}\nPython execution succeeded (and any generated plot is already displayed inline to the user). Summarize the exact printed values and findings concisely without repeating the full script or calling more tools.`;
   }
 
   if (
@@ -878,6 +896,9 @@ export function buildDeterministicToolFallbackSummary(params: {
       const cmd = String(log.args?.command ?? '').trim();
       const firstLines = out.split('\n').slice(0, 8).join('\n');
       sections.push(cmd ? `**\`${cmd}\`:**\n\`\`\`\n${firstLines}\n\`\`\`` : `\`\`\`\n${firstLines}\n\`\`\``);
+    } else if (log.name === 'python_exec') {
+      const firstLines = out.split('\n').slice(0, 10).join('\n');
+      sections.push(`**Python output:**\n\`\`\`\n${firstLines}\n\`\`\``);
     } else if (log.name === 'workspace_list') {
       const fileLines = out
         .split('\n')
