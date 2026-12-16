@@ -232,6 +232,9 @@ interface CursorChatPanelProps {
   onOpenDiffForFile?: (path: string) => void;
   onRunCommandInTerminal?: (command: string) => void;
   onRunPythonCode?: (code: string) => void;
+  onToggleTaskStep?: (messageId: string, stepIndex: number) => void;
+  onRunTaskStep?: (stepTitle: string) => void;
+  onExecuteTaskPlan?: (steps: readonly AgentTaskStep[]) => void;
   modifiedPaths?: readonly string[];
   onAcceptFile?: (path: string) => void;
   onRevertFile?: (path: string) => void;
@@ -873,6 +876,9 @@ export function CursorChatPanel({
   onOpenDiffForFile,
   onRunCommandInTerminal,
   onRunPythonCode,
+  onToggleTaskStep,
+  onRunTaskStep,
+  onExecuteTaskPlan,
   modifiedPaths = [],
   onAcceptFile,
   onRevertFile,
@@ -2092,6 +2098,9 @@ export function CursorChatPanel({
                       onOpenDiffForFile={onOpenDiffForFile}
                       onRunCommandInTerminal={onRunCommandInTerminal}
                       onOpenArtifactByName={onOpenArtifactByName}
+                      onToggleTaskStep={onToggleTaskStep}
+                      onRunTaskStep={onRunTaskStep}
+                      onExecuteTaskPlan={onExecuteTaskPlan}
                     />
 
                     {/* Antigravity Per-Turn Diff & Inline Visual Outputs (deduplicated) */}

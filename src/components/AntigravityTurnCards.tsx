@@ -11,6 +11,7 @@ import {
   History,
   Layers,
   Loader2,
+  Play,
   Search,
   Terminal,
   Wrench,
@@ -128,7 +129,9 @@ function getToolActionMeta(tc: StudioToolCallLog): { title: string; preview: str
                                   ? `#${String(tc.args.pull_number ?? '')} (${String(tc.args.merge_method ?? 'squash')})`
                                   : tc.name === 'github_status'
                                     ? String(tc.args.dir ?? 'active repo')
-                                    : JSON.stringify(tc.args).slice(0, 60);
+                                    : tc.name === 'spawn_subagent'
+                                      ? `${String(tc.args.role ?? 'Worker')}: ${String(tc.args.prompt ?? '').slice(0, 42)}`
+                                      : JSON.stringify(tc.args).slice(0, 60);
 
   const title =
     tc.name === 'python_exec'
@@ -171,7 +174,9 @@ function getToolActionMeta(tc: StudioToolCallLog): { title: string; preview: str
                                           ? 'Listed PRs'
                                           : tc.name === 'github_merge_pr'
                                             ? 'Merged PR'
-                                            : tc.name === 'studio_view'
+                                            : tc.name === 'spawn_subagent'
+                                              ? 'Spawned subagent'
+                                              : tc.name === 'studio_view'
                                               ? 'Switched view'
                                               : tc.name;
 
@@ -188,6 +193,9 @@ interface AntigravityTaskBoundaryCardProps {
   onOpenDiffForFile?: (path: string) => void;
   onRunCommandInTerminal?: (command: string) => void;
   onOpenArtifactByName: (name: string) => void;
+  onToggleTaskStep?: (messageId: string, stepIndex: number) => void;
+  onRunTaskStep?: (stepTitle: string) => void;
+  onExecuteTaskPlan?: (steps: readonly AgentTaskStep[]) => void;
 }
 
 export function AntigravityTaskBoundaryCard({
@@ -200,6 +208,9 @@ export function AntigravityTaskBoundaryCard({
   onOpenDiffForFile,
   onRunCommandInTerminal,
   onOpenArtifactByName,
+  onToggleTaskStep,
+  onRunTaskStep,
+  onExecuteTaskPlan,
 }: AntigravityTaskBoundaryCardProps) {
   const hasSteps = taskSteps.length > 0;
   const hasTools = toolCalls.length > 0;
@@ -233,32 +244,46 @@ export function AntigravityTaskBoundaryCard({
 
   return (
     <div data-testid="antigravity-task-card" className="text-[11.5px]">
-      <button
-        type="button"
-        onClick={() => setExpanded((v) => !v)}
-        aria-expanded={expanded}
-        className="flex items-center gap-1.5 py-0.5 text-left text-[#8D97AB] transition-colors hover:text-[#E2E8F5] cursor-pointer"
-      >
-        {isStreaming ? (
-          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#38BDF8]" />
-        ) : expanded ? (
-          <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7B91]" />
-        ) : (
-          <ChevronRight className="h-3 w-3 shrink-0 text-[#6F7B91]" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
+          className="flex min-w-0 items-center gap-1.5 py-0.5 text-left text-[#8D97AB] transition-colors hover:text-[#E2E8F5] cursor-pointer"
+        >
+          {isStreaming ? (
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#38BDF8]" />
+          ) : expanded ? (
+            <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7B91]" />
+          ) : (
+            <ChevronRight className="h-3 w-3 shrink-0 text-[#6F7B91]" />
+          )}
+          <span className="truncate font-medium text-[#AEB8CC]">{headerTitle}</span>
+          {visibleTools.length > 0 && (
+            <span className="font-mono text-[10.5px] tabular-nums text-[#697489]">
+              · {visibleTools.length} {visibleTools.length === 1 ? 'step' : 'steps'}
+              {totalDurationMs > 0 ? ` (${totalDurationMs}ms)` : ''}
+            </span>
+          )}
+          {!isStreaming && errorCount > 0 && (
+            <span className="font-mono text-[10.5px] tabular-nums text-[#FCA5A5]">
+              · {errorCount} failed
+            </span>
+          )}
+        </button>
+
+        {!isStreaming && hasSteps && doneCount < taskSteps.length && onExecuteTaskPlan && (
+          <button
+            type="button"
+            data-testid="task-card-execute-plan"
+            onClick={() => onExecuteTaskPlan(taskSteps)}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10.5px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white cursor-pointer"
+          >
+            <Play className="h-2.5 w-2.5" />
+            <span>Execute Plan</span>
+          </button>
         )}
-        <span className="truncate font-medium text-[#AEB8CC]">{headerTitle}</span>
-        {visibleTools.length > 0 && (
-          <span className="font-mono text-[10.5px] tabular-nums text-[#697489]">
-            · {visibleTools.length} {visibleTools.length === 1 ? 'step' : 'steps'}
-            {totalDurationMs > 0 ? ` (${totalDurationMs}ms)` : ''}
-          </span>
-        )}
-        {!isStreaming && errorCount > 0 && (
-          <span className="font-mono text-[10.5px] tabular-nums text-[#FCA5A5]">
-            · {errorCount} failed
-          </span>
-        )}
-      </button>
+      </div>
 
       {expanded && (
         <div className="mt-1.5 ml-1.5 space-y-1.5 border-l border-white/[0.08] pl-3">
@@ -267,30 +292,51 @@ export function AntigravityTaskBoundaryCard({
               {taskSteps.map((step, sIdx) => (
                 <div
                   key={`${messageId}-step-${sIdx}-${step.title}`}
-                  className="flex items-center gap-2 text-[12px]"
+                  className="group flex items-center justify-between gap-2 text-[12px]"
                 >
-                  {step.status === 'done' ? (
-                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
-                  ) : step.status === 'in_progress' ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#38BDF8]" />
-                  ) : step.status === 'failed' ? (
-                    <XCircle className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
-                  ) : (
-                    <Circle className="h-3.5 w-3.5 shrink-0 text-[#556075]" />
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!onToggleTaskStep}
+                      onClick={() => onToggleTaskStep?.(messageId, sIdx)}
+                      aria-label={`Toggle step ${step.title}`}
+                      className={`shrink-0 ${onToggleTaskStep ? 'cursor-pointer hover:opacity-85' : 'cursor-default'}`}
+                    >
+                      {step.status === 'done' ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                      ) : step.status === 'in_progress' && isStreaming ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#38BDF8]" />
+                      ) : step.status === 'in_progress' ? (
+                        <Circle className="h-3.5 w-3.5 shrink-0 text-[#FBBF24]" />
+                      ) : step.status === 'failed' ? (
+                        <XCircle className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
+                      ) : (
+                        <Circle className="h-3.5 w-3.5 shrink-0 text-[#556075]" />
+                      )}
+                    </button>
+                    <span
+                      className={
+                        step.status === 'done'
+                          ? 'text-[#8F99AD] line-through decoration-white/20'
+                          : step.status === 'in_progress'
+                            ? 'font-medium text-white'
+                            : step.status === 'failed'
+                              ? 'text-[#FCA5A5]'
+                              : 'text-[#747F95]'
+                      }
+                    >
+                      {step.title}
+                    </span>
+                  </div>
+                  {!isStreaming && step.status === 'pending' && onRunTaskStep && (
+                    <button
+                      type="button"
+                      onClick={() => onRunTaskStep(step.title)}
+                      className="shrink-0 rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-[#93B8FF] opacity-0 transition-all group-hover:opacity-100 hover:border-[#38BDF8]/40 hover:bg-[#38BDF8]/15 hover:text-white cursor-pointer"
+                    >
+                      Run
+                    </button>
                   )}
-                  <span
-                    className={
-                      step.status === 'done'
-                        ? 'text-[#8F99AD]'
-                        : step.status === 'in_progress'
-                          ? 'font-medium text-white'
-                          : step.status === 'failed'
-                            ? 'text-[#FCA5A5]'
-                            : 'text-[#747F95]'
-                    }
-                  >
-                    {step.title}
-                  </span>
                 </div>
               ))}
             </div>

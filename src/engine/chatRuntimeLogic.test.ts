@@ -6,6 +6,7 @@ import {
   fitMessagesToCacheBudget,
 } from './convertedUorR4Model';
 import {
+  advanceTaskStepsForTool,
   applyMentionSelection,
   applyOpenAiSseLine,
   buildAvailableChatModels,
@@ -18,6 +19,7 @@ import {
   detectUnfinishedMultiStepReply,
   extractLastAssistantPythonCode,
   extractMentionQuery,
+  finalizeTurnTaskSteps,
   formatConversationAsMarkdown,
   getAccumulatedOpenAiToolCalls,
   isFollowupRunPriorCodeRequest,
@@ -1075,6 +1077,81 @@ test('extractMermaidCodeFromMarkdown rescues closed and unclosed mermaid fences'
 
   assert.equal(extractMermaidCodeFromMarkdown('Plain text with no diagram'), null);
 });
+
+test('advanceTaskStepsForTool and finalizeTurnTaskSteps settle active steps cleanly', () => {
+  const initial = [
+    { title: 'Inspect workspace files', status: 'pending' as const },
+    { title: 'Run verification script', status: 'pending' as const },
+    { title: 'Write concise summary', status: 'pending' as const },
+  ];
+
+  // task_plan itself does not advance a step
+  assert.deepEqual(advanceTaskStepsForTool(initial, 'task_plan', true), initial);
+
+  // Executing first tool marks step 0 done and step 1 in_progress
+  const afterFirst = advanceTaskStepsForTool(initial, 'workspace_read', true)!;
+  assert.deepEqual(
+    afterFirst.map((s) => s.status),
+    ['done', 'in_progress', 'pending']
+  );
+
+  // A failed tool keeps step 1 in_progress while retrying
+  const afterFail = advanceTaskStepsForTool(afterFirst, 'linux_exec', false)!;
+  assert.deepEqual(
+    afterFail.map((s) => s.status),
+    ['done', 'in_progress', 'pending']
+  );
+
+  // Aborting marks active step failed and leaves no spinning in_progress step
+  const aborted = finalizeTurnTaskSteps(afterFail, {
+    ok: false,
+    aborted: true,
+    executedActionTools: 1,
+  })!;
+  assert.deepEqual(
+    aborted.map((s) => s.status),
+    ['done', 'failed', 'pending']
+  );
+
+  // Plan-only turns revert stray in_progress steps cleanly to pending
+  const planOnly = finalizeTurnTaskSteps(afterFirst, {
+    ok: true,
+    executedActionTools: 0,
+    planOnlyMode: true,
+  })!;
+  assert.deepEqual(
+    planOnly.map((s) => s.status),
+    ['done', 'pending', 'pending']
+  );
+
+  // Completed turn with enough action tools marks remaining steps done cleanly
+  const finishedSmall = finalizeTurnTaskSteps(afterFirst, {
+    ok: true,
+    executedActionTools: 2,
+  })!;
+  assert.deepEqual(
+    finishedSmall.map((s) => s.status),
+    ['done', 'done', 'done']
+  );
+
+  // Longer plan with all pending steps marks only executed count when turn did fewer actions
+  const fiveSteps = [
+    { title: 'Step A inspect files', status: 'pending' as const },
+    { title: 'Step B read config', status: 'pending' as const },
+    { title: 'Step C edit handler', status: 'pending' as const },
+    { title: 'Step D run tests', status: 'pending' as const },
+    { title: 'Step E review diff', status: 'pending' as const },
+  ];
+  const partialDone = finalizeTurnTaskSteps(fiveSteps, {
+    ok: true,
+    executedActionTools: 2,
+  })!;
+  assert.deepEqual(
+    partialDone.map((s) => s.status),
+    ['done', 'done', 'pending', 'pending', 'pending']
+  );
+});
+
 
 
 

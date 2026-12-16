@@ -104,6 +104,7 @@ import {
   AgentTaskStep,
   AgentToolCall,
   AgentToolName,
+  StudioSubagentRecord,
   TOOL_BY_NAME,
   applyWorkspaceReplace,
   buildConvertedAgentSystemPrompt,
@@ -129,6 +130,7 @@ import {
   MaxOutputTokensSetting,
   SlashCommandName,
   ThinkingBudgetSetting,
+  advanceTaskStepsForTool,
   applyOpenAiSseLine,
   buildDeterministicToolFallbackSummary,
   buildPostToolFollowupPrompt,
@@ -136,6 +138,7 @@ import {
   createOpenAiSseAccumulator,
   detectUnfinishedMultiStepReply,
   extractLastAssistantPythonCode,
+  finalizeTurnTaskSteps,
   formatConversationAsMarkdown,
   getAccumulatedOpenAiToolCalls,
   isFollowupRunPriorCodeRequest,
@@ -657,7 +660,12 @@ export default function App() {
     readonly nonce: number;
   } | null>(null);
   const [isRestoringOfflineModel, setIsRestoringOfflineModel] = useState(true);
-  const [rightInspectorTab, setRightInspectorTab] = useState<RightInspectorTab>('hopf');
+  const [rightInspectorTab, setRightInspectorTab] = useState<RightInspectorTab>('tasks');
+  const [manualPlanSteps, setManualPlanSteps] = useState<AgentTaskStep[]>([]);
+  const [subagents, setSubagents] = useState<StudioSubagentRecord[]>([]);
+  const subagentAbortsRef = useRef<Map<string, AbortController>>(new Map());
+  const launchSubagentRef = useRef<((role: string, prompt: string) => StudioSubagentRecord) | null>(null);
+  const sendMessageRef = useRef<((text: string, modeOverride?: ChatMode) => Promise<void> | void) | null>(null);
   const [lastLabView, setLastLabView] = useState<'traces' | 'telemetry' | 'scoreboard'>('traces');
   const [updateAvailable, setUpdateAvailable] = useState(false);
   const [updateDismissed, setUpdateDismissed] = useState(false);
@@ -3297,9 +3305,9 @@ export default function App() {
     (code: string, _lang: string) => {
       const targetPath = activeFilePath || files[0]?.path || 'src/scratch.ts';
       handleChangeFileContent(targetPath, code, { forceSnapshot: true });
-      setRightInspectorTab('diff');
+      setRightInspectorTab('tasks');
       setShowRightPanel(true);
-      pushToast(`Applied code to ${targetPath}`, 'success', 'Inspect or revert in the Diff tab');
+      pushToast(`Applied code to ${targetPath}`, 'success', 'Inspect or revert in Tasks → Pending Changes');
     },
     [activeFilePath, files, handleChangeFileContent, pushToast]
   );
@@ -4084,6 +4092,34 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
             taskSteps: steps,
+          };
+        }
+
+        if (call.name === 'spawn_subagent') {
+          const role = String(argsObj.role ?? 'Researcher').trim() || 'Researcher';
+          const subPrompt = String(argsObj.prompt ?? '').trim();
+          if (!subPrompt) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: 'Missing required `prompt` argument for spawn_subagent.',
+                ok: false,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          const created = launchSubagentRef.current?.(role, subPrompt);
+          return {
+            log: {
+              name: call.name,
+              args: argsObj,
+              output: created
+                ? `Launched ${created.role} background subagent (${created.id}) in Tasks → Subagents.`
+                : `Queued ${role} subagent task.`,
+              ok: true,
+              durationMs: Math.max(1, Math.round(performance.now() - started)),
+            },
           };
         }
 
@@ -5150,7 +5186,15 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               if (execRes.nextFiles) currentWorkingFiles = execRes.nextFiles;
               accumToolLogs = [...accumToolLogs, execRes.log];
               setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
-              if (execRes.taskSteps && execRes.taskSteps.length > 0) latestTaskSteps = execRes.taskSteps;
+              if (execRes.taskSteps && execRes.taskSteps.length > 0) {
+                latestTaskSteps = execRes.taskSteps;
+              } else if (latestTaskSteps && latestTaskSteps.length > 0 && call.name !== 'task_plan') {
+                latestTaskSteps = advanceTaskStepsForTool(
+                  latestTaskSteps,
+                  call.name,
+                  execRes.log.ok
+                );
+              }
               if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
                 publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
               }
@@ -5286,13 +5330,20 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             `Root κ: ${traceReport.trace.rootKappa}`,
           ].join('\n');
 
+          const settledEndpointSteps = finalizeTurnTaskSteps(latestTaskSteps, {
+            ok: true,
+            executedActionTools: accumToolLogs.filter((l) => l.name !== 'task_plan').length,
+            planOnlyMode: effectiveMode === 'plan',
+          });
+          latestTaskSteps = settledEndpointSteps;
+
           updateAssistant((msg) => ({
             ...msg,
             content: replyText,
             thoughtText: thoughtSummary,
             modelReasoning: reasoningText.trim() || undefined,
             toolCalls: accumToolLogs,
-            taskSteps: latestTaskSteps,
+            taskSteps: settledEndpointSteps,
             artifactNames: publishedArtifactNames,
             inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
             proposedEdit: latestProposedEdit,
@@ -5316,9 +5367,15 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           updateAssistant((msg) => ({
             ...msg,
             content: message,
+            taskSteps: finalizeTurnTaskSteps(msg.taskSteps, {
+              ok: false,
+              aborted: /abort/i.test(message),
+              executedActionTools: msg.toolCalls?.filter((l) => l.name !== 'task_plan').length ?? 0,
+            }),
             isError: true,
             isStreaming: false,
             streamPhase: 'done',
+            activeToolName: undefined,
           }));
           setActiveStreamPhase('done');
         } finally {
@@ -5534,6 +5591,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           const seenToolSignatures = new Set<string>();
           const blockedToolNames = new Set<string>();
           let forceStopTools = false;
+          let consecutiveZeroExecRounds = 0;
 
           if (priorPythonCodeToRun) {
             setActiveStreamPhase('tool');
@@ -6009,6 +6067,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 readOnlyPlanMode: effectiveMode === 'plan',
               });
               executedToolsThisRound++;
+              consecutiveZeroExecRounds = 0;
               if (execRes.nextFiles) currentWorkingFiles = execRes.nextFiles;
               accumToolLogs = [...accumToolLogs, execRes.log];
               if (
@@ -6019,7 +6078,15 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 roundTempOverride = Math.max(generationSettings.temperature, 0.35);
               }
               setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
-              if (execRes.taskSteps && execRes.taskSteps.length > 0) latestTaskSteps = execRes.taskSteps;
+              if (execRes.taskSteps && execRes.taskSteps.length > 0) {
+                latestTaskSteps = execRes.taskSteps;
+              } else if (latestTaskSteps && latestTaskSteps.length > 0 && call.name !== 'task_plan') {
+                latestTaskSteps = advanceTaskStepsForTool(
+                  latestTaskSteps,
+                  call.name,
+                  execRes.log.ok
+                );
+              }
               if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
                 publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
               }
@@ -6052,7 +6119,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               }));
             }
             if (executedToolsThisRound === 0) {
-              forceStopTools = true;
+              consecutiveZeroExecRounds += 1;
+              if (consecutiveZeroExecRounds >= 2) {
+                forceStopTools = true;
+              }
             }
 
             chatHistory.push({
@@ -6154,6 +6224,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           const statsLine = `${thoughtHeader}\n${totalGeneratedTokens} tok · ${lastCachedPrefill > 0 ? `${lastCachedPrefill} cached + ` : ''}${lastComputedPrefill} prefill · ${(totalPopOps / 1e9).toFixed(2)}B popcnt · ${lastTokPerSec.toFixed(1)} tok/s (${lastBackend}${specSummary})`;
           const finalReasoningText = accumModelThoughts.join('\n\n').trim() || undefined;
 
+          const settledLocalSteps = finalizeTurnTaskSteps(latestTaskSteps, {
+            ok: true,
+            executedActionTools: accumToolLogs.filter((l) => l.name !== 'task_plan').length,
+            planOnlyMode: effectiveMode === 'plan',
+          });
+          latestTaskSteps = settledLocalSteps;
+
           updateAssistant((msg) => ({
             ...msg,
             content: finalReplyText,
@@ -6164,7 +6241,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             prefillProgress: undefined,
             kvCachedTokens: lastCachedPrefill > 0 ? lastCachedPrefill : undefined,
             toolCalls: accumToolLogs,
-            taskSteps: latestTaskSteps,
+            taskSteps: settledLocalSteps,
             artifactNames: publishedArtifactNames,
             inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
             proposedEdit: latestProposedEdit,
@@ -6199,9 +6276,15 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           updateAssistant((msg) => ({
             ...msg,
             content: message,
+            taskSteps: finalizeTurnTaskSteps(msg.taskSteps, {
+              ok: false,
+              aborted: /abort/i.test(message),
+              executedActionTools: msg.toolCalls?.filter((l) => l.name !== 'task_plan').length ?? 0,
+            }),
             isError: true,
             isStreaming: false,
             streamPhase: 'done',
+            activeToolName: undefined,
           }));
           setActiveStreamPhase('done');
         } finally {
@@ -6708,9 +6791,15 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         updateAssistant((msg) => ({
           ...msg,
           content: message,
+          taskSteps: finalizeTurnTaskSteps(msg.taskSteps, {
+            ok: false,
+            aborted: /abort/i.test(message),
+            executedActionTools: msg.toolCalls?.filter((l) => l.name !== 'task_plan').length ?? 0,
+          }),
           isError: true,
           isStreaming: false,
           streamPhase: 'done',
+          activeToolName: undefined,
         }));
         setActiveStreamPhase('done');
       } finally {
@@ -6850,6 +6939,368 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     [handleSendMessage, handleStopGenerating, isGenerating, queuedMessages]
   );
 
+  sendMessageRef.current = handleSendMessage;
+
+  const activePlanInfo = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const steps = messages[i].taskSteps;
+      if (steps && steps.length > 0) {
+        return { messageId: messages[i].id, steps };
+      }
+    }
+    return { messageId: null as string | null, steps: manualPlanSteps };
+  }, [manualPlanSteps, messages]);
+
+  const handleToggleTaskStep = useCallback(
+    (messageId: string | null, stepIndex: number) => {
+      if (messageId === null) {
+        setManualPlanSteps((prev) =>
+          prev.map((s, idx) =>
+            idx === stepIndex
+              ? { ...s, status: s.status === 'done' ? 'pending' : 'done' }
+              : s
+          )
+        );
+        return;
+      }
+      setMessages((prev) =>
+        prev.map((m) => {
+          if (m.id !== messageId || !m.taskSteps) return m;
+          const nextSteps = m.taskSteps.map((s, idx) =>
+            idx === stepIndex
+              ? { ...s, status: s.status === 'done' ? ('pending' as const) : ('done' as const) }
+              : s
+          );
+          return { ...m, taskSteps: nextSteps };
+        })
+      );
+    },
+    []
+  );
+
+  const handleRunTaskStep = useCallback((stepTitle: string) => {
+    setCenterView('agent');
+    setMobilePane('main');
+    void sendMessageRef.current?.(`Execute this planned step now: ${stepTitle}`, 'agent');
+  }, []);
+
+  const handleExecuteTaskPlan = useCallback((steps: readonly AgentTaskStep[]) => {
+    const remaining = steps.filter((s) => s.status !== 'done').map((s) => s.title);
+    if (remaining.length === 0) return;
+    setCenterView('agent');
+    setMobilePane('main');
+    const prompt = [
+      'Execute the remaining planned steps in order and mark progress:',
+      ...remaining.map((title, idx) => `${idx + 1}. ${title}`),
+    ].join('\n');
+    void sendMessageRef.current?.(prompt, 'agent');
+  }, []);
+
+  const handleAddManualPlanStep = useCallback(
+    (title: string) => {
+      const clean = title.trim();
+      if (!clean) return;
+      if (activePlanInfo.messageId) {
+        const targetId = activePlanInfo.messageId;
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === targetId && m.taskSteps
+              ? { ...m, taskSteps: [...m.taskSteps, { title: clean, status: 'pending' as const }] }
+              : m
+          )
+        );
+      } else {
+        setManualPlanSteps((prev) => [...prev, { title: clean, status: 'pending' }]);
+      }
+    },
+    [activePlanInfo.messageId]
+  );
+
+  const handleClearTaskPlan = useCallback(() => {
+    if (activePlanInfo.messageId) {
+      const targetId = activePlanInfo.messageId;
+      setMessages((prev) =>
+        prev.map((m) => (m.id === targetId ? { ...m, taskSteps: undefined } : m))
+      );
+    }
+    setManualPlanSteps([]);
+  }, [activePlanInfo.messageId]);
+
+  const handleLaunchSubagent = useCallback(
+    (roleInput: string, promptInput: string): StudioSubagentRecord => {
+      const role = roleInput.trim() || 'Researcher';
+      const prompt = promptInput.trim();
+      const id = `sub-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const controller = new AbortController();
+      subagentAbortsRef.current.set(id, controller);
+
+      const initialRecord: StudioSubagentRecord = {
+        id,
+        role,
+        prompt,
+        status: 'running',
+        startedAt: Date.now(),
+        summary: 'Scanning workspace files…',
+        toolCount: 1,
+      };
+      setSubagents((prev) => [initialRecord, ...prev].slice(0, 12));
+      setRightInspectorTab('tasks');
+      setShowRightPanel(true);
+
+      void (async () => {
+        try {
+          const workspaceSnapshot = filesRef.current;
+          const stopWords = new Set([
+            'find',
+            'where',
+            'what',
+            'with',
+            'from',
+            'that',
+            'this',
+            'into',
+            'about',
+            'how',
+            'does',
+            'work',
+            'show',
+            'check',
+            'inspect',
+            'analyze',
+            'summarize',
+            'review',
+          ]);
+          const keywords = Array.from(
+            new Set(
+              prompt
+                .toLowerCase()
+                .split(/[^a-z0-9_.-]+/)
+                .filter((tok) => tok.length >= 3 && !stopWords.has(tok))
+            )
+          ).slice(0, 5);
+
+          const matchedFiles = new Map<string, string[]>();
+          let grepHitCount = 0;
+          for (const kw of keywords) {
+            const hits = grepWorkspaceFiles(workspaceSnapshot, kw, { maxMatches: 8 });
+            for (const h of hits) {
+              grepHitCount += 1;
+              const arr = matchedFiles.get(h.path) ?? [];
+              if (arr.length < 4) {
+                arr.push(`L${h.line}: ${h.preview.trim()}`);
+              }
+              matchedFiles.set(h.path, arr);
+            }
+          }
+          for (const wf of workspaceSnapshot) {
+            const lowerPath = wf.path.toLowerCase();
+            if (keywords.some((kw) => lowerPath.includes(kw)) && !matchedFiles.has(wf.path)) {
+              matchedFiles.set(wf.path, ['(filename match)']);
+            }
+          }
+
+          const topPaths = Array.from(matchedFiles.keys()).slice(0, 4);
+          const snippetBlocks = topPaths
+            .map((path) => {
+              const wf = workspaceSnapshot.find((f) => f.path === path);
+              const hits = matchedFiles.get(path) ?? [];
+              const excerpt = wf ? wf.content.split('\n').slice(0, 28).join('\n') : '';
+              return `### ${path}\nHits: ${hits.join(' | ')}\n\`\`\`\n${excerpt}\n\`\`\``;
+            })
+            .join('\n\n');
+
+          if (controller.signal.aborted) {
+            throw new DOMException('Subagent cancelled', 'AbortError');
+          }
+
+          let output = '';
+          let toolCount = 1 + keywords.length;
+          let modeNote = 'workspace scan';
+
+          if (harnessTarget.kind === 'browser-endpoint') {
+            const cleanTargetBase = (harnessTarget.baseUrl ?? '').replace(/\/+$/, '');
+            const matchedProfile =
+              endpointProfilesRef.current.find((p) => p.id === harnessTarget.endpointId) ??
+              (cleanTargetBase
+                ? endpointProfilesRef.current.find(
+                    (p) => p.baseUrl.replace(/\/+$/, '') === cleanTargetBase
+                  )
+                : undefined);
+            const resolvedBase = (cleanTargetBase || matchedProfile?.baseUrl || '').replace(
+              /\/+$/,
+              ''
+            );
+            if (resolvedBase) {
+              const chatUrl = `${resolvedBase}/chat/completions`;
+              const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+              if (matchedProfile?.apiKey?.trim()) {
+                headers.Authorization = `Bearer ${matchedProfile.apiKey.trim()}`;
+              }
+              const res = await fetch(chatUrl, {
+                method: 'POST',
+                headers,
+                signal: controller.signal,
+                body: JSON.stringify({
+                  model: harnessTarget.model,
+                  messages: [
+                    {
+                      role: 'system',
+                      content: `You are a concise ${role} subagent inside UOR-R4 Studio. Cite exact file paths and summarize findings clearly in Markdown bullet points.`,
+                    },
+                    {
+                      role: 'user',
+                      content: `Task: ${prompt}\n\nWorkspace matches (${workspaceSnapshot.length} files indexed):\n${snippetBlocks || workspaceSnapshot.map((f) => `- ${f.path}`).join('\n')}`,
+                    },
+                  ],
+                  stream: false,
+                  max_tokens: 380,
+                  temperature: 0.2,
+                }),
+              });
+              if (res.ok) {
+                const payload = (await res.json()) as {
+                  choices?: Array<{ message?: { content?: string } }>;
+                };
+                const textOut = payload.choices?.[0]?.message?.content?.trim() ?? '';
+                if (textOut) {
+                  output = textOut;
+                  toolCount += 1;
+                  modeNote = `endpoint ${harnessTarget.model}`;
+                }
+              }
+            }
+          } else if (
+            harnessTarget.kind === 'converted-local' &&
+            convertedStatus.loaded &&
+            !isGeneratingRef.current
+          ) {
+            const res = await GLOBAL_CONVERTED_MODEL_CLIENT.generateChat(
+              [
+                {
+                  role: 'system',
+                  content: `You are a concise ${role} subagent inside UOR-R4 Studio. Summarize findings concisely with exact file paths.`,
+                },
+                {
+                  role: 'user',
+                  content: `Task: ${prompt}\n\nMatched files:\n${snippetBlocks || workspaceSnapshot.slice(0, 8).map((f) => `- ${f.path}`).join('\n')}`,
+                },
+              ],
+              { maxNewTokens: 256, temperature: 0.2 }
+            );
+            const cleaned = splitModelThinkingOutput(res.text, false).answerText.trim();
+            if (cleaned) {
+              output = cleaned;
+              toolCount += 1;
+              modeNote = 'local model';
+            }
+          }
+
+          if (!output) {
+            const matchLines = Array.from(matchedFiles.entries())
+              .slice(0, 8)
+              .map(([p, hits]) => `- ${p}: ${hits.join(' | ')}`);
+            output = [
+              `Role: ${role} (deterministic workspace scan${isGeneratingRef.current ? ' · main GPU busy' : ''})`,
+              `Indexed files: ${workspaceSnapshot.length} · Keywords: ${keywords.join(', ') || 'all files'} · Line hits: ${grepHitCount}`,
+              '',
+              matchLines.length > 0
+                ? matchLines.join('\n')
+                : `Workspace files:\n${workspaceSnapshot.slice(0, 10).map((f) => `- ${f.path} (${f.content.split('\n').length} lines)`).join('\n')}`,
+            ].join('\n');
+          }
+
+          if (controller.signal.aborted) {
+            throw new DOMException('Subagent cancelled', 'AbortError');
+          }
+
+          const summary =
+            matchedFiles.size > 0
+              ? `Found ${matchedFiles.size} matching file(s) via ${modeNote}`
+              : `Completed via ${modeNote} (${workspaceSnapshot.length} files checked)`;
+
+          setSubagents((prev) =>
+            prev.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    status: 'done',
+                    finishedAt: Date.now(),
+                    summary,
+                    output,
+                    toolCount,
+                  }
+                : item
+            )
+          );
+        } catch (err) {
+          const isAbort = err instanceof DOMException && err.name === 'AbortError';
+          const msg = err instanceof Error ? err.message : String(err);
+          setSubagents((prev) =>
+            prev.map((item) =>
+              item.id === id
+                ? {
+                    ...item,
+                    status: isAbort ? 'cancelled' : 'failed',
+                    finishedAt: Date.now(),
+                    summary: isAbort ? 'Cancelled by user' : `Failed: ${msg.slice(0, 80)}`,
+                    output: isAbort ? item.output : msg,
+                  }
+                : item
+            )
+          );
+        } finally {
+          subagentAbortsRef.current.delete(id);
+        }
+      })();
+
+      return initialRecord;
+    },
+    [convertedStatus.loaded, harnessTarget]
+  );
+
+  launchSubagentRef.current = handleLaunchSubagent;
+
+  const handleCancelSubagent = useCallback((id: string) => {
+    subagentAbortsRef.current.get(id)?.abort();
+    setSubagents((prev) =>
+      prev.map((s) =>
+        s.id === id && (s.status === 'running' || s.status === 'queued')
+          ? { ...s, status: 'cancelled', finishedAt: Date.now(), summary: 'Cancelled by user' }
+          : s
+      )
+    );
+  }, []);
+
+  const handleDismissSubagent = useCallback((id: string) => {
+    subagentAbortsRef.current.get(id)?.abort();
+    setSubagents((prev) => prev.filter((s) => s.id !== id));
+  }, []);
+
+  const handleInsertSubagentResult = useCallback(
+    (subagent: StudioSubagentRecord) => {
+      const payload = `[Subagent · ${subagent.role}]:\n${subagent.output ?? subagent.summary}`;
+      setCenterView('agent');
+      setMobilePane('main');
+      setPendingComposerInsert({ text: payload, nonce: Date.now() });
+      pushToast(`Inserted ${subagent.role} report into chat`, 'info');
+    },
+    [pushToast]
+  );
+
+  const handleSaveSubagentArtifact = useCallback(
+    (subagent: StudioSubagentRecord) => {
+      const slug = subagent.role.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'worker';
+      const art = upsertArtifact(
+        `subagent-${slug}.md`,
+        `Subagent Report · ${subagent.role}`,
+        `# ${subagent.role}\n\n**Task:** ${subagent.prompt}\n\n${subagent.output ?? subagent.summary}\n`
+      );
+      openArtifactInInspector(art.id);
+      pushToast(`Saved ${art.name}`, 'success');
+    },
+    [openArtifactInInspector, pushToast, upsertArtifact]
+  );
+
   const handleExecuteSlashCommand = useCallback(
     (name: SlashCommandName, args: string) => {
       if (name === 'clear') {
@@ -6908,7 +7359,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         return;
       }
       if (name === 'diff') {
-        setRightInspectorTab('diff');
+        setRightInspectorTab('tasks');
         setShowRightPanel(true);
         if (modifiedPaths.length > 0) {
           if (!splitWorkspace) toggleSplitWorkspace(true);
@@ -7322,6 +7773,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       onOpenDiffForFile={(path) => handleSelectFileAtLine(path, undefined, true)}
       onRunCommandInTerminal={handleRunCommandInTerminal}
       onRunPythonCode={(code) => void handleRunPythonCode(code)}
+      onToggleTaskStep={handleToggleTaskStep}
+      onRunTaskStep={handleRunTaskStep}
+      onExecuteTaskPlan={handleExecuteTaskPlan}
       modifiedPaths={modifiedPaths}
       onAcceptFile={handleAcceptAllDiff}
       onRevertFile={handleUndoFileEdit}
@@ -7880,18 +8334,24 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
               <button
                 type="button"
+                data-testid="header-inspector-toggle-btn"
                 aria-pressed={showRightPanel}
-                aria-label={showRightPanel ? 'Hide Right Inspector' : 'Show Right Inspector'}
-                title="Toggle Right Inspector"
+                aria-label={showRightPanel ? 'Hide Tasks & Activity Panel' : 'Show Tasks & Activity Panel'}
+                title="Toggle Tasks, Plans & Subagents"
                 onClick={() => setShowRightPanel((v) => !v)}
-                className={`hidden h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium whitespace-nowrap transition-all active:scale-95 lg:flex ${
+                className={`hidden h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium whitespace-nowrap transition-all active:scale-95 lg:flex cursor-pointer ${
                   showRightPanel
                     ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
                     : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
                 }`}
               >
                 <PanelRight className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">Inspect</span>
+                <span className="hidden xl:inline">Tasks</span>
+                {(isGenerating ||
+                  isConvertingModel ||
+                  subagents.some((s) => s.status === 'running' || s.status === 'queued')) && (
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
+                )}
               </button>
             </>
           )}
@@ -8031,7 +8491,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   modifiedFilesCount={modifiedPaths.length}
                   onOpenDiffReview={() => {
                     setShowMobileRail(false);
-                    setRightInspectorTab('diff');
+                    setRightInspectorTab('tasks');
                     setShowRightPanel(true);
                     if (modifiedPaths.length > 0) {
                       toggleSplitWorkspace(true);
@@ -8623,6 +9083,34 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   onAcceptAllFiles={handleAcceptAllModifiedFiles}
                   onRevertAllFiles={handleRevertAllModifiedFiles}
                   onFixPreviewError={handleFixPreviewError}
+                  isGenerating={isGenerating}
+                  activeStreamPhase={activeStreamPhase}
+                  activeToolName={
+                    messages[messages.length - 1]?.role === 'assistant'
+                      ? messages[messages.length - 1]?.activeToolName
+                      : undefined
+                  }
+                  onStopGenerating={handleStopGenerating}
+                  isConvertingModel={isConvertingModel}
+                  convertProgress={convertProgress}
+                  onCancelModelConversion={handleAbortConvert}
+                  queuedMessages={queuedMessages}
+                  onSendQueuedNow={handleSendQueuedNow}
+                  onRemoveQueued={handleRemoveQueuedMessage}
+                  recentToolCalls={recentToolCalls}
+                  activePlanMessageId={activePlanInfo.messageId}
+                  activePlanSteps={activePlanInfo.steps}
+                  onToggleTaskStep={handleToggleTaskStep}
+                  onRunTaskStep={handleRunTaskStep}
+                  onExecuteTaskPlan={handleExecuteTaskPlan}
+                  onAddManualPlanStep={handleAddManualPlanStep}
+                  onClearTaskPlan={handleClearTaskPlan}
+                  subagents={subagents}
+                  onLaunchSubagent={handleLaunchSubagent}
+                  onCancelSubagent={handleCancelSubagent}
+                  onDismissSubagent={handleDismissSubagent}
+                  onInsertSubagentResult={handleInsertSubagentResult}
+                  onSaveSubagentArtifact={handleSaveSubagentArtifact}
                   onClosePanel={() => {
                     if (mobilePane === 'telemetry') {
                       setMobilePane('main');
@@ -8830,7 +9318,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               label: `Review ${modifiedPaths.length} Pending File ${modifiedPaths.length === 1 ? 'Change' : 'Changes'}`,
               detail: modifiedPaths.slice(0, 3).join(', '),
               run: () => {
-                setRightInspectorTab('diff');
+                setRightInspectorTab('tasks');
                 setShowRightPanel(true);
                 handleSelectFileAtLine(modifiedPaths[0], undefined, true);
               },

@@ -2227,5 +2227,87 @@ export function stripHallucinatedPlotImageLinks(text: string): string {
     .trim();
 }
 
+export interface TaskChecklistStepLike {
+  readonly title: string;
+  readonly status: 'pending' | 'in_progress' | 'done' | 'failed';
+}
+
+/**
+ * Advances the active/next `task_plan` checklist item whenever an execution tool completes,
+ * preventing checklists published by small models from staying frozen at `pending` forever.
+ */
+export function advanceTaskStepsForTool<T extends TaskChecklistStepLike>(
+  steps: readonly T[] | undefined,
+  toolName: string,
+  ok: boolean
+): T[] | undefined {
+  if (!steps || steps.length === 0 || toolName === 'task_plan') {
+    return steps as T[] | undefined;
+  }
+  const activeIdx = steps.findIndex((s) => s.status === 'in_progress');
+  const pendingIdx = steps.findIndex((s) => s.status === 'pending');
+  const targetIdx = activeIdx >= 0 ? activeIdx : pendingIdx;
+  if (targetIdx < 0) {
+    return [...steps];
+  }
+  const next = steps.map((s) => ({ ...s }));
+  if (ok) {
+    next[targetIdx] = { ...next[targetIdx], status: 'done' };
+    const nextPendingIdx = next.findIndex((s) => s.status === 'pending');
+    if (nextPendingIdx >= 0) {
+      next[nextPendingIdx] = { ...next[nextPendingIdx], status: 'in_progress' };
+    }
+  } else {
+    next[targetIdx] = { ...next[targetIdx], status: 'in_progress' };
+  }
+  return next;
+}
+
+/**
+ * Ensures no `task_plan` step stays stuck in `in_progress` once an assistant turn finishes,
+ * cleanly settling steps to `done`, `pending` (for plan-only reviews), or `failed` (on abort/error).
+ */
+export function finalizeTurnTaskSteps<T extends TaskChecklistStepLike>(
+  steps: readonly T[] | undefined,
+  opts: {
+    readonly ok: boolean;
+    readonly aborted?: boolean;
+    readonly executedActionTools: number;
+    readonly planOnlyMode?: boolean;
+  }
+): T[] | undefined {
+  if (!steps || steps.length === 0) {
+    return steps as T[] | undefined;
+  }
+  if (opts.aborted || !opts.ok) {
+    return steps.map((s) =>
+      s.status === 'in_progress' ? { ...s, status: 'failed' as const } : { ...s }
+    );
+  }
+  if (opts.planOnlyMode || opts.executedActionTools === 0) {
+    return steps.map((s) =>
+      s.status === 'in_progress' ? { ...s, status: 'pending' as const } : { ...s }
+    );
+  }
+
+  let next = steps.map((s) =>
+    s.status === 'in_progress' ? { ...s, status: 'done' as const } : { ...s }
+  );
+  const hasDone = next.some((s) => s.status === 'done');
+  if (!hasDone) {
+    const markCount = Math.min(next.length, opts.executedActionTools);
+    next = next.map((s, idx) =>
+      idx < markCount && s.status === 'pending' ? { ...s, status: 'done' as const } : s
+    );
+  }
+  if (next.length <= opts.executedActionTools + 1) {
+    next = next.map((s) =>
+      s.status === 'pending' ? { ...s, status: 'done' as const } : s
+    );
+  }
+  return next;
+}
+
+
 
 

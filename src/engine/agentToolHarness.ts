@@ -33,6 +33,7 @@ export type AgentToolName =
   | 'github_list_prs'
   | 'github_create_pr'
   | 'github_merge_pr'
+  | 'spawn_subagent'
   | 'studio_view';
 
 export type AgentToolCategory = 'workspace' | 'shell' | 'planning' | 'open-web' | 'studio';
@@ -55,6 +56,18 @@ export interface AgentToolDefinition {
 export interface AgentTaskStep {
   readonly title: string;
   readonly status: 'pending' | 'in_progress' | 'done' | 'failed';
+}
+
+export interface StudioSubagentRecord {
+  readonly id: string;
+  readonly role: string;
+  readonly prompt: string;
+  readonly status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled';
+  readonly startedAt: number;
+  readonly finishedAt?: number;
+  readonly summary: string;
+  readonly output?: string;
+  readonly toolCount: number;
 }
 
 export interface AgentArtifact {
@@ -260,6 +273,26 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
         },
       },
       required: ['steps'],
+    },
+  },
+  {
+    name: 'spawn_subagent',
+    label: 'Spawn Background Subagent',
+    category: 'planning',
+    description:
+      'Launch an isolated background subagent worker with a specific role (e.g. Researcher, Code Reviewer, Planner) to inspect workspace files or summarize findings in parallel inside the Tasks panel.',
+    requiresReviewInSafeMode: false,
+    sampleArgs: {
+      role: 'Researcher',
+      prompt: 'Inspect the engine files and summarize how Hopf Q8 projections work.',
+    },
+    parameters: {
+      type: 'object',
+      properties: {
+        role: { type: 'string', description: 'Short 1-3 word worker role, e.g. Researcher or Code Reviewer' },
+        prompt: { type: 'string', description: 'Focused assignment for the background subagent' },
+      },
+      required: ['role', 'prompt'],
     },
   },
   {
@@ -956,6 +989,9 @@ const TOOL_NAME_ALIASES: Record<string, AgentToolName> = {
   git_clone: 'github_clone',
   write_artifact: 'artifact_write',
   create_artifact: 'artifact_write',
+  subagent: 'spawn_subagent',
+  delegate: 'spawn_subagent',
+  invoke_subagent: 'spawn_subagent',
   search_web: 'web_search',
 };
 
@@ -1250,6 +1286,15 @@ function normalizeResolvedToolCall(
     if (args.steps === undefined) {
       const altSteps = args.tasks ?? args.plan ?? args.items ?? args.checklist;
       if (altSteps !== undefined) args.steps = altSteps;
+    }
+  } else if (name === 'spawn_subagent') {
+    if (typeof args.role !== 'string' || !args.role.trim()) {
+      const altRole = args.agent ?? args.title ?? args.worker;
+      if (typeof altRole === 'string' && altRole.trim()) args.role = altRole.trim();
+    }
+    if (typeof args.prompt !== 'string' || !args.prompt.trim()) {
+      const altPrompt = args.task ?? args.goal ?? args.query ?? args.instructions;
+      if (typeof altPrompt === 'string' && altPrompt.trim()) args.prompt = altPrompt.trim();
     }
   } else if (name === 'artifact_write') {
     if (typeof args.name !== 'string' || !args.name.trim()) {
@@ -2468,6 +2513,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
   if (enabled.linux_exec) toolSpecs.push('linux_exec: command');
   if (enabled.python_exec) toolSpecs.push('python_exec: code');
   if (enabled.task_plan) toolSpecs.push('task_plan: steps');
+  if (enabled.spawn_subagent) toolSpecs.push('spawn_subagent: role, prompt');
   if (enabled.artifact_write) toolSpecs.push('artifact_write: name, title, content');
   if (hasGithubContext) {
     if (enabled.github_pull) toolSpecs.push('github_pull: repo, branch');
