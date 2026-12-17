@@ -1,0 +1,104 @@
+=== 2026-12-16T14:32:17Z diag head b41ad11 trainer fa12f384e9e6184a kqprobe b6d345961f1407ce
+--- ref exit=0 reloaded val NLL=2.1934 | [DHMEM] self-check: 0 mismatches after batch 8 (must be 0) | largest |dhmem| per batch: 6.6261 7.1044 5.3078 5.8692 5.6296 5.7175 6.4981 5.5131 
+--- repeat4 exit=0 reloaded val NLL=2.1934 | [DHMEM] self-check: 0 mismatches after batch 8 (must be 0) | largest |dhmem| per batch: 6.6261 7.1044 5.3078 5.8692 5.6296 5.7175 6.4981 5.5131 
+[GRAD] w_attn_q gate row  b2 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.3976e2 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 7.1102e1
+[GRAD] w_attn_q gate row  b3 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.6360e2 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 7.0325e1
+[GRAD] w_attn_q gate row  b4 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.8362e2 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 7.0960e1
+[GRAD] w_attn_q gate row  b5 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 2.1177e2 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 8.1163e1
+[GRAD] w_attn_q gate row  b2-b5 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 3.5336e2 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.4705e2
+[GRAD] w_attn_k           b2 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.2116e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 7.9093e2
+[GRAD] w_attn_k           b3 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.4075e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 7.2810e2
+[GRAD] w_attn_k           b4 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.6271e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 7.4263e2
+[GRAD] w_attn_k           b5 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.5617e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 7.8614e2
+[GRAD] w_attn_k           b2-b5 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 2.9215e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.5249e3
+[GRAD] w_attn_v           b2 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.1422e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 8.1459e2
+[GRAD] w_attn_v           b3 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.2367e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 7.7891e2
+[GRAD] w_attn_v           b4 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.2826e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 8.4941e2
+[GRAD] w_attn_v           b5 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.2153e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 9.3525e2
+[GRAD] w_attn_v           b2-b5 sum of batches | h7 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 2.4405e3 | h0-h6 rel L2 0.000e0 cos 1.000000 ratio 1.000000 | norm 1.6931e3
+[GRAD] w_sh_out           b2 sum of batches | h7 rel L2 9.918e-9 cos 1.000000 ratio 1.000000 | norm 4.2495e0 | h0-h6 rel L2 2.151e-8 cos 1.000000 ratio 1.000000 | norm 3.8212e0
+[GRAD] w_sh_out           b3 sum of batches | h7 rel L2 3.505e-8 cos 1.000000 ratio 1.000000 | norm 4.7533e0 | h0-h6 rel L2 4.568e-8 cos 1.000000 ratio 1.000000 | norm 3.3584e0
+[GRAD] w_sh_out           b4 sum of batches | h7 rel L2 3.515e-8 cos 1.000000 ratio 1.000000 | norm 5.3039e0 | h0-h6 rel L2 3.484e-8 cos 1.000000 ratio 1.000000 | norm 3.1766e0
+[GRAD] w_sh_out           b5 sum of batches | h7 rel L2 1.016e-7 cos 1.000000 ratio 1.000000 | norm 4.8850e0 | h0-h6 rel L2 5.456e-8 cos 1.000000 ratio 1.000000 | norm 3.4971e0
+[GRAD] w_sh_out           b2-b5 sum of batches | h7 rel L2 5.792e-8 cos 1.000000 ratio 1.000000 | norm 9.6253e0 | h0-h6 rel L2 4.047e-8 cos 1.000000 ratio 1.000000 | norm 6.9427e0
+--- clip16 exit=0 reloaded val NLL=2.1934 | [DHMEM] self-check: 0 mismatches after batch 8 (must be 0) | largest |dhmem| per batch: 7.2907 7.1049 5.5781 5.8833 5.6657 6.0723 6.5747 5.6837 
+[GRAD] w_attn_q gate row  b2 sum of batches | h7 rel L2 1.165e-2 cos 0.999933 ratio 1.001318 | norm 1.3995e2 | h0-h6 rel L2 3.140e-3 cos 0.999995 ratio 0.999903 | norm 7.1095e1
+[GRAD] w_attn_q gate row  b3 sum of batches | h7 rel L2 1.091e-2 cos 0.999940 ratio 1.000034 | norm 1.6360e2 | h0-h6 rel L2 2.408e-3 cos 0.999997 ratio 1.000076 | norm 7.0330e1
+[GRAD] w_attn_q gate row  b4 sum of batches | h7 rel L2 1.162e-2 cos 0.999932 ratio 0.999994 | norm 1.8362e2 | h0-h6 rel L2 1.994e-3 cos 0.999998 ratio 1.000091 | norm 7.0966e1
+[GRAD] w_attn_q gate row  b5 sum of batches | h7 rel L2 8.627e-3 cos 0.999963 ratio 0.999748 | norm 2.1172e2 | h0-h6 rel L2 8.814e-4 cos 1.000000 ratio 0.999998 | norm 8.1163e1
+[GRAD] w_attn_q gate row  b2-b5 sum of batches | h7 rel L2 1.049e-2 cos 0.999945 ratio 1.000121 | norm 3.5340e2 | h0-h6 rel L2 2.189e-3 cos 0.999998 ratio 1.000015 | norm 1.4705e2
+[GRAD] w_attn_k           b2 sum of batches | h7 rel L2 8.735e-3 cos 0.999962 ratio 1.000776 | norm 1.2126e3 | h0-h6 rel L2 3.088e-3 cos 0.999995 ratio 1.000138 | norm 7.9104e2
+[GRAD] w_attn_k           b3 sum of batches | h7 rel L2 1.005e-2 cos 0.999950 ratio 1.000697 | norm 1.4084e3 | h0-h6 rel L2 2.021e-3 cos 0.999998 ratio 1.000127 | norm 7.2819e2
+[GRAD] w_attn_k           b4 sum of batches | h7 rel L2 1.012e-2 cos 0.999949 ratio 1.000938 | norm 1.6286e3 | h0-h6 rel L2 1.282e-3 cos 0.999999 ratio 0.999996 | norm 7.4263e2
+[GRAD] w_attn_k           b5 sum of batches | h7 rel L2 8.363e-3 cos 0.999965 ratio 0.999812 | norm 1.5614e3 | h0-h6 rel L2 5.690e-4 cos 1.000000 ratio 1.000001 | norm 7.8614e2
+[GRAD] w_attn_k           b2-b5 sum of batches | h7 rel L2 9.399e-3 cos 0.999956 ratio 1.000532 | norm 2.9231e3 | h0-h6 rel L2 1.993e-3 cos 0.999998 ratio 1.000065 | norm 1.5250e3
+[GRAD] w_attn_v           b2 sum of batches | h7 rel L2 1.604e-2 cos 0.999871 ratio 1.000598 | norm 1.1429e3 | h0-h6 rel L2 6.005e-3 cos 0.999982 ratio 1.000289 | norm 8.1482e2
+[GRAD] w_attn_v           b3 sum of batches | h7 rel L2 1.783e-2 cos 0.999841 ratio 1.000905 | norm 1.2378e3 | h0-h6 rel L2 4.488e-3 cos 0.999990 ratio 1.000222 | norm 7.7908e2
+[GRAD] w_attn_v           b4 sum of batches | h7 rel L2 1.798e-2 cos 0.999839 ratio 1.001564 | norm 1.2846e3 | h0-h6 rel L2 2.958e-3 cos 0.999996 ratio 1.000102 | norm 8.4950e2
+[GRAD] w_attn_v           b5 sum of batches | h7 rel L2 1.505e-2 cos 0.999888 ratio 1.001510 | norm 1.2171e3 | h0-h6 rel L2 1.589e-3 cos 0.999999 ratio 1.000010 | norm 9.3526e2
+[GRAD] w_attn_v           b2-b5 sum of batches | h7 rel L2 1.683e-2 cos 0.999859 ratio 1.001170 | norm 2.4433e3 | h0-h6 rel L2 3.948e-3 cos 0.999992 ratio 1.000143 | norm 1.6933e3
+[GRAD] w_sh_out           b2 sum of batches | h7 rel L2 1.005e-3 cos 0.999999 ratio 0.999986 | norm 4.2494e0 | h0-h6 rel L2 5.711e-3 cos 0.999984 ratio 0.999751 | norm 3.8203e0
+[GRAD] w_sh_out           b3 sum of batches | h7 rel L2 7.943e-4 cos 1.000000 ratio 0.999952 | norm 4.7531e0 | h0-h6 rel L2 5.137e-3 cos 0.999987 ratio 0.999991 | norm 3.3584e0
+[GRAD] w_sh_out           b4 sum of batches | h7 rel L2 4.743e-4 cos 1.000000 ratio 0.999974 | norm 5.3038e0 | h0-h6 rel L2 3.206e-3 cos 0.999995 ratio 1.000013 | norm 3.1766e0
+[GRAD] w_sh_out           b5 sum of batches | h7 rel L2 3.612e-4 cos 1.000000 ratio 1.000009 | norm 4.8851e0 | h0-h6 rel L2 1.761e-3 cos 0.999998 ratio 0.999970 | norm 3.4970e0
+[GRAD] w_sh_out           b2-b5 sum of batches | h7 rel L2 6.728e-4 cos 1.000000 ratio 0.999980 | norm 9.6251e0 | h0-h6 rel L2 4.358e-3 cos 0.999991 ratio 0.999918 | norm 6.9421e0
+--- noclip exit=0 reloaded val NLL=2.1934 | [DHMEM] self-check: 0 mismatches after batch 8 (must be 0) | largest |dhmem| per batch: 7.2907 7.1049 5.5781 5.8833 5.6657 6.0723 6.5747 5.6837 
+[GRAD] w_attn_q gate row  b2 sum of batches | h7 rel L2 1.165e-2 cos 0.999933 ratio 1.001318 | norm 1.3995e2 | h0-h6 rel L2 3.140e-3 cos 0.999995 ratio 0.999903 | norm 7.1095e1
+[GRAD] w_attn_q gate row  b3 sum of batches | h7 rel L2 1.091e-2 cos 0.999940 ratio 1.000034 | norm 1.6360e2 | h0-h6 rel L2 2.408e-3 cos 0.999997 ratio 1.000076 | norm 7.0330e1
+[GRAD] w_attn_q gate row  b4 sum of batches | h7 rel L2 1.162e-2 cos 0.999932 ratio 0.999994 | norm 1.8362e2 | h0-h6 rel L2 1.994e-3 cos 0.999998 ratio 1.000091 | norm 7.0966e1
+[GRAD] w_attn_q gate row  b5 sum of batches | h7 rel L2 8.627e-3 cos 0.999963 ratio 0.999748 | norm 2.1172e2 | h0-h6 rel L2 8.814e-4 cos 1.000000 ratio 0.999998 | norm 8.1163e1
+[GRAD] w_attn_q gate row  b2-b5 sum of batches | h7 rel L2 1.049e-2 cos 0.999945 ratio 1.000121 | norm 3.5340e2 | h0-h6 rel L2 2.189e-3 cos 0.999998 ratio 1.000015 | norm 1.4705e2
+[GRAD] w_attn_k           b2 sum of batches | h7 rel L2 8.735e-3 cos 0.999962 ratio 1.000776 | norm 1.2126e3 | h0-h6 rel L2 3.088e-3 cos 0.999995 ratio 1.000138 | norm 7.9104e2
+[GRAD] w_attn_k           b3 sum of batches | h7 rel L2 1.005e-2 cos 0.999950 ratio 1.000697 | norm 1.4084e3 | h0-h6 rel L2 2.021e-3 cos 0.999998 ratio 1.000127 | norm 7.2819e2
+[GRAD] w_attn_k           b4 sum of batches | h7 rel L2 1.012e-2 cos 0.999949 ratio 1.000938 | norm 1.6286e3 | h0-h6 rel L2 1.282e-3 cos 0.999999 ratio 0.999996 | norm 7.4263e2
+[GRAD] w_attn_k           b5 sum of batches | h7 rel L2 8.363e-3 cos 0.999965 ratio 0.999812 | norm 1.5614e3 | h0-h6 rel L2 5.690e-4 cos 1.000000 ratio 1.000001 | norm 7.8614e2
+[GRAD] w_attn_k           b2-b5 sum of batches | h7 rel L2 9.399e-3 cos 0.999956 ratio 1.000532 | norm 2.9231e3 | h0-h6 rel L2 1.993e-3 cos 0.999998 ratio 1.000065 | norm 1.5250e3
+[GRAD] w_attn_v           b2 sum of batches | h7 rel L2 1.604e-2 cos 0.999871 ratio 1.000598 | norm 1.1429e3 | h0-h6 rel L2 6.005e-3 cos 0.999982 ratio 1.000289 | norm 8.1482e2
+[GRAD] w_attn_v           b3 sum of batches | h7 rel L2 1.783e-2 cos 0.999841 ratio 1.000905 | norm 1.2378e3 | h0-h6 rel L2 4.488e-3 cos 0.999990 ratio 1.000222 | norm 7.7908e2
+[GRAD] w_attn_v           b4 sum of batches | h7 rel L2 1.798e-2 cos 0.999839 ratio 1.001564 | norm 1.2846e3 | h0-h6 rel L2 2.958e-3 cos 0.999996 ratio 1.000102 | norm 8.4950e2
+[GRAD] w_attn_v           b5 sum of batches | h7 rel L2 1.505e-2 cos 0.999888 ratio 1.001510 | norm 1.2171e3 | h0-h6 rel L2 1.589e-3 cos 0.999999 ratio 1.000010 | norm 9.3526e2
+[GRAD] w_attn_v           b2-b5 sum of batches | h7 rel L2 1.683e-2 cos 0.999859 ratio 1.001170 | norm 2.4433e3 | h0-h6 rel L2 3.948e-3 cos 0.999992 ratio 1.000143 | norm 1.6933e3
+[GRAD] w_sh_out           b2 sum of batches | h7 rel L2 1.005e-3 cos 0.999999 ratio 0.999986 | norm 4.2494e0 | h0-h6 rel L2 5.711e-3 cos 0.999984 ratio 0.999751 | norm 3.8203e0
+[GRAD] w_sh_out           b3 sum of batches | h7 rel L2 7.943e-4 cos 1.000000 ratio 0.999952 | norm 4.7531e0 | h0-h6 rel L2 5.137e-3 cos 0.999987 ratio 0.999991 | norm 3.3584e0
+[GRAD] w_sh_out           b4 sum of batches | h7 rel L2 4.743e-4 cos 1.000000 ratio 0.999974 | norm 5.3038e0 | h0-h6 rel L2 3.206e-3 cos 0.999995 ratio 1.000013 | norm 3.1766e0
+[GRAD] w_sh_out           b5 sum of batches | h7 rel L2 3.612e-4 cos 1.000000 ratio 1.000009 | norm 4.8851e0 | h0-h6 rel L2 1.761e-3 cos 0.999998 ratio 0.999970 | norm 3.4970e0
+[GRAD] w_sh_out           b2-b5 sum of batches | h7 rel L2 6.728e-4 cos 1.000000 ratio 0.999980 | norm 9.6251e0 | h0-h6 rel L2 4.358e-3 cos 0.999991 ratio 0.999918 | norm 6.9421e0
+clip 4 hits equal the earlier diagnostic: yes
+--- geom exit=0 | [BETA] and [Z] lines equal to the earlier probe: yes
+[GEOM L=512] b2 | mean x_norm: |fact| 4.80 |filler| 7.23 cos +0.7240 | |fact - filler| 5.01
+[GEOM L=512] b2 h0 | |w| 3.067 max|w| 0.1621 (scale 83 of 256) nonzero 358/512 | mean z fact 38.0 filler 65.6 (w.mean 38.5 / 66.1) | shared +52.3 separating -27.6 | cos(w, shared) +0.5071 cos(w, fact - filler) -0.2995 | need 0.632
+[GEOM L=512] b2 h1 | |w| 2.873 max|w| 0.1562 (scale 80 of 256) nonzero 338/512 | mean z fact 6.0 filler 23.2 (w.mean 6.5 / 23.6) | shared +15.1 separating -17.1 | cos(w, shared) +0.1559 cos(w, fact - filler) -0.1986 | need 0.114
+[GEOM L=512] b2 h2 | |w| 2.361 max|w| 0.1270 (scale 65 of 256) nonzero 346/512 | mean z fact 3.9 filler 13.8 (w.mean 4.4 / 14.3) | shared +9.3 separating -9.9 | cos(w, shared) +0.1178 cos(w, fact - filler) -0.1389 | need 0.094
+[GEOM L=512] b2 h3 | |w| 2.546 max|w| 0.1348 (scale 69 of 256) nonzero 357/512 | mean z fact -11.4 filler -21.6 (w.mean -10.9 / -21.1) | shared -16.0 separating +10.1 | cos(w, shared) -0.1869 cos(w, fact - filler) +0.1326 | need 0.216
+[GEOM L=512] b2 h4 | |w| 3.318 max|w| 0.1797 (scale 92 of 256) nonzero 341/512 | mean z fact 49.5 filler 70.8 (w.mean 50.0 / 71.3) | shared +60.6 separating -21.2 | cos(w, shared) +0.5438 cos(w, fact - filler) -0.2131 | need 0.760
+[GEOM L=512] b2 h5 | |w| 2.862 max|w| 0.1523 (scale 78 of 256) nonzero 353/512 | mean z fact -33.2 filler -38.4 (w.mean -32.7 / -37.9) | shared -35.3 separating +5.2 | cos(w, shared) -0.3669 cos(w, fact - filler) +0.0602 | need 0.576
+[GEOM L=512] b2 h6 | |w| 4.621 max|w| 0.2480 (scale 127 of 256) nonzero 347/512 | mean z fact -86.8 filler -145.0 (w.mean -86.4 / -144.5) | shared -115.4 separating +58.2 | cos(w, shared) -0.7435 cos(w, fact - filler) +0.4190 | need 0.942
+[GEOM L=512] b2 h7 | |w| 7.102 max|w| 0.3770 (scale 193 of 256) nonzero 355/512 | mean z fact -133.8 filler -238.6 (w.mean -133.4 / -238.1) | shared -185.7 separating +104.8 | cos(w, shared) -0.7783 cos(w, fact - filler) +0.4911 | need 0.946
+[GEOM L=512] b3 | mean x_norm: |fact| 4.66 |filler| 8.37 cos +0.7036 | |fact - filler| 6.08
+[GEOM L=512] b3 h0 | |w| 3.969 max|w| 0.2109 (scale 108 of 256) nonzero 354/512 | mean z fact 69.3 filler 117.5 (w.mean 69.8 / 118.0) | shared +93.9 separating -48.2 | cos(w, shared) +0.6510 cos(w, fact - filler) -0.3334 | need 0.885
+[GEOM L=512] b3 h1 | |w| 2.683 max|w| 0.1406 (scale 72 of 256) nonzero 364/512 | mean z fact 17.2 filler 26.3 (w.mean 17.7 / 26.8) | shared +22.3 separating -9.1 | cos(w, shared) +0.2283 cos(w, fact - filler) -0.0932 | need 0.332
+[GEOM L=512] b3 h2 | |w| 2.269 max|w| 0.1211 (scale 62 of 256) nonzero 351/512 | mean z fact -4.5 filler -8.8 (w.mean -4.0 / -8.3) | shared -6.2 separating +4.3 | cos(w, shared) -0.0748 cos(w, fact - filler) +0.0525 | need 0.089
+[GEOM L=512] b3 h3 | |w| 2.507 max|w| 0.1309 (scale 67 of 256) nonzero 367/512 | mean z fact -15.5 filler -39.0 (w.mean -15.0 / -38.5) | shared -26.8 separating +23.5 | cos(w, shared) -0.2938 cos(w, fact - filler) +0.2571 | need 0.301
+[GEOM L=512] b3 h4 | |w| 2.716 max|w| 0.1426 (scale 73 of 256) nonzero 363/512 | mean z fact -20.5 filler -36.6 (w.mean -20.0 / -36.1) | shared -28.1 separating +16.2 | cos(w, shared) -0.2842 cos(w, fact - filler) +0.1631 | need 0.370
+[GEOM L=512] b3 h5 | |w| 2.822 max|w| 0.1504 (scale 77 of 256) nonzero 352/512 | mean z fact -36.3 filler -61.0 (w.mean -35.8 / -60.5) | shared -48.2 separating +24.7 | cos(w, shared) -0.4697 cos(w, fact - filler) +0.2402 | need 0.639
+[GEOM L=512] b3 h6 | |w| 5.287 max|w| 0.2910 (scale 149 of 256) nonzero 330/512 | mean z fact -100.1 filler -187.4 (w.mean -99.6 / -186.9) | shared -143.2 separating +87.2 | cos(w, shared) -0.7456 cos(w, fact - filler) +0.4525 | need 0.949
+[GEOM L=512] b3 h7 | |w| 7.317 max|w| 0.3945 (scale 202 of 256) nonzero 344/512 | mean z fact -139.4 filler -278.4 (w.mean -138.9 / -277.9) | shared -208.4 separating +138.9 | cos(w, shared) -0.7837 cos(w, fact - filler) +0.5207 | need 0.956
+[GEOM L=512] b4 | mean x_norm: |fact| 4.88 |filler| 9.56 cos +0.7199 | |fact - filler| 6.93
+[GEOM L=512] b4 h0 | |w| 2.675 max|w| 0.1426 (scale 73 of 256) nonzero 352/512 | mean z fact 19.9 filler 45.7 (w.mean 20.4 / 46.2) | shared +33.3 separating -25.8 | cos(w, shared) +0.3071 cos(w, fact - filler) -0.2316 | need 0.375
+[GEOM L=512] b4 h1 | |w| 2.473 max|w| 0.1309 (scale 67 of 256) nonzero 357/512 | mean z fact 9.5 filler 20.8 (w.mean 10.0 / 21.2) | shared +15.6 separating -11.3 | cos(w, shared) +0.1558 cos(w, fact - filler) -0.1096 | need 0.198
+[GEOM L=512] b4 h2 | |w| 2.044 max|w| 0.1113 (scale 57 of 256) nonzero 337/512 | mean z fact -6.4 filler -14.7 (w.mean -6.0 / -14.2) | shared -10.1 separating +8.2 | cos(w, shared) -0.1217 cos(w, fact - filler) +0.0969 | need 0.143
+[GEOM L=512] b4 h3 | |w| 2.147 max|w| 0.1152 (scale 59 of 256) nonzero 347/512 | mean z fact -10.8 filler -20.7 (w.mean -10.3 / -20.2) | shared -15.3 separating +9.9 | cos(w, shared) -0.1757 cos(w, fact - filler) +0.1108 | need 0.237
+[GEOM L=512] b4 h4 | |w| 2.208 max|w| 0.1172 (scale 60 of 256) nonzero 355/512 | mean z fact -11.7 filler -14.1 (w.mean -11.2 / -13.6) | shared -12.4 separating +2.5 | cos(w, shared) -0.1385 cos(w, fact - filler) +0.0268 | need 0.249
+[GEOM L=512] b4 h5 | |w| 2.877 max|w| 0.1562 (scale 80 of 256) nonzero 339/512 | mean z fact -39.4 filler -60.9 (w.mean -38.9 / -60.5) | shared -49.7 separating +21.6 | cos(w, shared) -0.4259 cos(w, fact - filler) +0.1805 | need 0.664
+[GEOM L=512] b4 h6 | |w| 5.587 max|w| 0.3008 (scale 154 of 256) nonzero 345/512 | mean z fact -113.9 filler -225.2 (w.mean -113.4 / -224.7) | shared -169.0 separating +111.3 | cos(w, shared) -0.7465 cos(w, fact - filler) +0.4791 | need 0.998
+[GEOM L=512] b4 h7 | |w| 7.300 max|w| 0.3848 (scale 197 of 256) nonzero 360/512 | mean z fact -152.4 filler -332.7 (w.mean -151.9 / -332.2) | shared -242.1 separating +180.3 | cos(w, shared) -0.8182 cos(w, fact - filler) +0.5939 | need 1.023
+[GEOM L=512] b5 | mean x_norm: |fact| 5.40 |filler| 10.63 cos +0.7000 | |fact - filler| 7.86
+[GEOM L=512] b5 h0 | |w| 2.738 max|w| 0.1445 (scale 74 of 256) nonzero 359/512 | mean z fact 22.6 filler 52.4 (w.mean 23.1 / 52.9) | shared +38.0 separating -29.7 | cos(w, shared) +0.3102 cos(w, fact - filler) -0.2304 | need 0.365
+[GEOM L=512] b5 h1 | |w| 2.312 max|w| 0.1230 (scale 63 of 256) nonzero 353/512 | mean z fact 15.4 filler 23.7 (w.mean 15.9 / 24.3) | shared +20.1 separating -8.3 | cos(w, shared) +0.1943 cos(w, fact - filler) -0.0762 | need 0.298
+[GEOM L=512] b5 h2 | |w| 2.230 max|w| 0.1211 (scale 62 of 256) nonzero 339/512 | mean z fact -2.9 filler -16.6 (w.mean -2.3 / -16.1) | shared -9.2 separating +13.8 | cos(w, shared) -0.0924 cos(w, fact - filler) +0.1309 | need 0.045
+[GEOM L=512] b5 h3 | |w| 2.380 max|w| 0.1230 (scale 63 of 256) nonzero 374/512 | mean z fact -22.6 filler -49.6 (w.mean -22.1 / -49.1) | shared -35.6 separating +27.0 | cos(w, shared) -0.3342 cos(w, fact - filler) +0.2402 | need 0.402
+[GEOM L=512] b5 h4 | |w| 2.507 max|w| 0.1348 (scale 69 of 256) nonzero 346/512 | mean z fact -23.3 filler -54.3 (w.mean -22.8 / -53.8) | shared -38.3 separating +31.0 | cos(w, shared) -0.3414 cos(w, fact - filler) +0.2623 | need 0.393
+[GEOM L=512] b5 h5 | |w| 2.975 max|w| 0.1602 (scale 82 of 256) nonzero 345/512 | mean z fact -40.1 filler -66.6 (w.mean -39.6 / -66.1) | shared -52.9 separating +26.6 | cos(w, shared) -0.3972 cos(w, fact - filler) +0.1894 | need 0.575
+[GEOM L=512] b5 h6 | |w| 5.406 max|w| 0.2949 (scale 151 of 256) nonzero 336/512 | mean z fact -121.9 filler -241.2 (w.mean -121.4 / -240.7) | shared -181.0 separating +119.3 | cos(w, shared) -0.7486 cos(w, fact - filler) +0.4680 | need 0.971
+[GEOM L=512] b5 h7 | |w| 6.893 max|w| 0.3633 (scale 186 of 256) nonzero 360/512 | mean z fact -151.6 filler -348.2 (w.mean -151.1 / -347.7) | shared -249.4 separating +196.6 | cos(w, shared) -0.8088 cos(w, fact - filler) +0.6047 | need 0.948
+DIAG_DONE 2026-12-16T14:36:10Z

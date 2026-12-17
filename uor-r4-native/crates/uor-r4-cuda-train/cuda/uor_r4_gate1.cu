@@ -3308,12 +3308,14 @@ __device__ __forceinline__ void hopf_qkn_seq_fwd_body(
 ///   D2: proj = sum_m k_m dh_m; d_err = err_live ? 0.5 * proj : 0; d_v += d_err;
 ///       d_k_hat_m = 0.5 * err_f * dh_m - d_err * d_f_m (d_f = decay * hm_prev);  dhmem_m = decay * (dh_m - d_err * k_m)
 /// then the QK-Norm tangent projection per head, d_raw = (g - (g.u) u) / sqrt((r/256)^2 + 1e-3) with u = x_hat/256,
-/// after the same 1/sqrt(d_head) the v10 path applies to d_q/d_k. The +-4 clamps on dhmem, d_v, d_q/d_k and
-/// d_carrier stay as fuses (counted in fuse_counts as in the exact kernel). grad_w_sh_q/k are not touched.
+/// after the same 1/sqrt(d_head) the v10 path applies to d_q/d_k. The clamps on dhmem (+-16), d_v, d_q/d_k and
+/// d_carrier (+-4) stay as fuses (counted in fuse_counts as in the exact kernel). grad_w_sh_q/k are not touched.
 /// GATE (V11-C, mode 7): the 0.5 write factor becomes beta_f = beta_gate_q8(z) / 256, and per head
 ///   d_beta = sum_c err_f * proj;  d_z = d_beta * 256 * 32 / (64 + |z|)^2 / sqrt(d_head), written to d_q row `head`
 /// (the other d_q rows stay 0). The 256 is d(beta)/d(z/256): every d_q/d_k here is per Q8 float unit.
 /// GATE_L3 (V11-E, mode 9): beta_f = beta_gate_q8_v11e(z) / 256 and the derivative factor is 384 * r^3 / (128 + |z|), r = 128 / (128 + |z|).
+/// Experiment A: the dhmem fuse of the memory backward (it was +-4). d_v, d_q/d_k and d_carrier stay at +-4.
+constexpr float QKN_DHMEM_FUSE = 16.0f;
 template <int DK, bool GATE = false, bool DECAY_Q10 = false, bool GATE_L3 = false>
 __device__ __forceinline__ void hopf_qkn_seq_bwd_body(
     const int32_t* __restrict__ saved_normed,
@@ -3338,7 +3340,8 @@ __device__ __forceinline__ void hopf_qkn_seq_bwd_body(
     int32_t d_model,
     int32_t num_heads,
     const float* __restrict__ saved_kq_r,
-    int32_t mem_mode
+    int32_t mem_mode,
+    uint32_t* __restrict__ dhmem_gt4  // nullable: [slot] += dhmem values past +-4 (the old fuse), not clipped
 ) {
     int b = blockIdx.x;
     int head = blockIdx.y;
@@ -3386,6 +3389,7 @@ __device__ __forceinline__ void hopf_qkn_seq_bwd_body(
     float gw_c0 = 0.0f, gw_c1 = 0.0f, gw_c2 = 0.0f, gw_c3 = 0.0f;
     float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
     float g_wout_acc = 0.0f;
+    uint32_t n_gt4 = 0;
     uint32_t n_fuse_hm = 0, n_fuse_v = 0, n_fuse_qk = 0, n_fuse_dc = 0;
     if (c < DK) sh_pend[c] = 0.0f;
     __syncthreads();
@@ -3459,8 +3463,9 @@ __device__ __forceinline__ void hopf_qkn_seq_bwd_body(
             float hm = static_cast<float>(hm_cur[m]) * hm_scale;
             d_qm[m] = d_read * hm;
             float x = dhmem[m] + d_read * qm;
-            if (fabsf(x) > 4.0f) ++n_fuse_hm;
-            dh[m] = fminf(fmaxf(x, -4.0f), 4.0f);
+            if (fabsf(x) > 4.0f) ++n_gt4;
+            if (fabsf(x) > QKN_DHMEM_FUSE) ++n_fuse_hm;
+            dh[m] = fminf(fmaxf(x, -QKN_DHMEM_FUSE), QKN_DHMEM_FUSE);
             proj += km * dh[m];
         }
         float d_val_v = 0.0f;
@@ -3576,6 +3581,7 @@ __device__ __forceinline__ void hopf_qkn_seq_bwd_body(
     atomicAdd(&grad_w_conv[2 * d_model + dim], gw_c2);
     atomicAdd(&grad_w_conv[3 * d_model + dim], gw_c3);
     atomicAdd(&grad_w_sh_out[dim], g_wout_acc);
+    if (dhmem_gt4 != nullptr && n_gt4) atomicAdd(&dhmem_gt4[slot], n_gt4);
     if (fuse_counts != nullptr) {
         uint32_t* fc = fuse_counts + slot * 4;
         if (n_fuse_hm) atomicAdd(&fc[0], n_fuse_hm);
@@ -3734,9 +3740,10 @@ extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_bwd_kernel(
     int32_t d_model,
     int32_t num_heads,
     const float* __restrict__ saved_kq_r,
-    int32_t mem_mode
+    int32_t mem_mode,
+    uint32_t* __restrict__ dhmem_gt4
 ) {
-    hopf_qkn_seq_bwd_body<8>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode);
+    hopf_qkn_seq_bwd_body<8>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode, dhmem_gt4);
 }
 
 // d_k = 16 instantiation (V11-B, --mem-mode v11b = 6: 16 modes per head, Q18 hmem).
@@ -3763,9 +3770,10 @@ extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_bwd_dk16_kernel
     int32_t d_model,
     int32_t num_heads,
     const float* __restrict__ saved_kq_r,
-    int32_t mem_mode
+    int32_t mem_mode,
+    uint32_t* __restrict__ dhmem_gt4
 ) {
-    hopf_qkn_seq_bwd_body<16>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode);
+    hopf_qkn_seq_bwd_body<16>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode, dhmem_gt4);
 }
 
 // V11-C (--mem-mode v11c = 7): the d_k = 16 path with the learned write gate (GATE).
@@ -3792,9 +3800,10 @@ extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_bwd_dk16_gate_k
     int32_t d_model,
     int32_t num_heads,
     const float* __restrict__ saved_kq_r,
-    int32_t mem_mode
+    int32_t mem_mode,
+    uint32_t* __restrict__ dhmem_gt4
 ) {
-    hopf_qkn_seq_bwd_body<16, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode);
+    hopf_qkn_seq_bwd_body<16, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode, dhmem_gt4);
 }
 
 // V11-D (--mem-mode v11d = 8): the V11-C path with the Q10 (/1024) per-head decays (DECAY_Q10).
@@ -3821,9 +3830,10 @@ extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_bwd_dk16_gate_q
     int32_t d_model,
     int32_t num_heads,
     const float* __restrict__ saved_kq_r,
-    int32_t mem_mode
+    int32_t mem_mode,
+    uint32_t* __restrict__ dhmem_gt4
 ) {
-    hopf_qkn_seq_bwd_body<16, true, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode);
+    hopf_qkn_seq_bwd_body<16, true, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode, dhmem_gt4);
 }
 
 // V11-E (--mem-mode v11e = 9): the V11-D path with the cubic write gate (GATE_L3).
@@ -3850,7 +3860,8 @@ extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_bwd_dk16_gate_q
     int32_t d_model,
     int32_t num_heads,
     const float* __restrict__ saved_kq_r,
-    int32_t mem_mode
+    int32_t mem_mode,
+    uint32_t* __restrict__ dhmem_gt4
 ) {
-    hopf_qkn_seq_bwd_body<16, true, true, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode);
+    hopf_qkn_seq_bwd_body<16, true, true, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode, dhmem_gt4);
 }

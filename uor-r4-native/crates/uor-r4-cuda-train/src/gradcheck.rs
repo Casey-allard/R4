@@ -310,6 +310,8 @@ impl<'a> Harness<'a> {
                         let mut pq: Vec<*mut c_void> = p.to_vec();
                         pq.push(s.kq_r.as_param());
                         pq.push(arg(&mut mm));
+                        let mut no_gt4: u64 = 0;
+                        pq.push(arg(&mut no_gt4));
                         let (grid, block) = qkn_launch_dims(self.b, self.d, self.nh);
                         drv.launch(match mm { 9 => self.k.qkn_gate_l3_bwd, 8 => self.k.qkn_gate_q10_bwd, 7 => self.k.qkn_gate_bwd, _ => self.k.qkn_bwd }, grid, block, 0, &mut pq)?;
                     }
