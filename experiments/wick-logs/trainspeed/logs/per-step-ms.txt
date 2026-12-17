@@ -1,0 +1,56 @@
+== clean_direct (ms per step, 60-step difference)
+   929.11	TOTAL kernels
+   400.13	h4_routed_experts_bwd_deq_kernel
+   139.60	hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel
+    62.80	hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel
+    57.45	h4_routed_experts_fwd_e8v10_kernel
+    56.95	ro_proj_grad_kernel
+    41.37	adamw_ste_commit_v10_kernel
+    35.85	shared_expert_bwd_dcarrier_kernel
+    27.93	shared_expert_grad_down_kernel
+    24.77	h4_content_router_grad_kernel
+    23.26	v_proj_bwd_add_dcarrier_kernel
+    15.40	shared_expert_grad_up_kernel
+    11.15	qk_proj_bwd_add_dcarrier_kernel
+     7.91	full_readout_grad_voc_kernel
+     5.62	full_readout_fwd_kernel
+     4.93	grad_sumsq_partial_kernel
+     3.22	pack_rms_int4_kernel
+     3.08	ro_proj_fwd_kernel
+     2.08	centered_rmsnorm_bwd_inscale_kernel
+     1.44	qk_proj_fwd_kernel
+     1.28	row_rms_q8_kernel
+     0.99	h4_content_router_fwd_kernel
+     0.96	ro_proj_bwd_dcarrier_kernel
+     0.51	adamw_ste_commit_2bit_kernel
+     0.16	centered_rmsnorm_bwd_kernel
+     0.11	d97_midnorm_penalty_bwd_kernel
+     0.87	memcpy/memset per step
+== recall-interleaved-16-512 (ms per step, 60-step difference)
+   578.89	TOTAL kernels
+   139.70	hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel
+    63.42	h4_routed_experts_bwd_deq_kernel
+    62.93	hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel
+    58.22	h4_routed_experts_fwd_e8v10_kernel
+    56.63	ro_proj_grad_kernel
+    35.36	shared_expert_bwd_dcarrier_kernel
+    33.34	adamw_ste_commit_v10_kernel
+    27.84	shared_expert_grad_down_kernel
+    24.60	h4_content_router_grad_kernel
+    23.30	v_proj_bwd_add_dcarrier_kernel
+    15.25	shared_expert_grad_up_kernel
+    11.17	qk_proj_bwd_add_dcarrier_kernel
+     6.89	full_readout_grad_voc_kernel
+     4.93	grad_sumsq_partial_kernel
+     3.23	pack_rms_int4_kernel
+     3.09	ro_proj_fwd_kernel
+     2.07	centered_rmsnorm_bwd_inscale_kernel
+     1.44	qk_proj_fwd_kernel
+     1.29	full_readout_fwd_kernel
+     1.28	row_rms_q8_kernel
+     0.99	h4_content_router_fwd_kernel
+     0.96	ro_proj_bwd_dcarrier_kernel
+     0.51	adamw_ste_commit_2bit_kernel
+     0.16	centered_rmsnorm_bwd_kernel
+     0.11	d97_midnorm_penalty_bwd_kernel
+     0.93	memcpy/memset per step
