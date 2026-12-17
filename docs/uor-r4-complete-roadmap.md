@@ -1,0 +1,91 @@
+# UOR-R4 Complete Architecture & Scaling Roadmap
+
+> **Status Separation Rule (Operating Rules 1–4):** Every mechanism below is strictly categorized into **Verified & Merged**, **Active on `wick`**, **Closed / Falsified**, or **Planned (Requires Receipt Before Locking)**. No planned target or bandwidth projection is claimed as measured until a receipt-backed ablation passes.
+
+This roadmap aligns our active native work on `wick`, [docs/v11-next-steps-spec.md](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/docs/v11-next-steps-spec.md), and the master engineering plan in [docs/claude-handoff/r4-plan/plan.html](file:///Users/casey.allard/Library/Mobile%20Documents/com~apple~CloudDocs/R4/docs/claude-handoff/r4-plan/plan.html) into one continuous path toward **high-capability, `< 1 GB` instant-boot, `500–2,000+ tok/s` browser-native serving**.
+
+---
+
+## Track Continuity: Zero Wasted Work
+
+Everything built and locked on `main` today is the exact foundation required by Stages 2–4:
+1. **Zero-softmax integer core & `O(1)` memory (`V11-F`, `mode 10`)** eliminates the multi-GB Transformer KV cache that breaks long-context browser tabs.
+2. **Rational cubic write gate** ($\beta_{\text{L3}}(z) = \tfrac{1}{2}(\tfrac{128}{128+|z|})^3$) gives us a proven, integer-exact conditional gating primitive that transfers directly to Stage 3 spatial/temporal `R4-on-R4` routing.
+3. **Self-describing UORL v10 E8 + bit-exact browser contract (`WO-04`)** guarantees `GPU == CPU == Browser WASM SIMD128` parity on every checkpoint before scaling up.
+
+---
+
+## Stage 1 — Associative Integer Memory & Bit-Exact Container [**VERIFIED & MERGED**]
+
+- **PRs #16–#23 on `main`:**
+  - **V11-F (`mem_mode = 10`):** Cubic rational write gate + per-head learned gate bias + Q10 multi-scale head decay + `d_k = 16` tied `Q=K` + `O(1)` Q18 associative memory (`2.7931` V11-E prose val `−0.1036` below `2.8967` baseline; V11-F recall `+95.3 / +94.5 / +93.0 / +78.9 / +44.5` at `L=16..512`, `0` fuse hits).
+  - **UORL v10 (`2.75 bpw` E8 expert packing):** Bit-exact `mem_mode` self-describing header flags (`bits 7..15`, PR #23).
+  - **Browser Contract (`WO-04`):** `12/12` checks pass (`0` skipped) proving exact Rust-CPU == Browser WASM SIMD128 parity on `e-f10k.stamped.uor-lut`.
+- **Stage 2A SU(2) Key Rotor (`PR #24`) — [**CLOSED UNMERGED**]:**
+  - Cleanly falsified per pre-registered bars (`2.7916` vs V11-F `2.7882` prose, `−8.6` recall at `L=512`). Branch `stage2a-rotor` (`1f49806`) archived as permanent record; `main` kept lean without dead `modes 11–12` kernels.
+
+---
+
+## Stage 1.5 — Joint Prose + Recall Baseline (`PR #25`) [**ACTIVE ON `wick`**]
+
+- **Mixed-Curriculum Check (`mixgen`, `90%` prose + `10%` leak-free interleaved recall):**
+  - Proves a single `V11-F` (`mode 10`) checkpoint maintains matched `6×2048` pure-prose fluency (`Bar 1`: `M ≤ P + 0.015`) alongside multi-lag associative recall (`Bar 2a/2b/2c`) and full `WO-04` browser parity (`Bar 3`).
+- **Gate:** Passes unlock **Stage 2B** immediately on the locked V11-F base.
+
+---
+
+## Stage 2 — Native Hopf Geometry, Harmonics & Lie Growth [**PLANNED — RECEIPT-GATED**]
+
+### Stage 2B — Native Hopf `S³ → S² × S¹` Weights (`≤ 2.5 bpw`)
+- Replace E8 weight codes in routed projections with native **`2I` orbit Hopf coding** (`30` base points on `S² × 4` fibre phases + log gain; two-level residual), trained via Hopf QAT.
+- Pre-registered **`hopf-retained-fibre-test`:** ablate `30 base × 4 fibre` against base-only and permuted-fibre controls at equal active bytes (`WO-04` contract green).
+
+### Stage 2C — Nested `S³` Harmonics, `Cl(0,6)` Holonomy & Structured Lie Growth
+- Upgrade from wick's single `L = 4` `S²` level to **3-level nested `S³` (Wigner-D) + `S²` harmonics** paired with genuine **`Cl(0,6)` 64-element frame holonomy** (`Spin(6)` rotor route, ablated against shuffled-frame null).
+- Implement **function-preserving Lie growth** in the CUDA trainer:
+  - Harmonic degree growth: `L = 1 → 2 → 4`.
+  - Expert coset splits: `2T (24) → 2I (120) → 2I × 2I`.
+- **Milestone:** Equal or better held-out BPB with **≥ 20% fewer GPU-hours** than full degree from step 0.
+
+---
+
+## Stage 3 — `R4-on-R4` Multi-Scale Routing & Sub-1-Bit `UOR-ADDR` Packing [**PLANNED — RECEIPT-GATED**]
+
+Rather than running uniform fixed loops on every token (which wastes compute on trivial syntax tokens), exploit harmonic self-similarity and `φ`-scaling (`E8 = H4 ⊕ φ·H4`) to stack **R4 on top of R4**:
+
+### Stage 3A — Spatial `φ`-Scale Adaptive Routing
+- Gate each token across nested scales using the integer cubic rational gate:
+  - **Scale 0 (`H4` / `L=1` fast trunk):** handles predictable grammar/boilerplate (`~70–85%` of tokens) in one pass.
+  - **Scale 1 (`+ φ·H4` / `L=2` refinement) & Scale 2 (`+ φ²·H4` / `L=4` deep specialist):** execute conditionally only when lower-scale uncertainty/surprise trips the gate.
+- **Ablation bar:** Must beat a flat **equal-FLOP** dense/MoE baseline on held-out BPB and coding/reasoning panels at equal average active compute per token.
+
+### Stage 3B — Temporal `R4-on-R4` (Token-Rate Core + Chunk-Rate Planner)
+- **Lower R4 (token rate):** Ultra-lean integer core (`~150M–300M` active weights/token, `O(1)` V11-F memory) generating fast tokens at high cache locality.
+- **Upper R4 (chunk/thought rate, 1 step every `8–16` tokens or surprise boundaries):** Larger capacity R4 planner over compressed chunk states, injecting conditioning back into Lower R4 at **`1/8` to `1/16` amortized per-token cost**.
+- **Ablation bar:** Must beat flat equal-FLOP and fixed-loop baselines on long-horizon reasoning & code tasks.
+
+### Stage 3C — Sub-1-Bit `UOR-ADDR` Tile Packing & Externalized Knowledge
+- **Canonical `UOR-ADDR` Tile Codebook (`~0.4–0.8 bpw`):** Compose specialist experts from a shared `65,536`-entry codebook of canonical `8×8` integer tiles transformed by `Cl(0,6)`/`2I` symmetry + log scale (`4×–6×` smaller than `2.75 bpw` E8, 100% lossless integer decode).
+- **Shared Base + `2I`-Rotated Deltas:** Eliminate redundant grammar weights duplicated across MoE experts.
+- **`uor-addr` Exact Lookup Store:** Offload raw syntax/API/factual memorization out of neural weights into `O(1)` BLAKE3/UOR-addressed on-disk tables.
+
+---
+
+## Stage 4 — Sub-1 GB Browser Streaming & Cloud Scale Training [**PLANNED — RECEIPT-GATED**]
+
+### 4A — Browser Architecture Bypassing 4 GB RAM & Download Caps
+The browser's `2–4 GB` WASM/WebGPU limit is a **RAM/buffer cap**, not a storage limit:
+1. **`< 1 GB` Instant Boot Package:** Initial download contains only the shared trunk, router, `V11-F` `O(1)` memory, Upper/Lower core, and general coding tiles (**opens in seconds**).
+2. **Lazy `UOR-ADDR` Expert Streaming to Disk (`OPFS` / File System Access API):** Domain-specialist cold expert chunks (`2–10 MB` immutable `UOR-ADDR` blobs) stream on demand into local SSD/OPFS (`FileSystemSyncAccessHandle` in Web Worker), keeping active RAM/VRAM pinned strictly **under 4 GB** while serving **10B–100B+ total capacity** on disk.
+3. **Target Bandwidth & Speed (`500–2,000+ tok/s` target regime):**
+   - Lower R4 batches `4–8` tokens per WebGPU/Worker round-trip to eliminate JS `mapAsync()` overhead.
+   - Multi-threaded WASM SIMD128 (`Cross-Origin-Isolated` COOP/COEP) + WebGPU popcount/lookup kernels reading **~25–100 MB avg/token** against unified/VRAM bandwidth, with zero KV-cache slowdown over long contexts.
+
+### 4B — High-Throughput Training & Intelligence Scaling
+1. **Kernel Speedup First (Before Cloud Renting):**
+   - Move scalar projections & E8/Hopf experts (`55.6%` of current step time) onto **Tensor Core (`wmma` / `cuBLASLt`)** + optimize the `20 ms` gate-gradient kernel.
+   - Convert serial `T=2048` recurrence (`34.4%` of step time) to **chunkwise parallel linear scan**.
+   - Add **multi-GPU DDP / all-reduce** so `8× H100/B200` nodes saturate every GPU rather than idling 7 of 8.
+2. **Data & Training Economics:**
+   - Validate all Stages 1–3 receipts at **`$0/hr` on `wick`** first.
+   - Scale intelligence using **teacher logit/state distillation** (`10×–30×` token efficiency vs raw from-scratch) + **verifiable coding RL (RLVR)** against real compilers and unit tests on multi-GPU cloud runs.
