@@ -1536,7 +1536,13 @@ export function buildAvailableChatModels(params: {
 
 export type SlashCommandName =
   | 'plan'
+  | 'fast'
+  | 'ask'
   | 'run'
+  | 'terminal'
+  | 'theme'
+  | 'settings'
+  | 'help'
   | 'files'
   | 'split'
   | 'diff'
@@ -1564,9 +1570,51 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
   {
     command: '/plan',
     name: 'plan',
-    description: 'Create an implementation plan artifact for a task',
+    description: 'Switch to Plan mode and create an implementation plan artifact',
     usage: '/plan <goal>',
     takesArg: true,
+  },
+  {
+    command: '/fast',
+    name: 'fast',
+    description: 'Switch to Fast Agent mode (or run a prompt in Fast Agent mode)',
+    usage: '/fast [prompt]',
+    takesArg: false,
+  },
+  {
+    command: '/ask',
+    name: 'ask',
+    description: 'Switch to Read-Only Ask mode (or ask a read-only question)',
+    usage: '/ask [question]',
+    takesArg: false,
+  },
+  {
+    command: '/terminal',
+    name: 'terminal',
+    description: 'Toggle the integrated client-side Linux Terminal drawer',
+    usage: '/terminal',
+    takesArg: false,
+  },
+  {
+    command: '/theme',
+    name: 'theme',
+    description: 'Switch or cycle Studio theme (obsidian, midnight, daylight)',
+    usage: '/theme [obsidian|midnight|daylight]',
+    takesArg: false,
+  },
+  {
+    command: '/settings',
+    name: 'settings',
+    description: 'Open Studio Settings',
+    usage: '/settings',
+    takesArg: false,
+  },
+  {
+    command: '/help',
+    name: 'help',
+    description: 'Show Studio Keyboard Shortcuts & command guide',
+    usage: '/help',
+    takesArg: false,
   },
   {
     command: '/split',
@@ -1675,12 +1723,19 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
   },
 ];
 
+export function isLocalUiSlashCommand(name: SlashCommandName, args = ''): boolean {
+  if (name === 'fast' || name === 'ask') {
+    return args.trim().length === 0;
+  }
+  return name !== 'plan' && name !== 'files';
+}
+
 export function parseSlashCommand(
   input: string
 ): { readonly name: SlashCommandName; readonly args: string } | null {
   const trimmed = input.trim();
   if (!trimmed.startsWith('/')) return null;
-  const match = /^\/([a-z]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
+  const match = /^\/([a-z-]+)(?:\s+([\s\S]*))?$/i.exec(trimmed);
   if (!match) return null;
   const cmd = match[1].toLowerCase();
   const valid = SLASH_COMMANDS.find((c) => c.name === cmd);

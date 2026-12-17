@@ -76,6 +76,7 @@ import {
   ChatModelTarget,
   EndpointProfile,
   extractMentionQuery,
+  isLocalUiSlashCommand,
   parseSlashCommand,
   SLASH_COMMANDS,
   SlashCommandName,
@@ -1465,8 +1466,27 @@ export function CursorChatPanel({
       setIsVoiceListening(false);
     }
 
-    // If the Agent is actively streaming, queue normal follow-ups cleanly instead of blocking input
+    const parsedSlash = parseSlashCommand(outgoingText);
+
+    // Execute purely local UI/workspace slash commands even while the agent is streaming
     if (isGenerating) {
+      if (parsedSlash && isLocalUiSlashCommand(parsedSlash.name, parsedSlash.args)) {
+        setExtraHistory((prev) =>
+          prev[prev.length - 1] === outgoingText ? prev : [...prev.slice(-39), outgoingText]
+        );
+        setHistoryCursor(-1);
+        draftBeforeHistoryRef.current = '';
+        setInput('');
+        setPendingImages([]);
+        setShowContextPicker(false);
+        setShowModelPopover(false);
+        setShowRulesPopover(false);
+        setShowSnippetsPopover(false);
+        setShowQuickControlsPopover(false);
+        setDismissedAutocomplete(false);
+        onExecuteSlashCommand(parsedSlash.name, parsedSlash.args);
+        return;
+      }
       if (!outgoingText.startsWith('/') && onQueueMessage) {
         onQueueMessage(outgoingText, imagesToSend);
         setExtraHistory((prev) =>
@@ -1511,7 +1531,6 @@ export function CursorChatPanel({
       }
     }
 
-    const parsedSlash = parseSlashCommand(outgoingText);
     if (parsedSlash) {
       setExtraHistory((prev) =>
         prev[prev.length - 1] === outgoingText ? prev : [...prev.slice(-39), outgoingText]

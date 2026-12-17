@@ -686,14 +686,14 @@ export function WorkspaceTerminalDrawer({
               window.setTimeout(() => setCopiedTermOut(false), 1500);
             }}
             title="Copy terminal output"
-            className="hidden items-center gap-1 rounded border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] transition-colors hover:text-[var(--studio-text-primary)] sm:inline-flex whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1 rounded border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-1.5 sm:px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] transition-colors hover:text-[var(--studio-text-primary)] whitespace-nowrap cursor-pointer"
           >
             {copiedTermOut ? (
               <Check className="h-3 w-3 text-[var(--studio-success-text)]" />
             ) : (
               <Copy className="h-3 w-3" />
             )}
-            <span>{copiedTermOut ? 'Copied' : 'Copy'}</span>
+            <span className="hidden sm:inline">{copiedTermOut ? 'Copied' : 'Copy'}</span>
           </button>
           {lastTerminalError && onAskAgentToFixError && (
             <div

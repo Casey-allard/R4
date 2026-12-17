@@ -155,8 +155,8 @@ test('detectOpenThoughtCloseTag identifies unclosed Gemma-4 and DeepSeek/Qwen th
   );
 });
 
-test('agentToolHarness keeps 18 built-in tools and accepts dynamic mcp__* tools', () => {
-  assert.equal(AGENT_TOOL_REGISTRY.length, 18);
+test('agentToolHarness keeps 22 built-in tools and accepts dynamic mcp__* tools', () => {
+  assert.equal(AGENT_TOOL_REGISTRY.length, 22);
 
   const extraMcpTools = [
     {

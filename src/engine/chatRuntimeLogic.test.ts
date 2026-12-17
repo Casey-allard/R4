@@ -23,6 +23,7 @@ import {
   formatConversationAsMarkdown,
   getAccumulatedOpenAiToolCalls,
   isFollowupRunPriorCodeRequest,
+  isLocalUiSlashCommand,
   isPrematureAckOnly,
   isTruncatedLoopFragment,
   parseSlashCommand,
@@ -442,6 +443,19 @@ test('Slash commands, @file mention autocomplete, and Markdown export work accur
     args: 'optimize hopf cache',
   });
   assert.deepEqual(parseSlashCommand('/clear'), { name: 'clear', args: '' });
+  assert.deepEqual(parseSlashCommand('/fast fix the bug '), {
+    name: 'fast',
+    args: 'fix the bug',
+  });
+  assert.deepEqual(parseSlashCommand('/theme daylight'), { name: 'theme', args: 'daylight' });
+  assert.deepEqual(parseSlashCommand('/terminal'), { name: 'terminal', args: '' });
+  assert.deepEqual(parseSlashCommand('/settings'), { name: 'settings', args: '' });
+  assert.deepEqual(parseSlashCommand('/help'), { name: 'help', args: '' });
+  assert.deepEqual(parseSlashCommand('/ask'), { name: 'ask', args: '' });
+  assert.equal(isLocalUiSlashCommand('terminal'), true);
+  assert.equal(isLocalUiSlashCommand('fast'), true);
+  assert.equal(isLocalUiSlashCommand('fast', 'debug race'), false);
+  assert.equal(isLocalUiSlashCommand('plan', 'refactor'), false);
   assert.equal(parseSlashCommand('/unknown foo'), null);
   assert.equal(parseSlashCommand('hello /plan'), null);
 

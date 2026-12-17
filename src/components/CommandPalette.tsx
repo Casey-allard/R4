@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
+  Clock,
   FileCode2,
   FileText,
   Layers,
@@ -14,18 +15,23 @@ import {
   X,
 } from 'lucide-react';
 import { AGENT_TOOL_REGISTRY, AgentArtifact, AgentToolName } from '../engine/agentToolHarness';
+import { SLASH_COMMANDS, SlashCommandName } from '../engine/chatRuntimeLogic';
 import { WorkspaceFile } from '../engine/d11Runtime';
 import { extractFileSymbols } from '../engine/editorIdeHelpers';
 import { DiscoveredSlashWorkflow } from '../engine/projectRulesAndWorkflows';
 import type { PromptSnippet } from '../engine/promptSnippets';
 import { SettingsTab } from './SettingsModal';
 
+const STORAGE_RECENT_PALETTE_KEY = 'uor_r4_recent_palette_v1';
+
 export type SettingsDeepLinkSubTab = 'tools' | 'rules' | 'plugins' | 'local' | 'providers';
 
 export interface CommandPaletteAction {
   readonly id: string;
   readonly group:
+    | 'Recent'
     | 'Quick Actions'
+    | 'Slash Commands'
     | 'Views'
     | 'Workflows'
     | 'Snippets'
@@ -71,6 +77,9 @@ interface CommandPaletteProps {
   onOpenArtifact: (artifact: AgentArtifact) => void;
   onRunToolSample: (tool: AgentToolName) => void;
   onRunWorkflow?: (workflow: DiscoveredSlashWorkflow) => void;
+  onExecuteSlashCommand?: (name: SlashCommandName, args: string) => void;
+  onInsertSlashDraft?: (text: string) => void;
+  activeFilePath?: string;
 }
 
 export function CommandPalette({
@@ -92,9 +101,26 @@ export function CommandPalette({
   onOpenArtifact,
   onRunToolSample,
   onRunWorkflow,
+  onExecuteSlashCommand,
+  onInsertSlashDraft,
+  activeFilePath,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [recentIds, setRecentIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_RECENT_PALETTE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.filter((id): id is string => typeof id === 'string').slice(0, 5);
+        }
+      }
+    } catch {
+      // ignore storage failures
+    }
+    return [];
+  });
   const inputRef = useRef<HTMLInputElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -269,9 +295,26 @@ export function CommandPalette({
       run: () => onInsertSnippet?.(sn),
     }));
 
+    const slashActions: CommandPaletteAction[] = SLASH_COMMANDS.map((cmd) => ({
+      id: `cmd-${cmd.name}`,
+      group: 'Slash Commands',
+      label: cmd.usage === cmd.command ? cmd.command : `${cmd.command} — ${cmd.usage}`,
+      detail: cmd.description,
+      run: () => {
+        if (!cmd.takesArg && onExecuteSlashCommand) {
+          onExecuteSlashCommand(cmd.name, '');
+        } else if (onInsertSlashDraft) {
+          onInsertSlashDraft(`${cmd.command} `);
+        } else {
+          onExecuteSlashCommand?.(cmd.name, '');
+        }
+      },
+    }));
+
     return [
       ...quickActionEntries,
       ...views,
+      ...slashActions,
       ...workflowActions,
       ...snippetActions,
       ...settingsActions,
@@ -284,6 +327,8 @@ export function CommandPalette({
     artifacts,
     files,
     mode,
+    onExecuteSlashCommand,
+    onInsertSlashDraft,
     onInsertSnippet,
     onNavigateView,
     onOpenArtifact,
@@ -298,14 +343,41 @@ export function CommandPalette({
     workflows,
   ]);
 
+  const prefixInfo = useMemo(() => {
+    const trimmed = query.trimStart();
+    if (mode === 'all') {
+      if (trimmed.startsWith('>')) {
+        return { prefix: '>' as const, term: trimmed.slice(1).trim().toLowerCase() };
+      }
+      if (trimmed.startsWith('@')) {
+        return { prefix: '@' as const, term: trimmed.slice(1).trim().toLowerCase() };
+      }
+      if (trimmed.startsWith('#')) {
+        return { prefix: '#' as const, term: trimmed.slice(1).trim().toLowerCase() };
+      }
+      if (trimmed.startsWith('?')) {
+        return { prefix: '?' as const, term: trimmed.slice(1).trim().toLowerCase() };
+      }
+    }
+    return { prefix: null, term: trimmed.trim().toLowerCase() };
+  }, [mode, query]);
+
   const symbolMatches = useMemo<CommandPaletteAction[]>(() => {
-    const q = query.trim().toLowerCase();
-    if (!open || mode !== 'all' || q.length < 2) return [];
+    if (!open || mode !== 'all') return [];
+    const isAtSymbolMode = prefixInfo.prefix === '@';
+    const q = prefixInfo.term;
+    if (!isAtSymbolMode && q.length < 2) return [];
+    const orderedFiles = activeFilePath
+      ? [...files].sort((a, b) =>
+          a.path === activeFilePath ? -1 : b.path === activeFilePath ? 1 : 0
+        )
+      : files;
+    const limit = isAtSymbolMode ? 24 : 12;
     const results: CommandPaletteAction[] = [];
-    for (const f of files) {
+    for (const f of orderedFiles) {
       const syms = extractFileSymbols(f.content, f.path, f.language);
       for (const sym of syms) {
-        if (sym.name.toLowerCase().includes(q)) {
+        if (!q || sym.name.toLowerCase().includes(q) || sym.kind.toLowerCase().includes(q)) {
           results.push({
             id: `sym-${f.path}-${sym.line}-${sym.name}`,
             group: 'Symbols',
@@ -313,25 +385,79 @@ export function CommandPalette({
             detail: `${f.path}:${sym.line}`,
             run: () => (onOpenFileAtLine ? onOpenFileAtLine(f.path, sym.line) : onOpenFile(f.path)),
           });
-          if (results.length >= 12) return results;
+          if (results.length >= limit) return results;
         }
       }
     }
     return results;
-  }, [files, mode, onOpenFile, onOpenFileAtLine, open, query]);
+  }, [activeFilePath, files, mode, onOpenFile, onOpenFileAtLine, open, prefixInfo]);
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return actions.slice(0, 16);
-    const matched = actions.filter(
-      (a) =>
-        a.label.toLowerCase().includes(q) ||
-        a.detail.toLowerCase().includes(q) ||
-        a.group.toLowerCase().includes(q)
-    );
+    const { prefix, term } = prefixInfo;
+    const matchesTerm = (a: CommandPaletteAction, q: string) =>
+      !q ||
+      a.label.toLowerCase().includes(q) ||
+      a.detail.toLowerCase().includes(q) ||
+      a.group.toLowerCase().includes(q);
+
+    if (prefix === '@') {
+      return symbolMatches.slice(0, 20);
+    }
+
+    if (prefix === '#') {
+      return actions
+        .filter((a) => (a.group === 'Workspace Files' || a.group === 'Artifacts') && matchesTerm(a, term))
+        .slice(0, 20);
+    }
+
+    if (prefix === '>') {
+      const commandGroups = new Set<CommandPaletteAction['group']>([
+        'Quick Actions',
+        'Slash Commands',
+        'Workflows',
+        'Settings',
+        'Views',
+        'Agent Tools',
+        'Snippets',
+      ]);
+      return actions
+        .filter((a) => commandGroups.has(a.group) && matchesTerm(a, term))
+        .slice(0, 20);
+    }
+
+    if (prefix === '?') {
+      const helpPool = actions.filter(
+        (a) =>
+          a.id === 'qa-shortcuts-modal' ||
+          a.id === 'cmd-help' ||
+          a.group === 'Slash Commands' ||
+          a.group === 'Settings' ||
+          a.group === 'Views'
+      );
+      return helpPool.filter((a) => matchesTerm(a, term)).slice(0, 18);
+    }
+
+    if (!term) {
+      if (mode === 'all' && recentIds.length > 0) {
+        const recentEntries: CommandPaletteAction[] = [];
+        const seenRecent = new Set<string>();
+        for (const id of recentIds) {
+          const found = actions.find((a) => a.id === id);
+          if (found) {
+            recentEntries.push({ ...found, group: 'Recent' });
+            seenRecent.add(found.id);
+          }
+        }
+        const rest = actions.filter((a) => !seenRecent.has(a.id)).slice(0, Math.max(8, 16 - recentEntries.length));
+        return [...recentEntries, ...rest];
+      }
+      return actions.slice(0, 16);
+    }
+
+    const matched = actions.filter((a) => matchesTerm(a, term));
     if (symbolMatches.length === 0) return matched.slice(0, 18);
     return [...matched.slice(0, 12), ...symbolMatches.slice(0, 6)];
-  }, [actions, query, symbolMatches]);
+  }, [actions, mode, prefixInfo, recentIds, symbolMatches]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -348,6 +474,15 @@ export function CommandPalette({
   if (!open) return null;
 
   const execute = (action: CommandPaletteAction) => {
+    setRecentIds((prev) => {
+      const next = [action.id, ...prev.filter((id) => id !== action.id)].slice(0, 5);
+      try {
+        window.localStorage.setItem(STORAGE_RECENT_PALETTE_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      return next;
+    });
     onClose();
     action.run();
   };
@@ -417,23 +552,27 @@ export function CommandPalette({
             filtered.map((item, idx) => {
               const selected = idx === selectedIndex;
               const Icon =
-                item.group === 'Quick Actions'
-                  ? Sparkles
-                  : item.group === 'Views'
-                    ? Layers
-                    : item.group === 'Workflows'
+                item.group === 'Recent'
+                  ? Clock
+                  : item.group === 'Quick Actions'
+                    ? Sparkles
+                    : item.group === 'Slash Commands'
                       ? Terminal
-                      : item.group === 'Snippets'
-                        ? Bookmark
-                        : item.group === 'Settings'
-                          ? Settings
-                          : item.group === 'Threads'
-                            ? MessageSquare
-                            : item.group === 'Workspace Files'
-                              ? FileCode2
-                              : item.group === 'Artifacts'
-                                ? FileText
-                                : Wrench;
+                      : item.group === 'Views'
+                        ? Layers
+                        : item.group === 'Workflows'
+                          ? Terminal
+                          : item.group === 'Snippets'
+                            ? Bookmark
+                            : item.group === 'Settings'
+                              ? Settings
+                              : item.group === 'Threads'
+                                ? MessageSquare
+                                : item.group === 'Workspace Files'
+                                  ? FileCode2
+                                  : item.group === 'Artifacts'
+                                    ? FileText
+                                    : Wrench;
               return (
                 <button
                   key={item.id}
@@ -465,7 +604,8 @@ export function CommandPalette({
                   <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-[var(--studio-text-muted)]">
                     {(item.group === 'Agent Tools' ||
                       item.group === 'Workflows' ||
-                      item.group === 'Quick Actions') && (
+                      item.group === 'Quick Actions' ||
+                      item.group === 'Slash Commands') && (
                       <Play className="h-2.5 w-2.5 text-[var(--studio-success)]" />
                     )}
                     <span>{item.group}</span>
@@ -475,6 +615,12 @@ export function CommandPalette({
             })
           )}
         </div>
+        {mode === 'all' && (
+          <div className="flex items-center justify-between gap-2 border-t border-[var(--studio-border-hairline)] bg-[var(--studio-bg-bar)] px-3.5 py-1.5 font-mono text-[10px] text-[var(--studio-text-subtle)]">
+            <span className="truncate">&gt; commands · @ symbols · # files · ? shortcuts</span>
+            <span className="hidden shrink-0 sm:inline">↑↓ navigate · ↵ run · esc close</span>
+          </div>
+        )}
       </div>
     </div>
   );

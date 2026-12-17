@@ -16,8 +16,8 @@ import {
   shouldUseLightCasualPrompt,
 } from './agentToolHarness.ts';
 
-test('AGENT_TOOL_REGISTRY exposes all 18 non-Google Antigravity & GitHub tools', () => {
-  assert.equal(AGENT_TOOL_REGISTRY.length, 18);
+test('AGENT_TOOL_REGISTRY exposes all 22 non-Google Antigravity & GitHub tools', () => {
+  assert.equal(AGENT_TOOL_REGISTRY.length, 22);
   const names = new Set<string>(AGENT_TOOL_REGISTRY.map((t) => t.name));
   for (const required of [
     'workspace_list',
@@ -29,6 +29,7 @@ test('AGENT_TOOL_REGISTRY exposes all 18 non-Google Antigravity & GitHub tools',
     'linux_exec',
     'python_exec',
     'task_plan',
+    'spawn_subagent',
     'artifact_write',
     'web_search',
     'github_fetch',
@@ -36,7 +37,10 @@ test('AGENT_TOOL_REGISTRY exposes all 18 non-Google Antigravity & GitHub tools',
     'github_pull',
     'github_status',
     'github_push',
+    'github_create_branch',
+    'github_list_prs',
     'github_create_pr',
+    'github_merge_pr',
     'studio_view',
   ]) {
     assert.ok(names.has(required), `missing tool ${required}`);

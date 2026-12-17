@@ -880,8 +880,8 @@ export function OtelObservabilityView({
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[var(--studio-border-hairline)] border border-[var(--studio-border)] rounded-2xl overflow-hidden shadow-[var(--studio-shadow-sm)]">
           {/* CPU */}
           <div className="bg-[var(--studio-bg-surface)] p-3.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--studio-text-muted)]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] truncate">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-[var(--studio-text-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] whitespace-nowrap">
                 <Cpu className="w-3.5 h-3.5 shrink-0 text-[var(--studio-accent-ink)]" />
                 CPU &amp; Frame
               </span>
@@ -906,8 +906,8 @@ export function OtelObservabilityView({
 
           {/* GPU */}
           <div className="bg-[var(--studio-bg-surface)] p-3.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--studio-text-muted)]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] truncate">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-[var(--studio-text-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] whitespace-nowrap">
                 <Gauge className="w-3.5 h-3.5 shrink-0 text-[var(--studio-warning-text)]" />
                 GPU &amp; Compute
               </span>
@@ -958,8 +958,8 @@ export function OtelObservabilityView({
 
           {/* Memory */}
           <div className="bg-[var(--studio-bg-surface)] p-3.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--studio-text-muted)]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] truncate">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-[var(--studio-text-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] whitespace-nowrap">
                 <HardDrive className="w-3.5 h-3.5 shrink-0 text-[var(--studio-success-text)]" />
                 Memory &amp; Arena
               </span>
@@ -996,8 +996,8 @@ export function OtelObservabilityView({
 
           {/* Network & LLM */}
           <div className="bg-[var(--studio-bg-surface)] p-3.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--studio-text-muted)]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] truncate">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-[var(--studio-text-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] whitespace-nowrap">
                 <Network className="w-3.5 h-3.5 shrink-0 text-[var(--studio-accent-ink)]" />
                 Network &amp; LLM
               </span>

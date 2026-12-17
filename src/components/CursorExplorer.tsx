@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AtSign,
   CaseSensitive,
@@ -49,6 +49,7 @@ interface CursorExplorerProps {
   onRenameFile?: (oldPath: string, newPath: string) => void;
   explorerTab?: ExplorerTab;
   onChangeExplorerTab?: (tab: ExplorerTab) => void;
+  searchFocusNonce?: number;
   modifiedPaths?: readonly string[];
   onRevertFile?: (path: string) => void;
   localFolderName?: string | null;
@@ -93,6 +94,7 @@ export function CursorExplorer({
   onRenameFile,
   explorerTab,
   onChangeExplorerTab,
+  searchFocusNonce = 0,
   modifiedPaths = [],
   onRevertFile,
   localFolderName,
@@ -123,6 +125,16 @@ export function CursorExplorer({
 
   const [search, setSearch] = useState('');
   const [contentQuery, setContentQuery] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (searchFocusNonce <= 0 || activeTab !== 'search') return;
+    const id = window.requestAnimationFrame(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.select();
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [activeTab, searchFocusNonce]);
   const [workspaceReplaceOpen, setWorkspaceReplaceOpen] = useState(false);
   const [workspaceReplaceQuery, setWorkspaceReplaceQuery] = useState('');
   const [searchMatchCase, setSearchMatchCase] = useState(false);
@@ -589,10 +601,21 @@ export function CursorExplorer({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
+                data-testid="explorer-filter-input"
                 placeholder="Filter files…"
                 aria-label="Filter workspace files"
-                className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] py-1 pr-2 pl-6.5 text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
+                className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] py-1 pr-7 pl-6.5 text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch('')}
+                  aria-label="Clear file filter"
+                  className="absolute right-1.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -666,6 +689,7 @@ export function CursorExplorer({
               <div className="relative flex min-w-0 flex-1 items-center">
                 <Search className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--studio-text-muted)]" />
                 <input
+                  ref={searchInputRef}
                   type="text"
                   value={contentQuery}
                   onChange={(e) => setContentQuery(e.target.value)}

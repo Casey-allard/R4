@@ -546,6 +546,7 @@ export default function App() {
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   const [paletteMode, setPaletteMode] = useState<'all' | 'files'>('all');
   const [explorerTab, setExplorerTab] = useState<ExplorerTab>('files');
+  const [explorerSearchFocusNonce, setExplorerSearchFocusNonce] = useState(0);
   const [leftSidebarTab, setLeftSidebarTab] = useState<'chats' | 'files'>('chats');
   const [studioTheme, setStudioTheme] = useState<StudioThemeId>(() => {
     try {
@@ -1684,10 +1685,21 @@ export default function App() {
         setShowCommandPalette(true);
       } else if (key === 'f' && e.shiftKey) {
         e.preventDefault();
+        if (
+          centerViewRef.current === 'traces' ||
+          centerViewRef.current === 'telemetry' ||
+          centerViewRef.current === 'scoreboard'
+        ) {
+          setCenterView('files');
+        }
         setShowAgentRail(true);
         setLeftSidebarTab('files');
         setExplorerTab('search');
+        setExplorerSearchFocusNonce((n) => n + 1);
         setMobilePane('main');
+        if (typeof window !== 'undefined' && window.innerWidth < 768) {
+          setShowMobileRail(true);
+        }
       } else if (e.key === '\\') {
         e.preventDefault();
         setCenterView((prev) => (prev === 'agent' || prev === 'files' ? prev : 'agent'));
@@ -4817,11 +4829,20 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       );
       setRecentToolCalls((prev) => [res.log, ...prev].slice(0, 16));
       if (res.artifact) {
-        setActiveArtifactId(res.artifact.id);
+        openArtifactInInspector(res.artifact.id);
       }
+      if (name === 'linux_exec') {
+        setShowTerminal(true);
+      }
+      const preview = res.log.output.replace(/\s+/g, ' ').trim().slice(0, 120);
+      pushToast(
+        res.log.ok ? `Ran ${name}` : `${name} error`,
+        res.log.ok ? 'success' : 'error',
+        preview || undefined
+      );
       setPulseCounter((c) => c + 1);
     },
-    [executeAgentTool]
+    [executeAgentTool, openArtifactInInspector, pushToast]
   );
 
   // Unified Agent Message Handler:
@@ -7698,6 +7719,21 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     [openArtifactInInspector, pushToast, upsertArtifact]
   );
 
+  const [queuedTerminalCommand, setQueuedTerminalCommand] = useState<QueuedTerminalCommand | null>(
+    null
+  );
+
+  const handleRunCommandInTerminal = useCallback((command: string) => {
+    const trimmed = command.trim();
+    if (!trimmed) return;
+    setCenterView((prev) =>
+      prev === 'traces' || prev === 'telemetry' || prev === 'scoreboard' ? 'agent' : prev
+    );
+    setMobilePane('main');
+    setShowTerminal(true);
+    setQueuedTerminalCommand({ id: Date.now(), command: trimmed });
+  }, []);
+
   const handleExecuteSlashCommand = useCallback(
     (name: SlashCommandName, args: string) => {
       if (name === 'clear') {
@@ -7705,6 +7741,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         return;
       }
       if (name === 'compact') {
+        if (messages.length <= 2) {
+          pushToast('Conversation already compact', 'info', '2 or fewer turns in active thread');
+          return;
+        }
         setMessages((prev) => {
           if (prev.length <= 2) return prev;
           const older = prev.slice(0, -2);
@@ -7724,9 +7764,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           };
           return [summaryMsg, ...recent];
         });
+        pushToast('Compacted earlier turns', 'success', 'Summarized older history into context digest');
         return;
       }
       if (name === 'export') {
+        if (messages.length === 0) {
+          pushToast('Nothing to export yet', 'info', 'Send a message first');
+          return;
+        }
         handleExportConversation();
         return;
       }
@@ -7737,11 +7782,68 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         return;
       }
       if (name === 'plan') {
+        setChatMode('plan');
         void handleSendMessage(
           args
             ? `Create an implementation plan artifact for: ${args}`
-            : 'Create an implementation plan artifact for the current workspace.'
+            : 'Create an implementation plan artifact for the current workspace.',
+          'plan'
         );
+        return;
+      }
+      if (name === 'fast' || name === 'ask') {
+        const nextMode: ChatMode = name === 'fast' ? 'agent' : 'ask';
+        setChatMode(nextMode);
+        if (args) {
+          void handleSendMessage(args, nextMode);
+        } else {
+          pushToast(
+            nextMode === 'agent' ? 'Switched to Fast Agent mode' : 'Switched to Ask (Read-Only) mode',
+            'info'
+          );
+        }
+        return;
+      }
+      if (name === 'terminal') {
+        if (
+          centerViewRef.current === 'traces' ||
+          centerViewRef.current === 'telemetry' ||
+          centerViewRef.current === 'scoreboard'
+        ) {
+          setCenterView('agent');
+          setShowTerminal(true);
+        } else {
+          setShowTerminal((v) => !v);
+        }
+        setMobilePane('main');
+        return;
+      }
+      if (name === 'theme') {
+        const q = args.trim().toLowerCase();
+        const order: readonly StudioThemeId[] = ['obsidian', 'midnight', 'daylight'];
+        const labels: Record<StudioThemeId, string> = {
+          obsidian: 'Hopf Liquid Glass',
+          midnight: 'Midnight Slate',
+          daylight: 'Daylight Glass',
+        };
+        let nextTheme: StudioThemeId;
+        if (q === 'obsidian' || q === 'hopf' || q === 'dark') nextTheme = 'obsidian';
+        else if (q === 'midnight' || q === 'slate') nextTheme = 'midnight';
+        else if (q === 'daylight' || q === 'light') nextTheme = 'daylight';
+        else {
+          const idx = order.indexOf(studioTheme);
+          nextTheme = order[(idx + 1) % order.length];
+        }
+        setStudioTheme(nextTheme);
+        pushToast(`Theme: ${labels[nextTheme]}`, 'info');
+        return;
+      }
+      if (name === 'settings') {
+        openSettings('general');
+        return;
+      }
+      if (name === 'help') {
+        setShowShortcutsModal(true);
         return;
       }
       if (name === 'split') {
@@ -7797,7 +7899,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       if (name === 'learn') {
         const cleanRule = args.trim();
         if (!cleanRule) {
-          openSettings('tools');
+          openSettings('tools', 'rules');
           return;
         }
         const saved = handleAddStudioMemory({ kind: 'rule', content: cleanRule });
@@ -7831,11 +7933,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         return;
       }
       if (name === 'run') {
-        void handleSendMessage(
-          args
-            ? `Run the shell command: ${args}`
-            : 'Run uname -a and ls -la in the Linux workspace.'
-        );
+        const cmd = args.trim() || 'uname -a && ls -la';
+        handleRunCommandInTerminal(cmd);
+        pushToast('Running in Terminal', 'info', cmd);
       }
     },
     [
@@ -7845,6 +7945,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       handleExportConversation,
       handleNewSession,
       handleRewindToCheckpoint,
+      handleRunCommandInTerminal,
       handleSelectFileAtLine,
       handleSendMessage,
       handleToggle4DFiber,
@@ -7854,6 +7955,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       preserve4DFiber,
       pushToast,
       splitWorkspace,
+      studioTheme,
       toggleFocusMode,
       toggleSplitWorkspace,
     ]
@@ -8054,21 +8156,6 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     Boolean(activeArtifactId) ||
     (gpuInferencePriority && isGenerating);
   const workspacePaths = useMemo(() => files.map((f) => f.path), [files]);
-
-  const [queuedTerminalCommand, setQueuedTerminalCommand] = useState<QueuedTerminalCommand | null>(
-    null
-  );
-
-  const handleRunCommandInTerminal = useCallback((command: string) => {
-    const trimmed = command.trim();
-    if (!trimmed) return;
-    setCenterView((prev) =>
-      prev === 'traces' || prev === 'telemetry' || prev === 'scoreboard' ? 'agent' : prev
-    );
-    setMobilePane('main');
-    setShowTerminal(true);
-    setQueuedTerminalCommand({ id: Date.now(), command: trimmed });
-  }, []);
 
   const handleRunPythonCode = useCallback(
     async (code: string) => {
@@ -9017,6 +9104,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       onRenameFile={handleRenameWorkspaceFile}
                       explorerTab={explorerTab}
                       onChangeExplorerTab={setExplorerTab}
+                      searchFocusNonce={explorerSearchFocusNonce}
                       modifiedPaths={modifiedPaths}
                       onRevertFile={handleUndoFileEdit}
                       onReplaceAcrossFiles={handleReplaceAcrossFiles}
@@ -9770,7 +9858,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         quickActions={(() => {
           const actions: CommandPaletteQuickAction[] = [];
           const activeFileObj = files.find((f) => f.path === activeFilePath);
-          if (activeFileObj && /\.(py|sh|js|mjs)$/i.test(activeFileObj.path)) {
+          if (activeFileObj && /\.(py|sh|js|mjs|c)$/i.test(activeFileObj.path)) {
             const base = activeFileObj.path.split('/').pop() ?? activeFileObj.path;
             actions.push({
               id: 'run-active-file',
@@ -9783,7 +9871,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     ? `python3 ${activeFileObj.path}`
                     : activeFileObj.path.endsWith('.sh')
                       ? `sh ${activeFileObj.path}`
-                      : `node ${activeFileObj.path}`
+                      : activeFileObj.path.endsWith('.c')
+                        ? `cc ${activeFileObj.path} -o /tmp/a.out && /tmp/a.out`
+                        : `node ${activeFileObj.path}`
                 );
               },
             });
@@ -9897,6 +9987,39 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               run: () => openSettings('models', 'local'),
             },
             {
+              id: 'mode-plan',
+              label: 'Mode: Plan (Structured Blueprint)',
+              detail: 'Switch composer to Plan mode for architecture & multi-step execution',
+              run: () => {
+                setChatMode('plan');
+                setCenterView('agent');
+                setMobilePane('main');
+                pushToast('Switched to Plan mode', 'info');
+              },
+            },
+            {
+              id: 'mode-fast',
+              label: 'Mode: Fast Agent',
+              detail: 'Switch composer to direct coding & tool-calling execution mode',
+              run: () => {
+                setChatMode('agent');
+                setCenterView('agent');
+                setMobilePane('main');
+                pushToast('Switched to Fast Agent mode', 'info');
+              },
+            },
+            {
+              id: 'mode-ask',
+              label: 'Mode: Ask (Read-Only)',
+              detail: 'Switch composer to read-only exploration and Q&A mode',
+              run: () => {
+                setChatMode('ask');
+                setCenterView('agent');
+                setMobilePane('main');
+                pushToast('Switched to Ask (Read-Only) mode', 'info');
+              },
+            },
+            {
               id: 'theme-obsidian',
               label: 'Theme: Hopf Liquid Glass',
               detail: 'Switch appearance to translucent sapphire-obsidian glass',
@@ -9939,6 +10062,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         onOpenArtifact={(art) => openArtifactInInspector(art.id)}
         onRunToolSample={handleRunToolSample}
         onRunWorkflow={(wf) => handleExecuteWorkflow(wf, '')}
+        onExecuteSlashCommand={handleExecuteSlashCommand}
+        onInsertSlashDraft={(text) => {
+          setCenterView('agent');
+          setMobilePane('main');
+          setPendingComposerInsert({ text, nonce: Date.now() });
+        }}
+        activeFilePath={activeFilePath}
       />
       {/* Hidden native folder, file & .uor-lut checkpoint pickers (work reliably inside cross-origin iframes and all browsers) */}
       <input

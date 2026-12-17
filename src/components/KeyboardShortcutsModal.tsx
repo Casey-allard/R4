@@ -16,6 +16,8 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
       { keys: ['⌘', 'K'], label: 'Open Command Palette' },
       { keys: ['⌘', 'P'], label: 'Quick Open Workspace File' },
       { keys: ['⌘', '⇧', 'F'], label: 'Search Across All Workspace Files' },
+      { keys: ['⌘', '1 / 2 / 3'], label: 'Switch View (Agent / Files / Lab)' },
+      { keys: ['⌘', '⇧', 'G'], label: 'Open GitHub PR & Merge Drawer' },
       { keys: ['⌘', ','], label: 'Open Studio Settings' },
       { keys: ['⌘', '\\'], label: 'Toggle Dual-Pane Split (Agent + Editor)' },
       { keys: ['⌘', '⇧', '.'], label: 'Toggle Zen / Focus Mode' },
@@ -38,6 +40,8 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
     title: 'Code Editor & Layout',
     items: [
       { keys: ['⌘', 'I'], label: 'Inline Edit / Ask Agent About Selection' },
+      { keys: ['⌘', 'L'], label: 'Send Editor Selection to Agent Draft' },
+      { keys: ['⌥', '[ / ]'], label: 'Cycle Modified Files in Diff View' },
       { keys: ['⌘', 'F'], label: 'Find in Active File' },
       { keys: ['⌘', 'H'], label: 'Find & Replace in Active File' },
       { keys: ['⌃', 'G'], label: 'Go to Line Number' },
