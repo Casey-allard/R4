@@ -1,0 +1,101 @@
+file size 8973792
+3c59f6bab38a7f3e
+cdec8cb106ae8cb1
+bytes that differ: 1
+8225757  25  24
+Mode=SMOKE-TEST | Tier=uor-hopf-256k | blocks=6 d=256 qk_dim=128 ro_dim=128 shared=64 expert=64 experts=120 vocab=4096
+GATE 2E SMOKE-TEST PASS | tier=uor-hopf-256k | val_NLL 8.4075 -> 7.6369 | rung1=100% | full_model_parity=BIT-EXACT | file=A.uor-lut
+15c15
+< [TRAIN step=   1/20] NLL=8.3535 | BPT=12.052 | Top1=0.00% | H4_alive=93.2/120 | lr=0.00160 | 36700 tok/s
+---
+> [TRAIN step=   1/20] NLL=8.3535 | BPT=12.052 | Top1=0.00% | H4_alive=93.2/120 | lr=0.00160 | 36341 tok/s
+17,18c17,18
+< [TRAIN step=   5/20] NLL=8.1940 | BPT=11.821 | Top1=0.00% | lr=0.00800 | 39923 tok/s
+< [TRAIN step=  10/20] NLL=7.9811 | BPT=11.514 | Top1=8.17% | lr=0.00606 | 39711 tok/s
+---
+> [TRAIN step=   5/20] NLL=8.1940 | BPT=11.821 | Top1=0.00% | lr=0.00800 | 39383 tok/s
+> [TRAIN step=  10/20] NLL=7.9811 | BPT=11.514 | Top1=8.17% | lr=0.00606 | 39215 tok/s
+20,21c20,21
+< [TRAIN step=  15/20] NLL=7.6558 | BPT=11.045 | Top1=23.08% | lr=0.00218 | 36580 tok/s
+< [TRAIN step=  20/20] NLL=7.5483 | BPT=10.890 | Top1=33.17% | H4_alive=76.7/120 | lr=0.00024 | 38543 tok/s
+---
+> [TRAIN step=  15/20] NLL=7.6558 | BPT=11.045 | Top1=23.08% | lr=0.00218 | 36163 tok/s
+> [TRAIN step=  20/20] NLL=7.5483 | BPT=10.890 | Top1=33.17% | H4_alive=76.7/120 | lr=0.00024 | 38448 tok/s
+24c24
+< [DONE TRAIN] 20 steps (0.01M tokens, next_cursor=5120) in  (37790 train tok/s) | train NLL 8.3535 -> 7.5483 | val NLL 8.4075 -> 7.6369
+---
+> [DONE TRAIN] 20 steps (0.01M tokens, next_cursor=5120) in  (37392 train tok/s) | train NLL 8.3535 -> 7.5483 | val NLL 8.4075 -> 7.6369
+30c30
+< GATE 2E SMOKE-TEST PASS | tier=uor-hopf-256k | val_NLL 8.4075 -> 7.6369 | rung1=100% | full_model_parity=BIT-EXACT | file=A.uor-lut
+---
+> GATE 2E SMOKE-TEST PASS | tier=uor-hopf-256k | val_NLL 8.4075 -> 7.6369 | rung1=100% | full_model_parity=BIT-EXACT | file=B.uor-lut
+--- one launch at a time (CUDA_LAUNCH_BLOCKING=1), 12 runs each
+      1 memmode 3c59f6bab38a7f3e
+     11 memmode cdec8cb106ae8cb1
+     12 rotor 3c59f6bab38a7f3e
+--- older binaries, 12 runs each
+      3 v11d 3c59f6bab38a7f3e
+      9 v11d cdec8cb106ae8cb1
+      1 v11f 3c59f6bab38a7f3e
+     11 v11f cdec8cb106ae8cb1
+      1 v12 3c59f6bab38a7f3e
+     11 v12 cdec8cb106ae8cb1
+101:pub struct UorlV2Header {
+102-    pub version: u32,
+103-    pub num_blocks: u32,
+104-    pub d_model: u32,
+105-    pub expert_inter: u32,
+106-    pub num_experts: u32,
+107-    pub top_k: u32,
+108-    pub num_heads: u32,
+109-    pub vocab_size: u32,
+110-    pub ro_dim: u32,
+111-    pub train_steps: u32,
+112-    pub val_bpb_x1000: u32,
+113-    pub parity_checksum: u64,
+114-    pub shared_inter: u32,
+115-    pub sh_modes: u32,
+116-}
+117-
+118-impl UorlV2Header {
+119-    pub fn from_config(
+120-        cfg: &TierConfig,
+121-        train_steps: u32,
+122-        val_bpb_x1000: u32,
+123-        parity_checksum: u64,
+124-    ) -> Self {
+125-        Self {
+126-            version: UORL_V8_VERSION,
+127-            num_blocks: cfg.num_blocks as u32,
+128-            d_model: cfg.d_model as u32,
+129-            expert_inter: cfg.expert_inter as u32,
+62:204-/// Content QK-Norm for `mem_mode` 1|2: per-head L2 normalization of the 8 raw projections to norm 256 (the Q8
+63:205-/// unit sphere). Integer rule shared bit for bit with the CUDA forward: r = isqrt(sum x^2), x_hat = (x * 256) / r
+64:206-/// (truncating toward zero), and a zero vector stays zero. |x_hat| <= 256 because r >= |x| for every element.
+71:213-/// The same QK-Norm for any per-head width (V11-B: 16): writes `out[..raw.len()]`; `out` must be at least as long.
+75:767-        out.extend_from_slice(&self.header.to_bytes());
+76:768-        self.write_body(&mut out, true);
+83:775-    pub fn write_body(&self, out: &mut Vec<u8>, include_routed_experts: bool) {
+84:776-        write_i16_slice(out, &self.embed_q8);
+87:779-        for blk in &self.blocks {
+88:780-            write_i16_slice(out, &blk.w_conv);
+89:781-            write_i16_slice(out, &blk.w_rotor);
+90:782-            write_i16_slice(out, &blk.w_sh_k);
+91:783-            write_i16_slice(out, &blk.w_sh_q);
+92:784-            write_i16_slice(out, &blk.w_sh_out);
+93:785-            write_i16_slice(out, &blk.router_bias);
+95:787-                write_bitplane(out, &blk.w_attn_q);
+96:788-                write_bitplane(out, &blk.w_attn_k);
+99:791-                write_bitplane(out, &blk.w_attn_v);
+100:792-                write_bitplane(out, &blk.w_gate);
+102:794-            write_bitplane(out, &blk.shared_up);
+103:795-            write_bitplane(out, &blk.shared_down);
+105:797-                for e in 0..blk.experts_up.len() {
+106:798-                    write_bitplane(out, &blk.experts_up[e]);
+107:799-                    write_bitplane(out, &blk.experts_down[e]);
+111:803-        write_bitplane(out, &self.ro_proj);
+112:804-        write_bitplane(out, &self.vocab_rows);
+113:805-        write_i16_slice(out, &self.vocab_bias_q8);
+122:814-    /// Reads the body that `write_body` writes, starting at `*pos_io`, and leaves `*pos_io` just
+
+[exited with code 0]
