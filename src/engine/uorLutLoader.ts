@@ -21,6 +21,7 @@ import {
   e8MatvecUpScalarI64,
   getV10MatrixGroupOffset,
   parseUorlV10Sections,
+  readRecordedMemMode,
 } from './uorlV10E8.ts';
 import { WasmSimd128FullUorlEngine } from './uorlWasmSimd128Full.ts';
 
@@ -81,6 +82,11 @@ export function betaGateQ8L3(z: number): bigint {
   const d3 = d * d * d;
   const t = (268_435_456n + d3 / 2n) / d3; // 268_435_456 = 128^4
   return zi < 0 ? t : 256n - t;
+}
+
+/** V11-F (`mem_mode` 10) gate input: the projected z plus the head's learned Q8 bias, clamped to +-4096. */
+export function gateZEff(z: number, biasQ8: number): number {
+  return Math.max(-4096, Math.min(4096, z + biasQ8));
 }
 
 /** Integer L2 per-head QK-Norm matching Rust `qk_norm_head_q8_into`. */
@@ -328,9 +334,11 @@ function readBitPlaneMatrix(
   return { rows, cols, wordsPerRow, posU32, negU32, rowScaleQ15 };
 }
 
+/** Only for v10 files from before flags bit 7: newer files record their `mem_mode`. */
 function inferMemModeFromManifestRun(runName: string | undefined): number | undefined {
   if (!runName) return undefined;
   const lower = runName.toLowerCase();
+  if (lower.includes('v11f')) return 10;
   if (lower.includes('v11e')) return 9;
   if (lower.includes('v11d')) return 8;
   if (lower.includes('v11c')) return 7;
@@ -350,12 +358,22 @@ export function parseUorlV2Model(
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 
   const isV10 = header.version === UORL_V10_VERSION;
+  const recordedMode = isV10 && bytes.byteLength >= 128 ? readRecordedMemMode(dv) : undefined;
+  if (
+    recordedMode !== undefined &&
+    opts?.memMode !== undefined &&
+    opts.memMode !== recordedMode
+  ) {
+    throw new Error(
+      `UORL v10 file records mem_mode ${recordedMode}, but ${opts.memMode} was requested`
+    );
+  }
   const wantWasm = opts?.mountWasmSimd ?? true;
   const prelimFullWasm =
     wantWasm &&
     (header.version === UORL_V8_VERSION ||
       (header.version === UORL_V10_VERSION &&
-        (opts?.memMode ?? 0) === 0 &&
+        (recordedMode ?? opts?.memMode ?? 0) === 0 &&
         header.shModes !== ASSOC_MODES_V11B));
   const v10 = isV10 ? parseUorlV10Sections(bytes, header, wantWasm && !prelimFullWasm) : null;
   const manifestMemMode = inferMemModeFromManifestRun(v10?.manifest?.run);
@@ -476,9 +494,11 @@ export function parseUorlV2Model(
 
   let parsedBody: ReturnType<typeof readBodyWithQRows> | null = null;
   if (v10 && shModes === ASSOC_MODES_V11B) {
-    const requestedMode = opts?.memMode ?? manifestMemMode;
+    const requestedMode = recordedMode ?? opts?.memMode ?? manifestMemMode;
     const candidates =
-      requestedMode === 6
+      recordedMode !== undefined
+        ? [recordedMode >= 7 ? numHeads : 0]
+        : requestedMode === 6
         ? [0, numHeads, qkRows]
         : requestedMode !== undefined && requestedMode >= 7
           ? [numHeads, 0, qkRows]
@@ -520,7 +540,11 @@ export function parseUorlV2Model(
     vocabBiasQ8,
   } = parsedBody;
 
+  if (recordedMode !== undefined && (recordedMode >= 6) !== (shModes === ASSOC_MODES_V11B)) {
+    throw new Error(`UORL v10 mem_mode ${recordedMode} does not fit sh_modes ${shModes}`);
+  }
   const detectedMemMode =
+    recordedMode ??
     opts?.memMode ??
     manifestMemMode ??
     (isV10 && shModes === ASSOC_MODES_V11B
@@ -1214,7 +1238,7 @@ export function forwardStepExactUorlV2(
       const gated = qkn && memMode >= 7 && blk.wAttnQ.rows === nh;
       const betaQ8 = gated
         ? memMode >= 9
-          ? betaGateQ8L3(state.qProj[h])
+          ? betaGateQ8L3(memMode >= 10 ? gateZEff(state.qProj[h], blk.wShQ[h]) : state.qProj[h])
           : betaGateQ8L1(state.qProj[h])
         : 128n;
       if (isLastBlock) {

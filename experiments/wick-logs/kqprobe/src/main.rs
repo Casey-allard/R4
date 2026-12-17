@@ -311,16 +311,16 @@ struct Acc {
 }
 
 fn main() {
-    // `--mem-mode v10|d1|d2` may appear anywhere; it is not serialized in the .uor-lut, so a QKN-trained
-    // model must be probed with the mode it was trained with.
+    // `--mem-mode v10|d1|d2` may appear anywhere; a file that records its mode needs none, an older
+    // file must be given the mode it was trained with.
     let mut a: Vec<String> = std::env::args().collect();
     if a.iter().any(|s| s == "--surv-synth") {
         let v11d = a.iter().any(|s| s == "v11d" || s == "8");
         std::process::exit(if v11d { surv_synth_q10() } else { surv_synth() });
     }
-    let mut mem_mode = 0u8;
+    let mut requested: Option<u8> = None;
     if let Some(p) = a.iter().position(|s| s == "--mem-mode") {
-        mem_mode = match a.get(p + 1).map(|s| s.as_str()) {
+        requested = Some(match a.get(p + 1).map(|s| s.as_str()) {
             Some("v10") | Some("0") => 0,
             Some("d1") | Some("1") => 1,
             Some("d2") | Some("2") => 2,
@@ -333,7 +333,7 @@ fn main() {
             Some("v11e") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3") | Some("9") => 9,
             Some("v11f") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3_bias") | Some("10") => 10,
             other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d, v11e or v11f (got {other:?})"),
-        };
+        });
         a.drain(p..p + 2);
     }
     if a.len() < 3 {
@@ -343,7 +343,7 @@ fn main() {
         std::process::exit(2);
     }
     let mut m = UorlV10Model::from_bytes(&fs::read(&a[1]).expect("read model")).expect("v10 model");
-    m.base.mem_mode = mem_mode;
+    let mem_mode = m.resolve_mem_mode(requested).unwrap_or_else(|e| panic!("--mem-mode: {e}"));
     let trials: usize = a.get(3).map(|s| s.parse().expect("TRIALS")).unwrap_or(128);
     let threads: usize = a.get(4).map(|s| s.parse().expect("THREADS")).unwrap_or(16);
     let lengths: Vec<usize> = a

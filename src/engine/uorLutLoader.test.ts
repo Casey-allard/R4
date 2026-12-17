@@ -27,6 +27,7 @@ import {
   decodeIdsHfBpe,
   encodeTextGreedyHfBpe,
   forwardStepExactUorlV2,
+  gateZEff,
   generateWithUorlV2Model,
   parseHfTokenizerJson,
   parseUorlV2Header,
@@ -42,6 +43,7 @@ import {
   formatCanonicalV10ManifestJson,
   quantizeE8Group64V10,
   sha256HexSyncV10,
+  withMemModeFlag,
 } from './uorlV10E8.ts';
 
 function buildMinimalSyntheticUorlBytes(
@@ -918,6 +920,47 @@ test('V11 integer Q18 decay, Q10 510-step retention, L1/L3 rational write gates,
     assert.deepEqual(Array.from(stE.carrier), Array.from(stD.carrier));
     assert.deepEqual(Array.from(stE.lastHeadBetaQ8), Array.from(stD.lastHeadBetaQ8));
   }
+
+  // V11-F (mode 10): equal to V11-E at zero bias, different at a non-zero one.
+  const run = (m: typeof eModel) => {
+    const st = new UorlV2RuntimeState(m.header);
+    const betas: number[][] = [];
+    for (let t = 0; t < 16; t++) {
+      forwardStepExactUorlV2(m, st, (t * 7 + 3) % 256, (t & 1) === 1);
+      betas.push(Array.from(st.lastHeadBetaQ8));
+    }
+    return { carrier: Array.from(st.carrier), betas };
+  };
+  const f0 = parseUorlV2Model(buildV11SyntheticBytes('v11f-smoke', 4));
+  assert.equal(f0.memMode, 10);
+  f0.blocks.forEach((b) => b.wShQ.fill(0));
+  const e0 = parseUorlV2Model(eBytes);
+  assert.deepEqual(run(f0), run(e0));
+  f0.blocks.forEach((b) => b.wShQ.fill(-200, 0, 4));
+  assert.equal(gateZEff(-200, 130), -70);
+  assert.equal(gateZEff(4090, 100), 4096);
+  assert.equal(gateZEff(-4090, -100), -4096);
+  const biased = run(f0).betas.flat();
+  assert.ok(biased.every((b) => b === Number(betaGateQ8L3(-200))), `betas ${biased.slice(0, 4)}`);
+
+  // The recorded mode beats the run name; conflicts, unknown modes and misfits are errors.
+  const stamp = (bytes: Uint8Array, flags: number) => {
+    const out = new Uint8Array(bytes);
+    new DataView(out.buffer).setUint32(80, flags, true);
+    return out;
+  };
+  const stamped = stamp(eBytes, withMemModeFlag(0, 10));
+  const sModel = parseUorlV2Model(stamped);
+  assert.equal(sModel.memMode, 10);
+  assert.equal(sModel.v10Ext?.memMode, 10);
+  assert.equal(eModel.v10Ext?.memMode, undefined);
+  assert.deepEqual(serializeUorlV10Model(sModel), stamped);
+  assert.equal(parseUorlV2Model(stamped, { memMode: 10 }).memMode, 10);
+  assert.throws(() => parseUorlV2Model(stamped, { memMode: 9 }), /records mem_mode 10, but 9/);
+  assert.throws(() => parseUorlV2Model(stamp(eBytes, withMemModeFlag(0, 11))), /unsupported mem_mode=11/);
+  assert.throws(() => parseUorlV2Model(stamp(eBytes, 10 << 8)), /unsupported mem_mode=10/);
+  assert.throws(() => parseUorlV2Model(stamp(eBytes, withMemModeFlag(0, 6))), /body_bytes mismatch/);
+  assert.throws(() => parseUorlV2Model(stamp(eBytes, withMemModeFlag(0, 4))));
 });
 
 

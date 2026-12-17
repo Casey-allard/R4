@@ -23,7 +23,26 @@ export const UORL_V10_PARITY_SEED = 0x554f_524c_000a_0000n;
 
 export const UORL_V10_FLAG_TRAINED = 1 << 0;
 export const UORL_V10_FLAG_TOKENIZER_EMBEDDED = 1 << 1;
-export const UORL_V10_FLAGS_KNOWN_MASK = UORL_V10_FLAG_TRAINED | UORL_V10_FLAG_TOKENIZER_EMBEDDED;
+/** Flags bit 7: the file records its `mem_mode` in bits 8..15. Clear in files from before this bit (mode unknown). */
+export const UORL_V10_FLAG_MEM_MODE = 1 << 7;
+export const UORL_V10_MEM_MODE_SHIFT = 8;
+export const UORL_V10_MEM_MODE_MASK = 0xff << UORL_V10_MEM_MODE_SHIFT;
+/** The highest `mem_mode` this engine serves (10 = V11-F). */
+export const UORL_V10_MEM_MODE_MAX = 10;
+export const UORL_V10_FLAGS_KNOWN_MASK =
+  UORL_V10_FLAG_TRAINED |
+  UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+  UORL_V10_FLAG_MEM_MODE |
+  UORL_V10_MEM_MODE_MASK;
+
+/** Flags word of a v10 file that records `memMode`. */
+export function withMemModeFlag(flags: number, memMode: number): number {
+  return (
+    (flags & ~UORL_V10_MEM_MODE_MASK) |
+    UORL_V10_FLAG_MEM_MODE |
+    (memMode << UORL_V10_MEM_MODE_SHIFT)
+  );
+}
 
 export const E8_ZERO_SENTINEL = 240;
 export const E8_MAX_GROUP_SCALE = 32767;
@@ -331,6 +350,17 @@ export function quantizeE8Group64V10(
 // 4. v10 EXTENSION HEADER, MANIFEST, PLANE LAYOUT & CANONICAL VALIDATOR (§2–§6)
 // ============================================================================
 
+/** The memory mode recorded in a v10 file's flags, or undefined when the file does not record one. */
+export function readRecordedMemMode(dv: DataView): number | undefined {
+  const flags = dv.getUint32(80, true);
+  const mode = (flags & UORL_V10_MEM_MODE_MASK) >>> UORL_V10_MEM_MODE_SHIFT;
+  const recorded = (flags & UORL_V10_FLAG_MEM_MODE) !== 0;
+  if (mode > UORL_V10_MEM_MODE_MAX || (!recorded && mode !== 0)) {
+    throw new Error(`UORL v10 unsupported mem_mode=${mode} (flags 0x${flags.toString(16)})`);
+  }
+  return recorded ? mode : undefined;
+}
+
 export interface UorlV10ExtHeader {
   readonly extBytes: number;
   readonly weightCode: number;
@@ -339,6 +369,8 @@ export interface UorlV10ExtHeader {
   readonly flags: number;
   readonly trained: boolean;
   readonly tokenizerEmbedded: boolean;
+  /** The memory mode the file records, or undefined for files from before flags bit 7. */
+  readonly memMode?: number;
   readonly valNllX10000: number;
   readonly manifestBytes: number;
   readonly tokenizerBytes: number;
@@ -578,6 +610,7 @@ export function parseUorlV10Sections(
   if ((flags & ~UORL_V10_FLAGS_KNOWN_MASK) !== 0) {
     throw new Error(`UORL v10 unknown flags bits set: 0x${flags.toString(16)}`);
   }
+  const memMode = readRecordedMemMode(dv);
 
   const trained = (flags & UORL_V10_FLAG_TRAINED) !== 0;
   const tokenizerEmbedded = (flags & UORL_V10_FLAG_TOKENIZER_EMBEDDED) !== 0;
@@ -700,6 +733,7 @@ export function parseUorlV10Sections(
     flags,
     trained,
     tokenizerEmbedded,
+    memMode,
     valNllX10000,
     manifestBytes,
     tokenizerBytes,
