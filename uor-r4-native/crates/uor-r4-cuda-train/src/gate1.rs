@@ -62,6 +62,9 @@ pub struct Gate1Config {
     /// Weight code 3 only: steps at which a full v10 file is written to `OUT.stepN.uor-lut` (each a multiple of
     /// `eval_every`, so the file carries that step's val pass). Empty = none.
     pub save_steps: Vec<usize>,
+    /// B1 check (training only): at step 1, every block also runs the old atomicAdd expert backward on a copy of its inputs
+    /// and prints the relative L2 error and cosine of grad_up and grad_down, and the bit mismatches of d_carrier and d_gate_diff.
+    pub grad_compare: bool,
     /// Rule 4 bake-off: routed-expert weight code (0 = v19 ternary, 1 = E8 2-level share-half,
     /// 2 = Hopf 2I 1-level). Codes 1 and 2 train on a dequantized f32 copy and export nothing.
     pub weight_code: i32,
@@ -145,6 +148,88 @@ fn log_wc_rms(drv: &CudaDriver, blocks: &[GpuBlock<'_>], d: usize, step: usize) 
     }
     println!("[WCONV step={step:5}] RMS wc0/wc1/wc2/wc3 per block: {}", parts.join(" | "));
     Ok(())
+}
+
+/// B1: routes per bucketing chunk (one thread per chunk in the count and scatter kernels).
+const ROUTE_CHUNK: usize = 256;
+
+/// B1 scratch: per-route GEMM rows and the stable expert buckets of the routes.
+struct B1Bufs<'a> {
+    gd_rows: DeviceBuf<'a, f32>,
+    gu_rows: DeviceBuf<'a, f32>,
+    hq_rows: DeviceBuf<'a, f32>,
+    counts: DeviceBuf<'a, i32>,
+    starts: DeviceBuf<'a, i32>,
+    perm: DeviceBuf<'a, i32>,
+}
+
+/// B1 routed-expert backward for weight codes 1-3. `ebwd_params` are the old kernel's 18 leading parameters (the grad_up
+/// and grad_down slots are ignored by the prep kernel); `up_deq`/`down_deq` follow. The prep kernel writes d_carrier and
+/// d_gate_diff exactly as h4_routed_experts_bwd_deq_kernel does, then the routes are bucketed by expert and two grouped GEMMs
+/// store grad_down [ne][d][inter] and grad_up [ne][inter][d].
+#[allow(clippy::too_many_arguments)]
+unsafe fn launch_expert_bwd_b1(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    ebwd_params: &[*mut c_void],
+    up_deq: *mut c_void,
+    down_deq: *mut c_void,
+    expert_ids: *mut c_void,
+    act_i8: *mut c_void,
+    grad_up: *mut c_void,
+    grad_down: *mut c_void,
+    bb: &mut B1Bufs<'_>,
+    n_tok: usize,
+    d: usize,
+    inter: usize,
+    ne: usize,
+) -> Result<(), String> {
+    let mut p = ebwd_params.to_vec();
+    p.extend([up_deq, down_deq, bb.gd_rows.as_param(), bb.gu_rows.as_param(), bb.hq_rows.as_param()]);
+    drv.launch(k.experts_bwd_prep, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+
+    let (mut r_i, mut chunk_i, mut ne_i) = ((2 * n_tok) as i32, ROUTE_CHUNK as i32, ne as i32);
+    let n_chunks = (2 * n_tok).div_ceil(ROUTE_CHUNK);
+    let mut nch_i = n_chunks as i32;
+    let cgrid = (n_chunks.div_ceil(128) as u32, 1, 1);
+    let mut pc = [expert_ids, arg_ptr(&mut r_i), arg_ptr(&mut chunk_i), arg_ptr(&mut ne_i), bb.counts.as_param()];
+    drv.launch(k.route_count, cgrid, (128, 1, 1), 0, &mut pc)?;
+    let mut ps = [bb.counts.as_param(), arg_ptr(&mut nch_i), arg_ptr(&mut ne_i), bb.starts.as_param()];
+    drv.launch(k.route_scan, (1, 1, 1), (256, 1, 1), 0, &mut ps)?;
+    let mut pt = [expert_ids, arg_ptr(&mut r_i), arg_ptr(&mut chunk_i), arg_ptr(&mut ne_i), bb.counts.as_param(), bb.starts.as_param(), bb.perm.as_param()];
+    drv.launch(k.route_scatter, cgrid, (128, 1, 1), 0, &mut pt)?;
+
+    let null_ptr: CUdeviceptr = 0;
+    // grad_down[e][i][r] = sum_m gd_rows[m][i] * hq_rows[m][r]
+    let (mut act0, mut pd, mut qd) = (0i32, d as i32, inter as i32);
+    let mut pg = [
+        bb.gd_rows.as_param(), bb.hq_rows.as_param(), null_param(&null_ptr), arg_ptr(&mut act0),
+        bb.perm.as_param(), bb.starts.as_param(), grad_down, arg_ptr(&mut pd), arg_ptr(&mut qd),
+    ];
+    drv.launch(k.expert_gemm, (((d / 64) * (inter / 64)) as u32, ne as u32, 1), (256, 1, 1), 0, &mut pg)?;
+    // grad_up[e][r][j] = sum_m gu_rows[m][r] * act_i8[m >> 1][j] / 3
+    let (mut act1, mut pu, mut qu) = (1i32, inter as i32, d as i32);
+    let mut pg2 = [
+        bb.gu_rows.as_param(), null_param(&null_ptr), act_i8, arg_ptr(&mut act1),
+        bb.perm.as_param(), bb.starts.as_param(), grad_up, arg_ptr(&mut pu), arg_ptr(&mut qu),
+    ];
+    drv.launch(k.expert_gemm, (((inter / 64) * (d / 64)) as u32, ne as u32, 1), (256, 1, 1), 0, &mut pg2)?;
+    Ok(())
+}
+
+/// Relative L2 error ||a - b|| / ||b|| and cosine of two gradient tensors (f64 sums).
+fn rel_l2_cos(a: &[f32], b: &[f32]) -> (f64, f64) {
+    let (mut dd, mut bb, mut aa, mut ab) = (0f64, 0f64, 0f64, 0f64);
+    for (&x, &y) in a.iter().zip(b.iter()) {
+        let (x, y) = (x as f64, y as f64);
+        dd += (x - y) * (x - y);
+        bb += y * y;
+        aa += x * x;
+        ab += x * y;
+    }
+    let rel = if bb > 0.0 { (dd / bb).sqrt() } else if dd == 0.0 { 0.0 } else { f64::INFINITY };
+    let cos = if aa > 0.0 && bb > 0.0 { ab / (aa.sqrt() * bb.sqrt()) } else if aa == 0.0 && bb == 0.0 { 1.0 } else { 0.0 };
+    (rel, cos)
 }
 
 #[inline]
@@ -326,6 +411,12 @@ struct Gate1Kernels {
     router_stats: CUfunction,
     experts_fwd_deq: CUfunction,
     experts_bwd_deq: CUfunction,
+    // B1: routed-expert weight gradients as a grouped GEMM (h4_routed_experts_bwd_deq_prep_kernel + bucketing + GEMM).
+    experts_bwd_prep: CUfunction,
+    route_count: CUfunction,
+    route_scan: CUfunction,
+    route_scatter: CUfunction,
+    expert_gemm: CUfunction,
     adamw_code: CUfunction,
     experts_fwd_e8v10: CUfunction,
     adamw_v10: CUfunction,
@@ -1584,6 +1675,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         router_stats: drv.get_function(module, "router_score_stats_kernel")?,
         experts_fwd_deq: drv.get_function(module, "h4_routed_experts_fwd_deq_kernel")?,
         experts_bwd_deq: drv.get_function(module, "h4_routed_experts_bwd_deq_kernel")?,
+        experts_bwd_prep: drv.get_function(module, "h4_routed_experts_bwd_deq_prep_kernel")?,
+        route_count: drv.get_function(module, "expert_route_count_kernel")?,
+        route_scan: drv.get_function(module, "expert_route_scan_kernel")?,
+        route_scatter: drv.get_function(module, "expert_route_scatter_kernel")?,
+        expert_gemm: drv.get_function(module, "expert_grad_gemm_kernel")?,
         adamw_code: drv.get_function(module, "adamw_ste_commit_code_kernel")?,
         experts_fwd_e8v10: drv.get_function(module, "h4_routed_experts_fwd_e8v10_kernel")?,
         adamw_v10: drv.get_function(module, "adamw_ste_commit_v10_kernel")?,
@@ -1947,6 +2043,27 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_dk_proj = drv.alloc_zeros::<f32>(n_tok * qk_dim)?;
     let mut d_dv_proj = drv.alloc_zeros::<f32>(n_tok * d)?;
     let mut d_gate_diff = drv.alloc_zeros::<f32>(n_tok)?;
+    // B1 (weight codes 1-3): per-route rows, the route buckets and, for --grad-compare, the old kernel's outputs.
+    let b1 = gcfg.weight_code != 0;
+    if b1 && (d % 64 != 0 || inter % 64 != 0 || ne > 256) {
+        return Err(format!("B1 expert backward needs d_model and expert_inter multiples of 64 and <= 256 experts (d={d} inter={inter} experts={ne})").into());
+    }
+    let r_routes = 2 * n_tok;
+    let n_chunks = r_routes.div_ceil(ROUTE_CHUNK);
+    let sz = |n: usize| if b1 { n } else { 1 };
+    let mut b1_bufs = B1Bufs {
+        gd_rows: drv.alloc_zeros::<f32>(sz(r_routes * d))?,
+        gu_rows: drv.alloc_zeros::<f32>(sz(r_routes * inter))?,
+        hq_rows: drv.alloc_zeros::<f32>(sz(r_routes * inter))?,
+        counts: drv.alloc_zeros::<i32>(sz(n_chunks * ne))?,
+        starts: drv.alloc_zeros::<i32>(sz(ne + 1))?,
+        perm: drv.alloc_zeros::<i32>(sz(r_routes))?,
+    };
+    let cmp_sz = |n: usize| if b1 && gcfg.grad_compare { n } else { 1 };
+    let mut gc_dc = drv.alloc_zeros::<f32>(cmp_sz(n_tok * d))?;
+    let mut gc_gate = drv.alloc_zeros::<f32>(cmp_sz(n_tok))?;
+    let mut gc_up = drv.alloc_zeros::<f32>(cmp_sz(ne * inter * d))?;
+    let mut gc_down = drv.alloc_zeros::<f32>(cmp_sz(ne * d * inter))?;
     let mut d_dcarrier = drv.alloc_zeros::<f32>(n_tok * d)?;
     let mut d_shared_dhid = drv.alloc_zeros::<f32>(n_tok * s_inter)?;
     let mut d_shared_din = drv.alloc_zeros::<f32>(n_tok * d)?;
@@ -2726,11 +2843,45 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut inter_i32),
             ];
             if kernels.code != 0 {
-                let mut p2 = ebwd_params.to_vec();
-                p2.push(gb.up_deq.as_param());
-                p2.push(gb.down_deq.as_param());
+                let compare = gcfg.grad_compare && step == 1;
+                if compare {
+                    // The old atomicAdd kernel on a copy of d_carrier, into zeroed scratch gradients and gate output.
+                    let dc_host = drv.dtoh_copy(&d_dcarrier)?;
+                    drv.htod_copy_into(&dc_host, &mut gc_dc)?;
+                    drv.zero_buf(&mut gc_up)?;
+                    drv.zero_buf(&mut gc_down)?;
+                    drv.zero_buf(&mut gc_gate)?;
+                    let mut p_old = ebwd_params.to_vec();
+                    p_old[11] = gc_dc.as_param();
+                    p_old[12] = gc_up.as_param();
+                    p_old[13] = gc_down.as_param();
+                    p_old[14] = gc_gate.as_param();
+                    p_old.push(gb.up_deq.as_param());
+                    p_old.push(gb.down_deq.as_param());
+                    unsafe {
+                        drv.launch(kernels.experts_bwd_deq, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p_old)?;
+                    }
+                }
                 unsafe {
-                    drv.launch(kernels.experts_bwd_deq, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                    launch_expert_bwd_b1(
+                        &drv, &kernels, &ebwd_params, gb.up_deq.as_param(), gb.down_deq.as_param(), gb.expert_ids.as_param(),
+                        gb.saved_act_i8.as_param(), d_grad_up.as_param(), d_grad_down.as_param(), &mut b1_bufs, n_tok, d, inter, ne,
+                    )?;
+                }
+                if compare {
+                    drv.synchronize()?;
+                    let (ru, cu) = rel_l2_cos(&drv.dtoh_copy(d_grad_up)?, &drv.dtoh_copy(&gc_up)?);
+                    let (rd, cd) = rel_l2_cos(&drv.dtoh_copy(d_grad_down)?, &drv.dtoh_copy(&gc_down)?);
+                    let mism = |a: &[f32], b: &[f32]| a.iter().zip(b).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+                    let dcm = mism(&drv.dtoh_copy(&d_dcarrier)?, &drv.dtoh_copy(&gc_dc)?);
+                    let gtm = mism(&drv.dtoh_copy(&d_gate_diff)?, &drv.dtoh_copy(&gc_gate)?);
+                    let starts = drv.dtoh_copy(&b1_bufs.starts)?;
+                    let used = starts.windows(2).filter(|w| w[1] > w[0]).count();
+                    println!(
+                        "[GRAD-COMPARE] step=1 block={bi} grad_up rel_l2={ru:.3e} cos={cu:.9} | grad_down rel_l2={rd:.3e} cos={cd:.9} | \
+                         d_carrier bit mismatches={dcm}/{} | d_gate_diff bit mismatches={gtm}/{n_tok} | routes={} experts_used={used}",
+                        n_tok * d, starts[ne]
+                    );
                 }
             } else {
                 unsafe {
@@ -4349,27 +4500,20 @@ fn export_v10(
     let mut s_ovf = drv.alloc_zeros::<i32>(1)?;
     let (mut e8_up, mut e8_down) = (Vec::with_capacity(nb), Vec::with_capacity(nb));
     let (mut from_shadow, mut from_file, mut stray) = (0usize, 0usize, 0usize);
+    let (mut ovf_exported, mut ovf_file_only) = (0i32, 0i32);
+    let mut s_shadow: Option<DeviceBuf<'_, f32>> = None;
     for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
         for which in 0..2 {
             let (rows, cols) = if which == 0 { (inter, d) } else { (d, inter) };
-            let (mut rows_i, mut cols_i) = ((ne * rows) as i32, cols as i32);
-            let (mut zero_f, mut one_f, mut code_arg, mut init_arg, mut ms_arg) = (0.0f32, 1.0f32, 3i32, 1i32, 1024i32);
-            let mut pv: Vec<*mut c_void> = if which == 0 {
-                vec![gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param(), gb.up_shadow.as_param(), s_deq.as_param()]
+            let (sh, mm, vv) = if which == 0 {
+                (gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param())
             } else {
-                vec![gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param(), gb.down_shadow.as_param(), s_deq.as_param()]
+                (gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param())
             };
-            pv.extend([
-                arg_ptr(&mut rows_i), arg_ptr(&mut cols_i),
-                arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
-                arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
-                arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
-                s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param(),
-            ]);
+            drv.zero_buf(&mut s_ovf)?;
             unsafe {
-                drv.launch(kernels.adamw_v10, ((ne * rows) as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
+                requant_v10_into(drv, kernels, [sh, mm, vv], [s_deq.as_param(), s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param()], ne * rows, cols)?;
             }
-            drv.synchronize()?;
             let scratch = split_e8_planes(&drv.dtoh_copy(&s_idx)?, &drv.dtoh_copy(&s_q)?, &drv.dtoh_copy(&s_g)?, ne, rows, cols);
             let live = if which == 0 {
                 split_e8_planes(&drv.dtoh_copy(&gb.up_idx)?, &drv.dtoh_copy(&gb.up_q)?, &drv.dtoh_copy(&gb.up_g)?, ne, rows, cols)
@@ -4377,25 +4521,66 @@ fn export_v10(
                 split_e8_planes(&drv.dtoh_copy(&gb.down_idx)?, &drv.dtoh_copy(&gb.down_q)?, &drv.dtoh_copy(&gb.down_g)?, ne, rows, cols)
             };
             let file = resume_e8.map(|(u, dn)| if which == 0 { &u[bi] } else { &dn[bi] });
+            // (expert, group, offset in weights) of the live groups equal to the resumed file's group.
+            let mut file_groups: Vec<(usize, usize, usize)> = Vec::new();
             for (e, (lm, sm)) in live.iter().zip(scratch.iter()).enumerate() {
                 for n in 0..lm.num_groups() {
+                    let in_file = file.is_some_and(|f| e8_group_eq(lm, &f[e], n));
+                    if in_file {
+                        file_groups.push((e, n, e * rows * cols + n * V10_GROUP_SIZE));
+                    }
                     if e8_group_eq(lm, sm, n) {
                         from_shadow += 1;
-                    } else if file.is_some_and(|f| e8_group_eq(lm, &f[e], n)) {
+                    } else if in_file {
                         from_file += 1;
                     } else {
                         stray += 1;
                     }
                 }
             }
+            // Raw-G overflow is counted on every group training changed. A group this run never trained keeps the file's
+            // planes and its shadow still holds, bit for bit, the weights decoded from them (G·W̃·2^-19, as at resume): its
+            // overflow belongs to the file, not to this run, and it is exported as the file's own planes. When this matrix
+            // has overflows, it is re-quantized once more with those untrained groups' shadows zeroed (a zero group codes as
+            // G = 0 and cannot overflow; groups are quantized independently). A trained group counts even when its clamped
+            // re-quantization lands back on the file's planes.
+            let delta = drv.dtoh_copy(&s_ovf)?[0];
+            let mut untrained = 0usize;
+            let mut masked = Vec::new();
+            if let (true, Some(f)) = (delta > 0 && !file_groups.is_empty(), file) {
+                masked = drv.dtoh_copy(if which == 0 { &gb.up_shadow } else { &gb.down_shadow })?;
+                for &(e, n, o) in &file_groups {
+                    let gs = f[e].g[n] as f32;
+                    let same = f[e].w_tilde_group(n).iter().zip(&masked[o..o + V10_GROUP_SIZE])
+                        .all(|(&w, &s)| (gs * w as f32 / 524_288.0).to_bits() == s.to_bits());
+                    if same {
+                        masked[o..o + V10_GROUP_SIZE].fill(0.0);
+                        untrained += 1;
+                    }
+                }
+            }
+            if untrained > 0 {
+                if s_shadow.is_none() {
+                    s_shadow = Some(drv.alloc_zeros::<f32>(n_w)?);
+                }
+                let msh = s_shadow.as_mut().unwrap();
+                drv.htod_copy_into(&masked, msh)?;
+                drv.zero_buf(&mut s_ovf)?;
+                unsafe {
+                    requant_v10_into(drv, kernels, [msh.as_param(), mm, vv], [s_deq.as_param(), s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param()], ne * rows, cols)?;
+                }
+                let exported = drv.dtoh_copy(&s_ovf)?[0];
+                ovf_exported += exported;
+                ovf_file_only += delta - exported;
+            } else {
+                ovf_exported += delta;
+            }
             if which == 0 { e8_up.push(live) } else { e8_down.push(live) }
         }
     }
-    let ovf = drv.dtoh_copy(&s_ovf)?[0];
-    if ovf != 0 {
+    if ovf_exported != 0 {
         return Err(format!(
-            "V10 EXPORT REFUSED: {ovf} groups have raw G > 32767 when the shadows are re-quantized (spec 5.4){}",
-            if resume_e8.is_some() { "; on a resume this count also covers rows that still hold the file's planes" } else { "" }
+            "V10 EXPORT REFUSED: {ovf_exported} exported groups have raw G > 32767 when the shadows are re-quantized (spec 5.4)"
         ).into());
     }
     if stray != 0 {
@@ -4404,8 +4589,9 @@ fn export_v10(
         ).into());
     }
     println!(
-        "[V10-PLANES] {} | groups: {from_shadow} equal Q(shadow), {from_file} keep the resumed file's planes, 0 stray, overflow_groups=0",
-        out_path
+        "[V10-PLANES] {} | groups: {from_shadow} equal Q(shadow), {from_file} keep the resumed file's planes, 0 stray, overflow_groups=0{}",
+        out_path,
+        if ovf_file_only > 0 { format!(" ({ovf_file_only} raw-G overflows on groups this run never trained, exported as the resumed file's planes)") } else { String::new() }
     );
 
     let val_bpb = last_val.bpt / avg_bytes_per_tok;
@@ -4476,6 +4662,31 @@ fn export_v10(
         chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode
     );
     Ok(chk)
+}
+
+/// One init_only=1 launch of adamw_ste_commit_v10_kernel: re-quantizes `rows x cols` shadow weights into the given deq and
+/// plane buffers and adds raw-G overflows to the counter. `smv` = [shadow, m, v] (m and v are not touched with init_only=1);
+/// `out` = [deq, idx, q, g, overflow].
+unsafe fn requant_v10_into(
+    drv: &CudaDriver,
+    kernels: &Gate1Kernels,
+    smv: [*mut c_void; 3],
+    out: [*mut c_void; 5],
+    rows: usize,
+    cols: usize,
+) -> Result<(), String> {
+    let (mut rows_i, mut cols_i) = (rows as i32, cols as i32);
+    let (mut zero_f, mut one_f, mut code_arg, mut init_arg, mut ms_arg) = (0.0f32, 1.0f32, 3i32, 1i32, 1024i32);
+    let mut pv: Vec<*mut c_void> = vec![smv[0], smv[1], smv[2], smv[0], out[0]];
+    pv.extend([
+        arg_ptr(&mut rows_i), arg_ptr(&mut cols_i),
+        arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
+        arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
+        arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
+        out[1], out[2], out[3], out[4],
+    ]);
+    drv.launch(kernels.adamw_v10, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
+    drv.synchronize()
 }
 
 /// Group `n` of two E8 matrices: the same 16 root indices, 4 q bytes and G.

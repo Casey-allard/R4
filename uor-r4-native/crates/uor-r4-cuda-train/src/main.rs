@@ -558,6 +558,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stop_at_step: usize = 0;
     let mut save_every: usize = 0;
     let mut save_at: Vec<usize> = Vec::new();
+    let mut grad_compare = false;
     let mut weight_code: i32 = 0;
     // P1 carrier-gradient fix options; all off reproduces v19/P0.
     let mut carrier_exact_bwd = false;
@@ -677,6 +678,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             "--stop-at-step" if i + 1 < args.len() => {
                 stop_at_step = args[i + 1].parse().expect("--stop-at-step takes an integer");
                 i += 2;
+            }
+            "--grad-compare" => {
+                grad_compare = true;
+                i += 1;
             }
             "--save-every" if i + 1 < args.len() => {
                 save_every = args[i + 1].parse().expect("--save-every takes an integer");
@@ -873,6 +878,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 v.dedup();
                 v
             },
+            grad_compare,
             weight_code,
             carrier_exact_bwd,
             norm_true_scale,
