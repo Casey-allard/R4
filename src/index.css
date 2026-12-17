@@ -255,10 +255,62 @@ html[data-studio-theme="daylight"] .studio-glass-bar,
 html[data-studio-theme="daylight"] .studio-glass-pane,
 html[data-studio-theme="daylight"] .studio-glass-card,
 html[data-studio-theme="daylight"] .studio-glass-modal {
-  background: rgba(255, 255, 255, 0.78) !important;
-  color: var(--studio-text-primary) !important;
-  border-color: var(--studio-border) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 12px 32px rgba(15, 23, 42, 0.08) !important;
+  background: rgba(255, 255, 255, 0.84) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.12) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 12px 32px rgba(15, 23, 42, 0.08) !important;
+}
+
+html[data-studio-theme="daylight"] [role="dialog"] .text-white,
+html[data-studio-theme="daylight"] .studio-glass-bar .text-white,
+html[data-studio-theme="daylight"] .studio-glass-pane .text-white,
+html[data-studio-theme="daylight"] .studio-glass-card .text-white,
+html[data-studio-theme="daylight"] .studio-glass-modal .text-white,
+html[data-studio-theme="daylight"] [role="dialog"] [class*="text-[#F"],
+html[data-studio-theme="daylight"] [role="dialog"] [class*="text-[#E"],
+html[data-studio-theme="daylight"] [role="dialog"] [class*="text-[#D"],
+html[data-studio-theme="daylight"] [role="dialog"] [class*="text-[#C"],
+html[data-studio-theme="daylight"] .studio-glass-bar [class*="text-[#F"],
+html[data-studio-theme="daylight"] .studio-glass-pane [class*="text-[#F"],
+html[data-studio-theme="daylight"] .studio-glass-card [class*="text-[#F"],
+html[data-studio-theme="daylight"] .studio-glass-card [class*="text-[#E"],
+html[data-studio-theme="daylight"] .studio-glass-card [class*="text-[#D"],
+html[data-studio-theme="daylight"] .studio-glass-card [class*="text-[#C"] {
+  color: #0f172a !important;
+}
+
+html[data-studio-theme="daylight"] [role="dialog"] [class*="text-[#A"],
+html[data-studio-theme="daylight"] [role="dialog"] [class*="text-[#9"],
+html[data-studio-theme="daylight"] [role="dialog"] [class*="text-[#8"],
+html[data-studio-theme="daylight"] [role="dialog"] [class*="text-[#7"],
+html[data-studio-theme="daylight"] .studio-glass-bar [class*="text-[#A"],
+html[data-studio-theme="daylight"] .studio-glass-bar [class*="text-[#7"],
+html[data-studio-theme="daylight"] .studio-glass-pane [class*="text-[#A"],
+html[data-studio-theme="daylight"] .studio-glass-pane [class*="text-[#7"],
+html[data-studio-theme="daylight"] .studio-glass-card [class*="text-[#A"],
+html[data-studio-theme="daylight"] .studio-glass-card [class*="text-[#8"],
+html[data-studio-theme="daylight"] .studio-glass-card [class*="text-[#7"] {
+  color: #475569 !important;
+}
+
+html[data-studio-theme="daylight"] [role="dialog"] [class*="border-white/"],
+html[data-studio-theme="daylight"] .studio-glass-pane [class*="border-white/"],
+html[data-studio-theme="daylight"] .studio-glass-card [class*="border-white/"] {
+  border-color: rgba(15, 23, 42, 0.12) !important;
+}
+
+html[data-studio-theme="daylight"] [role="dialog"] [class*="bg-white/"],
+html[data-studio-theme="daylight"] .studio-glass-pane [class*="bg-white/"],
+html[data-studio-theme="daylight"] .studio-glass-card [class*="bg-white/"] {
+  background-color: rgba(15, 23, 42, 0.05) !important;
+}
+
+html[data-studio-theme="daylight"] [role="dialog"] input,
+html[data-studio-theme="daylight"] [role="dialog"] textarea,
+html[data-studio-theme="daylight"] [role="dialog"] select {
+  background-color: rgba(255, 255, 255, 0.92) !important;
+  color: #0f172a !important;
+  border-color: rgba(15, 23, 42, 0.16) !important;
 }
 
 html[data-studio-theme="daylight"] .studio-stage-aura {

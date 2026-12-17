@@ -616,6 +616,7 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.studioTheme = studioTheme;
+    document.documentElement.classList.toggle('dark', studioTheme !== 'daylight');
     try {
       window.localStorage.setItem(STORAGE_THEME_KEY, studioTheme);
     } catch {

@@ -3508,7 +3508,9 @@ export function CursorChatPanel({
                           />
                         </svg>
                         <span>
-                          {tokSec ? `${tokSec} t/s · ` : ''}
+                          {typeof tokSec === 'number' && Number.isFinite(tokSec) && tokSec > 0
+                            ? `${tokSec >= 100 ? Math.round(tokSec) : tokSec.toFixed(1)} t/s · `
+                            : ''}
                           S¹ {phaseDeg}° · f{clFrame}
                         </span>
                       </button>
