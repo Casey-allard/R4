@@ -1,0 +1,4 @@
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/b1-runs/gates-0758784/ovf-craft.uor-lut (mem_mode 10, run v11f-f10k, data recall-interleaved-16-512, prev_steps=10000, val_nll=2.3175, parity=0x8f8c12810e10ebf4, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded E8 planes); AdamW moments start at 0; t
+[RESUME] routed experts: the file's E8 v10 planes are the live planes; shadows = the decoded weights (no starting quantization)
+[VAL step=   0] NLL=2.3182 (Uniform=8.318) | BPT=3.344 | est_BPB=1.624 | Serve_Top1=68.43%
+Error: "V10 EXPORT REFUSED: 120 groups have raw G > 32767 when the shadows are re-quantized (spec 5.4); on a resume this count also covers rows that still hold the file's planes"

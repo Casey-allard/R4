@@ -1,0 +1,11 @@
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/memmode-runs/e-f10k.stamped.uor-lut (mem_mode 10, run v11f-f10k, data recall-interleaved-16-512, prev_steps=10000, val_nll=2.3175, parity=0xbee16f5a6dd04a4d, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded E8 planes); AdamW moments start at 0; the L
+[RESUME] routed experts: the file's E8 v10 planes are the live planes; shadows = the decoded weights (no starting quantization)
+[VAL step=   0] NLL=2.3175 (Uniform=8.318) | BPT=3.344 | est_BPB=1.624 | Serve_Top1=67.99%
+[TRAIN step=   1/1] NLL=1.5893 | BPT=2.293 | Top1=77.60% | H4_alive=120.0/120 | lr=0.00040 | 21873 tok/s
+[VAL   step=   1/1] NLL=5.0147 | BPT=7.235 | est_BPB=3.513 (vs Uni=-1.313, Bi=-1.921) | Serve_Top1=38.04% (n=2471)
+[V10] step=1 overflow_groups=0 (cumulative since start)
+[DONE TRAIN] 1 steps (0.01M tokens, next_cursor=12288) in 1.6s (7793 train tok/s) | train NLL 1.5893 -> 1.5893 | val NLL 2.3175 -> 5.0147
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/b1-runs/one-b1.uor-lut | groups: 4099609 equal Q(shadow), 324071 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/b1-runs/one-b1.uor-lut | 104501248 bytes | steps=10001 val_nll=5.0147 val_bpb=3.5135 | GPU==CPU parity=0x285a780ea4a052bc | disk reload parity=0x285a780ea4a052bc | overflow_groups=0 | trainer_commit=9b8cd86bcfc392fb912f610a0bdddd24f96e28dc | mem_mode=10 (from the file)

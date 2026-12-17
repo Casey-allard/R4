@@ -1,0 +1,14 @@
+Mode=GATE 2E FULL | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=6 x Seq=2048 (12288 tok/step) | Steps=20000 | EvalEvery=250 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/b1-runs/gates-0758784/n1-main.uor-lut
+[SPLIT] Train=747085238 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[VAL step=   0] NLL=8.4399 (Uniform=8.318) | BPT=12.176 | est_BPB=6.557 | Serve_Top1=0.03%
+[VAL   step= 250/20000] NLL=5.0175 | BPT=7.239 | est_BPB=3.898 (vs Uni=-0.812, Bi=+0.780) | Serve_Top1=18.99% (n=64926)
+[VAL   step= 500/20000] NLL=4.2573 | BPT=6.142 | est_BPB=3.307 (vs Uni=-1.402, Bi=+0.190) | Serve_Top1=26.11% (n=64926)
+[VAL   step= 750/20000] NLL=3.9093 | BPT=5.640 | est_BPB=3.037 (vs Uni=-1.673, Bi=-0.080) | Serve_Top1=29.69% (n=64926)
+[VAL   step=1000/20000] NLL=3.7013 | BPT=5.340 | est_BPB=2.875 (vs Uni=-1.834, Bi=-0.242) | Serve_Top1=32.12% (n=64926)
+[VAL   step=1250/20000] NLL=3.5489 | BPT=5.120 | est_BPB=2.757 (vs Uni=-1.953, Bi=-0.360) | Serve_Top1=33.89% (n=64926)
+[VAL   step=1500/20000] NLL=3.4561 | BPT=4.986 | est_BPB=2.685 (vs Uni=-2.025, Bi=-0.433) | Serve_Top1=35.16% (n=64926)
+[VAL   step=1750/20000] NLL=3.3753 | BPT=4.870 | est_BPB=2.622 (vs Uni=-2.088, Bi=-0.495) | Serve_Top1=36.18% (n=64926)
+[VAL   step=2000/20000] NLL=3.3008 | BPT=4.762 | est_BPB=2.564 (vs Uni=-2.145, Bi=-0.553) | Serve_Top1=36.84% (n=64926)
+[DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 2199.8s (11172 train tok/s) | train NLL 8.4394 -> 3.0163 | val NLL 8.4399 -> 3.3008
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/b1-runs/gates-0758784/n1-main.uor-lut | 104501248 bytes | steps=2000 val_nll=3.3008 val_bpb=2.5642 | GPU==CPU parity=0x0bfe38f256695bc6 | disk reload parity=0x0bfe38f256695bc6 | overflow_groups=0 | trainer_commit=6bd311765b6c7b49990c3a7077095230630476

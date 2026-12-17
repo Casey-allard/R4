@@ -1,0 +1,38 @@
+=== 2026-12-17T22:23:35Z B1 gates, head 0758784
+P0 pass: B1 0a3e8bb8c1245166 | main 6bd3117 f2bb9feb4aa9d040 | selftest 41 cases ok, 0 bad
+  smoke plain pass: the reference file 8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391
+  smoke nts pass: the reference file 2606804a8d53beb5 | BIT-EXACT checksum=0x1c52987958600436 train NLL 8.3495 -> 7.5547 val-after 7.6416
+  smoke exact pass: the reference file f4a721de55c5fd92 | BIT-EXACT checksum=0x8bdd9876a2373a51 train NLL 8.3495 -> 7.5439 val-after 7.6335
+  smoke d1 pass: the reference file 41ef18ef987e16c8 | BIT-EXACT checksum=0x3bba032b8b4ac78f train NLL 8.3476 -> 7.5483 val-after 7.6395
+  smoke d2 pass: the reference file 4e006dd14270e343 | BIT-EXACT checksum=0xd10b3a87c74e8a25 train NLL 8.3536 -> 7.5466 val-after 7.6372
+  smoke s1 pass: the reference file 404712997d015117 | BIT-EXACT checksum=0x890d0e3d49b37bfa train NLL 8.3496 -> 7.5446 val-after 7.6378
+  smoke s2 pass: the reference file dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd train NLL 8.3488 -> 7.5465 val-after 7.6379
+  smoke v11a pass: the reference file 962beeadb3273d1f | BIT-EXACT checksum=0xd03e12fa158b5458 train NLL 8.3481 -> 7.5467 val-after 7.6346
+  smoke v11b pass: the reference file 69f975eaf053c086 | BIT-EXACT checksum=0xb32831f189483c17 train NLL 8.3519 -> 7.5457 val-after 7.6356
+  smoke v11c pass: the reference file 7b79e2c57a5f98d4 | BIT-EXACT checksum=0x9ae4fa9fce0b2034 train NLL 8.3518 -> 7.5515 val-after 7.6388
+  smoke v11d pass: the reference file cdec8cb106ae8cb1 | BIT-EXACT checksum=0x2aa9daf87718e315 train NLL 8.3535 -> 7.5483 val-after 7.6369
+  smoke v11e pass: the reference file 0e5dd7d72513ee51 | BIT-EXACT checksum=0x16f5b76f7ca360de train NLL 8.3531 -> 7.5464 val-after 7.6370
+  smoke v11f pass: the reference file e94d4c628e879a7b | BIT-EXACT checksum=0x987361c73f294bc9 train NLL 8.3531 -> 7.5453 val-after 7.6349
+S1 pass: 13 legacy smokes keep main's reference files
+S2 pass: fresh e8v10 smoke parity 0x0da788b983189f2d | 368640 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+  contract r1 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+R1 pass: parity 0xbee16f5a6dd04a4d, val NLL 2.3175, weights equal V11-F, WO-04 passes; main's trainer (6bd3117) gives the same parity, step-0 VAL line and weights | 2666309 equal Q(shadow), 1757371 keep the resumed file's planes, 0 stray, overflow_groups=0
+G1 pass (clean_direct, V11-F): 12 blocks, worst rel_l2 1.318e-07, lowest cosine 1.000000000, d_carrier + d_gate_diff bit mismatches 0, malformed lines 0, non-finite values 0
+G1 pass (recall-interleaved-16-512, V11-F): 12 blocks, worst rel_l2 1.014e-07, lowest cosine 1.000000000, d_carrier + d_gate_diff bit mismatches 0, malformed lines 0, non-finite values 0
+G1 pass (fresh smoke shape d=256 inter=64): 6 blocks, worst rel_l2 5.736e-08, lowest cosine 1.000000000, d_carrier + d_gate_diff bit mismatches 0, malformed lines 0, non-finite values 0
+G1 parser check: rel_l2=inf, cos=NaN, a missing cos= and a malformed mismatches= are each rejected
+G2 plant lasttile caught: 12 blocks, worst rel_l2 7.580e-02, lowest cosine 0.997138552, d_carrier + d_gate_diff bit mismatches 0, malformed lines 0, non-finite values 0
+G2 plant nomask caught: 12 blocks, worst rel_l2 6.208e-04, lowest cosine 0.999999808, d_carrier + d_gate_diff bit mismatches 0, malformed lines 0, non-finite values 0
+O1 pass: main refuses (V10 EXPORT REFUSED: 120 groups); B1 exports the crafted file unchanged, parity 0x8f8c12810e10ebf4 | 2666322 equal Q(shadow), 1757358 keep the resumed file's planes, 0 stray, overflow_groups=0 (120 raw-G overflows on groups this run never trained, exported as the resumed file's planes)
+O2 pass: 1 step from the crafted file exports (13 of the 120 crafted groups untrained and exempt; training clamps the shadows of the others, which then do not overflow) | 4101799 equal Q(shadow), 321881 keep the resumed file's planes, 0 stray, overflow_groups=0 (13 raw-G overflows on groups this run never trained, exported as the resumed file's planes)
+O2b plant caught: V10 EXPORT REFUSED: 120 exported groups (shadows 1 ulp from the file's decoded weights count as trained)
+C1 main step-20 train NLL (reported, no bar): mean 8.14112 range 8.1384-8.1433 spread 0.0049
+C1 b1 step-20 train NLL (reported, no bar): mean 8.14160 range 8.1416-8.1416 spread 0.0000
+C1 pass (step-20 val NLL, 20 smokes each): main mean 8.17177 spread 0.0040 (range 8.1691-8.1731) tolerance 0.0040 | B1 mean 8.17320, 0 of 20 B1 runs outside
+N1 pass: step-2000 val NLL B1 3.3022 vs main 3.3008 (bar 3.3058; arm P logged 3.3004) | main 11172 train tok/s, B1 21203 train tok/s | dhmem main 0 B1 0
+N1 val step 250: main 5.0175 | B1 5.0178
+N1 val step 500: main 4.2573 | B1 4.2551
+N1 val step 1000: main 3.7013 | B1 3.7006
+N1 val step 1500: main 3.4561 | B1 3.4573
+N1 val step 2000: main 3.3008 | B1 3.3022
+B1_GATES_PASS 2026-12-17T23:26:19Z trainer 0a3e8bb8c1245166
