@@ -1,0 +1,6 @@
+=== 2026-12-17T20:50:08Z trainer 9e01658c2b40c230 | NVIDIA GeForce RTX 4090, 3105 MHz, 450.00 W
+p-clean_direct-30 exit=0 wall=33.9s GPU==CPU parity=0xed0bd48ee3f823db
+p-clean_direct-90 exit=0 wall=89.8s GPU==CPU parity=0x1cc4a843b052f037
+p-recall-interleaved-16-512-30 exit=0 wall=22.7s GPU==CPU parity=0x52423f7e662ea7c4
+p-recall-interleaved-16-512-90 exit=0 wall=57.8s GPU==CPU parity=0xdaf1d9cd7618d0af
+PROFILE_DONE 2026-12-17T20:53:33Z
