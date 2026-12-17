@@ -5,7 +5,9 @@
 #   C1 the mode-10 smoke equals main's reference by the Stage 2A G0 rule (rotor-runs/g0ref)
 #   C2 recall stream regenerated from clean_direct minus its val tail (recallgen unchanged: 16,64,128,256,512, stride 40, seed 1);
 #      mixgen planted defects fail (tail -> check (a), episode -> check (d)); the clean build passes (a)-(e)
-#   C3 browser contract on V11-F's stamped checkpoint: WO-04 runs (0 skipped) and passes; one flipped byte makes it fail
+#   C3 browser contract on V11-F's stamped checkpoint: WO-04 runs (0 skipped) and passes; a flipped bit of the stored parity (byte 48)
+#      and one raised expected token id in a copy of the greedy reference each make it fail (C3-STOP2.md); each arm's export sha256
+#      must equal the file's sha256 before and after its browser contract run
 #   then arm M (mixcur-90-10, --steps 22000, stop 11000), arm P (clean_direct, --steps 20000, stop 10000), 6 x 2048, V11-F's flags;
 #   recallprobe (128 trials) and kqprobe at L = 16, 64, 128, 256, 512 and the browser contract on both exports; bars judged at the end.
 # Any gate failure, crash, NaN or infinite loss, parity failure, probe self-check failure or contract failure stops the script.
@@ -77,14 +79,22 @@ csum() { echo "$(grep -E '^# (tests|pass|fail|skipped)' $O/contract-$1.log | tr 
 CK=$R/memmode-runs/e-f10k.stamped.uor-lut; [ -s $CK ] || stop "C3 V11-F stamped checkpoint missing"
 contract c3 $CK; e=$?; [ $e = 0 ] && cpass c3 || stop "C3 contract on V11-F exit=$e: $(csum c3)"
 say "C3 V11-F stamped checkpoint $(b16 $CK): runner ${NT:-node} | $(csum c3) | $(head -1 $O/cref-c3/contract-ref.log | cut -c1-160)"
-cp $CK $O/c3-flip.uor-lut; sz=$(stat -c %s $O/c3-flip.uor-lut); off=$((sz / 2)); ob=$(od -An -t u1 -j $off -N 1 $O/c3-flip.uor-lut | tr -d ' ')
-printf "$(printf '\\%03o' $(( ob ^ 1 )))" | dd of=$O/c3-flip.uor-lut bs=1 seek=$off conv=notrunc status=none
-[ "$(cmp -l $CK $O/c3-flip.uor-lut | wc -l)" = 1 ] || stop "C3 the planted flip did not change exactly one byte"
-(cd $W && UOR_CONTRACT_MODEL=$O/c3-flip.uor-lut UOR_CONTRACT_TOKENIZER=$D/tokenizer.json UOR_CONTRACT_GREEDY_LOG=$O/cref-c3/greedy_log.json \
-   ${NT:-node} --test --test-reporter=tap src/engine/uorlContract.test.ts src/engine/uorlV10E8.test.ts) > $O/contract-c3-flip.log 2>&1; e=$?
-[ $e != 0 ] && grep -qE '^not ok [0-9]+ - WO-04' $O/contract-c3-flip.log || stop "C3 the flipped byte at offset $off was not caught (exit $e)"
-say "C3 pass: planted flip at offset $off ($ob -> $((ob ^ 1))) fails: exit $e, $(grep -m1 -oE 'Real checkpoint contract test failed: [^;]{0,140}' $O/contract-c3-flip.log)"
-rm -f $O/c3-flip.uor-lut
+# Planted defects (Studio ruling 17 Dec, C3-STOP2.md): each targets a check WO-04 makes on a v10 file and must make it fail.
+wfail() { # name model greedy-json
+  (cd $W && UOR_CONTRACT_MODEL=$2 UOR_CONTRACT_TOKENIZER=$D/tokenizer.json UOR_CONTRACT_GREEDY_LOG=$3 \
+     ${NT:-node} --test --test-reporter=tap src/engine/uorlContract.test.ts src/engine/uorlV10E8.test.ts) > $O/contract-$1.log 2>&1; local e=$?
+  [ $e != 0 ] && grep -qE '^not ok [0-9]+ - WO-04' $O/contract-$1.log || stop "C3 planted defect $1 was not caught (exit $e)"
+  say "C3 planted defect $1 fails: exit $e, $(grep -m1 -oE 'Real checkpoint contract test failed: [^;]{0,160}' $O/contract-$1.log)"; }
+cp $CK $O/c3-parity.uor-lut; ob=$(od -An -t u1 -j 48 -N 1 $O/c3-parity.uor-lut | tr -d ' ')
+printf "$(printf '\\%03o' $(( ob ^ 1 )))" | dd of=$O/c3-parity.uor-lut bs=1 seek=48 conv=notrunc status=none
+[ "$(cmp -l $CK $O/c3-parity.uor-lut | wc -l)" = 1 ] || stop "C3 the parity flip did not change exactly one byte"
+say "C3 planted defect c3-parity: stored parity byte 48 $ob -> $((ob ^ 1))"
+wfail c3-parity $O/c3-parity.uor-lut $O/cref-c3/greedy_log.json
+perl -pe 'if (!$d && s/("expectedTokenIds": \[)(\d+)/$1.($2+1)/e) { $d = 1 }' $O/cref-c3/greedy_log.json > $O/c3-greedy.json
+[ "$(diff $O/cref-c3/greedy_log.json $O/c3-greedy.json | grep -c '^>')" = 1 ] || stop "C3 the greedy edit did not change exactly one case"
+say "C3 planted defect c3-greedy: case 0 first expected id $(grep -m1 -oE '"expectedTokenIds": \[[0-9]+' $O/cref-c3/greedy_log.json | grep -oE '[0-9]+$') -> $(grep -m1 -oE '"expectedTokenIds": \[[0-9]+' $O/c3-greedy.json | grep -oE '[0-9]+$')"
+wfail c3-greedy $CK $O/c3-greedy.json
+rm -f $O/c3-parity.uor-lut
 say "GATES_PASS $(date -u +%FT%TZ) trainer $(b16 $T)"
 
 # ---------- arms
@@ -103,7 +113,7 @@ train() { # name data stop extra
   say "=== arm $1 exit=$e end $(date -u +%FT%TZ) dhmem=$(fuse $1 dhmem) d_qk=$(fuse $1 d_qk)"
   grep -E "^\[SPLIT|^\[VAL +step=( *0|[0-9]*000)/|DONE TRAIN|V10-EXPORT|PARITY FAILURE|^Error|panicked" $O/e-$1.log | cut -c1-230 >> $S
   [ $e = 0 ] || stop "arm $1 trainer exit $e"; isnan $O/e-$1.log && stop "arm $1 NaN or infinite loss"; parity $1 || stop "arm $1 parity"
-  [ -s $O/e-$1.uor-lut ] || stop "arm $1 did not export"; }
+  [ -s $O/e-$1.uor-lut ] || stop "arm $1 did not export"; sha256sum $O/e-$1.uor-lut > $O/e-$1.export.sha256; say "arm $1 export sha256 $(cut -c1-64 $O/e-$1.export.sha256)"; }
 probes() { # name
   ( sha256sum $O/e-$1.uor-lut; $RP $O/e-$1.uor-lut $CD/train.tokens.u16 128 16 $LS --mem-mode v11f; echo "exit=$?" ) > $O/probe-e-$1.log 2>&1
   ( sha256sum $O/e-$1.uor-lut; $KQ $O/e-$1.uor-lut $CD/train.tokens.u16 128 16 $LS --mem-mode v11f; echo "exit=$?" ) > $O/kq-e-$1.log 2>&1
@@ -111,8 +121,9 @@ probes() { # name
   grep -q "forward pred on 0 runs" $O/probe-e-$1.log || stop "arm $1 recallprobe self-check"
   [ "$(grep -c 'mismatches = 0 ' $O/kq-e-$1.log)" = 5 ] || stop "arm $1 kqprobe self-check"
   [ "$(grep -c '^exit=0' $O/probe-e-$1.log)$(grep -c '^exit=0' $O/kq-e-$1.log)" = 11 ] || stop "arm $1 probe exit"
-  contract $1 $O/e-$1.uor-lut; local e=$?; [ $e = 0 ] && cpass $1 || stop "arm $1 browser contract exit=$e: $(csum $1)"
-  say "arm $1 contract: $(csum $1) | $(head -1 $O/cref-$1/contract-ref.log | cut -c1-160)"; }
+  sha256sum -c --status $O/e-$1.export.sha256 || stop "arm $1 file changed between export and the contract run"
+  contract $1 $O/e-$1.uor-lut; local e=$?; sha256sum -c --status $O/e-$1.export.sha256 || stop "arm $1 file changed during the contract run"; [ $e = 0 ] && cpass $1 || stop "arm $1 browser contract exit=$e: $(csum $1)"
+  say "arm $1 contract: sha256 at export == before == after the browser run ($(cut -c1-16 $O/e-$1.export.sha256)) | $(csum $1) | $(head -1 $O/cref-$1/contract-ref.log | cut -c1-160)"; }
 train m mixcur-90-10 11000 "--steps 22000"; probes m
 train p clean_direct 10000 ""; probes p
 
