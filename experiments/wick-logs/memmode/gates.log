@@ -1,0 +1,7 @@
+=== 2026-12-17T02:13:40Z head 21be97d trainer 0386b077f6341203
+1 PTX identical to merged main
+2  GPU==CPU parity=0x08ef34eec7091ec3 | disk reload parity=0x08ef34eec7091ec3 | overflow_groups=0 | trainer_commit=21be97dcfde62e3ab45cdebd6bae034d7f482b3b | mem_mode=10 (from the file)
+3 original e9fe30ce3cfc9fc0, stamped 0cb5b5a3b5d54be3 | mem_mode 9 recorded, parity 0xa92857f0c2c07ed5, 104501248 bytes, changed offsets [80, 81]
+3 original c94d9b2356bf0f63, stamped 8a6b94afacce8af7 | mem_mode 10 recorded, parity 0xbee16f5a6dd04a4d, 104501248 bytes, changed offsets [80, 81]
+4 recallprobe without --mem-mode on stamped V11-F: 9 lines, 0 differ from its own log; unrecorded and conflicting modes are refused
+MEMMODE_GATES_DONE 2026-12-17T02:15:10Z
