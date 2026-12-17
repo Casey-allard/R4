@@ -29,7 +29,7 @@ That weight's gradient is a float `atomicAdd` sum over tokens (`h4_routed_expert
 
 ## What is not shown
 
-This branch gives the second file every time, where older binaries give it in 3% to 25% of runs. The kernels are identical, so the likely reason is that the extra rotor buffers move the other buffers in GPU memory and change the block timing. That is an inference; it was not tested.
+This branch gives the second file every time, where older binaries give it in 8% to 25% of runs. The kernels are identical, so the likely reason is that the extra rotor buffers move the other buffers in GPU memory and change the block timing. That is an inference; it was not tested.
 
 ## Proposed ruling
 
