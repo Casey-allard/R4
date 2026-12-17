@@ -4,7 +4,7 @@
 #      (V11-D only: either of its two known hashes, Studio ruling 17 Dec; see G0-STOP.md)
 #   G1/G2 core tests; on V11-F's checkpoint mode 11 with zero weights equals mode 10 at all 2,048 tokens, random weights do not
 #   G3/G4 rotor length error <= 1e-8 over 16,384 tokens; matches do not depend on the starting rotor (<= 1e-12 in float64): core tests
-#   G5 --grad-check-rotor with random weights in +-64 passes and catches the planted defect on every seed
+#   G5 --grad-check-rotor with random weights in +-64 passes on seeds 0x24-0x26 and catches the planted defect in all 12 checks (Studio ruling 17 Dec, see G5-STOP.md)
 #   G6 --rotor-check: GPU == CPU for dq, q and turned keys, 16 cases x 10 runs; --fwd-check 40 cases x 50
 #   G7 smokes and 20-step v10 exports of all three rotor arms: GPU == CPU == disk, mode from the file; planted CPU defect (keys not turned) must fail parity
 #   G8 peak VRAM <= 21504 MiB at 24 x 512 and 6 x 2048; step time <= 1.10 x mode 10 at both; probe self-checks 0
@@ -45,7 +45,7 @@ for t in zero_weights_are_exactly_the_identity length_error_stays_below_1e_8_ove
 l=$($W/uor-r4-native/target/release/examples/rotor_start_check $R/memmode-runs/e-f10k.stamped.uor-lut 2048 2>&1) || stop "G1/G2: $l"
 say "G1-G4 $(grep '^test result' $O/coretest.log | head -1) | V11-F checkpoint: $l"
 $T --grad-check-rotor --tier 6m > $O/gradcheck-rotor.log 2>&1; e=$?
-grep -E '^\[ROTORGRAD\] (seed|RESULT|  )' $O/gradcheck-rotor.log | cut -c1-420 | tee -a $S; grep -E 'w_rotor h=8' $O/gradcheck-rotor.log | tee -a $S
+grep -E '^\[ROTORGRAD\] (seed|RESULT|  )' $O/gradcheck-rotor.log | cut -c1-420 | tee -a $S; grep -E "w_rotor h=8|gate_bias|w_conv" $O/gradcheck-rotor.log | tee -a $S
 [ $e = 0 ] && grep -q '^\[ROTORGRAD\] RESULT: PASS' $O/gradcheck-rotor.log || stop "G5 rotor gradient check"
 say "G5 pass"
 $T --rotor-check --tier 6m > $O/rotorcheck.log 2>&1; e=$?; grep ROTORCHECK $O/rotorcheck.log | cut -c1-260 | tee -a $S; [ $e = 0 ] && grep -q 'RESULT: 0 of 16' $O/rotorcheck.log || stop "G6 rotor check"

@@ -25,15 +25,15 @@ A finite-difference check has two errors. Rounding error shrinks when the step g
 | 0x23 saturated b1 gate_bias | 1.37, 0.983 | half: 1.19, 0.994; quarter: 1.10, 0.992 | yes |
 | 0x21 small-key b0 z_in | 0.26, 0.555 | 4x: 0.57, 0.801 | **no** |
 | 0x21 small-key b0 gate_bias | -0.22, -0.495 | negative at 1/8, 1/4 and 1/2 step too | **no** |
-| 0x22 small-key b0 gate_bias | 0.79, 0.985 | 0.74 to 0.82, correlation falls | **no** |
+| 0x22 small-key b0 gate_bias | 0.79, 0.985 | 2x: 0.94, 0.996 | yes |
 
 z_in slopes are divided by their expected 0.125.
 
 ## Reading
 
-- Eight misses are errors of the measurement: they clear the same bar at a better step.
-- Three are not cleared. All are in the small-key scenario, in block 0. With block 1's rotor set to zero, 0x22 gate_bias passes, and the two 0x21 rows come back to mode 10's level (0.889 and 0.897), which also misses the bar.
-- Likely reason: the turned keys are rounded to whole numbers, and block 1's rounding hides the small changes coming from block 0. This fits the data but is not proven for those three.
+- Nine misses are errors of the measurement: they clear the same bar at a better step.
+- Two are not cleared, both seed 0x21, small-key, block 0. With block 1's rotor set to zero they come back to mode 10's level (0.889 and 0.897), which also misses the bar.
+- Likely reason: the turned keys are rounded to whole numbers, and block 1's rounding hides the small changes coming from block 0. This fits the data but is not proven for those two.
 - The small-key scenario has keys of length about 24. In V11-F's trained checkpoint the 5th percentile is 24 to 37 and the median 47 to 73, so such keys are uncommon but real.
 
 ## Proposed ruling
@@ -48,3 +48,9 @@ Change the check only, not the trainer or kernels, and run it on fresh seeds 0x2
 Cost: gradients at small keys stay unconfirmed. The alternative is to keep fraction bits in the turned keys, which changes the forward pass in the trainer, the core and the browser, and repeats G0 to G4.
 
 Logs: `logs/gates-stop2.log`, `logs/gradcheck-rotor.log`, `logs/g5diag.log`, `logs/g5gb.log`. The sweeps come from branch `stage2a-g5-diag` (`3dd9a32`, `36be8c2`), which is not for merging.
+
+## Correction and ruling, 17 Dec 2026
+
+The first version of this report said three misses were not cleared. It overlooked the 2x step in `logs/g5diag.log`, where 0x22 small-key b0 gate_bias passes (slope 0.94, correlation 0.996). Studio pointed this out; two misses remain uncleared.
+
+Studio approved points 1 to 4 above, with two conditions: both gate_bias steps are logged, and the planted defect must be caught in all 12 gated checks (before: at least one per seed). The trainer's forward and backward code, the kernels and the browser stay as they are.
