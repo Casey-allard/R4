@@ -2809,13 +2809,78 @@ export function detectUnsupportedSandboxBinary(
           binary: bin,
           message:
             `"${bin}" is not installed in this browser-only Linux sandbox (there is no host PATH to configure). ` +
-            `Do not retry ${bin}. Available tools: workspace_* / github_* / web_search / artifact_write, python_exec (Python 3.12 + pip/micropip), node/qjs, cc/gcc, make, jq, curl, rg, and POSIX coreutils.`,
+            `Do not run npm install or tell the user to install packages externally. ` +
+            `For code edits use workspace_read + workspace_replace; for TypeScript/syntax checks run tsc --noEmit (built-in) or inspect files directly; for scripts use python_exec or node -e.`,
         };
       }
       break;
     }
   }
   return null;
+}
+
+/**
+ * Recognizes single-segment TypeScript/lint checks (`tsc --noEmit`, `npx tsc ...`,
+ * `npm run lint|typecheck|check|build`, `eslint ...`) so `linux_exec` can run Studio's
+ * built-in browser `analyzeCodeDiagnostics` check instead of failing on missing `npm`/`tsc`.
+ */
+export function isWorkspaceTypecheckCommand(
+  command: string
+): { readonly targetPath?: string } | null {
+  const segments = splitShellSegmentsOutsideQuotes(command);
+  if (segments.length !== 1) return null;
+  const rawTokens = segments[0].match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+  const tokens = rawTokens.map((t) => t.replace(/^["']|["']$/g, '')).filter(Boolean);
+  let idx = 0;
+  while (idx < tokens.length) {
+    const tok = tokens[idx];
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
+      idx++;
+      continue;
+    }
+    if (tok === 'env' || tok === 'command' || tok === 'sudo' || tok === 'nohup') {
+      idx++;
+      while (idx < tokens.length && tokens[idx].startsWith('-')) idx++;
+      continue;
+    }
+    break;
+  }
+  if (idx >= tokens.length) return null;
+
+  const head = (tokens[idx].split('/').pop() ?? tokens[idx]).toLowerCase();
+  let argStart = idx + 1;
+
+  if (head === 'tsc' || head === 'eslint') {
+    // Match directly
+  } else if (
+    (head === 'npx' || head === 'bunx') &&
+    argStart < tokens.length &&
+    /^(?:tsc|eslint)$/i.test(tokens[argStart].split('/').pop() ?? tokens[argStart])
+  ) {
+    argStart++;
+  } else if (head === 'npm' || head === 'pnpm' || head === 'yarn' || head === 'bun') {
+    const sub = tokens[argStart]?.toLowerCase() ?? '';
+    const script =
+      sub === 'run' ? (tokens[argStart + 1]?.toLowerCase() ?? '') : sub;
+    if (script === 'lint' || script === 'typecheck' || script === 'check' || script === 'build') {
+      argStart += sub === 'run' ? 2 : 1;
+    } else {
+      return null;
+    }
+  } else {
+    return null;
+  }
+
+  let targetPath: string | undefined;
+  for (let i = argStart; i < tokens.length; i++) {
+    const arg = tokens[i];
+    if (!arg || arg === '--' || arg.startsWith('-')) continue;
+    if (/\.(?:tsx?|jsx?|mts|cts|json)$/i.test(arg) || arg.includes('/')) {
+      targetPath = arg.replace(/^\/workspace\//, '').replace(/^\.\//, '').replace(/^\/+/, '');
+      break;
+    }
+  }
+  return targetPath ? { targetPath } : {};
 }
 
 export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions): string {

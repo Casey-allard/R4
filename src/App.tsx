@@ -121,6 +121,7 @@ import {
   grepWorkspaceFiles,
   areTaskStepsPlaceholders,
   isPlaceholderTaskStepTitle,
+  isWorkspaceTypecheckCommand,
   normalizeAgentToolCall,
   normalizeTaskSteps,
   parseAgentToolCalls,
@@ -244,6 +245,7 @@ import {
   ToolApprovalDecision,
 } from './components/CursorChatPanel';
 import {
+  analyzeCodeDiagnostics,
   formatReviewCommentsPrompt,
   InlineReviewComment,
 } from './engine/editorIdeHelpers';
@@ -4140,6 +4142,53 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               },
             };
           }
+          const typecheckReq = isWorkspaceTypecheckCommand(command);
+          if (typecheckReq) {
+            const liveFiles = await getLiveWorkingFiles();
+            const targetFile = typecheckReq.targetPath
+              ? resolveWorkspaceFilePath(
+                  typecheckReq.targetPath,
+                  liveFiles.map((f) => f.path)
+                )
+              : null;
+            const checkFiles = targetFile
+              ? liveFiles.filter((f) => f.path === targetFile)
+              : liveFiles.filter((f) => /\.(?:tsx?|jsx?|mts|cts|json)$/i.test(f.path));
+            if (checkFiles.length === 0) {
+              return {
+                log: {
+                  name: call.name,
+                  args: argsObj,
+                  output: targetFile
+                    ? `No matching TypeScript/JSON file found for "${typecheckReq.targetPath}".`
+                    : 'No TypeScript, JavaScript, or JSON files in workspace to check.',
+                  ok: true,
+                  durationMs: Math.max(1, Math.round(performance.now() - started)),
+                },
+              };
+            }
+            const findings: string[] = [];
+            let errorCount = 0;
+            let warningCount = 0;
+            for (const f of checkFiles) {
+              const diags = analyzeCodeDiagnostics(f.content, f.path, f.language);
+              for (const d of diags) {
+                if (d.severity === 'error') errorCount++;
+                else if (d.severity === 'warning') warningCount++;
+                findings.push(`${f.path}:${d.line}:${d.col} [${d.severity}] ${d.message}`);
+              }
+            }
+            const header = `[Browser TypeScript/Syntax Check] Checked ${checkFiles.length} file(s): ${errorCount} error(s), ${warningCount} warning(s).`;
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: findings.length > 0 ? `${header}\n${findings.slice(0, 25).join('\n')}` : header,
+                ok: errorCount === 0,
+                durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
           const unsupported = detectUnsupportedSandboxBinary(command);
           if (unsupported) {
             return {
@@ -7549,7 +7598,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
   const handleRunTaskStep = useCallback((stepTitle: string) => {
     setCenterView('agent');
     setMobilePane('main');
-    void sendMessageRef.current?.(`Execute this planned step now: ${stepTitle}`, 'agent');
+    void sendMessageRef.current?.(
+      `Execute this planned step now using workspace_read/workspace_replace or python_exec (do not run npm install): ${stepTitle}`,
+      'agent'
+    );
   }, []);
 
   const handleExecuteTaskPlan = useCallback((steps: readonly AgentTaskStep[]) => {
@@ -7560,6 +7612,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     const prompt = [
       'Execute the remaining planned steps in order and mark progress:',
       ...remaining.map((title, idx) => `${idx + 1}. ${title}`),
+      '',
+      'Use workspace_read and workspace_replace for code edits, or python_exec/node -e for scripts (do not run npm install).',
     ].join('\n');
     void sendMessageRef.current?.(prompt, 'agent');
   }, []);

@@ -708,7 +708,7 @@ export function buildPostToolFollowupPrompt(params: {
     /<tool_response\s+name="linux_exec"\s+ok="false">/i.test(toolResponsesText)
   ) {
     if (/not installed in this browser-only Linux sandbox/i.test(toolResponsesText)) {
-      return `${toolResponsesText}\nDo NOT retry unavailable host binaries (npm/npx/yarn/cargo/brew/docker) and do NOT tell the user to check their PATH. Accomplish the goal using available Studio tools (workspace_*, python_exec, web_search, github_*, or built-in shell commands) or explain in 1-2 sentences what requires a local machine.`;
+      return `${toolResponsesText}\nDo NOT run npm/yarn/cargo/brew/docker and NEVER tell the user to install packages on a host machine or check PATH. Continue the user's actual task right now using workspace_read, workspace_replace, workspace_write, python_exec, or node -e (or give a direct, concrete answer based on the workspace files).`;
     }
     return `${toolResponsesText}\nThe command failed. Check the exit code and stderr above, fix the syntax or tool choice (you are already root without sudo; npm/cargo/rustc are not installed; use python_exec for Python code and github_status/github_pull for repo status when no .git exists), and retry once with a corrected command or explain the error concisely.`;
   }
@@ -1253,15 +1253,26 @@ export function resolveRoundAllowedToolNames(params: {
     return [];
   }
 
-  // Count failures per tool and drop any tool that already failed twice or was explicitly blocked
+  // Count failures per tool and drop any tool that already failed twice, was explicitly blocked,
+  // or attempted a host-only CLI (`npm`, `cargo`, etc.) unavailable in the browser Linux sandbox.
   const failCounts = new Map<string, number>();
+  let linuxBlockedHostBinary = false;
   for (const log of executedLogs) {
     if (!log.ok) {
       failCounts.set(log.name, (failCounts.get(log.name) ?? 0) + 1);
+      if (
+        log.name === 'linux_exec' &&
+        /not installed in this browser-only Linux sandbox/i.test(log.output ?? '')
+      ) {
+        linuxBlockedHostBinary = true;
+      }
     }
   }
   const available = allAllowedToolNames.filter(
-    (name) => !blockedToolNames?.has(name) && (failCounts.get(name) ?? 0) < 2
+    (name) =>
+      !blockedToolNames?.has(name) &&
+      (failCounts.get(name) ?? 0) < 2 &&
+      !(linuxBlockedHostBinary && name === 'linux_exec')
   );
 
   // If python_exec just failed and has not hit its retry cap, force a focused python_exec self-repair round

@@ -10,6 +10,7 @@ import {
   extractImplicitShellToolCalls,
   getDefaultEnabledTools,
   grepWorkspaceFiles,
+  isWorkspaceTypecheckCommand,
   normalizeAgentToolCall,
   normalizeTaskSteps,
   parseAgentToolCalls,
@@ -578,5 +579,17 @@ test('detectUnsupportedSandboxBinary catches host-only CLIs and allows valid san
   ]) {
     assert.equal(detectUnsupportedSandboxBinary(validCmd), null, `expected ${validCmd} to be allowed`);
   }
+});
+
+test('isWorkspaceTypecheckCommand matches tsc/lint/typecheck commands cleanly while rejecting npm install', () => {
+  assert.deepEqual(isWorkspaceTypecheckCommand('tsc --noEmit'), {});
+  assert.deepEqual(isWorkspaceTypecheckCommand('npx tsc src/engine/hopf_s3_q30.ts'), {
+    targetPath: 'src/engine/hopf_s3_q30.ts',
+  });
+  assert.deepEqual(isWorkspaceTypecheckCommand('npm run lint'), {});
+  assert.deepEqual(isWorkspaceTypecheckCommand('eslint src/App.tsx'), {
+    targetPath: 'src/App.tsx',
+  });
+  assert.equal(isWorkspaceTypecheckCommand('npm install -g typescript'), null);
 });
 

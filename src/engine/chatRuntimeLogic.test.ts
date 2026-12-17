@@ -1206,9 +1206,9 @@ test('buildPostToolFollowupPrompt and pyodide-worker handle Axes3D.plot3D / supe
   assert.ok(workerSrc.includes('def _uor_whitelist_3d_plot_kwargs'));
 });
 
-test('buildPostToolFollowupPrompt instructs model not to retry npm or mention PATH on sandbox binary block', () => {
+test('buildPostToolFollowupPrompt instructs model not to retry npm or mention PATH on sandbox binary block and drops linux_exec from round tools', () => {
   const npmRetry = buildPostToolFollowupPrompt({
-    userPrompt: 'Install Azure CLI using npm',
+    userPrompt: 'Optimize hopf_s3_q30.ts',
     toolResponsesText:
       '<tool_response name="linux_exec" ok="false">\n"npm" is not installed in this browser-only Linux sandbox (there is no host PATH to configure).\n</tool_response>',
     publishedArtifactCount: 0,
@@ -1217,8 +1217,25 @@ test('buildPostToolFollowupPrompt instructs model not to retry npm or mention PA
     enabledTaskPlan: true,
     executedLogs: [{ name: 'linux_exec', ok: false, output: 'not installed' }],
   });
-  assert.ok(npmRetry.includes('Do NOT retry unavailable host binaries'));
-  assert.ok(npmRetry.includes('do NOT tell the user to check their PATH'));
+  assert.ok(npmRetry.includes('Do NOT run npm/yarn/cargo/brew/docker'));
+  assert.ok(npmRetry.includes('NEVER tell the user to install packages on a host machine or check PATH'));
+  assert.ok(npmRetry.includes('workspace_read, workspace_replace'));
+
+  const nextRoundAllowed = resolveRoundAllowedToolNames({
+    allAllowedToolNames: ['workspace_read', 'workspace_replace', 'linux_exec', 'python_exec'],
+    userPrompt: 'Optimize hopf_s3_q30.ts',
+    executedLogs: [
+      {
+        name: 'linux_exec',
+        ok: false,
+        output: '"npm" is not installed in this browser-only Linux sandbox (there is no host PATH to configure).',
+      },
+    ],
+    publishedArtifactCount: 0,
+  });
+  assert.ok(!nextRoundAllowed.includes('linux_exec'));
+  assert.ok(nextRoundAllowed.includes('workspace_read'));
+  assert.ok(nextRoundAllowed.includes('workspace_replace'));
 });
 
 
