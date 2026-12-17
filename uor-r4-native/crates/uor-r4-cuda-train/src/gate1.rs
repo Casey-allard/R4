@@ -4521,23 +4521,27 @@ fn export_v10(
                 split_e8_planes(&drv.dtoh_copy(&gb.down_idx)?, &drv.dtoh_copy(&gb.down_q)?, &drv.dtoh_copy(&gb.down_g)?, ne, rows, cols)
             };
             let file = resume_e8.map(|(u, dn)| if which == 0 { &u[bi] } else { &dn[bi] });
-            // Offsets (in weights) of the groups that keep the resumed file's planes.
+            // Offsets (in weights) of the live groups equal to the resumed file's group: whatever the shadow re-quantizes to,
+            // such a group is exported as the file's own canonical, in-range group.
             let mut file_groups: Vec<usize> = Vec::new();
             for (e, (lm, sm)) in live.iter().zip(scratch.iter()).enumerate() {
                 for n in 0..lm.num_groups() {
+                    let in_file = file.is_some_and(|f| e8_group_eq(lm, &f[e], n));
+                    if in_file {
+                        file_groups.push(e * rows * cols + n * V10_GROUP_SIZE);
+                    }
                     if e8_group_eq(lm, sm, n) {
                         from_shadow += 1;
-                    } else if file.is_some_and(|f| e8_group_eq(lm, &f[e], n)) {
+                    } else if in_file {
                         from_file += 1;
-                        file_groups.push(e * rows * cols + n * V10_GROUP_SIZE);
                     } else {
                         stray += 1;
                     }
                 }
             }
-            // Raw-G overflow must be counted on the exported planes only. A group that keeps the file's planes is exported
-            // from the file, so when this matrix has overflows and such groups, it is re-quantized once more with those groups'
-            // shadows zeroed (a zero group codes as G = 0 and cannot overflow; groups are quantized independently).
+            // Raw-G overflow must be counted on groups whose exported planes come from re-quantizing the shadow, never on a
+            // group equal to the file's own. When this matrix has overflows and file-equal groups, it is re-quantized once more
+            // with those groups' shadows zeroed (a zero group codes as G = 0 and cannot overflow; groups are independent).
             let delta = drv.dtoh_copy(&s_ovf)?[0];
             if delta > 0 && !file_groups.is_empty() {
                 let mut masked = drv.dtoh_copy(if which == 0 { &gb.up_shadow } else { &gb.down_shadow })?;
@@ -4575,7 +4579,7 @@ fn export_v10(
     println!(
         "[V10-PLANES] {} | groups: {from_shadow} equal Q(shadow), {from_file} keep the resumed file's planes, 0 stray, overflow_groups=0{}",
         out_path,
-        if ovf_file_only > 0 { format!(" ({ovf_file_only} raw-G overflows on re-quantized file groups, which are exported from the file)") } else { String::new() }
+        if ovf_file_only > 0 { format!(" ({ovf_file_only} raw-G overflows on groups equal to the resumed file's, exported as the file's)") } else { String::new() }
     );
 
     let val_bpb = last_val.bpt / avg_bytes_per_tok;
