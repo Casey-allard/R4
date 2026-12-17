@@ -271,6 +271,88 @@ fn seqred_pick(f64_: CUfunction, f32_: CUfunction, p: usize, q: usize) -> (CUfun
     if b64 >= 128 { (f64_, b64 as u32) } else { (f32_, (p.div_ceil(32) * q.div_ceil(32)) as u32) }
 }
 
+/// B2(c): adamw_ste_commit_v10_kernel as two launches. `p` holds that kernel's 19 parameters (shadow, m, v, grad, deq, rows,
+/// cols, lr, inv_tokens, wd, bc1_inv, bc2_inv, max_row_scale, code, init_only, idx, q, g, overflow). The update pass runs the
+/// old per-row code and marks the rows it changed; the quantize pass then runs one thread per 64-weight group over those
+/// rows (every row when `init_only`, which skips the update as the old kernel does).
+unsafe fn launch_adamw_v10_split(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    p: &[*mut c_void],
+    rows: usize,
+    cols: usize,
+    init_only: bool,
+    touched: &DeviceBuf<'_, u8>,
+) -> Result<(), String> {
+    let null_ptr: CUdeviceptr = 0;
+    let tp = if init_only { null_param(&null_ptr) } else { touched.as_param() };
+    if !init_only {
+        let mut pu = p.to_vec();
+        pu.push(tp);
+        drv.launch(k.adamw_v10_update, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pu)?;
+    }
+    let groups = rows * (cols / 64);
+    let mut pq = [p[0], p[4], p[15], p[16], p[17], p[18], p[5], p[6], tp];
+    drv.launch(k.e8v10_quantize_rows, (groups.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut pq)
+}
+
+/// B2 --grad-compare for the commit: runs the old adamw_ste_commit_v10_kernel on host-made copies of every buffer it writes,
+/// then the split launches on the live buffers, and compares all eight buffers bit for bit. `p` as in launch_adamw_v10_split.
+#[allow(clippy::too_many_arguments)]
+unsafe fn adamw_v10_compare(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    p: &[*mut c_void],
+    bufs: (&DeviceBuf<'_, f32>, &DeviceBuf<'_, f32>, &DeviceBuf<'_, f32>, &DeviceBuf<'_, f32>),
+    planes: (&DeviceBuf<'_, u8>, &DeviceBuf<'_, u8>, &DeviceBuf<'_, u16>, &DeviceBuf<'_, i32>),
+    rows: usize,
+    cols: usize,
+    touched: &DeviceBuf<'_, u8>,
+    name: &str,
+    block: usize,
+) -> Result<(), String> {
+    drv.synchronize()?;
+    let (sh, m, v, dq) = bufs;
+    let (ix, qn, gg, ov) = planes;
+    let mut c_sh = drv.htod_copy(&drv.dtoh_copy(sh)?)?;
+    let mut c_m = drv.htod_copy(&drv.dtoh_copy(m)?)?;
+    let mut c_v = drv.htod_copy(&drv.dtoh_copy(v)?)?;
+    let mut c_dq = drv.htod_copy(&drv.dtoh_copy(dq)?)?;
+    let mut c_ix = drv.htod_copy(&drv.dtoh_copy(ix)?)?;
+    let mut c_qn = drv.htod_copy(&drv.dtoh_copy(qn)?)?;
+    let mut c_gg = drv.htod_copy(&drv.dtoh_copy(gg)?)?;
+    let mut c_ov = drv.htod_copy(&drv.dtoh_copy(ov)?)?;
+    let mut po = p.to_vec();
+    po[0] = c_sh.as_param();
+    po[1] = c_m.as_param();
+    po[2] = c_v.as_param();
+    po[4] = c_dq.as_param();
+    po[15] = c_ix.as_param();
+    po[16] = c_qn.as_param();
+    po[17] = c_gg.as_param();
+    po[18] = c_ov.as_param();
+    drv.launch(k.adamw_v10, (rows as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+    launch_adamw_v10_split(drv, k, p, rows, cols, false, touched)?;
+    drv.synchronize()?;
+    fn bits<T: Copy, U: PartialEq>(a: &[T], b: &[T], f: impl Fn(T) -> U) -> usize {
+        a.iter().zip(b).filter(|(x, y)| f(**x) != f(**y)).count()
+    }
+    let fb = |a: &DeviceBuf<'_, f32>, b: &DeviceBuf<'_, f32>| -> Result<usize, String> {
+        Ok(bits(&drv.dtoh_copy(a)?, &drv.dtoh_copy(b)?, |x: f32| x.to_bits()))
+    };
+    let (e_sh, e_m, e_v, e_dq) = (fb(sh, &c_sh)?, fb(m, &c_m)?, fb(v, &c_v)?, fb(dq, &c_dq)?);
+    let e_ix = bits(&drv.dtoh_copy(ix)?, &drv.dtoh_copy(&c_ix)?, |x: u8| x);
+    let e_qn = bits(&drv.dtoh_copy(qn)?, &drv.dtoh_copy(&c_qn)?, |x: u8| x);
+    let e_gg = bits(&drv.dtoh_copy(gg)?, &drv.dtoh_copy(&c_gg)?, |x: u16| x);
+    let e_ov = bits(&drv.dtoh_copy(ov)?, &drv.dtoh_copy(&c_ov)?, |x: i32| x);
+    let total = e_sh + e_m + e_v + e_dq + e_ix + e_qn + e_gg + e_ov;
+    println!(
+        "[GRAD-COMPARE-B2] step=1 block={block} commit_{name} bit_mismatches={total}/{} shadow={e_sh} m={e_m} v={e_v} deq={e_dq} idx={e_ix} q={e_qn} g={e_gg} ovf={e_ov}",
+        rows * cols
+    );
+    Ok(())
+}
+
 /// B2 --grad-compare: the first `len` values of a new kernel's output against the old kernel's (which the caller ran into
 /// `old`): bit mismatches, relative L2 and cosine.
 fn b2_compare_print(drv: &CudaDriver, name: &str, block: i64, new: &DeviceBuf<'_, f32>, old: &DeviceBuf<'_, f32>, len: usize) -> Result<(), String> {
@@ -493,6 +575,9 @@ struct Gate1Kernels {
     adamw_code: CUfunction,
     experts_fwd_e8v10: CUfunction,
     adamw_v10: CUfunction,
+    // B2(c): the v10 commit as an update pass and a quantize pass with one thread per group (bit-identical).
+    adamw_v10_update: CUfunction,
+    e8v10_quantize_rows: CUfunction,
     /// Bake-off weight code (0 = ternary kernels).
     code: i32,
     // P1 (carrier-grad-fix); launched only when the P1 flags or diagnostics are on.
@@ -1762,6 +1847,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         adamw_code: drv.get_function(module, "adamw_ste_commit_code_kernel")?,
         experts_fwd_e8v10: drv.get_function(module, "h4_routed_experts_fwd_e8v10_kernel")?,
         adamw_v10: drv.get_function(module, "adamw_ste_commit_v10_kernel")?,
+        adamw_v10_update: drv.get_function(module, "adamw_v10_update_kernel")?,
+        e8v10_quantize_rows: drv.get_function(module, "e8v10_quantize_rows_kernel")?,
         code: gcfg.weight_code,
         hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
@@ -1919,6 +2006,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut gpu_blocks: Vec<GpuBlock<'_>> = Vec::with_capacity(nb);
     // UORL v10: groups whose raw G exceeded 32767 (adamw_ste_commit_v10_kernel only adds).
     let mut d_v10_ovf = drv.alloc_zeros::<i32>(1)?;
+    // B2(c): per-row "updated this step" flags for the split v10 commit (rows of the larger expert matrix).
+    let d_row_touched = drv.alloc_zeros::<u8>((ne * inter).max(ne * d))?;
     for blk in &init_model.blocks {
         let (up_p, up_n, up_s, up_sh) = flatten_experts_bitplane(&blk.experts_up);
         let (dn_p, dn_n, dn_s, dn_sh) = flatten_experts_bitplane(&blk.experts_down);
@@ -2098,7 +2187,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     kernels.adamw_code
                 };
                 unsafe {
-                    drv.launch(f_init, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
+                    if gcfg.weight_code == 3 {
+                        launch_adamw_v10_split(&drv, &kernels, &pv, rows as usize, cols as usize, true, &d_row_touched)?;
+                    } else {
+                        drv.launch(f_init, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
+                    }
                 }
             }
         }
@@ -3761,7 +3854,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         kernels.adamw_code
                     };
                     unsafe {
-                        drv.launch(f_commit, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                        if kernels.code == 3 && gc_now {
+                            adamw_v10_compare(
+                                &drv, &kernels, &p2,
+                                (&gb.up_shadow, &gb.up_m, &gb.up_v, &gb.up_deq),
+                                (&gb.up_idx, &gb.up_q, &gb.up_g, &d_v10_ovf),
+                                up_total_rows as usize, d, &d_row_touched, "up", bi,
+                            )?;
+                        } else if kernels.code == 3 {
+                            launch_adamw_v10_split(&drv, &kernels, &p2, up_total_rows as usize, d, false, &d_row_touched)?;
+                        } else {
+                            drv.launch(f_commit, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                        }
                     }
                 } else {
                     unsafe {
@@ -3801,7 +3905,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         kernels.adamw_code
                     };
                     unsafe {
-                        drv.launch(f_commit, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                        if kernels.code == 3 && gc_now {
+                            adamw_v10_compare(
+                                &drv, &kernels, &p2,
+                                (&gb.down_shadow, &gb.down_m, &gb.down_v, &gb.down_deq),
+                                (&gb.down_idx, &gb.down_q, &gb.down_g, &d_v10_ovf),
+                                down_total_rows as usize, inter, &d_row_touched, "down", bi,
+                            )?;
+                        } else if kernels.code == 3 {
+                            launch_adamw_v10_split(&drv, &kernels, &p2, down_total_rows as usize, inter, false, &d_row_touched)?;
+                        } else {
+                            drv.launch(f_commit, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
+                        }
                     }
                 } else {
                     unsafe {
