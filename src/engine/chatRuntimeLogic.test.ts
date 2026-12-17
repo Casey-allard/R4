@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { ByteLevelBpeTokenizer, ChatTurnMessage, HfTokenizerJson } from './bpeTokenizer';
 import {
   applyWindowedLogitPenalties,
@@ -1177,6 +1179,31 @@ test('resolveRoundAllowedToolNames focuses python_exec self-repair even after ea
     publishedArtifactCount: 0,
   });
   assert.deepEqual(allowed, ['python_exec']);
+});
+
+test('buildPostToolFollowupPrompt and pyodide-worker handle Axes3D.plot3D / super().plot TypeError regressions', () => {
+  const superPlotRetry = buildPostToolFollowupPrompt({
+    userPrompt: 'Run Python to plot a 4D Hopf fibration projection',
+    toolResponsesText:
+      '<tool_response name="python_exec" ok="false">\nTypeError: super(type, obj): obj must be an instance or subtype of type inside Axes3D.plot via plot3D\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+    executedLogs: [{ name: 'python_exec', ok: false, output: 'TypeError in super().plot / plot3D' }],
+  });
+  assert.ok(superPlotRetry.includes('fig.add_subplot(111, projection="3d")'));
+  assert.ok(superPlotRetry.includes('ax.plot(x, y, z)'));
+  assert.ok(superPlotRetry.includes('call Axes3D.plot3D directly on the class'));
+
+  const workerPath = path.resolve(process.cwd(), 'public/vm/pyodide-worker.mjs');
+  const workerSrc = fs.readFileSync(workerPath, 'utf8');
+  assert.ok(workerSrc.includes('_uor_Axes3D.plot3D = _uor_safe_plot_3d'));
+  assert.ok(workerSrc.includes('_uor_Axes3D.plot3d = _uor_safe_plot_3d'));
+  assert.ok(workerSrc.includes('_uor_mpl_axes.Axes.plot3D = _uor_safe_plot_3d'));
+  assert.ok(workerSrc.includes('def _uor_get_or_make_3d_ax'));
+  assert.ok(workerSrc.includes('def _uor_sanitize_3d_plot_kwargs'));
+  assert.ok(workerSrc.includes('def _uor_whitelist_3d_plot_kwargs'));
 });
 
 

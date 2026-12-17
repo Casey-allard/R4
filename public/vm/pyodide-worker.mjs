@@ -99,7 +99,7 @@ function collectWorkspaceFiles(py, dirPath = '/workspace', prefix = '', out = []
 
 function detectPythonPreambleFlags(source) {
   const wantsMpl =
-    /\b(?:matplotlib|pyplot|pylab|plt\.|mpl_toolkits|mplot3d|mpl_3d|Axes3D)\b|projection\s*=\s*['"]3d['"]/.test(
+    /\b(?:matplotlib|pyplot|pylab|plt\.|mpl_toolkits|mplot3d|mpl_3d|Axes3D|plot3D|plot3d)\b|projection\s*=\s*['"]3d['"]/.test(
       source
     );
   const wantsNumpy = wantsMpl || /\b(?:numpy|np\.)/.test(source);
@@ -184,9 +184,41 @@ if __uor_wants_mpl or 'matplotlib' in sys.modules:
     try:
         import mpl_toolkits.mplot3d as _uor_mplot3d
         from mpl_toolkits.mplot3d import Axes3D as _uor_Axes3D
+        import matplotlib.axes as _uor_mpl_axes
         import numpy as _uor_np3d
         sys.modules.setdefault('mpl_3d', _uor_mplot3d)
         _uor_ns['Axes3D'] = _uor_Axes3D
+
+        def _uor_get_or_make_3d_ax(_cand=None):
+            _fig = _cand.figure if (_cand is not None and getattr(_cand, 'figure', None) is not None) else _uor_plt.gcf()
+            for _ex in list(getattr(_fig, 'axes', [])):
+                if isinstance(_ex, _uor_Axes3D):
+                    return _ex
+            if _cand is not None and isinstance(_cand, _uor_mpl_axes.Axes):
+                try:
+                    _cand.remove()
+                except Exception:
+                    pass
+            return _fig.add_subplot(111, projection='3d')
+
+        def _uor_sanitize_3d_plot_kwargs(_kw):
+            _clean = dict(_kw)
+            if 'linewidths' in _clean and 'linewidth' not in _clean and 'lw' not in _clean:
+                _clean['linewidth'] = _clean.pop('linewidths')
+            else:
+                _clean.pop('linewidths', None)
+            if 'c' in _clean:
+                _c_val = _clean.pop('c')
+                if isinstance(_c_val, str) and 'color' not in _clean:
+                    _clean['color'] = _c_val
+            for _bad_k in ('cmap', 's', 'rstride', 'cstride', 'antialiased', 'edgecolor', 'edgecolors', 'facecolor', 'facecolors', 'shade', 'vmin', 'vmax', 'norm', 'depthshade', 'projection'):
+                _clean.pop(_bad_k, None)
+            return _clean
+
+        def _uor_whitelist_3d_plot_kwargs(_kw):
+            _ok_keys = ('color', 'label', 'linewidth', 'lw', 'linestyle', 'ls', 'alpha', 'marker', 'markersize', 'ms', 'zorder', 'zdir')
+            return {k: v for k, v in _kw.items() if k in _ok_keys}
+
         if not getattr(_uor_Axes3D, '_uor_3d_guarded', False):
             _orig_axes3d_init = _uor_Axes3D.__init__
             def _uor_safe_axes3d_init(self, fig, *args, **kwargs):
@@ -227,20 +259,46 @@ if __uor_wants_mpl or 'matplotlib' in sys.modules:
 
             _orig_plot_3d = _uor_Axes3D.plot
             def _uor_safe_plot_3d(self, *args, **kwargs):
-                if len(args) >= 3:
+                if not isinstance(self, _uor_Axes3D):
+                    if isinstance(self, _uor_mpl_axes.Axes):
+                        self = _uor_get_or_make_3d_ax(self)
+                    else:
+                        args = (self,) + args
+                        self = _uor_get_or_make_3d_ax(None)
+                _clean_kw = _uor_sanitize_3d_plot_kwargs(kwargs)
+                if len(args) >= 3 and not isinstance(args[2], str):
+                    _clean_kw.pop('zs', None)
                     _x = _uor_np3d.asarray(args[0])
                     _y = _uor_np3d.asarray(args[1])
                     _z = _uor_np3d.asarray(args[2])
+                    _rest = tuple(a for a in args[3:] if isinstance(a, str))
+                    def _call_orig(_ax, _xa, _ya, _za, _fmt, _kw):
+                        try:
+                            return _orig_plot_3d(_ax, _xa, _ya, _za, *_fmt, **_kw)
+                        except TypeError:
+                            return _orig_plot_3d(_ax, _uor_np3d.asarray(_xa).ravel(), _uor_np3d.asarray(_ya).ravel(), _uor_np3d.asarray(_za).ravel(), **_uor_whitelist_3d_plot_kwargs(_kw))
                     if _x.ndim >= 2 or _y.ndim >= 2 or _z.ndim >= 2:
-                        _rest = args[3:]
                         if _x.shape == _y.shape == _z.shape and _x.ndim == 2:
                             _lines = []
                             for _ri in range(_x.shape[0]):
-                                _lines.extend(_orig_plot_3d(self, _x[_ri], _y[_ri], _z[_ri], *_rest, **kwargs))
+                                _lines.extend(_call_orig(self, _x[_ri], _y[_ri], _z[_ri], _rest, _clean_kw))
                             return _lines
-                        return _orig_plot_3d(self, _x.ravel(), _y.ravel(), _z.ravel(), *_rest, **kwargs)
-                return _orig_plot_3d(self, *args, **kwargs)
+                        return _call_orig(self, _x.ravel(), _y.ravel(), _z.ravel(), _rest, _clean_kw)
+                    return _call_orig(self, _x, _y, _z, _rest, _clean_kw)
+                try:
+                    return _orig_plot_3d(self, *args, **_clean_kw)
+                except TypeError:
+                    return _orig_plot_3d(self, *args, **_uor_whitelist_3d_plot_kwargs(_clean_kw))
             _uor_Axes3D.plot = _uor_safe_plot_3d
+            _uor_Axes3D.plot3D = _uor_safe_plot_3d
+            _uor_Axes3D.plot3d = _uor_safe_plot_3d
+            if hasattr(_uor_Axes3D, 'scatter'):
+                _uor_Axes3D.scatter3D = _uor_Axes3D.scatter
+                _uor_Axes3D.scatter3d = _uor_Axes3D.scatter
+            if not hasattr(_uor_mpl_axes.Axes, 'plot3D'):
+                _uor_mpl_axes.Axes.plot3D = _uor_safe_plot_3d
+            if not hasattr(_uor_mpl_axes.Axes, 'plot3d'):
+                _uor_mpl_axes.Axes.plot3d = _uor_safe_plot_3d
             _uor_Axes3D._uor_3d_guarded = True
     except Exception:
         pass
