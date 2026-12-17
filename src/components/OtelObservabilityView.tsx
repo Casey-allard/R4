@@ -820,9 +820,9 @@ export function OtelObservabilityView({
               <button
                 type="button"
                 onClick={onTriggerLoadUorLut}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-sans font-medium text-[#0A0C10] bg-[#38BDF8] hover:bg-[#56CBF9] transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11px] font-sans font-medium text-[#F4F4F6] transition-colors hover:bg-white/[0.1]"
               >
-                <Upload className="w-3 h-3" />
+                <Upload className="w-3 h-3 text-[#A1A1AA]" />
                 Load .uor-lut
               </button>
             )}

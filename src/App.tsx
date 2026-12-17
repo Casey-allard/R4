@@ -6504,12 +6504,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           }));
           const e8MermaidDiagram = [
             'flowchart LR',
-            '  H4A["H4 Icosian Shell (120 roots · 600-cell)"] --> Sum["E8 = H4 + φ·H4 (240 roots · Gosset 4₂₁)"]',
-            '  H4B["φ·H4 Golden Shell (120 roots · 1.618034 scale)"] --> Sum',
-            '  Sum --> S3["Quaternionic S³ Carrier (Cl+(0,6) · D11 integer)"]',
-            '  S3 --> Base["Base S² (256-cell CSR routing)"]',
-            '  S3 --> Fiber["Kept U(1) S¹ Phase Fiber (Hopf twist)"]',
-            '  Base --> Head["MoE / Sparse-Parity Readout"]',
+            '  H4A["H4 Shell (120 roots)"] --> Sum["E8 = H4 + φ·H4 (240)"]',
+            '  H4B["φ·H4 Shell (120 roots)"] --> Sum',
+            '  Sum --> S3["S³ Carrier · D11 Int"]',
+            '  S3 --> Base["Base S² · 256 CSR"]',
+            '  S3 --> Fiber["U(1) S¹ Phase Fiber"]',
+            '  Base --> Head["Sparse-Parity Readout"]',
             '  Fiber --> Head',
           ].join('\n');
           const e8Markdown = [
@@ -8310,7 +8310,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold tracking-tight text-[#F4F4F6] transition-opacity hover:text-white"
           >
             <HopfBrandMark size={17} className="text-[#F4F4F6]" />
-            <span>UOR-R4</span>
+            <span className="hidden sm:inline">UOR-R4</span>
           </a>
 
           {/* Quiet Header Workspace Source Switcher */}
@@ -8475,7 +8475,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setMobilePane('main');
               setShowTerminal((v) => !v);
             }}
-            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer ${
+            className={`hidden h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer sm:flex ${
               showTerminal
                 ? 'bg-white/[0.11] text-[#F4F4F6]'
                 : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'

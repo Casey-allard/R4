@@ -371,7 +371,8 @@ export function MermaidDiagramCard({ code }: { code: string }) {
   }
 
   const maxLevel = Math.max(0, ...Array.from(levels.keys()));
-  const nodeW = 144;
+  const maxLabelLen = parsed.nodes.reduce((m, n) => Math.max(m, n.label.length), 14);
+  const nodeW = Math.max(150, Math.min(248, Math.round(maxLabelLen * 6.4 + 28)));
   const nodeH = 40;
   const gapX = 34;
   const gapY = 52;
@@ -543,7 +544,7 @@ export function MermaidDiagramCard({ code }: { code: string }) {
                   fontWeight="500"
                   fontFamily="var(--font-sans), system-ui, sans-serif"
                 >
-                  {node.label.slice(0, 20)}
+                  {node.label.length > 36 ? `${node.label.slice(0, 34)}…` : node.label}
                 </text>
               </g>
             );

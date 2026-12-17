@@ -1795,7 +1795,7 @@ export function CursorChatPanel({
                 className="space-y-2.5"
               >
                 {msg.role === 'user' ? (
-                  <div className="group ml-auto max-w-[85%] rounded-2xl border border-white/[0.06] bg-[#1A1A20] px-4 py-2.5 transition-colors hover:border-white/[0.1]">
+                  <div className="group relative ml-auto w-fit max-w-[92%] rounded-2xl border border-white/[0.06] bg-[#1A1A20] px-4 py-2.5 transition-colors hover:border-white/[0.1] sm:max-w-[82%]">
                     {editingMsgId === msg.id ? (
                       <div className="space-y-2.5">
                         <textarea
@@ -1843,12 +1843,11 @@ export function CursorChatPanel({
                       </div>
                     ) : (
                       <>
-                        <div className="flex items-start justify-between gap-3">
-                          <p className="min-w-0 flex-1 whitespace-pre-wrap text-[14px] leading-relaxed text-white">
-                            {msg.content}
-                          </p>
-                          {!isGenerating && (
-                            <div className="flex shrink-0 items-center gap-1 opacity-0 transition-all group-hover:opacity-100 focus-within:opacity-100">
+                        <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-white">
+                          {msg.content}
+                        </p>
+                        {!isGenerating && (
+                          <div className="absolute -top-3 right-2 flex items-center gap-0.5 rounded-md border border-white/[0.09] bg-[#131317] px-1 py-0.5 opacity-0 shadow-md transition-all group-hover:opacity-100 focus-within:opacity-100">
                               {checkpointsByMessageId[msg.id] && onRewindToCheckpoint && (
                                 <button
                                   type="button"
@@ -1856,7 +1855,7 @@ export function CursorChatPanel({
                                   onClick={() => onRewindToCheckpoint(checkpointsByMessageId[msg.id])}
                                   title="Rewind conversation & restore workspace files to before this turn"
                                   aria-label="Rewind to checkpoint before this turn"
-                                  className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#F59E0B] transition-colors hover:bg-[#241C11] hover:text-[#FCD34D] cursor-pointer"
+                                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#F59E0B] transition-colors hover:bg-[#241C11] hover:text-[#FCD34D] cursor-pointer"
                                 >
                                   <History className="h-3 w-3" />
                                   <span>Rewind</span>
@@ -1869,7 +1868,7 @@ export function CursorChatPanel({
                                   onClick={() => onForkFromMessage(msg.id)}
                                   title="Fork thread into a new chat"
                                   aria-label="Fork thread from this turn"
-                                  className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#7A8499] transition-colors hover:bg-[#1E2536] hover:text-[#38BDF8] cursor-pointer"
+                                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#A1A1AA] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
                                 >
                                   <GitBranch className="h-3 w-3" />
                                   <span>Fork</span>
@@ -1884,14 +1883,13 @@ export function CursorChatPanel({
                                 }}
                                 title="Edit prompt and re-run"
                                 aria-label="Edit prompt and re-run"
-                                className="flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-[#7A8499] transition-colors hover:bg-[#1E2536] hover:text-white cursor-pointer"
+                                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#A1A1AA] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
                               >
                                 <Pencil className="h-3 w-3" />
                                 <span>Edit</span>
                               </button>
-                            </div>
-                          )}
-                        </div>
+                          </div>
+                        )}
                         {msg.attachedPaths && msg.attachedPaths.length > 0 && (
                           <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#7AA8FF]">
                             {msg.attachedPaths.map((p) => (
@@ -3379,7 +3377,7 @@ export function CursorChatPanel({
                     aria-pressed={chatMode !== 'ask' && chatMode !== 'plan'}
                     onClick={() => onChangeChatMode('agent')}
                     title="Agent mode — workspace, shell, and MCP tools execute directly"
-                    className={`rounded px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+                    className={`rounded px-1.5 py-0.5 font-medium transition-colors cursor-pointer sm:px-2 ${
                       chatMode !== 'ask' && chatMode !== 'plan'
                         ? 'bg-white/[0.12] text-[#F4F4F6]'
                         : 'text-[#71717A] hover:text-[#F4F4F6]'
@@ -3393,7 +3391,7 @@ export function CursorChatPanel({
                     aria-pressed={chatMode === 'plan'}
                     onClick={() => onChangeChatMode('plan')}
                     title="Plan mode — read-only exploration into an interactive Artifact before executing"
-                    className={`rounded px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+                    className={`rounded px-1.5 py-0.5 font-medium transition-colors cursor-pointer sm:px-2 ${
                       chatMode === 'plan'
                         ? 'bg-white/[0.12] text-[#F4F4F6]'
                         : 'text-[#71717A] hover:text-[#F4F4F6]'
@@ -3407,7 +3405,7 @@ export function CursorChatPanel({
                     aria-pressed={chatMode === 'ask'}
                     onClick={() => onChangeChatMode('ask')}
                     title="Ask mode — direct chat without tool calls"
-                    className={`rounded px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+                    className={`rounded px-1.5 py-0.5 font-medium transition-colors cursor-pointer sm:px-2 ${
                       chatMode === 'ask'
                         ? 'bg-white/[0.12] text-[#F4F4F6]'
                         : 'text-[#71717A] hover:text-[#F4F4F6]'
@@ -3441,7 +3439,7 @@ export function CursorChatPanel({
                       className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
-                      <span className="max-w-[96px] truncate sm:max-w-[172px]">{activeTargetLabel}</span>
+                      <span className="max-w-[132px] truncate sm:max-w-[180px]">{activeTargetLabel}</span>
                       <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
                     </button>
                   );
@@ -3500,7 +3498,7 @@ export function CursorChatPanel({
                     data-testid="chat-upload-file-btn"
                     title="Attach files from your PC"
                     aria-label="Add files from PC"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
+                    className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] sm:flex cursor-pointer"
                   >
                     <Paperclip strokeWidth={1.65} className="h-3.5 w-3.5" />
                   </button>
@@ -3508,7 +3506,8 @@ export function CursorChatPanel({
               </div>
 
               <div className="flex shrink-0 items-center gap-1">
-                <ComposerContextMeter
+                <div className="hidden sm:flex">
+                  <ComposerContextMeter
                   estimatedTokens={Math.round(
                     messages.reduce((sum, m) => sum + Math.ceil((m.content?.length ?? 0) / 3.8) + 8, 0) +
                       attachedPaths.reduce((sum, p) => {
@@ -3524,6 +3523,7 @@ export function CursorChatPanel({
                   isGenerating={isGenerating}
                   onCompact={() => onExecuteSlashCommand('compact', '')}
                 />
+                </div>
 
                 {speechApiSupported && (
                   <button

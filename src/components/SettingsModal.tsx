@@ -442,7 +442,7 @@ export function SettingsModal({
 
           <nav
             aria-label="Settings sections"
-            className="flex flex-row gap-1 overflow-x-auto md:min-h-0 md:flex-1 md:flex-col md:gap-0 md:space-y-0.5 md:overflow-x-visible md:overflow-y-auto"
+            className="flex flex-wrap gap-1 md:min-h-0 md:flex-1 md:flex-col md:flex-nowrap md:gap-0 md:space-y-0.5 md:overflow-y-auto"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -453,7 +453,7 @@ export function SettingsModal({
                   type="button"
                   data-testid={`settings-tab-${item.id}`}
                   onClick={() => onChangeTab(item.id)}
-                  className={`flex shrink-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium whitespace-nowrap transition-all md:w-full md:py-2 ${
+                  className={`flex shrink-0 items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-[11px] font-medium whitespace-nowrap transition-all sm:px-2.5 sm:py-1.5 sm:text-xs md:w-full md:py-2 ${
                     selected
                       ? 'bg-white/[0.085] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
                       : 'text-[#848E9F] hover:bg-white/[0.04] hover:text-[#E2E6F0]'

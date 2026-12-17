@@ -170,7 +170,7 @@ export function AntigravityRail({
                   className={`rounded p-1 transition-colors cursor-pointer ${
                     session.pinned
                       ? 'text-[#38BDF8]'
-                      : 'text-[#71717A] hover:bg-white/[0.08] hover:text-white'
+                      : 'text-[#A1A1AA] hover:bg-white/[0.08] hover:text-white'
                   }`}
                 >
                   <Pin strokeWidth={1.65} className="h-3 w-3" />
@@ -185,7 +185,7 @@ export function AntigravityRail({
                   }}
                   aria-label={`Rename chat ${session.title}`}
                   title="Rename chat"
-                  className="rounded p-1 text-[#71717A] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                  className="rounded p-1 text-[#A1A1AA] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
                 >
                   <Pencil strokeWidth={1.65} className="h-3 w-3" />
                 </button>
@@ -196,7 +196,7 @@ export function AntigravityRail({
                   onClick={() => onDeleteSession(session.id)}
                   aria-label={`Delete chat ${session.title}`}
                   title="Delete chat"
-                  className="rounded p-1 text-[#71717A] transition-colors hover:bg-white/[0.08] hover:text-[#F87171] cursor-pointer"
+                  className="rounded p-1 text-[#A1A1AA] transition-colors hover:bg-white/[0.08] hover:text-[#F87171] cursor-pointer"
                 >
                   <Trash2 strokeWidth={1.65} className="h-3 w-3" />
                 </button>
