@@ -86,8 +86,8 @@ expect fail "probe: no self-check line" g_probe_ok "$X/q4.log"
 
 # g_contract / g_contract_planted on V11-F (the WO-04 browser contract)
 T0=$X/tail.tokens.u16; M0=$X/tail.mask.u8
-dd if=$D/recall-interleaved-16-512/train.tokens.u16 of="$T0" bs=1M iflag=skip_bytes,count_bytes skip=64 count=$((2 * 200000)) status=none
-dd if=$D/recall-interleaved-16-512/train.mask.u8 of="$M0" bs=1M iflag=skip_bytes,count_bytes skip=64 count=200000 status=none
+dd if=$D/recall-interleaved-16-512/train.tokens.u16 of="$T0" bs=1M iflag=count_bytes count=$((2 * 200000)) status=none
+dd if=$D/recall-interleaved-16-512/train.mask.u8 of="$M0" bs=1M iflag=count_bytes count=200000 status=none
 expect pass "contract-ref: greedy reference for V11-F" g_contract_ref st "$A" "$T0" "$M0"
 expect pass "contract: V11-F passes WO-04 with 0 skipped" g_contract st "$A" "$GATE_DIR/cref-st/greedy_log.json"
 expect pass "contract: both planted defects caught" g_contract_planted st "$A" "$GATE_DIR/cref-st/greedy_log.json"
