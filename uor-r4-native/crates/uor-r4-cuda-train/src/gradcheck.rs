@@ -1176,13 +1176,15 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
 /// scenarios of `qkn_section`, 256 directions. Mode 10 (V11-F) on the same inputs is printed next to it for reference.
 /// Bars, on every seed. Seeds 0x21-0x23 stopped the first version (`experiments/wick-logs/stage2a/G5-STOP.md`); the steps of
 /// w_conv and the gate bias, the small-r rule and the 4-of-4 defect rule are Studio's ruling of 17 Dec, fixed before the
-/// first run on seeds 0x24-0x26:
+/// first run on seeds 0x24-0x26. Seed 0x25 missed one rotor-weight check at h = 8 only (`G5-STOP2.md`); the either-step rule
+/// for the rotor weights and seeds 0x27-0x29 are Studio's second ruling of 17 Dec:
 ///   zero rotor: output carrier and every gradient of mode 11 at W = 0 equal mode 10's;
 ///   random rotor: slope within +-20% and corr >= 0.90 on the carrier, w_conv (h = 32), w_sh_out, v, k and z_in; gate bias
 ///   slope +-20% and corr >= 0.95 at h = 16 or at h = 8, both printed;
-///   rotor weights (h = 8): slope +-20% and corr >= 0.95 in the unsaturated and saturated scenarios. The small-r keys are
+///   rotor weights: slope +-20% and corr >= 0.95 at h = 8 or at h = 16, in the unsaturated and saturated scenarios. The small-r keys are
 ///   integers of size ~6 that the turn rounds again, so finite differences there measure rounding: every small-r check is logged only;
-///   planted defect (the change of frame conj(q) S q dropped): all 4 gated rotor-weight checks fail on every seed.
+///   planted defect (the change of frame conj(q) S q dropped): it fails the bar at both h = 8 and h = 16 in all 4
+///   gated rotor-weight checks on every seed.
 /// The counts of cos < 0.995 are logged for both modes and not gated: the extra rounding of the turned keys adds noise.
 pub fn run_grad_check_rotor(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
     const N_DIRS: usize = 256;
@@ -1195,7 +1197,7 @@ pub fn run_grad_check_rotor(cfg: TierConfig) -> Result<(), Box<dyn std::error::E
     let want_qk = 1.0 / ((d / nh) as f64).sqrt();
     let mut failures: Vec<String> = Vec::new();
     println!("[ROTORGRAD] V11-F (mode 10) | content rotor (mode 11, random weights in +-64) | B={b} T={t}, {N_DIRS} directions; k and z_in expect slope {want_qk:.3}, the rest 1.000");
-    for seed in [0x24u64, 0x25, 0x26] {
+    for seed in [0x27u64, 0x28, 0x29] {
         let (mut misses, mut cos_min, mut n_base, mut caught) = ([0usize; 2], [f64::INFINITY; 2], 0usize, 0usize);
         for (scen, saturated, small_r, sseed, k_delta) in
             [("unsaturated", false, false, 0x0B5Eu64, 8i64), ("saturated", true, false, 0x5A7, 16), ("small-r", false, true, 0x5EA1, 1)]
@@ -1262,11 +1264,13 @@ pub fn run_grad_check_rotor(cfg: TierConfig) -> Result<(), Box<dyn std::error::E
                     checks.push((format!("b{bi} gate_bias h={bh}"), Target::GateBias(bi), bh, nh, !small_r));
                 }
                 for rh in [4i64, 8, 16] {
-                    checks.push((format!("b{bi} w_rotor h={rh}"), Target::Rotor(bi), rh, 4 * d, rh == 8 && !small_r));
+                    checks.push((format!("b{bi} w_rotor h={rh}"), Target::Rotor(bi), rh, 4 * d, rh != 4 && !small_r));
                 }
             }
             println!("  {:<18} {:>32} | {:>32} | {:>32}", "check", "mode 10 slope corr cos flips", "rotor slope corr cos flips", "planted slope corr cos flips");
-            let mut bias_16: Option<String> = None; // the gate bias' miss at h = 16, if any, until h = 8 is judged
+            // A gate bias (h = 16, then 8) or rotor-weight (h = 8, then 16) miss at the first step, until the second step is judged.
+            let mut first_miss: Option<String> = None;
+            let mut planted_first = false; // the planted defect failed the rotor-weight bar at h = 8
             for (label, target, delta, len, gated) in &checks {
                 let (is_z, is_k) = (matches!(target, Target::Z(_)), matches!(target, Target::K(_)));
                 let (is_b, is_r) = (matches!(target, Target::GateBias(_)), matches!(target, Target::Rotor(_)));
@@ -1307,30 +1311,34 @@ pub fn run_grad_check_rotor(cfg: TierConfig) -> Result<(), Box<dyn std::error::E
                 }
                 if *gated && !pass(&s[1]) {
                     let miss = format!("seed {seed:#x} {scen} {label}: slope {:.4} (want {want:.3}) corr {:.3} (want >= {min_corr})", s[1].slope, s[1].corr);
-                    if !is_b {
+                    if !is_b && !is_r {
                         failures.push(miss);
-                    } else if *delta == 16 {
-                        bias_16 = Some(miss);
-                    } else if let Some(first) = bias_16.take() {
+                    } else if (is_b && *delta == 16) || (is_r && *delta == 8) {
+                        first_miss = Some(miss);
+                    } else if let Some(first) = first_miss.take() {
                         failures.push(format!("{first}; and {miss}"));
                     }
-                } else if is_b && *delta == 8 {
-                    bias_16 = None;
+                } else if *gated && ((is_b && *delta == 8) || (is_r && *delta == 16)) {
+                    first_miss = None;
                 }
-                if is_r && *gated && !pass(&s[2]) {
-                    caught += 1;
+                if is_r && *gated {
+                    if *delta == 8 {
+                        planted_first = !pass(&s[2]);
+                    } else if planted_first && !pass(&s[2]) {
+                        caught += 1;
+                    }
                 }
                 let cell = |x: &FdStats| format!("{:.4} {:+.3} {:.4} {:>3}", x.slope, x.corr, x.cos, x.flips);
                 println!(
                     "  {label:<18} {:>32} | {:>32} | {:>32}{}{}{}",
                     if is_r { "no rotor".to_string() } else { cell(&s[0]) }, cell(&s[1]), cell(&s[2]),
-                    if *gated { "" } else { "  (logged only)" }, if *gated && !pass(&s[1]) { if is_b { "  <- misses at this step" } else { "  <- FAIL" } } else { "" },
-                    if is_r && *gated && !pass(&s[2]) { "  planted defect caught" } else { "" }
+                    if *gated { "" } else { "  (logged only)" }, if *gated && !pass(&s[1]) { if is_b || is_r { "  <- misses at this step" } else { "  <- FAIL" } } else { "" },
+                    if is_r && *gated && !pass(&s[2]) { "  planted defect fails here" } else { "" }
                 );
             }
         }
         println!(
-            "\n[ROTORGRAD] seed {seed:#x} summary: cos < 0.995 on mode 10 {}/{n_base}, rotor {}/{n_base} (logged) | lowest cos mode 10 {:.4}, rotor {:.4} (logged) | planted defect caught by {caught} of 4 gated rotor checks",
+            "\n[ROTORGRAD] seed {seed:#x} summary: cos < 0.995 on mode 10 {}/{n_base}, rotor {}/{n_base} (logged) | lowest cos mode 10 {:.4}, rotor {:.4} (logged) | planted defect caught at both h = 8 and h = 16 by {caught} of 4 gated rotor checks",
             misses[0], misses[1], cos_min[0], cos_min[1]
         );
         if caught != 4 {
