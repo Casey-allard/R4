@@ -11,6 +11,7 @@ import {
   exchangeGitHubOAuthCode,
   fetchGitHubUser,
   generatePkceVerifierAndChallenge,
+  getGitHubCommitChecks,
   isScratchOrIgnoredPath,
   listGitHubPullRequestsDetailed,
   loadStoredGitHubToken,
@@ -414,4 +415,59 @@ test('listGitHubPullRequestsDetailed distinguishes open, merged, and closed-unme
   assert.equal(prs[1].mergedAt, '2026-12-16T09:00:00Z');
   assert.equal(prs[2].merged, false);
   assert.equal(prs[2].state, 'closed');
+});
+
+test('getGitHubCommitChecks aggregates success, pending, failure, and empty check runs cleanly', async () => {
+  const success = await getGitHubCommitChecks(
+    { repo: 'Casey-allard/R4', ref: 'abc123' },
+    async () =>
+      jsonResponse({
+        total_count: 2,
+        check_runs: [
+          { id: 1, name: 'lint', status: 'completed', conclusion: 'success', html_url: 'https://github.com/1' },
+          { id: 2, name: 'test', status: 'completed', conclusion: 'skipped' },
+        ],
+      }),
+  );
+  assert.equal(success.overall, 'success');
+  assert.equal(success.total, 2);
+  assert.equal(success.passed, 2);
+  assert.equal(success.failed, 0);
+  assert.equal(success.pending, 0);
+
+  const pending = await getGitHubCommitChecks(
+    { repo: 'Casey-allard/R4', ref: 'abc123' },
+    async () =>
+      jsonResponse({
+        total_count: 2,
+        check_runs: [
+          { id: 1, name: 'lint', status: 'completed', conclusion: 'success' },
+          { id: 2, name: 'build', status: 'in_progress', conclusion: null },
+        ],
+      }),
+  );
+  assert.equal(pending.overall, 'pending');
+  assert.equal(pending.pending, 1);
+  assert.equal(pending.passed, 1);
+
+  const failure = await getGitHubCommitChecks(
+    { repo: 'Casey-allard/R4', ref: 'abc123' },
+    async () =>
+      jsonResponse({
+        total_count: 2,
+        check_runs: [
+          { id: 1, name: 'lint', status: 'in_progress', conclusion: null },
+          { id: 2, name: 'test', status: 'completed', conclusion: 'failure' },
+        ],
+      }),
+  );
+  assert.equal(failure.overall, 'failure');
+  assert.equal(failure.failed, 1);
+
+  const empty = await getGitHubCommitChecks(
+    { repo: 'Casey-allard/R4', ref: 'abc123' },
+    async () => jsonResponse({ total_count: 0, check_runs: [] }),
+  );
+  assert.equal(empty.overall, 'none');
+  assert.equal(empty.total, 0);
 });

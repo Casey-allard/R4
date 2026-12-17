@@ -17,6 +17,7 @@ import {
   parseOpenAiToolCalls,
   shouldUseLightCasualPrompt,
 } from './agentToolHarness.ts';
+import { OPEN_WEIGHTS_PRESETS } from './safetensorsConverter.ts';
 
 test('AGENT_TOOL_REGISTRY exposes all 22 non-Google Antigravity & GitHub tools', () => {
   assert.equal(AGENT_TOOL_REGISTRY.length, 22);
@@ -602,5 +603,12 @@ test('isWorkspaceTypecheckCommand matches tsc/lint/typecheck/typescript-install 
     builtinInstallRedirect: true,
   });
   assert.equal(isWorkspaceTypecheckCommand('npm install -g @microsoft/azure-cli'), null);
+});
+
+test('OPEN_WEIGHTS_PRESETS highlights Qwen2.5-Coder-3B-Instruct as codingRecommended', () => {
+  const coder3b = OPEN_WEIGHTS_PRESETS.find((p) => p.repoId === 'Qwen/Qwen2.5-Coder-3B-Instruct');
+  assert.ok(coder3b);
+  assert.equal(coder3b.codingRecommended, true);
+  assert.equal(coder3b.paramsLabel, '3B Code');
 });
 

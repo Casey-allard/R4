@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock3,
   ExternalLink,
   FileCode2,
   GitBranch,
@@ -12,16 +17,19 @@ import {
   MessageSquarePlus,
   Plus,
   RefreshCw,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { WorkspaceFile } from '../engine/d11Runtime';
 import { computeSideBySideDiff } from '../engine/chatRuntimeLogic';
 import {
   commentOnGitHubIssueOrPr,
+  getGitHubCommitChecks,
   listGitHubBranches,
   listGitHubPullRequestsDetailed,
   loadStoredGitHubToken,
   type GitHubBranchSummary,
+  type GitHubCommitChecksSummary,
   type GitHubPullRequestSummary,
 } from '../engine/githubBrowserClient';
 import { GitHubConnectionState } from './GitHubSettingsPanel';
@@ -51,7 +59,8 @@ interface GitHubPrDrawerProps {
   onOpenDiffInEditor?: (path: string) => void;
   onPushRepo: (
     message: string,
-    branch?: string
+    branch?: string,
+    selectedPaths?: readonly string[]
   ) => Promise<{ ok: boolean; message: string; commitUrl?: string; branch?: string }>;
   onCreateBranch: (
     branch: string,
@@ -115,6 +124,10 @@ export function GitHubPrDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedPrNumber, setSelectedPrNumber] = useState<number | null>(null);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [commitChecks, setCommitChecks] = useState<GitHubCommitChecksSummary | null>(null);
+  const [loadingChecks, setLoadingChecks] = useState(false);
+  const [checksExpanded, setChecksExpanded] = useState(false);
   const lastDraftKeyRef = useRef<string>('');
   const dirtyDraftRef = useRef<{ commit: boolean; title: boolean; body: boolean }>({
     commit: false,
@@ -125,6 +138,7 @@ export function GitHubPrDrawer({
   const repoFull = connection.activeRepo?.repo || '';
   const currentBranch = connection.activeRepo?.branch || 'main';
   const hasToken = Boolean(loadStoredGitHubToken());
+  const changeSetKey = `${repoFull}|${currentBranch}|${modifiedPaths.join(',')}`;
 
   const diffStats = useMemo(() => {
     return modifiedPaths.map((p) => {
@@ -135,6 +149,99 @@ export function GitHubPrDrawer({
       return { path: p, added: d.addedCount, removed: d.removedCount };
     });
   }, [modifiedPaths, files, fileSnapshots]);
+
+  const stagedPathSet = useMemo(() => new Set(selectedPaths), [selectedPaths]);
+  const stagedDiffStats = useMemo(
+    () => diffStats.filter((d) => stagedPathSet.has(d.path)),
+    [diffStats, stagedPathSet]
+  );
+
+  const selectedPrSummary: GitHubPullRequestSummary | null = useMemo(() => {
+    return (
+      prs.find((p) => p.number === selectedPrNumber) ??
+      (activePr
+        ? {
+            number: activePr.number,
+            title: activePr.title,
+            state: activePr.state === 'merged' || activePr.state === 'closed' ? 'closed' : 'open',
+            merged: activePr.state === 'merged',
+            mergedAt: null,
+            htmlUrl: activePr.htmlUrl || '',
+            author: connection.user?.login || 'you',
+            head: activePr.head,
+            headSha: activePr.sha,
+            base: activePr.base,
+            draft: activePr.state === 'draft',
+            createdAt: '',
+            updatedAt: '',
+          }
+        : prs[0] ?? null)
+    );
+  }, [activePr, connection.user?.login, prs, selectedPrNumber]);
+
+  const buildPrDraftFromDiffs = useCallback(
+    (statsToSummarize: typeof diffStats) => {
+      const activeStats = statsToSummarize.length > 0 ? statsToSummarize : diffStats;
+      const totalAdd = activeStats.reduce((s, d) => s + d.added, 0);
+      const totalDel = activeStats.reduce((s, d) => s + d.removed, 0);
+      const highlights: string[] = [];
+      for (const item of activeStats.slice(0, 6)) {
+        const after = files.find((f) => f.path === item.path)?.content ?? '';
+        const before = fileSnapshots[item.path]?.at(-1) ?? '';
+        const diff = computeSideBySideDiff(before, after);
+        const symbolLine = diff.rows
+          .filter((r) => r.type !== 'context')
+          .map((r) => r.newText || r.oldText)
+          .find((line) => /\b(?:function|const|class|interface|export|def|fn)\s+[A-Za-z0-9_]+/.test(line));
+        const cleanSymbol = symbolLine ? ` — \`${symbolLine.trim().slice(0, 64)}\`` : '';
+        highlights.push(`- \`${item.path}\` (+${item.added} / −${item.removed})${cleanSymbol}`);
+      }
+      const fileLines =
+        highlights.length > 0 ? highlights.join('\n') : '- Workspace synced from UOR-R4 Studio';
+      const summaryLead = latestSummaryHint
+        ? latestSummaryHint.slice(0, 240)
+        : activeStats.length > 0
+          ? `Updated ${activeStats.length} file${activeStats.length === 1 ? '' : 's'} (+${totalAdd} / −${totalDel}).`
+          : `Synced branch \`${currentBranch}\` from UOR-R4 Studio.`;
+      return {
+        title:
+          activeStats.length > 0
+            ? `Update ${activeStats[0].path.split('/').pop()}${activeStats.length > 1 ? ` and ${activeStats.length - 1} file(s)` : ''}`
+            : `Studio update from ${currentBranch}`,
+        body: `### Summary\n${summaryLead}\n\n### Changed Files\n${fileLines}`,
+      };
+    },
+    [currentBranch, diffStats, fileSnapshots, files, latestSummaryHint]
+  );
+
+  useEffect(() => {
+    setSelectedPaths([...modifiedPaths]);
+  }, [changeSetKey]);
+
+  const checkRef = selectedPrSummary?.headSha || selectedPrSummary?.head || '';
+  useEffect(() => {
+    if (!open || !repoFull || !checkRef || mode !== 'review') {
+      setCommitChecks(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingChecks(true);
+    setChecksExpanded(false);
+    const token = loadStoredGitHubToken();
+    getGitHubCommitChecks({ repo: repoFull, ref: checkRef, token })
+      .then((res) => {
+        if (!cancelled) setCommitChecks(res);
+      })
+      .catch(() => {
+        if (!cancelled) setCommitChecks(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingChecks(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, repoFull, checkRef, mode]);
 
   const refreshGitHubMeta = useCallback(async () => {
     if (!repoFull) return;
@@ -168,8 +275,6 @@ export function GitHubPrDrawer({
     }
   }, [repoFull, currentBranch, onActivePrChange]);
 
-  const changeSetKey = `${repoFull}|${currentBranch}|${modifiedPaths.join(',')}`;
-
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
@@ -193,21 +298,12 @@ export function GitHubPrDrawer({
         }
       }
     }
+    const generatedDraft = buildPrDraftFromDiffs(stagedDiffStats);
     if ((changeSetChanged && !dirtyDraftRef.current.title) || !prTitle.trim()) {
-      setPrTitle(
-        modifiedPaths.length > 0
-          ? `Update ${modifiedPaths[0].split('/').pop()}${modifiedPaths.length > 1 ? ` and ${modifiedPaths.length - 1} file(s)` : ''}`
-          : `Studio update from ${currentBranch}`
-      );
+      setPrTitle(generatedDraft.title);
     }
     if ((changeSetChanged && !dirtyDraftRef.current.body) || !prBody.trim()) {
-      const fileLines =
-        diffStats.length > 0
-          ? diffStats.map((d) => `- \`${d.path}\` (+${d.added} / −${d.removed})`).join('\n')
-          : '- Workspace synced from UOR-R4 Studio';
-      setPrBody(
-        `### Summary\n${latestSummaryHint ? `${latestSummaryHint.slice(0, 240)}\n\n` : ''}### Changed Files\n${fileLines}`
-      );
+      setPrBody(generatedDraft.body);
     }
     void refreshGitHubMeta();
   }, [open, initialMode, changeSetKey]);
@@ -222,25 +318,6 @@ export function GitHubPrDrawer({
   }, [open, onClose]);
 
   if (!open) return null;
-
-  const selectedPrSummary: GitHubPullRequestSummary | null =
-    prs.find((p) => p.number === selectedPrNumber) ??
-    (activePr
-      ? {
-          number: activePr.number,
-          title: activePr.title,
-          state: activePr.state === 'merged' || activePr.state === 'closed' ? 'closed' : 'open',
-          merged: activePr.state === 'merged',
-          mergedAt: null,
-          htmlUrl: activePr.htmlUrl || '',
-          author: connection.user?.login || 'you',
-          head: activePr.head,
-          base: activePr.base,
-          draft: activePr.state === 'draft',
-          createdAt: '',
-          updatedAt: '',
-        }
-      : prs[0] ?? null);
 
   const isSelectedMerged = selectedPrSummary
     ? selectedPrSummary.merged ||
@@ -291,6 +368,11 @@ export function GitHubPrDrawer({
   const handleCommitPushOpenPr = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!repoFull) return;
+    if (modifiedPaths.length > 0 && selectedPaths.length === 0) {
+      setFeedback({ ok: false, text: 'Select at least one modified file to stage and commit.' });
+      return;
+    }
+
     setSubmitting(true);
     setFeedback(null);
 
@@ -308,7 +390,8 @@ export function GitHubPrDrawer({
 
     const pushRes = await onPushRepo(
       commitMessage.trim() || `chore: sync changes from UOR-R4 Studio`,
-      headBranch
+      headBranch,
+      selectedPaths.length > 0 ? selectedPaths : undefined
     );
     if (!pushRes.ok) {
       setSubmitting(false);
@@ -635,42 +718,79 @@ export function GitHubPrDrawer({
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
               {mode === 'create' ? (
                 <form onSubmit={(e) => void handleCommitPushOpenPr(e)} className="space-y-4">
-                  {/* Diff Summary */}
+                  {/* Diff Summary & Staged File Checkboxes */}
                   <div className="studio-glass-card space-y-2 rounded-2xl border border-[var(--studio-border)] p-3.5">
-                    <div className="flex items-center justify-between text-xs">
+                    <div className="flex items-center justify-between gap-2 text-xs">
                       <span className="flex items-center gap-1.5 font-medium text-[var(--studio-text-primary)]">
                         <GitCommitHorizontal className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
-                        <span>Workspace Changes ({diffStats.length})</span>
+                        <span>
+                          Workspace Changes ({selectedPaths.length}/{diffStats.length} staged)
+                        </span>
                       </span>
-                      <span className="font-mono text-[10.5px] text-[var(--studio-text-muted)]">
-                        {currentBranch} → {baseBranch}
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {diffStats.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSelectedPaths(
+                                selectedPaths.length === diffStats.length
+                                  ? []
+                                  : diffStats.map((d) => d.path)
+                              )
+                            }
+                            className="cursor-pointer font-mono text-[10.5px] text-[var(--studio-accent-text)] hover:underline"
+                          >
+                            {selectedPaths.length === diffStats.length ? 'Clear' : 'Select all'}
+                          </button>
+                        )}
+                        <span className="font-mono text-[10.5px] text-[var(--studio-text-muted)]">
+                          {currentBranch} → {baseBranch}
+                        </span>
+                      </div>
                     </div>
                     {diffStats.length === 0 ? (
                       <p className="text-[11.5px] text-[var(--studio-text-muted)]">
                         No local edits pending push. Editing files or applying an agent patch adds them here.
                       </p>
                     ) : (
-                      <div className="max-h-32 space-y-1 overflow-y-auto">
-                        {diffStats.map((item) => (
-                          <div
-                            key={item.path}
-                            className="flex items-center justify-between gap-2 rounded-lg bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[11px]"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => onOpenDiffInEditor?.(item.path)}
-                              className="flex min-w-0 cursor-pointer items-center gap-1.5 truncate font-mono text-[var(--studio-text-primary)] hover:text-[var(--studio-accent-text)]"
+                      <div className="max-h-36 space-y-1 overflow-y-auto">
+                        {diffStats.map((item) => {
+                          const checked = stagedPathSet.has(item.path);
+                          return (
+                            <div
+                              key={item.path}
+                              className="flex items-center justify-between gap-2 rounded-lg bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[11px]"
                             >
-                              <FileCode2 className="h-3 w-3 shrink-0 text-[var(--studio-accent-text)]" />
-                              <span className="truncate">{item.path}</span>
-                            </button>
-                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
-                              <span className="text-[var(--studio-success-text)]">+{item.added}</span>{' '}
-                              <span className="text-[var(--studio-danger-text)]">−{item.removed}</span>
-                            </span>
-                          </div>
-                        ))}
+                              <div className="flex min-w-0 flex-1 items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={(e) =>
+                                    setSelectedPaths((prev) =>
+                                      e.target.checked
+                                        ? [...new Set([...prev, item.path])]
+                                        : prev.filter((p) => p !== item.path)
+                                    )
+                                  }
+                                  aria-label={`Stage ${item.path}`}
+                                  className="h-3.5 w-3.5 shrink-0 cursor-pointer accent-[var(--studio-accent)]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => onOpenDiffInEditor?.(item.path)}
+                                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-1.5 truncate font-mono text-[var(--studio-text-primary)] hover:text-[var(--studio-accent-text)]"
+                                >
+                                  <FileCode2 className="h-3 w-3 shrink-0 text-[var(--studio-accent-text)]" />
+                                  <span className="truncate">{item.path}</span>
+                                </button>
+                              </div>
+                              <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
+                                <span className="text-[var(--studio-success-text)]">+{item.added}</span>{' '}
+                                <span className="text-[var(--studio-danger-text)]">−{item.removed}</span>
+                              </span>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -722,9 +842,26 @@ export function GitHubPrDrawer({
                       </div>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-[var(--studio-text-secondary)]">
-                        Description (Markdown)
-                      </label>
+                      <div className="mb-1 flex items-center justify-between gap-2">
+                        <label className="block text-[11px] font-medium text-[var(--studio-text-secondary)]">
+                          Description (Markdown)
+                        </label>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const regenerated = buildPrDraftFromDiffs(stagedDiffStats);
+                            dirtyDraftRef.current.body = false;
+                            setPrBody(regenerated.body);
+                            if (!prTitle.trim() || !dirtyDraftRef.current.title) {
+                              setPrTitle(regenerated.title);
+                            }
+                          }}
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[10.5px] text-[var(--studio-accent-text)] transition-colors hover:bg-[var(--studio-accent-soft)]"
+                        >
+                          <Sparkles className="h-3 w-3" />
+                          <span>Regenerate from diff</span>
+                        </button>
+                      </div>
                       <textarea
                         rows={4}
                         value={prBody}
@@ -886,6 +1023,90 @@ export function GitHubPrDrawer({
                           </a>
                         )}
                       </div>
+
+                      {(loadingChecks || (commitChecks && commitChecks.total > 0)) && (
+                        <div className="rounded-xl border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-3 py-2 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 font-medium">
+                              {loadingChecks ? (
+                                <>
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--studio-text-muted)]" />
+                                  <span className="text-[var(--studio-text-secondary)]">
+                                    Checking CI status…
+                                  </span>
+                                </>
+                              ) : commitChecks?.overall === 'success' ? (
+                                <>
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-[var(--studio-success-text)]" />
+                                  <span className="text-[var(--studio-success-text)]">
+                                    Checks passed ({commitChecks.passed}/{commitChecks.total})
+                                  </span>
+                                </>
+                              ) : commitChecks?.overall === 'failure' ? (
+                                <>
+                                  <AlertCircle className="h-3.5 w-3.5 text-[var(--studio-danger-text)]" />
+                                  <span className="text-[var(--studio-danger-text)]">
+                                    Checks failed ({commitChecks.failed}/{commitChecks.total})
+                                  </span>
+                                </>
+                              ) : (
+                                <>
+                                  <Clock3 className="h-3.5 w-3.5 animate-pulse text-[var(--studio-warning)]" />
+                                  <span className="text-[var(--studio-warning)]">
+                                    Checks running ({commitChecks?.pending ?? 0} pending ·{' '}
+                                    {commitChecks?.passed ?? 0} passed)
+                                  </span>
+                                </>
+                              )}
+                            </span>
+                            {commitChecks && commitChecks.runs.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setChecksExpanded((v) => !v)}
+                                className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]"
+                              >
+                                <span>{checksExpanded ? 'Hide' : 'Details'}</span>
+                                {checksExpanded ? (
+                                  <ChevronDown className="h-3 w-3" />
+                                ) : (
+                                  <ChevronRight className="h-3 w-3" />
+                                )}
+                              </button>
+                            )}
+                          </div>
+                          {checksExpanded && commitChecks && (
+                            <div className="mt-2 space-y-1 border-t border-[var(--studio-border-hairline)] pt-2">
+                              {commitChecks.runs.map((run) => (
+                                <div
+                                  key={run.id}
+                                  className="flex items-center justify-between gap-2 text-[11px]"
+                                >
+                                  <span className="truncate font-mono text-[var(--studio-text-primary)]">
+                                    {run.name}
+                                  </span>
+                                  <span className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] text-[var(--studio-text-muted)]">
+                                    <span>
+                                      {run.status === 'completed'
+                                        ? run.conclusion || 'done'
+                                        : run.status}
+                                    </span>
+                                    {run.htmlUrl && (
+                                      <a
+                                        href={run.htmlUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-[var(--studio-accent-text)] hover:underline"
+                                      >
+                                        Logs
+                                      </a>
+                                    )}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {!isSelectedMerged && selectedPrSummary.state === 'open' ? (
                         <div className="space-y-3 border-t border-[var(--studio-border-hairline)] pt-3">

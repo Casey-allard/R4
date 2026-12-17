@@ -2226,6 +2226,7 @@ export function CursorChatPanel({
                             onOpenArtifactByName={onOpenArtifactByName}
                             onOpenFile={onOpenFile}
                             onOpenDiffForFile={onOpenDiffForFile}
+                            onUndoFileEdit={onRevertFile}
                             onAcceptAllFiles={onAcceptAllFiles}
                             onRewindToCheckpoint={onRewindToCheckpoint}
                           />

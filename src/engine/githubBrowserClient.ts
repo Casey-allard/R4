@@ -893,11 +893,29 @@ export interface GitHubPullRequestSummary {
   htmlUrl: string;
   author: string;
   head: string;
+  headSha?: string;
   base: string;
   draft: boolean;
   createdAt: string;
   updatedAt: string;
   mergeableState?: string;
+}
+
+export interface GitHubCheckRunSummary {
+  readonly id: number;
+  readonly name: string;
+  readonly status: 'queued' | 'in_progress' | 'completed' | string;
+  readonly conclusion: string | null;
+  readonly htmlUrl?: string;
+}
+
+export interface GitHubCommitChecksSummary {
+  readonly overall: 'success' | 'failure' | 'pending' | 'none';
+  readonly total: number;
+  readonly passed: number;
+  readonly failed: number;
+  readonly pending: number;
+  readonly runs: readonly GitHubCheckRunSummary[];
 }
 
 export interface GitHubMergeResult {
@@ -984,7 +1002,7 @@ export async function listGitHubPullRequestsDetailed(
       merged_at?: string | null;
       html_url: string;
       user?: { login?: string };
-      head?: { ref?: string };
+      head?: { ref?: string; sha?: string };
       base?: { ref?: string };
       draft?: boolean;
       created_at: string;
@@ -1007,6 +1025,7 @@ export async function listGitHubPullRequestsDetailed(
       htmlUrl: pr.html_url,
       author: pr.user?.login || 'unknown',
       head: pr.head?.ref || '',
+      headSha: pr.head?.sha,
       base: pr.base?.ref || '',
       draft: Boolean(pr.draft),
       createdAt: pr.created_at,
@@ -1056,6 +1075,77 @@ export async function mergeGitHubPullRequest(
     merged: Boolean(data.merged),
     sha: data.sha || '',
     message: data.message || 'Pull Request merged.',
+  };
+}
+
+/**
+ * Fetches GitHub Actions check runs for a commit SHA or branch ref so PR review can show live CI status.
+ */
+export async function getGitHubCommitChecks(
+  opts: { repo: string; ref: string; token?: string | null },
+  fetchImpl?: FetchLike,
+): Promise<GitHubCommitChecksSummary> {
+  const cleanRef = opts.ref.trim();
+  if (!cleanRef) {
+    return { overall: 'none', total: 0, passed: 0, failed: 0, pending: 0, runs: [] };
+  }
+  const { owner, repo: repoName } = parseGitHubRepoSlug(opts.repo);
+  const { data } = await githubRequest<{
+    total_count?: number;
+    check_runs?: Array<{
+      id: number;
+      name: string;
+      status: string;
+      conclusion: string | null;
+      html_url?: string;
+    }>;
+  }>(`/repos/${owner}/${repoName}/commits/${encodeURIComponent(cleanRef)}/check-runs?per_page=30`, {
+    token: opts.token,
+    fetchImpl,
+  });
+
+  const rawRuns = Array.isArray(data?.check_runs) ? data.check_runs : [];
+  const runs: GitHubCheckRunSummary[] = rawRuns.map((r) => ({
+    id: r.id,
+    name: r.name,
+    status: r.status,
+    conclusion: r.conclusion,
+    htmlUrl: r.html_url,
+  }));
+
+  let passed = 0;
+  let failed = 0;
+  let pending = 0;
+  for (const run of runs) {
+    if (run.status !== 'completed') {
+      pending++;
+    } else if (
+      run.conclusion === 'success' ||
+      run.conclusion === 'neutral' ||
+      run.conclusion === 'skipped'
+    ) {
+      passed++;
+    } else {
+      failed++;
+    }
+  }
+
+  const overall: GitHubCommitChecksSummary['overall'] =
+    runs.length === 0
+      ? 'none'
+      : failed > 0
+        ? 'failure'
+        : pending > 0
+          ? 'pending'
+          : 'success';
+
+  return {
+    overall,
+    total: runs.length,
+    passed,
+    failed,
+    pending,
+    runs,
   };
 }
 

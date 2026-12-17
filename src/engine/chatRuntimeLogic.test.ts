@@ -1282,6 +1282,64 @@ test('Execute Plan turns omit linux_exec, ground Round 0 on workspace_read, and 
     resolveWorkspaceFilePath('src/engine/hopf_3d_q30. ts', ['src/engine/hopf_s3_q30.ts']),
     'src/engine/hopf_s3_q30.ts'
   );
+
+  // After workspace_read succeeds on Execute Plan, Round 1 drops workspace_list/workspace_grep/workspace_read
+  // and narrows directly onto editing tools (workspace_replace, workspace_write, python_exec)
+  const round1Allowed = resolveRoundAllowedToolNames({
+    allAllowedToolNames: [
+      'workspace_list',
+      'workspace_read',
+      'workspace_grep',
+      'workspace_replace',
+      'workspace_write',
+      'linux_exec',
+      'python_exec',
+      'task_plan',
+    ],
+    userPrompt: planPrompt,
+    executedLogs: [{ name: 'workspace_read', ok: true, output: 'export function radialShell() {}' }],
+    publishedArtifactCount: 0,
+  });
+  assert.deepEqual(round1Allowed, ['workspace_replace', 'workspace_write', 'python_exec']);
+
+  const readFollowup = buildPostToolFollowupPrompt({
+    userPrompt: planPrompt,
+    toolResponsesText: '<tool_response name="workspace_read" ok="true">\ncode\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 3,
+    enabledTaskPlan: true,
+    executedLogs: [{ name: 'workspace_read', ok: true, output: 'code' }],
+  });
+  assert.ok(readFollowup.includes('Apply one concrete improvement directly now using workspace_replace'));
+
+  const editFollowup = buildPostToolFollowupPrompt({
+    userPrompt: planPrompt,
+    toolResponsesText:
+      '<tool_response name="workspace_replace" ok="true">\nUpdated src/engine/hopf_s3_q30.ts.\n[Auto-check] 0 error(s), 0 warning(s)\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 3,
+    enabledTaskPlan: true,
+    executedLogs: [
+      { name: 'workspace_read', ok: true, output: 'code' },
+      { name: 'workspace_replace', ok: true, output: 'Updated src/engine/hopf_s3_q30.ts.\n[Auto-check] 0 error(s), 0 warning(s)' },
+    ],
+  });
+  assert.ok(editFollowup.includes('Your workspace edit succeeded'));
+
+  // Single-step execution stops offering more tools right after applying the edit
+  const singleStepPostEdit = resolveRoundAllowedToolNames({
+    allAllowedToolNames: ['workspace_read', 'workspace_replace', 'workspace_write', 'task_plan'],
+    userPrompt:
+      'Execute this planned step on src/engine/hopf_s3_q30.ts using workspace_read and workspace_replace: Optimize radialShell',
+    executedLogs: [
+      { name: 'workspace_read', ok: true, output: 'code' },
+      { name: 'workspace_replace', ok: true, output: 'Updated' },
+    ],
+    publishedArtifactCount: 0,
+  });
+  assert.deepEqual(singleStepPostEdit, []);
 });
 
 

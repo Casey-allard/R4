@@ -12,6 +12,7 @@ import {
   Layers,
   Loader2,
   Play,
+  RotateCcw,
   Search,
   Terminal,
   Wrench,
@@ -26,6 +27,8 @@ interface TouchedFileSummary {
   readonly kind: 'edit' | 'write' | 'delete';
   readonly addedLines: number;
   readonly removedLines: number;
+  readonly diagErrors?: number;
+  readonly diagWarnings?: number;
 }
 
 function summarizeTouchedFiles(toolCalls: readonly StudioToolCallLog[]): TouchedFileSummary[] {
@@ -69,6 +72,18 @@ function summarizeTouchedFiles(toolCalls: readonly StudioToolCallLog[]): Touched
       kind = 'delete';
     }
 
+    let diagErrors: number | undefined;
+    let diagWarnings: number | undefined;
+    if (tc.ok && (tc.name === 'workspace_replace' || tc.name === 'workspace_write')) {
+      const diagMatch = /\[Auto-check\]\s+(\d+)\s+error\(s\),\s+(\d+)\s+warning\(s\)/i.exec(
+        tc.output ?? ''
+      );
+      if (diagMatch) {
+        diagErrors = Number(diagMatch[1]);
+        diagWarnings = Number(diagMatch[2]);
+      }
+    }
+
     const prev = byPath.get(path);
     if (prev) {
       byPath.set(path, {
@@ -76,9 +91,18 @@ function summarizeTouchedFiles(toolCalls: readonly StudioToolCallLog[]): Touched
         kind: kind === 'delete' ? 'delete' : prev.kind,
         addedLines: prev.addedLines + added,
         removedLines: prev.removedLines + removed,
+        diagErrors: diagErrors ?? prev.diagErrors,
+        diagWarnings: diagWarnings ?? prev.diagWarnings,
       });
     } else {
-      byPath.set(path, { path, kind, addedLines: added, removedLines: removed });
+      byPath.set(path, {
+        path,
+        kind,
+        addedLines: added,
+        removedLines: removed,
+        diagErrors,
+        diagWarnings,
+      });
     }
   }
   return Array.from(byPath.values());
@@ -523,6 +547,7 @@ interface AntigravityTurnReviewCardProps {
   onOpenArtifactByName: (name: string) => void;
   onOpenFile: (path: string) => void;
   onOpenDiffForFile?: (path: string) => void;
+  onUndoFileEdit?: (path: string) => void;
   onAcceptAllFiles?: () => void;
   onRewindToCheckpoint?: (checkpoint: TurnCheckpoint) => void;
 }
@@ -536,6 +561,7 @@ export function AntigravityTurnReviewCard({
   onOpenArtifactByName,
   onOpenFile,
   onOpenDiffForFile,
+  onUndoFileEdit,
   onAcceptAllFiles,
   onRewindToCheckpoint,
 }: AntigravityTurnReviewCardProps) {
@@ -656,6 +682,30 @@ export function AntigravityTurnReviewCard({
                 </span>
               </button>
               <div className="flex shrink-0 items-center gap-1.5">
+                {file.diagErrors !== undefined && (
+                  <span
+                    data-testid="file-diag-pill"
+                    className={`rounded-md border px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                      file.diagErrors === 0
+                        ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                        : 'border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
+                    }`}
+                    title={`${file.diagErrors} error(s), ${file.diagWarnings ?? 0} warning(s)`}
+                  >
+                    {file.diagErrors === 0 ? '✓ 0 err' : `${file.diagErrors} err`}
+                  </span>
+                )}
+                {isStillModified && onUndoFileEdit && !isGenerating && (
+                  <button
+                    type="button"
+                    onClick={() => onUndoFileEdit(file.path)}
+                    title={`Revert ${file.path} to before this edit`}
+                    className="inline-flex items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-danger-border)] hover:text-[var(--studio-danger-text)] cursor-pointer"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span>Undo</span>
+                  </button>
+                )}
                 {isStillModified && onOpenDiffForFile ? (
                   <button
                     type="button"

@@ -516,7 +516,7 @@ const CHECKLIST_REQUEST_RE = /\b(checklist|task\s*plan)\b/i;
 const EXECUTE_PLAN_REQUEST_RE =
   /^Execute\s+(?:the\s+remaining\s+planned\s+steps|this\s+planned\s+step)\b/i;
 const WORKSPACE_LIST_REQUEST_RE =
-  /\b(list|show|enumerate|display|inspect)\s+(?:all\s+|the\s+)?(?:workspace\s+|linux\s+workspace\s+|project\s+)?files?\b|\blist\s+(?:the\s+)?(?:linux\s+)?workspace\b/i;
+  /\b(?:list|show|enumerate|display)\s+(?:all\s+|the\s+)?(?:workspace\s+|linux\s+workspace\s+|project\s+)?files?\b|\binspect\s+(?:all\s+|the\s+)?(?:workspace|linux\s+workspace|project)\s+files\b|\blist\s+(?:the\s+)?(?:linux\s+)?workspace\b/i;
 const SHELL_COMMAND_REQUEST_RE =
   /\b(?:run|execute)\s+`?(?:uname|ls|pwd|whoami|node|tsc|python3?\s+(?:-[Vc]|--version|\S+\.py\b)|git|curl|wget|cat|wc|df|du|env|ps|echo|date|id|head|tail|find|grep|rg)\b|\buname\s+-[a-z]+\b/i;
 const PYTHON_EXEC_REQUEST_RE =
@@ -630,6 +630,7 @@ export function buildPostToolFollowupPrompt(params: {
   if (
     hasUsableToolResult &&
     enabledWorkspaceList &&
+    !EXECUTE_PLAN_REQUEST_RE.test(userPrompt) &&
     WORKSPACE_LIST_REQUEST_RE.test(userPrompt) &&
     !hasWorkspaceListResult(executedLogs)
   ) {
@@ -732,6 +733,19 @@ export function buildPostToolFollowupPrompt(params: {
     })
   ) {
     return `${toolResponsesText}\nAll requested tool steps are complete. Give a concise, factual final summary covering the exact command output and real workspace files above. Do not call more tools, do not invent extra filenames, and do not repeat lines.`;
+  }
+
+  if (hasUsableToolResult && EXECUTE_PLAN_REQUEST_RE.test(userPrompt)) {
+    if (
+      executedLogs.some(
+        (l) => l.ok && (l.name === 'workspace_replace' || l.name === 'workspace_write')
+      )
+    ) {
+      return `${toolResponsesText}\nYour workspace edit succeeded (see the auto-check output above). Give a concise 2-3 sentence summary of the exact optimization applied and the diagnostics status, without calling unrelated tools.`;
+    }
+    if (executedLogs.some((l) => l.ok && l.name === 'workspace_read')) {
+      return `${toolResponsesText}\nYou have read the target file above. Apply one concrete improvement directly now using workspace_replace (copy an exact target snippet verbatim from the file above and provide the improved replacement), or explain concisely why no edit is needed.`;
+    }
   }
 
   return `${toolResponsesText}\nIf the user's request still needs another tool (such as workspace_list, workspace_read, linux_exec, artifact_write, or task_plan), call it now; otherwise give a complete final answer covering the tool output above without truncating with "...".`;
@@ -1305,6 +1319,27 @@ export function resolveRoundAllowedToolNames(params: {
     !available.includes('python_exec')
   ) {
     return [];
+  }
+
+  if (EXECUTE_PLAN_REQUEST_RE.test(userPrompt)) {
+    const hasReadTarget = executedLogs.some((l) => l.ok && l.name === 'workspace_read');
+    const hasAppliedEdit = executedLogs.some(
+      (l) => l.ok && (l.name === 'workspace_replace' || l.name === 'workspace_write')
+    );
+    if (hasAppliedEdit) {
+      if (/^Execute this planned step\b/i.test(userPrompt)) {
+        return [];
+      }
+      const postEditTools = ['workspace_replace', 'workspace_write', 'python_exec', 'task_plan'].filter(
+        (t) => available.includes(t)
+      );
+      if (postEditTools.length > 0) return postEditTools;
+    } else if (hasReadTarget) {
+      const editTools = ['workspace_replace', 'workspace_write', 'python_exec'].filter((t) =>
+        available.includes(t)
+      );
+      if (editTools.length > 0) return editTools;
+    }
   }
 
   // After a shell command succeeds on a "run X and list files" prompt, focus strictly on `workspace_list`

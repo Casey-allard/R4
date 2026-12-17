@@ -706,6 +706,11 @@ export default function App() {
   const [isRestoringOfflineModel, setIsRestoringOfflineModel] = useState(true);
   const [rightInspectorTab, setRightInspectorTab] = useState<RightInspectorTab>('tasks');
   const [manualPlanSteps, setManualPlanSteps] = useState<AgentTaskStep[]>([]);
+  const activePlanInfoRef = useRef<{
+    messageId: string | null;
+    steps: readonly AgentTaskStep[];
+    targetFilePath: string | null;
+  }>({ messageId: null, steps: [], targetFilePath: null });
   const [subagents, setSubagents] = useState<StudioSubagentRecord[]>([]);
   const subagentAbortsRef = useRef<Map<string, AbortController>>(new Map());
   const launchSubagentRef = useRef<((role: string, prompt: string) => StudioSubagentRecord) | null>(null);
@@ -2148,6 +2153,7 @@ export default function App() {
     async (
       message: string,
       branch?: string,
+      selectedPaths?: readonly string[],
     ): Promise<{ ok: boolean; message: string; commitUrl?: string; branch?: string }> => {
       const token = loadStoredGitHubToken();
       if (!token) {
@@ -2167,6 +2173,24 @@ export default function App() {
       }
       const targetBranch = (branch || snap.branch || githubConnection.activeRepo?.branch || 'main').trim();
       const currentMap = collectWorkspaceFileMap();
+      const selectedSet =
+        selectedPaths && selectedPaths.length > 0 ? new Set(selectedPaths) : null;
+      const filesToCommit: Record<string, string> = {};
+      if (selectedSet) {
+        const allPaths = new Set([
+          ...Object.keys(snap.files),
+          ...Object.keys(currentMap),
+        ]);
+        for (const p of allPaths) {
+          if (selectedSet.has(p)) {
+            if (p in currentMap) filesToCommit[p] = currentMap[p];
+          } else if (p in snap.files) {
+            filesToCommit[p] = snap.files[p];
+          }
+        }
+      } else {
+        Object.assign(filesToCommit, currentMap);
+      }
 
       try {
         const res = await commitAndPushToGitHub({
@@ -2175,13 +2199,13 @@ export default function App() {
           baseBranch: snap.branch,
           baseCommitSha: snap.baseCommitSha,
           baseFiles: snap.files,
-          currentFiles: currentMap,
+          currentFiles: filesToCommit,
           message,
           token,
         });
 
         const nextBaseFiles: Record<string, string> = {};
-        for (const [k, v] of Object.entries(currentMap)) {
+        for (const [k, v] of Object.entries(filesToCommit)) {
           if (!k.startsWith('.scratch/') && k !== '.scratch') {
             nextBaseFiles[k] = v;
           }
@@ -2194,6 +2218,16 @@ export default function App() {
           files: nextBaseFiles,
           pulledAt: new Date().toISOString(),
         };
+        if (selectedSet) {
+          setFileSnapshots((prev) => {
+            const next = { ...prev };
+            for (const p of selectedSet) delete next[p];
+            return next;
+          });
+          setFiles((prev) =>
+            prev.map((f) => (selectedSet.has(f.path) && f.modified ? { ...f, modified: false } : f))
+          );
+        }
         setGithubConnection((prev) => ({
           ...prev,
           activeRepo: {
@@ -2834,6 +2868,7 @@ export default function App() {
         const next = prev.map((f) =>
           f.path === path ? { ...f, content: restored, modified: remainingCount > 0 } : f
         );
+        filesRef.current = next;
         GLOBAL_UOR_RUNTIME.indexWorkspace(next);
         return next;
       });
@@ -2928,13 +2963,26 @@ export default function App() {
     (checkpoint: TurnCheckpoint) => {
       if (isGenerating) return;
       const restoredFiles = checkpoint.filesSnapshot.map((f) => ({ ...f, modified: false }));
+      const restoredPaths = new Set(restoredFiles.map((f) => f.path));
       const currentByPath = new Map(filesRef.current.map((f) => [f.path, f.content]));
+      let changedCount = 0;
       setFiles(restoredFiles);
       filesRef.current = restoredFiles;
       GLOBAL_UOR_RUNTIME.indexWorkspace(restoredFiles);
       for (const rf of restoredFiles) {
         if (currentByPath.get(rf.path) !== rf.content) {
           syncFileToLinuxWorkspace(rf.path, rf.content);
+          changedCount++;
+        }
+      }
+      for (const [curPath] of currentByPath) {
+        if (!restoredPaths.has(curPath)) {
+          GLOBAL_BROWSER_FS.remove(curPath, {
+            recursive: false,
+            force: true,
+            cwd: WORKSPACE_MOUNT,
+          });
+          changedCount++;
         }
       }
       setFileSnapshots({});
@@ -2956,7 +3004,7 @@ export default function App() {
       pushToast(
         'Rewound workspace & thread',
         'info',
-        `Restored ${restoredFiles.length} workspace files to before "${checkpoint.promptPreview.slice(0, 42)}"`
+        `Restored ${restoredFiles.length} workspace files (${changedCount} change${changedCount === 1 ? '' : 's'} reverted) to before "${checkpoint.promptPreview.slice(0, 42)}"`
       );
     },
     [isGenerating, pushToast, syncFileToLinuxWorkspace]
@@ -3993,6 +4041,17 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           GLOBAL_BROWSER_FS.writeTextFile(targetPath, applied.nextContent, WORKSPACE_MOUNT);
           const origLines = found.content.split('\n').length;
           const nextLines = applied.nextContent.split('\n').length;
+          let autoCheckLine = '';
+          if (/\.(?:tsx?|jsx?|mts|cts|json|py|rs|cu)$/i.test(targetPath)) {
+            const diags = analyzeCodeDiagnostics(applied.nextContent, targetPath, found.language);
+            const errItems = diags.filter((d) => d.severity === 'error');
+            const warnCount = diags.filter((d) => d.severity === 'warning').length;
+            const errTail = errItems
+              .slice(0, 3)
+              .map((d) => `  L${d.line}:${d.col} ${d.message}`)
+              .join('\n');
+            autoCheckLine = `\n[Auto-check] ${errItems.length} error(s), ${warnCount} warning(s)${errTail ? `\n${errTail}` : ''}`;
+          }
           const edit: ProposedCodeEdit = {
             filePath: targetPath,
             summary: `Replaced ${applied.replacements} occurrence(s) in ${targetPath}`,
@@ -4006,7 +4065,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             log: {
               name: call.name,
               args: argsObj,
-              output: `Updated ${targetPath} (${applied.replacements} replacement${applied.replacements === 1 ? '' : 's'}).`,
+              output: `Updated ${targetPath} (${applied.replacements} replacement${applied.replacements === 1 ? '' : 's'}).${autoCheckLine}`,
               ok: true,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
@@ -4043,6 +4102,17 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           GLOBAL_BROWSER_FS.writeTextFile(targetPath, content, WORKSPACE_MOUNT);
           const origLines = existing ? existing.content.split('\n').length : 0;
           const nextLines = content.split('\n').length;
+          let autoCheckLine = '';
+          if (/\.(?:tsx?|jsx?|mts|cts|json|py|rs|cu)$/i.test(targetPath)) {
+            const diags = analyzeCodeDiagnostics(content, targetPath, language);
+            const errItems = diags.filter((d) => d.severity === 'error');
+            const warnCount = diags.filter((d) => d.severity === 'warning').length;
+            const errTail = errItems
+              .slice(0, 3)
+              .map((d) => `  L${d.line}:${d.col} ${d.message}`)
+              .join('\n');
+            autoCheckLine = `\n[Auto-check] ${errItems.length} error(s), ${warnCount} warning(s)${errTail ? `\n${errTail}` : ''}`;
+          }
           const edit: ProposedCodeEdit = {
             filePath: targetPath,
             summary: existing ? `Updated ${targetPath}` : `Created ${targetPath}`,
@@ -4056,7 +4126,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             log: {
               name: call.name,
               args: argsObj,
-              output: `${existing ? 'Updated' : 'Created'} ${targetPath} (${content.split('\n').length} lines).`,
+              output: `${existing ? 'Updated' : 'Created'} ${targetPath} (${content.split('\n').length} lines).${autoCheckLine}`,
               ok: true,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
@@ -5083,6 +5153,27 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         setMessages((prev) => prev.map((m) => (m.id === assistantMsgId ? updater(m) : m)));
       };
 
+      const isExecutingPlanTurn =
+        /^Execute\s+(?:the\s+remaining\s+planned\s+steps|this\s+planned\s+step)\b/i.test(text);
+      const planOriginMessageId = isExecutingPlanTurn
+        ? activePlanInfoRef.current.messageId
+        : null;
+      const initialSeededSteps =
+        isExecutingPlanTurn && activePlanInfoRef.current.steps.length > 0
+          ? activePlanInfoRef.current.steps.map((s) => ({ ...s }))
+          : undefined;
+      const syncActivePlanSteps = (nextSteps: AgentTaskStep[] | undefined) => {
+        if (!isExecutingPlanTurn || !nextSteps || nextSteps.length === 0) return;
+        const cloned = nextSteps.map((s) => ({ ...s }));
+        if (planOriginMessageId) {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === planOriginMessageId ? { ...m, taskSteps: cloned } : m))
+          );
+        } else {
+          setManualPlanSteps(cloned);
+        }
+      };
+
       if (historyBaseMessages) {
         pinnedMemoryBySessionRef.current[activeSessionId] = null;
       }
@@ -5334,7 +5425,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               : buildOpenAiToolSchemas(enabledTools, allowOnlineTools, activeMcpTools);
 
           let accumToolLogs: StudioToolCallLog[] = [];
-          let latestTaskSteps: AgentTaskStep[] | undefined;
+          let latestTaskSteps: AgentTaskStep[] | undefined = initialSeededSteps
+            ? initialSeededSteps.map((s) => ({ ...s }))
+            : undefined;
           let publishedArtifactNames: string[] = [];
           let accumVisuals: ChatInlineVisual[] = [];
           let latestProposedEdit: ProposedCodeEdit | undefined;
@@ -5632,12 +5725,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
               if (execRes.taskSteps && execRes.taskSteps.length > 0) {
                 latestTaskSteps = execRes.taskSteps;
+                syncActivePlanSteps(latestTaskSteps);
               } else if (latestTaskSteps && latestTaskSteps.length > 0 && call.name !== 'task_plan') {
                 latestTaskSteps = advanceTaskStepsForTool(
                   latestTaskSteps,
                   call.name,
                   execRes.log.ok
                 );
+                syncActivePlanSteps(latestTaskSteps);
               }
               if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
                 publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
@@ -5657,7 +5752,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               updateAssistant((msg) => ({
                 ...msg,
                 toolCalls: accumToolLogs,
-                taskSteps: latestTaskSteps,
+                taskSteps: isExecutingPlanTurn ? undefined : latestTaskSteps,
                 artifactNames: publishedArtifactNames,
                 inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
                 proposedEdit: latestProposedEdit,
@@ -5807,6 +5902,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             planOnlyMode: effectiveMode === 'plan',
           });
           latestTaskSteps = settledEndpointSteps;
+          syncActivePlanSteps(settledEndpointSteps);
 
           updateAssistant((msg) => ({
             ...msg,
@@ -5814,7 +5910,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             thoughtText: thoughtSummary,
             modelReasoning: reasoningText.trim() || undefined,
             toolCalls: accumToolLogs,
-            taskSteps: settledEndpointSteps,
+            taskSteps: isExecutingPlanTurn ? undefined : settledEndpointSteps,
             artifactNames: publishedArtifactNames,
             inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
             proposedEdit: latestProposedEdit,
@@ -5835,14 +5931,25 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           setActiveStreamPhase('done');
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Local endpoint request failed.';
+          if (isExecutingPlanTurn) {
+            syncActivePlanSteps(
+              finalizeTurnTaskSteps(activePlanInfoRef.current.steps, {
+                ok: false,
+                aborted: /abort/i.test(message),
+                executedActionTools: 0,
+              })
+            );
+          }
           updateAssistant((msg) => ({
             ...msg,
             content: message,
-            taskSteps: finalizeTurnTaskSteps(msg.taskSteps, {
-              ok: false,
-              aborted: /abort/i.test(message),
-              executedActionTools: msg.toolCalls?.filter((l) => l.name !== 'task_plan').length ?? 0,
-            }),
+            taskSteps: isExecutingPlanTurn
+              ? undefined
+              : finalizeTurnTaskSteps(msg.taskSteps, {
+                  ok: false,
+                  aborted: /abort/i.test(message),
+                  executedActionTools: msg.toolCalls?.filter((l) => l.name !== 'task_plan').length ?? 0,
+                }),
             isError: true,
             isStreaming: false,
             streamPhase: 'done',
@@ -6016,7 +6123,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             streamPhase: 'thinking',
           }));
 
-          let latestTaskSteps: AgentTaskStep[] | undefined;
+          let latestTaskSteps: AgentTaskStep[] | undefined = initialSeededSteps
+            ? initialSeededSteps.map((s) => ({ ...s }))
+            : undefined;
           let publishedArtifactNames: string[] = [];
           let accumVisuals: ChatInlineVisual[] = [];
           let currentWorkingFiles = [...files];
@@ -6552,12 +6661,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
               if (execRes.taskSteps && execRes.taskSteps.length > 0) {
                 latestTaskSteps = execRes.taskSteps;
+                syncActivePlanSteps(latestTaskSteps);
               } else if (latestTaskSteps && latestTaskSteps.length > 0 && call.name !== 'task_plan') {
                 latestTaskSteps = advanceTaskStepsForTool(
                   latestTaskSteps,
                   call.name,
                   execRes.log.ok
                 );
+                syncActivePlanSteps(latestTaskSteps);
               }
               if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
                 publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
@@ -6583,7 +6694,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               updateAssistant((msg) => ({
                 ...msg,
                 toolCalls: accumToolLogs,
-                taskSteps: latestTaskSteps,
+                taskSteps: isExecutingPlanTurn ? undefined : latestTaskSteps,
                 artifactNames: publishedArtifactNames,
                 inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
                 proposedEdit: latestProposedEdit,
@@ -6702,6 +6813,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             planOnlyMode: effectiveMode === 'plan',
           });
           latestTaskSteps = settledLocalSteps;
+          syncActivePlanSteps(settledLocalSteps);
 
           updateAssistant((msg) => ({
             ...msg,
@@ -6713,7 +6825,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             prefillProgress: undefined,
             kvCachedTokens: lastCachedPrefill > 0 ? lastCachedPrefill : undefined,
             toolCalls: accumToolLogs,
-            taskSteps: settledLocalSteps,
+            taskSteps: isExecutingPlanTurn ? undefined : settledLocalSteps,
             artifactNames: publishedArtifactNames,
             inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
             proposedEdit: latestProposedEdit,
@@ -6745,14 +6857,25 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           notifyTurnCompleteIfAway(finalReplyText);
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Model inference error.';
+          if (isExecutingPlanTurn) {
+            syncActivePlanSteps(
+              finalizeTurnTaskSteps(activePlanInfoRef.current.steps, {
+                ok: false,
+                aborted: /abort/i.test(message),
+                executedActionTools: 0,
+              })
+            );
+          }
           updateAssistant((msg) => ({
             ...msg,
             content: message,
-            taskSteps: finalizeTurnTaskSteps(msg.taskSteps, {
-              ok: false,
-              aborted: /abort/i.test(message),
-              executedActionTools: msg.toolCalls?.filter((l) => l.name !== 'task_plan').length ?? 0,
-            }),
+            taskSteps: isExecutingPlanTurn
+              ? undefined
+              : finalizeTurnTaskSteps(msg.taskSteps, {
+                  ok: false,
+                  aborted: /abort/i.test(message),
+                  executedActionTools: msg.toolCalls?.filter((l) => l.name !== 'task_plan').length ?? 0,
+                }),
             isError: true,
             isStreaming: false,
             streamPhase: 'done',
@@ -7593,6 +7716,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       targetFilePath: activeFilePath || null,
     };
   }, [activeFilePath, manualPlanSteps, messages]);
+
+  activePlanInfoRef.current = activePlanInfo;
 
   const handleToggleTaskStep = useCallback(
     (messageId: string | null, stepIndex: number) => {

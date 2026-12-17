@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
@@ -161,6 +161,47 @@ export function ModelsView({
     activeNativeUorl ?? null
   );
   const [uorlV9Integrity, setUorlV9Integrity] = useState<UorlPackageIntegrityReport | null>(null);
+  const [webGpuInfo, setWebGpuInfo] = useState<{
+    readonly status: 'checking' | 'ready' | 'unavailable';
+    readonly maxBufferMb: number | null;
+  }>({ status: 'checking', maxBufferMb: null });
+
+  useEffect(() => {
+    let cancelled = false;
+    const probe = async () => {
+      try {
+        const navGpu = (
+          navigator as Navigator & {
+            gpu?: {
+              requestAdapter?: () => Promise<{
+                limits?: { maxBufferSize?: number };
+              } | null>;
+            };
+          }
+        ).gpu;
+        if (!navGpu?.requestAdapter) {
+          if (!cancelled) setWebGpuInfo({ status: 'unavailable', maxBufferMb: null });
+          return;
+        }
+        const adapter = await navGpu.requestAdapter();
+        if (cancelled) return;
+        if (!adapter) {
+          setWebGpuInfo({ status: 'unavailable', maxBufferMb: null });
+          return;
+        }
+        const maxBytes = Number(adapter.limits?.maxBufferSize ?? 0);
+        const maxBufferMb =
+          Number.isFinite(maxBytes) && maxBytes > 0 ? Math.round(maxBytes / (1024 * 1024)) : null;
+        setWebGpuInfo({ status: 'ready', maxBufferMb });
+      } catch {
+        if (!cancelled) setWebGpuInfo({ status: 'unavailable', maxBufferMb: null });
+      }
+    };
+    void probe();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadUorlBytes = (buf: ArrayBuffer | Uint8Array, sourceLabel: string) => {
     setUorlError(null);
@@ -1064,15 +1105,31 @@ export function ModelsView({
               </div>
             </section>
 
-            {/* Collapsible SafeTensors Converter */}
-            <details className="group rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
+            {/* Featured Coding Presets & SafeTensors Converter */}
+            <details open className="group rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
               <summary className="flex cursor-pointer list-none items-center justify-between px-4 py-3 text-xs font-medium text-[var(--studio-text-secondary)] transition-colors hover:text-[var(--studio-text-primary)]">
                 <span className="flex items-center gap-2">
                   <ChevronRight className="h-3.5 w-3.5 transition-transform group-open:rotate-90" />
-                  <span>Convert raw SafeTensors in browser</span>
+                  <span>Featured Coding Presets &amp; SafeTensors Converter</span>
                 </span>
-                <span className="font-mono text-[11px] text-[var(--studio-text-muted)]">
-                  {numPlanes === 3 ? '3-Plane' : '1-Plane'}
+                <span className="flex items-center gap-2 font-mono text-[11px] text-[var(--studio-text-muted)]">
+                  <span
+                    data-testid="webgpu-headroom-badge"
+                    className={`rounded-md border px-1.5 py-0.5 text-[10px] ${
+                      webGpuInfo.status === 'ready'
+                        ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                        : 'border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] text-[var(--studio-text-muted)]'
+                    }`}
+                  >
+                    {webGpuInfo.status === 'ready'
+                      ? webGpuInfo.maxBufferMb
+                        ? `WebGPU ready · max ${(webGpuInfo.maxBufferMb / 1024).toFixed(1)} GB`
+                        : 'WebGPU ready'
+                      : webGpuInfo.status === 'checking'
+                        ? 'Probing WebGPU…'
+                        : 'CPU WASM fallback'}
+                  </span>
+                  <span>{numPlanes === 3 ? '3-Plane' : '1-Plane'}</span>
                 </span>
               </summary>
               <div className="space-y-3 border-t border-[var(--studio-border-hairline)] p-4">
@@ -1113,19 +1170,36 @@ export function ModelsView({
                   {OPEN_WEIGHTS_PRESETS.map((preset) => {
                     const isLoaded = activeRepoId === preset.repoId;
                     const targetMb = numPlanes === 3 ? preset.uorR4Mb3Plane : preset.uorR4Mb1Plane;
+                    const tightHeadroom =
+                      webGpuInfo.status === 'ready' &&
+                      webGpuInfo.maxBufferMb !== null &&
+                      targetMb > webGpuInfo.maxBufferMb;
                     return (
                       <div
                         key={preset.id}
                         className="flex flex-col justify-between gap-2 px-3.5 py-3 sm:flex-row sm:items-center"
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <span className="font-mono text-xs font-medium text-[var(--studio-text-primary)]">
                               {preset.label}
                             </span>
+                            {preset.codingRecommended && (
+                              <span
+                                data-testid="coding-recommended-badge"
+                                className="rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--studio-accent-text)]"
+                              >
+                                Recommended for coding
+                              </span>
+                            )}
                             <span className="font-mono text-[11px] tabular-nums text-[var(--studio-text-muted)]">
                               {preset.paramsLabel} · ~{targetMb} MB
                             </span>
+                            {tightHeadroom && (
+                              <span className="rounded-md border border-[var(--studio-warning-border)] bg-[var(--studio-warning-soft)] px-1.5 py-0.5 text-[10px] text-[var(--studio-warning)]">
+                                Try 1-Plane ({preset.uorR4Mb1Plane} MB)
+                              </span>
+                            )}
                           </div>
                           <p className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
                             {preset.description}

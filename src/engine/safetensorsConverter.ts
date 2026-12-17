@@ -38,10 +38,24 @@ export interface OpenWeightsPreset {
   readonly uorR4Mb1Plane: number;
   readonly description: string;
   readonly recommended?: boolean;
+  readonly codingRecommended?: boolean;
   readonly requiresWebGpu?: boolean;
 }
 
 export const OPEN_WEIGHTS_PRESETS: readonly OpenWeightsPreset[] = [
+  {
+    id: 'qwen25-coder-3b',
+    repoId: 'Qwen/Qwen2.5-Coder-3B-Instruct',
+    label: 'Qwen2.5-Coder-3B-Instruct',
+    paramsLabel: '3B Code',
+    bf16Mb: 6180,
+    uorR4Mb3Plane: 1890,
+    uorR4Mb1Plane: 1120,
+    description:
+      'Strongest browser-native coding model for multi-step workspace_replace edits, TypeScript refactors, and Python geometry scripts.',
+    codingRecommended: true,
+    requiresWebGpu: true,
+  },
   {
     id: 'qwen25-15b',
     repoId: 'Qwen/Qwen2.5-1.5B-Instruct',
