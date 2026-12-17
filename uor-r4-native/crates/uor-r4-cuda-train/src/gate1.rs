@@ -4500,27 +4500,20 @@ fn export_v10(
     let mut s_ovf = drv.alloc_zeros::<i32>(1)?;
     let (mut e8_up, mut e8_down) = (Vec::with_capacity(nb), Vec::with_capacity(nb));
     let (mut from_shadow, mut from_file, mut stray) = (0usize, 0usize, 0usize);
+    let (mut ovf_exported, mut ovf_file_only) = (0i32, 0i32);
+    let mut s_shadow: Option<DeviceBuf<'_, f32>> = None;
     for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
         for which in 0..2 {
             let (rows, cols) = if which == 0 { (inter, d) } else { (d, inter) };
-            let (mut rows_i, mut cols_i) = ((ne * rows) as i32, cols as i32);
-            let (mut zero_f, mut one_f, mut code_arg, mut init_arg, mut ms_arg) = (0.0f32, 1.0f32, 3i32, 1i32, 1024i32);
-            let mut pv: Vec<*mut c_void> = if which == 0 {
-                vec![gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param(), gb.up_shadow.as_param(), s_deq.as_param()]
+            let (sh, mm, vv) = if which == 0 {
+                (gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param())
             } else {
-                vec![gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param(), gb.down_shadow.as_param(), s_deq.as_param()]
+                (gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param())
             };
-            pv.extend([
-                arg_ptr(&mut rows_i), arg_ptr(&mut cols_i),
-                arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
-                arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
-                arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
-                s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param(),
-            ]);
+            drv.zero_buf(&mut s_ovf)?;
             unsafe {
-                drv.launch(kernels.adamw_v10, ((ne * rows) as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
+                requant_v10_into(drv, kernels, [sh, mm, vv], [s_deq.as_param(), s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param()], ne * rows, cols)?;
             }
-            drv.synchronize()?;
             let scratch = split_e8_planes(&drv.dtoh_copy(&s_idx)?, &drv.dtoh_copy(&s_q)?, &drv.dtoh_copy(&s_g)?, ne, rows, cols);
             let live = if which == 0 {
                 split_e8_planes(&drv.dtoh_copy(&gb.up_idx)?, &drv.dtoh_copy(&gb.up_q)?, &drv.dtoh_copy(&gb.up_g)?, ne, rows, cols)
@@ -4528,25 +4521,50 @@ fn export_v10(
                 split_e8_planes(&drv.dtoh_copy(&gb.down_idx)?, &drv.dtoh_copy(&gb.down_q)?, &drv.dtoh_copy(&gb.down_g)?, ne, rows, cols)
             };
             let file = resume_e8.map(|(u, dn)| if which == 0 { &u[bi] } else { &dn[bi] });
+            // Offsets (in weights) of the groups that keep the resumed file's planes.
+            let mut file_groups: Vec<usize> = Vec::new();
             for (e, (lm, sm)) in live.iter().zip(scratch.iter()).enumerate() {
                 for n in 0..lm.num_groups() {
                     if e8_group_eq(lm, sm, n) {
                         from_shadow += 1;
                     } else if file.is_some_and(|f| e8_group_eq(lm, &f[e], n)) {
                         from_file += 1;
+                        file_groups.push(e * rows * cols + n * V10_GROUP_SIZE);
                     } else {
                         stray += 1;
                     }
                 }
             }
+            // Raw-G overflow must be counted on the exported planes only. A group that keeps the file's planes is exported
+            // from the file, so when this matrix has overflows and such groups, it is re-quantized once more with those groups'
+            // shadows zeroed (a zero group codes as G = 0 and cannot overflow; groups are quantized independently).
+            let delta = drv.dtoh_copy(&s_ovf)?[0];
+            if delta > 0 && !file_groups.is_empty() {
+                let mut masked = drv.dtoh_copy(if which == 0 { &gb.up_shadow } else { &gb.down_shadow })?;
+                for &o in &file_groups {
+                    masked[o..o + V10_GROUP_SIZE].fill(0.0);
+                }
+                if s_shadow.is_none() {
+                    s_shadow = Some(drv.alloc_zeros::<f32>(n_w)?);
+                }
+                let msh = s_shadow.as_mut().unwrap();
+                drv.htod_copy_into(&masked, msh)?;
+                drv.zero_buf(&mut s_ovf)?;
+                unsafe {
+                    requant_v10_into(drv, kernels, [msh.as_param(), mm, vv], [s_deq.as_param(), s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param()], ne * rows, cols)?;
+                }
+                let exported = drv.dtoh_copy(&s_ovf)?[0];
+                ovf_exported += exported;
+                ovf_file_only += delta - exported;
+            } else {
+                ovf_exported += delta;
+            }
             if which == 0 { e8_up.push(live) } else { e8_down.push(live) }
         }
     }
-    let ovf = drv.dtoh_copy(&s_ovf)?[0];
-    if ovf != 0 {
+    if ovf_exported != 0 {
         return Err(format!(
-            "V10 EXPORT REFUSED: {ovf} groups have raw G > 32767 when the shadows are re-quantized (spec 5.4){}",
-            if resume_e8.is_some() { "; on a resume this count also covers rows that still hold the file's planes" } else { "" }
+            "V10 EXPORT REFUSED: {ovf_exported} exported groups have raw G > 32767 when the shadows are re-quantized (spec 5.4)"
         ).into());
     }
     if stray != 0 {
@@ -4555,8 +4573,9 @@ fn export_v10(
         ).into());
     }
     println!(
-        "[V10-PLANES] {} | groups: {from_shadow} equal Q(shadow), {from_file} keep the resumed file's planes, 0 stray, overflow_groups=0",
-        out_path
+        "[V10-PLANES] {} | groups: {from_shadow} equal Q(shadow), {from_file} keep the resumed file's planes, 0 stray, overflow_groups=0{}",
+        out_path,
+        if ovf_file_only > 0 { format!(" ({ovf_file_only} raw-G overflows on re-quantized file groups, which are exported from the file)") } else { String::new() }
     );
 
     let val_bpb = last_val.bpt / avg_bytes_per_tok;
@@ -4627,6 +4646,31 @@ fn export_v10(
         chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode
     );
     Ok(chk)
+}
+
+/// One init_only=1 launch of adamw_ste_commit_v10_kernel: re-quantizes `rows x cols` shadow weights into the given deq and
+/// plane buffers and adds raw-G overflows to the counter. `smv` = [shadow, m, v] (m and v are not touched with init_only=1);
+/// `out` = [deq, idx, q, g, overflow].
+unsafe fn requant_v10_into(
+    drv: &CudaDriver,
+    kernels: &Gate1Kernels,
+    smv: [*mut c_void; 3],
+    out: [*mut c_void; 5],
+    rows: usize,
+    cols: usize,
+) -> Result<(), String> {
+    let (mut rows_i, mut cols_i) = (rows as i32, cols as i32);
+    let (mut zero_f, mut one_f, mut code_arg, mut init_arg, mut ms_arg) = (0.0f32, 1.0f32, 3i32, 1i32, 1024i32);
+    let mut pv: Vec<*mut c_void> = vec![smv[0], smv[1], smv[2], smv[0], out[0]];
+    pv.extend([
+        arg_ptr(&mut rows_i), arg_ptr(&mut cols_i),
+        arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
+        arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
+        arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
+        out[1], out[2], out[3], out[4],
+    ]);
+    drv.launch(kernels.adamw_v10, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
+    drv.synchronize()
 }
 
 /// Group `n` of two E8 matrices: the same 16 root indices, 4 q bytes and G.
