@@ -14,7 +14,11 @@
 #   O1  overflow fix: a copy of V11-F whose block-5 up group 0 of all 120 experts re-quantizes past raw G 32767 (ovfcraft).
 #       0-step resume: main refuses the export; B1 exports it with all 120 exempt as untrained, weights equal the crafted file,
 #       parity reproduced
-#   O2  1 training step from the crafted file: B1 exports; fewer than 120 groups are exempt (the trained ones are not)
+#   O2  1 training step from the crafted file: B1 exports (training clamps the touched shadows, so they no longer overflow)
+#   O2b planted: every up shadow uploaded 1 ulp from its decoded value (one line of the resume); the 0-step export of the
+#       crafted file must refuse with all 120 overflows counted. R1 also runs main's trainer (commit = origin/main checked in
+#       R1, C1 and N1) and requires its parity, step-0 VAL line and weights to equal B1's. G1 checks its own parser rejects
+#       NaN, inf and missing fields. C1 also reports the step-20 train NLL (no bar)
 #   C1  20 fresh e8v10 smokes on main and 20 on B1: every B1 step-20 val NLL within max(main's 20-run spread, 0.002) of
 #       main's 20-run mean
 #   N1  2,000 steps of arm P's prose run (PR 25: --steps 20000 --stop-at-step 2000, clean_direct) on main and on B1:
@@ -33,13 +37,24 @@ V="--tokenizer $D/tokenizer.json $V0"; SH6="--batch 6 --seq-len 2048 --eval-ever
 B="--gate1 --tier 6m $V $SH6"
 SM="--gate1 --smoke-test $V"
 planes() { grep "^\[V10-PLANES\] $2 " "$1" | tail -1 | grep -oE "[0-9]+ equal Q\(shadow\), [0-9]+ keep the resumed file's planes, [0-9]+ stray.*"; }
-gc_check() { # LOG NBLOCKS -> one summary line; fails unless NBLOCKS compare lines all meet the G1 bar
-  awk -v want=$2 '/^\[GRAD-COMPARE\]/ { n++; for (i = 1; i <= NF; i++) {
-      if ($i ~ /^rel_l2=/) { v = substr($i, 8) + 0; if (v > rel) rel = v }
-      if ($i ~ /^cos=/) { c = substr($i, 5) + 0; if (n == 1 && !seen) { minc = c; seen = 1 } if (c < minc) minc = c }
-      if ($i ~ /^mismatches=/) { split(substr($i, 12), a, "/"); mm += a[1] } } }
-    END { printf "%d blocks, worst rel_l2 %.3e, lowest cosine %.9f, d_carrier + d_gate_diff bit mismatches %d", n, rel, minc, mm
-          exit !(n == want && rel <= 1e-5 && minc >= 0.999999 && mm == 0) }' "$1"; }
+gc_check() { # LOG NBLOCKS -> one summary line; fails unless NBLOCKS compare lines all meet the G1 bar. Each line must carry
+  # exactly 2 rel_l2=, 2 cos= and 2 mismatches= fields, every value a finite unsigned number (NaN, inf or a sign fail the line).
+  awk -v want=$2 '/^\[GRAD-COMPARE\]/ { n++; nr = 0; nc = 0; nm = 0
+      for (i = 1; i <= NF; i++) {
+        if ($i ~ /^rel_l2=/) { nr++; s = substr($i, 8); if (s !~ /^[0-9]+(\.[0-9]+)?(e[-+]?[0-9]+)?$/) badv++; v = s + 0; if (v > rel) rel = v }
+        if ($i ~ /^cos=/) { nc++; s = substr($i, 5); if (s !~ /^[0-9]+(\.[0-9]+)?(e[-+]?[0-9]+)?$/) badv++; c = s + 0; if (!seen) { minc = c; seen = 1 } if (c < minc) minc = c }
+        if ($i ~ /^mismatches=/) { nm++; s = substr($i, 12); if (s !~ /^[0-9]+\/[0-9]+$/) badv++; split(s, a, "/"); mm += a[1] } }
+      if (nr != 2 || nc != 2 || nm != 2) badf++ }
+    END { printf "%d blocks, worst rel_l2 %.3e, lowest cosine %.9f, d_carrier + d_gate_diff bit mismatches %d, malformed lines %d, non-finite values %d", n, rel, minc, mm, badf, badv
+          exit !(n == want && seen && rel <= 1e-5 && minc >= 0.999999 && mm == 0 && badf == 0 && badv == 0) }' "$1"; }
+weights_equal_but_val() { # A B: g_v10_weights_equal that also ignores bytes 84-87, the header's recorded val NLL (a 0-step export
+  # records the val NLL measured on its weights; a file written by ovfcraft carries its source file's)
+  local ma mb hi
+  ma=$(od -An -t u4 -j 88 -N 4 "$1" | tr -d ' '); mb=$(od -An -t u4 -j 88 -N 4 "$2" | tr -d ' ')
+  [ -n "$ma" ] && [ -n "$mb" ] && [ "$ma" -le 4096 ] && [ "$mb" -le 4096 ] || return 1
+  [ "$(stat -c %s "$1")" = "$(stat -c %s "$2")" ] || return 1
+  hi=$((128 + (ma > mb ? ma : mb)))
+  [ "$(cmp -l "$1" "$2" 2>&1 | awk -v hi=$hi '{o = $1 - 1; if (!((o >= 84 && o < 92) || (o >= 128 && o < hi))) n++} END {print n + 0}')" = 0 ]; }
 gc_lines() { grep -c '^\[GRAD-COMPARE\]' "$1"; }
 val_at() { grep -E "^\[VAL +step= *$2/" "$1" | tail -1 | grep -oE 'NLL=[0-9.]+' | cut -d= -f2; }
 
@@ -76,9 +91,14 @@ p=$(g_parity $O/r1-zero.log) || g_stop "R1 parity"; [ "$p" = "$WANT" ] || g_stop
 grep -qE "^\[VAL step= +0\] NLL=2\.3175 " $O/r1-zero.log || g_stop "R1 step-0 val NLL $(grep -m1 -oE '^\[VAL step= +0\] NLL=[0-9.]+' $O/r1-zero.log)"
 grep -q "trainer_commit=$(git -C $W rev-parse HEAD) " $O/r1-zero.log || g_stop "R1 the export was not written by a trainer built from HEAD"
 g_v10_weights_equal $CK $O/r1-zero.uor-lut || g_stop "R1 bytes outside the manifest differ from V11-F"
+r1 r1-zero-main $TM 0 $CK || g_stop "R1 main exit $?"
+grep -q "trainer_commit=$OM " $O/r1-zero-main.log || g_stop "R1 main's export was not written by a trainer built from origin/main"
+[ "$(g_parity $O/r1-zero-main.log)" = "$p" ] || g_stop "R1 main parity $(g_parity $O/r1-zero-main.log), B1 $p"
+[ "$(grep -m1 -E '^\[VAL step= +0\]' $O/r1-zero-main.log)" = "$(grep -m1 -E '^\[VAL step= +0\]' $O/r1-zero.log)" ] || g_stop "R1 main and B1 step-0 VAL lines differ"
+g_v10_weights_equal $O/r1-zero-main.uor-lut $O/r1-zero.uor-lut || g_stop "R1 main's and B1's 0-step exports differ outside the manifest"
 g_contract_ref r1 $O/r1-zero.uor-lut $O/selftest/fx/tail.tokens.u16 $O/selftest/fx/tail.mask.u8 || g_stop "R1 contract-ref"
 g_contract r1 $O/r1-zero.uor-lut $O/cref-r1/greedy_log.json || g_stop "R1 contract"
-g_say "R1 pass: parity $p, val NLL 2.3175, weights equal V11-F, WO-04 passes | $(planes $O/r1-zero.log $O/r1-zero.uor-lut)"
+g_say "R1 pass: parity $p, val NLL 2.3175, weights equal V11-F, WO-04 passes; main's trainer ($(git -C $WM rev-parse --short=7 HEAD)) gives the same parity, step-0 VAL line and weights | $(planes $O/r1-zero.log $O/r1-zero.uor-lut)"
 
 # ---------- G1
 gc() { # NAME TRAINER DATA -> one step of --grad-compare on V11-F
@@ -92,6 +112,14 @@ done
 (cd $O && $T $SM --steps 1 --grad-compare --v10-run g1-smoke --v10-data smoke --out $O/g1-smoke.uor-lut > $O/g1-smoke.log 2>&1) || g_stop "G1 smoke exit $?"
 s=$(gc_check $O/g1-smoke.log 6) || g_stop "G1 smoke shape: $s"
 g_say "G1 pass (fresh smoke shape d=256 inter=64): $s"
+# The parser must reject a non-finite value or a missing field (copies of the prose log with one line edited).
+L=$O/g1-clean_direct.log
+for bad in 's/rel_l2=[^ ]*/rel_l2=inf/' 's/cos=[^ ]*/cos=NaN/' 's/ cos=[^ ]*//' 's/mismatches=[^ ]*/mismatches=x/'; do
+  sed "0,/^\[GRAD-COMPARE\]/{/^\[GRAD-COMPARE\]/$bad;}" $L > $O/gc-bad.log
+  [ "$(cmp -s $L $O/gc-bad.log; echo $?)" = 1 ] || g_stop "G1 parser check: the edit [$bad] changed nothing"
+  ! gc_check $O/gc-bad.log 12 > /dev/null || g_stop "G1 parser accepted a log edited with [$bad]"
+done
+g_say "G1 parser check: rel_l2=inf, cos=NaN, a missing cos= and a malformed mismatches= are each rejected"
 
 # ---------- G2
 plant() { # NAME PERL-EDIT REQUIRED -> builds a planted B1 in a throwaway worktree and runs G1's prose compare on it
@@ -117,7 +145,8 @@ r1 o1-main $TM 0 $O/ovf-craft.uor-lut; e=$?
 [ $e != 0 ] && grep -q "V10 EXPORT REFUSED: 120 groups have raw G > 32767" $O/o1-main.log || g_stop "O1 main did not refuse the crafted file (exit $e)"
 r1 o1-b1 $T 0 $O/ovf-craft.uor-lut || g_stop "O1 B1 exit $?: $(grep -m1 -E 'REFUSED|^Error' $O/o1-b1.log)"
 p=$(g_parity $O/o1-b1.log) || g_stop "O1 parity"; [ "$p" = "$pc" ] || g_stop "O1 parity $p, crafted file $pc"
-g_v10_weights_equal $O/ovf-craft.uor-lut $O/o1-b1.uor-lut || g_stop "O1 B1's export differs from the crafted file"
+! weights_equal_but_val $CK $O/ovf-craft.uor-lut || g_stop "O1 the weight comparison cannot tell the crafted file from V11-F"
+weights_equal_but_val $O/ovf-craft.uor-lut $O/o1-b1.uor-lut || g_stop "O1 B1's export differs from the crafted file outside the manifest and the val NLL field"
 pl=$(planes $O/o1-b1.log $O/o1-b1.uor-lut); grep -qE "overflow_groups=0 \(120 raw-G overflows on groups this run never trained" <<< "$pl" || g_stop "O1 planes [$pl]"
 g_say "O1 pass: main refuses ($(grep -m1 -oE 'V10 EXPORT REFUSED: [0-9]+ groups' $O/o1-main.log)); B1 exports the crafted file unchanged, parity $p | $pl"
 
@@ -127,18 +156,34 @@ g_say "O1 pass: main refuses ($(grep -m1 -oE 'V10 EXPORT REFUSED: [0-9]+ groups'
 g_parity $O/o2.log > /dev/null || g_stop "O2 parity"; pl=$(planes $O/o2.log $O/o2.uor-lut)
 u=$(grep -oE '\(([0-9]+) raw-G overflows on groups this run never trained' <<< "$pl" | grep -oE '[0-9]+' | head -1); u=${u:-0}
 [ "$u" -lt 120 ] || g_stop "O2 all 120 crafted groups were exempt after a training step [$pl]"
-g_say "O2 pass: 1 step from the crafted file exports; $u of the 120 crafted groups were never trained and are exempt, the $((120 - u)) trained ones are counted (training clamps their shadows, so none overflow) | $pl"
+g_say "O2 pass: 1 step from the crafted file exports ($u of the 120 crafted groups untrained and exempt; training clamps the shadows of the others, which then do not overflow) | $pl"
+
+# ---------- O2b
+# Planted: every up-matrix shadow is uploaded 1 ulp away from its decoded value (one line of the resume). The 0-step export of
+# the crafted file must then count all 120 crafted overflows as trained and refuse.
+pw=$R/b1-plant-ulp; rs=uor-r4-native/crates/uor-r4-cuda-train/src/gate1.rs
+git -C $W worktree remove --force $pw 2>/dev/null; git -C $W worktree add -q --detach $pw HEAD || g_stop "O2b worktree"
+perl -0pi -e 's/drv\.htod_copy_into\(&deq, &mut gb\.up_shadow\)\?;/drv.htod_copy_into(&deq.iter().map(|x| f32::from_bits(x.to_bits() ^ 1)).collect::<Vec<f32>>(), &mut gb.up_shadow)?;/' $pw/$rs
+[ "$(git -C $pw diff --stat | tail -1 | grep -oE '[0-9]+ (file|insertion|deletion)' | tr '\n' ' ')" = "1 file 1 insertion 1 deletion " ] || g_stop "O2b plant did not change exactly one line"
+(cd $pw/uor-r4-native && CARGO_TARGET_DIR=$R/b1-plant-target cargo build -q --release -p uor-r4-cuda-train) > $O/plant-ulp.build.log 2>&1 || g_stop "O2b plant build"
+r1 o2b $R/b1-plant-target/release/uor-r4-cuda-train 0 $O/ovf-craft.uor-lut; e=$?
+git -C $W worktree remove --force $pw; rm -rf $R/b1-plant-target
+[ $e != 0 ] && grep -q "V10 EXPORT REFUSED: 120 exported groups have raw G > 32767" $O/o2b.log || g_stop "O2b the 1-ulp plant was not refused (exit $e): $(grep -m1 -E 'V10-PLANES|REFUSED|^Error' $O/o2b.log | cut -c1-200)"
+g_say "O2b plant caught: $(grep -m1 -oE 'V10 EXPORT REFUSED: [0-9]+ exported groups' $O/o2b.log) (shadows 1 ulp from the file's decoded weights count as trained)"
 
 # ---------- C1
-rm -f $O/c1-main.vals $O/c1-b1.vals
-for b in main:$TM b1:$T; do n=${b%%:*}; t=${b#*:}
+rm -f $O/c1-main.vals $O/c1-b1.vals $O/c1-main.train $O/c1-b1.train
+for b in main:$TM:$OM b1:$T:$(git -C $W rev-parse HEAD); do n=${b%%:*}; t=${b#*:}; c=${t#*:}; t=${t%%:*}
   for i in $(seq -w 1 20); do
     (cd $O && $t $SM --v10-run c1-$n-$i --v10-data smoke --out $O/c1-$n-$i.uor-lut > $O/c1-$n-$i.log 2>&1) || g_stop "C1 $n smoke $i exit $?"
     g_parity $O/c1-$n-$i.log > /dev/null || g_stop "C1 $n smoke $i parity"
+    grep -q "trainer_commit=$c " $O/c1-$n-$i.log || g_stop "C1 $n smoke $i was not exported by a trainer built from $c"
     val_at $O/c1-$n-$i.log 20 >> $O/c1-$n.vals
+    grep -E "^\[TRAIN +step= *20/20\]" $O/c1-$n-$i.log | tail -1 | grep -oE 'NLL=[0-9.]+' | cut -d= -f2 >> $O/c1-$n.train
   done
-  [ "$(wc -l < $O/c1-$n.vals)" = 20 ] || g_stop "C1 $n: $(wc -l < $O/c1-$n.vals) step-20 val NLLs, want 20"
+  [ "$(wc -l < $O/c1-$n.vals)" = 20 ] && [ "$(wc -l < $O/c1-$n.train)" = 20 ] || g_stop "C1 $n: $(wc -l < $O/c1-$n.vals) val and $(wc -l < $O/c1-$n.train) train step-20 NLLs, want 20 each"
 done
+for n in main b1; do g_say "C1 $n step-20 train NLL (reported, no bar): $(awk '{s += $1; if (NR == 1 || $1 < lo) lo = $1; if (NR == 1 || $1 > hi) hi = $1} END {printf "mean %.5f range %.4f-%.4f spread %.4f", s / NR, lo, hi, hi - lo}' $O/c1-$n.train)"; done
 s=$(awk 'NR == FNR { m += $1; if (NR == 1 || $1 < lo) lo = $1; if (NR == 1 || $1 > hi) hi = $1; nm++; next }
   { b[++nb] = $1; mb += $1 }
   END { mean = m / nm; tol = (hi - lo > 0.002) ? hi - lo : 0.002; bad = 0
@@ -153,8 +198,9 @@ n1() { # NAME TRAINER
     --w-sh-out-init-q10 2048 --tokens-path $CD/train.tokens.u16 --mask-path $CD/train.mask.u8 --stop-at-step 2000 --eval-every 250 \
     --v10-run n1-$1 --v10-data clean_direct --out $O/n1-$1.uor-lut" || g_stop "N1 $1 run"
   grep -qE "^\[DONE TRAIN\] 2000 steps " $O/n1-$1.log || g_stop "N1 $1 DONE TRAIN: $(grep 'DONE TRAIN' $O/n1-$1.log | cut -c1-120)"
-  g_parity $O/n1-$1.log > /dev/null || g_stop "N1 $1 parity"; }
-n1 main $TM; n1 b1 $T
+  g_parity $O/n1-$1.log > /dev/null || g_stop "N1 $1 parity"
+  grep -q "trainer_commit=$3 " $O/n1-$1.log || g_stop "N1 $1 was not exported by a trainer built from $3"; }
+n1 main $TM $OM; n1 b1 $T $(git -C $W rev-parse HEAD)
 vm=$(val_at $O/n1-main.log 2000); vb=$(val_at $O/n1-b1.log 2000)
 [ -n "$vm" ] && [ -n "$vb" ] || g_stop "N1 step-2000 val NLL missing (main [$vm], B1 [$vb])"
 awk -v m=$vm -v b=$vb 'BEGIN { exit !(b <= m + 0.005) }' || g_stop "N1 B1 val NLL $vb > main $vm + 0.005"

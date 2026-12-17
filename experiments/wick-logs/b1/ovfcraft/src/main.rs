@@ -5,7 +5,8 @@
 //! (G/2^19) * 15 * 3 * R[idx1], 1.5 times the largest coded magnitude along R[idx1] at G = 32767, so its re-quantization
 //! asks for raw G = 1.5 * 32767 > 32767.
 //! O1 (0-step resume): no group is trained, so the overflows belong to the file and the export keeps the file's planes.
-//! O2 (1 training step): the groups training touches overflow on their own re-quantization and the export must refuse.
+//! O2 (1 training step): training clamps the shadows of the groups it touches (to +-min(4, max_row_scale/256)), so they no
+//! longer overflow and the export goes through. O2b plants shadows 1 ulp from the decoded weights: the export must refuse.
 use uor_r4_core::v10::UorlV10Model;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
