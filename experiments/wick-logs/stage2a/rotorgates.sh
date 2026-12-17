@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Stage 2A gates: the SU(2) key rotor (--mem-mode v11rotor = 11, v11turn = 12). Usage: rotorgates.sh HEAD
-#   G0 every kernel of merged main (worktree memmode) is unchanged, only the 9 rotor_* kernels are new; mode 0-10 smokes keep their file hashes
+#   G0 every kernel of merged main (worktree memmode) is unchanged, only the 8 rotor_* kernels are new; mode 0-10 smokes keep their file hashes
 #   G1/G2 core tests; on V11-F's checkpoint mode 11 with zero weights equals mode 10 at all 2,048 tokens, random weights do not
 #   G3/G4 rotor length error <= 1e-8 over 16,384 tokens; matches do not depend on the starting rotor (<= 1e-12 in float64): core tests
 #   G5 --grad-check-rotor with random weights in +-64 passes and catches the planted defect on every seed
 #   G6 --rotor-check: GPU == CPU for dq, q and turned keys, 16 cases x 10 runs; --fwd-check 40 cases x 50
-#   G7 20-step exports of all three rotor arms: GPU == CPU == disk, mode from the file; planted CPU defect (keys not turned) must fail parity
+#   G7 smokes and 20-step v10 exports of all three rotor arms: GPU == CPU == disk, mode from the file; planted CPU defect (keys not turned) must fail parity
 #   G8 peak VRAM <= 21504 MiB at 24 x 512 and 6 x 2048; step time <= 1.10 x mode 10 at both; probe self-checks 0
 # Any failure stops the script; nothing is repaired.
 set -uo pipefail
@@ -30,7 +30,7 @@ norm() { sed -E 's/__local_depot[0-9]+/__local_depot/g; s/L__BB[0-9]+_/L__BB_/g'
 same=0; df=""; for k in $(ls $O/k_memmode); do cmp -s <(norm $O/k_memmode/$k) <(norm $O/k_rotor/$k) && same=$((same+1)) || df="$df $k"; done
 new=$(comm -13 <(ls $O/k_memmode | LC_ALL=C sort) <(ls $O/k_rotor | LC_ALL=C sort) | tr '\n' ' ')
 say "G0 $same of $(ls $O/k_memmode | wc -l) kernels of main identical; changed:${df:- none}; new: $new"
-[ "$same" = 52 ] && [ -z "$df" ] && [ "$(wc -w <<< "$new")" = 9 ] && ! tr ' ' '\n' <<< "$new" | grep -v '^$' | grep -qv '^rotor_' || stop "G0 kernels"
+[ "$same" = 52 ] && [ -z "$df" ] && [ "$(wc -w <<< "$new")" = 8 ] && ! tr ' ' '\n' <<< "$new" | grep -v '^$' | grep -qv '^rotor_' || stop "G0 kernels"
 Q="--carrier-exact-bwd --norm-true-scale"
 for a in "plain:8a470c28c5e1a58b:" "nts:2606804a8d53beb5:--norm-true-scale" "exact:f4a721de55c5fd92:$Q" "d1:41ef18ef987e16c8:$Q --mem-mode d1" "d2:4e006dd14270e343:$Q --mem-mode d2" \
          "s1:404712997d015117:$Q --mem-mode d2_kshift" "s2:dfe23955fc145b89:$Q --mem-mode d2_kshift_tied" "v11a:962beeadb3273d1f:$Q --mem-mode v11a" "v11b:69f975eaf053c086:$Q --mem-mode v11b" \
@@ -52,8 +52,12 @@ $T --fwd-check --tier 6m > $O/fwdcheck.log 2>&1; e=$?; n=$(grep -c ' 50/50 repea
 say "G6 pass: rotor 16 of 16 cases, memory kernels $n of 40 cases 50/50"
 for a in "a1:--mem-mode v11rotor" "a2:--mem-mode v11rotor --rotor-frozen" "a3:--mem-mode v11turn"; do n=${a%%:*}
   sm $n "$Q ${a#*:} --diag-every 10 --clip-norm 1e30"; e=$?
-  say "G7 $n exit=$e $(grep -m1 BIT-EXACT $O/smoke-$n.log | cut -c1-170) | flags $(od -An -tx1 -j80 -N4 $O/smoke-$n.uor-lut | tr -d ' ') file $(b16 $O/smoke-$n.uor-lut)"; grep -E '^\[ROTOR' $O/smoke-$n.log | tail -1 | cut -c1-330 | tee -a $S
+  say "G7 $n exit=$e $(grep -m1 BIT-EXACT $O/smoke-$n.log | cut -c1-170) | file $(b16 $O/smoke-$n.uor-lut)"; grep -E '^\[ROTOR' $O/smoke-$n.log | tail -1 | cut -c1-330 | tee -a $S
   [ $e = 0 ] && grep -q BIT-EXACT $O/smoke-$n.log || stop "G7 smoke $n"; done
+P24="--batch 24 --seq-len 512"
+for a in "a1 v11rotor 11 " "a2 v11rotor 11 --rotor-frozen" "a3 v11turn 12 "; do read -r n MM mn fl <<< "$a"; rm -f $O/e-x20$n.uor-lut
+  train x20$n clean_direct 2048 20 100000 "$P24 $fl"; l=$(grep "^\[V10-EXPORT\]" $O/e-x20$n.log)
+  say "G7 export $n: $(cut -d"|" -f4- <<< "$l" | cut -c1-220) | flags $(od -An -tx1 -j80 -N4 $O/e-x20$n.uor-lut | tr -d " ")"; grep -q "mem_mode=$mn (from the file)" <<< "$l" || stop "G7 mode of $n"; done
 perl -0pi -e 's/            crate::rotor::rotate_keys\(state\.s3_states\[b\], &mut state\.k_proj\[\.\.keys\]\);\n//' $M; [ "$(git -C $W diff -U0 | grep -cE '^[-+][^-+]')" = 1 ] || stop "G7 defect not planted"
 build defect; sm defect "$Q --mem-mode v11rotor --rotor-frozen --clip-norm 1e30" && stop "G7 the planted CPU defect was not caught"
 grep -q 'PARITY FAILURE' $O/smoke-defect.log || stop "G7 the defect run failed for another reason"; say "G7 planted CPU defect caught: $(grep -m1 'PARITY FAILURE' $O/smoke-defect.log | cut -c1-170)"
@@ -61,7 +65,7 @@ git -C $W checkout -- $M; [ "$(git -C $W diff | wc -l)" = 0 ] || stop "G7 restor
 secs() { grep '^\[DONE TRAIN\]' $O/e-$1.log | grep -oE ' in [0-9.]+s' | grep -oE '[0-9.]+'; }
 peak() { rm -f $O/peak $O/peak.done $O/e-$1.uor-lut; ( while [ ! -e $O/peak.done ] && kill -0 $$ 2>/dev/null; do nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits | while IFS=", " read -r gp gm; do grep -qa e-$1.uor-lut /proc/$gp/cmdline 2>/dev/null && echo $gm >> $O/peak; done; sleep 0.5; done ) & local w=$!
   train "$@"; touch $O/peak.done; wait $w; PK=$(sort -n $O/peak | tail -1); rm -f $O/peak.done; }
-P24="--batch 24 --seq-len 512"; RD=recall-interleaved-16-512
+RD=recall-interleaved-16-512
 for s in "24x512|clean_direct|$P24" "6x2048|$RD|$SH"; do IFS='|' read -r sn da sh <<< "$s"
   for m in v11f v11rotor; do MM=$m; train t20-$m-$sn $da 2048 20 100000 "$sh"; peak t120-$m-$sn $da 2048 120 100000 "$sh"; [ "$PK" -le 21504 ] || stop "G8 VRAM $PK MiB at $sn"; eval "ms_$m=$(awk -v a=$(secs t20-$m-$sn) -v b=$(secs t120-$m-$sn) 'BEGIN{printf "%.1f", (b-a)*10}')"; pk="$PK"; done
   say "G8 $sn: step $ms_v11f ms in mode 10, $ms_v11rotor ms with the rotor, ratio $(awk -v a=$ms_v11f -v b=$ms_v11rotor 'BEGIN{printf "%.3f", b/a}') (bar 1.10) | peak $pk MiB (bar 21504)"
