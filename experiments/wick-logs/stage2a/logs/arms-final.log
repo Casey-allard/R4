@@ -1,0 +1,152 @@
+=== 2026-12-17T06:44:31Z Stage 2A arms, head 9147f04 trainer 1262ca755d9e298c
+=== a0r1 (v11f, Q10 2048, stop 2000, eval 1000, --batch 24 --seq-len 512 , clean_direct) start 06:44:31
+=== a0r1 exit=0 end 07:17:02 dhmem-fuse-total=0 d_qk-fuse-total=3
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[VAL   step=1000/20000] NLL=3.1085 | BPT=4.485 | est_BPB=2.415 (vs Uni=-2.295, Bi=-0.703) | Serve_Top1=39.48% (n=63836)
+[VAL   step=2000/20000] NLL=2.7898 | BPT=4.025 | est_BPB=2.167 (vs Uni=-2.542, Bi=-0.950) | Serve_Top1=43.35% (n=63836)
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=24576000) in 1920.1s (127994 train tok/s) | train NLL 8.4413 -> 3.0677 | val NLL 8.4515 -> 2.7898
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-a0r1.uor-lut | 104501248 bytes | steps=2000 val_nll=2.7898 val_bpb=2.1673 | GPU==CPU parity=0xc8046d9e7d55e5fb | disk reload parity=0xc8046d9e7d55e5fb | overflow_groups
+a0r1 val NLL 2.7898 | all fuse hits on logged steps 6 | 
+=== a1 (v11rotor, Q10 2048, stop 2000, eval 1000, --batch 24 --seq-len 512 , clean_direct) start 07:17:02
+=== a1 exit=0 end 07:49:32 dhmem-fuse-total=0 d_qk-fuse-total=13
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[VAL   step=1000/20000] NLL=3.1097 | BPT=4.486 | est_BPB=2.416 (vs Uni=-2.294, Bi=-0.702) | Serve_Top1=39.44% (n=63836)
+[VAL   step=2000/20000] NLL=2.7916 | BPT=4.027 | est_BPB=2.169 (vs Uni=-2.541, Bi=-0.949) | Serve_Top1=43.36% (n=63836)
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=24576000) in 1942.9s (126491 train tok/s) | train NLL 8.4413 -> 3.0745 | val NLL 8.4515 -> 2.7916
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-a1.uor-lut | 104501248 bytes | steps=2000 val_nll=2.7916 val_bpb=2.1687 | GPU==CPU parity=0x5cc8fefb401e833f | disk reload parity=0x5cc8fefb401e833f | overflow_groups=0
+a1 val NLL 2.7916 | all fuse hits on logged steps 20 | [ROTOR step= 2000] turn per token mean/max, mean running turn (deg), w_rotor RMS (Q10), grad norm: b11 0.555/2.77/24.0 w=171.43 g=6.09e-2 | b10 0.547/2.10/34.3 w=135.86 g=4.85e-2 | b9 0.720/3.76/32.4 w=99.85 g=3.79e-2 | b8 0.481/3.39/30.4 w=150.03 g=5.18e-2 | b7 0.417/2.15/16.5 w=174.44 g=5.43e-2 | b6 0.625/3.49/28.3 w=135.44 g=3.88e-2 | b5 1.868/64.86/44.5 w=65.12 g=6.14e-2 | b4 0.828/5.94/25.6 w=107.89 g=5.50e-2 | b3 0.744/10.03/27.0 w=110.95 g=3.75e-2 | b2 0.988/15.64/42.5 w=88.93 g=3.98e-2 | b1 0.917/4.66/39.8 w=83.28 g=4.56e-2 | b0 0.945/18.50/25.8 w=85.62 g=2.94e-2
+=== a2 (v11rotor, Q10 2048, stop 2000, eval 1000, --batch 24 --seq-len 512 --rotor-frozen, clean_direct) start 07:49:32
+=== a2 exit=0 end 08:22:32 dhmem-fuse-total=0 d_qk-fuse-total=1
+[VAL step=   0] NLL=8.4534 (Uniform=8.318) | BPT=12.196 | est_BPB=6.567 | Serve_Top1=0.02%
+[VAL   step=1000/20000] NLL=3.1348 | BPT=4.523 | est_BPB=2.435 (vs Uni=-2.274, Bi=-0.682) | Serve_Top1=39.16% (n=63836)
+[VAL   step=2000/20000] NLL=2.8146 | BPT=4.061 | est_BPB=2.187 (vs Uni=-2.523, Bi=-0.931) | Serve_Top1=42.73% (n=63836)
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=24576000) in 1948.0s (126160 train tok/s) | train NLL 8.4426 -> 3.1028 | val NLL 8.4534 -> 2.8146
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-a2.uor-lut | 104501248 bytes | steps=2000 val_nll=2.8146 val_bpb=2.1865 | GPU==CPU parity=0x9f7f4f30c360fc14 | disk reload parity=0x9f7f4f30c360fc14 | overflow_groups=0
+a2 val NLL 2.8146 | all fuse hits on logged steps 13 | [ROTOR step= 2000] turn per token mean/max, mean running turn (deg), w_rotor RMS (Q10), grad norm: b11 3.384/11.56/72.6 w=37.50 g=1.45e-1 | b10 3.112/11.50/55.9 w=36.72 g=1.27e-1 | b9 3.403/12.39/52.6 w=37.35 g=1.44e-1 | b8 3.027/11.03/58.1 w=37.52 g=1.70e-1 | b7 2.982/11.58/50.2 w=37.09 g=1.09e-1 | b6 2.924/9.07/41.0 w=37.14 g=1.44e-1 | b5 2.799/11.00/43.5 w=37.12 g=1.51e-1 | b4 2.751/13.95/44.1 w=37.41 g=7.92e-2 | b3 3.014/13.54/45.0 w=37.82 g=5.64e-2 | b2 3.037/13.49/52.3 w=36.78 g=7.11e-2 | b1 3.116/11.70/62.9 w=37.60 g=3.75e-2 | b0 3.836/11.25/77.8 w=37.51 g=4.15e-2
+=== a3 (v11turn, Q10 2048, stop 2000, eval 1000, --batch 24 --seq-len 512 , clean_direct) start 08:22:32
+=== a3 exit=0 end 08:55:03 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4591 (Uniform=8.318) | BPT=12.204 | est_BPB=6.571 | Serve_Top1=0.01%
+[VAL   step=1000/20000] NLL=3.1213 | BPT=4.503 | est_BPB=2.425 (vs Uni=-2.285, Bi=-0.693) | Serve_Top1=39.44% (n=63836)
+[VAL   step=2000/20000] NLL=2.8058 | BPT=4.048 | est_BPB=2.180 (vs Uni=-2.530, Bi=-0.938) | Serve_Top1=43.11% (n=63836)
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=24576000) in 1938.5s (126778 train tok/s) | train NLL 8.4397 -> 3.0995 | val NLL 8.4591 -> 2.8058
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-a3.uor-lut | 104501248 bytes | steps=2000 val_nll=2.8058 val_bpb=2.1797 | GPU==CPU parity=0x7e636bb11b029096 | disk reload parity=0x7e636bb11b029096 | overflow_groups=0
+a3 val NLL 2.8058 | all fuse hits on logged steps 0 | [ROTOR step= 2000] turn per token mean/max, mean running turn (deg), w_rotor RMS (Q10), grad norm: b11 0.023/0.02/5.8 w=724.06 g=0.00e0 | b10 0.044/0.04/11.2 w=724.06 g=0.00e0 | b9 0.087/0.09/22.4 w=724.06 g=0.00e0 | b8 0.177/0.18/45.3 w=724.06 g=0.00e0 | b7 0.351/0.35/90.2 w=724.05 g=0.00e0 | b6 0.703/0.70/90.0 w=724.07 g=0.00e0 | b5 1.406/1.41/90.0 w=724.05 g=0.00e0 | b4 2.813/2.81/90.0 w=724.07 g=0.00e0 | b3 5.626/5.63/90.0 w=724.05 g=0.00e0 | b2 11.251/11.25/90.0 w=724.05 g=0.00e0 | b1 22.499/22.50/90.0 w=724.06 g=0.00e0 | b0 45.000/45.00/90.0 w=724.06 g=0.00e0
+=== a0r2 (v11f, Q10 2048, stop 2000, eval 1000, --batch 24 --seq-len 512 , clean_direct) start 08:55:03
+=== a0r2 exit=0 end 09:27:33 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[VAL   step=1000/20000] NLL=3.1060 | BPT=4.481 | est_BPB=2.413 (vs Uni=-2.297, Bi=-0.705) | Serve_Top1=39.58% (n=63836)
+[VAL   step=2000/20000] NLL=2.7865 | BPT=4.020 | est_BPB=2.165 (vs Uni=-2.545, Bi=-0.953) | Serve_Top1=43.33% (n=63836)
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=24576000) in 1918.8s (128077 train tok/s) | train NLL 8.4413 -> 3.0724 | val NLL 8.4515 -> 2.7865
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-a0r2.uor-lut | 104501248 bytes | steps=2000 val_nll=2.7865 val_bpb=2.1646 | GPU==CPU parity=0x81d26201bc197a29 | disk reload parity=0x81d26201bc197a29 | overflow_groups
+a0r2 val NLL 2.7865 | all fuse hits on logged steps 7 | 
+A0 2.78815 margin 0.01000 | bar 1 (a1 beats A0): FAIL | bar 2 (a1 beats a2): PASS (a1 beats a3): PASS
+PROSE_DONE 2026-12-17T09:27:33Z
+=== a1-recall (v11rotor, Q10 2048, stop 10000, eval 250, --batch 6 --seq-len 2048 , recall-interleaved-16-512) start 09:27:33
+=== a1-recall exit=0 end 11:42:04 dhmem-fuse-total=0 d_qk-fuse-total=5
+[VAL step=   0] NLL=8.4484 (Uniform=8.318) | BPT=12.189 | est_BPB=5.919 | Serve_Top1=0.04%
+[VAL   step= 250/20000] NLL=6.8177 | BPT=9.836 | est_BPB=4.777 (vs Uni=-0.050, Bi=-0.658) | Serve_Top1=1.54% (n=2471)
+[VAL   step= 500/20000] NLL=6.7711 | BPT=9.769 | est_BPB=4.744 (vs Uni=-0.083, Bi=-0.691) | Serve_Top1=2.06% (n=2471)
+[VAL   step= 750/20000] NLL=6.6328 | BPT=9.569 | est_BPB=4.647 (vs Uni=-0.180, Bi=-0.788) | Serve_Top1=5.71% (n=2471)
+[VAL   step=1000/20000] NLL=6.3986 | BPT=9.231 | est_BPB=4.483 (vs Uni=-0.344, Bi=-0.952) | Serve_Top1=9.51% (n=2471)
+[VAL   step=1250/20000] NLL=6.1178 | BPT=8.826 | est_BPB=4.286 (vs Uni=-0.540, Bi=-1.149) | Serve_Top1=15.18% (n=2471)
+[VAL   step=1500/20000] NLL=5.8676 | BPT=8.465 | est_BPB=4.111 (vs Uni=-0.716, Bi=-1.324) | Serve_Top1=18.82% (n=2471)
+[VAL   step=1750/20000] NLL=5.6138 | BPT=8.099 | est_BPB=3.933 (vs Uni=-0.894, Bi=-1.502) | Serve_Top1=22.74% (n=2471)
+[VAL   step=2000/20000] NLL=5.3541 | BPT=7.724 | est_BPB=3.751 (vs Uni=-1.075, Bi=-1.684) | Serve_Top1=27.60% (n=2471)
+[VAL   step=2250/20000] NLL=5.1062 | BPT=7.367 | est_BPB=3.578 (vs Uni=-1.249, Bi=-1.857) | Serve_Top1=30.43% (n=2471)
+[VAL   step=2500/20000] NLL=4.9430 | BPT=7.131 | est_BPB=3.463 (vs Uni=-1.363, Bi=-1.972) | Serve_Top1=33.10% (n=2471)
+[VAL   step=2750/20000] NLL=4.7917 | BPT=6.913 | est_BPB=3.357 (vs Uni=-1.470, Bi=-2.078) | Serve_Top1=35.45% (n=2471)
+[VAL   step=3000/20000] NLL=4.6131 | BPT=6.655 | est_BPB=3.232 (vs Uni=-1.595, Bi=-2.203) | Serve_Top1=37.60% (n=2471)
+[VAL   step=3250/20000] NLL=4.4969 | BPT=6.488 | est_BPB=3.151 (vs Uni=-1.676, Bi=-2.284) | Serve_Top1=38.41% (n=2471)
+[VAL   step=3500/20000] NLL=4.3467 | BPT=6.271 | est_BPB=3.045 (vs Uni=-1.781, Bi=-2.389) | Serve_Top1=41.28% (n=2471)
+[VAL   step=3750/20000] NLL=4.2360 | BPT=6.111 | est_BPB=2.968 (vs Uni=-1.859, Bi=-2.467) | Serve_Top1=43.02% (n=2471)
+[VAL   step=4000/20000] NLL=4.1195 | BPT=5.943 | est_BPB=2.886 (vs Uni=-1.940, Bi=-2.549) | Serve_Top1=44.31% (n=2471)
+[VAL   step=4250/20000] NLL=4.0149 | BPT=5.792 | est_BPB=2.813 (vs Uni=-2.014, Bi=-2.622) | Serve_Top1=45.73% (n=2471)
+[VAL   step=4500/20000] NLL=3.8788 | BPT=5.596 | est_BPB=2.718 (vs Uni=-2.109, Bi=-2.717) | Serve_Top1=47.27% (n=2471)
+[VAL   step=4750/20000] NLL=3.8031 | BPT=5.487 | est_BPB=2.665 (vs Uni=-2.162, Bi=-2.770) | Serve_Top1=47.51% (n=2471)
+[VAL   step=5000/20000] NLL=3.6843 | BPT=5.315 | est_BPB=2.581 (vs Uni=-2.245, Bi=-2.854) | Serve_Top1=49.45% (n=2471)
+[VAL   step=5250/20000] NLL=3.5910 | BPT=5.181 | est_BPB=2.516 (vs Uni=-2.311, Bi=-2.919) | Serve_Top1=50.99% (n=2471)
+[VAL   step=5500/20000] NLL=3.5012 | BPT=5.051 | est_BPB=2.453 (vs Uni=-2.374, Bi=-2.982) | Serve_Top1=52.00% (n=2471)
+[VAL   step=5750/20000] NLL=3.4342 | BPT=4.955 | est_BPB=2.406 (vs Uni=-2.421, Bi=-3.029) | Serve_Top1=52.73% (n=2471)
+[VAL   step=6000/20000] NLL=3.3384 | BPT=4.816 | est_BPB=2.339 (vs Uni=-2.488, Bi=-3.096) | Serve_Top1=54.07% (n=2471)
+[VAL   step=6250/20000] NLL=3.2260 | BPT=4.654 | est_BPB=2.260 (vs Uni=-2.566, Bi=-3.175) | Serve_Top1=56.05% (n=2471)
+[VAL   step=6500/20000] NLL=3.1469 | BPT=4.540 | est_BPB=2.205 (vs Uni=-2.622, Bi=-3.230) | Serve_Top1=56.45% (n=2471)
+[VAL   step=6750/20000] NLL=3.0371 | BPT=4.382 | est_BPB=2.128 (vs Uni=-2.699, Bi=-3.307) | Serve_Top1=57.87% (n=2471)
+[VAL   step=7000/20000] NLL=3.0052 | BPT=4.336 | est_BPB=2.106 (vs Uni=-2.721, Bi=-3.329) | Serve_Top1=58.76% (n=2471)
+[VAL   step=7250/20000] NLL=2.9163 | BPT=4.207 | est_BPB=2.043 (vs Uni=-2.783, Bi=-3.392) | Serve_Top1=59.65% (n=2471)
+[VAL   step=7500/20000] NLL=2.8775 | BPT=4.151 | est_BPB=2.016 (vs Uni=-2.811, Bi=-3.419) | Serve_Top1=60.46% (n=2471)
+[VAL   step=7750/20000] NLL=2.7595 | BPT=3.981 | est_BPB=1.933 (vs Uni=-2.893, Bi=-3.501) | Serve_Top1=62.16% (n=2471)
+[VAL   step=8000/20000] NLL=2.7134 | BPT=3.915 | est_BPB=1.901 (vs Uni=-2.926, Bi=-3.534) | Serve_Top1=63.29% (n=2471)
+[VAL   step=8250/20000] NLL=2.6317 | BPT=3.797 | est_BPB=1.844 (vs Uni=-2.983, Bi=-3.591) | Serve_Top1=63.38% (n=2471)
+[VAL   step=8500/20000] NLL=2.5774 | BPT=3.718 | est_BPB=1.806 (vs Uni=-3.021, Bi=-3.629) | Serve_Top1=64.47% (n=2471)
+[VAL   step=8750/20000] NLL=2.5316 | BPT=3.652 | est_BPB=1.774 (vs Uni=-3.053, Bi=-3.661) | Serve_Top1=65.16% (n=2471)
+[VAL   step=9000/20000] NLL=2.4742 | BPT=3.570 | est_BPB=1.734 (vs Uni=-3.093, Bi=-3.701) | Serve_Top1=65.88% (n=2471)
+[VAL   step=9250/20000] NLL=2.4402 | BPT=3.520 | est_BPB=1.710 (vs Uni=-3.117, Bi=-3.725) | Serve_Top1=66.17% (n=2471)
+[VAL   step=9500/20000] NLL=2.3918 | BPT=3.451 | est_BPB=1.676 (vs Uni=-3.151, Bi=-3.759) | Serve_Top1=67.83% (n=2471)
+[VAL   step=9750/20000] NLL=2.3640 | BPT=3.411 | est_BPB=1.656 (vs Uni=-3.170, Bi=-3.779) | Serve_Top1=67.42% (n=2471)
+[VAL   step=10000/20000] NLL=2.3535 | BPT=3.395 | est_BPB=1.649 (vs Uni=-3.178, Bi=-3.786) | Serve_Top1=66.94% (n=2471)
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=10888200) in 8062.1s (30483 train tok/s) | train NLL 8.4503 -> 1.8368 | val NLL 8.4484 -> 2.3535
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-a1-recall.uor-lut | 104501248 bytes | steps=10000 val_nll=2.3535 val_bpb=1.6490 | GPU==CPU parity=0xd1709c2f7fa46996 | disk reload parity=0xd1709c2f7fa46996 | overflow_
+[RECALL L=   16] hit%: M= 96.1 M0(no mem)=  4.7 alt(v unseen)=  1.6 | median rank of v: shown=0 alt=429 nomem=610 | P(shown<alt)=0.98 P(show
+[RECALL L=   64] hit%: M= 96.1 M0(no mem)=  3.1 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=401 nomem=464 | P(shown<alt)=1.00 P(show
+[RECALL L=  128] hit%: M= 91.4 M0(no mem)=  1.6 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=514 nomem=599 | P(shown<alt)=1.00 P(show
+[RECALL L=  256] hit%: M= 80.5 M0(no mem)=  1.6 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=491 nomem=482 | P(shown<alt)=1.00 P(show
+[RECALL L=  512] hit%: M= 35.9 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=4 alt=728 nomem=792 | P(shown<alt)=0.98 P(show
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 16] ALL    | fact  85 /  12 / 249 | filler  94 /   7 / 249 | med gap -9
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 64] ALL    | fact  83 /  13 / 249 | filler  98 /   5 / 249 | med gap -15
+[KQPROBE L=512] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=512] binding write t=1 -> read t=511 (n=510 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=
+[BETA L=512] ALL    | fact  88 /  15 / 249 | filler  98 /   5 / 249 | med gap -10
+exit=0
+a1-recall dhmem fuse total 0 (bar 10, judged in the report)
+a1-recall d_qk fuse total 5 (bar 10, judged in the report)
+a1-recall M-alt L=16: 94.5
+a1-recall M-alt L=64: 96.1
+a1-recall M-alt L=128: 91.4
+a1-recall M-alt L=256: 80.5
+a1-recall M-alt L=512: 35.9
+a1-recall all fuse hits on logged steps 5
+[TURN L= 16] b0  | deg per token: fact 0.430 filler 0.397 | key written to key read: 1.9 [1.2, 2.7]
+[TURN L= 16] b1  | deg per token: fact 0.284 filler 0.229 | key written to key read: 1.0 [0.7, 1.3]
+[TURN L= 16] b2  | deg per token: fact 0.233 filler 0.176 | key written to key read: 0.8 [0.5, 1.0]
+[TURN L= 16] b3  | deg per token: fact 0.244 filler 0.170 | key written to key read: 0.8 [0.7, 1.1]
+[TURN L= 16] b4  | deg per token: fact 0.265 filler 0.177 | key written to key read: 0.8 [0.5, 1.0]
+[TURN L= 16] b5  | deg per token: fact 0.257 filler 0.176 | key written to key read: 0.8 [0.5, 1.1]
+[TURN L= 16] b6  | deg per token: fact 0.220 filler 0.153 | key written to key read: 0.8 [0.5, 1.0]
+[TURN L= 16] b7  | deg per token: fact 0.224 filler 0.153 | key written to key read: 0.6 [0.4, 0.9]
+[TURN L= 16] b8  | deg per token: fact 0.190 filler 0.131 | key written to key read: 0.6 [0.4, 0.7]
+[TURN L= 16] b9  | deg per token: fact 0.140 filler 0.096 | key written to key read: 0.5 [0.4, 0.7]
+[TURN L= 16] b10 | deg per token: fact 0.125 filler 0.074 | key written to key read: 0.4 [0.3, 0.5]
+[TURN L= 16] b11 | deg per token: fact 0.105 filler 0.061 | key written to key read: 0.6 [0.6, 0.7]
+[TURN L= 64] b0  | deg per token: fact 0.480 filler 0.400 | key written to key read: 5.5 [3.6, 7.3]
+[TURN L= 64] b1  | deg per token: fact 0.302 filler 0.221 | key written to key read: 2.9 [2.1, 3.9]
+[TURN L= 64] b2  | deg per token: fact 0.249 filler 0.162 | key written to key read: 1.8 [1.2, 2.3]
+[TURN L= 64] b3  | deg per token: fact 0.239 filler 0.156 | key written to key read: 2.9 [2.3, 3.4]
+[TURN L= 64] b4  | deg per token: fact 0.279 filler 0.150 | key written to key read: 1.5 [1.1, 2.0]
+[TURN L= 64] b5  | deg per token: fact 0.264 filler 0.151 | key written to key read: 1.9 [1.6, 2.8]
+[TURN L= 64] b6  | deg per token: fact 0.216 filler 0.129 | key written to key read: 1.8 [1.3, 2.4]
+[TURN L= 64] b7  | deg per token: fact 0.229 filler 0.129 | key written to key read: 1.3 [1.0, 1.7]
+[TURN L= 64] b8  | deg per token: fact 0.199 filler 0.114 | key written to key read: 1.6 [1.2, 2.2]
+[TURN L= 64] b9  | deg per token: fact 0.146 filler 0.082 | key written to key read: 1.8 [1.5, 2.1]
+[TURN L= 64] b10 | deg per token: fact 0.129 filler 0.065 | key written to key read: 1.4 [1.2, 1.6]
+[TURN L= 64] b11 | deg per token: fact 0.106 filler 0.058 | key written to key read: 2.6 [2.4, 2.9]
+[TURN L=512] b0  | deg per token: fact 0.517 filler 0.413 | key written to key read: 28.9 [20.1, 38.2]
+[TURN L=512] b1  | deg per token: fact 0.310 filler 0.223 | key written to key read: 16.7 [12.7, 20.9]
+[TURN L=512] b2  | deg per token: fact 0.248 filler 0.163 | key written to key read: 7.9 [6.0, 11.0]
+[TURN L=512] b3  | deg per token: fact 0.268 filler 0.152 | key written to key read: 19.2 [16.5, 23.3]
+[TURN L=512] b4  | deg per token: fact 0.270 filler 0.144 | key written to key read: 10.3 [7.3, 13.8]
+[TURN L=512] b5  | deg per token: fact 0.298 filler 0.143 | key written to key read: 13.3 [9.9, 17.3]
+[TURN L=512] b6  | deg per token: fact 0.234 filler 0.122 | key written to key read: 11.4 [8.9, 14.1]
+[TURN L=512] b7  | deg per token: fact 0.228 filler 0.122 | key written to key read: 6.5 [4.5, 8.2]
+[TURN L=512] b8  | deg per token: fact 0.183 filler 0.109 | key written to key read: 12.8 [9.9, 16.5]
+[TURN L=512] b9  | deg per token: fact 0.146 filler 0.080 | key written to key read: 14.6 [12.6, 16.7]
+[TURN L=512] b10 | deg per token: fact 0.137 filler 0.063 | key written to key read: 10.6 [9.6, 11.6]
+[TURN L=512] b11 | deg per token: fact 0.106 filler 0.054 | key written to key read: 19.0 [18.1, 19.8]
+a2 does not beat A0 on prose by 0.01000: no recall run
+a3 does not beat A0 on prose by 0.01000: no recall run
+ARMS_DONE 2026-12-17T11:43:47Z
