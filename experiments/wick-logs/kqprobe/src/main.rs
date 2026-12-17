@@ -26,7 +26,7 @@
 
 use std::fs;
 use uor_r4_core::model::{
-    dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8, HEAD_DECAY_Q8_V6,
+    decay_q18, dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8_into, ASSOC_MODES_MAX, HEAD_DECAY_Q8_V6, HMEM_Q18_MAX,
 };
 use uor_r4_core::v10::UorlV10Model;
 use uor_r4_core::{
@@ -126,8 +126,10 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             if qkn {
                 // --mem-mode d1|d2: pure content keys/queries, per-head QK-Norm (no S^2 term).
                 for h in 0..nh {
-                    let kh = qk_norm_head_q8(&kp[h * shm..(h + 1) * shm]);
-                    let qh = qk_norm_head_q8(&qp[h * shm..(h + 1) * shm]);
+                    // V11-B (mode 6): 16 modes per head; W_q has 0 rows (qp = 0) and the read uses q = k_hat.
+                    let (mut kh, mut qh) = ([0i64; ASSOC_MODES_MAX], [0i64; ASSOC_MODES_MAX]);
+                    qk_norm_head_q8_into(&kp[h * shm..(h + 1) * shm], &mut kh);
+                    qk_norm_head_q8_into(&qp[h * shm..(h + 1) * shm], &mut qh);
                     for mm in 0..shm {
                         let i = h * shm + mm;
                         ksh[i] = 0;
@@ -136,7 +138,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                         q[i] = qh[mm];
                         if b.mem_mode >= 3 {
                             // S1/S2: k is the write key k_hat[t-1]; S2 reads with q = k_hat[t].
-                            if b.mem_mode == 4 {
+                            if b.mem_mode >= 4 {
                                 q[i] = kh[mm];
                             }
                             k[i] = prevk[bi][i];
@@ -152,19 +154,29 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             for h in 0..nh {
                 let decay = HEAD_DECAY_Q8_V6[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }] as i32;
                 if qkn {
+                    // Mode 5 (V11-A): Q18 hmem, round-half-away decay, >> 18 read-back, >> 6 write.
+                    let q18 = b.mem_mode >= 5;
+                    let sh = if q18 { 18 } else { 10 };
                     for c in 0..dh {
                         let v0 = (vp[h * dh + c] as i64).clamp(-2048, 2048);
                         let dm: Vec<i64> = (0..shm)
-                            .map(|mm| (prev[bi][(h * shm + mm) * dh + c] as i64 * decay as i64) >> 8)
+                            .map(|mm| {
+                                let x = prev[bi][(h * shm + mm) * dh + c] as i64;
+                                if q18 { decay_q18(x, decay as i64) } else { (x * decay as i64) >> 8 }
+                            })
                             .collect();
                         let err = if b.mem_mode >= 2 {
                             let vold: i64 = (0..shm).map(|mm| k[h * shm + mm] * dm[mm]).sum();
-                            (v0 - (vold >> 10)).clamp(-2048, 2048)
+                            (v0 - (vold >> sh)).clamp(-2048, 2048)
                         } else {
                             v0
                         };
                         for mm in 0..shm {
-                            let next = (dm[mm] + ((128 * k[h * shm + mm] * err) >> 14)).clamp(-16384, 16384);
+                            let next = if q18 {
+                                (dm[mm] + ((128 * k[h * shm + mm] * err) >> 6)).clamp(-HMEM_Q18_MAX, HMEM_Q18_MAX)
+                            } else {
+                                (dm[mm] + ((128 * k[h * shm + mm] * err) >> 14)).clamp(-16384, 16384)
+                            };
                             if next != st.harmonic_mem[bi][(h * shm + mm) * dh + c] as i64 {
                                 bad += 1;
                             }
@@ -198,7 +210,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                             let p = q[h * shm + mm] * next as i64;
                             acc += if qkn { p } else { p >> 12 };
                         }
-                        let acc = (if qkn { acc >> 10 } else { acc }) as i32;
+                        let acc = (if qkn { acc >> (if b.mem_mode >= 5 { 18 } else { 10 }) } else { acc }) as i32;
                         if acc != st.mix_acc[h * dh + c] {
                             bad += 1;
                         }
@@ -270,6 +282,9 @@ fn main() {
     // `--mem-mode v10|d1|d2` may appear anywhere; it is not serialized in the .uor-lut, so a QKN-trained
     // model must be probed with the mode it was trained with.
     let mut a: Vec<String> = std::env::args().collect();
+    if a.iter().any(|s| s == "--surv-synth") {
+        std::process::exit(surv_synth());
+    }
     let mut mem_mode = 0u8;
     if let Some(p) = a.iter().position(|s| s == "--mem-mode") {
         mem_mode = match a.get(p + 1).map(|s| s.as_str()) {
@@ -278,13 +293,15 @@ fn main() {
             Some("d2") | Some("2") => 2,
             Some("d2_kshift") | Some("s1") | Some("3") => 3,
             Some("d2_kshift_tied") | Some("s2") | Some("4") => 4,
-            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift or d2_kshift_tied (got {other:?})"),
+            Some("v11a") | Some("d2_kshift_tied_q18") | Some("5") => 5,
+            Some("v11b") | Some("d2_kshift_tied_q18_dk16") | Some("6") => 6,
+            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a or v11b (got {other:?})"),
         };
         a.drain(p..p + 2);
     }
     if a.len() < 3 {
         eprintln!(
-            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied]"
+            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a]"
         );
         std::process::exit(2);
     }
@@ -650,19 +667,21 @@ fn survival(res: &[Trial], len: usize, nb: usize, nh: usize, shm: usize, dh: usi
                     bad += 1;
                 }
                 let (mut sx, mut sy, mut nz, mut gone) = (0f64, 0f64, 0usize, 0usize);
+                // Mode 5 (V11-A): Q18 values and the round-half-away decay; "gone" = |y| <= 1 Q10 step (256).
+                let (q18, unit) = (mem_mode >= 5, if mem_mode >= 5 { 256i64 } else { 1 });
                 for &x in &tr[1].hm[bi][hs.clone()] {
                     let mut y = x as i64;
                     for _ in 0..n {
-                        if y == 0 || y == -1 {
+                        if y == 0 || (!q18 && y == -1) {
                             break;
                         }
-                        y = (y * decay) >> 8;
+                        y = if q18 { decay_q18(y, decay) } else { (y * decay) >> 8 };
                     }
                     sx += (x as f64) * (x as f64);
                     sy += (y as f64) * (y as f64);
                     if x != 0 {
                         nz += 1;
-                        gone += (y.abs() <= 1) as usize;
+                        gone += (y.abs() <= unit) as usize;
                     }
                 }
                 if sx == 0.0 {
@@ -711,4 +730,51 @@ fn survival(res: &[Trial], len: usize, nb: usize, nh: usize, shm: usize, dh: usi
     for r in rows {
         println!("{r}");
     }
+}
+
+/// Studio 15 Dec V11-A gate 5 (`--surv-synth`, no model): one h7 element (decay 254/256) written as
+/// x0 = +-60*256 Q10 units = +-60*256*256 at Q18, decayed with `uor_r4_core::model::decay_q18` (round half away
+/// from zero, the trainer's and the CPU model's own rule) for n = L - 2 steps. Passes when
+///   * every value is antisymmetric: y(-x0) == -y(x0) at every step;
+///   * L = 64 (n = 62) lands at ~37*256 Q10 (float 60*256*(254/256)^62 = 9454.6 = 36.93*256), within 0.5*256;
+///   * n = 510 keeps y/x0 within 0.018 +- 0.002 of x0 ((254/256)^510 = 0.01831).
+/// The floor (>> 8) and truncating (/ 256) rules on the same Q18 values are printed beside it for reference.
+fn surv_synth() -> i32 {
+    let d = HEAD_DECAY_Q8_V6[7] as i64;
+    let x0 = 60 * 256 * 256i64;
+    let run = |x: i64, n: usize, f: &dyn Fn(i64) -> i64| -> (i64, bool) {
+        let (mut y, mut ok) = (x, true);
+        for _ in 0..n {
+            y = f(y);
+            ok &= y.abs() <= HMEM_Q18_MAX;
+        }
+        (y, ok)
+    };
+    let round = |y: i64| decay_q18(y, d);
+    let floor = |y: i64| (y * d) >> 8;
+    let trunc = |y: i64| (y * d) / 256;
+    let mut pass = true;
+    println!("[SURV-SYNTH] h7 decay {d}/256, x0 = +-{} Q18 (+-60*256 Q10)", x0);
+    for (n, lo, hi) in [(62usize, 36.5f64, 37.5f64), (510usize, 0.016 * 60.0, 0.020 * 60.0)] {
+        let (yp, _) = run(x0, n, &round);
+        let (ym, _) = run(-x0, n, &round);
+        let sym = (0..=n).all(|k| run(x0, k, &round).0 == -run(-x0, k, &round).0);
+        let q10 = yp as f64 / 65536.0; // in units of 256 Q10 = 65536 Q18
+        let (yf, yt) = (run(x0, n, &floor).0, run(x0, n, &trunc).0);
+        let (yfm, ytm) = (run(-x0, n, &floor).0, run(-x0, n, &trunc).0);
+        let ok = sym && q10 >= lo && q10 <= hi;
+        pass &= ok;
+        println!(
+            "[SURV-SYNTH] L={:>3} n={n:>3} | round +{yp} / {ym} = {:+.3}*256 Q10, ratio {:.5} (float {:.5}) symmetric {sym} | floor +{yf} / {yfm} ratio {:.5} | trunc +{yt} / {ytm} ratio {:.5} | want [{lo:.2}, {hi:.2}]*256 -> {}",
+            n + 2,
+            q10,
+            yp as f64 / x0 as f64,
+            (d as f64 / 256.0).powi(n as i32),
+            yf as f64 / x0 as f64,
+            yt as f64 / x0 as f64,
+            if ok { "PASS" } else { "FAIL" }
+        );
+    }
+    println!("[SURV-SYNTH] RESULT {}", if pass { "PASS" } else { "FAIL" });
+    if pass { 0 } else { 1 }
 }

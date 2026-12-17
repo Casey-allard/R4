@@ -1,0 +1,8 @@
+58b8f5a0cb49eae806d780e6f2bb14062d4b2bb18a516bae70da36700ce56205  /mnt/nvme2tb/claude/uor-native/runs/v11-runs/prose.uor-lut
+[RECALLPROBE] mem_mode=5 (0 = v10 memory, 1 = D1, 2 = D2)
+[RECALLPROBE] model=/mnt/nvme2tb/claude/uor-native/runs/v11-runs/prose.uor-lut vocab=4096 blocks=12 mean|w_sh_out| (Q10)=2065.8 trials=128 lengths=[16, 64] (User phase, Clifford store OFF)
+[RECALLPROBE] mean w_attn_v row scale (Q15/512 = 1.0) = 139.4
+[RECALL L=   16] hit%: M=  0.8 M0(no mem)=  3.1 alt(v unseen)=  0.8 | median rank of v: shown=185 alt=299 nomem=249 | P(shown<alt)=0.86 P(shown<nomem)=0.72 | mean log2-rank gain vs alt=+0.82 vs nomem=+0.50
+[RECALL L=   64] hit%: M=  0.8 M0(no mem)=  0.8 alt(v unseen)=  0.8 | median rank of v: shown=360 alt=367 nomem=265 | P(shown<alt)=0.65 P(shown<nomem)=0.39 | mean log2-rank gain vs alt=+0.11 vs nomem=-0.28
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
