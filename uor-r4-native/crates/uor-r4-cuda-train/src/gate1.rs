@@ -59,6 +59,9 @@ pub struct Gate1Config {
     pub diag_every: usize,
     /// Stop the loop after this step while keeping the LR schedule of `steps` (0 = run all steps).
     pub stop_at_step: usize,
+    /// Weight code 3 only: steps at which a full v10 file is written to `OUT.stepN.uor-lut` (each a multiple of
+    /// `eval_every`, so the file carries that step's val pass). Empty = none.
+    pub save_steps: Vec<usize>,
     /// Rule 4 bake-off: routed-expert weight code (0 = v19 ternary, 1 = E8 2-level share-half,
     /// 2 = Hopf 2I 1-level). Codes 1 and 2 train on a dequantized f32 copy and export nothing.
     pub weight_code: i32,
@@ -1601,8 +1604,21 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
     let shm = kernels.shm;
     let qk_dim = nh * shm;
-    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 10) {
-        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume)".into());
+    // A v10 resume (modes 7-10, weight code 3) loads a trained .uor-lut v10 file and keeps every learned weight,
+    // memory weights included; every other mem mode still needs a fresh init.
+    let v10_resume = gcfg.resume_path.is_some() && (7..=10).contains(&gcfg.mem_mode) && gcfg.weight_code == 3;
+    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || (gcfg.resume_path.is_some() && !v10_resume) || gcfg.mem_mode > 10) {
+        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume); --resume works with v11c|v11d|v11e|v11f and --weight-code e8v10 only".into());
+    }
+    // The last step this run completes: --stop-at-step ends the loop early.
+    let last_step = if gcfg.stop_at_step > 0 { gcfg.stop_at_step.min(gcfg.steps) } else { gcfg.steps };
+    for &s in &gcfg.save_steps {
+        if gcfg.weight_code != 3 || s == 0 || s > last_step || gcfg.eval_every == 0 || s % gcfg.eval_every != 0 {
+            return Err(format!(
+                "--save-every/--save-at step {s}: save points need --weight-code e8v10 and steps in 1..={} (the last step this run completes) that are multiples of --eval-every {}",
+                last_step, gcfg.eval_every
+            ).into());
+        }
     }
     if gcfg.w_sh_out_init_q10 != 0 && gcfg.resume_path.is_some() {
         return Err("--w-sh-out-init-q10 sets a fresh init and cannot be combined with --resume".into());
@@ -1613,7 +1629,49 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if !(gcfg.conv_gain_max == 0.0 || (gcfg.conv_gain_max >= 1.0 && gcfg.conv_gain_max.is_finite())) {
         return Err("--conv-gain-max must be 0 (off) or a finite value >= 1.0 (zero taps have gain 1.0)".into());
     }
-    let (mut init_model, prev_steps) = if let Some(ref rpath) = gcfg.resume_path {
+    // v10 resume: the file's E8 expert planes, `[block][expert]`, uploaded as the live planes instead of the
+    // starting quantization (see the bake-off block below).
+    let mut resume_e8: Option<(Vec<Vec<E8ExpertMatrix>>, Vec<Vec<E8ExpertMatrix>>)> = None;
+    let (mut init_model, prev_steps) = if v10_resume {
+        let rpath = gcfg.resume_path.as_deref().unwrap();
+        let loaded = UorlV10Model::load_file(rpath)?;
+        if !loaded.mem_mode_recorded || loaded.base.mem_mode != gcfg.mem_mode {
+            return Err(format!(
+                "RESUME: {rpath} records mem_mode {} (recorded={}), but this run asks for --mem-mode {}",
+                loaded.base.mem_mode, loaded.mem_mode_recorded, gcfg.mem_mode
+            ).into());
+        }
+        let tok_path = gcfg.tokenizer_path.as_deref().ok_or("--resume of a v10 file needs --tokenizer")?;
+        let tok_sha = sha256_hex(&std::fs::read(tok_path)?);
+        if tok_sha != loaded.manifest.tokenizer_sha256 {
+            return Err(format!(
+                "RESUME: {rpath} was trained with tokenizer sha256 {}, but --tokenizer {tok_path} is {tok_sha}",
+                loaded.manifest.tokenizer_sha256
+            ).into());
+        }
+        // The fresh init of the same mode is the shape reference; its expert bitplanes size the GPU buffers
+        // (weight code 3 trains the experts through the E8 planes and never reads them).
+        let mut skeleton = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
+        skeleton.to_v11c(0x554F_524C_2026_0008);
+        let UorlV10Model { mut base, manifest, e8_up, e8_down, .. } = loaded;
+        if let Some(diff) = v10_resume_shape_diff(&skeleton, &base, &e8_up, &e8_down) {
+            return Err(format!("RESUME SHAPE MISMATCH: {rpath}: {diff}").into());
+        }
+        for (blk, sk) in base.blocks.iter_mut().zip(skeleton.blocks.into_iter()) {
+            blk.experts_up = sk.experts_up;
+            blk.experts_down = sk.experts_down;
+        }
+        let ps = base.header.train_steps as usize;
+        println!(
+            "[RESUME] Loaded UORL v10 {} (mem_mode {}, run {}, data {}, prev_steps={}, val_nll={:.4}, parity=0x{:016x}, start_cursor={}) | \
+             every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded E8 planes); \
+             AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps {}; router EMA starts fresh",
+            rpath, gcfg.mem_mode, manifest.run, manifest.data, ps, manifest.val_nll_x10000 as f64 / 10000.0,
+            base.header.parity_checksum, gcfg.start_cursor, gcfg.steps
+        );
+        resume_e8 = Some((e8_up, e8_down));
+        (base, ps)
+    } else if let Some(ref rpath) = gcfg.resume_path {
         let loaded = UorlV2Model::load_file(rpath)?;
         let h = &loaded.header;
         if h.version != UORL_V8_VERSION
@@ -1644,7 +1702,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         // V11-B: d_k 16, tied keys (W_q 0 rows), same seed as the v6 W_k init.
         init_model.to_v11b(0x554F_524C_2026_0008);
     }
-    if gcfg.mem_mode >= 7 {
+    if gcfg.mem_mode >= 7 && !v10_resume {
         // V11-C to V11-F: the V11-B init plus the write-gate rows (num_heads) in w_attn_q.
         init_model.to_v11c(0x554F_524C_2026_0008);
     }
@@ -1805,8 +1863,33 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         });
     }
 
-    // Bake-off: quantize the starting shadows once so step 1 already trains through the code.
-    if gcfg.weight_code != 0 {
+    // v10 resume: the live E8 planes are the file's planes, the dequantized weights are decoded from them, and the
+    // float shadows start equal to those weights. The starting quantization is skipped: re-quantizing a decoded group
+    // need not give back the same planes, and the forward must start on exactly the file's weights.
+    if let Some((ref e8_up, ref e8_down)) = resume_e8 {
+        for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
+            for which in 0..2 {
+                let mats = if which == 0 { &e8_up[bi] } else { &e8_down[bi] };
+                let (idx, q, g, deq) = flatten_e8_planes(mats);
+                if which == 0 {
+                    drv.htod_copy_into(&idx, &mut gb.up_idx)?;
+                    drv.htod_copy_into(&q, &mut gb.up_q)?;
+                    drv.htod_copy_into(&g, &mut gb.up_g)?;
+                    drv.htod_copy_into(&deq, &mut gb.up_deq)?;
+                    drv.htod_copy_into(&deq, &mut gb.up_shadow)?;
+                } else {
+                    drv.htod_copy_into(&idx, &mut gb.down_idx)?;
+                    drv.htod_copy_into(&q, &mut gb.down_q)?;
+                    drv.htod_copy_into(&g, &mut gb.down_g)?;
+                    drv.htod_copy_into(&deq, &mut gb.down_deq)?;
+                    drv.htod_copy_into(&deq, &mut gb.down_shadow)?;
+                }
+            }
+        }
+        drv.synchronize()?;
+        println!("[RESUME] routed experts: the file's E8 v10 planes are the live planes; shadows = the decoded weights (no starting quantization)");
+    } else if gcfg.weight_code != 0 {
+        // Bake-off: quantize the starting shadows once so step 1 already trains through the code.
         let mut zero_f = 0.0f32;
         let mut one_f = 1.0f32;
         let mut code_arg = gcfg.weight_code;
@@ -3867,6 +3950,15 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 best_ckpt = Some((step, last_val, cand));
             }
         }
+        if gcfg.save_steps.contains(&step) {
+            // A multiple of --eval-every (checked at start), so last_val is this step's val pass.
+            let sp = format!("{}.step{}.uor-lut", gcfg.out_path.strip_suffix(".uor-lut").unwrap_or(&gcfg.out_path), step);
+            export_v10(
+                &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &sp, (prev_steps + step) as u32, &last_val,
+                avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
+                &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
+            )?;
+        }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
             log_wc_rms(&drv, &gpu_blocks, d, step)?;
         }
@@ -3877,138 +3969,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let total_secs = t_train_start.elapsed().as_secs_f64().max(1e-6);
-    let total_trained_tokens = gcfg.steps * n_tok;
+    // Steps this run completed (--stop-at-step ends the loop early; --steps alone sets the LR schedule).
+    let steps_done = if gcfg.stop_at_step > 0 { gcfg.stop_at_step.min(gcfg.steps) } else { gcfg.steps };
+    let total_trained_tokens = steps_done * n_tok;
     let avg_train_tps = (total_trained_tokens as f64) / total_secs;
     println!(
         "[DONE TRAIN] {} steps ({:.2}M tokens, next_cursor={}) in {:.1}s ({:.0} train tok/s) | train NLL {:.4} -> {:.4} | val NLL {:.4} -> {:.4}",
-        gcfg.steps, (total_trained_tokens as f64) / 1e6, cursor, total_secs, avg_train_tps,
+        steps_done, (total_trained_tokens as f64) / 1e6, cursor, total_secs, avg_train_tps,
         first_train_nll.unwrap_or(val_init.nll), last_train_nll, val_init.nll, last_val.nll
     );
 
     if gcfg.weight_code == 3 {
-        // UORL v10 export (docs/uorl-v10-e8-spec.md). Re-quantize the final shadows once with
-        // init_only=1, which rewrites the planes the last commit wrote, and count raw-G overflows on
-        // exactly the planes being exported (spec 5.4: the exporter fails, never saturates).
-        drv.htod_copy_into(&[0i32], &mut d_v10_ovf)?;
-        {
-            let mut zero_f = 0.0f32;
-            let mut one_f = 1.0f32;
-            let mut code_arg = 3i32;
-            let mut init_arg = 1i32;
-            let mut ms_arg = 1024i32;
-            for gb in gpu_blocks.iter_mut() {
-                for which in 0..2 {
-                    let (mut rows, mut cols) = if which == 0 { ((ne * inter) as i32, d as i32) } else { ((ne * d) as i32, inter as i32) };
-                    let mut pv: Vec<*mut c_void> = if which == 0 {
-                        vec![gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param(), gb.up_shadow.as_param(), gb.up_deq.as_param()]
-                    } else {
-                        vec![gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param(), gb.down_shadow.as_param(), gb.down_deq.as_param()]
-                    };
-                    pv.extend([
-                        arg_ptr(&mut rows), arg_ptr(&mut cols),
-                        arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
-                        arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
-                        arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
-                    ]);
-                    if which == 0 {
-                        pv.extend([gb.up_idx.as_param(), gb.up_q.as_param(), gb.up_g.as_param()]);
-                    } else {
-                        pv.extend([gb.down_idx.as_param(), gb.down_q.as_param(), gb.down_g.as_param()]);
-                    }
-                    pv.push(d_v10_ovf.as_param());
-                    unsafe {
-                        drv.launch(kernels.adamw_v10, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
-                    }
-                }
-            }
-            drv.synchronize()?;
-        }
-        let ovf = drv.dtoh_copy(&d_v10_ovf)?[0];
-        if ovf != 0 {
-            return Err(format!("V10 EXPORT REFUSED: {ovf} groups have raw G > 32767 (spec 5.4)").into());
-        }
-
-        let steps_done = if gcfg.stop_at_step > 0 { gcfg.stop_at_step.min(gcfg.steps) } else { gcfg.steps };
-        let train_steps = (prev_steps + steps_done) as u32;
-        let val_bpb = last_val.bpt / avg_bytes_per_tok;
-        let val_bpb_x10000 = (val_bpb * 10000.0).round().clamp(0.0, 650_000_000.0) as u32;
-        // Derived from the 4-decimal value so the manifest and the v8 header always agree (spec 6).
-        let val_bpb_x1000 = (val_bpb_x10000 + 5) / 10;
-        let val_nll_x10000 = (last_val.nll * 10000.0).round().clamp(1.0, u32::MAX as f64) as u32;
-
-        let mut base = download_model_from_gpu(
-            &drv, cfg, s_inter, ro_dim, kernels.shm, &d_embed_q8, &gpu_blocks,
-            &d_ro_pos, &d_ro_neg, &d_ro_scale, &d_voc_pos, &d_voc_neg, &d_voc_scale, &d_voc_bias,
-            train_steps, val_bpb_x1000, 0,
-        )?;
-        base.mem_mode = gcfg.mem_mode;
-        for blk in base.blocks.iter_mut() {
-            blk.experts_up.clear();
-            blk.experts_down.clear();
-        }
-
-        let nb_last = gpu_blocks.len() - 1;
-        let (mut e8_up, mut e8_down) = (Vec::with_capacity(nb), Vec::with_capacity(nb));
-        let (mut v2_mismatch, mut v2_noncanon) = (0usize, 0usize);
-        for (bi, gb) in gpu_blocks.iter().enumerate() {
-            let ups = split_e8_planes(&drv.dtoh_copy(&gb.up_idx)?, &drv.dtoh_copy(&gb.up_q)?, &drv.dtoh_copy(&gb.up_g)?, ne, inter, d);
-            let downs = split_e8_planes(&drv.dtoh_copy(&gb.down_idx)?, &drv.dtoh_copy(&gb.down_q)?, &drv.dtoh_copy(&gb.down_g)?, ne, d, inter);
-            if bi == 0 || bi == nb_last {
-                let (m1, c1) = v10_v2_check(&ups, &drv.dtoh_copy(&gb.up_deq)?);
-                let (m2, c2) = v10_v2_check(&downs, &drv.dtoh_copy(&gb.down_deq)?);
-                println!(
-                    "[V10-V2] block {bi}: deq-vs-plane weight mismatches up={m1} down={m2} | non-canonical groups up={c1} down={c2}"
-                );
-                v2_mismatch += m1 + m2;
-                v2_noncanon += c1 + c2;
-            }
-            e8_up.push(ups);
-            e8_down.push(downs);
-        }
-        if v2_mismatch + v2_noncanon != 0 {
-            return Err(format!(
-                "V10-V2 FAILED: {v2_mismatch} weight mismatches, {v2_noncanon} non-canonical groups"
-            ).into());
-        }
-
-        let tok_path = gcfg.tokenizer_path.as_deref()
-            .ok_or("v10 export needs --tokenizer (tokenizer_sha256 is required for trained files)")?;
-        let tok_bytes = std::fs::read(tok_path)?;
-        let manifest = V10Manifest {
-            trained: true,
-            steps: train_steps,
-            val_nll_x10000,
-            val_bpb_x10000,
-            trainer_commit: git_head_commit()?,
-            run: gcfg.v10_run.clone().ok_or("v10 export needs --v10-run NAME")?,
-            data: gcfg.v10_data.clone().ok_or("v10 export needs --v10-data NAME")?,
-            tokenizer_sha256: sha256_hex(&tok_bytes),
-            created_utc: utc_now_iso8601(),
-        };
-        let mut model = UorlV10Model { base, manifest, tokenizer: None, e8_up, e8_down, mem_mode_recorded: true };
-        let chk = verify_full_model_gpu_cpu_parity(
-            &drv, &kernels, cfg, s_inter, ro_dim, &model.base, &mut d_embed_q8, &mut gpu_blocks,
+        export_v10(
+            &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &gcfg.out_path, (prev_steps + steps_done) as u32, &last_val,
+            avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
             &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-            Some(&model),
         )?;
-        model.base.header.parity_checksum = chk;
-        let bytes = model.save_file(&gcfg.out_path)?;
-        // The reload gets its mode from the file alone.
-        let reloaded = UorlV10Model::load_file(&gcfg.out_path)?;
-        if !reloaded.mem_mode_recorded || reloaded.base.mem_mode != gcfg.mem_mode {
-            return Err(format!("V10 EXPORT: the file records mem_mode {}, trained {}", reloaded.base.mem_mode, gcfg.mem_mode).into());
-        }
-        let disk_chk = reloaded.parity_probe();
-        if disk_chk != chk {
-            return Err(format!(
-                "V10 DISK RELOAD PARITY MISMATCH: disk=0x{disk_chk:016x} vs gpu=0x{chk:016x}"
-            ).into());
-        }
-        println!(
-            "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file)",
-            gcfg.out_path, bytes, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-            chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode
-        );
         return Ok(());
     }
 
@@ -4333,6 +4309,238 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
 /// Splits one block's v10 planes (all experts' rows stacked, row-major then group) into per-expert
 /// matrices of `rows × cols`.
+/// UORL v10 export (docs/uorl-v10-e8-spec.md) of the live state, used for the final file and for every
+/// `--save-every`/`--save-at` point. It changes no live buffer, so a save point leaves training as it was.
+///
+/// Each expert matrix is re-quantized from its float shadow (init_only=1) into scratch planes, and the raw-G
+/// overflows are counted on them (spec 5.4: the exporter fails, never saturates). The file carries the live planes,
+/// and every live group must equal its scratch group (the commit kernel keeps live planes == Q(shadow)), or, on a v10
+/// resume, the file's own group (a row no update has touched since the resume keeps the file's planes). A fresh run
+/// therefore writes the same planes as the in-place re-quantization it replaces.
+#[allow(clippy::too_many_arguments)]
+fn export_v10(
+    drv: &CudaDriver,
+    kernels: &Gate1Kernels,
+    cfg: TierConfig,
+    s_inter: usize,
+    ro_dim: usize,
+    gcfg: &Gate1Config,
+    out_path: &str,
+    train_steps: u32,
+    last_val: &EvalMetrics,
+    avg_bytes_per_tok: f64,
+    resume_e8: Option<&(Vec<Vec<E8ExpertMatrix>>, Vec<Vec<E8ExpertMatrix>>)>,
+    d_embed_q8: &mut DeviceBuf<'_, i16>,
+    gpu_blocks: &mut [GpuBlock<'_>],
+    d_ro_pos: &mut DeviceBuf<'_, u64>,
+    d_ro_neg: &mut DeviceBuf<'_, u64>,
+    d_ro_scale: &mut DeviceBuf<'_, i16>,
+    d_voc_pos: &mut DeviceBuf<'_, u64>,
+    d_voc_neg: &mut DeviceBuf<'_, u64>,
+    d_voc_scale: &mut DeviceBuf<'_, i16>,
+    d_voc_bias: &mut DeviceBuf<'_, i16>,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
+    let n_w = ne * inter * d;
+    let mut s_deq = drv.alloc_zeros::<f32>(n_w)?;
+    let mut s_idx = drv.alloc_zeros::<u8>(n_w / 4)?;
+    let mut s_q = drv.alloc_zeros::<u8>(n_w / 16)?;
+    let mut s_g = drv.alloc_zeros::<u16>(n_w / 64)?;
+    let mut s_ovf = drv.alloc_zeros::<i32>(1)?;
+    let (mut e8_up, mut e8_down) = (Vec::with_capacity(nb), Vec::with_capacity(nb));
+    let (mut from_shadow, mut from_file, mut stray) = (0usize, 0usize, 0usize);
+    for (bi, gb) in gpu_blocks.iter_mut().enumerate() {
+        for which in 0..2 {
+            let (rows, cols) = if which == 0 { (inter, d) } else { (d, inter) };
+            let (mut rows_i, mut cols_i) = ((ne * rows) as i32, cols as i32);
+            let (mut zero_f, mut one_f, mut code_arg, mut init_arg, mut ms_arg) = (0.0f32, 1.0f32, 3i32, 1i32, 1024i32);
+            let mut pv: Vec<*mut c_void> = if which == 0 {
+                vec![gb.up_shadow.as_param(), gb.up_m.as_param(), gb.up_v.as_param(), gb.up_shadow.as_param(), s_deq.as_param()]
+            } else {
+                vec![gb.down_shadow.as_param(), gb.down_m.as_param(), gb.down_v.as_param(), gb.down_shadow.as_param(), s_deq.as_param()]
+            };
+            pv.extend([
+                arg_ptr(&mut rows_i), arg_ptr(&mut cols_i),
+                arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
+                arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
+                arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
+                s_idx.as_param(), s_q.as_param(), s_g.as_param(), s_ovf.as_param(),
+            ]);
+            unsafe {
+                drv.launch(kernels.adamw_v10, ((ne * rows) as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
+            }
+            drv.synchronize()?;
+            let scratch = split_e8_planes(&drv.dtoh_copy(&s_idx)?, &drv.dtoh_copy(&s_q)?, &drv.dtoh_copy(&s_g)?, ne, rows, cols);
+            let live = if which == 0 {
+                split_e8_planes(&drv.dtoh_copy(&gb.up_idx)?, &drv.dtoh_copy(&gb.up_q)?, &drv.dtoh_copy(&gb.up_g)?, ne, rows, cols)
+            } else {
+                split_e8_planes(&drv.dtoh_copy(&gb.down_idx)?, &drv.dtoh_copy(&gb.down_q)?, &drv.dtoh_copy(&gb.down_g)?, ne, rows, cols)
+            };
+            let file = resume_e8.map(|(u, dn)| if which == 0 { &u[bi] } else { &dn[bi] });
+            for (e, (lm, sm)) in live.iter().zip(scratch.iter()).enumerate() {
+                for n in 0..lm.num_groups() {
+                    if e8_group_eq(lm, sm, n) {
+                        from_shadow += 1;
+                    } else if file.is_some_and(|f| e8_group_eq(lm, &f[e], n)) {
+                        from_file += 1;
+                    } else {
+                        stray += 1;
+                    }
+                }
+            }
+            if which == 0 { e8_up.push(live) } else { e8_down.push(live) }
+        }
+    }
+    let ovf = drv.dtoh_copy(&s_ovf)?[0];
+    if ovf != 0 {
+        return Err(format!(
+            "V10 EXPORT REFUSED: {ovf} groups have raw G > 32767 when the shadows are re-quantized (spec 5.4){}",
+            if resume_e8.is_some() { "; on a resume this count also covers rows that still hold the file's planes" } else { "" }
+        ).into());
+    }
+    if stray != 0 {
+        return Err(format!(
+            "V10 EXPORT: {stray} live groups equal neither the re-quantized shadow nor the resumed file ({from_shadow} equal the shadow, {from_file} the file)"
+        ).into());
+    }
+    println!(
+        "[V10-PLANES] {} | groups: {from_shadow} equal Q(shadow), {from_file} keep the resumed file's planes, 0 stray, overflow_groups=0",
+        out_path
+    );
+
+    let val_bpb = last_val.bpt / avg_bytes_per_tok;
+    let val_bpb_x10000 = (val_bpb * 10000.0).round().clamp(0.0, 650_000_000.0) as u32;
+    // Derived from the 4-decimal value so the manifest and the v8 header always agree (spec 6).
+    let val_bpb_x1000 = (val_bpb_x10000 + 5) / 10;
+    let val_nll_x10000 = (last_val.nll * 10000.0).round().clamp(1.0, u32::MAX as f64) as u32;
+
+    let mut base = download_model_from_gpu(
+        drv, cfg, s_inter, ro_dim, kernels.shm, d_embed_q8, gpu_blocks,
+        d_ro_pos, d_ro_neg, d_ro_scale, d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
+        train_steps, val_bpb_x1000, 0,
+    )?;
+    base.mem_mode = gcfg.mem_mode;
+    for blk in base.blocks.iter_mut() {
+        blk.experts_up.clear();
+        blk.experts_down.clear();
+    }
+
+    let nb_last = nb - 1;
+    let (mut v2_mismatch, mut v2_noncanon) = (0usize, 0usize);
+    for bi in [0, nb_last] {
+        let gb = &gpu_blocks[bi];
+        let (m1, c1) = v10_v2_check(&e8_up[bi], &drv.dtoh_copy(&gb.up_deq)?);
+        let (m2, c2) = v10_v2_check(&e8_down[bi], &drv.dtoh_copy(&gb.down_deq)?);
+        println!("[V10-V2] block {bi}: deq-vs-plane weight mismatches up={m1} down={m2} | non-canonical groups up={c1} down={c2}");
+        v2_mismatch += m1 + m2;
+        v2_noncanon += c1 + c2;
+    }
+    if v2_mismatch + v2_noncanon != 0 {
+        return Err(format!("V10-V2 FAILED: {v2_mismatch} weight mismatches, {v2_noncanon} non-canonical groups").into());
+    }
+
+    let tok_path = gcfg.tokenizer_path.as_deref()
+        .ok_or("v10 export needs --tokenizer (tokenizer_sha256 is required for trained files)")?;
+    let tok_bytes = std::fs::read(tok_path)?;
+    let manifest = V10Manifest {
+        trained: true,
+        steps: train_steps,
+        val_nll_x10000,
+        val_bpb_x10000,
+        trainer_commit: git_head_commit()?,
+        run: gcfg.v10_run.clone().ok_or("v10 export needs --v10-run NAME")?,
+        data: gcfg.v10_data.clone().ok_or("v10 export needs --v10-data NAME")?,
+        tokenizer_sha256: sha256_hex(&tok_bytes),
+        created_utc: utc_now_iso8601(),
+    };
+    let mut model = UorlV10Model { base, manifest, tokenizer: None, e8_up, e8_down, mem_mode_recorded: true };
+    let chk = verify_full_model_gpu_cpu_parity(
+        drv, kernels, cfg, s_inter, ro_dim, &model.base, d_embed_q8, gpu_blocks,
+        d_ro_pos, d_ro_neg, d_ro_scale, d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
+        Some(&model),
+    )?;
+    model.base.header.parity_checksum = chk;
+    let bytes = model.save_file(out_path)?;
+    // The reload gets its mode from the file alone.
+    let reloaded = UorlV10Model::load_file(out_path)?;
+    if !reloaded.mem_mode_recorded || reloaded.base.mem_mode != gcfg.mem_mode {
+        return Err(format!("V10 EXPORT: the file records mem_mode {}, trained {}", reloaded.base.mem_mode, gcfg.mem_mode).into());
+    }
+    let disk_chk = reloaded.parity_probe();
+    if disk_chk != chk {
+        return Err(format!("V10 DISK RELOAD PARITY MISMATCH: disk=0x{disk_chk:016x} vs gpu=0x{chk:016x}").into());
+    }
+    println!(
+        "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file)",
+        out_path, bytes, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
+        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode
+    );
+    Ok(chk)
+}
+
+/// Group `n` of two E8 matrices: the same 16 root indices, 4 q bytes and G.
+fn e8_group_eq(a: &E8ExpertMatrix, b: &E8ExpertMatrix, n: usize) -> bool {
+    a.g[n] == b.g[n] && a.idx[16 * n..16 * n + 16] == b.idx[16 * n..16 * n + 16] && a.q[4 * n..4 * n + 4] == b.q[4 * n..4 * n + 4]
+}
+
+/// The inverse of `split_e8_planes` for one block's experts, plus the dequantized weights `G·W̃·2^−19` the commit kernel
+/// writes for the same planes (exact in f32: |G·W̃| < 2^22, and the division is by a power of two).
+fn flatten_e8_planes(mats: &[E8ExpertMatrix]) -> (Vec<u8>, Vec<u8>, Vec<u16>, Vec<f32>) {
+    let (mut idx, mut q, mut g, mut deq) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for m in mats {
+        idx.extend_from_slice(&m.idx);
+        q.extend_from_slice(&m.q);
+        g.extend_from_slice(&m.g);
+        for n in 0..m.num_groups() {
+            let gs = m.g[n] as f32;
+            deq.extend(m.w_tilde_group(n).iter().map(|&w| gs * w as f32 / 524_288.0));
+        }
+    }
+    (idx, q, g, deq)
+}
+
+/// Shape check for a v10 resume: the loaded model against the fresh init of the same mode (header shape fields and
+/// the length of every tensor), and the E8 expert planes against the expert shape. None = the shapes agree.
+fn v10_resume_shape_diff(
+    fresh: &UorlV2Model,
+    loaded: &UorlV2Model,
+    e8_up: &[Vec<E8ExpertMatrix>],
+    e8_down: &[Vec<E8ExpertMatrix>],
+) -> Option<String> {
+    let (a, b) = (&fresh.header, &loaded.header);
+    let ha = [a.num_blocks, a.d_model, a.num_heads, a.sh_modes, a.shared_inter, a.expert_inter, a.num_experts, a.ro_dim, a.vocab_size];
+    let hb = [b.num_blocks, b.d_model, b.num_heads, b.sh_modes, b.shared_inter, b.expert_inter, b.num_experts, b.ro_dim, b.vocab_size];
+    if ha != hb {
+        return Some(format!("header [blocks d heads sh_modes shared expert experts ro_dim vocab] {hb:?}, this run {ha:?}"));
+    }
+    fn bp(m: &TernaryBitPlaneMatrix) -> [usize; 5] {
+        [m.rows, m.cols, m.pos_bits.len(), m.neg_bits.len(), m.row_scale_q15.len()]
+    }
+    if fresh.embed_q8.len() != loaded.embed_q8.len()
+        || bp(&fresh.ro_proj) != bp(&loaded.ro_proj)
+        || bp(&fresh.vocab_rows) != bp(&loaded.vocab_rows)
+        || fresh.vocab_bias_q8.len() != loaded.vocab_bias_q8.len()
+        || fresh.blocks.len() != loaded.blocks.len()
+    {
+        return Some("embedding, readout or block count".into());
+    }
+    for (i, (f, l)) in fresh.blocks.iter().zip(loaded.blocks.iter()).enumerate() {
+        let lf = [f.w_conv.len(), f.w_rotor.len(), f.w_sh_k.len(), f.w_sh_q.len(), f.w_sh_out.len(), f.router_bias.len()];
+        let ll = [l.w_conv.len(), l.w_rotor.len(), l.w_sh_k.len(), l.w_sh_q.len(), l.w_sh_out.len(), l.router_bias.len()];
+        let mf = [bp(&f.w_attn_q), bp(&f.w_attn_k), bp(&f.w_attn_v), bp(&f.w_gate), bp(&f.shared_up), bp(&f.shared_down)];
+        let ml = [bp(&l.w_attn_q), bp(&l.w_attn_k), bp(&l.w_attn_v), bp(&l.w_gate), bp(&l.shared_up), bp(&l.shared_down)];
+        if lf != ll || mf != ml {
+            return Some(format!("block {i}: [conv rotor sh_k sh_q sh_out router] {ll:?} vs {lf:?}; [q k v gate shared_up shared_down] {ml:?} vs {mf:?}"));
+        }
+        let (inter, d, ne) = (fresh.header.expert_inter as usize, fresh.header.d_model as usize, fresh.header.num_experts as usize);
+        let ok = |ms: &Vec<E8ExpertMatrix>, r: usize, c: usize| ms.len() == ne && ms.iter().all(|m| m.rows == r && m.cols == c);
+        if e8_up.len() <= i || e8_down.len() <= i || !ok(&e8_up[i], inter, d) || !ok(&e8_down[i], d, inter) {
+            return Some(format!("block {i}: E8 expert planes are not {ne} x ({inter}x{d} up, {d}x{inter} down)"));
+        }
+    }
+    None
+}
+
 fn split_e8_planes(idx: &[u8], q: &[u8], g: &[u16], ne: usize, rows: usize, cols: usize) -> Vec<E8ExpertMatrix> {
     let gpe = rows * cols / V10_GROUP_SIZE;
     (0..ne)

@@ -556,6 +556,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut log_every: usize = 0;
     let mut diag_every: usize = 0;
     let mut stop_at_step: usize = 0;
+    let mut save_every: usize = 0;
+    let mut save_at: Vec<usize> = Vec::new();
     let mut weight_code: i32 = 0;
     // P1 carrier-gradient fix options; all off reproduces v19/P0.
     let mut carrier_exact_bwd = false;
@@ -674,6 +676,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             "--stop-at-step" if i + 1 < args.len() => {
                 stop_at_step = args[i + 1].parse().expect("--stop-at-step takes an integer");
+                i += 2;
+            }
+            "--save-every" if i + 1 < args.len() => {
+                save_every = args[i + 1].parse().expect("--save-every takes an integer");
+                i += 2;
+            }
+            "--save-at" if i + 1 < args.len() => {
+                save_at = args[i + 1].split(',').map(|s| s.trim().parse().expect("--save-at takes comma-separated step numbers")).collect();
                 i += 2;
             }
             "--v10-run" if i + 1 < args.len() => {
@@ -853,6 +863,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             log_every,
             diag_every,
             stop_at_step,
+            save_steps: {
+                let mut v = save_at.clone();
+                if save_every > 0 {
+                    let last = if stop_at_step > 0 { stop_at_step.min(eff_steps) } else { eff_steps };
+                    v.extend((1..=last / save_every).map(|k| k * save_every));
+                }
+                v.sort_unstable();
+                v.dedup();
+                v
+            },
             weight_code,
             carrier_exact_bwd,
             norm_true_scale,

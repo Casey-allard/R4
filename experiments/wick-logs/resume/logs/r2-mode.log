@@ -1,0 +1,10 @@
+[DATA] Loaded UORT v1 stream: 30000000 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 0.06s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E RESUME | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=6 x Seq=2048 (12288 tok/step) | Steps=0 | EvalEvery=250 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/r2-mode.uor-lut
+============================================================================
+[SPLIT] Train=28000000 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.09s, n=49998) Uniform: NLL=8.318 BPB=5.828 | Unigram: NLL=6.889 BPB=4.827 | Bigram: NLL=7.757 BPB=5.435 Top1=0.54%
+Error: "RESUME: /mnt/nvme2tb/claude/uor-native/runs/memmode-runs/e-f10k.stamped.uor-lut records mem_mode 10 (recorded=true), but this run asks for --mem-mode 9"

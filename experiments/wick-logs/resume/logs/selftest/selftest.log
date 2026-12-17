@@ -1,0 +1,84 @@
+=== 2026-12-17T21:20:37Z gates selftest, lib aa602f7324569393
+  smoke t pass: the reference file 8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391
+ok   pass  smoke: the reference itself
+  smoke t pass: 1 byte differs, offset 4000, reference 50, this run 51 | BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391
+ok   pass  smoke: 1 body byte +1 (G0 rule allows <= 2)
+  smoke t FAIL: byte 4000 differs in the header or by more than 2 (50, 53)
+ok   fail  smoke: 1 body byte +3
+  smoke t FAIL: byte 60 differs in the header or by more than 2 (8, 9)
+ok   fail  smoke: 1 header byte +1
+  smoke t FAIL: 2 bytes differ from the reference file
+ok   fail  smoke: 2 body bytes +1
+  smoke t FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.9391] is not the reference [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391]
+ok   fail  smoke: post-training val NLL changed in the log
+  smoke t FAIL: no file or no BIT-EXACT line
+ok   fail  smoke: no BIT-EXACT line
+  smoke plain FAIL: exit 1
+  smoke nts FAIL: exit 1
+  smoke exact FAIL: exit 1
+  smoke d1 FAIL: exit 1
+  smoke d2 FAIL: exit 1
+  smoke s1 FAIL: exit 1
+  smoke s2 FAIL: exit 1
+  smoke v11a FAIL: exit 1
+  smoke v11b FAIL: exit 1
+  smoke v11c FAIL: exit 1
+  smoke v11d FAIL: exit 1
+  smoke v11e FAIL: exit 1
+  smoke v11f FAIL: exit 1
+ok   fail  legacy smokes: a trainer that always fails
+  smoke plain FAIL: byte 4000 differs in the header or by more than 2 (50, 53)
+  smoke nts FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0x1c52987958600436 train NLL 8.3495 -> 7.5547 val-after 7.6416]
+  smoke exact FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0x8bdd9876a2373a51 train NLL 8.3495 -> 7.5439 val-after 7.6335]
+  smoke d1 FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0x3bba032b8b4ac78f train NLL 8.3476 -> 7.5483 val-after 7.6395]
+  smoke d2 FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0xd10b3a87c74e8a25 train NLL 8.3536 -> 7.5466 val-after 7.6372]
+  smoke s1 FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0x890d0e3d49b37bfa train NLL 8.3496 -> 7.5446 val-after 7.6378]
+  smoke s2 FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0x4b45c9b8099041fd train NLL 8.3488 -> 7.5465 val-after 7.6379]
+  smoke v11a FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0xd03e12fa158b5458 train NLL 8.3481 -> 7.5467 val-after 7.6346]
+  smoke v11b FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0xb32831f189483c17 train NLL 8.3519 -> 7.5457 val-after 7.6356]
+  smoke v11c FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0x9ae4fa9fce0b2034 train NLL 8.3518 -> 7.5515 val-after 7.6388]
+  smoke v11d FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0x2aa9daf87718e315 train NLL 8.3535 -> 7.5483 val-after 7.6369]
+  smoke v11e FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0x16f5b76f7ca360de train NLL 8.3531 -> 7.5464 val-after 7.6370]
+  smoke v11f FAIL: [BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391] is not the reference [BIT-EXACT checksum=0x987361c73f294bc9 train NLL 8.3531 -> 7.5453 val-after 7.6349]
+ok   fail  legacy smokes: a trainer whose files differ by 3 in one byte
+  smoke t FAIL: cmp error: cmp: /mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/selftest/fx/s7.uor-lut: Permission denied
+ok   fail  smoke: an unreadable file (cmp error)
+ok   fail  isnan: finite log
+ok   pass  isnan: NaN val NLL
+ok   pass  isnan: infinite grad_norm
+ok   pass  train: a command that ends with exit 0
+ok   fail  train: a command that exits 3
+ok   fail  train: NaN mid-run is caught and the command stopped
+ok   pass  train: the NaN stop took under 20 s, not the command's 120 s
+ok   pass  parity: GPU == disk
+ok   fail  parity: GPU != disk
+ok   fail  parity: a mismatch line in the log
+ok   fail  parity: no export line
+ok   pass  fuse: dhmem sums to 8
+ok   fail  fuse: d_qk does not sum to 8
+ok   pass  v10 weights: V11-F vs its 0-step resume (manifests differ)
+ok   fail  v10 weights: one byte of the last expert section
+ok   fail  v10 weights: one byte of the stored parity
+ok   fail  v10 weights: a truncated file
+ok   fail  v10 weights: a corrupt manifest length (byte 91) cannot hide the file
+ok   fail  v10 weights: one header byte in 92..127
+ok   fail  v10 weights: the first byte past the larger manifest
+ok   pass  probe: self-check 0 and exit 0
+ok   pass  probe: recallprobe self-check format
+ok   fail  probe: self-check 3
+ok   fail  probe: exit 1
+ok   fail  probe: no self-check line
+ok   pass  contract-ref: greedy reference for V11-F
+  contract st pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+ok   pass  contract: V11-F passes WO-04 with 0 skipped
+  contract st-planted-parity FAIL: exit 1 # tests 12 # pass 11 # fail 1 # skipped 0 
+  contract st-planted-greedy FAIL: exit 1 # tests 12 # pass 11 # fail 1 # skipped 0 
+  contract st planted defects: both caught (parity byte 48, greedy id +1)
+ok   pass  contract: both planted defects caught
+  contract st-flip FAIL: exit 1 # tests 12 # pass 11 # fail 1 # skipped 0 
+ok   fail  contract: a flipped parity byte fails
+  contract st-noid-planted-parity FAIL: exit 1 # tests 12 # pass 11 # fail 1 # skipped 0 
+  contract st-noid planted defects FAIL: 1 of 2 caught
+ok   fail  contract planted: a greedy reference without expectedTokenIds (defect b cannot be planted)
+ok   fail  contract-ref: a missing model
+SELFTEST_PASS 2026-12-17T21:20:49Z
