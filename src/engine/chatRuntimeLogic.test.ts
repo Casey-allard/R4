@@ -1124,17 +1124,17 @@ test('advanceTaskStepsForTool and finalizeTurnTaskSteps settle active steps clea
     ['done', 'pending', 'pending']
   );
 
-  // Completed turn with enough action tools marks remaining steps done cleanly
+  // Completed turn promotes active in_progress steps to done without fabricating pending steps
   const finishedSmall = finalizeTurnTaskSteps(afterFirst, {
     ok: true,
     executedActionTools: 2,
   })!;
   assert.deepEqual(
     finishedSmall.map((s) => s.status),
-    ['done', 'done', 'done']
+    ['done', 'done', 'pending']
   );
 
-  // Longer plan with all pending steps marks only executed count when turn did fewer actions
+  // Longer plan with untouched pending steps keeps them pending rather than claiming done
   const fiveSteps = [
     { title: 'Step A inspect files', status: 'pending' as const },
     { title: 'Step B read config', status: 'pending' as const },
@@ -1148,7 +1148,7 @@ test('advanceTaskStepsForTool and finalizeTurnTaskSteps settle active steps clea
   })!;
   assert.deepEqual(
     partialDone.map((s) => s.status),
-    ['done', 'done', 'pending', 'pending', 'pending']
+    ['pending', 'pending', 'pending', 'pending', 'pending']
   );
 });
 

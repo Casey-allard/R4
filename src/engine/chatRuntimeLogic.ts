@@ -2290,22 +2290,9 @@ export function finalizeTurnTaskSteps<T extends TaskChecklistStepLike>(
     );
   }
 
-  let next = steps.map((s) =>
+  return steps.map((s) =>
     s.status === 'in_progress' ? { ...s, status: 'done' as const } : { ...s }
   );
-  const hasDone = next.some((s) => s.status === 'done');
-  if (!hasDone) {
-    const markCount = Math.min(next.length, opts.executedActionTools);
-    next = next.map((s, idx) =>
-      idx < markCount && s.status === 'pending' ? { ...s, status: 'done' as const } : s
-    );
-  }
-  if (next.length <= opts.executedActionTools + 1) {
-    next = next.map((s) =>
-      s.status === 'pending' ? { ...s, status: 'done' as const } : s
-    );
-  }
-  return next;
 }
 
 

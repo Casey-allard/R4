@@ -513,13 +513,13 @@ export const AGENT_TOOL_REGISTRY: readonly AgentToolDefinition[] = [
     name: 'studio_view',
     label: 'Switch Studio View',
     category: 'studio',
-    description: 'Switch the active Antigravity Studio view (agent, files, models, traces, or api).',
+    description: 'Switch the active Antigravity Studio view (agent, files, traces, telemetry, or scoreboard).',
     requiresReviewInSafeMode: false,
     sampleArgs: { view: 'files' },
     parameters: {
       type: 'object',
       properties: {
-        view: { type: 'string', enum: ['agent', 'files', 'models', 'traces', 'api'] },
+        view: { type: 'string', enum: ['agent', 'files', 'traces', 'telemetry', 'scoreboard'] },
       },
       required: ['view'],
     },
@@ -2502,7 +2502,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
   }
 
   const enabled = opts.enabledTools ?? getDefaultEnabledTools();
-  const hasGithubContext = Boolean(opts.activeGithubRepo || opts.allowOnlineTools);
+  const hasGithubContext = Boolean(opts.activeGithubRepo);
   const toolSpecs: string[] = [];
   if (enabled.workspace_list) toolSpecs.push('workspace_list');
   if (enabled.workspace_read) toolSpecs.push('workspace_read: path');

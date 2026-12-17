@@ -175,7 +175,7 @@ export function CommandPalette({
         group: 'Settings',
         label: 'Settings: Rules & Memory',
         detail: 'Manage persistent Studio rules, memories, AGENTS.md & workflows (/learn)',
-        run: () => onOpenSettings('rules'),
+        run: () => onOpenSettings('tools'),
       },
       {
         id: 's-tools',
@@ -196,7 +196,7 @@ export function CommandPalette({
         group: 'Settings',
         label: 'Settings: Plugins, Skills & MCP',
         detail: 'Install skills and connect live MCP servers',
-        run: () => onOpenSettings('plugins'),
+        run: () => onOpenSettings('tools'),
       },
       {
         id: 's-github',
@@ -210,7 +210,7 @@ export function CommandPalette({
         group: 'Settings',
         label: 'Settings: API Harness',
         detail: 'Free zero-auth OpenAI v1 gateway & local endpoints',
-        run: () => onOpenSettings('api'),
+        run: () => onOpenSettings('models'),
       },
     ];
 

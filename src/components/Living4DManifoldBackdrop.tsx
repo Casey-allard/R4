@@ -150,10 +150,19 @@ export function Living4DManifoldBackdrop({
       const stageH = Math.max(100, h - topInset);
 
       const cx = leftInset + stageW * 0.5;
-      const cy = topInset + stageH * 0.5;
-      const baseScale = Math.min(stageW, stageH) * (isEmbedded ? 0.44 : isHero ? 0.39 : 0.34);
+      const cy = isHero ? topInset + stageH * 0.36 : topInset + stageH * 0.5;
+      const baseScale = Math.min(stageW, stageH) * (isHero ? 0.31 : isEmbedded ? 0.43 : 0.34);
 
-      const alphaMul = mode === 'live' ? (isEmbedded ? 0.96 : isHero ? 0.85 : 0.45) : 0.25;
+      const alphaMul =
+        mode === 'live'
+          ? isHero
+            ? streaming
+              ? 0.72
+              : 0.42
+            : isEmbedded
+              ? 0.9
+              : 0.42
+          : 0.22;
 
       const qScale = 1 / (1 << 30);
       const qa = m.s3[0] * qScale;
@@ -175,14 +184,12 @@ export function Living4DManifoldBackdrop({
       const cosX = Math.cos(st.smoothRotX);
       const sinX = Math.sin(st.smoothRotX);
 
-      // Accent palette: 4D Active = Sapphire/Cyan, Streaming Decode = Mint/Emerald, 2D Ablated = Amber
+      // Refined instrumentation palette: calm platinum ambient + crisp Sky accent when active
       const activeRgb = !m.preserve4DRadialFiber
         ? '245, 158, 11'
         : streaming && phase === 'thinking'
-          ? '129, 140, 248'
-          : streaming
-            ? '74, 222, 128'
-            : '79, 139, 255';
+          ? '161, 161, 170'
+          : '56, 189, 248';
 
       const projectS3 = (
         x1: number,
@@ -263,14 +270,16 @@ export function Living4DManifoldBackdrop({
             }
 
             if (isCl06Highlighted) {
-              ctx.strokeStyle = `rgba(${activeRgb}, ${(0.56 + pulse * 0.26) * alphaMul})`;
-              ctx.lineWidth = streaming ? 1.9 : 1.45;
+              ctx.strokeStyle = `rgba(${activeRgb}, ${(0.42 + pulse * 0.22) * alphaMul})`;
+              ctx.lineWidth = streaming ? 1.65 : 1.25;
             } else if (isIcosianHighlighted) {
-              ctx.strokeStyle = `rgba(56, 189, 248, ${(0.34 + pulse * 0.18) * alphaMul})`;
-              ctx.lineWidth = 1.2;
+              ctx.strokeStyle = `rgba(228, 228, 234, ${(0.2 + pulse * 0.12) * alphaMul})`;
+              ctx.lineWidth = 0.95;
             } else {
-              ctx.strokeStyle = `rgba(${activeRgb}, ${(0.1 + layer * 0.04) * alphaMul})`;
-              ctx.lineWidth = 0.8;
+              ctx.strokeStyle = isHero
+                ? `rgba(228, 228, 234, ${(0.065 + layer * 0.022) * alphaMul})`
+                : `rgba(${activeRgb}, ${(0.09 + layer * 0.035) * alphaMul})`;
+              ctx.lineWidth = 0.75;
             }
             ctx.stroke();
           }
@@ -388,9 +397,9 @@ export function Living4DManifoldBackdrop({
           ctx.moveTo(a.x, a.y);
           ctx.lineTo(b.x, b.y);
           ctx.strokeStyle = m.preserve4DRadialFiber
-            ? `rgba(74, 222, 128, ${(0.12 + ageFrac * 0.78) * alphaMul})`
+            ? `rgba(56, 189, 248, ${(0.1 + ageFrac * (isHero ? 0.45 : 0.72)) * alphaMul})`
             : `rgba(245, 158, 11, ${(0.12 + ageFrac * 0.56) * alphaMul})`;
-          ctx.lineWidth = 0.9 + ageFrac * (isHero ? 2.4 : 1.5);
+          ctx.lineWidth = 0.85 + ageFrac * (isHero ? 1.6 : 1.4);
           ctx.stroke();
         }
 
@@ -510,7 +519,11 @@ export function Living4DManifoldBackdrop({
       aria-hidden="true"
       className={
         embedded
-          ? 'pointer-events-none block h-full w-full'
+          ? `pointer-events-none block h-full w-full ${
+              heroStage
+                ? '[mask-image:radial-gradient(ellipse_70%_58%_at_50%_38%,black_15%,transparent_80%)]'
+                : ''
+            }`
           : 'pointer-events-none fixed inset-0 z-0 h-full w-full'
       }
     />

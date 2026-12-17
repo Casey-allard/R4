@@ -673,7 +673,7 @@ export function OtelObservabilityView({
   const llmLabels = useMemo(() => llmMetrics.map((m) => m.label), [llmMetrics]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#090B0F] text-[#E6ECF8] overflow-y-auto">
+    <div className="flex-1 min-h-0 flex flex-col bg-[#09090B] text-[#E6ECF8] overflow-y-auto">
       <div className="w-full max-w-[1440px] mx-auto px-5 py-6 md:px-8 space-y-4">
         {/* Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.055]">

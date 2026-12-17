@@ -46,8 +46,18 @@ function summarizeTouchedFiles(toolCalls: readonly StudioToolCallLog[]): Touched
     let kind: TouchedFileSummary['kind'] = 'edit';
 
     if (tc.name === 'workspace_replace') {
-      const oldText = typeof tc.args.old_text === 'string' ? tc.args.old_text : '';
-      const newText = typeof tc.args.new_text === 'string' ? tc.args.new_text : '';
+      const oldText =
+        typeof tc.args.target === 'string'
+          ? tc.args.target
+          : typeof tc.args.old_text === 'string'
+            ? tc.args.old_text
+            : '';
+      const newText =
+        typeof tc.args.replacement === 'string'
+          ? tc.args.replacement
+          : typeof tc.args.new_text === 'string'
+            ? tc.args.new_text
+            : '';
       removed = oldText ? oldText.split('\n').length : 0;
       added = newText ? newText.split('\n').length : 0;
       kind = 'edit';
@@ -356,35 +366,35 @@ export function AntigravityTaskBoundaryCard({
 
                 return (
                   <div key={`${messageId}-tool-${tIdx}`}>
-                    <div className="flex items-center justify-between gap-2 px-3.5 py-1.5 text-[11.5px]">
+                    <div className="flex items-center justify-between gap-2 py-1 text-[12px]">
                       <button
                         type="button"
                         onClick={() => setExpandedToolIdx(isOpen ? null : tIdx)}
                         aria-expanded={isOpen}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:text-white"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:text-white cursor-pointer"
                       >
                         {isOpen ? (
-                          <ChevronDown className="h-3 w-3 shrink-0 text-[#667085]" />
+                          <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
                         ) : (
-                          <ChevronRight className="h-3 w-3 shrink-0 text-[#667085]" />
+                          <ChevronRight className="h-3 w-3 shrink-0 text-[#71717A]" />
                         )}
                         {tc.name === 'python_exec' ? (
-                          <FileCode2 className="h-3 w-3 shrink-0 text-[#34D399]" />
+                          <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
                         ) : tc.name === 'linux_exec' ? (
-                          <Terminal className="h-3 w-3 shrink-0 text-[#34D399]" />
+                          <Terminal strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
                         ) : tc.name === 'workspace_grep' ? (
-                          <Search className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                          <Search strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
                         ) : tc.name === 'artifact_write' ? (
-                          <FileText className="h-3 w-3 shrink-0 text-[#34D399]" />
+                          <FileText strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
                         ) : isFileTool ? (
-                          <FileCode2 className="h-3 w-3 shrink-0 text-[#7AA8FF]" />
+                          <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
                         ) : (
-                          <Wrench className="h-3 w-3 shrink-0 text-[#7AA8FF]" />
+                          <Wrench strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
                         )}
-                        <span className="shrink-0 whitespace-nowrap font-medium text-[#DDE3F0]">
+                        <span className="shrink-0 whitespace-nowrap font-medium text-[#E4E4E7]">
                           {title}
                         </span>
-                        <span className="truncate font-mono text-[11px] text-[#848EA4]">
+                        <span className="truncate font-mono text-[11px] text-[#71717A]">
                           {preview}
                         </span>
                       </button>
@@ -445,13 +455,13 @@ export function AntigravityTaskBoundaryCard({
                     </div>
 
                     {isOpen && (
-                      <div className="max-h-52 overflow-auto border-t border-white/[0.04] bg-[#06080E]/75 p-3 font-mono text-[11px] leading-relaxed">
+                      <div className="max-h-52 overflow-auto rounded-md border border-white/[0.06] bg-[#09090B] p-3 font-mono text-[11px] leading-relaxed">
                         {tc.name === 'workspace_replace' &&
-                        typeof tc.args.old_text === 'string' &&
-                        typeof tc.args.new_text === 'string' ? (
+                        typeof (tc.args.target ?? tc.args.old_text) === 'string' &&
+                        typeof (tc.args.replacement ?? tc.args.new_text) === 'string' ? (
                           <div className="space-y-2">
-                            <div className="overflow-x-auto rounded-lg border border-white/[0.05] bg-[#090C13]">
-                              {String(tc.args.old_text)
+                            <div className="overflow-x-auto rounded-md border border-white/[0.05] bg-[#0D0D10]">
+                              {String(tc.args.target ?? tc.args.old_text)
                                 .split('\n')
                                 .slice(0, 14)
                                 .map((line, li) => (
@@ -462,7 +472,7 @@ export function AntigravityTaskBoundaryCard({
                                     - {line}
                                   </div>
                                 ))}
-                              {String(tc.args.new_text)
+                              {String(tc.args.replacement ?? tc.args.new_text)
                                 .split('\n')
                                 .slice(0, 14)
                                 .map((line, li) => (
@@ -542,13 +552,13 @@ export function AntigravityTurnReviewCard({
   return (
     <div
       data-testid="antigravity-review-card"
-      className="overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0B0F18]/78 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_32px_rgba(0,0,0,0.34)] backdrop-blur-xl"
+      className="overflow-hidden rounded-[10px] border border-white/[0.09] bg-[#131317] shadow-[0_12px_32px_rgba(0,0,0,0.4)]"
     >
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3.5 py-2 text-[11.5px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3.5 py-2 text-[12px]">
         <div className="flex min-w-0 items-center gap-2">
-          <FileDiff className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
-          <span className="font-medium text-white">
+          <FileDiff strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+          <span className="font-medium text-[#F4F4F6]">
             {hasEdits && hasArtifacts
               ? 'Changes & Artifacts'
               : hasEdits
@@ -556,8 +566,8 @@ export function AntigravityTurnReviewCard({
                 : `${artifactNames.length} ${artifactNames.length === 1 ? 'Artifact' : 'Artifacts'} ready`}
           </span>
           {hasEdits && (totalAdded > 0 || totalRemoved > 0) && (
-            <span className="flex items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
-              {totalAdded > 0 && <span className="text-[#4ADE80]">+{totalAdded}</span>}
+            <span className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+              {totalAdded > 0 && <span className="text-[#34D399]">+{totalAdded}</span>}
               {totalRemoved > 0 && <span className="text-[#F87171]">−{totalRemoved}</span>}
             </span>
           )}
@@ -568,7 +578,7 @@ export function AntigravityTurnReviewCard({
             <button
               type="button"
               onClick={onAcceptAllFiles}
-              className="flex items-center gap-1 rounded-lg bg-[#34D399]/14 px-2.5 py-1 text-[11px] font-medium text-[#6EE7B7] ring-1 ring-inset ring-[#34D399]/25 transition-colors hover:bg-[#34D399]/24 hover:text-white"
+              className="flex items-center gap-1 rounded-md bg-[#F4F4F6] px-2.5 py-1 text-[11px] font-medium text-[#09090B] transition-colors hover:bg-white cursor-pointer"
             >
               <Check className="h-3 w-3" />
               <span>Accept All</span>
@@ -579,7 +589,7 @@ export function AntigravityTurnReviewCard({
               type="button"
               onClick={() => onRewindToCheckpoint(checkpointForTurn)}
               title="Restore conversation & workspace files to before this turn"
-              className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-[#FBBF24] transition-colors hover:border-[#FBBF24]/35 hover:bg-[#FBBF24]/10 hover:text-[#FDE68A]"
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
             >
               <History className="h-3 w-3" />
               <span>Rewind</span>
@@ -598,18 +608,18 @@ export function AntigravityTurnReviewCard({
             <button
               type="button"
               onClick={() => onOpenArtifactByName(artName)}
-              className="flex min-w-0 flex-1 items-center gap-2 text-left"
+              className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
             >
-              <FileText className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
-              <span className="truncate font-mono text-[11.5px] font-medium text-[#E8EEF9]">
+              <FileText strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+              <span className="truncate font-mono text-[11.5px] font-medium text-[#F4F4F6]">
                 {artName}
               </span>
-              <span className="shrink-0 text-[10.5px] text-[#7A859A]">Artifact</span>
+              <span className="shrink-0 text-[11px] text-[#71717A]">Artifact</span>
             </button>
             <button
               type="button"
               onClick={() => onOpenArtifactByName(artName)}
-              className="shrink-0 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10.5px] font-medium text-[#7AA8FF] transition-colors hover:border-[#38BDF8]/40 hover:text-white"
+              className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
             >
               Review
             </button>

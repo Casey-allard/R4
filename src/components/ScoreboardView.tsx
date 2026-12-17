@@ -228,7 +228,7 @@ export function ScoreboardView({
   return (
     <div
       data-testid="scoreboard-view"
-      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#090B0F] px-5 py-6 md:px-8 text-[#E6E8EC]"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#09090B] px-5 py-6 md:px-8 text-[#E6E8EC]"
     >
       <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col">
       {/* Header */}
@@ -268,7 +268,7 @@ export function ScoreboardView({
             type="button"
             data-testid="scoreboard-upload-btn"
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-lg bg-[#EDF2FC] px-3 py-1.5 text-xs font-medium text-[#090B0F] transition-all hover:bg-white active:scale-[0.98]"
+            className="flex items-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.08] px-3 py-1.5 text-xs font-medium text-white transition-all hover:bg-white/[0.13] active:scale-[0.98]"
           >
             <Upload className="h-3.5 w-3.5" />
             Load Receipt
@@ -331,16 +331,16 @@ export function ScoreboardView({
             <span>Verified UOR-R4 V11 Research Ledger (PRs #15–#19)</span>
           </button>
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-            <span className="rounded-full border border-[#34D399]/30 bg-[#34D399]/10 px-2 py-0.5 text-[#6EE7B7]">
+            <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[#A1A1AA]">
               Zero Softmax / Exp / Sigmoid
             </span>
-            <span className="rounded-full border border-[#38BDF8]/30 bg-[#38BDF8]/10 px-2 py-0.5 text-[#7DD3FC]">
+            <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[#A1A1AA]">
               Bit-Exact GPU == CPU == Disk
             </span>
-            <span className="rounded-full border border-white/[0.12] bg-white/[0.04] px-2 py-0.5 text-[#C5CEE0]">
+            <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[#A1A1AA]">
               Clifford Store OFF
             </span>
-            <span className="rounded-full border border-purple-400/30 bg-purple-400/10 px-2 py-0.5 text-purple-200">
+            <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[#A1A1AA]">
               1,200/1,200 Fwd Determinism
             </span>
           </div>

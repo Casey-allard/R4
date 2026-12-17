@@ -1,16 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
-  FileDiff,
-  Loader2,
   MessageSquare,
   Pencil,
   Pin,
-  Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
 import { AgentArtifact } from '../engine/agentToolHarness';
+import { HopfPulseGlyph } from './StudioGraphics';
 
 export interface AgentSessionSummary {
   readonly id: string;
@@ -32,10 +30,10 @@ interface AntigravityRailProps {
   onDeleteSession: (id: string) => void;
   onRenameSession?: (id: string, nextTitle: string) => void;
   onTogglePinSession?: (id: string) => void;
-  artifacts: readonly AgentArtifact[];
-  activeArtifactId: string | null;
-  onOpenArtifact: (artifact: AgentArtifact) => void;
-  onOpenCommandPalette: () => void;
+  artifacts?: readonly AgentArtifact[];
+  activeArtifactId?: string | null;
+  onOpenArtifact?: (artifact: AgentArtifact) => void;
+  onOpenCommandPalette?: () => void;
   onOpenSettings?: () => void;
   modifiedFilesCount?: number;
   onOpenDiffReview?: () => void;
@@ -47,12 +45,9 @@ export function AntigravityRail({
   sessions,
   activeSessionId,
   onSelectSession,
-  onCreateSession,
   onDeleteSession,
   onRenameSession,
   onTogglePinSession,
-  modifiedFilesCount = 0,
-  onOpenDiffReview,
   widthPx,
   embedded = false,
 }: AntigravityRailProps) {
@@ -94,10 +89,10 @@ export function AntigravityRail({
     return (
       <div
         key={session.id}
-        className={`group flex items-center justify-between gap-1 rounded-xl px-2 py-1.5 text-xs transition-all ${
+        className={`group relative rounded-lg px-2.5 py-2 text-xs transition-colors ${
           active
-            ? 'bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-            : 'text-[#8A93A6] hover:bg-white/[0.04] hover:text-[#DCE2F0]'
+            ? 'bg-white/[0.08] text-[#F4F4F6]'
+            : 'text-[#A1A1AA] hover:bg-white/[0.04] hover:text-[#F4F4F6]'
         }`}
       >
         {isRenaming ? (
@@ -125,7 +120,7 @@ export function AntigravityRail({
               onBlur={() => setRenamingSessionId(null)}
               autoFocus
               aria-label={`Rename ${session.title}`}
-              className="min-w-0 flex-1 rounded-md border border-[#38BDF8]/50 bg-[#090B0F] px-2 py-0.5 text-[11.5px] text-white focus:outline-none"
+              className="min-w-0 flex-1 rounded-md border border-white/20 bg-[#09090B] px-2 py-0.5 text-[12px] text-white focus:outline-none"
             />
           </form>
         ) : (
@@ -133,52 +128,52 @@ export function AntigravityRail({
             <button
               type="button"
               onClick={() => onSelectSession(session.id)}
-              className="flex min-w-0 flex-1 items-start gap-2 text-left"
+              className="flex w-full min-w-0 items-start gap-2 text-left cursor-pointer"
             >
               <span className="mt-0.5 shrink-0">
                 {isRunning ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38BDF8]" />
+                  <HopfPulseGlyph size={14} />
                 ) : isUnread ? (
                   <span
                     aria-label="Completed chat"
-                    className="mt-1 block h-2 w-2 rounded-full bg-[#34D399] shadow-[0_0_8px_rgba(52,211,153,0.65)]"
+                    className="mt-1 block h-2 w-2 rounded-full bg-[#34D399]"
                   />
                 ) : (
                   <MessageSquare
-                    className={`h-3.5 w-3.5 ${active ? 'text-[#38BDF8]' : 'text-[#556075]'}`}
+                    strokeWidth={1.6}
+                    className={`h-3.5 w-3.5 ${active ? 'text-[#38BDF8]' : 'text-[#52525B]'}`}
                   />
                 )}
               </span>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[12px] font-medium" title={session.title}>
+                <div className="truncate text-[12.5px] font-medium leading-snug" title={session.title}>
                   {session.title}
                 </div>
-                <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] tabular-nums text-[#5E687C]">
+                <div className="mt-0.5 flex items-center gap-1.5 whitespace-nowrap text-[11px] tabular-nums text-[#71717A]">
                   <span>{session.messageCount} turns</span>
-                  <span>· {session.updatedAt}</span>
+                  <span>·</span>
+                  <span>{session.updatedAt}</span>
                   {Boolean(session.editedFilesCount) && (
-                    <span className="text-[#FBBF24]/85">· {session.editedFilesCount}f</span>
-                  )}
-                  {Boolean(session.artifactCount) && (
-                    <span className="text-[#34D399]/85">· {session.artifactCount} art</span>
+                    <span className="text-[#F59E0B]">· {session.editedFilesCount}f</span>
                   )}
                 </div>
               </div>
             </button>
-            <div className="flex shrink-0 items-center gap-0.5">
+
+            <div className="pointer-events-none absolute top-1/2 right-1.5 flex -translate-y-1/2 items-center gap-0.5 rounded-md bg-[#18181E]/95 px-1 py-0.5 opacity-0 shadow-sm ring-1 ring-white/[0.08] transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
               {onTogglePinSession && (
                 <button
                   type="button"
                   onClick={() => onTogglePinSession(session.id)}
                   aria-label={session.pinned ? `Unpin ${session.title}` : `Pin ${session.title}`}
                   title={session.pinned ? 'Unpin chat' : 'Pin chat'}
-                  className={`rounded-md p-1 transition-all ${
+                  className={`rounded p-1 transition-colors cursor-pointer ${
                     session.pinned
                       ? 'text-[#38BDF8]'
-                      : 'text-[#5E677A] opacity-0 group-hover:opacity-100 hover:bg-white/[0.08] hover:text-white focus:opacity-100'
+                      : 'text-[#71717A] hover:bg-white/[0.08] hover:text-white'
                   }`}
                 >
-                  <Pin className="h-3 w-3" />
+                  <Pin strokeWidth={1.65} className="h-3 w-3" />
                 </button>
               )}
               {onRenameSession && (
@@ -190,9 +185,9 @@ export function AntigravityRail({
                   }}
                   aria-label={`Rename chat ${session.title}`}
                   title="Rename chat"
-                  className="rounded-md p-1 text-[#5E677A] opacity-0 transition-all hover:bg-white/[0.08] hover:text-white group-hover:opacity-100 focus:opacity-100"
+                  className="rounded p-1 text-[#71717A] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
                 >
-                  <Pencil className="h-3 w-3" />
+                  <Pencil strokeWidth={1.65} className="h-3 w-3" />
                 </button>
               )}
               {sessions.length > 1 && (
@@ -200,9 +195,10 @@ export function AntigravityRail({
                   type="button"
                   onClick={() => onDeleteSession(session.id)}
                   aria-label={`Delete chat ${session.title}`}
-                  className="rounded-md p-1 text-[#5E677A] opacity-0 transition-all hover:bg-white/[0.08] hover:text-[#FCA5A5] group-hover:opacity-100 focus:opacity-100"
+                  title="Delete chat"
+                  className="rounded p-1 text-[#71717A] transition-colors hover:bg-white/[0.08] hover:text-[#F87171] cursor-pointer"
                 >
-                  <Trash2 className="h-3 w-3" />
+                  <Trash2 strokeWidth={1.65} className="h-3 w-3" />
                 </button>
               )}
             </div>
@@ -219,74 +215,38 @@ export function AntigravityRail({
       className={
         embedded
           ? 'flex min-h-0 flex-1 flex-col bg-transparent'
-          : `flex h-full shrink-0 flex-col border-r border-white/[0.06] bg-[#07090D]/88 backdrop-blur-2xl ${
-              widthPx ? '' : 'w-[224px]'
+          : `flex h-full shrink-0 flex-col border-r border-white/[0.06] bg-[#09090B] ${
+              widthPx ? '' : 'w-[228px]'
             }`
       }
     >
-      {/* Prominent New Chat Primary CTA */}
-      <div className="px-2.5 pt-2.5">
-        <button
-          type="button"
-          data-testid="rail-new-chat-btn"
-          onClick={onCreateSession}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#38BDF8]/25 bg-[#38BDF8]/10 px-3 py-1.5 text-xs font-medium text-[#BBE6FE] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] transition-all hover:border-[#38BDF8]/45 hover:bg-[#38BDF8]/18 hover:text-white active:scale-[0.98] cursor-pointer"
-        >
-          <Plus className="h-3.5 w-3.5 text-[#38BDF8]" />
-          <span>New Chat</span>
-        </button>
-      </div>
-
-      {/* Pending Workspace Changes Quick Banner */}
-      {modifiedFilesCount > 0 && onOpenDiffReview && (
-        <div className="px-2.5 pt-2">
-          <button
-            type="button"
-            onClick={onOpenDiffReview}
-            className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#FBBF24]/25 bg-[#FBBF24]/8 px-2.5 py-1.5 text-left text-[11px] font-medium text-[#FCD34D] transition-colors hover:bg-[#FBBF24]/15 hover:text-white cursor-pointer"
-          >
-            <span className="flex items-center gap-1.5 truncate">
-              <FileDiff className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Review Changes</span>
-            </span>
-            <span className="shrink-0 font-mono text-[10px] tabular-nums">{modifiedFilesCount}</span>
-          </button>
-        </div>
-      )}
-
-      <div className="flex min-h-0 flex-1 flex-col space-y-5 overflow-y-auto px-2.5 py-2.5">
-        {/* Chats List */}
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 py-2.5">
         <section className="space-y-1.5">
           <div className="flex items-center justify-between px-1.5">
-            <span className="flex items-center gap-1.5 text-[11px] font-medium text-[#758096]">
-              <MessageSquare className="h-3 w-3 text-[#657087]" />
-              <span>Chats</span>
+            <span className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-[#71717A]">
+              <span>Threads</span>
               {unreadOrRunningCount > 0 && (
-                <span className="font-mono text-[10px] tabular-nums text-[#38BDF8]">
-                  · {unreadOrRunningCount}
-                </span>
+                <span className="tabular-nums text-[#38BDF8]">· {unreadOrRunningCount}</span>
               )}
             </span>
-            <div className="flex items-center gap-0.5">
-              {sessions.length > 2 && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowFilter((v) => !v);
-                    if (showFilter) setFilterQuery('');
-                  }}
-                  aria-label="Filter chats"
-                  title="Filter chats"
-                  className={`flex h-5 w-5 items-center justify-center rounded-md transition-colors ${
-                    showFilter || filterQuery
-                      ? 'bg-white/[0.08] text-white'
-                      : 'text-[#6B7489] hover:bg-white/[0.07] hover:text-white'
-                  }`}
-                >
-                  <Search className="h-3 w-3" />
-                </button>
-              )}
-            </div>
+            {sessions.length > 2 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowFilter((v) => !v);
+                  if (showFilter) setFilterQuery('');
+                }}
+                aria-label="Filter threads"
+                title="Filter threads"
+                className={`flex h-5 w-5 items-center justify-center rounded-md transition-colors cursor-pointer ${
+                  showFilter || filterQuery
+                    ? 'bg-white/[0.09] text-white'
+                    : 'text-[#71717A] hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                <Search strokeWidth={1.65} className="h-3 w-3" />
+              </button>
+            )}
           </div>
 
           {showFilter && (
@@ -295,15 +255,15 @@ export function AntigravityRail({
                 type="text"
                 value={filterQuery}
                 onChange={(e) => setFilterQuery(e.target.value)}
-                placeholder="Filter chats…"
-                className="w-full rounded-lg border border-white/[0.08] bg-white/[0.03] py-1 pr-6 pl-2 text-[11.5px] text-white placeholder-[#606A7E] focus:border-[#38BDF8]/40 focus:outline-none"
+                placeholder="Filter threads…"
+                className="w-full rounded-md border border-white/[0.08] bg-[#131317] py-1 pr-6 pl-2 text-[12px] text-white placeholder-[#71717A] focus:border-white/25 focus:outline-none"
               />
               {filterQuery && (
                 <button
                   type="button"
                   onClick={() => setFilterQuery('')}
                   aria-label="Clear filter"
-                  className="absolute top-1/2 right-2 -translate-y-1/2 text-[#6B7489] hover:text-white"
+                  className="absolute top-1/2 right-2 -translate-y-1/2 text-[#71717A] hover:text-white cursor-pointer"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -313,7 +273,7 @@ export function AntigravityRail({
 
           {pinnedSessions.length > 0 && (
             <div className="space-y-0.5 pb-1.5">
-              <div className="px-1.5 text-[10px] font-medium uppercase tracking-wider text-[#5A6478]">
+              <div className="px-1.5 text-[10px] font-medium uppercase tracking-wider text-[#52525B]">
                 Pinned
               </div>
               {pinnedSessions.map(renderSessionRow)}
@@ -322,7 +282,7 @@ export function AntigravityRail({
 
           <div className="space-y-0.5">
             {pinnedSessions.length > 0 && unpinnedSessions.length > 0 && (
-              <div className="px-1.5 text-[10px] font-medium uppercase tracking-wider text-[#5A6478]">
+              <div className="px-1.5 text-[10px] font-medium uppercase tracking-wider text-[#52525B]">
                 Recent
               </div>
             )}

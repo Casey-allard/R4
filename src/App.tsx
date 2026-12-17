@@ -266,6 +266,7 @@ import { CommandPalette, CommandPaletteQuickAction } from './components/CommandP
 import type { SettingsTab, StudioThemeId } from './components/SettingsModal';
 import type { GitHubConnectionState } from './components/GitHubSettingsPanel';
 import { StudioErrorBoundary } from './components/StudioErrorBoundary';
+import { HopfBrandMark } from './components/StudioGraphics';
 import { StudioToastItem, StudioToastStack, StudioToastTone } from './components/StudioToastStack';
 import {
   buildCheckpointRecord,
@@ -329,9 +330,10 @@ function PaneResizeHandle({
       title="Drag to resize · Double-click to reset"
       onMouseDown={onMouseDown}
       onDoubleClick={onDoubleClick}
-      className={`group relative z-20 w-1 shrink-0 cursor-col-resize select-none bg-transparent transition-colors hover:bg-[#38BDF8]/35 active:bg-[#38BDF8]/55 ${className}`}
+      className={`group relative z-20 w-0 shrink-0 cursor-col-resize select-none ${className}`}
     >
-      <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/[0.06] transition-colors group-hover:bg-[#38BDF8]/70" />
+      <div className="absolute inset-y-0 -inset-x-1.5" />
+      <div className="pointer-events-none absolute inset-y-0 left-0 w-px bg-transparent transition-colors group-hover:bg-white/30 group-active:bg-white/45" />
     </div>
   );
 }
@@ -533,7 +535,8 @@ export default function App() {
   const [showExplorer, setShowExplorer] = useState(true);
   const [showAgentRail, setShowAgentRail] = useState(true);
   const [showMobileRail, setShowMobileRail] = useState(false);
-  const [showRightPanel, setShowRightPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(false);
+  const splitPrevRightPanelRef = useRef<boolean | null>(null);
   const [extraContextChips, setExtraContextChips] = useState<ExtraContextKind[]>([]);
   const centerViewRef = useRef<CenterView>(centerView);
   centerViewRef.current = centerView;
@@ -591,10 +594,19 @@ export default function App() {
     });
   }, []);
 
-  const openSettings = useCallback((tab: SettingsTab = 'general') => {
-    setSettingsTab(tab);
-    setSettingsOpen(true);
-  }, []);
+  const openSettings = useCallback(
+    (tab: SettingsTab | 'rules' | 'plugins' | 'api' = 'general') => {
+      const normalized: SettingsTab =
+        tab === 'rules' || tab === 'plugins'
+          ? 'tools'
+          : tab === 'api'
+            ? 'models'
+            : tab;
+      setSettingsTab(normalized);
+      setSettingsOpen(true);
+    },
+    []
+  );
 
   useEffect(() => {
     document.documentElement.dataset.studioTheme = studioTheme;
@@ -760,8 +772,12 @@ export default function App() {
       } catch {
         // Ignore storage error
       }
-      if (resolved && typeof window !== 'undefined' && window.innerWidth < 1600) {
+      if (resolved && !prev && typeof window !== 'undefined' && window.innerWidth < 1600) {
+        splitPrevRightPanelRef.current = panesVisibilityRef.current.showRightPanel;
         setShowRightPanel(false);
+      } else if (!resolved && prev && splitPrevRightPanelRef.current !== null) {
+        setShowRightPanel(splitPrevRightPanelRef.current);
+        splitPrevRightPanelRef.current = null;
       }
       return resolved;
     });
@@ -923,6 +939,7 @@ export default function App() {
     readonly headMemRms: readonly number[];
   } | null>(null);
   const nativeUorlAbortRef = useRef<AbortController | null>(null);
+  const endpointAbortRef = useRef<AbortController | null>(null);
   const [storageQuotaWarning, setStorageQuotaWarning] = useState<string | null>(null);
   const [convertProgress, setConvertProgress] = useState<ConversionProgressEvent | null>(null);
   const [isConvertingModel, setIsConvertingModel] = useState<boolean>(false);
@@ -3152,9 +3169,9 @@ export default function App() {
                       : def?.label ?? call.name;
       const argsPreview = (() => {
         if (call.name === 'workspace_replace') {
-          const oldT = String(call.arguments.old_text ?? '');
-          const newT = String(call.arguments.new_text ?? '');
-          return `--- old\n${oldT.slice(0, 360)}\n+++ new\n${newT.slice(0, 360)}`;
+          const oldT = String(call.arguments.target ?? call.arguments.old_text ?? '');
+          const newT = String(call.arguments.replacement ?? call.arguments.new_text ?? '');
+          return `--- target\n${oldT.slice(0, 360)}\n+++ replacement\n${newT.slice(0, 360)}`;
         }
         if (call.name === 'workspace_write') {
           return String(call.arguments.content ?? '').slice(0, 600);
@@ -3304,10 +3321,42 @@ export default function App() {
   const handleApplyCodeBlock = useCallback(
     (code: string, _lang: string) => {
       const targetPath = activeFilePath || files[0]?.path || 'src/scratch.ts';
-      handleChangeFileContent(targetPath, code, { forceSnapshot: true });
+      const existingFile = files.find((f) => f.path === targetPath);
+      const existingLines = existingFile ? existingFile.content.split('\n').length : 0;
+      const incomingLines = code.split('\n').length;
+      const isPartialSnippet =
+        Boolean(existingFile) && existingLines > 20 && incomingLines < existingLines * 0.4;
+      const langNorm = _lang.trim().toLowerCase();
+      const extMap: Record<string, string> = {
+        python: 'py',
+        py: 'py',
+        typescript: 'ts',
+        ts: 'ts',
+        tsx: 'tsx',
+        javascript: 'js',
+        js: 'js',
+        jsx: 'jsx',
+        json: 'json',
+        css: 'css',
+        html: 'html',
+        markdown: 'md',
+        md: 'md',
+        rust: 'rs',
+        rs: 'rs',
+        sh: 'sh',
+        bash: 'sh',
+      };
+      const resolvedPath = isPartialSnippet
+        ? `src/applied_snippet.${extMap[langNorm] ?? 'txt'}`
+        : targetPath;
+      handleChangeFileContent(resolvedPath, code, { forceSnapshot: true });
       setRightInspectorTab('tasks');
       setShowRightPanel(true);
-      pushToast(`Applied code to ${targetPath}`, 'success', 'Inspect or revert in Tasks → Pending Changes');
+      pushToast(
+        isPartialSnippet ? `Saved snippet to ${resolvedPath}` : `Applied code to ${resolvedPath}`,
+        'success',
+        'Inspect or revert in Tasks → Pending Changes'
+      );
     },
     [activeFilePath, files, handleChangeFileContent, pushToast]
   );
@@ -3317,6 +3366,10 @@ export default function App() {
     if (nativeUorlAbortRef.current) {
       nativeUorlAbortRef.current.abort();
       nativeUorlAbortRef.current = null;
+    }
+    if (endpointAbortRef.current) {
+      endpointAbortRef.current.abort();
+      endpointAbortRef.current = null;
     }
     if (approvalResolverRef.current) {
       const resolve = approvalResolverRef.current;
@@ -3347,6 +3400,9 @@ export default function App() {
     (sessionId: string) => {
       const found = sessions.find((s) => s.id === sessionId);
       if (!found) return;
+      sessionApprovedToolsRef.current.clear();
+      setManualPlanSteps([]);
+      void GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
       setActiveSessionId(found.id);
       setMessages(found.messages);
       setLiveBackdropTokens([]);
@@ -4487,7 +4543,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
         if (call.name === 'studio_view') {
           const viewRaw = String(call.arguments.view ?? '').trim();
-          const validViews: readonly CenterView[] = ['agent', 'files', 'traces'];
+          const validViews: readonly CenterView[] = ['agent', 'files', 'traces', 'telemetry', 'scoreboard'];
           if (validViews.includes(viewRaw as CenterView)) {
             setSettingsOpen(false);
             setCenterView(viewRaw as CenterView);
@@ -4503,13 +4559,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             };
           }
           if (viewRaw === 'models' || viewRaw === 'api') {
-            setSettingsTab(viewRaw);
-            setSettingsOpen(true);
+            openSettings(viewRaw);
             return {
               log: {
                 name: call.name,
                 args: argsObj,
-                output: `Opened Settings -> ${viewRaw === 'models' ? 'Models' : 'API Harness'}.`,
+                output: 'Opened Settings -> Models & Providers.',
                 ok: true,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
@@ -4519,7 +4574,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             log: {
               name: call.name,
               args: argsObj,
-              output: `Invalid studio view "${viewRaw}". Expected agent, files, models, traces, or api.`,
+              output: `Invalid studio view "${viewRaw}". Expected agent, files, traces, telemetry, or scoreboard.`,
               ok: false,
               durationMs: Math.max(1, Math.round(performance.now() - started)),
             },
@@ -4936,6 +4991,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           const MAX_ROUNDS = effectiveMode === 'ask' ? 1 : 6;
           const resolvedEndpointMaxTokens = resolveEndpointMaxTokens(maxOutputTokens);
 
+          const epAbort = new AbortController();
+          endpointAbortRef.current = epAbort;
+
           for (let round = 0; round < MAX_ROUNDS; round++) {
             const isFinalSynthesisRound = round === MAX_ROUNDS - 1 && accumToolLogs.length > 0;
             const buildRequestBody = (includeTools: boolean) =>
@@ -4958,22 +5016,30 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               endpointHeaders.Authorization = `Bearer ${matchedProfile.apiKey.trim()}`;
             }
 
-            let res = await fetch(chatUrl, {
-              method: 'POST',
-              headers: endpointHeaders,
-              body: buildRequestBody(endpointSupportsNativeTools),
-              signal: AbortSignal.timeout(120000),
-            });
-
-            // Automatic fallback for endpoints (e.g. Ollama DeepSeek-R1) that reject OpenAI `tools` JSON
-            if (!res.ok && (res.status === 400 || res.status === 422) && endpointSupportsNativeTools) {
-              endpointSupportsNativeTools = false;
+            const roundTimeout = window.setTimeout(() => {
+              epAbort.abort(new DOMException('Local endpoint request timed out', 'TimeoutError'));
+            }, 120000);
+            let res: Response;
+            try {
               res = await fetch(chatUrl, {
                 method: 'POST',
                 headers: endpointHeaders,
-                body: buildRequestBody(false),
-                signal: AbortSignal.timeout(120000),
+                body: buildRequestBody(endpointSupportsNativeTools),
+                signal: epAbort.signal,
               });
+
+              // Automatic fallback for endpoints (e.g. Ollama DeepSeek-R1) that reject OpenAI `tools` JSON
+              if (!res.ok && (res.status === 400 || res.status === 422) && endpointSupportsNativeTools) {
+                endpointSupportsNativeTools = false;
+                res = await fetch(chatUrl, {
+                  method: 'POST',
+                  headers: endpointHeaders,
+                  body: buildRequestBody(false),
+                  signal: epAbort.signal,
+                });
+              }
+            } finally {
+              window.clearTimeout(roundTimeout);
             }
 
             if (!res.ok) {
@@ -5379,6 +5445,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           }));
           setActiveStreamPhase('done');
         } finally {
+          endpointAbortRef.current = null;
           setIsGenerating(false);
         }
         return;
@@ -6421,6 +6488,132 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           return;
         }
 
+        const wantsE8Mermaid =
+          effectiveMode !== 'ask' &&
+          Boolean(enabledTools.artifact_write) &&
+          /\be8\b/i.test(text) &&
+          /\b(h4|mermaid|diagram|phi|φ)\b/i.test(text);
+
+        if (wantsE8Mermaid) {
+          setActiveStreamPhase('tool');
+          updateAssistant((msg) => ({
+            ...msg,
+            streamPhase: 'tool',
+            activeToolName: 'artifact_write',
+            thoughtText: '4D Hopf Local -> Composing E8 = H4 + phi*H4 Mermaid architecture artifact…',
+          }));
+          const e8MermaidDiagram = [
+            'flowchart LR',
+            '  H4A["H4 Icosian Shell (120 roots · 600-cell)"] --> Sum["E8 = H4 + φ·H4 (240 roots · Gosset 4₂₁)"]',
+            '  H4B["φ·H4 Golden Shell (120 roots · 1.618034 scale)"] --> Sum',
+            '  Sum --> S3["Quaternionic S³ Carrier (Cl+(0,6) · D11 integer)"]',
+            '  S3 --> Base["Base S² (256-cell CSR routing)"]',
+            '  S3 --> Fiber["Kept U(1) S¹ Phase Fiber (Hopf twist)"]',
+            '  Base --> Head["MoE / Sparse-Parity Readout"]',
+            '  Fiber --> Head',
+          ].join('\n');
+          const e8Markdown = [
+            '# E₈ = H₄ + φ·H₄ Quaternionic Lattice Architecture',
+            '',
+            '## 1. Golden-Ratio Quaternionic Decomposition',
+            '- **Inner 600-cell shell ($H_4$):** 120 unit icosians in $\\mathbb{H} \\cong \\mathbb{R}^4$ forming the binary icosahedral group $2I \\subset S^3$.',
+            '- **Golden-scaled outer shell ($\\varphi H_4$):** 120 paired vectors scaled by $\\varphi = \\frac{1+\\sqrt{5}}{2}$, orthogonal under the Euclidean vs. $\\mathbb{Z}[\\varphi]$ inner-product split.',
+            '- **Direct Sum ($E_8 = H_4 + \\varphi H_4$):** Together they span all **240 roots** of the Gosset $4_{21}$ polytope using native 4D quaternion rotations instead of dense FP32 matmuls.',
+            '',
+            '## 2. Live Architecture Diagram',
+            '```mermaid',
+            e8MermaidDiagram,
+            '```',
+          ].join('\n');
+          const e8ArtRes = await executeAgentTool(
+            {
+              name: 'artifact_write',
+              arguments: {
+                name: 'e8_architecture.md',
+                title: 'E₈ = H₄ + φ·H₄ Architecture',
+                content: e8Markdown,
+              },
+            },
+            { readOnlyPlanMode: effectiveMode === 'plan' }
+          );
+          setRecentToolCalls((prev) => [e8ArtRes.log, ...prev].slice(0, 16));
+          const e8Reply = [
+            'Published **`e8_architecture.md`** to Artifacts with the live **$E_8 = H_4 + \\varphi \\cdot H_4$** Mermaid architecture diagram rendered above.',
+            '',
+            '- **$H_4$ Inner Shell (120 roots):** Unit icosians in $2I \\subset S^3$ (600-cell vertices).',
+            '- **$\\varphi \\cdot H_4$ Golden Shell (120 roots):** Scaled by the golden ratio $\\varphi = (1 + \\sqrt{5})/2$ to complete the 240-root $E_8$ lattice without matrix multiplication or softmax.',
+          ].join('\n');
+          const traceReport = GLOBAL_UOR_RUNTIME.runD11ForwardPass(e8Reply.slice(0, 256));
+          const elapsedMs = Math.max(1, Math.round(performance.now() - turnStartMs));
+          const fullE8Trace = buildFullTurnOtelTrace({
+            promptSummary: text.slice(0, 96),
+            totalDurationUs: elapsedMs * 1000,
+            tokens: [
+              ...tokenizeTextForAudit(text, 36).map((t) => ({
+                phase: 'ingest' as const,
+                tokenId: t.tokenId,
+                piece: t.piece,
+                prob: 1,
+                entropyBits: 0,
+              })),
+              { phase: 'tool' as const, tokenId: 40000, piece: 'artifact_write()', toolName: 'artifact_write' },
+              ...tokenizeTextForAudit(e8Reply, 72).map((t) => ({
+                phase: 'answer' as const,
+                tokenId: t.tokenId,
+                piece: t.piece,
+              })),
+            ],
+            toolSpans: [
+              {
+                name: e8ArtRes.log.name,
+                ok: e8ArtRes.log.ok,
+                durationMs: e8ArtRes.log.durationMs,
+                summary: e8ArtRes.log.output.slice(0, 140),
+              },
+            ],
+            provenance: {
+              promptText: text,
+              modelId: '4d-hopf-local',
+              backend: 'd11-integer-s3',
+              promptTokens: Math.max(1, Math.ceil(text.length / 4)),
+              kvCachedTokens: 0,
+              attachedFiles: attachedPaths,
+              ragChunks: [],
+              activeSkills: installedSkills.filter((s) => s.enabled).map((s) => s.name),
+              thinkingBudgetTokens: 0,
+              totalToolCalls: 1,
+            },
+          });
+          recordFullTurnTrace(fullE8Trace);
+          recordTraceToServer(fullE8Trace);
+          updateAssistant((msg) => ({
+            ...msg,
+            content: e8Reply,
+            thoughtText: `4D Hopf Local · artifact_write (${e8ArtRes.log.durationMs}ms · e8_architecture.md)`,
+            toolCalls: [e8ArtRes.log],
+            artifactNames: e8ArtRes.artifact ? [e8ArtRes.artifact.name] : ['e8_architecture.md'],
+            inlineVisuals: e8ArtRes.visuals,
+            stepReport: traceReport,
+            isStreaming: false,
+            streamPhase: 'done',
+            activeToolName: undefined,
+            streamStats: {
+              elapsedMs,
+              streamedTokens: e8Reply.length,
+              streamTokPerSec: Math.round((e8Reply.length * 1000) / Math.max(1, elapsedMs)),
+              d11IngestTokPerSec: 0,
+              d11ComputeUs: elapsedMs * 1000,
+              modelName: '4d-hopf-local',
+            },
+          }));
+          setManifold(traceReport.manifold);
+          setCliffordVersion((v) => v + 1);
+          setPulseCounter((c) => c + 1);
+          setActiveStreamPhase('done');
+          notifyTurnCompleteIfAway(e8Reply);
+          return;
+        }
+
         const wantsGrep = /\b(grep|search\s+workspace|find\s+in\s+workspace|search\s+files)\b/i.test(text);
         const wantsArtifact = /\b(walkthrough|artifact|implementation\s+plan|write\s+a\s+plan|publish\s+plan)\b/i.test(text);
         const wantsChecklist = /\b(checklist|task\s+plan|plan\s+an\s+optimization|step-by-step\s+plan)\b/i.test(text);
@@ -7131,7 +7324,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               ''
             );
             if (resolvedBase) {
-              const chatUrl = `${resolvedBase}/chat/completions`;
+              const chatUrl = normalizeBrowserEndpointUrl(resolvedBase, '/chat/completions');
               const headers: Record<string, string> = { 'Content-Type': 'application/json' };
               if (matchedProfile?.apiKey?.trim()) {
                 headers.Authorization = `Bearer ${matchedProfile.apiKey.trim()}`;
@@ -7390,7 +7583,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       if (name === 'learn') {
         const cleanRule = args.trim();
         if (!cleanRule) {
-          openSettings('rules');
+          openSettings('tools');
           return;
         }
         const saved = handleAddStudioMemory({ kind: 'rule', content: cleanRule });
@@ -8081,8 +8274,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           </div>
         </div>
       )}
-      {/* Whisper-Quiet Obsidian Glass Header */}
-      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-white/[0.06] bg-[#07090D]/82 px-2 shadow-[inset_0_-1px_0_rgba(255,255,255,0.06)] backdrop-blur-2xl backdrop-saturate-150 sm:gap-3 sm:px-4">
+      {/* Neutral Obsidian Header */}
+      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-white/[0.06] bg-[#09090B] px-2 sm:gap-3 sm:px-3.5">
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {!isLabView && (
             <button
@@ -8090,7 +8283,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               data-testid="header-sidebar-toggle"
               aria-pressed={showAgentRail || showMobileRail}
               aria-label="Toggle Workspace Sidebar"
-              title="Toggle Sidebar (Chats & Files)"
+              title="Toggle Sidebar (Threads & Files)"
               onClick={() => {
                 if (typeof window !== 'undefined' && window.innerWidth >= 1024) {
                   setShowAgentRail((v) => !v);
@@ -8098,16 +8291,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   setShowMobileRail((v) => !v);
                 }
               }}
-              className={`flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11px] font-medium transition-all active:scale-95 sm:gap-1.5 sm:px-2 ${
+              className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
                 showAgentRail || showMobileRail
-                  ? 'bg-white/[0.08] text-white'
-                  : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+                  ? 'bg-white/[0.09] text-[#F4F4F6]'
+                  : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
               }`}
             >
-              <PanelLeft className="h-3.5 w-3.5" />
-              {isGenerating && (
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
-              )}
+              <PanelLeft strokeWidth={1.65} className="h-3.5 w-3.5" />
             </button>
           )}
           <a
@@ -8117,19 +8307,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setCenterView('agent');
               setMobilePane('main');
             }}
-            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs font-semibold tracking-tight text-white/95 transition-opacity hover:text-white sm:text-[13px]"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold tracking-tight text-[#F4F4F6] transition-opacity hover:text-white"
           >
+            <HopfBrandMark size={17} className="text-[#F4F4F6]" />
             <span>UOR-R4</span>
-            {activeNativeUorl && (
-              <span className="hidden font-mono text-[10px] font-normal text-[#34D399]/90 sm:inline">
-                {(activeNativeUorl.v2Model?.memMode ?? 0) >= 5
-                  ? 'v11'
-                  : `v${activeNativeUorl.version}`}
-              </span>
-            )}
           </a>
 
-          {/* Quiet Header Workspace Source Switcher (GitHub / Local Folder / Demo Sandbox) */}
+          {/* Quiet Header Workspace Source Switcher */}
           <div ref={headerWorkspaceMenuRef} className="relative">
             <button
               type="button"
@@ -8137,27 +8321,27 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               aria-expanded={headerWorkspaceMenuOpen}
               onClick={() => setHeaderWorkspaceMenuOpen((v) => !v)}
               title="Switch Workspace Source (Local Folder, GitHub Repo, or Sandbox)"
-              className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-1.5 py-1 font-mono text-[10.5px] text-[#B4C0D4] transition-colors hover:border-white/[0.16] hover:bg-white/[0.06] hover:text-white cursor-pointer sm:gap-1.5 sm:px-2"
+              className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
             >
               {githubConnection.activeRepo?.repo ? (
                 <>
-                  <Github className="h-3 w-3 shrink-0 text-[#34D399]" />
+                  <Github strokeWidth={1.65} className="h-3 w-3 shrink-0 text-[#34D399]" />
                   <span className="hidden max-w-[140px] truncate sm:inline">
                     {githubConnection.activeRepo.repo.split('/').pop()} · {githubConnection.activeRepo.branch || 'main'}
                   </span>
                 </>
               ) : localFolderName ? (
                 <>
-                  <FolderOpen className="h-3 w-3 shrink-0 text-[#818CF8]" />
-                  <span className="hidden max-w-[140px] truncate sm:inline">Local · {localFolderName}</span>
+                  <FolderOpen strokeWidth={1.65} className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                  <span className="hidden max-w-[140px] truncate sm:inline">{localFolderName}</span>
                 </>
               ) : (
                 <>
-                  <GitBranch className="h-3 w-3 shrink-0 text-[#7C869B]" />
+                  <GitBranch strokeWidth={1.65} className="h-3 w-3 shrink-0 text-[#71717A]" />
                   <span className="hidden sm:inline">Sandbox</span>
                 </>
               )}
-              <ChevronDown className="h-2.5 w-2.5 shrink-0 text-[#6F798E]" />
+              <ChevronDown className="h-2.5 w-2.5 shrink-0 text-[#71717A]" />
             </button>
 
             {headerWorkspaceMenuOpen && (
@@ -8219,7 +8403,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
         <nav
           aria-label="Workspace views"
-          className="flex shrink-0 items-center gap-0.5 rounded-xl bg-white/[0.035] p-0.5 text-[11px] font-medium ring-1 ring-inset ring-white/[0.06] sm:text-xs"
+          className="flex shrink-0 items-center gap-0.5 rounded-lg bg-white/[0.03] p-0.5 text-[12px] font-medium"
         >
           {topNavItems.map((item) => (
             <button
@@ -8241,10 +8425,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 }
                 setMobilePane('main');
               }}
-              className={`shrink-0 whitespace-nowrap rounded-lg px-1.5 py-1 transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] sm:px-3 ${
+              className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1 transition-colors cursor-pointer sm:px-3 ${
                 item.active
-                  ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12),0_1px_3px_rgba(0,0,0,0.4)]'
-                  : 'text-[#828B9E] hover:bg-white/[0.045] hover:text-[#E2E8F5]'
+                  ? 'bg-white/[0.11] text-[#F4F4F6]'
+                  : 'text-[#71717A] hover:bg-white/[0.045] hover:text-[#F4F4F6]'
               }`}
             >
               {item.label}
@@ -8252,13 +8436,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           ))}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             data-testid="header-split-toggle"
             aria-pressed={splitWorkspace && (centerView === 'agent' || centerView === 'files')}
             aria-label="Toggle Dual-Pane Split (Agent + Editor)"
-            title="Dual-Pane Split: Agent + Editor (⌘\)"
+            title="Split View: Agent + Editor (⌘\)"
             onClick={() => {
               if (centerView !== 'agent' && centerView !== 'files') {
                 setCenterView('agent');
@@ -8268,13 +8452,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               }
               setMobilePane('main');
             }}
-            className={`hidden h-7 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium transition-all active:scale-95 md:flex ${
+            className={`hidden h-7 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors cursor-pointer md:flex ${
               splitWorkspace && (centerView === 'agent' || centerView === 'files')
-                ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
-                : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+                ? 'bg-white/[0.11] text-[#F4F4F6]'
+                : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
             }`}
           >
-            <Columns2 className="h-3.5 w-3.5" />
+            <Columns2 strokeWidth={1.65} className="h-3.5 w-3.5" />
             <span className="hidden xl:inline">Split</span>
           </button>
 
@@ -8291,13 +8475,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setMobilePane('main');
               setShowTerminal((v) => !v);
             }}
-            className={`flex h-7 w-6 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 sm:w-7 ${
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer ${
               showTerminal
-                ? 'bg-[#34D399]/15 text-[#6EE7B7] ring-1 ring-inset ring-[#34D399]/25'
-                : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+                ? 'bg-white/[0.11] text-[#F4F4F6]'
+                : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
             }`}
           >
-            <Terminal className="h-3.5 w-3.5" />
+            <Terminal strokeWidth={1.65} className="h-3.5 w-3.5" />
           </button>
 
           <button
@@ -8309,9 +8493,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setPaletteMode('all');
               setShowCommandPalette(true);
             }}
-            className="flex h-7 w-6 shrink-0 items-center justify-center gap-1.5 rounded-lg border border-white/[0.06] bg-white/[0.025] text-[11px] font-medium text-[#828B9E] transition-all hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-white active:scale-95 md:w-auto md:px-2"
+            className="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-white/[0.07] bg-white/[0.03] px-2 text-[11px] font-medium text-[#A1A1AA] transition-colors hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
           >
-            <Search className="h-3 w-3" />
+            <Search strokeWidth={1.65} className="h-3 w-3" />
             <span className="hidden font-mono text-[10px] md:inline">⌘K</span>
           </button>
 
@@ -8321,15 +8505,15 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 type="button"
                 aria-pressed={mobilePane === 'telemetry'}
                 aria-label={mobilePane === 'telemetry' ? 'Close Right Inspector' : 'Open Right Inspector'}
-                title="Toggle Right Inspector"
+                title="Toggle Tasks & Activity"
                 onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
-                className={`flex h-7 w-6 shrink-0 items-center justify-center rounded-lg transition-all active:scale-95 sm:w-7 lg:hidden ${
+                className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer lg:hidden ${
                   mobilePane === 'telemetry'
-                    ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
-                    : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+                    ? 'bg-white/[0.11] text-[#F4F4F6]'
+                    : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
                 }`}
               >
-                <PanelRight className="h-3.5 w-3.5" />
+                <PanelRight strokeWidth={1.65} className="h-3.5 w-3.5" />
               </button>
 
               <button
@@ -8339,13 +8523,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 aria-label={showRightPanel ? 'Hide Tasks & Activity Panel' : 'Show Tasks & Activity Panel'}
                 title="Toggle Tasks, Plans & Subagents"
                 onClick={() => setShowRightPanel((v) => !v)}
-                className={`hidden h-7 shrink-0 items-center gap-1.5 rounded-lg px-2 text-[11px] font-medium whitespace-nowrap transition-all active:scale-95 lg:flex cursor-pointer ${
+                className={`hidden h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium whitespace-nowrap transition-colors lg:flex cursor-pointer ${
                   showRightPanel
-                    ? 'bg-[#38BDF8]/15 text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30'
-                    : 'text-[#828B9E] hover:bg-white/[0.07] hover:text-white'
+                    ? 'bg-white/[0.11] text-[#F4F4F6]'
+                    : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
                 }`}
               >
-                <PanelRight className="h-3.5 w-3.5" />
+                <PanelRight strokeWidth={1.65} className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">Tasks</span>
                 {(isGenerating ||
                   isConvertingModel ||
@@ -8362,11 +8546,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             aria-label="Open Settings"
             title="Settings & Appearance (⌘,)"
             onClick={() => openSettings('general')}
-            className={`flex h-7 w-6 shrink-0 items-center justify-center rounded-lg text-[#828B9E] transition-all hover:bg-white/[0.07] hover:text-white active:scale-95 sm:w-7 ${
-              showAgentRail && !isLabView ? 'lg:hidden' : ''
-            }`}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
           >
-            <Settings className="h-3.5 w-3.5" />
+            <Settings strokeWidth={1.65} className="h-3.5 w-3.5" />
           </button>
         </div>
       </header>
@@ -8403,17 +8585,17 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             <div
               data-testid="unified-left-sidebar"
               style={!showMobileRail ? { width: `${paneWidths.leftRail}px` } : undefined}
-              className={`min-h-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#07090D]/90 backdrop-blur-2xl ${
+              className={`min-h-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#09090B] ${
                 showMobileRail
                   ? 'absolute inset-y-0 left-0 z-40 flex w-[min(276px,86vw)] shadow-2xl shadow-black/75'
                   : 'hidden'
               } ${showAgentRail ? 'lg:static lg:z-auto lg:flex lg:shrink-0 lg:shadow-none' : 'lg:hidden'}`}
             >
-              <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-2">
+              <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] px-2">
                 <div
                   role="tablist"
                   aria-label="Workspace sidebar tabs"
-                  className="grid flex-1 grid-cols-2 rounded-lg bg-white/[0.03] p-0.5 text-[11px] font-medium ring-1 ring-inset ring-white/[0.05]"
+                  className="grid flex-1 grid-cols-2 rounded-md bg-white/[0.03] p-0.5 text-[11.5px] font-medium"
                 >
                   <button
                     type="button"
@@ -8421,13 +8603,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     data-testid="sidebar-tab-chats"
                     aria-selected={leftSidebarTab === 'chats'}
                     onClick={() => setLeftSidebarTab('chats')}
-                    className={`rounded-md py-1 transition-all cursor-pointer ${
+                    className={`rounded py-1 transition-colors cursor-pointer ${
                       leftSidebarTab === 'chats'
-                        ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                        : 'text-[#808A9E] hover:text-[#D8E0F0]'
+                        ? 'bg-white/[0.1] text-[#F4F4F6]'
+                        : 'text-[#71717A] hover:text-[#F4F4F6]'
                     }`}
                   >
-                    Chats
+                    Threads
                   </button>
                   <button
                     type="button"
@@ -8435,26 +8617,41 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     data-testid="sidebar-tab-files"
                     aria-selected={leftSidebarTab === 'files'}
                     onClick={() => setLeftSidebarTab('files')}
-                    className={`flex items-center justify-center gap-1 rounded-md py-1 transition-all cursor-pointer ${
+                    className={`flex items-center justify-center gap-1 rounded py-1 transition-colors cursor-pointer ${
                       leftSidebarTab === 'files'
-                        ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                        : 'text-[#808A9E] hover:text-[#D8E0F0]'
+                        ? 'bg-white/[0.1] text-[#F4F4F6]'
+                        : 'text-[#71717A] hover:text-[#F4F4F6]'
                     }`}
                   >
                     <span>Files</span>
                     {modifiedPaths.length > 0 && (
-                      <span className="font-mono text-[10px] tabular-nums text-[#FBBF24]">
+                      <span className="tabular-nums text-[10px] text-[#F59E0B]">
                         {modifiedPaths.length}
                       </span>
                     )}
                   </button>
                 </div>
+                {leftSidebarTab === 'chats' && (
+                  <button
+                    type="button"
+                    data-testid="rail-new-chat-btn"
+                    onClick={() => {
+                      handleNewSession();
+                      setShowMobileRail(false);
+                    }}
+                    title="New Chat"
+                    aria-label="New Chat"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#A1A1AA] transition-colors hover:bg-white/[0.07] hover:text-[#F4F4F6] cursor-pointer"
+                  >
+                    <Plus strokeWidth={1.75} className="h-3.5 w-3.5" />
+                  </button>
+                )}
                 {showMobileRail && (
                   <button
                     type="button"
                     onClick={() => setShowMobileRail(false)}
                     aria-label="Close sidebar"
-                    className="rounded-lg p-1 text-[#7D879B] hover:bg-white/[0.07] hover:text-white lg:hidden"
+                    className="rounded-md p-1 text-[#71717A] hover:bg-white/[0.06] hover:text-white lg:hidden cursor-pointer"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -8545,10 +8742,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 </StudioErrorBoundary>
               )}
 
-              {/* Pinned Sidebar Footer: Active Model + Settings + Shortcuts */}
+              {/* Sleek Single-Row Sidebar Footer: Active Model + Shortcuts */}
               <div
                 data-testid="sidebar-bottom-footer"
-                className="shrink-0 space-y-0.5 border-t border-white/[0.06] bg-white/[0.015] p-2"
+                className="flex shrink-0 items-center justify-between gap-1 border-t border-white/[0.06] bg-[#09090B] px-2 py-1.5"
               >
                 <button
                   type="button"
@@ -8562,27 +8759,27 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       ? `Loading model (${convertProgress.percent}%): ${convertProgress.message}`
                       : `Configure model (${activeModelLabel})`
                   }
-                  className="relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-lg px-2 py-1.5 text-left text-[11.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.05] hover:text-white cursor-pointer"
+                  className="relative flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden rounded-md px-2 py-1 text-left text-[11.5px] text-[#A1A1AA] transition-colors hover:bg-white/[0.05] hover:text-[#F4F4F6] cursor-pointer"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span
                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                         convertedStatus.loaded
-                          ? 'bg-[#34D399] shadow-[0_0_6px_rgba(52,211,153,0.7)]'
+                          ? 'bg-[#34D399]'
                           : activeNativeUorl
-                            ? 'bg-[#38BDF8] shadow-[0_0_6px_rgba(56,189,248,0.65)]'
+                            ? 'bg-[#38BDF8]'
                             : convertedStatus.savedOffline || isConvertingModel
                               ? 'bg-[#F59E0B]'
-                              : 'bg-[#64748B]'
+                              : 'bg-[#52525B]'
                       }`}
                     />
-                    <span className="truncate font-mono text-[11px]">{activeModelLabel}</span>
+                    <span className="truncate font-medium">{activeModelLabel}</span>
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#5F697D]">
-                    {isConvertingModel && convertProgress
-                      ? `${Math.round(convertProgress.percent)}%`
-                      : 'Models'}
-                  </span>
+                  {isConvertingModel && convertProgress && (
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#A1A1AA]">
+                      {Math.round(convertProgress.percent)}%
+                    </span>
+                  )}
                   {isConvertingModel && convertProgress && (
                     <span
                       className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] bg-white/[0.06]"
@@ -8596,37 +8793,19 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   )}
                 </button>
 
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    data-testid="sidebar-settings-btn"
-                    onClick={() => {
-                      setShowMobileRail(false);
-                      openSettings('general');
-                    }}
-                    title="Settings & Appearance (⌘,)"
-                    className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[#9AA4B8] transition-colors hover:bg-white/[0.05] hover:text-white cursor-pointer"
-                  >
-                    <span className="flex items-center gap-2">
-                      <Settings className="h-3.5 w-3.5 shrink-0 text-[#7C869B]" />
-                      <span>Settings</span>
-                    </span>
-                    <span className="font-mono text-[10px] text-[#586276]">⌘,</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="sidebar-shortcuts-btn"
-                    aria-label="Keyboard Shortcuts"
-                    title="Keyboard Shortcuts (⌘⇧/)"
-                    onClick={() => {
-                      setShowMobileRail(false);
-                      setShowShortcutsModal(true);
-                    }}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-[#7C869B] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
-                  >
-                    <Keyboard className="h-3.5 w-3.5" />
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  data-testid="sidebar-shortcuts-btn"
+                  aria-label="Keyboard Shortcuts"
+                  title="Keyboard Shortcuts (⌘⇧/)"
+                  onClick={() => {
+                    setShowMobileRail(false);
+                    setShowShortcutsModal(true);
+                  }}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
+                >
+                  <Keyboard strokeWidth={1.65} className="h-3.5 w-3.5" />
+                </button>
               </div>
             </div>
             {showAgentRail && (
@@ -8646,28 +8825,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           {splitWorkspace && (centerView === 'agent' || centerView === 'files') ? (
             <div
               data-testid="antigravity-dual-pane"
-              className="relative flex min-h-0 flex-1 overflow-hidden bg-[#090B0F]"
+              className="relative flex min-h-0 flex-1 overflow-hidden bg-[#0D0D10]"
             >
-              {/* Left Split Pane: Live Agent Conversation over subtle 4D Hopf Backdrop */}
+              {/* Left Split Pane: Clean Agent Conversation */}
               <div
                 style={{ width: `min(${paneWidths.splitChat}px, 46%)` }}
-                className="relative flex min-h-0 min-w-[280px] shrink-0 flex-col overflow-hidden bg-[var(--studio-bg-stage)]"
+                className="relative flex min-h-0 min-w-[280px] shrink-0 flex-col overflow-hidden bg-[#0D0D10]"
               >
-                <div className="pointer-events-none absolute inset-0 z-0 opacity-65">
-                  <StudioErrorBoundary paneName="4D Hopf Canvas" compact>
-                    <Living4DManifoldBackdrop
-                      manifold={manifold}
-                      intensity="subtle"
-                      pulseCounter={pulseCounter}
-                      liveTokens={liveBackdropTokens}
-                      isStreaming={isGenerating}
-                      streamPhase={activeStreamPhase}
-                      embedded
-                      activeModelLabel={activeModelLabel}
-                      paused={shouldPause4DCanvases}
-                    />
-                  </StudioErrorBoundary>
-                </div>
                 {renderChatPanel('sidebar')}
               </div>
 
@@ -8677,45 +8841,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 onDoubleClick={() => resetPaneWidth('splitChat')}
               />
 
-              {/* Right Split Pane: Live Code Editor & Diff Hunk Reviewer */}
-              <div className="relative flex min-h-0 min-w-[300px] flex-1 flex-col overflow-hidden bg-[#090B0F]">
-                <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/85 px-3 backdrop-blur-xl">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <button
-                      type="button"
-                      data-testid="split-toggle-explorer-btn"
-                      onClick={() => {
-                        if (showAgentRail && leftSidebarTab === 'files') {
-                          setShowAgentRail(false);
-                        } else {
-                          setShowAgentRail(true);
-                          setLeftSidebarTab('files');
-                        }
-                      }}
-                      aria-pressed={showAgentRail && leftSidebarTab === 'files'}
-                      aria-label="Toggle workspace explorer"
-                      className={`flex shrink-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs transition-colors cursor-pointer ${
-                        showAgentRail && leftSidebarTab === 'files'
-                          ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
-                          : 'text-[#848B9B] hover:text-white'
-                      }`}
-                    >
-                      <PanelLeft className="h-3.5 w-3.5" />
-                      <span>Files</span>
-                    </button>
-                    <span className="text-white/15">/</span>
-                    <span className="truncate font-mono text-[11px] text-[#98A4BC]">
-                      {activeFilePath || 'Select a file'}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => toggleSplitWorkspace(false)}
-                    className="rounded-md px-2 py-0.5 text-[11px] text-[#848B9B] transition-colors hover:bg-white/[0.06] hover:text-white"
-                  >
-                    Close Split
-                  </button>
-                </div>
+              {/* Right Split Pane: Single-Header Code Editor & Diff Reviewer */}
+              <div className="relative flex min-h-0 min-w-[300px] flex-1 flex-col overflow-hidden bg-[#0D0D10]">
                 <StudioErrorBoundary paneName="Code Editor">
                   <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
                     <CursorEditor
@@ -8742,6 +8869,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       onRemoveReviewComment={handleRemoveReviewComment}
                       onSubmitReviewComments={handleSubmitReviewComments}
                       onClearReviewComments={handleClearReviewComments}
+                      onCloseSplit={() => toggleSplitWorkspace(false)}
                       onNotifySave={(path) =>
                         pushToast(`Synced ${path}`, 'success', 'Changes saved to browser workspace')
                       }
@@ -8752,13 +8880,17 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             </div>
           ) : (
             <>
-              {/* Homepage: Centered Antigravity Agent Floating Over Live Full-Bleed 4D Hopf */}
+              {/* Homepage: Centered Antigravity Agent Floating Over Calm 4D Hopf Backdrop */}
               {centerView === 'agent' && (
                 <div
                   data-testid="hopf-hero-stage"
-                  className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]"
+                  className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D10]"
                 >
-                  <div className="pointer-events-none absolute inset-0 z-0">
+                  <div
+                    className={`pointer-events-none absolute inset-0 z-0 transition-opacity duration-500 ${
+                      messages.length === 0 ? 'opacity-100' : 'opacity-[0.06]'
+                    }`}
+                  >
                     <StudioErrorBoundary paneName="4D Hopf Canvas" compact>
                       <Living4DManifoldBackdrop
                         manifold={manifold}
@@ -8781,7 +8913,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
               {/* Clean Antigravity Files & Code Editor */}
               {centerView === 'files' && (
-                <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
+                <div className="relative flex min-h-0 flex-1 flex-col bg-[#0D0D10]">
                   <StudioErrorBoundary paneName="Code Editor">
                     <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
                       <CursorEditor

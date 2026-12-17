@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import {
-  Blocks,
-  BookOpen,
   Check,
+  ChevronDown,
+  ChevronRight,
   Cpu,
   Download,
   FileCode2,
@@ -10,7 +10,6 @@ import {
   Globe,
   Pencil,
   Play,
-  Plug,
   Plus,
   Settings,
   SlidersHorizontal,
@@ -62,8 +61,58 @@ import {
   DiscoveredSlashWorkflow,
 } from '../engine/projectRulesAndWorkflows';
 
-export type SettingsTab = 'general' | 'rules' | 'tools' | 'plugins' | 'models' | 'github' | 'api';
+export type SettingsTab = 'general' | 'models' | 'tools' | 'github';
 export type StudioThemeId = 'obsidian' | 'midnight' | 'daylight';
+
+const CAPABILITY_GROUPS: ReadonlyArray<{
+  readonly id: string;
+  readonly label: string;
+  readonly description: string;
+  readonly tools: readonly AgentToolName[];
+}> = [
+  {
+    id: 'workspace',
+    label: 'Workspace Files',
+    description: 'Read, search, edit, create, and delete workspace files.',
+    tools: [
+      'workspace_list',
+      'workspace_read',
+      'workspace_grep',
+      'workspace_write',
+      'workspace_replace',
+      'workspace_delete',
+    ],
+  },
+  {
+    id: 'runtime',
+    label: 'Shell & Python Sandbox',
+    description: 'Run commands in the virtual Linux container and execute Python 3.12 + Matplotlib.',
+    tools: ['linux_exec', 'python_exec'],
+  },
+  {
+    id: 'planning',
+    label: 'Planning, Subagents & Artifacts',
+    description: 'Track structured checklists, delegate parallel subagents, publish artifacts, and switch views.',
+    tools: ['task_plan', 'spawn_subagent', 'artifact_write', 'studio_view'],
+  },
+  {
+    id: 'web-github',
+    label: 'Web & GitHub Integration',
+    description: 'Search public docs/Wikipedia and inspect, branch, push, or merge GitHub repositories.',
+    tools: [
+      'web_search',
+      'github_fetch',
+      'github_clone',
+      'github_pull',
+      'github_status',
+      'github_push',
+      'github_create_branch',
+      'github_list_prs',
+      'github_create_pr',
+      'github_merge_pr',
+    ],
+  },
+];
 
 interface SettingsModalProps {
   open: boolean;
@@ -97,7 +146,7 @@ interface SettingsModalProps {
   // Tools tab
   enabledTools: Readonly<Record<AgentToolName, boolean>>;
   onToggleTool: (name: AgentToolName) => void;
-  onRunToolSample: (name: AgentToolName) => void;
+  onRunToolSample?: (name: AgentToolName) => void;
   recentToolCalls: readonly StudioToolCallLog[];
   // Models tab
   convertedStatus: ConvertedModelStatus;
@@ -243,7 +292,6 @@ export function SettingsModal({
   onExportConversation,
   enabledTools,
   onToggleTool,
-  onRunToolSample,
   recentToolCalls,
   convertedStatus,
   convertProgress,
@@ -321,6 +369,7 @@ export function SettingsModal({
   onRunWorkflow,
 }: SettingsModalProps) {
   const [toolCategory, setToolCategory] = useState<'all' | AgentToolCategory>('all');
+  const [showIndividualTools, setShowIndividualTools] = useState(false);
   const [memKindDraft, setMemKindDraft] = useState<StudioMemoryKind>('rule');
   const [memTitleDraft, setMemTitleDraft] = useState('');
   const [memContentDraft, setMemContentDraft] = useState('');
@@ -344,12 +393,9 @@ export function SettingsModal({
 
   const navItems: ReadonlyArray<{ id: SettingsTab; label: string; icon: typeof SlidersHorizontal }> = [
     { id: 'general', label: 'General', icon: SlidersHorizontal },
-    { id: 'rules', label: 'Rules & Memory', icon: BookOpen },
-    { id: 'tools', label: 'Tools', icon: Wrench },
-    { id: 'plugins', label: 'Plugins & MCP', icon: Blocks },
-    { id: 'models', label: 'Models', icon: Cpu },
+    { id: 'models', label: 'Models & Providers', icon: Cpu },
+    { id: 'tools', label: 'Tools & Rules', icon: Wrench },
     { id: 'github', label: 'GitHub', icon: Github },
-    { id: 'api', label: 'API Harness', icon: Plug },
   ];
 
   const activeRulesAndMemoriesCount =
@@ -366,22 +412,31 @@ export function SettingsModal({
       ? AGENT_TOOL_REGISTRY
       : AGENT_TOOL_REGISTRY.filter((t) => t.category === toolCategory);
 
+  const toggleCapabilityGroup = (tools: readonly AgentToolName[]) => {
+    const anyEnabled = tools.some((t) => Boolean(enabledTools[t]));
+    for (const toolName of tools) {
+      if (Boolean(enabledTools[toolName]) === anyEnabled) {
+        onToggleTool(toolName);
+      }
+    }
+  };
+
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label="UOR-R4 Studio Settings"
-      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2 backdrop-blur-md sm:p-4"
+      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 backdrop-blur-md sm:p-4"
       onClick={onClose}
     >
       <div
-        className="studio-modal-in flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_28px_90px_rgba(0,0,0,0.72)] backdrop-blur-2xl sm:h-[84vh] md:flex-row"
+        className="studio-modal-in flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0D0D10]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_28px_90px_rgba(0,0,0,0.75)] backdrop-blur-2xl sm:h-[84vh] md:flex-row"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Settings Navigation (horizontal strip on mobile, left sidebar on md+) */}
-        <aside className="flex w-full shrink-0 flex-col border-b border-white/[0.06] bg-white/[0.015] p-2 md:w-[196px] md:border-r md:border-b-0 md:p-3">
+        <aside className="flex w-full shrink-0 flex-col border-b border-white/[0.06] bg-white/[0.015] p-2 md:w-[206px] md:border-r md:border-b-0 md:p-3">
           <div className="hidden items-center gap-2 px-2 pb-3 pt-1 md:flex">
-            <Settings className="h-3.5 w-3.5 text-[#38BDF8]" />
+            <Settings className="h-3.5 w-3.5 text-[#A1A1AA]" />
             <span className="text-xs font-semibold tracking-tight text-white">Settings</span>
           </div>
 
@@ -406,23 +461,21 @@ export function SettingsModal({
                 >
                   <span className="flex items-center gap-2.5">
                     <Icon
-                      className={`h-3.5 w-3.5 ${selected ? 'text-[#38BDF8]' : 'text-[#626B7E]'}`}
+                      className={`h-3.5 w-3.5 ${selected ? 'text-white' : 'text-[#626B7E]'}`}
                     />
                     <span>{item.label}</span>
                   </span>
-                  {item.id === 'rules' && activeRulesAndMemoriesCount > 0 && (
-                    <span className="font-mono text-[10px] tabular-nums text-[#34D399]">
-                      {activeRulesAndMemoriesCount}
-                    </span>
-                  )}
                   {item.id === 'tools' && (
-                    <span className="font-mono text-[10px] tabular-nums text-[#636D82]">
-                      {enabledCount}/{AGENT_TOOL_REGISTRY.length}
+                    <span className="font-mono text-[10px] tabular-nums text-[#7E8799]">
+                      {enabledCount}
+                      {activeRulesAndMemoriesCount + activePluginsCount > 0
+                        ? `·${activeRulesAndMemoriesCount + activePluginsCount}`
+                        : ''}
                     </span>
                   )}
-                  {item.id === 'plugins' && activePluginsCount > 0 && (
-                    <span className="font-mono text-[10px] tabular-nums text-[#38BDF8]">
-                      {activePluginsCount}
+                  {item.id === 'models' && endpointProfiles.length > 0 && (
+                    <span className="font-mono text-[10px] tabular-nums text-[#7E8799]">
+                      {endpointProfiles.length}
                     </span>
                   )}
                   {item.id === 'github' && githubConnection.connected && (
@@ -744,11 +797,183 @@ export function SettingsModal({
               </div>
             )}
 
-            {activeTab === 'rules' && (
-              <div
-                data-testid="settings-rules-panel"
-                className="mx-auto max-w-2xl space-y-6 p-6"
-              >
+            {activeTab === 'tools' && (
+              <div className="mx-auto max-w-3xl space-y-8 p-6">
+                {/* Capabilities & Individual Tools */}
+                <section className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">Capabilities &amp; Tools</h3>
+                      <p className="mt-0.5 text-xs text-[#7D879B]">
+                        Shared across the 4D Hopf Agent, local checkpoints, and saved endpoints.
+                      </p>
+                    </div>
+                    <span className="font-mono text-xs tabular-nums text-[#8F99AD]">
+                      {enabledCount}/{AGENT_TOOL_REGISTRY.length} enabled
+                    </span>
+                  </div>
+
+                  {/* 4 Capability Group Switches */}
+                  <div className="divide-y divide-white/[0.06] rounded-2xl border border-white/[0.07] bg-white/[0.02]">
+                    {CAPABILITY_GROUPS.map((group) => {
+                      const activeInGroup = group.tools.filter((t) => Boolean(enabledTools[t])).length;
+                      const groupOn = activeInGroup > 0;
+                      return (
+                        <div
+                          key={group.id}
+                          className="flex items-center justify-between gap-4 px-4 py-3"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs font-medium text-white">{group.label}</span>
+                              <span className="font-mono text-[10px] tabular-nums text-[#717B8E]">
+                                {activeInGroup}/{group.tools.length}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-[11px] text-[#7C869A]">{group.description}</div>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={groupOn}
+                            aria-label={`Toggle ${group.label}`}
+                            onClick={() => toggleCapabilityGroup(group.tools)}
+                            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                              groupOn ? 'bg-[#38BDF8]' : 'bg-[#23232B]'
+                            }`}
+                          >
+                            <span
+                              className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                                groupOn ? 'translate-x-[18px]' : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Collapsible Individual Tools Accordion */}
+                  <div className="rounded-2xl border border-white/[0.06] bg-white/[0.015]">
+                    <button
+                      type="button"
+                      onClick={() => setShowIndividualTools((v) => !v)}
+                      className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-medium text-[#B8C2D6] transition-colors hover:text-white"
+                    >
+                      <span className="flex items-center gap-2">
+                        {showIndividualTools ? (
+                          <ChevronDown className="h-3.5 w-3.5 text-[#7E8799]" />
+                        ) : (
+                          <ChevronRight className="h-3.5 w-3.5 text-[#7E8799]" />
+                        )}
+                        <span>Advanced: Individual Tools ({enabledCount}/{AGENT_TOOL_REGISTRY.length})</span>
+                      </span>
+                      <span className="font-mono text-[10px] text-[#717B8E]">
+                        {showIndividualTools ? 'Hide' : 'Configure'}
+                      </span>
+                    </button>
+
+                    {showIndividualTools && (
+                      <div className="border-t border-white/[0.06] p-4 space-y-3">
+                        <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.055] pb-3">
+                          {TOOL_CATEGORIES.map((cat) => (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => setToolCategory(cat.id)}
+                              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                                toolCategory === cat.id
+                                  ? 'bg-white/[0.09] text-white'
+                                  : 'text-[#7D879B] hover:bg-white/[0.04] hover:text-white'
+                              }`}
+                            >
+                              {cat.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="divide-y divide-white/[0.05] rounded-xl border border-white/[0.055] bg-white/[0.015]">
+                          {visibleTools.map((tool) => {
+                            const isOn = Boolean(enabledTools[tool.name]);
+                            return (
+                              <div
+                                key={tool.name}
+                                className="flex items-center justify-between gap-4 px-3.5 py-2.5"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs font-medium text-white">
+                                      {tool.label}
+                                    </span>
+                                    <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-[#A1A1AA]">
+                                      {tool.name}
+                                    </span>
+                                    {tool.requiresReviewInSafeMode && (
+                                      <span className="font-mono text-[10px] text-[#7D88A0]">
+                                        · reviewable
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div className="mt-0.5 text-[11px] text-[#7C869A]">{tool.description}</div>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={isOn}
+                                  aria-label={`Toggle ${tool.name}`}
+                                  onClick={() => onToggleTool(tool.name)}
+                                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                                    isOn ? 'bg-[#38BDF8]' : 'bg-[#23232B]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                                      isOn ? 'translate-x-[18px]' : 'translate-x-1'
+                                    }`}
+                                  />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {recentToolCalls.length > 0 && (
+                    <div className="space-y-2 border-t border-white/[0.055] pt-4">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-[#98A3B8]">Recent Tool Runs</span>
+                        <span className="font-mono text-[11px] tabular-nums text-[#6E778B]">
+                          {recentToolCalls.length}
+                        </span>
+                      </div>
+                      <div className="space-y-1.5">
+                        {recentToolCalls.slice(0, 6).map((tc, i) => (
+                          <div
+                            key={`${tc.name}-${i}`}
+                            className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2 font-mono text-[11px]"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-[#DCE1EC]">{tc.name}</span>
+                              <span className={tc.ok ? 'text-[#4ADE80]' : 'text-[#FCA5A5]'}>
+                                {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
+                              </span>
+                            </div>
+                            <div className="mt-1 truncate text-[#7A8499]">{tc.output}</div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                {/* Rules & Persistent Memory */}
+                <div
+                  data-testid="settings-rules-panel"
+                  className="space-y-6 border-t border-white/[0.06] pt-6"
+                >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <h3 className="text-sm font-semibold text-white">Rules &amp; Persistent Memory</h3>
@@ -1128,181 +1353,88 @@ export function SettingsModal({
                     </div>
                   </div>
                 </div>
+                </div>
+
+                {/* Plugins & MCP Servers */}
+                <div className="border-t border-white/[0.06] pt-6">
+                  <PluginsMarketplacePanel
+                    skills={installedSkills}
+                    mcpServers={mcpServers}
+                    syncingServerId={syncingMcpServerId}
+                    onInstallCatalogItem={onInstallCatalogItem}
+                    onToggleSkill={onToggleSkill}
+                    onRemoveSkill={onRemoveSkill}
+                    onCreateCustomSkill={onCreateCustomSkill}
+                    onAddMcpServer={onAddMcpServer}
+                    onToggleMcpServer={onToggleMcpServer}
+                    onRemoveMcpServer={onRemoveMcpServer}
+                    onSyncMcpServer={onSyncMcpServer}
+                    onImportBundle={onImportPluginBundle}
+                  />
+                </div>
               </div>
-            )}
-
-            {activeTab === 'tools' && (
-              <div className="mx-auto max-w-3xl space-y-5 p-6">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-semibold text-white">Agent Tool Harness</h3>
-                    <p className="mt-0.5 text-xs text-[#7D879B]">
-                      Shared across the 4D Hopf Agent, local checkpoints, and saved endpoints.
-                    </p>
-                  </div>
-                  <span className="font-mono text-xs tabular-nums text-[#7AA8FF]">
-                    {enabledCount}/{AGENT_TOOL_REGISTRY.length} enabled
-                  </span>
-                </div>
-
-                {/* Category Filter Tabs */}
-                <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.055] pb-3">
-                  {TOOL_CATEGORIES.map((cat) => (
-                    <button
-                      key={cat.id}
-                      type="button"
-                      onClick={() => setToolCategory(cat.id)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
-                        toolCategory === cat.id
-                          ? 'bg-white/[0.09] text-white'
-                          : 'text-[#7D879B] hover:bg-white/[0.04] hover:text-white'
-                      }`}
-                    >
-                      {cat.label}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Tool List */}
-                <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.055] bg-white/[0.02]">
-                  {visibleTools.map((tool) => {
-                    const isOn = Boolean(enabledTools[tool.name]);
-                    const blockedOffline = Boolean(tool.requiresOnline && !allowOnlineTools);
-                    return (
-                      <div
-                        key={tool.name}
-                        className="flex items-center justify-between gap-4 px-4 py-3"
-                      >
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-xs font-medium text-white">
-                              {tool.label}
-                            </span>
-                            <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-[#7DD3FC]">
-                              {tool.name}
-                            </span>
-                            <span className="font-mono text-[10.5px] text-[#636C80]">
-                              {tool.category}
-                            </span>
-                            {tool.requiresReviewInSafeMode && (
-                              <span className="font-mono text-[10px] text-[#7D88A0]">
-                                · reviewable
-                              </span>
-                            )}
-                          </div>
-                          <div className="mt-0.5 text-xs text-[#7C869A]">{tool.description}</div>
-                        </div>
-
-                        <div className="flex shrink-0 items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => onRunToolSample(tool.name)}
-                            disabled={!isOn || blockedOffline}
-                            aria-label={`Run ${tool.name}`}
-                            className="flex h-7 items-center gap-1 rounded-lg px-2 text-xs text-[#A8B4CA] transition-colors hover:bg-white/[0.07] hover:text-white disabled:opacity-35"
-                          >
-                            <Play className="h-3 w-3 text-[#4ADE80]" />
-                            <span>Run</span>
-                          </button>
-                          <button
-                            type="button"
-                            role="switch"
-                            aria-checked={isOn}
-                            aria-label={`Toggle ${tool.name}`}
-                            onClick={() => onToggleTool(tool.name)}
-                            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                              isOn ? 'bg-[#4F8BFF]' : 'bg-[#212735]'
-                            }`}
-                          >
-                            <span
-                              className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
-                                isOn ? 'translate-x-[18px]' : 'translate-x-1'
-                              }`}
-                            />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Recent Tool Output */}
-                {recentToolCalls.length > 0 && (
-                  <div className="space-y-2 border-t border-white/[0.055] pt-4">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-[#98A3B8]">Recent Tool Runs</span>
-                      <span className="font-mono text-[11px] tabular-nums text-[#6E778B]">
-                        {recentToolCalls.length}
-                      </span>
-                    </div>
-                    <div className="space-y-1.5">
-                      {recentToolCalls.slice(0, 6).map((tc, i) => (
-                        <div
-                          key={`${tc.name}-${i}`}
-                          className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2 font-mono text-[11px]"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-medium text-[#DCE1EC]">{tc.name}</span>
-                            <span className={tc.ok ? 'text-[#4ADE80]' : 'text-[#FCA5A5]'}>
-                              {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
-                            </span>
-                          </div>
-                          <div className="mt-1 truncate text-[#7A8499]">{tc.output}</div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {activeTab === 'plugins' && (
-              <PluginsMarketplacePanel
-                skills={installedSkills}
-                mcpServers={mcpServers}
-                syncingServerId={syncingMcpServerId}
-                onInstallCatalogItem={onInstallCatalogItem}
-                onToggleSkill={onToggleSkill}
-                onRemoveSkill={onRemoveSkill}
-                onCreateCustomSkill={onCreateCustomSkill}
-                onAddMcpServer={onAddMcpServer}
-                onToggleMcpServer={onToggleMcpServer}
-                onRemoveMcpServer={onRemoveMcpServer}
-                onSyncMcpServer={onSyncMcpServer}
-                onImportBundle={onImportPluginBundle}
-              />
             )}
 
             {activeTab === 'models' && (
-              <ModelsView
-                status={convertedStatus}
-                progress={convertProgress}
-                isConverting={isConvertingModel}
-                error={convertError}
-                useSparsemax={useSparsemax}
-                onToggleSparsemax={onToggleSparsemax}
-                useSpeculativeD11={useSpeculativeD11}
-                onToggleSpeculativeD11={onToggleSpeculativeD11}
-                maxOutputTokens={maxOutputTokens}
-                onChangeMaxOutputTokens={onChangeMaxOutputTokens}
-                thinkingBudget={thinkingBudget}
-                onChangeThinkingBudget={onChangeThinkingBudget}
-                generationSettings={generationSettings}
-                onChangeGenerationSettings={onChangeGenerationSettings}
-                onConvertPreset={onConvertPreset}
-                onAbortConvert={onAbortConvert}
-                onExportBinary={onExportBinary}
-                onImportBinaryFile={onImportBinaryFile}
-                onImportBinaryUrl={onImportBinaryUrl}
-                onImportD11DraftFile={onImportD11DraftFile}
-                onClearD11Draft={onClearD11Draft}
-                onClearCache={onClearCache}
-                benchmarkResult={benchmarkResult}
-                radialReport={radialReport}
-                onRunBenchmark={onRunBenchmark}
-                activeNativeUorl={activeNativeUorl}
-                onNativeUorlLoaded={onNativeUorlLoaded}
-              />
+              <div className="divide-y divide-white/[0.06]">
+                <ModelsView
+                  status={convertedStatus}
+                  progress={convertProgress}
+                  isConverting={isConvertingModel}
+                  error={convertError}
+                  useSparsemax={useSparsemax}
+                  onToggleSparsemax={onToggleSparsemax}
+                  useSpeculativeD11={useSpeculativeD11}
+                  onToggleSpeculativeD11={onToggleSpeculativeD11}
+                  maxOutputTokens={maxOutputTokens}
+                  onChangeMaxOutputTokens={onChangeMaxOutputTokens}
+                  thinkingBudget={thinkingBudget}
+                  onChangeThinkingBudget={onChangeThinkingBudget}
+                  generationSettings={generationSettings}
+                  onChangeGenerationSettings={onChangeGenerationSettings}
+                  onConvertPreset={onConvertPreset}
+                  onAbortConvert={onAbortConvert}
+                  onExportBinary={onExportBinary}
+                  onImportBinaryFile={onImportBinaryFile}
+                  onImportBinaryUrl={onImportBinaryUrl}
+                  onImportD11DraftFile={onImportD11DraftFile}
+                  onClearD11Draft={onClearD11Draft}
+                  onClearCache={onClearCache}
+                  benchmarkResult={benchmarkResult}
+                  radialReport={radialReport}
+                  onRunBenchmark={onRunBenchmark}
+                  activeNativeUorl={activeNativeUorl}
+                  onNativeUorlLoaded={onNativeUorlLoaded}
+                />
+                <div className="pt-2">
+                  <ApiHarnessView
+                    loadedModelId={
+                      convertedStatus.loaded && convertedStatus.config
+                        ? convertedStatus.config.modelId
+                        : activeNativeUorl
+                          ? `uorl-v${activeNativeUorl.version}`
+                          : 'uor-r4-d11'
+                    }
+                    endpointProfiles={endpointProfiles}
+                    onAddEndpointProfile={onAddEndpointProfile}
+                    onRemoveEndpointProfile={onRemoveEndpointProfile}
+                    onDiscoverEndpointProfile={onDiscoverEndpointProfile}
+                    onDiscoverAllEndpoints={onDiscoverAllEndpoints}
+                    discoveringEndpointId={discoveringEndpointId}
+                    harnessTarget={harnessTarget}
+                    onSelectEndpointModel={(target) => {
+                      onSelectEndpointModel(target);
+                      onClose();
+                    }}
+                    onExecuteBrowserApiRequest={onExecuteBrowserApiRequest}
+                    recordedTraceCount={recordedTraceCount}
+                    localLoadedModelCount={localLoadedModelCount}
+                    bridgeState={bridgeState}
+                    onConnectBridge={onConnectBridge}
+                    onDisconnectBridge={onDisconnectBridge}
+                  />
+                </div>
+              </div>
             )}
 
             {activeTab === 'github' && (
@@ -1317,35 +1449,6 @@ export function SettingsModal({
                 onCreatePullRequest={onCreatePullRequest}
                 onCreateBranch={onCreateGitHubBranch}
                 onMergePullRequest={onMergeGitHubPr}
-              />
-            )}
-
-            {activeTab === 'api' && (
-              <ApiHarnessView
-                loadedModelId={
-                  convertedStatus.loaded && convertedStatus.config
-                    ? convertedStatus.config.modelId
-                    : activeNativeUorl
-                      ? `uorl-v${activeNativeUorl.version}`
-                      : 'uor-r4-d11'
-                }
-                endpointProfiles={endpointProfiles}
-                onAddEndpointProfile={onAddEndpointProfile}
-                onRemoveEndpointProfile={onRemoveEndpointProfile}
-                onDiscoverEndpointProfile={onDiscoverEndpointProfile}
-                onDiscoverAllEndpoints={onDiscoverAllEndpoints}
-                discoveringEndpointId={discoveringEndpointId}
-                harnessTarget={harnessTarget}
-                onSelectEndpointModel={(target) => {
-                  onSelectEndpointModel(target);
-                  onClose();
-                }}
-                onExecuteBrowserApiRequest={onExecuteBrowserApiRequest}
-                recordedTraceCount={recordedTraceCount}
-                localLoadedModelCount={localLoadedModelCount}
-                bridgeState={bridgeState}
-                onConnectBridge={onConnectBridge}
-                onDisconnectBridge={onDisconnectBridge}
               />
             )}
           </div>

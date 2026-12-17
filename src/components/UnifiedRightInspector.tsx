@@ -33,6 +33,7 @@ import { StudioToolCallLog, WorkspaceFile } from '../engine/d11Runtime';
 import { computeDiffHunks } from '../engine/diffAndCheckpoints';
 import { ArtifactDrawer } from './ArtifactDrawer';
 import { WorkspacePreviewPane } from './ArtifactVisualRenderer';
+import { HopfPulseGlyph, MinimalEmptyGlyph } from './StudioGraphics';
 
 export type RightInspectorTab = 'tasks' | 'artifact' | 'hopf';
 
@@ -219,14 +220,14 @@ export function UnifiedRightInspector({
     <aside
       aria-label="Unified Right Inspector"
       style={{ '--inspector-w': `${widthPx}px` } as CSSProperties}
-      className="flex h-full w-full shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-[#090B0F]/95 backdrop-blur-2xl lg:w-[var(--inspector-w)] lg:bg-[#090B0F]/84"
+      className="flex h-full w-full shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-[#09090B] lg:w-[var(--inspector-w)]"
     >
-      {/* Crisp Unified 3-Tab Inspector Bar: Tasks (default) · Artifacts · Hopf */}
+      {/* Monochrome 3-Tab Inspector Bar: Tasks (default) · Artifacts · Hopf */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] px-2.5">
         <div
           role="tablist"
           aria-label="Inspector tabs"
-          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-lg bg-white/[0.03] p-0.5 text-[11px] font-medium ring-1 ring-inset ring-white/[0.05]"
+          className="flex min-w-0 flex-1 items-center gap-0.5 rounded-md bg-white/[0.03] p-0.5 text-[11.5px] font-medium"
         >
           <button
             type="button"
@@ -234,21 +235,21 @@ export function UnifiedRightInspector({
             data-testid="inspector-tab-tasks"
             aria-selected={activeTab === 'tasks'}
             onClick={() => onChangeTab('tasks')}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 transition-all cursor-pointer ${
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded py-1 transition-colors cursor-pointer ${
               activeTab === 'tasks'
-                ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#DDE4F2]'
+                ? 'bg-white/[0.1] text-[#F4F4F6]'
+                : 'text-[#71717A] hover:bg-white/[0.04] hover:text-[#F4F4F6]'
             }`}
           >
             <span className="relative flex items-center justify-center">
-              <Activity className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+              <Activity strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0" />
               {hasLiveWork && (
                 <span className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
               )}
             </span>
             <span>Tasks</span>
             {tasksBadgeCount > 0 && (
-              <span className="font-mono text-[9.5px] tabular-nums text-[#7DD3FC]">
+              <span className="tabular-nums text-[10px] text-[#A1A1AA]">
                 {tasksBadgeCount}
               </span>
             )}
@@ -260,16 +261,16 @@ export function UnifiedRightInspector({
             data-testid="inspector-tab-artifact"
             aria-selected={activeTab === 'artifact'}
             onClick={() => onChangeTab('artifact')}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 transition-all cursor-pointer ${
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded py-1 transition-colors cursor-pointer ${
               activeTab === 'artifact'
-                ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#DDE4F2]'
+                ? 'bg-white/[0.1] text-[#F4F4F6]'
+                : 'text-[#71717A] hover:bg-white/[0.04] hover:text-[#F4F4F6]'
             }`}
           >
-            <FileText className="h-3 w-3 shrink-0 text-[#34D399]" />
+            <FileText strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0" />
             <span>Artifacts</span>
             {artifacts.length > 0 && (
-              <span className="font-mono text-[9.5px] tabular-nums text-[#6EE7B7]">
+              <span className="tabular-nums text-[10px] text-[#A1A1AA]">
                 {artifacts.length}
               </span>
             )}
@@ -281,13 +282,13 @@ export function UnifiedRightInspector({
             data-testid="inspector-tab-hopf"
             aria-selected={activeTab === 'hopf'}
             onClick={() => onChangeTab('hopf')}
-            className={`flex flex-1 items-center justify-center gap-1.5 rounded-md px-2 py-1 transition-all cursor-pointer ${
+            className={`flex flex-1 items-center justify-center gap-1.5 rounded py-1 transition-colors cursor-pointer ${
               activeTab === 'hopf'
-                ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#DDE4F2]'
+                ? 'bg-white/[0.1] text-[#F4F4F6]'
+                : 'text-[#71717A] hover:bg-white/[0.04] hover:text-[#F4F4F6]'
             }`}
           >
-            <Compass className="h-3 w-3 shrink-0 text-[#A78BFA]" />
+            <Compass strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0" />
             <span>Hopf</span>
           </button>
         </div>
@@ -298,7 +299,7 @@ export function UnifiedRightInspector({
             onClick={onClosePanel}
             aria-label="Close right inspector panel"
             title="Close inspector"
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#707A8F] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+            className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -306,39 +307,39 @@ export function UnifiedRightInspector({
       </div>
 
       {/* Tab Body */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D10]">
         {activeTab === 'tasks' && (
           <div
             data-testid="inspector-tasks-panel"
-            className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3"
+            className="min-h-0 flex-1 divide-y divide-white/[0.06] overflow-y-auto"
           >
             {/* 1. Background Tasks */}
             <section
               data-testid="inspector-background-tasks"
-              className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+              className="px-3.5 py-3.5"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[#DCE4F5]">
-                  <Cpu className="h-3.5 w-3.5 text-[#38BDF8]" />
+                <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-[#71717A]">
+                  <Cpu strokeWidth={1.65} className="h-3 w-3" />
                   <span>Background Tasks</span>
                 </div>
                 {hasLiveWork ? (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10px] font-medium text-[#7DD3FC]">
+                  <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#38BDF8]">
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
                     Active
                   </span>
                 ) : (
-                  <span className="text-[10px] text-[#6E7990]">Idle</span>
+                  <span className="text-[10.5px] text-[#52525B]">Idle</span>
                 )}
               </div>
 
-              <div className="mt-2.5 space-y-2">
+              <div className="mt-2.5 space-y-1.5">
                 {isGenerating && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-[#38BDF8]/25 bg-[#38BDF8]/[0.08] px-2.5 py-2 text-[11px]">
+                  <div className="flex items-center justify-between gap-2 rounded-md bg-[#131317] px-2.5 py-2 text-[12px]">
                     <div className="flex min-w-0 items-center gap-2">
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#38BDF8]" />
+                      <HopfPulseGlyph size={14} />
                       <div className="min-w-0">
-                        <div className="truncate font-medium text-white">
+                        <div className="truncate font-medium text-[#F4F4F6]">
                           {activeToolName
                             ? `Running ${activeToolName}`
                             : activeStreamPhase === 'thought'
@@ -347,13 +348,13 @@ export function UnifiedRightInspector({
                                 ? 'Prefilling prompt…'
                                 : 'Streaming reply…'}
                         </div>
-                        <div className="text-[10px] text-[#8FA2BD]">Primary Agent turn</div>
+                        <div className="text-[11px] text-[#71717A]">Primary Agent turn</div>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={onStopGenerating}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 text-[10px] font-medium text-rose-200 transition-colors hover:bg-rose-500/25 cursor-pointer"
+                      className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#F87171] transition-colors hover:bg-rose-500/15 cursor-pointer"
                     >
                       <Square className="h-2.5 w-2.5 fill-current" />
                       Stop
@@ -362,20 +363,20 @@ export function UnifiedRightInspector({
                 )}
 
                 {isConvertingModel && convertProgress && (
-                  <div className="rounded-lg border border-[#A78BFA]/25 bg-[#A78BFA]/[0.07] px-2.5 py-2 text-[11px]">
+                  <div className="rounded-md bg-[#131317] px-2.5 py-2 text-[12px]">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium text-[#E9D5FF]">
+                      <span className="truncate font-medium text-[#F4F4F6]">
                         {convertProgress.message || 'Loading model…'}
                       </span>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <span className="font-mono text-[10px] tabular-nums text-[#C4B5FD]">
+                      <div className="flex shrink-0 items-center gap-2">
+                        <span className="font-mono text-[11px] tabular-nums text-[#A1A1AA]">
                           {Math.min(100, Math.max(0, Math.round(convertProgress.percent)))}%
                         </span>
                         {onCancelModelConversion && (
                           <button
                             type="button"
                             onClick={onCancelModelConversion}
-                            className="text-[10px] text-[#FCA5A5] hover:text-white cursor-pointer"
+                            className="text-[11px] text-[#F87171] hover:text-white cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -384,7 +385,7 @@ export function UnifiedRightInspector({
                     </div>
                     <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-white/[0.08]">
                       <div
-                        className="h-full rounded-full bg-[#A78BFA] transition-all duration-300"
+                        className="h-full rounded-full bg-[#38BDF8] transition-all duration-300"
                         style={{
                           width: `${Math.min(100, Math.max(4, Math.round(convertProgress.percent)))}%`,
                         }}
@@ -394,22 +395,22 @@ export function UnifiedRightInspector({
                 )}
 
                 {queuedMessages.length > 0 && (
-                  <div className="space-y-1">
-                    <div className="text-[10px] font-medium uppercase tracking-wider text-[#7A8499]">
+                  <div className="space-y-1 pt-1">
+                    <div className="text-[10.5px] font-medium text-[#71717A]">
                       Queued Follow-ups ({queuedMessages.length})
                     </div>
                     {queuedMessages.map((qText, idx) => (
                       <div
                         key={`queued-${idx}-${qText.slice(0, 16)}`}
-                        className="flex items-center justify-between gap-2 rounded-lg border border-white/[0.06] bg-white/[0.025] px-2 py-1.5 text-[11px]"
+                        className="flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[12px] hover:bg-white/[0.04]"
                       >
-                        <span className="min-w-0 flex-1 truncate text-[#C9D2E3]">{qText}</span>
+                        <span className="min-w-0 flex-1 truncate text-[#D4D4D8]">{qText}</span>
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
                             onClick={() => onSendQueuedNow(idx)}
                             title="Send immediately"
-                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-[#7DD3FC] hover:bg-[#38BDF8]/15 cursor-pointer"
+                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] text-[#A1A1AA] hover:bg-white/[0.06] hover:text-white cursor-pointer"
                           >
                             <Send className="h-2.5 w-2.5" />
                             <span>Now</span>
@@ -418,7 +419,7 @@ export function UnifiedRightInspector({
                             type="button"
                             onClick={() => onRemoveQueued(idx)}
                             aria-label="Remove queued message"
-                            className="rounded p-0.5 text-[#7A8499] hover:text-white cursor-pointer"
+                            className="rounded p-0.5 text-[#71717A] hover:text-white cursor-pointer"
                           >
                             <X className="h-3 w-3" />
                           </button>
@@ -429,44 +430,38 @@ export function UnifiedRightInspector({
                 )}
 
                 {recentToolCalls.length > 0 ? (
-                  <div className="space-y-1 pt-0.5">
-                    <div className="text-[10px] font-medium uppercase tracking-wider text-[#707B92]">
-                      Recent Activity
-                    </div>
+                  <div className="space-y-0.5 pt-0.5">
                     {recentToolCalls.slice(0, 6).map((tc, idx) => {
                       const logKey = `${tc.name}-${idx}`;
                       const isOpen = expandedToolLogId === logKey;
                       return (
-                        <div
-                          key={logKey}
-                          className="rounded-lg border border-white/[0.05] bg-[#0B0E16]/70 text-[11px]"
-                        >
+                        <div key={logKey} className="rounded-md text-[12px]">
                           <button
                             type="button"
                             onClick={() => setExpandedToolLogId(isOpen ? null : logKey)}
-                            className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left hover:bg-white/[0.03] cursor-pointer"
+                            className="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-white/[0.04] cursor-pointer"
                           >
                             <div className="flex min-w-0 items-center gap-1.5">
                               {isOpen ? (
-                                <ChevronDown className="h-3 w-3 shrink-0 text-[#68738A]" />
+                                <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
                               ) : (
-                                <ChevronRight className="h-3 w-3 shrink-0 text-[#68738A]" />
+                                <ChevronRight className="h-3 w-3 shrink-0 text-[#71717A]" />
                               )}
                               <span
                                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                                   tc.ok ? 'bg-[#34D399]' : 'bg-[#F87171]'
                                 }`}
                               />
-                              <span className="truncate font-mono text-[10.5px] text-[#DCE4F4]">
+                              <span className="truncate font-mono text-[11px] text-[#E4E4E7]">
                                 {tc.name}
                               </span>
                             </div>
-                            <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#6F7B91]">
+                            <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[#71717A]">
                               {tc.ok ? `${tc.durationMs ?? 1}ms` : 'ERR'}
                             </span>
                           </button>
                           {isOpen && (
-                            <pre className="max-h-28 overflow-auto border-t border-white/[0.05] bg-[#06080E]/80 p-2 font-mono text-[10px] whitespace-pre-wrap text-[#9AA6BD]">
+                            <pre className="mt-1 max-h-28 overflow-auto rounded-md bg-[#09090B] p-2 font-mono text-[10.5px] whitespace-pre-wrap text-[#A1A1AA]">
                               {tc.output.slice(0, 500) || '(no output)'}
                             </pre>
                           )}
@@ -478,8 +473,8 @@ export function UnifiedRightInspector({
                   !isGenerating &&
                   !isConvertingModel &&
                   queuedMessages.length === 0 && (
-                    <p className="text-[11px] text-[#727E95]">
-                      Live turns, model downloads, and tool runs appear here in real time.
+                    <p className="text-[12px] text-[#71717A]">
+                      Turns, model downloads, and tool activity appear here.
                     </p>
                   )
                 )}
@@ -489,14 +484,14 @@ export function UnifiedRightInspector({
             {/* 2. Active Plan */}
             <section
               data-testid="inspector-plan-section"
-              className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+              className="px-3.5 py-3.5"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[#DCE4F5]">
-                  <ListChecks className="h-3.5 w-3.5 text-[#34D399]" />
+                <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-[#71717A]">
+                  <ListChecks strokeWidth={1.65} className="h-3 w-3" />
                   <span>Active Plan</span>
                   {activePlanSteps.length > 0 && (
-                    <span className="font-mono text-[10px] tabular-nums text-[#8F9BB3]">
+                    <span className="tabular-nums text-[#A1A1AA]">
                       {donePlanCount}/{activePlanSteps.length}
                     </span>
                   )}
@@ -507,7 +502,7 @@ export function UnifiedRightInspector({
                       type="button"
                       data-testid="plan-execute-all-btn"
                       onClick={() => onExecuteTaskPlan(activePlanSteps)}
-                      className="inline-flex items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/24 hover:text-white cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#E4E4E7] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
                     >
                       <Play className="h-2.5 w-2.5" />
                       <span>Execute</span>
@@ -519,7 +514,7 @@ export function UnifiedRightInspector({
                       data-testid="plan-clear-btn"
                       onClick={onClearTaskPlan}
                       title="Clear checklist"
-                      className="rounded-md p-1 text-[#727D93] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
+                      className="rounded-md p-1 text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
@@ -528,7 +523,7 @@ export function UnifiedRightInspector({
               </div>
 
               {activePlanSteps.length > 0 && (
-                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.07]">
+                <div className="mt-2 h-1 w-full overflow-hidden rounded-full bg-white/[0.06]">
                   <div
                     className="h-full rounded-full bg-[#34D399] transition-all duration-300"
                     style={{
@@ -538,16 +533,16 @@ export function UnifiedRightInspector({
                 </div>
               )}
 
-              <div className="mt-2.5 space-y-1.5">
+              <div className="mt-2.5 space-y-1">
                 {activePlanSteps.length === 0 ? (
-                  <p className="text-[11px] text-[#727E95]">
-                    No active checklist yet. Ask the Agent for a plan or add your own steps below.
+                  <p className="text-[12px] text-[#71717A]">
+                    No active checklist yet. Add steps below or ask the Agent for a plan.
                   </p>
                 ) : (
                   activePlanSteps.map((step, sIdx) => (
                     <div
                       key={`panel-step-${sIdx}-${step.title}`}
-                      className="group flex items-center justify-between gap-2 rounded-lg border border-white/[0.05] bg-[#0B0E16]/60 px-2 py-1.5 text-[11.5px]"
+                      className="group flex items-center justify-between gap-2 rounded-md px-2 py-1 text-[12px] transition-colors hover:bg-white/[0.04]"
                     >
                       <div className="flex min-w-0 flex-1 items-center gap-2">
                         <button
@@ -559,24 +554,24 @@ export function UnifiedRightInspector({
                           {step.status === 'done' ? (
                             <CheckCircle2 className="h-3.5 w-3.5 text-[#34D399]" />
                           ) : step.status === 'in_progress' && isGenerating ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#38BDF8]" />
+                            <HopfPulseGlyph size={14} />
                           ) : step.status === 'in_progress' ? (
-                            <Circle className="h-3.5 w-3.5 text-[#FBBF24]" />
+                            <Circle className="h-3.5 w-3.5 text-[#F59E0B]" />
                           ) : step.status === 'failed' ? (
                             <XCircle className="h-3.5 w-3.5 text-[#F87171]" />
                           ) : (
-                            <Circle className="h-3.5 w-3.5 text-[#556075]" />
+                            <Circle className="h-3.5 w-3.5 text-[#52525B]" />
                           )}
                         </button>
                         <span
                           className={
                             step.status === 'done'
-                              ? 'truncate text-[#8490A7] line-through decoration-white/20'
+                              ? 'truncate text-[#71717A] line-through decoration-white/20'
                               : step.status === 'in_progress'
-                                ? 'truncate font-medium text-white'
+                                ? 'truncate font-medium text-[#F4F4F6]'
                                 : step.status === 'failed'
                                   ? 'truncate text-[#FCA5A5]'
-                                  : 'truncate text-[#DCE4F4]'
+                                  : 'truncate text-[#E4E4E7]'
                           }
                           title={step.title}
                         >
@@ -587,7 +582,7 @@ export function UnifiedRightInspector({
                         <button
                           type="button"
                           onClick={() => onRunTaskStep(step.title)}
-                          className="shrink-0 rounded border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-medium text-[#93B8FF] transition-colors hover:border-[#38BDF8]/40 hover:bg-[#38BDF8]/15 hover:text-white cursor-pointer"
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-[#A1A1AA] opacity-0 transition-all group-hover:opacity-100 hover:bg-white/[0.08] hover:text-white cursor-pointer"
                         >
                           Run
                         </button>
@@ -596,23 +591,23 @@ export function UnifiedRightInspector({
                   ))
                 )}
 
-                <form onSubmit={handleSubmitNewStep} className="flex items-center gap-1.5 pt-1">
+                <form onSubmit={handleSubmitNewStep} className="flex items-center gap-1.5 pt-1.5">
                   <input
                     type="text"
                     data-testid="plan-add-step-input"
                     value={newPlanStepText}
                     onChange={(e) => setNewPlanStepText(e.target.value)}
                     placeholder="+ Add a step…"
-                    className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#0B0E16]/85 px-2.5 py-1 text-[11px] text-[#E6ECF8] placeholder-[#68738A] focus:border-[#34D399]/50 focus:outline-none"
+                    className="min-w-0 flex-1 rounded-md border border-white/[0.08] bg-[#131317] px-2.5 py-1 text-[12px] text-[#F4F4F6] placeholder-[#71717A] focus:border-white/25 focus:outline-none"
                   />
                   <button
                     type="submit"
                     data-testid="plan-add-step-btn"
                     disabled={!newPlanStepText.trim()}
                     aria-label="Add plan step"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-[#9AA6BD] transition-colors hover:text-white disabled:opacity-40 cursor-pointer"
+                    className="flex h-6.5 w-6.5 shrink-0 items-center justify-center rounded-md bg-white/[0.05] text-[#A1A1AA] transition-colors hover:bg-white/[0.1] hover:text-white disabled:opacity-35 cursor-pointer"
                   >
-                    <Plus className="h-3 w-3" />
+                    <Plus className="h-3.5 w-3.5" />
                   </button>
                 </form>
               </div>
@@ -621,14 +616,14 @@ export function UnifiedRightInspector({
             {/* 3. Subagents */}
             <section
               data-testid="inspector-subagents-section"
-              className="rounded-xl border border-white/[0.07] bg-white/[0.02] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+              className="px-3.5 py-3.5"
             >
               <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[#DCE4F5]">
-                  <Bot className="h-3.5 w-3.5 text-[#A78BFA]" />
+                <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.06em] text-[#71717A]">
+                  <Bot strokeWidth={1.65} className="h-3 w-3" />
                   <span>Subagents</span>
                   {subagents.length > 0 && (
-                    <span className="font-mono text-[10px] tabular-nums text-[#C4B5FD]">
+                    <span className="tabular-nums text-[#A1A1AA]">
                       {runningSubagentCount > 0 ? `${runningSubagentCount} live` : subagents.length}
                     </span>
                   )}
@@ -637,9 +632,9 @@ export function UnifiedRightInspector({
                   type="button"
                   data-testid="spawn-subagent-toggle"
                   onClick={() => setSpawnDrawerOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-md border border-[#A78BFA]/30 bg-[#A78BFA]/12 px-2 py-0.5 text-[10px] font-medium text-[#DDD6FE] transition-colors hover:bg-[#A78BFA]/24 hover:text-white cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#D4D4D8] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
                 >
-                  <Plus className="h-2.5 w-2.5" />
+                  <Plus className="h-3 w-3" />
                   <span>{spawnDrawerOpen ? 'Close' : 'Spawn'}</span>
                 </button>
               </div>
@@ -648,7 +643,7 @@ export function UnifiedRightInspector({
                 <form
                   onSubmit={handleSubmitSubagent}
                   data-testid="spawn-subagent-form"
-                  className="mt-2.5 space-y-2 rounded-lg border border-[#A78BFA]/25 bg-[#0C0F19]/90 p-2.5"
+                  className="mt-2.5 space-y-2 rounded-lg border border-white/[0.08] bg-[#131317] p-2.5"
                 >
                   <div className="flex flex-wrap gap-1">
                     {SUBAGENT_PRESET_ROLES.map((rolePreset) => (
@@ -656,10 +651,10 @@ export function UnifiedRightInspector({
                         key={rolePreset}
                         type="button"
                         onClick={() => setSubagentRole(rolePreset)}
-                        className={`rounded-md px-2 py-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                           subagentRole === rolePreset
-                            ? 'bg-[#A78BFA]/25 text-white ring-1 ring-inset ring-[#A78BFA]/45'
-                            : 'bg-white/[0.04] text-[#96A1B6] hover:text-white'
+                            ? 'bg-white/[0.12] text-[#F4F4F6]'
+                            : 'bg-white/[0.04] text-[#71717A] hover:text-[#F4F4F6]'
                         }`}
                       >
                         {rolePreset}
@@ -672,22 +667,22 @@ export function UnifiedRightInspector({
                     onChange={(e) => setSubagentRole(e.target.value)}
                     aria-label="Subagent role"
                     placeholder="Role (e.g. Researcher)"
-                    className="w-full rounded-md border border-white/[0.08] bg-[#07090F] px-2.5 py-1 text-[11px] text-white placeholder-[#68738A] focus:border-[#A78BFA]/50 focus:outline-none"
+                    className="w-full rounded-md border border-white/[0.08] bg-[#09090B] px-2.5 py-1 text-[12px] text-white placeholder-[#71717A] focus:border-white/25 focus:outline-none"
                   />
                   <textarea
                     rows={2}
                     data-testid="subagent-prompt-input"
                     value={subagentPrompt}
                     onChange={(e) => setSubagentPrompt(e.target.value)}
-                    placeholder="Assignment (e.g. Find where task_plan or Hopf Q8 projection is implemented)"
-                    className="w-full resize-none rounded-md border border-white/[0.08] bg-[#07090F] px-2.5 py-1.5 text-[11px] text-white placeholder-[#68738A] focus:border-[#A78BFA]/50 focus:outline-none"
+                    placeholder="Assignment (e.g. Find where hopfProjectBaseQ30 is implemented)"
+                    className="w-full resize-none rounded-md border border-white/[0.08] bg-[#09090B] px-2.5 py-1.5 text-[12px] text-white placeholder-[#71717A] focus:border-white/25 focus:outline-none"
                   />
                   <div className="flex justify-end">
                     <button
                       type="submit"
                       data-testid="subagent-launch-btn"
                       disabled={!subagentPrompt.trim()}
-                      className="inline-flex items-center gap-1 rounded-md bg-[#E9D5FF] px-2.5 py-1 text-[11px] font-semibold text-[#110D1D] transition-colors hover:bg-white disabled:opacity-40 cursor-pointer"
+                      className="inline-flex items-center gap-1 rounded-md bg-[#F4F4F6] px-2.5 py-1 text-[11.5px] font-semibold text-[#09090B] transition-colors hover:bg-white disabled:opacity-40 cursor-pointer"
                     >
                       <Play className="h-3 w-3" />
                       <span>Launch Worker</span>
@@ -696,10 +691,10 @@ export function UnifiedRightInspector({
                 </form>
               )}
 
-              <div className="mt-2.5 space-y-2">
+              <div className="mt-2.5 space-y-1.5">
                 {subagents.length === 0 ? (
-                  <p className="text-[11px] text-[#727E95]">
-                    Delegate workspace research, code review, or analysis to parallel workers.
+                  <p className="text-[12px] text-[#71717A]">
+                    Delegate workspace research or review tasks to background workers.
                   </p>
                 ) : (
                   subagents.map((sub) => {
@@ -709,7 +704,7 @@ export function UnifiedRightInspector({
                       <div
                         key={sub.id}
                         data-testid={`subagent-card-${sub.id}`}
-                        className="rounded-lg border border-white/[0.07] bg-[#0B0E16]/85 p-2.5 text-[11px]"
+                        className="rounded-lg bg-[#131317] p-2.5 text-[12px]"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <button
@@ -723,35 +718,35 @@ export function UnifiedRightInspector({
                             className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
                           >
                             {isActive ? (
-                              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#A78BFA]" />
+                              <HopfPulseGlyph size={14} />
                             ) : sub.status === 'done' ? (
                               <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
                             ) : (
                               <XCircle className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
                             )}
-                            <span className="truncate font-semibold text-white">{sub.role}</span>
-                            <span className="font-mono text-[9.5px] text-[#7D88A0]">
+                            <span className="truncate font-medium text-[#F4F4F6]">{sub.role}</span>
+                            <span className="text-[11px] tabular-nums text-[#71717A]">
                               · {formatElapsed(sub.startedAt, sub.finishedAt)}
                             </span>
                           </button>
                           <span
-                            className={`shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[9.5px] ${
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium ${
                               isActive
-                                ? 'bg-[#38BDF8]/15 text-[#7DD3FC]'
+                                ? 'bg-[#38BDF8]/12 text-[#38BDF8]'
                                 : sub.status === 'done'
-                                  ? 'bg-[#34D399]/15 text-[#6EE7B7]'
-                                  : 'bg-rose-500/15 text-rose-300'
+                                  ? 'bg-[#34D399]/12 text-[#34D399]'
+                                  : 'bg-rose-500/15 text-[#F87171]'
                             }`}
                           >
                             {sub.status}
                           </span>
                         </div>
 
-                        <p className="mt-1 line-clamp-2 text-[10.5px] text-[#8E99B0]">{sub.prompt}</p>
-                        <div className="mt-1 text-[10.5px] text-[#C5D0E4]">{sub.summary}</div>
+                        <p className="mt-1 line-clamp-2 text-[11.5px] text-[#71717A]">{sub.prompt}</p>
+                        <div className="mt-1 text-[11.5px] text-[#D4D4D8]">{sub.summary}</div>
 
                         {isOpen && sub.output && (
-                          <pre className="mt-2 max-h-40 overflow-auto rounded-md border border-white/[0.06] bg-[#06080E] p-2 font-mono text-[10px] leading-relaxed whitespace-pre-wrap text-[#B9C5DC]">
+                          <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-[#09090B] p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#A1A1AA]">
                             {sub.output}
                           </pre>
                         )}
@@ -761,7 +756,7 @@ export function UnifiedRightInspector({
                             <button
                               type="button"
                               onClick={() => onCancelSubagent(sub.id)}
-                              className="inline-flex items-center gap-1 rounded border border-rose-500/30 bg-rose-500/12 px-2 py-0.5 text-[10px] text-rose-200 hover:bg-rose-500/24 cursor-pointer"
+                              className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[#F87171] hover:bg-rose-500/15 cursor-pointer"
                             >
                               <Square className="h-2.5 w-2.5 fill-current" />
                               <span>Stop</span>
@@ -773,9 +768,9 @@ export function UnifiedRightInspector({
                                   type="button"
                                   data-testid="subagent-send-to-chat-btn"
                                   onClick={() => onInsertSubagentResult(sub)}
-                                  className="inline-flex items-center gap-1 rounded border border-[#38BDF8]/25 bg-[#38BDF8]/10 px-2 py-0.5 text-[10px] text-[#7DD3FC] hover:bg-[#38BDF8]/20 hover:text-white cursor-pointer"
+                                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[#E4E4E7] hover:bg-white/[0.07] hover:text-white cursor-pointer"
                                 >
-                                  <MessageSquarePlus className="h-2.5 w-2.5" />
+                                  <MessageSquarePlus className="h-3 w-3" />
                                   <span>Send to Chat</span>
                                 </button>
                               )}
@@ -783,16 +778,16 @@ export function UnifiedRightInspector({
                                 <button
                                   type="button"
                                   onClick={() => onSaveSubagentArtifact(sub)}
-                                  className="inline-flex items-center gap-1 rounded border border-[#34D399]/25 bg-[#34D399]/10 px-2 py-0.5 text-[10px] text-[#6EE7B7] hover:bg-[#34D399]/20 hover:text-white cursor-pointer"
+                                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-[#A1A1AA] hover:bg-white/[0.07] hover:text-white cursor-pointer"
                                 >
-                                  <FileText className="h-2.5 w-2.5" />
+                                  <FileText className="h-3 w-3" />
                                   <span>Save Artifact</span>
                                 </button>
                               )}
                               <button
                                 type="button"
                                 onClick={() => onDismissSubagent(sub.id)}
-                                className="rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10px] text-[#8E99B0] hover:text-white cursor-pointer"
+                                className="rounded px-2 py-0.5 text-[11px] text-[#71717A] hover:bg-white/[0.07] hover:text-white cursor-pointer"
                               >
                                 Dismiss
                               </button>
@@ -810,27 +805,27 @@ export function UnifiedRightInspector({
             {diffItems.length > 0 && (
               <section
                 data-testid="inspector-pending-changes-section"
-                className="rounded-xl border border-amber-400/20 bg-amber-400/[0.03] shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+                className="px-3.5 py-3.5"
               >
-                <div className="flex items-center justify-between gap-2 px-3 py-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2 text-[11px]">
                   <button
                     type="button"
                     onClick={() => setPendingChangesExpanded((v) => !v)}
-                    className="flex items-center gap-1.5 font-semibold text-[#FDE68A] cursor-pointer"
+                    className="flex items-center gap-1.5 font-medium uppercase tracking-[0.06em] text-[#F59E0B] cursor-pointer"
                   >
                     {pendingChangesExpanded ? (
                       <ChevronDown className="h-3 w-3" />
                     ) : (
                       <ChevronRight className="h-3 w-3" />
                     )}
-                    <FileDiff className="h-3.5 w-3.5 text-[#FBBF24]" />
+                    <FileDiff strokeWidth={1.65} className="h-3 w-3" />
                     <span>Pending Changes ({diffItems.length})</span>
                   </button>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex items-center gap-1">
                     <button
                       type="button"
                       onClick={onAcceptAllFiles}
-                      className="flex items-center gap-1 rounded-md bg-[#34D399]/14 px-2 py-0.5 text-[10px] font-medium text-[#6EE7B7] ring-1 ring-inset ring-[#34D399]/25 hover:bg-[#34D399]/24 hover:text-white cursor-pointer"
+                      className="flex items-center gap-1 rounded-md bg-[#F4F4F6] px-2 py-0.5 text-[11px] font-medium text-[#09090B] hover:bg-white cursor-pointer"
                     >
                       <Check className="h-2.5 w-2.5" />
                       <span>Keep All</span>
@@ -838,7 +833,7 @@ export function UnifiedRightInspector({
                     <button
                       type="button"
                       onClick={onRevertAllFiles}
-                      className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10px] text-[#FCA5A5] hover:bg-rose-500/15 hover:text-white cursor-pointer"
+                      className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-[#A1A1AA] hover:bg-white/[0.06] hover:text-[#F87171] cursor-pointer"
                     >
                       <RotateCcw className="h-2.5 w-2.5" />
                       <span>Undo All</span>
@@ -847,30 +842,30 @@ export function UnifiedRightInspector({
                 </div>
 
                 {pendingChangesExpanded && (
-                  <div className="divide-y divide-white/[0.05] border-t border-white/[0.06]">
+                  <div className="mt-2 divide-y divide-white/[0.05]">
                     {diffItems.map((item) => {
                       const isOpen = expandedDiffPath === item.path;
                       return (
-                        <div key={item.path} className="text-xs">
-                          <div className="flex items-center justify-between gap-2 px-3 py-2 hover:bg-white/[0.03]">
+                        <div key={item.path} className="py-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2 rounded-md px-1.5 py-1 hover:bg-white/[0.04]">
                             <button
                               type="button"
                               onClick={() => setExpandedDiffPath(isOpen ? null : item.path)}
                               className="flex min-w-0 flex-1 items-center gap-1.5 text-left cursor-pointer"
                             >
                               {isOpen ? (
-                                <ChevronDown className="h-3 w-3 shrink-0 text-[#667085]" />
+                                <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
                               ) : (
-                                <ChevronRight className="h-3 w-3 shrink-0 text-[#667085]" />
+                                <ChevronRight className="h-3 w-3 shrink-0 text-[#71717A]" />
                               )}
-                              <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
-                              <span className="truncate font-mono text-[11px] text-[#E2E8F5]">
+                              <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#A1A1AA]" />
+                              <span className="truncate font-mono text-[11.5px] text-[#E4E4E7]">
                                 {item.path}
                               </span>
                             </button>
-                            <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums">
+                            <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10.5px] tabular-nums">
                               {item.added > 0 && (
-                                <span className="text-[#4ADE80]">+{item.added}</span>
+                                <span className="text-[#34D399]">+{item.added}</span>
                               )}
                               {item.removed > 0 && (
                                 <span className="text-[#F87171]">−{item.removed}</span>
@@ -878,32 +873,32 @@ export function UnifiedRightInspector({
                             </span>
                           </div>
 
-                          <div className="flex items-center justify-end gap-1.5 px-3 pb-2 text-[10.5px]">
+                          <div className="flex items-center justify-end gap-1.5 px-1.5 pt-1 text-[11px]">
                             <button
                               type="button"
                               onClick={() => onOpenDiffInEditor(item.path)}
-                              className="rounded border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[#93B8FF] hover:text-white cursor-pointer"
+                              className="rounded px-2 py-0.5 text-[#A1A1AA] hover:bg-white/[0.06] hover:text-white cursor-pointer"
                             >
                               Split Diff
                             </button>
                             <button
                               type="button"
                               onClick={() => onAcceptFile(item.path)}
-                              className="rounded border border-[#34D399]/25 bg-[#34D399]/10 px-2 py-0.5 text-[#6EE7B7] hover:bg-[#34D399]/20 hover:text-white cursor-pointer"
+                              className="rounded px-2 py-0.5 text-[#E4E4E7] hover:bg-white/[0.06] hover:text-[#34D399] cursor-pointer"
                             >
                               Keep
                             </button>
                             <button
                               type="button"
                               onClick={() => onRevertFile(item.path)}
-                              className="rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[#FCA5A5] hover:bg-rose-500/15 hover:text-white cursor-pointer"
+                              className="rounded px-2 py-0.5 text-[#A1A1AA] hover:bg-white/[0.06] hover:text-[#F87171] cursor-pointer"
                             >
                               Undo
                             </button>
                           </div>
 
                           {isOpen && item.hunks.length > 0 && (
-                            <div className="max-h-44 overflow-auto border-t border-white/[0.04] bg-[#06080E]/80 p-2 font-mono text-[10.5px] leading-relaxed">
+                            <div className="mt-1.5 max-h-44 overflow-auto rounded-md bg-[#09090B] p-2 font-mono text-[10.5px] leading-relaxed">
                               {item.hunks.slice(0, 3).map((hunk) => (
                                 <div key={hunk.id} className="mb-2 last:mb-0">
                                   {hunk.lines.slice(0, 10).map((ln, idx) => (
@@ -914,7 +909,7 @@ export function UnifiedRightInspector({
                                           ? 'bg-[#11261C]/80 text-[#86EFAC]'
                                           : ln.kind === 'removed'
                                             ? 'bg-[#261419]/80 text-[#FCA5A5]'
-                                            : 'text-[#8B95A8]'
+                                            : 'text-[#71717A]'
                                       }`}
                                     >
                                       {ln.kind === 'added' ? '+' : ln.kind === 'removed' ? '-' : ' '}{' '}
@@ -937,15 +932,15 @@ export function UnifiedRightInspector({
 
         {activeTab === 'artifact' && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.05] bg-white/[0.015] px-2.5 py-1.5">
-              <div className="inline-flex items-center gap-0.5 rounded-lg bg-white/[0.03] p-0.5 text-[10.5px]">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#09090B] px-2.5 py-1.5">
+              <div className="inline-flex items-center gap-0.5 rounded-md bg-white/[0.03] p-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setArtifactSubTab('artifacts')}
-                  className={`rounded-md px-2.5 py-0.5 font-medium transition-colors cursor-pointer ${
+                  className={`rounded px-2.5 py-0.5 font-medium transition-colors cursor-pointer ${
                     artifactSubTab === 'artifacts'
-                      ? 'bg-white/[0.1] text-white'
-                      : 'text-[#828B9E] hover:text-white'
+                      ? 'bg-white/[0.1] text-[#F4F4F6]'
+                      : 'text-[#71717A] hover:text-white'
                   }`}
                 >
                   Docs{artifacts.length > 0 ? ` (${artifacts.length})` : ''}
@@ -953,10 +948,10 @@ export function UnifiedRightInspector({
                 <button
                   type="button"
                   onClick={() => setArtifactSubTab('preview')}
-                  className={`flex items-center gap-1 rounded-md px-2.5 py-0.5 font-medium transition-colors cursor-pointer ${
+                  className={`flex items-center gap-1 rounded px-2.5 py-0.5 font-medium transition-colors cursor-pointer ${
                     artifactSubTab === 'preview'
-                      ? 'bg-white/[0.1] text-white'
-                      : 'text-[#828B9E] hover:text-white'
+                      ? 'bg-white/[0.1] text-[#F4F4F6]'
+                      : 'text-[#71717A] hover:text-white'
                   }`}
                 >
                   <span>Live Preview</span>
@@ -972,7 +967,7 @@ export function UnifiedRightInspector({
             ) : (
               <>
                 {artifacts.length > 1 && (
-                  <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-white/[0.05] bg-white/[0.02] px-2.5 py-1.5">
+                  <div className="flex shrink-0 flex-wrap items-center gap-1 border-b border-white/[0.05] px-2.5 py-1.5">
                     {artifacts.map((art) => {
                       const selected = effectiveArtifact?.id === art.id;
                       return (
@@ -981,10 +976,10 @@ export function UnifiedRightInspector({
                           type="button"
                           onClick={() => onSelectArtifact(art.id)}
                           title={art.name}
-                          className={`max-w-[140px] truncate rounded-md px-2 py-0.5 font-mono text-[10.5px] transition-colors cursor-pointer ${
+                          className={`max-w-[140px] truncate rounded px-2 py-0.5 font-mono text-[11px] transition-colors cursor-pointer ${
                             selected
                               ? 'bg-white/[0.1] text-white'
-                              : 'text-[#7F899E] hover:bg-white/[0.05] hover:text-white'
+                              : 'text-[#71717A] hover:bg-white/[0.05] hover:text-white'
                           }`}
                         >
                           {art.name}
@@ -1009,18 +1004,18 @@ export function UnifiedRightInspector({
                   />
                 ) : (
                   <div className="flex flex-1 flex-col items-center justify-center p-6 text-center">
-                    <div className="w-full max-w-[248px] rounded-2xl border border-white/[0.07] bg-white/[0.025] p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-                      <FileText className="mx-auto h-5 w-5 text-[#34D399]/80" />
-                      <div className="mt-2.5 text-xs font-medium text-white">No artifacts yet</div>
-                      <p className="mt-1 text-[11px] leading-relaxed text-[#7E899F]">
-                        Plans, diagrams, and interactive plots saved by the Agent appear here for review.
+                    <div className="max-w-[230px] space-y-2.5">
+                      <MinimalEmptyGlyph kind="artifacts" className="mx-auto" />
+                      <div className="text-[13px] font-medium text-[#F4F4F6]">No artifacts yet</div>
+                      <p className="text-[12px] leading-relaxed text-[#71717A]">
+                        Plans, diagrams, and interactive plots saved by the Agent appear here.
                       </p>
                       <button
                         type="button"
                         onClick={() => onChangeTab('tasks')}
-                        className="mt-3 w-full rounded-xl border border-white/[0.08] bg-white/[0.04] px-3 py-1.5 text-[11px] font-medium text-[#CFD8EA] transition-colors hover:border-white/[0.15] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                        className="mt-1 inline-flex items-center rounded-md border border-white/[0.08] bg-white/[0.04] px-3 py-1 text-[11.5px] font-medium text-[#E4E4E7] transition-colors hover:border-white/[0.16] hover:bg-white/[0.08] cursor-pointer"
                       >
-                        Back to Tasks & Activity
+                        Back to Tasks
                       </button>
                     </div>
                   </div>

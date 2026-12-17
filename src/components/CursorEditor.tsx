@@ -44,6 +44,7 @@ import {
   toggleLineComment,
 } from '../engine/editorIdeHelpers';
 import { parseMarkdownBlocks } from '../engine/markdownBlocks';
+import { MinimalEmptyGlyph } from './StudioGraphics';
 import {
   resolveSyntaxLanguage,
   SYNTAX_TOKEN_CLASS,
@@ -83,6 +84,7 @@ interface CursorEditorProps {
   onClearReviewComments?: () => void;
   showTerminal?: boolean;
   onToggleTerminal?: () => void;
+  onCloseSplit?: () => void;
 }
 
 export function CursorEditor({
@@ -107,6 +109,7 @@ export function CursorEditor({
   onRemoveReviewComment,
   onSubmitReviewComments,
   onClearReviewComments,
+  onCloseSplit,
 }: CursorEditorProps) {
   const [copied, setCopied] = useState(false);
   const [viewMode, setViewMode] = useState<'code' | 'hunks' | 'split' | 'preview'>('code');
@@ -667,9 +670,9 @@ export function CursorEditor({
   };
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-[#0D0D10]">
       {/* Multi-File Open Tab Strip + Review Controls */}
-      <div className="@container flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] bg-[#0B0E15]/85 backdrop-blur-xl">
+      <div className="@container flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] bg-[#09090B]">
         <div
           className="flex h-full min-w-0 flex-1 items-center overflow-x-auto studio-scrollbar-none"
           role="tablist"
@@ -972,12 +975,25 @@ export function CursorEditor({
               <span className="hidden @[680px]:inline">{copied ? 'Copied' : 'Copy'}</span>
             </button>
           )}
+
+          {onCloseSplit && (
+            <button
+              type="button"
+              data-testid="editor-close-split-btn"
+              onClick={onCloseSplit}
+              title="Close Split View"
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.06] hover:text-white whitespace-nowrap cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+              <span className="hidden @[520px]:inline">Close Split</span>
+            </button>
+          )}
         </div>
       </div>
 
       {/* Breadcrumb + Interactive Symbol Outline Bar */}
       {activeFile && (viewMode === 'code' || viewMode === 'preview') && (
-        <div className="relative flex h-7 shrink-0 items-center justify-between gap-2 border-b border-white/[0.05] bg-[#0A0D13]/90 px-3.5 text-[11px] text-[#7D879B]">
+        <div className="relative flex h-7 shrink-0 items-center justify-between gap-2 border-b border-white/[0.05] bg-[#0D0D10] px-3.5 text-[11px] text-[#71717A]">
           <div className="flex min-w-0 items-center gap-1 truncate font-mono">
             {activeFile.path.includes('/') ? (
               activeFile.path.split('/').map((seg, idx, arr) => (
@@ -1077,20 +1093,22 @@ export function CursorEditor({
       {/* Main Code, Per-Hunk Review, or Side-by-Side Diff Surface */}
       {!activeFile ? (
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-          <div className="w-full max-w-sm rounded-2xl border border-white/[0.07] bg-white/[0.025] p-6 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-            <FileCode2 className="mx-auto h-6 w-6 text-[#38BDF8]/85" />
-            <p className="mt-3 text-sm font-medium text-white">No file selected</p>
-            <p className="mt-1 text-xs leading-relaxed text-[#7E899F]">
-              Pick any file from the left sidebar, open a diff, or quick-jump straight to code.
+          <div className="max-w-xs space-y-2.5">
+            <MinimalEmptyGlyph kind="editor" className="mx-auto" />
+            <p className="text-[13px] font-medium text-[#F4F4F6]">No file selected</p>
+            <p className="text-xs leading-relaxed text-[#71717A]">
+              Pick a file from the explorer or press ⌘P to quick-open code.
             </p>
             {onOpenQuickFile && (
               <button
                 type="button"
                 onClick={onOpenQuickFile}
-                className="mt-4 inline-flex items-center gap-2 rounded-xl border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-3.5 py-1.5 text-xs font-medium text-[#7DD3FC] transition-colors hover:border-[#38BDF8]/55 hover:bg-[#38BDF8]/20 hover:text-white cursor-pointer"
+                className="mt-1 inline-flex items-center gap-2 rounded-md border border-white/[0.09] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-[#E4E4E7] transition-colors hover:border-white/[0.18] hover:bg-white/[0.08] cursor-pointer"
               >
                 <span>Quick Open File</span>
-                <kbd className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px]">⌘P</kbd>
+                <kbd className="rounded bg-white/[0.08] px-1.5 py-0.5 font-mono text-[10px] text-[#A1A1AA]">
+                  ⌘P
+                </kbd>
               </button>
             )}
           </div>
@@ -2042,12 +2060,12 @@ export function CursorEditor({
       {activeFile && (
         <div
           data-testid="editor-status-bar"
-          className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-white/[0.06] bg-[#0B0E15]/88 px-3 font-mono text-[10.5px] text-[#7D879B] backdrop-blur-xl"
+          className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-white/[0.06] bg-[#09090B] px-3 font-mono text-[11px] text-[#71717A]"
         >
           <div className="flex min-w-0 items-center gap-2 truncate">
             <span
               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                activeFile.modified ? 'bg-[#FBBF24]' : 'bg-[#34D399]/75'
+                activeFile.modified ? 'bg-[#F59E0B]' : 'bg-[#34D399]/75'
               }`}
             />
             <button
@@ -2072,9 +2090,6 @@ export function CursorEditor({
                   : `${diagnostics.length} ${diagnostics.length === 1 ? 'problem' : 'problems'}`}
               </span>
             </button>
-            <span className="hidden truncate text-[#A5B0C4] xl:inline">
-              {activeFile.path.split('/').join(' › ')}
-            </span>
           </div>
           <div className="flex shrink-0 items-center gap-3 tabular-nums">
             <button

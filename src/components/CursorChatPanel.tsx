@@ -52,6 +52,7 @@ import {
 } from './AntigravityTurnCards';
 import { ChangedFilesReviewBar } from './ChangedFilesReviewBar';
 import { ComposerContextMeter } from './ComposerContextMeter';
+import { HopfBrandMark, HopfPulseGlyph } from './StudioGraphics';
 import { AgentArtifact, AgentTaskStep, DynamicAgentToolName } from '../engine/agentToolHarness';
 import {
   ChatMode,
@@ -426,8 +427,8 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
     <div
       className={
         compact
-          ? 'space-y-1.5 text-[12px] leading-relaxed text-[#BAC2D1]'
-          : 'space-y-2.5 text-[14px] leading-relaxed text-[#ECF1FA] [text-shadow:0_1px_12px_rgba(5,7,11,0.75)]'
+          ? 'space-y-1.5 text-[12px] leading-relaxed text-[#A1A1AA]'
+          : 'space-y-2.5 text-[14px] leading-[1.65] text-[#F4F4F6]'
       }
     >
       {blocks.map((block, idx) => {
@@ -897,8 +898,8 @@ export function CursorChatPanel({
   onAddSnippet,
   onDeleteSnippet,
   openSnippetsNonce = 0,
-  preserve4DFiber = true,
-  onToggle4DFiber,
+  preserve4DFiber: _preserve4DFiber = true,
+  onToggle4DFiber: _onToggle4DFiber,
   thinkingBudget = 'auto',
   onChangeThinkingBudget,
   toolPolicy = 'auto',
@@ -1140,52 +1141,6 @@ export function CursorChatPanel({
 
   const lastMsg = messages[messages.length - 1];
   const scrollTrigger = `${messages.length}:${lastMsg?.content.length ?? 0}:${lastMsg?.thoughtText?.length ?? 0}:${lastMsg?.toolCalls?.length ?? 0}`;
-
-  const [stickyPlanOpen, setStickyPlanOpen] = useState(false);
-  const [liveFocusExpanded, setLiveFocusExpanded] = useState(false);
-  const latestAssistantMsg = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role === 'assistant') return messages[i];
-    }
-    return null;
-  }, [messages]);
-  const latestTaskSteps = useMemo(() => {
-    for (let i = messages.length - 1; i >= 0; i--) {
-      const m = messages[i];
-      if (m.role === 'assistant' && m.taskSteps && m.taskSteps.length > 0) {
-        return m.taskSteps;
-      }
-    }
-    return [];
-  }, [messages]);
-  const liveFocusInfo = useMemo(() => {
-    const activeStep = latestTaskSteps.find((s) => s.status === 'in_progress');
-    const pendingSteps = latestTaskSteps.filter((s) => s.status === 'pending');
-    const doneCount = latestTaskSteps.filter((s) => s.status === 'done').length;
-    const hasOpenSteps = Boolean(activeStep) || pendingSteps.length > 0;
-    const active = isGenerating || hasOpenSteps;
-    if (!active) return null;
-    const focusLabel = activeStep
-      ? activeStep.title
-      : latestAssistantMsg?.activeToolName
-        ? `Running ${latestAssistantMsg.activeToolName}…`
-        : latestAssistantMsg?.streamPhase === 'thinking'
-          ? chatMode === 'plan'
-            ? 'Exploring codebase to draft plan…'
-            : 'Reasoning on S³ manifold…'
-          : isGenerating
-            ? chatMode === 'plan'
-              ? 'Drafting Implementation Plan…'
-              : 'Generating response…'
-            : pendingSteps[0]?.title ?? 'Task checklist';
-    return {
-      focusLabel,
-      steps: latestTaskSteps,
-      doneCount,
-      totalCount: latestTaskSteps.length,
-      streamStats: latestAssistantMsg?.streamStats,
-    };
-  }, [isGenerating, latestTaskSteps, latestAssistantMsg, chatMode]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -1663,134 +1618,154 @@ export function CursorChatPanel({
       className={
         isCenter
           ? 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden'
-          : 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-[#090B0F]/82 backdrop-blur-md'
+          : 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D10]'
       }
     >
       {/* Transient slim progress line ONLY while actively downloading/converting a local model */}
       {isConvertingModel && (
-        <div className="shrink-0 border-b border-white/[0.05] bg-[#090B0F]/55 px-4 py-2 backdrop-blur-xl">
-          <div className="mx-auto flex max-w-[740px] items-center justify-between gap-2 text-xs">
-            <span className="flex min-w-0 items-center gap-2 text-[#93B8FF]">
-              <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+        <div className="shrink-0 border-b border-white/[0.06] bg-[#09090B] px-4 py-2">
+          <div className="mx-auto flex max-w-[680px] items-center justify-between gap-2 text-xs">
+            <span className="flex min-w-0 items-center gap-2 text-[#E4E4E7]">
+              <HopfPulseGlyph size={14} />
               <span className="truncate">{convertProgress?.message ?? 'Loading model…'}</span>
             </span>
             <div className="flex shrink-0 items-center gap-2">
-              <span className="font-mono text-[11px] tabular-nums text-white">
+              <span className="font-mono text-[11px] tabular-nums text-[#A1A1AA]">
                 {convertProgress?.percent ?? 0}%
               </span>
               <button
                 type="button"
                 onClick={onAbortConvert}
                 aria-label="Cancel model download"
-                className="rounded p-0.5 text-[#8B92A0] hover:text-white"
+                className="rounded p-0.5 text-[#71717A] hover:text-white cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
-          <div className="mx-auto mt-1.5 h-1 max-w-[740px] overflow-hidden rounded-full bg-white/[0.06]">
+          <div className="mx-auto mt-1.5 h-1 max-w-[680px] overflow-hidden rounded-full bg-white/[0.07]">
             <div
-              className="h-full bg-[#4F8BFF] transition-all duration-200"
+              className="h-full bg-[#38BDF8] transition-all duration-200"
               style={{ width: `${Math.max(4, convertProgress?.percent ?? 5)}%` }}
             />
           </div>
         </div>
       )}
 
-      {/* Sticky Antigravity Agent Task Progress Bar */}
-      {latestTaskSteps.length > 0 && (
-        <div
-          data-testid="sticky-task-bar"
-          className="shrink-0 border-b border-white/[0.05] bg-[#090B0F]/55 px-4 py-2 backdrop-blur-xl"
-        >
-          <div className={isCenter ? 'mx-auto w-full max-w-[740px]' : ''}>
-            <button
-              type="button"
-              onClick={() => setStickyPlanOpen((v) => !v)}
-              className="flex w-full items-center justify-between gap-2 text-left text-xs text-[#D5DCE9] hover:text-white cursor-pointer"
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                {stickyPlanOpen ? (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[#7A8499]" />
-                ) : (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[#7A8499]" />
-                )}
-                <span className="font-medium text-white">Task Progress</span>
-                <span className="truncate text-[#949CAE]">
-                  {latestTaskSteps.find((s) => s.status === 'in_progress')?.title ??
-                    latestTaskSteps[latestTaskSteps.length - 1]?.title}
-                </span>
-              </span>
-              <span className="shrink-0 font-mono text-[11px] tabular-nums text-[#7AA8FF]">
-                {latestTaskSteps.filter((s) => s.status === 'done').length}/{latestTaskSteps.length}
-              </span>
-            </button>
-            {stickyPlanOpen && (
-              <div className="mt-2 space-y-1 border-t border-[#1D2230] pt-2">
-                {latestTaskSteps.map((step, idx) => (
-                  <div
-                    key={`${step.title}-${idx}`}
-                    className="flex items-center gap-2 text-[11.5px] text-[#C8CFDE]"
-                  >
-                    <span
-                      className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                        step.status === 'done'
-                          ? 'bg-emerald-400'
-                          : step.status === 'in_progress'
-                            ? 'bg-[#4F8BFF] animate-pulse'
-                            : step.status === 'failed'
-                              ? 'bg-rose-400'
-                              : 'bg-[#4B5263]'
-                      }`}
-                    />
-                    <span className={step.status === 'done' ? 'text-[#848C9E] line-through' : ''}>
-                      {step.title}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Conversation Stream */}
+      {/* Conversation Stream or Centered Antigravity Hero Header */}
       <div
         ref={scrollRef}
-        data-testid={!isEmpty && isCenter ? 'chat-reading-veil' : undefined}
         onScroll={handleScrollStream}
-        className={`relative min-h-0 flex-1 overflow-y-auto transition-colors duration-200 ${
-          !isEmpty && isCenter ? 'bg-[#07090E]/72 backdrop-blur-md' : ''
-        } ${
-          isCenter ? 'px-5 py-6 md:px-8' : 'px-3.5 py-4'
-        }`}
+        className={
+          isCenter && isEmpty
+            ? 'flex min-h-0 flex-[0.88] flex-col justify-end px-5 pb-5 md:px-8'
+            : `relative min-h-0 flex-1 overflow-y-auto ${
+                isCenter ? 'px-5 py-6 md:px-8' : 'px-3.5 py-4'
+              }`
+        }
       >
         <div
           className={
             isCenter
-              ? `mx-auto flex min-h-full w-full max-w-[720px] flex-col ${
-                  isEmpty ? 'justify-end' : 'space-y-7'
+              ? `mx-auto flex w-full max-w-[680px] flex-col ${
+                  isEmpty ? 'items-center text-center' : 'min-h-full space-y-6'
                 }`
               : 'space-y-5'
           }
         >
           {isEmpty ? (
-            isCenter ? null : (
+            isCenter ? (
+              <div data-testid="hero-empty-header" className="studio-fade-in flex flex-col items-center space-y-2.5">
+                <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#131317]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
+                  <HopfBrandMark size={24} className="text-[#F4F4F6]" />
+                </div>
+                <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-[#F4F4F6]">
+                  What shall we build?
+                </h1>
+                {(() => {
+                  const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
+                    (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
+                  );
+                  const showRestoring =
+                    harnessTarget.kind === 'hopf-local' &&
+                    !convertedStatus.loaded &&
+                    isRestoringOfflineModel;
+                  const showResume =
+                    harnessTarget.kind === 'hopf-local' &&
+                    !convertedStatus.loaded &&
+                    !isRestoringOfflineModel &&
+                    convertedStatus.savedOffline &&
+                    Boolean(onRestoreOfflineModel);
+                  const showQuickQwen =
+                    harnessTarget.kind === 'hopf-local' &&
+                    !convertedStatus.loaded &&
+                    !isRestoringOfflineModel &&
+                    !convertedStatus.savedOffline &&
+                    Boolean(onQuickLoadPresetModel) &&
+                    Boolean(qwenPreset);
+                  return (
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-[12px] text-[#71717A]">
+                      <span>{activeTargetLabel}</span>
+                      {showRestoring && (
+                        <>
+                          <span>·</span>
+                          <span
+                            data-testid="hero-restoring-offline-pill"
+                            className="inline-flex items-center gap-1.5 text-[#A1A1AA]"
+                          >
+                            <HopfPulseGlyph size={12} />
+                            <span>Resuming cached model…</span>
+                          </span>
+                        </>
+                      )}
+                      {showResume && onRestoreOfflineModel && (
+                        <>
+                          <span>·</span>
+                          <button
+                            type="button"
+                            data-testid="hero-resume-cached-model-btn"
+                            onClick={onRestoreOfflineModel}
+                            disabled={isConvertingModel}
+                            className="font-medium text-[#38BDF8] transition-colors hover:text-white disabled:opacity-50 cursor-pointer"
+                          >
+                            Resume Cached Model →
+                          </button>
+                        </>
+                      )}
+                      {showQuickQwen && onQuickLoadPresetModel && qwenPreset && (
+                        <>
+                          <span>·</span>
+                          <button
+                            type="button"
+                            data-testid="hero-quick-load-qwen-btn"
+                            onClick={() => onQuickLoadPresetModel(qwenPreset.url, qwenPreset.label)}
+                            disabled={isConvertingModel}
+                            className="font-medium text-[#38BDF8] transition-colors hover:text-white disabled:opacity-50 cursor-pointer"
+                          >
+                            Load Qwen2.5-1.5B ({qwenPreset.sizeLabel}) →
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+            ) : (
               <div className="space-y-4 py-2">
-                <div className="space-y-1.5">
-                  <h1 className="text-base font-semibold tracking-tight text-white">
+                <div className="space-y-1">
+                  <h1 className="text-[18px] font-semibold tracking-tight text-[#F4F4F6]">
                     What shall we build?
                   </h1>
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-[#7D879B]">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#71717A]">
                     <span>{activeTargetLabel}</span>
                     {harnessTarget.kind === 'hopf-local' && (
                       <>
-                        <span className="text-[#2B3345]">·</span>
+                        <span>·</span>
                         <button
                           type="button"
                           data-testid="empty-load-model-btn"
                           onClick={onOpenModels}
-                          className="text-[#38BDF8] transition-colors hover:text-white"
+                          className="font-medium text-[#38BDF8] transition-colors hover:text-white cursor-pointer"
                         >
                           Load model →
                         </button>
@@ -1799,13 +1774,13 @@ export function CursorChatPanel({
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-1.5">
                   {STARTER_PROMPTS.map((prompt) => (
                     <button
                       key={prompt}
                       type="button"
                       onClick={() => onSendMessage(prompt)}
-                      className="rounded-xl border border-white/[0.06] bg-[#090B0F]/72 px-3.5 py-2 text-left text-[11.5px] text-[#A8B2C6] backdrop-blur-md transition-all hover:border-white/[0.14] hover:bg-[#0D111A]/85 hover:text-white"
+                      className="rounded-lg border border-white/[0.07] bg-[#131317] px-3 py-2 text-left text-[12px] text-[#A1A1AA] transition-colors hover:border-white/[0.16] hover:text-[#F4F4F6] cursor-pointer"
                     >
                       {prompt}
                     </button>
@@ -1820,7 +1795,7 @@ export function CursorChatPanel({
                 className="space-y-2.5"
               >
                 {msg.role === 'user' ? (
-                  <div className="group rounded-2xl bg-white/[0.055] px-4 py-2.5 transition-colors duration-150 hover:bg-white/[0.075]">
+                  <div className="group ml-auto max-w-[85%] rounded-2xl border border-white/[0.06] bg-[#1A1A20] px-4 py-2.5 transition-colors hover:border-white/[0.1]">
                     {editingMsgId === msg.id ? (
                       <div className="space-y-2.5">
                         <textarea
@@ -2021,13 +1996,13 @@ export function CursorChatPanel({
                             >
                               <span className="flex min-w-0 items-center gap-1.5">
                                 {msg.isStreaming ? (
-                                  <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#4F8BFF]" />
+                                  <HopfPulseGlyph size={13} />
                                 ) : isOpen ? (
-                                  <ChevronDown className="h-3 w-3 shrink-0 text-[#6D7483]" />
+                                  <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
                                 ) : (
-                                  <ChevronRight className="h-3 w-3 shrink-0 text-[#6D7483]" />
+                                  <ChevronRight className="h-3 w-3 shrink-0 text-[#71717A]" />
                                 )}
-                                <span className="truncate font-medium text-[#8E98AC]">
+                                <span className="truncate font-medium text-[#A1A1AA]">
                                   {headerLabel}
                                 </span>
                               </span>
@@ -2346,27 +2321,6 @@ export function CursorChatPanel({
                       })()
                     ) : null}
 
-                    {/* Direct Workspace File Apply (clean, no bulky diff review) */}
-                    {msg.proposedEdit && (
-                      <div className="flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.03] px-3.5 py-2.5 backdrop-blur-md">
-                        <div className="min-w-0">
-                          <div className="truncate font-mono text-xs text-white">
-                            {msg.proposedEdit.filePath}
-                          </div>
-                          <div className="truncate text-[11px] text-[#8B92A0]">
-                            {msg.proposedEdit.summary}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onApplyProposedEdit(msg.proposedEdit!)}
-                          className="shrink-0 rounded-md bg-[#4F8BFF] px-3 py-1 text-xs font-medium whitespace-nowrap text-white transition-colors hover:bg-[#3B7AF5]"
-                        >
-                          Apply to File
-                        </button>
-                      </div>
-                    )}
-
                     {/* Quiet Message Footer Actions */}
                     {!msg.isStreaming && (msg.content || msg.isError) && (
                       <div className="flex items-center justify-between pt-1 text-[11px] text-[#6B7384]">
@@ -2450,15 +2404,19 @@ export function CursorChatPanel({
         </div>
       </div>
 
-      {/* Antigravity Floating Composer */}
+      {/* Antigravity Floating Composer (centered hero on empty center stage, docked at bottom otherwise) */}
       <div
-        className={`shrink-0 ${
-          isCenter ? 'px-5 pb-5 pt-2 md:px-8' : 'border-t border-white/[0.06] bg-[#090B0F]/65 p-3 backdrop-blur-xl'
-        }`}
+        className={
+          isCenter && isEmpty
+            ? 'flex-[1.12] px-5 pt-1 pb-6 md:px-8'
+            : `shrink-0 ${
+                isCenter ? 'px-5 pb-5 pt-2 md:px-8' : 'border-t border-white/[0.06] bg-[#09090B] p-3'
+              }`
+        }
       >
         <div
           ref={composerContainerRef}
-          className={isCenter ? 'mx-auto w-full max-w-[740px]' : 'w-full'}
+          className={isCenter ? 'mx-auto w-full max-w-[680px]' : 'w-full'}
         >
           {/* Pending Antigravity Tool Approval Prompt (Review Mode) */}
           {pendingApproval && (
@@ -2757,15 +2715,19 @@ export function CursorChatPanel({
           {showModelPopover && (
             <div
               data-testid="chat-model-menu"
-              className="studio-popover-in mb-2 w-full max-w-[340px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+              className="studio-popover-in mb-2 w-full max-w-[350px] overflow-hidden rounded-[12px] border border-white/[0.09] bg-[#131317] text-xs shadow-[0_20px_56px_rgba(0,0,0,0.62)]"
             >
               <div className="max-h-72 space-y-2.5 overflow-y-auto p-2">
                 <div className="space-y-1">
-                  <div className="px-2 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
-                    Local Models
+                  <div className="px-2 pt-0.5 text-[11px] font-medium text-[#71717A]">
+                    In-Browser Models
                   </div>
                   {localModels.map((opt) => {
                     const isActive = opt.target.kind === harnessTarget.kind;
+                    const displaySubtitle =
+                      opt.target.kind === 'hopf-local'
+                        ? 'Instant local heuristic agent (no weights needed)'
+                        : opt.subtitle;
                     return (
                       <button
                         key={opt.id}
@@ -2774,20 +2736,74 @@ export function CursorChatPanel({
                           onChangeHarnessTarget(opt.target);
                           setShowModelPopover(false);
                         }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                        className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
                           isActive
-                            ? 'bg-white/[0.09] text-white'
-                            : 'text-[#C5CBD6] hover:bg-white/[0.05] hover:text-white'
+                            ? 'bg-white/[0.09] text-[#F4F4F6]'
+                            : 'text-[#A1A1AA] hover:bg-white/[0.05] hover:text-[#F4F4F6]'
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="truncate font-medium">{opt.label}</div>
-                          <div className="font-mono text-[10px] text-[#7A8499]">{opt.subtitle}</div>
+                          <div className="truncate font-medium text-[#F4F4F6]">{opt.label}</div>
+                          <div className="truncate text-[11px] text-[#71717A]">{displaySubtitle}</div>
                         </div>
-                        {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />}
+                        {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />}
                       </button>
                     );
                   })}
+
+                  {!convertedStatus.loaded &&
+                    (() => {
+                      const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
+                        (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
+                      );
+                      if (convertedStatus.savedOffline && onRestoreOfflineModel) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowModelPopover(false);
+                              onRestoreOfflineModel();
+                            }}
+                            disabled={isConvertingModel}
+                            className="flex w-full items-center justify-between gap-2 rounded-md bg-[#38BDF8]/10 px-2.5 py-1.5 text-left text-[#E4E4E7] transition-colors hover:bg-[#38BDF8]/18 hover:text-white cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-[#7DD3FC]">
+                                Resume Cached WebGPU Model
+                              </div>
+                              <div className="text-[11px] text-[#71717A]">
+                                Restore offline weights instantly
+                              </div>
+                            </div>
+                            <Download className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                          </button>
+                        );
+                      }
+                      if (qwenPreset && onQuickLoadPresetModel) {
+                        return (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowModelPopover(false);
+                              onQuickLoadPresetModel(qwenPreset.url, qwenPreset.label);
+                            }}
+                            disabled={isConvertingModel}
+                            className="flex w-full items-center justify-between gap-2 rounded-md bg-white/[0.04] px-2.5 py-1.5 text-left text-[#E4E4E7] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="truncate font-medium text-[#F4F4F6]">
+                                Load {qwenPreset.label}
+                              </div>
+                              <div className="text-[11px] text-[#71717A]">
+                                {qwenPreset.sizeLabel} · WebGPU / WASM in browser
+                              </div>
+                            </div>
+                            <Download className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                          </button>
+                        );
+                      }
+                      return null;
+                    })()}
                 </div>
 
                 {endpointModels.length > 0 && (
@@ -3068,42 +3084,15 @@ export function CursorChatPanel({
           {showQuickControlsPopover && (
             <div
               data-testid="quick-controls-popover"
-              className="studio-popover-in ml-auto mb-2 w-full max-w-[360px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 p-3 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+              className="studio-popover-in ml-auto mb-2 w-full max-w-[340px] overflow-hidden rounded-[12px] border border-white/[0.09] bg-[#131317] p-3 text-xs shadow-[0_20px_56px_rgba(0,0,0,0.62)]"
             >
               <div className="space-y-3">
-                {/* 4D / 2D Hopf Fiber */}
-                {onToggle4DFiber && (
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-white">
-                        <Orbit className="h-3.5 w-3.5 text-[#38BDF8]" />
-                        <span>Hopf Manifold Fiber</span>
-                      </div>
-                      <div className="text-[10.5px] text-[#7A8499]">
-                        {preserve4DFiber ? 'Full 4D S³ fiber active' : 'Collapsed 2D S² projection'}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={onToggle4DFiber}
-                      aria-pressed={preserve4DFiber}
-                      className={`shrink-0 rounded-lg px-2.5 py-1 font-mono text-[10.5px] font-medium ring-1 ring-inset transition-colors ${
-                        preserve4DFiber
-                          ? 'bg-[#38BDF8]/16 text-[#7DD3FC] ring-[#38BDF8]/35'
-                          : 'bg-white/[0.05] text-[#9AA4B8] ring-white/[0.08] hover:text-white'
-                      }`}
-                    >
-                      {preserve4DFiber ? '4D S³' : '2D S²'}
-                    </button>
-                  </div>
-                )}
-
                 {/* Thinking Budget */}
                 {onChangeThinkingBudget && (
-                  <div className="space-y-1.5 border-t border-white/[0.06] pt-2.5">
+                  <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-medium text-[#D6DCEB]">Thinking Budget</span>
-                      <span className="font-mono text-[10px] text-[#7A8499]">
+                      <span className="text-[11.5px] font-medium text-[#E4E4E7]">Thinking Budget</span>
+                      <span className="font-mono text-[10.5px] text-[#71717A]">
                         {String(thinkingBudget)}
                       </span>
                     </div>
@@ -3115,10 +3104,10 @@ export function CursorChatPanel({
                             key={String(preset.value)}
                             type="button"
                             onClick={() => onChangeThinkingBudget(preset.value)}
-                            className={`rounded-md px-1.5 py-1 text-center text-[10.5px] font-medium transition-colors ${
+                            className={`rounded-md px-1.5 py-1 text-center text-[11px] font-medium transition-colors cursor-pointer ${
                               active
-                                ? 'bg-white/[0.12] text-white ring-1 ring-inset ring-white/[0.14]'
-                                : 'bg-white/[0.03] text-[#8B95A8] hover:bg-white/[0.07] hover:text-white'
+                                ? 'bg-white/[0.12] text-white'
+                                : 'bg-white/[0.03] text-[#71717A] hover:bg-white/[0.07] hover:text-white'
                             }`}
                           >
                             {preset.label}
@@ -3137,14 +3126,14 @@ export function CursorChatPanel({
                       onClick={() =>
                         onChangeToolPolicy(toolPolicy === 'auto' ? 'review' : 'auto')
                       }
-                      className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors ${
+                      className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11.5px] transition-colors cursor-pointer ${
                         toolPolicy === 'review'
                           ? 'border-[#F59E0B]/35 bg-[#F59E0B]/12 text-[#FCD34D]'
-                          : 'border-white/[0.08] bg-white/[0.03] text-[#C8D1E2] hover:bg-white/[0.06]'
+                          : 'border-white/[0.08] bg-white/[0.03] text-[#D4D4D8] hover:bg-white/[0.06]'
                       }`}
                     >
                       <span>Tools</span>
-                      <span className="font-mono text-[10px]">
+                      <span className="font-mono text-[10.5px]">
                         {toolPolicy === 'review' ? 'Review' : 'Auto'}
                       </span>
                     </button>
@@ -3152,14 +3141,14 @@ export function CursorChatPanel({
                   <button
                     type="button"
                     onClick={onToggleOnlineTools}
-                    className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] transition-colors ${
+                    className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11.5px] transition-colors cursor-pointer ${
                       allowOnlineTools
                         ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#6EE7B7]'
-                        : 'border-white/[0.08] bg-white/[0.03] text-[#9AA4B8] hover:bg-white/[0.06]'
+                        : 'border-white/[0.08] bg-white/[0.03] text-[#A1A1AA] hover:bg-white/[0.06]'
                     }`}
                   >
                     <span>Web</span>
-                    <span className="font-mono text-[10px]">
+                    <span className="font-mono text-[10.5px]">
                       {allowOnlineTools ? 'Online' : 'Offline'}
                     </span>
                   </button>
@@ -3263,92 +3252,6 @@ export function CursorChatPanel({
             </div>
           )}
 
-          {/* Pinned Live Focus & Collapsible Step Checklist above composer */}
-          {liveFocusInfo && (
-            <div
-              data-testid="live-focus-bar"
-              className="mb-2 overflow-hidden rounded-xl border border-white/[0.08] bg-[#0B0E16]/88 text-xs shadow-[0_8px_28px_rgba(0,0,0,0.4)] backdrop-blur-xl"
-            >
-              <div className="flex items-center justify-between gap-2 px-3 py-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (liveFocusInfo.steps.length > 0) setLiveFocusExpanded((v) => !v);
-                  }}
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                >
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      isGenerating ? 'animate-pulse bg-[#38BDF8]' : 'bg-[#34D399]'
-                    }`}
-                  />
-                  <span className="truncate font-medium text-[#E5ECF8]">
-                    {liveFocusInfo.focusLabel}
-                  </span>
-                  {liveFocusInfo.totalCount > 0 && (
-                    <span className="shrink-0 font-mono text-[10.5px] tabular-nums text-[#8490A6]">
-                      {liveFocusInfo.doneCount}/{liveFocusInfo.totalCount}
-                    </span>
-                  )}
-                </button>
-                <div className="flex shrink-0 items-center gap-2 font-mono text-[10.5px] tabular-nums text-[#7C879D]">
-                  {liveFocusInfo.streamStats && liveFocusInfo.streamStats.elapsedMs > 0 && (
-                    <span>{(liveFocusInfo.streamStats.elapsedMs / 1000).toFixed(1)}s</span>
-                  )}
-                  {liveFocusInfo.steps.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setLiveFocusExpanded((v) => !v)}
-                      aria-label={liveFocusExpanded ? 'Collapse steps' : 'Expand steps'}
-                      className="rounded p-0.5 text-[#8490A6] hover:bg-white/[0.06] hover:text-white"
-                    >
-                      {liveFocusExpanded ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      )}
-                    </button>
-                  )}
-                  {isGenerating && (
-                    <button
-                      type="button"
-                      onClick={onStopGenerating}
-                      className="rounded border border-rose-400/30 bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-[#FCA5A5] hover:bg-rose-500/25 hover:text-white"
-                    >
-                      Stop
-                    </button>
-                  )}
-                </div>
-              </div>
-              {liveFocusExpanded && liveFocusInfo.steps.length > 0 && (
-                <div className="space-y-1 border-t border-white/[0.06] bg-white/[0.015] px-3 py-2">
-                  {liveFocusInfo.steps.map((step, sIdx) => (
-                    <div key={sIdx} className="flex items-center gap-2 text-[11px]">
-                      {step.status === 'done' ? (
-                        <CheckCircle2 className="h-3 w-3 shrink-0 text-[#34D399]" />
-                      ) : step.status === 'in_progress' ? (
-                        <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#38BDF8]" />
-                      ) : (
-                        <Circle className="h-3 w-3 shrink-0 text-[#525B70]" />
-                      )}
-                      <span
-                        className={
-                          step.status === 'done'
-                            ? 'text-[#7A8499] line-through'
-                            : step.status === 'in_progress'
-                              ? 'font-medium text-white'
-                              : 'text-[#A6B0C4]'
-                        }
-                      >
-                        {step.title}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
           {/* Antigravity Sticky Multi-File Review Bar */}
           {modifiedPaths.length > 0 && onOpenDiffForFile && onAcceptAllFiles && onRevertAllFiles && (
             <ChangedFilesReviewBar
@@ -3360,109 +3263,6 @@ export function CursorChatPanel({
               onRevertAll={onRevertAllFiles}
             />
           )}
-
-          {/* Actionable First-Run Banner above Starter Prompts (only shown when action/status exists) */}
-          {isCenter &&
-            isEmpty &&
-            !showContextPicker &&
-            !showModelPopover &&
-            !showRulesPopover &&
-            !showSnippetsPopover &&
-            !showQuickControlsPopover &&
-            slashMatches.length === 0 &&
-            mentionMatches.length === 0 && (
-              <div className="studio-fade-in mb-3 space-y-2.5">
-                {harnessTarget.kind === 'hopf-local' &&
-                  (() => {
-                    const qwenPreset = PREBUILT_UOR_R4_MODELS.find(
-                      (m) => m.id === 'caseyallard-qwen25-15b-uor-r4'
-                    );
-                    const showRestoring = !convertedStatus.loaded && isRestoringOfflineModel;
-                    const showResume =
-                      !convertedStatus.loaded &&
-                      !isRestoringOfflineModel &&
-                      convertedStatus.savedOffline &&
-                      Boolean(onRestoreOfflineModel);
-                    const showQuickQwen =
-                      !convertedStatus.loaded &&
-                      !isRestoringOfflineModel &&
-                      !convertedStatus.savedOffline &&
-                      Boolean(onQuickLoadPresetModel) &&
-                      Boolean(qwenPreset);
-                    if (!showRestoring && !showResume && !showQuickQwen) return null;
-                    return (
-                      <div className="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px] text-[#95A0B8] [text-shadow:0_1px_12px_rgba(5,7,11,0.9)]">
-                        {showRestoring && (
-                          <span
-                            data-testid="hero-restoring-offline-pill"
-                            className="inline-flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-500/10 px-2.5 py-0.5 text-amber-200"
-                          >
-                            <Loader2 className="h-3 w-3 animate-spin" />
-                            <span>Resuming cached model…</span>
-                          </span>
-                        )}
-                        {showResume && onRestoreOfflineModel && (
-                          <button
-                            type="button"
-                            data-testid="hero-resume-cached-model-btn"
-                            onClick={onRestoreOfflineModel}
-                            disabled={isConvertingModel}
-                            className="rounded-full border border-[#34D399]/35 bg-[#34D399]/12 px-2.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-[#34D399]/22 hover:text-white disabled:opacity-50"
-                          >
-                            Resume Cached Model
-                          </button>
-                        )}
-                        {showQuickQwen && onQuickLoadPresetModel && qwenPreset && (
-                          <button
-                            type="button"
-                            data-testid="hero-quick-load-qwen-btn"
-                            onClick={() => onQuickLoadPresetModel(qwenPreset.url, qwenPreset.label)}
-                            disabled={isConvertingModel}
-                            className="rounded-full border border-[#38BDF8]/35 bg-[#38BDF8]/12 px-2.5 py-0.5 text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white disabled:opacity-50"
-                          >
-                            Load Qwen2.5-1.5B ({qwenPreset.sizeLabel})
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })()}
-                <div
-                  data-testid="hero-starter-grid"
-                  className="grid grid-cols-1 gap-2 sm:grid-cols-2"
-                >
-                  {STARTER_CARDS.map((card) => (
-                    <button
-                      key={card.id}
-                      type="button"
-                      onClick={() => onSendMessage(card.prompt)}
-                      className="group flex items-start gap-2.5 rounded-2xl border border-white/[0.08] bg-[#0B0E17]/62 px-3.5 py-2.5 text-left shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_8px_28px_rgba(0,0,0,0.3)] backdrop-blur-xl backdrop-saturate-150 transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] hover:-translate-y-[1px] hover:border-white/[0.16] hover:bg-[#111725]/78 active:scale-[0.985]"
-                    >
-                      <span
-                        className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ring-1 ring-inset ${card.badgeClass}`}
-                      >
-                        {card.kind === 'orbit' ? (
-                          <Orbit className="h-3.5 w-3.5" />
-                        ) : card.kind === 'terminal' ? (
-                          <Terminal className="h-3.5 w-3.5" />
-                        ) : card.kind === 'mermaid' ? (
-                          <Workflow className="h-3.5 w-3.5" />
-                        ) : (
-                          <FileCode2 className="h-3.5 w-3.5" />
-                        )}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="block text-[12px] font-semibold tracking-[-0.01em] text-[#EEF3FC] transition-colors group-hover:text-white">
-                          {card.title}
-                        </span>
-                        <span className="mt-0.5 block line-clamp-2 text-[10.8px] leading-snug text-[#8D98AE] group-hover:text-[#AEB9CE]">
-                          {card.prompt}
-                        </span>
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
 
           {/* Composer Input Card (supports drag-and-drop local files & screenshot paste) */}
           <form
@@ -3489,7 +3289,7 @@ export function CursorChatPanel({
                 }
               }
             }}
-            className={`rounded-2xl border bg-[#0A0D14]/62 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_18px_54px_rgba(0,0,0,0.52)] backdrop-blur-2xl backdrop-saturate-150 transition-all duration-200 focus-within:border-white/[0.19] focus-within:bg-[#0B0F18]/78 focus-within:shadow-[inset_0_1px_0_rgba(255,255,255,0.11),0_22px_64px_rgba(0,0,0,0.58),0_0_0_1px_rgba(56,189,248,0.16)] ${
+            className={`rounded-2xl border bg-[#131317]/94 shadow-[0_20px_56px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl transition-colors focus-within:border-white/[0.2] ${
               isDraggingFiles ? 'border-[#38BDF8]/70 ring-1 ring-[#38BDF8]/30' : 'border-white/[0.09]'
             }`}
           >
@@ -3508,7 +3308,7 @@ export function CursorChatPanel({
                       alt={img.name}
                       className="h-7 w-7 rounded-lg object-cover"
                     />
-                    <span className="max-w-[110px] truncate font-mono text-[10.5px] text-[#DCE4F4]">
+                    <span className="max-w-[110px] truncate font-mono text-[10.5px] text-[#E4E4E7]">
                       {img.name}
                     </span>
                     <button
@@ -3517,7 +3317,7 @@ export function CursorChatPanel({
                         setPendingImages((prev) => prev.filter((item) => item.id !== img.id))
                       }
                       aria-label={`Remove ${img.name}`}
-                      className="rounded p-0.5 text-[#7E899F] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                      className="rounded p-0.5 text-[#71717A] hover:bg-white/[0.08] hover:text-white cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -3563,43 +3363,43 @@ export function CursorChatPanel({
                         : 'Ask anything, @file for context, / for commands…'
               }
               aria-label="Agent chat prompt"
-              className="w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[13.5px] leading-relaxed text-white placeholder-[#7A849A]/85 focus:outline-none"
+              className="w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[13.5px] leading-relaxed text-[#F4F4F6] placeholder-[#71717A] focus:outline-none"
             />
-            <div className="flex items-center justify-between gap-1 px-2 pb-2 pt-0.5 sm:gap-1.5 sm:px-2.5">
-              <div className="flex min-w-0 flex-1 items-center gap-0.5 sm:gap-1">
-                {/* Clean Plan / Fast / Ask Switch */}
+            <div className="flex items-center justify-between gap-1 px-2.5 pb-2 pt-0.5 sm:gap-1.5">
+              <div className="flex min-w-0 flex-1 items-center gap-1">
+                {/* Unified Agent / Plan / Ask Switch */}
                 <div
                   role="group"
                   aria-label="Chat mode"
-                  className="flex shrink-0 items-center rounded-lg bg-white/[0.04] p-0.5 text-[11px] ring-1 ring-inset ring-white/[0.05]"
+                  className="flex shrink-0 items-center rounded-md bg-white/[0.04] p-0.5 text-[11px]"
                 >
+                  <button
+                    type="button"
+                    data-testid="chat-mode-agent-btn"
+                    aria-pressed={chatMode !== 'ask' && chatMode !== 'plan'}
+                    onClick={() => onChangeChatMode('agent')}
+                    title="Agent mode — workspace, shell, and MCP tools execute directly"
+                    className={`rounded px-2 py-0.5 font-medium transition-colors cursor-pointer ${
+                      chatMode !== 'ask' && chatMode !== 'plan'
+                        ? 'bg-white/[0.12] text-[#F4F4F6]'
+                        : 'text-[#71717A] hover:text-[#F4F4F6]'
+                    }`}
+                  >
+                    Agent
+                  </button>
                   <button
                     type="button"
                     data-testid="chat-mode-plan-btn"
                     aria-pressed={chatMode === 'plan'}
                     onClick={() => onChangeChatMode('plan')}
                     title="Plan mode — read-only exploration into an interactive Artifact before executing"
-                    className={`rounded-md px-1.5 py-0.5 font-medium transition-all ${
+                    className={`rounded px-2 py-0.5 font-medium transition-colors cursor-pointer ${
                       chatMode === 'plan'
-                        ? 'bg-[#34D399]/18 text-[#6EE7B7] shadow-[inset_0_1px_0_rgba(110,231,183,0.18)]'
-                        : 'text-[#848EA4] hover:text-[#DCE3F2]'
+                        ? 'bg-white/[0.12] text-[#F4F4F6]'
+                        : 'text-[#71717A] hover:text-[#F4F4F6]'
                     }`}
                   >
                     Plan
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="chat-mode-agent-btn"
-                    aria-pressed={chatMode !== 'ask' && chatMode !== 'plan'}
-                    onClick={() => onChangeChatMode('agent')}
-                    title="Fast mode (Agent) — workspace, shell, and MCP tools execute directly"
-                    className={`rounded-md px-1.5 py-0.5 font-medium transition-all ${
-                      chatMode !== 'ask' && chatMode !== 'plan'
-                        ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                        : 'text-[#848EA4] hover:text-[#DCE3F2]'
-                    }`}
-                  >
-                    Fast
                   </button>
                   <button
                     type="button"
@@ -3607,10 +3407,10 @@ export function CursorChatPanel({
                     aria-pressed={chatMode === 'ask'}
                     onClick={() => onChangeChatMode('ask')}
                     title="Ask mode — direct chat without tool calls"
-                    className={`rounded-md px-1.5 py-0.5 font-medium transition-all ${
+                    className={`rounded px-2 py-0.5 font-medium transition-colors cursor-pointer ${
                       chatMode === 'ask'
-                        ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                        : 'text-[#848EA4] hover:text-[#DCE3F2]'
+                        ? 'bg-white/[0.12] text-[#F4F4F6]'
+                        : 'text-[#71717A] hover:text-[#F4F4F6]'
                     }`}
                   >
                     Ask
@@ -3620,12 +3420,12 @@ export function CursorChatPanel({
                 {/* Model Selector */}
                 {(() => {
                   const statusDotClass = convertedStatus.loaded
-                    ? 'bg-[#34D399] shadow-[0_0_6px_rgba(52,211,153,0.7)]'
+                    ? 'bg-[#34D399]'
                     : harnessTarget.kind === 'native-uorl'
-                      ? 'bg-[#38BDF8] shadow-[0_0_6px_rgba(56,189,248,0.65)]'
+                      ? 'bg-[#38BDF8]'
                       : convertedStatus.savedOffline || isRestoringOfflineModel
                         ? 'bg-[#F59E0B]'
-                        : 'bg-[#64748B]';
+                        : 'bg-[#71717A]';
                   return (
                     <button
                       type="button"
@@ -3638,14 +3438,36 @@ export function CursorChatPanel({
                         setShowQuickControlsPopover(false);
                       }}
                       aria-expanded={showModelPopover}
-                      className="flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 font-mono text-[11px] text-[#AEB8CC] transition-colors hover:bg-white/[0.07] hover:text-white"
+                      className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
-                      <span className="max-w-[92px] truncate sm:max-w-[168px]">{activeTargetLabel}</span>
-                      <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7A90]" />
+                      <span className="max-w-[96px] truncate sm:max-w-[172px]">{activeTargetLabel}</span>
+                      <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
                     </button>
                   );
                 })()}
+
+                {/* Quiet inline safety/network badges when non-default */}
+                {toolPolicy === 'review' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickControlsPopover(true)}
+                    title="Tool approval required (click to adjust)"
+                    className="hidden items-center gap-1 rounded bg-[#F59E0B]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#FCD34D] sm:inline-flex cursor-pointer"
+                  >
+                    Review
+                  </button>
+                )}
+                {!allowOnlineTools && (
+                  <button
+                    type="button"
+                    onClick={() => setShowQuickControlsPopover(true)}
+                    title="Online search offline (click to enable)"
+                    className="hidden items-center gap-1 rounded bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-[#71717A] hover:text-[#F4F4F6] sm:inline-flex cursor-pointer"
+                  >
+                    Offline
+                  </button>
+                )}
 
                 {/* Minimal Context & File Attachments */}
                 <button
@@ -3659,13 +3481,13 @@ export function CursorChatPanel({
                   }}
                   title="Attach workspace files or local folder (@)"
                   aria-label="Attach workspace context"
-                  className={`flex h-6 shrink-0 items-center gap-0.5 rounded-lg px-1 text-[11px] transition-colors ${
+                  className={`flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] transition-colors cursor-pointer ${
                     showContextPicker || attachedPaths.length > 0
-                      ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                      : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
+                      ? 'bg-white/[0.1] text-[#F4F4F6]'
+                      : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
                   }`}
                 >
-                  <AtSign className="h-3.5 w-3.5" />
+                  <AtSign strokeWidth={1.65} className="h-3.5 w-3.5" />
                   {attachedPaths.length > 0 && (
                     <span className="font-mono text-[10px] tabular-nums">{attachedPaths.length}</span>
                   )}
@@ -3678,9 +3500,9 @@ export function CursorChatPanel({
                     data-testid="chat-upload-file-btn"
                     title="Attach files from your PC"
                     aria-label="Add files from PC"
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-[#7C869B] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
                   >
-                    <Paperclip className="h-3.5 w-3.5" />
+                    <Paperclip strokeWidth={1.65} className="h-3.5 w-3.5" />
                   </button>
                 )}
               </div>
@@ -3711,16 +3533,16 @@ export function CursorChatPanel({
                     aria-pressed={isVoiceListening}
                     aria-label={isVoiceListening ? 'Stop voice dictation' : 'Voice-to-prompt dictation'}
                     title={isVoiceListening ? 'Stop voice dictation' : 'Dictate prompt with microphone'}
-                    className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                    className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
                       isVoiceListening
                         ? 'animate-pulse bg-rose-500/20 text-rose-300'
-                        : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
+                        : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
                     }`}
                   >
                     {isVoiceListening ? (
-                      <MicOff className="h-3.5 w-3.5" />
+                      <MicOff strokeWidth={1.65} className="h-3.5 w-3.5" />
                     ) : (
-                      <Mic className="h-3.5 w-3.5" />
+                      <Mic strokeWidth={1.65} className="h-3.5 w-3.5" />
                     )}
                   </button>
                 )}
@@ -3730,7 +3552,7 @@ export function CursorChatPanel({
                   data-testid="chat-quick-controls-btn"
                   aria-expanded={showQuickControlsPopover}
                   aria-label="Runtime quick controls"
-                  title="Options (Web, Snippets, Rules, Hopf Fiber, Thinking Budget)"
+                  title="Options (Web, Snippets, Rules, Thinking Budget)"
                   onClick={() => {
                     setShowQuickControlsPopover((v) => !v);
                     setShowModelPopover(false);
@@ -3738,13 +3560,13 @@ export function CursorChatPanel({
                     setShowRulesPopover(false);
                     setShowSnippetsPopover(false);
                   }}
-                  className={`flex h-6 w-6 items-center justify-center rounded-lg transition-colors ${
+                  className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
                     showQuickControlsPopover
-                      ? 'bg-[#38BDF8]/15 text-[#38BDF8]'
-                      : 'text-[#7C869B] hover:bg-white/[0.07] hover:text-white'
+                      ? 'bg-white/[0.1] text-[#F4F4F6]'
+                      : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
                   }`}
                 >
-                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  <SlidersHorizontal strokeWidth={1.65} className="h-3.5 w-3.5" />
                 </button>
 
                 {isGenerating ? (
@@ -3755,7 +3577,7 @@ export function CursorChatPanel({
                         data-testid="queue-message-btn"
                         aria-label="Queue follow-up message"
                         title="Queue message (sends automatically when streaming finishes)"
-                        className="flex h-7 items-center gap-1 rounded-lg bg-[#38BDF8]/18 px-2 text-[11px] font-medium text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30 transition-all hover:bg-[#38BDF8]/28 hover:text-white active:scale-95"
+                        className="flex h-7 items-center gap-1 rounded-full bg-white/[0.1] px-2.5 text-[11px] font-medium text-[#F4F4F6] transition-colors hover:bg-white/[0.16] cursor-pointer"
                       >
                         <ListPlus className="h-3.5 w-3.5" />
                         <span>Queue</span>
@@ -3765,7 +3587,7 @@ export function CursorChatPanel({
                       type="button"
                       onClick={onStopGenerating}
                       aria-label="Stop generation"
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-rose-500/20 text-rose-300 ring-1 ring-inset ring-rose-400/25 transition-all hover:bg-rose-500/30 active:scale-95"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-rose-500/20 text-rose-300 transition-colors hover:bg-rose-500/30 cursor-pointer"
                     >
                       <Square className="h-3 w-3 fill-current" />
                     </button>
@@ -3775,7 +3597,7 @@ export function CursorChatPanel({
                     type="submit"
                     disabled={!input.trim() && pendingImages.length === 0}
                     aria-label="Send message"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#EDF2FC] text-[#090B0F] shadow-[0_2px_10px_rgba(255,255,255,0.14)] transition-all hover:bg-white active:scale-95 disabled:bg-white/[0.06] disabled:text-[#555F74] disabled:shadow-none"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F4F4F6] text-[#09090B] transition-all hover:bg-white active:scale-95 disabled:bg-white/[0.06] disabled:text-[#52525B] cursor-pointer"
                   >
                     <ArrowUp className="h-3.5 w-3.5" />
                   </button>
@@ -3783,6 +3605,43 @@ export function CursorChatPanel({
               </div>
             </div>
           </form>
+
+          {/* 4 Sleek Horizontal Starter Prompt Pills below the centered Hero Composer */}
+          {isCenter &&
+            isEmpty &&
+            !showContextPicker &&
+            !showModelPopover &&
+            !showRulesPopover &&
+            !showSnippetsPopover &&
+            !showQuickControlsPopover &&
+            slashMatches.length === 0 &&
+            mentionMatches.length === 0 && (
+              <div
+                data-testid="hero-starter-grid"
+                className="studio-fade-in mt-3.5 flex flex-wrap items-center justify-center gap-2"
+              >
+                {STARTER_CARDS.map((card) => (
+                  <button
+                    key={card.id}
+                    type="button"
+                    onClick={() => onSendMessage(card.prompt)}
+                    title={card.prompt}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#131317]/90 px-3 py-1.5 text-[12px] font-medium text-[#A1A1AA] transition-colors hover:border-white/[0.18] hover:bg-[#1A1A20] hover:text-[#F4F4F6] cursor-pointer"
+                  >
+                    {card.kind === 'orbit' ? (
+                      <Orbit strokeWidth={1.65} className="h-3.5 w-3.5 text-[#71717A]" />
+                    ) : card.kind === 'terminal' ? (
+                      <Terminal strokeWidth={1.65} className="h-3.5 w-3.5 text-[#71717A]" />
+                    ) : card.kind === 'mermaid' ? (
+                      <Workflow strokeWidth={1.65} className="h-3.5 w-3.5 text-[#71717A]" />
+                    ) : (
+                      <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 text-[#71717A]" />
+                    )}
+                    <span>{card.title}</span>
+                  </button>
+                ))}
+              </div>
+            )}
         </div>
       </div>
       <VisualLightboxModal
