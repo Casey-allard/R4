@@ -3930,3 +3930,245 @@ extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_bwd_dk16_gate_q
 ) {
     hopf_qkn_seq_bwd_body<16, true, true, true, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode, dhmem_gt4);
 }
+
+/// B1: h4_routed_experts_bwd_deq_kernel with its two atomicAdd weight-gradient loops replaced by per-route rows for the
+/// grouped GEMM (expert_grad_gemm_kernel). Route m = 2n + k writes, with the old loops' masks applied element by element:
+///   gd_rows[m*d + i]     = g = s_dc[i]*wf when |g| > 5e-4, else 0 (the old grad_down term was g * s_hq[r])
+///   gu_rows[m*inter + r] = s_dhid[r] when |s_dhid[r]| > 5e-4, else 0 (the old grad_up term was it * s_act[j])
+///   hq_rows[m*inter + r] = s_hq[r]
+/// The old loops also skipped s_hq[r] <= 0 and s_act[j] == 0, terms that add 0. Every other line is the old kernel's,
+/// so d_carrier and d_gate_diff are bit-identical; grad_up and grad_down are not written here.
+extern "C" __global__ __launch_bounds__(256, 2) void h4_routed_experts_bwd_deq_prep_kernel(
+    const int8_t* __restrict__ act_i8,
+    const int32_t* __restrict__ saved_hidden,
+    const uint32_t* __restrict__ expert_ids,
+    const int32_t* __restrict__ expert_w_q15,
+    const uint64_t* __restrict__ up_pos_unused,
+    const uint64_t* __restrict__ up_neg_unused,
+    const int16_t* __restrict__ up_scale_unused,
+    const uint64_t* __restrict__ down_pos_unused,
+    const uint64_t* __restrict__ down_neg_unused,
+    const int16_t* __restrict__ down_scale_unused,
+    const float* __restrict__ d_shared_din,
+    float* __restrict__ d_carrier,
+    float* __restrict__ grad_up,
+    float* __restrict__ grad_down,
+    float* __restrict__ d_gate_diff,
+    int32_t N,
+    int32_t d_model,
+    int32_t inter,
+    const float* __restrict__ up_deq,
+    const float* __restrict__ down_deq,
+    float* __restrict__ gd_rows,
+    float* __restrict__ gu_rows,
+    float* __restrict__ hq_rows
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+
+    float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
+    float inv_sqrt_h = rsqrtf(static_cast<float>(inter));
+
+    __shared__ float s_act[512];
+    __shared__ float s_dc[512];
+    __shared__ float s_dhid[256];
+    __shared__ float s_hq[256];
+    __shared__ float s_din[512];
+    __shared__ float s_rdot[256];
+
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        s_act[i] = static_cast<float>(act_i8[static_cast<size_t>(n) * d_model + i]) * (1.0f / 3.0f);
+        s_dc[i] = d_carrier[static_cast<size_t>(n) * d_model + i];
+        s_din[i] = (d_shared_din != nullptr) ? d_shared_din[static_cast<size_t>(n) * d_model + i] : 0.0f;
+    }
+    __syncthreads();
+
+    float dot_k0 = 0.0f;
+    float dot_k1 = 0.0f;
+
+    for (int k = 0; k < 2; ++k) {
+        uint32_t eid = expert_ids[static_cast<size_t>(n) * 2 + k];
+        float wf = static_cast<float>(expert_w_q15[static_cast<size_t>(n) * 2 + k]) * (1.0f / 32768.0f);
+
+        const float* eup = up_deq + static_cast<size_t>(eid) * inter * d_model;
+        const float* edn = down_deq + static_cast<size_t>(eid) * d_model * inter;
+        const size_t m = static_cast<size_t>(n) * 2 + k;
+
+        float local_rdot = 0.0f;
+        for (int r = threadIdx.x; r < inter; r += blockDim.x) {
+            int32_t hv = saved_hidden[(static_cast<size_t>(n) * 2 + k) * inter + r];
+            if (hv <= 0) {
+                s_hq[r] = 0.0f;
+                s_dhid[r] = 0.0f;
+            } else {
+                float hq = fminf(static_cast<float>((hv * 3 + 128) >> 8), 7.0f) * (1.0f / 3.0f);
+                s_hq[r] = hq;
+                float acc = 0.0f;
+                for (int i = 0; i < d_model; ++i) {
+                    acc += s_dc[i] * 2.0f * edn[static_cast<size_t>(i) * inter + r];
+                }
+                s_dhid[r] = acc * wf * inv_sqrt_d;
+                local_rdot += acc * hq;
+            }
+        }
+        s_rdot[threadIdx.x] = local_rdot;
+        __syncthreads();
+        for (int stride = blockDim.x >> 1; stride > 0; stride >>= 1) {
+            if (threadIdx.x < stride) s_rdot[threadIdx.x] += s_rdot[threadIdx.x + stride];
+            __syncthreads();
+        }
+        if (threadIdx.x == 0) {
+            float dk_val = s_rdot[0] * inv_sqrt_d * inv_sqrt_h;
+            if (k == 0) dot_k0 = dk_val; else dot_k1 = dk_val;
+        }
+
+        for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+            float g = s_dc[i] * wf;
+            gd_rows[m * d_model + i] = (fabsf(g) > 5e-4f) ? g : 0.0f;
+        }
+
+        for (int r = threadIdx.x; r < inter; r += blockDim.x) {
+            float g = s_dhid[r];
+            gu_rows[m * inter + r] = (fabsf(g) > 5e-4f) ? g : 0.0f;
+            hq_rows[m * inter + r] = s_hq[r];
+        }
+
+        for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+            float acc = 0.0f;
+            for (int r = 0; r < inter; ++r) {
+                if (s_dhid[r] == 0.0f) continue;
+                acc += s_dhid[r] * 2.0f * eup[static_cast<size_t>(r) * d_model + j];
+            }
+            s_din[j] += acc * inv_sqrt_h;
+        }
+        __syncthreads();
+    }
+
+    if (d_gate_diff != nullptr && threadIdx.x == 0) {
+        d_gate_diff[n] = fminf(fmaxf((dot_k0 - dot_k1) * 0.5f, -1.0f), 1.0f);
+    }
+
+    for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
+        d_carrier[static_cast<size_t>(n) * d_model + i] =
+            fminf(fmaxf(s_dc[i] + s_din[i] * 0.25f, -4.0f), 4.0f);
+    }
+}
+
+// ---- B1: routed-expert weight gradients as a grouped GEMM (no atomics) ----
+// Routes m = 2n + k are bucketed by expert with a stable counting sort in fixed-size chunks: count -> scan -> scatter.
+// The order within each expert is the route order, so the GEMM's sums are deterministic run to run.
+
+/// Thread c counts the experts of routes [c*chunk, (c+1)*chunk) into counts[c*ne .. +ne).
+extern "C" __global__ void expert_route_count_kernel(
+    const uint32_t* __restrict__ expert_ids, int32_t R, int32_t chunk, int32_t ne, int32_t* __restrict__ counts) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    int nchunks = (R + chunk - 1) / chunk;
+    if (c >= nchunks) return;
+    int32_t* cc = counts + static_cast<size_t>(c) * ne;
+    for (int e = 0; e < ne; ++e) cc[e] = 0;
+    int end = min(R, (c + 1) * chunk);
+    for (int m = c * chunk; m < end; ++m) {
+        uint32_t e = expert_ids[m];
+        if (e < static_cast<uint32_t>(ne)) cc[e] += 1;
+    }
+}
+
+/// One block: thread e turns counts[c][e] into the exclusive offsets of chunk c within expert e (in place), and
+/// starts[e] = first slot of expert e in perm (starts[ne] = number of routed slots).
+extern "C" __global__ void expert_route_scan_kernel(int32_t* __restrict__ counts, int32_t nchunks, int32_t ne, int32_t* __restrict__ starts) {
+    __shared__ int32_t tot[256];
+    int e = threadIdx.x;
+    if (e < ne) {
+        int32_t run = 0;
+        for (int c = 0; c < nchunks; ++c) {
+            int32_t v = counts[static_cast<size_t>(c) * ne + e];
+            counts[static_cast<size_t>(c) * ne + e] = run;
+            run += v;
+        }
+        tot[e] = run;
+    }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        int32_t s = 0;
+        for (int i = 0; i < ne; ++i) { starts[i] = s; s += tot[i]; }
+        starts[ne] = s;
+    }
+}
+
+/// Thread c writes its chunk's routes, in order, to perm[starts[e] + offset], advancing its own offsets.
+extern "C" __global__ void expert_route_scatter_kernel(
+    const uint32_t* __restrict__ expert_ids, int32_t R, int32_t chunk, int32_t ne,
+    int32_t* __restrict__ offs, const int32_t* __restrict__ starts, int32_t* __restrict__ perm) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    int nchunks = (R + chunk - 1) / chunk;
+    if (c >= nchunks) return;
+    int32_t* oc = offs + static_cast<size_t>(c) * ne;
+    int end = min(R, (c + 1) * chunk);
+    for (int m = c * chunk; m < end; ++m) {
+        uint32_t e = expert_ids[m];
+        if (e < static_cast<uint32_t>(ne)) {
+            perm[starts[e] + oc[e]] = m;
+            oc[e] += 1;
+        }
+    }
+}
+
+/// out[e][p][q] = sum over the routes m of expert e (in perm order) of X[m][p] * Y(m)[q], for P x Q outputs per expert.
+///   y_act == 0: Y(m) = y_f32[m*Q ..]                       (grad_down: X = gd_rows [R][d], Y = hq_rows [R][inter])
+///   y_act == 1: Y(m) = y_i8[(m >> 1)*Q ..] * (1/3)        (grad_up:   X = gu_rows [R][inter], Y = the token's act_i8 [N][d])
+/// Grid (P/64 * Q/64, ne), 256 threads, a 64 x 64 output tile per block, 4 x 4 per thread, 16 routes per shared-memory stage.
+/// P and Q must be multiples of 64. Each output is written once (stored, not added).
+extern "C" __global__ __launch_bounds__(256) void expert_grad_gemm_kernel(
+    const float* __restrict__ X, const float* __restrict__ y_f32, const int8_t* __restrict__ y_i8, int32_t y_act,
+    const int32_t* __restrict__ perm, const int32_t* __restrict__ starts, float* __restrict__ out, int32_t P, int32_t Q) {
+    __shared__ float Xs[16][64];
+    __shared__ float Ys[16][64];
+    const int e = blockIdx.y;
+    const int qt = Q / 64;
+    const int p0 = (blockIdx.x / qt) * 64;
+    const int q0 = (blockIdx.x % qt) * 64;
+    const int tx = threadIdx.x & 15;   // q microtile
+    const int ty = threadIdx.x >> 4;   // p microtile
+    const int s0 = starts[e], s1 = starts[e + 1];
+    float acc[4][4];
+    #pragma unroll
+    for (int a = 0; a < 4; ++a)
+        #pragma unroll
+        for (int b = 0; b < 4; ++b) acc[a][b] = 0.0f;
+    for (int m0 = s0; m0 < s1; m0 += 16) {
+        #pragma unroll
+        for (int l = 0; l < 4; ++l) {
+            int idx = threadIdx.x + l * 256;   // 0..1023
+            int kk = idx >> 6, col = idx & 63;
+            int mm = m0 + kk;
+            float xv = 0.0f, yv = 0.0f;
+            if (mm < s1) {
+                int m = perm[mm];
+                xv = X[static_cast<size_t>(m) * P + p0 + col];
+                yv = y_act ? static_cast<float>(y_i8[static_cast<size_t>(m >> 1) * Q + q0 + col]) * (1.0f / 3.0f)
+                           : y_f32[static_cast<size_t>(m) * Q + q0 + col];
+            }
+            Xs[kk][col] = xv;
+            Ys[kk][col] = yv;
+        }
+        __syncthreads();
+        #pragma unroll
+        for (int kk = 0; kk < 16; ++kk) {
+            float xr[4], yr[4];
+            #pragma unroll
+            for (int a = 0; a < 4; ++a) xr[a] = Xs[kk][ty * 4 + a];
+            #pragma unroll
+            for (int b = 0; b < 4; ++b) yr[b] = Ys[kk][tx * 4 + b];
+            #pragma unroll
+            for (int a = 0; a < 4; ++a)
+                #pragma unroll
+                for (int b = 0; b < 4; ++b) acc[a][b] += xr[a] * yr[b];
+        }
+        __syncthreads();
+    }
+    float* o = out + static_cast<size_t>(e) * P * Q;
+    #pragma unroll
+    for (int a = 0; a < 4; ++a)
+        #pragma unroll
+        for (int b = 0; b < 4; ++b) o[static_cast<size_t>(p0 + ty * 4 + a) * Q + q0 + tx * 4 + b] = acc[a][b];
+}
