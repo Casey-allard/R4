@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Stage 2A gates: the SU(2) key rotor (--mem-mode v11rotor = 11, v11turn = 12). Usage: rotorgates.sh HEAD
 #   G0 every kernel of merged main (worktree memmode) is unchanged, only the 8 rotor_* kernels are new; mode 0-10 smokes keep their file hashes
-#      (V11-D only: either of its two known hashes, Studio ruling 17 Dec; see G0-STOP.md)
+#      (legacy smoke files: main's reference file, or 1 byte differing by at most 2 past byte 128; Studio ruling 17 Dec, G0-STOP2.md)
 #   G1/G2 core tests; on V11-F's checkpoint mode 11 with zero weights equals mode 10 at all 2,048 tokens, random weights do not
 #   G3/G4 rotor length error <= 1e-8 over 16,384 tokens; matches do not depend on the starting rotor (<= 1e-12 in float64): core tests
 #   G5 --grad-check-rotor with random weights in +-64 passes on seeds 0x24-0x26 and catches the planted defect in all 12 checks (Studio ruling 17 Dec, see G5-STOP.md)
@@ -33,12 +33,26 @@ new=$(comm -13 <(ls $O/k_memmode | LC_ALL=C sort) <(ls $O/k_rotor | LC_ALL=C sor
 say "G0 $same of $(ls $O/k_memmode | wc -l) kernels of main identical; changed:${df:- none}; new: $new"
 [ "$same" = 52 ] && [ -z "$df" ] && [ "$(wc -w <<< "$new")" = 8 ] && ! tr ' ' '\n' <<< "$new" | grep -v '^$' | grep -qv '^rotor_' || stop "G0 kernels"
 Q="--carrier-exact-bwd --norm-true-scale"
+# Legacy smokes (Studio ruling 17 Dec, G0-STOP2.md): exit 0, BIT-EXACT, parity checksum, train NLL start and end, post-training val NLL,
+# file size and bytes 0..127 equal main's reference run; the rest equals the reference file or differs in 1 byte by at most 2.
+# References: main's runs in rotor-runs/smokeset, copied to rotor-runs/g0ref; S1's pre-training val NLL varies on main and is not compared.
+REF=$O/g0ref
+key() { echo "$(grep -m1 -o BIT-EXACT $1) $(grep -m1 -oE 'checksum=0x[0-9a-f]+' $1) $(grep 'DONE TRAIN' $1 | grep -oE 'train NLL [0-9.]+ -> [0-9.]+') val-after $(grep 'DONE TRAIN' $1 | grep -oE 'val NLL [0-9.]+ -> [0-9.]+' | sed 's/.*-> //')"; }
 for a in "plain:8a470c28c5e1a58b:" "nts:2606804a8d53beb5:--norm-true-scale" "exact:f4a721de55c5fd92:$Q" "d1:41ef18ef987e16c8:$Q --mem-mode d1" "d2:4e006dd14270e343:$Q --mem-mode d2" \
          "s1:404712997d015117:$Q --mem-mode d2_kshift" "s2:dfe23955fc145b89:$Q --mem-mode d2_kshift_tied" "v11a:962beeadb3273d1f:$Q --mem-mode v11a" "v11b:69f975eaf053c086:$Q --mem-mode v11b" \
-         "v11c:7b79e2c57a5f98d4:$Q --mem-mode v11c" "v11d:cdec8cb106ae8cb1|3c59f6bab38a7f3e:$Q --mem-mode v11d" "v11e:0e5dd7d72513ee51:$Q --mem-mode v11e" "v11f:e94d4c628e879a7b:$Q --mem-mode v11f"; do
-  n=${a%%:*}; r=${a#*:}; want=${r%%:*}; f=${r#*:}; sm $n "$f"; e=$?; got=$(b16 $O/smoke-$n.uor-lut)
-  say "  smoke $n exit=$e $(grep -m1 -o BIT-EXACT $O/smoke-$n.log) file $got $([[ "|$want|" == *"|$got|"* ]] && echo same || echo "DIFFERENT from $want")"
-  [ $e = 0 ] && grep -q BIT-EXACT $O/smoke-$n.log && [ -n "$got" ] && [[ "|$want|" == *"|$got|"* ]] || stop "G0 smoke $n"
+         "v11c:7b79e2c57a5f98d4:$Q --mem-mode v11c" "v11d:cdec8cb106ae8cb1:$Q --mem-mode v11d" "v11e:0e5dd7d72513ee51:$Q --mem-mode v11e" "v11f:e94d4c628e879a7b:$Q --mem-mode v11f"; do
+  n=${a%%:*}; r=${a#*:}; want=${r%%:*}; f=${r#*:}; rf=$REF/$n-$want.uor-lut; rl=$REF/$n-$want.log
+  [ "$(b16 $rf)" = "$want" ] && [ -s $rl ] || stop "G0 reference of $n is missing or changed"
+  sm $n "$f"; e=$?; got=$(b16 $O/smoke-$n.uor-lut); k=$(key $O/smoke-$n.log); kr=$(key $rl)
+  [ $e = 0 ] && grep -q BIT-EXACT $O/smoke-$n.log && [ -n "$got" ] || stop "G0 smoke $n: exit=$e $(grep -m1 -o BIT-EXACT $O/smoke-$n.log)"
+  [ "$k" = "$kr" ] && [ "$(wc -w <<< "$k")" = 9 ] || stop "G0 smoke $n: [$k] is not the reference [$kr]"
+  [ "$(stat -c %s $O/smoke-$n.uor-lut)" = "$(stat -c %s $rf)" ] || stop "G0 smoke $n: file size $(stat -c %s $O/smoke-$n.uor-lut), reference $(stat -c %s $rf)"
+  dl=$(cmp -l $rf $O/smoke-$n.uor-lut); nd=$(grep -c . <<< "$dl")
+  if [ "$got" = "$want" ]; then say "  smoke $n exit=0 BIT-EXACT file $got: the reference file | $k"
+  elif [ "$nd" = 1 ]; then read -r off o1 o2 <<< "$dl"; b1=$((8#$o1)); b2=$((8#$o2)); dd=$((b1 > b2 ? b1 - b2 : b2 - b1))
+    say "  smoke $n exit=0 BIT-EXACT file $got: 1 byte differs from the reference, offset $((off - 1)), reference $b1, this run $b2 | $k"
+    [ $((off - 1)) -ge 128 ] && [ $dd -le 2 ] || stop "G0 smoke $n: the byte differs in the header or by more than 2"
+  else stop "G0 smoke $n: $nd bytes differ from the reference file"; fi
 done
 (cd $W/uor-r4-native && RUST_MIN_STACK=67108864 cargo test --release -p uor-r4-core) > $O/coretest.log 2>&1 || stop "core tests"
 for t in zero_weights_are_exactly_the_identity length_error_stays_below_1e_8_over_16384_tokens matches_do_not_depend_on_the_starting_rotor rotor_matches_v11f_at_zero_weights_and_differs_otherwise golden_vector_shared_with_the_browser; do grep -q "$t ... ok" $O/coretest.log || stop "core test $t did not run"; done

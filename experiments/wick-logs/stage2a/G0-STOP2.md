@@ -16,7 +16,7 @@ STOPPED: G0 smoke s1
 | v11d | 11 reference, **1 `3c59f6ba`** | 0 reference, 12 `3c59f6ba` | (earlier: 3 of 12 on v11d's own) |
 | v11a | 12 of 12 reference | 10 reference, **2 `47cfbbd8`** | not run |
 
-- Each second file differs from the reference in exactly **1 byte** of about 8.9 million (S1: 200 vs 202; V11-A: 216 vs 214; V11-D: 24 vs 25).
+- Each second file differs from the reference in exactly **1 byte** of about 8.9 million (S1: 128 vs 130; V11-A: 142 vs 140; V11-D: 20 vs 21).
 - In every run, the train losses, the post-training val loss, the parity result (BIT-EXACT) and the parity checksum are identical to the reference. One printed number varies on its own: S1's val loss before training reads 8.4021 or 8.4022, on every binary and with either file.
 - S1 and V11-D also give two outputs on main and on older accepted binaries. V11-A's second file was seen only from the rotor binary, 2 times in 12; main's 12 runs never gave it, which does not prove it cannot.
 - The likely source is the float `atomicAdd` gradient sums, as for V11-D (not proven per byte).
