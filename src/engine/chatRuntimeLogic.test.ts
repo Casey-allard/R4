@@ -1166,6 +1166,19 @@ test('advanceTaskStepsForTool and finalizeTurnTaskSteps settle active steps clea
   );
 });
 
+test('resolveRoundAllowedToolNames focuses python_exec self-repair even after earlier workspace_read succeeded', () => {
+  const allowed = resolveRoundAllowedToolNames({
+    allAllowedToolNames: ['workspace_read', 'python_exec', 'linux_exec', 'workspace_list'],
+    userPrompt: 'Read hopf.ts and plot the fiber twist in Python',
+    executedLogs: [
+      { name: 'workspace_read', ok: true, output: 'read ok' },
+      { name: 'python_exec', ok: false, output: 'NameError: name np is not defined' },
+    ],
+    publishedArtifactCount: 0,
+  });
+  assert.deepEqual(allowed, ['python_exec']);
+});
+
 
 
 

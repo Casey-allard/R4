@@ -1262,10 +1262,11 @@ export function resolveRoundAllowedToolNames(params: {
   );
 
   // If python_exec just failed and has not hit its retry cap, force a focused python_exec self-repair round
+  const lastLog = executedLogs[executedLogs.length - 1];
   if (
-    executedLogs.length > 0 &&
-    executedLogs.every((l) => !l.ok) &&
-    executedLogs[executedLogs.length - 1].name === 'python_exec' &&
+    lastLog &&
+    !lastLog.ok &&
+    lastLog.name === 'python_exec' &&
     available.includes('python_exec')
   ) {
     return ['python_exec'];

@@ -97,6 +97,7 @@ export const BUILTIN_COMMANDS = [
   'realpath',
   'reset-fs',
   'rev',
+  'rg',
   'rm',
   'rmdir',
   'sed',
@@ -1109,10 +1110,11 @@ export class WasmBrowserShell {
           return ok(`${rows.join('\n')}\n`);
         }
 
+        case 'rg':
         case 'grep': {
-          let recursive = false;
+          let recursive = cmd === 'rg';
           let ignoreCase = false;
-          let showLineNum = false;
+          let showLineNum = cmd === 'rg';
           let invert = false;
           let countOnly = false;
           let filesOnly = false;
@@ -1120,12 +1122,23 @@ export class WasmBrowserShell {
           const positional: string[] = [];
           for (let i = 0; i < args.length; i += 1) {
             const a = args[i];
-            if (a === '-e' && args[i + 1]) {
+            if ((a === '-e' || a === '--regexp') && args[i + 1]) {
               positional.unshift(args[i + 1]);
               i += 1;
+            } else if (a === '-g' || a === '--glob' || a === '-t' || a === '--type' || a === '-m' || a === '--max-count' || a === '-A' || a === '-B' || a === '-C') {
+              if (i + 1 < args.length) i += 1;
+            } else if (a.startsWith('--')) {
+              if (a === '--ignore-case') ignoreCase = true;
+              else if (a === '--line-number') showLineNum = true;
+              else if (a === '--no-line-number') showLineNum = false;
+              else if (a === '--invert-match') invert = true;
+              else if (a === '--count') countOnly = true;
+              else if (a === '--files-with-matches') filesOnly = true;
+              else if (a === '--fixed-strings') fixedString = true;
+              // Ignore ripgrep display flags such as --no-heading, --color=never, --smart-case
             } else if (a.startsWith('-') && a.length > 1) {
               if (a.includes('r') || a.includes('R')) recursive = true;
-              if (a.includes('i')) ignoreCase = true;
+              if (a.includes('i') || (cmd === 'rg' && a.includes('S'))) ignoreCase = true;
               if (a.includes('n')) showLineNum = true;
               if (a.includes('v')) invert = true;
               if (a.includes('c')) countOnly = true;
@@ -1135,9 +1148,12 @@ export class WasmBrowserShell {
               positional.push(a);
             }
           }
-          if (positional.length === 0) return fail('grep: missing pattern');
+          if (positional.length === 0) return fail(`${cmd}: missing pattern`);
           const pattern = positional[0];
           const targets = positional.slice(1);
+          if (targets.length === 0 && cmd === 'rg' && !stdin) {
+            targets.push('.');
+          }
           const re = fixedString
             ? new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), ignoreCase ? 'i' : '')
             : new RegExp(pattern, ignoreCase ? 'i' : '');

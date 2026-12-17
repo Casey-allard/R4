@@ -59,7 +59,7 @@ function parseGitHubRepoSlug(raw: string): { owner: string; repo: string } | nul
   return { owner, repo };
 }
 
-function inferWorkspaceLanguage(filePath: string): WorkspaceFile['language'] {
+export function inferWorkspaceLanguage(filePath: string): WorkspaceFile['language'] {
   const lower = filePath.toLowerCase();
   if (lower.endsWith('.rs')) return 'rust';
   if (lower.endsWith('.md') || lower.endsWith('.mdx') || lower.endsWith('.txt')) return 'markdown';

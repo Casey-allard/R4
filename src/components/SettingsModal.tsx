@@ -294,6 +294,7 @@ export function SettingsModal({
   onExportConversation,
   enabledTools,
   onToggleTool,
+  onRunToolSample,
   recentToolCalls,
   convertedStatus,
   convertProgress,
@@ -372,6 +373,7 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [toolCategory, setToolCategory] = useState<'all' | AgentToolCategory>('all');
   const [showIndividualTools, setShowIndividualTools] = useState(false);
+  const [expandedToolRunIdx, setExpandedToolRunIdx] = useState<number | null>(null);
   const [toolsSubTab, setToolsSubTab] = useState<'tools' | 'rules' | 'plugins'>('tools');
   const [modelsSubTab, setModelsSubTab] = useState<'local' | 'providers'>('local');
   const [confirmDestructive, setConfirmDestructive] = useState<
@@ -1077,24 +1079,39 @@ export function SettingsModal({
                                   </div>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  role="switch"
-                                  aria-checked={isOn}
-                                  aria-label={`Toggle ${tool.name}`}
-                                  onClick={() => onToggleTool(tool.name)}
-                                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
-                                    isOn
-                                      ? 'bg-[var(--studio-accent)]'
-                                      : 'bg-[var(--studio-bg-active)]'
-                                  }`}
-                                >
-                                  <span
-                                    className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
-                                      isOn ? 'translate-x-[18px]' : 'translate-x-1'
+                                <div className="flex shrink-0 items-center gap-2">
+                                  {onRunToolSample && (
+                                    <button
+                                      type="button"
+                                      disabled={!isOn}
+                                      onClick={() => onRunToolSample(tool.name)}
+                                      aria-label={`Test ${tool.name}`}
+                                      data-testid={`test-tool-${tool.name}`}
+                                      className="inline-flex items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-1 text-[10.5px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-border-strong)] hover:text-[var(--studio-text-primary)] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                                    >
+                                      <Play className="h-2.5 w-2.5" />
+                                      <span>Run</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={isOn}
+                                    aria-label={`Toggle ${tool.name}`}
+                                    onClick={() => onToggleTool(tool.name)}
+                                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                                      isOn
+                                        ? 'bg-[var(--studio-accent)]'
+                                        : 'bg-[var(--studio-bg-active)]'
                                     }`}
-                                  />
-                                </button>
+                                  >
+                                    <span
+                                      className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
+                                        isOn ? 'translate-x-[18px]' : 'translate-x-1'
+                                      }`}
+                                    />
+                                  </button>
+                                </div>
                               </div>
                             );
                           })}
@@ -1114,30 +1131,47 @@ export function SettingsModal({
                         </span>
                       </div>
                       <div className="space-y-1.5">
-                        {recentToolCalls.slice(0, 6).map((tc, i) => (
-                          <div
-                            key={`${tc.name}-${i}`}
-                            className="rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-2 font-mono text-[11px]"
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-medium text-[var(--studio-text-primary)]">
-                                {tc.name}
-                              </span>
-                              <span
+                        {recentToolCalls.slice(0, 6).map((tc, i) => {
+                          const isExpanded = expandedToolRunIdx === i;
+                          return (
+                            <button
+                              key={`${tc.name}-${i}`}
+                              type="button"
+                              onClick={() => setExpandedToolRunIdx(isExpanded ? null : i)}
+                              aria-expanded={isExpanded}
+                              className="w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-2 text-left font-mono text-[11px] transition-colors hover:border-[var(--studio-border-strong)] cursor-pointer"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="flex items-center gap-1.5 font-medium text-[var(--studio-text-primary)]">
+                                  {isExpanded ? (
+                                    <ChevronDown className="h-3 w-3 text-[var(--studio-text-muted)]" />
+                                  ) : (
+                                    <ChevronRight className="h-3 w-3 text-[var(--studio-text-muted)]" />
+                                  )}
+                                  <span>{tc.name}</span>
+                                </span>
+                                <span
+                                  className={
+                                    tc.ok
+                                      ? 'text-[var(--studio-success-text)]'
+                                      : 'text-[var(--studio-danger-text)]'
+                                  }
+                                >
+                                  {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
+                                </span>
+                              </div>
+                              <div
                                 className={
-                                  tc.ok
-                                    ? 'text-[var(--studio-success-text)]'
-                                    : 'text-[var(--studio-danger-text)]'
+                                  isExpanded
+                                    ? 'mt-1.5 max-h-48 overflow-y-auto whitespace-pre-wrap break-words rounded-lg bg-[var(--studio-bg-recessed)] p-2 text-[10.5px] leading-relaxed text-[var(--studio-text-secondary)]'
+                                    : 'mt-1 truncate text-[var(--studio-text-muted)]'
                                 }
                               >
-                                {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
-                              </span>
-                            </div>
-                            <div className="mt-1 truncate text-[var(--studio-text-muted)]">
-                              {tc.output}
-                            </div>
-                          </div>
-                        ))}
+                                {tc.output}
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
                     </div>
                   )}

@@ -180,13 +180,41 @@ class BrowserVmRouter {
 
     // Default ('linux-v86' or 'unified'): run inside the single fast Linux 6.18.7 VM,
     // where python3, pip, pytest, cc/gcc, make, git, jq, curl, and full POSIX pipes all work natively.
-    // If v86 WASM fails to boot in a constrained browser tab, fall back cleanly to Pyodide or WasmShell.
+    // Fast-path standalone Python commands directly to Pyodide when Linux v86 is not already online
+    // so simple python3 scripts don't block waiting on full x86 VM boot, and fall back cleanly on error or timeout.
+    if (!/[|;&<>]/.test(command)) {
+      const quickPySpec = parsePythonCommand(command);
+      if (
+        quickPySpec &&
+        quickPySpec.kind !== 'python-repl' &&
+        GLOBAL_LINUX_V86_HOST.getStatus().state !== 'online'
+      ) {
+        const pyRes = await GLOBAL_PYODIDE_HOST.execParsed(quickPySpec, {
+          cwd: options?.cwd,
+          networkConfig: this.networkConfig,
+        });
+        return {
+          ok: pyRes.ok,
+          exitCode: pyRes.exitCode,
+          stdout: pyRes.stdout,
+          stderr: pyRes.stderr,
+          cwd: pyRes.cwd,
+          engine: 'pyodide',
+          runtimeLabel: 'Python 3.12 (Pyodide)',
+          updatedFiles: pyRes.updatedFiles,
+        };
+      }
+    }
+
     try {
       const res = await GLOBAL_LINUX_V86_HOST.execCommand(command, {
         cwd: options?.cwd,
-        timeoutMs: options?.timeoutMs,
+        timeoutMs: options?.timeoutMs ?? 25000,
         echoToTerminal: options?.echoToTerminal,
       });
+      if (res.exitCode === 124 && /Command timed out/i.test(res.stderr)) {
+        throw new Error(res.stderr.trim() || 'Linux VM command timed out');
+      }
       return {
         ok: res.ok,
         exitCode: res.exitCode,

@@ -364,7 +364,10 @@ test('normalizeAgentToolCall normalizes commands/aliases, reroutes misrouted Pyt
   assert.equal(repAliased.arguments.replaceAll, true);
 
   const viewAliased = normalizeAgentToolCall('studio_view', { tab: 'telemetry' });
-  assert.equal(viewAliased.arguments.view, 'traces');
+  assert.equal(viewAliased.arguments.view, 'telemetry');
+
+  const labAliased = normalizeAgentToolCall('studio_view', { tab: 'lab' });
+  assert.equal(labAliased.arguments.view, 'traces');
 
   // npm / cargo in fenced bash blocks are NOT auto-executed via extractImplicitShellToolCalls
   const npmFence = extractImplicitShellToolCalls(
@@ -458,5 +461,97 @@ test('shouldUseLightCasualPrompt keeps tools enabled for Python/plot/Linux promp
     }),
     true
   );
+});
+
+test('studio_view preserves telemetry and scoreboard views and maps aliases cleanly', () => {
+  assert.equal(normalizeAgentToolCall('studio_view', { view: 'telemetry' }).arguments.view, 'telemetry');
+  assert.equal(normalizeAgentToolCall('studio_view', { view: 'scoreboard' }).arguments.view, 'scoreboard');
+  assert.equal(normalizeAgentToolCall('studio_view', { tab: 'metrics' }).arguments.view, 'telemetry');
+  assert.equal(normalizeAgentToolCall('studio_view', { tab: 'benchmarks' }).arguments.view, 'scoreboard');
+  assert.equal(normalizeAgentToolCall('studio_view', { tab: 'settings' }).arguments.view, 'general');
+  assert.equal(normalizeAgentToolCall('studio_view', { tab: 'lab' }).arguments.view, 'traces');
+});
+
+test('parseAgentToolCalls extracts nested brace objects without truncation across Gemma, DeepSeek, and fenced JSON', () => {
+  const gemmaNested =
+    '<|call:task_plan{steps:[{title:<|"|>Audit Hopf projection<|"|>,status:<|"|>pending<|"|>},{title:<|"|>Run verification<|"|>,status:<|"|>in_progress<|"|>}]}|>';
+  const gParsed = parseAgentToolCalls(gemmaNested);
+  assert.equal(gParsed.calls.length, 1);
+  assert.equal(gParsed.calls[0].name, 'task_plan');
+  const gSteps = gParsed.calls[0].arguments.steps as Array<{ title: string; status: string }>;
+  assert.equal(gSteps.length, 2);
+  assert.equal(gSteps[0].title, 'Audit Hopf projection');
+
+  const deepseekNested =
+    '<｜tool▁calls▁begin｜><｜tool▁call▁begin｜>function<｜tool▁sep｜>task_plan\n```json\n{"steps":[{"title":"Inspect hopf_s3_q30","status":"done"}]}\n```<｜tool▁call▁end｜><｜tool▁calls▁end｜>';
+  const dsParsed = parseAgentToolCalls(deepseekNested);
+  assert.equal(dsParsed.calls.length, 1);
+  assert.equal(dsParsed.calls[0].name, 'task_plan');
+  const dsSteps = dsParsed.calls[0].arguments.steps as Array<{ title: string; status: string }>;
+  assert.equal(dsSteps[0].title, 'Inspect hopf_s3_q30');
+
+  const fencedNested =
+    '```json\n{"name":"task_plan","arguments":{"steps":[{"title":"Verify Q30 bounds","status":"pending"}]}}\n```';
+  const fParsed = parseAgentToolCalls(fencedNested);
+  assert.equal(fParsed.calls.length, 1);
+  assert.equal(fParsed.calls[0].name, 'task_plan');
+  const fSteps = fParsed.calls[0].arguments.steps as Array<{ title: string; status: string }>;
+  assert.equal(fSteps[0].title, 'Verify Q30 bounds');
+});
+
+test('extractToolCallFallback recovers linux_exec with escaped quotes, workspace_replace, and spawn_subagent', () => {
+  const linuxWithQuotes =
+    '<tool_call>\n{"name":"linux_exec","arguments":{"command":"echo \\"hello world\\"", badTrailing: }\n</tool_call>';
+  const lParsed = parseAgentToolCalls(linuxWithQuotes);
+  assert.equal(lParsed.calls.length, 1);
+  assert.equal(lParsed.calls[0].name, 'linux_exec');
+  assert.equal(lParsed.calls[0].arguments.command, 'echo "hello world"');
+
+  const replaceFallback =
+    '<tool_call>\n{"name":"workspace_replace","arguments":{"path":"src/App.tsx","old_text":"alpha\\nline2","new_text":"beta\\nline2", bad: }\n</tool_call>';
+  const rParsed = parseAgentToolCalls(replaceFallback);
+  assert.equal(rParsed.calls.length, 1);
+  assert.equal(rParsed.calls[0].name, 'workspace_replace');
+  assert.equal(rParsed.calls[0].arguments.path, 'src/App.tsx');
+  assert.equal(rParsed.calls[0].arguments.target, 'alpha\nline2');
+  assert.equal(rParsed.calls[0].arguments.replacement, 'beta\nline2');
+
+  const subFallback =
+    '<tool_call>\n{"name":"spawn_subagent","arguments":{"role":"Security Auditor","task":"Check CORS headers", broken: }\n</tool_call>';
+  const sParsed = parseAgentToolCalls(subFallback);
+  assert.equal(sParsed.calls.length, 1);
+  assert.equal(sParsed.calls[0].name, 'spawn_subagent');
+  assert.equal(sParsed.calls[0].arguments.role, 'Security Auditor');
+  assert.equal(sParsed.calls[0].arguments.prompt, 'Check CORS headers');
+});
+
+test('applyWorkspaceReplace handles CRLF and trailing whitespace normalization on unique matches while rejecting ambiguity', () => {
+  const crlfContent = 'function alpha() {   \r\n  return 1;\r\n}\r\n';
+  const lfTarget = 'function alpha() {\n  return 1;\n}';
+  const res = applyWorkspaceReplace(crlfContent, lfTarget, 'function alpha() {\n  return 2;\n}');
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.replacements, 1);
+    assert.equal(res.nextContent, 'function alpha() {\r\n  return 2;\r\n}\r\n');
+  }
+
+  const ambiguous = 'let x = 1;  \nlet y = 2;\n---\nlet x = 1;   \nlet y = 2;\n';
+  const ambRes = applyWorkspaceReplace(ambiguous, 'let x = 1;\nlet y = 2;', 'let x = 9;\nlet y = 2;', false);
+  assert.equal(ambRes.ok, false);
+
+  const ambAll = applyWorkspaceReplace(ambiguous, 'let x = 1;\nlet y = 2;', 'let x = 9;\nlet y = 2;', true);
+  assert.equal(ambAll.ok, true);
+  if (ambAll.ok) {
+    assert.equal(ambAll.replacements, 2);
+  }
+});
+
+test('AGENT_TOOL_REGISTRY GitHub sampleArgs point to real Casey-allard/R4 repo', () => {
+  for (const name of ['github_fetch', 'github_clone', 'github_pull', 'github_list_prs'] as const) {
+    const repo = String(TOOL_BY_NAME[name].sampleArgs.repo ?? '');
+    assert.equal(repo, 'Casey-allard/R4', `expected ${name}.sampleArgs.repo to be Casey-allard/R4`);
+    assert.notEqual(repo, 'UOR-Foundation/uor-r4');
+    assert.notEqual(repo, 'owner/repo');
+  }
 });
 

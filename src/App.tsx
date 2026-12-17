@@ -56,6 +56,7 @@ import { GLOBAL_BROWSER_FS, WORKSPACE_MOUNT } from './engine/browserIndexedDbFs'
 import {
   fetchPublicGitHubRepoFiles,
   fetchPublicGitHubRepoSummary,
+  inferWorkspaceLanguage,
   isStaticDeployment,
   probeResponseLooksStatic,
 } from './engine/runtimeEnv';
@@ -2795,13 +2796,7 @@ export default function App() {
               ...prev,
               {
                 path,
-                language: path.endsWith('.rs')
-                  ? 'rust'
-                  : path.endsWith('.md')
-                    ? 'markdown'
-                    : path.endsWith('.json')
-                      ? 'json'
-                      : 'typescript',
+                language: inferWorkspaceLanguage(path),
                 content: newContent,
                 modified: true,
               } as WorkspaceFile,
@@ -3697,7 +3692,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       visuals?: ChatInlineVisual[];
       edit?: ProposedCodeEdit;
     }> => {
-      const workingFiles = opts?.currentFiles ?? files;
+      const workingFiles = opts?.currentFiles ?? filesRef.current;
+      const getLiveWorkingFiles = async () =>
+        opts?.currentFiles ? workingFiles : (await refreshWorkspaceFiles()) ?? filesRef.current;
       const call = rawCall.name.startsWith('mcp__')
         ? rawCall
         : normalizeAgentToolCall(rawCall.name, rawCall.arguments ?? {});
@@ -3951,17 +3948,18 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         }
 
         if (call.name === 'workspace_replace') {
+          const liveFiles = await getLiveWorkingFiles();
           const rawTargetPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
           const resolvedReplacePath =
             resolveWorkspaceFilePath(
               rawTargetPath,
-              workingFiles.map((f) => f.path)
+              liveFiles.map((f) => f.path)
             ) ?? rawTargetPath;
           const targetPath = resolvedReplacePath;
           const target = String(call.arguments.target ?? '');
           const replacement = String(call.arguments.replacement ?? '');
           const replaceAll = Boolean(call.arguments.replaceAll);
-          const found = workingFiles.find((f) => f.path === targetPath);
+          const found = liveFiles.find((f) => f.path === targetPath);
           if (!found) {
             return {
               log: {
@@ -3985,7 +3983,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               },
             };
           }
-          const nextFiles = workingFiles.map((f) =>
+          const nextFiles = liveFiles.map((f) =>
             f.path === targetPath ? { ...f, content: applied.nextContent, modified: true } : f
           );
           handleChangeFileContent(targetPath, applied.nextContent, { forceSnapshot: true });
@@ -4015,8 +4013,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         }
 
         if (call.name === 'workspace_write') {
+          const liveFiles = await getLiveWorkingFiles();
           const rawWritePath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '').replace(/\\/g, '/');
-          const hasExactWriteMatch = workingFiles.some((f) => f.path === rawWritePath);
+          const hasExactWriteMatch = liveFiles.some((f) => f.path === rawWritePath);
           const targetPath = hasExactWriteMatch
             ? rawWritePath
             : rawWritePath.replace(/^(?:\.\/|workspace\/)+/i, '');
@@ -4032,17 +4031,11 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               },
             };
           }
-          const existing = workingFiles.find((f) => f.path === targetPath);
-          const language: WorkspaceFile['language'] = targetPath.endsWith('.rs')
-            ? 'rust'
-            : targetPath.endsWith('.md')
-              ? 'markdown'
-              : targetPath.endsWith('.json')
-                ? 'json'
-                : 'typescript';
+          const existing = liveFiles.find((f) => f.path === targetPath);
+          const language = inferWorkspaceLanguage(targetPath);
           const nextFiles = existing
-            ? workingFiles.map((f) => (f.path === targetPath ? { ...f, content, modified: true } : f))
-            : [...workingFiles, { path: targetPath, language, content, modified: true }];
+            ? liveFiles.map((f) => (f.path === targetPath ? { ...f, content, modified: true } : f))
+            : [...liveFiles, { path: targetPath, language, content, modified: true }];
           handleChangeFileContent(targetPath, content, { forceSnapshot: true });
           GLOBAL_BROWSER_FS.writeTextFile(targetPath, content, WORKSPACE_MOUNT);
           const origLines = existing ? existing.content.split('\n').length : 0;
@@ -4070,11 +4063,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         }
 
         if (call.name === 'workspace_delete') {
+          const liveFiles = await getLiveWorkingFiles();
           const rawDelPath = String(call.arguments.path ?? '').trim().replace(/^\/+/, '');
           const targetPath =
             resolveWorkspaceFilePath(
               rawDelPath,
-              workingFiles.map((f) => f.path)
+              liveFiles.map((f) => f.path)
             ) ?? rawDelPath.replace(/^(?:\.\/|workspace\/)+/i, '');
           if (!targetPath) {
             return {
@@ -4087,8 +4081,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               },
             };
           }
-          const existed = workingFiles.some((f) => f.path === targetPath);
-          const nextFiles = workingFiles.filter((f) => f.path !== targetPath);
+          const existed = liveFiles.some((f) => f.path === targetPath);
+          const nextFiles = liveFiles.filter((f) => f.path !== targetPath);
+          filesRef.current = nextFiles;
           setFiles(nextFiles);
           setOpenPaths((prev) => prev.filter((p) => p !== targetPath));
           if (activeFilePath === targetPath) {
@@ -4184,7 +4179,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           const exitCode = vmRes.exitCode;
           const resolvedCwd = vmRes.cwd || cwd;
           const ok = exitCode === 0;
-          const body = [vmRes.stdout, vmRes.stderr].filter(Boolean).join('\n').trim();
+          const ansiRe = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, 'g');
+          const body = [vmRes.stdout, vmRes.stderr].filter(Boolean).join('\n').replace(ansiRe, '').trim();
           const outText = `[${vmRes.runtimeLabel}] [cwd: ${resolvedCwd}] [exit: ${exitCode}]${body ? `\n${body}` : ''}`;
           setAgentExecMirror({
             id: Date.now(),
@@ -4252,7 +4248,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               engine: 'pyodide',
               echoToTerminal: true,
             });
-            const cliBody = [cliRes.stdout, cliRes.stderr].filter(Boolean).join('\n').trim();
+            const ansiCliRe = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, 'g');
+            const cliBody = [cliRes.stdout, cliRes.stderr].filter(Boolean).join('\n').replace(ansiCliRe, '').trim();
             const cliOut = `[${cliRes.runtimeLabel}] [cwd: ${cliRes.cwd || cwd}] [exit: ${cliRes.exitCode}]${cliBody ? `\n${cliBody}` : ''}`;
             setAgentExecMirror({
               id: Date.now(),
@@ -4290,7 +4287,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           const exitCode = vmRes.exitCode;
           const resolvedCwd = vmRes.cwd || cwd;
           const ok = exitCode === 0;
-          const body = [vmRes.stdout, vmRes.stderr].filter(Boolean).join('\n').trim();
+          const ansiPyRe = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*[a-zA-Z]`, 'g');
+          const body = [vmRes.stdout, vmRes.stderr].filter(Boolean).join('\n').replace(ansiPyRe, '').trim();
           const outText = `[${vmRes.runtimeLabel}] [cwd: ${resolvedCwd}] [exit: ${exitCode}]${body ? `\n${body}` : ''}`;
           setAgentExecMirror({
             id: Date.now(),
@@ -4519,18 +4517,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             }
           }
           const imported = data.files ?? [];
-          let nextFiles = [...workingFiles];
+          const liveFiles = await getLiveWorkingFiles();
+          const nextFiles = [...liveFiles];
           for (const imp of imported) {
-            const language: WorkspaceFile['language'] = imp.path.endsWith('.rs')
-              ? 'rust'
-              : imp.path.endsWith('.md')
-                ? 'markdown'
-                : imp.path.endsWith('.json')
-                  ? 'json'
-                  : 'typescript';
             const wsFile: WorkspaceFile = {
               path: imp.path,
-              language,
+              language: inferWorkspaceLanguage(imp.path),
               content: imp.content,
               modified: false,
             };
@@ -4540,6 +4532,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             syncFileToLinuxWorkspace(imp.path, imp.content);
           }
           if (imported.length > 0) {
+            filesRef.current = nextFiles;
             setFiles(nextFiles);
             GLOBAL_UOR_RUNTIME.indexWorkspace(nextFiles);
             setCliffordVersion((v) => v + 1);
@@ -4588,10 +4581,11 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
         if (call.name === 'github_status') {
           const active = githubConnection.activeRepo;
+          const liveFiles = await getLiveWorkingFiles();
           const changes = await handleGetGitStatus();
           const header = active
-            ? `${active.repo}@${active.branch} (${files.length} workspace files; .scratch/ excluded)`
-            : `No active GitHub snapshot pulled yet (${files.length} workspace files).`;
+            ? `${active.repo}@${active.branch} (${liveFiles.length} workspace files; .scratch/ excluded)`
+            : `No active GitHub snapshot pulled yet (${liveFiles.length} workspace files).`;
           const body =
             changes.length === 0
               ? active
@@ -4753,13 +4747,21 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               },
             };
           }
-          if (viewRaw === 'models' || viewRaw === 'api') {
+          if (
+            viewRaw === 'general' ||
+            viewRaw === 'models' ||
+            viewRaw === 'api' ||
+            viewRaw === 'tools' ||
+            viewRaw === 'rules' ||
+            viewRaw === 'plugins' ||
+            viewRaw === 'github'
+          ) {
             openSettings(viewRaw);
             return {
               log: {
                 name: call.name,
                 args: argsObj,
-                output: 'Opened Settings -> Models & Providers.',
+                output: `Opened Settings -> ${viewRaw}.`,
                 ok: true,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
               },
@@ -4812,7 +4814,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       handlePushGitHubRepo,
       manifold.uorAddress,
       mcpServers,
+      openSettings,
       refreshGitHubStatus,
+      refreshWorkspaceFiles,
       requestToolApprovalIfNeeded,
       syncFileToLinuxWorkspace,
       upsertArtifact,
@@ -4823,9 +4827,87 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     async (name: AgentToolName) => {
       const def = TOOL_BY_NAME[name];
       if (!def) return;
+      const liveFiles = filesRef.current;
+      const connectedRepo = githubSnapshotRef.current?.repo || githubConnection.activeRepo?.repo;
+      const fallbackRepo = connectedRepo || 'Casey-allard/R4';
+      const hasToken = Boolean(loadStoredGitHubToken());
+
+      if (
+        name === 'github_push' ||
+        name === 'github_create_branch' ||
+        name === 'github_create_pr' ||
+        name === 'github_merge_pr'
+      ) {
+        if (!hasToken || !connectedRepo) {
+          openSettings('github');
+          pushToast(
+            `Connect GitHub in Settings -> GitHub to use ${name}`,
+            'info',
+            'Authorize with GitHub and pull a repository before running write/PR actions.'
+          );
+          return;
+        }
+        setShowPrDrawer(true);
+        pushToast(
+          `Opened GitHub PR & Commit Drawer for ${name}`,
+          'info',
+          `Review changes on ${connectedRepo} before committing or merging.`
+        );
+        return;
+      }
+
+      const sampleArgs: Record<string, unknown> = { ...def.sampleArgs };
+      if (name === 'workspace_read') {
+        const reqPath = String(sampleArgs.path ?? '');
+        if (!liveFiles.some((f) => f.path === reqPath)) {
+          const fallbackPath =
+            (activeFilePath && liveFiles.some((f) => f.path === activeFilePath)
+              ? activeFilePath
+              : liveFiles[0]?.path) || 'CHARTER.md';
+          sampleArgs.path = fallbackPath;
+        }
+      } else if (name === 'workspace_replace') {
+        const charter = liveFiles.find((f) => f.path === 'CHARTER.md');
+        if (charter && charter.content.includes('UOR-R4')) {
+          sampleArgs.path = 'CHARTER.md';
+          sampleArgs.target = 'UOR-R4';
+          sampleArgs.replacement = 'UOR-R4';
+        } else {
+          const candidate =
+            liveFiles.find((f) => f.path === activeFilePath && f.content.trim().length > 0) ??
+            liveFiles.find((f) => f.content.trim().length > 0);
+          const firstNonEmpty = candidate?.content
+            .split('\n')
+            .find((line) => line.trim().length > 0);
+          if (candidate && firstNonEmpty) {
+            sampleArgs.path = candidate.path;
+            sampleArgs.target = firstNonEmpty;
+            sampleArgs.replacement = firstNonEmpty;
+          }
+        }
+      } else if (name === 'workspace_delete') {
+        const scratchPath = String(sampleArgs.path ?? 'notes/scratch.md');
+        if (!liveFiles.some((f) => f.path === scratchPath)) {
+          await executeAgentTool(
+            {
+              name: 'workspace_write',
+              arguments: { path: scratchPath, content: '# Scratchpad\n\nTemporary sample file.\n' },
+            },
+            { skipApproval: true, readOnlyPlanMode: false }
+          );
+        }
+      } else if (
+        name === 'github_fetch' ||
+        name === 'github_clone' ||
+        name === 'github_pull' ||
+        name === 'github_list_prs'
+      ) {
+        sampleArgs.repo = fallbackRepo;
+      }
+
       const res = await executeAgentTool(
-        { name, arguments: { ...def.sampleArgs } },
-        { skipApproval: true }
+        { name, arguments: sampleArgs },
+        { skipApproval: true, readOnlyPlanMode: false }
       );
       setRecentToolCalls((prev) => [res.log, ...prev].slice(0, 16));
       if (res.artifact) {
@@ -4842,7 +4924,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       );
       setPulseCounter((c) => c + 1);
     },
-    [executeAgentTool, openArtifactInInspector, pushToast]
+    [
+      activeFilePath,
+      executeAgentTool,
+      githubConnection.activeRepo?.repo,
+      openArtifactInInspector,
+      openSettings,
+      pushToast,
+    ]
   );
 
   // Unified Agent Message Handler:
@@ -5192,6 +5281,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           let lengthContinuations = 0;
           let nudgedShortAck = false;
           let endpointSupportsNativeTools = openAiTools.length > 0;
+          const seenEndpointToolSigs = new Set<string>();
           const MAX_ROUNDS = effectiveMode === 'ask' ? 1 : 6;
           const resolvedEndpointMaxTokens = resolveEndpointMaxTokens(maxOutputTokens);
 
@@ -5442,7 +5532,27 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             }
 
             const xmlResponses: string[] = [];
+            const nativeResultById = new Map<string, string>();
             for (const call of roundCalls.slice(0, 4)) {
+              const callSig = `${call.name}:${JSON.stringify(call.arguments)}`;
+              if (seenEndpointToolSigs.has(callSig)) {
+                const dupMsg = `Duplicate tool call skipped—do not repeat ${call.name} with identical arguments. Continue to the next step or final answer.`;
+                if (nativeCalls.length > 0 && call.id) {
+                  nativeResultById.set(call.id, dupMsg);
+                  endpointMessages.push({
+                    role: 'tool',
+                    tool_call_id: call.id,
+                    content: dupMsg,
+                  });
+                } else {
+                  xmlResponses.push(
+                    `<tool_response name="${call.name}" ok="false">\n${dupMsg}\n</tool_response>`
+                  );
+                }
+                continue;
+              }
+              seenEndpointToolSigs.add(callSig);
+
               setActiveStreamPhase('tool');
               updateAssistant((msg) => ({
                 ...msg,
@@ -5491,6 +5601,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               }));
 
               if (nativeCalls.length > 0 && call.id) {
+                nativeResultById.set(call.id, execRes.log.output);
                 endpointMessages.push({
                   role: 'tool',
                   tool_call_id: call.id,
@@ -5500,6 +5611,26 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 xmlResponses.push(
                   `<tool_response name="${call.name}" ok="${execRes.log.ok}">\n${execRes.log.output}\n</tool_response>`
                 );
+              }
+            }
+
+            // Guarantee OpenAI / Ollama / vLLM tool_call_id parity for any unknown or overflow calls
+            if (nativeCalls.length > 0 && Array.isArray(rawToolCalls)) {
+              for (const rawTc of rawToolCalls) {
+                if (!rawTc || typeof rawTc !== 'object') continue;
+                const tcId = (rawTc as { id?: unknown }).id;
+                if (typeof tcId === 'string' && tcId && !nativeResultById.has(tcId)) {
+                  const skipPayload = JSON.stringify({
+                    ok: false,
+                    error: 'Tool call skipped (unrecognized tool name or per-round cap reached).',
+                  });
+                  nativeResultById.set(tcId, skipPayload);
+                  endpointMessages.push({
+                    role: 'tool',
+                    tool_call_id: tcId,
+                    content: skipPayload,
+                  });
+                }
               }
             }
 
@@ -5513,11 +5644,17 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               });
             }
 
-            // If tools executed on the very last round, summarize results instead of dropping them
+            // If tools executed on the very last round, summarize results cleanly instead of dropping them
             if (round === MAX_ROUNDS - 1 && !replyText) {
-              replyText = accumToolLogs
-                .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
-                .join('\n\n');
+              replyText =
+                buildDeterministicToolFallbackSummary({
+                  executedLogs: accumToolLogs,
+                  publishedArtifactNames,
+                  taskSteps: latestTaskSteps,
+                }) ||
+                accumToolLogs
+                  .map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``)
+                  .join('\n\n');
             }
           }
 

@@ -765,7 +765,7 @@ export class SovereignUorR4Engine {
     // Tool 10: Optional Online GitHub Repo Connect & Ingest
     if (wantsGitHub) {
       const repoMatch = prompt.match(/(?:github\.com\/)?([a-zA-Z0-9_.-]+\/[a-zA-Z0-9_.-]+)/);
-      const repoSpec = repoMatch ? repoMatch[1].replace(/\.git$/, '') : 'UOR-Foundation/uor-r4';
+      const repoSpec = repoMatch ? repoMatch[1].replace(/\.git$/, '') : 'Casey-allard/R4';
       if (!hooks.allowOnlineTools) {
         await execTool('github_fetch', { repo: repoSpec, status: 'offline-gated' }, async () => ({
           ok: false,
@@ -798,6 +798,11 @@ export class SovereignUorR4Engine {
           }
           answerSections.push(
             `### Connected & Trained on \`github.com/${gh.repo}\`\n${gh.description || gh.summary}\n\nIngested **${importedFiles.length} files** directly into your browser's sovereign 4D Hopf manifold and D85 integer weights (persisted locally to IndexedDB).`
+          );
+        } else if (gh.ok) {
+          this.addCorpusShard(`gh:${gh.repo}`, gh.repo, 'github', gh.summary.slice(0, 2400));
+          answerSections.push(
+            `### GitHub Repository: \`${gh.repo}\`\n${gh.summary}`
           );
         } else {
           answerSections.push(`Could not fetch \`${repoSpec}\`: ${gh.summary}`);

@@ -89,3 +89,11 @@ test('Host-only native binaries return clear sandbox explanation (0 server shell
   assert.equal(res.exitCode, 127);
   assert.match(res.stderr, /server-side shell is disabled/i);
 });
+
+test('rg searches workspace files recursively with line numbers and ignores common ripgrep flags', async () => {
+  const shell = createTestShell();
+  await shell.exec('mkdir -p /workspace/src && printf "alpha\\nhopfStep\\nomega\\n" > /workspace/src/demo.ts');
+  const res = await shell.exec('rg --no-heading --line-number hopfStep');
+  assert.equal(res.exitCode, 0);
+  assert.match(res.stdout, /src\/demo\.ts:2:hopfStep/);
+});
