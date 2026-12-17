@@ -33,7 +33,7 @@ planes() { grep "^\[V10-PLANES\] $2 " "$1" | tail -1 | grep -oE "[0-9]+ equal Q\
 g_say "=== $(date -u +%FT%TZ) Part 2 gates, head $G"
 [ "$(git -C $W rev-parse --short=7 HEAD)" = "$G" ] && [ "$(git -C $W status --porcelain --untracked-files=no | wc -l)" = 0 ] || g_stop "P0 worktree is not a clean $G"
 pgrep -x uor-r4-cuda-tra > /dev/null && g_stop "P0 a trainer is running"
-(cd $W/uor-r4-native && cargo build -q --release -p uor-r4-cuda-train) > $O/build.log 2>&1 || g_stop "P0 build trainer"
+(cd $W/uor-r4-native && CARGO_TARGET_DIR=$W/uor-r4-native/target cargo build -q --release -p uor-r4-cuda-train) > $O/build.log 2>&1 || g_stop "P0 build trainer"
 for p in kqprobe recallprobe contract/contract-ref; do (cd $WL/$p && cargo build -q --release) >> $O/build.log 2>&1 || g_stop "P0 build $p"; done
 bash $WL/gates/selftest.sh $O/selftest > $O/selftest.out 2>&1 && grep -q SELFTEST_PASS $O/selftest.out || g_stop "P0 gate selftest: $(tail -3 $O/selftest.out | tr '\n' ' ')"
 g_say "P0 pass: trainer $(g_b16 $T) | selftest $(grep -c '^ok' $O/selftest.out) cases ok, $(grep -c '^BAD' $O/selftest.out) bad"
@@ -55,6 +55,7 @@ r1() { # NAME TRAINER [extra] -> runs a 0-step resume of V11-F on its own data
 r1 r1-zero $T || g_stop "R1 exit $?"
 p=$(g_parity $O/r1-zero.log) || g_stop "R1 parity"; [ "$p" = "$WANT" ] || g_stop "R1 parity $p, want $WANT"
 grep -qE "^\[VAL step= +0\] NLL=2\.3175 " $O/r1-zero.log || g_stop "R1 step-0 val NLL $(grep -m1 -oE '^\[VAL step= +0\] NLL=[0-9.]+' $O/r1-zero.log)"
+grep -q "trainer_commit=$(git -C $W rev-parse HEAD) " $O/r1-zero.log || g_stop "R1 the export was not written by a trainer built from HEAD"
 g_v10_weights_equal $CK $O/r1-zero.uor-lut || g_stop "R1 bytes outside the manifest differ from V11-F"
 g_contract_ref r1 $O/r1-zero.uor-lut $O/selftest/fx/tail.tokens.u16 $O/selftest/fx/tail.mask.u8 || g_stop "R1 contract-ref"
 g_contract r1 $O/r1-zero.uor-lut $O/cref-r1/greedy_log.json || g_stop "R1 contract"
@@ -73,7 +74,7 @@ plant() { # NAME PERL-EDIT CHECK-STRING -> builds a planted trainer in a throwaw
   local pw=$R/resume-plant-$1
   git -C $W worktree remove --force $pw 2>/dev/null; git -C $W worktree add -q --detach $pw HEAD || g_stop "R2 plant $1 worktree"
   perl -0pi -e "$2" $pw/uor-r4-native/crates/uor-r4-cuda-train/src/gate1.rs
-  [ "$(git -C $pw diff --stat | tail -1 | grep -oE '[0-9]+ insertion')" = "1 insertion" ] || g_stop "R2 plant $1 did not change exactly one line"
+  [ "$(git -C $pw diff --stat | tail -1 | grep -oE '[0-9]+ (file|insertion|deletion)' | tr '\n' ' ')" = "1 file 1 insertion 1 deletion " ] || g_stop "R2 plant $1 did not change exactly one line"
   (cd $pw/uor-r4-native && CARGO_TARGET_DIR=$R/resume-plant-target cargo build -q --release -p uor-r4-cuda-train) > $O/plant-$1.build.log 2>&1 || g_stop "R2 plant $1 build"
   r1 r2-$1 $R/resume-plant-target/release/uor-r4-cuda-train; local e=$? q
   q=$(g_parity $O/r2-$1.log)

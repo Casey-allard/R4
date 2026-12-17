@@ -41,8 +41,9 @@ g_smoke_check() { # NAME LOG FILE REFLOG REFFILE
   if [ ! -s "$f" ] || ! grep -q BIT-EXACT "$l"; then g_say "  smoke $n FAIL: no file or no BIT-EXACT line"; return 1; fi
   if [ "$k" != "$kr" ] || [ "$(wc -w <<< "$k")" != 9 ]; then g_say "  smoke $n FAIL: [$k] is not the reference [$kr]"; return 1; fi
   if [ "$(stat -c %s "$f")" != "$(stat -c %s "$rf")" ]; then g_say "  smoke $n FAIL: size $(stat -c %s "$f"), reference $(stat -c %s "$rf")"; return 1; fi
-  dl=$(cmp -l "$rf" "$f"); nd=$(grep -c . <<< "$dl")
-  if [ -z "$dl" ]; then g_say "  smoke $n pass: the reference file $(g_b16 "$f") | $k"; return 0; fi
+  dl=$(cmp -l "$rf" "$f" 2>&1); local c=$?; nd=$(grep -c . <<< "$dl")
+  if [ $c = 2 ]; then g_say "  smoke $n FAIL: cmp error: $dl"; return 1; fi
+  if [ $c = 0 ]; then g_say "  smoke $n pass: the reference file $(g_b16 "$f") | $k"; return 0; fi
   if [ "$nd" = 1 ]; then
     read -r off o1 o2 <<< "$dl"; b1=$((8#$o1)); b2=$((8#$o2)); dd=$((b1 > b2 ? b1 - b2 : b2 - b1))
     if [ $((off - 1)) -ge 128 ] && [ $dd -le 2 ]; then
@@ -102,7 +103,8 @@ g_fuse() { grep "fuse hits this step" "$1" | grep -oE "$2=[0-9]+" | cut -d= -f2 
 g_v10_weights_equal() { # A B
   local ma mb hi
   ma=$(od -An -t u4 -j 88 -N 4 "$1" | tr -d ' '); mb=$(od -An -t u4 -j 88 -N 4 "$2" | tr -d ' ')
-  [ "$ma" = "$mb" ] || { [ "$(stat -c %s "$1")" = "$(stat -c %s "$2")" ] || return 1; }
+  [ -n "$ma" ] && [ -n "$mb" ] && [ "$ma" -le 4096 ] && [ "$mb" -le 4096 ] || return 1  # a manifest is ~450 bytes; a corrupt length must not hide the file
+  [ "$(stat -c %s "$1")" = "$(stat -c %s "$2")" ] || return 1
   hi=$((128 + (ma > mb ? ma : mb)))
   # The manifest is zero-padded to the next section, so a shorter manifest moves nothing else.
   [ "$(cmp -l "$1" "$2" 2>&1 | awk -v hi=$hi '{o = $1 - 1; if (!((o >= 88 && o < 92) || (o >= 128 && o < hi))) n++} END {print n + 0}')" = 0 ] &&

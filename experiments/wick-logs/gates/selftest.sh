@@ -39,6 +39,12 @@ expect fail "smoke: post-training val NLL changed in the log" g_smoke_check t "$
 grep -v BIT-EXACT "$RL" > "$X/s6.log"
 expect fail "smoke: no BIT-EXACT line" g_smoke_check t "$X/s6.log" "$X/s.uor-lut" "$RL" "$RF"
 expect fail "legacy smokes: a trainer that always fails" g_legacy_smokes /bin/false "$X" "$R/rotor-runs/g0ref"
+# A fake trainer that exits 0 and writes main's plain smoke log and file with one body byte off by 3: every smoke must fail.
+printf '#!/usr/bin/env bash\nout=""; while [ $# -gt 0 ]; do [ "$1" = --out ] && out=$2; shift; done\ncp %s "$out"; o=$(od -An -t u1 -j 4000 -N 1 "$out" | tr -d " ")\nprintf "$(printf "\\\\%%03o" $(( (o + 3) & 255 )))" | dd of="$out" bs=1 seek=4000 conv=notrunc status=none; cat %s\n' "$RF" "$RL" > "$X/faketrainer"; chmod +x "$X/faketrainer"
+expect fail "legacy smokes: a trainer whose files differ by 3 in one byte" g_legacy_smokes "$X/faketrainer" "$X" "$R/rotor-runs/g0ref"
+cp "$RF" "$X/s7.uor-lut"; chmod 000 "$X/s7.uor-lut"
+expect fail "smoke: an unreadable file (cmp error)" g_smoke_check t "$X/s.log" "$X/s.uor-lut" "$RL" "$X/s7.uor-lut"
+chmod 644 "$X/s7.uor-lut"
 
 # g_isnan / g_train
 printf '[VAL step= 250] NLL=2.1 | BPT=3\n' > "$X/n1.log"; printf '[VAL step= 250] NLL=nan | BPT=nan\n' > "$X/n2.log"
@@ -62,6 +68,7 @@ expect fail "parity: a mismatch line in the log" g_parity "$X/p3.log"
 expect fail "parity: no export line" g_parity "$X/p4.log"
 printf '[FUSE] fuse hits this step: dhmem=3 d_qk=4\n[FUSE] fuse hits this step: dhmem=5 d_qk=0\n' > "$X/f.log"
 expect pass "fuse: dhmem sums to 8" test "$(g_fuse "$X/f.log" dhmem)" = 8
+expect fail "fuse: d_qk does not sum to 8" test "$(g_fuse "$X/f.log" d_qk)" = 8
 
 # g_v10_weights_equal on V11-F and its 0-step resume
 A=$R/memmode-runs/e-f10k.stamped.uor-lut; B=$R/resume-runs/r1-zero.uor-lut
@@ -72,6 +79,12 @@ cp "$B" "$X/w2.uor-lut"; flip "$X/w2.uor-lut" 48 1
 expect fail "v10 weights: one byte of the stored parity" g_v10_weights_equal "$A" "$X/w2.uor-lut"
 head -c $(( $(stat -c %s "$B") - 64 )) "$B" > "$X/w3.uor-lut"
 expect fail "v10 weights: a truncated file" g_v10_weights_equal "$A" "$X/w3.uor-lut"
+cp "$B" "$X/w4.uor-lut"; flip "$X/w4.uor-lut" 91 255
+expect fail "v10 weights: a corrupt manifest length (byte 91) cannot hide the file" g_v10_weights_equal "$A" "$X/w4.uor-lut"
+cp "$B" "$X/w5.uor-lut"; flip "$X/w5.uor-lut" 100 1
+expect fail "v10 weights: one header byte in 92..127" g_v10_weights_equal "$A" "$X/w5.uor-lut"
+ML=$(od -An -t u4 -j 88 -N 4 "$A" | tr -d " "); cp "$B" "$X/w6.uor-lut"; flip "$X/w6.uor-lut" $((128 + ML)) 1
+expect fail "v10 weights: the first byte past the larger manifest" g_v10_weights_equal "$A" "$X/w6.uor-lut"
 rm -f "$X"/w*.uor-lut
 
 # g_probe_ok
@@ -93,6 +106,9 @@ expect pass "contract: V11-F passes WO-04 with 0 skipped" g_contract st "$A" "$G
 expect pass "contract: both planted defects caught" g_contract_planted st "$A" "$GATE_DIR/cref-st/greedy_log.json"
 cp "$A" "$X/c1.uor-lut"; flip "$X/c1.uor-lut" 48 1
 expect fail "contract: a flipped parity byte fails" g_contract st-flip "$X/c1.uor-lut" "$GATE_DIR/cref-st/greedy_log.json"
+grep -v expectedTokenIds "$GATE_DIR/cref-st/greedy_log.json" > "$X/nogreedy.json"
+expect fail "contract planted: a greedy reference without expectedTokenIds (defect b cannot be planted)" g_contract_planted st-noid "$A" "$X/nogreedy.json"
+expect fail "contract-ref: a missing model" g_contract_ref st-missing "$X/none.uor-lut" "$T0" "$M0"
 rm -f "$X/c1.uor-lut"
 
 if [ $bad = 0 ]; then echo "SELFTEST_PASS $(date -u +%FT%TZ)" | tee -a "$GATE_LOG"; else echo "SELFTEST_FAIL $bad case(s)" | tee -a "$GATE_LOG"; exit 1; fi
