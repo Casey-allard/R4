@@ -1,0 +1,15 @@
+patching file experiments/wick-logs/kqprobe/src/main.rs
+patching file experiments/wick-logs/recallprobe/src/main.rs
+patching file experiments/wick-logs/v11f/biassweep/src/main.rs
+patching file uor-r4-native/crates/uor-r4-core/src/gate_probe.rs
+patching file uor-r4-native/crates/uor-r4-core/src/lib.rs
+patching file uor-r4-native/crates/uor-r4-core/src/model.rs
+     Locking 1 package to latest compatible version
+   Compiling uor-r4-core v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/v11f-gateprobe/src/uor-r4-native/crates/uor-r4-core)
+   Compiling kqprobe v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/v11f-gateprobe/src/experiments/wick-logs/kqprobe)
+    Finished `release` profile [optimized] target(s) in 5.69s
+     Locking 1 package to latest compatible version
+   Compiling recallprobe v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/v11f-gateprobe/src/experiments/wick-logs/recallprobe)
+    Finished `release` profile [optimized] target(s) in 0.46s
+   Compiling biassweep v0.1.0 (/mnt/nvme2tb/claude/uor-native/runs/v11f-gateprobe/src/experiments/wick-logs/v11f/biassweep)
+    Finished `release` profile [optimized] target(s) in 0.62s
