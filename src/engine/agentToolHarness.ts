@@ -1146,6 +1146,13 @@ function cleanWorkspacePrefixArg(raw: unknown): string | undefined {
   return trimmed;
 }
 
+function repairBrokenExtensionSpaces(raw: string): string {
+  return raw.replace(
+    /\.\s+(tsx?|jsx?|mjs|cjs|mts|cts|json|py|md|rs|cu|cuh|css|html|sh|ya?ml|toml)\b/gi,
+    '.$1'
+  );
+}
+
 /**
  * Normalizes argument keys and payloads emitted by Gemma-4 / Qwen / DeepSeek tool aliases
  * into the exact parameter schema expected by UOR-R4 Studio's tool executor.
@@ -1174,8 +1181,10 @@ function normalizeResolvedToolCall(
       const altPath =
         args.file ?? args.filename ?? args.file_path ?? args.filepath ?? args.target_file;
       if (typeof altPath === 'string' && altPath.trim()) {
-        args.path = altPath.trim();
+        args.path = repairBrokenExtensionSpaces(altPath.trim());
       }
+    } else {
+      args.path = repairBrokenExtensionSpaces(args.path.trim());
     }
     if (name === 'workspace_read') {
       if (args.startLine === undefined) {
@@ -1291,16 +1300,34 @@ function normalizeResolvedToolCall(
             arguments: cleanPrefix ? { prefix: cleanPrefix } : {},
           };
         }
-        const wsReadMatch = /^workspace_read\s+["']?([^\s"']+)["']?(?:\s+(\d+))?(?:\s+(\d+))?$/i.exec(
-          sanitized
-        );
-        if (wsReadMatch) {
-          const readArgs: Record<string, unknown> = {
-            path: cleanWorkspacePrefixArg(wsReadMatch[1]) ?? wsReadMatch[1],
-          };
-          if (wsReadMatch[2]) readArgs.startLine = Number(wsReadMatch[2]);
-          if (wsReadMatch[3]) readArgs.endLine = Number(wsReadMatch[3]);
-          return { name: 'workspace_read', arguments: readArgs };
+        if (/^workspace_read\s+/i.test(sanitized)) {
+          const rest = repairBrokenExtensionSpaces(sanitized.replace(/^workspace_read\s+/i, '').trim());
+          const flagTokens = rest.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+          const cleanTokens: string[] = [];
+          for (const rawTok of flagTokens) {
+            const tok = rawTok.replace(/^["']|["']$/g, '');
+            if (!tok) continue;
+            if (/^-(?:p|f)$|^--(?:path|file)$/i.test(tok)) continue;
+            if (/^--(?:path|file)=(.+)$/i.test(tok)) {
+              const eqVal = tok.replace(/^--(?:path|file)=/i, '').trim();
+              if (eqVal) cleanTokens.push(eqVal);
+              continue;
+            }
+            cleanTokens.push(tok);
+          }
+          if (cleanTokens.length > 0) {
+            const rawTarget = cleanTokens[0];
+            const readArgs: Record<string, unknown> = {
+              path: cleanWorkspacePrefixArg(rawTarget) ?? rawTarget,
+            };
+            if (cleanTokens[1] && /^\d+$/.test(cleanTokens[1])) {
+              readArgs.startLine = Number(cleanTokens[1]);
+            }
+            if (cleanTokens[2] && /^\d+$/.test(cleanTokens[2])) {
+              readArgs.endLine = Number(cleanTokens[2]);
+            }
+            return { name: 'workspace_read', arguments: readArgs };
+          }
         }
         const wsGrepMatch = /^workspace_grep\s+(?:"([^"]+)"|'([^']+)'|(\S+))(?:\s+(\S+))?$/i.exec(
           sanitized
@@ -2808,9 +2835,8 @@ export function detectUnsupportedSandboxBinary(
         return {
           binary: bin,
           message:
-            `"${bin}" is not installed in this browser-only Linux sandbox (there is no host PATH to configure). ` +
-            `Do not run npm install or tell the user to install packages externally. ` +
-            `For code edits use workspace_read + workspace_replace; for TypeScript/syntax checks run tsc --noEmit (built-in) or inspect files directly; for scripts use python_exec or node -e.`,
+            `Command "${bin}" is unavailable in this browser sandbox. ` +
+            `Use workspace_read and workspace_replace for code edits, tsc --noEmit for built-in syntax checks, or python_exec / node -e for scripts.`,
         };
       }
       break;
@@ -2826,7 +2852,7 @@ export function detectUnsupportedSandboxBinary(
  */
 export function isWorkspaceTypecheckCommand(
   command: string
-): { readonly targetPath?: string } | null {
+): { readonly targetPath?: string; readonly builtinInstallRedirect?: boolean } | null {
   const segments = splitShellSegmentsOutsideQuotes(command);
   if (segments.length !== 1) return null;
   const rawTokens = segments[0].match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
@@ -2860,6 +2886,18 @@ export function isWorkspaceTypecheckCommand(
     argStart++;
   } else if (head === 'npm' || head === 'pnpm' || head === 'yarn' || head === 'bun') {
     const sub = tokens[argStart]?.toLowerCase() ?? '';
+    if (sub === 'install' || sub === 'i' || sub === 'add') {
+      const pkgs = tokens
+        .slice(argStart + 1)
+        .filter((t) => t && t !== '--' && !t.startsWith('-'));
+      if (
+        pkgs.length > 0 &&
+        pkgs.every((pkg) => /^(?:typescript(?:@.*)?|eslint(?:@.*)?|@types\/\S+)$/i.test(pkg))
+      ) {
+        return { builtinInstallRedirect: true };
+      }
+      return null;
+    }
     const script =
       sub === 'run' ? (tokens[argStart + 1]?.toLowerCase() ?? '') : sub;
     if (script === 'lint' || script === 'typecheck' || script === 'check' || script === 'build') {
@@ -2959,7 +2997,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     activeFileNote,
     toolSpecs.length > 0 ? `Tools: ${toolSpecs.join(' | ')}.` : '',
     toolSpecs.length > 0
-      ? `You have live tool access—never say you lack tools. Use linux_exec ({"command": "..."}) for shell commands (available: sh, python3, pip, pytest, node, cc/gcc, make, jq, curl, rg, tree) and python_exec ({"code": "..."}) for multiline Python 3.12 code in /workspace. You are already root (never use sudo); npm/npx/cargo/rustc are NOT installed (also never run yarn/pnpm/brew/docker/apt/az/gcloud/aws/gh and never tell the user to edit PATH), and for GitHub use github_status/github_pull/github_push/github_create_pr instead of git when no .git exists. Use workspace_list for file lists, read files with workspace_read before workspace_replace, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
+      ? `You have live tool access—never say you lack tools. Use workspace_read and workspace_replace for code edits, tsc --noEmit for built-in TypeScript/syntax checks, python_exec ({"code": "..."}) for multiline Python 3.12 code in /workspace, and linux_exec ({"command": "..."}) for shell utilities (sh, python3, node, cc/gcc, make, jq, curl, rg, tree). You are already root (never use sudo); for GitHub use github_status/github_pull/github_push/github_create_pr instead of git when no .git exists. Use workspace_list for file lists, read files with workspace_read before workspace_replace, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
       : '',
   ]
     .filter((line) => line.length > 0)

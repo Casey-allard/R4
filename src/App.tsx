@@ -4178,7 +4178,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 findings.push(`${f.path}:${d.line}:${d.col} [${d.severity}] ${d.message}`);
               }
             }
-            const header = `[Browser TypeScript/Syntax Check] Checked ${checkFiles.length} file(s): ${errorCount} error(s), ${warningCount} warning(s).`;
+            const header = typecheckReq.builtinInstallRedirect
+              ? `[Built-in TypeScript Check Ready — no package install needed] Checked ${checkFiles.length} file(s): ${errorCount} error(s), ${warningCount} warning(s).`
+              : `[Browser TypeScript/Syntax Check] Checked ${checkFiles.length} file(s): ${errorCount} error(s), ${warningCount} warning(s).`;
             return {
               log: {
                 name: call.name,
@@ -7562,11 +7564,35 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     for (let i = messages.length - 1; i >= 0; i--) {
       const steps = messages[i].taskSteps;
       if (steps && steps.length > 0) {
-        return { messageId: messages[i].id, steps };
+        const logs = messages[i].toolCalls ?? [];
+        let targetFilePath: string | null = null;
+        for (let j = logs.length - 1; j >= 0; j--) {
+          const log = logs[j];
+          if (
+            log.name === 'workspace_read' ||
+            log.name === 'workspace_replace' ||
+            log.name === 'workspace_write'
+          ) {
+            const p = typeof log.args?.path === 'string' ? log.args.path.trim() : '';
+            if (p) {
+              targetFilePath = p;
+              break;
+            }
+          }
+        }
+        return {
+          messageId: messages[i].id,
+          steps,
+          targetFilePath: targetFilePath ?? (activeFilePath || null),
+        };
       }
     }
-    return { messageId: null as string | null, steps: manualPlanSteps };
-  }, [manualPlanSteps, messages]);
+    return {
+      messageId: null as string | null,
+      steps: manualPlanSteps,
+      targetFilePath: activeFilePath || null,
+    };
+  }, [activeFilePath, manualPlanSteps, messages]);
 
   const handleToggleTaskStep = useCallback(
     (messageId: string | null, stepIndex: number) => {
@@ -7595,28 +7621,37 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     []
   );
 
-  const handleRunTaskStep = useCallback((stepTitle: string) => {
-    setCenterView('agent');
-    setMobilePane('main');
-    void sendMessageRef.current?.(
-      `Execute this planned step now using workspace_read/workspace_replace or python_exec (do not run npm install): ${stepTitle}`,
-      'agent'
-    );
-  }, []);
+  const handleRunTaskStep = useCallback(
+    (stepTitle: string) => {
+      setCenterView('agent');
+      setMobilePane('main');
+      const planTarget = activePlanInfo.targetFilePath ?? (activeFilePath || null);
+      const prompt = planTarget
+        ? `Execute this planned step on ${planTarget} using workspace_read and workspace_replace: ${stepTitle}`
+        : `Execute this planned step using workspace_read and workspace_replace: ${stepTitle}`;
+      void sendMessageRef.current?.(prompt, 'agent');
+    },
+    [activeFilePath, activePlanInfo.targetFilePath]
+  );
 
-  const handleExecuteTaskPlan = useCallback((steps: readonly AgentTaskStep[]) => {
-    const remaining = steps.filter((s) => s.status !== 'done').map((s) => s.title);
-    if (remaining.length === 0) return;
-    setCenterView('agent');
-    setMobilePane('main');
-    const prompt = [
-      'Execute the remaining planned steps in order and mark progress:',
-      ...remaining.map((title, idx) => `${idx + 1}. ${title}`),
-      '',
-      'Use workspace_read and workspace_replace for code edits, or python_exec/node -e for scripts (do not run npm install).',
-    ].join('\n');
-    void sendMessageRef.current?.(prompt, 'agent');
-  }, []);
+  const handleExecuteTaskPlan = useCallback(
+    (steps: readonly AgentTaskStep[]) => {
+      const remaining = steps.filter((s) => s.status !== 'done').map((s) => s.title);
+      if (remaining.length === 0) return;
+      setCenterView('agent');
+      setMobilePane('main');
+      const planTarget = activePlanInfo.targetFilePath ?? (activeFilePath || null);
+      const prompt = [
+        'Execute the remaining planned steps in order and mark progress:',
+        ...remaining.map((title, idx) => `${idx + 1}. ${title}`),
+        '',
+        ...(planTarget ? [`Target file: ${planTarget}`] : []),
+        'Inspect the file with workspace_read and apply concrete improvements directly with workspace_replace.',
+      ].join('\n');
+      void sendMessageRef.current?.(prompt, 'agent');
+    },
+    [activeFilePath, activePlanInfo.targetFilePath]
+  );
 
   const handleAddManualPlanStep = useCallback(
     (title: string) => {

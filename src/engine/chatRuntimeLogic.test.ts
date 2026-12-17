@@ -1206,20 +1206,21 @@ test('buildPostToolFollowupPrompt and pyodide-worker handle Axes3D.plot3D / supe
   assert.ok(workerSrc.includes('def _uor_whitelist_3d_plot_kwargs'));
 });
 
-test('buildPostToolFollowupPrompt instructs model not to retry npm or mention PATH on sandbox binary block and drops linux_exec from round tools', () => {
+test('buildPostToolFollowupPrompt redirects unavailable shell commands positively without host/npm priming and drops linux_exec from round tools', () => {
   const npmRetry = buildPostToolFollowupPrompt({
     userPrompt: 'Optimize hopf_s3_q30.ts',
     toolResponsesText:
-      '<tool_response name="linux_exec" ok="false">\n"npm" is not installed in this browser-only Linux sandbox (there is no host PATH to configure).\n</tool_response>',
+      '<tool_response name="linux_exec" ok="false">\nCommand "npm" is unavailable in this browser sandbox.\n</tool_response>',
     publishedArtifactCount: 0,
     enabledArtifactWrite: true,
     taskStepCount: 0,
     enabledTaskPlan: true,
-    executedLogs: [{ name: 'linux_exec', ok: false, output: 'not installed' }],
+    executedLogs: [{ name: 'linux_exec', ok: false, output: 'unavailable' }],
   });
-  assert.ok(npmRetry.includes('Do NOT run npm/yarn/cargo/brew/docker'));
-  assert.ok(npmRetry.includes('NEVER tell the user to install packages on a host machine or check PATH'));
-  assert.ok(npmRetry.includes('workspace_read, workspace_replace'));
+  const followupSuffix = npmRetry.split('</tool_response>')[1] ?? '';
+  assert.ok(followupSuffix.includes('workspace_read'));
+  assert.ok(followupSuffix.includes('workspace_replace'));
+  assert.ok(!/host machine|PATH|\bnpm\b/i.test(followupSuffix));
 
   const nextRoundAllowed = resolveRoundAllowedToolNames({
     allAllowedToolNames: ['workspace_read', 'workspace_replace', 'linux_exec', 'python_exec'],
@@ -1228,7 +1229,7 @@ test('buildPostToolFollowupPrompt instructs model not to retry npm or mention PA
       {
         name: 'linux_exec',
         ok: false,
-        output: '"npm" is not installed in this browser-only Linux sandbox (there is no host PATH to configure).',
+        output: 'Command "npm" is unavailable in this browser sandbox.',
       },
     ],
     publishedArtifactCount: 0,
@@ -1236,6 +1237,51 @@ test('buildPostToolFollowupPrompt instructs model not to retry npm or mention PA
   assert.ok(!nextRoundAllowed.includes('linux_exec'));
   assert.ok(nextRoundAllowed.includes('workspace_read'));
   assert.ok(nextRoundAllowed.includes('workspace_replace'));
+});
+
+test('Execute Plan turns omit linux_exec, ground Round 0 on workspace_read, and resolve broken extension spaces', () => {
+  const planPrompt = [
+    'Execute the remaining planned steps in order and mark progress:',
+    '1. Vectorize quaternion projection helper',
+    '',
+    'Target file: src/engine/hopf_s3_q30.ts',
+    'Inspect the file with workspace_read and apply concrete improvements directly with workspace_replace.',
+  ].join('\n');
+
+  const roundAllowed = resolveRoundAllowedToolNames({
+    allAllowedToolNames: [
+      'workspace_read',
+      'workspace_replace',
+      'workspace_write',
+      'linux_exec',
+      'python_exec',
+      'task_plan',
+    ],
+    userPrompt: planPrompt,
+    executedLogs: [],
+    publishedArtifactCount: 0,
+  });
+  assert.ok(!roundAllowed.includes('linux_exec'));
+  assert.ok(roundAllowed.includes('workspace_read'));
+  assert.ok(roundAllowed.includes('workspace_replace'));
+
+  const prefix = resolveMandatoryToolPrefix({
+    roundAllowedTools: roundAllowed,
+    userPrompt: planPrompt,
+    executedLogs: [],
+    publishedArtifactCount: 0,
+    taskStepCount: 0,
+    filePaths: ['src/App.tsx', 'src/engine/hopf_s3_q30.ts'],
+  });
+  assert.equal(
+    prefix,
+    '<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/engine/hopf_s3_q30.ts"'
+  );
+
+  assert.equal(
+    resolveWorkspaceFilePath('src/engine/hopf_3d_q30. ts', ['src/engine/hopf_s3_q30.ts']),
+    'src/engine/hopf_s3_q30.ts'
+  );
 });
 
 

@@ -285,7 +285,7 @@ test('linux_exec strips sudo and python_exec / github_create_pr aliases normaliz
   assert.equal(prAlias.calls[0].arguments.body, 'Done');
 });
 
-test('buildConvertedAgentSystemPrompt includes python_exec, github_create_pr, and root no-sudo guidance', () => {
+test('buildConvertedAgentSystemPrompt includes python_exec, github_create_pr, tsc guidance, and avoids negative npm priming', () => {
   const sys = buildConvertedAgentSystemPrompt({
     modelId: 'Qwen/Qwen2.5-1.5B-Instruct',
     backend: 'webgpu',
@@ -297,7 +297,8 @@ test('buildConvertedAgentSystemPrompt includes python_exec, github_create_pr, an
   assert.ok(sys.includes('python_exec'));
   assert.ok(sys.includes('github_create_pr: title, head, base, body'));
   assert.ok(sys.includes('never use sudo'));
-  assert.ok(sys.includes('npm/npx/cargo/rustc are NOT installed'));
+  assert.ok(sys.includes('tsc --noEmit'));
+  assert.ok(!/host machine|npm install/i.test(sys));
 });
 
 test('normalizeAgentToolCall normalizes commands/aliases, reroutes misrouted Python/shell/workspace calls, and updates sampleArgs', () => {
@@ -320,6 +321,12 @@ test('normalizeAgentToolCall normalizes commands/aliases, reroutes misrouted Pyt
   const wsListInLinux = normalizeAgentToolCall('linux_exec', { command: 'workspace_list src/' });
   assert.equal(wsListInLinux.name, 'workspace_list');
   assert.equal(wsListInLinux.arguments.prefix, 'src/');
+
+  const wsReadFlagAndSpace = normalizeAgentToolCall('linux_exec', {
+    command: 'workspace_read -p src/engine/hopf_3d_q30. ts',
+  });
+  assert.equal(wsReadFlagAndSpace.name, 'workspace_read');
+  assert.equal(wsReadFlagAndSpace.arguments.path, 'src/engine/hopf_3d_q30.ts');
 
   // python_exec with `python3 -c "..."` unwraps inline code; pure shell reroutes to linux_exec
   const unwrappedPy = normalizeAgentToolCall('python_exec', { code: 'python3 -c "print(6 * 7)"' });
@@ -557,11 +564,12 @@ test('AGENT_TOOL_REGISTRY GitHub sampleArgs point to real Casey-allard/R4 repo',
   }
 });
 
-test('detectUnsupportedSandboxBinary catches host-only CLIs and allows valid sandbox commands', () => {
+test('detectUnsupportedSandboxBinary catches host-only CLIs without negative priming and allows valid sandbox commands', () => {
   const npmHit = detectUnsupportedSandboxBinary('npm install -g @microsoft/azure-cli');
   assert.equal(npmHit?.binary, 'npm');
-  assert.ok(npmHit?.message.includes('not installed in this browser-only Linux sandbox'));
-  assert.ok(npmHit?.message.includes('no host PATH'));
+  assert.ok(npmHit?.message.includes('unavailable in this browser sandbox'));
+  assert.ok(npmHit?.message.includes('tsc --noEmit'));
+  assert.ok(!/host machine|host PATH|npm install/i.test(npmHit?.message ?? ''));
 
   const npxHit = detectUnsupportedSandboxBinary('FOO=1 npx create-app');
   assert.equal(npxHit?.binary, 'npx');
@@ -581,7 +589,7 @@ test('detectUnsupportedSandboxBinary catches host-only CLIs and allows valid san
   }
 });
 
-test('isWorkspaceTypecheckCommand matches tsc/lint/typecheck commands cleanly while rejecting npm install', () => {
+test('isWorkspaceTypecheckCommand matches tsc/lint/typecheck/typescript-install commands while rejecting unrelated npm installs', () => {
   assert.deepEqual(isWorkspaceTypecheckCommand('tsc --noEmit'), {});
   assert.deepEqual(isWorkspaceTypecheckCommand('npx tsc src/engine/hopf_s3_q30.ts'), {
     targetPath: 'src/engine/hopf_s3_q30.ts',
@@ -590,6 +598,9 @@ test('isWorkspaceTypecheckCommand matches tsc/lint/typecheck commands cleanly wh
   assert.deepEqual(isWorkspaceTypecheckCommand('eslint src/App.tsx'), {
     targetPath: 'src/App.tsx',
   });
-  assert.equal(isWorkspaceTypecheckCommand('npm install -g typescript'), null);
+  assert.deepEqual(isWorkspaceTypecheckCommand('npm install -g typescript'), {
+    builtinInstallRedirect: true,
+  });
+  assert.equal(isWorkspaceTypecheckCommand('npm install -g @microsoft/azure-cli'), null);
 });
 

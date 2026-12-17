@@ -513,10 +513,12 @@ function isArtifactCreationRequest(userPrompt: string): boolean {
 }
 
 const CHECKLIST_REQUEST_RE = /\b(checklist|task\s*plan)\b/i;
+const EXECUTE_PLAN_REQUEST_RE =
+  /^Execute\s+(?:the\s+remaining\s+planned\s+steps|this\s+planned\s+step)\b/i;
 const WORKSPACE_LIST_REQUEST_RE =
   /\b(list|show|enumerate|display|inspect)\s+(?:all\s+|the\s+)?(?:workspace\s+|linux\s+workspace\s+|project\s+)?files?\b|\blist\s+(?:the\s+)?(?:linux\s+)?workspace\b/i;
 const SHELL_COMMAND_REQUEST_RE =
-  /\b(?:run|execute)\s+`?(?:uname|ls|pwd|whoami|node|npm|npx|python3?\s+(?:-[Vc]|--version|\S+\.py\b)|git|curl|wget|cat|wc|df|du|env|ps|echo|date|id|head|tail|find|grep|rg)\b|\buname\s+-[a-z]+\b/i;
+  /\b(?:run|execute)\s+`?(?:uname|ls|pwd|whoami|node|tsc|python3?\s+(?:-[Vc]|--version|\S+\.py\b)|git|curl|wget|cat|wc|df|du|env|ps|echo|date|id|head|tail|find|grep|rg)\b|\buname\s+-[a-z]+\b/i;
 const PYTHON_EXEC_REQUEST_RE =
   /\b(?:run|execute|use)\s+python\b(?!3?\s+(?:-[Vc]|--version))|\b(?:plot|visualiz|draw|graph|chart)\b[\s\S]{0,80}\b(?:python|matplotlib|projection|fibration|hopf)\b/i;
 const UNFINISHED_NARRATION_TAIL_RE =
@@ -707,10 +709,10 @@ export function buildPostToolFollowupPrompt(params: {
     !hasUsableToolResult &&
     /<tool_response\s+name="linux_exec"\s+ok="false">/i.test(toolResponsesText)
   ) {
-    if (/not installed in this browser-only Linux sandbox/i.test(toolResponsesText)) {
-      return `${toolResponsesText}\nDo NOT run npm/yarn/cargo/brew/docker and NEVER tell the user to install packages on a host machine or check PATH. Continue the user's actual task right now using workspace_read, workspace_replace, workspace_write, python_exec, or node -e (or give a direct, concrete answer based on the workspace files).`;
+    if (/unavailable in this browser sandbox|not installed in this browser-only Linux sandbox/i.test(toolResponsesText)) {
+      return `${toolResponsesText}\nSkip that shell command and continue the user's coding task directly: call workspace_read to inspect the target file and workspace_replace to apply concrete edits, or give a concise technical answer directly from the workspace files.`;
     }
-    return `${toolResponsesText}\nThe command failed. Check the exit code and stderr above, fix the syntax or tool choice (you are already root without sudo; npm/cargo/rustc are not installed; use python_exec for Python code and github_status/github_pull for repo status when no .git exists), and retry once with a corrected command or explain the error concisely.`;
+    return `${toolResponsesText}\nThe command failed. Check the exit code and stderr above, fix the syntax or tool choice (you are already root without sudo; use workspace_read/workspace_replace for code edits, tsc --noEmit for built-in syntax checks, python_exec for Python code, and github_status/github_pull for repo status when no .git exists), and retry once with a corrected command or explain the error concisely.`;
   }
 
   if (
@@ -764,7 +766,11 @@ export function resolveWorkspaceFilePath(
   filePaths: readonly string[],
   userPrompt = ''
 ): string | null {
-  const rawClean = requestedPath.trim().replace(/^\/+/, '').replace(/\\/g, '/');
+  const rawClean = requestedPath
+    .trim()
+    .replace(/^\/+/, '')
+    .replace(/\\/g, '/')
+    .replace(/\.\s+(tsx?|jsx?|mjs|cjs|mts|cts|json|py|md|rs|cu|cuh|css|html|sh|ya?ml|toml)\b/gi, '.$1');
   if (!rawClean || filePaths.length === 0) return null;
   const rawLower = rawClean.toLowerCase();
 
@@ -1036,7 +1042,8 @@ export function resolveMandatoryToolPrefix(params: {
       if (
         roundAllowedTools.includes('workspace_read') &&
         filePaths.length > 0 &&
-        /\b(?:read|open|inspect|review|analyze|examine|audit|check|summarize)\b/i.test(userPrompt)
+        (/\b(?:read|open|inspect|review|analyze|examine|audit|check|summarize)\b/i.test(userPrompt) ||
+          EXECUTE_PLAN_REQUEST_RE.test(userPrompt))
       ) {
         const promptLower = userPrompt.toLowerCase();
         const mentionedPath = filePaths.find((p) => promptLower.includes(p.toLowerCase()));
@@ -1253,8 +1260,8 @@ export function resolveRoundAllowedToolNames(params: {
     return [];
   }
 
-  // Count failures per tool and drop any tool that already failed twice, was explicitly blocked,
-  // or attempted a host-only CLI (`npm`, `cargo`, etc.) unavailable in the browser Linux sandbox.
+  // Count failures per tool, drop any tool that failed twice or was blocked, and keep
+  // pure Execute Plan turns on workspace/code tools rather than shell installers.
   const failCounts = new Map<string, number>();
   let linuxBlockedHostBinary = false;
   for (const log of executedLogs) {
@@ -1262,17 +1269,21 @@ export function resolveRoundAllowedToolNames(params: {
       failCounts.set(log.name, (failCounts.get(log.name) ?? 0) + 1);
       if (
         log.name === 'linux_exec' &&
-        /not installed in this browser-only Linux sandbox/i.test(log.output ?? '')
+        /unavailable in this browser sandbox|not installed in this browser-only Linux sandbox/i.test(
+          log.output ?? ''
+        )
       ) {
         linuxBlockedHostBinary = true;
       }
     }
   }
+  const suppressLinuxForPlan =
+    EXECUTE_PLAN_REQUEST_RE.test(userPrompt) && !SHELL_COMMAND_REQUEST_RE.test(userPrompt);
   const available = allAllowedToolNames.filter(
     (name) =>
       !blockedToolNames?.has(name) &&
       (failCounts.get(name) ?? 0) < 2 &&
-      !(linuxBlockedHostBinary && name === 'linux_exec')
+      !((linuxBlockedHostBinary || suppressLinuxForPlan) && name === 'linux_exec')
   );
 
   // If python_exec just failed and has not hit its retry cap, force a focused python_exec self-repair round
