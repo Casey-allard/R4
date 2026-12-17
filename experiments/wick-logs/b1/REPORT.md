@@ -6,7 +6,33 @@ proper fix for the rare resumed-export overflow-count refusal you noted. Merge B
 
 ## Result
 
-GATES_RESULT_PLACEHOLDER
+**B1_GATES_PASS** at 0758784 (wick, RTX 4090, 17 Dec 22:23–23:26 UTC; `logs/gates/b1.log`). Main = origin/main 6bd3117.
+Training throughput on arm P's prose run (6 × 2048, mode 10, e8v10): **21,203 train tok/s vs main 11,172 (1.90×)**.
+
+The first gate run (at 3b47fba) stopped at O1. The check compared the header's recorded val NLL (bytes 84–87), which
+legitimately differs: ovfcraft copies V11-F's 2.3175, while the export records 2.3182, measured on the crafted weights.
+The weights were identical. Studio approved five gate-script fixes with no trainer change. The rerun at 0758784 used
+the same trainer source; the trainer binary hash 0a3e8bb8c1245166 is the same in both runs.
+
+| gate | bar | result |
+|---|---|---|
+| P0 | clean HEAD on origin/main; builds; gate self-test | pass; self-test 41 ok, 0 bad |
+| S1 | 13 legacy smokes keep main's reference files | 13/13 |
+| S2 | fresh e8v10 smoke: 0 stray, GPU == CPU == disk | parity 0x0da788b983189f2d, 368,640 groups = Q(shadow), 0 stray |
+| R1 | 0-step V11-F resume bit-exact; WO-04; main identical | parity 0xbee16f5a6dd04a4d, val 2.3175, weights = file, WO-04 12/12 (0 skipped); main's trainer: same parity, step-0 VAL line and weights |
+| G1 | rel L2 ≤ 1e-5, cos ≥ 0.999999 on grad_up and grad_down; d_carrier and d_gate_diff bit-identical | prose: 12 blocks, worst 1.318e-7, cos 1.000000000, 0 mismatches; recall: 1.014e-7; smoke shape: 5.736e-8. The parser rejects inf, NaN and missing fields |
+| G2 | planted defect must fail G1 | last partial tile dropped: rel L2 7.58e-2, caught; reported only: 5e-4 mask dropped: rel L2 6.21e-4, caught |
+| O1 | main refuses the crafted file; B1 exports it unchanged | main: REFUSED, 120 groups; B1: weights equal the crafted file, parity 0x8f8c12810e10ebf4, "120 raw-G overflows on groups this run never trained" |
+| O2 | 1 step from the crafted file exports | exports; 13 of 120 crafted groups untrained and exempt; the other 107 were clamped by training and do not overflow |
+| O2b | planted: shadows 1 ulp from the decoded weights must be refused | REFUSED, 120 exported groups |
+| C1 | each B1 step-20 smoke val within max(main 20-run spread, 0.002) of main's mean | main mean 8.17177, spread 0.0040 → tolerance 0.0040; B1 mean 8.17320, 0 of 20 outside |
+| N1 | B1 val at step 2000 ≤ main + 0.005 | B1 3.3022 vs main 3.3008 (bar 3.3058); arm P logged 3.3004; dhmem fuse 0 / 0 |
+
+N1 val trajectory (main | B1): step 250 5.0175 | 5.0178; 500 4.2573 | 4.2551; 1000 3.7013 | 3.7006;
+1500 3.4561 | 3.4573; 2000 3.3008 | 3.3022.
+
+C1 step-20 train NLL (reported, no bar): main mean 8.14112, spread 0.0049; B1 8.14160, spread 0.0000. All 20 B1 smokes
+gave the same train NLL. At the smoke size, the atomics that remain in other kernels did not change any printed value.
 
 ## What changed
 
@@ -88,3 +114,22 @@ The commit also clamps each expert shadow to ±min(4, max_row_scale/256): 1.0 fo
 
 Why it matters: the Two-Stage run resumes from e-f10k, so it would start from a model whose recall loss is 5.0, not
 2.3, and its recall-retention bars would measure recovery from this jump rather than retention.
+
+Studio's ruling on the B1 stop: "Hold Two-Stage after B1 merges—do not launch it yet … once B1 is merged, stop for Studio
+so we can rule cleanly on handling that shock (e.g., training-only float-shadow checkpoint vs moving straight to B2
+first)."
+
+## Two-Stage prose bar (for the record)
+
+Studio's updated bar is Two-Stage@5000 ≤ P@5000 + 0.015. Arm P's logged step-5000 val
+(`mixcur-runs/e-p.log`, PR 25) is **2.9495**, so the bar is **≤ 2.9645**. Step 5000 is a quarter of the way through P's
+20,000-step schedule.
+
+## Logs
+
+- `logs/gates/b1.log`: the gate log.
+- `*.compare.txt`: every `[GRAD-COMPARE]` line.
+- `o1-*`, `o2*`, `r1-zero*`, `n1-*`: the gates' trainer lines.
+- `c1-step20-*.tsv`: the 20 + 20 smoke values.
+- `logs/profile/`: the nsys kernel sums.
+- `logs/resume-shock/`: the one-step resume runs.
