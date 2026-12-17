@@ -1,15 +1,10 @@
-=== 2026-12-17T02:28:44Z head e9318e6 trainer 7824aae20b32a67c kqprobe 916f4aef82149d8a recallprobe 2ff2e74d405ac3e9
+=== 2026-12-17T04:11:55Z head 7beb955 trainer 2307441970f8bfe5 kqprobe 916f4aef82149d8a recallprobe 2ff2e74d405ac3e9
 G0 52 of 52 kernels of main identical; changed: none; new: rotor_bwd_carrier_kernel rotor_bwd_scan_kernel rotor_bwd_scan_planted_kernel rotor_dq_kernel rotor_grad_kernel rotor_keys_kernel rotor_scan_kernel rotor_torque_kernel 
   smoke plain exit=0 BIT-EXACT file 8a470c28c5e1a58b same
   smoke nts exit=0 BIT-EXACT file 2606804a8d53beb5 same
   smoke exact exit=0 BIT-EXACT file f4a721de55c5fd92 same
   smoke d1 exit=0 BIT-EXACT file 41ef18ef987e16c8 same
   smoke d2 exit=0 BIT-EXACT file 4e006dd14270e343 same
-  smoke s1 exit=0 BIT-EXACT file 404712997d015117 same
-  smoke s2 exit=0 BIT-EXACT file dfe23955fc145b89 same
-  smoke v11a exit=0 BIT-EXACT file 962beeadb3273d1f same
-  smoke v11b exit=0 BIT-EXACT file 69f975eaf053c086 same
-  smoke v11c exit=0 BIT-EXACT file 7b79e2c57a5f98d4 same
-  smoke v11d exit=0 BIT-EXACT file 3c59f6bab38a7f3e DIFFERENT from cdec8cb106ae8cb1
-STOPPED: G0 smoke v11d
+  smoke s1 exit=0 BIT-EXACT file 2a233bef3fe05cef DIFFERENT from 404712997d015117
+STOPPED: G0 smoke s1
 ROTOR_GATES_STOPPED
