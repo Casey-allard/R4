@@ -44,6 +44,9 @@ Everything built and locked on `main` today is the exact foundation required by 
   - Under the **icosian construction**, $E_8$ splits algebraically into two golden-ratio-scaled copies of the 120 icosians ($2I \subset S^3$) over exact integer golden-ratio arithmetic $\mathbb{Z}[\varphi]$ ($a + b\varphi$, $\varphi^2 = \varphi + 1$):
     $$E_8 \;\cong\; 2I \;\oplus\; \varphi \cdot 2I$$
   - **Continuity Payoff:** Stage 1 `E8` (`2.75 bpw`) and Stage 2B `Hopf 2I` (`≤ 2.5 bpw` gate → `1.0–1.5 bpw` target) share one algebraic tower, enabling direct projection/factorization of trained `E8` tiles into `2I` quaternion pairs for warm-starting and matched rate-distortion ablations.
+  - **Cayley Integer Metric & Transform:**
+    - **Cayley graph word distance** on the 120-element binary icosahedral group `2I ⊂ S³` (`12` nearest-neighbor generators, diameter `5`) and the 64-element `Cl(0,6)` frame group tracks geodesic angle monotonically in pure integer hops (`0..5` LUTs — zero `acos`, `sqrt`, or floats) for nearest-neighbor quantization, expert routing, and Stage 3C `UOR-ADDR` tile lookup.
+    - **Cayley–Dickson doubling** (`R → C → H → O`) generates the `S¹ → S³ → S⁷` Hopf tower, and the **rational Cayley transform** `(1 + u)(1 - u)⁻¹` maps Lie tangent vectors onto `S³` using pure integer ratios (zero `sin`/`cos`/`exp`).
 - Pre-registered **`hopf-retained-fibre-test`:** ablate `30 base × 4 fibre` against base-only and permuted-fibre controls at equal active bytes (`WO-04` contract green).
 
 ### Stage 2C — Nested `S³` Harmonics, `Cl(0,6)` Holonomy & Structured Lie Growth
