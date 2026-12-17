@@ -1,0 +1,109 @@
+[EQUIV] fwd mode 1 B=1 T=2048: carrier adf6dd75755b5f73 hmem 9df843f377c8a075 keys 420ac3e79c8eeb26 r/z d3f18c3db4dc635f
+[EQUIV] bwd mode 1 B=1 T=2048 scale 0.02: d_carrier eb8ab34ad3039174 d_q 4f50ba540a6ef75a d_k a84845ab8fa48531 d_v 87b856bf616e4741 fuses [0, 0, 0, 0] w_conv 865f42748907dc7e w_out 3372f19b507d4d40
+[EQUIV] bwd mode 1 B=1 T=2048 scale 1: d_carrier 015933d205c5f544 d_q 41592aff33d45342 d_k b385d054d08e8abc d_v ef728abae38eda9f fuses [23696, 3, 24453, 1345] w_conv e1505b1226400c68 w_out 1d329b9bbb4cf1a1
+[EQUIV] fwd mode 2 B=1 T=2048: carrier b12fdf5a219ce28a hmem d8dc77bc842be8e6 keys 98d12d8cc78fe902 r/z b1f07c8f4cdd3f70
+[EQUIV] bwd mode 2 B=1 T=2048 scale 0.02: d_carrier eb8ab34ad3039174 d_q 735f0d1f210c6cca d_k edeaf02f3efa9603 d_v 86bac58a9ed807f2 fuses [0, 0, 0, 0] w_conv 865f42748907dc7e w_out dccd4a74d520a509
+[EQUIV] bwd mode 2 B=1 T=2048 scale 1: d_carrier 015933d205c5f544 d_q 60cd5c73ecc21002 d_k 9a8db4ef4a392db4 d_v 03ac694e2a28554f fuses [24651, 1, 19731, 1345] w_conv e1505b1226400c68 w_out 521fbe8067d3a803
+[EQUIV] fwd mode 3 B=1 T=2048: carrier 1455839c9a2cb807 hmem e8c63924ba0e312a keys 7fd63acdd544387f r/z a67b5b554b184e29
+[EQUIV] bwd mode 3 B=1 T=2048 scale 0.02: d_carrier eb8ab34ad3039174 d_q 0cba0831aa0422df d_k 293e2364e10c709d d_v 8b62e60587de1c6b fuses [0, 0, 0, 0] w_conv 865f42748907dc7e w_out 67bd074c282d2a23
+[EQUIV] bwd mode 3 B=1 T=2048 scale 1: d_carrier 015933d205c5f544 d_q 8e156c535132cea6 d_k 1e88f3ed70ddd68c d_v e4c9a1603ed1f123 fuses [24286, 0, 19721, 1345] w_conv e1505b1226400c68 w_out 9ed301589fc145e4
+[EQUIV] fwd mode 4 B=1 T=2048: carrier a06a2ab01e9c4b75 hmem ef44d59bcdbb9392 keys ec1be15129ceccbd r/z 1b96d51679b3a0cd
+[EQUIV] bwd mode 4 B=1 T=2048 scale 0.02: d_carrier eb8ab34ad3039174 d_q fc31bff590c22325 d_k 18d5df13b12a64cd d_v 8571914029a9b013 fuses [0, 0, 0, 0] w_conv 865f42748907dc7e w_out e55b3cee3726d812
+[EQUIV] bwd mode 4 B=1 T=2048 scale 1: d_carrier 015933d205c5f544 d_q fc31bff590c22325 d_k f49b0fda14d1cbf5 d_v cd0edfb3ae9d9abb fuses [22186, 2, 32609, 1345] w_conv e1505b1226400c68 w_out 59a9d1c5dbb3d65b
+[EQUIV] fwd mode 5 B=1 T=2048: carrier faf5f364b01fe384 hmem 741d16feeecb7329 keys a85e84b679afdb15 r/z 6ab9762fe4e37ee1
+[EQUIV] bwd mode 5 B=1 T=2048 scale 0.02: d_carrier eb8ab34ad3039174 d_q fc31bff590c22325 d_k dc5f59e00dfa0f27 d_v ced7fd2960d2ecc1 fuses [0, 0, 0, 0] w_conv 865f42748907dc7e w_out 8694da7bf2e81bcc
+[EQUIV] bwd mode 5 B=1 T=2048 scale 1: d_carrier 015933d205c5f544 d_q fc31bff590c22325 d_k 0b348ed9faf73e19 d_v 7e2569e1c1428d63 fuses [22220, 0, 32575, 1345] w_conv e1505b1226400c68 w_out f3c86de3aaec5275
+[EQUIV] fwd mode 6 B=1 T=2048: carrier cccd968d5090b8a2 hmem a8be3ec87df56526 keys 8e5d61e57a045201 r/z 3901640c7fc5c48d
+[EQUIV] bwd mode 6 B=1 T=2048 scale 0.02: d_carrier eb8ab34ad3039174 d_q a96777069d622325 d_k c5407efa46e66428 d_v 6bb95b354fc79c77 fuses [0, 0, 0, 0] w_conv 865f42748907dc7e w_out 098004a371d4fe3b
+[EQUIV] bwd mode 6 B=1 T=2048 scale 1: d_carrier 015933d205c5f544 d_q a96777069d622325 d_k 5a9f1abd7c65efa1 d_v a575271df4d05269 fuses [19508, 1, 23027, 1345] w_conv e1505b1226400c68 w_out 4fa9b806993f2078
+[EQUIV] fwd mode 7 B=1 T=2048: carrier 4fd545e31bbd43e3 hmem 0e01b92acb04e2f3 keys 6e22af05e314bf15 r/z a841c62886797b31
+[EQUIV] bwd mode 7 B=1 T=2048 scale 0.02: d_carrier eb8ab34ad3039174 d_q e8c8833dd2a1e915 d_k 36196e4380286d20 d_v 3dc40420760f2203 fuses [0, 0, 0, 0] w_conv 865f42748907dc7e w_out 9bde9b66281d7586
+[EQUIV] bwd mode 7 B=1 T=2048 scale 1: d_carrier 015933d205c5f544 d_q a93a44635c4baa33 d_k 87bb4d2fd609ee48 d_v e722cc98fc09c139 fuses [17151, 84, 29677, 1345] w_conv e1505b1226400c68 w_out c8f82a0c7267c405
+[EQUIV] fwd mode 8 B=1 T=2048: carrier f601eb7a63c67a65 hmem d14f751edc1a63ea keys 1998a92538908a29 r/z 8f1f8a851724de0d
+[EQUIV] bwd mode 8 B=1 T=2048 scale 0.02: d_carrier eb8ab34ad3039174 d_q 16decddef7b15f91 d_k 9f13e00f4267cfd0 d_v b664ed38513bf93c fuses [0, 0, 0, 0] w_conv 865f42748907dc7e w_out e0c9bbc8f5f022eb
+[EQUIV] bwd mode 8 B=1 T=2048 scale 1: d_carrier 015933d205c5f544 d_q 463dc8e308879386 d_k 83625a4a559387f2 d_v dfe76bdd615add93 fuses [21571, 153, 37437, 1345] w_conv e1505b1226400c68 w_out 4cca7fb59ade6fa2
+[EQUIV] fwd mode 9 B=1 T=2048: carrier 91da9ac5fa086029 hmem 6263c43633922725 keys 4e8cfe911b763255 r/z bddf39c6a385741b
+[EQUIV] bwd mode 9 B=1 T=2048 scale 0.02: d_carrier eb8ab34ad3039174 d_q ff01960e1051c72c d_k 059df34e6bdf6ccd d_v 793289348a8ccf9d fuses [0, 0, 0, 0] w_conv 865f42748907dc7e w_out 35c5cdc27650f5c8
+[EQUIV] bwd mode 9 B=1 T=2048 scale 1: d_carrier 015933d205c5f544 d_q a21272d1ec88ec73 d_k 828c64013ff1b625 d_v fed40e44245a48e7 fuses [19978, 377, 44090, 1345] w_conv e1505b1226400c68 w_out 0b3192552ab2d23c
+[EQUIV] fwd mode 1 B=24 T=512: carrier 9574cfb013ca4a5f hmem a73bc8ed0890e5f0 keys 70f063930a3b3665 r/z de2dc7bfa938b2e1
+[EQUIV] bwd mode 1 B=24 T=512 scale 0.02: d_carrier 8c1ec811f09ac7ff d_q 50dca9204dd6592f d_k 0099bb488dc12481 d_v 4047e6e69d04a8e0 fuses [0, 0, 0, 0] w_conv ~1.011772e2 w_out ~5.057414e1
+[EQUIV] bwd mode 1 B=24 T=512 scale 1: d_carrier 1115e0101056ad73 d_q 732b834afbd3067f d_k 727992b54483022d d_v 3f85d86ae10f106a fuses [168839, 27, 146617, 7534] w_conv ~5.058862e3 w_out ~2.528707e3
+[EQUIV] fwd mode 2 B=24 T=512: carrier 3666edde263e8791 hmem ed4043a72b801db4 keys 16147613502e32ca r/z 7d99d00c1884ded6
+[EQUIV] bwd mode 2 B=24 T=512 scale 0.02: d_carrier 8c1ec811f09ac7ff d_q 53b361b6d4bf86a6 d_k 35f99a09005541c5 d_v c9bbe6f65900f778 fuses [0, 0, 0, 0] w_conv ~1.011772e2 w_out ~4.229883e1
+[EQUIV] bwd mode 2 B=24 T=512 scale 1: d_carrier 1115e0101056ad73 d_q c465d41575a555c5 d_k 7f6b56e73acc0df6 d_v 81c0940bc1bb44e3 fuses [165808, 18, 118700, 7534] w_conv ~5.058862e3 w_out ~2.114942e3
+[EQUIV] fwd mode 3 B=24 T=512: carrier 0a926c99659d2dc1 hmem 7d8a4cdaad18eca7 keys a411f54a1656933a r/z 7a134fd81867081d
+[EQUIV] bwd mode 3 B=24 T=512 scale 0.02: d_carrier 8c1ec811f09ac7ff d_q ba76d5980057ca01 d_k 31847b0b98a4d526 d_v 33a94ded3a1e8c5e fuses [0, 0, 0, 0] w_conv ~1.011772e2 w_out ~3.906664e1
+[EQUIV] bwd mode 3 B=24 T=512 scale 1: d_carrier 1115e0101056ad73 d_q 9dc9bcc2ed2d8a9d d_k ca4824f3dbd250c7 d_v bca3096a277c37d6 fuses [168648, 12, 119404, 7534] w_conv ~5.058862e3 w_out ~1.953332e3
+[EQUIV] fwd mode 4 B=24 T=512: carrier 76db89bf9d075141 hmem 21b447071b923482 keys 2761babc2d556849 r/z 053a6e691dd9ac89
+[EQUIV] bwd mode 4 B=24 T=512 scale 0.02: d_carrier 8c1ec811f09ac7ff d_q 3fe01b4acfe22325 d_k c1ed91fea5970467 d_v 8dedbe912bd51746 fuses [0, 0, 0, 0] w_conv ~1.011772e2 w_out ~3.676838e1
+[EQUIV] bwd mode 4 B=24 T=512 scale 1: d_carrier 1115e0101056ad73 d_q 3fe01b4acfe22325 d_k 73077782f04fcdca d_v d318dae3fe7bc854 fuses [155556, 9, 196512, 7534] w_conv ~5.058862e3 w_out ~1.838419e3
+[EQUIV] fwd mode 5 B=24 T=512: carrier 10a0ceeee4a4614b hmem 4f42da9b4bc0ff33 keys 67a33c85a2f11a41 r/z 12a506c6a256bbfd
+[EQUIV] bwd mode 5 B=24 T=512 scale 0.02: d_carrier 8c1ec811f09ac7ff d_q 3fe01b4acfe22325 d_k d7d6d29e3509e86d d_v 8cbf189569ad86fa fuses [0, 0, 0, 0] w_conv ~1.011772e2 w_out ~3.934042e1
+[EQUIV] bwd mode 5 B=24 T=512 scale 1: d_carrier 1115e0101056ad73 d_q 3fe01b4acfe22325 d_k fbba84b0b358ed8f d_v 6721c06503e5c329 fuses [155139, 9, 196371, 7534] w_conv ~5.058862e3 w_out ~1.967021e3
+[EQUIV] fwd mode 6 B=24 T=512: carrier a1cde8dcceaa77e1 hmem 75a836dd3b97a031 keys e224ca26ed8dfb6d r/z 4c5ceaadb8a9f89d
+[EQUIV] bwd mode 6 B=24 T=512 scale 0.02: d_carrier 8c1ec811f09ac7ff d_q 467a69b11ba22325 d_k 075e79a9ff888939 d_v 3493ccbca8071467 fuses [0, 0, 0, 0] w_conv ~1.011772e2 w_out ~3.276453e1
+[EQUIV] bwd mode 6 B=24 T=512 scale 1: d_carrier 1115e0101056ad73 d_q 467a69b11ba22325 d_k bb7c60c9aad4da19 d_v 093eb9bf9fe7aafd fuses [137538, 5, 141066, 7534] w_conv ~5.058862e3 w_out ~1.638226e3
+[EQUIV] fwd mode 7 B=24 T=512: carrier b21283b3cd654dbc hmem 0ace23b5fcafc285 keys 6da690d93d2b3b5d r/z 9500781608b4e41a
+[EQUIV] bwd mode 7 B=24 T=512 scale 0.02: d_carrier 8c1ec811f09ac7ff d_q a14ad3a1f6a7dcc1 d_k cef164cfc473c0f2 d_v 17d8f4ff590a9eae fuses [0, 0, 0, 0] w_conv ~1.011772e2 w_out ~3.746503e1
+[EQUIV] bwd mode 7 B=24 T=512 scale 1: d_carrier 1115e0101056ad73 d_q 9d67cba3ce31b8dc d_k 2d5d17c435f80d65 d_v d3e243277c5e8f72 fuses [125829, 698, 179300, 7534] w_conv ~5.058862e3 w_out ~1.873251e3
+[EQUIV] fwd mode 8 B=24 T=512: carrier fdb709a1f14f82a1 hmem 8c74033f51585060 keys b21a13f096b476b1 r/z 371079b70c955bc3
+[EQUIV] bwd mode 8 B=24 T=512 scale 0.02: d_carrier 8c1ec811f09ac7ff d_q c9e45274ebb9a905 d_k 7a74d2fa65f58ca8 d_v ed5b8d8362e94113 fuses [0, 0, 0, 0] w_conv ~1.011772e2 w_out ~3.916124e1
+[EQUIV] bwd mode 8 B=24 T=512 scale 1: d_carrier 1115e0101056ad73 d_q cd1529afc7da92c5 d_k 1336a528638a3a6a d_v b3e8f5de15397897 fuses [151398, 1032, 228157, 7534] w_conv ~5.058862e3 w_out ~1.958062e3
+[EQUIV] fwd mode 9 B=24 T=512: carrier 15c2aac38e3b76b9 hmem 115c598a8abd8e6c keys 01dd21483aa9bea9 r/z db46120c65c166ec
+[EQUIV] bwd mode 9 B=24 T=512 scale 0.02: d_carrier 8c1ec811f09ac7ff d_q 428e86cbdda9690d d_k 6a1ffaf6fe87720d d_v bc18c3a54c5e0880 fuses [0, 0, 0, 0] w_conv ~1.011772e2 w_out ~4.401694e1
+[EQUIV] bwd mode 9 B=24 T=512 scale 1: d_carrier 1115e0101056ad73 d_q 6c28950b60c9b8a4 d_k e336878995ba1bdd d_v 36263df83c12256d fuses [142347, 2297, 257997, 7534] w_conv ~5.058862e3 w_out ~2.200847e3
+[EQUIV] fwd mode 1 B=12 T=1024: carrier dc030f1c1f37f03b hmem b3b3120aee59f05f keys 499b03213929aa67 r/z 589d122e79f67cdb
+[EQUIV] bwd mode 1 B=12 T=1024 scale 0.02: d_carrier 351c23ff6ce0a382 d_q ff1916b4fe056242 d_k 23118a6a14f29c92 d_v 18bfae8aa9c04235 fuses [0, 0, 0, 0] w_conv ~9.871080e1 w_out ~5.017482e1
+[EQUIV] bwd mode 1 B=12 T=1024 scale 1: d_carrier 4d196f0bb69937b3 d_q 40283640789b9dc6 d_k 2d7ed32044fba0b8 d_v d196296100aeb991 fuses [141269, 13, 138628, 9153] w_conv ~4.935540e3 w_out ~2.508741e3
+[EQUIV] fwd mode 2 B=12 T=1024: carrier 38b3dbc6df78505b hmem 618ddc37b9f55432 keys 0d96e88e7c837751 r/z 2d774ff14ee5183c
+[EQUIV] bwd mode 2 B=12 T=1024 scale 0.02: d_carrier 351c23ff6ce0a382 d_q 80972b763fffbdfb d_k 0c853173663355c8 d_v 863bae88dbf92083 fuses [0, 0, 0, 0] w_conv ~9.871080e1 w_out ~3.871364e1
+[EQUIV] bwd mode 2 B=12 T=1024 scale 1: d_carrier 4d196f0bb69937b3 d_q 9453d77d4c6d58b8 d_k 48e0c0f0edf1fee2 d_v bdd11d1974b588b4 fuses [138702, 8, 110716, 9153] w_conv ~4.935540e3 w_out ~1.935682e3
+[EQUIV] fwd mode 3 B=12 T=1024: carrier 7e1e3276aa9dd9f2 hmem 559a7a069e9fbffd keys b16502e86a7d142c r/z d0e0e0614b79dfaf
+[EQUIV] bwd mode 3 B=12 T=1024 scale 0.02: d_carrier 351c23ff6ce0a382 d_q 47d27407c1d34d08 d_k 483ef66bb55e089c d_v 02740aa710fd5b73 fuses [0, 0, 0, 0] w_conv ~9.871080e1 w_out ~3.954944e1
+[EQUIV] bwd mode 3 B=12 T=1024 scale 1: d_carrier 4d196f0bb69937b3 d_q f32534d163139672 d_k 008d076fb218c682 d_v 0295284b29b354d7 fuses [137947, 6, 110589, 9153] w_conv ~4.935540e3 w_out ~1.977472e3
+[EQUIV] fwd mode 4 B=12 T=1024: carrier c5e8a5999c5278bd hmem c1c28072af5758a2 keys 8000a37e82b8aad9 r/z 0fe2fe9b86dd13a5
+[EQUIV] bwd mode 4 B=12 T=1024 scale 0.02: d_carrier 351c23ff6ce0a382 d_q 3fe01b4acfe22325 d_k a7ed220947d7de45 d_v 85fca6b07ec1921f fuses [0, 0, 0, 0] w_conv ~9.871080e1 w_out ~3.899421e1
+[EQUIV] bwd mode 4 B=12 T=1024 scale 1: d_carrier 4d196f0bb69937b3 d_q 3fe01b4acfe22325 d_k 278fd774c2d65fab d_v bca54aee5e0dc09c fuses [125101, 8, 185890, 9153] w_conv ~4.935540e3 w_out ~1.949711e3
+[EQUIV] fwd mode 5 B=12 T=1024: carrier 708d9726332faff3 hmem 72065682c400976b keys 09944c886a9c23f5 r/z b01f0ade150a51dd
+[EQUIV] bwd mode 5 B=12 T=1024 scale 0.02: d_carrier 351c23ff6ce0a382 d_q 3fe01b4acfe22325 d_k 2c7e74f26c9ead91 d_v 97eae32c1487a2c3 fuses [0, 0, 0, 0] w_conv ~9.871080e1 w_out ~4.028496e1
+[EQUIV] bwd mode 5 B=12 T=1024 scale 1: d_carrier 4d196f0bb69937b3 d_q 3fe01b4acfe22325 d_k 7968871df07ae9d0 d_v 601053ac77b3fb22 fuses [125520, 6, 187284, 9153] w_conv ~4.935540e3 w_out ~2.014248e3
+[EQUIV] fwd mode 6 B=12 T=1024: carrier 47c76f13cab0c363 hmem 41b510864dfb372b keys 933891a9750c7bb1 r/z 6cfc6c3f86f10281
+[EQUIV] bwd mode 6 B=12 T=1024 scale 0.02: d_carrier 351c23ff6ce0a382 d_q 467a69b11ba22325 d_k f705e5da1eda929a d_v 7b81aa83dd7b0fd4 fuses [0, 0, 0, 0] w_conv ~9.871080e1 w_out ~3.610932e1
+[EQUIV] bwd mode 6 B=12 T=1024 scale 1: d_carrier 4d196f0bb69937b3 d_q 467a69b11ba22325 d_k e945f6f1c3b07393 d_v 12a56be4d0701fa3 fuses [104922, 3, 126834, 9153] w_conv ~4.935540e3 w_out ~1.805466e3
+[EQUIV] fwd mode 7 B=12 T=1024: carrier d2677f6895cf2c45 hmem ae26ce77443b4bca keys 9c9534f72b8ce511 r/z 3ff008ae0fb369ba
+[EQUIV] bwd mode 7 B=12 T=1024 scale 0.02: d_carrier 351c23ff6ce0a382 d_q ccf5629576bca106 d_k 8917d762f6882c70 d_v b1f2d99ea7bb0ea9 fuses [0, 0, 0, 0] w_conv ~9.871080e1 w_out ~3.990413e1
+[EQUIV] bwd mode 7 B=12 T=1024 scale 1: d_carrier 4d196f0bb69937b3 d_q 21ad3356ada2f49f d_k 1bb0f88a7db9c4ce d_v a7d48527252d4489 fuses [95883, 538, 166326, 9153] w_conv ~4.935540e3 w_out ~1.995206e3
+[EQUIV] fwd mode 8 B=12 T=1024: carrier a78ce891a16400c5 hmem 38b2b792fc924044 keys 3371eb66819c24d5 r/z c4f8768e5785e923
+[EQUIV] bwd mode 8 B=12 T=1024 scale 0.02: d_carrier 351c23ff6ce0a382 d_q 55e90bc58766c0d5 d_k 0460a2e48e42926f d_v 3c93be67c45610e7 fuses [0, 0, 0, 0] w_conv ~9.871080e1 w_out ~3.982290e1
+[EQUIV] bwd mode 8 B=12 T=1024 scale 1: d_carrier 4d196f0bb69937b3 d_q d6fd3f69d6724905 d_k 559ee0711915dd50 d_v e75cad8c5580c5af fuses [118254, 876, 214668, 9153] w_conv ~4.935540e3 w_out ~1.991145e3
+[EQUIV] fwd mode 9 B=12 T=1024: carrier b93a7c271e60dcc3 hmem fcd0abfd2348c700 keys c6cf140c4f3c911d r/z 29705f5df3ed2774
+[EQUIV] bwd mode 9 B=12 T=1024 scale 0.02: d_carrier 351c23ff6ce0a382 d_q 5bc6aaf45650f262 d_k ae51926be5157c00 d_v 6a4163337b503b1e fuses [0, 0, 0, 0] w_conv ~9.871080e1 w_out ~4.649412e1
+[EQUIV] bwd mode 9 B=12 T=1024 scale 1: d_carrier 4d196f0bb69937b3 d_q d3e915e84763bf12 d_k 8e65771ac4083378 d_v 2be85820457cd2f0 fuses [108606, 1824, 245715, 9153] w_conv ~4.935540e3 w_out ~2.324706e3
+[EQUIV] fwd mode 1 B=6 T=2048: carrier a7a3873a75ed3a64 hmem 6d2e10d035027c29 keys 7340f322e26e8f7a r/z d66f656869fceff3
+[EQUIV] bwd mode 1 B=6 T=2048 scale 0.02: d_carrier 153b71ac0f095a3e d_q 13460c8d5251d234 d_k 574f1d18412657f6 d_v 921396b6977d5aa9 fuses [0, 0, 0, 0] w_conv ~9.943650e1 w_out ~5.530176e1
+[EQUIV] bwd mode 1 B=6 T=2048 scale 1: d_carrier 5fda7132939688e6 d_q 5e003728b1cf3852 d_k e05606ab31ce7a73 d_v 96492431003804e4 fuses [138914, 9, 136948, 9450] w_conv ~4.971825e3 w_out ~2.765088e3
+[EQUIV] fwd mode 2 B=6 T=2048: carrier e98609470f933327 hmem 7a6f1f654b963596 keys b0479c9c5fbdccd0 r/z 72c6f5aa0b843fb0
+[EQUIV] bwd mode 2 B=6 T=2048 scale 0.02: d_carrier 153b71ac0f095a3e d_q e9212153dc7ca7f0 d_k e42b29a3f7c8360b d_v b0ab89a6c4924b70 fuses [0, 0, 0, 0] w_conv ~9.943650e1 w_out ~4.481625e1
+[EQUIV] bwd mode 2 B=6 T=2048 scale 1: d_carrier 5fda7132939688e6 d_q 6e8584db332d79b2 d_k 3ebb781ce60bd3ee d_v 2b8b8ce4ef6447ae fuses [135989, 2, 107814, 9450] w_conv ~4.971825e3 w_out ~2.240812e3
+[EQUIV] fwd mode 3 B=6 T=2048: carrier 758300762075b8a0 hmem 6dbbc9fbf2d20a08 keys 8b9500910d62fbde r/z 8251d6b19c645417
+[EQUIV] bwd mode 3 B=6 T=2048 scale 0.02: d_carrier 153b71ac0f095a3e d_q fd4ae770904b0d30 d_k 1951f7e56d5ca8d4 d_v 2c80b2a61b294408 fuses [0, 0, 0, 0] w_conv ~9.943650e1 w_out ~3.799269e1
+[EQUIV] bwd mode 3 B=6 T=2048 scale 1: d_carrier 5fda7132939688e6 d_q fdab5d7768d375b2 d_k e32f8501a2ddc518 d_v e86021ceda1cccce fuses [137826, 6, 108204, 9450] w_conv ~4.971825e3 w_out ~1.899635e3
+[EQUIV] fwd mode 4 B=6 T=2048: carrier 404351bbec546c90 hmem 56d0397b3169f6e5 keys 9cf01f6d6efb8895 r/z 2e135e76205dd169
+[EQUIV] bwd mode 4 B=6 T=2048 scale 0.02: d_carrier 153b71ac0f095a3e d_q 3fe01b4acfe22325 d_k 17c3b1a880745405 d_v 2d6f02162223b027 fuses [0, 0, 0, 0] w_conv ~9.943650e1 w_out ~4.441821e1
+[EQUIV] bwd mode 4 B=6 T=2048 scale 1: d_carrier 5fda7132939688e6 d_q 3fe01b4acfe22325 d_k a519a56fc89adca2 d_v 8982d08c3d1761b6 fuses [126300, 5, 184278, 9450] w_conv ~4.971825e3 w_out ~2.220910e3
+[EQUIV] fwd mode 5 B=6 T=2048: carrier 57c761187e99247d hmem ed3002712950fc4f keys c3b7699c641e40c5 r/z 3340d71fda17a78d
+[EQUIV] bwd mode 5 B=6 T=2048 scale 0.02: d_carrier 153b71ac0f095a3e d_q 3fe01b4acfe22325 d_k d193b6b4152cc125 d_v 914e5754a5bcf63c fuses [0, 0, 0, 0] w_conv ~9.943650e1 w_out ~3.996979e1
+[EQUIV] bwd mode 5 B=6 T=2048 scale 1: d_carrier 5fda7132939688e6 d_q 3fe01b4acfe22325 d_k 7a08473781763182 d_v ee8ee37c210044cd fuses [125663, 2, 184346, 9450] w_conv ~4.971825e3 w_out ~1.998490e3
+[EQUIV] fwd mode 6 B=6 T=2048: carrier 2672ca3331fb220b hmem b40faffbdb0ff220 keys bd2e15cccd4450c9 r/z cef44975419a6a35
+[EQUIV] bwd mode 6 B=6 T=2048 scale 0.02: d_carrier 153b71ac0f095a3e d_q 467a69b11ba22325 d_k 11c58fe2a601b355 d_v 2a62284822b87562 fuses [0, 0, 0, 0] w_conv ~9.943650e1 w_out ~3.529241e1
+[EQUIV] bwd mode 6 B=6 T=2048 scale 1: d_carrier 5fda7132939688e6 d_q 467a69b11ba22325 d_k 375a8771330788a0 d_v 0360d6562381bcd2 fuses [102254, 1, 123838, 9450] w_conv ~4.971825e3 w_out ~1.764621e3
+[EQUIV] fwd mode 7 B=6 T=2048: carrier 99148c70711c2591 hmem d1c2e5dd49ef1c9b keys b5c7cd0584f4049d r/z c069b3bc7699c642
+[EQUIV] bwd mode 7 B=6 T=2048 scale 0.02: d_carrier 153b71ac0f095a3e d_q 0caff68bfa1a3d99 d_k ab56979f2a9205f8 d_v 3617cf4a1a4327db fuses [0, 0, 0, 0] w_conv ~9.943650e1 w_out ~3.982147e1
+[EQUIV] bwd mode 7 B=6 T=2048 scale 1: d_carrier 5fda7132939688e6 d_q 581ec51b7a5f16ea d_k dcdf09cabad2c43d d_v 977f9b4ef7586125 fuses [93185, 532, 162867, 9450] w_conv ~4.971825e3 w_out ~1.991074e3
+[EQUIV] fwd mode 8 B=6 T=2048: carrier a6adad8aa851ba8a hmem 0c27be1d2c971901 keys 22f4409b2ae5bfe9 r/z dac87deafc17c6da
+[EQUIV] bwd mode 8 B=6 T=2048 scale 0.02: d_carrier 153b71ac0f095a3e d_q 9d08d74e2c5ce8cc d_k ea96921b3d3401ec d_v 86337423ccf4cf4a fuses [0, 0, 0, 0] w_conv ~9.943650e1 w_out ~4.577391e1
+[EQUIV] bwd mode 8 B=6 T=2048 scale 1: d_carrier 5fda7132939688e6 d_q 38d04f8b090aeffd d_k 3c4889f434c8595a d_v 7b356bd77a74327d fuses [115699, 912, 210678, 9450] w_conv ~4.971825e3 w_out ~2.288696e3
+[EQUIV] fwd mode 9 B=6 T=2048: carrier 79512c10f20f1b9e hmem 3cd4f530ec864d6c keys 7357e86f1df79e81 r/z 8be555d650b489d9
+[EQUIV] bwd mode 9 B=6 T=2048 scale 0.02: d_carrier 153b71ac0f095a3e d_q 86e94a971670556f d_k 4e2db68e83f704d3 d_v 0fb8993b4d28be32 fuses [0, 0, 0, 0] w_conv ~9.943650e1 w_out ~4.230763e1
+[EQUIV] bwd mode 9 B=6 T=2048 scale 1: d_carrier 5fda7132939688e6 d_q a8057468f4352288 d_k ff35d7a1cc0ce142 d_v b64a871fe6bfc493 fuses [106539, 1868, 239765, 9450] w_conv ~4.971825e3 w_out ~2.115382e3
+[EQUIV] DONE

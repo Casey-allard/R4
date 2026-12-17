@@ -566,6 +566,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mem_mode: u8 = 0;
     let mut grad_check = false;
     let mut fwd_check = false;
+    let mut mem_equiv = false;
     let mut grad_check_paired = false;
     let mut v10_selftest = false;
     let mut d97_selftest = false;
@@ -753,6 +754,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 fwd_check = true;
                 i += 1;
             }
+            "--mem-equiv" => {
+                mem_equiv = true;
+                i += 1;
+            }
             _ => i += 1,
         }
     }
@@ -771,6 +776,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if fwd_check {
         return fwdcheck::run_fwd_check(cfg);
+    }
+    if mem_equiv {
+        return fwdcheck::run_mem_equiv(cfg);
     }
     if v10_selftest {
         return gate1::run_v10_selftest();

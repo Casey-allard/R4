@@ -1,0 +1,34 @@
+=== 2026-12-16T08:56:59Z new head 3df4c1a | old 2cd899552cae8b90 base 733f8dd3fa974df6 new 9f51166a077a5d3e
+--- G1 PTX
+  v11gridbase: 50 of 50 PR 19 kernels identical, 50 in total; changed: none
+  v11grid: 40 of 50 PR 19 kernels identical, 50 in total; changed: hopf_qkn_seq_bwd_dk16_gate_kernel hopf_qkn_seq_bwd_dk16_gate_q10_kernel hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel hopf_qkn_seq_bwd_dk16_kernel hopf_qkn_seq_bwd_kernel hopf_qkn_seq_fwd_dk16_gate_kernel hopf_qkn_seq_fwd_dk16_gate_q10_kernel hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel hopf_qkn_seq_fwd_dk16_kernel hopf_qkn_seq_fwd_kernel
+--- G1 fwd-check exit=0 | 36 of 36 cases 50/50 | [FWDCHECK] RESULT: 0 of 36 mode/shape cases not deterministic
+--- G1 mem-equiv base vs new
+  108 hash lines, 0 differ | summed weight gradients at B > 1: worst relative gap and count 0.00e+00 108 | nonzero fuse lines 36
+--- G2 smokes
+  plain exit=0 PR 19 8a470c28c5e1a58b got 8a470c28c5e1a58b | BIT-EXACT
+  nts exit=0 PR 19 2606804a8d53beb5 got 2606804a8d53beb5 | BIT-EXACT
+  exact exit=0 PR 19 f4a721de55c5fd92 got f4a721de55c5fd92 | BIT-EXACT
+  d1 exit=0 PR 19 41ef18ef987e16c8 got 41ef18ef987e16c8 | BIT-EXACT
+  d2 exit=0 PR 19 4e006dd14270e343 got 4e006dd14270e343 | BIT-EXACT
+  s1 exit=0 PR 19 404712997d015117 got 404712997d015117 | BIT-EXACT
+  s2 exit=0 PR 19 dfe23955fc145b89 got dfe23955fc145b89 | BIT-EXACT
+  v11a exit=0 PR 19 962beeadb3273d1f got 962beeadb3273d1f | BIT-EXACT
+  v11b exit=0 PR 19 69f975eaf053c086 got 69f975eaf053c086 | BIT-EXACT
+  v11c exit=0 PR 19 7b79e2c57a5f98d4 got 7b79e2c57a5f98d4 | BIT-EXACT
+  v11d exit=0 PR 19 cdec8cb106ae8cb1 got cdec8cb106ae8cb1 | BIT-EXACT
+  v11e exit=0 PR 19 0e5dd7d72513ee51 got 0e5dd7d72513ee51 | BIT-EXACT
+--- G3 gradcheck
+  paired exit old=0 new=0 | of 171 lines, changed from PR 19's clean run: old rerun 0, new 0 | [PAIRED] RESULT: FAIL (1 miss(es))
+  single exit old=0 new=0 | of 522 lines, changed from PR 19's clean run: old rerun 0, new 0 | [GRADCHECK] RESULT: outside tolerance on 21 check(s):
+--- planted defect: head 0 also writes the write-gate columns of d_q
+  2 changed lines
+  mem-equiv: 24 hash lines differ (must be > 0); modes:       8 mode 7;      8 mode 8;      8 mode 9;
+--- G4 timing at 6x2048, v11e
+  old10 (10 steps) exit=0 train time 9.9 s, peak VRAM 13022 MiB | GPU==CPU parity=0xff554ee736df1ccd disk reload parity=0xff554ee736df1ccd 
+  old60 (60 steps) exit=0 train time 58.4 s, peak VRAM 13022 MiB | GPU==CPU parity=0xb8271189f8f5edf2 disk reload parity=0xb8271189f8f5edf2 
+  new10 (10 steps) exit=0 train time 6.0 s, peak VRAM 13022 MiB | GPU==CPU parity=0xfb3ef86e08ac9a53 disk reload parity=0xfb3ef86e08ac9a53 
+  new60 (60 steps) exit=0 train time 34.6 s, peak VRAM 13022 MiB | GPU==CPU parity=0x10fb11f517922f1f disk reload parity=0x10fb11f517922f1f 
+  old: 0.970 s per step, projected 4k 67.5 min (target 30), 10k 168.4 min (target 75)
+  new: 0.572 s per step, projected 4k 39.8 min (target 30), 10k 99.4 min (target 75)
+GRID_DONE 2026-12-16T09:15:08Z
