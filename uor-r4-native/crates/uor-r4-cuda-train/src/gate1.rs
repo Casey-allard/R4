@@ -1610,11 +1610,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || (gcfg.resume_path.is_some() && !v10_resume) || gcfg.mem_mode > 10) {
         return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume); --resume works with v11c|v11d|v11e|v11f and --weight-code e8v10 only".into());
     }
+    // The last step this run completes: --stop-at-step ends the loop early.
+    let last_step = if gcfg.stop_at_step > 0 { gcfg.stop_at_step.min(gcfg.steps) } else { gcfg.steps };
     for &s in &gcfg.save_steps {
-        if gcfg.weight_code != 3 || s == 0 || s > gcfg.steps || s % gcfg.eval_every != 0 {
+        if gcfg.weight_code != 3 || s == 0 || s > last_step || gcfg.eval_every == 0 || s % gcfg.eval_every != 0 {
             return Err(format!(
-                "--save-every/--save-at step {s}: save points need --weight-code e8v10 and steps in 1..={} that are multiples of --eval-every {}",
-                gcfg.steps, gcfg.eval_every
+                "--save-every/--save-at step {s}: save points need --weight-code e8v10 and steps in 1..={} (the last step this run completes) that are multiples of --eval-every {}",
+                last_step, gcfg.eval_every
             ).into());
         }
     }

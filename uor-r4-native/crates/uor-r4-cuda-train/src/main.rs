@@ -866,7 +866,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             save_steps: {
                 let mut v = save_at.clone();
                 if save_every > 0 {
-                    v.extend((1..=eff_steps / save_every).map(|k| k * save_every));
+                    let last = if stop_at_step > 0 { stop_at_step.min(eff_steps) } else { eff_steps };
+                    v.extend((1..=last / save_every).map(|k| k * save_every));
                 }
                 v.sort_unstable();
                 v.dedup();
