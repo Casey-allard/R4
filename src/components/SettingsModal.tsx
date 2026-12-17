@@ -370,6 +370,8 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [toolCategory, setToolCategory] = useState<'all' | AgentToolCategory>('all');
   const [showIndividualTools, setShowIndividualTools] = useState(false);
+  const [toolsSubTab, setToolsSubTab] = useState<'tools' | 'rules' | 'plugins'>('tools');
+  const [modelsSubTab, setModelsSubTab] = useState<'local' | 'providers'>('local');
   const [memKindDraft, setMemKindDraft] = useState<StudioMemoryKind>('rule');
   const [memTitleDraft, setMemTitleDraft] = useState('');
   const [memContentDraft, setMemContentDraft] = useState('');
@@ -798,8 +800,45 @@ export function SettingsModal({
             )}
 
             {activeTab === 'tools' && (
-              <div className="mx-auto max-w-3xl space-y-8 p-6">
+              <div className="mx-auto max-w-3xl space-y-6 p-6">
+                <div
+                  data-testid="settings-tools-subtabs"
+                  role="tablist"
+                  aria-label="Tools and Rules sections"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.03] p-1 text-xs font-medium"
+                >
+                  {(
+                    [
+                      { id: 'tools', label: `Capabilities & Tools (${enabledCount})` },
+                      {
+                        id: 'rules',
+                        label: `Rules & Memory${activeRulesAndMemoriesCount > 0 ? ` (${activeRulesAndMemoriesCount})` : ''}`,
+                      },
+                      {
+                        id: 'plugins',
+                        label: `Skills & MCP${activePluginsCount > 0 ? ` (${activePluginsCount})` : ''}`,
+                      },
+                    ] as const
+                  ).map((st) => (
+                    <button
+                      key={st.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={toolsSubTab === st.id}
+                      onClick={() => setToolsSubTab(st.id)}
+                      className={`rounded-lg px-3 py-1.5 transition-colors cursor-pointer ${
+                        toolsSubTab === st.id
+                          ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                          : 'text-[#8FA3C8] hover:text-white'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  ))}
+                </div>
+
                 {/* Capabilities & Individual Tools */}
+                {toolsSubTab === 'tools' && (
                 <section className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -968,11 +1007,13 @@ export function SettingsModal({
                     </div>
                   )}
                 </section>
+                )}
 
                 {/* Rules & Persistent Memory */}
+                {toolsSubTab === 'rules' && (
                 <div
                   data-testid="settings-rules-panel"
-                  className="space-y-6 border-t border-white/[0.06] pt-6"
+                  className="space-y-6"
                 >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -1354,9 +1395,11 @@ export function SettingsModal({
                   </div>
                 </div>
                 </div>
+                )}
 
                 {/* Plugins & MCP Servers */}
-                <div className="border-t border-white/[0.06] pt-6">
+                {toolsSubTab === 'plugins' && (
+                <div>
                   <PluginsMarketplacePanel
                     skills={installedSkills}
                     mcpServers={mcpServers}
@@ -1372,11 +1415,49 @@ export function SettingsModal({
                     onImportBundle={onImportPluginBundle}
                   />
                 </div>
+                )}
               </div>
             )}
 
             {activeTab === 'models' && (
-              <div className="divide-y divide-white/[0.06]">
+              <div>
+                <div className="border-b border-white/[0.07] px-6 py-3">
+                  <div
+                    data-testid="settings-models-subtabs"
+                    role="tablist"
+                    aria-label="Model and provider sections"
+                    className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.03] p-1 text-xs font-medium"
+                  >
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={modelsSubTab === 'local'}
+                      onClick={() => setModelsSubTab('local')}
+                      className={`rounded-lg px-3 py-1.5 transition-colors cursor-pointer ${
+                        modelsSubTab === 'local'
+                          ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                          : 'text-[#8FA3C8] hover:text-white'
+                      }`}
+                    >
+                      Local &amp; Native Models
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={modelsSubTab === 'providers'}
+                      onClick={() => setModelsSubTab('providers')}
+                      className={`rounded-lg px-3 py-1.5 transition-colors cursor-pointer ${
+                        modelsSubTab === 'providers'
+                          ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                          : 'text-[#8FA3C8] hover:text-white'
+                      }`}
+                    >
+                      Providers &amp; API Gateway
+                      {endpointProfiles.length > 0 ? ` (${endpointProfiles.length})` : ''}
+                    </button>
+                  </div>
+                </div>
+                {modelsSubTab === 'local' ? (
                 <ModelsView
                   status={convertedStatus}
                   progress={convertProgress}
@@ -1406,7 +1487,7 @@ export function SettingsModal({
                   activeNativeUorl={activeNativeUorl}
                   onNativeUorlLoaded={onNativeUorlLoaded}
                 />
-                <div className="pt-2">
+                ) : (
                   <ApiHarnessView
                     loadedModelId={
                       convertedStatus.loaded && convertedStatus.config
@@ -1433,7 +1514,7 @@ export function SettingsModal({
                     onConnectBridge={onConnectBridge}
                     onDisconnectBridge={onDisconnectBridge}
                   />
-                </div>
+                )}
               </div>
             )}
 

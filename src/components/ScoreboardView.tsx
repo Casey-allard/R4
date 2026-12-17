@@ -9,6 +9,7 @@ import {
   Cpu,
   Download,
   FileJson,
+  MoreHorizontal,
   ShieldCheck,
   TrendingDown,
   Trash2,
@@ -204,6 +205,7 @@ export function ScoreboardView({
     setImportNotice(null);
     setValidationErrors([]);
   };
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
 
   const handleDownloadSchema = () => {
     const blob = new Blob([buildEvalReceiptSchemaExample()], { type: 'application/json' });
@@ -273,41 +275,69 @@ export function ScoreboardView({
             <Upload className="h-3.5 w-3.5" />
             Load Receipt
           </button>
-          <button
-            type="button"
-            data-testid="scoreboard-paste-toggle"
-            onClick={() => setPasteOpen((v) => !v)}
-            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#98A4BC] transition-colors hover:bg-white/[0.07] hover:text-white"
-          >
-            <FileJson className="h-3.5 w-3.5" />
-            Paste
-          </button>
-          <button
-            type="button"
-            onClick={handleCopySchema}
-            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#8A94A8] transition-colors hover:bg-white/[0.07] hover:text-white"
-          >
-            <ClipboardCopy className="h-3.5 w-3.5" />
-            {copiedSchema ? 'Copied' : 'Schema'}
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadSchema}
-            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#8A94A8] transition-colors hover:bg-white/[0.07] hover:text-white"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Template
-          </button>
-          {receipts.length > 0 && (
+          <div className="relative">
             <button
               type="button"
-              onClick={handleClearAll}
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#F87171] transition-colors hover:bg-rose-500/15"
+              data-testid="scoreboard-more-menu-btn"
+              aria-expanded={moreMenuOpen}
+              aria-label="More scoreboard actions"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.09] bg-white/[0.04] text-[#A9B8D6] transition-colors hover:bg-white/[0.09] hover:text-white cursor-pointer"
             >
-              <Trash2 className="h-3.5 w-3.5" />
-              Clear
+              <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
-          )}
+            {moreMenuOpen && (
+              <div className="studio-popover-in studio-glass-modal absolute top-full right-0 z-30 mt-1.5 w-44 overflow-hidden rounded-xl border border-white/[0.12] p-1 text-xs">
+                <button
+                  type="button"
+                  data-testid="scoreboard-paste-toggle"
+                  onClick={() => {
+                    setPasteOpen((v) => !v);
+                    setMoreMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#D5E3FF] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                >
+                  <FileJson className="h-3.5 w-3.5" />
+                  <span>{pasteOpen ? 'Hide Paste JSON' : 'Paste Receipt JSON'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    void handleCopySchema();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#D5E3FF] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                >
+                  <ClipboardCopy className="h-3.5 w-3.5" />
+                  <span>{copiedSchema ? 'Copied Schema' : 'Copy JSON Schema'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleDownloadSchema();
+                    setMoreMenuOpen(false);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#D5E3FF] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Download Template</span>
+                </button>
+                {receipts.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleClearAll();
+                      setMoreMenuOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#FCA5A5] hover:bg-rose-500/15 cursor-pointer"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Clear Saved Receipts</span>
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

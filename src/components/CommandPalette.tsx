@@ -4,6 +4,7 @@ import {
   FileCode2,
   FileText,
   Layers,
+  MessageSquare,
   Play,
   Search,
   Settings,
@@ -29,6 +30,7 @@ export interface CommandPaletteAction {
     | 'Settings'
     | 'Workspace Files'
     | 'Symbols'
+    | 'Threads'
     | 'Artifacts'
     | 'Agent Tools';
   readonly label: string;
@@ -50,6 +52,13 @@ interface CommandPaletteProps {
   files: readonly WorkspaceFile[];
   artifacts: readonly AgentArtifact[];
   workflows?: readonly DiscoveredSlashWorkflow[];
+  sessions?: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly updatedAt: string;
+    readonly messageCount: number;
+  }[];
+  onSelectSession?: (id: string) => void;
   quickActions?: readonly CommandPaletteQuickAction[];
   snippets?: readonly PromptSnippet[];
   onInsertSnippet?: (snippet: PromptSnippet) => void;
@@ -69,6 +78,8 @@ export function CommandPalette({
   files,
   artifacts,
   workflows = [],
+  sessions = [],
+  onSelectSession,
   quickActions = [],
   snippets = [],
   onInsertSnippet,
@@ -222,6 +233,16 @@ export function CommandPalette({
       run: () => onOpenArtifact(art),
     }));
 
+    const threadActions: CommandPaletteAction[] = onSelectSession
+      ? sessions.map((s) => ({
+          id: `th-${s.id}`,
+          group: 'Threads',
+          label: s.title,
+          detail: `${s.messageCount} message(s) · ${s.updatedAt}`,
+          run: () => onSelectSession(s.id),
+        }))
+      : [];
+
     const toolActions: CommandPaletteAction[] = AGENT_TOOL_REGISTRY.map((t) => ({
       id: `t-${t.name}`,
       group: 'Agent Tools',
@@ -252,6 +273,7 @@ export function CommandPalette({
       ...workflowActions,
       ...snippetActions,
       ...settingsActions,
+      ...threadActions,
       ...artifactActions,
       ...fileActions,
       ...toolActions,
@@ -267,7 +289,9 @@ export function CommandPalette({
     onOpenSettings,
     onRunToolSample,
     onRunWorkflow,
+    onSelectSession,
     quickActions,
+    sessions,
     snippets,
     workflows,
   ]);
@@ -334,7 +358,7 @@ export function CommandPalette({
       onClick={onClose}
     >
       <div
-        className="studio-modal-in w-full max-w-xl overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_28px_80px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
+        className="studio-modal-in studio-glass-modal w-full max-w-xl overflow-hidden rounded-2xl border border-white/[0.12]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2.5 border-b border-white/[0.06] px-4 py-3.5">
@@ -362,7 +386,7 @@ export function CommandPalette({
             placeholder={
               mode === 'files'
                 ? 'Quick Open workspace file (⌘P)…'
-                : 'Jump to view, /workflow, file, artifact, or agent tool…'
+                : 'Jump to view, thread, /workflow, file, artifact, or tool…'
             }
             aria-label={
               mode === 'files'
@@ -403,11 +427,13 @@ export function CommandPalette({
                         ? Bookmark
                         : item.group === 'Settings'
                           ? Settings
-                          : item.group === 'Workspace Files'
-                            ? FileCode2
-                            : item.group === 'Artifacts'
-                              ? FileText
-                              : Wrench;
+                          : item.group === 'Threads'
+                            ? MessageSquare
+                            : item.group === 'Workspace Files'
+                              ? FileCode2
+                              : item.group === 'Artifacts'
+                                ? FileText
+                                : Wrench;
               return (
                 <button
                   key={item.id}

@@ -5,6 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 import {
   AlertCircle,
   Check,
+  Copy,
   Globe,
   Maximize2,
   Minimize2,
@@ -379,6 +380,7 @@ export function WorkspaceTerminalDrawer({
   const [lastTerminalError, setLastTerminalError] = useState<
     (TerminalErrorBlock & { command?: string }) | null
   >(null);
+  const [copiedTermOut, setCopiedTermOut] = useState(false);
 
   const lastMirroredIdRef = useRef<number>(0);
   const actionsRef = useRef<LinuxPaneActions | null>(null);
@@ -610,10 +612,42 @@ export function WorkspaceTerminalDrawer({
             <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
             <span>{statusText}</span>
           </span>
+          <div className="hidden items-center gap-1 pl-1 lg:flex">
+            {(['ls -la', 'python3 --version', 'git status'] as const).map((cmd) => (
+              <button
+                key={cmd}
+                type="button"
+                onClick={() => actionsRef.current?.sendCommand(cmd)}
+                title={`Run ${cmd}`}
+                className="rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#A9B8D6] transition-colors hover:border-[#38BDF8]/40 hover:text-white cursor-pointer"
+              >
+                {cmd}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* Right Controls: Error Fix Pill + Zero-Backend Network Picker + Reboot / Clear / Expand */}
+        {/* Right Controls: Error Fix Pill + Copy Output + Zero-Backend Network Picker + Reboot / Clear / Expand */}
         <div className="flex shrink-0 items-center gap-1.5">
+          {agentExecMirror?.output && (
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(agentExecMirror.output).catch(() => {});
+                setCopiedTermOut(true);
+                window.setTimeout(() => setCopiedTermOut(false), 1500);
+              }}
+              title="Copy latest terminal command output"
+              className="hidden items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#A9B8D6] transition-colors hover:text-white sm:inline-flex cursor-pointer"
+            >
+              {copiedTermOut ? (
+                <Check className="h-3 w-3 text-[#34D399]" />
+              ) : (
+                <Copy className="h-3 w-3" />
+              )}
+              <span>{copiedTermOut ? 'Copied' : 'Copy'}</span>
+            </button>
+          )}
           {lastTerminalError && onAskAgentToFixError && (
             <div
               data-testid="terminal-error-pill"

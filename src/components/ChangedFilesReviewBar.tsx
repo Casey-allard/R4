@@ -1,5 +1,14 @@
 import React, { useState } from 'react';
-import { CheckCheck, ChevronDown, ChevronUp, FileDiff, RotateCcw } from 'lucide-react';
+import {
+  CheckCheck,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  FileDiff,
+  GitPullRequest,
+  RotateCcw,
+} from 'lucide-react';
 
 interface ChangedFilesReviewBarProps {
   readonly modifiedPaths: readonly string[];
@@ -8,6 +17,7 @@ interface ChangedFilesReviewBarProps {
   readonly onRevertFile?: (path: string) => void;
   readonly onAcceptAll: () => void;
   readonly onRevertAll: () => void;
+  readonly onOpenPrDrawer?: () => void;
 }
 
 /**
@@ -21,10 +31,18 @@ export function ChangedFilesReviewBar({
   onRevertFile,
   onAcceptAll,
   onRevertAll,
+  onOpenPrDrawer,
 }: ChangedFilesReviewBarProps) {
   const [expanded, setExpanded] = useState(false);
+  const [cursorIdx, setCursorIdx] = useState(0);
 
   if (modifiedPaths.length === 0) return null;
+  const safeIdx = Math.min(cursorIdx, modifiedPaths.length - 1);
+  const stepReview = (delta: number) => {
+    const nextIdx = (safeIdx + delta + modifiedPaths.length) % modifiedPaths.length;
+    setCursorIdx(nextIdx);
+    onReviewFile(modifiedPaths[nextIdx]);
+  };
 
   return (
     <div
@@ -54,10 +72,32 @@ export function ChangedFilesReviewBar({
         </button>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {modifiedPaths.length > 1 && (
+            <div className="inline-flex items-center rounded-md border border-white/[0.08] bg-white/[0.03]">
+              <button
+                type="button"
+                onClick={() => stepReview(-1)}
+                title="Previous modified file (Alt+[)"
+                aria-label="Previous changed file"
+                className="p-0.5 text-[#A9B8D6] hover:text-white cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => stepReview(1)}
+                title="Next modified file (Alt+])"
+                aria-label="Next changed file"
+                className="p-0.5 text-[#A9B8D6] hover:text-white cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
           <button
             type="button"
-            onClick={() => onReviewFile(modifiedPaths[0])}
-            className="rounded-md px-2 py-0.5 text-[11px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+            onClick={() => onReviewFile(modifiedPaths[safeIdx])}
+            className="rounded-md px-2 py-0.5 text-[11px] font-medium text-[#A9B8D6] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
           >
             Review Diff
           </button>
@@ -65,7 +105,7 @@ export function ChangedFilesReviewBar({
             type="button"
             onClick={onRevertAll}
             title="Revert all modified files to their pre-edit snapshots"
-            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.07] hover:text-[#F87171] cursor-pointer"
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#A9B8D6] transition-colors hover:bg-white/[0.07] hover:text-[#F87171] cursor-pointer"
           >
             <RotateCcw className="h-3 w-3" />
             <span>Revert All</span>
@@ -79,6 +119,18 @@ export function ChangedFilesReviewBar({
             <CheckCheck className="h-3 w-3" />
             <span>Accept All</span>
           </button>
+          {onOpenPrDrawer && (
+            <button
+              type="button"
+              data-testid="review-bar-open-pr-btn"
+              onClick={onOpenPrDrawer}
+              title="Push branch and open Pull Request on GitHub (/pr)"
+              className="studio-pr-open flex items-center gap-1 rounded-lg border px-2 py-0.5 text-[11px] font-medium transition-all hover:brightness-110 cursor-pointer"
+            >
+              <GitPullRequest className="h-3 w-3" />
+              <span className="hidden sm:inline">Open PR</span>
+            </button>
+          )}
         </div>
       </div>
 

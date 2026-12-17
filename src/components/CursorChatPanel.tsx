@@ -3380,6 +3380,7 @@ export function CursorChatPanel({
               onRevertFile={onRevertFile}
               onAcceptAll={onAcceptAllFiles}
               onRevertAll={onRevertAllFiles}
+              onOpenPrDrawer={onOpenPrDrawer ? () => onOpenPrDrawer('create') : undefined}
             />
           )}
 

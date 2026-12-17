@@ -526,6 +526,24 @@ export function CursorEditor({
       onNotifySave?.(activeFile.path);
       return;
     }
+    if (mod && !e.shiftKey && !e.altKey && key === 'l' && onAskAboutSelection) {
+      e.preventDefault();
+      captureTextareaSelection(e.currentTarget);
+      const ta = e.currentTarget;
+      const before = activeFile.content.slice(0, ta.selectionStart);
+      const startLine = before.split('\n').length;
+      const selText = activeFile.content.slice(ta.selectionStart, ta.selectionEnd);
+      const endLine = selText ? startLine + selText.split('\n').length - 1 : startLine;
+      onAskAboutSelection({
+        path: activeFile.path,
+        startLine,
+        endLine,
+        selectedText: selText || (activeFile.content.split('\n')[startLine - 1] ?? ''),
+        instruction: `Review @${activeFile.path}:L${startLine}${endLine > startLine ? `-L${endLine}` : ''} and help with:`,
+        mode: 'agent',
+      });
+      return;
+    }
     if (mod && key === 'i' && onAskAboutSelection) {
       e.preventDefault();
       openInlineAsk();
@@ -1689,6 +1707,59 @@ export function CursorEditor({
               </form>
             </div>
           )}
+          {!inlineAskOpen &&
+            activeFile &&
+            onAskAboutSelection &&
+            selectionRange &&
+            selectionRange.endLine > selectionRange.startLine && (
+              <div
+                data-testid="editor-selection-pill"
+                className="studio-popover-in studio-glass-modal absolute top-2.5 right-4 z-20 flex items-center gap-1 rounded-xl border border-[#38BDF8]/30 px-2 py-1 text-[11px]"
+              >
+                <span className="px-1 font-mono text-[10px] text-[#7DD3FC]">
+                  L{selectionRange.startLine}–{selectionRange.endLine}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAskAboutSelection({
+                      path: activeFile.path,
+                      startLine: selectionRange.startLine,
+                      endLine: selectionRange.endLine,
+                      selectedText: selectionRange.selectedText,
+                      instruction: `Work on @${activeFile.path}:L${selectionRange.startLine}-L${selectionRange.endLine}`,
+                      mode: 'agent',
+                    })
+                  }
+                  className="rounded-lg bg-[#38BDF8]/20 px-2 py-0.5 font-medium text-white hover:bg-[#38BDF8]/35 cursor-pointer"
+                >
+                  Ask Agent (⌘L)
+                </button>
+                <button
+                  type="button"
+                  onClick={openInlineAsk}
+                  className="rounded-lg px-2 py-0.5 text-[#D5E3FF] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                >
+                  Edit (⌘I)
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    onAskAboutSelection({
+                      path: activeFile.path,
+                      startLine: selectionRange.startLine,
+                      endLine: selectionRange.endLine,
+                      selectedText: selectionRange.selectedText,
+                      instruction: `Explain concisely how lines ${selectionRange.startLine}-${selectionRange.endLine} of ${activeFile.path} work.`,
+                      mode: 'ask',
+                    })
+                  }
+                  className="rounded-lg px-2 py-0.5 text-[#A9B8D6] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                >
+                  Explain
+                </button>
+              </div>
+            )}
           <div
             ref={gutterRef}
             className="w-14 shrink-0 select-none overflow-hidden border-r border-white/[0.06] bg-[#090B0F] py-4 pr-2 pl-1 text-right font-mono text-[12px] leading-6 tabular-nums text-[#4E586C]"
@@ -2060,7 +2131,7 @@ export function CursorEditor({
       {activeFile && (
         <div
           data-testid="editor-status-bar"
-          className="flex h-7 shrink-0 items-center justify-between gap-3 border-t border-white/[0.06] bg-[#09090B] px-3 font-mono text-[11px] text-[#71717A]"
+          className="studio-glass-bar flex h-7 shrink-0 items-center justify-between gap-3 border-t border-white/[0.08] px-3 font-mono text-[11px] text-[#8FA3C8]"
         >
           <div className="flex min-w-0 items-center gap-2 truncate">
             <span

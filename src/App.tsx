@@ -1585,6 +1585,25 @@ export default function App() {
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
+      if (e.altKey && !mod && !e.shiftKey && (e.key === ']' || e.key === '[')) {
+        if (modifiedPaths.length > 0) {
+          e.preventDefault();
+          const curIdx = modifiedPaths.indexOf(activeFilePath);
+          const delta = e.key === ']' ? 1 : -1;
+          const nextIdx =
+            curIdx === -1
+              ? 0
+              : (curIdx + delta + modifiedPaths.length) % modifiedPaths.length;
+          const nextPath = modifiedPaths[nextIdx];
+          setActiveFilePath(nextPath);
+          setOpenDiffSignal({ path: nextPath, nonce: Date.now() });
+          if (centerViewRef.current !== 'agent' && centerViewRef.current !== 'files') {
+            setCenterView('files');
+          }
+          setMobilePane('main');
+        }
+        return;
+      }
       if (!mod) {
         if (e.key === '?' && !e.altKey) {
           const target = e.target as HTMLElement | null;
@@ -1621,6 +1640,24 @@ export default function App() {
         setCenterView((prev) => (prev === 'agent' || prev === 'files' ? prev : 'agent'));
         setMobilePane('main');
         toggleSplitWorkspace();
+      } else if (key === 'g' && e.shiftKey) {
+        e.preventDefault();
+        setPrDrawerMode(activeGitHubPr ? 'review' : 'create');
+        setShowPrDrawer((v) => !v);
+      } else if ((key === '1' || key === '2' || key === '3') && !e.shiftKey && !e.altKey) {
+        const activeEl = (document.activeElement ?? e.target) as HTMLElement | null;
+        const isEditingInput =
+          activeEl &&
+          (activeEl.tagName === 'INPUT' ||
+            activeEl.tagName === 'TEXTAREA' ||
+            activeEl.tagName === 'SELECT' ||
+            activeEl.isContentEditable);
+        if (isEditingInput) return;
+        e.preventDefault();
+        if (key === '1') setCenterView('agent');
+        else if (key === '2') setCenterView('files');
+        else setCenterView(lastLabView);
+        setMobilePane('main');
       } else if (key === 'z' && e.shiftKey) {
         e.preventDefault();
         toggleFocusMode();
@@ -1644,7 +1681,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggleFocusMode, toggleSplitWorkspace]);
+  }, [activeFilePath, activeGitHubPr, lastLabView, modifiedPaths, toggleFocusMode, toggleSplitWorkspace]);
 
   // Persist active conversation into multi-session inbox
   useEffect(() => {
@@ -9574,6 +9611,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         files={files}
         artifacts={artifacts}
         workflows={projectWorkflows}
+        sessions={sessionSummaries}
+        onSelectSession={handleSelectSession}
         quickActions={(() => {
           const actions: CommandPaletteQuickAction[] = [];
           const activeFileObj = files.find((f) => f.path === activeFilePath);

@@ -1,10 +1,14 @@
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   Code2,
+  Copy,
   Eye,
   Globe,
+  Minus,
   Monitor,
+  Plus,
   RefreshCw,
   Smartphone,
   Sparkles,
@@ -193,6 +197,9 @@ function parseMermaid(rawCode: string): MermaidDiagramParsed | null {
 
 export function MermaidDiagramCard({ code }: { code: string }) {
   const [showSource, setShowSource] = useState(false);
+  const [zoomPct, setZoomPct] = useState(100);
+  const [copiedSvg, setCopiedSvg] = useState(false);
+  const svgRef = useRef<SVGSVGElement | null>(null);
   const svgUid = useId().replace(/:/g, '');
   const parsed = useMemo(() => parseMermaid(code), [code]);
 
@@ -418,25 +425,74 @@ export function MermaidDiagramCard({ code }: { code: string }) {
       : Math.max(140, (maxLevel + 1) * (nodeH + gapY) + 12);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#070A11]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-      <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-[11px] text-[#8B95A8]">
+    <div className="overflow-hidden rounded-xl border border-white/[0.1] bg-[#060B18]/92 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.03] px-3 py-1.5 text-[11px] text-[#8FA3C8]">
         <span className="flex items-center gap-1.5 font-mono text-[#93C5FD]">
           <Workflow className="h-3.5 w-3.5 text-[#38BDF8]" />
           <span>Mermaid Diagram</span>
         </span>
-        <button
-          type="button"
-          onClick={() => setShowSource(true)}
-          className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.07] hover:text-white"
-        >
-          <Code2 className="h-3 w-3" />
-          <span>Source</span>
-        </button>
+        <div className="flex items-center gap-1">
+          <div className="inline-flex items-center rounded-md border border-white/[0.08] bg-white/[0.03] px-0.5">
+            <button
+              type="button"
+              onClick={() => setZoomPct((z) => Math.max(75, z - 25))}
+              aria-label="Zoom out Mermaid diagram"
+              title="Zoom out"
+              className="rounded p-1 text-[#9AA4B8] hover:text-white cursor-pointer"
+            >
+              <Minus className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomPct(100)}
+              title="Reset zoom (100%)"
+              className="px-1.5 font-mono text-[10px] tabular-nums text-[#C5D3EE] hover:text-white cursor-pointer"
+            >
+              {zoomPct}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomPct((z) => Math.min(200, z + 25))}
+              aria-label="Zoom in Mermaid diagram"
+              title="Zoom in"
+              className="rounded p-1 text-[#9AA4B8] hover:text-white cursor-pointer"
+            >
+              <Plus className="h-3 w-3" />
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const xml = svgRef.current?.outerHTML;
+              if (!xml) return;
+              navigator.clipboard?.writeText(xml).catch(() => {});
+              setCopiedSvg(true);
+              window.setTimeout(() => setCopiedSvg(false), 1500);
+            }}
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+          >
+            {copiedSvg ? <Check className="h-3 w-3 text-[#34D399]" /> : <Copy className="h-3 w-3" />}
+            <span>{copiedSvg ? 'Copied' : 'SVG'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowSource(true)}
+            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+          >
+            <Code2 className="h-3 w-3" />
+            <span>Source</span>
+          </button>
+        </div>
       </div>
       <div className="overflow-x-auto p-3.5">
         <svg
+          ref={svgRef}
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
-          className="mx-auto h-auto w-full max-w-full"
+          style={{
+            width: `${zoomPct}%`,
+            minWidth: `${Math.round(Math.min(svgWidth, Math.max(420, svgWidth * 0.72)) * (zoomPct / 100))}px`,
+          }}
+          className="mx-auto h-auto"
           role="img"
           aria-label="Mermaid flowchart diagram"
         >

@@ -348,6 +348,7 @@ export function OtelObservabilityView({
   const [history, setHistory] = useState<TelemetryTimePoint[]>([]);
   const [recentResources, setRecentResources] = useState<BrowserResourceEntry[]>([]);
   const [copiedOtlp, setCopiedOtlp] = useState(false);
+  const [chartFocus, setChartFocus] = useState<'inference' | 'system'>('inference');
 
   // Real browser rAF FPS & frame-time measurement
   const frameStatsRef = useRef({ frames: 0, lastReset: performance.now(), fps: 60, frameMs: 16.7 });
@@ -964,94 +965,51 @@ export function OtelObservabilityView({
           </div>
         </div>
 
-        {/* 2x2 Real-Time OpenTelemetry Charts */}
+        {/* 2-Mode Chart Focus Bar + Filtered OpenTelemetry Charts */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            data-testid="telemetry-focus-tabs"
+            role="tablist"
+            aria-label="Telemetry chart focus"
+            className="inline-flex items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.03] p-1 text-xs font-medium"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={chartFocus === 'inference'}
+              onClick={() => setChartFocus('inference')}
+              className={`rounded-lg px-3 py-1 transition-colors cursor-pointer ${
+                chartFocus === 'inference'
+                  ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                  : 'text-[#8FA3C8] hover:text-white'
+              }`}
+            >
+              Inference &amp; Memory
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={chartFocus === 'system'}
+              onClick={() => setChartFocus('system')}
+              className={`rounded-lg px-3 py-1 transition-colors cursor-pointer ${
+                chartFocus === 'system'
+                  ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                  : 'text-[#8FA3C8] hover:text-white'
+              }`}
+            >
+              System &amp; Network
+            </button>
+          </div>
+          <span className="font-mono text-[10.5px] text-[#7D92BA]">
+            {chartFocus === 'inference'
+              ? 'Active LLM & WASM performance'
+              : 'Host OS metrics & browser transfers'}
+          </span>
+        </div>
+
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
-          <TimeSeriesChart
-            title="CPU Utilization & Main-Thread Frame Latency"
-            subtitle="Host OS CPU tick delta (%) and browser render frame duration (ms)"
-            labels={timeLabels}
-            yMaxHint={100}
-            series={[
-              {
-                id: 'host-cpu',
-                label: 'Host CPU',
-                color: '#38BDF8',
-                unit: '%',
-                values: history.map((h) => h.hostCpuPct),
-              },
-              {
-                id: 'frame-ms',
-                label: 'Frame',
-                color: '#A78BFA',
-                unit: 'ms',
-                values: history.map((h) => h.frameLatencyMs),
-              },
-            ]}
-          />
-
-          <TimeSeriesChart
-            title="Memory, WASM Arena & GPU Utilization"
-            subtitle="Host RAM %, active browser JS heap / WASM arena, and host GPU % when available"
-            labels={timeLabels}
-            yMaxHint={100}
-            series={[
-              {
-                id: 'host-mem',
-                label: 'Host RAM',
-                color: '#34D399',
-                unit: '%',
-                values: history.map((h) => h.hostMemPct),
-              },
-              {
-                id: 'host-gpu',
-                label: 'Host GPU',
-                color: '#F59E0B',
-                unit: '%',
-                values: history.map((h) => h.hostGpuPct),
-              },
-              {
-                id: 'wasm-mb',
-                label: 'WASM',
-                color: '#4F8BFF',
-                unit: ' MiB',
-                values: history.map((h) => (h.wasmArenaMb > 0 ? h.wasmArenaMb : null)),
-                formatValue: (v) => `${v.toFixed(1)} MiB`,
-              },
-            ]}
-          />
-
-          <TimeSeriesChart
-            title="Network Traffic Over Time"
-            subtitle="Host interface Rx/Tx (/proc/net/dev) and browser resource transfer throughput (KiB/s)"
-            labels={timeLabels}
-            series={[
-              {
-                id: 'host-rx',
-                label: 'Host Rx',
-                color: '#38BDF8',
-                unit: ' KiB/s',
-                values: history.map((h) => h.hostNetRxKbps),
-                formatValue: (v) => formatRateKbps(v),
-              },
-              {
-                id: 'host-tx',
-                label: 'Host Tx',
-                color: '#34D399',
-                unit: ' KiB/s',
-                values: history.map((h) => h.hostNetTxKbps),
-                formatValue: (v) => formatRateKbps(v),
-              },
-              {
-                id: 'browser-net',
-                label: 'Browser',
-                color: '#F59E0B',
-                unit: ' KiB/s',
-                values: history.map((h) => h.browserNetKbps),
-                formatValue: (v) => formatRateKbps(v),
-              },
-            ]}
-          />
-
+          {chartFocus === 'inference' ? (
+          <>
           <TimeSeriesChart
             title="LLM Inference Throughput & Confidence Over Time"
             subtitle="Recorded generation turns from Studio & API · click any point to inspect its 4D trace"
@@ -1088,6 +1046,96 @@ export function OtelObservabilityView({
               },
             ]}
           />
+
+          <TimeSeriesChart
+            title="Memory, WASM Arena & GPU Utilization"
+            subtitle="Host RAM %, active browser JS heap / WASM arena, and host GPU % when available"
+            labels={timeLabels}
+            yMaxHint={100}
+            series={[
+              {
+                id: 'host-mem',
+                label: 'Host RAM',
+                color: '#34D399',
+                unit: '%',
+                values: history.map((h) => h.hostMemPct),
+              },
+              {
+                id: 'host-gpu',
+                label: 'Host GPU',
+                color: '#F59E0B',
+                unit: '%',
+                values: history.map((h) => h.hostGpuPct),
+              },
+              {
+                id: 'wasm-mb',
+                label: 'WASM',
+                color: '#4F8BFF',
+                unit: ' MiB',
+                values: history.map((h) => (h.wasmArenaMb > 0 ? h.wasmArenaMb : null)),
+                formatValue: (v) => `${v.toFixed(1)} MiB`,
+              },
+            ]}
+          />
+          </>
+          ) : (
+          <>
+          <TimeSeriesChart
+            title="CPU Utilization & Main-Thread Frame Latency"
+            subtitle="Host OS CPU tick delta (%) and browser render frame duration (ms)"
+            labels={timeLabels}
+            yMaxHint={100}
+            series={[
+              {
+                id: 'host-cpu',
+                label: 'Host CPU',
+                color: '#38BDF8',
+                unit: '%',
+                values: history.map((h) => h.hostCpuPct),
+              },
+              {
+                id: 'frame-ms',
+                label: 'Frame',
+                color: '#A78BFA',
+                unit: 'ms',
+                values: history.map((h) => h.frameLatencyMs),
+              },
+            ]}
+          />
+
+          <TimeSeriesChart
+            title="Network Traffic Over Time"
+            subtitle="Host interface Rx/Tx (/proc/net/dev) and browser resource transfer throughput (KiB/s)"
+            labels={timeLabels}
+            series={[
+              {
+                id: 'host-rx',
+                label: 'Host Rx',
+                color: '#38BDF8',
+                unit: ' KiB/s',
+                values: history.map((h) => h.hostNetRxKbps),
+                formatValue: (v) => formatRateKbps(v),
+              },
+              {
+                id: 'host-tx',
+                label: 'Host Tx',
+                color: '#34D399',
+                unit: ' KiB/s',
+                values: history.map((h) => h.hostNetTxKbps),
+                formatValue: (v) => formatRateKbps(v),
+              },
+              {
+                id: 'browser-net',
+                label: 'Browser',
+                color: '#F59E0B',
+                unit: ' KiB/s',
+                values: history.map((h) => h.browserNetKbps),
+                formatValue: (v) => formatRateKbps(v),
+              },
+            ]}
+          />
+          </>
+          )}
         </div>
 
         {/* Bottom 12-Column Detail Grid */}
