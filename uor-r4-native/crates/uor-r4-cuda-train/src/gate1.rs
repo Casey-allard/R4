@@ -4521,14 +4521,13 @@ fn export_v10(
                 split_e8_planes(&drv.dtoh_copy(&gb.down_idx)?, &drv.dtoh_copy(&gb.down_q)?, &drv.dtoh_copy(&gb.down_g)?, ne, rows, cols)
             };
             let file = resume_e8.map(|(u, dn)| if which == 0 { &u[bi] } else { &dn[bi] });
-            // Offsets (in weights) of the live groups equal to the resumed file's group: whatever the shadow re-quantizes to,
-            // such a group is exported as the file's own canonical, in-range group.
-            let mut file_groups: Vec<usize> = Vec::new();
+            // (expert, group, offset in weights) of the live groups equal to the resumed file's group.
+            let mut file_groups: Vec<(usize, usize, usize)> = Vec::new();
             for (e, (lm, sm)) in live.iter().zip(scratch.iter()).enumerate() {
                 for n in 0..lm.num_groups() {
                     let in_file = file.is_some_and(|f| e8_group_eq(lm, &f[e], n));
                     if in_file {
-                        file_groups.push(e * rows * cols + n * V10_GROUP_SIZE);
+                        file_groups.push((e, n, e * rows * cols + n * V10_GROUP_SIZE));
                     }
                     if e8_group_eq(lm, sm, n) {
                         from_shadow += 1;
@@ -4539,15 +4538,28 @@ fn export_v10(
                     }
                 }
             }
-            // Raw-G overflow must be counted on groups whose exported planes come from re-quantizing the shadow, never on a
-            // group equal to the file's own. When this matrix has overflows and file-equal groups, it is re-quantized once more
-            // with those groups' shadows zeroed (a zero group codes as G = 0 and cannot overflow; groups are independent).
+            // Raw-G overflow is counted on every group training changed. A group this run never trained keeps the file's
+            // planes and its shadow still holds, bit for bit, the weights decoded from them (G·W̃·2^-19, as at resume): its
+            // overflow belongs to the file, not to this run, and it is exported as the file's own planes. When this matrix
+            // has overflows, it is re-quantized once more with those untrained groups' shadows zeroed (a zero group codes as
+            // G = 0 and cannot overflow; groups are quantized independently). A trained group counts even when its clamped
+            // re-quantization lands back on the file's planes.
             let delta = drv.dtoh_copy(&s_ovf)?[0];
-            if delta > 0 && !file_groups.is_empty() {
-                let mut masked = drv.dtoh_copy(if which == 0 { &gb.up_shadow } else { &gb.down_shadow })?;
-                for &o in &file_groups {
-                    masked[o..o + V10_GROUP_SIZE].fill(0.0);
+            let mut untrained = 0usize;
+            let mut masked = Vec::new();
+            if let (true, Some(f)) = (delta > 0 && !file_groups.is_empty(), file) {
+                masked = drv.dtoh_copy(if which == 0 { &gb.up_shadow } else { &gb.down_shadow })?;
+                for &(e, n, o) in &file_groups {
+                    let gs = f[e].g[n] as f32;
+                    let same = f[e].w_tilde_group(n).iter().zip(&masked[o..o + V10_GROUP_SIZE])
+                        .all(|(&w, &s)| (gs * w as f32 / 524_288.0).to_bits() == s.to_bits());
+                    if same {
+                        masked[o..o + V10_GROUP_SIZE].fill(0.0);
+                        untrained += 1;
+                    }
                 }
+            }
+            if untrained > 0 {
                 if s_shadow.is_none() {
                     s_shadow = Some(drv.alloc_zeros::<f32>(n_w)?);
                 }
@@ -4579,7 +4591,7 @@ fn export_v10(
     println!(
         "[V10-PLANES] {} | groups: {from_shadow} equal Q(shadow), {from_file} keep the resumed file's planes, 0 stray, overflow_groups=0{}",
         out_path,
-        if ovf_file_only > 0 { format!(" ({ovf_file_only} raw-G overflows on groups equal to the resumed file's, exported as the file's)") } else { String::new() }
+        if ovf_file_only > 0 { format!(" ({ovf_file_only} raw-G overflows on groups this run never trained, exported as the resumed file's planes)") } else { String::new() }
     );
 
     let val_bpb = last_val.bpt / avg_bytes_per_tok;
