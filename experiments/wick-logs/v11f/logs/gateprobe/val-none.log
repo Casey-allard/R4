@@ -1,0 +1,2 @@
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.3175 Top1=67.99% (hits 1680, n=2471)
+exit=0

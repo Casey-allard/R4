@@ -1,0 +1,3 @@
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.3264 Top1=68.76% (hits 1699, n=2471)
+[VALCUT] h7 writes zeroed by the cutoff, all tokens x blocks: 56.6% of 1179648
+exit=0

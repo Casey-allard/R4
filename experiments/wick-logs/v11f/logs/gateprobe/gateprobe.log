@@ -1,0 +1,134 @@
+=== 2026-12-16T23:40:59Z gate probe, head 2af9f17
+binaries fe190aad854639c8 615cc7e52f24a73d 4cf970d1f0eb0403
+## none: GATE_PROBE=none
+[RECALL L=   16] hit%: M= 96.1 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=366 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 94.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=412 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 93.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=560 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 79.7 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=538 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 44.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=1 alt=664 nomem=469 | P(sh
+[Z L=512] ALL h7 | z fact -7 [-34, 19] filler -159 [-280, -62] | beta fact 17 [12, 24] filler 4 [2, 9]
+[CUT L=512] ALL | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 0.0%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 17 p99 84 max 327 | all tokens: |M|>512 0.000% max 430 | hmem at cap 0.0000%
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.3175 Top1=67.99% (hits 1680, n=2471)
+--- none done in 188 s
+anchor no override, probe-e vs PR 22: 0 of 10 lines differ
+anchor no override, kq-e vs PR 22: 0 of 1995 lines differ
+anchor no override, val vs PR 22: 0 of 1 lines differ
+anchor no override, saturation vs the bias sweep: 0 of 5 lines differ
+## shift80: GATE_PROBE=cut=-4096,shift=80
+[RECALL L=   16] hit%: M= 96.9 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=591 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 93.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=687 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 89.1 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=692 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 72.7 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=734 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 35.2 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=12 alt=759 nomem=469 | P(s
+[Z L=512] ALL h7 | z fact -6 [-34, 18] filler -158 [-276, -61] | beta fact 55 [33, 92] filler 9 [3, 22]
+[CUT L=512] ALL | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 0.0%
+[SAT L=512] h7 ALL | query: |M|>512 0.001% median 35 p99 173 max 516 | all tokens: |M|>512 0.000% max 627 | hmem at cap 0.0000%
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.9170 Top1=61.31% (hits 1515, n=2471)
+[VALCUT] h7 writes zeroed by the cutoff, all tokens x blocks: 0.0% of 1179648
+--- shift80 done in 179 s
+anchor +80 shift, recallprobe vs the bias sweep: 0 of 10 lines differ
+anchor +80 shift, kqprobe SURV vs the bias sweep: 0 of 97 lines differ
+anchor +80 shift, kqprobe BETA vs the bias sweep: 0 of 98 lines differ
+anchor +80 shift, val vs the bias sweep: 0 of 1 lines differ
+ANCHORS_OK
+## foff: GATE_PROBE=filler_off
+[RECALL L=   16] hit%: M= 96.9 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=392 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 96.9 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=461 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 95.3 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=514 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 93.8 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=523 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 82.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=633 nomem=469 | P(sh
+[Z L=512] ALL h7 | z fact -7 [-34, 19] filler -159 [-279, -61] | beta fact 17 [12, 24] filler 0 [0, 0]
+[CUT L=512] ALL | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 6 p99 42 max 170 | all tokens: |M|>512 0.000% max 188 | hmem at cap 0.0000%
+--- foff done in 173 s
+## fact64: GATE_PROBE=fact=64
+[RECALL L=   16] hit%: M= 98.4 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=594 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 97.7 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=680 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 96.9 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=702 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 98.4 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=853 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 87.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=916 nomem=469 | P(sh
+[Z L=512] ALL h7 | z fact -6 [-34, 19] filler -159 [-280, -61] | beta fact 64 [64, 64] filler 4 [2, 9]
+[CUT L=512] ALL | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 0.0%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 21 p99 91 max 332 | all tokens: |M|>512 0.000% max 430 | hmem at cap 0.0000%
+--- fact64 done in 154 s
+## fact128: GATE_PROBE=fact=128
+[RECALL L=   16] hit%: M= 98.4 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=710 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 97.7 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=824 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 96.9 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=860 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 97.7 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=865 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 91.4 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=1071 nomem=469 | P(s
+[Z L=512] ALL h7 | z fact -7 [-35, 18] filler -159 [-279, -61] | beta fact 128 [128, 128] filler 4 [2, 9]
+[CUT L=512] ALL | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 0.0%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 28 p99 122 max 340 | all tokens: |M|>512 0.000% max 430 | hmem at cap 0.0000%
+--- fact128 done in 158 s
+## foff64: GATE_PROBE=filler_off,fact=64
+[RECALL L=   16] hit%: M= 98.4 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=603 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 97.7 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=755 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 96.9 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=605 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 97.7 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=756 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 91.4 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=883 nomem=469 | P(sh
+[Z L=512] ALL h7 | z fact -6 [-34, 19] filler -159 [-278, -61] | beta fact 64 [64, 64] filler 0 [0, 0]
+[CUT L=512] ALL | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 19 p99 81 max 139 | all tokens: |M|>512 0.000% max 157 | hmem at cap 0.0000%
+--- foff64 done in 156 s
+## foff128: GATE_PROBE=filler_off,fact=128
+[RECALL L=   16] hit%: M= 97.7 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=717 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 96.9 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=746 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 96.1 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=844 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 97.7 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=837 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 93.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=1141 nomem=469 | P(s
+[Z L=512] ALL h7 | z fact -7 [-35, 18] filler -159 [-278, -61] | beta fact 128 [128, 128] filler 0 [0, 0]
+[CUT L=512] ALL | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 36 p99 155 max 269 | all tokens: |M|>512 0.000% max 330 | hmem at cap 0.0000%
+--- foff128 done in 156 s
+## cut180: GATE_PROBE=cut=-180
+[RECALL L=   16] hit%: M= 96.1 M0(no mem)=  0.0 alt(v unseen)=  1.6 | median rank of v: shown=0 alt=351 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 93.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=383 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 88.3 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=512 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 78.1 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=434 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 52.3 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=617 nomem=469 | P(sh
+[Z L=512] ALL h7 | z fact -7 [-35, 19] filler -159 [-279, -61] | beta fact 17 [12, 24] filler 0 [0, 0]
+[CUT L=512] ALL | zeroed by the cutoff: fact 10.8% filler 75.6% | beta = 0: fact 10.8% filler 75.6%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 15 p99 82 max 332 | all tokens: |M|>512 0.000% max 441 | hmem at cap 0.0000%
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.4108 Top1=67.42% (hits 1666, n=2471)
+[VALCUT] h7 writes zeroed by the cutoff, all tokens x blocks: 69.2% of 1179648
+--- cut180 done in 174 s
+## cut200: GATE_PROBE=cut=-200
+[RECALL L=   16] hit%: M= 96.1 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=374 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 94.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=395 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 92.2 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=539 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 77.3 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=507 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 54.7 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=650 nomem=469 | P(sh
+[Z L=512] ALL h7 | z fact -7 [-34, 19] filler -159 [-279, -61] | beta fact 17 [12, 24] filler 0 [0, 9]
+[CUT L=512] ALL | zeroed by the cutoff: fact 7.0% filler 69.0% | beta = 0: fact 7.0% filler 69.0%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 16 p99 82 max 327 | all tokens: |M|>512 0.000% max 441 | hmem at cap 0.0000%
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.3529 Top1=68.35% (hits 1689, n=2471)
+[VALCUT] h7 writes zeroed by the cutoff, all tokens x blocks: 62.5% of 1179648
+--- cut200 done in 175 s
+## cut220: GATE_PROBE=cut=-220
+[RECALL L=   16] hit%: M= 96.9 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=385 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 94.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=394 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 93.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=533 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 82.0 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=581 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 53.9 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=614 nomem=469 | P(sh
+[Z L=512] ALL h7 | z fact -7 [-34, 19] filler -159 [-279, -62] | beta fact 17 [12, 24] filler 0 [0, 9]
+[CUT L=512] ALL | zeroed by the cutoff: fact 5.1% filler 63.2% | beta = 0: fact 5.1% filler 63.2%
+[SAT L=512] h7 ALL | query: |M|>512 0.000% median 16 p99 83 max 327 | all tokens: |M|>512 0.000% max 430 | hmem at cap 0.0000%
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.3264 Top1=68.76% (hits 1699, n=2471)
+[VALCUT] h7 writes zeroed by the cutoff, all tokens x blocks: 56.6% of 1179648
+--- cut220 done in 176 s
+## cut200s80: GATE_PROBE=cut=-200,shift=80
+[RECALL L=   16] hit%: M= 94.5 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=552 nomem=294 | P(sh
+[RECALL L=   64] hit%: M= 89.8 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=631 nomem=369 | P(sh
+[RECALL L=  128] hit%: M= 86.7 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=664 nomem=482 | P(sh
+[RECALL L=  256] hit%: M= 75.8 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=714 nomem=393 | P(sh
+[RECALL L=  512] hit%: M= 46.1 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=2 alt=738 nomem=469 | P(sh
+[Z L=512] ALL h7 | z fact -6 [-34, 18] filler -158 [-274, -61] | beta fact 55 [33, 92] filler 0 [0, 22]
+[CUT L=512] ALL | zeroed by the cutoff: fact 7.2% filler 68.4% | beta = 0: fact 7.2% filler 68.4%
+[SAT L=512] h7 ALL | query: |M|>512 0.001% median 37 p99 183 max 519 | all tokens: |M|>512 0.000% max 657 | hmem at cap 0.0000%
+[VALCPU] val tokens 2000000 rows 48 x 2048 | NLL=2.9050 Top1=61.39% (hits 1517, n=2471)
+[VALCUT] h7 writes zeroed by the cutoff, all tokens x blocks: 61.4% of 1179648
+--- cut200s80 done in 176 s
+checkpoint unchanged
+GATEPROBE_DONE 2026-12-17T00:12:11Z

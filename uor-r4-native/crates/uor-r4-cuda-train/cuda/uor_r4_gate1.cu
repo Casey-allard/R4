@@ -3153,7 +3153,9 @@ __device__ __forceinline__ int64_t beta_gate_q8_v11e_dev(int32_t z) {
 // beta_gate_q8(z) instead of 128. z is saved in the |q| slot of saved_kq_r (unused by tied keys; exact in float).
 // DECAY_Q10 (V11-D, mode 8): the per-head decay is HEAD_DECAY_Q10_V11D / 1024 instead of HEAD_DECAY_Q8_V6 / 256.
 // GATE_L3 (V11-E, mode 9): the write strength is beta_gate_q8_v11e(z), the cubic gate, instead of beta_gate_q8(z).
-template <int DK, bool GATE = false, bool DECAY_Q10 = false, bool GATE_L3 = false>
+// GATE_BIAS (V11-F, mode 10): the gate input is z_eff = clamp(z + b[head], +-4096) with the learned per-head Q8 bias
+// b = w_sh_q[0..num_heads-1] (a tensor modes 1-9 never read), and the saved z slot holds z_eff.
+template <int DK, bool GATE = false, bool DECAY_Q10 = false, bool GATE_L3 = false, bool GATE_BIAS = false>
 __device__ __forceinline__ void hopf_qkn_seq_fwd_body(
     const int32_t* __restrict__ pre_normed,
     int32_t* __restrict__ carriers,
@@ -3199,6 +3201,7 @@ __device__ __forceinline__ void hopf_qkn_seq_fwd_body(
     int64_t decay = DECAY_Q10 ? HEAD_DECAY_Q10_V11D[decay_idx] : HEAD_DECAY_Q8_V6[decay_idx];
     int total_modes = num_heads * DK;
     int col = head * DK + c;  // this thread's q/k column (c < DK only)
+    const int32_t b_gate = GATE_BIAS ? static_cast<int32_t>(w_sh_q[head]) : 0;
 
     for (int t = 0; t < T; ++t) {
         size_t tok_idx = static_cast<size_t>(b) * T + t;
@@ -3243,6 +3246,7 @@ __device__ __forceinline__ void hopf_qkn_seq_fwd_body(
             if (saved_kq_r != nullptr && c == 0) {
                 saved_kq_r[(tok_idx * num_heads + head) * 2] = static_cast<float>(rk);
                 saved_kq_r[(tok_idx * num_heads + head) * 2 + 1] =
+                    GATE_BIAS ? static_cast<float>(clamp_i32(static_cast<int64_t>(q_in[tok_idx * total_modes + head]) + b_gate, -4096, 4096)) :
                     GATE ? static_cast<float>(q_in[tok_idx * total_modes + head]) : static_cast<float>(rq);
             }
         }
@@ -3275,7 +3279,8 @@ __device__ __forceinline__ void hopf_qkn_seq_fwd_body(
             }
             err = clamp_i64(v0 - (vold >> hm_shift), -2048, 2048);
         }
-        const int64_t beta_q8 = GATE_L3 ? beta_gate_q8_v11e_dev(q_in[tok_idx * total_modes + head])
+        const int64_t beta_q8 = GATE_BIAS ? beta_gate_q8_v11e_dev(clamp_i32(static_cast<int64_t>(q_in[tok_idx * total_modes + head]) + b_gate, -4096, 4096))
+                              : GATE_L3 ? beta_gate_q8_v11e_dev(q_in[tok_idx * total_modes + head])
                               : GATE ? beta_gate_q8_dev(q_in[tok_idx * total_modes + head]) : 128;
         int64_t acc = 0;
         for (int m = 0; m < DK; ++m) {
@@ -3314,9 +3319,11 @@ __device__ __forceinline__ void hopf_qkn_seq_fwd_body(
 ///   d_beta = sum_c err_f * proj;  d_z = d_beta * 256 * 32 / (64 + |z|)^2 / sqrt(d_head), written to d_q row `head`
 /// (the other d_q rows stay 0). The 256 is d(beta)/d(z/256): every d_q/d_k here is per Q8 float unit.
 /// GATE_L3 (V11-E, mode 9): beta_f = beta_gate_q8_v11e(z) / 256 and the derivative factor is 384 * r^3 / (128 + |z|), r = 128 / (128 + |z|).
+/// GATE_BIAS (V11-F, mode 10): the saved z is z_eff; the bias gradient d_z * sqrt(d_head) (undoing 1/sqrt(d_head), so it
+/// is per Q8 float unit of b) is summed over the row and added once per (row, head) to grad_w_sh_q[head].
 /// Experiment A: the dhmem fuse of the memory backward (it was +-4). d_v, d_q/d_k and d_carrier stay at +-4.
 constexpr float QKN_DHMEM_FUSE = 16.0f;
-template <int DK, bool GATE = false, bool DECAY_Q10 = false, bool GATE_L3 = false>
+template <int DK, bool GATE = false, bool DECAY_Q10 = false, bool GATE_L3 = false, bool GATE_BIAS = false>
 __device__ __forceinline__ void hopf_qkn_seq_bwd_body(
     const int32_t* __restrict__ saved_normed,
     const int32_t* __restrict__ saved_v_proj,
@@ -3390,6 +3397,7 @@ __device__ __forceinline__ void hopf_qkn_seq_bwd_body(
     float d_lag1 = 0.0f, d_lag2 = 0.0f, d_lag3 = 0.0f;
     float g_wout_acc = 0.0f;
     uint32_t n_gt4 = 0;
+    float g_bias_acc = 0.0f;  // V11-F, thread c = 0 only
     uint32_t n_fuse_hm = 0, n_fuse_v = 0, n_fuse_qk = 0, n_fuse_dc = 0;
     if (c < DK) sh_pend[c] = 0.0f;
     __syncthreads();
@@ -3559,6 +3567,7 @@ __device__ __forceinline__ void hopf_qkn_seq_bwd_body(
                 }
                 if (fabsf(dz) > 4.0f) ++n_fuse_qk;
                 d_q_out[tok_idx * total_modes + head] = fminf(fmaxf(dz, -4.0f), 4.0f);
+                if (GATE_BIAS) g_bias_acc += sqrtf(static_cast<float>(d_head)) * fminf(fmaxf(dz, -4.0f), 4.0f);
             }
             if (fabsf(dq_raw) > 4.0f) ++n_fuse_qk;
             if (fabsf(dk_raw) > 4.0f) ++n_fuse_qk;
@@ -3581,6 +3590,7 @@ __device__ __forceinline__ void hopf_qkn_seq_bwd_body(
     atomicAdd(&grad_w_conv[2 * d_model + dim], gw_c2);
     atomicAdd(&grad_w_conv[3 * d_model + dim], gw_c3);
     atomicAdd(&grad_w_sh_out[dim], g_wout_acc);
+    if (GATE_BIAS && c == 0) atomicAdd(&grad_w_sh_q[head], g_bias_acc);
     if (dhmem_gt4 != nullptr && n_gt4) atomicAdd(&dhmem_gt4[slot], n_gt4);
     if (fuse_counts != nullptr) {
         uint32_t* fc = fuse_counts + slot * 4;
@@ -3714,6 +3724,31 @@ extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_fwd_dk16_gate_q
     int32_t mem_mode
 ) {
     hopf_qkn_seq_fwd_body<16, true, true, true>(pre_normed, carriers, q_in, k_in, v_in, w_conv, w_rotor, w_sh_k, w_sh_q, w_sh_out, saved_kq_sh, saved_sh_basis, saved_hmem, B, T, d_model, num_heads, saved_kq_r, mem_mode);
+}
+
+// V11-F (--mem-mode v11f = 10): the V11-E path with the per-head gate bias (GATE_BIAS).
+extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel(
+    const int32_t* __restrict__ pre_normed,
+    int32_t* __restrict__ carriers,
+    const int32_t* __restrict__ q_in,
+    const int32_t* __restrict__ k_in,
+    const int32_t* __restrict__ v_in,
+    const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_rotor,
+    const int16_t* __restrict__ w_sh_k,
+    const int16_t* __restrict__ w_sh_q,
+    const int16_t* __restrict__ w_sh_out,
+    int16_t* __restrict__ saved_kq_sh,
+    int16_t* __restrict__ saved_sh_basis,
+    void* __restrict__ saved_hmem,  // int16 [B * T * d_model * 8] (modes 1-4) or int32 (mode 5, Q18); nullable
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads,
+    float* __restrict__ saved_kq_r,
+    int32_t mem_mode
+) {
+    hopf_qkn_seq_fwd_body<16, true, true, true, true>(pre_normed, carriers, q_in, k_in, v_in, w_conv, w_rotor, w_sh_k, w_sh_q, w_sh_out, saved_kq_sh, saved_sh_basis, saved_hmem, B, T, d_model, num_heads, saved_kq_r, mem_mode);
 }
 
 // d_k = 8 instantiation (modes 1-5; the original kernel, unchanged results).
@@ -3864,4 +3899,34 @@ extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_bwd_dk16_gate_q
     uint32_t* __restrict__ dhmem_gt4
 ) {
     hopf_qkn_seq_bwd_body<16, true, true, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode, dhmem_gt4);
+}
+
+// V11-F (--mem-mode v11f = 10): the V11-E path with the per-head gate bias (GATE_BIAS).
+extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel(
+    const int32_t* __restrict__ saved_normed,
+    const int32_t* __restrict__ saved_v_proj,
+    const int16_t* __restrict__ saved_kq_sh,
+    const int16_t* __restrict__ saved_sh_basis,
+    const void* __restrict__ saved_hmem,  // int16 (modes 1-4, Q10) or int32 (mode 5, Q18)
+    const int16_t* __restrict__ w_conv,
+    const int16_t* __restrict__ w_sh_out,
+    float* __restrict__ d_carrier,
+    float* __restrict__ d_q_out,
+    float* __restrict__ d_k_out,
+    float* __restrict__ d_v_out,
+    float* __restrict__ grad_w_conv,
+    float* __restrict__ grad_w_sh_out,
+    float* __restrict__ grad_w_sh_q,
+    float* __restrict__ grad_w_sh_k,
+    uint32_t* __restrict__ fuse_counts,
+    int32_t slot,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t num_heads,
+    const float* __restrict__ saved_kq_r,
+    int32_t mem_mode,
+    uint32_t* __restrict__ dhmem_gt4
+) {
+    hopf_qkn_seq_bwd_body<16, true, true, true, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode, dhmem_gt4);
 }

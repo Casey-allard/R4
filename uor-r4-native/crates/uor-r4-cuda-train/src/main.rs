@@ -714,7 +714,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "v11c" | "d2_kshift_tied_q18_dk16_gate" | "7" => 7,
                     "v11d" | "d2_kshift_tied_q18_dk16_gate_q10" | "8" => 8,
                     "v11e" | "d2_kshift_tied_q18_dk16_gate_q10_l3" | "9" => 9,
-                    other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d or v11e (got {other})"),
+                    "v11f" | "d2_kshift_tied_q18_dk16_gate_q10_l3_bias" | "10" => 10,
+                    other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d, v11e or v11f (got {other})"),
                 };
                 i += 2;
             }

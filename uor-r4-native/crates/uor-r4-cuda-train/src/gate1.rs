@@ -15,7 +15,7 @@ use std::ffi::c_void;
 use std::time::Instant;
 use uor_r4_core::model::{
     default_v5_expert_inter, default_v5_ro_dim, default_v5_shared_inter, eval_ngram_baselines,
-    find_clean_prompt_start, forward_step_exact, forward_step_with_rep_penalty,
+    find_clean_prompt_start, forward_step_exact, forward_step_with_rep_penalty, quantize_gate_bias_q8,
     run_rung1_recall_suite, LearnedBlock, SimpleVocabDecoder, UorlV2Header, UorlV2Model,
     UorlV2State, UortDataset, ACT_PLANES, ASSOC_MODES_V11B, ASSOC_MODES_V6, CONV_TAPS, UORL_V8_VERSION,
 };
@@ -85,7 +85,8 @@ pub struct Gate1Config {
     /// 5 = V11-A (S2 with Q18 hmem, round-half-away decay, i32 saved hmem); 6 = V11-B (V11-A at 16 modes per head,
     /// tied keys, no W_q); 7 = V11-C (V11-B with the learned per-head write gate in w_attn_q);
     /// 8 = V11-D (V11-C with the Q10 /1024 per-head decays HEAD_DECAY_Q10_V11D);
-    /// 9 = V11-E (V11-D with the cubic write gate beta_gate_q8_v11e). Needs
+    /// 9 = V11-E (V11-D with the cubic write gate beta_gate_q8_v11e);
+    /// 10 = V11-F (V11-E with a learned per-head Q8 gate bias in w_sh_q[0..num_heads]). Needs
     /// --carrier-exact-bwd, no --resume.
     pub mem_mode: u8,
 }
@@ -1587,8 +1588,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
         p2_mix_diag: drv.get_function(module, "p2_mix_diag_kernel")?,
-        hopf_qkn_fwd: drv.get_function(module, match gcfg.mem_mode { 9 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_fwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_fwd_dk16_kernel", _ => "hopf_qkn_seq_fwd_kernel" })?,
-        hopf_qkn_bwd: drv.get_function(module, match gcfg.mem_mode { 9 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_bwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_bwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_bwd_dk16_kernel", _ => "hopf_qkn_seq_bwd_kernel" })?,
+        hopf_qkn_fwd: drv.get_function(module, match gcfg.mem_mode { 10 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel", 9 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_fwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_fwd_dk16_kernel", _ => "hopf_qkn_seq_fwd_kernel" })?,
+        hopf_qkn_bwd: drv.get_function(module, match gcfg.mem_mode { 10 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel", 9 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_bwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_bwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_bwd_dk16_kernel", _ => "hopf_qkn_seq_bwd_kernel" })?,
         shm: if gcfg.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 },
         mem_mode: gcfg.mem_mode as i32,
         p2_expert_diag: drv.get_function(module, "p2_expert_diag_kernel")?,
@@ -1600,8 +1601,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
     let shm = kernels.shm;
     let qk_dim = nh * shm;
-    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 9) {
-        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e needs --carrier-exact-bwd and a fresh init (no --resume)".into());
+    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 10) {
+        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume)".into());
     }
     if gcfg.w_sh_out_init_q10 != 0 && gcfg.resume_path.is_some() {
         return Err("--w-sh-out-init-q10 sets a fresh init and cannot be combined with --resume".into());
@@ -1644,7 +1645,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         init_model.to_v11b(0x554F_524C_2026_0008);
     }
     if gcfg.mem_mode >= 7 {
-        // V11-C, V11-D and V11-E: the V11-B init plus the write-gate rows (num_heads) in w_attn_q.
+        // V11-C to V11-F: the V11-B init plus the write-gate rows (num_heads) in w_attn_q.
         init_model.to_v11c(0x554F_524C_2026_0008);
     }
     if gcfg.w_sh_out_init_q10 > 0 {
@@ -1927,6 +1928,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_clamp_stats = drv.alloc_zeros::<u64>(HOPF_CLAMP_STATS * nb.max(1))?;
     let mut d_fuse_cnt = drv.alloc_zeros::<u32>(4 * nb.max(1))?;
     let mut d_dhmem_gt4 = drv.alloc_zeros::<u32>(nb.max(1))?;
+    let mut gate_bias_q8 = vec![vec![0i16; nh]; nb]; // V11-F: the served biases, for the log
     // P2 (read-only diag): mid-norm input split and expert share, per block.
     let mut d_p2_mix = drv.alloc_zeros::<u64>(P2_MIX_SUMS * nb.max(1))?;
     let mut d_p2_exp = drv.alloc_zeros::<u64>(P2_EXP_SUMS * nb.max(1))?;
@@ -2248,7 +2250,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let mut read_mode_i: i32 = match kernels.mem_mode {
                     0 => 0,
                     5 => 2,
-                    6..=9 => 3,
+                    6..=10 => 3,
                     _ => 1,
                 };
                 let mut cs_params = [
@@ -3134,6 +3136,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         let parts: Vec<String> = (0..nb).rev().map(|k| format!("b{k} gt4={}", g[k])).collect();
                         println!("[P1    step={:5}] dhmem past +-4 this step (the old fuse; counted, not clipped): {}", step, parts.join(" | "));
                     }
+                    if gcfg.mem_mode == 10 {
+                        let parts: Vec<String> = (0..nb).rev().map(|k| format!("b{k} {:?}", gate_bias_q8[k])).collect();
+                        println!("[GATEBIAS step={:5}] b_q8 per head used by this step: {}", step, parts.join(" | "));
+                    }
                 }
 
                 // P2 (read-only): split of the mid-norm input and the expert share. Last block first.
@@ -3508,6 +3514,14 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let mut sc_q12 = 4096.0f32;
                 let mut max_q12 = 8192i32;
                 let sh_grid = (((sh_kq_len_i32 as usize) + 255) / 256) as u32;
+                // Modes 1..=9 give w_sh_q a zero gradient, which the kernel skips. V11-F trains the per-head gate bias
+                // in its first num_heads entries: Q8, +-8.0, no weight decay, and the model's full rate (peak --lr)
+                // rather than the 0.35x block rate.
+                let gate_bias = kernels.mem_mode == 10;
+                let mut lr_shq = if gate_bias { lr_arg } else { lr_block_arg };
+                let mut wd_shq = if gate_bias { 0.0f32 } else { wd_arg };
+                let mut sc_shq = if gate_bias { 256.0f32 } else { sc_q12 };
+                let mut max_shq = if gate_bias { 2048i32 } else { max_q12 };
                 let mut shq_params = [
                     gb.w_sh_q_shadow.as_param(),
                     gb.w_sh_q_m.as_param(),
@@ -3515,16 +3529,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     d_grad_sh_q.as_param(),
                     gb.w_sh_q.as_param(),
                     arg_ptr(&mut sh_kq_len_i32),
-                    arg_ptr(&mut lr_block_arg),
+                    arg_ptr(&mut lr_shq),
                     arg_ptr(&mut inv_tok_arg),
-                    arg_ptr(&mut wd_arg),
+                    arg_ptr(&mut wd_shq),
                     arg_ptr(&mut bc1_inv),
                     arg_ptr(&mut bc2_inv),
-                    arg_ptr(&mut sc_q12),
-                    arg_ptr(&mut max_q12),
+                    arg_ptr(&mut sc_shq),
+                    arg_ptr(&mut max_shq),
                 ];
                 unsafe {
                     drv.launch(kernels.adamw_i16, (sh_grid, 1, 1), (256, 1, 1), 0, &mut shq_params)?;
+                }
+                if gate_bias {
+                    // The kernel rounds halves to even; the V11-F rule is half away from zero, so commit from the shadow.
+                    let b: Vec<i16> = drv.dtoh_copy_prefix(&gb.w_sh_q_shadow, nh)?.into_iter().map(quantize_gate_bias_q8).collect();
+                    drv.htod_copy_into(&b, &mut gb.w_sh_q)?;
+                    gate_bias_q8[bi] = b;
                 }
 
                 let mut shk_params = [

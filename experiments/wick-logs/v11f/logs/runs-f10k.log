@@ -1,0 +1,90 @@
+=== 2026-12-16T19:34:29Z V11-F 10k, head f67b7a5 trainer 17bd1cb53288b186
+abort guard: quiet on PR 21's log, fires on 8 planted NaN or infinite values
+=== f10k (v11f, Q10 2048, stop 10000, eval 250, --batch 6 --seq-len 2048, recall-interleaved-16-512) start 19:34:29
+=== f10k exit=0 end 21:40:31 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4484 (Uniform=8.318) | BPT=12.189 | est_BPB=5.919 | Serve_Top1=0.04%
+[VAL   step= 250/20000] NLL=6.8141 | BPT=9.831 | est_BPB=4.774 (vs Uni=-0.053, Bi=-0.661) | Serve_Top1=1.17% (n=2471)
+[VAL   step= 500/20000] NLL=6.7652 | BPT=9.760 | est_BPB=4.740 (vs Uni=-0.087, Bi=-0.695) | Serve_Top1=2.27% (n=2471)
+[VAL   step= 750/20000] NLL=6.5835 | BPT=9.498 | est_BPB=4.613 (vs Uni=-0.214, Bi=-0.822) | Serve_Top1=6.68% (n=2471)
+[VAL   step=1000/20000] NLL=6.3043 | BPT=9.095 | est_BPB=4.417 (vs Uni=-0.410, Bi=-1.018) | Serve_Top1=11.70% (n=2471)
+[VAL   step=1250/20000] NLL=6.0127 | BPT=8.674 | est_BPB=4.213 (vs Uni=-0.614, Bi=-1.222) | Serve_Top1=16.15% (n=2471)
+[VAL   step=1500/20000] NLL=5.7332 | BPT=8.271 | est_BPB=4.017 (vs Uni=-0.810, Bi=-1.418) | Serve_Top1=20.88% (n=2471)
+[VAL   step=1750/20000] NLL=5.4892 | BPT=7.919 | est_BPB=3.846 (vs Uni=-0.981, Bi=-1.589) | Serve_Top1=24.89% (n=2471)
+[VAL   step=2000/20000] NLL=5.2314 | BPT=7.547 | est_BPB=3.665 (vs Uni=-1.161, Bi=-1.770) | Serve_Top1=29.46% (n=2471)
+[VAL   step=2250/20000] NLL=4.9902 | BPT=7.199 | est_BPB=3.496 (vs Uni=-1.330, Bi=-1.939) | Serve_Top1=32.34% (n=2471)
+[VAL   step=2500/20000] NLL=4.8031 | BPT=6.929 | est_BPB=3.365 (vs Uni=-1.462, Bi=-2.070) | Serve_Top1=35.65% (n=2471)
+[VAL   step=2750/20000] NLL=4.6663 | BPT=6.732 | est_BPB=3.269 (vs Uni=-1.557, Bi=-2.166) | Serve_Top1=37.07% (n=2471)
+[VAL   step=3000/20000] NLL=4.5005 | BPT=6.493 | est_BPB=3.153 (vs Uni=-1.674, Bi=-2.282) | Serve_Top1=39.42% (n=2471)
+[VAL   step=3250/20000] NLL=4.3729 | BPT=6.309 | est_BPB=3.064 (vs Uni=-1.763, Bi=-2.371) | Serve_Top1=40.79% (n=2471)
+[VAL   step=3500/20000] NLL=4.2143 | BPT=6.080 | est_BPB=2.953 (vs Uni=-1.874, Bi=-2.482) | Serve_Top1=42.98% (n=2471)
+[VAL   step=3750/20000] NLL=4.0938 | BPT=5.906 | est_BPB=2.868 (vs Uni=-1.958, Bi=-2.567) | Serve_Top1=44.31% (n=2471)
+[VAL   step=4000/20000] NLL=3.9871 | BPT=5.752 | est_BPB=2.793 (vs Uni=-2.033, Bi=-2.641) | Serve_Top1=45.93% (n=2471)
+[VAL   step=4250/20000] NLL=3.8614 | BPT=5.571 | est_BPB=2.705 (vs Uni=-2.121, Bi=-2.729) | Serve_Top1=47.51% (n=2471)
+[VAL   step=4500/20000] NLL=3.7944 | BPT=5.474 | est_BPB=2.658 (vs Uni=-2.168, Bi=-2.776) | Serve_Top1=48.48% (n=2471)
+[VAL   step=4750/20000] NLL=3.6931 | BPT=5.328 | est_BPB=2.587 (vs Uni=-2.239, Bi=-2.847) | Serve_Top1=49.53% (n=2471)
+[VAL   step=5000/20000] NLL=3.6050 | BPT=5.201 | est_BPB=2.526 (vs Uni=-2.301, Bi=-2.909) | Serve_Top1=50.63% (n=2471)
+[VAL   step=5250/20000] NLL=3.4862 | BPT=5.029 | est_BPB=2.442 (vs Uni=-2.384, Bi=-2.992) | Serve_Top1=52.12% (n=2471)
+[VAL   step=5500/20000] NLL=3.4135 | BPT=4.925 | est_BPB=2.392 (vs Uni=-2.435, Bi=-3.043) | Serve_Top1=53.70% (n=2471)
+[VAL   step=5750/20000] NLL=3.3308 | BPT=4.805 | est_BPB=2.334 (vs Uni=-2.493, Bi=-3.101) | Serve_Top1=54.47% (n=2471)
+[VAL   step=6000/20000] NLL=3.2480 | BPT=4.686 | est_BPB=2.276 (vs Uni=-2.551, Bi=-3.159) | Serve_Top1=54.59% (n=2471)
+[VAL   step=6250/20000] NLL=3.1351 | BPT=4.523 | est_BPB=2.197 (vs Uni=-2.630, Bi=-3.238) | Serve_Top1=56.82% (n=2471)
+[VAL   step=6500/20000] NLL=3.0793 | BPT=4.443 | est_BPB=2.157 (vs Uni=-2.669, Bi=-3.277) | Serve_Top1=57.51% (n=2471)
+[VAL   step=6750/20000] NLL=2.9510 | BPT=4.257 | est_BPB=2.068 (vs Uni=-2.759, Bi=-3.367) | Serve_Top1=59.85% (n=2471)
+[VAL   step=7000/20000] NLL=2.8971 | BPT=4.180 | est_BPB=2.030 (vs Uni=-2.797, Bi=-3.405) | Serve_Top1=59.85% (n=2471)
+[VAL   step=7250/20000] NLL=2.8262 | BPT=4.077 | est_BPB=1.980 (vs Uni=-2.847, Bi=-3.455) | Serve_Top1=60.30% (n=2471)
+[VAL   step=7500/20000] NLL=2.7652 | BPT=3.989 | est_BPB=1.937 (vs Uni=-2.889, Bi=-3.498) | Serve_Top1=61.63% (n=2471)
+[VAL   step=7750/20000] NLL=2.7231 | BPT=3.929 | est_BPB=1.908 (vs Uni=-2.919, Bi=-3.527) | Serve_Top1=62.73% (n=2471)
+[VAL   step=8000/20000] NLL=2.6686 | BPT=3.850 | est_BPB=1.870 (vs Uni=-2.957, Bi=-3.565) | Serve_Top1=63.13% (n=2471)
+[VAL   step=8250/20000] NLL=2.5970 | BPT=3.747 | est_BPB=1.819 (vs Uni=-3.007, Bi=-3.615) | Serve_Top1=64.35% (n=2471)
+[VAL   step=8500/20000] NLL=2.5628 | BPT=3.697 | est_BPB=1.796 (vs Uni=-3.031, Bi=-3.639) | Serve_Top1=64.31% (n=2471)
+[VAL   step=8750/20000] NLL=2.5074 | BPT=3.617 | est_BPB=1.757 (vs Uni=-3.070, Bi=-3.678) | Serve_Top1=65.07% (n=2471)
+[VAL   step=9000/20000] NLL=2.4825 | BPT=3.582 | est_BPB=1.739 (vs Uni=-3.087, Bi=-3.696) | Serve_Top1=66.37% (n=2471)
+[VAL   step=9250/20000] NLL=2.4300 | BPT=3.506 | est_BPB=1.703 (vs Uni=-3.124, Bi=-3.732) | Serve_Top1=66.82% (n=2471)
+[VAL   step=9500/20000] NLL=2.3804 | BPT=3.434 | est_BPB=1.668 (vs Uni=-3.159, Bi=-3.767) | Serve_Top1=67.50% (n=2471)
+[VAL   step=9750/20000] NLL=2.3648 | BPT=3.412 | est_BPB=1.657 (vs Uni=-3.170, Bi=-3.778) | Serve_Top1=67.83% (n=2471)
+[VAL   step=10000/20000] NLL=2.3175 | BPT=3.344 | est_BPB=1.624 (vs Uni=-3.203, Bi=-3.811) | Serve_Top1=67.99% (n=2471)
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=10888200) in 7539.9s (32594 train tok/s) | train NLL 8.4503 -> 1.9159 | val NLL 8.4484 -> 2.3175
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11f-runs/e-f10k.uor-lut | 104501248 bytes | steps=10000 val_nll=2.3175 val_bpb=1.6237 | GPU==CPU parity=0xbee16f5a6dd04a4d | disk reload parity=0xbee16f5a6dd04a4d | overflow_groups
+[RECALL L=   16] hit%: M= 96.1 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=366 nomem=294 | P(shown<alt)=0.99 P(show
+[RECALL L=   64] hit%: M= 94.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=412 nomem=369 | P(shown<alt)=1.00 P(show
+[RECALL L=  128] hit%: M= 93.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=560 nomem=482 | P(shown<alt)=0.99 P(show
+[RECALL L=  256] hit%: M= 79.7 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=538 nomem=393 | P(shown<alt)=0.99 P(show
+[RECALL L=  512] hit%: M= 44.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=1 alt=664 nomem=469 | P(shown<alt)=0.99 P(show
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 16] ALL    | fact  88 /  13 / 235 | filler  98 /   7 / 236 | med gap -10
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 64] ALL    | fact  85 /  14 / 235 | filler  98 /   5 / 236 | med gap -13
+[KQPROBE L=512] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=512] binding write t=1 -> read t=511 (n=510 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=
+[BETA L=512] ALL    | fact  88 /  16 / 235 | filler 100 /   5 / 236 | med gap -12
+exit=0
+f10k dhmem fuse total 0 (bar 10, judged in the report)
+f10k d_qk fuse total 0 (bar 10, judged in the report)
+f10k M-alt L=16: 95.3
+f10k M-alt L=64: 94.5
+f10k M-alt L=128: 93.0
+f10k M-alt L=256: 78.9
+f10k M-alt L=512: 44.5
+[Z L= 16] ALL h5 | z fact 5 [-16, 34] filler 10 [-12, 39] | beta fact 40 [31, 61] filler 45 [34, 67]
+[Z L= 16] ALL h6 | z fact -25 [-49, 0] filler -62 [-120, -25] | beta fact 16 [12, 23] filler 10 [6, 17]
+[Z L= 16] ALL h7 | z fact -28 [-72, 0] filler -111 [-220, -39] | beta fact 13 [9, 19] filler 6 [3, 12]
+[ZEFF L= 16] ALL h5 | b_q8 -62 [-69, -55] | z_eff fact -60 [-77, -36] filler -54 [-72, -31]
+[ZEFF L= 16] ALL h6 | b_q8 -104 [-116, -97] | z_eff fact -129 [-153, -99] filler -167 [-228, -123]
+[ZEFF L= 16] ALL h7 | b_q8 -126 [-149, -100] | z_eff fact -146 [-186, -113] filler -223 [-327, -157]
+[Z L= 64] ALL h5 | z fact 0 [-22, 28] filler 9 [-12, 36] | beta fact 39 [29, 55] filler 44 [33, 63]
+[Z L= 64] ALL h6 | z fact -22 [-45, 1] filler -80 [-152, -32] | beta fact 16 [13, 23] filler 9 [5, 15]
+[Z L= 64] ALL h7 | z fact -16 [-55, 11] filler -146 [-272, -56] | beta fact 15 [10, 21] filler 5 [2, 10]
+[ZEFF L= 64] ALL h5 | b_q8 -62 [-69, -55] | z_eff fact -63 [-81, -42] filler -55 [-73, -34]
+[ZEFF L= 64] ALL h6 | b_q8 -104 [-116, -97] | z_eff fact -127 [-149, -100] filler -188 [-261, -131]
+[ZEFF L= 64] ALL h7 | b_q8 -126 [-149, -100] | z_eff fact -132 [-172, -105] filler -260 [-375, -175]
+[Z L=512] ALL h5 | z fact 1 [-19, 29] filler 9 [-12, 35] | beta fact 40 [30, 57] filler 45 [34, 64]
+[Z L=512] ALL h6 | z fact -14 [-36, 17] filler -85 [-158, -34] | beta fact 18 [14, 29] filler 8 [4, 15]
+[Z L=512] ALL h7 | z fact -7 [-34, 19] filler -159 [-280, -62] | beta fact 17 [12, 24] filler 4 [2, 9]
+[ZEFF L=512] ALL h5 | b_q8 -62 [-69, -55] | z_eff fact -61 [-79, -40] filler -54 [-72, -33]
+[ZEFF L=512] ALL h6 | b_q8 -104 [-116, -97] | z_eff fact -116 [-138, -81] filler -195 [-265, -132]
+[ZEFF L=512] ALL h7 | b_q8 -126 [-149, -100] | z_eff fact -121 [-153, -95] filler -268 [-385, -182]
+F10K_DONE 2026-12-16T21:43:30Z

@@ -1,0 +1,6 @@
+[SAT L=512] h6 ALL | query: |M|>512 0.000% median 12 p99 76 max 210 | all tokens: |M|>512 0.000% max 447 | hmem at cap 0.0000%
+[SAT L=512] h6 b2-b5 | query: |M|>512 0.000% median 11 p99 52 max 92 | all tokens: |M|>512 0.000% max 210 | hmem at cap 0.0000%
+[SAT L=512] h7 ALL | query: |M|>512 0.001% median 37 p99 183 max 519 | all tokens: |M|>512 0.000% max 657 | hmem at cap 0.0000%
+[SAT L=512] h7 b2-b5 | query: |M|>512 0.000% median 30 p99 139 max 283 | all tokens: |M|>512 0.000% max 525 | hmem at cap 0.0000%
+[SAT L=512] self-check: rebuilt last-block read != mix_acc on 0 channels (must be 0) | 128 trials
+exit=0

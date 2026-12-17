@@ -1,0 +1,13 @@
+[CUT L=512] ALL | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b0 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b1 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b2 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b3 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b4 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b5 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b6 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b7 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b8 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b9 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b10 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
+[CUT L=512] b11 | zeroed by the cutoff: fact 0.0% filler 0.0% | beta = 0: fact 0.0% filler 100.0%
