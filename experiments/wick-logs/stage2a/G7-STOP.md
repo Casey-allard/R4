@@ -6,7 +6,7 @@ Head `2c65835`, trainer `1262ca755d9e298c`, wick, 17 Dec 2026 06:13 UTC. No arm 
 
 - G0: 52 of 52 kernels of main identical; 13 legacy smokes pass the ruled rule.
 - G1 to G4: 80 of 80 core tests; zero rotor equals mode 10 on V11-F's checkpoint at all 2,048 tokens.
-- G5 (locked version, seeds 0x2A to 0x2C): `RESULT: PASS (0 miss(es))`. Planted defect fails both steps in 12 of 12; zero rotor equals mode 10 in 9 of 9 scenarios. One rotor-weight row (0x2B or 0x2C, b1, h = 16: slope 1.068, corr 0.947) missed at h = 16 and passed at h = 8, as ruled.
+- G5 (locked version, seeds 0x2A to 0x2C): `RESULT: PASS (0 miss(es))`. Planted defect fails both steps in 12 of 12; zero rotor equals mode 10 in 9 of 9 scenarios. One rotor-weight row (seed 0x2C saturated, b1, h = 16: slope 1.068, corr 0.947) missed at h = 16 and passed at h = 8, as ruled.
 - G6: GPU equals CPU for dq, q and turned keys in 16 of 16 cases (0 differing elements, 10 runs each); memory kernels 40 of 40 cases bit-identical over 50 repeats.
 
 ## The stop
