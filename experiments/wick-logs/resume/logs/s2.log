@@ -1,0 +1,34 @@
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-256k | blocks=6 d=256 qk_dim=128 ro_dim=128 shared=64 expert=64 experts=120 vocab=4096
+Batch=4 x Seq=64 (256 tok/step) | Steps=20 | EvalEvery=10 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/s2.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=5.226 | Unigram: NLL=4.749 BPB=2.984 | Bigram: NLL=0.416 BPB=0.261 Top1=80.52%
+[BAKEOFF] routed-expert weight code 3 (UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw); starting shadows quantized
+[VAL step=   0] NLL=8.4060 (Uniform=8.318) | BPT=12.127 | est_BPB=5.281 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=5
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0000/0.0000/0.0000/0.0000 | b1 0.0000/0.0000/0.0000/0.0000 | b2 0.0000/0.0000/0.0000/0.0000 | b3 0.0000/0.0000/0.0000/0.0000 | b4 0.0000/0.0000/0.0000/0.0000 | b5 0.0000/0.0000/0.0000/0.0000
+[TRAIN step=   1/20] NLL=8.3525 | BPT=12.050 | Top1=0.00% | H4_alive=92.8/120 | lr=0.00040 | 21403 tok/s
+[P0    step=   1] route_entropy mean=0.9000 min_block_step=0.8860 (1.0=uniform over 120 experts, 6 samples) | grad_norm mean=3.8212 max=3.8212 clipped=0/1 steps
+[TRAIN step=   5/20] NLL=8.2466 | BPT=11.897 | Top1=0.00% | lr=0.00200 | 24267 tok/s
+[TRAIN step=  10/20] NLL=8.1769 | BPT=11.797 | Top1=0.48% | lr=0.00152 | 23167 tok/s
+[VAL   step=  10/20] NLL=8.1754 | BPT=11.795 | est_BPB=5.137 (vs Uni=+2.153, Bi=+4.875) | Serve_Top1=0.00% (n=416)
+[V10] step=10 overflow_groups=0 (cumulative since start)
+[BEST  step=  10/20] New best val NLL=8.1754 (est_BPB=5.137) | weight code 3 (no export)
+[TRAIN step=  15/20] NLL=8.1057 | BPT=11.694 | Top1=3.85% | lr=0.00054 | 21826 tok/s
+[TRAIN step=  20/20] NLL=8.1399 | BPT=11.743 | Top1=0.96% | H4_alive=79.2/120 | lr=0.00006 | 23973 tok/s
+[P0    step=  20] route_entropy mean=0.8568 min_block_step=0.8413 (1.0=uniform over 120 experts, 6 samples) | grad_norm mean=2.3599 max=2.5982 clipped=0/19 steps
+[VAL   step=  20/20] NLL=8.1722 | BPT=11.790 | est_BPB=5.135 (vs Uni=+2.151, Bi=+4.873) | Serve_Top1=0.96% (n=416)
+[V10] step=20 overflow_groups=0 (cumulative since start)
+[BEST  step=  20/20] New best val NLL=8.1722 (est_BPB=5.135) | weight code 3 (no export)
+[DONE TRAIN] 20 steps (0.01M tokens, next_cursor=5120) in 0.2s (22839 train tok/s) | train NLL 8.3525 -> 8.1399 | val NLL 8.4060 -> 8.1722
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/s2.uor-lut | groups: 368640 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 5: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/s2.uor-lut | 10731520 bytes | steps=20 val_nll=8.1722 val_bpb=5.1345 | GPU==CPU parity=0x3ff29b92da67a1eb | disk reload parity=0x3ff29b92da67a1eb | overflow_groups=0 | trainer_commit=a76ebe8989618a3f529c27a5e8589510c8daee87 | mem_mode=10 (from the file)

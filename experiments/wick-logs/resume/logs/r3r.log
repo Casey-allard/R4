@@ -1,0 +1,22 @@
+[DATA] Using deterministic synthetic induction corpus for --smoke-test (vocab=4096)
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=SMOKE-TEST | Tier=uor-hopf-256k | blocks=6 d=256 qk_dim=128 ro_dim=128 shared=64 expert=64 experts=120 vocab=4096
+Batch=4 x Seq=64 (256 tok/step) | Steps=0 | EvalEvery=10 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/r3r.uor-lut
+============================================================================
+[SPLIT] Train=26215 tokens | Strictly Held-Out Val=6553 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.00s, n=5328) Uniform: NLL=8.318 BPB=5.226 | Unigram: NLL=4.749 BPB=2.984 | Bigram: NLL=0.416 BPB=0.261 Top1=80.52%
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/r3.step10.uor-lut (mem_mode 10, run r3, data smoke, prev_steps=10, val_nll=8.1739, parity=0xf44bb5bf2d0a2044, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded E8 planes); AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps 0; router EMA starts fresh
+[RESUME] routed experts: the file's E8 v10 planes are the live planes; shadows = the decoded weights (no starting quantization)
+[VAL step=   0] NLL=8.1739 (Uniform=8.318) | BPT=11.792 | est_BPB=5.136 | Serve_Top1=0.00%
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=5
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.0032/0.0033/0.0034/0.0033 | b1 0.0032/0.0033/0.0034/0.0033 | b2 0.0033/0.0033/0.0034/0.0033 | b3 0.0033/0.0033/0.0034/0.0033 | b4 0.0033/0.0033/0.0034/0.0033 | b5 0.0033/0.0033/0.0034/0.0033
+[DONE TRAIN] 0 steps (0.00M tokens, next_cursor=0) in 0.0s (0 train tok/s) | train NLL 8.1739 -> 8.1739 | val NLL 8.1739 -> 8.1739
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/r3r.uor-lut | groups: 60124 equal Q(shadow), 308516 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 5: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/r3r.uor-lut | 10731520 bytes | steps=10 val_nll=8.1739 val_bpb=5.1357 | GPU==CPU parity=0xf44bb5bf2d0a2044 | disk reload parity=0xf44bb5bf2d0a2044 | overflow_groups=0 | trainer_commit=a76ebe8989618a3f529c27a5e8589510c8daee87 | mem_mode=10 (from the file)

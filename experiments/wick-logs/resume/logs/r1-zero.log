@@ -1,0 +1,23 @@
+[DATA] Loaded UORT v1 stream: 30000000 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 0.06s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E RESUME | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=6 x Seq=2048 (12288 tok/step) | Steps=0 | EvalEvery=250 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/r1-zero.uor-lut
+============================================================================
+[SPLIT] Train=28000000 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.09s, n=49998) Uniform: NLL=8.318 BPB=5.828 | Unigram: NLL=6.889 BPB=4.827 | Bigram: NLL=7.757 BPB=5.435 Top1=0.54%
+[RESUME] Loaded UORL v10 /mnt/nvme2tb/claude/uor-native/runs/memmode-runs/e-f10k.stamped.uor-lut (mem_mode 10, run v11f-f10k, data recall-interleaved-16-512, prev_steps=10000, val_nll=2.3175, parity=0xbee16f5a6dd04a4d, start_cursor=0) | every weight from the file, memory weights included; float shadows start from the integer weights (experts: the decoded E8 planes); AdamW moments start at 0; the LR schedule (warmup, cosine) restarts over this run's --steps 0; router EMA starts fresh
+[RESUME] routed experts: the file's E8 v10 planes are the live planes; shadows = the decoded weights (no starting quantization)
+[VAL step=   0] NLL=2.3175 (Uniform=8.318) | BPT=3.344 | est_BPB=1.624 | Serve_Top1=67.99%
+[XRAY  step=   0] embed_rms=124.6 | carrier_rms=125.3 | carrier_mean=-6.8
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=0 (0 = model default, commit bound 2048)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=5 (v19 rule) | router_ema=false | log_every=100
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.3024/0.0576/0.0502/0.0235 | b1 0.2176/0.0452/0.0359/0.0306 | b2 0.1270/0.0635/0.0407/0.0231 | b3 0.0791/0.0535/0.0347/0.0196 | b4 0.0661/0.0355/0.0262/0.0172 | b5 0.0756/0.0234/0.0207/0.0161 | b6 0.0841/0.0218/0.0168/0.0151 | b7 0.0935/0.0202/0.0168/0.0156 | b8 0.1039/0.0216/0.0201/0.0201 | b9 0.1342/0.0268/0.0275/0.0275 | b10 0.2076/0.0336/0.0352/0.0338 | b11 0.3920/0.0394/0.0349/0.0328
+[DONE TRAIN] 0 steps (0.00M tokens, next_cursor=0) in 0.0s (0 train tok/s) | train NLL 2.3175 -> 2.3175 | val NLL 2.3175 -> 2.3175
+[V10-PLANES] /mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/r1-zero.uor-lut | groups: 2666309 equal Q(shadow), 1757371 keep the resumed file's planes, 0 stray, overflow_groups=0
+[V10-V2] block 0: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-V2] block 11: deq-vs-plane weight mismatches up=0 down=0 | non-canonical groups up=0 down=0
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/resume-runs/gates-a76ebe8/r1-zero.uor-lut | 104501248 bytes | steps=10000 val_nll=2.3175 val_bpb=1.6237 | GPU==CPU parity=0xbee16f5a6dd04a4d | disk reload parity=0xbee16f5a6dd04a4d | overflow_groups=0 | trainer_commit=a76ebe8989618a3f529c27a5e8589510c8daee87 | mem_mode=10 (from the file)
