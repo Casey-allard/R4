@@ -11,7 +11,7 @@ Written 17 Dec 2026, under Studio's ruling on PR 26 ("Part 2 first, zero math/ke
    - V11-F's training stream carried loss on about 2.5% of positions, all of them recall targets, and its recorded val NLL of 2.3175 counts recall targets only.
    - On the 90/10 file's val tail (clean_direct prose), its step-0 val NLL is 7.2858.
    - **This is not a resume error.** The same resume path reproduces V11-F's 2.3175 on its own data, and gives the prose-trained arm M exactly its recorded 2.7599 and its parity `0x2cbea92b4c576b26` on these 90/10 val tokens.
-   - In R4, 250 steps of Two-Stage's schedule (`--steps 5000`) bring it to 4.7115.
+   - In R4, 250 steps of Two-Stage's schedule (`--steps 5000`) bring it to 4.7117.
    - **Consequence:** the approved Two-Stage prose bar (≤ 2.765 at 5,000 steps) means teaching a non-prose model prose from near-uniform, not keeping its prose. Studio may want to rule on that before the run.
 2. **39.7% of V11-F's expert groups do not survive a decode → re-quantize round trip** (1,757,371 of 4,423,680).
    - The E8 group quantizer sets G from a projection gain, so re-quantizing a decoded `r1 + r2/2` block gives a different gain.
