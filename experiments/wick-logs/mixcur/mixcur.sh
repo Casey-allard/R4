@@ -69,7 +69,7 @@ say "C2 pass: $(cut -c1-900 $MX/manifest.txt) | tokens $(b16 $MX/train.tokens.u1
 NT=""; (cd $W && node --test --test-reporter=tap src/engine/uorlContract.test.ts > $O/c3-probe.log 2>&1); grep -q "ERR_UNKNOWN_FILE_EXTENSION" $O/c3-probe.log && NT="npx --yes tsx"
 contract() { # name checkpoint -> greedy reference from contract-ref, then the node tests
   rm -rf $O/cref-$1; mkdir -p $O/cref-$1
-  $CR $2 $D/tokenizer.json $CD/train.tokens.u16 $CD/train.mask.u8 $O/cref-$1 > $O/cref-$1/contract-ref.log 2>&1 || return 2
+  $CR $2 $D/tokenizer.json $MX/train.tokens.u16 $MX/train.mask.u8 $O/cref-$1 > $O/cref-$1/contract-ref.log 2>&1 || return 2
   (cd $W && UOR_CONTRACT_MODEL=$2 UOR_CONTRACT_TOKENIZER=$D/tokenizer.json UOR_CONTRACT_GREEDY_LOG=$O/cref-$1/greedy_log.json \
      ${NT:-node} --test --test-reporter=tap src/engine/uorlContract.test.ts src/engine/uorlV10E8.test.ts) > $O/contract-$1.log 2>&1; }
 cpass() { grep -qE '^# fail 0$' $O/contract-$1.log && grep -qE '^# skipped 0$' $O/contract-$1.log && grep -qE '^ok [0-9]+ - WO-04' $O/contract-$1.log; }
