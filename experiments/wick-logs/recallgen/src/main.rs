@@ -11,6 +11,9 @@
 //! UortDataset::load accepts.
 //!
 //! Usage: recallgen SRC.tokens.u16 SRC.mask.u8 OUT_DIR [TOTAL=30000000] [LENGTHS=16,64] [EPISODE_PCT=75] [SEED=1]
+//!
+//! `--interleave` (Studio, V11-E) writes overlapping episodes into prose instead; see `interleave` below.
+//! Usage: recallgen --interleave SRC.tokens.u16 OUT_DIR TOTAL LENGTHS STRIDE SEED
 use std::fs;
 use std::io::Write;
 
@@ -24,8 +27,105 @@ fn splitmix(s: &mut u64) -> u64 {
     z ^ (z >> 31)
 }
 
+fn read_tokens(path: &str) -> Vec<u16> {
+    let tb = fs::read(path).expect("read tokens");
+    let tb = if tb.len() >= 64 && &tb[0..4] == b"UORT" { &tb[64..] } else { &tb[..] };
+    tb.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect()
+}
+
+/// Dense multi-lag recall data: the stream is corpus prose (random spans of 128..=512 tokens, mask 0), and every
+/// STRIDE tokens one single-fact episode is written into it: [k, v] at p and [k, v] again at p + L - 1, with the loss
+/// mask 1 only on the second v (p + L). L is uniform over LENGTHS; p is the first of STRIDE-position + 0..8 whose four
+/// slots are in bounds and not used by another episode (none: the position is skipped). k and v are corpus tokens
+/// below VOCAB, as in the default mode and in recallprobe, with k != v. Neither appears between the two pairs, and
+/// neither is the k or v of any episode that began in the last max(LENGTHS) tokens, so no open episode shares a token.
+/// Every episode is checked again on the finished stream.
+fn interleave(a: &[String]) {
+    assert!(a.len() == 6, "usage: recallgen --interleave SRC.tokens.u16 OUT_DIR TOTAL LENGTHS STRIDE SEED");
+    let corpus = read_tokens(&a[0]);
+    let (out, n) = (&a[1], corpus.len());
+    let total: usize = a[2].parse().expect("TOTAL");
+    let lengths: Vec<usize> = a[3].split(',').map(|x| x.parse().expect("LENGTHS")).collect();
+    let stride: usize = a[4].parse().expect("STRIDE");
+    let mut seed: u64 = a[5].parse().expect("SEED");
+    let lmax = *lengths.iter().max().unwrap();
+    assert!(lengths.iter().all(|&l| l >= 4) && stride >= 8 && n > 4096);
+
+    let mut toks: Vec<u16> = Vec::with_capacity(total + 512);
+    while toks.len() < total {
+        let len = 128 + (splitmix(&mut seed) as usize) % 385;
+        let off = (splitmix(&mut seed) as usize) % (n - len);
+        toks.extend_from_slice(&corpus[off..off + len]);
+    }
+    toks.truncate(total);
+    let mut mask = vec![0u8; total];
+    let mut reserved = vec![false; total];
+    let mut eps: Vec<(usize, usize, u16, u16)> = Vec::new(); // (p, length index, k, v)
+    let (mut candidates, mut skipped, mut first_open) = (0usize, 0usize, 0usize);
+    for pos in (0..total).step_by(stride) {
+        candidates += 1;
+        let li = (splitmix(&mut seed) as usize) % lengths.len();
+        let l = lengths[li];
+        let free = |p: usize| p + l < total && [p, p + 1, p + l - 1, p + l].iter().all(|&s| !reserved[s]);
+        let Some(p) = (pos..pos + 8).find(|&p| free(p)) else {
+            skipped += 1;
+            continue;
+        };
+        while first_open < eps.len() && eps[first_open].0 + lmax < p {
+            first_open += 1;
+        }
+        let mut pick = |other: Option<u16>| loop {
+            let x = corpus[(splitmix(&mut seed) as usize) % n];
+            if x < VOCAB
+                && Some(x) != other
+                && !toks[p + 2..p + l - 1].contains(&x)
+                && !eps[first_open..].iter().any(|e| e.2 == x || e.3 == x)
+            {
+                break x;
+            }
+        };
+        let k = pick(None);
+        let v = pick(Some(k));
+        for (s, x) in [(p, k), (p + 1, v), (p + l - 1, k), (p + l, v)] {
+            toks[s] = x;
+            reserved[s] = true;
+        }
+        mask[p + l] = 1;
+        eps.push((p, li, k, v));
+    }
+
+    // The finished stream: each episode intact, its k and v absent in between, and one supervised target each.
+    let mut by_l = vec![0usize; lengths.len()];
+    for &(p, li, k, v) in &eps {
+        let l = lengths[li];
+        by_l[li] += 1;
+        assert_eq!([toks[p], toks[p + 1], toks[p + l - 1], toks[p + l]], [k, v, k, v], "episode at {p} was overwritten");
+        assert!(!toks[p + 2..p + l - 1].iter().any(|&x| x == k || x == v), "episode at {p}: k or v inside the filler");
+        assert_eq!(mask[p + l], 1);
+    }
+    let sup = mask.iter().filter(|&&m| m != 0).count();
+    assert_eq!(sup, eps.len());
+
+    fs::create_dir_all(out).expect("mkdir out");
+    let (tpath, mpath) = (format!("{out}/train.tokens.u16"), format!("{out}/train.mask.u8"));
+    for p in [&tpath, &mpath] {
+        assert!(fs::metadata(p).is_err(), "{p} exists; refusing to overwrite");
+    }
+    fs::write(&tpath, toks.iter().flat_map(|t| t.to_le_bytes()).collect::<Vec<u8>>()).expect("write tokens");
+    fs::write(&mpath, &mask).expect("write mask");
+    let man = format!(
+        "recallgen --interleave src={} total={total} lengths={lengths:?} stride={stride} seed_in={} candidates={candidates} skipped={skipped} supervised_targets={sup} targets_by_L={by_l:?} targets_per_12288_tokens={:.1} episodes_verified={}",
+        a[0], a[5], sup as f64 * 12288.0 / total as f64, eps.len()
+    );
+    fs::write(format!("{out}/manifest.txt"), format!("{man}\n")).expect("manifest");
+    println!("{man}");
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().collect();
+    if a.get(1).is_some_and(|s| s == "--interleave") {
+        return interleave(&a[2..]);
+    }
     if a.len() < 4 {
         eprintln!("usage: recallgen SRC.tokens.u16 SRC.mask.u8 OUT_DIR [TOTAL=30000000] [LENGTHS=16,64] [EPISODE_PCT=75] [SEED=1]");
         std::process::exit(2);

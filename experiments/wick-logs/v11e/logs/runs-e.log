@@ -1,0 +1,154 @@
+=== 2026-12-15T21:35:16Z head 4947b06 trainer 2cd899552cae8b90
+--- G5 recall data
+recallgen default mode reproduces recall-synth-16-64-p100 byte for byte
+recallgen --interleave src=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 total=30000000 lengths=[16, 64, 128, 256, 512] stride=40 seed_in=1 candidates=750000 skipped=5 supervised_targets=749995 targets_by_L=[149905, 150388, 149900, 149821, 149981] targets_per_12288_tokens=307.2 episodes_verified=749995
+a09e569907ecfa0b489e74670022376dc38c5f305fa6823f963eb799c0bc5544  train.tokens.u16
+2fe9b95f08dc2ab3dbfd27149f0e5da7cb4b8d0ef2e48e39f10bbb514f98621e  train.mask.u8
+gpu memory in use before vram smokes: 4 MiB
+--- G5 VRAM and timing smokes
+=== vram (--batch 24 --seq-len 512, 10 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 8.4 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-vram.uor-lut | 104501248 bytes | steps=10 val_nll=8.4515 val_bpb=6.5655 | GPU==CPU parity=0x963daaabe28b3936 | disk reload parity=0x963daaabe28b3936 | overflow_groups=0 |
+=== vram2048 (--batch 6 --seq-len 2048, 10 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 10.0 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-vram2048.uor-lut | 104501248 bytes | steps=10 val_nll=8.4484 val_bpb=5.9192 | GPU==CPU parity=0x1f1e8cd5a9ad8fdb | disk reload parity=0x1f1e8cd5a9ad8fdb | overflow_groups
+=== t2048 (--batch 6 --seq-len 2048, 60 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 58.6 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-t2048.uor-lut | 104501248 bytes | steps=60 val_nll=8.4484 val_bpb=5.9192 | GPU==CPU parity=0xdd634a49603a7f5d | disk reload parity=0xdd634a49603a7f5d | overflow_groups=0 
+=== vram1024 (--batch 12 --seq-len 1024, 10 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 7.0 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-vram1024.uor-lut | 104501248 bytes | steps=10 val_nll=8.4465 val_bpb=5.9179 | GPU==CPU parity=0xa493707db863d88b | disk reload parity=0xa493707db863d88b | overflow_groups
+=== t1024 (--batch 12 --seq-len 1024, 60 steps) exit=0 peak trainer VRAM 13022 MiB (bar 21504 MiB) | train time 40.7 s
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-t1024.uor-lut | 104501248 bytes | steps=60 val_nll=8.4465 val_bpb=5.9179 | GPU==CPU parity=0x0da397f4e71918be | disk reload parity=0x0da397f4e71918be | overflow_groups=0 
+projected 4k wall: 6x2048 67.6 min (VRAM 13022 MiB) | 12x1024 46.9 min (VRAM 13022 MiB)
+chosen recall shape: --batch 6 --seq-len 2048
+--- G5 probe self-checks
+[RECALL L=   16] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=1140 alt=841 nomem=777 | P(shown<alt)=0.38 P(s
+[RECALL L=   64] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=2247 alt=2279 nomem=1676 | P(shown<alt)=0.50 P
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=3061 alt=2879 nomem=2847 | P(shown<alt)=0.44 P
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 16] ALL    | fact 125 /  92 / 164 | filler 125 /  90 / 164 | med gap +0
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 64] ALL    | fact 128 /  90 / 164 | filler 125 /  90 / 164 | med gap +3
+[KQPROBE L=512] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=512] binding write t=1 -> read t=511 (n=510 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=
+[BETA L=512] ALL    | fact 128 /  92 / 164 | filler 125 /  90 / 164 | med gap +3
+exit=0
+--- G5 calibration
+=== cal2048 (v11e, Q10 2048, stop 100, --batch 24 --seq-len 512, clean_direct) start 21:37:53
+=== cal2048 exit=0 end 21:39:22 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-cal2048.uor-lut | 104501248 bytes | steps=100 val_nll=8.4515 val_bpb=6.5655 | GPU==CPU parity=0x70f81abc077a220e | disk reload parity=0x70f81abc077a220e | overflow_groups
+=== cal1024 (v11e, Q10 1024, stop 100, --batch 24 --seq-len 512, clean_direct) start 21:39:22
+=== cal1024 exit=0 end 21:40:49 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4544 (Uniform=8.318) | BPT=12.197 | est_BPB=6.568 | Serve_Top1=0.02%
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-cal1024.uor-lut | 104501248 bytes | steps=100 val_nll=8.4544 val_bpb=6.5678 | GPU==CPU parity=0x81b671ec2553d8fc | disk reload parity=0x81b671ec2553d8fc | overflow_groups
+mix100 combo: b0=16.1 b1=16.3 b2=16.0 b3=16.1 b4=16.4 b5=16.2 b6=16.3 b7=16.0 b8=16.0 b9=16.4 b10=16.2 b11=16.4 
+mix100 2048: b0=20.6 b1=20.7 b2=21.1 b3=20.9 b4=20.6 b5=20.9 b6=20.7 b7=20.7 b8=20.9 b9=21.1 b10=20.7 b11=20.6 
+mix100 1024: b0=10.3 b1=10.4 b2=10.6 b3=10.5 b4=10.4 b5=10.5 b6=10.4 b7=10.4 b8=10.5 b9=10.6 b10=10.5 b11=10.3 
+choice: Q10 2048 mean|ln ratio to combo@100|=0.2496 band distance=0.000 | Q10 1024 0.4384 7.050
+chosen Q10 2048 (both rules)
+G5_PASS 2026-12-15T21:40:49Z
+=== prose (v11e, Q10 2048, stop 2000, --batch 24 --seq-len 512, clean_direct) start 21:40:49
+=== prose exit=0 end 22:16:22 dhmem-fuse-total=17 d_qk-fuse-total=3
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[VAL   step=1000/20000] NLL=3.1270 | BPT=4.511 | est_BPB=2.429 (vs Uni=-2.281, Bi=-0.688) | Serve_Top1=39.16% (n=63836)
+[VAL   step=2000/20000] NLL=2.7931 | BPT=4.030 | est_BPB=2.170 (vs Uni=-2.540, Bi=-0.948) | Serve_Top1=43.31% (n=63836)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-prose.uor-lut | 104501248 bytes | steps=2000 val_nll=2.7931 val_bpb=2.1698 | GPU==CPU parity=0x17f31d4baa3f4c13 | disk reload parity=0x17f31d4baa3f4c13 | overflow_groups=
+[RECALL L=   16] hit%: M=  8.6 M0(no mem)=  0.8 alt(v unseen)=  0.8 | median rank of v: shown=91 alt=337 nomem=313 | P(shown<alt)=0.92 P(sho
+[RECALL L=   64] hit%: M=  1.6 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=153 alt=424 nomem=292 | P(shown<alt)=0.88 P(sh
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=631 alt=656 nomem=582 | P(shown<alt)=0.50 P(sh
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 16] ALL    | fact 149 /  35 / 223 | filler 156 /  31 / 226 | med gap -7
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 64] ALL    | fact 149 /  37 / 222 | filler 154 /  30 / 226 | med gap -5
+[KQPROBE L=512] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=512] binding write t=1 -> read t=511 (n=510 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=
+[BETA L=512] ALL    | fact 147 /  37 / 221 | filler 154 /  29 / 227 | med gap -7
+exit=0
+STOPPED: prose fuse count over 10
+V11E_STOPPED
+=== 2026-12-15T22:23:18Z Runs 2 and 3, head 4947b06 trainer 2cd899552cae8b90
+WAIVED by Studio: Run 1 dhmem fuse total 17 (bar 10)
+=== ctl (v11d, Q10 2048, stop 4000, --batch 6 --seq-len 2048, recall-interleaved-16-512) start 22:23:18
+=== ctl exit=0 end 23:40:14 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4487 (Uniform=8.318) | BPT=12.189 | est_BPB=5.919 | Serve_Top1=0.04%
+[VAL   step= 250/20000] NLL=6.8167 | BPT=9.834 | est_BPB=4.776 (vs Uni=-0.051, Bi=-0.659) | Serve_Top1=1.46% (n=2471)
+[VAL   step= 500/20000] NLL=6.7682 | BPT=9.765 | est_BPB=4.742 (vs Uni=-0.085, Bi=-0.693) | Serve_Top1=2.27% (n=2471)
+[VAL   step= 750/20000] NLL=6.5850 | BPT=9.500 | est_BPB=4.614 (vs Uni=-0.213, Bi=-0.821) | Serve_Top1=6.27% (n=2471)
+[VAL   step=1000/20000] NLL=6.3342 | BPT=9.138 | est_BPB=4.438 (vs Uni=-0.389, Bi=-0.997) | Serve_Top1=10.48% (n=2471)
+[VAL   step=1250/20000] NLL=6.0958 | BPT=8.794 | est_BPB=4.271 (vs Uni=-0.556, Bi=-1.164) | Serve_Top1=14.65% (n=2471)
+[VAL   step=1500/20000] NLL=5.8910 | BPT=8.499 | est_BPB=4.127 (vs Uni=-0.699, Bi=-1.307) | Serve_Top1=17.97% (n=2471)
+[VAL   step=1750/20000] NLL=5.6478 | BPT=8.148 | est_BPB=3.957 (vs Uni=-0.870, Bi=-1.478) | Serve_Top1=21.89% (n=2471)
+[VAL   step=2000/20000] NLL=5.4245 | BPT=7.826 | est_BPB=3.801 (vs Uni=-1.026, Bi=-1.634) | Serve_Top1=25.50% (n=2471)
+[VAL   step=2250/20000] NLL=5.1896 | BPT=7.487 | est_BPB=3.636 (vs Uni=-1.191, Bi=-1.799) | Serve_Top1=29.10% (n=2471)
+[VAL   step=2500/20000] NLL=4.9769 | BPT=7.180 | est_BPB=3.487 (vs Uni=-1.340, Bi=-1.948) | Serve_Top1=32.17% (n=2471)
+[VAL   step=2750/20000] NLL=4.7823 | BPT=6.899 | est_BPB=3.351 (vs Uni=-1.476, Bi=-2.084) | Serve_Top1=34.52% (n=2471)
+[VAL   step=3000/20000] NLL=4.5947 | BPT=6.629 | est_BPB=3.219 (vs Uni=-1.608, Bi=-2.216) | Serve_Top1=37.47% (n=2471)
+[VAL   step=3250/20000] NLL=4.4443 | BPT=6.412 | est_BPB=3.114 (vs Uni=-1.713, Bi=-2.321) | Serve_Top1=39.38% (n=2471)
+[VAL   step=3500/20000] NLL=4.3058 | BPT=6.212 | est_BPB=3.017 (vs Uni=-1.810, Bi=-2.418) | Serve_Top1=40.59% (n=2471)
+[VAL   step=3750/20000] NLL=4.1833 | BPT=6.035 | est_BPB=2.931 (vs Uni=-1.896, Bi=-2.504) | Serve_Top1=41.89% (n=2471)
+[VAL   step=4000/20000] NLL=4.0550 | BPT=5.850 | est_BPB=2.841 (vs Uni=-1.986, Bi=-2.594) | Serve_Top1=43.95% (n=2471)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-ctl.uor-lut | 104501248 bytes | steps=4000 val_nll=4.0550 val_bpb=2.8411 | GPU==CPU parity=0xfc2a4c8af6c3f4ba | disk reload parity=0xfc2a4c8af6c3f4ba | overflow_groups=0 
+[RECALL L=   16] hit%: M= 83.6 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=354 nomem=400 | P(shown<alt)=1.00 P(show
+[RECALL L=   64] hit%: M= 82.8 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=399 nomem=300 | P(shown<alt)=0.99 P(show
+[RECALL L=  128] hit%: M= 60.2 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=457 nomem=379 | P(shown<alt)=0.96 P(show
+[RECALL L=  256] hit%: M= 35.2 M0(no mem)=  0.8 alt(v unseen)=  0.8 | median rank of v: shown=6 alt=287 nomem=242 | P(shown<alt)=0.98 P(show
+[RECALL L=  512] hit%: M=  4.7 M0(no mem)=  0.0 alt(v unseen)=  0.8 | median rank of v: shown=146 alt=465 nomem=402 | P(shown<alt)=0.95 P(sh
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 16] ALL    | fact  98 /  33 / 156 | filler  93 /  25 / 160 | med gap +5
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 64] ALL    | fact  99 /  35 / 157 | filler  91 /  22 / 161 | med gap +8
+[KQPROBE L=512] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=512] binding write t=1 -> read t=511 (n=510 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=
+[BETA L=512] ALL    | fact 101 /  36 / 156 | filler  91 /  21 / 161 | med gap +10
+exit=0
+RUN2_DONE 2026-12-15T23:41:57Z
+=== recall (v11e, Q10 2048, stop 4000, --batch 6 --seq-len 2048, recall-interleaved-16-512) start 23:41:57
+=== recall exit=0 end 00:57:02 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4484 (Uniform=8.318) | BPT=12.189 | est_BPB=5.919 | Serve_Top1=0.04%
+[VAL   step= 250/20000] NLL=6.8171 | BPT=9.835 | est_BPB=4.776 (vs Uni=-0.050, Bi=-0.659) | Serve_Top1=1.38% (n=2471)
+[VAL   step= 500/20000] NLL=6.7652 | BPT=9.760 | est_BPB=4.740 (vs Uni=-0.087, Bi=-0.695) | Serve_Top1=2.39% (n=2471)
+[VAL   step= 750/20000] NLL=6.5829 | BPT=9.497 | est_BPB=4.612 (vs Uni=-0.215, Bi=-0.823) | Serve_Top1=6.52% (n=2471)
+[VAL   step=1000/20000] NLL=6.3336 | BPT=9.137 | est_BPB=4.437 (vs Uni=-0.389, Bi=-0.997) | Serve_Top1=10.28% (n=2471)
+[VAL   step=1250/20000] NLL=6.0644 | BPT=8.749 | est_BPB=4.249 (vs Uni=-0.578, Bi=-1.186) | Serve_Top1=15.99% (n=2471)
+[VAL   step=1500/20000] NLL=5.8064 | BPT=8.377 | est_BPB=4.068 (vs Uni=-0.759, Bi=-1.367) | Serve_Top1=20.07% (n=2471)
+[VAL   step=1750/20000] NLL=5.4900 | BPT=7.920 | est_BPB=3.846 (vs Uni=-0.980, Bi=-1.588) | Serve_Top1=24.77% (n=2471)
+[VAL   step=2000/20000] NLL=5.2058 | BPT=7.510 | est_BPB=3.647 (vs Uni=-1.179, Bi=-1.788) | Serve_Top1=29.62% (n=2471)
+[VAL   step=2250/20000] NLL=4.9295 | BPT=7.112 | est_BPB=3.454 (vs Uni=-1.373, Bi=-1.981) | Serve_Top1=33.51% (n=2471)
+[VAL   step=2500/20000] NLL=4.7466 | BPT=6.848 | est_BPB=3.326 (vs Uni=-1.501, Bi=-2.109) | Serve_Top1=36.58% (n=2471)
+[VAL   step=2750/20000] NLL=4.5893 | BPT=6.621 | est_BPB=3.215 (vs Uni=-1.611, Bi=-2.219) | Serve_Top1=37.72% (n=2471)
+[VAL   step=3000/20000] NLL=4.4371 | BPT=6.401 | est_BPB=3.109 (vs Uni=-1.718, Bi=-2.326) | Serve_Top1=39.54% (n=2471)
+[VAL   step=3250/20000] NLL=4.3112 | BPT=6.220 | est_BPB=3.021 (vs Uni=-1.806, Bi=-2.414) | Serve_Top1=41.16% (n=2471)
+[VAL   step=3500/20000] NLL=4.1622 | BPT=6.005 | est_BPB=2.916 (vs Uni=-1.911, Bi=-2.519) | Serve_Top1=43.18% (n=2471)
+[VAL   step=3750/20000] NLL=4.0362 | BPT=5.823 | est_BPB=2.828 (vs Uni=-1.999, Bi=-2.607) | Serve_Top1=44.84% (n=2471)
+[VAL   step=4000/20000] NLL=3.9558 | BPT=5.707 | est_BPB=2.772 (vs Uni=-2.055, Bi=-2.663) | Serve_Top1=45.37% (n=2471)
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-recall.uor-lut | 104501248 bytes | steps=4000 val_nll=3.9558 val_bpb=2.7716 | GPU==CPU parity=0x9430f39e3b0fe49d | disk reload parity=0x9430f39e3b0fe49d | overflow_groups
+[RECALL L=   16] hit%: M= 80.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=544 nomem=411 | P(shown<alt)=1.00 P(show
+[RECALL L=   64] hit%: M= 76.6 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=370 nomem=279 | P(shown<alt)=0.98 P(show
+[RECALL L=  128] hit%: M= 68.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=426 nomem=376 | P(shown<alt)=0.95 P(show
+[RECALL L=  256] hit%: M= 44.5 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=1 alt=455 nomem=227 | P(shown<alt)=0.99 P(show
+[RECALL L=  512] hit%: M= 13.3 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=64 alt=390 nomem=399 | P(shown<alt)=0.87 P(sho
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 16] ALL    | fact  88 /  26 / 166 | filler  83 /  15 / 168 | med gap +5
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 64] ALL    | fact  90 /  28 / 166 | filler  80 /  13 / 166 | med gap +10
+[KQPROBE L=512] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=512] binding write t=1 -> read t=511 (n=510 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=
+[BETA L=512] ALL    | fact  94 /  31 / 166 | filler  80 /  12 / 166 | med gap +14
+exit=0
+Run 3 dhmem fuse total 0 (bar 10, judged in the report): pass
+Run 3 d_qk fuse total 0 (bar 10, judged in the report): pass
+V11E_DONE 2026-12-16T00:58:44Z

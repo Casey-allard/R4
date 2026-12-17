@@ -1,0 +1,73 @@
+[DATA] Loaded UORT v1 stream: 30000000 tokens (header_vocab=4096, max_tok=4095, vocab=4096) in 0.06s
+============================================================================
+UOR-R4 Gate 2E (v19) Native Trainer (Pure Rust + CUDA SM_89, UORL v8 Learned Content-Router + Q/K/V Delta-Rule)
+Mode=GATE 2E FULL | Tier=uor-hopf-6m | blocks=12 d=512 qk_dim=128 ro_dim=256 shared=384 expert=192 experts=120 vocab=4096
+Batch=6 x Seq=2048 (12288 tok/step) | Steps=20000 | EvalEvery=250 | Peak AdamW LR=0.0020 | Out=/mnt/nvme2tb/claude/uor-native/runs/v11-runs/unused.uor-lut
+============================================================================
+[SPLIT] Train=28000000 tokens | Strictly Held-Out Val=2000000 tokens (zero overlap)
+[TOKENIZER] Loaded HF vocab decoder (GPT-2 byte-level BPE inverse) from /mnt/nvme2tb/claude/uor-native/data/tokenizer.json
+[RUNG 2 BASELINES] (0.09s, n=49998) Uniform: NLL=8.318 BPB=5.828 | Unigram: NLL=6.889 BPB=4.827 | Bigram: NLL=7.757 BPB=5.435 Top1=0.54%
+[DHMEM] checkpoint /mnt/nvme2tb/claude/uor-native/runs/v11-runs/e-recall10k.uor-lut steps=10000 val_nll_x10000=21934 run=v11e-recall10k | clip 1000000000000000000000000000000 batches 1
+[BAKEOFF] routed-expert weight code 3 (UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw); starting shadows quantized
+[VAL step=   0] NLL=2.1934 (Uniform=8.318) | BPT=3.164 | est_BPB=1.537 | Serve_Top1=69.81%
+[XRAY  step=   0] embed_rms=124.5 | carrier_rms=117.9 | carrier_mean=-12.3
+[P1] carrier_exact_bwd=true | norm_true_scale=true
+[D97] mid_norm_penalty lambda=4 (one-sided, training-only; 0 = off)
+[GAIN] conv_gain_max=1.2 (per-channel ||(1+wc0,wc1,wc2,wc3)||_1 bound, training-only; 0 = off) | w_sh_out_init_q10=2048 (0 = model default, commit bound 16384)
+[P0] turn_aligned=false | clip_norm=1000000000000000000000000000000 | warmup_steps=150 (v19 rule) | router_ema=false | log_every=100
+[WCONV step=    0] RMS wc0/wc1/wc2/wc3 per block: b0 0.2844/0.0496/0.0401/0.0256 | b1 0.2347/0.0377/0.0281/0.0228 | b2 0.1591/0.0472/0.0377/0.0326 | b3 0.1193/0.0629/0.0463/0.0268 | b4 0.0676/0.0399/0.0276/0.0211 | b5 0.0667/0.0247/0.0218/0.0192 | b6 0.0775/0.0207/0.0181/0.0185 | b7 0.0903/0.0197/0.0183/0.0192 | b8 0.1114/0.0219/0.0238/0.0230 | b9 0.1784/0.0272/0.0321/0.0312 | b10 0.3299/0.0320/0.0346/0.0331 | b11 0.5080/0.0366/0.0302/0.0285
+[DHMEM DIST] b5 h0 | p50 3.034e-4 p99 9.930e-3 p99.9 2.599e-2 max 1.865e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h1 | p50 4.375e-4 p99 1.091e-2 p99.9 2.638e-2 max 2.677e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h2 | p50 7.176e-4 p99 1.312e-2 p99.9 2.994e-2 max 2.175e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h3 | p50 1.367e-3 p99 1.747e-2 p99.9 3.526e-2 max 2.209e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h4 | p50 2.117e-3 p99 2.245e-2 p99.9 4.363e-2 max 2.436e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h5 | p50 4.553e-3 p99 4.067e-2 p99.9 7.748e-2 max 5.203e-1 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h6 | p50 7.045e-2 p99 7.548e-1 p99.9 1.265e0 max 3.412e0 | zero 0.37% | >4: 0
+[DHMEM DIST] b5 h7 | p50 2.460e-1 p99 1.799e0 p99.9 2.819e0 max 5.791e0 | zero 0.37% | >4: 1065
+[DHMEM DIST] b4 h0 | p50 3.500e-4 p99 1.084e-2 p99.9 2.761e-2 max 2.806e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h1 | p50 5.534e-4 p99 1.283e-2 p99.9 2.997e-2 max 2.003e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h2 | p50 8.538e-4 p99 1.479e-2 p99.9 3.291e-2 max 2.544e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h3 | p50 1.478e-3 p99 1.895e-2 p99.9 3.792e-2 max 1.764e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h4 | p50 2.293e-3 p99 2.397e-2 p99.9 4.669e-2 max 2.546e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h5 | p50 4.903e-3 p99 4.152e-2 p99.9 7.509e-2 max 4.090e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h6 | p50 6.952e-2 p99 7.127e-1 p99.9 1.205e0 max 3.377e0 | zero 0.32% | >4: 0
+[DHMEM DIST] b4 h7 | p50 2.690e-1 p99 1.939e0 p99.9 2.963e0 max 5.873e0 | zero 0.32% | >4: 1447
+[DHMEM DIST] b3 h0 | p50 4.150e-4 p99 1.226e-2 p99.9 3.127e-2 max 2.382e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h1 | p50 6.007e-4 p99 1.370e-2 p99.9 3.214e-2 max 3.501e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h2 | p50 9.388e-4 p99 1.578e-2 p99.9 3.481e-2 max 3.135e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h3 | p50 1.664e-3 p99 2.017e-2 p99.9 3.987e-2 max 2.272e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h4 | p50 2.633e-3 p99 2.821e-2 p99.9 5.689e-2 max 3.177e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h5 | p50 5.081e-3 p99 4.261e-2 p99.9 7.764e-2 max 2.850e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h6 | p50 5.505e-2 p99 5.943e-1 p99.9 1.049e0 max 3.118e0 | zero 0.32% | >4: 0
+[DHMEM DIST] b3 h7 | p50 2.399e-1 p99 1.833e0 p99.9 2.843e0 max 7.291e0 | zero 0.32% | >4: 692
+[DHMEM DIST] b2 h0 | p50 5.021e-4 p99 1.372e-2 p99.9 3.521e-2 max 2.678e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h1 | p50 7.182e-4 p99 1.525e-2 p99.9 3.586e-2 max 3.848e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h2 | p50 1.072e-3 p99 1.720e-2 p99.9 3.767e-2 max 3.090e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h3 | p50 1.830e-3 p99 2.198e-2 p99.9 4.389e-2 max 2.826e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h4 | p50 2.163e-3 p99 2.390e-2 p99.9 5.013e-2 max 3.164e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h5 | p50 5.233e-3 p99 4.364e-2 p99.9 7.891e-2 max 3.078e-1 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h6 | p50 3.723e-2 p99 4.305e-1 p99.9 7.828e-1 max 2.387e0 | zero 0.32% | >4: 0
+[DHMEM DIST] b2 h7 | p50 1.939e-1 p99 1.561e0 p99.9 2.405e0 max 4.483e0 | zero 0.32% | >4: 94
+[DHMEM HITS] batch 1 b0 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b1 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b2 total=94 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=94
+[DHMEM HITS] batch 1 b3 total=692 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=692
+[DHMEM HITS] batch 1 b4 total=1447 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1447
+[DHMEM HITS] batch 1 b5 total=1065 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=1065
+[DHMEM HITS] batch 1 b6 total=495 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=495
+[DHMEM HITS] batch 1 b7 total=95 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=95
+[DHMEM HITS] batch 1 b8 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b9 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b10 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b11 total=0 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=0
+[DHMEM HITS] batch 1 b2-b5 total=3298 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=3298
+[DHMEM HITS] batch 1 ALL total=3888 | h0=0 h1=0 h2=0 h3=0 h4=0 h5=0 h6=0 h7=3888 | targets=305 accum=[542.6285, 305.0, 224.0]
+[DHMEM DIST] b2-b5 h0 | p50 3.857e-4 p99 1.177e-2 p99.9 3.026e-2 max 2.806e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h1 | p50 5.681e-4 p99 1.328e-2 p99.9 3.142e-2 max 3.848e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h2 | p50 8.848e-4 p99 1.532e-2 p99.9 3.409e-2 max 3.135e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h3 | p50 1.574e-3 p99 1.976e-2 p99.9 3.955e-2 max 2.826e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h4 | p50 2.291e-3 p99 2.476e-2 p99.9 4.982e-2 max 3.177e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h5 | p50 4.935e-3 p99 4.216e-2 p99.9 7.731e-2 max 5.203e-1 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h6 | p50 5.584e-2 p99 6.494e-1 p99.9 1.130e0 max 3.412e0 | zero 0.33% | n=50331648
+[DHMEM DIST] b2-b5 h7 | p50 2.354e-1 p99 1.799e0 p99.9 2.785e0 max 7.291e0 | zero 0.33% | n=50331648
+[DHMEM] self-check: 0 mismatches after batch 1 (must be 0)
