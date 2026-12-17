@@ -282,7 +282,7 @@ unsafe fn launch_adamw_v10_split(
     rows: usize,
     cols: usize,
     init_only: bool,
-    touched: &DeviceBuf<'_, u8>,
+    touched: &mut DeviceBuf<'_, u8>,
 ) -> Result<(), String> {
     let null_ptr: CUdeviceptr = 0;
     let tp = if init_only { null_param(&null_ptr) } else { touched.as_param() };
@@ -307,7 +307,7 @@ unsafe fn adamw_v10_compare(
     planes: (&DeviceBuf<'_, u8>, &DeviceBuf<'_, u8>, &DeviceBuf<'_, u16>, &DeviceBuf<'_, i32>),
     rows: usize,
     cols: usize,
-    touched: &DeviceBuf<'_, u8>,
+    touched: &mut DeviceBuf<'_, u8>,
     name: &str,
     block: usize,
 ) -> Result<(), String> {
@@ -2007,7 +2007,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     // UORL v10: groups whose raw G exceeded 32767 (adamw_ste_commit_v10_kernel only adds).
     let mut d_v10_ovf = drv.alloc_zeros::<i32>(1)?;
     // B2(c): per-row "updated this step" flags for the split v10 commit (rows of the larger expert matrix).
-    let d_row_touched = drv.alloc_zeros::<u8>((ne * inter).max(ne * d))?;
+    let mut d_row_touched = drv.alloc_zeros::<u8>((ne * inter).max(ne * d))?;
     for blk in &init_model.blocks {
         let (up_p, up_n, up_s, up_sh) = flatten_experts_bitplane(&blk.experts_up);
         let (dn_p, dn_n, dn_s, dn_sh) = flatten_experts_bitplane(&blk.experts_down);
@@ -2188,7 +2188,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 };
                 unsafe {
                     if gcfg.weight_code == 3 {
-                        launch_adamw_v10_split(&drv, &kernels, &pv, rows as usize, cols as usize, true, &d_row_touched)?;
+                        launch_adamw_v10_split(&drv, &kernels, &pv, rows as usize, cols as usize, true, &mut d_row_touched)?;
                     } else {
                         drv.launch(f_init, (rows as u32, 1, 1), (256, 1, 1), 0, &mut pv)?;
                     }
@@ -3859,10 +3859,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                                 &drv, &kernels, &p2,
                                 (&gb.up_shadow, &gb.up_m, &gb.up_v, &gb.up_deq),
                                 (&gb.up_idx, &gb.up_q, &gb.up_g, &d_v10_ovf),
-                                up_total_rows as usize, d, &d_row_touched, "up", bi,
+                                up_total_rows as usize, d, &mut d_row_touched, "up", bi,
                             )?;
                         } else if kernels.code == 3 {
-                            launch_adamw_v10_split(&drv, &kernels, &p2, up_total_rows as usize, d, false, &d_row_touched)?;
+                            launch_adamw_v10_split(&drv, &kernels, &p2, up_total_rows as usize, d, false, &mut d_row_touched)?;
                         } else {
                             drv.launch(f_commit, (up_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
                         }
@@ -3910,10 +3910,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                                 &drv, &kernels, &p2,
                                 (&gb.down_shadow, &gb.down_m, &gb.down_v, &gb.down_deq),
                                 (&gb.down_idx, &gb.down_q, &gb.down_g, &d_v10_ovf),
-                                down_total_rows as usize, inter, &d_row_touched, "down", bi,
+                                down_total_rows as usize, inter, &mut d_row_touched, "down", bi,
                             )?;
                         } else if kernels.code == 3 {
-                            launch_adamw_v10_split(&drv, &kernels, &p2, down_total_rows as usize, inter, false, &d_row_touched)?;
+                            launch_adamw_v10_split(&drv, &kernels, &p2, down_total_rows as usize, inter, false, &mut d_row_touched)?;
                         } else {
                             drv.launch(f_commit, (down_total_rows as u32, 1, 1), (256, 1, 1), 0, &mut p2)?;
                         }
