@@ -41,7 +41,9 @@ g_smoke_check() { # NAME LOG FILE REFLOG REFFILE
   if [ ! -s "$f" ] || ! grep -q BIT-EXACT "$l"; then g_say "  smoke $n FAIL: no file or no BIT-EXACT line"; return 1; fi
   if [ "$k" != "$kr" ] || [ "$(wc -w <<< "$k")" != 9 ]; then g_say "  smoke $n FAIL: [$k] is not the reference [$kr]"; return 1; fi
   if [ "$(stat -c %s "$f")" != "$(stat -c %s "$rf")" ]; then g_say "  smoke $n FAIL: size $(stat -c %s "$f"), reference $(stat -c %s "$rf")"; return 1; fi
-  dl=$(cmp -l "$rf" "$f" 2>&1); local c=$?; nd=$(grep -c . <<< "$dl")
+  # The status comes from cmp -s (0 same, 1 different, 2 error): GNU cmp -l on wick exits 0 even when bytes differ.
+  cmp -s "$rf" "$f"; local c=$?
+  dl=$(cmp -l "$rf" "$f" 2>&1); nd=$(grep -c . <<< "$dl")
   if [ $c = 2 ]; then g_say "  smoke $n FAIL: cmp error: $dl"; return 1; fi
   if [ $c = 0 ]; then g_say "  smoke $n pass: the reference file $(g_b16 "$f") | $k"; return 0; fi
   if [ "$nd" = 1 ]; then
