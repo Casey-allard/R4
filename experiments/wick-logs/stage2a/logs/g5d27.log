@@ -1,0 +1,8 @@
+gb16 [G5DIAG] scale 1 zero1 false seed 0x27 unsaturated | b0 gate_bias | mode10 1.1781 +0.9435 | rotor 0.7646 +0.7803 | planted 0.7912 +0.7599
+gb16 [G5DIAG] scale 1 zero1 false seed 0x27 saturated | b0 gate_bias | mode10 0.9668 +0.9832 | rotor 1.0230 +0.9469 | planted 1.0041 +0.9461
+gb8 [G5DIAG] scale 1 zero1 false seed 0x27 unsaturated | b0 gate_bias | mode10 1.2921 +0.9573 | rotor 1.0848 +0.7694 | planted 1.1180 +0.7463
+gb8 [G5DIAG] scale 1 zero1 false seed 0x27 saturated | b0 gate_bias | mode10 0.9716 +0.9924 | rotor 1.1117 +0.9450 | planted 1.0989 +0.9509
+gb16 [G5DIAG] scale 1 zero1 true seed 0x27 unsaturated | b0 gate_bias | mode10 1.1781 +0.9435 | rotor 0.9847 +0.9284 | planted 0.9847 +0.9284
+gb16 [G5DIAG] scale 1 zero1 true seed 0x27 saturated | b0 gate_bias | mode10 0.9668 +0.9832 | rotor 1.0772 +0.9379 | planted 1.0772 +0.9379
+gb8 [G5DIAG] scale 1 zero1 true seed 0x27 unsaturated | b0 gate_bias | mode10 1.2921 +0.9573 | rotor 1.0130 +0.9484 | planted 1.0130 +0.9484
+gb8 [G5DIAG] scale 1 zero1 true seed 0x27 saturated | b0 gate_bias | mode10 0.9716 +0.9924 | rotor 1.0307 +0.9684 | planted 1.0307 +0.9684

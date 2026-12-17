@@ -1,0 +1,227 @@
+[ROTORGRAD] V11-F (mode 10) | content rotor (mode 11, random weights in +-64) | B=8 T=64, 256 directions; k and z_in expect slope 0.125, the rest 1.000
+
+[ROTORGRAD] seed 0x27 scenario: unsaturated | turn per token mean/max, mean running turn (deg): 4.88/11.81/22.4 , 4.80/11.09/30.0 | zero rotor against mode 10: 0 values differ | random rotor changes 241452 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+  check                  mode 10 slope corr cos flips |       rotor slope corr cos flips |     planted slope corr cos flips
+  input carrier              1.0058 +0.999 0.9992   4 |         0.9972 +0.998 0.9982   5 |         0.9996 +0.995 0.9953   4
+  b0 w_conv                  1.0011 +0.999 0.9993   5 |         1.0033 +0.999 0.9985   7 |         0.9977 +0.996 0.9960  12
+  b0 w_sh_out                0.9987 +0.997 0.9975   4 |         0.9999 +0.996 0.9959   6 |         0.9989 +0.993 0.9930   7
+  b0 v                       1.0157 +1.000 0.9996   3 |         1.0156 +0.999 0.9994   4 |         1.0129 +0.997 0.9967   5
+  b0 k                       0.1296 +0.998 0.9977   7 |         0.1270 +0.996 0.9962   7 |         0.1272 +0.994 0.9943   9
+  b0 z_in                    0.1232 +0.989 0.9891  21 |         0.1194 +0.983 0.9833  11 |         0.1194 +0.982 0.9820  15
+  b0 gate_bias h=16          0.7555 +0.943 0.9434  40 |         0.7999 +0.780 0.7821  42 |         0.7336 +0.760 0.7618  46  <- misses at this step
+  b0 gate_bias h=8           0.7090 +0.957 0.9571  50 |         0.5478 +0.769 0.7709  30 |         0.5003 +0.746 0.7479  34  <- misses at this step
+  b0 w_rotor h=4                             no rotor |         0.6939 +0.842 0.8426  44 |         0.4988 +0.629 0.6304  75  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9059 +0.943 0.9430  18 |         0.6366 +0.689 0.6896  61  <- misses at this step  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         0.9822 +0.983 0.9826  10 |         0.6946 +0.722 0.7232  59  planted defect fails here
+  b1 w_conv                  1.0027 +1.000 0.9996   3 |         1.0009 +1.000 0.9996   2 |         1.0009 +1.000 0.9996   2
+  b1 w_sh_out                1.0003 +0.999 0.9991   6 |         1.0045 +0.999 0.9990   4 |         1.0045 +0.999 0.9990   4
+  b1 v                       1.0316 +0.999 0.9988   8 |         1.0332 +0.999 0.9987   9 |         1.0332 +0.999 0.9987   9
+  b1 k                       0.1292 +0.998 0.9984   4 |         0.1293 +0.998 0.9981   7 |         0.1293 +0.998 0.9981   7
+  b1 z_in                    0.1307 +0.995 0.9946  11 |         0.1291 +0.994 0.9940   5 |         0.1291 +0.994 0.9940   5
+  b1 gate_bias h=16          1.0558 +0.997 0.9968   3 |         0.9817 +0.997 0.9973   0 |         0.9817 +0.997 0.9973   0
+  b1 gate_bias h=8           1.0794 +0.995 0.9951  11 |         0.9681 +0.984 0.9839  11 |         0.9681 +0.984 0.9839  11
+  b1 w_rotor h=4                             no rotor |         0.9216 +0.945 0.9459  27 |         0.5662 +0.575 0.5773  85  (logged only)
+  b1 w_rotor h=8                             no rotor |         1.0006 +0.983 0.9830  21 |         0.6093 +0.593 0.5946  81  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0010 +0.995 0.9951  12 |         0.5996 +0.590 0.5921  82  planted defect fails here
+
+[ROTORGRAD] seed 0x27 scenario: saturated | turn per token mean/max, mean running turn (deg): 4.45/10.95/22.9 , 4.81/12.13/25.7 | zero rotor against mode 10: 0 values differ | random rotor changes 249011 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+  check                  mode 10 slope corr cos flips |       rotor slope corr cos flips |     planted slope corr cos flips
+  input carrier              1.0042 +0.998 0.9977   5 |         0.9940 +0.991 0.9907  11 |         0.9609 +0.973 0.9729  21
+  b0 w_conv                  1.0012 +0.993 0.9928  10 |         0.9482 +0.966 0.9658  25 |         0.9331 +0.954 0.9542  23
+  b0 w_sh_out                1.0491 +0.973 0.9729  22 |         0.9375 +0.958 0.9590  18 |         0.9204 +0.939 0.9401  24
+  b0 v                       1.1180 +0.945 0.9454  26 |         1.0756 +0.937 0.9367  30 |         1.0471 +0.921 0.9202  38
+  b0 k                       0.1317 +0.941 0.9409  27 |         0.1359 +0.940 0.9405  19 |         0.1368 +0.925 0.9263  27
+  b0 z_in                    0.1354 +0.975 0.9743  18 |         0.1307 +0.967 0.9671  21 |         0.1293 +0.960 0.9602  21
+  b0 gate_bias h=16          1.0003 +0.983 0.9834  28 |         0.8762 +0.947 0.9468  31 |         0.8915 +0.946 0.9462  28  <- misses at this step
+  b0 gate_bias h=8           1.0136 +0.992 0.9924  12 |         0.8031 +0.945 0.9449  22 |         0.8229 +0.951 0.9510  19  <- misses at this step
+  b0 w_rotor h=4                             no rotor |         0.9165 +0.944 0.9441  31 |         0.7768 +0.774 0.7732  56  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9812 +0.958 0.9577  20 |         0.8083 +0.764 0.7623  47  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         1.0268 +0.945 0.9449  21 |         0.8450 +0.752 0.7513  56  <- misses at this step  planted defect fails here
+  b1 w_conv                  1.0022 +0.995 0.9952   7 |         0.9994 +0.994 0.9945   6 |         0.9994 +0.994 0.9945   6
+  b1 w_sh_out                1.0092 +0.979 0.9792  16 |         0.9734 +0.981 0.9809  16 |         0.9734 +0.981 0.9809  16
+  b1 v                       1.0760 +0.949 0.9480  23 |         1.0847 +0.960 0.9597  27 |         1.0847 +0.960 0.9597  27
+  b1 k                       0.1330 +0.962 0.9615  24 |         0.1290 +0.960 0.9597  22 |         0.1290 +0.960 0.9597  22
+  b1 z_in                    0.1316 +0.974 0.9744  19 |         0.1339 +0.973 0.9731  24 |         0.1339 +0.973 0.9731  24
+  b1 gate_bias h=16          0.9499 +0.977 0.9771  13 |         1.0767 +0.986 0.9865  19 |         1.0767 +0.986 0.9865  19
+  b1 gate_bias h=8           0.9980 +0.984 0.9844   9 |         1.0512 +0.989 0.9885  14 |         1.0512 +0.989 0.9885  14
+  b1 w_rotor h=4                             no rotor |         0.9551 +0.970 0.9697  21 |         0.7260 +0.733 0.7336  60  (logged only)
+  b1 w_rotor h=8                             no rotor |         1.0039 +0.964 0.9644  17 |         0.7620 +0.728 0.7286  56  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0206 +0.933 0.9331  32 |         0.7863 +0.715 0.7155  63  <- misses at this step  planted defect fails here
+
+[ROTORGRAD] seed 0x27 scenario: small-r | turn per token mean/max, mean running turn (deg): 4.77/12.76/26.8 , 4.61/11.66/23.3 | zero rotor against mode 10: 0 values differ | random rotor changes 217072 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 1, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+  check                  mode 10 slope corr cos flips |       rotor slope corr cos flips |     planted slope corr cos flips
+  input carrier              1.0032 +0.999 0.9990   4 |         0.9339 +0.964 0.9638  23 |         0.9288 +0.963 0.9632  22  (logged only)
+  b0 w_conv                  0.9992 +0.999 0.9991   2 |         0.9346 +0.979 0.9792  19 |         0.9308 +0.977 0.9772  20  (logged only)
+  b0 w_sh_out                1.0060 +0.997 0.9975   5 |         0.9108 +0.955 0.9547  32 |         0.9047 +0.952 0.9517  36  (logged only)
+  b0 v                       1.0216 +0.998 0.9985   3 |         1.0126 +0.996 0.9962   4 |         1.0131 +0.996 0.9955   3  (logged only)
+  b0 k                       0.1219 +0.994 0.9943   8 |         0.1105 +0.949 0.9476  30 |         0.1103 +0.948 0.9468  29  (logged only)
+  b0 z_in                    0.1080 +0.922 0.9222  31 |         0.0576 +0.682 0.6815  74 |         0.0575 +0.679 0.6789  72  (logged only)
+  b0 gate_bias h=16          0.9322 +0.997 0.9968   0 |         0.9713 +0.982 0.9826   0 |         0.9879 +0.982 0.9824   0  (logged only)
+  b0 gate_bias h=8           0.9930 +0.978 0.9784   0 |         0.7424 +0.947 0.9472   1 |         0.7543 +0.946 0.9461   1  (logged only)
+  b0 w_rotor h=4                             no rotor |         0.1104 +0.351 0.3512 102 |         0.0779 +0.248 0.2489 108  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.2936 +0.534 0.5338  82 |         0.2122 +0.386 0.3874 104  (logged only)
+  b0 w_rotor h=16                            no rotor |         0.5578 +0.786 0.7847  52 |         0.4170 +0.594 0.5892  78  (logged only)
+  b1 w_conv                  1.0007 +0.999 0.9994   6 |         0.9985 +1.000 0.9995   7 |         0.9985 +1.000 0.9995   7  (logged only)
+  b1 w_sh_out                0.9930 +0.999 0.9987   0 |         0.9983 +0.999 0.9985   6 |         0.9983 +0.999 0.9985   6  (logged only)
+  b1 v                       1.0177 +0.999 0.9994   5 |         1.0152 +0.999 0.9994   4 |         1.0152 +0.999 0.9994   4  (logged only)
+  b1 k                       0.1220 +0.995 0.9952  11 |         0.1130 +0.964 0.9643  13 |         0.1130 +0.964 0.9643  13  (logged only)
+  b1 z_in                    0.1242 +0.995 0.9954  10 |         0.1244 +0.995 0.9951   4 |         0.1244 +0.995 0.9951   4  (logged only)
+  b1 gate_bias h=16          0.9683 +0.999 0.9987  10 |         0.9629 +0.999 0.9995   4 |         0.9629 +0.999 0.9995   4  (logged only)
+  b1 gate_bias h=8           1.0082 +0.999 0.9994   0 |         0.9934 +0.998 0.9978  15 |         0.9934 +0.998 0.9978  15  (logged only)
+  b1 w_rotor h=4                             no rotor |         0.1788 +0.411 0.4100  90 |         0.1025 +0.225 0.2224 111  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.4786 +0.702 0.7014  66 |         0.3123 +0.432 0.4332  95  (logged only)
+  b1 w_rotor h=16                            no rotor |         0.7666 +0.897 0.8973  45 |         0.4981 +0.552 0.5519  80  (logged only)
+
+[ROTORGRAD] seed 0x27 summary: cos < 0.995 on mode 10 8/27, rotor 14/27 (logged) | lowest cos mode 10 0.9409, rotor 0.9367 (logged) | planted defect caught at both h = 8 and h = 16 by 4 of 4 gated rotor checks
+
+[ROTORGRAD] seed 0x28 scenario: unsaturated | turn per token mean/max, mean running turn (deg): 4.67/11.27/30.6 , 4.63/12.35/28.0 | zero rotor against mode 10: 0 values differ | random rotor changes 236840 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+  check                  mode 10 slope corr cos flips |       rotor slope corr cos flips |     planted slope corr cos flips
+  input carrier              0.9931 +0.999 0.9990   1 |         0.9943 +0.998 0.9983   7 |         0.9881 +0.995 0.9951   7
+  b0 w_conv                  0.9997 +0.999 0.9992   4 |         1.0005 +0.998 0.9985   8 |         0.9968 +0.996 0.9962  12
+  b0 w_sh_out                0.9974 +0.998 0.9984   7 |         0.9911 +0.997 0.9970   8 |         0.9817 +0.995 0.9949   8
+  b0 v                       1.0137 +1.000 0.9998   3 |         1.0135 +1.000 0.9997   3 |         1.0149 +0.997 0.9971   8
+  b0 k                       0.1284 +0.997 0.9968   6 |         0.1277 +0.996 0.9959  12 |         0.1283 +0.993 0.9928   9
+  b0 z_in                    0.1286 +0.994 0.9942   7 |         0.1266 +0.993 0.9928   9 |         0.1258 +0.991 0.9913  12
+  b0 gate_bias h=16          1.0927 +0.993 0.9928  14 |         0.9740 +0.963 0.9626  24 |         0.9090 +0.970 0.9702  16
+  b0 gate_bias h=8           0.9401 +0.983 0.9829  19 |         0.9097 +0.945 0.9444  19 |         0.8341 +0.936 0.9352  17  <- misses at this step
+  b0 w_rotor h=4                             no rotor |         0.8348 +0.912 0.9136  32 |         0.5101 +0.569 0.5695  74  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9539 +0.968 0.9687  21 |         0.5667 +0.586 0.5871  75  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         1.0077 +0.992 0.9919  12 |         0.6058 +0.607 0.6083  64  planted defect fails here
+  b1 w_conv                  0.9993 +1.000 0.9996   4 |         1.0009 +1.000 0.9996   3 |         1.0009 +1.000 0.9996   3
+  b1 w_sh_out                1.0040 +0.999 0.9991   1 |         0.9977 +0.999 0.9990   4 |         0.9977 +0.999 0.9990   4
+  b1 v                       1.0268 +1.000 0.9995   3 |         1.0275 +0.999 0.9994   5 |         1.0275 +0.999 0.9994   5
+  b1 k                       0.1289 +0.998 0.9985   4 |         0.1290 +0.998 0.9978   8 |         0.1290 +0.998 0.9978   8
+  b1 z_in                    0.1287 +0.996 0.9959   4 |         0.1287 +0.996 0.9955   3 |         0.1287 +0.996 0.9955   3
+  b1 gate_bias h=16          1.0405 +0.999 0.9994   0 |         1.0638 +0.999 0.9992   0 |         1.0638 +0.999 0.9992   0
+  b1 gate_bias h=8           1.0008 +0.999 0.9991   0 |         0.9768 +0.998 0.9980   0 |         0.9768 +0.998 0.9980   0
+  b1 w_rotor h=4                             no rotor |         0.9425 +0.959 0.9592  18 |         0.5439 +0.540 0.5401  85  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.9812 +0.989 0.9893  13 |         0.5715 +0.562 0.5622  78  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0031 +0.996 0.9956  10 |         0.5849 +0.566 0.5664  79  planted defect fails here
+
+[ROTORGRAD] seed 0x28 scenario: saturated | turn per token mean/max, mean running turn (deg): 4.71/11.30/26.2 , 4.66/12.55/26.7 | zero rotor against mode 10: 0 values differ | random rotor changes 250326 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+  check                  mode 10 slope corr cos flips |       rotor slope corr cos flips |     planted slope corr cos flips
+  input carrier              1.0047 +0.998 0.9982   6 |         0.9984 +0.992 0.9917   8 |         0.9791 +0.970 0.9705  21
+  b0 w_conv                  1.0048 +0.993 0.9934   8 |         0.9624 +0.973 0.9731  23 |         0.9584 +0.958 0.9579  26
+  b0 w_sh_out                0.9912 +0.975 0.9747  14 |         0.9988 +0.963 0.9630  22 |         1.0060 +0.948 0.9479  26
+  b0 v                       1.0545 +0.956 0.9565  21 |         1.0478 +0.952 0.9523  29 |         1.0558 +0.944 0.9435  32
+  b0 k                       0.1346 +0.967 0.9666  20 |         0.1285 +0.968 0.9682  20 |         0.1287 +0.958 0.9581  24
+  b0 z_in                    0.1318 +0.972 0.9717  20 |         0.1264 +0.970 0.9694  21 |         0.1221 +0.960 0.9595  25
+  b0 gate_bias h=16          0.9548 +0.988 0.9881   6 |         0.9514 +0.995 0.9946   2 |         0.9531 +0.976 0.9758  22
+  b0 gate_bias h=8           0.9483 +0.975 0.9753  16 |         0.9846 +0.989 0.9889  18 |         0.9976 +0.981 0.9813  20
+  b0 w_rotor h=4                             no rotor |         0.9770 +0.951 0.9512  23 |         0.6487 +0.678 0.6834  55  (logged only)
+  b0 w_rotor h=8                             no rotor |         1.0389 +0.966 0.9657  19 |         0.6878 +0.691 0.6918  61  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         1.0897 +0.958 0.9585  12 |         0.7233 +0.687 0.6884  56  planted defect fails here
+  b1 w_conv                  0.9985 +0.996 0.9959   7 |         1.0009 +0.995 0.9955  11 |         1.0009 +0.995 0.9955  11
+  b1 w_sh_out                1.0492 +0.975 0.9753  20 |         1.0241 +0.982 0.9823  17 |         1.0241 +0.982 0.9823  17
+  b1 v                       1.0485 +0.948 0.9481  30 |         1.0471 +0.957 0.9573  27 |         1.0471 +0.957 0.9573  27
+  b1 k                       0.1321 +0.969 0.9694  15 |         0.1322 +0.971 0.9707  20 |         0.1322 +0.971 0.9707  20
+  b1 z_in                    0.1329 +0.981 0.9814  14 |         0.1316 +0.977 0.9771  19 |         0.1316 +0.977 0.9771  19
+  b1 gate_bias h=16          0.9881 +0.986 0.9862  20 |         1.0219 +0.990 0.9905   5 |         1.0219 +0.990 0.9905   5
+  b1 gate_bias h=8           0.9773 +0.996 0.9956  15 |         0.9764 +0.990 0.9897  10 |         0.9764 +0.990 0.9897  10
+  b1 w_rotor h=4                             no rotor |         0.9834 +0.967 0.9672  21 |         0.7185 +0.731 0.7291  63  (logged only)
+  b1 w_rotor h=8                             no rotor |         1.0448 +0.966 0.9655  16 |         0.7749 +0.741 0.7389  64  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0642 +0.942 0.9418  26 |         0.8199 +0.751 0.7487  64  <- misses at this step  planted defect fails here
+
+[ROTORGRAD] seed 0x28 scenario: small-r | turn per token mean/max, mean running turn (deg): 4.75/10.68/23.4 , 4.75/12.37/27.8 | zero rotor against mode 10: 0 values differ | random rotor changes 221325 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+  check                  mode 10 slope corr cos flips |       rotor slope corr cos flips |     planted slope corr cos flips
+  input carrier              0.9996 +0.999 0.9987   7 |         0.9400 +0.942 0.9418  32 |         0.9331 +0.938 0.9382  33  (logged only)
+  b0 w_conv                  1.0001 +0.999 0.9992   2 |         0.9375 +0.974 0.9736  19 |         0.9361 +0.971 0.9715  21  (logged only)
+  b0 w_sh_out                0.9935 +0.997 0.9967   7 |         0.9032 +0.958 0.9575  20 |         0.9112 +0.956 0.9557  21  (logged only)
+  b0 v                       1.0257 +0.998 0.9977   3 |         1.0153 +0.994 0.9938  10 |         1.0142 +0.992 0.9916  14  (logged only)
+  b0 k                       0.1215 +0.993 0.9930   6 |         0.1115 +0.942 0.9416  23 |         0.1120 +0.939 0.9385  25  (logged only)
+  b0 z_in                    0.1255 +0.991 0.9911  12 |         0.0924 +0.864 0.8651  46 |         0.0927 +0.866 0.8676  46  (logged only)
+  b0 gate_bias h=16          1.0416 +1.000 0.9998   0 |         1.2942 +0.997 0.9967   0 |         1.2769 +0.997 0.9970   0  (logged only)
+  b0 gate_bias h=8           0.9078 +0.999 0.9989   0 |         0.9056 +0.995 0.9946   0 |         0.8933 +0.994 0.9945   0  (logged only)
+  b0 w_rotor h=4                             no rotor |         0.1071 +0.286 0.2849  94 |         0.0602 +0.151 0.1512 114  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.3503 +0.623 0.6276  55 |         0.2697 +0.450 0.4563  75  (logged only)
+  b0 w_rotor h=16                            no rotor |         0.6886 +0.825 0.8270  37 |         0.5691 +0.642 0.6451  61  (logged only)
+  b1 w_conv                  0.9990 +1.000 0.9996   5 |         1.0026 +1.000 0.9996   1 |         1.0026 +1.000 0.9996   1  (logged only)
+  b1 w_sh_out                1.0069 +0.998 0.9981   3 |         1.0018 +0.998 0.9979  13 |         1.0018 +0.998 0.9979  13  (logged only)
+  b1 v                       1.0285 +0.998 0.9983   4 |         1.0322 +0.998 0.9984   5 |         1.0322 +0.998 0.9984   5  (logged only)
+  b1 k                       0.1234 +0.995 0.9952   9 |         0.1165 +0.970 0.9698  22 |         0.1165 +0.970 0.9698  22  (logged only)
+  b1 z_in                    0.1218 +0.995 0.9945   7 |         0.1221 +0.993 0.9935   6 |         0.1221 +0.993 0.9935   6  (logged only)
+  b1 gate_bias h=16          0.9818 +0.980 0.9796  46 |         0.9019 +0.986 0.9861  22 |         0.9019 +0.986 0.9861  22  (logged only)
+  b1 gate_bias h=8           0.8463 +0.942 0.9421  21 |         0.8750 +0.959 0.9595  22 |         0.8750 +0.959 0.9595  22  (logged only)
+  b1 w_rotor h=4                             no rotor |         0.2277 +0.480 0.4804  87 |         0.1666 +0.368 0.3666  97  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.4777 +0.700 0.6994  52 |         0.3545 +0.542 0.5414  86  (logged only)
+  b1 w_rotor h=16                            no rotor |         0.7587 +0.891 0.8910  39 |         0.5506 +0.677 0.6746  75  (logged only)
+
+[ROTORGRAD] seed 0x28 summary: cos < 0.995 on mode 10 8/27, rotor 14/27 (logged) | lowest cos mode 10 0.9481, rotor 0.9416 (logged) | planted defect caught at both h = 8 and h = 16 by 4 of 4 gated rotor checks
+
+[ROTORGRAD] seed 0x29 scenario: unsaturated | turn per token mean/max, mean running turn (deg): 4.77/13.66/27.0 , 4.78/11.27/26.9 | zero rotor against mode 10: 0 values differ | random rotor changes 244038 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+  check                  mode 10 slope corr cos flips |       rotor slope corr cos flips |     planted slope corr cos flips
+  input carrier              0.9988 +0.999 0.9990   7 |         0.9942 +0.997 0.9967   8 |         0.9909 +0.994 0.9936  11
+  b0 w_conv                  0.9979 +0.999 0.9991   1 |         0.9917 +0.998 0.9979   3 |         0.9835 +0.994 0.9939   9
+  b0 w_sh_out                1.0107 +0.997 0.9972   6 |         1.0055 +0.995 0.9947   3 |         0.9976 +0.991 0.9910   8
+  b0 v                       1.0344 +0.998 0.9979   4 |         1.0385 +0.997 0.9974   9 |         1.0379 +0.994 0.9939  10
+  b0 k                       0.1309 +0.997 0.9974   5 |         0.1298 +0.996 0.9955  14 |         0.1299 +0.993 0.9934  15
+  b0 z_in                    0.1307 +0.993 0.9931  15 |         0.1270 +0.984 0.9843  17 |         0.1266 +0.982 0.9823  16
+  b0 gate_bias h=16          1.0191 +0.993 0.9935   0 |         1.4399 +0.964 0.9642   4 |         1.6445 +0.961 0.9618   4  <- misses at this step
+  b0 gate_bias h=8           0.9808 +0.986 0.9858   0 |         0.9045 +0.961 0.9612   0 |         1.0383 +0.963 0.9637   0
+  b0 w_rotor h=4                             no rotor |         0.8503 +0.908 0.9088  40 |         0.6379 +0.644 0.6453  69  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9297 +0.969 0.9687  23 |         0.7069 +0.696 0.6971  60  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         0.9909 +0.989 0.9893  14 |         0.7293 +0.688 0.6892  67  planted defect fails here
+  b1 w_conv                  1.0026 +1.000 0.9996   5 |         0.9989 +1.000 0.9996   1 |         0.9989 +1.000 0.9996   1
+  b1 w_sh_out                1.0076 +0.999 0.9989   4 |         1.0100 +0.999 0.9986   3 |         1.0100 +0.999 0.9986   3
+  b1 v                       1.0374 +0.998 0.9980  10 |         1.0420 +0.998 0.9984   6 |         1.0420 +0.998 0.9984   6
+  b1 k                       0.1299 +0.998 0.9984   1 |         0.1298 +0.998 0.9980   3 |         0.1298 +0.998 0.9980   3
+  b1 z_in                    0.1285 +0.994 0.9943  13 |         0.1293 +0.994 0.9938   7 |         0.1293 +0.994 0.9938   7
+  b1 gate_bias h=16          1.0431 +0.980 0.9799  23 |         1.0284 +0.993 0.9927   7 |         1.0284 +0.993 0.9927   7
+  b1 gate_bias h=8           1.0178 +0.970 0.9701  15 |         0.8206 +0.991 0.9905   9 |         0.8206 +0.991 0.9905   9
+  b1 w_rotor h=4                             no rotor |         0.9100 +0.953 0.9524  33 |         0.5872 +0.625 0.6245  74  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.9756 +0.986 0.9859  22 |         0.6318 +0.649 0.6489  71  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0005 +0.996 0.9959  10 |         0.6403 +0.648 0.6477  75  planted defect fails here
+
+[ROTORGRAD] seed 0x29 scenario: saturated | turn per token mean/max, mean running turn (deg): 4.79/13.40/26.4 , 4.86/11.70/27.5 | zero rotor against mode 10: 0 values differ | random rotor changes 249900 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+  check                  mode 10 slope corr cos flips |       rotor slope corr cos flips |     planted slope corr cos flips
+  input carrier              1.0018 +0.998 0.9979   4 |         0.9795 +0.990 0.9904  12 |         0.9188 +0.965 0.9657  16
+  b0 w_conv                  0.9946 +0.991 0.9912  10 |         0.9268 +0.956 0.9559  26 |         0.9330 +0.945 0.9452  26
+  b0 w_sh_out                0.9960 +0.976 0.9757  14 |         0.9744 +0.964 0.9634  23 |         0.9652 +0.945 0.9439  24
+  b0 v                       1.0553 +0.938 0.9375  30 |         1.0424 +0.943 0.9429  23 |         1.0357 +0.926 0.9264  27
+  b0 k                       0.1335 +0.957 0.9567  23 |         0.1349 +0.962 0.9623  26 |         0.1329 +0.951 0.9507  30
+  b0 z_in                    0.1328 +0.976 0.9756  17 |         0.1310 +0.975 0.9753  16 |         0.1301 +0.963 0.9630  27
+  b0 gate_bias h=16          0.9843 +0.947 0.9472  33 |         0.9375 +0.964 0.9638  22 |         0.9749 +0.963 0.9626  24
+  b0 gate_bias h=8           1.0810 +0.977 0.9772  14 |         0.8840 +0.951 0.9515  36 |         0.9243 +0.955 0.9556  30
+  b0 w_rotor h=4                             no rotor |         0.9182 +0.945 0.9452  20 |         0.6793 +0.677 0.6754  73  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9889 +0.972 0.9721  23 |         0.7276 +0.691 0.6908  78  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         1.0536 +0.963 0.9627  24 |         0.7865 +0.694 0.6940  67  planted defect fails here
+  b1 w_conv                  1.0032 +0.995 0.9954   6 |         1.0069 +0.995 0.9951  10 |         1.0069 +0.995 0.9951  10
+  b1 w_sh_out                1.0228 +0.981 0.9811  17 |         1.0002 +0.979 0.9792  15 |         1.0002 +0.979 0.9792  15
+  b1 v                       1.0411 +0.939 0.9387  22 |         1.0184 +0.946 0.9458  27 |         1.0184 +0.946 0.9458  27
+  b1 k                       0.1301 +0.958 0.9578  33 |         0.1305 +0.960 0.9602  15 |         0.1305 +0.960 0.9602  15
+  b1 z_in                    0.1305 +0.976 0.9763  15 |         0.1284 +0.967 0.9671  16 |         0.1284 +0.967 0.9671  16
+  b1 gate_bias h=16          1.0452 +0.970 0.9692  26 |         1.1510 +0.992 0.9925   9 |         1.1510 +0.992 0.9925   9
+  b1 gate_bias h=8           0.9356 +0.984 0.9834  14 |         1.1070 +0.994 0.9942  10 |         1.1070 +0.994 0.9942  10
+  b1 w_rotor h=4                             no rotor |         0.9837 +0.973 0.9731  15 |         0.6911 +0.686 0.6862  70  (logged only)
+  b1 w_rotor h=8                             no rotor |         1.0335 +0.974 0.9746  18 |         0.7434 +0.703 0.7036  67  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0658 +0.953 0.9531  32 |         0.7955 +0.714 0.7141  67  planted defect fails here
+
+[ROTORGRAD] seed 0x29 scenario: small-r | turn per token mean/max, mean running turn (deg): 4.92/12.47/24.0 , 4.81/11.51/26.2 | zero rotor against mode 10: 0 values differ | random rotor changes 222504 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+  check                  mode 10 slope corr cos flips |       rotor slope corr cos flips |     planted slope corr cos flips
+  input carrier              1.0028 +0.999 0.9989   2 |         0.9307 +0.942 0.9419  24 |         0.9268 +0.940 0.9395  24  (logged only)
+  b0 w_conv                  0.9925 +0.999 0.9992   2 |         0.9387 +0.976 0.9763  17 |         0.9386 +0.974 0.9744  16  (logged only)
+  b0 w_sh_out                1.0023 +0.998 0.9985   4 |         0.8975 +0.968 0.9674  20 |         0.8968 +0.966 0.9663  22  (logged only)
+  b0 v                       1.0225 +0.999 0.9995   7 |         1.0122 +0.997 0.9967   2 |         1.0138 +0.996 0.9960   5  (logged only)
+  b0 k                       0.1207 +0.995 0.9947   5 |         0.1120 +0.955 0.9533  25 |         0.1118 +0.953 0.9517  27  (logged only)
+  b0 z_in                    0.1169 +0.965 0.9647  24 |         0.0661 +0.749 0.7511  61 |         0.0660 +0.749 0.7503  64  (logged only)
+  b0 gate_bias h=16          0.8955 +0.974 0.9745  39 |         0.9783 +0.633 0.6345 113 |         1.0215 +0.650 0.6511 113  (logged only)
+  b0 gate_bias h=8           0.6475 +0.969 0.9694  35 |         0.7389 +0.682 0.6878  82 |         0.7601 +0.690 0.6953  82  (logged only)
+  b0 w_rotor h=4                             no rotor |         0.1333 +0.419 0.4094  90 |         0.0998 +0.321 0.3160  98  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.3435 +0.626 0.6265  73 |         0.2450 +0.458 0.4607  93  (logged only)
+  b0 w_rotor h=16                            no rotor |         0.6246 +0.814 0.8182  59 |         0.4705 +0.629 0.6354  75  (logged only)
+  b1 w_conv                  1.0000 +1.000 0.9996   0 |         1.0010 +1.000 0.9997   2 |         1.0010 +1.000 0.9997   2  (logged only)
+  b1 w_sh_out                1.0051 +0.999 0.9986   5 |         0.9933 +0.999 0.9989   0 |         0.9933 +0.999 0.9989   0  (logged only)
+  b1 v                       1.0267 +0.999 0.9993   0 |         1.0276 +0.999 0.9993   1 |         1.0276 +0.999 0.9993   1  (logged only)
+  b1 k                       0.1209 +0.996 0.9957   6 |         0.1158 +0.972 0.9717  11 |         0.1158 +0.972 0.9717  11  (logged only)
+  b1 z_in                    0.1184 +0.974 0.9735  21 |         0.1154 +0.974 0.9737  23 |         0.1154 +0.974 0.9737  23  (logged only)
+  b1 gate_bias h=16          1.0325 +0.996 0.9963   0 |         0.9215 +0.994 0.9942   0 |         0.9215 +0.994 0.9942   0  (logged only)
+  b1 gate_bias h=8           1.0618 +0.981 0.9809   0 |         0.9462 +0.984 0.9841   0 |         0.9462 +0.984 0.9841   0  (logged only)
+  b1 w_rotor h=4                             no rotor |         0.1419 +0.383 0.3834  99 |         0.0961 +0.261 0.2601 109  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.3642 +0.588 0.5884  78 |         0.2183 +0.354 0.3532  90  (logged only)
+  b1 w_rotor h=16                            no rotor |         0.6690 +0.816 0.8147  49 |         0.3940 +0.481 0.4806  81  (logged only)
+
+[ROTORGRAD] seed 0x29 summary: cos < 0.995 on mode 10 8/27, rotor 14/27 (logged) | lowest cos mode 10 0.9375, rotor 0.9419 (logged) | planted defect caught at both h = 8 and h = 16 by 4 of 4 gated rotor checks
+[ROTORGRAD] RESULT: FAIL (2 miss(es))
+[ROTORGRAD]   seed 0x27 unsaturated b0 gate_bias h=16: slope 0.7999 (want 1.000) corr 0.780 (want >= 0.95); and seed 0x27 unsaturated b0 gate_bias h=8: slope 0.5478 (want 1.000) corr 0.769 (want >= 0.95)
+[ROTORGRAD]   seed 0x27 saturated b0 gate_bias h=16: slope 0.8762 (want 1.000) corr 0.947 (want >= 0.95); and seed 0x27 saturated b0 gate_bias h=8: slope 0.8031 (want 1.000) corr 0.945 (want >= 0.95)
+Error: "rotor gradient check failed"
