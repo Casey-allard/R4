@@ -4181,31 +4181,34 @@ extern "C" __global__ __launch_bounds__(256) void expert_grad_gemm_kernel(
 //   MODE 0: out[p][q] = sum_n [A != 0] A * B,   A = a_f32[n*lda + p], B = b_i8[n*ldb + q] * (1/3)        (ro_proj_grad)
 //   MODE 1: out[p][q] = sum_n [hv > 0] A * hq,  A = a_f32[n*lda + p], hq from hv = b_i32[n*ldb + q]     (shared down)
 //   MODE 2: MODE 0 plus out_bias[p] = sum_n [A != 0] A                                                  (readout + bias)
-// 256 threads, 4 x 4 outputs per thread, 16 tokens per shared-memory stage. Rows p < P, columns q < Q (any sizes).
-template <int MODE>
+// 256 threads. BM = 64: 64 x 64 tile, 4 x 4 outputs per thread, 16 tokens per stage; BM = 32: 32 x 32 tile, 2 x 2 per thread,
+// 32 tokens per stage (more blocks for small outputs: the token order cannot be split). Rows p < P, columns q < Q (any sizes).
+template <int MODE, int BM>
 __device__ __forceinline__ void seqred_tile_body(
     const float* __restrict__ a_f32, int32_t lda, const int8_t* __restrict__ b_i8, const int32_t* __restrict__ b_i32,
     int32_t ldb, float* __restrict__ out, float* __restrict__ out_bias, int32_t N, int32_t P, int32_t Q) {
-    __shared__ float As[16][64];
-    __shared__ float Bs[16][64];
-    const int qt = (Q + 63) / 64;
-    const int p0 = (blockIdx.x / qt) * 64;
-    const int q0 = (blockIdx.x % qt) * 64;
+    constexpr int TT = BM / 16;    // outputs per thread per dimension
+    constexpr int KS = 1024 / BM;  // tokens per shared-memory stage
+    __shared__ float As[KS][BM];
+    __shared__ float Bs[KS][BM];
+    const int qt = (Q + BM - 1) / BM;
+    const int p0 = (blockIdx.x / qt) * BM;
+    const int q0 = (blockIdx.x % qt) * BM;
     const int tx = threadIdx.x & 15;
     const int ty = threadIdx.x >> 4;
-    float acc[4][4];
-    float bacc[4];
+    float acc[TT][TT];
+    float bacc[TT];
     #pragma unroll
-    for (int a = 0; a < 4; ++a) {
+    for (int a = 0; a < TT; ++a) {
         bacc[a] = 0.0f;
         #pragma unroll
-        for (int b = 0; b < 4; ++b) acc[a][b] = 0.0f;
+        for (int b = 0; b < TT; ++b) acc[a][b] = 0.0f;
     }
-    for (int n0 = 0; n0 < N; n0 += 16) {
+    for (int n0 = 0; n0 < N; n0 += KS) {
         #pragma unroll
         for (int l = 0; l < 4; ++l) {
             const int idx = threadIdx.x + l * 256;
-            const int kk = idx >> 6, col = idx & 63, n = n0 + kk, p = p0 + col, q = q0 + col;
+            const int kk = idx / BM, col = idx % BM, n = n0 + kk, p = p0 + col, q = q0 + col;
             float av = 0.0f;
             float bv = (MODE == 1) ? -1.0f : 0.0f;
             if (n < N && p < P) av = a_f32[static_cast<size_t>(n) * lda + p];
@@ -4221,17 +4224,17 @@ __device__ __forceinline__ void seqred_tile_body(
             Bs[kk][col] = bv;
         }
         __syncthreads();
-        const int kmax = min(16, N - n0);
+        const int kmax = min(KS, N - n0);
         for (int kk = 0; kk < kmax; ++kk) {
-            float ar[4], br[4];
+            float ar[TT], br[TT];
             #pragma unroll
-            for (int a = 0; a < 4; ++a) ar[a] = As[kk][ty * 4 + a];
+            for (int a = 0; a < TT; ++a) ar[a] = As[kk][ty * TT + a];
             #pragma unroll
-            for (int b = 0; b < 4; ++b) br[b] = Bs[kk][tx * 4 + b];
+            for (int b = 0; b < TT; ++b) br[b] = Bs[kk][tx * TT + b];
             #pragma unroll
-            for (int a = 0; a < 4; ++a) {
+            for (int a = 0; a < TT; ++a) {
                 #pragma unroll
-                for (int b = 0; b < 4; ++b) {
+                for (int b = 0; b < TT; ++b) {
                     if (MODE == 1) {
                         if (br[b] >= 0.0f) acc[a][b] += ar[a] * br[b];
                     } else {
@@ -4246,12 +4249,12 @@ __device__ __forceinline__ void seqred_tile_body(
         __syncthreads();
     }
     #pragma unroll
-    for (int a = 0; a < 4; ++a) {
-        const int p = p0 + ty * 4 + a;
+    for (int a = 0; a < TT; ++a) {
+        const int p = p0 + ty * TT + a;
         if (p >= P) continue;
         #pragma unroll
-        for (int b = 0; b < 4; ++b) {
-            const int q = q0 + tx * 4 + b;
+        for (int b = 0; b < TT; ++b) {
+            const int q = q0 + tx * TT + b;
             if (q < Q) out[static_cast<size_t>(p) * Q + q] = acc[a][b];
         }
         if (MODE == 2 && q0 == 0 && tx == 0) out_bias[p] = bacc[a];
@@ -4263,21 +4266,31 @@ __device__ __forceinline__ void seqred_tile_body(
 extern "C" __global__ __launch_bounds__(256) void seqred_proj_grad_kernel(
     const float* __restrict__ d_act, const int8_t* __restrict__ act_i8, float* __restrict__ grad,
     int32_t N, int32_t d_model, int32_t lda, int32_t P) {
-    seqred_tile_body<0>(d_act, lda, act_i8, nullptr, d_model, grad, nullptr, N, P, d_model);
+    seqred_tile_body<0, 64>(d_act, lda, act_i8, nullptr, d_model, grad, nullptr, N, P, d_model);
+}
+extern "C" __global__ __launch_bounds__(256) void seqred_proj_grad32_kernel(
+    const float* __restrict__ d_act, const int8_t* __restrict__ act_i8, float* __restrict__ grad,
+    int32_t N, int32_t d_model, int32_t lda, int32_t P) {
+    seqred_tile_body<0, 32>(d_act, lda, act_i8, nullptr, d_model, grad, nullptr, N, P, d_model);
 }
 
 /// B2(a) for shared_expert_grad_down_kernel: grad[i][r], i < d_model, r < s_inter. Grid ceil(d/64) * ceil(s_inter/64).
 extern "C" __global__ __launch_bounds__(256) void seqred_shared_down_grad_kernel(
     const float* __restrict__ d_carrier, const int32_t* __restrict__ saved_shared_hidden, float* __restrict__ grad,
     int32_t N, int32_t d_model, int32_t s_inter) {
-    seqred_tile_body<1>(d_carrier, d_model, nullptr, saved_shared_hidden, s_inter, grad, nullptr, N, d_model, s_inter);
+    seqred_tile_body<1, 64>(d_carrier, d_model, nullptr, saved_shared_hidden, s_inter, grad, nullptr, N, d_model, s_inter);
+}
+extern "C" __global__ __launch_bounds__(256) void seqred_shared_down_grad32_kernel(
+    const float* __restrict__ d_carrier, const int32_t* __restrict__ saved_shared_hidden, float* __restrict__ grad,
+    int32_t N, int32_t d_model, int32_t s_inter) {
+    seqred_tile_body<1, 32>(d_carrier, d_model, nullptr, saved_shared_hidden, s_inter, grad, nullptr, N, d_model, s_inter);
 }
 
 /// B2(a) for full_readout_grad_voc_kernel: grad_voc[v][j] and grad_voc_bias[v]. Grid ceil(vocab/64) * ceil(ro_dim/64).
 extern "C" __global__ __launch_bounds__(256) void seqred_readout_grad_kernel(
     const float* __restrict__ d_logits, const int8_t* __restrict__ ro_act_i8, float* __restrict__ grad_voc,
     float* __restrict__ grad_voc_bias, int32_t N, int32_t ro_dim, int32_t vocab_size) {
-    seqred_tile_body<2>(d_logits, vocab_size, ro_act_i8, nullptr, ro_dim, grad_voc, grad_voc_bias, N, vocab_size, ro_dim);
+    seqred_tile_body<2, 64>(d_logits, vocab_size, ro_act_i8, nullptr, ro_dim, grad_voc, grad_voc_bias, N, vocab_size, ro_dim);
 }
 
 /// B2(a) for h4_content_router_grad_kernel: the same sums over only each expert's own routes, taken from the stable expert

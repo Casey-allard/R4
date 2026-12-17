@@ -261,7 +261,14 @@ unsafe fn launch_seqred_proj(
 ) -> Result<(), String> {
     let (mut n_i, mut d_i, mut lda_i, mut p_i) = (n_tok as i32, d as i32, lda as i32, p_rows as i32);
     let mut pp = [d_act, act_i8, grad, arg_ptr(&mut n_i), arg_ptr(&mut d_i), arg_ptr(&mut lda_i), arg_ptr(&mut p_i)];
-    drv.launch(k.seqred_proj, ((p_rows.div_ceil(64) * d.div_ceil(64)) as u32, 1, 1), (256, 1, 1), 0, &mut pp)
+    let (f, g) = seqred_pick(k.seqred_proj, k.seqred_proj32, p_rows, d);
+    drv.launch(f, (g, 1, 1), (256, 1, 1), 0, &mut pp)
+}
+
+/// B2(a) tile choice: the 64 x 64 kernel when it fills the GPU (>= 128 blocks), else the 32 x 32 one. Returns the kernel and its grid.
+fn seqred_pick(f64_: CUfunction, f32_: CUfunction, p: usize, q: usize) -> (CUfunction, u32) {
+    let b64 = p.div_ceil(64) * q.div_ceil(64);
+    if b64 >= 128 { (f64_, b64 as u32) } else { (f32_, (p.div_ceil(32) * q.div_ceil(32)) as u32) }
 }
 
 /// B2 --grad-compare: the first `len` values of a new kernel's output against the old kernel's (which the caller ran into
@@ -478,7 +485,9 @@ struct Gate1Kernels {
     expert_gemm: CUfunction,
     // B2(a): weight-gradient reductions in the old summation order, tiled (bit-identical).
     seqred_proj: CUfunction,
+    seqred_proj32: CUfunction,
     seqred_shared_down: CUfunction,
+    seqred_shared_down32: CUfunction,
     seqred_readout: CUfunction,
     router_grad_bucketed: CUfunction,
     adamw_code: CUfunction,
@@ -1745,7 +1754,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         route_scatter: drv.get_function(module, "expert_route_scatter_kernel")?,
         expert_gemm: drv.get_function(module, "expert_grad_gemm_kernel")?,
         seqred_proj: drv.get_function(module, "seqred_proj_grad_kernel")?,
+        seqred_proj32: drv.get_function(module, "seqred_proj_grad32_kernel")?,
         seqred_shared_down: drv.get_function(module, "seqred_shared_down_grad_kernel")?,
+        seqred_shared_down32: drv.get_function(module, "seqred_shared_down_grad32_kernel")?,
         seqred_readout: drv.get_function(module, "seqred_readout_grad_kernel")?,
         router_grad_bucketed: drv.get_function(module, "h4_router_grad_bucketed_kernel")?,
         adamw_code: drv.get_function(module, "adamw_ste_commit_code_kernel")?,
@@ -2938,7 +2949,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
             // B2(a): seqred_shared_down takes shared_expert_grad_down_kernel's parameters in the same order.
             unsafe {
-                drv.launch(kernels.seqred_shared_down, ((d.div_ceil(64) * s_inter.div_ceil(64)) as u32, 1, 1), (256, 1, 1), 0, &mut sh_gd_params)?;
+                let (f, g) = seqred_pick(kernels.seqred_shared_down, kernels.seqred_shared_down32, d, s_inter);
+                drv.launch(f, (g, 1, 1), (256, 1, 1), 0, &mut sh_gd_params)?;
             }
             if gc_now {
                 b2_compare_print(&drv, "shared_down", bi as i64, d_grad_shared_dn, &gc2_out, d * s_inter)?;
