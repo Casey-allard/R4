@@ -195,39 +195,107 @@ function parseMermaid(rawCode: string): MermaidDiagramParsed | null {
   };
 }
 
-export function MermaidDiagramCard({ code }: { code: string }) {
+export function MermaidDiagramCard({
+  code,
+  hideZoom = false,
+}: {
+  code: string;
+  hideZoom?: boolean;
+}) {
   const [showSource, setShowSource] = useState(false);
   const [zoomPct, setZoomPct] = useState(100);
   const [copiedSvg, setCopiedSvg] = useState(false);
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const svgUid = useId().replace(/:/g, '');
+  const rawUid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const svgUid = `mmd-${rawUid || 'diag'}`;
   const parsed = useMemo(() => parseMermaid(code), [code]);
 
   if (!parsed || showSource) {
     return (
-      <div className="overflow-hidden rounded-xl border border-[#222836] bg-[#090B10]">
-        <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-[11px] text-[#8B95A8]">
-          <span className="flex items-center gap-1.5 font-mono">
-            <Workflow className="h-3.5 w-3.5 text-[#38BDF8]" />
+      <div className="overflow-hidden rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)]">
+        <div className="flex items-center justify-between border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] px-3 py-1.5 text-[11px] text-[var(--studio-text-secondary)]">
+          <span className="flex items-center gap-1.5 font-mono text-[var(--studio-accent-text)]">
+            <Workflow className="h-3.5 w-3.5 text-[var(--studio-accent)]" />
             <span>mermaid</span>
           </span>
           {parsed && (
             <button
               type="button"
               onClick={() => setShowSource(false)}
-              className="flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] text-[#7DD3FC] hover:bg-white/[0.06] hover:text-white"
+              className="flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] text-[var(--studio-accent-text)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               <Eye className="h-3 w-3" />
               <span>Diagram</span>
             </button>
           )}
         </div>
-        <pre className="overflow-x-auto px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-[#D8E0EE]">
+        <pre className="studio-code-well overflow-x-auto px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-[#E2E8F5]">
           <code>{code}</code>
         </pre>
       </div>
     );
   }
+
+  const renderToolbarControls = () => (
+    <div className="flex items-center gap-1">
+      {!hideZoom && (
+        <div className="inline-flex items-center rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-0.5">
+          <button
+            type="button"
+            onClick={() => setZoomPct((z) => Math.max(75, z - 25))}
+            aria-label="Zoom out Mermaid diagram"
+            title="Zoom out"
+            className="rounded p-1 text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)] cursor-pointer"
+          >
+            <Minus className="h-3 w-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoomPct(100)}
+            title="Reset zoom (100%)"
+            className="px-1.5 font-mono text-[10px] tabular-nums text-[var(--studio-text-primary)] hover:opacity-80 cursor-pointer"
+          >
+            {zoomPct}%
+          </button>
+          <button
+            type="button"
+            onClick={() => setZoomPct((z) => Math.min(200, z + 25))}
+            aria-label="Zoom in Mermaid diagram"
+            title="Zoom in"
+            className="rounded p-1 text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)] cursor-pointer"
+          >
+            <Plus className="h-3 w-3" />
+          </button>
+        </div>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          const xml = svgRef.current?.outerHTML;
+          if (!xml) return;
+          navigator.clipboard?.writeText(xml).catch(() => {});
+          setCopiedSvg(true);
+          window.setTimeout(() => setCopiedSvg(false), 1500);
+        }}
+        className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
+      >
+        {copiedSvg ? (
+          <Check className="h-3 w-3 text-[var(--studio-success)]" />
+        ) : (
+          <Copy className="h-3 w-3" />
+        )}
+        <span>{copiedSvg ? 'Copied' : 'SVG'}</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => setShowSource(true)}
+        className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
+      >
+        <Code2 className="h-3 w-3" />
+        <span>Source</span>
+      </button>
+    </div>
+  );
 
   if (parsed.kind === 'sequence') {
     const colW = 140;
@@ -240,31 +308,27 @@ export function MermaidDiagramCard({ code }: { code: string }) {
     };
 
     return (
-      <div className="overflow-hidden rounded-xl border border-[#232D42] bg-[#080B12]">
-        <div className="flex items-center justify-between border-b border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-[11px] text-[#8B95A8]">
-          <span className="flex items-center gap-1.5 font-mono text-[#93C5FD]">
-            <Workflow className="h-3.5 w-3.5 text-[#38BDF8]" />
+      <div className="studio-glass-card overflow-hidden rounded-xl border border-[var(--studio-border)]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] px-3 py-1.5 text-[11px]">
+          <span className="flex items-center gap-1.5 font-mono text-[var(--studio-accent-text)]">
+            <Workflow className="h-3.5 w-3.5 text-[var(--studio-accent)]" />
             <span>Mermaid Sequence</span>
           </span>
-          <button
-            type="button"
-            onClick={() => setShowSource(true)}
-            className="flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] text-[#9AA4B8] hover:bg-white/[0.06] hover:text-white"
-          >
-            <Code2 className="h-3 w-3" />
-            <span>Source</span>
-          </button>
+          {renderToolbarControls()}
         </div>
-        <div className="overflow-x-auto p-3">
+        <div className="studio-code-well overflow-x-auto p-3.5">
           <svg
+            ref={svgRef}
+            xmlns="http://www.w3.org/2000/svg"
             viewBox={`0 0 ${width} ${height}`}
-            className="mx-auto h-auto w-full max-w-full"
+            style={{ width: `${Math.round(width * (zoomPct / 100))}px` }}
+            className="mx-auto h-auto max-w-none"
             role="img"
             aria-label="Mermaid sequence diagram"
           >
             <defs>
               <marker
-                id="mmd-seq-arrow"
+                id={`${svgUid}-seq-arrow`}
                 viewBox="0 0 10 10"
                 refX="9"
                 refY="5"
@@ -324,7 +388,7 @@ export function MermaidDiagramCard({ code }: { code: string }) {
                       fill="none"
                       stroke="#7DD3FC"
                       strokeWidth="1.5"
-                      markerEnd="url(#mmd-seq-arrow)"
+                      markerEnd={`url(#${svgUid}-seq-arrow)`}
                     />
                   ) : (
                     <line
@@ -335,7 +399,7 @@ export function MermaidDiagramCard({ code }: { code: string }) {
                       stroke="#7DD3FC"
                       strokeDasharray={msg.dashed ? '5 4' : undefined}
                       strokeWidth="1.5"
-                      markerEnd="url(#mmd-seq-arrow)"
+                      markerEnd={`url(#${svgUid}-seq-arrow)`}
                     />
                   )}
                   <text
@@ -425,74 +489,23 @@ export function MermaidDiagramCard({ code }: { code: string }) {
       : Math.max(140, (maxLevel + 1) * (nodeH + gapY) + 12);
 
   return (
-    <div className="overflow-hidden rounded-xl border border-white/[0.1] bg-[#060B18]/92 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.03] px-3 py-1.5 text-[11px] text-[#8FA3C8]">
-        <span className="flex items-center gap-1.5 font-mono text-[#93C5FD]">
-          <Workflow className="h-3.5 w-3.5 text-[#38BDF8]" />
+    <div className="studio-glass-card overflow-hidden rounded-xl border border-[var(--studio-border)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] px-3 py-1.5 text-[11px]">
+        <span className="flex items-center gap-1.5 font-mono text-[var(--studio-accent-text)]">
+          <Workflow className="h-3.5 w-3.5 text-[var(--studio-accent)]" />
           <span>Mermaid Diagram</span>
         </span>
-        <div className="flex items-center gap-1">
-          <div className="inline-flex items-center rounded-md border border-white/[0.08] bg-white/[0.03] px-0.5">
-            <button
-              type="button"
-              onClick={() => setZoomPct((z) => Math.max(75, z - 25))}
-              aria-label="Zoom out Mermaid diagram"
-              title="Zoom out"
-              className="rounded p-1 text-[#9AA4B8] hover:text-white cursor-pointer"
-            >
-              <Minus className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoomPct(100)}
-              title="Reset zoom (100%)"
-              className="px-1.5 font-mono text-[10px] tabular-nums text-[#C5D3EE] hover:text-white cursor-pointer"
-            >
-              {zoomPct}%
-            </button>
-            <button
-              type="button"
-              onClick={() => setZoomPct((z) => Math.min(200, z + 25))}
-              aria-label="Zoom in Mermaid diagram"
-              title="Zoom in"
-              className="rounded p-1 text-[#9AA4B8] hover:text-white cursor-pointer"
-            >
-              <Plus className="h-3 w-3" />
-            </button>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              const xml = svgRef.current?.outerHTML;
-              if (!xml) return;
-              navigator.clipboard?.writeText(xml).catch(() => {});
-              setCopiedSvg(true);
-              window.setTimeout(() => setCopiedSvg(false), 1500);
-            }}
-            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
-          >
-            {copiedSvg ? <Check className="h-3 w-3 text-[#34D399]" /> : <Copy className="h-3 w-3" />}
-            <span>{copiedSvg ? 'Copied' : 'SVG'}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setShowSource(true)}
-            className="flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] text-[#9AA4B8] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
-          >
-            <Code2 className="h-3 w-3" />
-            <span>Source</span>
-          </button>
-        </div>
+        {renderToolbarControls()}
       </div>
-      <div className="overflow-x-auto p-3.5">
+      <div className="studio-code-well overflow-x-auto p-3.5">
         <svg
           ref={svgRef}
+          xmlns="http://www.w3.org/2000/svg"
           viewBox={`0 0 ${svgWidth} ${svgHeight}`}
           style={{
-            width: `${zoomPct}%`,
-            minWidth: `${Math.round(Math.min(svgWidth, Math.max(420, svgWidth * 0.72)) * (zoomPct / 100))}px`,
+            width: zoomPct === 100 ? '100%' : `${Math.round(svgWidth * (zoomPct / 100))}px`,
           }}
-          className="mx-auto h-auto"
+          className="mx-auto h-auto max-w-none"
           role="img"
           aria-label="Mermaid flowchart diagram"
         >
@@ -693,9 +706,9 @@ export function HtmlSandboxPreviewCard({
         : 'w-full';
 
   return (
-    <div className="overflow-hidden rounded-xl border border-[#232D42] bg-[#080B12]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-[11px] text-[#8B95A8]">
-        <span className="flex min-w-0 items-center gap-1.5 font-mono text-[#6EE7B7]">
+    <div className="studio-glass-card overflow-hidden rounded-xl border border-[var(--studio-border)]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] px-3 py-1.5 text-[11px] text-[var(--studio-text-secondary)]">
+        <span className="flex min-w-0 items-center gap-1.5 font-mono text-[var(--studio-success)]">
           <Globe className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate">{title}</span>
         </span>
@@ -704,7 +717,7 @@ export function HtmlSandboxPreviewCard({
             <div
               role="group"
               aria-label="Preview viewport width"
-              className="mr-1 flex items-center rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5"
+              className="mr-1 flex items-center rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5"
             >
               <button
                 type="button"
@@ -712,10 +725,10 @@ export function HtmlSandboxPreviewCard({
                 aria-pressed={viewport === 'desktop'}
                 onClick={() => setViewport('desktop')}
                 title="Desktop viewport (100%)"
-                className={`rounded p-0.5 transition-colors ${
+                className={`rounded p-0.5 transition-colors cursor-pointer ${
                   viewport === 'desktop'
-                    ? 'bg-white/[0.14] text-white'
-                    : 'text-[#7C869B] hover:text-white'
+                    ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                    : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                 }`}
               >
                 <Monitor className="h-3 w-3" />
@@ -726,10 +739,10 @@ export function HtmlSandboxPreviewCard({
                 aria-pressed={viewport === 'tablet'}
                 onClick={() => setViewport('tablet')}
                 title="Tablet viewport (768px)"
-                className={`rounded p-0.5 transition-colors ${
+                className={`rounded p-0.5 transition-colors cursor-pointer ${
                   viewport === 'tablet'
-                    ? 'bg-white/[0.14] text-white'
-                    : 'text-[#7C869B] hover:text-white'
+                    ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                    : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                 }`}
               >
                 <Tablet className="h-3 w-3" />
@@ -740,10 +753,10 @@ export function HtmlSandboxPreviewCard({
                 aria-pressed={viewport === 'mobile'}
                 onClick={() => setViewport('mobile')}
                 title="Mobile viewport (390px)"
-                className={`rounded p-0.5 transition-colors ${
+                className={`rounded p-0.5 transition-colors cursor-pointer ${
                   viewport === 'mobile'
-                    ? 'bg-white/[0.14] text-white'
-                    : 'text-[#7C869B] hover:text-white'
+                    ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                    : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                 }`}
               >
                 <Smartphone className="h-3 w-3" />
@@ -755,7 +768,7 @@ export function HtmlSandboxPreviewCard({
               type="button"
               onClick={() => setReloadNonce((n) => n + 1)}
               title="Reload preview"
-              className="rounded p-1 text-[#8B95A8] hover:bg-white/[0.06] hover:text-white"
+              className="rounded p-1 text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               <RefreshCw className="h-3 w-3" />
             </button>
@@ -763,7 +776,7 @@ export function HtmlSandboxPreviewCard({
           <button
             type="button"
             onClick={() => setShowSource((v) => !v)}
-            className="flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] text-[#9AA4B8] hover:bg-white/[0.06] hover:text-white"
+            className="flex items-center gap-1 rounded px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             {showSource ? <Eye className="h-3 w-3" /> : <Code2 className="h-3 w-3" />}
             <span>{showSource ? 'Preview' : 'Code'}</span>
@@ -773,10 +786,10 @@ export function HtmlSandboxPreviewCard({
       {consoleErrors.length > 0 && !showSource && (
         <div
           data-testid="preview-console-errors"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/25 bg-rose-950/35 px-3 py-1.5 text-[11px] text-[#FECACA]"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-1.5 text-[11px] text-[var(--studio-danger)]"
         >
           <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-mono">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">
               {consoleErrors.length} runtime error{consoleErrors.length === 1 ? '' : 's'}:{' '}
               {consoleErrors[consoleErrors.length - 1]}
@@ -788,7 +801,7 @@ export function HtmlSandboxPreviewCard({
                 type="button"
                 data-testid="preview-fix-error-btn"
                 onClick={() => onFixPreviewError({ title, errors: consoleErrors })}
-                className="flex items-center gap-1 rounded-md border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-2 py-0.5 text-[10.5px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/25 hover:text-white cursor-pointer"
+                className="flex items-center gap-1 rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--studio-accent-text)] hover:brightness-110 cursor-pointer"
               >
                 <Sparkles className="h-3 w-3" />
                 <span>Fix with Agent</span>
@@ -798,7 +811,7 @@ export function HtmlSandboxPreviewCard({
               type="button"
               onClick={() => setConsoleErrors([])}
               aria-label="Clear preview console errors"
-              className="rounded p-0.5 text-[#FCA5A5] hover:bg-white/[0.08] hover:text-white"
+              className="rounded p-0.5 hover:bg-[var(--studio-bg-hover)] cursor-pointer"
             >
               <X className="h-3 w-3" />
             </button>
@@ -806,11 +819,11 @@ export function HtmlSandboxPreviewCard({
         </div>
       )}
       {showSource ? (
-        <pre className="max-h-64 overflow-auto px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-[#D8E0EE]">
+        <pre className="studio-code-well max-h-64 overflow-auto px-3.5 py-2.5 font-mono text-[12px] leading-relaxed text-[#E2E8F5]">
           <code>{code}</code>
         </pre>
       ) : (
-        <div className="w-full overflow-x-auto bg-[#06080D]">
+        <div className="studio-code-well w-full overflow-x-auto">
           <iframe
             key={reloadNonce}
             title={title}
@@ -907,12 +920,14 @@ export function WorkspacePreviewPane({
   if (!active) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2.5 p-6 text-center">
-        <Globe className="h-5 w-5 text-[#4E576B]" />
-        <div className="text-xs font-medium text-[#C5CEE0]">No HTML or SVG previews yet</div>
-        <p className="max-w-[240px] text-[11px] leading-relaxed text-[#727D93]">
-          Any <span className="font-mono text-[#93B8FF]">.html</span> or{' '}
-          <span className="font-mono text-[#93B8FF]">.svg</span> file created by the Agent or Linux
-          VM in your workspace renders safely right here.
+        <Globe className="h-5 w-5 text-[var(--studio-text-muted)]" />
+        <div className="text-xs font-medium text-[var(--studio-text-primary)]">
+          No HTML or SVG previews yet
+        </div>
+        <p className="max-w-[240px] text-[11px] leading-relaxed text-[var(--studio-text-muted)]">
+          Any <span className="font-mono text-[var(--studio-accent-text)]">.html</span> or{' '}
+          <span className="font-mono text-[var(--studio-accent-text)]">.svg</span> file created by
+          the Agent or Linux VM in your workspace renders safely right here.
         </p>
       </div>
     );
@@ -927,12 +942,12 @@ export function WorkspacePreviewPane({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.02] px-3 py-1.5">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] px-3 py-1.5">
         <select
           aria-label="Preview workspace file"
           value={active.path}
           onChange={(e) => setSelectedPath(e.target.value)}
-          className="min-w-0 flex-1 rounded-md border border-white/[0.08] bg-[#0D1018] px-2 py-1 font-mono text-[11px] text-[#DCE4F4] focus:border-[#38BDF8]/50 focus:outline-none"
+          className="min-w-0 flex-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2 py-1 font-mono text-[11px] text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none"
         >
           {previewableFiles.map((f) => (
             <option key={f.path} value={f.path}>
@@ -940,12 +955,16 @@ export function WorkspacePreviewPane({
             </option>
           ))}
         </select>
-        <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-white/[0.08] bg-white/[0.03] p-0.5">
+        <div className="flex shrink-0 items-center gap-0.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5">
           <button
             type="button"
             onClick={() => setViewport('desktop')}
             title="Desktop viewport"
-            className={`rounded p-0.5 ${viewport === 'desktop' ? 'bg-white/[0.14] text-white' : 'text-[#7C869B] hover:text-white'}`}
+            className={`rounded p-0.5 cursor-pointer ${
+              viewport === 'desktop'
+                ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+            }`}
           >
             <Monitor className="h-3 w-3" />
           </button>
@@ -953,7 +972,11 @@ export function WorkspacePreviewPane({
             type="button"
             onClick={() => setViewport('tablet')}
             title="Tablet viewport (768px)"
-            className={`rounded p-0.5 ${viewport === 'tablet' ? 'bg-white/[0.14] text-white' : 'text-[#7C869B] hover:text-white'}`}
+            className={`rounded p-0.5 cursor-pointer ${
+              viewport === 'tablet'
+                ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+            }`}
           >
             <Tablet className="h-3 w-3" />
           </button>
@@ -961,7 +984,11 @@ export function WorkspacePreviewPane({
             type="button"
             onClick={() => setViewport('mobile')}
             title="Mobile viewport (390px)"
-            className={`rounded p-0.5 ${viewport === 'mobile' ? 'bg-white/[0.14] text-white' : 'text-[#7C869B] hover:text-white'}`}
+            className={`rounded p-0.5 cursor-pointer ${
+              viewport === 'mobile'
+                ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+            }`}
           >
             <Smartphone className="h-3 w-3" />
           </button>
@@ -970,7 +997,7 @@ export function WorkspacePreviewPane({
           type="button"
           onClick={() => setReloadNonce((n) => n + 1)}
           title="Refresh workspace preview"
-          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.04] text-[#9AA4B8] hover:text-white"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)] cursor-pointer"
         >
           <RefreshCw className="h-3 w-3" />
         </button>
@@ -978,17 +1005,17 @@ export function WorkspacePreviewPane({
       {consoleErrors.length > 0 && (
         <div
           data-testid="workspace-preview-console-errors"
-          className="flex shrink-0 items-center justify-between gap-2 border-b border-rose-500/25 bg-rose-950/35 px-3 py-1.5 text-[11px] text-[#FECACA]"
+          className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-1.5 text-[11px] text-[var(--studio-danger)]"
         >
           <span className="flex min-w-0 flex-1 items-center gap-1.5 truncate font-mono">
-            <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-rose-400" />
+            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{consoleErrors[consoleErrors.length - 1]}</span>
           </span>
           {onFixPreviewError && (
             <button
               type="button"
               onClick={() => onFixPreviewError({ title: active.path, errors: consoleErrors })}
-              className="flex shrink-0 items-center gap-1 rounded-md border border-[#38BDF8]/40 bg-[#38BDF8]/15 px-2 py-0.5 text-[10.5px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/25 hover:text-white cursor-pointer"
+              className="flex shrink-0 items-center gap-1 rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--studio-accent-text)] hover:brightness-110 cursor-pointer"
             >
               <Sparkles className="h-3 w-3" />
               <span>Fix</span>
@@ -996,7 +1023,7 @@ export function WorkspacePreviewPane({
           )}
         </div>
       )}
-      <div className="min-h-0 flex-1 overflow-auto bg-[#06080D]">
+      <div className="studio-code-well min-h-0 flex-1 overflow-auto">
         <iframe
           key={`${active.path}-${reloadNonce}`}
           title={`Workspace preview: ${active.path}`}

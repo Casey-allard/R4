@@ -202,27 +202,32 @@ export function InteractiveHopfCanvas({
       const cx = width * 0.5;
       const cy = height * 0.5;
       const minDim = Math.min(width, height);
-      const baseScale = minDim * (mode === 'explorer' ? 0.35 : 0.36);
+      const baseScale = minDim * (mode === 'explorer' ? 0.32 : 0.31);
 
       const shellLayout = computeRadialShellLayout(toks, m.radialShell);
       const aliasing2D = !keep4D ? compute2DAliasingSummary(toks) : null;
 
+      const themeCodeBg =
+        (typeof document !== 'undefined'
+          ? getComputedStyle(document.documentElement).getPropertyValue('--studio-code-bg').trim()
+          : '') || '#070B14';
+
       ctx.save();
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      // Deep obsidian instrument background with mode-aware radial atmospheric glow
-      ctx.fillStyle = '#080A0F';
+      // Theme-aligned deep obsidian/slate instrument background
+      ctx.fillStyle = themeCodeBg;
       ctx.fillRect(0, 0, width, height);
 
       const bgGrad = ctx.createRadialGradient(cx, cy, minDim * 0.04, cx, cy, minDim * 0.62);
       if (keep4D) {
         bgGrad.addColorStop(0, streaming ? 'rgba(52, 211, 153, 0.16)' : 'rgba(56, 189, 248, 0.17)');
         bgGrad.addColorStop(0.55, 'rgba(30, 58, 138, 0.09)');
-        bgGrad.addColorStop(1, 'rgba(8, 10, 15, 0)');
+        bgGrad.addColorStop(1, 'rgba(7, 11, 20, 0)');
       } else {
         bgGrad.addColorStop(0, 'rgba(245, 158, 11, 0.12)');
         bgGrad.addColorStop(0.55, 'rgba(120, 53, 15, 0.05)');
-        bgGrad.addColorStop(1, 'rgba(8, 10, 15, 0)');
+        bgGrad.addColorStop(1, 'rgba(7, 11, 20, 0)');
       }
       ctx.fillStyle = bgGrad;
       ctx.fillRect(0, 0, width, height);

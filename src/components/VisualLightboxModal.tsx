@@ -63,30 +63,32 @@ export function VisualLightboxModal({ visual, onClose }: VisualLightboxModalProp
       aria-label={`Expanded preview: ${visual.title}`}
       data-testid="visual-lightbox-modal"
       onClick={onClose}
-      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-center bg-[#04060A]/86 p-3 backdrop-blur-2xl backdrop-saturate-150 sm:p-6"
+      className="studio-fade-in fixed inset-0 z-[55] flex items-center justify-center bg-[var(--studio-scrim)] p-3 backdrop-blur-xl backdrop-saturate-150 sm:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="studio-modal-in flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.11] bg-[#0A0D15]/92 shadow-[inset_0_1px_0_rgba(255,255,255,0.09),0_28px_80px_rgba(0,0,0,0.72)]"
+        className="studio-modal-in studio-glass-modal flex max-h-[92vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--studio-border)]"
       >
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] bg-white/[0.025] px-4 py-2.5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] px-4 py-2.5 text-xs">
           <div className="min-w-0 truncate">
-            <span className="font-semibold text-white">{visual.title}</span>
-            <span className="ml-2 font-mono text-[11px] text-[#7D879C]">{visual.name}</span>
+            <span className="font-semibold text-[var(--studio-text-primary)]">{visual.title}</span>
+            <span className="ml-2 font-mono text-[11px] text-[var(--studio-text-muted)]">
+              {visual.name}
+            </span>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
-            <div className="flex items-center rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5">
+            <div className="flex items-center rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5">
               <button
                 type="button"
                 aria-label="Zoom out"
                 title="Zoom Out (-)"
                 onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.2).toFixed(2))))}
-                className="rounded-md p-1 text-[#9DA8BD] transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95"
+                className="rounded-md p-1 text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-95 cursor-pointer"
               >
                 <ZoomOut className="h-3.5 w-3.5" />
               </button>
-              <span className="min-w-[44px] text-center font-mono text-[11px] tabular-nums text-[#DCE3F2]">
+              <span className="min-w-[44px] text-center font-mono text-[11px] tabular-nums text-[var(--studio-text-primary)]">
                 {Math.round(zoom * 100)}%
               </span>
               <button
@@ -95,7 +97,7 @@ export function VisualLightboxModal({ visual, onClose }: VisualLightboxModalProp
                 title="Zoom In (+)"
                 data-testid="lightbox-zoom-in-btn"
                 onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.2).toFixed(2))))}
-                className="rounded-md p-1 text-[#9DA8BD] transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95"
+                className="rounded-md p-1 text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-95 cursor-pointer"
               >
                 <ZoomIn className="h-3.5 w-3.5" />
               </button>
@@ -104,7 +106,7 @@ export function VisualLightboxModal({ visual, onClose }: VisualLightboxModalProp
                 aria-label="Reset zoom"
                 title="Reset Zoom (0)"
                 onClick={() => setZoom(1)}
-                className="rounded-md p-1 text-[#9DA8BD] transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95"
+                className="rounded-md p-1 text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-95 cursor-pointer"
               >
                 <RotateCcw className="h-3 w-3" />
               </button>
@@ -117,16 +119,20 @@ export function VisualLightboxModal({ visual, onClose }: VisualLightboxModalProp
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1400);
               }}
-              className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] text-[#D0D8E8] transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95"
+              className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-95 cursor-pointer"
             >
-              {copied ? <Check className="h-3.5 w-3.5 text-[#34D399]" /> : <Copy className="h-3.5 w-3.5" />}
+              {copied ? (
+                <Check className="h-3.5 w-3.5 text-[var(--studio-success)]" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" />
+              )}
               <span>{copied ? 'Copied' : 'Copy'}</span>
             </button>
 
             <button
               type="button"
               onClick={handleDownload}
-              className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] text-[#D0D8E8] transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95"
+              className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-95 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Download</span>
@@ -137,7 +143,7 @@ export function VisualLightboxModal({ visual, onClose }: VisualLightboxModalProp
               aria-label="Close preview"
               data-testid="lightbox-close-btn"
               onClick={onClose}
-              className="ml-1 flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.08] bg-white/[0.04] text-[#9DA8BD] transition-colors hover:bg-white/[0.1] hover:text-white active:scale-95"
+              className="ml-1 flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-95 cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -147,11 +153,14 @@ export function VisualLightboxModal({ visual, onClose }: VisualLightboxModalProp
         {/* Zoomable Canvas */}
         <div className="min-h-0 flex-1 overflow-auto p-4 sm:p-6">
           <div
-            className="mx-auto origin-top transition-transform duration-150 ease-out"
-            style={{ transform: `scale(${zoom})` }}
+            className="origin-top-left transition-transform duration-150 ease-out"
+            style={{
+              transform: `scale(${zoom})`,
+              width: zoom < 1 ? `${Math.round(100 / zoom)}%` : '100%',
+            }}
           >
             {visual.kind === 'mermaid' ? (
-              <MermaidDiagramCard code={visual.content} />
+              <MermaidDiagramCard code={visual.content} hideZoom />
             ) : (
               <HtmlSandboxPreviewCard
                 code={visual.content}

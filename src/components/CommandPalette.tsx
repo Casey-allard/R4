@@ -20,6 +20,8 @@ import { DiscoveredSlashWorkflow } from '../engine/projectRulesAndWorkflows';
 import type { PromptSnippet } from '../engine/promptSnippets';
 import { SettingsTab } from './SettingsModal';
 
+export type SettingsDeepLinkSubTab = 'tools' | 'rules' | 'plugins' | 'local' | 'providers';
+
 export interface CommandPaletteAction {
   readonly id: string;
   readonly group:
@@ -63,7 +65,7 @@ interface CommandPaletteProps {
   snippets?: readonly PromptSnippet[];
   onInsertSnippet?: (snippet: PromptSnippet) => void;
   onNavigateView: (view: 'agent' | 'files' | 'traces' | 'telemetry' | 'scoreboard') => void;
-  onOpenSettings: (tab: SettingsTab) => void;
+  onOpenSettings: (tab: SettingsTab, subTab?: SettingsDeepLinkSubTab) => void;
   onOpenFile: (path: string) => void;
   onOpenFileAtLine?: (path: string, line?: number) => void;
   onOpenArtifact: (artifact: AgentArtifact) => void;
@@ -186,28 +188,28 @@ export function CommandPalette({
         group: 'Settings',
         label: 'Settings: Rules & Memory',
         detail: 'Manage persistent Studio rules, memories, AGENTS.md & workflows (/learn)',
-        run: () => onOpenSettings('tools'),
+        run: () => onOpenSettings('tools', 'rules'),
       },
       {
         id: 's-tools',
         group: 'Settings',
         label: 'Settings: Agent Tools',
         detail: 'Enable, disable, or test-run workspace & sandbox tools',
-        run: () => onOpenSettings('tools'),
+        run: () => onOpenSettings('tools', 'tools'),
       },
       {
         id: 's-models',
         group: 'Settings',
         label: 'Settings: Models & Gemma-4 Hub',
         detail: 'Load Qwen2.5-1.5B, Gemma-4, or upload .uor-r4 weights',
-        run: () => onOpenSettings('models'),
+        run: () => onOpenSettings('models', 'local'),
       },
       {
         id: 's-plugins',
         group: 'Settings',
         label: 'Settings: Plugins, Skills & MCP',
         detail: 'Install skills and connect live MCP servers',
-        run: () => onOpenSettings('tools'),
+        run: () => onOpenSettings('tools', 'plugins'),
       },
       {
         id: 's-github',
@@ -221,7 +223,7 @@ export function CommandPalette({
         group: 'Settings',
         label: 'Settings: API Harness',
         detail: 'Free zero-auth OpenAI v1 gateway & local endpoints',
-        run: () => onOpenSettings('models'),
+        run: () => onOpenSettings('models', 'providers'),
       },
     ];
 
@@ -327,7 +329,8 @@ export function CommandPalette({
         a.detail.toLowerCase().includes(q) ||
         a.group.toLowerCase().includes(q)
     );
-    return [...matched, ...symbolMatches].slice(0, 18);
+    if (symbolMatches.length === 0) return matched.slice(0, 18);
+    return [...matched.slice(0, 12), ...symbolMatches.slice(0, 6)];
   }, [actions, query, symbolMatches]);
 
   useEffect(() => {
@@ -354,25 +357,22 @@ export function CommandPalette({
       role="dialog"
       aria-modal="true"
       aria-label={mode === 'files' ? 'Quick Open File' : 'Antigravity Command Palette'}
-      className="studio-fade-in fixed inset-0 z-50 flex items-start justify-center bg-black/55 px-4 pt-[13vh] backdrop-blur-md"
+      className="studio-fade-in fixed inset-0 z-[55] flex items-start justify-center bg-[var(--studio-scrim)] px-3 pt-[11vh] backdrop-blur-md sm:px-4 sm:pt-[13vh]"
       onClick={onClose}
     >
       <div
-        className="studio-modal-in studio-glass-modal w-full max-w-xl overflow-hidden rounded-2xl border border-white/[0.12]"
+        className="studio-modal-in studio-glass-modal w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--studio-border)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center gap-2.5 border-b border-white/[0.06] px-4 py-3.5">
-          <Search className="h-4 w-4 shrink-0 text-[#7AA8FF]" />
+        <div className="flex items-center gap-2 border-b border-[var(--studio-border-hairline)] px-3.5 py-3 sm:gap-2.5 sm:px-4 sm:py-3.5">
+          <Search className="h-4 w-4 shrink-0 text-[var(--studio-accent-text)]" />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') {
-                e.preventDefault();
-                onClose();
-              } else if (e.key === 'ArrowDown') {
+              if (e.key === 'ArrowDown') {
                 e.preventDefault();
                 setSelectedIndex((i) => Math.min(filtered.length - 1, i + 1));
               } else if (e.key === 'ArrowUp') {
@@ -385,24 +385,24 @@ export function CommandPalette({
             }}
             placeholder={
               mode === 'files'
-                ? 'Quick Open workspace file (⌘P)…'
-                : 'Jump to view, thread, /workflow, file, artifact, or tool…'
+                ? 'Quick Open file (⌘P)…'
+                : 'Jump to view, thread, file, tool…'
             }
             aria-label={
               mode === 'files'
                 ? 'Quick open workspace file'
                 : 'Search commands, workflows, files, artifacts, and tools'
             }
-            className="min-w-0 flex-1 bg-transparent text-[13.5px] text-white placeholder-[#727C92] focus:outline-none"
+            className="min-w-0 flex-1 border-0 bg-transparent text-[13.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:outline-none"
           />
-          <span className="hidden rounded-md border border-white/[0.08] bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-[#8E98AE] sm:inline">
+          <span className="hidden rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--studio-text-muted)] sm:inline">
             {mode === 'files' ? '⌘P' : '⌘K'}
           </span>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close command palette"
-            className="rounded-lg p-1 text-[#7D8596] transition-colors hover:bg-white/[0.07] hover:text-white"
+            className="shrink-0 rounded-lg p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
           </button>
@@ -410,7 +410,7 @@ export function CommandPalette({
 
         <div ref={listRef} className="max-h-80 overflow-y-auto p-1.5">
           {filtered.length === 0 ? (
-            <div className="px-4 py-8 text-center text-xs text-[#737B8C]">
+            <div className="px-4 py-8 text-center text-xs text-[var(--studio-text-muted)]">
               No matching {mode === 'files' ? 'workspace files' : 'views, workflows, files, or tools'}.
             </div>
           ) : (
@@ -441,28 +441,32 @@ export function CommandPalette({
                   type="button"
                   onMouseEnter={() => setSelectedIndex(idx)}
                   onClick={() => execute(item)}
-                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer ${
                     selected
-                      ? 'bg-white/[0.08] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-                      : 'text-[#C5CBD6] hover:bg-white/[0.045]'
+                      ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)] shadow-[inset_0_1px_0_var(--studio-rim-highlight)]'
+                      : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)]'
                   }`}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <Icon
                       className={`h-3.5 w-3.5 shrink-0 transition-colors ${
-                        selected ? 'text-[#38BDF8]' : 'text-[#6D7C99]'
+                        selected ? 'text-[var(--studio-accent)]' : 'text-[var(--studio-text-muted)]'
                       }`}
                     />
                     <div className="min-w-0">
-                      <div className="truncate text-xs font-medium">{item.label}</div>
-                      <div className="truncate text-[11px] text-[#7D8698]">{item.detail}</div>
+                      <div className="truncate text-xs font-medium text-[var(--studio-text-primary)]">
+                        {item.label}
+                      </div>
+                      <div className="truncate text-[11px] text-[var(--studio-text-muted)]">
+                        {item.detail}
+                      </div>
                     </div>
                   </div>
-                  <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-[#6B7384]">
+                  <span className="flex shrink-0 items-center gap-1 font-mono text-[10px] text-[var(--studio-text-muted)]">
                     {(item.group === 'Agent Tools' ||
                       item.group === 'Workflows' ||
                       item.group === 'Quick Actions') && (
-                      <Play className="h-2.5 w-2.5 text-[#4ADE80]" />
+                      <Play className="h-2.5 w-2.5 text-[var(--studio-success)]" />
                     )}
                     <span>{item.group}</span>
                   </span>

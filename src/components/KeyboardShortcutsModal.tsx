@@ -18,7 +18,7 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
       { keys: ['⌘', '⇧', 'F'], label: 'Search Across All Workspace Files' },
       { keys: ['⌘', ','], label: 'Open Studio Settings' },
       { keys: ['⌘', '\\'], label: 'Toggle Dual-Pane Split (Agent + Editor)' },
-      { keys: ['⌘', '⇧', 'Z'], label: 'Toggle Zen / Focus Mode' },
+      { keys: ['⌘', '⇧', '.'], label: 'Toggle Zen / Focus Mode' },
       { keys: ['Ctrl', '`'], label: 'Toggle Integrated Linux Terminal' },
       { keys: ['⌘', '⇧', '/'], label: 'Show Keyboard Shortcuts' },
     ],
@@ -74,23 +74,25 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
       role="dialog"
       aria-modal="true"
       aria-label="Keyboard Shortcuts"
-      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-md"
+      className="studio-fade-in fixed inset-0 z-[55] flex items-center justify-center bg-[var(--studio-scrim)] p-4 backdrop-blur-md"
       onClick={onClose}
     >
       <div
-        className="studio-modal-in w-full max-w-xl overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_28px_84px_rgba(0,0,0,0.7)] backdrop-blur-2xl"
+        className="studio-modal-in studio-glass-modal w-full max-w-xl overflow-hidden rounded-2xl border border-[var(--studio-border)]"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-5 py-3.5">
+        <div className="flex items-center justify-between border-b border-[var(--studio-border-hairline)] px-5 py-3.5">
           <div className="flex items-center gap-2">
-            <Keyboard className="h-4 w-4 text-[#38BDF8]" />
-            <h2 className="text-xs font-semibold tracking-tight text-white">Keyboard Shortcuts</h2>
+            <Keyboard className="h-4 w-4 text-[var(--studio-accent)]" />
+            <h2 className="text-xs font-semibold tracking-tight text-[var(--studio-text-primary)]">
+              Keyboard Shortcuts
+            </h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close keyboard shortcuts"
-            className="rounded-lg p-1 text-[#7E8799] transition-colors hover:bg-white/[0.07] hover:text-white"
+            className="rounded-lg p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
@@ -99,19 +101,19 @@ export function KeyboardShortcutsModal({ open, onClose }: KeyboardShortcutsModal
         <div className="max-h-[72vh] space-y-5 overflow-y-auto p-5">
           {SHORTCUT_GROUPS.map((group) => (
             <section key={group.title} className="space-y-2">
-              <h3 className="text-[11px] font-medium text-[#7C869B]">{group.title}</h3>
-              <div className="divide-y divide-white/[0.05] rounded-xl border border-white/[0.06] bg-white/[0.02]">
+              <h3 className="text-[11px] font-medium text-[var(--studio-text-muted)]">{group.title}</h3>
+              <div className="divide-y divide-[var(--studio-border-hairline)] rounded-xl border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)]">
                 {group.items.map((item) => (
                   <div
                     key={item.label}
                     className="flex items-center justify-between gap-3 px-3.5 py-2 text-xs"
                   >
-                    <span className="text-[#D4DCEB]">{item.label}</span>
+                    <span className="text-[var(--studio-text-primary)]">{item.label}</span>
                     <div className="flex shrink-0 items-center gap-1">
                       {item.keys.map((k) => (
                         <kbd
                           key={k}
-                          className="rounded-md border border-white/[0.09] bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-[#C5D0E6] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                          className="rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 font-mono text-[11px] font-medium text-[var(--studio-text-primary)] shadow-[inset_0_1px_0_var(--studio-rim-highlight)]"
                         >
                           {k}
                         </kbd>

@@ -627,60 +627,29 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
   const hasBrowserToken = Boolean(loadStoredGitHubToken());
 
   return (
-    <div className="space-y-4">
-      <div className="space-y-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+    <div className="space-y-4 pb-6">
+      <div className="space-y-3 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.05] text-[#f3f4f6]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] text-[var(--studio-text-primary)]">
               <Github className="h-4 w-4" />
             </div>
             <div>
-              <div className="text-[13px] font-medium text-[#f3f4f6]">
+              <div className="text-[13px] font-medium text-[var(--studio-text-primary)]">
                 GitHub Direct Connect &amp; Workspace Sync
               </div>
-              <div className="text-[11px] text-[#8d94a3]">
-                Pure-browser GitHub REST &amp; Git Data sync directly into IndexedDB + Linux <code className="font-mono text-[#c7cdd9]">/workspace</code>. Zero backend proxy required.
-              </div>
-                <button
-                  type="button"
-                  onClick={() => void loadActivePullRequests()}
-                  disabled={loadingPrs}
-                  className="px-2 py-1 rounded border border-[#2a2f3a] bg-[#161922] text-[10.5px] text-[#8d94a3] hover:text-white cursor-pointer"
-                  title="Refresh Pull Requests"
-                >
-                  PRs ({openPrs.length})
-                </button>
+              <div className="text-[11px] text-[var(--studio-text-muted)]">
+                Pure-browser GitHub REST &amp; Git Data sync directly into IndexedDB + Linux{' '}
+                <code className="font-mono text-[var(--studio-text-secondary)]">/workspace</code>. Zero backend proxy required.
               </div>
             </div>
-
-          {(hasBrowserToken || !staticMode) && (
-            <div className="flex flex-wrap items-center gap-2">
-              <input
-                type="text"
-                data-testid="github-new-branch-input"
-                value={newBranchName}
-                onChange={(e) => setNewBranchName(e.target.value)}
-                placeholder="New remote branch (e.g. feat/studio-ui)"
-                className="min-w-0 flex-1 rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1 font-mono text-[11px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-indigo-500/60 focus:outline-none"
-              />
-              <button
-                type="button"
-                data-testid="github-create-branch-btn"
-                disabled={creatingBranch || !newBranchName.trim()}
-                onClick={() => void handleCreateNewBranch()}
-                className="flex shrink-0 items-center gap-1 rounded-md border border-[#2a2f3a] bg-[#161922] px-2.5 py-1 text-[11px] text-[#DCE4F5] hover:text-white cursor-pointer disabled:opacity-45"
-              >
-                <GitBranch className="h-3 w-3 text-[#38BDF8]" />
-                <span>{creatingBranch ? 'Creating…' : '+ New Branch'}</span>
-              </button>
-            </div>
-          )}
+          </div>
 
           {connection.connected && connection.user ? (
             <div className="flex items-center gap-2">
               <div
                 data-testid="github-connected-user"
-                className="flex items-center gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] text-emerald-300"
+                className="flex items-center gap-2 rounded-lg border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-2.5 py-1 text-[11px] text-[var(--studio-success-text)]"
               >
                 {connection.user.avatarUrl && (
                   <img
@@ -696,7 +665,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 onClick={handleDisconnect}
                 disabled={disconnecting}
                 data-testid="github-disconnect-btn"
-                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[11px] text-[#c7cdd9] transition-colors hover:border-white/[0.16] hover:bg-white/[0.08] hover:text-white disabled:opacity-50"
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-border-strong)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] disabled:opacity-50"
               >
                 <LogOut className="h-3 w-3" />
                 <span>{disconnecting ? 'Signing out…' : 'Disconnect'}</span>
@@ -708,17 +677,17 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               onClick={handleOAuthConnect}
               disabled={connecting}
               data-testid="github-connect-btn"
-              className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#EDF2FC] px-3 py-1.5 text-[12px] font-medium text-[#090B0F] transition-all hover:bg-white active:scale-[0.98] disabled:opacity-50"
+              className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 active:scale-[0.98] disabled:opacity-50"
             >
               {connecting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Github className="w-3.5 h-3.5" />
+                <Github className="h-3.5 w-3.5" />
               )}
               <span>{connecting ? 'Connecting…' : 'Connect OAuth'}</span>
             </button>
           ) : (
-            <span className="rounded-lg border border-indigo-400/25 bg-indigo-500/10 px-2.5 py-1 text-[11px] text-indigo-300">
+            <span className="rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2.5 py-1 text-[11px] text-[var(--studio-accent-text)]">
               Pure-Browser HTTPS API
             </span>
           )}
@@ -728,26 +697,27 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
         {!connection.connected && (
           <form
             onSubmit={handleTokenSubmit}
-            className="rounded-xl border border-indigo-500/20 bg-indigo-500/[0.05] px-3.5 py-3 text-[11px] text-[#c7cdd9] space-y-2.5"
+            className="space-y-2.5 rounded-xl border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-3.5 py-3 text-[11px] text-[var(--studio-text-secondary)]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-medium text-[#f3f4f6]">
-                <KeyRound className="h-3.5 w-3.5 text-indigo-300" />
+              <div className="flex items-center gap-1.5 font-medium text-[var(--studio-text-primary)]">
+                <KeyRound className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                 <span>Direct GitHub Token Connect (Private Repos, Commits &amp; PRs)</span>
               </div>
               <a
                 href={CREATE_PAT_URL}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[10.5px] text-indigo-300 hover:text-indigo-200 underline underline-offset-2"
+                className="inline-flex items-center gap-1 text-[10.5px] text-[var(--studio-accent-text)] underline underline-offset-2 hover:brightness-110"
               >
                 <span>Create Fine-Grained Token</span>
                 <ExternalLink className="h-2.5 w-2.5" />
               </a>
             </div>
-            <p className="text-[#9aa3b4] leading-relaxed">
-              Grant <code className="font-mono text-[#e5e7eb]">Contents: Read &amp; Write</code> and{' '}
-              <code className="font-mono text-[#e5e7eb]">Pull requests: Read &amp; Write</code>. Your token stays inside this browser and talks directly to <code className="font-mono text-[#c7cdd9]">api.github.com</code> over CORS.
+            <p className="leading-relaxed text-[var(--studio-text-secondary)]">
+              Grant <code className="font-mono text-[var(--studio-text-primary)]">Contents: Read &amp; Write</code> and{' '}
+              <code className="font-mono text-[var(--studio-text-primary)]">Pull requests: Read &amp; Write</code>. Your token stays inside this browser and talks directly to{' '}
+              <code className="font-mono text-[var(--studio-text-primary)]">api.github.com</code> over CORS.
             </p>
             <div className="flex flex-col gap-2 sm:flex-row">
               <input
@@ -757,24 +727,24 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 data-testid="github-pat-input"
                 aria-label="GitHub Personal Access Token"
                 placeholder="github_pat_... or ghp_..."
-                className="min-w-0 flex-1 rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1.5 font-mono text-[11.5px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-indigo-500/60 focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={connecting || !patInput.trim()}
                 data-testid="github-token-connect-btn"
-                className="flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-indigo-500 px-3 py-1.5 text-[11.5px] font-medium text-white transition-colors hover:bg-indigo-400 disabled:opacity-50 cursor-pointer"
+                className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 disabled:opacity-50 cursor-pointer"
               >
-                {connecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <KeyRound className="w-3.5 h-3.5" />}
+                {connecting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
                 <span>{connecting ? 'Connecting…' : 'Connect GitHub'}</span>
               </button>
             </div>
-            <label className="inline-flex items-center gap-2 text-[10.5px] text-[#8d94a3] cursor-pointer select-none">
+            <label className="inline-flex cursor-pointer select-none items-center gap-2 text-[10.5px] text-[var(--studio-text-muted)]">
               <input
                 type="checkbox"
                 checked={rememberToken}
                 onChange={(e) => setRememberToken(e.target.checked)}
-                className="rounded border-[#2d3342] bg-[#0d0e11]"
+                className="rounded border-[var(--studio-border)] bg-[var(--studio-bg-input)] accent-[var(--studio-accent)]"
               />
               <span>Remember token in browser localStorage on this device</span>
             </label>
@@ -785,24 +755,24 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
         {!connection.connected && (
           <div
             data-testid="github-oauth-pkce-card"
-            className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-3.5 py-3 text-[11px] text-[#c7cdd9] space-y-2.5"
+            className="space-y-2.5 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3.5 py-3 text-[11px] text-[var(--studio-text-secondary)]"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 font-medium text-[#f3f4f6]">
-                <Github className="h-3.5 w-3.5 text-[#34D399]" />
+              <div className="flex items-center gap-1.5 font-medium text-[var(--studio-text-primary)]">
+                <Github className="h-3.5 w-3.5 text-[var(--studio-success)]" />
                 <span>Sign in with GitHub (OAuth / PKCE)</span>
               </div>
               <button
                 type="button"
                 onClick={() => setShowWorkerSnippet((v) => !v)}
-                className="text-[10.5px] text-[#7DD3FC] hover:text-white underline underline-offset-2 cursor-pointer"
+                className="cursor-pointer text-[10.5px] text-[var(--studio-accent-text)] underline underline-offset-2 hover:text-[var(--studio-text-primary)]"
               >
                 {showWorkerSnippet ? 'Hide Cloudflare Worker' : 'Why an exchange URL?'}
               </button>
             </div>
-            <p className="text-[#8d94a3] leading-relaxed">
+            <p className="leading-relaxed text-[var(--studio-text-muted)]">
               Point to your GitHub OAuth App Client ID + lightweight CORS exchange endpoint (GitHub’s{' '}
-              <code className="font-mono text-[#c7cdd9]">/login/oauth/access_token</code> blocks direct browser CORS without a secret relay).
+              <code className="font-mono text-[var(--studio-text-secondary)]">/login/oauth/access_token</code> blocks direct browser CORS without a secret relay).
             </p>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               <input
@@ -816,7 +786,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 }}
                 aria-label="GitHub OAuth Client ID"
                 placeholder="GitHub OAuth Client ID (Ov23li...)"
-                className="rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1.5 font-mono text-[11px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-[#34D399]/60 focus:outline-none"
+                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-success-border)] focus:outline-none"
               />
               <input
                 type="url"
@@ -829,27 +799,27 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 }}
                 aria-label="OAuth Token Exchange URL"
                 placeholder="https://your-worker.workers.dev/exchange"
-                className="rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1.5 font-mono text-[11px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-[#34D399]/60 focus:outline-none"
+                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-success-border)] focus:outline-none"
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="truncate font-mono text-[10px] text-[#7A8499]">
+              <span className="truncate font-mono text-[10px] text-[var(--studio-text-muted)]">
                 Callback: {typeof window !== 'undefined' ? `${window.location.origin}${window.location.pathname}` : '/'}
               </span>
               <button
                 type="button"
                 data-testid="github-pkce-login-btn"
                 onClick={() => void handlePkceOAuthLogin()}
-                className="flex items-center gap-1.5 rounded-md border border-[#34D399]/35 bg-[#34D399]/14 px-3 py-1.5 text-[11.5px] font-medium text-[#6EE7B7] transition-colors hover:bg-[#34D399]/24 hover:text-white cursor-pointer"
+                className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--studio-success-text)] transition-colors hover:brightness-110"
               >
                 <Github className="h-3.5 w-3.5" />
                 <span>Sign in with GitHub (PKCE)</span>
               </button>
             </div>
             {showWorkerSnippet && (
-              <div className="space-y-1.5 rounded-lg border border-white/[0.08] bg-[#090B0F] p-2.5">
+              <div className="space-y-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] p-2.5">
                 <div className="flex items-center justify-between">
-                  <span className="font-mono text-[10px] text-[#9AA4B8]">
+                  <span className="font-mono text-[10px] text-[var(--studio-text-muted)]">
                     Cloudflare Worker (Free tier · zero secrets in browser)
                   </span>
                   <button
@@ -859,13 +829,13 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                       setCopiedWorker(true);
                       setTimeout(() => setCopiedWorker(false), 1600);
                     }}
-                    className="flex items-center gap-1 rounded border border-white/[0.1] bg-white/[0.05] px-2 py-0.5 text-[10px] text-[#DCE4F4] hover:text-white cursor-pointer"
+                    className="flex cursor-pointer items-center gap-1 rounded border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 text-[10px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]"
                   >
-                    {copiedWorker ? <Check className="h-3 w-3 text-[#34D399]" /> : <Copy className="h-3 w-3" />}
+                    {copiedWorker ? <Check className="h-3 w-3 text-[var(--studio-success)]" /> : <Copy className="h-3 w-3" />}
                     <span>{copiedWorker ? 'Copied' : 'Copy Worker'}</span>
                   </button>
                 </div>
-                <pre className="max-h-40 overflow-auto font-mono text-[10px] leading-relaxed text-[#B8C4DA]">
+                <pre className="max-h-40 overflow-auto font-mono text-[10px] leading-relaxed text-[var(--studio-text-secondary)]">
                   {GITHUB_OAUTH_CLOUDFLARE_WORKER_SNIPPET}
                 </pre>
               </div>
@@ -874,8 +844,8 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
         )}
 
         {/* Public Repository Quick Import */}
-        <div className="rounded-xl border border-white/[0.08] bg-white/[0.025] px-3.5 py-3 text-[11px] text-[#c7cdd9] space-y-2">
-          <div className="font-medium text-[#f3f4f6]">
+        <div className="space-y-2 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3.5 py-3 text-[11px] text-[var(--studio-text-secondary)]">
+          <div className="font-medium text-[var(--studio-text-primary)]">
             Quick Import Public Repository (No Token Needed for Public Reads)
           </div>
           <div className="flex flex-col gap-2 sm:flex-row">
@@ -886,7 +856,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               data-testid="github-public-repo-input"
               aria-label="Public GitHub repository owner/repo"
               placeholder="casey-allard/R4"
-              className="min-w-0 flex-1 rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1.5 font-mono text-[11.5px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-indigo-500/60 focus:outline-none"
+              className="min-w-0 flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
             />
             <input
               type="text"
@@ -894,19 +864,19 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               onChange={(e) => setPublicBranchInput(e.target.value)}
               aria-label="Optional branch"
               placeholder="branch (default)"
-              className="w-full sm:w-36 rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1.5 font-mono text-[11.5px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-indigo-500/60 focus:outline-none"
+              className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none sm:w-36"
             />
             <button
               type="button"
               onClick={() => void handlePull(publicRepoInput, publicBranchInput)}
               disabled={pullingRepo !== null || !publicRepoInput.trim()}
               data-testid="github-public-import-btn"
-              className="flex shrink-0 items-center justify-center gap-1.5 rounded-md bg-[#EDF2FC] px-3 py-1.5 text-[11.5px] font-medium text-[#090B0F] transition-colors hover:bg-white disabled:opacity-50 cursor-pointer"
+              className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[var(--studio-cta-bg)] px-3 py-1.5 text-[11.5px] font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {pullingRepo === publicRepoInput.trim() ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <GitPullRequestArrow className="w-3.5 h-3.5" />
+                <GitPullRequestArrow className="h-3.5 w-3.5" />
               )}
               <span>{pullingRepo === publicRepoInput.trim() ? 'Importing…' : 'Import into Workspace'}</span>
             </button>
@@ -914,18 +884,18 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
         </div>
 
         {!staticMode && !connection.configured && !connection.connected && (
-          <div className="rounded-md border border-white/[0.06] bg-[#101218] px-3 py-2 text-[10.5px] text-[#8d94a3] space-y-1.5">
+          <div className="space-y-1.5 rounded-lg border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-3 py-2 text-[10.5px] text-[var(--studio-text-muted)]">
             <div>Optional server OAuth callback URL (if hosting with backend proxy):</div>
-            <div className="flex items-center gap-2 rounded border border-[#222632] bg-[#0d0e11]/80 px-2.5 py-1 font-mono text-[10px] text-[#d5dae6]">
-              <span className="truncate flex-1" data-testid="github-callback-url">
+            <div className="flex items-center gap-2 rounded border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1 font-mono text-[10px] text-[var(--studio-text-primary)]">
+              <span className="flex-1 truncate" data-testid="github-callback-url">
                 {displayCallbackUrl}
               </span>
               <button
                 type="button"
                 onClick={handleCopyCallback}
-                className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#1b1f29] hover:bg-[#252a36] text-[#d5dae6] cursor-pointer shrink-0"
+                className="flex shrink-0 cursor-pointer items-center gap-1 rounded bg-[var(--studio-bg-card)] px-1.5 py-0.5 text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]"
               >
-                {copiedCallback ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                {copiedCallback ? <Check className="h-3 w-3 text-[var(--studio-success)]" /> : <Copy className="h-3 w-3" />}
                 <span>{copiedCallback ? 'Copied' : 'Copy'}</span>
               </button>
             </div>
@@ -935,20 +905,20 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
         {error && (
           <div
             role="alert"
-            className="rounded-md border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[11.5px] text-rose-300"
+            className="rounded-lg border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-2 text-[11.5px] text-[var(--studio-danger-text)]"
           >
             {error}
           </div>
         )}
         {notice && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-[11.5px] text-emerald-300">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-3 py-2 text-[11.5px] text-[var(--studio-success-text)]">
             <span>{notice}</span>
             {noticeUrl && (
               <a
                 href={noticeUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 font-mono text-[11px] text-emerald-200 underline underline-offset-2 hover:text-white"
+                className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--studio-success-text)] underline underline-offset-2 hover:brightness-110"
               >
                 <span>Open on GitHub</span>
                 <ExternalLink className="h-3 w-3" />
@@ -960,17 +930,17 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
 
       {/* Active Workspace Repo: Branch Switcher, Real Diff Status, Atomic Push & PR */}
       {connection.activeRepo && (
-        <div className="rounded-lg border border-[#22252d] bg-[#12141a] p-4 space-y-3">
+        <div className="space-y-3 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#f3f4f6] font-medium">
-              <GitBranch className="w-3.5 h-3.5 text-indigo-400" />
+            <div className="flex flex-wrap items-center gap-2 text-[12px] font-medium text-[var(--studio-text-primary)]">
+              <GitBranch className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
               <span>{connection.activeRepo.repo}</span>
               {branches.length > 0 ? (
                 <select
                   aria-label="Active branch"
                   value={selectedPullBranch || connection.activeRepo.branch}
                   onChange={(e) => setSelectedPullBranch(e.target.value)}
-                  className="rounded bg-[#1b1f29] border border-[#2a2f3a] px-1.5 py-0.5 font-mono text-[10.5px] text-[#d5dae6] focus:outline-none"
+                  className="rounded border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--studio-text-primary)] focus:outline-none"
                 >
                   {!branches.some((b) => b.name === connection.activeRepo?.branch) && (
                     <option value={connection.activeRepo.branch}>{connection.activeRepo.branch}</option>
@@ -982,7 +952,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                   ))}
                 </select>
               ) : (
-                <span className="px-1.5 py-0.5 rounded bg-[#1b1f29] border border-[#2a2f3a] font-mono text-[10px] text-[#aeb4c2]">
+                <span className="rounded border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--studio-text-secondary)]">
                   {connection.activeRepo.branch}
                 </span>
               )}
@@ -997,31 +967,31 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                   )
                 }
                 disabled={pullingRepo !== null}
-                className="flex items-center gap-1 px-2 py-1 rounded border border-[#2a2f3a] bg-[#161922] text-[11px] text-[#c7cdd9] hover:text-white cursor-pointer disabled:opacity-50"
+                className="flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2 py-1 text-[11px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)] disabled:opacity-50"
               >
-                <GitPullRequestArrow className="w-3 h-3" />
+                <GitPullRequestArrow className="h-3 w-3" />
                 <span>Pull Latest</span>
               </button>
               <button
                 type="button"
                 onClick={() => void loadGitStatus()}
                 disabled={loadingGitStatus}
-                className="p-1 rounded border border-[#2a2f3a] bg-[#161922] text-[#8d94a3] hover:text-white cursor-pointer"
+                className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-1 text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]"
                 title="Refresh git status"
               >
-                <RefreshCw className={`w-3 h-3 ${loadingGitStatus ? 'animate-spin' : ''}`} />
+                <RefreshCw className={`h-3 w-3 ${loadingGitStatus ? 'animate-spin' : ''}`} />
               </button>
-                <button
-                  type="button"
-                  onClick={() => void loadActivePullRequests()}
-                  disabled={loadingPrs}
-                  className="px-2 py-1 rounded border border-[#2a2f3a] bg-[#161922] text-[10.5px] text-[#8d94a3] hover:text-white cursor-pointer"
-                  title="Refresh Pull Requests"
-                >
-                  PRs ({openPrs.length})
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => void loadActivePullRequests()}
+                disabled={loadingPrs}
+                className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2 py-1 text-[10.5px] text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]"
+                title="Refresh Pull Requests"
+              >
+                PRs ({openPrs.length})
+              </button>
             </div>
+          </div>
 
           {(hasBrowserToken || !staticMode) && (
             <div className="flex flex-wrap items-center gap-2">
@@ -1031,42 +1001,49 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 value={newBranchName}
                 onChange={(e) => setNewBranchName(e.target.value)}
                 placeholder="New remote branch (e.g. feat/studio-ui)"
-                className="min-w-0 flex-1 rounded-md border border-[#262a35] bg-[#0d0e11] px-2.5 py-1 font-mono text-[11px] text-[#f3f4f6] placeholder-[#6b7280] focus:border-indigo-500/60 focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1 font-mono text-[11px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
               <button
                 type="button"
                 data-testid="github-create-branch-btn"
                 disabled={creatingBranch || !newBranchName.trim()}
                 onClick={() => void handleCreateNewBranch()}
-                className="flex shrink-0 items-center gap-1 rounded-md border border-[#2a2f3a] bg-[#161922] px-2.5 py-1 text-[11px] text-[#DCE4F5] hover:text-white cursor-pointer disabled:opacity-45"
+                className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[11px] text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)] disabled:opacity-45"
               >
-                <GitBranch className="h-3 w-3 text-[#38BDF8]" />
+                <GitBranch className="h-3 w-3 text-[var(--studio-accent-text)]" />
                 <span>{creatingBranch ? 'Creating…' : '+ New Branch'}</span>
               </button>
             </div>
           )}
 
-          <div className="text-[11px] text-[#8d94a3]">
+          <div className="text-[11px] text-[var(--studio-text-muted)]">
             {gitChanges.length === 0 ? (
               <span>
-                Working tree clean in <code className="font-mono text-[#c7cdd9]">{connection.activeRepo.dir}/</code>{' '}
-                (scratchpad files in <code className="font-mono text-[#c7cdd9]">.scratch/</code> are automatically excluded).
+                Working tree clean in{' '}
+                <code className="font-mono text-[var(--studio-text-secondary)]">
+                  {connection.activeRepo.dir}/
+                </code>{' '}
+                (scratchpad files in{' '}
+                <code className="font-mono text-[var(--studio-text-secondary)]">.scratch/</code> are automatically excluded).
               </span>
             ) : (
               <div className="space-y-1">
-                <div className="text-amber-300 font-medium">
+                <div className="font-medium text-[var(--studio-warning-text)]">
                   {gitChanges.length} uncommitted change{gitChanges.length === 1 ? '' : 's'} ready to commit:
                 </div>
-                <div className="max-h-28 overflow-y-auto rounded bg-[#0d0e11] border border-[#1e212a] p-2 font-mono text-[10.5px] space-y-0.5">
+                <div className="max-h-28 space-y-0.5 overflow-y-auto rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] p-2 font-mono text-[10.5px]">
                   {gitChanges.slice(0, 30).map((ch, idx) => (
-                    <div key={`${ch.path}-${idx}`} className="flex items-center gap-2 text-[#c7cdd9]">
+                    <div
+                      key={`${ch.path}-${idx}`}
+                      className="flex items-center gap-2 text-[var(--studio-text-secondary)]"
+                    >
                       <span
                         className={`w-4 shrink-0 font-semibold ${
                           ch.status === 'A'
-                            ? 'text-emerald-400'
+                            ? 'text-[var(--studio-success-text)]'
                             : ch.status === 'D'
-                              ? 'text-rose-400'
-                              : 'text-amber-300'
+                              ? 'text-[var(--studio-danger-text)]'
+                              : 'text-[var(--studio-warning-text)]'
                         }`}
                       >
                         {ch.status}
@@ -1075,7 +1052,9 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                     </div>
                   ))}
                   {gitChanges.length > 30 && (
-                    <div className="text-[#6b7280]">…and {gitChanges.length - 30} more files</div>
+                    <div className="text-[var(--studio-text-muted)]">
+                      …and {gitChanges.length - 30} more files
+                    </div>
                   )}
                 </div>
               </div>
@@ -1089,16 +1068,16 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               onChange={(e) => setTargetPushBranch(e.target.value)}
               aria-label="Target push branch"
               placeholder="target branch (new or existing)"
-              className="w-full sm:w-44 px-2.5 py-1.5 rounded-md border border-[#262a35] bg-[#0d0e11] font-mono text-[11.5px] text-[#f3f4f6] placeholder-[#6b7280] focus:outline-none focus:border-indigo-500/60"
+              className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none sm:w-44"
             />
             <div className="relative flex-1">
-              <GitCommitHorizontal className="w-3.5 h-3.5 text-[#6b7280] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <GitCommitHorizontal className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--studio-text-muted)]" />
               <input
                 type="text"
                 value={commitMessage}
                 onChange={(e) => setCommitMessage(e.target.value)}
                 placeholder="Commit message (e.g. Fix Hopf step edge case)"
-                className="w-full pl-8 pr-2.5 py-1.5 rounded-md border border-[#262a35] bg-[#0d0e11] text-[12px] text-[#f3f4f6] placeholder-[#6b7280] focus:outline-none focus:border-indigo-500/60"
+                className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] py-1.5 pl-8 pr-2.5 text-[12px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
             </div>
             <button
@@ -1106,9 +1085,9 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               onClick={handlePush}
               disabled={pushing || !commitMessage.trim() || (!hasBrowserToken && staticMode)}
               title={!hasBrowserToken && staticMode ? 'Connect a GitHub token above to commit and push' : undefined}
-              className="flex shrink-0 items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-indigo-500 hover:bg-indigo-400 text-white text-[12px] font-medium cursor-pointer disabled:opacity-50"
+              className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-[12px] font-medium text-[var(--studio-text-on-accent)] hover:brightness-110 disabled:opacity-50"
             >
-              {pushing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+              {pushing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
               <span>{pushing ? 'Pushing…' : 'Commit & Push'}</span>
             </button>
             <button
@@ -1117,9 +1096,9 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 setPrHead((prev) => prev || targetPushBranch || connection.activeRepo?.branch || '');
                 setShowPrForm((v) => !v);
               }}
-              className="flex shrink-0 items-center justify-center gap-1.5 px-2.5 py-1.5 rounded-md border border-[#2a2f3a] bg-[#161922] hover:bg-[#1f2431] text-[11.5px] text-[#d5dae6] cursor-pointer"
+              className="flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1.5 text-[11.5px] text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)]"
             >
-              <GitPullRequest className="w-3.5 h-3.5 text-emerald-400" />
+              <GitPullRequest className="h-3.5 w-3.5 text-[var(--studio-success)]" />
               <span>Open PR</span>
             </button>
           </div>
@@ -1127,23 +1106,25 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
           {showPrForm && (
             <form
               onSubmit={handleOpenPr}
-              className="rounded-md border border-[#232836] bg-[#0d0f14] p-3 space-y-2.5 text-[11.5px]"
+              className="space-y-2.5 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-3 text-[11.5px]"
             >
-              <div className="font-medium text-[#e5e7eb]">Create Pull Request on {connection.activeRepo.repo}</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="font-medium text-[var(--studio-text-primary)]">
+                Create Pull Request on {connection.activeRepo.repo}
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <input
                   type="text"
                   value={prHead}
                   onChange={(e) => setPrHead(e.target.value)}
                   placeholder="head branch (e.g. feat/studio-fix)"
-                  className="px-2.5 py-1.5 rounded border border-[#262a35] bg-[#0a0c10] font-mono text-[11px] text-[#f3f4f6]"
+                  className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)]"
                 />
                 <input
                   type="text"
                   value={prBase}
                   onChange={(e) => setPrBase(e.target.value)}
                   placeholder="base branch (e.g. main)"
-                  className="px-2.5 py-1.5 rounded border border-[#262a35] bg-[#0a0c10] font-mono text-[11px] text-[#f3f4f6]"
+                  className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-[11px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)]"
                 />
               </div>
               <input
@@ -1151,29 +1132,29 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 value={prTitle}
                 onChange={(e) => setPrTitle(e.target.value)}
                 placeholder="PR Title"
-                className="w-full px-2.5 py-1.5 rounded border border-[#262a35] bg-[#0a0c10] text-[12px] text-[#f3f4f6]"
+                className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)]"
               />
               <textarea
                 rows={2}
                 value={prBody}
                 onChange={(e) => setPrBody(e.target.value)}
                 placeholder="PR description / test summary…"
-                className="w-full px-2.5 py-1.5 rounded border border-[#262a35] bg-[#0a0c10] text-[11.5px] text-[#e5e7eb]"
+                className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)]"
               />
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
                   onClick={() => setShowPrForm(false)}
-                  className="px-2.5 py-1 rounded border border-[#2a2f3a] text-[#9ca3af] hover:text-white cursor-pointer"
+                  className="cursor-pointer rounded-lg border border-[var(--studio-border)] px-2.5 py-1 text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={creatingPr || !prTitle.trim() || !prHead.trim() || (!hasBrowserToken && staticMode)}
-                  className="flex items-center gap-1.5 px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-medium cursor-pointer disabled:opacity-50"
+                  className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-success)] px-3 py-1 font-medium text-[var(--studio-text-on-accent)] hover:brightness-110 disabled:opacity-50"
                 >
-                  {creatingPr ? <Loader2 className="w-3 h-3 animate-spin" /> : <GitPullRequest className="w-3 h-3" />}
+                  {creatingPr ? <Loader2 className="h-3 w-3 animate-spin" /> : <GitPullRequest className="h-3 w-3" />}
                   <span>{creatingPr ? 'Creating…' : 'Create Pull Request'}</span>
                 </button>
               </div>
@@ -1183,24 +1164,24 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
           {/* Open Pull Requests + 1-Click Squash/Merge */}
           <div
             data-testid="github-open-prs-section"
-            className="space-y-2 border-t border-white/[0.06] pt-3"
+            className="space-y-2 border-t border-[var(--studio-border-hairline)] pt-3"
           >
             <div className="flex items-center justify-between text-[11px]">
-              <span className="font-medium text-[#DCE4F5]">
+              <span className="font-medium text-[var(--studio-text-primary)]">
                 Open Pull Requests ({openPrs.length})
               </span>
               <button
                 type="button"
                 onClick={() => void loadActivePullRequests()}
                 disabled={loadingPrs}
-                className="flex items-center gap-1 text-[10.5px] text-[#8d94a3] hover:text-white cursor-pointer"
+                className="flex cursor-pointer items-center gap-1 text-[10.5px] text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]"
               >
                 <RefreshCw className={`h-3 w-3 ${loadingPrs ? 'animate-spin' : ''}`} />
                 <span>Refresh</span>
               </button>
             </div>
             {openPrs.length === 0 ? (
-              <div className="text-[11px] text-[#6E788E]">
+              <div className="text-[11px] text-[var(--studio-text-muted)]">
                 No open Pull Requests on {connection.activeRepo.repo}.
               </div>
             ) : (
@@ -1208,7 +1189,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                 {openPrs.map((pr) => (
                   <div
                     key={pr.number}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#1f2430] bg-[#0d0e11] px-2.5 py-1.5 text-[11px]"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1.5 text-[11px]"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
@@ -1216,17 +1197,17 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                           href={pr.htmlUrl}
                           target="_blank"
                           rel="noreferrer"
-                          className="truncate font-medium text-[#E6ECF8] hover:text-[#7DD3FC] hover:underline"
+                          className="truncate font-medium text-[var(--studio-text-primary)] hover:text-[var(--studio-accent-text)] hover:underline"
                         >
                           #{pr.number} {pr.title}
                         </a>
                         {pr.draft && (
-                          <span className="rounded bg-white/[0.07] px-1 py-0.2 font-mono text-[9.5px] text-[#9AA4B8]">
+                          <span className="rounded bg-[var(--studio-bg-active)] px-1 py-0.2 font-mono text-[9.5px] text-[var(--studio-text-muted)]">
                             draft
                           </span>
                         )}
                       </div>
-                      <div className="font-mono text-[10px] text-[#7A8499]">
+                      <div className="font-mono text-[10px] text-[var(--studio-text-muted)]">
                         {pr.head} → {pr.base} · @{pr.author}
                       </div>
                     </div>
@@ -1236,7 +1217,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                           type="button"
                           disabled={mergingPrNumber !== null || pr.draft}
                           onClick={() => void handleMergePr(pr.number, 'squash')}
-                          className="rounded border border-emerald-500/30 bg-emerald-500/14 px-2 py-0.5 text-[10.5px] font-medium text-[#6EE7B7] hover:bg-emerald-500/24 hover:text-white cursor-pointer disabled:opacity-40"
+                          className="cursor-pointer rounded-md border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--studio-success-text)] hover:brightness-110 disabled:opacity-40"
                         >
                           {mergingPrNumber === pr.number ? 'Merging…' : 'Squash & Merge'}
                         </button>
@@ -1252,18 +1233,18 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
 
       {/* Authenticated Repository Picker */}
       {connection.connected && (
-        <div className="rounded-lg border border-[#22252d] bg-[#12141a] p-4 space-y-3">
+        <div className="space-y-3 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4">
           <div className="flex items-center justify-between gap-2">
-            <div className="text-[12px] font-medium text-[#f3f4f6]">
+            <div className="text-[12px] font-medium text-[var(--studio-text-primary)]">
               Your GitHub Repositories
             </div>
             <button
               type="button"
               onClick={() => void loadRepos()}
               disabled={loadingRepos}
-              className="flex items-center gap-1 text-[11px] text-[#8d94a3] hover:text-white cursor-pointer"
+              className="flex cursor-pointer items-center gap-1 text-[11px] text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]"
             >
-              <RefreshCw className={`w-3 h-3 ${loadingRepos ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-3 w-3 ${loadingRepos ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
             </button>
           </div>
@@ -1274,61 +1255,61 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
               value={manualRepo}
               onChange={(e) => setManualRepo(e.target.value)}
               placeholder="owner/repo (pull any accessible repo)"
-              className="flex-1 px-2.5 py-1.5 rounded-md border border-[#262a35] bg-[#0d0e11] text-[12px] text-[#f3f4f6] placeholder-[#6b7280] focus:outline-none focus:border-indigo-500/60"
+              className="flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-[12px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
             />
             <input
               type="text"
               value={manualBranch}
               onChange={(e) => setManualBranch(e.target.value)}
               placeholder="branch (optional)"
-              className="w-full sm:w-36 px-2.5 py-1.5 rounded-md border border-[#262a35] bg-[#0d0e11] font-mono text-[11.5px] text-[#f3f4f6] placeholder-[#6b7280] focus:outline-none focus:border-indigo-500/60"
+              className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none sm:w-36"
             />
             <button
               type="button"
               onClick={() => handlePull(manualRepo, manualBranch)}
               disabled={!manualRepo.trim() || pullingRepo !== null}
-              className="px-3 py-1.5 rounded-md border border-[#2a2f3a] bg-[#1a1d26] hover:bg-[#232734] text-[12px] text-[#f3f4f6] cursor-pointer disabled:opacity-50"
+              className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-[12px] text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)] disabled:opacity-50"
             >
               {pullingRepo === manualRepo.trim() ? 'Pulling…' : 'Pull'}
             </button>
           </div>
 
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#6b7280] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--studio-text-muted)]" />
             <input
               type="text"
               value={repoQuery}
               onChange={(e) => setRepoQuery(e.target.value)}
               placeholder="Filter your GitHub repositories…"
-              className="w-full pl-8 pr-2.5 py-1.5 rounded-md border border-[#22252d] bg-[#0d0e11] text-[11.5px] text-[#e5e7eb] placeholder-[#6b7280] focus:outline-none focus:border-[#383e4f]"
+              className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] py-1.5 pl-8 pr-2.5 text-[11.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
             />
           </div>
 
-          <div className="max-h-52 overflow-y-auto divide-y divide-[#1d2028] rounded-md border border-[#1e212a] bg-[#0d0e11]">
+          <div className="max-h-52 divide-y divide-[var(--studio-border-hairline)] overflow-y-auto rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)]">
             {loadingRepos && repos.length === 0 ? (
-              <div className="p-4 text-center text-[11.5px] text-[#8d94a3]">
+              <div className="p-4 text-center text-[11.5px] text-[var(--studio-text-muted)]">
                 Loading repositories…
               </div>
             ) : filteredRepos.length === 0 ? (
-              <div className="p-4 text-center text-[11.5px] text-[#8d94a3]">
+              <div className="p-4 text-center text-[11.5px] text-[var(--studio-text-muted)]">
                 No matching repositories found.
               </div>
             ) : (
               filteredRepos.map((repo) => (
                 <div
                   key={repo.fullName}
-                  className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-[#141720]"
+                  className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-[var(--studio-bg-hover)]"
                 >
                   <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 text-[12px] text-[#e5e7eb] font-medium truncate">
-                      {repo.private && <Lock className="w-3 h-3 text-amber-400 shrink-0" />}
+                    <div className="flex items-center gap-1.5 truncate text-[12px] font-medium text-[var(--studio-text-primary)]">
+                      {repo.private && <Lock className="h-3 w-3 shrink-0 text-[var(--studio-warning-text)]" />}
                       <span className="truncate">{repo.fullName}</span>
-                      <span className="text-[10px] font-mono text-[#6b7280]">
+                      <span className="font-mono text-[10px] text-[var(--studio-text-muted)]">
                         {repo.defaultBranch}
                       </span>
                     </div>
                     {repo.description && (
-                      <div className="text-[10.5px] text-[#8d94a3] truncate">
+                      <div className="truncate text-[10.5px] text-[var(--studio-text-muted)]">
                         {repo.description}
                       </div>
                     )}
@@ -1337,7 +1318,7 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
                     type="button"
                     onClick={() => handlePull(repo.fullName, repo.defaultBranch)}
                     disabled={pullingRepo !== null}
-                    className="shrink-0 px-2.5 py-1 rounded border border-[#2a2f3a] bg-[#161922] hover:bg-[#212533] text-[11px] text-[#d5dae6] cursor-pointer disabled:opacity-50"
+                    className="shrink-0 cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] disabled:opacity-50"
                   >
                     {pullingRepo === repo.fullName ? 'Pulling…' : 'Pull'}
                   </button>
@@ -1348,16 +1329,16 @@ export const GitHubSettingsPanel: React.FC<GitHubSettingsPanelProps> = ({
         </div>
       )}
 
-      <div className="rounded-lg border border-[#1e212a] bg-[#101218] px-3.5 py-2.5 text-[11px] text-[#8d94a3] leading-relaxed">
-        <span className="text-[#d5dae6] font-medium">Agent Access:</span> Every loaded model gets real{' '}
-        <code className="font-mono text-[#c7cdd9]">github_pull</code>,{' '}
-        <code className="font-mono text-[#c7cdd9]">github_status</code>,{' '}
-        <code className="font-mono text-[#c7cdd9]">github_create_branch</code>,{' '}
-        <code className="font-mono text-[#c7cdd9]">github_push</code>,{' '}
-        <code className="font-mono text-[#c7cdd9]">github_list_prs</code>,{' '}
-        <code className="font-mono text-[#c7cdd9]">github_create_pr</code>,{' '}
-        <code className="font-mono text-[#c7cdd9]">github_merge_pr</code>, and{' '}
-        <code className="font-mono text-[#c7cdd9]">python_exec</code> tools to branch, edit, test, commit, open PRs, and merge directly from the browser.
+      <div className="rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3.5 py-2.5 text-[11px] leading-relaxed text-[var(--studio-text-muted)]">
+        <span className="font-medium text-[var(--studio-text-primary)]">Agent Access:</span> Every loaded model gets real{' '}
+        <code className="font-mono text-[var(--studio-text-secondary)]">github_pull</code>,{' '}
+        <code className="font-mono text-[var(--studio-text-secondary)]">github_status</code>,{' '}
+        <code className="font-mono text-[var(--studio-text-secondary)]">github_create_branch</code>,{' '}
+        <code className="font-mono text-[var(--studio-text-secondary)]">github_push</code>,{' '}
+        <code className="font-mono text-[var(--studio-text-secondary)]">github_list_prs</code>,{' '}
+        <code className="font-mono text-[var(--studio-text-secondary)]">github_create_pr</code>,{' '}
+        <code className="font-mono text-[var(--studio-text-secondary)]">github_merge_pr</code>, and{' '}
+        <code className="font-mono text-[var(--studio-text-secondary)]">python_exec</code> tools to branch, edit, test, commit, open PRs, and merge directly from the browser.
       </div>
     </div>
   );

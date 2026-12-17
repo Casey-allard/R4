@@ -270,7 +270,7 @@ interface CursorChatPanelProps {
   onRevertAllFiles?: () => void;
   maxContextTokens?: number;
   queuedMessages?: readonly string[];
-  onQueueMessage?: (text: string) => void;
+  onQueueMessage?: (text: string, images?: readonly ChatImageAttachment[]) => void;
   onRemoveQueuedMessage?: (index: number) => void;
   onSendQueuedNow?: (index: number) => void;
   onForkFromMessage?: (messageId: string) => void;
@@ -462,8 +462,8 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
     <div
       className={
         compact
-          ? 'space-y-1.5 text-[12px] leading-relaxed text-[#A1A1AA]'
-          : 'space-y-2.5 text-[14px] leading-[1.65] text-[#F4F4F6]'
+          ? 'space-y-1.5 text-[12px] leading-relaxed text-[var(--studio-text-secondary)]'
+          : 'space-y-2.5 text-[14px] leading-[1.65] text-[var(--studio-text-primary)]'
       }
     >
       {blocks.map((block, idx) => {
@@ -500,7 +500,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
             return (
               <pre
                 key={idx}
-                className="overflow-x-auto rounded-lg border border-white/[0.06] bg-[#06080D]/84 px-2.5 py-2 font-mono text-[11px] leading-[1.55] text-[#D6DCE8] backdrop-blur-sm"
+                className="studio-code-well overflow-x-auto rounded-lg border border-[var(--studio-border)] px-2.5 py-2 font-mono text-[11px] leading-[1.55] text-[#D6DCE8]"
               >
                 <code>{code}</code>
               </pre>
@@ -511,13 +511,13 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
             <div
               key={idx}
               data-testid="code-window"
-              className="overflow-hidden rounded-xl border border-white/[0.06] bg-[#07090F]/86 backdrop-blur-md"
+              className="studio-code-well overflow-hidden rounded-xl border border-[var(--studio-border)]"
             >
-              <div className="flex items-center justify-between border-b border-white/[0.05] bg-white/[0.025] px-3 py-1.5 text-[11px] text-[#8B92A0]">
+              <div className="flex items-center justify-between border-b border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-[11px] text-[#9FB0CC]">
                 <div className="flex items-center gap-2">
-                  <FileCode2 className="h-3.5 w-3.5 text-[#7AA8FF]" />
-                  <span className="font-mono font-medium text-[#D6DCE8]">{displayLang}</span>
-                  <span className="font-mono text-[10px] tabular-nums text-[#636C7E]">
+                  <FileCode2 className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  <span className="font-mono font-medium text-[#E6ECF8]">{displayLang}</span>
+                  <span className="font-mono text-[10px] tabular-nums text-[#7285A6]">
                     {codeLines.length} {codeLines.length === 1 ? 'line' : 'lines'}
                   </span>
                 </div>
@@ -528,7 +528,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                       data-testid="code-run-terminal-btn"
                       onClick={() => onRunCommand(code.trim())}
                       title="Run in Mini-Linux Terminal"
-                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-[#142820] hover:text-white"
+                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-emerald-500/15 hover:text-white cursor-pointer"
                     >
                       <Play className="h-3 w-3" />
                       <span>Run</span>
@@ -540,7 +540,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                       data-testid="code-run-python-btn"
                       onClick={() => onRunPython(code.trim())}
                       title="Run Python 3.12 in Pyodide & capture plots"
-                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-[#142820] hover:text-white"
+                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#6EE7B7] transition-colors hover:bg-emerald-500/15 hover:text-white cursor-pointer"
                     >
                       <Play className="h-3 w-3" />
                       <span>Run</span>
@@ -556,7 +556,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                           ? `Preview diff against ${activeFileName} in Editor`
                           : 'Preview diff in Editor before committing'
                       }
-                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#7DD3FC] transition-colors hover:bg-[#152238] hover:text-white"
+                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#7DD3FC] transition-colors hover:bg-sky-500/15 hover:text-white cursor-pointer"
                     >
                       <Columns2 className="h-3 w-3" />
                       <span>Diff</span>
@@ -576,10 +576,10 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                           ? `Apply code to ${activeFileName}`
                           : 'Apply code to active file'
                       }
-                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#93B8FF] transition-colors hover:bg-[#152238] hover:text-white"
+                      className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[#7DD3FC] transition-colors hover:bg-sky-500/15 hover:text-white cursor-pointer"
                     >
                       {appliedIdx === idx ? (
-                        <Check className="h-3 w-3 text-[#4ADE80]" />
+                        <Check className="h-3 w-3 text-[#34D399]" />
                       ) : (
                         <FileCheck2 className="h-3 w-3" />
                       )}
@@ -593,10 +593,10 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                       setCopiedIdx(idx);
                       setTimeout(() => setCopiedIdx(null), 1500);
                     }}
-                    className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#191F2D] hover:text-white"
+                    className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
                   >
                     {copiedIdx === idx ? (
-                      <Check className="h-3 w-3 text-[#4ADE80]" />
+                      <Check className="h-3 w-3 text-[#34D399]" />
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
@@ -608,9 +608,9 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                 {codeLines.map((line, lineIdx) => (
                   <div
                     key={lineIdx}
-                    className="flex px-3 hover:bg-[#121622]/60"
+                    className="flex px-3 hover:bg-white/[0.04]"
                   >
-                    <span className="mr-4 w-6 shrink-0 select-none text-right text-[10.5px] tabular-nums text-[#4E5668]">
+                    <span className="mr-4 w-6 shrink-0 select-none text-right text-[10.5px] tabular-nums text-[#64748B]">
                       {lineIdx + 1}
                     </span>
                     <span className="whitespace-pre text-[#E2E6EE]">
@@ -644,7 +644,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
           }
 
           if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmedLine)) {
-            elements.push(<hr key={i} className="my-2 border-white/[0.07]" />);
+            elements.push(<hr key={i} className="my-2 border-[var(--studio-border-hairline)]" />);
             i++;
             continue;
           }
@@ -655,8 +655,8 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                 key={i}
                 className={
                   compact
-                    ? 'pt-1 text-[13px] font-semibold text-[#EDF1F8]'
-                    : 'pt-1.5 text-[16px] font-semibold tracking-tight text-white'
+                    ? 'pt-1 text-[13px] font-semibold text-[var(--studio-text-primary)]'
+                    : 'pt-1.5 text-[16px] font-semibold tracking-tight text-[var(--studio-text-primary)]'
                 }
               >
                 {renderInline(trimmedLine.slice(2))}
@@ -672,8 +672,8 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                 key={i}
                 className={
                   compact
-                    ? 'pt-0.5 text-[12.5px] font-semibold text-[#E5EAF4]'
-                    : 'pt-1.5 text-[15px] font-semibold text-white'
+                    ? 'pt-0.5 text-[12.5px] font-semibold text-[var(--studio-text-primary)]'
+                    : 'pt-1.5 text-[15px] font-semibold text-[var(--studio-text-primary)]'
                 }
               >
                 {renderInline(trimmedLine.slice(3))}
@@ -690,8 +690,8 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                 key={i}
                 className={
                   compact
-                    ? 'pt-0.5 text-[12px] font-semibold text-[#DCE3F0]'
-                    : 'pt-1 text-sm font-semibold text-[#F0F4FA]'
+                    ? 'pt-0.5 text-[12px] font-semibold text-[var(--studio-text-primary)]'
+                    : 'pt-1 text-sm font-semibold text-[var(--studio-text-primary)]'
                 }
               >
                 {renderInline(headingText)}
@@ -710,7 +710,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
             elements.push(
               <blockquote
                 key={`bq-${i}`}
-                className="rounded-lg bg-[#07090D]/72 px-3.5 py-2 text-[13px] italic text-[#B8C2D6] ring-1 ring-inset ring-white/[0.04] backdrop-blur-sm"
+                className="rounded-lg border-l-2 border-[var(--studio-accent-border)] bg-[var(--studio-bg-recessed)] px-3.5 py-2 text-[13px] italic text-[var(--studio-text-secondary)]"
               >
                 {quoteLines.map((ql, qi) => (
                   <p key={qi}>{renderInline(ql)}</p>
@@ -737,10 +737,13 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
               i++;
             }
             elements.push(
-              <div key={`tbl-${i}`} className="overflow-x-auto rounded-xl border border-white/[0.06] bg-[#07090D]/75 backdrop-blur-sm">
+              <div
+                key={`tbl-${i}`}
+                className="overflow-x-auto rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]"
+              >
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
-                    <tr className="border-b border-white/[0.06] bg-white/[0.025] text-[#A2ACC0]">
+                    <tr className="border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-secondary)]">
                       {headerCells.map((h, hi) => (
                         <th key={hi} className="px-2.5 py-1.5 font-medium">
                           {renderInline(h)}
@@ -750,7 +753,10 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
                   </thead>
                   <tbody>
                     {rows.map((r, ri) => (
-                      <tr key={ri} className="border-b border-white/[0.04] last:border-b-0">
+                      <tr
+                        key={ri}
+                        className="border-b border-[var(--studio-border-hairline)] last:border-b-0 text-[var(--studio-text-primary)]"
+                      >
                         {r.map((cell, ci) => (
                           <td
                             key={ci}
@@ -777,7 +783,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
             elements.push(
               <ol
                 key={`ol-${i}`}
-                className="list-decimal space-y-1.5 pl-5 marker:font-mono marker:text-[12px] marker:text-[#6B7487]"
+                className="list-decimal space-y-1.5 pl-5 marker:font-mono marker:text-[12px] marker:text-[var(--studio-text-muted)]"
               >
                 {orderedItems.map((item, li) => (
                   <li key={li}>{renderInline(item)}</li>
@@ -794,7 +800,7 @@ const SimpleMarkdown = memo(function SimpleMarkdown({
               i++;
             }
             elements.push(
-              <ul key={`ul-${i}`} className="list-disc space-y-1.5 pl-4 marker:text-[#5A6272]">
+              <ul key={`ul-${i}`} className="list-disc space-y-1.5 pl-4 marker:text-[var(--studio-text-muted)]">
                 {listItems.map((item, li) => (
                   <li key={li}>{renderInline(item)}</li>
                 ))}
@@ -856,7 +862,7 @@ function DeferredMarkdownMessage({
       {isStreaming && (
         <span
           aria-hidden="true"
-          className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-[#7AA8FF] align-middle"
+          className="ml-1 inline-block h-3.5 w-1.5 animate-pulse rounded-xs bg-[var(--studio-accent)] align-middle"
         />
       )}
     </div>
@@ -984,6 +990,7 @@ export function CursorChatPanel({
   const [approvalDetailsOpen, setApprovalDetailsOpen] = useState(false);
   const [modelUrlDraft, setModelUrlDraft] = useState('');
   const [showFocusChecklist, setShowFocusChecklist] = useState(false);
+  const [approvedPlanIds, setApprovedPlanIds] = useState<Record<string, boolean>>({});
 
   const speechApiSupported =
     typeof window !== 'undefined' &&
@@ -1124,34 +1131,33 @@ export function CursorChatPanel({
     window.setTimeout(() => textareaRef.current?.focus(), 25);
   }, [pendingComposerInsert]);
 
-  // Dismiss open composer popovers on outside click or Escape key
+  // Dismiss open composer popovers / menus on outside click or Escape key
   useEffect(() => {
-    if (
-      !showContextPicker &&
-      !showModelPopover &&
-      !showRulesPopover &&
-      !showSnippetsPopover &&
-      !showQuickControlsPopover
-    ) {
-      return;
-    }
+    const anyMenuOpen =
+      showContextPicker ||
+      showModelPopover ||
+      showRulesPopover ||
+      showSnippetsPopover ||
+      showQuickControlsPopover ||
+      showFocusChecklist;
+    const closeMenus = () => {
+      setShowContextPicker(false);
+      setShowModelPopover(false);
+      setShowRulesPopover(false);
+      setShowSnippetsPopover(false);
+      setShowQuickControlsPopover(false);
+      setShowFocusChecklist(false);
+      setDismissedAutocomplete(true);
+    };
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (composerContainerRef.current && target && !composerContainerRef.current.contains(target)) {
-        setShowContextPicker(false);
-        setShowModelPopover(false);
-        setShowRulesPopover(false);
-        setShowSnippetsPopover(false);
-        setShowQuickControlsPopover(false);
+        closeMenus();
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setShowContextPicker(false);
-        setShowModelPopover(false);
-        setShowRulesPopover(false);
-        setShowSnippetsPopover(false);
-        setShowQuickControlsPopover(false);
+      if (e.key === 'Escape' && anyMenuOpen) {
+        closeMenus();
       }
     };
     document.addEventListener('mousedown', onPointerDown);
@@ -1166,6 +1172,7 @@ export function CursorChatPanel({
     showRulesPopover,
     showSnippetsPopover,
     showQuickControlsPopover,
+    showFocusChecklist,
   ]);
 
   const promptHistory = useMemo(() => {
@@ -1362,9 +1369,14 @@ export function CursorChatPanel({
 
   const selectSlashCommand = (opt: UnifiedSlashOption) => {
     if (opt.kind === 'workflow') {
-      setInput('');
-      setDismissedAutocomplete(false);
-      onExecuteWorkflow?.(opt.workflow, '');
+      const next = `${opt.workflow.command} `;
+      setInput(next);
+      setCursorPos(next.length);
+      setDismissedAutocomplete(true);
+      requestAnimationFrame(() => {
+        textareaRef.current?.focus();
+        textareaRef.current?.setSelectionRange(next.length, next.length);
+      });
       return;
     }
     const cmd = opt.builtin;
@@ -1456,7 +1468,7 @@ export function CursorChatPanel({
     // If the Agent is actively streaming, queue normal follow-ups cleanly instead of blocking input
     if (isGenerating) {
       if (!outgoingText.startsWith('/') && onQueueMessage) {
-        onQueueMessage(outgoingText);
+        onQueueMessage(outgoingText, imagesToSend);
         setExtraHistory((prev) =>
           prev[prev.length - 1] === outgoingText ? prev : [...prev.slice(-39), outgoingText]
         );
@@ -1662,34 +1674,34 @@ export function CursorChatPanel({
       className={
         isCenter
           ? 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden'
-          : 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D10]'
+          : 'relative z-10 flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent'
       }
     >
       {/* Transient slim progress line ONLY while actively downloading/converting a local model */}
       {isConvertingModel && (
-        <div className="shrink-0 border-b border-white/[0.06] bg-[#09090B] px-4 py-2">
+        <div className="shrink-0 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-pane)] px-4 py-2">
           <div className="mx-auto flex max-w-[680px] items-center justify-between gap-2 text-xs">
-            <span className="flex min-w-0 items-center gap-2 text-[#E4E4E7]">
+            <span className="flex min-w-0 items-center gap-2 text-[var(--studio-text-primary)]">
               <HopfPulseGlyph size={14} />
               <span className="truncate">{convertProgress?.message ?? 'Loading model…'}</span>
             </span>
             <div className="flex shrink-0 items-center gap-2">
-              <span className="font-mono text-[11px] tabular-nums text-[#A1A1AA]">
+              <span className="font-mono text-[11px] tabular-nums text-[var(--studio-text-secondary)]">
                 {convertProgress?.percent ?? 0}%
               </span>
               <button
                 type="button"
                 onClick={onAbortConvert}
                 aria-label="Cancel model download"
-                className="rounded p-0.5 text-[#71717A] hover:text-white cursor-pointer"
+                className="rounded p-0.5 text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)] cursor-pointer"
               >
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
-          <div className="mx-auto mt-1.5 h-1 max-w-[680px] overflow-hidden rounded-full bg-white/[0.07]">
+          <div className="mx-auto mt-1.5 h-1 max-w-[680px] overflow-hidden rounded-full bg-[var(--studio-bg-recessed)]">
             <div
-              className="h-full bg-[#38BDF8] transition-all duration-200"
+              className="h-full bg-[var(--studio-accent)] transition-all duration-200"
               style={{ width: `${Math.max(4, convertProgress?.percent ?? 5)}%` }}
             />
           </div>
@@ -1719,11 +1731,17 @@ export function CursorChatPanel({
         >
           {isEmpty ? (
             isCenter ? (
-              <div data-testid="hero-empty-header" className="studio-fade-in flex flex-col items-center space-y-2.5">
-                <div className="studio-glass-card flex h-12 w-12 items-center justify-center rounded-2xl border border-[#38BDF8]/30 shadow-[0_0_28px_rgba(56,189,248,0.22)]">
-                  <HopfBrandMark size={25} className="text-[#7DD3FC]" />
+              <div
+                data-testid="hero-empty-header"
+                className="studio-fade-in flex flex-col items-center space-y-2.5 rounded-3xl bg-[var(--studio-bg-stage)]/65 px-6 py-4 backdrop-blur-xs"
+              >
+                <div className="studio-glass-card flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--studio-accent-border)] shadow-[0_0_24px_var(--studio-accent-soft)]">
+                  <HopfBrandMark size={25} className="text-[var(--studio-accent-text)]" />
                 </div>
-                <h1 className="bg-gradient-to-b from-white via-[#F1F5FF] to-[#93C5FD] bg-clip-text text-[25px] font-semibold tracking-[-0.025em] text-transparent">
+                <h1
+                  style={{ backgroundImage: 'var(--studio-hero-gradient)' }}
+                  className="bg-clip-text text-[26px] font-semibold tracking-[-0.025em] text-transparent"
+                >
                   What shall we build?
                 </h1>
                 {(() => {
@@ -1748,14 +1766,14 @@ export function CursorChatPanel({
                     Boolean(onQuickLoadPresetModel) &&
                     Boolean(qwenPreset);
                   return (
-                    <div className="flex flex-wrap items-center justify-center gap-2 text-[12px] text-[#71717A]">
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-[12px] text-[var(--studio-text-muted)]">
                       <span>{activeTargetLabel}</span>
                       {showRestoring && (
                         <>
                           <span>·</span>
                           <span
                             data-testid="hero-restoring-offline-pill"
-                            className="inline-flex items-center gap-1.5 text-[#A1A1AA]"
+                            className="inline-flex items-center gap-1.5 text-[var(--studio-text-secondary)]"
                           >
                             <HopfPulseGlyph size={12} />
                             <span>Resuming cached model…</span>
@@ -1770,7 +1788,7 @@ export function CursorChatPanel({
                             data-testid="hero-resume-cached-model-btn"
                             onClick={onRestoreOfflineModel}
                             disabled={isConvertingModel}
-                            className="font-medium text-[#38BDF8] transition-colors hover:text-white disabled:opacity-50 cursor-pointer"
+                            className="font-medium text-[var(--studio-accent-text)] transition-colors hover:text-[var(--studio-text-primary)] disabled:opacity-50 cursor-pointer"
                           >
                             Resume Cached Model →
                           </button>
@@ -1784,7 +1802,7 @@ export function CursorChatPanel({
                             data-testid="hero-quick-load-qwen-btn"
                             onClick={() => onQuickLoadPresetModel(qwenPreset.url, qwenPreset.label)}
                             disabled={isConvertingModel}
-                            className="font-medium text-[#38BDF8] transition-colors hover:text-white disabled:opacity-50 cursor-pointer"
+                            className="font-medium text-[var(--studio-accent-text)] transition-colors hover:text-[var(--studio-text-primary)] disabled:opacity-50 cursor-pointer"
                           >
                             Load Qwen2.5-1.5B ({qwenPreset.sizeLabel}) →
                           </button>
@@ -1797,10 +1815,10 @@ export function CursorChatPanel({
             ) : (
               <div className="space-y-4 py-2">
                 <div className="space-y-1">
-                  <h1 className="text-[18px] font-semibold tracking-tight text-[#F4F4F6]">
+                  <h1 className="text-[18px] font-semibold tracking-tight text-[var(--studio-text-primary)]">
                     What shall we build?
                   </h1>
-                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-[#71717A]">
+                  <div className="flex flex-wrap items-center gap-2 text-[12px] text-[var(--studio-text-muted)]">
                     <span>{activeTargetLabel}</span>
                     {harnessTarget.kind === 'hopf-local' && (
                       <>
@@ -1809,7 +1827,7 @@ export function CursorChatPanel({
                           type="button"
                           data-testid="empty-load-model-btn"
                           onClick={onOpenModels}
-                          className="font-medium text-[#38BDF8] transition-colors hover:text-white cursor-pointer"
+                          className="font-medium text-[var(--studio-accent-text)] transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
                         >
                           Load model →
                         </button>
@@ -1824,7 +1842,7 @@ export function CursorChatPanel({
                       key={prompt}
                       type="button"
                       onClick={() => onSendMessage(prompt)}
-                      className="rounded-lg border border-white/[0.07] bg-[#131317] px-3 py-2 text-left text-[12px] text-[#A1A1AA] transition-colors hover:border-white/[0.16] hover:text-[#F4F4F6] cursor-pointer"
+                      className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-2 text-left text-[12px] text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-border-strong)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                     >
                       {prompt}
                     </button>
@@ -1839,7 +1857,7 @@ export function CursorChatPanel({
                 className="space-y-2.5"
               >
                 {msg.role === 'user' ? (
-                  <div className="studio-glass-card group relative ml-auto w-fit max-w-[92%] rounded-2xl border border-white/[0.12] px-4 py-2.5 transition-colors hover:border-[#38BDF8]/30 sm:max-w-[82%]">
+                  <div className="studio-glass-card group relative ml-auto w-fit max-w-[92%] rounded-2xl border border-[var(--studio-border)] px-4 py-2.5 transition-colors hover:border-[var(--studio-accent-border)] sm:max-w-[82%]">
                     {editingMsgId === msg.id ? (
                       <div className="space-y-2.5">
                         <textarea
@@ -1860,13 +1878,13 @@ export function CursorChatPanel({
                           rows={2}
                           autoFocus
                           aria-label="Edit prompt"
-                          className="w-full resize-none rounded-xl border border-white/[0.12] bg-[#080A10]/65 px-3 py-2 text-[13.5px] leading-relaxed text-white backdrop-blur-md focus:border-[#4F8BFF]/60 focus:outline-none"
+                          className="w-full resize-none rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-2 text-[13.5px] leading-relaxed text-[var(--studio-text-primary)] backdrop-blur-md focus:border-[var(--studio-accent-border)] focus:outline-none"
                         />
                         <div className="flex items-center justify-end gap-2 text-xs">
                           <button
                             type="button"
                             onClick={() => setEditingMsgId(null)}
-                            className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-[#B4BAC6] transition-colors hover:bg-white/[0.08] hover:text-white"
+                            className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                           >
                             Cancel
                           </button>
@@ -1879,7 +1897,7 @@ export function CursorChatPanel({
                               setEditingMsgId(null);
                               onEditMessage(msg.id, trimmed);
                             }}
-                            className="rounded-md bg-[#4F8BFF] px-3 py-1 font-medium text-white transition-colors hover:bg-[#3B7AF5] disabled:opacity-45"
+                            className="rounded-md bg-[var(--studio-accent)] px-3 py-1 font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 disabled:opacity-45 cursor-pointer"
                           >
                             Save &amp; Run
                           </button>
@@ -1887,11 +1905,11 @@ export function CursorChatPanel({
                       </div>
                     ) : (
                       <>
-                        <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-white">
+                        <p className="whitespace-pre-wrap text-[14px] leading-relaxed text-[var(--studio-text-primary)]">
                           {msg.content}
                         </p>
                         {!isGenerating && (
-                          <div className="absolute -top-3 right-2 flex items-center gap-0.5 rounded-md border border-white/[0.09] bg-[#131317] px-1 py-0.5 opacity-0 shadow-md transition-all group-hover:opacity-100 focus-within:opacity-100">
+                          <div className="absolute -top-3 right-2 flex items-center gap-0.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-elevated)] px-1 py-0.5 opacity-0 shadow-md transition-all group-hover:opacity-100 focus-within:opacity-100">
                               {checkpointsByMessageId[msg.id] && onRewindToCheckpoint && (
                                 <button
                                   type="button"
@@ -1899,7 +1917,7 @@ export function CursorChatPanel({
                                   onClick={() => onRewindToCheckpoint(checkpointsByMessageId[msg.id])}
                                   title="Rewind conversation & restore workspace files to before this turn"
                                   aria-label="Rewind to checkpoint before this turn"
-                                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#F59E0B] transition-colors hover:bg-[#241C11] hover:text-[#FCD34D] cursor-pointer"
+                                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--studio-warning-text)] transition-colors hover:bg-[var(--studio-warning-soft)] cursor-pointer"
                                 >
                                   <History className="h-3 w-3" />
                                   <span>Rewind</span>
@@ -1912,7 +1930,7 @@ export function CursorChatPanel({
                                   onClick={() => onForkFromMessage(msg.id)}
                                   title="Fork thread into a new chat"
                                   aria-label="Fork thread from this turn"
-                                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#A1A1AA] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                                  className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                                 >
                                   <GitBranch className="h-3 w-3" />
                                   <span>Fork</span>
@@ -1927,7 +1945,7 @@ export function CursorChatPanel({
                                 }}
                                 title="Edit prompt and re-run"
                                 aria-label="Edit prompt and re-run"
-                                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[#A1A1AA] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                                className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                               >
                                 <Pencil className="h-3 w-3" />
                                 <span>Edit</span>
@@ -1935,7 +1953,7 @@ export function CursorChatPanel({
                           </div>
                         )}
                         {msg.attachedPaths && msg.attachedPaths.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[#7AA8FF]">
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 font-mono text-[11px] text-[var(--studio-accent-text)]">
                             {msg.attachedPaths.map((p) => (
                               <span key={p}>@{p.split('/').pop()}</span>
                             ))}
@@ -1949,14 +1967,14 @@ export function CursorChatPanel({
                             {msg.attachedImages.map((img) => (
                               <div
                                 key={img.id}
-                                className="group/img relative overflow-hidden rounded-xl border border-white/[0.12] bg-[#080B12] p-1"
+                                className="group/img relative overflow-hidden rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-1"
                               >
                                 <img
                                   src={img.dataUrl}
                                   alt={img.name}
                                   className="h-14 w-20 rounded-lg object-cover"
                                 />
-                                <div className="mt-0.5 max-w-[80px] truncate px-0.5 font-mono text-[9.5px] text-[#9BA5B8]">
+                                <div className="mt-0.5 max-w-[80px] truncate px-0.5 font-mono text-[9.5px] text-[var(--studio-text-muted)]">
                                   {img.name}
                                 </div>
                               </div>
@@ -1967,7 +1985,7 @@ export function CursorChatPanel({
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-2.5">
+                  <div className="group/assistant space-y-2.5">
                     {/* Quiet Collapsible Reasoning & 4D Hopf Trace Bar */}
                     {(msg.isStreaming ||
                       (msg.thoughtText && msg.thoughtText.length > 0) ||
@@ -2034,25 +2052,29 @@ export function CursorChatPanel({
                                 setToggledThoughtIds((prev) => ({ ...prev, [msg.id]: !isOpen }))
                               }
                               aria-expanded={isOpen}
-                              className="flex w-full items-center justify-between gap-2 py-0.5 text-left transition-colors hover:text-white cursor-pointer"
+                              className="flex w-full items-center justify-between gap-2 py-0.5 text-left transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
                             >
                               <span className="flex min-w-0 items-center gap-1.5">
                                 {msg.isStreaming ? (
                                   <HopfPulseGlyph size={13} />
                                 ) : isOpen ? (
-                                  <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
+                                  <ChevronDown className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
                                 ) : (
-                                  <ChevronRight className="h-3 w-3 shrink-0 text-[#71717A]" />
+                                  <ChevronRight className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
                                 )}
-                                <span className="truncate font-medium text-[#A1A1AA]">
+                                <span className="truncate font-medium text-[var(--studio-text-secondary)]">
                                   {headerLabel}
                                 </span>
                               </span>
                               {(cacheTag || speedLabel) && (
-                                <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums text-[#697387]">
+                                <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
                                   {speedLabel && <span>{speedLabel}</span>}
-                                  {speedLabel && cacheTag && <span className="text-[#454E60]">·</span>}
-                                  {cacheTag && <span className="text-[#5E9C76]">{cacheTag}</span>}
+                                  {speedLabel && cacheTag && (
+                                    <span className="text-[var(--studio-text-subtle)]">·</span>
+                                  )}
+                                  {cacheTag && (
+                                    <span className="text-[var(--studio-success-text)]">{cacheTag}</span>
+                                  )}
                                 </span>
                               )}
                             </button>
@@ -2061,13 +2083,13 @@ export function CursorChatPanel({
                               msg.isStreaming &&
                               msg.streamPhase === 'thinking' &&
                               latestReasoningLine && (
-                                <div className="mt-1 truncate border-l border-white/[0.08] pl-2.5 text-[11px] italic text-[#7D879B]">
+                                <div className="mt-1 truncate border-l border-[var(--studio-border)] pl-2.5 text-[11px] italic text-[var(--studio-text-muted)]">
                                   {latestReasoningLine}
                                 </div>
                               )}
 
                             {isOpen && (
-                              <div className="mt-1.5 ml-1.5 space-y-2 border-l border-white/[0.08] pl-3 py-0.5">
+                              <div className="mt-1.5 ml-1.5 space-y-2 border-l border-[var(--studio-border)] pl-3 py-0.5">
                                 {hasModelReasoning && (
                                   <div
                                     data-testid="reasoning-markdown"
@@ -2077,7 +2099,7 @@ export function CursorChatPanel({
                                   </div>
                                 )}
 
-                                <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[#7D879B]">
+                                <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-[var(--studio-text-muted)]">
                                   <span className="truncate">
                                     {msg.stepReport
                                       ? `${msg.stepReport.trace.rootKappa} · shell ${msg.stepReport.lastHopfFrame.radialShell} · f${msg.stepReport.cl06Frame}`
@@ -2086,7 +2108,7 @@ export function CursorChatPanel({
                                   <button
                                     type="button"
                                     onClick={onInspectTrace}
-                                    className="flex shrink-0 items-center gap-1 text-[#7AA8FF] hover:underline whitespace-nowrap"
+                                    className="flex shrink-0 items-center gap-1 text-[var(--studio-accent-text)] hover:underline whitespace-nowrap cursor-pointer"
                                   >
                                     <Activity className="h-3 w-3" />
                                     <span>Inspect Trace</span>
@@ -2094,7 +2116,7 @@ export function CursorChatPanel({
                                 </div>
 
                                 {msg.thoughtText && msg.thoughtText.trim().length > 0 && (
-                                  <div className="max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-[#727D93]">
+                                  <div className="max-h-24 overflow-y-auto whitespace-pre-wrap font-mono text-[10px] leading-relaxed text-[var(--studio-text-muted)]">
                                     {msg.thoughtText}
                                   </div>
                                 )}
@@ -2194,12 +2216,14 @@ export function CursorChatPanel({
                                 <div
                                   key={vis.name}
                                   data-testid="inline-visual-card"
-                                  className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0A0E17]/88 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_16px_44px_rgba(0,0,0,0.48)] backdrop-blur-xl"
+                                  className="studio-glass-card overflow-hidden rounded-2xl border border-[var(--studio-border)]"
                                 >
-                                  <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] bg-white/[0.03] px-3.5 py-2 text-[11px]">
+                                  <div className="flex items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-3.5 py-2 text-[11px]">
                                     <div className="min-w-0 truncate">
-                                      <span className="font-medium text-[#ECF1FA]">{vis.title}</span>
-                                      <span className="ml-2 font-mono text-[10px] text-[#7F899E]">
+                                      <span className="font-medium text-[var(--studio-text-primary)]">
+                                        {vis.title}
+                                      </span>
+                                      <span className="ml-2 font-mono text-[10px] text-[var(--studio-text-muted)]">
                                         {vis.name}
                                       </span>
                                     </div>
@@ -2209,7 +2233,7 @@ export function CursorChatPanel({
                                         data-testid="inline-visual-expand-btn"
                                         onClick={() => setLightboxVisual(vis)}
                                         title={`Expand ${vis.title} full screen`}
-                                        className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white active:scale-95"
+                                        className="flex items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-95 cursor-pointer"
                                       >
                                         <Maximize2 className="h-3 w-3" />
                                         <span>Expand</span>
@@ -2235,7 +2259,7 @@ export function CursorChatPanel({
                                           URL.revokeObjectURL(url);
                                         }}
                                         title={`Download ${vis.name}`}
-                                        className="flex items-center gap-1 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#CFD5E2] transition-colors hover:bg-white/[0.08] hover:text-white"
+                                        className="flex items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                                       >
                                         <Download className="h-3 w-3" />
                                         <span>Download</span>
@@ -2246,7 +2270,7 @@ export function CursorChatPanel({
                                           data-testid="inline-visual-inspect-btn"
                                           onClick={() => onOpenArtifactByName(vis.name)}
                                           title="Open in Artifact Inspector"
-                                          className="flex items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10.5px] text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white"
+                                          className="flex items-center gap-1 rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2 py-0.5 text-[10.5px] text-[var(--studio-accent-text)] transition-colors hover:brightness-110 cursor-pointer"
                                         >
                                           <ExternalLink className="h-3 w-3" />
                                           <span>Inspect</span>
@@ -2274,7 +2298,7 @@ export function CursorChatPanel({
                     })()}
 
                     {msg.isError ? (
-                      <div className="rounded-xl border border-rose-400/20 bg-rose-950/25 p-3 text-xs text-[#FCA5A5] backdrop-blur-sm">
+                      <div className="rounded-xl border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] p-3 text-xs text-[var(--studio-danger-text)] backdrop-blur-sm">
                         {msg.content}
                       </div>
                     ) : msg.content ? (
@@ -2327,9 +2351,9 @@ export function CursorChatPanel({
                                         type="button"
                                         disabled={isGenerating}
                                         onClick={() => onSendMessage(opt)}
-                                        className="studio-glass-card inline-flex items-center gap-1 rounded-full border border-[#38BDF8]/25 px-3 py-1 text-[11.5px] font-medium text-[#CBE4FF] transition-all hover:border-[#38BDF8]/55 hover:text-white cursor-pointer"
+                                        className="studio-glass-card inline-flex items-center gap-1 rounded-full border border-[var(--studio-accent-border)] px-3 py-1 text-[11.5px] font-medium text-[var(--studio-text-primary)] transition-all hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                                       >
-                                        <Sparkles className="h-3 w-3 text-[#38BDF8]" />
+                                        <Sparkles className="h-3 w-3 text-[var(--studio-accent-text)]" />
                                         <span>{opt}</span>
                                       </button>
                                     ))}
@@ -2339,13 +2363,14 @@ export function CursorChatPanel({
                             {(planArtifactName ||
                               (!msg.isStreaming &&
                                 msg.mode === 'plan' &&
-                                msgIdx === messages.length - 1)) && (
+                                msgIdx === messages.length - 1)) &&
+                              !approvedPlanIds[msg.id] && (
                               <div
                                 data-testid="plan-proceed-card"
-                                className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-3 py-2 text-xs"
+                                className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-3 py-2 text-xs"
                               >
-                                <span className="flex items-center gap-1.5 font-medium text-[#A7F3D0]">
-                                  <ShieldCheck className="h-3.5 w-3.5 text-[#34D399]" />
+                                <span className="flex items-center gap-1.5 font-medium text-[var(--studio-success-text)]">
+                                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--studio-success)]" />
                                   <span>
                                     {planArtifactName
                                       ? `Plan ready (${planArtifactName})`
@@ -2357,7 +2382,7 @@ export function CursorChatPanel({
                                     <button
                                       type="button"
                                       onClick={() => onOpenArtifactByName(planArtifactName)}
-                                      className="rounded-lg border border-white/[0.12] bg-white/[0.05] px-2.5 py-1 text-[11px] text-[#DCE4F4] hover:bg-white/[0.1] hover:text-white cursor-pointer"
+                                      className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                                     >
                                       Inspect Plan
                                     </button>
@@ -2367,6 +2392,7 @@ export function CursorChatPanel({
                                     data-testid="plan-proceed-btn"
                                     disabled={isGenerating}
                                     onClick={() => {
+                                      setApprovedPlanIds((prev) => ({ ...prev, [msg.id]: true }));
                                       if (planArtifactName && onApproveArtifactByName) {
                                         onApproveArtifactByName(planArtifactName);
                                       } else {
@@ -2376,7 +2402,7 @@ export function CursorChatPanel({
                                         );
                                       }
                                     }}
-                                    className="inline-flex items-center gap-1 rounded-lg bg-[#34D399] px-2.5 py-1 text-[11px] font-semibold text-[#06130C] hover:bg-[#6EE7B7] disabled:opacity-45 cursor-pointer"
+                                    className="inline-flex items-center gap-1 rounded-lg bg-[var(--studio-success)] px-2.5 py-1 text-[11px] font-semibold text-[var(--studio-text-on-accent)] hover:brightness-110 disabled:opacity-45 cursor-pointer"
                                   >
                                     <Play className="h-3 w-3" />
                                     <span>Proceed</span>
@@ -2391,7 +2417,13 @@ export function CursorChatPanel({
 
                     {/* Quiet Message Footer Actions */}
                     {!msg.isStreaming && (msg.content || msg.isError) && (
-                      <div className="flex items-center justify-between pt-1 text-[11px] text-[#6B7384]">
+                      <div
+                        className={`flex items-center justify-between pt-1 text-[11px] text-[var(--studio-text-muted)] transition-opacity ${
+                          msgIdx === messages.length - 1
+                            ? 'opacity-100'
+                            : 'opacity-0 group-hover/assistant:opacity-100 focus-within:opacity-100'
+                        }`}
+                      >
                         <span className="font-mono text-[10.5px] tabular-nums">
                           {msg.timestamp}
                         </span>
@@ -2402,7 +2434,7 @@ export function CursorChatPanel({
                               data-testid="fork-assistant-message-btn"
                               onClick={() => onForkFromMessage(msg.id)}
                               title="Fork thread into a new chat"
-                              className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-[#38BDF8]"
+                              className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-accent-text)] cursor-pointer"
                             >
                               <GitBranch className="h-3 w-3" />
                               <span>Fork</span>
@@ -2414,7 +2446,7 @@ export function CursorChatPanel({
                               data-testid="regenerate-message-btn"
                               onClick={() => onRegenerateMessage(msg.id)}
                               title="Regenerate response"
-                              className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
+                              className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                             >
                               <RotateCcw className="h-3 w-3" />
                               <span>Regenerate</span>
@@ -2433,14 +2465,14 @@ export function CursorChatPanel({
                                   setTimeout(() => setCopiedPlainMsgId(null), 1500);
                                 }}
                                 title="Copy entire reply as clean plain text"
-                                className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
+                                className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                               >
                                 {copiedPlainMsgId === msg.id ? (
-                                  <Check className="h-3 w-3 text-[#4ADE80]" />
+                                  <Check className="h-3 w-3 text-[var(--studio-success)]" />
                                 ) : (
                                   <FileText className="h-3 w-3" />
                                 )}
-                                <span>{copiedPlainMsgId === msg.id ? 'Copied Plain' : 'Plain'}</span>
+                                <span>{copiedPlainMsgId === msg.id ? 'Copied Plain' : 'Copy Plain'}</span>
                               </button>
                               <button
                                 type="button"
@@ -2450,10 +2482,10 @@ export function CursorChatPanel({
                                   setTimeout(() => setCopiedMsgId(null), 1500);
                                 }}
                                 title="Copy raw Markdown"
-                                className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[#161B26] hover:text-white"
+                                className="flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                               >
                                 {copiedMsgId === msg.id ? (
-                                  <Check className="h-3 w-3 text-[#4ADE80]" />
+                                  <Check className="h-3 w-3 text-[var(--studio-success)]" />
                                 ) : (
                                   <Copy className="h-3 w-3" />
                                 )}
@@ -2478,7 +2510,9 @@ export function CursorChatPanel({
           isCenter && isEmpty
             ? 'flex-[1.12] px-5 pt-1 pb-6 md:px-8'
             : `shrink-0 ${
-                isCenter ? 'px-5 pb-5 pt-2 md:px-8' : 'border-t border-white/[0.08] bg-[#060B1A]/75 backdrop-blur-xl p-3'
+                isCenter
+                  ? 'px-5 pb-5 pt-2 md:px-8'
+                  : 'border-t border-[var(--studio-border-hairline)] bg-[var(--studio-bg-pane)] p-3 backdrop-blur-xl'
               }`
         }
       >
@@ -2490,28 +2524,31 @@ export function CursorChatPanel({
           {pendingApproval && (
             <div
               data-testid="tool-approval-banner"
-              className="mb-2.5 overflow-hidden rounded-2xl border border-[#4F8BFF]/25 bg-[#0C1220]/82 text-xs shadow-[0_12px_40px_rgba(0,0,0,0.45)] backdrop-blur-2xl"
+              className="studio-glass-modal mb-2.5 overflow-hidden rounded-2xl border border-[var(--studio-accent-border)] text-xs"
             >
               <div className="flex flex-wrap items-center justify-between gap-2.5 px-3.5 py-2.5">
                 <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                  <ShieldCheck className="h-4 w-4 shrink-0 text-[#7AA8FF]" />
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--studio-accent-text)]" />
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 font-medium text-white">
+                    <div className="flex items-center gap-2 font-medium text-[var(--studio-text-primary)]">
                       <span>
                         Allow tool{' '}
-                        <span className="font-mono text-[#93B8FF]">{pendingApproval.name}</span>?
+                        <span className="font-mono text-[var(--studio-accent-text)]">
+                          {pendingApproval.name}
+                        </span>
+                        ?
                       </span>
                       {pendingApproval.argsPreview && (
                         <button
                           type="button"
                           onClick={() => setApprovalDetailsOpen((v) => !v)}
-                          className="rounded px-1.5 py-0.5 text-[10px] font-normal text-[#7DD3FC] hover:bg-white/[0.06] cursor-pointer"
+                          className="rounded px-1.5 py-0.5 text-[10px] font-normal text-[var(--studio-accent-text)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                         >
                           {approvalDetailsOpen ? 'Hide details' : 'Details'}
                         </button>
                       )}
                     </div>
-                    <div className="truncate font-mono text-[11px] text-[#9BA5B8]">
+                    <div className="truncate font-mono text-[11px] text-[var(--studio-text-muted)]">
                       {pendingApproval.summary}
                     </div>
                   </div>
@@ -2524,7 +2561,7 @@ export function CursorChatPanel({
                       setApprovalDetailsOpen(false);
                       onResolveApproval('reject');
                     }}
-                    className="rounded-lg border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-xs font-medium text-[#C5CBD6] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                    className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-xs font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                   >
                     Skip
                   </button>
@@ -2535,7 +2572,7 @@ export function CursorChatPanel({
                       setApprovalDetailsOpen(false);
                       onResolveApproval('allow');
                     }}
-                    className="rounded-lg border border-[#4F8BFF]/40 bg-[#4F8BFF]/20 px-2.5 py-1 text-xs font-medium text-[#B8D4FF] transition-colors hover:bg-[#4F8BFF]/35 hover:text-white cursor-pointer"
+                    className="rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2.5 py-1 text-xs font-medium text-[var(--studio-accent-text)] transition-colors hover:brightness-110 cursor-pointer"
                   >
                     Allow once
                   </button>
@@ -2546,14 +2583,14 @@ export function CursorChatPanel({
                       setApprovalDetailsOpen(false);
                       onResolveApproval('allow-session');
                     }}
-                    className="rounded-lg bg-[#4F8BFF] px-3 py-1 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] cursor-pointer"
+                    className="rounded-lg bg-[var(--studio-accent)] px-3 py-1 text-xs font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 cursor-pointer"
                   >
                     Allow for this chat
                   </button>
                 </div>
               </div>
               {approvalDetailsOpen && pendingApproval.argsPreview && (
-                <pre className="max-h-36 overflow-auto border-t border-white/[0.06] bg-[#07090F]/85 px-3.5 py-2 font-mono text-[10.5px] leading-relaxed text-[#CBD5E1]">
+                <pre className="max-h-36 overflow-auto border-t border-[var(--studio-border-hairline)] bg-[var(--studio-bg-input)] px-3.5 py-2 font-mono text-[10.5px] leading-relaxed text-[var(--studio-text-secondary)]">
                   {pendingApproval.argsPreview}
                 </pre>
               )}
@@ -2566,9 +2603,9 @@ export function CursorChatPanel({
               <button
                 type="button"
                 onClick={scrollToLatest}
-                className="flex items-center gap-1.5 rounded-full border border-white/[0.09] bg-[#0B0E16]/65 px-3 py-1 text-[11px] font-medium text-[#D6DCE9] shadow-lg backdrop-blur-xl transition-colors hover:border-white/[0.18] hover:bg-[#0B0E16]/85 hover:text-white"
+                className="studio-glass-card flex items-center gap-1.5 rounded-full border border-[var(--studio-border)] px-3 py-1 text-[11px] font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-border-strong)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
               >
-                <ArrowDown className="h-3 w-3 text-[#7AA8FF]" />
+                <ArrowDown className="h-3 w-3 text-[var(--studio-accent-text)]" />
                 <span>Jump to latest</span>
               </button>
             </div>
@@ -2578,7 +2615,7 @@ export function CursorChatPanel({
           {localImportNotice && (
             <div
               data-testid="chat-import-notice"
-              className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-white/[0.07] bg-white/[0.035] px-3 py-1.5 text-[11px] text-[#B8C7E2] backdrop-blur-md"
+              className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-1.5 text-[11px] text-[var(--studio-text-secondary)] backdrop-blur-md"
             >
               <span className="truncate">{localImportNotice}</span>
               {onClearLocalImportNotice && (
@@ -2586,7 +2623,7 @@ export function CursorChatPanel({
                   type="button"
                   onClick={onClearLocalImportNotice}
                   aria-label="Dismiss import notice"
-                  className="shrink-0 text-[#7A8499] hover:text-white"
+                  className="shrink-0 text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                 >
                   <X className="h-3 w-3" />
                 </button>
@@ -2603,7 +2640,7 @@ export function CursorChatPanel({
                   type="button"
                   onClick={() => onToggleAttachFile(p)}
                   title="Remove file context"
-                  className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[11px] text-[#8AB4FF] backdrop-blur-md transition-colors hover:border-[#38BDF8]/40 hover:bg-white/[0.07] hover:text-white"
+                  className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 font-mono text-[11px] text-[var(--studio-accent-text)] backdrop-blur-md transition-colors hover:border-[var(--studio-accent-border)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                 >
                   <span>@{p.split('/').pop()}</span>
                   <X className="h-3 w-3" />
@@ -2615,7 +2652,7 @@ export function CursorChatPanel({
                   type="button"
                   onClick={() => onToggleExtraContext?.(kind)}
                   title={`Remove @${kind} context`}
-                  className="flex items-center gap-1 rounded-lg border border-[#34D399]/25 bg-[#34D399]/10 px-2 py-0.5 font-mono text-[11px] text-[#6EE7B7] backdrop-blur-md transition-colors hover:border-[#34D399]/50 hover:text-white"
+                  className="flex items-center gap-1 rounded-lg border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-2 py-0.5 font-mono text-[11px] text-[var(--studio-success-text)] backdrop-blur-md transition-colors hover:brightness-110 cursor-pointer"
                 >
                   <span>@{kind}</span>
                   <X className="h-3 w-3" />
@@ -2626,9 +2663,9 @@ export function CursorChatPanel({
 
           {/* File Context Picker */}
           {showContextPicker && (
-            <div className="studio-popover-in studio-glass-modal mb-2 overflow-hidden rounded-2xl border border-white/[0.12]">
-              <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.08] bg-white/[0.02] px-2.5 py-2 text-[11px]">
-                <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-[#7D92BA]">
+            <div className="studio-popover-in studio-glass-modal mb-2 overflow-hidden rounded-2xl border border-[var(--studio-border)]">
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-2.5 py-2 text-[11px]">
+                <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-[var(--studio-text-muted)]">
                   Live
                 </span>
                 <button
@@ -2639,8 +2676,8 @@ export function CursorChatPanel({
                   }}
                   className={`rounded-md border px-2 py-0.5 font-mono transition-colors cursor-pointer ${
                     extraContextChips.includes('diff')
-                      ? 'border-[#FBBF24]/50 bg-[#FBBF24]/15 text-[#FDE68A]'
-                      : 'border-white/[0.1] bg-white/[0.04] text-[#C5D3EE] hover:text-white'
+                      ? 'border-[var(--studio-warning-border)] bg-[var(--studio-warning-soft)] text-[var(--studio-warning-text)]'
+                      : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   @diff{modifiedPaths.length > 0 ? ` (${modifiedPaths.length})` : ''}
@@ -2653,8 +2690,8 @@ export function CursorChatPanel({
                   }}
                   className={`rounded-md border px-2 py-0.5 font-mono transition-colors cursor-pointer ${
                     extraContextChips.includes('terminal')
-                      ? 'border-[#34D399]/50 bg-[#34D399]/15 text-[#A7F3D0]'
-                      : 'border-white/[0.1] bg-white/[0.04] text-[#C5D3EE] hover:text-white'
+                      ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                      : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   @terminal
@@ -2671,7 +2708,7 @@ export function CursorChatPanel({
                         ? 'studio-pr-merged'
                         : activeGitHubPr?.state === 'open'
                           ? 'studio-pr-open'
-                          : 'border-white/[0.1] bg-white/[0.04] text-[#C5D3EE] hover:text-white'
+                          : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]'
                     }`}
                   >
                     @pr{activeGitHubPr ? ` #${activeGitHubPr.number}` : ''}
@@ -2686,25 +2723,27 @@ export function CursorChatPanel({
                       key={f.path}
                       type="button"
                       onClick={() => onToggleAttachFile(f.path)}
-                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left font-mono text-[11px] transition-colors ${
+                      className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left font-mono text-[11px] transition-colors cursor-pointer ${
                         selected
-                          ? 'bg-white/[0.09] text-white'
-                          : 'text-[#B4BAC6] hover:bg-white/[0.05] hover:text-white'
+                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                          : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
                       <span className="flex min-w-0 items-center gap-1.5 truncate">
-                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#6B8FD4]" />
+                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--studio-accent-text)]" />
                         <span className="truncate">{f.path}</span>
                       </span>
                       {f.path === activeFilePath && (
-                        <span className="ml-2 shrink-0 text-[10px] text-[#7AA8FF]">active</span>
+                        <span className="ml-2 shrink-0 text-[10px] text-[var(--studio-accent-text)]">
+                          active
+                        </span>
                       )}
                     </button>
                   );
                 })}
               </div>
               {(onUploadFilesFromChat || onOpenLocalFolder) && (
-                <div className="flex items-center gap-1.5 border-t border-white/[0.06] bg-white/[0.02] p-1.5 text-[11px]">
+                <div className="flex items-center gap-1.5 border-t border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] p-1.5 text-[11px]">
                   {onUploadFilesFromChat && (
                     <button
                       type="button"
@@ -2712,7 +2751,7 @@ export function CursorChatPanel({
                         setShowContextPicker(false);
                         onUploadFilesFromChat();
                       }}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-white/[0.04] px-2 py-1 text-[#A9C2F5] transition-colors hover:bg-white/[0.09] hover:text-white cursor-pointer"
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--studio-bg-card)] px-2 py-1 text-[var(--studio-accent-text)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                     >
                       <Upload className="h-3 w-3" />
                       <span>Upload PC Files</span>
@@ -2725,7 +2764,7 @@ export function CursorChatPanel({
                         setShowContextPicker(false);
                         onOpenLocalFolder();
                       }}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-white/[0.04] px-2 py-1 text-[#A9C2F5] transition-colors hover:bg-white/[0.09] hover:text-white cursor-pointer"
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-[var(--studio-bg-card)] px-2 py-1 text-[var(--studio-accent-text)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                     >
                       <FolderInput className="h-3 w-3" />
                       <span>Attach PC Folder</span>
@@ -2740,27 +2779,32 @@ export function CursorChatPanel({
           {slashMatches.length > 0 && (
             <div
               data-testid="slash-command-menu"
-              className="studio-popover-in mb-2 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+              className="studio-popover-in studio-glass-modal mb-2 overflow-hidden rounded-2xl border border-[var(--studio-border)] p-1.5"
             >
-              <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
+              <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[var(--studio-text-muted)]">
                 Slash Commands · Tab or Enter
               </div>
               {slashMatches.map((cmd, idx) => (
                 <button
-                  key={cmd.command}
+                  key={`${cmd.kind}-${cmd.command}`}
                   type="button"
+                  onMouseEnter={() => setPopupIndex(idx)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     selectSlashCommand(cmd);
                   }}
-                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                  className={`flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors cursor-pointer ${
                     idx === popupIndex
-                      ? 'bg-white/[0.09] text-white'
-                      : 'text-[#C5CBD6] hover:bg-white/[0.05] hover:text-white'
+                      ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                      : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
-                  <span className="font-mono font-medium text-[#93B8FF]">{cmd.usage}</span>
-                  <span className="truncate text-[11px] text-[#848D9F]">{cmd.description}</span>
+                  <span className="font-mono font-medium text-[var(--studio-accent-text)]">
+                    {cmd.usage}
+                  </span>
+                  <span className="truncate text-[11px] text-[var(--studio-text-muted)]">
+                    {cmd.description}
+                  </span>
                 </button>
               ))}
             </div>
@@ -2770,40 +2814,41 @@ export function CursorChatPanel({
           {mentionMatches.length > 0 && (
             <div
               data-testid="mention-file-menu"
-              className="studio-popover-in mb-2 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+              className="studio-popover-in studio-glass-modal mb-2 overflow-hidden rounded-2xl border border-[var(--studio-border)] p-1.5"
             >
-              <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[#7A8499]">
+              <div className="px-2 pb-1 pt-0.5 text-[10.5px] font-medium text-[var(--studio-text-muted)]">
                 Attach Context (@file, @active, @terminal, @diff, @trace, @artifact) · Tab or Enter
               </div>
               {mentionMatches.map((opt, idx) => (
                 <button
                   key={opt.id}
                   type="button"
+                  onMouseEnter={() => setPopupIndex(idx)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     selectMentionOption(opt);
                   }}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11.5px] transition-colors ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11.5px] transition-colors cursor-pointer ${
                     idx === popupIndex
-                      ? 'bg-white/[0.09] text-white'
-                      : 'text-[#C5CBD6] hover:bg-white/[0.05] hover:text-white'
+                      ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                      : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2 truncate">
                     {opt.kind === 'terminal' ? (
-                      <Terminal className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                      <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--studio-success)]" />
                     ) : opt.kind === 'trace' ? (
-                      <Activity className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                      <Activity className="h-3.5 w-3.5 shrink-0 text-[var(--studio-accent-text)]" />
                     ) : opt.kind === 'artifact' ? (
-                      <FileText className="h-3.5 w-3.5 shrink-0 text-[#6EE7B7]" />
+                      <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--studio-success-text)]" />
                     ) : (
                       <FileCode2
                         className={`h-3.5 w-3.5 shrink-0 ${
                           opt.kind === 'modified' || opt.kind === 'diff'
-                            ? 'text-[#FBBF24]'
+                            ? 'text-[var(--studio-warning-text)]'
                             : opt.kind === 'active'
-                              ? 'text-[#38BDF8]'
-                              : 'text-[#6B8FD4]'
+                              ? 'text-[var(--studio-accent-text)]'
+                              : 'text-[var(--studio-text-muted)]'
                         }`}
                       />
                     )}
@@ -2814,16 +2859,18 @@ export function CursorChatPanel({
                       <span
                         className={
                           opt.detail === 'modified'
-                            ? 'text-[#FBBF24]'
+                            ? 'text-[var(--studio-warning-text)]'
                             : opt.detail === 'active'
-                              ? 'text-[#38BDF8]'
-                              : 'max-w-[160px] truncate text-[#7A8499]'
+                              ? 'text-[var(--studio-accent-text)]'
+                              : 'max-w-[160px] truncate text-[var(--studio-text-muted)]'
                         }
                       >
                         {opt.detail}
                       </span>
                     )}
-                    {opt.attached && <span className="text-[#4ADE80]">attached</span>}
+                    {opt.attached && (
+                      <span className="text-[var(--studio-success-text)]">attached</span>
+                    )}
                   </span>
                 </button>
               ))}
@@ -2834,11 +2881,11 @@ export function CursorChatPanel({
           {showModelPopover && (
             <div
               data-testid="chat-model-menu"
-              className="studio-popover-in mb-2 w-full max-w-[350px] overflow-hidden rounded-[12px] border border-white/[0.09] bg-[#131317] text-xs shadow-[0_20px_56px_rgba(0,0,0,0.62)]"
+              className="studio-popover-in studio-glass-modal mb-2 w-full max-w-[350px] overflow-hidden rounded-2xl border border-[var(--studio-border)] text-xs"
             >
               <div className="max-h-72 space-y-2.5 overflow-y-auto p-2">
                 <div className="space-y-1">
-                  <div className="px-2 pt-0.5 text-[11px] font-medium text-[#71717A]">
+                  <div className="px-2 pt-0.5 text-[11px] font-medium text-[var(--studio-text-muted)]">
                     In-Browser Models
                   </div>
                   {localModels.map((opt) => {
@@ -2855,17 +2902,21 @@ export function CursorChatPanel({
                           onChangeHarnessTarget(opt.target);
                           setShowModelPopover(false);
                         }}
-                        className={`flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
                           isActive
-                            ? 'bg-white/[0.09] text-[#F4F4F6]'
-                            : 'text-[#A1A1AA] hover:bg-white/[0.05] hover:text-[#F4F4F6]'
+                            ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                            : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="truncate font-medium text-[#F4F4F6]">{opt.label}</div>
-                          <div className="truncate text-[11px] text-[#71717A]">{displaySubtitle}</div>
+                          <div className="truncate font-medium text-[var(--studio-text-primary)]">
+                            {opt.label}
+                          </div>
+                          <div className="truncate text-[11px] text-[var(--studio-text-muted)]">
+                            {displaySubtitle}
+                          </div>
                         </div>
-                        {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />}
+                        {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--studio-success)]" />}
                       </button>
                     );
                   })}
@@ -2884,17 +2935,17 @@ export function CursorChatPanel({
                               onRestoreOfflineModel();
                             }}
                             disabled={isConvertingModel}
-                            className="flex w-full items-center justify-between gap-2 rounded-md bg-[#38BDF8]/10 px-2.5 py-1.5 text-left text-[#E4E4E7] transition-colors hover:bg-[#38BDF8]/18 hover:text-white cursor-pointer"
+                            className="flex w-full items-center justify-between gap-2 rounded-lg bg-[var(--studio-accent-soft)] px-2.5 py-1.5 text-left text-[var(--studio-text-primary)] transition-colors hover:brightness-110 cursor-pointer"
                           >
                             <div className="min-w-0">
-                              <div className="truncate font-medium text-[#7DD3FC]">
+                              <div className="truncate font-medium text-[var(--studio-accent-text)]">
                                 Resume Cached WebGPU Model
                               </div>
-                              <div className="text-[11px] text-[#71717A]">
+                              <div className="text-[11px] text-[var(--studio-text-muted)]">
                                 Restore offline weights instantly
                               </div>
                             </div>
-                            <Download className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                            <Download className="h-3.5 w-3.5 shrink-0 text-[var(--studio-accent)]" />
                           </button>
                         );
                       }
@@ -2907,17 +2958,17 @@ export function CursorChatPanel({
                               onQuickLoadPresetModel(qwenPreset.url, qwenPreset.label);
                             }}
                             disabled={isConvertingModel}
-                            className="flex w-full items-center justify-between gap-2 rounded-md bg-white/[0.04] px-2.5 py-1.5 text-left text-[#E4E4E7] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                            className="flex w-full items-center justify-between gap-2 rounded-lg bg-[var(--studio-bg-recessed)] px-2.5 py-1.5 text-left text-[var(--studio-text-primary)] transition-colors hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                           >
                             <div className="min-w-0">
-                              <div className="truncate font-medium text-[#F4F4F6]">
+                              <div className="truncate font-medium text-[var(--studio-text-primary)]">
                                 Load {qwenPreset.label}
                               </div>
-                              <div className="text-[11px] text-[#71717A]">
+                              <div className="text-[11px] text-[var(--studio-text-muted)]">
                                 {qwenPreset.sizeLabel} · WebGPU / WASM in browser
                               </div>
                             </div>
-                            <Download className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
+                            <Download className="h-3.5 w-3.5 shrink-0 text-[var(--studio-accent)]" />
                           </button>
                         );
                       }
@@ -2926,8 +2977,8 @@ export function CursorChatPanel({
                 </div>
 
                 {endpointModels.length > 0 && (
-                  <div className="space-y-1 border-t border-white/[0.06] pt-2">
-                    <div className="px-2 text-[10.5px] font-medium text-[#7A8499]">
+                  <div className="space-y-1 border-t border-[var(--studio-border-hairline)] pt-2">
+                    <div className="px-2 text-[10.5px] font-medium text-[var(--studio-text-muted)]">
                       Endpoint Models
                     </div>
                     {endpointModels.map((opt) => {
@@ -2945,19 +2996,19 @@ export function CursorChatPanel({
                             onChangeHarnessTarget(opt.target);
                             setShowModelPopover(false);
                           }}
-                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer ${
                             isActive
-                              ? 'bg-white/[0.09] text-white'
-                              : 'text-[#C5CBD6] hover:bg-white/[0.05] hover:text-white'
+                              ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                              : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                           }`}
                         >
                           <div className="min-w-0">
                             <div className="truncate font-mono text-[11.5px]">{opt.label}</div>
-                            <div className="truncate font-mono text-[10px] text-[#7A8499]">
+                            <div className="truncate font-mono text-[10px] text-[var(--studio-text-muted)]">
                               {opt.subtitle}
                             </div>
                           </div>
-                          {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />}
+                          {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--studio-success)]" />}
                         </button>
                       );
                     })}
@@ -2965,7 +3016,7 @@ export function CursorChatPanel({
                 )}
               </div>
 
-              <div className="space-y-1 border-t border-white/[0.06] bg-white/[0.02] p-1.5">
+              <div className="space-y-1 border-t border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] p-1.5">
                 {onImportModelUrl && (
                   <form
                     onSubmit={(e) => {
@@ -2985,13 +3036,13 @@ export function CursorChatPanel({
                       onChange={(e) => setModelUrlDraft(e.target.value)}
                       placeholder="Paste HF / .uor-r4 checkpoint URL…"
                       aria-label="HuggingFace or .uor-r4 URL"
-                      className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#07090F] px-2 py-1 font-mono text-[10.5px] text-white placeholder-[#5C667A] focus:border-[#38BDF8]/50 focus:outline-none"
+                      className="min-w-0 flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2 py-1 font-mono text-[10.5px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                     />
                     <button
                       type="submit"
                       data-testid="model-menu-url-load-btn"
                       disabled={!modelUrlDraft.trim()}
-                      className="shrink-0 rounded-lg bg-[#38BDF8]/18 px-2 py-1 text-[10.5px] font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/30 hover:text-white disabled:opacity-40 cursor-pointer"
+                      className="shrink-0 rounded-lg bg-[var(--studio-accent-soft)] px-2 py-1 text-[10.5px] font-medium text-[var(--studio-accent-text)] hover:brightness-110 disabled:opacity-40 cursor-pointer"
                     >
                       Load
                     </button>
@@ -3005,13 +3056,13 @@ export function CursorChatPanel({
                       setShowModelPopover(false);
                       onQuickLoadCheckpoint();
                     }}
-                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium text-[#6EE7B7] transition-colors hover:bg-[#34D399]/10 hover:text-white"
+                    className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--studio-success-text)] transition-colors hover:bg-[var(--studio-success-soft)] cursor-pointer"
                   >
                     <span className="flex items-center gap-1.5">
                       <Upload className="h-3.5 w-3.5" />
                       <span>Load .uor-lut checkpoint…</span>
                     </span>
-                    <ChevronRight className="h-3.5 w-3.5 text-[#34D399]/60" />
+                    <ChevronRight className="h-3.5 w-3.5 opacity-70" />
                   </button>
                 )}
                 <button
@@ -3020,13 +3071,13 @@ export function CursorChatPanel({
                     setShowModelPopover(false);
                     onOpenModels();
                   }}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium text-[#93B8FF] transition-colors hover:bg-white/[0.06] hover:text-white"
+                  className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--studio-accent-text)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                 >
                   <span className="flex items-center gap-1.5">
                     <SlidersHorizontal className="h-3.5 w-3.5" />
                     <span>Manage models in Settings…</span>
                   </span>
-                  <ChevronRight className="h-3.5 w-3.5 text-[#6D778B]" />
+                  <ChevronRight className="h-3.5 w-3.5 text-[var(--studio-text-muted)]" />
                 </button>
               </div>
             </div>
@@ -3036,12 +3087,14 @@ export function CursorChatPanel({
           {showRulesPopover && projectRules.length > 0 && (
             <div
               data-testid="project-rules-popover"
-              className="studio-popover-in mb-2 w-full max-w-[380px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+              className="studio-popover-in studio-glass-modal mb-2 w-full max-w-[380px] overflow-hidden rounded-2xl border border-[var(--studio-border)] text-xs"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] px-3 py-2">
                 <div className="min-w-0">
-                  <div className="text-[11.5px] font-medium text-white">Workspace Project Rules</div>
-                  <div className="text-[10.5px] text-[#7A8499]">
+                  <div className="text-[11.5px] font-medium text-[var(--studio-text-primary)]">
+                    Workspace Project Rules
+                  </div>
+                  <div className="text-[10.5px] text-[var(--studio-text-muted)]">
                     Auto-loaded on coding turns · skipped during casual chat
                   </div>
                 </div>
@@ -3050,27 +3103,27 @@ export function CursorChatPanel({
                     type="button"
                     onClick={onToggleProjectRules}
                     aria-pressed={projectRulesEnabled}
-                    className={`shrink-0 rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                    className={`shrink-0 rounded-md border px-2 py-0.5 font-mono text-[10px] transition-colors cursor-pointer ${
                       projectRulesEnabled
-                        ? 'border-[#38BDF8]/30 bg-[#38BDF8]/10 text-[#93B8FF] hover:bg-[#38BDF8]/20'
-                        : 'border-white/[0.08] bg-white/[0.04] text-[#7A8499] hover:text-white'
+                        ? 'border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
+                        : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                     }`}
                   >
                     {projectRulesEnabled ? 'Active' : 'Off'}
                   </button>
                 )}
               </div>
-              <div className="max-h-52 divide-y divide-white/[0.05] overflow-y-auto p-1.5">
+              <div className="max-h-52 divide-y divide-[var(--studio-border-hairline)] overflow-y-auto p-1.5">
                 {projectRules.map((rule) => (
                   <div
                     key={rule.id}
-                    className="flex items-start justify-between gap-2 rounded-lg px-2 py-2 hover:bg-white/[0.04]"
+                    className="flex items-start justify-between gap-2 rounded-lg px-2 py-2 hover:bg-[var(--studio-bg-hover)]"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="truncate font-mono text-[11px] text-[#DCE4F5]">
+                      <div className="truncate font-mono text-[11px] text-[var(--studio-text-primary)]">
                         {rule.path}
                       </div>
-                      <div className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[#848B9B]">
+                      <div className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[var(--studio-text-muted)]">
                         {rule.content.replace(/^#+\s*/gm, '').trim().slice(0, 140)}
                       </div>
                     </div>
@@ -3080,7 +3133,7 @@ export function CursorChatPanel({
                         setShowRulesPopover(false);
                         onOpenFile(rule.path);
                       }}
-                      className="shrink-0 rounded-md border border-white/[0.08] px-2 py-0.5 text-[10.5px] text-[#93B8FF] transition-colors hover:border-[#4F8BFF]/50 hover:text-white"
+                      className="shrink-0 rounded-md border border-[var(--studio-border)] px-2 py-0.5 text-[10.5px] text-[var(--studio-accent-text)] transition-colors hover:border-[var(--studio-accent-border)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                     >
                       Open
                     </button>
@@ -3094,26 +3147,28 @@ export function CursorChatPanel({
           {showSnippetsPopover && (
             <div
               data-testid="prompt-snippets-popover"
-              className="studio-popover-in mb-2 w-full max-w-[420px] overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 text-xs shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+              className="studio-popover-in studio-glass-modal mb-2 w-full max-w-[420px] overflow-hidden rounded-2xl border border-[var(--studio-border)] text-xs"
             >
-              <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] px-3 py-2">
                 <div className="flex items-center gap-1.5">
-                  <Bookmark className="h-3.5 w-3.5 text-[#38BDF8]" />
-                  <span className="text-[11.5px] font-medium text-white">Prompt Snippets</span>
+                  <Bookmark className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
+                  <span className="text-[11.5px] font-medium text-[var(--studio-text-primary)]">
+                    Prompt Snippets
+                  </span>
                 </div>
-                <span className="font-mono text-[10px] text-[#7A8499]">/snippet</span>
+                <span className="font-mono text-[10px] text-[var(--studio-text-muted)]">/snippet</span>
               </div>
 
-              <div className="max-h-56 divide-y divide-white/[0.05] overflow-y-auto p-1.5">
+              <div className="max-h-56 divide-y divide-[var(--studio-border-hairline)] overflow-y-auto p-1.5">
                 {snippets.length === 0 ? (
-                  <div className="px-2.5 py-4 text-center text-[11px] text-[#7A8499]">
+                  <div className="px-2.5 py-4 text-center text-[11px] text-[var(--studio-text-muted)]">
                     No saved snippets yet. Type a prompt below to save one.
                   </div>
                 ) : (
                   snippets.map((snip) => (
                     <div
                       key={snip.id}
-                      className="flex items-start justify-between gap-2 rounded-lg px-2 py-2 hover:bg-white/[0.04]"
+                      className="flex items-start justify-between gap-2 rounded-lg px-2 py-2 hover:bg-[var(--studio-bg-hover)]"
                     >
                       <button
                         type="button"
@@ -3123,12 +3178,12 @@ export function CursorChatPanel({
                           setShowSnippetsPopover(false);
                           requestAnimationFrame(() => textareaRef.current?.focus());
                         }}
-                        className="min-w-0 flex-1 text-left"
+                        className="min-w-0 flex-1 text-left cursor-pointer"
                       >
-                        <div className="truncate text-[11.5px] font-medium text-[#E5ECF9]">
+                        <div className="truncate text-[11.5px] font-medium text-[var(--studio-text-primary)]">
                           {snip.title}
                         </div>
-                        <div className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[#848EA4]">
+                        <div className="mt-0.5 line-clamp-2 text-[10.5px] leading-snug text-[var(--studio-text-muted)]">
                           {snip.prompt}
                         </div>
                       </button>
@@ -3145,7 +3200,7 @@ export function CursorChatPanel({
                           }}
                           title={isGenerating ? 'Queue snippet' : 'Run snippet now'}
                           aria-label={`Run ${snip.title}`}
-                          className="flex h-6 w-6 items-center justify-center rounded-md border border-white/[0.08] bg-white/[0.04] text-[#6EE7B7] transition-colors hover:bg-[#34D399]/18 hover:text-white"
+                          className="flex h-6 w-6 items-center justify-center rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-success-text)] transition-colors hover:bg-[var(--studio-success-soft)] cursor-pointer"
                         >
                           <Play className="h-3 w-3" />
                         </button>
@@ -3155,7 +3210,7 @@ export function CursorChatPanel({
                             onClick={() => onDeleteSnippet(snip.id)}
                             title="Delete snippet"
                             aria-label={`Delete ${snip.title}`}
-                            className="flex h-6 w-6 items-center justify-center rounded-md text-[#6E778C] transition-colors hover:bg-rose-500/15 hover:text-rose-300"
+                            className="flex h-6 w-6 items-center justify-center rounded-md text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)] cursor-pointer"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -3167,7 +3222,7 @@ export function CursorChatPanel({
               </div>
 
               {onAddSnippet && (
-                <div className="border-t border-white/[0.06] bg-white/[0.02] p-2">
+                <div className="border-t border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] p-2">
                   <div className="flex items-center gap-1.5">
                     <input
                       type="text"
@@ -3178,7 +3233,7 @@ export function CursorChatPanel({
                           ? 'Snippet title for current draft…'
                           : 'Type a prompt in composer first…'
                       }
-                      className="min-w-0 flex-1 rounded-lg border border-white/[0.08] bg-[#080A10]/70 px-2.5 py-1 text-[11px] text-white placeholder-[#6A748A] focus:border-[#38BDF8]/50 focus:outline-none"
+                      className="min-w-0 flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1 text-[11px] text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                     />
                     <button
                       type="button"
@@ -3189,7 +3244,7 @@ export function CursorChatPanel({
                         onAddSnippet(snippetTitleDraft.trim() || promptText.slice(0, 32), promptText);
                         setSnippetTitleDraft('');
                       }}
-                      className="shrink-0 rounded-lg bg-[#38BDF8]/18 px-2.5 py-1 text-[11px] font-medium text-[#7DD3FC] ring-1 ring-inset ring-[#38BDF8]/30 transition-colors hover:bg-[#38BDF8]/28 hover:text-white disabled:opacity-40"
+                      className="shrink-0 rounded-lg bg-[var(--studio-accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--studio-accent-text)] ring-1 ring-inset ring-[var(--studio-accent-border)] transition-colors hover:brightness-110 disabled:opacity-40 cursor-pointer"
                     >
                       Save Draft
                     </button>
@@ -3203,15 +3258,17 @@ export function CursorChatPanel({
           {showQuickControlsPopover && (
             <div
               data-testid="quick-controls-popover"
-              className="studio-popover-in ml-auto mb-2 w-full max-w-[340px] overflow-hidden rounded-[12px] border border-white/[0.09] bg-[#131317] p-3 text-xs shadow-[0_20px_56px_rgba(0,0,0,0.62)]"
+              className="studio-popover-in studio-glass-modal ml-auto mb-2 w-full max-w-[340px] overflow-hidden rounded-2xl border border-[var(--studio-border)] p-3 text-xs"
             >
               <div className="space-y-3">
                 {/* Thinking Budget */}
                 {onChangeThinkingBudget && (
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
-                      <span className="text-[11.5px] font-medium text-[#E4E4E7]">Thinking Budget</span>
-                      <span className="font-mono text-[10.5px] text-[#71717A]">
+                      <span className="text-[11.5px] font-medium text-[var(--studio-text-primary)]">
+                        Thinking Budget
+                      </span>
+                      <span className="font-mono text-[10.5px] text-[var(--studio-text-muted)]">
                         {String(thinkingBudget)}
                       </span>
                     </div>
@@ -3225,8 +3282,8 @@ export function CursorChatPanel({
                             onClick={() => onChangeThinkingBudget(preset.value)}
                             className={`rounded-md px-1.5 py-1 text-center text-[11px] font-medium transition-colors cursor-pointer ${
                               active
-                                ? 'bg-white/[0.12] text-white'
-                                : 'bg-white/[0.03] text-[#71717A] hover:bg-white/[0.07] hover:text-white'
+                                ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                                : 'bg-[var(--studio-bg-card)] text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                             }`}
                           >
                             {preset.label}
@@ -3238,7 +3295,7 @@ export function CursorChatPanel({
                 )}
 
                 {/* Tool Approval & Online Tools */}
-                <div className="grid grid-cols-2 gap-2 border-t border-white/[0.06] pt-2.5">
+                <div className="grid grid-cols-2 gap-2 border-t border-[var(--studio-border-hairline)] pt-2.5">
                   {onChangeToolPolicy && (
                     <button
                       type="button"
@@ -3247,8 +3304,8 @@ export function CursorChatPanel({
                       }
                       className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11.5px] transition-colors cursor-pointer ${
                         toolPolicy === 'review'
-                          ? 'border-[#F59E0B]/35 bg-[#F59E0B]/12 text-[#FCD34D]'
-                          : 'border-white/[0.08] bg-white/[0.03] text-[#D4D4D8] hover:bg-white/[0.06]'
+                          ? 'border-[var(--studio-warning-border)] bg-[var(--studio-warning-soft)] text-[var(--studio-warning-text)]'
+                          : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)]'
                       }`}
                     >
                       <span>Tools</span>
@@ -3262,8 +3319,8 @@ export function CursorChatPanel({
                     onClick={onToggleOnlineTools}
                     className={`flex items-center justify-between rounded-md border px-2.5 py-1.5 text-[11.5px] transition-colors cursor-pointer ${
                       allowOnlineTools
-                        ? 'border-[#34D399]/30 bg-[#34D399]/10 text-[#6EE7B7]'
-                        : 'border-white/[0.08] bg-white/[0.03] text-[#A1A1AA] hover:bg-white/[0.06]'
+                        ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                        : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)]'
                     }`}
                   >
                     <span>Web</span>
@@ -3274,7 +3331,7 @@ export function CursorChatPanel({
                 </div>
 
                 {/* Consolidated Snippets, Rules & Context/KV Actions (moved from footer) */}
-                <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-white/[0.06] pt-2.5 text-[11px]">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-[var(--studio-border-hairline)] pt-2.5 text-[11px]">
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
@@ -3283,9 +3340,9 @@ export function CursorChatPanel({
                         setShowQuickControlsPopover(false);
                         setShowSnippetsPopover(true);
                       }}
-                      className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[#C8D1E2] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                      className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-1 text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                     >
-                      <Bookmark className="h-3 w-3 text-[#7DD3FC]" />
+                      <Bookmark className="h-3 w-3 text-[var(--studio-accent-text)]" />
                       <span>Snippets</span>
                     </button>
                     {projectRules.length > 0 && (
@@ -3296,9 +3353,9 @@ export function CursorChatPanel({
                           setShowQuickControlsPopover(false);
                           setShowRulesPopover(true);
                         }}
-                        className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 text-[#C8D1E2] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                        className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-1 text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                       >
-                        <BookOpen className="h-3 w-3 text-[#34D399]" />
+                        <BookOpen className="h-3 w-3 text-[var(--studio-success)]" />
                         <span>Rules ({projectRules.length})</span>
                       </button>
                     )}
@@ -3310,7 +3367,7 @@ export function CursorChatPanel({
                         setShowQuickControlsPopover(false);
                         onExecuteSlashCommand('compact', '');
                       }}
-                      className="rounded-lg border border-white/[0.08] bg-white/[0.03] px-2 py-1 font-mono text-[10px] text-[#9BB0D4] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                      className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-1 font-mono text-[10px] text-[var(--studio-accent-text)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                     >
                       Compact ({messages.length})
                     </button>
@@ -3324,9 +3381,9 @@ export function CursorChatPanel({
           {queuedMessages.length > 0 && (
             <div
               data-testid="queued-messages-strip"
-              className="mb-2 space-y-1 rounded-xl border border-[#38BDF8]/20 bg-[#0A101B]/72 px-2.5 py-2 backdrop-blur-xl"
+              className="studio-glass-card mb-2 space-y-1 rounded-xl border border-[var(--studio-accent-border)] px-2.5 py-2"
             >
-              <div className="flex items-center justify-between px-1 text-[10.5px] font-medium text-[#7DD3FC]">
+              <div className="flex items-center justify-between px-1 text-[10.5px] font-medium text-[var(--studio-accent-text)]">
                 <span className="flex items-center gap-1.5">
                   <ListPlus className="h-3 w-3" />
                   <span>
@@ -3337,10 +3394,12 @@ export function CursorChatPanel({
               {queuedMessages.map((qText, idx) => (
                 <div
                   key={`${idx}-${qText.slice(0, 16)}`}
-                  className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.04] px-2.5 py-1.5 text-[11.5px]"
+                  className="flex items-center justify-between gap-2 rounded-lg bg-[var(--studio-bg-recessed)] px-2.5 py-1.5 text-[11.5px]"
                 >
-                  <span className="min-w-0 flex-1 truncate text-[#DCE5F5]">
-                    <span className="mr-1.5 font-mono text-[10px] text-[#6B768C]">#{idx + 1}</span>
+                  <span className="min-w-0 flex-1 truncate text-[var(--studio-text-primary)]">
+                    <span className="mr-1.5 font-mono text-[10px] text-[var(--studio-text-muted)]">
+                      #{idx + 1}
+                    </span>
                     {qText}
                   </span>
                   <div className="flex shrink-0 items-center gap-1">
@@ -3349,7 +3408,7 @@ export function CursorChatPanel({
                         type="button"
                         onClick={() => onSendQueuedNow(idx)}
                         title="Interrupt current stream & send now"
-                        className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/18 hover:text-white"
+                        className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--studio-accent-text)] transition-colors hover:bg-[var(--studio-accent-soft)] cursor-pointer"
                       >
                         <SendHorizontal className="h-3 w-3" />
                         <span>Now</span>
@@ -3360,7 +3419,7 @@ export function CursorChatPanel({
                         type="button"
                         onClick={() => onRemoveQueuedMessage(idx)}
                         aria-label="Remove queued message"
-                        className="rounded p-0.5 text-[#7A8499] transition-colors hover:bg-white/[0.08] hover:text-white"
+                        className="rounded p-0.5 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                       >
                         <X className="h-3 w-3" />
                       </button>
@@ -3408,8 +3467,8 @@ export function CursorChatPanel({
             return (
               <div className="mb-1.5 space-y-1">
                 {showFocusChecklist && activePlanSteps.length > 0 && (
-                  <div className="studio-popover-in studio-glass-card rounded-xl border border-white/[0.11] p-2.5 text-[11.5px]">
-                    <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-[#8FA3C8]">
+                  <div className="studio-popover-in studio-glass-card rounded-xl border border-[var(--studio-border)] p-2.5 text-[11.5px]">
+                    <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-[var(--studio-text-muted)]">
                       <span>Active Plan Checklist</span>
                       <span>
                         {doneCount}/{activePlanSteps.length}
@@ -3423,20 +3482,20 @@ export function CursorChatPanel({
                           onClick={() =>
                             activePlanMessageId && onToggleTaskStep?.(activePlanMessageId, idx)
                           }
-                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-white/[0.05] cursor-pointer"
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                         >
                           {st.status === 'done' ? (
-                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--studio-success)]" />
                           ) : st.status === 'in_progress' ? (
                             <HopfPulseGlyph size={14} />
                           ) : (
-                            <Circle className="h-3.5 w-3.5 shrink-0 text-[#6E80A3]" />
+                            <Circle className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
                           )}
                           <span
                             className={
                               st.status === 'done'
-                                ? 'truncate text-[#8FA3C8] line-through'
-                                : 'truncate text-[#E6EEFF]'
+                                ? 'truncate text-[var(--studio-text-muted)] line-through'
+                                : 'truncate text-[var(--studio-text-primary)]'
                             }
                           >
                             {st.title}
@@ -3449,23 +3508,34 @@ export function CursorChatPanel({
 
                 <div
                   data-testid="live-focus-telemetry-strip"
-                  className="studio-glass-card flex items-center justify-between gap-2 rounded-xl border border-white/[0.1] px-3 py-1.5 text-[11px]"
+                  className="studio-glass-card flex items-center justify-between gap-2 rounded-xl border border-[var(--studio-border)] px-3 py-1.5 text-[11px]"
                 >
                   <button
                     type="button"
                     onClick={() => activePlanSteps.length > 0 && setShowFocusChecklist((v) => !v)}
                     aria-expanded={activePlanSteps.length > 0 ? showFocusChecklist : undefined}
                     className={`flex min-w-0 items-center gap-2 text-left ${
-                      activePlanSteps.length > 0 ? 'cursor-pointer hover:text-white' : 'cursor-default'
+                      activePlanSteps.length > 0
+                        ? 'cursor-pointer hover:text-[var(--studio-text-primary)]'
+                        : 'cursor-default'
                     }`}
                   >
-                    <HopfPulseGlyph size={13} className="shrink-0" />
-                    <span className="truncate font-medium text-[#D8E5FF]">{focusLabel}</span>
+                    {isGenerating ? (
+                      <HopfPulseGlyph size={13} className="shrink-0" />
+                    ) : (
+                      <span
+                        className="h-2 w-2 shrink-0 rounded-full bg-[var(--studio-success)]"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="truncate font-medium text-[var(--studio-text-primary)]">
+                      {focusLabel}
+                    </span>
                     {activePlanSteps.length > 0 &&
                       (showFocusChecklist ? (
-                        <ChevronDown className="h-3 w-3 shrink-0 text-[#7D92BA]" />
+                        <ChevronDown className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
                       ) : (
-                        <ChevronUp className="h-3 w-3 shrink-0 text-[#7D92BA]" />
+                        <ChevronUp className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
                       ))}
                   </button>
 
@@ -3479,7 +3549,7 @@ export function CursorChatPanel({
                             ? 'studio-pr-merged'
                             : activeGitHubPr.state === 'open'
                               ? 'studio-pr-open'
-                              : 'border-white/15 bg-white/5 text-[#A9B8D6]'
+                              : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-secondary)]'
                         }`}
                       >
                         {activeGitHubPr.state === 'merged' ? (
@@ -3496,12 +3566,12 @@ export function CursorChatPanel({
                         type="button"
                         onClick={onOpenTelemetry}
                         title="Open Live Telemetry & Hopf Token Traces"
-                        className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[#9CC2FF] transition-colors hover:border-[#38BDF8]/40 hover:text-white cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[var(--studio-accent-text)] transition-colors hover:border-[var(--studio-accent-border)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                       >
                         <svg width="18" height="10" viewBox="0 0 18 10" aria-hidden="true">
                           <polyline
                             fill="none"
-                            stroke="#38BDF8"
+                            stroke="var(--studio-accent)"
                             strokeWidth="1.4"
                             strokeLinecap="round"
                             strokeLinejoin="round"
@@ -3530,7 +3600,11 @@ export function CursorChatPanel({
               e.preventDefault();
               setIsDraggingFiles(true);
             }}
-            onDragLeave={() => setIsDraggingFiles(false)}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setIsDraggingFiles(false);
+              }
+            }}
             onDrop={(e) => {
               e.preventDefault();
               setIsDraggingFiles(false);
@@ -3542,30 +3616,38 @@ export function CursorChatPanel({
                   ingestImageFiles(imageFiles);
                 }
                 if (nonImageFiles.length > 0 && onDropFilesToChat) {
-                  onDropFilesToChat(e.dataTransfer.files);
+                  if (typeof DataTransfer !== 'undefined') {
+                    const dt = new DataTransfer();
+                    nonImageFiles.forEach((file) => dt.items.add(file));
+                    onDropFilesToChat(dt.files);
+                  } else {
+                    onDropFilesToChat(e.dataTransfer.files);
+                  }
                 }
               }
             }}
-            className={`studio-glass-card rounded-2xl border transition-colors focus-within:border-[#38BDF8]/40 ${
-              isDraggingFiles ? 'border-[#38BDF8]/70 ring-1 ring-[#38BDF8]/30' : 'border-white/[0.12]'
+            className={`studio-glass-card rounded-2xl border transition-colors focus-within:border-[var(--studio-accent-border)] ${
+              isDraggingFiles
+                ? 'border-[var(--studio-accent-border)] ring-1 ring-[var(--studio-accent-border)]'
+                : 'border-[var(--studio-border)]'
             }`}
           >
             {pendingImages.length > 0 && (
               <div
                 data-testid="composer-image-chips"
-                className="flex flex-wrap items-center gap-2 border-b border-white/[0.06] px-3.5 pt-2.5 pb-2"
+                className="flex flex-wrap items-center gap-2 border-b border-[var(--studio-border-hairline)] px-3.5 pt-2.5 pb-2"
               >
                 {pendingImages.map((img) => (
                   <div
                     key={img.id}
-                    className="relative flex items-center gap-2 rounded-xl border border-white/[0.1] bg-white/[0.04] py-1 pr-2 pl-1"
+                    className="relative flex items-center gap-2 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] py-1 pr-2 pl-1"
                   >
                     <img
                       src={img.dataUrl}
                       alt={img.name}
                       className="h-7 w-7 rounded-lg object-cover"
                     />
-                    <span className="max-w-[110px] truncate font-mono text-[10.5px] text-[#E4E4E7]">
+                    <span className="max-w-[110px] truncate font-mono text-[10.5px] text-[var(--studio-text-primary)]">
                       {img.name}
                     </span>
                     <button
@@ -3574,7 +3656,7 @@ export function CursorChatPanel({
                         setPendingImages((prev) => prev.filter((item) => item.id !== img.id))
                       }
                       aria-label={`Remove ${img.name}`}
-                      className="rounded p-0.5 text-[#71717A] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                      className="rounded p-0.5 text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                     >
                       <X className="h-3 w-3" />
                     </button>
@@ -3620,7 +3702,7 @@ export function CursorChatPanel({
                         : 'Ask anything, @file for context, / for commands…'
               }
               aria-label="Agent chat prompt"
-              className="w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[13.5px] leading-relaxed text-[#F4F4F6] placeholder-[#71717A] focus:outline-none"
+              className="w-full resize-none bg-transparent px-4 pt-3 pb-1.5 text-[13.5px] leading-relaxed text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:outline-none"
             />
             <div className="flex items-center justify-between gap-1 px-2.5 pb-2 pt-0.5 sm:gap-1.5">
               <div className="flex min-w-0 flex-1 items-center gap-1">
@@ -3628,7 +3710,7 @@ export function CursorChatPanel({
                 <div
                   role="group"
                   aria-label="Chat mode"
-                  className="flex shrink-0 items-center rounded-md bg-white/[0.04] p-0.5 text-[11px]"
+                  className="flex shrink-0 items-center rounded-md bg-[var(--studio-bg-recessed)] p-0.5 text-[11px]"
                 >
                   <button
                     type="button"
@@ -3638,8 +3720,8 @@ export function CursorChatPanel({
                     title="Agent mode — workspace, shell, and MCP tools execute directly"
                     className={`rounded px-1.5 py-0.5 font-medium transition-colors cursor-pointer sm:px-2 ${
                       chatMode !== 'ask' && chatMode !== 'plan'
-                        ? 'bg-white/[0.12] text-[#F4F4F6]'
-                        : 'text-[#71717A] hover:text-[#F4F4F6]'
+                        ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                        : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                     }`}
                   >
                     Agent
@@ -3652,8 +3734,8 @@ export function CursorChatPanel({
                     title="Plan mode — read-only exploration into an interactive Artifact before executing"
                     className={`rounded px-1.5 py-0.5 font-medium transition-colors cursor-pointer sm:px-2 ${
                       chatMode === 'plan'
-                        ? 'bg-white/[0.12] text-[#F4F4F6]'
-                        : 'text-[#71717A] hover:text-[#F4F4F6]'
+                        ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                        : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                     }`}
                   >
                     Plan
@@ -3666,8 +3748,8 @@ export function CursorChatPanel({
                     title="Ask mode — direct chat without tool calls"
                     className={`rounded px-1.5 py-0.5 font-medium transition-colors cursor-pointer sm:px-2 ${
                       chatMode === 'ask'
-                        ? 'bg-white/[0.12] text-[#F4F4F6]'
-                        : 'text-[#71717A] hover:text-[#F4F4F6]'
+                        ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                        : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                     }`}
                   >
                     Ask
@@ -3677,12 +3759,12 @@ export function CursorChatPanel({
                 {/* Model Selector */}
                 {(() => {
                   const statusDotClass = convertedStatus.loaded
-                    ? 'bg-[#34D399]'
+                    ? 'bg-[var(--studio-success)]'
                     : harnessTarget.kind === 'native-uorl'
-                      ? 'bg-[#38BDF8]'
+                      ? 'bg-[var(--studio-accent)]'
                       : convertedStatus.savedOffline || isRestoringOfflineModel
-                        ? 'bg-[#F59E0B]'
-                        : 'bg-[#71717A]';
+                        ? 'bg-[var(--studio-warning)]'
+                        : 'bg-[var(--studio-text-muted)]';
                   return (
                     <button
                       type="button"
@@ -3695,11 +3777,11 @@ export function CursorChatPanel({
                         setShowQuickControlsPopover(false);
                       }}
                       aria-expanded={showModelPopover}
-                      className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
+                      className="flex min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                     >
                       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusDotClass}`} />
                       <span className="max-w-[132px] truncate sm:max-w-[180px]">{activeTargetLabel}</span>
-                      <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
+                      <ChevronDown className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
                     </button>
                   );
                 })()}
@@ -3708,9 +3790,15 @@ export function CursorChatPanel({
                 {toolPolicy === 'review' && (
                   <button
                     type="button"
-                    onClick={() => setShowQuickControlsPopover(true)}
+                    onClick={() => {
+                      setShowQuickControlsPopover(true);
+                      setShowModelPopover(false);
+                      setShowContextPicker(false);
+                      setShowRulesPopover(false);
+                      setShowSnippetsPopover(false);
+                    }}
                     title="Tool approval required (click to adjust)"
-                    className="hidden items-center gap-1 rounded bg-[#F59E0B]/12 px-1.5 py-0.5 text-[10px] font-medium text-[#FCD34D] sm:inline-flex cursor-pointer"
+                    className="hidden items-center gap-1 rounded bg-[var(--studio-warning-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--studio-warning-text)] sm:inline-flex cursor-pointer"
                   >
                     Review
                   </button>
@@ -3718,9 +3806,15 @@ export function CursorChatPanel({
                 {!allowOnlineTools && (
                   <button
                     type="button"
-                    onClick={() => setShowQuickControlsPopover(true)}
+                    onClick={() => {
+                      setShowQuickControlsPopover(true);
+                      setShowModelPopover(false);
+                      setShowContextPicker(false);
+                      setShowRulesPopover(false);
+                      setShowSnippetsPopover(false);
+                    }}
                     title="Online search offline (click to enable)"
-                    className="hidden items-center gap-1 rounded bg-white/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-[#71717A] hover:text-[#F4F4F6] sm:inline-flex cursor-pointer"
+                    className="hidden items-center gap-1 rounded bg-[var(--studio-bg-card)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)] sm:inline-flex cursor-pointer"
                   >
                     Offline
                   </button>
@@ -3740,8 +3834,8 @@ export function CursorChatPanel({
                   aria-label="Attach workspace context"
                   className={`flex h-6 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] transition-colors cursor-pointer ${
                     showContextPicker || attachedPaths.length > 0
-                      ? 'bg-white/[0.1] text-[#F4F4F6]'
-                      : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
+                      ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                      : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   <AtSign strokeWidth={1.65} className="h-3.5 w-3.5" />
@@ -3757,7 +3851,7 @@ export function CursorChatPanel({
                     data-testid="chat-upload-file-btn"
                     title="Attach files from your PC"
                     aria-label="Add files from PC"
-                    className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] sm:flex cursor-pointer"
+                    className="hidden h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] sm:flex cursor-pointer"
                   >
                     <Paperclip strokeWidth={1.65} className="h-3.5 w-3.5" />
                   </button>
@@ -3794,8 +3888,8 @@ export function CursorChatPanel({
                     title={isVoiceListening ? 'Stop voice dictation' : 'Dictate prompt with microphone'}
                     className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
                       isVoiceListening
-                        ? 'animate-pulse bg-rose-500/20 text-rose-300'
-                        : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
+                        ? 'animate-pulse bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
+                        : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                     }`}
                   >
                     {isVoiceListening ? (
@@ -3821,8 +3915,8 @@ export function CursorChatPanel({
                   }}
                   className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors cursor-pointer ${
                     showQuickControlsPopover
-                      ? 'bg-white/[0.1] text-[#F4F4F6]'
-                      : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
+                      ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                      : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   <SlidersHorizontal strokeWidth={1.65} className="h-3.5 w-3.5" />
@@ -3836,7 +3930,7 @@ export function CursorChatPanel({
                         data-testid="queue-message-btn"
                         aria-label="Queue follow-up message"
                         title="Queue message (sends automatically when streaming finishes)"
-                        className="flex h-7 items-center gap-1 rounded-full bg-white/[0.1] px-2.5 text-[11px] font-medium text-[#F4F4F6] transition-colors hover:bg-white/[0.16] cursor-pointer"
+                        className="flex h-7 items-center gap-1 rounded-full bg-[var(--studio-bg-active)] px-2.5 text-[11px] font-medium text-[var(--studio-text-primary)] transition-colors hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                       >
                         <ListPlus className="h-3.5 w-3.5" />
                         <span>Queue</span>
@@ -3846,7 +3940,7 @@ export function CursorChatPanel({
                       type="button"
                       onClick={onStopGenerating}
                       aria-label="Stop generation"
-                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-rose-500/20 text-rose-300 transition-colors hover:bg-rose-500/30 cursor-pointer"
+                      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)] transition-colors hover:brightness-110 cursor-pointer"
                     >
                       <Square className="h-3 w-3 fill-current" />
                     </button>
@@ -3856,7 +3950,7 @@ export function CursorChatPanel({
                     type="submit"
                     disabled={!input.trim() && pendingImages.length === 0}
                     aria-label="Send message"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#38BDF8] to-[#818CF8] text-[#040814] shadow-[0_0_16px_rgba(56,189,248,0.34)] transition-all hover:brightness-110 active:scale-95 disabled:bg-none disabled:bg-white/[0.08] disabled:text-[#6E80A3] disabled:shadow-none cursor-pointer"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--studio-accent)] text-[var(--studio-text-on-accent)] shadow-[0_0_16px_var(--studio-accent-soft)] transition-all hover:brightness-110 active:scale-95 disabled:bg-[var(--studio-bg-active)] disabled:text-[var(--studio-text-muted)] disabled:shadow-none cursor-pointer"
                   >
                     <ArrowUp className="h-3.5 w-3.5" />
                   </button>
@@ -3885,16 +3979,16 @@ export function CursorChatPanel({
                     type="button"
                     onClick={() => onSendMessage(card.prompt)}
                     title={card.prompt}
-                    className="studio-glass-card inline-flex items-center gap-1.5 rounded-full border border-white/[0.11] px-3 py-1.5 text-[12px] font-medium text-[#C5D3EE] transition-all hover:border-[#38BDF8]/45 hover:text-white cursor-pointer"
+                    className="studio-glass-card inline-flex items-center gap-1.5 rounded-full border border-[var(--studio-border)] px-3 py-1.5 text-[12px] font-medium text-[var(--studio-text-secondary)] transition-all hover:border-[var(--studio-accent-border)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                   >
                     {card.kind === 'orbit' ? (
-                      <Orbit strokeWidth={1.65} className="h-3.5 w-3.5 text-[#38BDF8]" />
+                      <Orbit strokeWidth={1.65} className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                     ) : card.kind === 'terminal' ? (
-                      <Terminal strokeWidth={1.65} className="h-3.5 w-3.5 text-[#34D399]" />
+                      <Terminal strokeWidth={1.65} className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                     ) : card.kind === 'mermaid' ? (
-                      <Workflow strokeWidth={1.65} className="h-3.5 w-3.5 text-[#C084FC]" />
+                      <Workflow strokeWidth={1.65} className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                     ) : (
-                      <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 text-[#FBBF24]" />
+                      <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                     )}
                     <span>{card.title}</span>
                   </button>

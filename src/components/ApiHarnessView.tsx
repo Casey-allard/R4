@@ -319,12 +319,12 @@ print(resp.choices[0].message.content)`,
   const totalDiscoveredModels = endpointProfiles.reduce((acc, p) => acc + p.models.length, 0);
 
   return (
-    <div className="bg-[#090B0F] px-6 py-7 md:px-10">
+    <div className="bg-transparent px-6 py-7 md:px-10">
       <div className="mx-auto max-w-3xl space-y-6">
         {/* Minimal Summary Header */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.055] pb-4">
-          <p className="font-mono text-[11px] tabular-nums text-[#7D879B]">
-            <span className="text-[#4ADE80]">{hostedModel}</span> ·{' '}
+        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[var(--studio-border-hairline)] pb-4">
+          <p className="font-mono text-[11px] tabular-nums text-[var(--studio-text-muted)]">
+            <span className="text-[var(--studio-success-text)]">{hostedModel}</span> ·{' '}
             {Math.max(health?.tracesRecorded ?? 0, recordedTraceCount)} traces ·{' '}
             {totalDiscoveredModels + localLoadedModelCount}{' '}
             {totalDiscoveredModels + localLoadedModelCount === 1 ? 'model' : 'models'}
@@ -332,12 +332,12 @@ print(resp.choices[0].message.content)`,
           <button
             type="button"
             onClick={() => copyText('base', baseUrl)}
-            className="flex items-center gap-2 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 font-mono text-xs text-[#C5CBD6] transition-colors hover:border-white/[0.14] hover:bg-white/[0.05] hover:text-white whitespace-nowrap"
+            className="flex items-center gap-2 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-1.5 font-mono text-xs text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-border-strong)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] whitespace-nowrap cursor-pointer"
           >
             {copiedKey === 'base' ? (
-              <Check className="h-3.5 w-3.5 text-[#4ADE80]" />
+              <Check className="h-3.5 w-3.5 text-[var(--studio-success)]" />
             ) : (
-              <Copy className="h-3.5 w-3.5 text-[#7AA8FF]" />
+              <Copy className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
             )}
             <span className="max-w-[240px] truncate">{baseUrl}</span>
           </button>
@@ -347,7 +347,7 @@ print(resp.choices[0].message.content)`,
         <div
           role="tablist"
           aria-label="API Harness sections"
-          className="inline-flex items-center gap-1 rounded-xl border border-white/[0.055] bg-white/[0.02] p-1"
+          className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-1"
         >
           {(
             [
@@ -362,10 +362,10 @@ print(resp.choices[0].message.content)`,
               role="tab"
               aria-selected={apiTab === tab.id}
               onClick={() => setApiTab(tab.id)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                 apiTab === tab.id
-                  ? 'bg-white/[0.09] text-white'
-                  : 'text-[#7C869A] hover:text-[#D4DCEB]'
+                  ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
               }`}
             >
               {tab.label}
@@ -377,7 +377,7 @@ print(resp.choices[0].message.content)`,
         {apiTab === 'endpoints' && (
           <section data-testid="endpoint-profiles-section" className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs text-[#7D879B]">
+              <p className="text-xs text-[var(--studio-text-muted)]">
                 Connect directly to local OpenAI-compatible servers (Ollama, LM Studio, vLLM).
               </p>
               {endpointProfiles.length > 1 && (
@@ -385,7 +385,7 @@ print(resp.choices[0].message.content)`,
                   type="button"
                   onClick={() => void onDiscoverAllEndpoints()}
                   disabled={discoveringEndpointId !== null}
-                  className="flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-[#98A4BC] transition-colors hover:bg-[#141925] hover:text-white disabled:opacity-50"
+                  className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] disabled:opacity-50 cursor-pointer"
                 >
                   <RefreshCw
                     className={`h-3 w-3 ${discoveringEndpointId === 'all' ? 'animate-spin' : ''}`}
@@ -397,7 +397,7 @@ print(resp.choices[0].message.content)`,
 
             <form
               onSubmit={handleAddProfileSubmit}
-              className="space-y-2.5 rounded-2xl border border-white/[0.055] bg-white/[0.02] p-4"
+              className="space-y-2.5 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4"
             >
               <div className="flex flex-col gap-2 sm:flex-row">
                 <input
@@ -406,7 +406,7 @@ print(resp.choices[0].message.content)`,
                   onChange={(e) => setNewProfileName(e.target.value)}
                   aria-label="Endpoint profile name"
                   placeholder="Label (e.g. wick vLLM)"
-                  className="w-full rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 text-xs text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none sm:w-36"
+                  className="w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none sm:w-36"
                 />
                 <input
                   type="url"
@@ -414,7 +414,7 @@ print(resp.choices[0].message.content)`,
                   onChange={(e) => setNewProfileUrl(e.target.value)}
                   aria-label="Local OpenAI-compatible Base URL"
                   placeholder="http://localhost:11434/v1"
-                  className="min-w-0 flex-1 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 font-mono text-xs text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none"
+                  className="min-w-0 flex-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 font-mono text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                 />
                 <input
                   type="password"
@@ -424,19 +424,19 @@ print(resp.choices[0].message.content)`,
                   aria-label="Bearer token (optional)"
                   placeholder="Bearer token (optional)"
                   autoComplete="off"
-                  className="w-full rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-1.5 font-mono text-xs text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none sm:w-52"
+                  className="w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 font-mono text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none sm:w-52"
                 />
                 <button
                   type="submit"
                   data-testid="add-endpoint-btn"
                   disabled={!newProfileUrl.trim() || discoveringEndpointId !== null}
-                  className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[#E6ECF8] px-3.5 py-1.5 text-xs font-medium text-[#090B0F] transition-colors hover:bg-white disabled:opacity-45 whitespace-nowrap"
+                  className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-[var(--studio-accent)] px-3.5 py-1.5 text-xs font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 disabled:opacity-45 whitespace-nowrap cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Add &amp; Pull</span>
                 </button>
               </div>
-              <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#6E778B]">
+              <div className="flex flex-wrap items-center gap-3 text-[11px] text-[var(--studio-text-muted)]">
                 <span>Quick fill:</span>
                 {QUICK_ENDPOINT_PRESETS.map((preset) => (
                   <button
@@ -446,7 +446,7 @@ print(resp.choices[0].message.content)`,
                       setNewProfileName(preset.name);
                       setNewProfileUrl(preset.url);
                     }}
-                    className="font-mono text-[#89B0FF] transition-colors hover:text-white"
+                    className="font-mono text-[var(--studio-accent-text)] transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
                   >
                     {preset.name}
                   </button>
@@ -455,7 +455,7 @@ print(resp.choices[0].message.content)`,
             </form>
 
             {endpointProfiles.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/[0.06] bg-white/[0.015] px-4 py-6 text-center text-xs text-[#6E778B]">
+              <div className="rounded-2xl border border-dashed border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-4 py-6 text-center text-xs text-[var(--studio-text-muted)]">
                 No local endpoints saved yet.
               </div>
             ) : (
@@ -467,28 +467,30 @@ print(resp.choices[0].message.content)`,
                     <div
                       key={profile.id}
                       data-testid="endpoint-profile-card"
-                      className="space-y-2.5 rounded-2xl border border-white/[0.055] bg-white/[0.02] p-4"
+                      className="space-y-2.5 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-xs font-medium text-white">{profile.name}</span>
-                            <span className="truncate font-mono text-[11px] text-[#6E778B]">
+                            <span className="text-xs font-medium text-[var(--studio-text-primary)]">
+                              {profile.name}
+                            </span>
+                            <span className="truncate font-mono text-[11px] text-[var(--studio-text-muted)]">
                               {profile.baseUrl}
                             </span>
                             {profile.apiKey && (
-                              <span className="rounded bg-[#38BDF8]/12 px-1.5 py-0.5 font-mono text-[9.5px] text-[#7DD3FC]">
+                              <span className="rounded bg-[var(--studio-accent-soft)] px-1.5 py-0.5 font-mono text-[9.5px] text-[var(--studio-accent-text)]">
                                 Bearer auth
                               </span>
                             )}
                           </div>
                           <div className="mt-0.5 font-mono text-[11px] tabular-nums">
                             {profile.discovered && profile.models.length > 0 ? (
-                              <span className="text-[#4ADE80]">
+                              <span className="text-[var(--studio-success-text)]">
                                 {profile.models.length} model{profile.models.length === 1 ? '' : 's'}
                               </span>
                             ) : (
-                              <span className="text-[#6E778B]">Not discovered</span>
+                              <span className="text-[var(--studio-text-muted)]">Not discovered</span>
                             )}
                           </div>
                         </div>
@@ -498,7 +500,7 @@ print(resp.choices[0].message.content)`,
                             type="button"
                             onClick={() => void onDiscoverEndpointProfile(profile.id)}
                             disabled={isPulling}
-                            className="flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs text-[#98A4BC] transition-colors hover:bg-[#171C28] hover:text-white disabled:opacity-50"
+                            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] disabled:opacity-50 cursor-pointer"
                           >
                             <RefreshCw className={`h-3 w-3 ${isPulling ? 'animate-spin' : ''}`} />
                             <span>Pull</span>
@@ -507,7 +509,7 @@ print(resp.choices[0].message.content)`,
                             type="button"
                             onClick={() => onRemoveEndpointProfile(profile.id)}
                             aria-label={`Remove ${profile.name}`}
-                            className="rounded-md p-1.5 text-[#7A8499] transition-colors hover:bg-[#221317] hover:text-[#FCA5A5]"
+                            className="rounded-lg p-1.5 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)] cursor-pointer"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -515,7 +517,9 @@ print(resp.choices[0].message.content)`,
                       </div>
 
                       {profile.error && (
-                        <div className="font-mono text-[11px] text-[#F59E0B]">{profile.error}</div>
+                        <div className="font-mono text-[11px] text-[var(--studio-warning-text)]">
+                          {profile.error}
+                        </div>
                       )}
 
                       {profile.models.length > 0 && (
@@ -537,10 +541,10 @@ print(resp.choices[0].message.content)`,
                                     model: m,
                                   })
                                 }
-                                className={`rounded-md px-2.5 py-1 font-mono text-[11px] transition-colors ${
+                                className={`rounded-lg px-2.5 py-1 font-mono text-[11px] transition-colors cursor-pointer ${
                                   active
-                                    ? 'bg-[#1A263E] text-white'
-                                    : 'bg-[#131722] text-[#A6B0C4] hover:bg-[#192030] hover:text-white'
+                                    ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)] ring-1 ring-inset ring-[var(--studio-accent-border)]'
+                                    : 'bg-[var(--studio-bg-recessed)] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                                 }`}
                               >
                                 {m}
@@ -563,35 +567,35 @@ print(resp.choices[0].message.content)`,
             {/* Local Loopback HTTP -> WebSocket Bridge */}
             <section
               data-testid="loopback-bridge-card"
-              className="rounded-2xl border border-indigo-500/25 bg-indigo-500/[0.05] p-4 space-y-3"
+              className="space-y-3 rounded-2xl border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] p-4"
             >
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
-                  <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-[var(--studio-text-primary)]">
                     <Radio
                       className={`h-3.5 w-3.5 ${
                         bridgeState?.status === 'connected'
-                          ? 'text-[#4ADE80]'
+                          ? 'text-[var(--studio-success)]'
                           : bridgeState?.status === 'connecting'
-                            ? 'text-amber-300 animate-pulse'
-                            : 'text-[#89B0FF]'
+                            ? 'text-[var(--studio-warning-text)] animate-pulse'
+                            : 'text-[var(--studio-accent-text)]'
                       }`}
                     />
                     <span>Local Loopback Bridge (Use External CLI Harnesses with Browser Models)</span>
                   </div>
-                  <p className="text-[11.5px] text-[#9AA5BA] leading-relaxed">
-                    Even from <code className="font-mono text-[#D8E0EE]">casey-allard.github.io/R4/</code>, run the zero-dependency Node bridge on your machine so Cursor, Continue, Cline, OpenCode, or Python scripts call{' '}
-                    <code className="font-mono text-[#D8E0EE]">{DEFAULT_BRIDGE_HTTP_URL}</code> directly against the model loaded in this tab.
+                  <p className="text-[11.5px] leading-relaxed text-[var(--studio-text-secondary)]">
+                    Even from <code className="font-mono text-[var(--studio-text-primary)]">casey-allard.github.io/R4/</code>, run the zero-dependency Node bridge on your machine so Cursor, Continue, Cline, OpenCode, or Python scripts call{' '}
+                    <code className="font-mono text-[var(--studio-text-primary)]">{DEFAULT_BRIDGE_HTTP_URL}</code> directly against the model loaded in this tab.
                   </p>
                 </div>
                 <span
                   data-testid="bridge-status-badge"
                   className={`rounded-lg border px-2.5 py-1 font-mono text-[10.5px] ${
                     bridgeState?.status === 'connected'
-                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                      ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
                       : bridgeState?.status === 'error'
-                        ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                        : 'border-white/[0.08] bg-white/[0.04] text-[#9BA3B4]'
+                        ? 'border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
+                        : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-secondary)]'
                   }`}
                 >
                   {bridgeState?.status === 'connected'
@@ -605,20 +609,20 @@ print(resp.choices[0].message.content)`,
                   type="button"
                   data-testid="bridge-download-btn"
                   onClick={handleDownloadBridgeScript}
-                  className="flex items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-[#E6ECF8] transition-colors hover:bg-white/[0.1] hover:text-white cursor-pointer"
+                  className="flex items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                  <Download className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                   <span>Download studio-api-bridge.mjs</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => copyText('bridge-cmd', 'node studio-api-bridge.mjs')}
-                  className="flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-[#0B0E14] px-3 py-1.5 font-mono text-[11px] text-[#B8C4D8] hover:text-white cursor-pointer"
+                  className="flex items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 font-mono text-[11px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                 >
                   {copiedKey === 'bridge-cmd' ? (
-                    <Check className="h-3 w-3 text-[#4ADE80]" />
+                    <Check className="h-3 w-3 text-[var(--studio-success)]" />
                   ) : (
-                    <Copy className="h-3 w-3 text-[#7AA8FF]" />
+                    <Copy className="h-3 w-3 text-[var(--studio-accent-text)]" />
                   )}
                   <span>node studio-api-bridge.mjs</span>
                 </button>
@@ -627,7 +631,7 @@ print(resp.choices[0].message.content)`,
                     type="button"
                     data-testid="bridge-connect-btn"
                     onClick={onDisconnectBridge}
-                    className="rounded-lg border border-rose-500/30 bg-rose-500/15 px-3 py-1.5 text-xs font-medium text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                    className="rounded-lg border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-1.5 text-xs font-medium text-[var(--studio-danger-text)] hover:brightness-110 cursor-pointer"
                   >
                     Disconnect Bridge
                   </button>
@@ -636,7 +640,7 @@ print(resp.choices[0].message.content)`,
                     type="button"
                     data-testid="bridge-connect-btn"
                     onClick={onConnectBridge}
-                    className="rounded-lg bg-indigo-500 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 cursor-pointer"
+                    className="rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-on-accent)] hover:brightness-110 cursor-pointer"
                   >
                     {bridgeState?.status === 'connecting' ? 'Connecting…' : 'Connect ws://127.0.0.1:11435'}
                   </button>
@@ -644,17 +648,21 @@ print(resp.choices[0].message.content)`,
               </div>
 
               {bridgeState?.lastError && (
-                <div className="font-mono text-[11px] text-rose-300">{bridgeState.lastError}</div>
+                <div className="font-mono text-[11px] text-[var(--studio-danger-text)]">
+                  {bridgeState.lastError}
+                </div>
               )}
             </section>
             <section className="space-y-2.5">
               <div className="flex items-center justify-between">
-                <h2 className="text-xs font-medium text-[#98A3B8]">Hosted Gateway Endpoints</h2>
-                <span className="font-mono text-[11px] text-[#6E778B]">
+                <h2 className="text-xs font-medium text-[var(--studio-text-secondary)]">
+                  Hosted Gateway Endpoints
+                </h2>
+                <span className="font-mono text-[11px] text-[var(--studio-text-muted)]">
                   Bearer $STUDIO_API_KEY
                 </span>
               </div>
-              <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.055] bg-white/[0.02]">
+              <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
                 {ENDPOINTS.map((ep) => (
                   <div
                     key={ep.path}
@@ -663,14 +671,18 @@ print(resp.choices[0].message.content)`,
                     <div className="flex items-center gap-3 font-mono text-xs">
                       <span
                         className={`w-10 shrink-0 font-semibold ${
-                          ep.method === 'POST' ? 'text-[#7AA8FF]' : 'text-[#4ADE80]'
+                          ep.method === 'POST'
+                            ? 'text-[var(--studio-accent-text)]'
+                            : 'text-[var(--studio-success-text)]'
                         }`}
                       >
                         {ep.method}
                       </span>
-                      <span className="text-white">{ep.path}</span>
+                      <span className="text-[var(--studio-text-primary)]">{ep.path}</span>
                     </div>
-                    <p className="text-xs text-[#7D879B] sm:text-right">{ep.summary}</p>
+                    <p className="text-xs text-[var(--studio-text-muted)] sm:text-right">
+                      {ep.summary}
+                    </p>
                   </div>
                 ))}
               </div>
@@ -678,17 +690,19 @@ print(resp.choices[0].message.content)`,
 
             <section className="space-y-2.5">
               <div className="flex items-center justify-between gap-3">
-                <h2 className="text-xs font-medium text-[#98A3B8]">Quick Connect</h2>
-                <div className="flex items-center gap-1 rounded-lg border border-white/[0.055] bg-white/[0.02] p-0.5">
+                <h2 className="text-xs font-medium text-[var(--studio-text-secondary)]">
+                  Quick Connect
+                </h2>
+                <div className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5">
                   {(['curl', 'typescript', 'python'] as const).map((tab) => (
                     <button
                       key={tab}
                       type="button"
                       onClick={() => setSnippetTab(tab)}
-                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                         snippetTab === tab
-                          ? 'bg-white/[0.09] text-white'
-                          : 'text-[#7D879B] hover:text-white'
+                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                          : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
                       {tab === 'curl' ? 'cURL' : tab === 'typescript' ? 'TypeScript' : 'Python'}
@@ -697,23 +711,23 @@ print(resp.choices[0].message.content)`,
                 </div>
               </div>
 
-              <div className="overflow-hidden rounded-2xl border border-white/[0.055] bg-white/[0.02]">
-                <div className="flex items-center justify-between border-b border-white/[0.05] px-3.5 py-2 text-[11px] text-[#7D879B]">
+              <div className="overflow-hidden rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
+                <div className="flex items-center justify-between border-b border-[var(--studio-border-hairline)] px-3.5 py-2 text-[11px] text-[var(--studio-text-muted)]">
                   <span className="font-mono">{snippetTab}</span>
                   <button
                     type="button"
                     onClick={() => copyText('snippet', snippets[snippetTab])}
-                    className="flex items-center gap-1 transition-colors hover:text-white"
+                    className="flex items-center gap-1 transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
                   >
                     {copiedKey === 'snippet' ? (
-                      <Check className="h-3 w-3 text-[#4ADE80]" />
+                      <Check className="h-3 w-3 text-[var(--studio-success)]" />
                     ) : (
                       <Copy className="h-3 w-3" />
                     )}
                     <span>{copiedKey === 'snippet' ? 'Copied' : 'Copy'}</span>
                   </button>
                 </div>
-                <pre className="overflow-x-auto p-4 font-mono text-xs leading-6 text-[#D8E0EE]">
+                <pre className="overflow-x-auto bg-[var(--studio-bg-input)] p-4 font-mono text-xs leading-6 text-[var(--studio-text-primary)]">
                   <code>{snippets[snippetTab]}</code>
                 </pre>
               </div>
@@ -725,30 +739,33 @@ print(resp.choices[0].message.content)`,
         {apiTab === 'test' && (
           <section className="space-y-3">
             {onExecuteBrowserApiRequest ? (
-              <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-200">
+              <div className="rounded-xl border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-4 py-2.5 text-xs text-[var(--studio-success-text)]">
                 <span className="font-medium">Browser OpenAI Gateway Ready:</span> Dispatches{' '}
-                <code className="font-mono text-emerald-100">POST /v1/chat/completions</code> directly against your active loaded model ({hostedModel}) with zero server or API key.
+                <code className="font-mono font-semibold">POST /v1/chat/completions</code> directly against your active loaded model ({hostedModel}) with zero server or API key.
               </div>
             ) : (
               staticMode && (
-                <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+                <div className="rounded-xl border border-[var(--studio-warning-border)] bg-[var(--studio-warning-soft)] px-4 py-3 text-xs text-[var(--studio-warning-text)]">
                   <span className="font-medium">Browser-Only Static Mode:</span>{' '}
-                  <code className="font-mono text-amber-100">POST /api/v1/chat/completions</code>{' '}
-                  requires running the optional local server (<code className="font-mono text-amber-100">npm run dev</code>).
+                  <code className="font-mono font-semibold">POST /api/v1/chat/completions</code>{' '}
+                  requires running the optional local server (<code className="font-mono font-semibold">npm run dev</code>).
                 </div>
               )
             )}
             <div className="flex items-center justify-between gap-2">
-              <p className="text-xs text-[#7D879B]">
+              <p className="text-xs text-[var(--studio-text-muted)]">
                 Dispatch a live request to{' '}
-                <span className="font-mono text-[#B8C4D8]">POST /api/v1/chat/completions</span>.
+                <span className="font-mono text-[var(--studio-text-secondary)]">
+                  POST /api/v1/chat/completions
+                </span>
+                .
               </p>
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-[#98A4BC]">
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-[var(--studio-text-secondary)]">
                 <input
                   type="checkbox"
                   checked={streamTest}
                   onChange={(e) => setStreamTest(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-[#242B3A] bg-[#0D1017] accent-[#4F8BFF]"
+                  className="h-3.5 w-3.5 rounded border-[var(--studio-border)] bg-[var(--studio-bg-input)] accent-[var(--studio-accent)]"
                 />
                 <span>Stream SSE</span>
               </label>
@@ -761,12 +778,12 @@ print(resp.choices[0].message.content)`,
                 onChange={(e) => setTestPrompt(e.target.value)}
                 aria-label="Test API prompt"
                 placeholder="Send a prompt…"
-                className="min-w-0 flex-1 rounded-lg border border-[#1B202E] bg-[#0E1118] px-3.5 py-2 text-xs text-white placeholder-[#535C6E] focus:border-[#3A4D73] focus:outline-none"
+                className="min-w-0 flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3.5 py-2 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
               <button
                 type="submit"
                 disabled={isTesting}
-                className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#E6ECF8] px-4 py-2 text-xs font-medium text-[#090B0F] transition-colors hover:bg-white disabled:opacity-50 whitespace-nowrap"
+                className="flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-4 py-2 text-xs font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 disabled:opacity-50 whitespace-nowrap cursor-pointer"
               >
                 {isTesting ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -778,32 +795,38 @@ print(resp.choices[0].message.content)`,
             </form>
 
             {testResponse && (
-              <div className="overflow-hidden rounded-2xl border border-white/[0.055] bg-white/[0.02]">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.05] px-3.5 py-2 font-mono text-[11px]">
+              <div className="overflow-hidden rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] px-3.5 py-2 font-mono text-[11px]">
                   <div className="flex items-center gap-2.5">
                     <span
                       className={
                         testResponse.status >= 200 && testResponse.status < 300
-                          ? 'font-semibold text-[#4ADE80]'
-                          : 'font-semibold text-[#FCA5A5]'
+                          ? 'font-semibold text-[var(--studio-success-text)]'
+                          : 'font-semibold text-[var(--studio-danger-text)]'
                       }
                     >
                       HTTP {testResponse.status || 'ERR'}
                     </span>
-                    <span className="text-[#545D70]">·</span>
-                    <span className="tabular-nums text-[#9BA2B0]">{testResponse.latencyMs} ms</span>
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
+                    <span className="tabular-nums text-[var(--studio-text-secondary)]">
+                      {testResponse.latencyMs} ms
+                    </span>
                     {testResponse.rootKappa && (
                       <>
-                        <span className="text-[#545D70]">·</span>
-                        <span className="text-[#7AA8FF]">{testResponse.rootKappa}</span>
+                        <span className="text-[var(--studio-text-subtle)]">·</span>
+                        <span className="text-[var(--studio-accent-text)]">
+                          {testResponse.rootKappa}
+                        </span>
                       </>
                     )}
                   </div>
                   {testResponse.traceId && (
-                    <span className="text-[#727C91]">trace {testResponse.traceId.slice(0, 12)}</span>
+                    <span className="text-[var(--studio-text-muted)]">
+                      trace {testResponse.traceId.slice(0, 12)}
+                    </span>
                   )}
                 </div>
-                <pre className="max-h-72 overflow-auto p-3.5 font-mono text-[11.5px] leading-relaxed text-[#CFD5E0]">
+                <pre className="max-h-72 overflow-auto bg-[var(--studio-bg-input)] p-3.5 font-mono text-[11.5px] leading-relaxed text-[var(--studio-text-primary)]">
                   <code>{testResponse.body}</code>
                 </pre>
               </div>

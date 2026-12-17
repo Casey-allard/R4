@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -137,6 +137,9 @@ export function ScoreboardView({
   const [copiedSchema, setCopiedSchema] = useState(false);
   const [compareIds, setCompareIds] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pasteInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
 
   const toggleCompareCheckpoint = (id: string) => {
     setCompareIds((prev) => {
@@ -204,8 +207,42 @@ export function ScoreboardView({
     saveStoredEvalReceipts([]);
     setImportNotice(null);
     setValidationErrors([]);
+    setConfirmClearAll(false);
   };
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!pasteOpen) return;
+    const id = window.requestAnimationFrame(() => pasteInputRef.current?.focus());
+    return () => window.cancelAnimationFrame(id);
+  }, [pasteOpen]);
+
+  useEffect(() => {
+    if (!moreMenuOpen) {
+      setConfirmClearAll(false);
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMoreMenuOpen(false);
+        setConfirmClearAll(false);
+      }
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (moreMenuRef.current && !moreMenuRef.current.contains(target)) {
+        setMoreMenuOpen(false);
+        setConfirmClearAll(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [moreMenuOpen]);
 
   const handleDownloadSchema = () => {
     const blob = new Blob([buildEvalReceiptSchemaExample()], { type: 'application/json' });
@@ -230,19 +267,19 @@ export function ScoreboardView({
   return (
     <div
       data-testid="scoreboard-view"
-      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#040814]/88 px-5 py-6 text-[#E6E8EC] backdrop-blur-xl md:px-8"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[var(--studio-bg-stage)] px-5 py-6 text-[var(--studio-text-primary)] backdrop-blur-xl md:px-8"
     >
       <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col">
       {/* Header */}
-      <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.055] pb-4">
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-4 border-b border-[var(--studio-border-hairline)] pb-4">
         <div>
           <div className="flex flex-wrap items-baseline gap-2.5">
-            <h1 className="text-base font-semibold tracking-tight text-white">Scoreboard</h1>
-            <span className="font-mono text-[11px] text-[#38BDF8]">
+            <h1 className="text-base font-semibold tracking-tight text-[var(--studio-text-primary)]">Scoreboard</h1>
+            <span className="font-mono text-[11px] text-[var(--studio-accent-ink)]">
               {EVAL_RECEIPT_SCHEMA_VERSION}
             </span>
           </div>
-          <p className="mt-0.5 text-xs text-[#788296]">
+          <p className="mt-0.5 text-xs text-[var(--studio-text-muted)]">
             Verified JSON eval receipts comparing R4 val BPB against KN5, matched-transformer baselines, and ablations.
           </p>
         </div>
@@ -260,9 +297,9 @@ export function ScoreboardView({
             <button
               type="button"
               onClick={onTriggerLoadCheckpoint}
-              className="flex items-center gap-1.5 rounded-lg border border-white/[0.09] bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-[#D6E0F2] transition-all hover:border-white/[0.18] hover:bg-white/[0.08] hover:text-white active:scale-[0.98]"
+              className="flex items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-2.5 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-all hover:bg-[var(--studio-bg-active)] active:scale-[0.98] cursor-pointer"
             >
-              <Cpu className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <Cpu className="h-3.5 w-3.5 text-[var(--studio-accent-ink)]" />
               Load .uor-lut
             </button>
           )}
@@ -270,24 +307,24 @@ export function ScoreboardView({
             type="button"
             data-testid="scoreboard-upload-btn"
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-lg border border-white/[0.14] bg-white/[0.08] px-3 py-1.5 text-xs font-medium text-white transition-all hover:bg-white/[0.13] active:scale-[0.98]"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-surface)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-primary)] transition-all hover:bg-[var(--studio-bg-hover)] active:scale-[0.98] cursor-pointer"
           >
             <Upload className="h-3.5 w-3.5" />
             Load Receipt
           </button>
-          <div className="relative">
+          <div ref={moreMenuRef} className="relative">
             <button
               type="button"
               data-testid="scoreboard-more-menu-btn"
               aria-expanded={moreMenuOpen}
               aria-label="More scoreboard actions"
               onClick={() => setMoreMenuOpen((v) => !v)}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-white/[0.09] bg-white/[0.04] text-[#A9B8D6] transition-colors hover:bg-white/[0.09] hover:text-white cursor-pointer"
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-active)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               <MoreHorizontal className="h-3.5 w-3.5" />
             </button>
             {moreMenuOpen && (
-              <div className="studio-popover-in studio-glass-modal absolute top-full right-0 z-30 mt-1.5 w-44 overflow-hidden rounded-xl border border-white/[0.12] p-1 text-xs">
+              <div className="studio-popover-in studio-glass-modal absolute top-full right-0 z-30 mt-1.5 w-48 overflow-hidden rounded-xl p-1 text-xs">
                 <button
                   type="button"
                   data-testid="scoreboard-paste-toggle"
@@ -295,9 +332,9 @@ export function ScoreboardView({
                     setPasteOpen((v) => !v);
                     setMoreMenuOpen(false);
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#D5E3FF] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                 >
-                  <FileJson className="h-3.5 w-3.5" />
+                  <FileJson className="h-3.5 w-3.5 text-[var(--studio-accent-ink)]" />
                   <span>{pasteOpen ? 'Hide Paste JSON' : 'Paste Receipt JSON'}</span>
                 </button>
                 <button
@@ -306,9 +343,9 @@ export function ScoreboardView({
                     void handleCopySchema();
                     setMoreMenuOpen(false);
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#D5E3FF] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                 >
-                  <ClipboardCopy className="h-3.5 w-3.5" />
+                  <ClipboardCopy className="h-3.5 w-3.5 text-[var(--studio-text-muted)]" />
                   <span>{copiedSchema ? 'Copied Schema' : 'Copy JSON Schema'}</span>
                 </button>
                 <button
@@ -317,22 +354,31 @@ export function ScoreboardView({
                     handleDownloadSchema();
                     setMoreMenuOpen(false);
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#D5E3FF] hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5" />
+                  <Download className="h-3.5 w-3.5 text-[var(--studio-text-muted)]" />
                   <span>Download Template</span>
                 </button>
                 {receipts.length > 0 && (
                   <button
                     type="button"
+                    data-testid="scoreboard-clear-receipts-btn"
                     onClick={() => {
+                      if (!confirmClearAll) {
+                        setConfirmClearAll(true);
+                        return;
+                      }
                       handleClearAll();
                       setMoreMenuOpen(false);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[#FCA5A5] hover:bg-rose-500/15 cursor-pointer"
+                    className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
+                      confirmClearAll
+                        ? 'bg-[var(--studio-danger-soft)] font-semibold text-[var(--studio-danger-text)]'
+                        : 'text-[var(--studio-danger-text)] hover:bg-[var(--studio-danger-soft)]'
+                    }`}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span>Clear Saved Receipts</span>
+                    <span>{confirmClearAll ? 'Confirm Clear All?' : 'Clear Saved Receipts'}</span>
                   </button>
                 )}
               </div>
@@ -341,36 +387,106 @@ export function ScoreboardView({
         </div>
       </div>
 
+      {/* Paste JSON Drawer (anchored directly below header for immediate visibility) */}
+      {pasteOpen && (
+        <div
+          data-testid="scoreboard-paste-drawer"
+          className="studio-popover-in studio-glass-card mb-5 rounded-2xl p-4"
+        >
+          <div className="mb-2 flex items-center justify-between">
+            <span className="font-mono text-[11px] text-[var(--studio-text-muted)]">
+              Paste a {EVAL_RECEIPT_SCHEMA_VERSION} JSON object or array
+            </span>
+            <button
+              type="button"
+              onClick={() => setPasteOpen(false)}
+              className="text-[11px] text-[var(--studio-text-muted)] transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+          <textarea
+            ref={pasteInputRef}
+            data-testid="scoreboard-paste-input"
+            value={pasteText}
+            onChange={(e) => setPasteText(e.target.value)}
+            rows={7}
+            placeholder='{"schemaVersion": "uor-eval-receipt/v1", ...}'
+            className="w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] p-3 font-mono text-[11px] text-[var(--studio-text-primary)] placeholder-[var(--studio-text-subtle)] focus:border-[var(--studio-accent)] focus:outline-none"
+          />
+          <div className="mt-2.5 flex justify-end gap-2">
+            <button
+              type="button"
+              data-testid="scoreboard-paste-submit"
+              onClick={() => {
+                if (ingestJsonText(pasteText, 'pasted JSON')) {
+                  setPasteText('');
+                  setPasteOpen(false);
+                }
+              }}
+              className="rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-medium text-white hover:brightness-110 cursor-pointer"
+            >
+              Validate &amp; Add
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Notices / Errors */}
+      {importNotice && (
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-[var(--studio-success-soft)] px-3 py-2 text-xs text-[var(--studio-success-text)]">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{importNotice}</span>
+        </div>
+      )}
+
+      {validationErrors.length > 0 && (
+        <div
+          data-testid="scoreboard-validation-errors"
+          className="mb-4 rounded-lg border border-rose-500/30 bg-[var(--studio-danger-soft)] p-3 text-xs text-[var(--studio-danger-text)]"
+        >
+          <div className="mb-1.5 flex items-center gap-1.5 font-medium">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            Receipt rejected by schema validator
+          </div>
+          <ul className="list-disc space-y-0.5 pl-5 font-mono text-[11px]">
+            {validationErrors.map((err, i) => (
+              <li key={i}>{err}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       {/* Verified UOR-R4 V11 Research Ledger */}
       <section
         data-testid="v11-research-ledger"
-        className="mb-5 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
+        className="studio-glass-card mb-5 rounded-2xl p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => setLedgerExpanded((v) => !v)}
-            className="flex items-center gap-2 text-left text-xs font-semibold text-white transition-colors hover:text-[#7DD3FC]"
+            className="flex items-center gap-2 text-left text-xs font-semibold text-[var(--studio-text-primary)] transition-colors hover:text-[var(--studio-accent-ink)] cursor-pointer"
           >
             {ledgerExpanded ? (
-              <ChevronDown className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <ChevronDown className="h-3.5 w-3.5 text-[var(--studio-accent-ink)]" />
             ) : (
-              <ChevronRight className="h-3.5 w-3.5 text-[#38BDF8]" />
+              <ChevronRight className="h-3.5 w-3.5 text-[var(--studio-accent-ink)]" />
             )}
-            <TrendingDown className="h-3.5 w-3.5 text-[#34D399]" />
+            <TrendingDown className="h-3.5 w-3.5 text-[var(--studio-success-text)]" />
             <span>Verified UOR-R4 V11 Research Ledger (PRs #15–#19)</span>
           </button>
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/12 px-2 py-0.5 text-[#6EE7B7]">
+            <span className="rounded-full border border-emerald-500/30 bg-[var(--studio-success-soft)] px-2 py-0.5 text-[var(--studio-success-text)]">
               Zero Softmax / Exp / Sigmoid
             </span>
-            <span className="rounded-full border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[#7DD3FC]">
+            <span className="rounded-full border border-[var(--studio-accent)]/30 bg-[var(--studio-accent-soft)] px-2 py-0.5 text-[var(--studio-accent-ink)]">
               Bit-Exact GPU == CPU == Disk
             </span>
-            <span className="rounded-full border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[#C5D3EE]">
+            <span className="rounded-full border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-2 py-0.5 text-[var(--studio-text-secondary)]">
               Clifford Store OFF
             </span>
-            <span className="rounded-full border border-purple-400/35 bg-purple-500/14 px-2 py-0.5 text-[#D8B4FE]">
+            <span className="rounded-full border border-purple-500/30 bg-purple-500/12 px-2 py-0.5 text-purple-400">
               1,200/1,200 Fwd Determinism
             </span>
           </div>
@@ -379,22 +495,24 @@ export function ScoreboardView({
         {ledgerExpanded && (
           <div className="mt-4 space-y-4">
             {/* Prose 2k NLL Monotonic Descent SVG Chart */}
-            <div className="rounded-xl border border-white/[0.06] bg-[#07090E]/80 p-3">
+            <div className="rounded-xl border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] p-3">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span className="font-medium text-[#D6DFEF]">
+                <span className="font-medium text-[var(--studio-text-primary)]">
                   Prose 2k Val NLL Progression (zero added parameters vs baseline)
                 </span>
-                <span className="font-mono text-[#34D399]">
+                <span className="font-mono text-[var(--studio-success-text)]">
                   2.8967 → 2.7931 (−0.1036 NLL)
                 </span>
               </div>
               {(() => {
                 const w = 720;
-                const h = 118;
-                const padL = 42;
-                const padR = 24;
-                const padT = 18;
+                const h = 126;
+                const padL = 68;
+                const padR = 46;
+                const padT = 22;
                 const padB = 26;
+                const gridLeft = 48;
+                const gridRight = w - 16;
                 const minY = 2.78;
                 const maxY = 2.91;
                 const pts = V11_RESEARCH_MILESTONES.map((row, idx) => {
@@ -418,18 +536,18 @@ export function ScoreboardView({
                       return (
                         <g key={tick}>
                           <line
-                            x1={padL}
-                            x2={w - padR}
+                            x1={gridLeft}
+                            x2={gridRight}
                             y1={ty}
                             y2={ty}
-                            stroke="rgba(255,255,255,0.06)"
+                            stroke="var(--studio-border-hairline)"
                             strokeDasharray="3 3"
                           />
                           <text
-                            x={padL - 6}
+                            x={gridLeft - 6}
                             y={ty + 3}
                             textAnchor="end"
-                            fill="#64748B"
+                            fill="var(--studio-text-subtle)"
                             fontSize="9"
                             fontFamily="JetBrains Mono, monospace"
                           >
@@ -440,7 +558,7 @@ export function ScoreboardView({
                     })}
                     <polyline
                       fill="none"
-                      stroke="#38BDF8"
+                      stroke="#0EA5E9"
                       strokeWidth="2.2"
                       strokeLinejoin="round"
                       strokeLinecap="round"
@@ -452,15 +570,15 @@ export function ScoreboardView({
                           cx={p.x}
                           cy={p.y}
                           r={p.highlight ? 4.5 : 3.5}
-                          fill={p.highlight ? '#34D399' : '#38BDF8'}
-                          stroke="#07090E"
+                          fill={p.highlight ? '#10B981' : '#0EA5E9'}
+                          stroke="var(--studio-bg-surface)"
                           strokeWidth="1.5"
                         />
                         <text
                           x={p.x}
-                          y={p.y - 7}
+                          y={p.y - 8}
                           textAnchor="middle"
-                          fill={p.highlight ? '#6EE7B7' : '#E2E8F0'}
+                          fill={p.highlight ? 'var(--studio-success-text)' : 'var(--studio-text-primary)'}
                           fontSize="9.5"
                           fontFamily="JetBrains Mono, monospace"
                         >
@@ -470,7 +588,7 @@ export function ScoreboardView({
                           x={p.x}
                           y={h - 6}
                           textAnchor="middle"
-                          fill="#8D98AE"
+                          fill="var(--studio-text-muted)"
                           fontSize="9.5"
                           fontFamily="JetBrains Mono, monospace"
                         >
@@ -484,12 +602,12 @@ export function ScoreboardView({
             </div>
 
             {/* Verified Milestone Table */}
-            <div className="mb-1.5 font-mono text-[10.5px] text-[#6F798E] md:hidden">
+            <div className="mb-1.5 font-mono text-[10.5px] text-[var(--studio-text-muted)] md:hidden">
               Swipe horizontally to view all columns →
             </div>
-            <div className="overflow-x-auto rounded-xl border border-white/[0.06]">
+            <div className="overflow-x-auto rounded-xl border border-[var(--studio-border-hairline)]">
               <table className="w-full min-w-[680px] border-collapse text-left text-[11.5px]">
-                <thead className="bg-white/[0.03] text-[10.5px] uppercase tracking-wider text-[#7D879B]">
+                <thead className="bg-[var(--studio-bg-hover)] text-[10.5px] uppercase tracking-wider text-[var(--studio-text-muted)]">
                   <tr>
                     <th className="px-3 py-2 font-medium">Track</th>
                     <th className="px-3 py-2 font-medium">Single Variable</th>
@@ -499,26 +617,26 @@ export function ScoreboardView({
                     <th className="px-3 py-2 font-mono font-medium">Recall Fuses</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/[0.05]">
+                <tbody className="divide-y divide-[var(--studio-border-hairline)]">
                   {V11_RESEARCH_MILESTONES.map((row) => (
                     <tr
                       key={row.id}
-                      className={row.highlight ? 'bg-[#34D399]/[0.05]' : 'hover:bg-white/[0.02]'}
+                      className={row.highlight ? 'bg-[var(--studio-success-soft)]' : 'hover:bg-[var(--studio-bg-hover)]'}
                     >
-                      <td className="px-3 py-2 font-mono font-semibold whitespace-nowrap text-white">
+                      <td className="px-3 py-2 font-mono font-semibold whitespace-nowrap text-[var(--studio-text-primary)]">
                         {row.label}
                       </td>
-                      <td className="px-3 py-2 text-[#B8C2D4]">{row.mechanism}</td>
-                      <td className="px-3 py-2 font-mono tabular-nums text-[#7DD3FC]">
+                      <td className="px-3 py-2 text-[var(--studio-text-secondary)]">{row.mechanism}</td>
+                      <td className="px-3 py-2 font-mono tabular-nums text-[var(--studio-accent-ink)]">
                         {row.proseNll.toFixed(4)}
                       </td>
-                      <td className="px-3 py-2 font-mono text-[11px] text-[#E2E8F0]">
+                      <td className="px-3 py-2 font-mono text-[11px] text-[var(--studio-text-primary)]">
                         {row.recallSummary}
                       </td>
-                      <td className="px-3 py-2 font-mono whitespace-nowrap text-[#A7B2C7]">
+                      <td className="px-3 py-2 font-mono whitespace-nowrap text-[var(--studio-text-muted)]">
                         {row.gateSummary}
                       </td>
-                      <td className="px-3 py-2 font-mono whitespace-nowrap text-[#6EE7B7]">
+                      <td className="px-3 py-2 font-mono whitespace-nowrap text-[var(--studio-success-text)]">
                         {row.fuses}
                       </td>
                     </tr>
@@ -532,14 +650,14 @@ export function ScoreboardView({
 
       {/* Session Loaded .uor-lut Checkpoints & Side-by-Side Compare */}
       {loadedCheckpoints.length > 0 && (
-        <section className="mb-5 space-y-3 rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+        <section className="studio-glass-card mb-5 space-y-3 rounded-2xl p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Cpu className="h-4 w-4 text-[#38BDF8]" />
-              <span className="text-xs font-semibold text-white">
+              <Cpu className="h-4 w-4 text-[var(--studio-accent-ink)]" />
+              <span className="text-xs font-semibold text-[var(--studio-text-primary)]">
                 Session Checkpoints ({loadedCheckpoints.length})
               </span>
-              <span className="text-[11px] text-[#7D879B]">
+              <span className="text-[11px] text-[var(--studio-text-muted)]">
                 Select any two to compare side-by-side or activate for live chat
               </span>
             </div>
@@ -547,7 +665,7 @@ export function ScoreboardView({
               <button
                 type="button"
                 onClick={() => setCompareIds([])}
-                className="text-[11px] text-[#8A94A8] transition-colors hover:text-white"
+                className="text-[11px] text-[var(--studio-text-muted)] transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
               >
                 Clear compare
               </button>
@@ -563,27 +681,27 @@ export function ScoreboardView({
                   key={ckpt.id}
                   className={`flex flex-col justify-between gap-2 rounded-xl border p-3 transition-all ${
                     isActive
-                      ? 'border-[#38BDF8]/35 bg-[#38BDF8]/[0.06]'
-                      : 'border-white/[0.06] bg-white/[0.02] hover:border-white/[0.12]'
+                      ? 'border-[var(--studio-accent)]/40 bg-[var(--studio-accent-soft)]'
+                      : 'border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] hover:border-[var(--studio-border)]'
                   }`}
                 >
                   <div className="min-w-0">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-mono text-xs font-medium text-white">
+                      <span className="truncate font-mono text-xs font-medium text-[var(--studio-text-primary)]">
                         {ckpt.filename}
                       </span>
-                      <span className="shrink-0 font-mono text-[10px] text-[#38BDF8]">
+                      <span className="shrink-0 font-mono text-[10px] text-[var(--studio-accent-ink)]">
                         v{ckpt.version}
                       </span>
                     </div>
-                    <div className="mt-1 truncate text-[11px] text-[#8E98AE]">
+                    <div className="mt-1 truncate text-[11px] text-[var(--studio-text-muted)]">
                       {ckpt.archSummary}
                     </div>
-                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[#748096]">
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 font-mono text-[10.5px] tabular-nums text-[var(--studio-text-subtle)]">
                       <span>{fmtBytesShort(ckpt.fileBytes)}</span>
                       {ckpt.trainSteps !== null && <span>{ckpt.trainSteps.toLocaleString()} steps</span>}
                       {ckpt.valBpb !== null && (
-                        <span className="text-[#34D399]">val {ckpt.valBpb.toFixed(4)}</span>
+                        <span className="text-[var(--studio-success-text)]">val {ckpt.valBpb.toFixed(4)}</span>
                       )}
                       <span>{ckpt.loadedAt}</span>
                     </div>
@@ -593,10 +711,10 @@ export function ScoreboardView({
                       <button
                         type="button"
                         onClick={() => onActivateCheckpoint(ckpt)}
-                        className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors ${
+                        className={`rounded-lg px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                           isActive
-                            ? 'bg-[#34D399]/15 text-[#34D399]'
-                            : 'bg-white/[0.05] text-[#D0D8E8] hover:bg-white/[0.1] hover:text-white'
+                            ? 'bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                            : 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)] hover:brightness-110'
                         }`}
                       >
                         {isActive ? 'Active in Chat' : 'Use in Chat'}
@@ -605,10 +723,10 @@ export function ScoreboardView({
                     <button
                       type="button"
                       onClick={() => toggleCompareCheckpoint(ckpt.id)}
-                      className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] transition-colors ${
+                      className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] transition-colors cursor-pointer ${
                         isCompared
-                          ? 'bg-[#38BDF8]/18 text-[#93C5FD]'
-                          : 'text-[#848E9F] hover:bg-white/[0.07] hover:text-white'
+                          ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-ink)]'
+                          : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-active)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
                       <ArrowLeftRight className="h-3 w-3" />
@@ -621,18 +739,18 @@ export function ScoreboardView({
           </div>
 
           {comparedCheckpoints.length === 2 && (
-            <div className="overflow-x-auto rounded-xl border border-white/[0.07] bg-[#090B0F]/70">
+            <div className="overflow-x-auto rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-surface)]">
               <table className="w-full text-left font-mono text-[11px] tabular-nums">
                 <thead>
-                  <tr className="border-b border-white/[0.06] text-[#7D879B]">
+                  <tr className="border-b border-[var(--studio-border-hairline)] text-[var(--studio-text-muted)]">
                     <th className="px-3 py-2 font-medium">Metric</th>
-                    <th className="px-3 py-2 font-medium text-white">{comparedCheckpoints[0].filename}</th>
-                    <th className="px-3 py-2 font-medium text-white">{comparedCheckpoints[1].filename}</th>
+                    <th className="px-3 py-2 font-medium text-[var(--studio-text-primary)]">{comparedCheckpoints[0].filename}</th>
+                    <th className="px-3 py-2 font-medium text-[var(--studio-text-primary)]">{comparedCheckpoints[1].filename}</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-white/[0.05] text-[#CBD4E6]">
+                <tbody className="divide-y divide-[var(--studio-border-hairline)] text-[var(--studio-text-secondary)]">
                   <tr>
-                    <td className="px-3 py-1.5 text-[#7D879B]">Format / Engine</td>
+                    <td className="px-3 py-1.5 text-[var(--studio-text-muted)]">Format / Engine</td>
                     <td className="px-3 py-1.5">
                       UORL v{comparedCheckpoints[0].version}
                       {comparedCheckpoints[0].wasmSimd ? ' · WASM SIMD128' : ' · Exact Integer'}
@@ -643,17 +761,17 @@ export function ScoreboardView({
                     </td>
                   </tr>
                   <tr>
-                    <td className="px-3 py-1.5 text-[#7D879B]">Architecture</td>
+                    <td className="px-3 py-1.5 text-[var(--studio-text-muted)]">Architecture</td>
                     <td className="px-3 py-1.5">{comparedCheckpoints[0].archSummary}</td>
                     <td className="px-3 py-1.5">{comparedCheckpoints[1].archSummary}</td>
                   </tr>
                   <tr>
-                    <td className="px-3 py-1.5 text-[#7D879B]">Binary Size</td>
+                    <td className="px-3 py-1.5 text-[var(--studio-text-muted)]">Binary Size</td>
                     <td className="px-3 py-1.5">{fmtBytesShort(comparedCheckpoints[0].fileBytes)}</td>
                     <td className="px-3 py-1.5">{fmtBytesShort(comparedCheckpoints[1].fileBytes)}</td>
                   </tr>
                   <tr>
-                    <td className="px-3 py-1.5 text-[#7D879B]">Steps / Val BPB</td>
+                    <td className="px-3 py-1.5 text-[var(--studio-text-muted)]">Steps / Val BPB</td>
                     <td className="px-3 py-1.5">
                       {comparedCheckpoints[0].trainSteps ?? '—'} / {fmtNum(comparedCheckpoints[0].valBpb, 4)}
                     </td>
@@ -662,11 +780,11 @@ export function ScoreboardView({
                     </td>
                   </tr>
                   <tr>
-                    <td className="px-3 py-1.5 text-[#7D879B]">Parity Checksum</td>
-                    <td className="px-3 py-1.5 text-[#8E98AE]">
+                    <td className="px-3 py-1.5 text-[var(--studio-text-muted)]">Parity Checksum</td>
+                    <td className="px-3 py-1.5 text-[var(--studio-text-muted)]">
                       {comparedCheckpoints[0].parityChecksumHex ?? 'manifest-sha256'}
                     </td>
-                    <td className="px-3 py-1.5 text-[#8E98AE]">
+                    <td className="px-3 py-1.5 text-[var(--studio-text-muted)]">
                       {comparedCheckpoints[1].parityChecksumHex ?? 'manifest-sha256'}
                     </td>
                   </tr>
@@ -677,95 +795,29 @@ export function ScoreboardView({
         </section>
       )}
 
-      {/* Paste JSON Panel */}
-      {pasteOpen && (
-        <div className="studio-popover-in mb-4 rounded-2xl border border-white/[0.07] bg-white/[0.025] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="font-mono text-[11px] text-[#8A94A8]">
-              Paste a {EVAL_RECEIPT_SCHEMA_VERSION} JSON object or array
-            </span>
-            <button
-              type="button"
-              onClick={() => setPasteOpen(false)}
-              className="text-[11px] text-[#788296] transition-colors hover:text-white"
-            >
-              Close
-            </button>
-          </div>
-          <textarea
-            data-testid="scoreboard-paste-input"
-            value={pasteText}
-            onChange={(e) => setPasteText(e.target.value)}
-            rows={7}
-            placeholder='{"schemaVersion": "uor-eval-receipt/v1", ...}'
-            className="w-full rounded-xl border border-white/[0.08] bg-[#090B0F]/80 p-3 font-mono text-[11px] text-[#E6E8EC] focus:border-[#38BDF8]/50 focus:outline-none"
-          />
-          <div className="mt-2.5 flex justify-end gap-2">
-            <button
-              type="button"
-              data-testid="scoreboard-paste-submit"
-              onClick={() => {
-                if (ingestJsonText(pasteText, 'pasted JSON')) {
-                  setPasteText('');
-                  setPasteOpen(false);
-                }
-              }}
-              className="rounded-lg bg-[#E6ECF8] px-3 py-1.5 text-xs font-medium text-[#090B0F] hover:bg-white"
-            >
-              Validate &amp; Add
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Notices / Errors */}
-      {importNotice && (
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-[#1A3D2E] bg-[#0D1E17] px-3 py-2 text-xs text-[#6EE7B7]">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{importNotice}</span>
-        </div>
-      )}
-
-      {validationErrors.length > 0 && (
-        <div
-          data-testid="scoreboard-validation-errors"
-          className="mb-4 rounded-lg border border-[#4D2228] bg-[#190F12] p-3 text-xs text-[#FCA5A5]"
-        >
-          <div className="mb-1.5 flex items-center gap-1.5 font-medium text-[#F87171]">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            Receipt rejected by schema validator
-          </div>
-          <ul className="list-disc space-y-0.5 pl-5 font-mono text-[11px]">
-            {validationErrors.map((err, i) => (
-              <li key={i}>{err}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       {/* Empty State vs Table */}
       {receipts.length === 0 ? (
         <div
           data-testid="scoreboard-empty-state"
-          className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-white/[0.06] bg-white/[0.015] px-6 py-16 text-center"
+          className="studio-glass-card flex flex-1 flex-col items-center justify-center rounded-2xl border-dashed px-6 py-16 text-center"
         >
-          <ShieldCheck className="mb-3 h-7 w-7 text-[#4F8BFF]/80" />
-          <h2 className="text-sm font-medium text-white">No eval receipts loaded</h2>
-          <p className="mt-1 max-w-md text-xs leading-relaxed text-[#788296]">
+          <ShieldCheck className="mb-3 h-7 w-7 text-[var(--studio-accent-ink)]" />
+          <h2 className="text-sm font-medium text-[var(--studio-text-primary)]">No eval receipts loaded</h2>
+          <p className="mt-1 max-w-md text-xs leading-relaxed text-[var(--studio-text-muted)]">
             Load or paste a{' '}
-            <code className="font-mono text-[#9CC7FF]">{EVAL_RECEIPT_SCHEMA_VERSION}</code> JSON
-            receipt emitted by <code className="font-mono text-[#C8D1E3]">uor-r4-eval</code>.
+            <code className="font-mono text-[var(--studio-accent-ink)]">{EVAL_RECEIPT_SCHEMA_VERSION}</code> JSON
+            receipt emitted by <code className="font-mono text-[var(--studio-text-primary)]">uor-r4-eval</code>.
           </p>
         </div>
       ) : (
         <>
-          <div className="mb-1.5 font-mono text-[10.5px] text-[#6F798E] md:hidden">
+          <div className="mb-1.5 font-mono text-[10.5px] text-[var(--studio-text-muted)] md:hidden">
             Swipe horizontally to view all columns →
           </div>
-          <div className="overflow-x-auto rounded-2xl border border-white/[0.055] bg-white/[0.02]">
+          <div className="studio-glass-card overflow-x-auto rounded-2xl">
           <table className="w-full min-w-[980px] border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-[#151923] bg-[#0B0E14] font-mono text-[10px] uppercase tracking-wider text-[#788296]">
+              <tr className="border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] font-mono text-[10px] uppercase tracking-wider text-[var(--studio-text-muted)]">
                 <th className="px-3 py-2.5">Model / Encoding</th>
                 <th className="px-3 py-2.5">R4 Val BPB</th>
                 <th className="px-3 py-2.5">KN5 BPB (Δ)</th>
@@ -777,33 +829,33 @@ export function ScoreboardView({
                 <th className="px-2 py-2.5"></th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-[#1A1E28]">
+            <tbody className="divide-y divide-[var(--studio-border-hairline)]">
               {receipts.map((r) => {
                 const beatsKn5 =
                   r.baselines.kn5Bpb !== null && r.metrics.valBpb < r.baselines.kn5Bpb;
                 return (
-                  <tr key={r.receiptId} className="hover:bg-[#141824]/60">
+                  <tr key={r.receiptId} className="hover:bg-[var(--studio-bg-hover)]">
                     <td className="px-3 py-3 align-top">
-                      <div className="font-medium text-white">{r.modelLabel}</div>
-                      <div className="mt-0.5 font-mono text-[10.5px] text-[#8D96A8]">
+                      <div className="font-medium text-[var(--studio-text-primary)]">{r.modelLabel}</div>
+                      <div className="mt-0.5 font-mono text-[10.5px] text-[var(--studio-text-muted)]">
                         {r.architecture} · {r.weightEncoding}
                       </div>
                       <div className="mt-1 flex items-center gap-1.5 font-mono text-[10.5px]">
                         <span
                           className={
-                            r.trained ? 'text-[#34D399]' : 'text-[#F59E0B]'
+                            r.trained ? 'text-[var(--studio-success-text)]' : 'text-[var(--studio-warning-text)]'
                           }
                         >
                           {r.trained ? 'Trained' : 'Untrained'}
                         </span>
-                        <span className="text-[#2B3345]">·</span>
+                        <span className="text-[var(--studio-text-subtle)]">·</span>
                         <span
                           className={
                             r.status === 'verified'
-                              ? 'text-[#38BDF8]'
+                              ? 'text-[var(--studio-accent-ink)]'
                               : r.status === 'failed-gate'
-                                ? 'text-[#F87171]'
-                                : 'text-[#848E9F]'
+                                ? 'text-[var(--studio-danger-text)]'
+                                : 'text-[var(--studio-text-muted)]'
                           }
                         >
                           {r.status}
@@ -812,23 +864,23 @@ export function ScoreboardView({
                     </td>
 
                     <td className="px-3 py-3 align-top font-mono">
-                      <div className="text-sm font-semibold text-white">
+                      <div className="text-sm font-semibold text-[var(--studio-text-primary)]">
                         {fmtNum(r.metrics.valBpb, 4)}
                       </div>
-                      <div className="mt-0.5 text-[10.5px] text-[#848B9B]">
+                      <div className="mt-0.5 text-[10.5px] text-[var(--studio-text-muted)]">
                         NLL {fmtNum(r.metrics.valNll, 4)}
                       </div>
                     </td>
 
                     <td className="px-3 py-3 align-top font-mono">
-                      <div className="text-[#CFD5E2]">{fmtNum(r.baselines.kn5Bpb, 4)}</div>
+                      <div className="text-[var(--studio-text-secondary)]">{fmtNum(r.baselines.kn5Bpb, 4)}</div>
                       <div
                         className={`mt-0.5 text-[10.5px] ${
                           r.baselines.kn5Bpb === null
-                            ? 'text-[#6E788C]'
+                            ? 'text-[var(--studio-text-subtle)]'
                             : beatsKn5
-                              ? 'text-[#6EE7B7]'
-                              : 'text-[#FCA5A5]'
+                              ? 'text-[var(--studio-success-text)]'
+                              : 'text-[var(--studio-danger-text)]'
                         }`}
                       >
                         Δ {fmtDelta(r.metrics.valBpb, r.baselines.kn5Bpb)}
@@ -836,55 +888,55 @@ export function ScoreboardView({
                     </td>
 
                     <td className="px-3 py-3 align-top font-mono">
-                      <div className="text-[#CFD5E2]">
+                      <div className="text-[var(--studio-text-secondary)]">
                         {fmtNum(r.baselines.matchedTransformerBpb, 4)}
                       </div>
-                      <div className="mt-0.5 text-[10.5px] text-[#8D96A8]">
+                      <div className="mt-0.5 text-[10.5px] text-[var(--studio-text-muted)]">
                         Δ {fmtDelta(r.metrics.valBpb, r.baselines.matchedTransformerBpb)}
                       </div>
                       {r.baselines.bigramBpb !== undefined && r.baselines.bigramBpb !== null && (
-                        <div className="mt-0.5 text-[10px] text-[#6E788C]">
+                        <div className="mt-0.5 text-[10px] text-[var(--studio-text-subtle)]">
                           Bigram {fmtNum(r.baselines.bigramBpb, 3)}
                         </div>
                       )}
                     </td>
 
-                    <td className="px-3 py-3 align-top font-mono text-[10.5px] text-[#9AA2B4]">
+                    <td className="px-3 py-3 align-top font-mono text-[10.5px] text-[var(--studio-text-muted)]">
                       <div>Shuffled: {fmtNum(r.nulls.shuffledRoutingBpb, 3)}</div>
                       <div>No-phase: {fmtNum(r.nulls.ablatedPhaseBpb, 3)}</div>
                       <div>Zero-Hopf: {fmtNum(r.nulls.zeroHopfBpb, 3)}</div>
                     </td>
 
                     <td className="px-3 py-3 align-top font-mono text-[10.5px]">
-                      <div className="text-[#CFD5E2]">
+                      <div className="text-[var(--studio-text-secondary)]">
                         {r.metrics.tokensPerSec !== null && r.metrics.tokensPerSec !== undefined
                           ? `${r.metrics.tokensPerSec.toFixed(1)} tok/s`
                           : '—'}
                       </div>
-                      <div className="mt-0.5 text-[#848B9B]">
+                      <div className="mt-0.5 text-[var(--studio-text-muted)]">
                         {r.metrics.trueBytesCounted.toLocaleString()} B
                       </div>
                     </td>
 
                     <td className="px-3 py-3 align-top">
                       {r.metrics.contractTestPassed ? (
-                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#6EE7B7]">
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--studio-success-text)]">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           PASS
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[#F87171]">
+                        <span className="inline-flex items-center gap-1 font-mono text-[11px] text-[var(--studio-danger-text)]">
                           <XCircle className="h-3.5 w-3.5" />
                           FAIL / N/A
                         </span>
                       )}
                     </td>
 
-                    <td className="px-3 py-3 align-top font-mono text-[10px] text-[#8D96A8]">
+                    <td className="px-3 py-3 align-top font-mono text-[10px] text-[var(--studio-text-muted)]">
                       <div>git: {r.provenance.gitSha.slice(0, 10)}</div>
                       <div>ckpt: {r.provenance.checkpointSha256.slice(0, 12)}…</div>
                       <div>corpus: {r.provenance.corpusSha256.slice(0, 12)}…</div>
-                      <div className="text-[#6E788C]">
+                      <div className="text-[var(--studio-text-subtle)]">
                         {r.provenance.hardware} ({r.provenance.threads}T)
                       </div>
                     </td>
@@ -894,7 +946,7 @@ export function ScoreboardView({
                         type="button"
                         title="Remove receipt"
                         onClick={() => handleDeleteReceipt(r.receiptId)}
-                        className="rounded p-1 text-[#6E788C] hover:bg-[#1E222E] hover:text-[#F87171]"
+                        className="rounded p-1 text-[var(--studio-text-subtle)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-danger-text)] cursor-pointer"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>

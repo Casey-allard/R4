@@ -44,10 +44,10 @@ export function ComposerContextMeter({
       <span
         className={`cursor-default px-1 font-mono text-[10px] tabular-nums ${
           isHigh
-            ? 'text-rose-300'
+            ? 'text-[var(--studio-danger)]'
             : isWarm
-              ? 'text-amber-300'
-              : 'text-[#6A748A]'
+              ? 'text-[var(--studio-warning)]'
+              : 'text-[var(--studio-text-muted)]'
         }`}
       >
         {pct}%
@@ -60,7 +60,7 @@ export function ComposerContextMeter({
           onClick={onCompact}
           aria-label="Compact conversation history"
           title="Compact older turns (/compact)"
-          className="flex h-5 w-5 items-center justify-center rounded-md text-[#7DD3FC] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+          className="flex h-5 w-5 items-center justify-center rounded-md text-[var(--studio-accent-text)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
         >
           <Minimize2 className="h-3 w-3" />
         </button>

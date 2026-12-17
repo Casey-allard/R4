@@ -69,6 +69,8 @@ interface TimeSeriesChartProps {
   emptyMessage?: string;
   onPointClick?: (index: number) => void;
   yMaxHint?: number;
+  headerAction?: React.ReactNode;
+  normalizeSeries?: boolean;
 }
 
 function TimeSeriesChart({
@@ -79,13 +81,30 @@ function TimeSeriesChart({
   emptyMessage = 'Collecting live samples…',
   onPointClick,
   yMaxHint,
+  headerAction,
+  normalizeSeries = false,
 }: TimeSeriesChartProps) {
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   const visibleSeries = series.filter((s) => s.values.some((v) => v !== null && Number.isFinite(v)));
   const count = labels.length;
 
+  const seriesMaxById = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const s of visibleSeries) {
+      let peak = 0;
+      for (const v of s.values) {
+        if (v !== null && Number.isFinite(v) && v > peak) peak = v;
+      }
+      map.set(s.id, peak > 0 ? peak : 1);
+    }
+    return map;
+  }, [visibleSeries]);
+
   const { maxVal, yTicks } = useMemo(() => {
+    if (normalizeSeries) {
+      return { maxVal: 100, yTicks: [100, 50, 0] };
+    }
     let max = yMaxHint ?? 0;
     for (const s of visibleSeries) {
       for (const v of s.values) {
@@ -100,7 +119,7 @@ function TimeSeriesChart({
       maxVal: niceMax,
       yTicks: [niceMax, niceMax * 0.5, 0],
     };
-  }, [visibleSeries, yMaxHint]);
+  }, [normalizeSeries, visibleSeries, yMaxHint]);
 
   const W = 460;
   const H = 148;
@@ -113,17 +132,25 @@ function TimeSeriesChart({
 
   const xFor = (i: number) =>
     count <= 1 ? padL + plotW / 2 : padL + (i / (count - 1)) * plotW;
+  const plotValueFor = (s: ChartSeries, raw: number) => {
+    if (!normalizeSeries) return raw;
+    const peak = seriesMaxById.get(s.id) ?? 1;
+    return (raw / peak) * 100;
+  };
   const yFor = (v: number) =>
     padT + plotH - Math.max(0, Math.min(1, v / maxVal)) * plotH;
 
   const activeIdx = hoverIdx !== null && hoverIdx < count ? hoverIdx : count > 0 ? count - 1 : null;
 
   return (
-    <div className="flex flex-col rounded-2xl border border-white/[0.065] bg-white/[0.025] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-      <div className="flex items-start justify-between gap-2 mb-2.5">
+    <div className="studio-glass-card flex flex-col rounded-2xl p-4">
+      <div className="flex flex-wrap items-start justify-between gap-2 mb-2.5">
         <div className="min-w-0">
-          <div className="text-[12px] font-medium leading-snug text-[#E6ECF8]">{title}</div>
-          <div className="text-[10.5px] leading-snug text-[#7D879B]">{subtitle}</div>
+          <div className="flex items-center gap-2">
+            <span className="text-[12px] font-medium leading-snug text-[var(--studio-text-primary)]">{title}</span>
+            {headerAction}
+          </div>
+          <div className="text-[10.5px] leading-snug text-[var(--studio-text-muted)]">{subtitle}</div>
         </div>
         <div className="flex items-center gap-3 flex-wrap justify-end shrink-0">
           {visibleSeries.map((s) => {
@@ -138,8 +165,8 @@ function TimeSeriesChart({
             return (
               <div key={s.id} className="flex items-center gap-1.5 text-[10.5px] font-mono tabular-nums">
                 <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: s.color }} />
-                <span className="text-[#8E98AE]">{s.label}</span>
-                <span className="text-[#E6ECF8] font-medium">{formatted}</span>
+                <span className="text-[var(--studio-text-muted)]">{s.label}</span>
+                <span className="text-[var(--studio-text-primary)] font-medium">{formatted}</span>
               </div>
             );
           })}
@@ -147,7 +174,7 @@ function TimeSeriesChart({
       </div>
 
       {count === 0 || visibleSeries.length === 0 ? (
-        <div className="h-[148px] flex items-center justify-center text-[11px] text-[#6A7387] border border-dashed border-white/[0.06] rounded-xl">
+        <div className="h-[148px] flex items-center justify-center text-[11px] text-[var(--studio-text-muted)] border border-dashed border-[var(--studio-border)] rounded-xl">
           {emptyMessage}
         </div>
       ) : (
@@ -180,16 +207,22 @@ function TimeSeriesChart({
                     x2={W - padR}
                     y1={y}
                     y2={y}
-                    stroke="#1D2332"
+                    stroke="var(--studio-border-hairline)"
                     strokeWidth="1"
                   />
                   <text
                     x={padL - 6}
                     y={y + 3}
                     textAnchor="end"
-                    className="fill-[#646E84] font-mono text-[9px]"
+                    className="fill-[var(--studio-text-subtle)] font-mono text-[9px]"
                   >
-                    {tick >= 100 ? Math.round(tick) : tick % 1 === 0 ? tick : tick.toFixed(1)}
+                    {normalizeSeries
+                      ? `${Math.round(tick)}%`
+                      : tick >= 100
+                        ? Math.round(tick)
+                        : tick % 1 === 0
+                          ? tick
+                          : tick.toFixed(1)}
                   </text>
                 </g>
               );
@@ -202,7 +235,7 @@ function TimeSeriesChart({
                   x={padL}
                   y={H - 5}
                   textAnchor="start"
-                  className="fill-[#646E84] font-mono text-[9px]"
+                  className="fill-[var(--studio-text-subtle)] font-mono text-[9px]"
                 >
                   {labels[0]}
                 </text>
@@ -211,7 +244,7 @@ function TimeSeriesChart({
                     x={padL + plotW / 2}
                     y={H - 5}
                     textAnchor="middle"
-                    className="fill-[#646E84] font-mono text-[9px]"
+                    className="fill-[var(--studio-text-subtle)] font-mono text-[9px]"
                   >
                     {labels[Math.floor(count / 2)]}
                   </text>
@@ -221,7 +254,7 @@ function TimeSeriesChart({
                     x={W - padR}
                     y={H - 5}
                     textAnchor="end"
-                    className="fill-[#646E84] font-mono text-[9px]"
+                    className="fill-[var(--studio-text-subtle)] font-mono text-[9px]"
                   >
                     {labels[count - 1]}
                   </text>
@@ -235,7 +268,7 @@ function TimeSeriesChart({
               for (let i = 0; i < count; i++) {
                 const v = s.values[i];
                 if (v !== null && Number.isFinite(v)) {
-                  pts.push({ x: xFor(i), y: yFor(v) });
+                  pts.push({ x: xFor(i), y: yFor(plotValueFor(s, v)) });
                 }
               }
               if (pts.length === 0) return null;
@@ -275,7 +308,7 @@ function TimeSeriesChart({
                   x2={xFor(hoverIdx)}
                   y1={padT}
                   y2={padT + plotH}
-                  stroke="#3B455E"
+                  stroke="var(--studio-border)"
                   strokeWidth="1"
                   strokeDasharray="3 3"
                 />
@@ -286,9 +319,9 @@ function TimeSeriesChart({
                     <circle
                       key={s.id}
                       cx={xFor(hoverIdx)}
-                      cy={yFor(v)}
+                      cy={yFor(plotValueFor(s, v))}
                       r="3.2"
-                      fill="#0A0C10"
+                      fill="var(--studio-bg-surface)"
                       stroke={s.color}
                       strokeWidth="1.8"
                     />
@@ -298,7 +331,7 @@ function TimeSeriesChart({
             )}
           </svg>
           {onPointClick && hoverIdx !== null && (
-            <div className="absolute right-2 top-1 text-[9.5px] font-mono text-[#7D879B] bg-[#0A0C10]/90 px-1.5 py-0.5 rounded border border-[#1C212E] pointer-events-none">
+            <div className="studio-glass-modal absolute right-2 top-1 text-[9.5px] font-mono text-[var(--studio-text-muted)] px-1.5 py-0.5 rounded pointer-events-none">
               Click to inspect trace
             </div>
           )}
@@ -349,6 +382,7 @@ export function OtelObservabilityView({
   const [recentResources, setRecentResources] = useState<BrowserResourceEntry[]>([]);
   const [copiedOtlp, setCopiedOtlp] = useState(false);
   const [chartFocus, setChartFocus] = useState<'inference' | 'system'>('inference');
+  const [llmNormalized, setLlmNormalized] = useState(false);
 
   // Real browser rAF FPS & frame-time measurement
   const frameStatsRef = useRef({ frames: 0, lastReset: performance.now(), fps: 60, frameMs: 16.7 });
@@ -664,35 +698,38 @@ export function OtelObservabilityView({
       gpuProbe,
       traces: unifiedTraces.map((u) => u.trace),
     });
-    void navigator.clipboard.writeText(json).then(() => {
-      setCopiedOtlp(true);
-      window.setTimeout(() => setCopiedOtlp(false), 1800);
-    });
+    void navigator.clipboard
+      ?.writeText(json)
+      .then(() => {
+        setCopiedOtlp(true);
+        window.setTimeout(() => setCopiedOtlp(false), 1800);
+      })
+      .catch(() => {});
   };
 
   const timeLabels = useMemo(() => history.map((h) => h.label), [history]);
   const llmLabels = useMemo(() => llmMetrics.map((m) => m.label), [llmMetrics]);
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col bg-[#040814]/88 text-[#E6ECF8] backdrop-blur-xl overflow-y-auto">
+    <div className="flex-1 min-h-0 flex flex-col bg-[var(--studio-bg-stage)] text-[var(--studio-text-primary)] backdrop-blur-xl overflow-y-auto">
       <div className="w-full max-w-[1440px] mx-auto px-5 py-6 md:px-8 space-y-4">
         {/* Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/[0.055]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[var(--studio-border-hairline)]">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Activity className="w-4 h-4 text-[#38BDF8] shrink-0" />
+            <Activity className="w-4 h-4 text-[var(--studio-accent-ink)] shrink-0" />
             <div className="min-w-0">
-              <h1 className="text-base font-semibold tracking-tight text-white leading-tight">
+              <h1 className="text-base font-semibold tracking-tight text-[var(--studio-text-primary)] leading-tight">
                 OpenTelemetry
               </h1>
-              <div className="flex items-center gap-2 text-[11px] text-[#788296] mt-0.5 flex-wrap">
+              <div className="flex items-center gap-2 text-[11px] text-[var(--studio-text-muted)] mt-0.5 flex-wrap">
                 <span className="inline-flex items-center gap-1.5 font-mono tabular-nums">
                   <span
                     className={`w-1.5 h-1.5 rounded-full ${
                       samplingPaused
-                        ? 'bg-[#646E84]'
+                        ? 'bg-[var(--studio-text-subtle)]'
                         : hostReachable
-                          ? 'bg-[#34D399]'
-                          : 'bg-[#F59E0B]'
+                          ? 'bg-emerald-400'
+                          : 'bg-amber-400'
                     }`}
                   />
                   {samplingPaused
@@ -701,9 +738,10 @@ export function OtelObservabilityView({
                       ? 'Live 1.5s · Host + Browser'
                       : 'Live 1.5s · Browser'}
                 </span>
-                <span className="text-[#232A3A]">·</span>
+                <span className="text-[var(--studio-text-subtle)]">·</span>
                 <span className="font-mono tabular-nums">
-                  {history.length} samples · {unifiedTraces.length} traces
+                  {history.length === 1 ? '1 sample' : `${history.length} samples`} ·{' '}
+                  {unifiedTraces.length === 1 ? '1 trace' : `${unifiedTraces.length} traces`}
                 </span>
               </div>
             </div>
@@ -713,15 +751,19 @@ export function OtelObservabilityView({
             <button
               type="button"
               onClick={() => setSamplingPaused((p) => !p)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#A8B4CA] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98]"
+              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] transition-all hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-[0.98] cursor-pointer"
             >
-              {samplingPaused ? <Play className="w-3.5 h-3.5 text-[#34D399]" /> : <Pause className="w-3.5 h-3.5 text-[#FBBF24]" />}
+              {samplingPaused ? (
+                <Play className="w-3.5 h-3.5 text-[var(--studio-success-text)]" />
+              ) : (
+                <Pause className="w-3.5 h-3.5 text-[var(--studio-warning-text)]" />
+              )}
               {samplingPaused ? 'Resume' : 'Pause'}
             </button>
             <button
               type="button"
               onClick={() => setHistory([])}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[#8A94A8] hover:bg-white/[0.07] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] transition-colors cursor-pointer"
               title="Clear rolling chart history"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -730,15 +772,19 @@ export function OtelObservabilityView({
             <button
               type="button"
               onClick={handleCopyOtlp}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[#A8B4CA] hover:bg-white/[0.07] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] transition-colors cursor-pointer"
             >
-              {copiedOtlp ? <Check className="w-3.5 h-3.5 text-[#34D399]" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedOtlp ? (
+                <Check className="w-3.5 h-3.5 text-[var(--studio-success-text)]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
               {copiedOtlp ? 'Copied' : 'Copy OTLP'}
             </button>
             <button
               type="button"
               onClick={handleExportOtlp}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[#A8B4CA] hover:bg-white/[0.07] hover:text-white transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] transition-colors cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
               Export
@@ -747,51 +793,51 @@ export function OtelObservabilityView({
         </div>
 
         {/* Active Model Verification & Live Geometric State Strip */}
-        <div className="bg-white/[0.02] border border-white/[0.055] rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-4">
+        <div className="studio-glass-card rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-start gap-3 min-w-0">
             <span
               className={`mt-1.5 w-2 h-2 rounded-full shrink-0 ${
-                engineVerification.isTrainedWeights ? 'bg-[#34D399]' : 'bg-[#F59E0B]'
+                engineVerification.isTrainedWeights ? 'bg-emerald-400' : 'bg-amber-400'
               }`}
             />
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[12.5px] font-semibold text-[#F1F5FD] truncate">
+                <span className="text-[12.5px] font-semibold text-[var(--studio-text-primary)] truncate">
                   {engineVerification.label}
                 </span>
-                <span className="text-[11px] font-mono text-[#38BDF8]">
+                <span className="text-[11px] font-mono text-[var(--studio-accent-ink)]">
                   {engineVerification.format}
                 </span>
-                <span className="text-[#2B3345]">·</span>
-                <span className="text-[11px] font-mono text-[#9AA4B8]">
+                <span className="text-[var(--studio-text-subtle)]">·</span>
+                <span className="text-[11px] font-mono text-[var(--studio-text-muted)]">
                   {engineVerification.backend}
                 </span>
               </div>
-              <div className="flex items-center gap-2.5 text-[10.5px] font-mono tabular-nums text-[#7D879B] mt-1 flex-wrap">
+              <div className="flex items-center gap-2.5 text-[10.5px] font-mono tabular-nums text-[var(--studio-text-muted)] mt-1 flex-wrap">
                 <span>{engineVerification.arch}</span>
                 {engineVerification.parityHex && (
                   <>
-                    <span className="text-[#2B3345]">·</span>
-                    <span className="text-[#34D399]">
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
+                    <span className="text-[var(--studio-success-text)]">
                       Parity {engineVerification.parityHex.slice(0, 10)}
                     </span>
                   </>
                 )}
                 {engineVerification.trainSteps !== null && engineVerification.trainSteps > 0 && (
                   <>
-                    <span className="text-[#2B3345]">·</span>
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
                     <span>{engineVerification.trainSteps.toLocaleString()} steps</span>
                   </>
                 )}
                 {engineVerification.valBpb !== null && (
                   <>
-                    <span className="text-[#2B3345]">·</span>
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
                     <span>val {engineVerification.valBpb.toFixed(3)} bpb</span>
                   </>
                 )}
                 {wasmArenaMb > 0 && (
                   <>
-                    <span className="text-[#2B3345]">·</span>
+                    <span className="text-[var(--studio-text-subtle)]">·</span>
                     <span>WASM Arena {wasmArenaMb.toFixed(1)} MiB</span>
                   </>
                 )}
@@ -800,20 +846,20 @@ export function OtelObservabilityView({
           </div>
 
           <div className="flex items-center gap-4 flex-wrap text-[11px] font-mono tabular-nums">
-            <div className="flex items-center gap-3 text-[#9AA4B8]">
+            <div className="flex items-center gap-3 flex-wrap text-[var(--studio-text-muted)]">
               <span>
-                S³ |q| <strong className="text-[#E6ECF8] font-medium">{s3Norm.toFixed(3)}</strong>
+                S³ |q| <strong className="text-[var(--studio-text-primary)] font-medium">{s3Norm.toFixed(3)}</strong>
               </span>
-              <span className="text-[#2B3345]">·</span>
+              <span className="text-[var(--studio-text-subtle)]">·</span>
               <span>
-                Cl+(0,6) <strong className="text-[#E6ECF8] font-medium">f{manifold.cl06Frame}</strong>
+                Cl+(0,6) <strong className="text-[var(--studio-text-primary)] font-medium">f{manifold.cl06Frame}</strong>
               </span>
-              <span className="text-[#2B3345]">·</span>
+              <span className="text-[var(--studio-text-subtle)]">·</span>
               <span>
-                CSR <strong className="text-[#E6ECF8] font-medium">{activeCellCount}/256</strong>
+                CSR <strong className="text-[var(--studio-text-primary)] font-medium">{activeCellCount}/256</strong>
               </span>
-              <span className="text-[#2B3345]">·</span>
-              <span className={preserve4DFiber ? 'text-[#38BDF8]' : 'text-[#F59E0B]'}>
+              <span className="text-[var(--studio-text-subtle)]">·</span>
+              <span className={preserve4DFiber ? 'text-[var(--studio-accent-ink)]' : 'text-[var(--studio-warning-text)]'}>
                 {preserve4DFiber ? '4D Kept-Fibre' : '2D Ablated'}
               </span>
             </div>
@@ -821,9 +867,9 @@ export function OtelObservabilityView({
               <button
                 type="button"
                 onClick={onTriggerLoadUorLut}
-                className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.1] bg-white/[0.05] px-2.5 py-1 text-[11px] font-sans font-medium text-[#F4F4F6] transition-colors hover:bg-white/[0.1]"
+                className="inline-flex items-center gap-1.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-2.5 py-1 text-[11px] font-sans font-medium text-[var(--studio-text-primary)] transition-colors hover:bg-[var(--studio-bg-active)] cursor-pointer"
               >
-                <Upload className="w-3 h-3 text-[#A1A1AA]" />
+                <Upload className="w-3 h-3 text-[var(--studio-text-muted)]" />
                 Load .uor-lut
               </button>
             )}
@@ -831,27 +877,27 @@ export function OtelObservabilityView({
         </div>
 
         {/* 4-Column Live System KPI Strip */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 bg-white/[0.02] border border-white/[0.055] rounded-2xl divide-y sm:divide-y-0 sm:divide-x divide-white/[0.05]">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px bg-[var(--studio-border-hairline)] border border-[var(--studio-border)] rounded-2xl overflow-hidden shadow-[var(--studio-shadow-sm)]">
           {/* CPU */}
-          <div className="p-3.5">
-            <div className="flex items-center justify-between text-[11px] text-[#7D879B]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[#9AA4B8]">
-                <Cpu className="w-3.5 h-3.5 text-[#38BDF8]" />
-                CPU & Frame
+          <div className="bg-[var(--studio-bg-surface)] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--studio-text-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] truncate">
+                <Cpu className="w-3.5 h-3.5 shrink-0 text-[var(--studio-accent-ink)]" />
+                CPU &amp; Frame
               </span>
-              <span className="font-mono tabular-nums">
+              <span className="font-mono tabular-nums shrink-0">
                 {hostSnapshot ? `${hostSnapshot.cpu.cores} cores` : `${gpuProbe?.hardwareConcurrency ?? '—'} threads`}
               </span>
             </div>
-            <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
-              <span className="text-[22px] font-semibold text-[#F1F5FD] leading-none">
+            <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums flex-wrap">
+              <span className="text-[22px] font-semibold text-[var(--studio-text-primary)] leading-none">
                 {hostSnapshot ? `${hostSnapshot.cpu.usagePct.toFixed(1)}%` : '—'}
               </span>
-              <span className="text-[11px] text-[#7D879B]">
+              <span className="text-[11px] text-[var(--studio-text-muted)]">
                 {latestPoint ? `${latestPoint.browserFps} fps · ${latestPoint.frameLatencyMs.toFixed(1)} ms` : 'sampling'}
               </span>
             </div>
-            <div className="mt-1.5 text-[10.5px] font-mono tabular-nums text-[#6E788E] truncate">
+            <div className="mt-1.5 text-[10.5px] font-mono tabular-nums text-[var(--studio-text-subtle)] truncate">
               {hostSnapshot
                 ? `Load ${hostSnapshot.cpu.loadAvg1m.toFixed(2)} / ${hostSnapshot.cpu.loadAvg5m.toFixed(2)} / ${hostSnapshot.cpu.loadAvg15m.toFixed(2)}`
                 : 'Browser WebGPU / WASM runtime'}
@@ -859,30 +905,32 @@ export function OtelObservabilityView({
           </div>
 
           {/* GPU */}
-          <div className="p-3.5">
-            <div className="flex items-center justify-between text-[11px] text-[#7D879B]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[#9AA4B8]">
-                <Gauge className="w-3.5 h-3.5 text-[#F59E0B]" />
-                GPU & Compute
+          <div className="bg-[var(--studio-bg-surface)] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--studio-text-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] truncate">
+                <Gauge className="w-3.5 h-3.5 shrink-0 text-[var(--studio-warning-text)]" />
+                GPU &amp; Compute
               </span>
               <button
                 type="button"
                 onClick={onToggleGpuInferencePriority}
-                className={`text-[10.5px] font-mono transition-colors ${
-                  gpuInferencePriority ? 'text-[#34D399]' : 'text-[#7D879B] hover:text-[#C8D1E3]'
+                className={`text-[10.5px] font-mono transition-colors shrink-0 cursor-pointer ${
+                  gpuInferencePriority
+                    ? 'text-[var(--studio-success-text)]'
+                    : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                 }`}
                 title="Toggle GPU Inference Priority (pauses background 3D motion during generation)"
               >
                 {gpuInferencePriority ? 'Priority On' : 'Priority Off'}
               </button>
             </div>
-            <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
+            <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums flex-wrap">
               {hostSnapshot?.gpu.available ? (
                 <>
-                  <span className="text-[22px] font-semibold text-[#F1F5FD] leading-none">
+                  <span className="text-[22px] font-semibold text-[var(--studio-text-primary)] leading-none">
                     {hostSnapshot.gpu.utilPct !== null ? `${hostSnapshot.gpu.utilPct}%` : 'Active'}
                   </span>
-                  <span className="text-[11px] text-[#7D879B]">
+                  <span className="text-[11px] text-[var(--studio-text-muted)]">
                     {hostSnapshot.gpu.memUsedMb !== null && hostSnapshot.gpu.memTotalMb !== null
                       ? `${Math.round(hostSnapshot.gpu.memUsedMb)} / ${Math.round(hostSnapshot.gpu.memTotalMb)} MiB`
                       : ''}
@@ -891,16 +939,16 @@ export function OtelObservabilityView({
                 </>
               ) : (
                 <>
-                  <span className="text-[17px] font-semibold text-[#F1F5FD] leading-none">
+                  <span className="text-[17px] font-semibold text-[var(--studio-text-primary)] leading-none">
                     {gpuProbe?.webgpuSupported ? 'WebGPU' : gpuProbe?.webglRenderer ? 'WebGL2' : 'CPU Only'}
                   </span>
-                  <span className="text-[11px] text-[#7D879B]">
+                  <span className="text-[11px] text-[var(--studio-text-muted)]">
                     {hostSnapshot ? 'No host nvidia-smi' : 'Browser probe'}
                   </span>
                 </>
               )}
             </div>
-            <div className="mt-1.5 text-[10.5px] font-mono text-[#6E788E] truncate">
+            <div className="mt-1.5 text-[10.5px] font-mono text-[var(--studio-text-subtle)] truncate">
               {hostSnapshot?.gpu.name ||
                 gpuProbe?.webgpuAdapterName ||
                 gpuProbe?.webglRenderer ||
@@ -909,54 +957,63 @@ export function OtelObservabilityView({
           </div>
 
           {/* Memory */}
-          <div className="p-3.5">
-            <div className="flex items-center justify-between text-[11px] text-[#7D879B]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[#9AA4B8]">
-                <HardDrive className="w-3.5 h-3.5 text-[#34D399]" />
-                Memory & Arena
+          <div className="bg-[var(--studio-bg-surface)] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--studio-text-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] truncate">
+                <HardDrive className="w-3.5 h-3.5 shrink-0 text-[var(--studio-success-text)]" />
+                Memory &amp; Arena
               </span>
-              <span className="font-mono tabular-nums">
-                {wasmArenaMb > 0 ? `WASM ${wasmArenaMb.toFixed(1)} MiB` : 'Browser runtime active'}
+              <span className="font-mono tabular-nums shrink-0">
+                {wasmArenaMb > 0 ? `WASM ${wasmArenaMb.toFixed(1)} MiB` : 'Sandbox active'}
               </span>
             </div>
-            <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
-              <span className="text-[22px] font-semibold text-[#F1F5FD] leading-none">
-                {hostSnapshot ? `${hostSnapshot.memory.usedPct.toFixed(1)}%` : latestPoint?.browserHeapMb !== null && latestPoint?.browserHeapMb !== undefined ? `${latestPoint.browserHeapMb} MiB` : '—'}
+            <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums flex-wrap">
+              <span className="text-[22px] font-semibold text-[var(--studio-text-primary)] leading-none">
+                {hostSnapshot
+                  ? `${hostSnapshot.memory.usedPct.toFixed(1)}%`
+                  : latestPoint?.browserHeapMb !== null && latestPoint?.browserHeapMb !== undefined
+                    ? `${latestPoint.browserHeapMb.toFixed(1)} MiB`
+                    : '—'}
               </span>
-              <span className="text-[11px] text-[#7D879B]">
+              <span className="text-[11px] text-[var(--studio-text-muted)]">
                 {hostSnapshot
                   ? `${formatBytesShort(hostSnapshot.memory.usedBytes)} / ${formatBytesShort(hostSnapshot.memory.totalBytes)}`
                   : 'JS Heap'}
               </span>
             </div>
-            <div className="mt-1.5 text-[10.5px] font-mono tabular-nums text-[#6E788E] truncate">
-              {latestPoint?.browserHeapMb !== null && latestPoint?.browserHeapMb !== undefined
-                ? `JS Heap ${latestPoint.browserHeapMb.toFixed(1)} MiB`
-                : 'JS Heap private in browser'}
-              {hostSnapshot ? ` · Node RSS ${formatBytesShort(hostSnapshot.memory.processRssBytes)}` : ''}
+            <div className="mt-1.5 text-[10.5px] font-mono tabular-nums text-[var(--studio-text-subtle)] truncate">
+              {hostSnapshot
+                ? `${
+                    latestPoint?.browserHeapMb !== null && latestPoint?.browserHeapMb !== undefined
+                      ? `JS Heap ${latestPoint.browserHeapMb.toFixed(1)} MiB · `
+                      : ''
+                  }Node RSS ${formatBytesShort(hostSnapshot.memory.processRssBytes)}`
+                : latestPoint?.browserHeapMb !== null && latestPoint?.browserHeapMb !== undefined
+                  ? 'Active managed tab heap'
+                  : 'JS Heap private in browser'}
             </div>
           </div>
 
           {/* Network & LLM */}
-          <div className="p-3.5">
-            <div className="flex items-center justify-between text-[11px] text-[#7D879B]">
-              <span className="inline-flex items-center gap-1.5 font-medium text-[#9AA4B8]">
-                <Network className="w-3.5 h-3.5 text-[#4F8BFF]" />
-                Network & LLM
+          <div className="bg-[var(--studio-bg-surface)] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--studio-text-muted)]">
+              <span className="inline-flex items-center gap-1.5 font-medium text-[var(--studio-text-secondary)] truncate">
+                <Network className="w-3.5 h-3.5 shrink-0 text-[var(--studio-accent-ink)]" />
+                Network &amp; LLM
               </span>
-              <span className="font-mono tabular-nums">
+              <span className="font-mono tabular-nums shrink-0">
                 {hostSnapshot ? `${hostSnapshot.network.httpRequestsTotal} API req` : `${recentResources.length} res`}
               </span>
             </div>
-            <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
-              <span className="text-[22px] font-semibold text-[#F1F5FD] leading-none">
+            <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums flex-wrap">
+              <span className="text-[22px] font-semibold text-[var(--studio-text-primary)] leading-none">
                 {latestLlm ? `${latestLlm.tokensPerSec.toFixed(1)}` : '—'}
               </span>
-              <span className="text-[11px] text-[#7D879B]">
+              <span className="text-[11px] text-[var(--studio-text-muted)]">
                 {latestLlm ? `tok/s · ${latestLlm.meanConfidencePct.toFixed(0)}% conf` : 'No LLM turns yet'}
               </span>
             </div>
-            <div className="mt-1.5 text-[10.5px] font-mono tabular-nums text-[#6E788E] truncate">
+            <div className="mt-1.5 text-[10.5px] font-mono tabular-nums text-[var(--studio-text-subtle)] truncate">
               {hostSnapshot?.network.procNetAvailable
                 ? `Rx ${formatRateKbps(hostSnapshot.network.rxBytesPerSec / 1024)} · Tx ${formatRateKbps(hostSnapshot.network.txBytesPerSec / 1024)}`
                 : `Browser Net ${formatRateKbps(latestPoint?.browserNetKbps ?? 0)}`}
@@ -971,7 +1028,7 @@ export function OtelObservabilityView({
             data-testid="telemetry-focus-tabs"
             role="tablist"
             aria-label="Telemetry chart focus"
-            className="inline-flex items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.03] p-1 text-xs font-medium"
+            className="inline-flex items-center gap-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] p-1 text-xs font-medium"
           >
             <button
               type="button"
@@ -980,8 +1037,8 @@ export function OtelObservabilityView({
               onClick={() => setChartFocus('inference')}
               className={`rounded-lg px-3 py-1 transition-colors cursor-pointer ${
                 chartFocus === 'inference'
-                  ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                  : 'text-[#8FA3C8] hover:text-white'
+                  ? 'bg-[var(--studio-bg-surface)] text-[var(--studio-text-primary)] shadow-[var(--studio-shadow-sm)]'
+                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
               }`}
             >
               Inference &amp; Memory
@@ -993,14 +1050,14 @@ export function OtelObservabilityView({
               onClick={() => setChartFocus('system')}
               className={`rounded-lg px-3 py-1 transition-colors cursor-pointer ${
                 chartFocus === 'system'
-                  ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                  : 'text-[#8FA3C8] hover:text-white'
+                  ? 'bg-[var(--studio-bg-surface)] text-[var(--studio-text-primary)] shadow-[var(--studio-shadow-sm)]'
+                  : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
               }`}
             >
               System &amp; Network
             </button>
           </div>
-          <span className="font-mono text-[10.5px] text-[#7D92BA]">
+          <span className="font-mono text-[10.5px] text-[var(--studio-text-muted)]">
             {chartFocus === 'inference'
               ? 'Active LLM & WASM performance'
               : 'Host OS metrics & browser transfers'}
@@ -1014,6 +1071,22 @@ export function OtelObservabilityView({
             title="LLM Inference Throughput & Confidence Over Time"
             subtitle="Recorded generation turns from Studio & API · click any point to inspect its 4D trace"
             labels={llmLabels}
+            normalizeSeries={llmNormalized}
+            headerAction={
+              <button
+                type="button"
+                data-testid="telemetry-llm-scale-toggle"
+                onClick={() => setLlmNormalized((v) => !v)}
+                title="Toggle between raw metric units and per-series normalized percentage scale"
+                className={`rounded-md border px-1.5 py-0.5 font-mono text-[9.5px] transition-colors cursor-pointer ${
+                  llmNormalized
+                    ? 'border-[var(--studio-accent)]/40 bg-[var(--studio-accent-soft)] text-[var(--studio-accent-ink)]'
+                    : 'border-[var(--studio-border)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+                }`}
+              >
+                {llmNormalized ? '% Peak' : 'Raw'}
+              </button>
+            }
             emptyMessage="Send a prompt in Agent Chat or hit /api/v1/chat/completions to chart real LLM inference metrics."
             onPointClick={(idx) => {
               const pt = llmMetrics[idx];
@@ -1023,7 +1096,7 @@ export function OtelObservabilityView({
               {
                 id: 'llm-toks',
                 label: 'Speed',
-                color: '#38BDF8',
+                color: '#0EA5E9',
                 unit: ' tok/s',
                 values: llmMetrics.map((m) => m.tokensPerSec),
                 formatValue: (v) => `${v.toFixed(1)} tok/s`,
@@ -1031,7 +1104,7 @@ export function OtelObservabilityView({
               {
                 id: 'llm-conf',
                 label: 'Conf',
-                color: '#34D399',
+                color: '#10B981',
                 unit: '%',
                 values: llmMetrics.map((m) => m.meanConfidencePct),
                 formatValue: (v) => `${v.toFixed(0)}%`,
@@ -1056,7 +1129,7 @@ export function OtelObservabilityView({
               {
                 id: 'host-mem',
                 label: 'Host RAM',
-                color: '#34D399',
+                color: '#10B981',
                 unit: '%',
                 values: history.map((h) => h.hostMemPct),
               },
@@ -1066,6 +1139,14 @@ export function OtelObservabilityView({
                 color: '#F59E0B',
                 unit: '%',
                 values: history.map((h) => h.hostGpuPct),
+              },
+              {
+                id: 'browser-heap',
+                label: 'JS Heap',
+                color: '#A78BFA',
+                unit: ' MiB',
+                values: history.map((h) => h.browserHeapMb),
+                formatValue: (v) => `${v.toFixed(1)} MiB`,
               },
               {
                 id: 'wasm-mb',
@@ -1089,7 +1170,7 @@ export function OtelObservabilityView({
               {
                 id: 'host-cpu',
                 label: 'Host CPU',
-                color: '#38BDF8',
+                color: '#0EA5E9',
                 unit: '%',
                 values: history.map((h) => h.hostCpuPct),
               },
@@ -1111,7 +1192,7 @@ export function OtelObservabilityView({
               {
                 id: 'host-rx',
                 label: 'Host Rx',
-                color: '#38BDF8',
+                color: '#0EA5E9',
                 unit: ' KiB/s',
                 values: history.map((h) => h.hostNetRxKbps),
                 formatValue: (v) => formatRateKbps(v),
@@ -1119,7 +1200,7 @@ export function OtelObservabilityView({
               {
                 id: 'host-tx',
                 label: 'Host Tx',
-                color: '#34D399',
+                color: '#10B981',
                 unit: ' KiB/s',
                 values: history.map((h) => h.hostNetTxKbps),
                 formatValue: (v) => formatRateKbps(v),
@@ -1141,13 +1222,13 @@ export function OtelObservabilityView({
         {/* Bottom 12-Column Detail Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
           {/* Compact Recent Turn Summary (links to Lab -> Traces for full inspection) */}
-          <div className="lg:col-span-8 bg-white/[0.02] border border-white/[0.055] rounded-2xl flex flex-col">
-            <div className="px-4 py-3 border-b border-white/[0.05] flex flex-wrap items-center justify-between gap-2">
+          <div className="studio-glass-card lg:col-span-8 rounded-2xl flex flex-col">
+            <div className="px-4 py-3 border-b border-[var(--studio-border-hairline)] flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-[12px] font-medium text-[#E6ECF8]">
+                <div className="text-[12px] font-medium text-[var(--studio-text-primary)]">
                   Recent Turn Telemetry
                 </div>
-                <div className="text-[10.5px] text-[#7D879B]">
+                <div className="text-[10.5px] text-[var(--studio-text-muted)]">
                   Live per-turn speed and span summary · open Traces for full 4D token inspection
                 </div>
               </div>
@@ -1155,7 +1236,7 @@ export function OtelObservabilityView({
                 <button
                   type="button"
                   onClick={onOpenTraces}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-white/[0.03] px-2.5 py-1 text-[11px] font-medium text-[#9CC7FF] transition-colors hover:border-[#38BDF8]/40 hover:text-white cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-2.5 py-1 text-[11px] font-medium text-[var(--studio-accent-ink)] transition-colors hover:border-[var(--studio-accent)]/40 hover:text-[var(--studio-text-primary)] cursor-pointer"
                 >
                   <span>Open Traces ({unifiedTraces.length})</span>
                   <ArrowUpRight className="w-3 h-3" />
@@ -1164,14 +1245,14 @@ export function OtelObservabilityView({
             </div>
 
             {unifiedTraces.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-[11.5px] text-[#6E788E]">
+              <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-[11.5px] text-[var(--studio-text-muted)]">
                 <p>No inference turns recorded yet.</p>
-                <p className="text-[10.5px] text-[#555F75] mt-1">
+                <p className="text-[10.5px] text-[var(--studio-text-subtle)] mt-1">
                   Send a prompt in Agent Chat to record throughput, confidence, and 4D Hopf metrics.
                 </p>
               </div>
             ) : (
-              <div className="divide-y divide-white/[0.045] p-2">
+              <div className="divide-y divide-[var(--studio-border-hairline)] p-2">
                 {unifiedTraces.slice(0, 5).map((item) => {
                   const t = item.trace;
                   const genCount =
@@ -1184,13 +1265,13 @@ export function OtelObservabilityView({
                       key={t.traceId}
                       type="button"
                       onClick={() => onInspectTrace(t.traceId)}
-                      className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-white/[0.04] cursor-pointer group"
+                      className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-[var(--studio-bg-hover)] cursor-pointer group"
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[11.5px] font-medium text-[#E6ECF8]">
+                        <div className="truncate text-[11.5px] font-medium text-[var(--studio-text-primary)]">
                           {t.promptSummary || 'Inference turn'}
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-[#6E788E]">
+                        <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-[var(--studio-text-muted)]">
                           <span className="truncate">{item.model}</span>
                           <span>·</span>
                           <span>{t.spans.length} spans</span>
@@ -1199,11 +1280,11 @@ export function OtelObservabilityView({
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-3 font-mono text-[10.5px] tabular-nums">
-                        <span className="text-[#38BDF8]">
+                        <span className="text-[var(--studio-accent-ink)]">
                           {tokSec > 0 ? `${tokSec.toFixed(1)} tok/s` : '—'}
                         </span>
-                        <span className="text-[#8E98AE]">{durMs.toFixed(0)} ms</span>
-                        <ArrowUpRight className="w-3.5 h-3.5 text-[#5E687D] group-hover:text-[#38BDF8] transition-colors" />
+                        <span className="text-[var(--studio-text-muted)]">{durMs.toFixed(0)} ms</span>
+                        <ArrowUpRight className="w-3.5 h-3.5 text-[var(--studio-text-subtle)] group-hover:text-[var(--studio-accent-ink)] transition-colors" />
                       </div>
                     </button>
                   );
@@ -1215,8 +1296,8 @@ export function OtelObservabilityView({
           {/* Hardware Inventory & Browser Network Activity (4 cols) */}
           <div className="lg:col-span-4 space-y-3.5">
             {/* Hardware Inventory */}
-            <div className="bg-white/[0.02] border border-white/[0.055] rounded-2xl p-4">
-              <div className="text-[12px] font-medium text-[#E6ECF8] mb-2.5">
+            <div className="studio-glass-card rounded-2xl p-4">
+              <div className="text-[12px] font-medium text-[var(--studio-text-primary)] mb-2.5">
                 {hostSnapshot ? 'Host & Browser Hardware' : 'Browser Compute Environment'}
               </div>
               <dl className="space-y-1.5 text-[11px]">
@@ -1273,10 +1354,10 @@ export function OtelObservabilityView({
                 ].map((row) => (
                   <div
                     key={row.k}
-                    className="flex items-baseline justify-between gap-3 py-1 border-b border-white/[0.045] last:border-b-0"
+                    className="flex items-baseline justify-between gap-3 py-1 border-b border-[var(--studio-border-hairline)] last:border-b-0"
                   >
-                    <dt className="text-[#7D879B] shrink-0">{row.k}</dt>
-                    <dd className="text-[#D4DCEB] font-mono tabular-nums text-right truncate">
+                    <dt className="text-[var(--studio-text-muted)] shrink-0">{row.k}</dt>
+                    <dd className="text-[var(--studio-text-primary)] font-mono tabular-nums text-right truncate">
                       {row.v}
                     </dd>
                   </div>
@@ -1285,17 +1366,17 @@ export function OtelObservabilityView({
             </div>
 
             {/* Live Browser Network Requests */}
-            <div className="bg-white/[0.02] border border-white/[0.055] rounded-2xl p-4">
+            <div className="studio-glass-card rounded-2xl p-4">
               <div className="flex items-center justify-between mb-2">
-                <div className="text-[12px] font-medium text-[#E6ECF8]">
+                <div className="text-[12px] font-medium text-[var(--studio-text-primary)]">
                   Recent Browser Network
                 </div>
-                <span className="text-[10px] font-mono tabular-nums text-[#6E788E]">
+                <span className="text-[10px] font-mono tabular-nums text-[var(--studio-text-subtle)]">
                   {recentResources.length} entries
                 </span>
               </div>
               {recentResources.length === 0 ? (
-                <div className="text-[11px] text-[#646E84] py-4 text-center">
+                <div className="text-[11px] text-[var(--studio-text-muted)] py-4 text-center">
                   No browser network transfers captured yet.
                 </div>
               ) : (
@@ -1303,12 +1384,12 @@ export function OtelObservabilityView({
                   {recentResources.slice(0, 10).map((r, i) => (
                     <div
                       key={`${r.name}-${r.timestampMs}-${i}`}
-                      className="flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums py-1 border-b border-[#161B26] last:border-b-0"
+                      className="flex items-center justify-between gap-2 text-[10.5px] font-mono tabular-nums py-1 border-b border-[var(--studio-border-hairline)] last:border-b-0"
                     >
-                      <span className="text-[#C8D1E3] truncate" title={r.name}>
+                      <span className="text-[var(--studio-text-secondary)] truncate" title={r.name}>
                         {r.name}
                       </span>
-                      <span className="text-[#7D879B] shrink-0">
+                      <span className="text-[var(--studio-text-muted)] shrink-0">
                         {r.transferSize > 0 ? formatBytesShort(r.transferSize) : r.initiatorType} · {r.durationMs}ms
                       </span>
                     </div>

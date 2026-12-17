@@ -259,24 +259,24 @@ export function AntigravityTaskBoundaryCard({
           type="button"
           onClick={() => setExpanded((v) => !v)}
           aria-expanded={expanded}
-          className="flex min-w-0 items-center gap-1.5 py-0.5 text-left text-[#8D97AB] transition-colors hover:text-[#E2E8F5] cursor-pointer"
+          className="flex min-w-0 items-center gap-1.5 py-0.5 text-left text-[var(--studio-text-secondary)] transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
         >
           {isStreaming ? (
-            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[#38BDF8]" />
+            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-[var(--studio-accent)]" />
           ) : expanded ? (
-            <ChevronDown className="h-3 w-3 shrink-0 text-[#6F7B91]" />
+            <ChevronDown className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
           ) : (
-            <ChevronRight className="h-3 w-3 shrink-0 text-[#6F7B91]" />
+            <ChevronRight className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
           )}
-          <span className="truncate font-medium text-[#AEB8CC]">{headerTitle}</span>
+          <span className="truncate font-medium text-[var(--studio-text-primary)]">{headerTitle}</span>
           {visibleTools.length > 0 && (
-            <span className="font-mono text-[10.5px] tabular-nums text-[#697489]">
+            <span className="font-mono text-[10.5px] tabular-nums text-[var(--studio-text-muted)]">
               · {visibleTools.length} {visibleTools.length === 1 ? 'step' : 'steps'}
               {totalDurationMs > 0 ? ` (${totalDurationMs}ms)` : ''}
             </span>
           )}
           {!isStreaming && errorCount > 0 && (
-            <span className="font-mono text-[10.5px] tabular-nums text-[#FCA5A5]">
+            <span className="font-mono text-[10.5px] tabular-nums text-[var(--studio-danger)]">
               · {errorCount} failed
             </span>
           )}
@@ -287,7 +287,7 @@ export function AntigravityTaskBoundaryCard({
             type="button"
             data-testid="task-card-execute-plan"
             onClick={() => onExecuteTaskPlan(taskSteps)}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[10.5px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/22 hover:text-white cursor-pointer"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--studio-accent-text)] transition-colors hover:brightness-110 cursor-pointer"
           >
             <Play className="h-2.5 w-2.5" />
             <span>Execute Plan</span>
@@ -296,7 +296,7 @@ export function AntigravityTaskBoundaryCard({
       </div>
 
       {expanded && (
-        <div className="mt-1.5 ml-1.5 space-y-1.5 border-l border-[#38BDF8]/25 pl-3">
+        <div className="mt-1.5 ml-1.5 space-y-1.5 border-l border-[var(--studio-accent-border)] pl-3">
           {hasSteps && (
             <div className="space-y-1 py-0.5">
               {taskSteps.map((step, sIdx) => (
@@ -313,26 +313,26 @@ export function AntigravityTaskBoundaryCard({
                       className={`shrink-0 ${onToggleTaskStep ? 'cursor-pointer hover:opacity-85' : 'cursor-default'}`}
                     >
                       {step.status === 'done' ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[var(--studio-success)]" />
                       ) : step.status === 'in_progress' && isStreaming ? (
-                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[#38BDF8]" />
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--studio-accent)]" />
                       ) : step.status === 'in_progress' ? (
-                        <Circle className="h-3.5 w-3.5 shrink-0 text-[#FBBF24]" />
+                        <Circle className="h-3.5 w-3.5 shrink-0 text-[var(--studio-warning)]" />
                       ) : step.status === 'failed' ? (
-                        <XCircle className="h-3.5 w-3.5 shrink-0 text-[#F87171]" />
+                        <XCircle className="h-3.5 w-3.5 shrink-0 text-[var(--studio-danger)]" />
                       ) : (
-                        <Circle className="h-3.5 w-3.5 shrink-0 text-[#556075]" />
+                        <Circle className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
                       )}
                     </button>
                     <span
                       className={
                         step.status === 'done'
-                          ? 'text-[#8F99AD] line-through decoration-white/20'
+                          ? 'text-[var(--studio-text-muted)] line-through'
                           : step.status === 'in_progress'
-                            ? 'font-medium text-white'
+                            ? 'font-medium text-[var(--studio-text-primary)]'
                             : step.status === 'failed'
-                              ? 'text-[#FCA5A5]'
-                              : 'text-[#747F95]'
+                              ? 'text-[var(--studio-danger)]'
+                              : 'text-[var(--studio-text-secondary)]'
                       }
                     >
                       {step.title}
@@ -342,7 +342,7 @@ export function AntigravityTaskBoundaryCard({
                     <button
                       type="button"
                       onClick={() => onRunTaskStep(step.title)}
-                      className="shrink-0 rounded border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 text-[10px] font-medium text-[#93B8FF] opacity-0 transition-all group-hover:opacity-100 hover:border-[#38BDF8]/40 hover:bg-[#38BDF8]/15 hover:text-white cursor-pointer"
+                      className="shrink-0 rounded border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--studio-accent-text)] opacity-0 transition-all group-hover:opacity-100 focus-visible:opacity-100 hover:border-[var(--studio-accent-border)] cursor-pointer"
                     >
                       Run
                     </button>
@@ -371,30 +371,30 @@ export function AntigravityTaskBoundaryCard({
                         type="button"
                         onClick={() => setExpandedToolIdx(isOpen ? null : tIdx)}
                         aria-expanded={isOpen}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:text-white cursor-pointer"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
                       >
                         {isOpen ? (
-                          <ChevronDown className="h-3 w-3 shrink-0 text-[#71717A]" />
+                          <ChevronDown className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
                         ) : (
-                          <ChevronRight className="h-3 w-3 shrink-0 text-[#71717A]" />
+                          <ChevronRight className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
                         )}
                         {tc.name === 'python_exec' ? (
-                          <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+                          <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
                         ) : tc.name === 'linux_exec' ? (
-                          <Terminal strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+                          <Terminal strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
                         ) : tc.name === 'workspace_grep' ? (
-                          <Search strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+                          <Search strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
                         ) : tc.name === 'artifact_write' ? (
-                          <FileText strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+                          <FileText strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
                         ) : isFileTool ? (
-                          <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+                          <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
                         ) : (
-                          <Wrench strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
+                          <Wrench strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
                         )}
-                        <span className="shrink-0 whitespace-nowrap font-medium text-[#E4E4E7]">
+                        <span className="shrink-0 whitespace-nowrap font-medium text-[var(--studio-text-primary)]">
                           {title}
                         </span>
-                        <span className="truncate font-mono text-[11px] text-[#71717A]">
+                        <span className="truncate font-mono text-[11px] text-[var(--studio-text-muted)]">
                           {preview}
                         </span>
                       </button>
@@ -404,7 +404,7 @@ export function AntigravityTaskBoundaryCard({
                           <button
                             type="button"
                             onClick={() => onOpenFile(String(tc.args.path))}
-                            className="whitespace-nowrap text-[10.5px] text-[#7AA8FF] transition-colors hover:text-white"
+                            className="whitespace-nowrap text-[10.5px] text-[var(--studio-accent-text)] transition-colors hover:underline cursor-pointer"
                           >
                             Open
                           </button>
@@ -415,7 +415,7 @@ export function AntigravityTaskBoundaryCard({
                             <button
                               type="button"
                               onClick={() => onOpenDiffForFile(String(tc.args.path))}
-                              className="whitespace-nowrap text-[10.5px] text-[#FBBF24] transition-colors hover:text-[#FDE68A]"
+                              className="whitespace-nowrap text-[10.5px] text-[var(--studio-warning)] transition-colors hover:underline cursor-pointer"
                             >
                               Diff
                             </button>
@@ -430,7 +430,7 @@ export function AntigravityTaskBoundaryCard({
                               onClick={() =>
                                 onRunCommandInTerminal(String(tc.args.command).trim())
                               }
-                              className="whitespace-nowrap text-[10.5px] text-[#6EE7B7] transition-colors hover:text-white"
+                              className="whitespace-nowrap text-[10.5px] text-[var(--studio-success)] transition-colors hover:underline cursor-pointer"
                             >
                               Run
                             </button>
@@ -439,14 +439,14 @@ export function AntigravityTaskBoundaryCard({
                           <button
                             type="button"
                             onClick={() => onOpenArtifactByName(String(tc.args.name))}
-                            className="whitespace-nowrap text-[10.5px] text-[#34D399] transition-colors hover:text-white"
+                            className="whitespace-nowrap text-[10.5px] text-[var(--studio-success)] transition-colors hover:underline cursor-pointer"
                           >
                             View
                           </button>
                         )}
                         <span
                           className={`font-mono text-[10px] tabular-nums ${
-                            tc.ok ? 'text-[#667085]' : 'text-[#FCA5A5]'
+                            tc.ok ? 'text-[var(--studio-text-muted)]' : 'text-[var(--studio-danger)]'
                           }`}
                         >
                           {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
@@ -455,19 +455,19 @@ export function AntigravityTaskBoundaryCard({
                     </div>
 
                     {isOpen && (
-                      <div className="max-h-52 overflow-auto rounded-md border border-white/[0.06] bg-[#09090B] p-3 font-mono text-[11px] leading-relaxed">
+                      <div className="studio-code-well max-h-52 overflow-auto rounded-md border border-[var(--studio-border)] p-3 font-mono text-[11px] leading-relaxed">
                         {tc.name === 'workspace_replace' &&
                         typeof (tc.args.target ?? tc.args.old_text) === 'string' &&
                         typeof (tc.args.replacement ?? tc.args.new_text) === 'string' ? (
                           <div className="space-y-2">
-                            <div className="overflow-x-auto rounded-md border border-white/[0.05] bg-[#0D0D10]">
+                            <div className="overflow-x-auto rounded-md border border-white/[0.06] bg-[#0B101D]">
                               {String(tc.args.target ?? tc.args.old_text)
                                 .split('\n')
                                 .slice(0, 14)
                                 .map((line, li) => (
                                   <div
                                     key={`del-${li}`}
-                                    className="bg-[#261419]/80 px-2.5 py-0.5 whitespace-pre text-[#FCA5A5]"
+                                    className="bg-rose-500/15 px-2.5 py-0.5 whitespace-pre text-[#FCA5A5]"
                                   >
                                     - {line}
                                   </div>
@@ -478,19 +478,19 @@ export function AntigravityTaskBoundaryCard({
                                 .map((line, li) => (
                                   <div
                                     key={`add-${li}`}
-                                    className="bg-[#11261C]/80 px-2.5 py-0.5 whitespace-pre text-[#86EFAC]"
+                                    className="bg-emerald-500/15 px-2.5 py-0.5 whitespace-pre text-[#86EFAC]"
                                   >
                                     + {line}
                                   </div>
                                 ))}
                             </div>
-                            <div className="text-[10.5px] text-[#8A94A8]">{tc.output}</div>
+                            <div className="text-[10.5px] text-[#9FB0CC]">{tc.output}</div>
                           </div>
                         ) : tc.name === 'python_exec' &&
                           typeof (tc.args.code ?? tc.args.script) === 'string' &&
                           String(tc.args.code ?? tc.args.script).trim().length > 0 ? (
                           <div className="space-y-2">
-                            <pre className="overflow-x-auto rounded-lg border border-white/[0.05] bg-[#090C13] px-2.5 py-2 whitespace-pre-wrap text-[#DCE6FA]">
+                            <pre className="overflow-x-auto rounded-lg border border-white/[0.06] bg-[#0B101D] px-2.5 py-2 whitespace-pre-wrap text-[#DCE6FA]">
                               {String(tc.args.code ?? tc.args.script)
                                 .split(/\r?\n/)
                                 .slice(0, 16)
@@ -552,13 +552,13 @@ export function AntigravityTurnReviewCard({
   return (
     <div
       data-testid="antigravity-review-card"
-      className="overflow-hidden rounded-[10px] border border-white/[0.09] bg-[#131317] shadow-[0_12px_32px_rgba(0,0,0,0.4)]"
+      className="studio-glass-card overflow-hidden rounded-xl border border-[var(--studio-border)]"
     >
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-3.5 py-2 text-[12px]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] px-3.5 py-2 text-[12px]">
         <div className="flex min-w-0 items-center gap-2">
-          <FileDiff strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
-          <span className="font-medium text-[#F4F4F6]">
+          <FileDiff strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
+          <span className="font-medium text-[var(--studio-text-primary)]">
             {hasEdits && hasArtifacts
               ? 'Changes & Artifacts'
               : hasEdits
@@ -567,8 +567,8 @@ export function AntigravityTurnReviewCard({
           </span>
           {hasEdits && (totalAdded > 0 || totalRemoved > 0) && (
             <span className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
-              {totalAdded > 0 && <span className="text-[#34D399]">+{totalAdded}</span>}
-              {totalRemoved > 0 && <span className="text-[#F87171]">−{totalRemoved}</span>}
+              {totalAdded > 0 && <span className="text-[var(--studio-success)]">+{totalAdded}</span>}
+              {totalRemoved > 0 && <span className="text-[var(--studio-danger)]">−{totalRemoved}</span>}
             </span>
           )}
         </div>
@@ -578,7 +578,7 @@ export function AntigravityTurnReviewCard({
             <button
               type="button"
               onClick={onAcceptAllFiles}
-              className="flex items-center gap-1 rounded-md bg-[#F4F4F6] px-2.5 py-1 text-[11px] font-medium text-[#09090B] transition-colors hover:bg-white cursor-pointer"
+              className="flex items-center gap-1 rounded-md bg-[var(--studio-cta-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 cursor-pointer"
             >
               <Check className="h-3 w-3" />
               <span>Accept All</span>
@@ -589,7 +589,7 @@ export function AntigravityTurnReviewCard({
               type="button"
               onClick={() => onRewindToCheckpoint(checkpointForTurn)}
               title="Restore conversation & workspace files to before this turn"
-              className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.06] hover:text-white cursor-pointer"
+              className="flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               <History className="h-3 w-3" />
               <span>Rewind</span>
@@ -599,27 +599,27 @@ export function AntigravityTurnReviewCard({
       </div>
 
       {/* Body Rows: Artifacts + Edited Files */}
-      <div className="divide-y divide-white/[0.05]">
+      <div className="divide-y divide-[var(--studio-border-hairline)]">
         {artifactNames.map((artName) => (
           <div
             key={`art-${artName}`}
-            className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs transition-colors hover:bg-white/[0.03]"
+            className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs transition-colors hover:bg-[var(--studio-bg-hover)]"
           >
             <button
               type="button"
               onClick={() => onOpenArtifactByName(artName)}
               className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
             >
-              <FileText strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[#71717A]" />
-              <span className="truncate font-mono text-[11.5px] font-medium text-[#F4F4F6]">
+              <FileText strokeWidth={1.65} className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
+              <span className="truncate font-mono text-[11.5px] font-medium text-[var(--studio-text-primary)]">
                 {artName}
               </span>
-              <span className="shrink-0 text-[11px] text-[#71717A]">Artifact</span>
+              <span className="shrink-0 text-[11px] text-[var(--studio-text-muted)]">Artifact</span>
             </button>
             <button
               type="button"
               onClick={() => onOpenArtifactByName(artName)}
-              className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+              className="shrink-0 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               Review
             </button>
@@ -631,7 +631,7 @@ export function AntigravityTurnReviewCard({
           return (
             <div
               key={`edit-${file.path}`}
-              className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs transition-colors hover:bg-white/[0.03]"
+              className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs transition-colors hover:bg-[var(--studio-bg-hover)]"
             >
               <button
                 type="button"
@@ -640,18 +640,18 @@ export function AntigravityTurnReviewCard({
                     ? onOpenDiffForFile(file.path)
                     : onOpenFile(file.path)
                 }
-                className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
               >
-                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
-                <span className="truncate font-mono text-[11.5px] text-[#E2E8F5]">
+                <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--studio-accent-text)]" />
+                <span className="truncate font-mono text-[11.5px] text-[var(--studio-text-primary)]">
                   {file.path}
                 </span>
                 <span className="flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums">
                   {file.addedLines > 0 && (
-                    <span className="text-[#4ADE80]">+{file.addedLines}</span>
+                    <span className="text-[var(--studio-success)]">+{file.addedLines}</span>
                   )}
                   {file.removedLines > 0 && (
-                    <span className="text-[#F87171]">−{file.removedLines}</span>
+                    <span className="text-[var(--studio-danger)]">−{file.removedLines}</span>
                   )}
                 </span>
               </button>
@@ -660,7 +660,7 @@ export function AntigravityTurnReviewCard({
                   <button
                     type="button"
                     onClick={() => onOpenDiffForFile(file.path)}
-                    className="rounded-md border border-[#FBBF24]/25 bg-[#FBBF24]/10 px-2 py-0.5 text-[10.5px] font-medium text-[#FCD34D] transition-colors hover:bg-[#FBBF24]/20 hover:text-white"
+                    className="rounded-md border border-[var(--studio-warning-border)] bg-[var(--studio-warning-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--studio-warning)] transition-colors hover:brightness-110 cursor-pointer"
                   >
                     Review Diff
                   </button>
@@ -668,7 +668,7 @@ export function AntigravityTurnReviewCard({
                   <button
                     type="button"
                     onClick={() => onOpenFile(file.path)}
-                    className="rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[10.5px] text-[#9BA6BC] transition-colors hover:text-white"
+                    className="rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
                   >
                     Open
                   </button>

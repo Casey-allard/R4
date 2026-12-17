@@ -23,6 +23,15 @@ export function InteractiveDecisionCard({
 
   const toggleOption = (qIdx: number, option: string, isMulti: boolean) => {
     if (disabled || submittedSummary) return;
+    if (!isMulti) {
+      setOtherActive((o) => ({ ...o, [qIdx]: false }));
+      setCustomInputs((c) => {
+        if (!(qIdx in c)) return c;
+        const next = { ...c };
+        delete next[qIdx];
+        return next;
+      });
+    }
     setSelections((prev) => {
       const current = prev[qIdx] ?? [];
       if (isMulti) {
@@ -32,7 +41,6 @@ export function InteractiveDecisionCard({
           [qIdx]: exists ? current.filter((item) => item !== option) : [...current, option],
         };
       }
-      setOtherActive((o) => ({ ...o, [qIdx]: false }));
       return { ...prev, [qIdx]: [option] };
     });
   };
@@ -56,10 +64,10 @@ export function InteractiveDecisionCard({
     return (
       <div
         data-testid="interactive-decision-card"
-        className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.08] px-3 py-2 text-xs text-[#A7F3D0]"
+        className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-3 py-2 text-xs text-[var(--studio-success)]"
       >
         <span className="flex min-w-0 items-center gap-2">
-          <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+          <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
           <span className="truncate font-medium">Answered: {submittedSummary}</span>
         </span>
       </div>
@@ -70,14 +78,14 @@ export function InteractiveDecisionCard({
     <form
       onSubmit={handleSubmit}
       data-testid="interactive-decision-card"
-      className="mt-3 space-y-3 rounded-2xl border border-[#38BDF8]/25 bg-[#0A0F1A]/82 p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_10px_30px_rgba(0,0,0,0.38)] backdrop-blur-xl"
+      className="studio-glass-card mt-3 space-y-3 rounded-2xl border border-[var(--studio-accent-border)] p-3.5"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[#7DD3FC]">
+        <span className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-[var(--studio-accent-text)]">
           <Sparkles className="h-3.5 w-3.5" />
           <span>Choose an option to continue</span>
         </span>
-        <span className="font-mono text-[10px] text-[#7A8499]">
+        <span className="font-mono text-[10px] text-[var(--studio-text-muted)]">
           {block.questions.length} {block.questions.length === 1 ? 'decision' : 'decisions'}
         </span>
       </div>
@@ -87,7 +95,9 @@ export function InteractiveDecisionCard({
         const isMulti = Boolean(q.isMultiSelect);
         return (
           <div key={qIdx} className="space-y-2">
-            <div className="text-[12.5px] font-medium text-[#EEF3FC]">{q.question}</div>
+            <div className="text-[12.5px] font-medium text-[var(--studio-text-primary)]">
+              {q.question}
+            </div>
             <div className="space-y-1.5">
               {q.options.map((opt, optIdx) => {
                 const isRec = /^\(Recommended\)\s*/i.test(opt);
@@ -102,16 +112,16 @@ export function InteractiveDecisionCard({
                     onClick={() => toggleOption(qIdx, opt, isMulti)}
                     className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-all cursor-pointer disabled:opacity-50 ${
                       selected
-                        ? 'border-[#38BDF8]/65 bg-[#38BDF8]/16 text-white shadow-[0_0_0_1px_rgba(56,189,248,0.2)]'
-                        : 'border-white/[0.08] bg-white/[0.03] text-[#CBD5E1] hover:border-white/[0.18] hover:bg-white/[0.07] hover:text-white'
+                        ? 'border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] text-[var(--studio-text-primary)]'
+                        : 'border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-secondary)] hover:border-[var(--studio-border)] hover:text-[var(--studio-text-primary)]'
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <span
                         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-md border font-mono text-[10px] ${
                           selected
-                            ? 'border-[#38BDF8] bg-[#38BDF8] text-[#090B0F]'
-                            : 'border-white/[0.16] text-[#8E98AC]'
+                            ? 'border-[var(--studio-accent)] bg-[var(--studio-accent)] text-[var(--studio-text-on-accent)]'
+                            : 'border-[var(--studio-border)] text-[var(--studio-text-muted)]'
                         }`}
                       >
                         {selected ? <Check className="h-3 w-3" /> : optIdx + 1}
@@ -119,7 +129,7 @@ export function InteractiveDecisionCard({
                       <span className="min-w-0 break-words">{cleanLabel}</span>
                     </span>
                     {isRec && (
-                      <span className="shrink-0 rounded-full border border-emerald-400/35 bg-emerald-400/12 px-2 py-0.5 text-[10px] font-medium text-[#6EE7B7]">
+                      <span className="shrink-0 rounded-full border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-2 py-0.5 text-[10px] font-medium text-[var(--studio-success)]">
                         Recommended
                       </span>
                     )}
@@ -130,8 +140,8 @@ export function InteractiveDecisionCard({
               {/* Other custom response option */}
               <div className="pt-0.5">
                 {otherActive[qIdx] ? (
-                  <div className="flex items-center gap-2 rounded-xl border border-white/[0.12] bg-[#070A12] px-2.5 py-1.5">
-                    <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[#7DD3FC]" />
+                  <div className="flex items-center gap-2 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1.5">
+                    <MessageSquare className="h-3.5 w-3.5 shrink-0 text-[var(--studio-accent-text)]" />
                     <input
                       type="text"
                       value={customInputs[qIdx] ?? ''}
@@ -141,7 +151,7 @@ export function InteractiveDecisionCard({
                       placeholder="Type custom answer…"
                       aria-label={`Custom answer for question ${qIdx + 1}`}
                       autoFocus
-                      className="min-w-0 flex-1 bg-transparent text-xs text-white placeholder-[#687387] focus:outline-none"
+                      className="min-w-0 flex-1 bg-transparent text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:outline-none"
                     />
                   </div>
                 ) : (
@@ -154,7 +164,7 @@ export function InteractiveDecisionCard({
                       }
                       setOtherActive((prev) => ({ ...prev, [qIdx]: true }));
                     }}
-                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-[#8B95AA] transition-colors hover:bg-white/[0.05] hover:text-white cursor-pointer"
+                    className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                   >
                     <MessageSquare className="h-3 w-3" />
                     <span>Other…</span>
@@ -166,12 +176,12 @@ export function InteractiveDecisionCard({
         );
       })}
 
-      <div className="flex items-center justify-end border-t border-white/[0.06] pt-2.5">
+      <div className="flex items-center justify-end border-t border-[var(--studio-border-hairline)] pt-2.5">
         <button
           type="submit"
           disabled={disabled || !hasAnyAnswer}
           data-testid="decision-submit-btn"
-          className="inline-flex items-center gap-1.5 rounded-xl bg-[#38BDF8] px-3 py-1.5 text-xs font-semibold text-[#090B0F] transition-all hover:bg-[#7DD3FC] active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+          className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
         >
           <SendHorizontal className="h-3.5 w-3.5" />
           <span>Submit Answer</span>

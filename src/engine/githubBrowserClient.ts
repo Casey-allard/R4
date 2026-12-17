@@ -888,6 +888,8 @@ export interface GitHubPullRequestSummary {
   number: number;
   title: string;
   state: string;
+  merged: boolean;
+  mergedAt?: string | null;
   htmlUrl: string;
   author: string;
   head: string;
@@ -978,6 +980,8 @@ export async function listGitHubPullRequestsDetailed(
       number: number;
       title: string;
       state: string;
+      merged?: boolean;
+      merged_at?: string | null;
       html_url: string;
       user?: { login?: string };
       head?: { ref?: string };
@@ -992,19 +996,24 @@ export async function listGitHubPullRequestsDetailed(
     fetchImpl,
   });
 
-  return (Array.isArray(data) ? data : []).map((pr) => ({
-    number: pr.number,
-    title: pr.title,
-    state: pr.state,
-    htmlUrl: pr.html_url,
-    author: pr.user?.login || 'unknown',
-    head: pr.head?.ref || '',
-    base: pr.base?.ref || '',
-    draft: Boolean(pr.draft),
-    createdAt: pr.created_at,
-    updatedAt: pr.updated_at || pr.created_at,
-    mergeableState: pr.mergeable_state,
-  }));
+  return (Array.isArray(data) ? data : []).map((pr) => {
+    const merged = Boolean(pr.merged || pr.merged_at);
+    return {
+      number: pr.number,
+      title: pr.title,
+      state: pr.state,
+      merged,
+      mergedAt: pr.merged_at ?? null,
+      htmlUrl: pr.html_url,
+      author: pr.user?.login || 'unknown',
+      head: pr.head?.ref || '',
+      base: pr.base?.ref || '',
+      draft: Boolean(pr.draft),
+      createdAt: pr.created_at,
+      updatedAt: pr.updated_at || pr.created_at,
+      mergeableState: pr.mergeable_state,
+    };
+  });
 }
 
 /**

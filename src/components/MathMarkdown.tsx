@@ -17,7 +17,7 @@ export function DisplayMathBlock({
   const rendered = renderLatexToHtml(tex, true);
   if (!rendered.html) {
     return (
-      <pre className="overflow-x-auto rounded-lg border border-[#1E2432] bg-[#0B0E15] px-3 py-2 font-mono text-[12px] text-[#D6DCE8]">
+      <pre className="overflow-x-auto rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-2 font-mono text-[12px] text-[var(--studio-text-primary)]">
         <code>{tex}</code>
       </pre>
     );
@@ -27,8 +27,8 @@ export function DisplayMathBlock({
       data-testid="latex-math-block"
       className={
         compact
-          ? 'overflow-x-auto rounded-md border border-[#1B2130] bg-[#0A0D14] px-3 py-1.5 text-center'
-          : 'overflow-x-auto rounded-lg border border-[#1E2432] bg-[#0B0E15] px-4 py-2.5 text-center'
+          ? 'overflow-x-auto rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-center text-[var(--studio-text-primary)]'
+          : 'overflow-x-auto rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-4 py-2.5 text-center text-[var(--studio-text-primary)]'
       }
       dangerouslySetInnerHTML={{ __html: rendered.html }}
     />
@@ -58,9 +58,9 @@ function renderTokens(
                 data-testid="inline-file-citation"
                 title={`Open ${hit.path}${hit.line ? `:${hit.line}` : ''}`}
                 onClick={() => onOpenFileAtLine(hit.path, hit.line)}
-                className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[#38BDF8]/25 bg-[#38BDF8]/10 px-1.5 py-0.5 align-baseline font-mono text-[11.5px] text-[#7DD3FC] transition-colors hover:border-[#38BDF8]/55 hover:bg-[#38BDF8]/18 hover:text-white cursor-pointer"
+                className="mx-0.5 inline-flex items-center gap-1 rounded-md border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-1.5 py-0.5 align-baseline font-mono text-[11.5px] text-[var(--studio-accent-text)] transition-colors hover:brightness-110 cursor-pointer"
               >
-                <FileCode2 className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                <FileCode2 className="h-3 w-3 shrink-0 text-[var(--studio-accent)]" />
                 <span>{hit.label}</span>
               </button>
             );
@@ -104,7 +104,7 @@ function renderTokens(
           <span
             key={key}
             data-testid="latex-math-display"
-            className="my-2 block overflow-x-auto rounded-lg border border-[#1E2432] bg-[#0B0E15] px-4 py-2.5 text-center"
+            className="my-2 block overflow-x-auto rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-4 py-2.5 text-center text-[var(--studio-text-primary)]"
             dangerouslySetInnerHTML={{ __html: rendered.html }}
           />
         );
@@ -116,14 +116,14 @@ function renderTokens(
             href={token.href}
             target="_blank"
             rel="noopener noreferrer"
-            className="text-[#7AA8FF] underline decoration-[#7AA8FF]/40 underline-offset-2 transition-colors hover:text-[#A3C4FF] hover:decoration-[#A3C4FF]"
+            className="text-[var(--studio-accent-text)] underline decoration-[var(--studio-accent-border)] underline-offset-2 transition-colors hover:opacity-80"
           >
             {token.label}
           </a>
         );
       case 'bold':
         return (
-          <strong key={key} className="font-semibold text-white">
+          <strong key={key} className="font-semibold text-[var(--studio-text-primary)]">
             {renderTokens(
               token.children,
               codeClassName,
@@ -135,7 +135,7 @@ function renderTokens(
         );
       case 'italic':
         return (
-          <em key={key} className="italic text-[#B4BCCB]">
+          <em key={key} className="italic text-[var(--studio-text-secondary)]">
             {renderTokens(
               token.children,
               codeClassName,
@@ -151,7 +151,7 @@ function renderTokens(
 
 export function InlineMarkdownWithMath({
   text,
-  codeClassName = 'rounded bg-[#191E2A] px-1.5 py-0.5 font-mono text-[12px] text-[#93B8FF]',
+  codeClassName = 'rounded border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-1.5 py-0.5 font-mono text-[12px] text-[var(--studio-accent-text)]',
   workspacePaths,
   onOpenFileAtLine,
 }: {

@@ -237,8 +237,10 @@ export function PluginsMarketplacePanel({
       {/* Header + Bundle Actions */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold text-white">Plugins, Skills &amp; MCP</h3>
-          <p className="mt-0.5 text-xs text-[#848B9B]">
+          <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
+            Plugins, Skills &amp; MCP
+          </h3>
+          <p className="mt-0.5 text-xs text-[var(--studio-text-muted)]">
             Install reusable agent skills or connect live Model Context Protocol (MCP) HTTP servers directly to the tool harness.
           </p>
         </div>
@@ -246,58 +248,58 @@ export function PluginsMarketplacePanel({
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex items-center gap-1.5 rounded-md border border-[#262E3F] bg-[#141822] px-2.5 py-1.5 text-xs text-[#CFD5E2] transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-accent-border)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
-            <Upload className="h-3.5 w-3.5 text-[#7AA8FF]" />
+            <Upload className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
             <span>Import</span>
           </button>
           <button
             type="button"
             onClick={handleExportBundle}
-            className="flex items-center gap-1.5 rounded-md border border-[#262E3F] bg-[#141822] px-2.5 py-1.5 text-xs text-[#CFD5E2] transition-colors hover:border-[#4F8BFF]/60 hover:text-white"
+            className="flex items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-accent-border)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
+            <Download className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
             <span>Export</span>
           </button>
         </div>
       </div>
 
       {importNotice && (
-        <div className="rounded-md border border-[#263654] bg-[#121928] px-3 py-2 text-xs text-[#93B8FF]">
+        <div className="rounded-lg border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-3 py-2 text-xs text-[var(--studio-accent-text)]">
           {importNotice}
         </div>
       )}
 
       {/* Sub-tabs: Marketplace | MCP Servers | Skills */}
-      <div className="flex items-center gap-1.5 border-b border-[#1A1E29] pb-3">
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--studio-border-hairline)] pb-3">
         <button
           type="button"
           data-testid="plugins-subtab-marketplace"
           onClick={() => setSubTab('marketplace')}
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+          className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
             subTab === 'marketplace'
-              ? 'bg-[#192133] text-white'
-              : 'text-[#848B9B] hover:bg-[#131722] hover:text-white'
+              ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+              : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
           }`}
         >
-          <Blocks className="h-3.5 w-3.5 text-[#7AA8FF]" />
+          <Blocks className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
           <span>Marketplace</span>
         </button>
         <button
           type="button"
           data-testid="plugins-subtab-mcp"
           onClick={() => setSubTab('mcp')}
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+          className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
             subTab === 'mcp'
-              ? 'bg-[#192133] text-white'
-              : 'text-[#848B9B] hover:bg-[#131722] hover:text-white'
+              ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+              : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
           }`}
         >
-          <Server className="h-3.5 w-3.5 text-[#4ADE80]" />
+          <Server className="h-3.5 w-3.5 text-[var(--studio-success)]" />
           <span>MCP Servers</span>
           <span
             data-testid="mcp-servers-count"
-            className="font-mono text-[10.5px] tabular-nums text-[#7A8499]"
+            className="font-mono text-[10.5px] tabular-nums text-[var(--studio-text-muted)]"
           >
             ({mcpServers.length} · {activeMcpToolCount} tools)
           </span>
@@ -306,17 +308,17 @@ export function PluginsMarketplacePanel({
           type="button"
           data-testid="plugins-subtab-skills"
           onClick={() => setSubTab('skills')}
-          className={`flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+          className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
             subTab === 'skills'
-              ? 'bg-[#192133] text-white'
-              : 'text-[#848B9B] hover:bg-[#131722] hover:text-white'
+              ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+              : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
           }`}
         >
-          <Sparkles className="h-3.5 w-3.5 text-[#F59E0B]" />
+          <Sparkles className="h-3.5 w-3.5 text-[var(--studio-warning-text)]" />
           <span>Installed Skills</span>
           <span
             data-testid="installed-skills-count"
-            className="font-mono text-[10.5px] tabular-nums text-[#7A8499]"
+            className="font-mono text-[10.5px] tabular-nums text-[var(--studio-text-muted)]"
           >
             ({enabledSkillsCount}/{skills.length})
           </span>
@@ -328,25 +330,27 @@ export function PluginsMarketplacePanel({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-[200px] flex-1">
-              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[#687182]" />
+              <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-[var(--studio-text-muted)]" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search skills and MCP templates…"
                 aria-label="Search marketplace"
-                className="w-full rounded-md border border-[#232938] bg-[#0F1219] py-1.5 pl-8 pr-3 text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+                className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] py-1.5 pl-8 pr-3 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
             </div>
 
-            <div className="flex items-center rounded-md border border-[#232938] bg-[#0F1219] p-0.5 text-[11px]">
+            <div className="flex items-center rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5 text-[11px]">
               {(['all', 'skill', 'mcp'] as const).map((k) => (
                 <button
                   key={k}
                   type="button"
                   onClick={() => setKindFilter(k)}
-                  className={`rounded px-2.5 py-1 font-medium capitalize transition-colors ${
-                    kindFilter === k ? 'bg-[#1E273B] text-white' : 'text-[#848B9B] hover:text-white'
+                  className={`rounded px-2.5 py-1 font-medium capitalize transition-colors cursor-pointer ${
+                    kindFilter === k
+                      ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                      : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   {k === 'mcp' ? 'MCP' : k === 'skill' ? 'Skills' : 'All'}
@@ -361,10 +365,10 @@ export function PluginsMarketplacePanel({
                 key={cat.id}
                 type="button"
                 onClick={() => setCategoryFilter(cat.id)}
-                className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                className={`rounded-md px-2 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                   categoryFilter === cat.id
-                    ? 'bg-[#172033] text-[#93B8FF]'
-                    : 'text-[#7F889B] hover:bg-[#131722] hover:text-white'
+                    ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
+                    : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                 }`}
               >
                 {cat.label}
@@ -382,26 +386,28 @@ export function PluginsMarketplacePanel({
                 <div
                   key={item.id}
                   data-testid={`marketplace-item-${item.id}`}
-                  className="flex flex-col justify-between gap-3 rounded-lg border border-[#1E2330] bg-[#0F1219] p-3.5"
+                  className="flex flex-col justify-between gap-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-3.5"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold text-white">{item.name}</span>
-                      <span className="font-mono text-[10px] uppercase text-[#7A8499]">
+                      <span className="text-xs font-semibold text-[var(--studio-text-primary)]">
+                        {item.name}
+                      </span>
+                      <span className="font-mono text-[10px] uppercase text-[var(--studio-text-muted)]">
                         {item.kind === 'mcp' ? 'MCP' : 'Skill'} · v{item.version}
                       </span>
                     </div>
-                    <p className="text-[11.5px] leading-relaxed text-[#848D9F]">
+                    <p className="text-[11.5px] leading-relaxed text-[var(--studio-text-secondary)]">
                       {item.description}
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 border-t border-[#191E2A] pt-2.5">
-                    <span className="font-mono text-[10.5px] text-[#687182]">
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--studio-border-hairline)] pt-2.5">
+                    <span className="font-mono text-[10.5px] text-[var(--studio-text-muted)]">
                       {item.author} · {item.category}
                     </span>
                     {isInstalled ? (
-                      <span className="flex items-center gap-1 font-mono text-[11px] text-[#4ADE80]">
+                      <span className="flex items-center gap-1 font-mono text-[11px] text-[var(--studio-success-text)]">
                         <Check className="h-3.5 w-3.5" />
                         <span>Installed</span>
                       </span>
@@ -410,9 +416,9 @@ export function PluginsMarketplacePanel({
                         type="button"
                         data-testid={`install-${item.id}`}
                         onClick={() => onInstallCatalogItem(item)}
-                        className="flex items-center gap-1 rounded-md border border-[#2C364C] bg-[#161D2C] px-2.5 py-1 text-[11.5px] font-medium text-[#E2E6EE] transition-colors hover:border-[#4F8BFF] hover:bg-[#1D2840] hover:text-white"
+                        className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] hover:bg-[var(--studio-accent-soft)] cursor-pointer"
                       >
-                        <Plus className="h-3 w-3 text-[#7AA8FF]" />
+                        <Plus className="h-3 w-3 text-[var(--studio-accent-text)]" />
                         <span>{item.kind === 'mcp' ? 'Add Server' : 'Install'}</span>
                       </button>
                     )}
@@ -429,9 +435,11 @@ export function PluginsMarketplacePanel({
         <div className="space-y-5">
           <form
             onSubmit={handleSubmitMcp}
-            className="space-y-3 rounded-lg border border-[#1E2330] bg-[#0F1219] p-4"
+            className="space-y-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4"
           >
-            <div className="text-xs font-semibold text-white">Connect MCP Server (Built-in Browser or HTTP / Streamable-HTTP)</div>
+            <div className="text-xs font-semibold text-[var(--studio-text-primary)]">
+              Connect MCP Server (Built-in Browser or HTTP / Streamable-HTTP)
+            </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               <input
                 type="text"
@@ -440,7 +448,7 @@ export function PluginsMarketplacePanel({
                 placeholder="Server name (e.g. Local Filesystem)"
                 aria-label="MCP server name"
                 data-testid="mcp-name-input"
-                className="rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-1.5 text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
               <input
                 type="text"
@@ -449,7 +457,7 @@ export function PluginsMarketplacePanel({
                 placeholder="browser://mcp/memory or http://127.0.0.1:8787/mcp"
                 aria-label="MCP endpoint URL"
                 data-testid="mcp-url-input"
-                className="rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-1.5 font-mono text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 font-mono text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
             </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -459,7 +467,7 @@ export function PluginsMarketplacePanel({
                 onChange={(e) => setMcpDesc(e.target.value)}
                 placeholder="Short description (optional)"
                 aria-label="MCP description"
-                className="rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-1.5 text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
               <input
                 type="password"
@@ -467,19 +475,21 @@ export function PluginsMarketplacePanel({
                 onChange={(e) => setMcpAuth(e.target.value)}
                 placeholder="Optional Bearer token header"
                 aria-label="MCP optional bearer token"
-                className="rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-1.5 font-mono text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 font-mono text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
             </div>
-            {mcpFormError && <div className="text-xs text-[#FCA5A5]">{mcpFormError}</div>}
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#7A8499]">
+            {mcpFormError && (
+              <div className="text-xs text-[var(--studio-danger-text)]">{mcpFormError}</div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--studio-text-muted)]">
                 Runs JSON-RPC 2.0 <span className="font-mono">initialize</span> &amp;{' '}
                 <span className="font-mono">tools/list</span> directly from your browser.
               </span>
               <button
                 type="submit"
                 data-testid="add-mcp-server-btn"
-                className="flex items-center gap-1.5 rounded-md bg-[#4F8BFF] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5]"
+                className="flex items-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add &amp; Sync</span>
@@ -488,7 +498,7 @@ export function PluginsMarketplacePanel({
           </form>
 
           {mcpServers.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[#242A38] bg-[#0D1017] px-4 py-6 text-center text-xs text-[#7F889B]">
+            <div className="rounded-xl border border-dashed border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-4 py-6 text-center text-xs text-[var(--studio-text-muted)]">
               No MCP servers configured yet. Add one above or pick a template from the Marketplace tab.
             </div>
           ) : (
@@ -502,24 +512,26 @@ export function PluginsMarketplacePanel({
                   <div
                     key={srv.id}
                     data-testid={`mcp-server-card-${srv.id}`}
-                    className="space-y-2.5 rounded-lg border border-[#1E2330] bg-[#0F1219] p-3.5"
+                    className="space-y-2.5 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-3.5"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-xs font-semibold text-white">{srv.name}</span>
+                          <span className="text-xs font-semibold text-[var(--studio-text-primary)]">
+                            {srv.name}
+                          </span>
                           {builtin && (
-                            <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-emerald-300">
+                            <span className="rounded border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-1.5 py-0.5 font-mono text-[9.5px] uppercase text-[var(--studio-success-text)]">
                               Built-in
                             </span>
                           )}
                           <span
                             className={`font-mono text-[10.5px] ${
                               srv.status === 'connected'
-                                ? 'text-[#4ADE80]'
+                                ? 'text-[var(--studio-success-text)]'
                                 : srv.status === 'error'
-                                  ? 'text-[#FCA5A5]'
-                                  : 'text-[#848B9B]'
+                                  ? 'text-[var(--studio-danger-text)]'
+                                  : 'text-[var(--studio-text-muted)]'
                             }`}
                           >
                             {srv.status === 'connected'
@@ -529,11 +541,13 @@ export function PluginsMarketplacePanel({
                                 : 'not synced'}
                           </span>
                         </div>
-                        <div className="mt-0.5 truncate font-mono text-[11px] text-[#7A8499]">
+                        <div className="mt-0.5 truncate font-mono text-[11px] text-[var(--studio-text-muted)]">
                           {srv.endpointUrl}
                         </div>
                         {srv.lastError && (
-                          <div className="mt-1 text-[11px] text-[#FCA5A5]">{srv.lastError}</div>
+                          <div className="mt-1 text-[11px] text-[var(--studio-danger-text)]">
+                            {srv.lastError}
+                          </div>
                         )}
                       </div>
 
@@ -544,7 +558,7 @@ export function PluginsMarketplacePanel({
                             disabled={isTesting}
                             data-testid={`mcp-test-${srv.id}`}
                             onClick={() => void handleTestServer(srv)}
-                            className="flex items-center gap-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs text-emerald-300 transition-colors hover:bg-emerald-500/20 disabled:opacity-50"
+                            className="flex items-center gap-1 rounded-lg border border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] px-2.5 py-1 text-xs text-[var(--studio-success-text)] transition-colors hover:brightness-110 disabled:opacity-50 cursor-pointer"
                           >
                             {isTesting ? (
                               <Loader2 className="h-3 w-3 animate-spin" />
@@ -558,12 +572,12 @@ export function PluginsMarketplacePanel({
                           type="button"
                           disabled={isSyncing}
                           onClick={() => onSyncMcpServer(srv.id)}
-                          className="flex items-center gap-1 rounded-md border border-[#262E3F] bg-[#141822] px-2.5 py-1 text-xs text-[#CFD5E2] transition-colors hover:border-[#4F8BFF]/60 hover:text-white disabled:opacity-50"
+                          className="flex items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-xs text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-accent-border)] hover:text-[var(--studio-text-primary)] disabled:opacity-50 cursor-pointer"
                         >
                           {isSyncing ? (
-                            <Loader2 className="h-3 w-3 animate-spin text-[#7AA8FF]" />
+                            <Loader2 className="h-3 w-3 animate-spin text-[var(--studio-accent-text)]" />
                           ) : (
-                            <RefreshCw className="h-3 w-3 text-[#7AA8FF]" />
+                            <RefreshCw className="h-3 w-3 text-[var(--studio-accent-text)]" />
                           )}
                           <span>Sync</span>
                         </button>
@@ -573,12 +587,14 @@ export function PluginsMarketplacePanel({
                           aria-checked={srv.enabled}
                           aria-label={`Toggle ${srv.name}`}
                           onClick={() => onToggleMcpServer(srv.id)}
-                          className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                            srv.enabled ? 'bg-[#4F8BFF]' : 'bg-[#232836]'
+                          className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                            srv.enabled
+                              ? 'bg-[var(--studio-accent)]'
+                              : 'bg-[var(--studio-bg-active)]'
                           }`}
                         >
                           <span
-                            className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                            className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
                               srv.enabled ? 'translate-x-[18px]' : 'translate-x-1'
                             }`}
                           />
@@ -587,7 +603,7 @@ export function PluginsMarketplacePanel({
                           type="button"
                           onClick={() => onRemoveMcpServer(srv.id)}
                           aria-label={`Remove ${srv.name}`}
-                          className="rounded p-1 text-[#7A8499] transition-colors hover:bg-[#1C212E] hover:text-[#FCA5A5]"
+                          className="rounded p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)] cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -595,12 +611,12 @@ export function PluginsMarketplacePanel({
                     </div>
 
                     {srv.tools.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 border-t border-[#191E2A] pt-2">
+                      <div className="flex flex-wrap gap-1.5 border-t border-[var(--studio-border-hairline)] pt-2">
                         {srv.tools.map((t) => (
                           <span
                             key={t.qualifiedName}
                             title={t.description}
-                            className="rounded border border-[#232A3A] bg-[#131722] px-2 py-0.5 font-mono text-[10.5px] text-[#93B8FF]"
+                            className="rounded border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--studio-accent-text)]"
                           >
                             {t.name}
                           </span>
@@ -611,16 +627,16 @@ export function PluginsMarketplacePanel({
                     {testResult && (
                       <div
                         data-testid={`mcp-test-output-${srv.id}`}
-                        className={`rounded-md border p-2.5 font-mono text-[11px] ${
+                        className={`rounded-lg border p-2.5 font-mono text-[11px] ${
                           testResult.ok
-                            ? 'border-emerald-500/25 bg-[#090D12] text-emerald-200'
-                            : 'border-rose-500/30 bg-[#140B0E] text-rose-200'
+                            ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                            : 'border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
                         }`}
                       >
-                        <div className="mb-1 text-[10px] uppercase tracking-wider text-[#848B9B]">
+                        <div className="mb-1 text-[10px] uppercase tracking-wider text-[var(--studio-text-muted)]">
                           Test {testResult.tool} → {testResult.ok ? 'OK' : 'ERROR'}
                         </div>
-                        <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-[10.5px]">
+                        <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words text-[10.5px] text-[var(--studio-text-primary)]">
                           {testResult.output}
                         </pre>
                       </div>
@@ -638,9 +654,11 @@ export function PluginsMarketplacePanel({
         <div className="space-y-5">
           <form
             onSubmit={handleSubmitSkill}
-            className="space-y-3 rounded-lg border border-[#1E2330] bg-[#0F1219] p-4"
+            className="space-y-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4"
           >
-            <div className="text-xs font-semibold text-white">Create Custom Skill</div>
+            <div className="text-xs font-semibold text-[var(--studio-text-primary)]">
+              Create Custom Skill
+            </div>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
               <input
                 type="text"
@@ -648,7 +666,7 @@ export function PluginsMarketplacePanel({
                 onChange={(e) => setSkillName(e.target.value)}
                 placeholder="Skill name"
                 aria-label="Custom skill name"
-                className="rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-1.5 text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
               <input
                 type="text"
@@ -656,13 +674,13 @@ export function PluginsMarketplacePanel({
                 onChange={(e) => setSkillDesc(e.target.value)}
                 placeholder="Short summary"
                 aria-label="Custom skill summary"
-                className="rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-1.5 text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               />
               <select
                 value={skillCategory}
                 onChange={(e) => setSkillCategory(e.target.value as PluginCategory)}
                 aria-label="Custom skill category"
-                className="rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-1.5 text-xs text-white focus:border-[#4F8BFF] focus:outline-none"
+                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none"
               >
                 <option value="coding">Coding</option>
                 <option value="devops">DevOps</option>
@@ -678,16 +696,16 @@ export function PluginsMarketplacePanel({
               onChange={(e) => setSkillInstructions(e.target.value)}
               placeholder="Compact agent instructions applied whenever this skill is enabled…"
               aria-label="Custom skill instructions"
-              className="w-full resize-y rounded-md border border-[#232938] bg-[#0B0D12] px-3 py-2 text-xs text-white placeholder-[#5C6475] focus:border-[#4F8BFF] focus:outline-none"
+              className="w-full resize-y rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-2 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
             />
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#7A8499]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] text-[var(--studio-text-muted)]">
                 Injected in dynamic turn context so static system-prompt KV snapshots stay 100% warm.
               </span>
               <button
                 type="submit"
                 disabled={!skillName.trim() || !skillInstructions.trim()}
-                className="flex items-center gap-1.5 rounded-md bg-[#4F8BFF] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#3B7AF5] disabled:opacity-40"
+                className="flex items-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 disabled:opacity-40 cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add Skill</span>
@@ -696,7 +714,7 @@ export function PluginsMarketplacePanel({
           </form>
 
           {skills.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-[#242A38] bg-[#0D1017] px-4 py-6 text-center text-xs text-[#7F889B]">
+            <div className="rounded-xl border border-dashed border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-4 py-6 text-center text-xs text-[var(--studio-text-muted)]">
               No skills installed yet. Install curated skills from the Marketplace tab or create one above.
             </div>
           ) : (
@@ -704,16 +722,18 @@ export function PluginsMarketplacePanel({
               {skills.map((skill) => (
                 <div
                   key={skill.id}
-                  className="flex items-start justify-between gap-4 rounded-lg border border-[#1E2330] bg-[#0F1219] px-4 py-3"
+                  className="flex items-start justify-between gap-4 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-4 py-3"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-semibold text-white">{skill.name}</span>
-                      <span className="font-mono text-[10.5px] text-[#6E7789]">
+                      <span className="text-xs font-semibold text-[var(--studio-text-primary)]">
+                        {skill.name}
+                      </span>
+                      <span className="font-mono text-[10.5px] text-[var(--studio-text-muted)]">
                         {skill.category} · v{skill.version}
                       </span>
                     </div>
-                    <p className="mt-1 text-xs leading-relaxed text-[#848D9F]">
+                    <p className="mt-1 text-xs leading-relaxed text-[var(--studio-text-secondary)]">
                       {skill.instructions}
                     </p>
                   </div>
@@ -724,12 +744,14 @@ export function PluginsMarketplacePanel({
                       aria-checked={skill.enabled}
                       aria-label={`Toggle ${skill.name}`}
                       onClick={() => onToggleSkill(skill.id)}
-                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        skill.enabled ? 'bg-[#4F8BFF]' : 'bg-[#232836]'
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                        skill.enabled
+                          ? 'bg-[var(--studio-accent)]'
+                          : 'bg-[var(--studio-bg-active)]'
                       }`}
                     >
                       <span
-                        className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                        className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
                           skill.enabled ? 'translate-x-[18px]' : 'translate-x-1'
                         }`}
                       />
@@ -738,7 +760,7 @@ export function PluginsMarketplacePanel({
                       type="button"
                       onClick={() => onRemoveSkill(skill.id)}
                       aria-label={`Uninstall ${skill.name}`}
-                      className="rounded p-1 text-[#7A8499] transition-colors hover:bg-[#1C212E] hover:text-[#FCA5A5]"
+                      className="rounded p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)] cursor-pointer"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

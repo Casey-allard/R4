@@ -117,6 +117,7 @@ const CAPABILITY_GROUPS: ReadonlyArray<{
 interface SettingsModalProps {
   open: boolean;
   activeTab: SettingsTab;
+  initialSubTab?: 'tools' | 'rules' | 'plugins' | 'local' | 'providers';
   onChangeTab: (tab: SettingsTab) => void;
   onClose: () => void;
   // Appearance & Quick Actions
@@ -270,6 +271,7 @@ const TOOL_CATEGORIES: ReadonlyArray<{ id: 'all' | AgentToolCategory; label: str
 export function SettingsModal({
   open,
   activeTab,
+  initialSubTab,
   onChangeTab,
   onClose,
   studioTheme = 'obsidian',
@@ -372,12 +374,33 @@ export function SettingsModal({
   const [showIndividualTools, setShowIndividualTools] = useState(false);
   const [toolsSubTab, setToolsSubTab] = useState<'tools' | 'rules' | 'plugins'>('tools');
   const [modelsSubTab, setModelsSubTab] = useState<'local' | 'providers'>('local');
+  const [confirmDestructive, setConfirmDestructive] = useState<
+    'sessions' | 'artifacts' | 'workspace' | 'instructions' | null
+  >(null);
   const [memKindDraft, setMemKindDraft] = useState<StudioMemoryKind>('rule');
   const [memTitleDraft, setMemTitleDraft] = useState('');
   const [memContentDraft, setMemContentDraft] = useState('');
   const [editingMemId, setEditingMemId] = useState<string | null>(null);
   const [editingMemTitle, setEditingMemTitle] = useState('');
   const [editingMemContent, setEditingMemContent] = useState('');
+
+  useEffect(() => {
+    if (!open) {
+      setConfirmDestructive(null);
+      return;
+    }
+    if (initialSubTab === 'tools' || initialSubTab === 'rules' || initialSubTab === 'plugins') {
+      setToolsSubTab(initialSubTab);
+    } else if (initialSubTab === 'local' || initialSubTab === 'providers') {
+      setModelsSubTab(initialSubTab);
+    }
+  }, [open, initialSubTab]);
+
+  useEffect(() => {
+    if (!confirmDestructive) return;
+    const timer = window.setTimeout(() => setConfirmDestructive(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmDestructive]);
 
   useEffect(() => {
     if (!open) return;
@@ -428,23 +451,25 @@ export function SettingsModal({
       role="dialog"
       aria-modal="true"
       aria-label="UOR-R4 Studio Settings"
-      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-2 backdrop-blur-md sm:p-4"
+      className="studio-fade-in fixed inset-0 z-50 flex items-center justify-center bg-[var(--studio-scrim)] p-2 backdrop-blur-md sm:p-4"
       onClick={onClose}
     >
       <div
-        className="studio-modal-in studio-glass-modal flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] sm:h-[84vh] md:flex-row"
+        className="studio-modal-in studio-glass-modal flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--studio-border)] sm:h-[84vh] md:flex-row"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Settings Navigation (horizontal strip on mobile, left sidebar on md+) */}
-        <aside className="flex w-full shrink-0 flex-col border-b border-white/[0.06] bg-white/[0.015] p-2 md:w-[206px] md:border-r md:border-b-0 md:p-3">
+        {/* Settings Navigation (single-row scrollable strip on mobile, left sidebar on md+) */}
+        <aside className="flex w-full shrink-0 flex-col border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] p-2 md:w-[206px] md:border-r md:border-b-0 md:p-3">
           <div className="hidden items-center gap-2 px-2 pb-3 pt-1 md:flex">
-            <Settings className="h-3.5 w-3.5 text-[#A1A1AA]" />
-            <span className="text-xs font-semibold tracking-tight text-white">Settings</span>
+            <Settings className="h-3.5 w-3.5 text-[var(--studio-text-secondary)]" />
+            <span className="text-xs font-semibold tracking-tight text-[var(--studio-text-primary)]">
+              Settings
+            </span>
           </div>
 
           <nav
             aria-label="Settings sections"
-            className="flex flex-wrap gap-1 md:min-h-0 md:flex-1 md:flex-col md:flex-nowrap md:gap-0 md:space-y-0.5 md:overflow-y-auto"
+            className="studio-scrollbar-none flex flex-nowrap gap-1 overflow-x-auto md:min-h-0 md:flex-1 md:flex-col md:gap-0 md:space-y-0.5 md:overflow-y-auto md:overflow-x-visible"
           >
             {navItems.map((item) => {
               const Icon = item.icon;
@@ -455,20 +480,24 @@ export function SettingsModal({
                   type="button"
                   data-testid={`settings-tab-${item.id}`}
                   onClick={() => onChangeTab(item.id)}
-                  className={`flex shrink-0 items-center justify-between gap-1.5 rounded-lg px-2 py-1 text-left text-[11px] font-medium whitespace-nowrap transition-all sm:px-2.5 sm:py-1.5 sm:text-xs md:w-full md:py-2 ${
+                  className={`flex shrink-0 items-center justify-between gap-1.5 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium whitespace-nowrap transition-all sm:text-xs md:w-full md:py-2 cursor-pointer ${
                     selected
-                      ? 'bg-white/[0.085] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-                      : 'text-[#848E9F] hover:bg-white/[0.04] hover:text-[#E2E6F0]'
+                      ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                      : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5">
                     <Icon
-                      className={`h-3.5 w-3.5 ${selected ? 'text-white' : 'text-[#626B7E]'}`}
+                      className={`h-3.5 w-3.5 ${
+                        selected
+                          ? 'text-[var(--studio-text-primary)]'
+                          : 'text-[var(--studio-text-muted)]'
+                      }`}
                     />
                     <span>{item.label}</span>
                   </span>
                   {item.id === 'tools' && (
-                    <span className="font-mono text-[10px] tabular-nums text-[#7E8799]">
+                    <span className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
                       {enabledCount}
                       {activeRulesAndMemoriesCount + activePluginsCount > 0
                         ? `·${activeRulesAndMemoriesCount + activePluginsCount}`
@@ -476,19 +505,22 @@ export function SettingsModal({
                     </span>
                   )}
                   {item.id === 'models' && endpointProfiles.length > 0 && (
-                    <span className="font-mono text-[10px] tabular-nums text-[#7E8799]">
+                    <span className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
                       {endpointProfiles.length}
                     </span>
                   )}
                   {item.id === 'github' && githubConnection.connected && (
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title="Connected" />
+                    <span
+                      className="h-1.5 w-1.5 rounded-full bg-[var(--studio-success)]"
+                      title="Connected"
+                    />
                   )}
                 </button>
               );
             })}
           </nav>
 
-          <div className="hidden border-t border-white/[0.05] px-2 pt-3 font-mono text-[10px] text-[#5B6478] md:block">
+          <div className="hidden border-t border-[var(--studio-border-hairline)] px-2 pt-3 font-mono text-[10px] text-[var(--studio-text-muted)] md:block">
             <div>UOR-R4 Studio</div>
           </div>
         </aside>
@@ -496,15 +528,15 @@ export function SettingsModal({
         {/* Settings Main Content Area */}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-transparent">
           {/* Modal Top Bar */}
-          <div className="flex h-11 shrink-0 items-center justify-between border-b border-white/[0.06] px-6">
-            <h2 className="text-xs font-semibold text-white">
+          <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--studio-border-hairline)] px-6">
+            <h2 className="text-xs font-semibold text-[var(--studio-text-primary)]">
               {navItems.find((n) => n.id === activeTab)?.label ?? 'Settings'}
             </h2>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close settings"
-              className="rounded-lg p-1.5 text-[#7E8799] transition-colors hover:bg-white/[0.07] hover:text-white"
+              className="rounded-lg p-1.5 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               <X className="h-4 w-4" />
             </button>
@@ -513,10 +545,12 @@ export function SettingsModal({
           {/* Scrollable Tab Pane */}
           <div data-testid="settings-scroll-pane" className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {activeTab === 'general' && (
-              <div className="mx-auto max-w-2xl space-y-6 p-6">
+              <div className="mx-auto max-w-2xl space-y-6 p-6 pb-10">
                 {onChangeStudioTheme && (
                   <div className="space-y-2.5">
-                    <h3 className="text-xs font-medium text-[#98A3B8]">Appearance Theme</h3>
+                    <h3 className="text-xs font-medium text-[var(--studio-text-secondary)]">
+                      Appearance Theme
+                    </h3>
                     <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                       {(
                         [
@@ -524,22 +558,25 @@ export function SettingsModal({
                             id: 'obsidian',
                             label: 'Hopf Liquid Glass',
                             desc: 'Sapphire frost & 4D Hopf prism',
-                            swatch: 'bg-[#040814] border-sky-400/35',
-                            chip: 'bg-[#38bdf8]',
+                            swatchBg: '#050811',
+                            swatchBorder: 'rgba(56,189,248,0.45)',
+                            chipColor: '#38BDF8',
                           },
                           {
                             id: 'midnight',
                             label: 'Midnight Slate',
-                            desc: 'Cool slate-blue contrast',
-                            swatch: 'bg-[#0f1726] border-sky-400/25',
-                            chip: 'bg-[#60a5fa]',
+                            desc: 'Crisp matte slate & blue steel',
+                            swatchBg: '#0D1322',
+                            swatchBorder: 'rgba(96,165,250,0.4)',
+                            chipColor: '#60A5FA',
                           },
                           {
                             id: 'daylight',
                             label: 'Daylight Glass',
-                            desc: 'Clean frosted light mode',
-                            swatch: 'bg-[#eef2f7] border-slate-300',
-                            chip: 'bg-[#0284c7]',
+                            desc: 'Porcelain frosted light mode',
+                            swatchBg: '#F7F9FC',
+                            swatchBorder: 'rgba(15,23,42,0.16)',
+                            chipColor: '#0284C7',
                           },
                         ] as const
                       ).map((opt) => {
@@ -549,27 +586,44 @@ export function SettingsModal({
                             key={opt.id}
                             type="button"
                             data-testid={`settings-theme-${opt.id}`}
+                            aria-pressed={selected}
                             onClick={() => onChangeStudioTheme(opt.id)}
                             className={`flex flex-col gap-1.5 rounded-2xl border p-3 text-left transition-all cursor-pointer ${
                               selected
-                                ? 'border-[#38BDF8]/65 bg-[#38BDF8]/12 ring-1 ring-[#38BDF8]/35'
-                                : 'border-white/[0.07] bg-white/[0.025] hover:border-white/[0.15] hover:bg-white/[0.05]'
+                                ? 'border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] ring-1 ring-[var(--studio-accent-border)]'
+                                : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] hover:border-[var(--studio-border-strong)] hover:bg-[var(--studio-bg-hover)]'
                             }`}
                           >
                             <div className="flex items-center justify-between">
                               <span
-                                className={`flex h-5 w-8 items-center justify-end rounded-md border px-1 ${opt.swatch}`}
+                                style={{
+                                  backgroundColor: opt.swatchBg,
+                                  borderColor: opt.swatchBorder,
+                                }}
+                                className="flex h-5 w-8 items-center justify-end rounded-md border px-1"
                               >
-                                <span className={`h-2 w-2 rounded-full ${opt.chip}`} />
+                                <span
+                                  style={{ backgroundColor: opt.chipColor }}
+                                  className="h-2 w-2 rounded-full"
+                                />
                               </span>
-                              {selected && (
-                                <span className="font-mono text-[10px] font-medium text-[#7DD3FC]">
-                                  Active
-                                </span>
-                              )}
+                              <span
+                                className={`flex h-4 w-4 items-center justify-center rounded-full border transition-colors ${
+                                  selected
+                                    ? 'border-[var(--studio-accent)] bg-[var(--studio-accent)] text-[var(--studio-text-on-accent)]'
+                                    : 'border-[var(--studio-border-strong)] bg-transparent'
+                                }`}
+                                aria-hidden="true"
+                              >
+                                {selected && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
+                              </span>
                             </div>
-                            <div className="text-xs font-medium text-white">{opt.label}</div>
-                            <div className="text-[10.5px] text-[#788296]">{opt.desc}</div>
+                            <div className="text-xs font-medium text-[var(--studio-text-primary)]">
+                              {opt.label}
+                            </div>
+                            <div className="text-[10.5px] text-[var(--studio-text-muted)]">
+                              {opt.desc}
+                            </div>
                           </button>
                         );
                       })}
@@ -586,9 +640,9 @@ export function SettingsModal({
                           onClose();
                           onToggleFocusMode();
                         }}
-                        className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-[#D6DCE9] transition-colors hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                        className="rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-border-strong)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                       >
-                        Toggle Zen Focus Mode (⌘⇧Z)
+                        Toggle Zen Focus Mode (⌘⇧.)
                       </button>
                     )}
                     {onOpenShortcuts && (
@@ -598,7 +652,7 @@ export function SettingsModal({
                           onClose();
                           onOpenShortcuts();
                         }}
-                        className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-[#D6DCE9] transition-colors hover:border-white/[0.16] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                        className="rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-border-strong)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                       >
                         Keyboard Shortcuts (⌘⇧/)
                       </button>
@@ -607,26 +661,30 @@ export function SettingsModal({
                 )}
 
                 <div>
-                  <h3 className="text-xs font-medium text-[#98A3B8]">Agent &amp; Workspace</h3>
+                  <h3 className="text-xs font-medium text-[var(--studio-text-secondary)]">
+                    Agent &amp; Workspace
+                  </h3>
                 </div>
 
-                <div className="divide-y divide-white/[0.055] rounded-2xl border border-white/[0.065] bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+                <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
                   {/* Execution Policy */}
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <div>
-                      <div className="text-xs font-medium text-white">Tool Execution Policy</div>
-                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                      <div className="text-xs font-medium text-[var(--studio-text-primary)]">
+                        Tool Execution Policy
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
                         Auto runs tools seamlessly; Review asks before edits or commands.
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center rounded-lg border border-white/[0.07] bg-white/[0.03] p-0.5 text-xs">
+                    <div className="flex shrink-0 items-center rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5 text-xs">
                       <button
                         type="button"
                         onClick={() => onChangeToolPolicy('auto')}
-                        className={`rounded-md px-2.5 py-1 font-medium transition-all ${
+                        className={`rounded-md px-2.5 py-1 font-medium transition-all cursor-pointer ${
                           toolPolicy === 'auto'
-                            ? 'bg-white/[0.11] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                            : 'text-[#7E889C] hover:text-white'
+                            ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                            : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                         }`}
                       >
                         Auto
@@ -634,10 +692,10 @@ export function SettingsModal({
                       <button
                         type="button"
                         onClick={() => onChangeToolPolicy('review')}
-                        className={`rounded-md px-2.5 py-1 font-medium transition-colors ${
+                        className={`rounded-md px-2.5 py-1 font-medium transition-colors cursor-pointer ${
                           toolPolicy === 'review'
-                            ? 'bg-[#192030] text-white'
-                            : 'text-[#7E889C] hover:text-white'
+                            ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                            : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                         }`}
                       >
                         Review
@@ -648,11 +706,11 @@ export function SettingsModal({
                   {/* Open-Web Access */}
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <div>
-                      <div className="flex items-center gap-1.5 text-xs font-medium text-white">
-                        <Globe className="h-3.5 w-3.5 text-[#4ADE80]" />
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--studio-text-primary)]">
+                        <Globe className="h-3.5 w-3.5 text-[var(--studio-success)]" />
                         <span>Open-Web &amp; GitHub Tools</span>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                      <div className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
                         Public Wikipedia search and GitHub repository inspection.
                       </div>
                     </div>
@@ -662,12 +720,14 @@ export function SettingsModal({
                       aria-checked={allowOnlineTools}
                       aria-label="Toggle Open-Web tools"
                       onClick={onToggleOnlineTools}
-                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        allowOnlineTools ? 'bg-[#4F8BFF]' : 'bg-[#212735]'
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                        allowOnlineTools
+                          ? 'bg-[var(--studio-accent)]'
+                          : 'bg-[var(--studio-bg-active)]'
                       }`}
                     >
                       <span
-                        className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                        className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
                           allowOnlineTools ? 'translate-x-[18px]' : 'translate-x-1'
                         }`}
                       />
@@ -677,8 +737,10 @@ export function SettingsModal({
                   {/* 4D Hopf Geometry */}
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <div>
-                      <div className="text-xs font-medium text-white">4D Hopf Radial Fiber</div>
-                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                      <div className="text-xs font-medium text-[var(--studio-text-primary)]">
+                        4D Hopf Radial Fiber
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
                         Preserve the U(1) radial phase fiber on S³ → S² × S¹ (off = 2D Ablated).
                       </div>
                     </div>
@@ -688,12 +750,14 @@ export function SettingsModal({
                       aria-checked={preserve4DFiber}
                       aria-label="Toggle 4D Kept-Fibre"
                       onClick={onToggle4DFiber}
-                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        preserve4DFiber ? 'bg-[#38BDF8]' : 'bg-[#212735]'
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                        preserve4DFiber
+                          ? 'bg-[var(--studio-accent)]'
+                          : 'bg-[var(--studio-bg-active)]'
                       }`}
                     >
                       <span
-                        className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                        className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
                           preserve4DFiber ? 'translate-x-[18px]' : 'translate-x-1'
                         }`}
                       />
@@ -703,8 +767,10 @@ export function SettingsModal({
                   {/* GPU Inference Priority */}
                   <div className="flex items-center justify-between gap-4 px-4 py-3.5">
                     <div>
-                      <div className="text-xs font-medium text-white">GPU Inference Priority</div>
-                      <div className="mt-0.5 text-[11px] text-[#788296]">
+                      <div className="text-xs font-medium text-[var(--studio-text-primary)]">
+                        GPU Inference Priority
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
                         Pause background 4D Hopf animation during generation to save GPU headroom.
                       </div>
                     </div>
@@ -715,12 +781,14 @@ export function SettingsModal({
                       aria-checked={gpuInferencePriority}
                       aria-label="Toggle GPU Inference Priority"
                       onClick={onToggleGpuInferencePriority}
-                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                        gpuInferencePriority ? 'bg-[#38BDF8]' : 'bg-[#212735]'
+                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                        gpuInferencePriority
+                          ? 'bg-[var(--studio-accent)]'
+                          : 'bg-[var(--studio-bg-active)]'
                       }`}
                     >
                       <span
-                        className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                        className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
                           gpuInferencePriority ? 'translate-x-[18px]' : 'translate-x-1'
                         }`}
                       />
@@ -730,12 +798,16 @@ export function SettingsModal({
 
                 {/* Local Browser Data */}
                 <div className="space-y-2.5">
-                  <h3 className="text-xs font-medium text-[#98A3B8]">Local Browser Storage</h3>
-                  <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.055] bg-white/[0.02]">
+                  <h3 className="text-xs font-medium text-[var(--studio-text-secondary)]">
+                    Local Browser Storage
+                  </h3>
+                  <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
                     <div className="flex items-center justify-between gap-4 px-4 py-3">
                       <div>
-                        <div className="text-xs font-medium text-white">Conversations</div>
-                        <div className="font-mono text-[11px] tabular-nums text-[#747E93]">
+                        <div className="text-xs font-medium text-[var(--studio-text-primary)]">
+                          Conversations
+                        </div>
+                        <div className="font-mono text-[11px] tabular-nums text-[var(--studio-text-muted)]">
                           {sessionCount} saved thread{sessionCount === 1 ? '' : 's'}
                         </div>
                       </div>
@@ -743,54 +815,93 @@ export function SettingsModal({
                         <button
                           type="button"
                           onClick={onExportConversation}
-                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#A8B4CA] transition-colors hover:bg-white/[0.07] hover:text-white"
+                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                         >
-                          <Download className="h-3.5 w-3.5 text-[#7AA8FF]" />
+                          <Download className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                           <span>Export .md</span>
                         </button>
                         <button
                           type="button"
-                          onClick={onClearSessions}
-                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-rose-500/15 hover:text-[#FCA5A5]"
+                          onClick={() => {
+                            if (confirmDestructive === 'sessions') {
+                              setConfirmDestructive(null);
+                              onClearSessions();
+                            } else {
+                              setConfirmDestructive('sessions');
+                            }
+                          }}
+                          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer ${
+                            confirmDestructive === 'sessions'
+                              ? 'bg-[var(--studio-danger-soft)] font-medium text-[var(--studio-danger-text)]'
+                              : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)]'
+                          }`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                          <span>Reset</span>
+                          <span>{confirmDestructive === 'sessions' ? 'Confirm?' : 'Reset'}</span>
                         </button>
                       </div>
                     </div>
                     <div className="flex items-center justify-between gap-4 px-4 py-3">
                       <div>
-                        <div className="text-xs font-medium text-white">Published Artifacts</div>
-                        <div className="font-mono text-[11px] tabular-nums text-[#747E93]">
+                        <div className="text-xs font-medium text-[var(--studio-text-primary)]">
+                          Published Artifacts
+                        </div>
+                        <div className="font-mono text-[11px] tabular-nums text-[var(--studio-text-muted)]">
                           {artifactCount} Markdown artifact{artifactCount === 1 ? '' : 's'}
                         </div>
                       </div>
                       <button
                         type="button"
-                        onClick={onClearArtifacts}
+                        onClick={() => {
+                          if (confirmDestructive === 'artifacts') {
+                            setConfirmDestructive(null);
+                            onClearArtifacts();
+                          } else {
+                            setConfirmDestructive('artifacts');
+                          }
+                        }}
                         disabled={artifactCount === 0}
-                        className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-rose-500/15 hover:text-[#FCA5A5] disabled:opacity-40"
+                        className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-colors disabled:opacity-40 cursor-pointer ${
+                          confirmDestructive === 'artifacts'
+                            ? 'bg-[var(--studio-danger-soft)] font-medium text-[var(--studio-danger-text)]'
+                            : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)]'
+                        }`}
                       >
                         <Trash2 className="h-3.5 w-3.5" />
-                        <span>Clear</span>
+                        <span>{confirmDestructive === 'artifacts' ? 'Confirm?' : 'Clear'}</span>
                       </button>
                     </div>
                     {onResetWorkspace && (
                       <div className="flex items-center justify-between gap-4 px-4 py-3">
                         <div>
-                          <div className="text-xs font-medium text-white">Demo Workspace Files</div>
-                          <div className="mt-0.5 text-[11px] text-[#747E93]">
+                          <div className="text-xs font-medium text-[var(--studio-text-primary)]">
+                            Demo Workspace Files
+                          </div>
+                          <div className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
                             Restore clean built-in files and clear dirty browser edits.
                           </div>
                         </div>
                         <button
                           type="button"
                           data-testid="reset-workspace-btn"
-                          onClick={onResetWorkspace}
-                          className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#8E98AC] transition-colors hover:bg-rose-500/15 hover:text-[#FCA5A5] cursor-pointer"
+                          onClick={() => {
+                            if (confirmDestructive === 'workspace') {
+                              setConfirmDestructive(null);
+                              onResetWorkspace();
+                            } else {
+                              setConfirmDestructive('workspace');
+                            }
+                          }}
+                          className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs transition-colors cursor-pointer ${
+                            confirmDestructive === 'workspace'
+                              ? 'bg-[var(--studio-danger-soft)] font-medium text-[var(--studio-danger-text)]'
+                              : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)]'
+                          }`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />
-                          <span>Reset Sandbox</span>
+                          <span>
+                            {confirmDestructive === 'workspace' ? 'Confirm?' : 'Reset Sandbox'}
+                          </span>
                         </button>
                       </div>
                     )}
@@ -800,12 +911,12 @@ export function SettingsModal({
             )}
 
             {activeTab === 'tools' && (
-              <div className="mx-auto max-w-3xl space-y-6 p-6">
+              <div className="mx-auto max-w-3xl space-y-6 p-6 pb-10">
                 <div
                   data-testid="settings-tools-subtabs"
                   role="tablist"
                   aria-label="Tools and Rules sections"
-                  className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.03] p-1 text-xs font-medium"
+                  className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-1 text-xs font-medium"
                 >
                   {(
                     [
@@ -828,8 +939,8 @@ export function SettingsModal({
                       onClick={() => setToolsSubTab(st.id)}
                       className={`rounded-lg px-3 py-1.5 transition-colors cursor-pointer ${
                         toolsSubTab === st.id
-                          ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                          : 'text-[#8FA3C8] hover:text-white'
+                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                          : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
                       {st.label}
@@ -842,18 +953,20 @@ export function SettingsModal({
                 <section className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <h3 className="text-sm font-semibold text-white">Capabilities &amp; Tools</h3>
-                      <p className="mt-0.5 text-xs text-[#7D879B]">
+                      <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
+                        Capabilities &amp; Tools
+                      </h3>
+                      <p className="mt-0.5 text-xs text-[var(--studio-text-muted)]">
                         Shared across the 4D Hopf Agent, local checkpoints, and saved endpoints.
                       </p>
                     </div>
-                    <span className="font-mono text-xs tabular-nums text-[#8F99AD]">
+                    <span className="font-mono text-xs tabular-nums text-[var(--studio-text-secondary)]">
                       {enabledCount}/{AGENT_TOOL_REGISTRY.length} enabled
                     </span>
                   </div>
 
                   {/* 4 Capability Group Switches */}
-                  <div className="divide-y divide-white/[0.06] rounded-2xl border border-white/[0.07] bg-white/[0.02]">
+                  <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
                     {CAPABILITY_GROUPS.map((group) => {
                       const activeInGroup = group.tools.filter((t) => Boolean(enabledTools[t])).length;
                       const groupOn = activeInGroup > 0;
@@ -864,12 +977,16 @@ export function SettingsModal({
                         >
                           <div className="min-w-0">
                             <div className="flex items-center gap-2">
-                              <span className="text-xs font-medium text-white">{group.label}</span>
-                              <span className="font-mono text-[10px] tabular-nums text-[#717B8E]">
+                              <span className="text-xs font-medium text-[var(--studio-text-primary)]">
+                                {group.label}
+                              </span>
+                              <span className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
                                 {activeInGroup}/{group.tools.length}
                               </span>
                             </div>
-                            <div className="mt-0.5 text-[11px] text-[#7C869A]">{group.description}</div>
+                            <div className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
+                              {group.description}
+                            </div>
                           </div>
                           <button
                             type="button"
@@ -877,12 +994,14 @@ export function SettingsModal({
                             aria-checked={groupOn}
                             aria-label={`Toggle ${group.label}`}
                             onClick={() => toggleCapabilityGroup(group.tools)}
-                            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                              groupOn ? 'bg-[#38BDF8]' : 'bg-[#23232B]'
+                            className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                              groupOn
+                                ? 'bg-[var(--studio-accent)]'
+                                : 'bg-[var(--studio-bg-active)]'
                             }`}
                           >
                             <span
-                              className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                              className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
                                 groupOn ? 'translate-x-[18px]' : 'translate-x-1'
                               }`}
                             />
@@ -893,37 +1012,37 @@ export function SettingsModal({
                   </div>
 
                   {/* Collapsible Individual Tools Accordion */}
-                  <div className="rounded-2xl border border-white/[0.06] bg-white/[0.015]">
+                  <div className="rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
                     <button
                       type="button"
                       onClick={() => setShowIndividualTools((v) => !v)}
-                      className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-medium text-[#B8C2D6] transition-colors hover:text-white"
+                      className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs font-medium text-[var(--studio-text-secondary)] transition-colors hover:text-[var(--studio-text-primary)] cursor-pointer"
                     >
                       <span className="flex items-center gap-2">
                         {showIndividualTools ? (
-                          <ChevronDown className="h-3.5 w-3.5 text-[#7E8799]" />
+                          <ChevronDown className="h-3.5 w-3.5 text-[var(--studio-text-muted)]" />
                         ) : (
-                          <ChevronRight className="h-3.5 w-3.5 text-[#7E8799]" />
+                          <ChevronRight className="h-3.5 w-3.5 text-[var(--studio-text-muted)]" />
                         )}
                         <span>Advanced: Individual Tools ({enabledCount}/{AGENT_TOOL_REGISTRY.length})</span>
                       </span>
-                      <span className="font-mono text-[10px] text-[#717B8E]">
+                      <span className="font-mono text-[10px] text-[var(--studio-text-muted)]">
                         {showIndividualTools ? 'Hide' : 'Configure'}
                       </span>
                     </button>
 
                     {showIndividualTools && (
-                      <div className="border-t border-white/[0.06] p-4 space-y-3">
-                        <div className="flex flex-wrap items-center gap-1 border-b border-white/[0.055] pb-3">
+                      <div className="space-y-3 border-t border-[var(--studio-border-hairline)] p-4">
+                        <div className="flex flex-wrap items-center gap-1 border-b border-[var(--studio-border-hairline)] pb-3">
                           {TOOL_CATEGORIES.map((cat) => (
                             <button
                               key={cat.id}
                               type="button"
                               onClick={() => setToolCategory(cat.id)}
-                              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                              className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
                                 toolCategory === cat.id
-                                  ? 'bg-white/[0.09] text-white'
-                                  : 'text-[#7D879B] hover:bg-white/[0.04] hover:text-white'
+                                  ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                                  : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                               }`}
                             >
                               {cat.label}
@@ -931,7 +1050,7 @@ export function SettingsModal({
                           ))}
                         </div>
 
-                        <div className="divide-y divide-white/[0.05] rounded-xl border border-white/[0.055] bg-white/[0.015]">
+                        <div className="divide-y divide-[var(--studio-border-hairline)] rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)]">
                           {visibleTools.map((tool) => {
                             const isOn = Boolean(enabledTools[tool.name]);
                             return (
@@ -941,19 +1060,21 @@ export function SettingsModal({
                               >
                                 <div className="min-w-0">
                                   <div className="flex flex-wrap items-center gap-2">
-                                    <span className="text-xs font-medium text-white">
+                                    <span className="text-xs font-medium text-[var(--studio-text-primary)]">
                                       {tool.label}
                                     </span>
-                                    <span className="rounded bg-white/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-[#A1A1AA]">
+                                    <span className="rounded bg-[var(--studio-bg-card)] px-1.5 py-0.5 font-mono text-[10.5px] text-[var(--studio-text-secondary)]">
                                       {tool.name}
                                     </span>
                                     {tool.requiresReviewInSafeMode && (
-                                      <span className="font-mono text-[10px] text-[#7D88A0]">
+                                      <span className="font-mono text-[10px] text-[var(--studio-text-muted)]">
                                         · reviewable
                                       </span>
                                     )}
                                   </div>
-                                  <div className="mt-0.5 text-[11px] text-[#7C869A]">{tool.description}</div>
+                                  <div className="mt-0.5 text-[11px] text-[var(--studio-text-muted)]">
+                                    {tool.description}
+                                  </div>
                                 </div>
 
                                 <button
@@ -962,12 +1083,14 @@ export function SettingsModal({
                                   aria-checked={isOn}
                                   aria-label={`Toggle ${tool.name}`}
                                   onClick={() => onToggleTool(tool.name)}
-                                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                                    isOn ? 'bg-[#38BDF8]' : 'bg-[#23232B]'
+                                  className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                                    isOn
+                                      ? 'bg-[var(--studio-accent)]'
+                                      : 'bg-[var(--studio-bg-active)]'
                                   }`}
                                 >
                                   <span
-                                    className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                                    className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
                                       isOn ? 'translate-x-[18px]' : 'translate-x-1'
                                     }`}
                                   />
@@ -981,10 +1104,12 @@ export function SettingsModal({
                   </div>
 
                   {recentToolCalls.length > 0 && (
-                    <div className="space-y-2 border-t border-white/[0.055] pt-4">
+                    <div className="space-y-2 border-t border-[var(--studio-border-hairline)] pt-4">
                       <div className="flex items-center justify-between text-xs">
-                        <span className="font-medium text-[#98A3B8]">Recent Tool Runs</span>
-                        <span className="font-mono text-[11px] tabular-nums text-[#6E778B]">
+                        <span className="font-medium text-[var(--studio-text-secondary)]">
+                          Recent Tool Runs
+                        </span>
+                        <span className="font-mono text-[11px] tabular-nums text-[var(--studio-text-muted)]">
                           {recentToolCalls.length}
                         </span>
                       </div>
@@ -992,15 +1117,25 @@ export function SettingsModal({
                         {recentToolCalls.slice(0, 6).map((tc, i) => (
                           <div
                             key={`${tc.name}-${i}`}
-                            className="rounded-xl border border-white/[0.05] bg-white/[0.02] px-3 py-2 font-mono text-[11px]"
+                            className="rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-3 py-2 font-mono text-[11px]"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-medium text-[#DCE1EC]">{tc.name}</span>
-                              <span className={tc.ok ? 'text-[#4ADE80]' : 'text-[#FCA5A5]'}>
+                              <span className="font-medium text-[var(--studio-text-primary)]">
+                                {tc.name}
+                              </span>
+                              <span
+                                className={
+                                  tc.ok
+                                    ? 'text-[var(--studio-success-text)]'
+                                    : 'text-[var(--studio-danger-text)]'
+                                }
+                              >
                                 {tc.ok ? `${tc.durationMs}ms` : 'ERR'}
                               </span>
                             </div>
-                            <div className="mt-1 truncate text-[#7A8499]">{tc.output}</div>
+                            <div className="mt-1 truncate text-[var(--studio-text-muted)]">
+                              {tc.output}
+                            </div>
                           </div>
                         ))}
                       </div>
@@ -1017,11 +1152,17 @@ export function SettingsModal({
                 >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
-                    <h3 className="text-sm font-semibold text-white">Rules &amp; Persistent Memory</h3>
-                    <p className="mt-0.5 text-xs text-[#7D879B]">
+                    <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
+                      Rules &amp; Persistent Memory
+                    </h3>
+                    <p className="mt-0.5 text-xs text-[var(--studio-text-muted)]">
                       Enabled rules, memories, and workspace instructions (e.g.{' '}
-                      <code className="font-mono text-[#93C5FD]">AGENTS.md</code>) ground every new turn.
-                      Use <code className="font-mono text-[#6EE7B7]">/learn &lt;rule&gt;</code> in chat anytime.
+                      <code className="font-mono text-[var(--studio-accent-text)]">AGENTS.md</code>) ground every new turn.
+                      Use{' '}
+                      <code className="font-mono text-[var(--studio-success-text)]">
+                        /learn &lt;rule&gt;
+                      </code>{' '}
+                      in chat anytime.
                     </p>
                   </div>
                 </div>
@@ -1040,18 +1181,20 @@ export function SettingsModal({
                       setMemTitleDraft('');
                       setMemContentDraft('');
                     }}
-                    className="space-y-2.5 rounded-2xl border border-white/[0.08] bg-white/[0.025] p-4"
+                    className="space-y-2.5 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-medium text-[#DCE4F4]">Add Rule or Memory</span>
-                      <div className="inline-flex items-center rounded-lg bg-white/[0.04] p-0.5 text-[11px] ring-1 ring-inset ring-white/[0.06]">
+                      <span className="text-xs font-medium text-[var(--studio-text-primary)]">
+                        Add Rule or Memory
+                      </span>
+                      <div className="inline-flex items-center rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-0.5 text-[11px]">
                         <button
                           type="button"
                           onClick={() => setMemKindDraft('rule')}
-                          className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                          className={`rounded-md px-2.5 py-0.5 font-medium transition-colors cursor-pointer ${
                             memKindDraft === 'rule'
-                              ? 'bg-[#38BDF8]/20 text-[#7DD3FC]'
-                              : 'text-[#848E9F] hover:text-white'
+                              ? 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
+                              : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                           }`}
                         >
                           Rule
@@ -1059,10 +1202,10 @@ export function SettingsModal({
                         <button
                           type="button"
                           onClick={() => setMemKindDraft('memory')}
-                          className={`rounded-md px-2.5 py-0.5 font-medium transition-colors ${
+                          className={`rounded-md px-2.5 py-0.5 font-medium transition-colors cursor-pointer ${
                             memKindDraft === 'memory'
-                              ? 'bg-[#34D399]/20 text-[#6EE7B7]'
-                              : 'text-[#848E9F] hover:text-white'
+                              ? 'bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                              : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                           }`}
                         >
                           Memory
@@ -1075,7 +1218,7 @@ export function SettingsModal({
                       onChange={(e) => setMemTitleDraft(e.target.value)}
                       placeholder="Short title (optional, e.g. Build Checks)"
                       aria-label="Rule or memory title"
-                      className="w-full rounded-lg border border-white/[0.08] bg-[#070A10] px-3 py-1.5 text-xs text-white placeholder-[#5C667A] focus:border-[#38BDF8]/50 focus:outline-none"
+                      className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                     />
                     <textarea
                       rows={2}
@@ -1084,14 +1227,14 @@ export function SettingsModal({
                       placeholder="Instruction or durable project fact (e.g. 'Always run npm run lint after TypeScript edits')"
                       aria-label="Rule or memory content"
                       data-testid="studio-memory-content-input"
-                      className="w-full resize-none rounded-lg border border-white/[0.08] bg-[#070A10] px-3 py-2 text-xs text-white placeholder-[#5C667A] focus:border-[#38BDF8]/50 focus:outline-none"
+                      className="w-full resize-none rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-2 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                     />
                     <div className="flex justify-end">
                       <button
                         type="submit"
                         disabled={!memContentDraft.trim()}
                         data-testid="add-studio-memory-btn"
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#38BDF8] px-3 py-1.5 text-xs font-semibold text-[#090B0F] hover:bg-[#7DD3FC] disabled:opacity-40 cursor-pointer"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-semibold text-[var(--studio-text-on-accent)] hover:brightness-110 disabled:opacity-40 cursor-pointer"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>Save {memKindDraft === 'memory' ? 'Memory' : 'Rule'}</span>
@@ -1102,17 +1245,20 @@ export function SettingsModal({
 
                 <div className="space-y-2">
                   <div className="flex items-center justify-between">
-                    <h4 className="text-xs font-medium text-[#98A3B8]">
+                    <h4 className="text-xs font-medium text-[var(--studio-text-secondary)]">
                       Saved Studio Rules &amp; Memories ({studioMemories.length})
                     </h4>
                   </div>
                   {studioMemories.length === 0 ? (
-                    <div className="rounded-2xl border border-white/[0.06] bg-white/[0.015] px-4 py-4 text-xs text-[#7D879B]">
+                    <div className="rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-4 py-4 text-xs text-[var(--studio-text-muted)]">
                       No saved Studio rules yet. Add one above or type{' '}
-                      <code className="font-mono text-[#7DD3FC]">/learn Keep diffs concise</code> in chat.
+                      <code className="font-mono text-[var(--studio-accent-text)]">
+                        /learn Keep diffs concise
+                      </code>{' '}
+                      in chat.
                     </div>
                   ) : (
-                    <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.06] bg-white/[0.02]">
+                    <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
                       {studioMemories.map((item) => {
                         const isEditing = editingMemId === item.id;
                         return (
@@ -1123,19 +1269,19 @@ export function SettingsModal({
                                   type="text"
                                   value={editingMemTitle}
                                   onChange={(e) => setEditingMemTitle(e.target.value)}
-                                  className="w-full rounded-lg border border-white/[0.1] bg-[#070A10] px-2.5 py-1 text-xs text-white focus:border-[#38BDF8]/50 focus:outline-none"
+                                  className="w-full rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1 text-xs text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                                 />
                                 <textarea
                                   rows={2}
                                   value={editingMemContent}
                                   onChange={(e) => setEditingMemContent(e.target.value)}
-                                  className="w-full resize-none rounded-lg border border-white/[0.1] bg-[#070A10] px-2.5 py-1.5 text-xs text-white focus:border-[#38BDF8]/50 focus:outline-none"
+                                  className="w-full resize-none rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-xs text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                                 />
                                 <div className="flex justify-end gap-1.5">
                                   <button
                                     type="button"
                                     onClick={() => setEditingMemId(null)}
-                                    className="rounded-md border border-white/[0.1] px-2.5 py-1 text-[11px] text-[#9BA5B8] hover:text-white"
+                                    className="rounded-md border border-[var(--studio-border)] px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                                   >
                                     Cancel
                                   </button>
@@ -1151,7 +1297,7 @@ export function SettingsModal({
                                       }
                                       setEditingMemId(null);
                                     }}
-                                    className="inline-flex items-center gap-1 rounded-md bg-[#34D399] px-2.5 py-1 text-[11px] font-semibold text-[#06130C] hover:bg-[#6EE7B7]"
+                                    className="inline-flex items-center gap-1 rounded-md bg-[var(--studio-success)] px-2.5 py-1 text-[11px] font-semibold text-[var(--studio-text-on-accent)] hover:brightness-110 cursor-pointer"
                                   >
                                     <Check className="h-3 w-3" />
                                     <span>Save</span>
@@ -1165,17 +1311,17 @@ export function SettingsModal({
                                     <span
                                       className={`rounded-full px-1.5 py-0.5 font-mono text-[9.5px] uppercase ${
                                         item.kind === 'memory'
-                                          ? 'bg-[#34D399]/15 text-[#6EE7B7]'
-                                          : 'bg-[#38BDF8]/15 text-[#7DD3FC]'
+                                          ? 'bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                                          : 'bg-[var(--studio-accent-soft)] text-[var(--studio-accent-text)]'
                                       }`}
                                     >
                                       {item.kind}
                                     </span>
-                                    <span className="truncate text-xs font-medium text-white">
+                                    <span className="truncate text-xs font-medium text-[var(--studio-text-primary)]">
                                       {item.title}
                                     </span>
                                   </div>
-                                  <p className="mt-1 break-words text-[11.5px] leading-relaxed text-[#9AA4B8]">
+                                  <p className="mt-1 break-words text-[11.5px] leading-relaxed text-[var(--studio-text-secondary)]">
                                     {item.content}
                                   </p>
                                 </div>
@@ -1187,12 +1333,14 @@ export function SettingsModal({
                                       aria-checked={item.enabled}
                                       aria-label={`Toggle ${item.title}`}
                                       onClick={() => onToggleStudioMemory(item.id)}
-                                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                                        item.enabled ? 'bg-[#34D399]' : 'bg-[#212735]'
+                                      className={`relative h-5 w-9 shrink-0 rounded-full transition-colors cursor-pointer ${
+                                        item.enabled
+                                          ? 'bg-[var(--studio-accent)]'
+                                          : 'bg-[var(--studio-bg-active)]'
                                       }`}
                                     >
                                       <span
-                                        className={`block h-3.5 w-3.5 rounded-full bg-white transition-transform ${
+                                        className={`block h-3.5 w-3.5 rounded-full bg-white shadow-xs transition-transform ${
                                           item.enabled ? 'translate-x-[18px]' : 'translate-x-1'
                                         }`}
                                       />
@@ -1207,7 +1355,7 @@ export function SettingsModal({
                                         setEditingMemContent(item.content);
                                       }}
                                       aria-label={`Edit ${item.title}`}
-                                      className="rounded p-1 text-[#7E8799] hover:bg-white/[0.08] hover:text-white"
+                                      className="rounded p-1 text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                                     >
                                       <Pencil className="h-3.5 w-3.5" />
                                     </button>
@@ -1217,7 +1365,7 @@ export function SettingsModal({
                                       type="button"
                                       onClick={() => onDeleteStudioMemory(item.id)}
                                       aria-label={`Delete ${item.title}`}
-                                      className="rounded p-1 text-[#7E8799] hover:bg-rose-500/15 hover:text-rose-300"
+                                      className="rounded p-1 text-[var(--studio-text-muted)] hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)] cursor-pointer"
                                     >
                                       <Trash2 className="h-3.5 w-3.5" />
                                     </button>
@@ -1235,7 +1383,7 @@ export function SettingsModal({
                 {/* Discovered Workspace Rules */}
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-medium text-[#98A3B8]">
+                    <h4 className="text-xs font-medium text-[var(--studio-text-secondary)]">
                       Workspace Rule Files ({projectRules.length})
                     </h4>
                     {onToggleProjectRules && (
@@ -1244,8 +1392,8 @@ export function SettingsModal({
                         onClick={onToggleProjectRules}
                         className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors cursor-pointer ${
                           projectRulesEnabled
-                            ? 'border-emerald-500/35 bg-emerald-500/12 text-[#6EE7B7]'
-                            : 'border-white/[0.1] bg-white/[0.04] text-[#8E98AC]'
+                            ? 'border-[var(--studio-success-border)] bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                            : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-muted)]'
                         }`}
                       >
                         {projectRulesEnabled ? 'Workspace Rules Active' : 'Workspace Rules Paused'}
@@ -1253,20 +1401,20 @@ export function SettingsModal({
                     )}
                   </div>
                   {projectRules.length === 0 ? (
-                    <div className="rounded-2xl border border-white/[0.06] bg-white/[0.015] px-4 py-3 text-xs text-[#7D879B]">
+                    <div className="rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-4 py-3 text-xs text-[var(--studio-text-muted)]">
                       No <code className="font-mono">AGENTS.md</code> or{' '}
                       <code className="font-mono">.antigravity/rules/*</code> files discovered in the active workspace.
                     </div>
                   ) : (
-                    <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.06] bg-white/[0.02]">
+                    <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
                       {projectRules.map((rule) => (
                         <div key={rule.id} className="flex items-center justify-between gap-3 px-4 py-3">
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2 font-mono text-xs text-white">
-                              <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#7DD3FC]" />
+                            <div className="flex items-center gap-2 font-mono text-xs text-[var(--studio-text-primary)]">
+                              <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[var(--studio-accent-text)]" />
                               <span className="truncate">{rule.path}</span>
                             </div>
-                            <div className="mt-0.5 truncate text-[11px] text-[#848E9F]">
+                            <div className="mt-0.5 truncate text-[11px] text-[var(--studio-text-muted)]">
                               {rule.title}
                             </div>
                           </div>
@@ -1277,7 +1425,7 @@ export function SettingsModal({
                                 onClose();
                                 onOpenFile(rule.path);
                               }}
-                              className="shrink-0 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] text-[#CFD8EA] hover:border-white/[0.2] hover:text-white cursor-pointer"
+                              className="shrink-0 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] hover:border-[var(--studio-border-strong)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                             >
                               Open
                             </button>
@@ -1291,19 +1439,21 @@ export function SettingsModal({
                 {/* Discovered Slash Workflows */}
                 {projectWorkflows.length > 0 && (
                   <div className="space-y-2">
-                    <h4 className="text-xs font-medium text-[#98A3B8]">
+                    <h4 className="text-xs font-medium text-[var(--studio-text-secondary)]">
                       Workspace Slash Workflows ({projectWorkflows.length})
                     </h4>
-                    <div className="divide-y divide-white/[0.05] rounded-2xl border border-white/[0.06] bg-white/[0.02]">
+                    <div className="divide-y divide-[var(--studio-border-hairline)] rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)]">
                       {projectWorkflows.map((wf) => (
                         <div key={wf.id} className="flex items-center justify-between gap-3 px-4 py-3">
                           <div className="min-w-0">
-                            <div className="flex items-center gap-2 font-mono text-xs text-[#6EE7B7]">
+                            <div className="flex items-center gap-2 font-mono text-xs text-[var(--studio-success-text)]">
                               <Workflow className="h-3.5 w-3.5 shrink-0" />
                               <span>{wf.command}</span>
-                              <span className="font-sans font-medium text-white">· {wf.title}</span>
+                              <span className="font-sans font-medium text-[var(--studio-text-primary)]">
+                                · {wf.title}
+                              </span>
                             </div>
-                            <div className="mt-0.5 truncate text-[11px] text-[#848E9F]">
+                            <div className="mt-0.5 truncate text-[11px] text-[var(--studio-text-muted)]">
                               {wf.description} ({wf.sourcePath})
                             </div>
                           </div>
@@ -1315,7 +1465,7 @@ export function SettingsModal({
                                   onClose();
                                   onOpenFile(wf.sourcePath);
                                 }}
-                                className="rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-[11px] text-[#CFD8EA] hover:text-white cursor-pointer"
+                                className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2 py-1 text-[11px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                               >
                                 Edit
                               </button>
@@ -1327,7 +1477,7 @@ export function SettingsModal({
                                   onClose();
                                   onRunWorkflow(wf);
                                 }}
-                                className="inline-flex items-center gap-1 rounded-lg bg-[#34D399]/18 px-2.5 py-1 text-[11px] font-medium text-[#6EE7B7] hover:bg-[#34D399]/30 hover:text-white cursor-pointer"
+                                className="inline-flex items-center gap-1 rounded-lg bg-[var(--studio-success-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--studio-success-text)] hover:brightness-110 cursor-pointer"
                               >
                                 <Play className="h-3 w-3" />
                                 <span>Run</span>
@@ -1342,24 +1492,35 @@ export function SettingsModal({
                 {/* Consolidated Custom System Instructions */}
                 <div data-testid="custom-instructions-section" className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
-                    <h4 className="text-xs font-medium text-[#98A3B8]">Custom System Instructions</h4>
+                    <h4 className="text-xs font-medium text-[var(--studio-text-secondary)]">
+                      Custom System Instructions
+                    </h4>
                     {generationSettings.customInstructions.trim() && (
                       <button
                         type="button"
-                        onClick={() =>
-                          onChangeGenerationSettings({
-                            ...generationSettings,
-                            customInstructions: '',
-                          })
-                        }
-                        className="font-mono text-[11px] text-[#7E889C] hover:text-white"
+                        onClick={() => {
+                          if (confirmDestructive === 'instructions') {
+                            setConfirmDestructive(null);
+                            onChangeGenerationSettings({
+                              ...generationSettings,
+                              customInstructions: '',
+                            });
+                          } else {
+                            setConfirmDestructive('instructions');
+                          }
+                        }}
+                        className={`font-mono text-[11px] cursor-pointer ${
+                          confirmDestructive === 'instructions'
+                            ? 'text-[var(--studio-danger-text)]'
+                            : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+                        }`}
                       >
-                        Clear
+                        {confirmDestructive === 'instructions' ? 'Confirm clear?' : 'Clear'}
                       </button>
                     )}
                   </div>
 
-                  <div className="space-y-2.5 rounded-2xl border border-white/[0.055] bg-white/[0.02] p-3.5">
+                  <div className="space-y-2.5 rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-3.5">
                     <textarea
                       data-testid="custom-instructions-input"
                       rows={3}
@@ -1372,10 +1533,12 @@ export function SettingsModal({
                       }
                       placeholder="Always reply concisely, explain trade-offs before editing files…"
                       aria-label="Custom system instructions"
-                      className="w-full resize-y rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2 text-xs leading-relaxed text-white placeholder-[#535C6E] focus:border-white/[0.18] focus:outline-none"
+                      className="w-full resize-y rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-2 text-xs leading-relaxed text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                     />
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="mr-1 text-[11px] text-[#6B7487]">Presets:</span>
+                      <span className="mr-1 text-[11px] text-[var(--studio-text-muted)]">
+                        Presets:
+                      </span>
                       {SYSTEM_INSTRUCTION_PRESETS.map((preset) => (
                         <button
                           key={preset.id}
@@ -1386,7 +1549,7 @@ export function SettingsModal({
                               customInstructions: preset.text,
                             })
                           }
-                          className="rounded-lg border border-white/[0.05] bg-white/[0.03] px-2.5 py-1 text-[11px] text-[#B8C2D6] transition-colors hover:border-white/[0.12] hover:bg-white/[0.07] hover:text-white"
+                          className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-border-strong)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                         >
                           {preset.label}
                         </button>
@@ -1420,13 +1583,13 @@ export function SettingsModal({
             )}
 
             {activeTab === 'models' && (
-              <div>
-                <div className="border-b border-white/[0.07] px-6 py-3">
+              <div className="pb-10">
+                <div className="border-b border-[var(--studio-border-hairline)] px-6 py-3">
                   <div
                     data-testid="settings-models-subtabs"
                     role="tablist"
                     aria-label="Model and provider sections"
-                    className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/[0.09] bg-white/[0.03] p-1 text-xs font-medium"
+                    className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-1 text-xs font-medium"
                   >
                     <button
                       type="button"
@@ -1435,8 +1598,8 @@ export function SettingsModal({
                       onClick={() => setModelsSubTab('local')}
                       className={`rounded-lg px-3 py-1.5 transition-colors cursor-pointer ${
                         modelsSubTab === 'local'
-                          ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                          : 'text-[#8FA3C8] hover:text-white'
+                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                          : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
                       Local &amp; Native Models
@@ -1448,8 +1611,8 @@ export function SettingsModal({
                       onClick={() => setModelsSubTab('providers')}
                       className={`rounded-lg px-3 py-1.5 transition-colors cursor-pointer ${
                         modelsSubTab === 'providers'
-                          ? 'bg-white/[0.12] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
-                          : 'text-[#8FA3C8] hover:text-white'
+                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                          : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
                       Providers &amp; API Gateway

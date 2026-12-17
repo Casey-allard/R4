@@ -359,3 +359,59 @@ test('PKCE OAuth URL generation and exchangeGitHubOAuthCode work cleanly', async
   assert.equal(tokenRes.accessToken, 'gho_pkce_token');
   assert.equal(tokenRes.scope, 'repo,read:user');
 });
+
+test('listGitHubPullRequestsDetailed distinguishes open, merged, and closed-unmerged PRs', async () => {
+  const prs = await listGitHubPullRequestsDetailed(
+    { repo: 'casey/demo', state: 'all', token: 'ghp_123' },
+    async () =>
+      jsonResponse([
+        {
+          number: 101,
+          title: 'Open feature PR',
+          state: 'open',
+          merged_at: null,
+          html_url: 'https://github.com/casey/demo/pull/101',
+          user: { login: 'casey-allard' },
+          head: { ref: 'feat/open' },
+          base: { ref: 'main' },
+          draft: false,
+          created_at: '2026-12-16T08:00:00Z',
+          updated_at: '2026-12-16T08:05:00Z',
+        },
+        {
+          number: 102,
+          title: 'Merged PR',
+          state: 'closed',
+          merged_at: '2026-12-16T09:00:00Z',
+          html_url: 'https://github.com/casey/demo/pull/102',
+          user: { login: 'casey-allard' },
+          head: { ref: 'feat/merged' },
+          base: { ref: 'main' },
+          draft: false,
+          created_at: '2026-12-16T07:00:00Z',
+          updated_at: '2026-12-16T09:00:00Z',
+        },
+        {
+          number: 103,
+          title: 'Closed unmerged PR',
+          state: 'closed',
+          merged_at: null,
+          html_url: 'https://github.com/casey/demo/pull/103',
+          user: { login: 'casey-allard' },
+          head: { ref: 'feat/abandoned' },
+          base: { ref: 'main' },
+          draft: false,
+          created_at: '2026-12-16T06:00:00Z',
+          updated_at: '2026-12-16T06:30:00Z',
+        },
+      ]),
+  );
+
+  assert.equal(prs.length, 3);
+  assert.equal(prs[0].merged, false);
+  assert.equal(prs[0].state, 'open');
+  assert.equal(prs[1].merged, true);
+  assert.equal(prs[1].mergedAt, '2026-12-16T09:00:00Z');
+  assert.equal(prs[2].merged, false);
+  assert.equal(prs[2].state, 'closed');
+});

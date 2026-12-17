@@ -34,24 +34,26 @@ export function StudioToastStack({ toasts, onDismiss }: StudioToastStackProps) {
                 : Info;
         const iconColor =
           toast.tone === 'success'
-            ? 'text-[#34D399]'
+            ? 'text-[var(--studio-success)]'
             : toast.tone === 'warning'
-              ? 'text-[#FBBF24]'
+              ? 'text-[var(--studio-warning)]'
               : toast.tone === 'error'
-                ? 'text-[#F87171]'
-                : 'text-[#38BDF8]';
+                ? 'text-[var(--studio-danger)]'
+                : 'text-[var(--studio-accent)]';
 
         return (
           <div
             key={toast.id}
             role="status"
-            className="studio-popover-in pointer-events-auto flex items-start gap-2.5 rounded-2xl border border-white/[0.09] bg-[#0B0E15]/88 px-3.5 py-2.5 text-xs text-[#E6ECF8] shadow-[inset_0_1px_0_rgba(255,255,255,0.08),0_16px_48px_rgba(0,0,0,0.62)] backdrop-blur-2xl"
+            className="studio-popover-in studio-glass-modal pointer-events-auto flex items-start gap-2.5 rounded-2xl border border-[var(--studio-border)] px-3.5 py-2.5 text-xs text-[var(--studio-text-primary)]"
           >
             <Icon className={`mt-0.5 h-3.5 w-3.5 shrink-0 ${iconColor}`} />
             <div className="min-w-0 flex-1">
-              <div className="font-medium leading-snug text-white">{toast.message}</div>
+              <div className="font-medium leading-snug text-[var(--studio-text-primary)]">
+                {toast.message}
+              </div>
               {toast.detail && (
-                <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#8E98AE]">
+                <div className="mt-0.5 truncate font-mono text-[10.5px] text-[var(--studio-text-muted)]">
                   {toast.detail}
                 </div>
               )}
@@ -60,7 +62,7 @@ export function StudioToastStack({ toasts, onDismiss }: StudioToastStackProps) {
               type="button"
               onClick={() => onDismiss(toast.id)}
               aria-label="Dismiss notification"
-              className="rounded-md p-0.5 text-[#758096] transition-colors hover:bg-white/[0.08] hover:text-white"
+              className="rounded-md p-0.5 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               <X className="h-3 w-3" />
             </button>

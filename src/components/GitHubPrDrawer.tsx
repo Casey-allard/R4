@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ExternalLink,
@@ -29,7 +29,7 @@ import { GitHubConnectionState } from './GitHubSettingsPanel';
 export interface ActiveGitHubPrState {
   readonly number: number;
   readonly title: string;
-  readonly state: 'open' | 'merged' | 'draft';
+  readonly state: 'open' | 'merged' | 'closed' | 'draft';
   readonly htmlUrl?: string;
   readonly head: string;
   readonly base: string;
@@ -115,6 +115,12 @@ export function GitHubPrDrawer({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
   const [selectedPrNumber, setSelectedPrNumber] = useState<number | null>(null);
+  const lastDraftKeyRef = useRef<string>('');
+  const dirtyDraftRef = useRef<{ commit: boolean; title: boolean; body: boolean }>({
+    commit: false,
+    title: false,
+    body: false,
+  });
 
   const repoFull = connection.activeRepo?.repo || '';
   const currentBranch = connection.activeRepo?.branch || 'main';
@@ -123,7 +129,7 @@ export function GitHubPrDrawer({
   const diffStats = useMemo(() => {
     return modifiedPaths.map((p) => {
       const f = files.find((item) => item.path === p);
-      const before = fileSnapshots[p]?.[0] ?? '';
+      const before = fileSnapshots[p]?.at(-1) ?? '';
       const after = f?.content ?? '';
       const d = computeSideBySideDiff(before, after);
       return { path: p, added: d.addedCount, removed: d.removedCount };
@@ -162,22 +168,39 @@ export function GitHubPrDrawer({
     }
   }, [repoFull, currentBranch, onActivePrChange]);
 
+  const changeSetKey = `${repoFull}|${currentBranch}|${modifiedPaths.join(',')}`;
+
   useEffect(() => {
     if (!open) return;
     setMode(initialMode);
     setFeedback(null);
-    if (!commitMessage.trim() && modifiedPaths.length > 0) {
-      const shortList = modifiedPaths.slice(0, 3).map((p) => p.split('/').pop()).join(', ');
-      setCommitMessage(`feat(studio): update ${shortList}${modifiedPaths.length > 3 ? ` (+${modifiedPaths.length - 3})` : ''}`);
+
+    const changeSetChanged = lastDraftKeyRef.current !== changeSetKey;
+    if (changeSetChanged) {
+      lastDraftKeyRef.current = changeSetKey;
+      dirtyDraftRef.current = { commit: false, title: false, body: false };
     }
-    if (!prTitle.trim()) {
+
+    if (changeSetChanged || !commitMessage.trim()) {
+      if (!dirtyDraftRef.current.commit) {
+        if (modifiedPaths.length > 0) {
+          const shortList = modifiedPaths.slice(0, 3).map((p) => p.split('/').pop()).join(', ');
+          setCommitMessage(
+            `feat(studio): update ${shortList}${modifiedPaths.length > 3 ? ` (+${modifiedPaths.length - 3})` : ''}`
+          );
+        } else {
+          setCommitMessage('');
+        }
+      }
+    }
+    if ((changeSetChanged && !dirtyDraftRef.current.title) || !prTitle.trim()) {
       setPrTitle(
         modifiedPaths.length > 0
           ? `Update ${modifiedPaths[0].split('/').pop()}${modifiedPaths.length > 1 ? ` and ${modifiedPaths.length - 1} file(s)` : ''}`
           : `Studio update from ${currentBranch}`
       );
     }
-    if (!prBody.trim()) {
+    if ((changeSetChanged && !dirtyDraftRef.current.body) || !prBody.trim()) {
       const fileLines =
         diffStats.length > 0
           ? diffStats.map((d) => `- \`${d.path}\` (+${d.added} / −${d.removed})`).join('\n')
@@ -187,7 +210,7 @@ export function GitHubPrDrawer({
       );
     }
     void refreshGitHubMeta();
-  }, [open, initialMode]);
+  }, [open, initialMode, changeSetKey]);
 
   useEffect(() => {
     if (!open) return;
@@ -200,13 +223,15 @@ export function GitHubPrDrawer({
 
   if (!open) return null;
 
-  const selectedPrSummary =
+  const selectedPrSummary: GitHubPullRequestSummary | null =
     prs.find((p) => p.number === selectedPrNumber) ??
     (activePr
       ? {
           number: activePr.number,
           title: activePr.title,
-          state: activePr.state === 'merged' ? 'closed' : 'open',
+          state: activePr.state === 'merged' || activePr.state === 'closed' ? 'closed' : 'open',
+          merged: activePr.state === 'merged',
+          mergedAt: null,
           htmlUrl: activePr.htmlUrl || '',
           author: connection.user?.login || 'you',
           head: activePr.head,
@@ -217,9 +242,34 @@ export function GitHubPrDrawer({
         }
       : prs[0] ?? null);
 
-  const isSelectedMerged =
-    Boolean(activePr && selectedPrSummary && activePr.number === selectedPrSummary.number && activePr.state === 'merged') ||
-    (selectedPrSummary?.state === 'closed' && activePr?.state === 'merged');
+  const isSelectedMerged = selectedPrSummary
+    ? selectedPrSummary.merged ||
+      Boolean(activePr && activePr.number === selectedPrSummary.number && activePr.state === 'merged')
+    : false;
+  const isSelectedClosedUnmerged = Boolean(
+    selectedPrSummary && !isSelectedMerged && selectedPrSummary.state !== 'open'
+  );
+
+  const handleBranchPullChange = async (nextBr: string) => {
+    if (!repoFull || !nextBr) return;
+    setSubmitting(true);
+    setFeedback(null);
+    try {
+      const res = await onPullRepo(repoFull, nextBr);
+      setFeedback({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        onActivePrChange(null);
+        await refreshGitHubMeta();
+      }
+    } catch (err) {
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? err.message : `Failed to pull ${nextBr}.`,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   const handleCreateBranchSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -347,15 +397,15 @@ export function GitHubPrDrawer({
       aria-modal="true"
       aria-label="GitHub Pull Request Workflow"
       data-testid="github-pr-drawer"
-      className="studio-fade-in fixed inset-0 z-50 flex justify-end bg-black/55 backdrop-blur-sm"
+      className="studio-fade-in fixed inset-0 z-50 flex justify-end bg-[var(--studio-scrim)] backdrop-blur-sm"
       onClick={onClose}
     >
       <div
-        className="studio-drawer-in studio-glass-modal flex h-full w-full max-w-xl flex-col border-l border-white/[0.14] text-[#F2F6FF]"
+        className="studio-drawer-in studio-glass-modal flex h-full w-full max-w-xl flex-col border-l border-[var(--studio-border)] text-[var(--studio-text-primary)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drawer Header */}
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-white/[0.09] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--studio-border-hairline)] px-5 py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
             {activePr?.state === 'merged' ? (
               <span className="studio-pr-merged flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border">
@@ -366,13 +416,13 @@ export function GitHubPrDrawer({
                 <GitPullRequest className="h-4 w-4" />
               </span>
             ) : (
-              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-white/[0.12] bg-white/[0.06] text-[#93C5FD]">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-accent-text)]">
                 <Github className="h-4 w-4" />
               </span>
             )}
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="truncate text-sm font-semibold tracking-tight text-white">
+                <h2 className="truncate text-sm font-semibold tracking-tight text-[var(--studio-text-primary)]">
                   {repoFull || 'GitHub Pull Requests'}
                 </h2>
                 {activePr && (
@@ -383,7 +433,7 @@ export function GitHubPrDrawer({
                         ? 'studio-pr-merged'
                         : activePr.state === 'open'
                           ? 'studio-pr-open'
-                          : 'border-white/[0.14] bg-white/[0.06] text-[#A9B8D6]'
+                          : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-muted)]'
                     }`}
                   >
                     {activePr.state === 'merged' ? (
@@ -395,15 +445,17 @@ export function GitHubPrDrawer({
                       #{activePr.number}{' '}
                       {activePr.state === 'merged'
                         ? 'Merged'
-                        : activePr.state === 'draft'
-                          ? 'Draft'
-                          : 'Open'}
+                        : activePr.state === 'closed'
+                          ? 'Closed'
+                          : activePr.state === 'draft'
+                            ? 'Draft'
+                            : 'Open'}
                     </span>
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 truncate text-[11px] text-[#8FA3C8]">
-                Branch <span className="font-mono text-[#D5E3FF]">{currentBranch}</span>
+              <p className="mt-0.5 truncate text-[11px] text-[var(--studio-text-muted)]">
+                Branch <span className="font-mono text-[var(--studio-text-primary)]">{currentBranch}</span>
                 {modifiedPaths.length > 0
                   ? ` · ${modifiedPaths.length} modified file(s)`
                   : ' · Clean working tree'}
@@ -418,7 +470,7 @@ export function GitHubPrDrawer({
                 onClick={() => void refreshGitHubMeta()}
                 disabled={loadingMeta}
                 title="Refresh branches & pull requests"
-                className="rounded-lg p-1.5 text-[#8FA3C8] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+                className="cursor-pointer rounded-lg p-1.5 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingMeta ? 'animate-spin' : ''}`} />
               </button>
@@ -427,7 +479,7 @@ export function GitHubPrDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close GitHub PR drawer"
-              className="rounded-lg p-1.5 text-[#8FA3C8] transition-colors hover:bg-white/[0.08] hover:text-white cursor-pointer"
+              className="cursor-pointer rounded-lg p-1.5 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]"
             >
               <X className="h-4 w-4" />
             </button>
@@ -437,15 +489,18 @@ export function GitHubPrDrawer({
         {/* Disconnected Empty State */}
         {!repoFull || !hasToken ? (
           <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
-            <div className="studio-glass-card max-w-sm space-y-3 rounded-2xl border border-white/[0.12] p-6">
-              <Github className="mx-auto h-7 w-7 text-[#7DD3FC]" />
-              <h3 className="text-sm font-semibold text-white">
+            <div className="studio-glass-card max-w-sm space-y-3 rounded-2xl border border-[var(--studio-border)] p-6">
+              <Github className="mx-auto h-7 w-7 text-[var(--studio-accent-text)]" />
+              <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
                 {!hasToken ? 'Connect GitHub Account' : 'Pull a Repository First'}
               </h3>
-              <p className="text-xs leading-relaxed text-[#A9B8D6]">
+              <p className="text-xs leading-relaxed text-[var(--studio-text-secondary)]">
                 Sign in with your GitHub OAuth or Personal Access Token and pull a repo to create
-                branches, submit Pull Requests, and merge them straight into{' '}
-                <span className="font-medium text-[#D8B4FE]">GitHub Purple</span> from Studio.
+                branches, submit Pull Requests, and{' '}
+                <span className="font-medium text-[var(--studio-text-primary)]">
+                  merge them straight into your repository
+                </span>{' '}
+                from Studio.
               </p>
               <button
                 type="button"
@@ -454,7 +509,7 @@ export function GitHubPrDrawer({
                   onClose();
                   onOpenGitHubSettings();
                 }}
-                className="inline-flex items-center gap-2 rounded-xl border border-[#38BDF8]/40 bg-[#38BDF8]/20 px-4 py-2 text-xs font-medium text-white transition-all hover:bg-[#38BDF8]/30 cursor-pointer"
+                className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-[var(--studio-accent-border)] bg-[var(--studio-accent-soft)] px-4 py-2 text-xs font-medium text-[var(--studio-accent-text)] transition-all hover:brightness-110"
               >
                 <Github className="h-3.5 w-3.5" />
                 <span>Open GitHub Connection Settings</span>
@@ -464,17 +519,18 @@ export function GitHubPrDrawer({
         ) : (
           <>
             {/* Branch Switcher + Mode Tabs */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-white/[0.02] px-5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-5 py-2.5">
               <div className="flex items-center gap-1.5">
-                <GitBranch className="h-3.5 w-3.5 text-[#38BDF8]" />
+                <GitBranch className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                 <select
                   aria-label="Active GitHub branch"
+                  disabled={submitting}
                   value={currentBranch}
                   onChange={(e) => {
                     const nextBr = e.target.value;
-                    if (nextBr) void onPullRepo(repoFull, nextBr);
+                    if (nextBr) void handleBranchPullChange(nextBr);
                   }}
-                  className="rounded-lg border border-white/[0.1] bg-[#091226]/90 px-2 py-1 font-mono text-[11px] text-white focus:border-[#38BDF8]/50 focus:outline-none"
+                  className="rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2 py-1 font-mono text-[11px] text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none disabled:opacity-50"
                 >
                   {branches.length === 0 ? (
                     <option value={currentBranch}>{currentBranch}</option>
@@ -489,22 +545,22 @@ export function GitHubPrDrawer({
                 <button
                   type="button"
                   onClick={() => setShowNewBranch((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2 py-1 text-[11px] text-[#B8CAE8] hover:bg-white/[0.09] hover:text-white cursor-pointer"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-1 text-[11px] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]"
                 >
                   <Plus className="h-3 w-3" />
                   <span>New Branch</span>
                 </button>
               </div>
 
-              <div className="inline-flex rounded-lg border border-white/[0.08] bg-white/[0.03] p-0.5 text-[11.5px] font-medium">
+              <div className="inline-flex rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] p-0.5 text-[11.5px] font-medium">
                 <button
                   type="button"
                   data-testid="pr-mode-create-tab"
                   onClick={() => setMode('create')}
-                  className={`rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+                  className={`cursor-pointer rounded-md px-2.5 py-1 transition-colors ${
                     mode === 'create'
-                      ? 'bg-white/[0.12] text-white'
-                      : 'text-[#8FA3C8] hover:text-white'
+                      ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                      : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   Open PR
@@ -513,15 +569,15 @@ export function GitHubPrDrawer({
                   type="button"
                   data-testid="pr-mode-review-tab"
                   onClick={() => setMode('review')}
-                  className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors cursor-pointer ${
+                  className={`flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
                     mode === 'review'
-                      ? 'bg-white/[0.12] text-white'
-                      : 'text-[#8FA3C8] hover:text-white'
+                      ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                      : 'text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   <span>Review &amp; Merge</span>
                   {prs.filter((p) => p.state === 'open').length > 0 && (
-                    <span className="font-mono text-[10px] text-[#6EE7B7]">
+                    <span className="font-mono text-[10px] text-[var(--studio-success-text)]">
                       {prs.filter((p) => p.state === 'open').length}
                     </span>
                   )}
@@ -533,19 +589,19 @@ export function GitHubPrDrawer({
             {showNewBranch && (
               <form
                 onSubmit={(e) => void handleCreateBranchSubmit(e)}
-                className="flex items-center gap-2 border-b border-white/[0.08] bg-[#0B152B]/70 px-5 py-2.5"
+                className="flex items-center gap-2 border-b border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-5 py-2.5"
               >
                 <input
                   type="text"
                   value={newBranchName}
                   onChange={(e) => setNewBranchName(e.target.value)}
                   placeholder={`feat/new-branch (from ${currentBranch})`}
-                  className="min-w-0 flex-1 rounded-lg border border-white/[0.12] bg-[#050A18]/90 px-2.5 py-1.5 font-mono text-xs text-white placeholder-[#6E80A3] focus:border-[#38BDF8]/55 focus:outline-none"
+                  className="min-w-0 flex-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 font-mono text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                 />
                 <button
                   type="submit"
                   disabled={submitting || !newBranchName.trim()}
-                  className="rounded-lg bg-[#38BDF8]/25 px-3 py-1.5 text-xs font-medium text-white hover:bg-[#38BDF8]/35 disabled:opacity-40 cursor-pointer"
+                  className="cursor-pointer rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-on-accent)] hover:brightness-110 disabled:opacity-40"
                 >
                   Create
                 </button>
@@ -560,7 +616,7 @@ export function GitHubPrDrawer({
                     ? activePr?.state === 'merged'
                       ? 'studio-pr-merged'
                       : 'studio-pr-open'
-                    : 'border-rose-400/35 bg-rose-500/15 text-rose-200'
+                    : 'border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
                 }`}
               >
                 {feedback.ok ? (
@@ -576,22 +632,22 @@ export function GitHubPrDrawer({
               </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
               {mode === 'create' ? (
                 <form onSubmit={(e) => void handleCommitPushOpenPr(e)} className="space-y-4">
                   {/* Diff Summary */}
-                  <div className="studio-glass-card rounded-2xl border border-white/[0.1] p-3.5 space-y-2">
+                  <div className="studio-glass-card space-y-2 rounded-2xl border border-[var(--studio-border)] p-3.5">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="flex items-center gap-1.5 font-medium text-white">
-                        <GitCommitHorizontal className="h-3.5 w-3.5 text-[#38BDF8]" />
+                      <span className="flex items-center gap-1.5 font-medium text-[var(--studio-text-primary)]">
+                        <GitCommitHorizontal className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                         <span>Workspace Changes ({diffStats.length})</span>
                       </span>
-                      <span className="font-mono text-[10.5px] text-[#8FA3C8]">
+                      <span className="font-mono text-[10.5px] text-[var(--studio-text-muted)]">
                         {currentBranch} → {baseBranch}
                       </span>
                     </div>
                     {diffStats.length === 0 ? (
-                      <p className="text-[11.5px] text-[#8FA3C8]">
+                      <p className="text-[11.5px] text-[var(--studio-text-muted)]">
                         No local edits pending push. Editing files or applying an agent patch adds them here.
                       </p>
                     ) : (
@@ -599,19 +655,19 @@ export function GitHubPrDrawer({
                         {diffStats.map((item) => (
                           <div
                             key={item.path}
-                            className="flex items-center justify-between gap-2 rounded-lg bg-white/[0.03] px-2.5 py-1 text-[11px]"
+                            className="flex items-center justify-between gap-2 rounded-lg bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[11px]"
                           >
                             <button
                               type="button"
                               onClick={() => onOpenDiffInEditor?.(item.path)}
-                              className="flex min-w-0 items-center gap-1.5 truncate font-mono text-[#D5E3FF] hover:text-white cursor-pointer"
+                              className="flex min-w-0 cursor-pointer items-center gap-1.5 truncate font-mono text-[var(--studio-text-primary)] hover:text-[var(--studio-accent-text)]"
                             >
-                              <FileCode2 className="h-3 w-3 shrink-0 text-[#7DD3FC]" />
+                              <FileCode2 className="h-3 w-3 shrink-0 text-[var(--studio-accent-text)]" />
                               <span className="truncate">{item.path}</span>
                             </button>
                             <span className="shrink-0 font-mono text-[10.5px] tabular-nums">
-                              <span className="text-[#34D399]">+{item.added}</span>{' '}
-                              <span className="text-[#F87171]">−{item.removed}</span>
+                              <span className="text-[var(--studio-success-text)]">+{item.added}</span>{' '}
+                              <span className="text-[var(--studio-danger-text)]">−{item.removed}</span>
                             </span>
                           </div>
                         ))}
@@ -622,60 +678,69 @@ export function GitHubPrDrawer({
                   {/* Commit + PR Details */}
                   <div className="space-y-3">
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-[#A9B8D6]">
+                      <label className="mb-1 block text-[11px] font-medium text-[var(--studio-text-secondary)]">
                         Commit Message
                       </label>
                       <input
                         type="text"
                         value={commitMessage}
-                        onChange={(e) => setCommitMessage(e.target.value)}
+                        onChange={(e) => {
+                          dirtyDraftRef.current.commit = true;
+                          setCommitMessage(e.target.value);
+                        }}
                         placeholder="feat(studio): summarize changes"
-                        className="w-full rounded-xl border border-white/[0.12] bg-[#060C1D]/85 px-3 py-2 text-xs text-white placeholder-[#6E80A3] focus:border-[#38BDF8]/55 focus:outline-none"
+                        className="w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-2 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                       />
                     </div>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                       <div className="sm:col-span-2">
-                        <label className="mb-1 block text-[11px] font-medium text-[#A9B8D6]">
+                        <label className="mb-1 block text-[11px] font-medium text-[var(--studio-text-secondary)]">
                           Pull Request Title
                         </label>
                         <input
                           type="text"
                           data-testid="github-pr-title-input"
                           value={prTitle}
-                          onChange={(e) => setPrTitle(e.target.value)}
+                          onChange={(e) => {
+                            dirtyDraftRef.current.title = true;
+                            setPrTitle(e.target.value);
+                          }}
                           placeholder="Descriptive PR title"
-                          className="w-full rounded-xl border border-white/[0.12] bg-[#060C1D]/85 px-3 py-2 text-xs text-white placeholder-[#6E80A3] focus:border-[#38BDF8]/55 focus:outline-none"
+                          className="w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-2 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                         />
                       </div>
                       <div>
-                        <label className="mb-1 block text-[11px] font-medium text-[#A9B8D6]">
+                        <label className="mb-1 block text-[11px] font-medium text-[var(--studio-text-secondary)]">
                           Base Branch
                         </label>
                         <input
                           type="text"
                           value={baseBranch}
                           onChange={(e) => setBaseBranch(e.target.value)}
-                          className="w-full rounded-xl border border-white/[0.12] bg-[#060C1D]/85 px-3 py-2 font-mono text-xs text-white focus:border-[#38BDF8]/55 focus:outline-none"
+                          className="w-full rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-2 font-mono text-xs text-[var(--studio-text-primary)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                         />
                       </div>
                     </div>
                     <div>
-                      <label className="mb-1 block text-[11px] font-medium text-[#A9B8D6]">
+                      <label className="mb-1 block text-[11px] font-medium text-[var(--studio-text-secondary)]">
                         Description (Markdown)
                       </label>
                       <textarea
                         rows={4}
                         value={prBody}
-                        onChange={(e) => setPrBody(e.target.value)}
-                        className="w-full resize-y rounded-xl border border-white/[0.12] bg-[#060C1D]/85 px-3 py-2 text-xs leading-relaxed text-white placeholder-[#6E80A3] focus:border-[#38BDF8]/55 focus:outline-none"
+                        onChange={(e) => {
+                          dirtyDraftRef.current.body = true;
+                          setPrBody(e.target.value);
+                        }}
+                        className="w-full resize-y rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-2 text-xs leading-relaxed text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                       />
                     </div>
-                    <label className="inline-flex items-center gap-2 text-xs text-[#A9B8D6] cursor-pointer">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-[var(--studio-text-secondary)]">
                       <input
                         type="checkbox"
                         checked={isDraft}
                         onChange={(e) => setIsDraft(e.target.checked)}
-                        className="rounded border-white/20 bg-transparent accent-[#38BDF8]"
+                        className="rounded border-[var(--studio-border)] bg-transparent accent-[var(--studio-accent)]"
                       />
                       <span>Create as Draft Pull Request</span>
                     </label>
@@ -685,7 +750,7 @@ export function GitHubPrDrawer({
                     type="submit"
                     data-testid="github-pr-create-btn"
                     disabled={submitting}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border border-[#3FB950]/45 bg-[#238636] px-4 py-2.5 text-xs font-semibold text-white shadow-[0_0_24px_rgba(46,160,67,0.28)] transition-all hover:bg-[#2EA043] disabled:opacity-50 cursor-pointer"
+                    className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-[var(--studio-success-border)] bg-[var(--studio-success)] px-4 py-2.5 text-xs font-semibold text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 disabled:opacity-50"
                   >
                     {submitting ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -700,47 +765,58 @@ export function GitHubPrDrawer({
                   {/* Pull Request Selector List */}
                   {prs.length > 0 && (
                     <div className="space-y-1.5">
-                      <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[#8FA3C8]">
+                      <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--studio-text-muted)]">
                         Repository Pull Requests
                       </div>
                       <div className="max-h-36 space-y-1 overflow-y-auto">
                         {prs.map((pr) => {
                           const isSelected = selectedPrSummary?.number === pr.number;
-                          const mergedVisual =
-                            pr.state !== 'open' &&
-                            (isSelected && isSelectedMerged ? true : pr.state === 'closed');
+                          const prMerged =
+                            pr.merged ||
+                            Boolean(isSelected && activePr?.state === 'merged');
+                          const prClosedUnmerged = !prMerged && pr.state !== 'open';
                           return (
                             <button
                               key={pr.number}
                               type="button"
                               onClick={() => setSelectedPrNumber(pr.number)}
-                              className={`flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-all cursor-pointer ${
+                              className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left text-xs transition-all ${
                                 isSelected
-                                  ? 'border-[#38BDF8]/45 bg-white/[0.08] text-white'
-                                  : 'border-white/[0.07] bg-white/[0.025] text-[#C5D3EE] hover:bg-white/[0.06]'
+                                  ? 'border-[var(--studio-accent-border)] bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                                  : 'border-[var(--studio-border)] bg-[var(--studio-bg-card)] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                               }`}
                             >
                               <span className="flex min-w-0 items-center gap-2 truncate">
-                                {mergedVisual ? (
-                                  <GitMerge className="h-3.5 w-3.5 shrink-0 text-[#C084FC]" />
+                                {prMerged ? (
+                                  <GitMerge className="h-3.5 w-3.5 shrink-0 text-[var(--studio-merged)]" />
+                                ) : prClosedUnmerged ? (
+                                  <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--studio-text-muted)]" />
                                 ) : (
-                                  <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[#3FB950]" />
+                                  <GitPullRequest className="h-3.5 w-3.5 shrink-0 text-[var(--studio-success)]" />
                                 )}
-                                <span className="font-mono text-[11px] text-[#8FA3C8]">
+                                <span className="font-mono text-[11px] text-[var(--studio-text-muted)]">
                                   #{pr.number}
                                 </span>
                                 <span className="truncate font-medium">{pr.title}</span>
                               </span>
                               <span
                                 className={`shrink-0 rounded-full border px-2 py-0.5 font-mono text-[10px] ${
-                                  mergedVisual
+                                  prMerged
                                     ? 'studio-pr-merged'
-                                    : pr.draft
-                                      ? 'border-white/15 bg-white/5 text-[#A9B8D6]'
-                                      : 'studio-pr-open'
+                                    : prClosedUnmerged
+                                      ? 'border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] text-[var(--studio-text-muted)]'
+                                      : pr.draft
+                                        ? 'border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] text-[var(--studio-text-secondary)]'
+                                        : 'studio-pr-open'
                                 }`}
                               >
-                                {mergedVisual ? 'Merged' : pr.draft ? 'Draft' : 'Open'}
+                                {prMerged
+                                  ? 'Merged'
+                                  : prClosedUnmerged
+                                    ? 'Closed'
+                                    : pr.draft
+                                      ? 'Draft'
+                                      : 'Open'}
                               </span>
                             </button>
                           );
@@ -752,8 +828,10 @@ export function GitHubPrDrawer({
                   {/* Selected PR Details + 1-Click Merge */}
                   {selectedPrSummary ? (
                     <div
-                      className={`studio-glass-card rounded-2xl border p-4 space-y-4 transition-all ${
-                        isSelectedMerged ? 'border-[#A371F7]/50' : 'border-white/[0.12]'
+                      className={`studio-glass-card space-y-4 rounded-2xl border p-4 transition-all ${
+                        isSelectedMerged
+                          ? 'border-[var(--studio-merged-border)]'
+                          : 'border-[var(--studio-border)]'
                       }`}
                     >
                       <div className="flex items-start justify-between gap-3">
@@ -764,9 +842,11 @@ export function GitHubPrDrawer({
                               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 font-mono text-[11px] font-medium ${
                                 isSelectedMerged
                                   ? 'studio-pr-merged'
-                                  : selectedPrSummary.draft
-                                    ? 'border-white/15 bg-white/5 text-[#A9B8D6]'
-                                    : 'studio-pr-open'
+                                  : isSelectedClosedUnmerged
+                                    ? 'border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] text-[var(--studio-text-muted)]'
+                                    : selectedPrSummary.draft
+                                      ? 'border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] text-[var(--studio-text-secondary)]'
+                                      : 'studio-pr-open'
                               }`}
                             >
                               {isSelectedMerged ? (
@@ -776,14 +856,20 @@ export function GitHubPrDrawer({
                               )}
                               <span>
                                 #{selectedPrSummary.number}{' '}
-                                {isSelectedMerged ? 'Merged' : selectedPrSummary.draft ? 'Draft' : 'Open'}
+                                {isSelectedMerged
+                                  ? 'Merged'
+                                  : isSelectedClosedUnmerged
+                                    ? 'Closed'
+                                    : selectedPrSummary.draft
+                                      ? 'Draft'
+                                      : 'Open'}
                               </span>
                             </span>
-                            <span className="font-mono text-[11px] text-[#9EB2D6]">
+                            <span className="font-mono text-[11px] text-[var(--studio-text-muted)]">
                               {selectedPrSummary.head} → {selectedPrSummary.base}
                             </span>
                           </div>
-                          <h3 className="text-sm font-semibold text-white">
+                          <h3 className="text-sm font-semibold text-[var(--studio-text-primary)]">
                             {selectedPrSummary.title}
                           </h3>
                         </div>
@@ -793,7 +879,7 @@ export function GitHubPrDrawer({
                             href={selectedPrSummary.htmlUrl}
                             target="_blank"
                             rel="noreferrer"
-                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-white/[0.1] bg-white/[0.04] px-2.5 py-1 text-[11px] text-[#B8CAE8] hover:bg-white/[0.09] hover:text-white"
+                            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-2.5 py-1 text-[11px] text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]"
                           >
                             <span>GitHub</span>
                             <ExternalLink className="h-3 w-3" />
@@ -802,7 +888,7 @@ export function GitHubPrDrawer({
                       </div>
 
                       {!isSelectedMerged && selectedPrSummary.state === 'open' ? (
-                        <div className="space-y-3 border-t border-white/[0.08] pt-3">
+                        <div className="space-y-3 border-t border-[var(--studio-border-hairline)] pt-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <select
                               aria-label="Merge method"
@@ -810,7 +896,7 @@ export function GitHubPrDrawer({
                               onChange={(e) =>
                                 setMergeMethod(e.target.value as 'squash' | 'merge' | 'rebase')
                               }
-                              className="rounded-xl border border-white/[0.12] bg-[#060C1D]/90 px-2.5 py-1.5 text-xs text-white focus:outline-none"
+                              className="rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2.5 py-1.5 text-xs text-[var(--studio-text-primary)] focus:outline-none"
                             >
                               <option value="squash">Squash &amp; merge</option>
                               <option value="merge">Create merge commit</option>
@@ -822,7 +908,7 @@ export function GitHubPrDrawer({
                               data-testid="github-pr-merge-btn"
                               disabled={submitting}
                               onClick={() => void handleMergeSelectedPr()}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#A371F7]/50 bg-[#8957E5] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_24px_rgba(137,87,229,0.38)] transition-all hover:bg-[#9B6DF0] disabled:opacity-50 cursor-pointer"
+                              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-[var(--studio-merged-border)] bg-[var(--studio-merged)] px-4 py-2 text-xs font-semibold text-white transition-all hover:brightness-110 disabled:opacity-50"
                             >
                               {submitting ? (
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -839,22 +925,22 @@ export function GitHubPrDrawer({
                               value={commentText}
                               onChange={(e) => setCommentText(e.target.value)}
                               placeholder="Leave a review comment on this PR…"
-                              className="min-w-0 flex-1 rounded-xl border border-white/[0.1] bg-[#060C1D]/85 px-3 py-1.5 text-xs text-white placeholder-[#6E80A3] focus:border-[#38BDF8]/50 focus:outline-none"
+                              className="min-w-0 flex-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] placeholder:text-[var(--studio-text-muted)] focus:border-[var(--studio-accent-border)] focus:outline-none"
                             />
                             <button
                               type="submit"
                               disabled={submitting || !commentText.trim()}
-                              className="inline-flex items-center gap-1 rounded-xl border border-white/[0.12] bg-white/[0.06] px-3 py-1.5 text-xs text-white hover:bg-white/[0.12] disabled:opacity-40 cursor-pointer"
+                              className="inline-flex cursor-pointer items-center gap-1 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1.5 text-xs text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)] disabled:opacity-40"
                             >
-                              <MessageSquarePlus className="h-3.5 w-3.5 text-[#7DD3FC]" />
+                              <MessageSquarePlus className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                               <span>Comment</span>
                             </button>
                           </form>
                         </div>
-                      ) : (
-                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#A371F7]/25 pt-3">
-                          <div className="flex items-center gap-2 text-xs text-[#E9D5FF]">
-                            <GitMerge className="h-4 w-4 text-[#C084FC]" />
+                      ) : isSelectedMerged ? (
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--studio-merged-border)] pt-3">
+                          <div className="flex items-center gap-2 text-xs text-[var(--studio-merged)]">
+                            <GitMerge className="h-4 w-4" />
                             <span>
                               Pull Request merged cleanly
                               {activePr?.sha ? ` · ${activePr.sha.slice(0, 7)}` : ''}.
@@ -866,7 +952,24 @@ export function GitHubPrDrawer({
                               setShowNewBranch(true);
                               setMode('create');
                             }}
-                            className="rounded-lg border border-white/[0.14] bg-white/[0.08] px-3 py-1 text-xs font-medium text-white hover:bg-white/[0.14] cursor-pointer"
+                            className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1 text-xs font-medium text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)]"
+                          >
+                            Start New Branch
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--studio-border-hairline)] pt-3">
+                          <div className="flex items-center gap-2 text-xs text-[var(--studio-text-muted)]">
+                            <GitPullRequest className="h-4 w-4" />
+                            <span>Pull Request closed without merging.</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowNewBranch(true);
+                              setMode('create');
+                            }}
+                            className="cursor-pointer rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] px-3 py-1 text-xs font-medium text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)]"
                           >
                             Start New Branch
                           </button>
@@ -874,7 +977,7 @@ export function GitHubPrDrawer({
                       )}
                     </div>
                   ) : (
-                    <div className="studio-glass-card rounded-2xl border border-white/[0.09] p-6 text-center text-xs text-[#9EB2D6]">
+                    <div className="studio-glass-card rounded-2xl border border-[var(--studio-border)] p-6 text-center text-xs text-[var(--studio-text-muted)]">
                       No Pull Requests loaded yet for <span className="font-mono">{repoFull}</span>.
                       Switch to <strong>Open PR</strong> to push changes and open one.
                     </div>

@@ -44,6 +44,7 @@ interface TracesViewProps {
   preserve4DFiber?: boolean;
   onToggle4DFiber?: () => void;
   initialTraceId?: string | null;
+  initialTraceNonce?: number;
   initialTokenIndex?: number | null;
   workspacePaths?: readonly string[];
   onJumpToCode?: (path: string, line?: number) => void;
@@ -94,6 +95,7 @@ export function TracesView({
   preserve4DFiber = true,
   onToggle4DFiber,
   initialTraceId = null,
+  initialTraceNonce = 0,
   initialTokenIndex = null,
   workspacePaths = [],
   onJumpToCode,
@@ -108,11 +110,12 @@ export function TracesView({
   const [cameraZoom, setCameraZoom] = useState<number>(1.0);
   const [resetCamSignal, setResetCamSignal] = useState<number>(0);
   const [isReplaying, setIsReplaying] = useState<boolean>(false);
-  const [replayIndex, setReplayIndex] = useState<number | null>(null);
+  const [replayPos, setReplayPos] = useState<number | null>(null);
   const [copiedOtlp, setCopiedOtlp] = useState(false);
+  const staticMode = isStaticDeployment();
 
   const refreshServerTraces = () => {
-    if (isStaticDeployment()) return;
+    if (staticMode) return;
     fetch('/api/v1/traces?limit=40', {
       headers: { 'X-Requested-With': 'uor-r4-studio' },
     })
@@ -127,19 +130,26 @@ export function TracesView({
 
   useEffect(() => {
     refreshServerTraces();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [traces.length]);
 
-  // Honor external jump requests from the Side Hopf Panel ("Inspect in Traces")
+  // Honor external jump requests from Side Hopf Panel or Telemetry ("Inspect trace")
   useEffect(() => {
     if (initialTraceId) {
       setSelectedTraceId(initialTraceId);
+      setSelectedSpanId(null);
+      setReplayPos(null);
+      setIsReplaying(false);
+      if (initialTokenIndex === null || initialTokenIndex === undefined) {
+        setSelectedTokenIndex(null);
+      }
     }
     if (initialTokenIndex !== null && initialTokenIndex !== undefined) {
       setSelectedTokenIndex(initialTokenIndex);
-      setReplayIndex(null);
+      setReplayPos(null);
       setIsReplaying(false);
     }
-  }, [initialTraceId, initialTokenIndex]);
+  }, [initialTraceId, initialTraceNonce, initialTokenIndex]);
 
   // Merge Studio traces (prioritized first so newest full-turn traces appear at top) + Server API traces
   const mergedTraces: ServerTraceEntry[] = useMemo(() => {
@@ -249,24 +259,24 @@ export function TracesView({
     [activeTrace, activeToken, workspacePaths]
   );
 
-  // Trajectory replay timer
+  // Trajectory replay timer indexed strictly by array position (0 .. traceTokens.length - 1)
   useEffect(() => {
     if (!isReplaying || traceTokens.length === 0) return;
-    const maxIdx = traceTokens[traceTokens.length - 1].index;
-    const timer = window.setInterval(() => {
-      setReplayIndex((prev) => {
-        const next = prev === null ? 0 : prev + 1;
-        if (next >= maxIdx) {
-          setIsReplaying(false);
-          setSelectedTokenIndex(maxIdx);
-          return maxIdx;
-        }
-        setSelectedTokenIndex(next);
-        return next;
-      });
+    const curPos = replayPos ?? 0;
+    if (curPos >= traceTokens.length - 1) {
+      setIsReplaying(false);
+      setReplayPos(null);
+      setSelectedTokenIndex(traceTokens[traceTokens.length - 1].index);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      const nextPos = Math.min(traceTokens.length - 1, curPos + 1);
+      const nextTok = traceTokens[nextPos];
+      setReplayPos(nextPos);
+      if (nextTok) setSelectedTokenIndex(nextTok.index);
     }, 180);
-    return () => window.clearInterval(timer);
-  }, [isReplaying, traceTokens]);
+    return () => window.clearTimeout(timer);
+  }, [isReplaying, replayPos, traceTokens]);
 
   const handleSelectToken = (tok: TokenAuditRecord) => {
     setIsReplaying(false);
@@ -283,7 +293,9 @@ export function TracesView({
     const nextTok = traceTokens[nextPos];
     if (nextTok) {
       handleSelectToken(nextTok);
-      if (replayIndex !== null) setReplayIndex(nextTok.index);
+      if (replayPos !== null) {
+        setReplayPos(nextPos >= traceTokens.length - 1 ? null : nextPos);
+      }
     }
   };
 
@@ -311,31 +323,37 @@ export function TracesView({
   return (
     <div
       data-testid="traces-explorer-view"
-      className="min-h-0 flex-1 overflow-y-auto bg-[#090B0F] px-5 py-6 md:px-8"
+      className="min-h-0 flex-1 overflow-y-auto bg-[var(--studio-bg-stage)] text-[var(--studio-text-primary)] px-5 py-6 md:px-8"
     >
       <div className="mx-auto max-w-[1440px] space-y-4">
         {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-white/[0.055] pb-4">
+        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[var(--studio-border-hairline)] pb-4">
           <div>
-            <h1 className="text-base font-semibold tracking-tight text-white">
+            <h1 className="text-base font-semibold tracking-tight text-[var(--studio-text-primary)]">
               4D Hopf Traces
             </h1>
-            <p className="mt-0.5 text-xs text-[#788296]">
-              <span className="font-mono text-[#38BDF8]">Ingest</span> →{' '}
-              <span className="font-mono text-[#818CF8]">Thought</span> →{' '}
-              <span className="font-mono text-[#F59E0B]">Tool</span> →{' '}
-              <span className="font-mono text-[#34D399]">Answer</span> · OpenTelemetry spans &amp; UOR addressing
+            <p className="mt-0.5 text-xs text-[var(--studio-text-muted)]">
+              <span className="font-mono text-[#0EA5E9]">Ingest</span> →{' '}
+              <span className="font-mono text-[#6366F1]">Thought</span> →{' '}
+              <span className="font-mono text-[#D97706]">Tool</span> →{' '}
+              <span className="font-mono text-[#10B981]">Answer</span> · OpenTelemetry spans &amp; UOR addressing
             </p>
           </div>
           <div className="flex items-center gap-1">
             <button
               type="button"
+              disabled={staticMode}
               onClick={refreshServerTraces}
               aria-label="Refresh traces"
-              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#94A0B8] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98] whitespace-nowrap"
+              title={
+                staticMode
+                  ? 'Live /api/v1/traces sync is unavailable in static browser deployment'
+                  : 'Refresh traces from local /api/v1/traces endpoint'
+              }
+              className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--studio-text-muted)] transition-all hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-[0.98] disabled:opacity-45 disabled:pointer-events-none whitespace-nowrap cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" />
-              <span>Refresh</span>
+              <span>{staticMode ? 'Browser Mode' : 'Refresh'}</span>
             </button>
             {activeTrace && (
               <>
@@ -343,12 +361,12 @@ export function TracesView({
                   type="button"
                   data-testid="traces-copy-otlp"
                   onClick={handleCopyOtlp}
-                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#94A0B8] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98] whitespace-nowrap"
+                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] transition-all hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-[0.98] whitespace-nowrap cursor-pointer"
                 >
                   {copiedOtlp ? (
-                    <Check className="h-3.5 w-3.5 text-[#34D399]" />
+                    <Check className="h-3.5 w-3.5 text-[var(--studio-success-text)]" />
                   ) : (
-                    <Copy className="h-3.5 w-3.5 text-[#38BDF8]" />
+                    <Copy className="h-3.5 w-3.5 text-[var(--studio-accent-ink)]" />
                   )}
                   <span>{copiedOtlp ? 'Copied' : 'Copy OTLP'}</span>
                 </button>
@@ -356,9 +374,9 @@ export function TracesView({
                   type="button"
                   data-testid="traces-download-otlp"
                   onClick={handleDownloadOtlp}
-                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[#94A0B8] transition-all hover:bg-white/[0.07] hover:text-white active:scale-[0.98] whitespace-nowrap"
+                  className="flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs text-[var(--studio-text-secondary)] transition-all hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] active:scale-[0.98] whitespace-nowrap cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5 text-[#38BDF8]" />
+                  <Download className="h-3.5 w-3.5 text-[var(--studio-accent-ink)]" />
                   <span>Export</span>
                 </button>
               </>
@@ -367,13 +385,13 @@ export function TracesView({
         </div>
 
         {/* 4-Column Audit KPI Strip */}
-        <div className="grid grid-cols-2 divide-y divide-white/[0.05] rounded-2xl border border-white/[0.065] bg-white/[0.025] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
-          <div className="px-4 py-3">
-            <div className="text-[11px] text-[#7D879B]">Recorded Traces</div>
-            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-white">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-px overflow-hidden rounded-2xl border border-[var(--studio-border)] bg-[var(--studio-border-hairline)] shadow-[var(--studio-shadow-sm)]">
+          <div className="bg-[var(--studio-bg-surface)] px-4 py-3">
+            <div className="text-[11px] text-[var(--studio-text-muted)]">Recorded Traces</div>
+            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[var(--studio-text-primary)]">
               {mergedTraces.length}
             </div>
-            <div className="mt-0.5 truncate font-mono text-[10.5px] text-[#6B7487]">
+            <div className="mt-0.5 truncate font-mono text-[10.5px] text-[var(--studio-text-subtle)]">
               {activeTrace
                 ? `${activeTrace.spans.length} spans · ${
                     activeTrace.provenance?.modelId ?? activeTrace.modelId ?? activeTrace.model ?? 'UOR-R4'
@@ -382,30 +400,30 @@ export function TracesView({
             </div>
           </div>
 
-          <div className="px-4 py-3">
-            <div className="text-[11px] text-[#7D879B]">Audited Tokens</div>
-            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#7AA8FF]">
+          <div className="bg-[var(--studio-bg-surface)] px-4 py-3">
+            <div className="text-[11px] text-[var(--studio-text-muted)]">Audited Tokens</div>
+            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[var(--studio-accent-ink)]">
               {traceTokens.length}
             </div>
-            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#6B7487]">
-              <span className="text-[#38BDF8]">{auditStats.counts.ingest} in</span> ·{' '}
-              <span className="text-[#818CF8]">{auditStats.counts.thought} thk</span> ·{' '}
-              <span className="text-[#F59E0B]">{auditStats.counts.tool} tool</span> ·{' '}
-              <span className="text-[#34D399]">{auditStats.counts.answer} ans</span>
+            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[var(--studio-text-subtle)]">
+              <span className="text-[#0EA5E9]">{auditStats.counts.ingest} in</span> ·{' '}
+              <span className="text-[#6366F1]">{auditStats.counts.thought} thk</span> ·{' '}
+              <span className="text-[#D97706]">{auditStats.counts.tool} tool</span> ·{' '}
+              <span className="text-[#10B981]">{auditStats.counts.answer} ans</span>
             </div>
           </div>
 
-          <div className="px-4 py-3">
-            <div className="text-[11px] text-[#7D879B]">Confidence &amp; Spec</div>
-            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-white">
+          <div className="bg-[var(--studio-bg-surface)] px-4 py-3">
+            <div className="text-[11px] text-[var(--studio-text-muted)]">Confidence &amp; Spec</div>
+            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[var(--studio-text-primary)]">
               {traceTokens.length > 0 ? `${Math.round(auditStats.meanProb * 100)}%` : '—'}
               {traceTokens.length > 0 && (
-                <span className="ml-2 text-xs font-normal text-[#7D879B]">
+                <span className="ml-2 text-xs font-normal text-[var(--studio-text-muted)]">
                   H {auditStats.meanEntropy.toFixed(2)}b
                 </span>
               )}
             </div>
-            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[#6B7487]">
+            <div className="mt-0.5 font-mono text-[10.5px] tabular-nums text-[var(--studio-text-subtle)]">
               {activeTrace?.speculativeStats && activeTrace.speculativeStats.drafted > 0
                 ? `D11 Spec ${activeTrace.speculativeStats.accepted}/${activeTrace.speculativeStats.drafted} (${Math.round(
                     (activeTrace.speculativeStats.accepted / activeTrace.speculativeStats.drafted) *
@@ -415,12 +433,12 @@ export function TracesView({
             </div>
           </div>
 
-          <div className="px-4 py-3">
-            <div className="text-[11px] text-[#7D879B]">Latency</div>
-            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[#4ADE80]">
+          <div className="bg-[var(--studio-bg-surface)] px-4 py-3">
+            <div className="text-[11px] text-[var(--studio-text-muted)]">Latency</div>
+            <div className="mt-1 font-mono text-base font-semibold tabular-nums text-[var(--studio-success-text)]">
               {activeTrace ? formatDuration(activeTrace.totalDurationUs) : 'Ready'}
             </div>
-            <div className="mt-0.5 font-mono text-[10.5px] text-[#6B7487]">
+            <div className="mt-0.5 font-mono text-[10.5px] text-[var(--studio-text-subtle)]">
               {activeTrace?.backend
                 ? activeTrace.backend
                 : activeTrace
@@ -434,20 +452,20 @@ export function TracesView({
         {activeTrace && (
           <div
             data-testid="traces-anomaly-strip"
-            className="flex flex-wrap items-center gap-2 rounded-xl border border-white/[0.055] bg-white/[0.02] px-3.5 py-2 text-[11px]"
+            className="studio-glass-card flex flex-wrap items-center gap-2 rounded-xl px-3.5 py-2 text-[11px]"
           >
             {traceAnomalies.length === 0 ? (
-              <div className="flex items-center gap-2 text-[#86EFAC]">
-                <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-[#4ADE80]" />
+              <div className="flex flex-wrap items-center gap-2 text-[var(--studio-success-text)]">
+                <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
                 <span className="font-medium">Trace Audit Healthy</span>
-                <span className="text-[#7A8499]">
+                <span className="text-[var(--studio-text-muted)]">
                   Nominal token entropy, D11 speculation &amp; KV prefix utilization.
                 </span>
               </div>
             ) : (
               <>
-                <span className="flex items-center gap-1.5 font-medium text-[#FCD34D]">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#F59E0B]" />
+                <span className="flex items-center gap-1.5 font-medium text-[var(--studio-warning-text)]">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   <span>{traceAnomalies.length} Audit Alert{traceAnomalies.length === 1 ? '' : 's'}</span>
                 </span>
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -462,19 +480,19 @@ export function TracesView({
                         onClick={() => {
                           if (anomaly.targetTokenIndex !== undefined) {
                             setIsReplaying(false);
-                            setReplayIndex(null);
+                            setReplayPos(null);
                             setSelectedTokenIndex(anomaly.targetTokenIndex);
                           }
                         }}
                         title={anomaly.detail}
                         className={`flex items-center gap-1.5 rounded border px-2 py-0.5 text-left font-mono text-[10.5px] transition-colors ${
                           anomaly.severity === 'warn'
-                            ? 'border-[#543F17] bg-[#211A0E] text-[#FCD34D] hover:border-[#F59E0B]'
-                            : 'border-[#253654] bg-[#131C2E] text-[#9BC0FF] hover:border-[#4F8BFF]'
+                            ? 'border-amber-500/35 bg-[var(--studio-warning-soft)] text-[var(--studio-warning-text)] hover:brightness-110'
+                            : 'border-[var(--studio-accent)]/35 bg-[var(--studio-accent-soft)] text-[var(--studio-accent-ink)] hover:brightness-110'
                         } ${clickable ? 'cursor-pointer' : 'cursor-default'}`}
                       >
                         <span className="font-semibold">{anomaly.label}</span>
-                        <span className="hidden text-[#9AA3B5] xl:inline">· {anomaly.detail}</span>
+                        <span className="hidden text-[var(--studio-text-muted)] xl:inline">· {anomaly.detail}</span>
                       </button>
                     );
                   })}
@@ -486,9 +504,9 @@ export function TracesView({
 
         {/* Main Asymmetric Interactive Explorer */}
         {!activeTrace ? (
-          <div className="rounded-2xl border border-dashed border-white/[0.06] bg-white/[0.015] p-10 text-center">
-            <p className="text-sm font-medium text-[#D2D7E0]">No inference traces yet</p>
-            <p className="mt-1 text-xs text-[#8B92A0]">
+          <div className="studio-glass-card rounded-2xl border-dashed p-10 text-center">
+            <p className="text-sm font-medium text-[var(--studio-text-primary)]">No inference traces yet</p>
+            <p className="mt-1 text-xs text-[var(--studio-text-muted)]">
               Send a message in Agent to inspect interactive 4D Hopf token trajectories, Top-K
               selection probabilities, and OpenTelemetry spans.
             </p>
@@ -498,12 +516,12 @@ export function TracesView({
             {/* Column 1: Recent Traces Selector */}
             <div className="space-y-2 lg:col-span-3">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-[#8B92A0]">Turn Traces</span>
-                <span className="font-mono text-[10.5px] tabular-nums text-[#677084]">
+                <span className="font-medium text-[var(--studio-text-secondary)]">Turn Traces</span>
+                <span className="font-mono text-[10.5px] tabular-nums text-[var(--studio-text-subtle)]">
                   {mergedTraces.length} total
                 </span>
               </div>
-              <div className="max-h-[680px] space-y-1 overflow-y-auto rounded-2xl border border-white/[0.055] bg-white/[0.02] p-1.5">
+              <div className="studio-glass-card max-h-[680px] space-y-1 overflow-y-auto rounded-2xl p-1.5">
                 {mergedTraces.slice(0, 30).map((t) => {
                   const isSel = t.traceId === activeTrace.traceId;
                   const tokCount = t.tokens?.length ?? 0;
@@ -515,19 +533,19 @@ export function TracesView({
                         setSelectedTraceId(t.traceId);
                         setSelectedSpanId(null);
                         setSelectedTokenIndex(null);
-                        setReplayIndex(null);
+                        setReplayPos(null);
                         setIsReplaying(false);
                       }}
-                      className={`w-full rounded-xl px-2.5 py-2 text-left transition-colors ${
+                      className={`w-full rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer ${
                         isSel
-                          ? 'border border-white/[0.1] bg-white/[0.06] text-white'
-                          : 'border border-transparent text-[#B4BAC6] hover:bg-white/[0.03] hover:text-white'
+                          ? 'border border-[var(--studio-border)] bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                          : 'border border-transparent text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
-                      <div className="truncate text-xs font-medium text-[#E5E9F0]">
+                      <div className="truncate text-xs font-medium text-[var(--studio-text-primary)]">
                         {t.promptSummary || t.traceId.slice(0, 12)}
                       </div>
-                      <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-[#7A8499]">
+                      <div className="mt-1 flex items-center justify-between gap-2 font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
                         <span className="truncate">
                           {tokCount > 0 ? `${tokCount} tok` : `${t.spans.length} spans`} ·{' '}
                           {t.backend ?? (t.source === 'api' ? 'API' : 'Studio')}
@@ -543,9 +561,9 @@ export function TracesView({
             {/* Column 2: Large Interactive 4D Hopf Manifold + Token Ribbon / OTel Span Waterfall */}
             <div className="space-y-4 lg:col-span-5">
               {/* Interactive 4D Hopf Explorer Viewport */}
-              <div className="overflow-hidden rounded-2xl border border-white/[0.06] bg-[#080A0F]">
+              <div className="studio-code-well overflow-hidden rounded-2xl border border-[var(--studio-border)]">
                 {/* Top Filter & Camera Toolbar */}
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.05] bg-white/[0.02] px-3 py-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] bg-white/[0.03] px-3 py-2">
                   <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Filter Hopf tokens by phase">
                     {PHASE_FILTER_OPTIONS.map((phase) => {
                       const active = phaseFilter === phase;
@@ -559,10 +577,10 @@ export function TracesView({
                           type="button"
                           data-testid={`hopf-phase-filter-${phase}`}
                           onClick={() => setPhaseFilter(phase)}
-                          className={`rounded px-2 py-0.5 font-mono text-[10.5px] transition-colors whitespace-nowrap ${
+                          className={`rounded px-2 py-0.5 font-mono text-[10.5px] transition-colors whitespace-nowrap cursor-pointer ${
                             active
-                              ? 'bg-[#1D2638] text-white'
-                              : 'text-[#848B9B] hover:bg-[#151923] hover:text-[#D2D7E0]'
+                              ? 'bg-white/[0.15] text-white'
+                              : 'text-[#9AA4B8] hover:bg-white/[0.08] hover:text-white'
                           }`}
                         >
                           {phase !== 'all' && (
@@ -572,7 +590,7 @@ export function TracesView({
                             />
                           )}
                           <span>{label}</span>
-                          <span className="ml-1 tabular-nums text-[#6B7487]">{count}</span>
+                          <span className="ml-1 tabular-nums text-[#7C869B]">{count}</span>
                         </button>
                       );
                     })}
@@ -584,10 +602,10 @@ export function TracesView({
                         type="button"
                         data-testid="traces-toggle-4d"
                         onClick={onToggle4DFiber}
-                        className={`rounded border px-2 py-0.5 transition-colors whitespace-nowrap ${
+                        className={`rounded border px-2 py-0.5 transition-colors whitespace-nowrap cursor-pointer ${
                           preserve4DFiber
-                            ? 'border-[#263656] bg-[#121D32] text-[#7AA8FF]'
-                            : 'border-[#4D3B18] bg-[#211A0E] text-[#F59E0B]'
+                            ? 'border-[#38BDF8]/35 bg-[#38BDF8]/15 text-[#7DD3FC]'
+                            : 'border-[#F59E0B]/35 bg-[#F59E0B]/15 text-[#FCD34D]'
                         }`}
                       >
                         {preserve4DFiber ? '4D Kept' : '2D Ablated'}
@@ -598,7 +616,7 @@ export function TracesView({
                       onClick={() => setCameraZoom((z) => Math.max(0.65, Number((z - 0.15).toFixed(2))))}
                       title="Zoom out"
                       aria-label="Zoom out Hopf diagram"
-                      className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                      className="flex h-6 w-6 items-center justify-center rounded text-[#9AA4B8] hover:bg-white/[0.08] hover:text-white cursor-pointer"
                     >
                       <ZoomOut className="h-3.5 w-3.5" />
                     </button>
@@ -607,7 +625,7 @@ export function TracesView({
                       onClick={() => setCameraZoom((z) => Math.min(2.4, Number((z + 0.15).toFixed(2))))}
                       title="Zoom in"
                       aria-label="Zoom in Hopf diagram"
-                      className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                      className="flex h-6 w-6 items-center justify-center rounded text-[#9AA4B8] hover:bg-white/[0.08] hover:text-white cursor-pointer"
                     >
                       <ZoomIn className="h-3.5 w-3.5" />
                     </button>
@@ -619,7 +637,7 @@ export function TracesView({
                       }}
                       title="Reset camera"
                       aria-label="Reset Hopf camera"
-                      className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                      className="flex h-6 w-6 items-center justify-center rounded text-[#9AA4B8] hover:bg-white/[0.08] hover:text-white cursor-pointer"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                     </button>
@@ -636,7 +654,11 @@ export function TracesView({
                     selectedTokenIndex={activeToken?.index ?? null}
                     onSelectToken={handleSelectToken}
                     phaseFilter={phaseFilter}
-                    visibleUpToIndex={replayIndex ?? undefined}
+                    visibleUpToIndex={
+                      replayPos !== null && traceTokens[replayPos]
+                        ? traceTokens[replayPos].index
+                        : undefined
+                    }
                     autoRotate={!isReplaying}
                     cameraZoom={cameraZoom}
                     resetCameraSignal={resetCamSignal}
@@ -644,7 +666,7 @@ export function TracesView({
                   />
                   <div
                     className={`pointer-events-none absolute left-3 top-2.5 font-mono text-[10px] ${
-                      preserve4DFiber ? 'text-[#7D879B]' : 'text-[#F59E0B]/85'
+                      preserve4DFiber ? 'text-[#8B95AA]' : 'text-[#FBBF24]/90'
                     }`}
                   >
                     {preserve4DFiber
@@ -655,7 +677,7 @@ export function TracesView({
 
                 {/* Bottom Timeline Replay & Scrubber */}
                 {traceTokens.length > 0 && (
-                  <div className="flex items-center gap-2.5 border-t border-[#1A1E29] bg-[#0E1118] px-3 py-2 font-mono text-[11px]">
+                  <div className="flex items-center gap-2.5 border-t border-white/[0.08] bg-white/[0.03] px-3 py-2 font-mono text-[11px]">
                     <button
                       type="button"
                       data-testid="hopf-replay-toggle"
@@ -663,20 +685,19 @@ export function TracesView({
                         if (isReplaying) {
                           setIsReplaying(false);
                         } else {
-                          const maxIdx = traceTokens[traceTokens.length - 1].index;
-                          if (replayIndex === null || replayIndex >= maxIdx) {
-                            setReplayIndex(0);
-                            setSelectedTokenIndex(0);
+                          if (replayPos === null || replayPos >= traceTokens.length - 1) {
+                            setReplayPos(0);
+                            if (traceTokens[0]) setSelectedTokenIndex(traceTokens[0].index);
                           }
                           setIsReplaying(true);
                         }
                       }}
-                      className="flex h-6 items-center gap-1 rounded border border-[#242B3A] bg-[#141925] px-2 text-[#D2D7E0] hover:border-[#4F8BFF]/60 hover:text-white whitespace-nowrap"
+                      className="flex h-6 items-center gap-1 rounded border border-white/[0.12] bg-white/[0.06] px-2 text-[#E2E8F4] hover:border-[#38BDF8]/50 hover:text-white whitespace-nowrap cursor-pointer"
                     >
                       {isReplaying ? (
                         <Pause className="h-3 w-3 text-[#F59E0B]" />
                       ) : (
-                        <Play className="h-3 w-3 text-[#7AA8FF]" />
+                        <Play className="h-3 w-3 text-[#7DD3FC]" />
                       )}
                       <span>{isReplaying ? 'Pause' : 'Replay'}</span>
                     </button>
@@ -686,7 +707,7 @@ export function TracesView({
                         type="button"
                         onClick={() => handleStepToken(-1)}
                         aria-label="Previous token"
-                        className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                        className="flex h-6 w-6 items-center justify-center rounded text-[#9AA4B8] hover:bg-white/[0.08] hover:text-white cursor-pointer"
                       >
                         <ChevronLeft className="h-3.5 w-3.5" />
                       </button>
@@ -694,7 +715,7 @@ export function TracesView({
                         type="button"
                         onClick={() => handleStepToken(1)}
                         aria-label="Next token"
-                        className="flex h-6 w-6 items-center justify-center rounded text-[#8B92A0] hover:bg-[#1A1F2B] hover:text-white"
+                        className="flex h-6 w-6 items-center justify-center rounded text-[#9AA4B8] hover:bg-white/[0.08] hover:text-white cursor-pointer"
                       >
                         <ChevronRight className="h-3.5 w-3.5" />
                       </button>
@@ -707,37 +728,37 @@ export function TracesView({
                       min={0}
                       max={Math.max(0, traceTokens.length - 1)}
                       value={
-                        replayIndex !== null
-                          ? Math.min(traceTokens.length - 1, replayIndex)
+                        replayPos !== null
+                          ? Math.min(traceTokens.length - 1, replayPos)
                           : activeToken
                             ? Math.max(
                                 0,
                                 traceTokens.findIndex((t) => t.index === activeToken.index)
                               )
-                            : traceTokens.length - 1
+                            : Math.max(0, traceTokens.length - 1)
                       }
                       onChange={(e) => {
                         const pos = Number(e.target.value);
                         const tok = traceTokens[pos];
                         if (tok) {
                           setIsReplaying(false);
-                          setReplayIndex(pos === traceTokens.length - 1 ? null : tok.index);
+                          setReplayPos(pos >= traceTokens.length - 1 ? null : pos);
                           handleSelectToken(tok);
                         }
                       }}
-                      className="h-1 flex-1 cursor-pointer accent-[#4F8BFF]"
+                      className="h-1 flex-1 cursor-pointer accent-[#38BDF8]"
                     />
 
-                    <span className="shrink-0 tabular-nums text-[#8B92A0]">
-                      #{activeToken?.index ?? 0} / {traceTokens.length - 1}
+                    <span className="shrink-0 tabular-nums text-[#9AA4B8]">
+                      #{activeToken?.index ?? 0} / {traceTokens[traceTokens.length - 1]?.index ?? 0}
                     </span>
                   </div>
                 )}
               </div>
 
               {/* Bottom Switchable Panel: Token-by-Token Ribbon | OTel Span Waterfall */}
-              <div className="overflow-hidden rounded-lg border border-[#1E222D] bg-[#101219]">
-                <div className="flex items-center justify-between border-b border-[#1C1F28] px-3 py-2">
+              <div className="studio-glass-card overflow-hidden rounded-2xl">
+                <div className="flex items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] px-3 py-2">
                   <div className="flex items-center gap-1" role="tablist" aria-label="Trace detail view">
                     <button
                       type="button"
@@ -745,10 +766,10 @@ export function TracesView({
                       aria-selected={bottomTab === 'tokens'}
                       data-testid="traces-tab-tokens"
                       onClick={() => setBottomTab('tokens')}
-                      className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                         bottomTab === 'tokens'
-                          ? 'bg-[#1C2333] text-white'
-                          : 'text-[#848B9B] hover:bg-[#151923] hover:text-[#D2D7E0]'
+                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                          : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
                       Token Stream ({filteredRibbonTokens.length})
@@ -759,16 +780,16 @@ export function TracesView({
                       aria-selected={bottomTab === 'spans'}
                       data-testid="traces-tab-spans"
                       onClick={() => setBottomTab('spans')}
-                      className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer ${
                         bottomTab === 'spans'
-                          ? 'bg-[#1C2333] text-white'
-                          : 'text-[#848B9B] hover:bg-[#151923] hover:text-[#D2D7E0]'
+                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                          : 'text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
                       OTel Span Waterfall ({activeTrace.spans.length})
                     </button>
                   </div>
-                  <span className="truncate font-mono text-[10.5px] text-[#7A8499]">
+                  <span className="truncate font-mono text-[10.5px] text-[var(--studio-text-subtle)]">
                     {activeTrace.rootKappa}
                   </span>
                 </div>
@@ -779,7 +800,7 @@ export function TracesView({
                     className="max-h-[245px] overflow-y-auto p-3"
                   >
                     {filteredRibbonTokens.length === 0 ? (
-                      <p className="py-6 text-center text-xs text-[#7A8499]">
+                      <p className="py-6 text-center text-xs text-[var(--studio-text-muted)]">
                         No tokens in this phase for the selected trace.
                       </p>
                     ) : (
@@ -793,23 +814,23 @@ export function TracesView({
                               type="button"
                               data-testid={`trace-token-chip-${tok.index}`}
                               onClick={() => handleSelectToken(tok)}
-                              className={`group flex items-center gap-1.5 rounded border px-2 py-1 font-mono text-[11px] transition-colors ${
+                              className={`group flex items-center gap-1.5 rounded-lg border px-2 py-1 font-mono text-[11px] transition-colors cursor-pointer ${
                                 isSel
-                                  ? 'border-white bg-[#1E293B] text-white'
-                                  : 'border-[#1E2432] bg-[#0B0E14] text-[#D2D7E0] hover:border-[#3A4660] hover:bg-[#141925]'
+                                  ? 'border-[var(--studio-accent)] bg-[var(--studio-accent-soft)] text-[var(--studio-text-primary)]'
+                                  : 'border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-secondary)] hover:border-[var(--studio-border)] hover:text-[var(--studio-text-primary)]'
                               }`}
                             >
                               <span
                                 className="h-1.5 w-1.5 shrink-0 rounded-full"
                                 style={{ backgroundColor: meta.hex }}
                               />
-                              <span className="text-[9.5px] tabular-nums text-[#6E788C]">
+                              <span className="text-[9.5px] tabular-nums text-[var(--studio-text-subtle)]">
                                 {tok.index}
                               </span>
                               <span className="max-w-[120px] truncate">
                                 {formatTokenChip(tok.piece)}
                               </span>
-                              <span className="text-[9.5px] tabular-nums text-[#8B95A8]">
+                              <span className="text-[9.5px] tabular-nums text-[var(--studio-text-muted)]">
                                 {Math.round(tok.prob * 100)}%
                               </span>
                             </button>
@@ -819,7 +840,7 @@ export function TracesView({
                     )}
                   </div>
                 ) : (
-                  <div className="max-h-[245px] divide-y divide-[#1A1D26] overflow-y-auto p-2">
+                  <div className="max-h-[245px] divide-y divide-[var(--studio-border-hairline)] overflow-y-auto p-2">
                     {activeTrace.spans.map((span) => {
                       const isSel = activeSpan?.spanId === span.spanId;
                       const total = Math.max(1, activeTrace.totalDurationUs);
@@ -838,26 +859,26 @@ export function TracesView({
                             const firstTok = traceTokens.find((t) => t.spanId === span.spanId);
                             if (firstTok) setSelectedTokenIndex(firstTok.index);
                           }}
-                          className={`grid w-full grid-cols-12 items-center gap-2 rounded px-2.5 py-2 text-left transition-colors ${
+                          className={`grid w-full grid-cols-12 items-center gap-2 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer ${
                             isSel
-                              ? 'bg-[#1D2434] text-white'
-                              : 'text-[#C5CBD6] hover:bg-[#161A23]'
+                              ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                              : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)]'
                           }`}
                         >
                           <span
                             className={`col-span-6 truncate font-mono text-[11px] ${
-                              span.parentSpanId ? 'pl-2.5' : 'font-semibold text-[#7AA8FF]'
+                              span.parentSpanId ? 'pl-2.5' : 'font-semibold text-[var(--studio-accent-ink)]'
                             }`}
                           >
                             {span.name}
                           </span>
-                          <div className="col-span-4 h-1.5 overflow-hidden rounded-full bg-[#1E222D]">
+                          <div className="col-span-4 h-1.5 overflow-hidden rounded-full bg-[var(--studio-bg-active)]">
                             <div
                               className={`h-full rounded-full ${stageBarColor(span.stage)}`}
                               style={{ marginLeft: `${leftPct}%`, width: `${widthPct}%` }}
                             />
                           </div>
-                          <span className="col-span-2 text-right font-mono text-[11px] tabular-nums text-[#8B92A0]">
+                          <span className="col-span-2 text-right font-mono text-[11px] tabular-nums text-[var(--studio-text-muted)]">
                             {formatDuration(span.durationUs)}
                           </span>
                         </button>
@@ -874,7 +895,7 @@ export function TracesView({
               {activeToken && (
                 <div
                   data-testid="traces-token-inspector"
-                  className="space-y-3 rounded-lg border border-[#1E222D] bg-[#101219] p-4"
+                  className="studio-glass-card space-y-3 rounded-2xl p-4"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -885,26 +906,26 @@ export function TracesView({
                         >
                           {TOKEN_PHASE_META[activeToken.phase].label}
                         </span>
-                        <span className="tabular-nums text-[#7A8499]">
+                        <span className="tabular-nums text-[var(--studio-text-muted)]">
                           Step #{activeToken.index} · id {activeToken.tokenId}
                         </span>
                       </div>
-                      <div className="mt-1 truncate font-mono text-base font-semibold text-white">
+                      <div className="mt-1 truncate font-mono text-base font-semibold text-[var(--studio-text-primary)]">
                         &ldquo;{formatTokenChip(activeToken.piece)}&rdquo;
                       </div>
                     </div>
                     <div className="shrink-0 text-right font-mono">
-                      <div className="text-sm font-semibold tabular-nums text-white">
+                      <div className="text-sm font-semibold tabular-nums text-[var(--studio-text-primary)]">
                         {(activeToken.prob * 100).toFixed(1)}%
                       </div>
-                      <div className="text-[10px] tabular-nums text-[#8B92A0]">
+                      <div className="text-[10px] tabular-nums text-[var(--studio-text-muted)]">
                         H {activeToken.entropyBits.toFixed(2)} bits
                       </div>
                     </div>
                   </div>
 
                   {/* Timing + Speculative Status Strip */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[#1A1D26] py-2 font-mono text-[10.5px] tabular-nums text-[#9AA3B5]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-y border-[var(--studio-border-hairline)] py-2 font-mono text-[10.5px] tabular-nums text-[var(--studio-text-muted)]">
                     <span>
                       +{formatDuration(activeToken.timestampOffsetUs)} ·{' '}
                       {formatDuration(activeToken.durationUs)}
@@ -912,10 +933,10 @@ export function TracesView({
                     <span
                       className={
                         activeToken.speculativeStatus === 'draft_accepted'
-                          ? 'text-[#34D399]'
+                          ? 'text-[var(--studio-success-text)]'
                           : activeToken.speculativeStatus === 'target_corrected'
-                            ? 'text-[#F59E0B]'
-                            : 'text-[#8B92A0]'
+                            ? 'text-[var(--studio-warning-text)]'
+                            : 'text-[var(--studio-text-muted)]'
                       }
                     >
                       {activeToken.speculativeStatus === 'draft_accepted'
@@ -931,10 +952,10 @@ export function TracesView({
                   {/* Top-K Candidate Probability Distribution */}
                   <div>
                     <div className="mb-1.5 flex items-center justify-between text-[11px]">
-                      <span className="font-medium text-[#9AA3B5]">
+                      <span className="font-medium text-[var(--studio-text-secondary)]">
                         Top-K Candidate Selection
                       </span>
-                      <span className="font-mono text-[10px] text-[#6E788C]">
+                      <span className="font-mono text-[10px] text-[var(--studio-text-subtle)]">
                         Prob · Logit
                       </span>
                     </div>
@@ -949,26 +970,28 @@ export function TracesView({
                           >
                             <span
                               className={`col-span-4 truncate ${
-                                isChosen ? 'font-semibold text-white' : 'text-[#8B92A0]'
+                                isChosen
+                                  ? 'font-semibold text-[var(--studio-text-primary)]'
+                                  : 'text-[var(--studio-text-muted)]'
                               }`}
                             >
                               {formatTokenChip(cand.piece)}
                             </span>
-                            <div className="col-span-5 h-2 overflow-hidden rounded-sm bg-[#191E2A]">
+                            <div className="col-span-5 h-2 overflow-hidden rounded-sm bg-[var(--studio-bg-hover)]">
                               <div
                                 className="h-full transition-all"
                                 style={{
                                   width: `${barPct}%`,
                                   backgroundColor: isChosen
                                     ? TOKEN_PHASE_META[activeToken.phase].hex
-                                    : '#3A4458',
+                                    : 'var(--studio-text-subtle)',
                                 }}
                               />
                             </div>
-                            <span className="col-span-3 text-right tabular-nums text-[#C5CBD6]">
+                            <span className="col-span-3 text-right tabular-nums text-[var(--studio-text-secondary)]">
                               {(cand.prob * 100).toFixed(1)}%
                               {cand.logit !== undefined ? (
-                                <span className="ml-1 text-[9.5px] text-[#6E788C]">
+                                <span className="ml-1 text-[9.5px] text-[var(--studio-text-subtle)]">
                                   {cand.logit.toFixed(1)}
                                 </span>
                               ) : null}
@@ -980,30 +1003,30 @@ export function TracesView({
                   </div>
 
                   {/* 4D Hopf S^3 Geometry & Canonical UOR Address */}
-                  <div className="space-y-1.5 border-t border-[#1A1D26] pt-2.5 font-mono text-[10.5px] tabular-nums">
-                    <div className="flex items-center justify-between text-[#8B92A0]">
+                  <div className="space-y-1.5 border-t border-[var(--studio-border-hairline)] pt-2.5 font-mono text-[10.5px] tabular-nums">
+                    <div className="flex items-center justify-between text-[var(--studio-text-muted)]">
                       <span>S³ Quaternion</span>
-                      <span className="text-[#D2D7E0]">
+                      <span className="text-[var(--studio-text-primary)]">
                         ({formatUnitQ(activeToken.s3[0])}, {formatUnitQ(activeToken.s3[1])},{' '}
                         {formatUnitQ(activeToken.s3[2])}, {formatUnitQ(activeToken.s3[3])})
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-[#8B92A0]">
+                    <div className="flex items-center justify-between text-[var(--studio-text-muted)]">
                       <span>Cl(0,6) · Shell · Cell</span>
-                      <span className="text-[#D2D7E0]">
+                      <span className="text-[var(--studio-text-primary)]">
                         f{activeToken.cl06Frame} · s{activeToken.radialShell} ·{' '}
                         {activeToken.cellHex}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between text-[#8B92A0]">
+                    <div className="flex items-center justify-between text-[var(--studio-text-muted)]">
                       <span>S¹ Fiber · E8 Roots</span>
-                      <span className="text-[#D2D7E0]">
+                      <span className="text-[var(--studio-text-primary)]">
                         {Math.round((activeToken.fiberPhaseRad * 180) / Math.PI)}° · [
                         {activeToken.e8Roots.join(',')}]
                       </span>
                     </div>
                     <div className="pt-1">
-                      <div className="break-all rounded border border-[#1E2330] bg-[#080A0F] px-2.5 py-2 text-[10.5px] text-[#7AA8FF]">
+                      <div className="break-all rounded-lg border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-input)] px-2.5 py-2 text-[10.5px] text-[var(--studio-accent-ink)]">
                         {activeToken.uorAddress}
                       </div>
                     </div>
@@ -1016,19 +1039,19 @@ export function TracesView({
                           onClick={() =>
                             onJumpToCode(activeTokenCodeLink.path, activeTokenCodeLink.line)
                           }
-                          className="flex w-full items-center justify-between gap-2 rounded border border-[#2A3B5C] bg-[#141D2E] px-2.5 py-1.5 text-left font-mono text-[11px] text-[#9BC0FF] transition-colors hover:border-[#4F8BFF] hover:text-white"
+                          className="flex w-full items-center justify-between gap-2 rounded-lg border border-[var(--studio-accent)]/35 bg-[var(--studio-accent-soft)] px-2.5 py-1.5 text-left font-mono text-[11px] text-[var(--studio-accent-ink)] transition-colors hover:brightness-110 cursor-pointer"
                         >
                           <span
                             className="flex min-w-0 items-center gap-1.5"
                             title={activeTokenCodeLink.path}
                           >
-                            <FileCode2 className="h-3.5 w-3.5 shrink-0 text-[#7AA8FF]" />
+                            <FileCode2 className="h-3.5 w-3.5 shrink-0" />
                             <span className="truncate">
                               Jump to {activeTokenCodeLink.path.split('/').pop() ?? activeTokenCodeLink.path}
                               {activeTokenCodeLink.line ? `:${activeTokenCodeLink.line}` : ''}
                             </span>
                           </span>
-                          <span className="flex shrink-0 items-center gap-1 text-[10px] text-[#7E8AA0]">
+                          <span className="flex shrink-0 items-center gap-1 text-[10px] text-[var(--studio-text-muted)]">
                             <span>{activeTokenCodeLink.reason}</span>
                             <ArrowUpRight className="h-3 w-3" />
                           </span>
@@ -1041,20 +1064,20 @@ export function TracesView({
 
               {/* Context Provenance Card */}
               {activeTrace.provenance && (
-                <div className="space-y-2 rounded-lg border border-[#1E222D] bg-[#101219] p-4">
-                  <div className="text-xs font-medium text-[#9AA3B5]">
+                <div className="studio-glass-card space-y-2 rounded-2xl p-4">
+                  <div className="text-xs font-medium text-[var(--studio-text-secondary)]">
                     Context &amp; Ingest Provenance
                   </div>
-                  <div className="divide-y divide-[#1A1D26] font-mono text-[11px] tabular-nums">
+                  <div className="divide-y divide-[var(--studio-border-hairline)] font-mono text-[11px] tabular-nums">
                     <div className="flex items-center justify-between py-1.5">
-                      <span className="text-[#8B92A0]">Prompt / KV Cached</span>
-                      <span className="text-[#E2E6EE]">
+                      <span className="text-[var(--studio-text-muted)]">Prompt / KV Cached</span>
+                      <span className="text-[var(--studio-text-primary)]">
                         {activeTrace.provenance.promptTokens} tok (
                         {activeTrace.provenance.kvCachedTokens} cached)
                       </span>
                     </div>
                     <div className="flex items-start justify-between gap-2 py-1.5">
-                      <span className="shrink-0 text-[#8B92A0]">Attached Files</span>
+                      <span className="shrink-0 text-[var(--studio-text-muted)]">Attached Files</span>
                       <div className="flex flex-wrap justify-end gap-1">
                         {activeTrace.provenance.attachedFiles.length > 0 ? (
                           activeTrace.provenance.attachedFiles.map((fp) =>
@@ -1063,23 +1086,23 @@ export function TracesView({
                                 key={fp}
                                 type="button"
                                 onClick={() => onJumpToCode(fp)}
-                                className="max-w-[180px] truncate rounded border border-[#24324E] bg-[#131B2B] px-1.5 py-0.5 text-[10.5px] text-[#8AB4FF] transition-colors hover:border-[#4F8BFF] hover:text-white"
+                                className="max-w-[180px] truncate rounded border border-[var(--studio-accent)]/35 bg-[var(--studio-accent-soft)] px-1.5 py-0.5 text-[10.5px] text-[var(--studio-accent-ink)] transition-colors hover:brightness-110 cursor-pointer"
                               >
                                 {fp}
                               </button>
                             ) : (
-                              <span key={fp} className="max-w-[180px] truncate text-[#E2E6EE]">
+                              <span key={fp} className="max-w-[180px] truncate text-[var(--studio-text-primary)]">
                                 {fp}
                               </span>
                             )
                           )
                         ) : (
-                          <span className="text-[#E2E6EE]">None</span>
+                          <span className="text-[var(--studio-text-muted)]">None</span>
                         )}
                       </div>
                     </div>
                     <div className="flex items-start justify-between gap-2 py-1.5">
-                      <span className="shrink-0 text-[#8B92A0]">RAG Chunks</span>
+                      <span className="shrink-0 text-[var(--studio-text-muted)]">RAG Chunks</span>
                       <div className="flex flex-wrap justify-end gap-1">
                         {activeTrace.provenance.ragChunks.length > 0 ? (
                           activeTrace.provenance.ragChunks.map((chunkRef) => {
@@ -1092,24 +1115,24 @@ export function TracesView({
                                 key={chunkRef}
                                 type="button"
                                 onClick={() => onJumpToCode(matchedWs)}
-                                className="max-w-[180px] truncate rounded border border-[#24324E] bg-[#131B2B] px-1.5 py-0.5 text-[10.5px] text-[#8AB4FF] transition-colors hover:border-[#4F8BFF] hover:text-white"
+                                className="max-w-[180px] truncate rounded border border-[var(--studio-accent)]/35 bg-[var(--studio-accent-soft)] px-1.5 py-0.5 text-[10.5px] text-[var(--studio-accent-ink)] transition-colors hover:brightness-110 cursor-pointer"
                               >
                                 {chunkRef}
                               </button>
                             ) : (
-                              <span key={chunkRef} className="max-w-[180px] truncate text-[#E2E6EE]">
+                              <span key={chunkRef} className="max-w-[180px] truncate text-[var(--studio-text-primary)]">
                                 {chunkRef}
                               </span>
                             );
                           })
                         ) : (
-                          <span className="text-[#E2E6EE]">None</span>
+                          <span className="text-[var(--studio-text-muted)]">None</span>
                         )}
                       </div>
                     </div>
                     <div className="flex items-center justify-between py-1.5">
-                      <span className="text-[#8B92A0]">Skills / Tool Calls</span>
-                      <span className="text-[#E2E6EE]">
+                      <span className="text-[var(--studio-text-muted)]">Skills / Tool Calls</span>
+                      <span className="text-[var(--studio-text-primary)]">
                         {activeTrace.provenance.activeSkills.length} skills ·{' '}
                         {activeTrace.provenance.totalToolCalls} tools
                       </span>
@@ -1120,24 +1143,24 @@ export function TracesView({
 
               {/* Active OTel Span Attributes */}
               {activeSpan && (
-                <div className="space-y-2.5 rounded-lg border border-[#1E222D] bg-[#101219] p-4 font-mono text-xs">
+                <div className="studio-glass-card space-y-2.5 rounded-2xl p-4 font-mono text-xs">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-semibold text-white">{activeSpan.name}</span>
-                    <span className="shrink-0 text-[10.5px] text-[#4ADE80]">
+                    <span className="truncate font-semibold text-[var(--studio-text-primary)]">{activeSpan.name}</span>
+                    <span className="shrink-0 text-[10.5px] text-[var(--studio-success-text)]">
                       {activeSpan.status} · {formatDuration(activeSpan.durationUs)}
                     </span>
                   </div>
-                  <div className="text-[10.5px] text-[#7A8499]">
+                  <div className="text-[10.5px] text-[var(--studio-text-subtle)]">
                     span {activeSpan.spanId} · {activeSpan.kappaDigest}
                   </div>
-                  <div className="divide-y divide-[#1A1D26] border-t border-[#1A1D26] pt-1">
+                  <div className="divide-y divide-[var(--studio-border-hairline)] border-t border-[var(--studio-border-hairline)] pt-1">
                     {Object.entries(activeSpan.attributes).map(([k, v]) => (
                       <div
                         key={k}
                         className="flex items-center justify-between gap-3 py-1.5 text-[10.5px]"
                       >
-                        <span className="truncate text-[#8B92A0]">{k}</span>
-                        <span className="max-w-[180px] truncate tabular-nums text-[#E2E6EE]">
+                        <span className="truncate text-[var(--studio-text-muted)]">{k}</span>
+                        <span className="max-w-[180px] truncate tabular-nums text-[var(--studio-text-primary)]">
                           {String(v)}
                         </span>
                       </div>

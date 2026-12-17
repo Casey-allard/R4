@@ -97,6 +97,7 @@ function normalizeCrLf(text: string): string {
 interface LinuxPaneActions {
   sendCommand: (cmd: string) => void;
   mirrorAgentExec: (ev: AgentTerminalMirrorEvent) => void;
+  getOutputText: () => string;
   clear: () => void;
   reset: () => void;
   focus: () => void;
@@ -135,6 +136,7 @@ function LinuxV86Pane({
   onDetectedErrorRef.current = onDetectedError;
   const recentOutputRef = useRef<string>('');
   const lastCommandRef = useRef<string>('');
+  const typedLineRef = useRef<string>('');
 
   useEffect(() => {
     const el = containerRef.current;
@@ -218,6 +220,18 @@ function LinuxV86Pane({
     });
 
     const dataDisposable = term.onData((data) => {
+      if (data === '\x03' || data === '\x15') {
+        typedLineRef.current = '';
+      } else if (data === '\x7f' || data === '\b') {
+        typedLineRef.current = typedLineRef.current.slice(0, -1);
+      } else if (data.includes('\r') || data.includes('\n')) {
+        const parts = data.split(/\r?\n|\r/);
+        const completed = `${typedLineRef.current}${parts[0] ?? ''}`.trim();
+        if (completed) lastCommandRef.current = completed;
+        typedLineRef.current = (parts[parts.length - 1] ?? '').replace(/[\x00-\x1f\x7f]/g, '');
+      } else if (!data.startsWith('\x1b')) {
+        typedLineRef.current += data.replace(/[\x00-\x1f\x7f]/g, '');
+      }
       void GLOBAL_LINUX_V86_HOST.writeSerial(data).catch((err) => {
         const msg = err instanceof Error ? err.message : String(err);
         term.writeln(`\r\n\x1b[38;5;203m[linux error] ${msg}\x1b[0m`);
@@ -268,6 +282,18 @@ function LinuxV86Pane({
           term.write(`${normalizeCrLf(ev.output.trim())}\r\n`);
         }
         term.write('/workspace # ');
+      },
+      getOutputText: () => {
+        const activeBuf = term.buffer.active;
+        const outLines: string[] = [];
+        for (let i = 0; i < activeBuf.length; i += 1) {
+          const line = activeBuf.getLine(i);
+          if (line) outLines.push(line.translateToString(true));
+        }
+        while (outLines.length > 0 && outLines[outLines.length - 1].trim() === '') {
+          outLines.pop();
+        }
+        return outLines.join('\n').trim() || recentOutputRef.current.trim();
       },
       clear: () => {
         recentOutputRef.current = '';
@@ -384,6 +410,9 @@ export function WorkspaceTerminalDrawer({
 
   const lastMirroredIdRef = useRef<number>(0);
   const actionsRef = useRef<LinuxPaneActions | null>(null);
+  const [actionsReady, setActionsReady] = useState(false);
+  const networkPopoverRef = useRef<HTMLDivElement | null>(null);
+  const networkBtnRef = useRef<HTMLButtonElement | null>(null);
 
   // Warm-prefetch the gzipped Linux 6.18.7 RAM snapshot immediately on app load
   // so opening Terminal restores Linux in ~1 second.
@@ -417,12 +446,28 @@ export function WorkspaceTerminalDrawer({
         setShowNetworkPopover(false);
       }
     };
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (
+        networkPopoverRef.current?.contains(target) ||
+        networkBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setShowNetworkPopover(false);
+    };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
   }, [showNetworkPopover]);
 
   const registerActions = useCallback((actions: LinuxPaneActions | null) => {
     actionsRef.current = actions;
+    setActionsReady(Boolean(actions));
   }, []);
 
   // Mirror AI agent exec runs into the terminal pane when not already echoed
@@ -449,9 +494,9 @@ export function WorkspaceTerminalDrawer({
     }
   }, [agentExecMirror, workspacePaths]);
 
-  // Execute external queued "Run in Terminal" commands
+  // Execute external queued "Run in Terminal" commands once mounted and ready
   useEffect(() => {
-    if (!open || !queuedCommand) return;
+    if (!open || !queuedCommand || !hasEverOpened || !actionsReady) return;
     const cmd = queuedCommand.command.trim();
     if (!cmd) {
       onConsumeQueuedCommand?.();
@@ -462,9 +507,9 @@ export function WorkspaceTerminalDrawer({
         actionsRef.current.sendCommand(cmd);
         onConsumeQueuedCommand?.();
       }
-    }, 80);
+    }, 40);
     return () => window.clearTimeout(timer);
-  }, [onConsumeQueuedCommand, open, queuedCommand]);
+  }, [actionsReady, hasEverOpened, onConsumeQueuedCommand, open, queuedCommand]);
 
   const handleOpenNetworkPopover = () => {
     setDraftMode(networkConfig.mode);
@@ -516,7 +561,7 @@ export function WorkspaceTerminalDrawer({
   const handleStartDragResize = (e: React.MouseEvent) => {
     e.preventDefault();
     const startY = e.clientY;
-    const startH = customHeight ?? (expanded ? 430 : 292);
+    const startH = customHeight ?? (expanded ? 440 : 292);
     const onMove = (ev: MouseEvent) => {
       const delta = startY - ev.clientY;
       const nextH = Math.max(180, Math.min(window.innerHeight - 150, startH + delta));
@@ -576,7 +621,7 @@ export function WorkspaceTerminalDrawer({
       data-network-mode={networkConfig.mode}
       className={`${
         open ? 'flex' : 'hidden'
-      } relative shrink-0 flex-col border-t border-white/[0.07] bg-[#080A0F]`}
+      } relative shrink-0 flex-col border-t border-[var(--studio-border-hairline)] bg-[var(--studio-bg-stage)]`}
       style={{ height: `${drawerHeightPx}px` }}
     >
       {/* Top Drag-Resize Handle */}
@@ -585,28 +630,28 @@ export function WorkspaceTerminalDrawer({
         aria-orientation="horizontal"
         title="Drag to resize terminal"
         onMouseDown={handleStartDragResize}
-        className="h-1 w-full shrink-0 cursor-row-resize bg-transparent transition-colors hover:bg-[#38BDF8]/50"
+        className="h-1 w-full shrink-0 cursor-row-resize bg-transparent transition-colors hover:bg-[var(--studio-accent)]/50"
       />
 
       {/* Single Fast Linux 6.18.7 Terminal Header */}
-      <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] bg-[#0B0E15]/90 px-3 text-[11px] backdrop-blur-xl">
+      <div className="studio-glass-bar flex h-9 shrink-0 items-center justify-between gap-2 border-b border-[var(--studio-border-hairline)] px-3 text-[11px]">
         <div className="flex min-w-0 items-center gap-2">
           <button
             type="button"
             onClick={onClose}
             aria-label="Close terminal panel"
             title="Hide terminal (Ctrl+`)"
-            className="rounded-md p-0.5 text-[#7D8596] transition-colors hover:bg-white/[0.07] hover:text-white"
+            className="rounded-md p-0.5 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             <X className="h-3.5 w-3.5" />
           </button>
-          <span className="flex items-center gap-1.5 font-medium text-[#E2E8F0]">
-            <Terminal className="h-3.5 w-3.5 text-[#94A3B8]" />
+          <span className="flex items-center gap-1.5 font-medium text-[var(--studio-text-primary)] whitespace-nowrap">
+            <Terminal className="h-3.5 w-3.5 text-[var(--studio-text-muted)]" />
             <span>Terminal</span>
           </span>
-          <span className="font-mono text-[11px] text-[#64748B]">/workspace</span>
+          <span className="font-mono text-[11px] text-[var(--studio-text-subtle)]">/workspace</span>
           <span
-            className="hidden items-center gap-1.5 font-mono text-[10px] text-[#7D8596] sm:inline-flex"
+            className="hidden items-center gap-1.5 font-mono text-[10px] text-[var(--studio-text-muted)] sm:inline-flex whitespace-nowrap"
             title="Full Linux 6.18.7 + Python 3.12 + pip + cc/gcc + git + jq + curl running 100% inside your browser tab"
           >
             <span className={`h-1.5 w-1.5 rounded-full ${statusDotClass}`} />
@@ -619,7 +664,7 @@ export function WorkspaceTerminalDrawer({
                 type="button"
                 onClick={() => actionsRef.current?.sendCommand(cmd)}
                 title={`Run ${cmd}`}
-                className="rounded-md border border-white/[0.08] bg-white/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-[#A9B8D6] transition-colors hover:border-[#38BDF8]/40 hover:text-white cursor-pointer"
+                className="shrink-0 whitespace-nowrap rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-accent)]/40 hover:text-[var(--studio-text-primary)] cursor-pointer"
               >
                 {cmd}
               </button>
@@ -629,31 +674,33 @@ export function WorkspaceTerminalDrawer({
 
         {/* Right Controls: Error Fix Pill + Copy Output + Zero-Backend Network Picker + Reboot / Clear / Expand */}
         <div className="flex shrink-0 items-center gap-1.5">
-          {agentExecMirror?.output && (
-            <button
-              type="button"
-              onClick={() => {
-                navigator.clipboard?.writeText(agentExecMirror.output).catch(() => {});
-                setCopiedTermOut(true);
-                window.setTimeout(() => setCopiedTermOut(false), 1500);
-              }}
-              title="Copy latest terminal command output"
-              className="hidden items-center gap-1 rounded border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[10.5px] text-[#A9B8D6] transition-colors hover:text-white sm:inline-flex cursor-pointer"
-            >
-              {copiedTermOut ? (
-                <Check className="h-3 w-3 text-[#34D399]" />
-              ) : (
-                <Copy className="h-3 w-3" />
-              )}
-              <span>{copiedTermOut ? 'Copied' : 'Copy'}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="terminal-copy-output-btn"
+            onClick={() => {
+              const outputText =
+                actionsRef.current?.getOutputText() || agentExecMirror?.output || '';
+              if (!outputText) return;
+              navigator.clipboard?.writeText(outputText).catch(() => {});
+              setCopiedTermOut(true);
+              window.setTimeout(() => setCopiedTermOut(false), 1500);
+            }}
+            title="Copy terminal output"
+            className="hidden items-center gap-1 rounded border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-2 py-0.5 text-[10.5px] text-[var(--studio-text-secondary)] transition-colors hover:text-[var(--studio-text-primary)] sm:inline-flex whitespace-nowrap cursor-pointer"
+          >
+            {copiedTermOut ? (
+              <Check className="h-3 w-3 text-[var(--studio-success-text)]" />
+            ) : (
+              <Copy className="h-3 w-3" />
+            )}
+            <span>{copiedTermOut ? 'Copied' : 'Copy'}</span>
+          </button>
           {lastTerminalError && onAskAgentToFixError && (
             <div
               data-testid="terminal-error-pill"
-              className="flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/12 px-2 py-0.5 text-[10.5px] text-[#FECACA]"
+              className="flex items-center gap-1 rounded-lg border border-rose-500/35 bg-[var(--studio-danger-soft)] px-2 py-0.5 text-[10.5px] text-[var(--studio-danger-text)]"
             >
-              <AlertCircle className="h-3 w-3 shrink-0 text-rose-400" />
+              <AlertCircle className="h-3 w-3 shrink-0 text-[var(--studio-danger-text)]" />
               {lastTerminalError.filePath && lastTerminalError.line && onJumpToFileLine && (
                 <button
                   type="button"
@@ -661,7 +708,7 @@ export function WorkspaceTerminalDrawer({
                     onJumpToFileLine(lastTerminalError.filePath!, lastTerminalError.line!)
                   }
                   title={`Open ${lastTerminalError.filePath}:${lastTerminalError.line}`}
-                  className="hidden font-mono text-[10px] text-[#93C5FD] underline decoration-[#93C5FD]/40 hover:text-white md:inline cursor-pointer"
+                  className="hidden font-mono text-[10px] text-[var(--studio-accent-ink)] underline hover:text-[var(--studio-text-primary)] md:inline cursor-pointer"
                 >
                   {lastTerminalError.filePath.split('/').pop()}:{lastTerminalError.line}
                 </button>
@@ -677,7 +724,7 @@ export function WorkspaceTerminalDrawer({
                     line: lastTerminalError.line,
                   })
                 }
-                className="flex items-center gap-1 font-medium text-[#7DD3FC] hover:text-white cursor-pointer"
+                className="flex items-center gap-1 font-medium text-[var(--studio-accent-ink)] hover:text-[var(--studio-text-primary)] whitespace-nowrap cursor-pointer"
               >
                 <Sparkles className="h-3 w-3" />
                 <span>Ask Agent to Fix</span>
@@ -686,22 +733,23 @@ export function WorkspaceTerminalDrawer({
                 type="button"
                 onClick={() => setLastTerminalError(null)}
                 aria-label="Dismiss error indicator"
-                className="ml-0.5 rounded text-[#A6B0C4] hover:text-white cursor-pointer"
+                className="ml-0.5 rounded text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)] cursor-pointer"
               >
                 <X className="h-3 w-3" />
               </button>
             </div>
           )}
           <button
+            ref={networkBtnRef}
             type="button"
             aria-expanded={showNetworkPopover}
             aria-label="Configure browser VM networking"
             onClick={handleOpenNetworkPopover}
             title={`${activeModeMeta.label} — 100% client-side, zero GCP backend`}
-            className={`flex items-center gap-1 rounded border px-2 py-0.5 font-mono text-[10.5px] transition-colors ${
+            className={`flex items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[10.5px] transition-colors whitespace-nowrap cursor-pointer ${
               networkConfig.mode === 'offline'
-                ? 'border-[#2A2226] bg-[#161217] text-[#94A3B8] hover:text-white'
-                : 'border-[#1E332B] bg-[#0F1B17] text-[#4ADE80] hover:border-[#2C4D40]'
+                ? 'border-[var(--studio-border)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-muted)] hover:text-[var(--studio-text-primary)]'
+                : 'border-emerald-500/25 bg-[var(--studio-success-soft)] text-[var(--studio-success-text)] hover:brightness-110'
             }`}
           >
             {networkConfig.mode === 'offline' ? (
@@ -720,7 +768,7 @@ export function WorkspaceTerminalDrawer({
             }}
             title="Reboot Linux 6.18.7 VM"
             aria-label="Reboot Linux VM"
-            className="rounded p-1 text-[#7D8596] transition-colors hover:bg-[#171C28] hover:text-white"
+            className="rounded p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             <RotateCcw className="h-3 w-3" />
           </button>
@@ -732,7 +780,7 @@ export function WorkspaceTerminalDrawer({
             }}
             title="Clear terminal screen"
             aria-label="Clear terminal"
-            className="rounded p-1 text-[#7D8596] transition-colors hover:bg-[#171C28] hover:text-white"
+            className="rounded p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             <Trash2 className="h-3 w-3" />
           </button>
@@ -745,7 +793,7 @@ export function WorkspaceTerminalDrawer({
             }}
             title={expanded ? 'Compact terminal height' : 'Expand terminal height'}
             aria-label={expanded ? 'Compact terminal' : 'Expand terminal'}
-            className="rounded p-1 text-[#7D8596] transition-colors hover:bg-[#171C28] hover:text-white"
+            className="rounded p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             {expanded ? <Minimize2 className="h-3 w-3" /> : <Maximize2 className="h-3 w-3" />}
           </button>
@@ -755,26 +803,27 @@ export function WorkspaceTerminalDrawer({
       {/* Zero-Backend Browser Networking Configuration Popover */}
       {showNetworkPopover && (
         <div
+          ref={networkPopoverRef}
           role="dialog"
           aria-label="Browser VM Networking"
-          className="studio-popover-in absolute bottom-full right-3 z-40 mb-1.5 max-h-[75vh] w-[356px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl border border-white/[0.09] bg-[#0B0E15]/90 p-3 text-[11px] text-[#CBD5E1] shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_24px_64px_rgba(0,0,0,0.68)] backdrop-blur-2xl"
+          className="studio-popover-in studio-glass-modal absolute bottom-full right-3 z-40 mb-1.5 max-h-[75vh] w-[356px] max-w-[calc(100vw-24px)] overflow-y-auto rounded-2xl p-3 text-[11px] text-[var(--studio-text-secondary)]"
         >
           <div className="mb-2 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 font-semibold text-[#F1F5F9]">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#4ADE80]" />
+            <div className="flex items-center gap-1.5 font-semibold text-[var(--studio-text-primary)]">
+              <ShieldCheck className="h-3.5 w-3.5 text-[var(--studio-success-text)]" />
               <span>Browser-Only VM Networking</span>
             </div>
             <button
               type="button"
               aria-label="Close networking settings"
               onClick={() => setShowNetworkPopover(false)}
-              className="rounded p-0.5 text-[#7D8596] hover:bg-[#1B2233] hover:text-white"
+              className="rounded p-0.5 text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               <X className="h-3 w-3" />
             </button>
           </div>
 
-          <p className="mb-2.5 rounded border border-[#1B2E26] bg-[#0B1713] px-2 py-1.5 text-[10.5px] leading-relaxed text-[#86EFAC]">
+          <p className="mb-2.5 rounded-lg border border-emerald-500/25 bg-[var(--studio-success-soft)] px-2 py-1.5 text-[10.5px] leading-relaxed text-[var(--studio-success-text)]">
             100% client-side in your browser. Zero Google Cloud backend, zero hosted proxy, and zero paid relay behind the scenes.
           </p>
 
@@ -790,24 +839,24 @@ export function WorkspaceTerminalDrawer({
                     setDraftMode(mode);
                     setNetworkError(null);
                   }}
-                  className={`flex w-full items-start gap-2 rounded border px-2.5 py-1.5 text-left transition-colors ${
+                  className={`flex w-full items-start gap-2 rounded-lg border px-2.5 py-1.5 text-left transition-colors cursor-pointer ${
                     selected
-                      ? 'border-[#4F8BFF] bg-[#141D30] text-white'
-                      : 'border-[#1E2534] bg-[#0B0E16] text-[#94A3B8] hover:border-[#2C364C] hover:text-[#E2E8F0]'
+                      ? 'border-[var(--studio-accent)] bg-[var(--studio-accent-soft)] text-[var(--studio-text-primary)]'
+                      : 'border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-muted)] hover:border-[var(--studio-border)] hover:text-[var(--studio-text-primary)]'
                   }`}
                 >
                   <span
                     className={`mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border ${
                       selected
-                        ? 'border-[#4F8BFF] bg-[#4F8BFF] text-[#080A0F]'
-                        : 'border-[#3B465E]'
+                        ? 'border-[var(--studio-accent)] bg-[var(--studio-accent)] text-white'
+                        : 'border-[var(--studio-border)]'
                     }`}
                   >
                     {selected && <Check className="h-2.5 w-2.5" />}
                   </span>
                   <span className="min-w-0">
-                    <span className="block font-medium text-[11px]">{info.label}</span>
-                    <span className="block text-[10px] leading-snug text-[#7D8596]">
+                    <span className="block font-medium text-[11px] text-[var(--studio-text-primary)]">{info.label}</span>
+                    <span className="block text-[10px] leading-snug text-[var(--studio-text-muted)]">
                       {info.detail}
                     </span>
                   </span>
@@ -817,42 +866,42 @@ export function WorkspaceTerminalDrawer({
           </div>
 
           {draftMode === 'stitch-p2p' && (
-            <div className="mt-2.5 space-y-1 rounded border border-[#1E2534] bg-[#0A0D14] p-2">
-              <label className="block font-mono text-[10px] text-[#94A3B8]">
+            <div className="mt-2.5 space-y-1 rounded-lg border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] p-2">
+              <label className="block font-mono text-[10px] text-[var(--studio-text-muted)]">
                 Stitch Browser Channel (BroadcastChannel LAN)
                 <input
                   type="text"
                   value={draftStitchChannel}
                   onChange={(e) => setDraftStitchChannel(e.target.value)}
-                  className="mt-1 w-full rounded border border-[#273145] bg-[#101521] px-2 py-1 font-mono text-[11px] text-white outline-none focus:border-[#4F8BFF]"
+                  className="mt-1 w-full rounded border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2 py-1 font-mono text-[11px] text-[var(--studio-text-primary)] outline-none focus:border-[var(--studio-accent)]"
                 />
               </label>
-              <div className="font-mono text-[10px] text-[#64748B]">
+              <div className="font-mono text-[10px] text-[var(--studio-text-subtle)]">
                 Local Peer: {stitchStatus.peerId} · Peers: {stitchStatus.peers.length}
               </div>
             </div>
           )}
 
           {draftMode === 'custom-relay' && (
-            <div className="mt-2.5 space-y-1 rounded border border-[#1E2534] bg-[#0A0D14] p-2">
-              <label className="block font-mono text-[10px] text-[#94A3B8]">
+            <div className="mt-2.5 space-y-1 rounded-lg border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-hover)] p-2">
+              <label className="block font-mono text-[10px] text-[var(--studio-text-muted)]">
                 Your Self-Hosted Relay URL (localStorage only)
                 <input
                   type="text"
                   placeholder="wisps://your-relay.example/ or http://127.0.0.1:8787"
                   value={draftRelayUrl}
                   onChange={(e) => setDraftRelayUrl(e.target.value)}
-                  className="mt-1 w-full rounded border border-[#273145] bg-[#101521] px-2 py-1 font-mono text-[11px] text-white outline-none focus:border-[#4F8BFF]"
+                  className="mt-1 w-full rounded border border-[var(--studio-border)] bg-[var(--studio-bg-input)] px-2 py-1 font-mono text-[11px] text-[var(--studio-text-primary)] outline-none focus:border-[var(--studio-accent)]"
                 />
               </label>
-              <div className="text-[10px] text-[#64748B]">
+              <div className="text-[10px] text-[var(--studio-text-subtle)]">
                 Never sent to Google Cloud; connects straight from your browser to your own relay.
               </div>
             </div>
           )}
 
           {networkError && (
-            <div className="mt-2 rounded border border-[#5B2127] bg-[#241014] px-2 py-1 text-[10.5px] text-[#FCA5A5]">
+            <div className="mt-2 rounded-lg border border-rose-500/30 bg-[var(--studio-danger-soft)] px-2 py-1 text-[10.5px] text-[var(--studio-danger-text)]">
               {networkError}
             </div>
           )}
@@ -861,7 +910,7 @@ export function WorkspaceTerminalDrawer({
             <button
               type="button"
               onClick={() => setShowNetworkPopover(false)}
-              className="rounded px-2.5 py-1 text-[11px] text-[#94A3B8] hover:bg-[#192030] hover:text-white"
+              className="rounded-lg px-2.5 py-1 text-[11px] text-[var(--studio-text-muted)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               Cancel
             </button>
@@ -869,10 +918,10 @@ export function WorkspaceTerminalDrawer({
               type="button"
               disabled={applyingNetwork}
               onClick={() => void handleApplyNetwork()}
-              className="rounded bg-[#4F8BFF] px-3 py-1 font-medium text-[#080A0F] transition-colors hover:bg-[#6EA0FF] disabled:opacity-50"
+              className="rounded-lg bg-[var(--studio-accent)] px-3 py-1 font-medium text-white transition-colors hover:brightness-110 disabled:opacity-50 cursor-pointer"
             >
               {applyingNetwork
-                ? 'Applying...'
+                ? 'Applying…'
                 : linuxStatus.state === 'online' && draftMode !== networkConfig.mode
                   ? 'Apply & Reboot Linux'
                   : 'Apply'}
@@ -882,7 +931,7 @@ export function WorkspaceTerminalDrawer({
       )}
 
       {/* Single Full Linux 6.18.7 xterm.js PTY Viewport */}
-      <div className="min-h-0 flex-1 overflow-hidden bg-[#080A0F]">
+      <div className="studio-code-well min-h-0 flex-1 overflow-hidden">
         <LinuxV86Pane
           open={open}
           heightTrigger={heightTrigger}

@@ -305,9 +305,9 @@ const SettingsModal = lazy(() =>
 
 function GlassPaneLoader({ label = 'Loading view…' }: { label?: string }) {
   return (
-    <div className="flex h-full min-h-[160px] w-full items-center justify-center bg-[#090B0F]/65 backdrop-blur-xl">
-      <div className="flex items-center gap-2.5 rounded-xl border border-white/[0.08] bg-[#0B0E15]/82 px-3.5 py-2 text-xs text-[#9AA4B8] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-        <span className="h-2 w-2 animate-pulse rounded-full bg-[#38BDF8]" />
+    <div className="flex h-full min-h-[160px] w-full items-center justify-center bg-[var(--studio-bg-stage)]">
+      <div className="studio-glass-card flex items-center gap-2.5 rounded-xl border border-[var(--studio-border)] px-3.5 py-2 text-xs text-[var(--studio-text-secondary)]">
+        <span className="h-2 w-2 animate-pulse rounded-full bg-[var(--studio-accent)]" />
         <span>{label}</span>
       </div>
     </div>
@@ -584,6 +584,9 @@ export default function App() {
   >({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [settingsSubTab, setSettingsSubTab] = useState<
+    'tools' | 'rules' | 'plugins' | 'local' | 'providers' | undefined
+  >(undefined);
   const [showPrDrawer, setShowPrDrawer] = useState(false);
   const [prDrawerMode, setPrDrawerMode] = useState<'create' | 'review'>('create');
   const [activeGitHubPr, setActiveGitHubPr] = useState<ActiveGitHubPrState | null>(null);
@@ -601,14 +604,30 @@ export default function App() {
   }, []);
 
   const openSettings = useCallback(
-    (tab: SettingsTab | 'rules' | 'plugins' | 'api' = 'general') => {
+    (
+      tab: SettingsTab | 'rules' | 'plugins' | 'api' = 'general',
+      subTab?: 'tools' | 'rules' | 'plugins' | 'local' | 'providers'
+    ) => {
       const normalized: SettingsTab =
         tab === 'rules' || tab === 'plugins'
           ? 'tools'
           : tab === 'api'
             ? 'models'
             : tab;
+      const resolvedSubTab =
+        subTab ??
+        (tab === 'rules'
+          ? 'rules'
+          : tab === 'plugins'
+            ? 'plugins'
+            : tab === 'api'
+              ? 'providers'
+              : undefined);
+      setShowCommandPalette(false);
+      setShowPrDrawer(false);
+      setShowShortcutsModal(false);
       setSettingsTab(normalized);
+      setSettingsSubTab(resolvedSubTab);
       setSettingsOpen(true);
     },
     []
@@ -672,6 +691,7 @@ export default function App() {
   });
   const [loadedCheckpoints, setLoadedCheckpoints] = useState<LoadedCheckpointRecord[]>([]);
   const [queuedMessages, setQueuedMessages] = useState<string[]>([]);
+  const queuedImagesRef = useRef<Array<readonly ChatImageAttachment[] | undefined>>([]);
   const [snippets, setSnippets] = useState<PromptSnippet[]>(() => loadPromptSnippets());
   const [openSnippetsNonce, setOpenSnippetsNonce] = useState(0);
   const [pendingComposerInsert, setPendingComposerInsert] = useState<{
@@ -1261,6 +1281,7 @@ export default function App() {
   const [focusedTraceId, setFocusedTraceId] = useState<string | null>(
     () => studioFullTracesRef.current[0]?.traceId ?? null
   );
+  const [focusedTraceNonce, setFocusedTraceNonce] = useState(0);
   const [focusedTokenIndex, setFocusedTokenIndex] = useState<number | null>(null);
   const [pulseCounter, setPulseCounter] = useState(0);
 
@@ -1575,17 +1596,47 @@ export default function App() {
   }, [activeFilePath, attachedPaths, convertedStatus.loaded, files, isGenerating]);
 
   // Global Cmd+K (Command Palette), Cmd+P (Quick File Open), Cmd+Shift+F (Workspace Search), Cmd+, (Settings), Cmd+/ (Shortcuts), Ctrl+` (Mini-Linux Terminal)
+  const handleSelectFileAtLineRef = useRef<
+    ((path: string, line?: number, openDiff?: boolean, preserveSplit?: boolean) => void) | null
+  >(null);
+
   useEffect(() => {
+    const isInputTarget = (target: EventTarget | null) => {
+      const el = (document.activeElement ?? target) as HTMLElement | null;
+      return Boolean(
+        el &&
+          (el.tagName === 'INPUT' ||
+            el.tagName === 'TEXTAREA' ||
+            el.tagName === 'SELECT' ||
+            el.isContentEditable)
+      );
+    };
+    const closeOtherModals = (keep?: 'palette' | 'settings' | 'pr' | 'shortcuts') => {
+      if (keep !== 'palette') setShowCommandPalette(false);
+      if (keep !== 'settings') setSettingsOpen(false);
+      if (keep !== 'pr') setShowPrDrawer(false);
+      if (keep !== 'shortcuts') setShowShortcutsModal(false);
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.metaKey && !e.altKey && (e.key === '`' || e.code === 'Backquote')) {
         e.preventDefault();
-        setCenterView((prev) => (prev === 'traces' ? 'agent' : prev));
-        setMobilePane('main');
-        setShowTerminal((v) => !v);
+        const inLab =
+          centerViewRef.current === 'traces' ||
+          centerViewRef.current === 'telemetry' ||
+          centerViewRef.current === 'scoreboard';
+        if (inLab) {
+          setCenterView('agent');
+          setMobilePane('main');
+          setShowTerminal(true);
+        } else {
+          setMobilePane('main');
+          setShowTerminal((v) => !v);
+        }
         return;
       }
       const mod = e.metaKey || e.ctrlKey;
       if (e.altKey && !mod && !e.shiftKey && (e.key === ']' || e.key === '[')) {
+        if (isInputTarget(e.target)) return;
         if (modifiedPaths.length > 0) {
           e.preventDefault();
           const curIdx = modifiedPaths.indexOf(activeFilePath);
@@ -1595,26 +1646,26 @@ export default function App() {
               ? 0
               : (curIdx + delta + modifiedPaths.length) % modifiedPaths.length;
           const nextPath = modifiedPaths[nextIdx];
-          setActiveFilePath(nextPath);
-          setOpenDiffSignal({ path: nextPath, nonce: Date.now() });
-          if (centerViewRef.current !== 'agent' && centerViewRef.current !== 'files') {
+          if (centerViewRef.current === 'agent' && !splitWorkspace) {
+            toggleSplitWorkspace(true);
+          } else if (centerViewRef.current !== 'agent' && centerViewRef.current !== 'files') {
             setCenterView('files');
           }
+          handleSelectFileAtLineRef.current?.(
+            nextPath,
+            undefined,
+            true,
+            centerViewRef.current === 'agent'
+          );
           setMobilePane('main');
         }
         return;
       }
       if (!mod) {
         if (e.key === '?' && !e.altKey) {
-          const target = e.target as HTMLElement | null;
-          const isEditing =
-            target &&
-            (target.tagName === 'INPUT' ||
-              target.tagName === 'TEXTAREA' ||
-              target.tagName === 'SELECT' ||
-              target.isContentEditable);
-          if (!isEditing) {
+          if (!isInputTarget(e.target)) {
             e.preventDefault();
+            closeOtherModals('shortcuts');
             setShowShortcutsModal((v) => !v);
           }
         }
@@ -1623,10 +1674,12 @@ export default function App() {
       const key = e.key.toLowerCase();
       if (key === 'k') {
         e.preventDefault();
+        closeOtherModals('palette');
         setPaletteMode('all');
         setShowCommandPalette((v) => !v);
       } else if (key === 'p' && !e.shiftKey) {
         e.preventDefault();
+        closeOtherModals('palette');
         setPaletteMode('files');
         setShowCommandPalette(true);
       } else if (key === 'f' && e.shiftKey) {
@@ -1642,46 +1695,48 @@ export default function App() {
         toggleSplitWorkspace();
       } else if (key === 'g' && e.shiftKey) {
         e.preventDefault();
+        closeOtherModals('pr');
         setPrDrawerMode(activeGitHubPr ? 'review' : 'create');
         setShowPrDrawer((v) => !v);
       } else if ((key === '1' || key === '2' || key === '3') && !e.shiftKey && !e.altKey) {
-        const activeEl = (document.activeElement ?? e.target) as HTMLElement | null;
-        const isEditingInput =
-          activeEl &&
-          (activeEl.tagName === 'INPUT' ||
-            activeEl.tagName === 'TEXTAREA' ||
-            activeEl.tagName === 'SELECT' ||
-            activeEl.isContentEditable);
-        if (isEditingInput) return;
+        if (isInputTarget(e.target)) return;
         e.preventDefault();
         if (key === '1') setCenterView('agent');
         else if (key === '2') setCenterView('files');
         else setCenterView(lastLabView);
         setMobilePane('main');
-      } else if (key === 'z' && e.shiftKey) {
+      } else if (
+        (e.key === '.' || e.key === '>' || e.code === 'Period') &&
+        e.shiftKey &&
+        !e.altKey
+      ) {
+        if (isInputTarget(e.target)) return;
         e.preventDefault();
         toggleFocusMode();
       } else if (e.key === ',') {
         e.preventDefault();
+        closeOtherModals('settings');
         setSettingsOpen((v) => !v);
       } else if (e.key === '?' || (e.shiftKey && e.key === '/')) {
-        const activeEl = (document.activeElement ?? e.target) as HTMLElement | null;
-        const isEditingInput =
-          activeEl &&
-          (activeEl.tagName === 'INPUT' ||
-            activeEl.tagName === 'TEXTAREA' ||
-            activeEl.tagName === 'SELECT' ||
-            activeEl.isContentEditable);
-        if (isEditingInput && e.key !== '?') {
+        if (isInputTarget(e.target) && e.key !== '?') {
           return;
         }
         e.preventDefault();
+        closeOtherModals('shortcuts');
         setShowShortcutsModal((v) => !v);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeFilePath, activeGitHubPr, lastLabView, modifiedPaths, toggleFocusMode, toggleSplitWorkspace]);
+  }, [
+    activeFilePath,
+    activeGitHubPr,
+    lastLabView,
+    modifiedPaths,
+    splitWorkspace,
+    toggleFocusMode,
+    toggleSplitWorkspace,
+  ]);
 
   // Persist active conversation into multi-session inbox
   useEffect(() => {
@@ -2559,6 +2614,7 @@ export default function App() {
     },
     [handleSelectFile]
   );
+  handleSelectFileAtLineRef.current = handleSelectFileAtLine;
 
   const handleCloseTab = useCallback(
     (path: string) => {
@@ -2613,6 +2669,12 @@ export default function App() {
         return next.length > 0 ? next : updated.slice(0, 1).map((f) => f.path);
       });
       setAttachedPaths((prev) => prev.filter((p) => p !== path));
+      setFileSnapshots((prev) => {
+        if (!(path in prev)) return prev;
+        const next = { ...prev };
+        delete next[path];
+        return next;
+      });
       if (activeFilePath === path) {
         setActiveFilePath(updated[0]?.path ?? '');
       }
@@ -2651,6 +2713,13 @@ export default function App() {
       filesRef.current = updated;
       setOpenPaths((prev) => prev.map((p) => (p === oldPath ? cleanNew : p)));
       setAttachedPaths((prev) => prev.map((p) => (p === oldPath ? cleanNew : p)));
+      setFileSnapshots((prev) => {
+        if (!(oldPath in prev)) return prev;
+        const next = { ...prev };
+        next[cleanNew] = prev[oldPath];
+        delete next[oldPath];
+        return next;
+      });
       if (activeFilePath === oldPath) setActiveFilePath(cleanNew);
       GLOBAL_BROWSER_FS.writeTextFile(cleanNew, existing.content, WORKSPACE_MOUNT, true);
       GLOBAL_BROWSER_FS.remove(oldPath, { force: true, cwd: WORKSPACE_MOUNT });
@@ -2740,6 +2809,7 @@ export default function App() {
       const stack = fileSnapshots[path];
       if (!stack || stack.length === 0) return;
       const restored = stack[stack.length - 1];
+      const remainingCount = stack.length - 1;
       setFileSnapshots((prev) => {
         const current = prev[path] ?? [];
         const remaining = current.slice(0, -1);
@@ -2752,7 +2822,7 @@ export default function App() {
       });
       setFiles((prev) => {
         const next = prev.map((f) =>
-          f.path === path ? { ...f, content: restored, modified: false } : f
+          f.path === path ? { ...f, content: restored, modified: remainingCount > 0 } : f
         );
         GLOBAL_UOR_RUNTIME.indexWorkspace(next);
         return next;
@@ -3356,10 +3426,31 @@ export default function App() {
     });
   }, []);
 
+  const handleStopGenerating = useCallback(() => {
+    GLOBAL_CONVERTED_MODEL_CLIENT.abort();
+    if (nativeUorlAbortRef.current) {
+      nativeUorlAbortRef.current.abort();
+      nativeUorlAbortRef.current = null;
+    }
+    if (endpointAbortRef.current) {
+      endpointAbortRef.current.abort();
+      endpointAbortRef.current = null;
+    }
+    if (approvalResolverRef.current) {
+      const resolve = approvalResolverRef.current;
+      approvalResolverRef.current = null;
+      setPendingApproval(null);
+      resolve('reject');
+    }
+    setIsGenerating(false);
+    setActiveStreamPhase('done');
+  }, []);
+
   const handleQueueMessage = useCallback(
-    (text: string) => {
+    (text: string, images?: readonly ChatImageAttachment[]) => {
       const cleaned = text.trim();
       if (!cleaned) return;
+      queuedImagesRef.current = [...queuedImagesRef.current, images && images.length > 0 ? images : undefined];
       setQueuedMessages((prev) => [...prev, cleaned]);
       pushToast('Queued follow-up message', 'info', 'Will send automatically when turn completes');
     },
@@ -3367,6 +3458,7 @@ export default function App() {
   );
 
   const handleRemoveQueuedMessage = useCallback((index: number) => {
+    queuedImagesRef.current = queuedImagesRef.current.filter((_, i) => i !== index);
     setQueuedMessages((prev) => prev.filter((_, i) => i !== index));
   }, []);
 
@@ -3374,6 +3466,9 @@ export default function App() {
     (messageId: string) => {
       const idx = messages.findIndex((m) => m.id === messageId);
       if (idx === -1) return;
+      if (isGenerating) {
+        handleStopGenerating();
+      }
       const forkedSlice = messages.slice(0, idx + 1).map((m) => ({ ...m, isStreaming: false }));
       const sourceTitle =
         sessions.find((s) => s.id === activeSessionId)?.title ?? 'Chat';
@@ -3387,13 +3482,18 @@ export default function App() {
       setSessions((prev) => [forkedSession, ...prev].slice(0, 16));
       setActiveSessionId(forkedSession.id);
       setMessages(forkedSlice);
+      queuedImagesRef.current = [];
+      setQueuedMessages([]);
+      setManualPlanSteps([]);
+      setCheckpointsByMessageId({});
+      setRecentToolCalls([]);
       setLiveBackdropTokens([]);
       GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
       setCenterView('agent');
       setMobilePane('main');
       pushToast(`Forked thread (${forkedSlice.length} turns)`, 'success', forkedSession.title);
     },
-    [activeSessionId, messages, pushToast, sessions]
+    [activeSessionId, handleStopGenerating, isGenerating, messages, pushToast, sessions]
   );
 
   const handleApplyCodeBlock = useCallback(
@@ -3439,56 +3539,49 @@ export default function App() {
     [activeFilePath, files, handleChangeFileContent, pushToast]
   );
 
-  const handleStopGenerating = useCallback(() => {
-    GLOBAL_CONVERTED_MODEL_CLIENT.abort();
-    if (nativeUorlAbortRef.current) {
-      nativeUorlAbortRef.current.abort();
-      nativeUorlAbortRef.current = null;
-    }
-    if (endpointAbortRef.current) {
-      endpointAbortRef.current.abort();
-      endpointAbortRef.current = null;
-    }
-    if (approvalResolverRef.current) {
-      const resolve = approvalResolverRef.current;
-      approvalResolverRef.current = null;
-      setPendingApproval(null);
-      resolve('reject');
-    }
-    setIsGenerating(false);
-    setActiveStreamPhase('done');
-  }, []);
-
   const handleNewSession = useCallback(() => {
+    if (isGenerating) {
+      handleStopGenerating();
+    }
     sessionApprovedToolsRef.current.clear();
     const fresh = createEmptySession();
     setSessions((prev) => [fresh, ...prev].slice(0, 16));
     setActiveSessionId(fresh.id);
     setMessages([]);
+    queuedImagesRef.current = [];
     setQueuedMessages([]);
+    setManualPlanSteps([]);
+    setCheckpointsByMessageId({});
     setRecentToolCalls([]);
     setLiveBackdropTokens([]);
     GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
     setCenterView('agent');
     setMobilePane('main');
     setShowMobileRail(false);
-  }, []);
+  }, [handleStopGenerating, isGenerating]);
 
   const handleSelectSession = useCallback(
     (sessionId: string) => {
       const found = sessions.find((s) => s.id === sessionId);
       if (!found) return;
+      if (isGenerating) {
+        handleStopGenerating();
+      }
       sessionApprovedToolsRef.current.clear();
       setManualPlanSteps([]);
+      queuedImagesRef.current = [];
+      setQueuedMessages([]);
+      setCheckpointsByMessageId({});
+      setRecentToolCalls([]);
       void GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
       setActiveSessionId(found.id);
-      setMessages(found.messages);
+      setMessages(found.messages.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)));
       setLiveBackdropTokens([]);
       setCenterView('agent');
       setMobilePane('main');
       setShowMobileRail(false);
     },
-    [sessions]
+    [handleStopGenerating, isGenerating, sessions]
   );
 
   const handleRenameSession = useCallback((sessionId: string, nextTitle: string) => {
@@ -3505,22 +3598,34 @@ export default function App() {
 
   const handleDeleteSession = useCallback(
     (sessionId: string) => {
-      setSessions((prev) => {
-        const remaining = prev.filter((s) => s.id !== sessionId);
-        if (remaining.length === 0) {
-          const fresh = createEmptySession();
-          setActiveSessionId(fresh.id);
-          setMessages([]);
-          return [fresh];
+      const remaining = sessions.filter((s) => s.id !== sessionId);
+      if (sessionId === activeSessionId || remaining.length === 0) {
+        if (isGenerating) {
+          handleStopGenerating();
         }
-        if (sessionId === activeSessionId) {
-          setActiveSessionId(remaining[0].id);
-          setMessages(remaining[0].messages);
-        }
-        return remaining;
-      });
+        sessionApprovedToolsRef.current.clear();
+        queuedImagesRef.current = [];
+        setQueuedMessages([]);
+        setManualPlanSteps([]);
+        setCheckpointsByMessageId({});
+        setRecentToolCalls([]);
+        setLiveBackdropTokens([]);
+        void GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
+      }
+      if (remaining.length === 0) {
+        const fresh = createEmptySession();
+        setSessions([fresh]);
+        setActiveSessionId(fresh.id);
+        setMessages([]);
+        return;
+      }
+      setSessions(remaining);
+      if (sessionId === activeSessionId) {
+        setActiveSessionId(remaining[0].id);
+        setMessages(remaining[0].messages.map((m) => (m.isStreaming ? { ...m, isStreaming: false } : m)));
+      }
     },
-    [activeSessionId]
+    [activeSessionId, handleStopGenerating, isGenerating, sessions]
   );
 
   const handleToggleTool = useCallback((name: AgentToolName) => {
@@ -7128,9 +7233,18 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     (messageId: string, newText: string) => {
       const idx = messages.findIndex((m) => m.id === messageId);
       if (idx < 0 || isGenerating) return;
+      const targetMsg = messages[idx];
       const prior = messages.slice(0, idx);
+      const removedIds = new Set(messages.slice(idx).map((m) => m.id));
+      setCheckpointsByMessageId((prev) => {
+        const next: Record<string, TurnCheckpoint> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!removedIds.has(k)) next[k] = v;
+        }
+        return next;
+      });
       GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
-      void handleSendMessage(newText, undefined, prior);
+      void handleSendMessage(newText, targetMsg.mode, prior, targetMsg.attachedImages);
     },
     [handleSendMessage, isGenerating, messages]
   );
@@ -7148,9 +7262,17 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       }
       if (userIdx < 0) return;
       const prior = messages.slice(0, userIdx);
+      const removedIds = new Set(messages.slice(userIdx).map((m) => m.id));
+      setCheckpointsByMessageId((prev) => {
+        const next: Record<string, TurnCheckpoint> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (!removedIds.has(k)) next[k] = v;
+        }
+        return next;
+      });
       const userTurn = messages[userIdx];
       GLOBAL_CONVERTED_MODEL_CLIENT.resetConversation().catch(() => {});
-      void handleSendMessage(userTurn.content, userTurn.mode, prior);
+      void handleSendMessage(userTurn.content, userTurn.mode, prior, userTurn.attachedImages);
     },
     [handleSendMessage, isGenerating, messages]
   );
@@ -7187,8 +7309,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     if (isGenerating || queuedMessages.length === 0 || queuedDispatchLockRef.current) return;
     queuedDispatchLockRef.current = true;
     const [nextPrompt, ...rest] = queuedMessages;
+    const [nextImages, ...restImages] = queuedImagesRef.current;
+    queuedImagesRef.current = restImages;
     setQueuedMessages(rest);
-    void Promise.resolve(handleSendMessage(nextPrompt)).finally(() => {
+    void Promise.resolve(handleSendMessage(nextPrompt, undefined, undefined, nextImages)).finally(() => {
       queuedDispatchLockRef.current = false;
     });
   }, [isGenerating, queuedMessages, handleSendMessage]);
@@ -7197,14 +7321,16 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
     (index: number) => {
       const target = queuedMessages[index];
       if (!target) return;
+      const targetImages = queuedImagesRef.current[index];
+      queuedImagesRef.current = queuedImagesRef.current.filter((_, i) => i !== index);
       setQueuedMessages((prev) => prev.filter((_, i) => i !== index));
       if (isGenerating) {
         handleStopGenerating();
         window.setTimeout(() => {
-          void handleSendMessage(target);
+          void handleSendMessage(target, undefined, undefined, targetImages);
         }, 60);
       } else {
-        void handleSendMessage(target);
+        void handleSendMessage(target, undefined, undefined, targetImages);
       }
     },
     [handleSendMessage, handleStopGenerating, isGenerating, queuedMessages]
@@ -7795,6 +7921,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       selectedText: string;
       instruction: string;
       mode: 'agent' | 'plan' | 'ask';
+      autoSend?: boolean;
     }) => {
       setAttachedPaths((prev) => (prev.includes(payload.path) ? prev : [...prev, payload.path]));
       setChatMode(payload.mode);
@@ -7811,6 +7938,11 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       const quoted = payload.selectedText
         ? `\n\n\`\`\`\n${payload.selectedText.slice(0, 1800)}\n\`\`\``
         : '';
+      if (payload.autoSend === false) {
+        const draftBody = `@${lineRef} ${payload.instruction ? `${payload.instruction}` : ''}${quoted}`.trim();
+        setPendingComposerInsert({ text: `${draftBody}\n`, nonce: Date.now() });
+        return;
+      }
       void handleSendMessage(
         `[${lineRef}]\n${payload.instruction}${quoted}`,
         payload.mode
@@ -7984,6 +8116,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
   const renderChatPanel = (variant: 'center' | 'sidebar') => (
     <CursorChatPanel
+      key={activeSessionId}
       variant={variant}
       messages={messages}
       files={files}
@@ -8364,20 +8497,20 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       {checkpointDragOver && (
         <div
           data-testid="global-checkpoint-dropzone"
-          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[#060911]/80 backdrop-blur-md transition-opacity"
+          className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-[var(--studio-scrim)] backdrop-blur-md transition-opacity"
         >
-          <div className="flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[#38BDF8]/60 bg-[#0D1322]/92 px-8 py-6 text-center shadow-[0_24px_80px_rgba(0,0,0,0.65)]">
-            <span className="text-sm font-semibold text-white">
+          <div className="studio-glass-modal flex flex-col items-center gap-2 rounded-2xl border border-dashed border-[var(--studio-accent-border)] px-8 py-6 text-center">
+            <span className="text-sm font-semibold text-[var(--studio-text-primary)]">
               Drop .uor-lut or .uor-r4 model checkpoint to load immediately
             </span>
-            <span className="text-xs text-[#94A3B8]">
+            <span className="text-xs text-[var(--studio-text-secondary)]">
               Supports native .uor-lut LUT weights and converted .uor-r4 / .bin bundles
             </span>
           </div>
         </div>
       )}
       {/* Hopf Liquid Glass Header */}
-      <header className="studio-glass-bar relative z-20 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-white/[0.08] px-2 sm:gap-3 sm:px-3.5">
+      <header className="studio-glass-bar relative z-20 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-[var(--studio-border-hairline)] px-2 sm:gap-3 sm:px-3.5">
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {!isLabView && (
             <button
@@ -8395,8 +8528,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               }}
               className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer ${
                 showAgentRail || showMobileRail
-                  ? 'bg-white/[0.09] text-[#F4F4F6]'
-                  : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
+                  ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                  : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
               }`}
             >
               <PanelLeft strokeWidth={1.65} className="h-3.5 w-3.5" />
@@ -8409,9 +8542,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setCenterView('agent');
               setMobilePane('main');
             }}
-            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold tracking-tight text-[#F4F4F6] transition-opacity hover:text-white"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[13px] font-semibold tracking-tight text-[var(--studio-text-primary)] transition-opacity hover:opacity-85"
           >
-            <HopfBrandMark size={17} className="text-[#F4F4F6]" />
+            <HopfBrandMark size={17} className="text-[var(--studio-text-primary)]" />
             <span className="hidden sm:inline">UOR-R4</span>
           </a>
 
@@ -8423,33 +8556,33 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               aria-expanded={headerWorkspaceMenuOpen}
               onClick={() => setHeaderWorkspaceMenuOpen((v) => !v)}
               title="Switch Workspace Source (Local Folder, GitHub Repo, or Sandbox)"
-              className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-[#A1A1AA] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
+              className="flex items-center gap-1.5 rounded-md px-2 py-1 text-[11.5px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
             >
               {githubConnection.activeRepo?.repo ? (
                 <>
-                  <Github strokeWidth={1.65} className="h-3 w-3 shrink-0 text-[#34D399]" />
+                  <Github strokeWidth={1.65} className="h-3 w-3 shrink-0 text-[var(--studio-success)]" />
                   <span className="hidden max-w-[140px] truncate sm:inline">
                     {githubConnection.activeRepo.repo.split('/').pop()} · {githubConnection.activeRepo.branch || 'main'}
                   </span>
                 </>
               ) : localFolderName ? (
                 <>
-                  <FolderOpen strokeWidth={1.65} className="h-3 w-3 shrink-0 text-[#38BDF8]" />
+                  <FolderOpen strokeWidth={1.65} className="h-3 w-3 shrink-0 text-[var(--studio-accent)]" />
                   <span className="hidden max-w-[140px] truncate sm:inline">{localFolderName}</span>
                 </>
               ) : (
                 <>
-                  <GitBranch strokeWidth={1.65} className="h-3 w-3 shrink-0 text-[#71717A]" />
+                  <GitBranch strokeWidth={1.65} className="h-3 w-3 shrink-0 text-[var(--studio-text-muted)]" />
                   <span className="hidden sm:inline">Sandbox</span>
                 </>
               )}
-              <ChevronDown className="h-2.5 w-2.5 shrink-0 text-[#71717A]" />
+              <ChevronDown className="h-2.5 w-2.5 shrink-0 text-[var(--studio-text-muted)]" />
             </button>
 
             {headerWorkspaceMenuOpen && (
               <div
                 data-testid="header-workspace-menu"
-                className="studio-popover-in absolute top-full left-0 z-50 mt-1.5 w-56 overflow-hidden rounded-xl border border-white/[0.1] bg-[#0B0F1A]/96 p-1 shadow-[0_18px_50px_rgba(0,0,0,0.72)] backdrop-blur-2xl"
+                className="studio-popover-in studio-glass-modal absolute top-full left-0 z-50 mt-1.5 w-56 overflow-hidden rounded-xl border border-[var(--studio-border)] p-1"
               >
                 {rememberedFolder && !localFolderName && (
                   <button
@@ -8459,7 +8592,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       setHeaderWorkspaceMenuOpen(false);
                       void handleReconnectRememberedFolder();
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[#7DD3FC] hover:bg-[#38BDF8]/15 hover:text-white cursor-pointer"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--studio-accent-text)] hover:bg-[var(--studio-accent-soft)] cursor-pointer"
                   >
                     <RefreshCw className="h-3.5 w-3.5 shrink-0" />
                     <span className="truncate">Reconnect {rememberedFolder.name}</span>
@@ -8471,9 +8604,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     setHeaderWorkspaceMenuOpen(false);
                     handleOpenLocalFolder();
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#DCE4F4] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                 >
-                  <FolderOpen className="h-3.5 w-3.5 text-[#818CF8]" />
+                  <FolderOpen className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
                   <span>Open Local Folder…</span>
                 </button>
                 <button
@@ -8482,9 +8615,9 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     setHeaderWorkspaceMenuOpen(false);
                     openSettings('github');
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#DCE4F4] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                 >
-                  <Github className="h-3.5 w-3.5 text-[#34D399]" />
+                  <Github className="h-3.5 w-3.5 text-[var(--studio-success)]" />
                   <span>Connect GitHub Repo…</span>
                 </button>
                 <button
@@ -8494,12 +8627,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     setPrDrawerMode(activeGitHubPr ? 'review' : 'create');
                     setShowPrDrawer(true);
                   }}
-                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#DCE4F4] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--studio-text-primary)] hover:bg-[var(--studio-bg-hover)] cursor-pointer"
                 >
                   {activeGitHubPr?.state === 'merged' ? (
-                    <GitMerge className="h-3.5 w-3.5 text-[#C084FC]" />
+                    <GitMerge className="h-3.5 w-3.5 text-[var(--studio-merged)]" />
                   ) : (
-                    <GitPullRequest className="h-3.5 w-3.5 text-[#3FB950]" />
+                    <GitPullRequest className="h-3.5 w-3.5 text-[var(--studio-success)]" />
                   )}
                   <span>GitHub PRs &amp; Merge…</span>
                 </button>
@@ -8508,7 +8641,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     type="button"
                     data-testid="header-reset-sandbox-btn"
                     onClick={() => void handleResetDemoWorkspace()}
-                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#FCA5A5] hover:bg-rose-500/15 hover:text-white cursor-pointer"
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[var(--studio-danger)] hover:bg-[var(--studio-danger-soft)] cursor-pointer"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     <span>Reset Demo Sandbox</span>
@@ -8521,7 +8654,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
         <nav
           aria-label="Workspace views"
-          className="flex shrink-0 items-center gap-0.5 rounded-lg bg-white/[0.03] p-0.5 text-[12px] font-medium"
+          className="flex shrink-0 items-center gap-0.5 rounded-lg bg-[var(--studio-bg-hover)] p-0.5 text-[12px] font-medium"
         >
           {topNavItems.map((item) => (
             <button
@@ -8545,8 +8678,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               }}
               className={`shrink-0 whitespace-nowrap rounded-md px-2 py-1 transition-colors cursor-pointer sm:px-3 ${
                 item.active
-                  ? 'bg-white/[0.11] text-[#F4F4F6]'
-                  : 'text-[#71717A] hover:bg-white/[0.045] hover:text-[#F4F4F6]'
+                  ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                  : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
               }`}
             >
               {item.label}
@@ -8555,7 +8688,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
-          {/* Copilot-style Live GitHub PR Pill (Emerald when Open, GitHub Purple when Merged) */}
+          {/* Copilot-style Live GitHub PR Pill */}
           <button
             type="button"
             data-testid="header-pr-pill"
@@ -8573,7 +8706,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 ? 'studio-pr-merged'
                 : activeGitHubPr?.state === 'open'
                   ? 'studio-pr-open'
-                  : 'border-white/[0.1] bg-white/[0.04] text-[#B8CAE8] hover:border-white/[0.2] hover:text-white'
+                  : 'border-[var(--studio-border)] bg-[var(--studio-bg-hover)] text-[var(--studio-text-secondary)] hover:border-[var(--studio-border-strong)] hover:text-[var(--studio-text-primary)]'
             }`}
           >
             {activeGitHubPr?.state === 'merged' ? (
@@ -8588,12 +8721,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       ? 'Merged'
                       : activeGitHubPr.state === 'draft'
                         ? 'Draft'
-                        : 'Open'
+                        : activeGitHubPr.state === 'closed'
+                          ? 'Closed'
+                          : 'Open'
                   }`
                 : 'PR'}
             </span>
             {!activeGitHubPr && modifiedPaths.length > 0 && (
-              <span className="h-1.5 w-1.5 rounded-full bg-[#3FB950]" />
+              <span className="h-1.5 w-1.5 rounded-full bg-[var(--studio-success)]" />
             )}
           </button>
 
@@ -8614,8 +8749,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             }}
             className={`hidden h-7 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium transition-colors cursor-pointer md:flex ${
               splitWorkspace && (centerView === 'agent' || centerView === 'files')
-                ? 'bg-white/[0.11] text-[#F4F4F6]'
-                : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
+                ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
             }`}
           >
             <Columns2 strokeWidth={1.65} className="h-3.5 w-3.5" />
@@ -8625,20 +8760,23 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           <button
             type="button"
             data-testid="header-terminal-toggle"
-            aria-pressed={showTerminal}
+            aria-pressed={showTerminal && !isLabView}
             aria-label="Toggle Terminal"
             title="Terminal (Ctrl+`)"
             onClick={() => {
               if (isLabView) {
                 setCenterView('agent');
+                setMobilePane('main');
+                setShowTerminal(true);
+                return;
               }
               setMobilePane('main');
               setShowTerminal((v) => !v);
             }}
-            className={`hidden h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer sm:flex ${
-              showTerminal
-                ? 'bg-white/[0.11] text-[#F4F4F6]'
-                : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
+            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer ${
+              showTerminal && !isLabView
+                ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
             }`}
           >
             <Terminal strokeWidth={1.65} className="h-3.5 w-3.5" />
@@ -8653,7 +8791,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               setPaletteMode('all');
               setShowCommandPalette(true);
             }}
-            className="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-white/[0.07] bg-white/[0.03] px-2 text-[11px] font-medium text-[#A1A1AA] transition-colors hover:border-white/[0.14] hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
+            className="flex h-7 shrink-0 items-center justify-center gap-1.5 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-hover)] px-2 text-[11px] font-medium text-[var(--studio-text-secondary)] transition-colors hover:border-[var(--studio-border-strong)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             <Search strokeWidth={1.65} className="h-3 w-3" />
             <span className="hidden font-mono text-[10px] md:inline">⌘K</span>
@@ -8669,8 +8807,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 onClick={() => setMobilePane((p) => (p === 'telemetry' ? 'main' : 'telemetry'))}
                 className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md transition-colors cursor-pointer lg:hidden ${
                   mobilePane === 'telemetry'
-                    ? 'bg-white/[0.11] text-[#F4F4F6]'
-                    : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
+                    ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                    : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                 }`}
               >
                 <PanelRight strokeWidth={1.65} className="h-3.5 w-3.5" />
@@ -8685,8 +8823,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 onClick={() => setShowRightPanel((v) => !v)}
                 className={`hidden h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11.5px] font-medium whitespace-nowrap transition-colors lg:flex cursor-pointer ${
                   showRightPanel
-                    ? 'bg-white/[0.11] text-[#F4F4F6]'
-                    : 'text-[#71717A] hover:bg-white/[0.06] hover:text-[#F4F4F6]'
+                    ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                    : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                 }`}
               >
                 <PanelRight strokeWidth={1.65} className="h-3.5 w-3.5" />
@@ -8694,7 +8832,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                 {(isGenerating ||
                   isConvertingModel ||
                   subagents.some((s) => s.status === 'running' || s.status === 'queued')) && (
-                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[#38BDF8]" />
+                  <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--studio-accent)]" />
                 )}
               </button>
             </>
@@ -8706,7 +8844,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             aria-label="Open Settings"
             title="Settings & Appearance (⌘,)"
             onClick={() => openSettings('general')}
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             <Settings strokeWidth={1.65} className="h-3.5 w-3.5" />
           </button>
@@ -8717,13 +8855,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         <div
           role="alert"
           data-testid="storage-quota-warning"
-          className="relative z-20 flex items-center justify-between gap-3 border-b border-[#5C3C12] bg-[#1E160B] px-4 py-1.5 text-xs text-[#FCD34D]"
+          className="relative z-20 flex items-center justify-between gap-3 border-b border-[var(--studio-warning-border)] bg-[var(--studio-warning-soft)] px-4 py-1.5 text-xs text-[var(--studio-warning)]"
         >
           <span>{storageQuotaWarning}</span>
           <button
             type="button"
             onClick={() => setStorageQuotaWarning(null)}
-            className="shrink-0 rounded border border-[#5C3C12] px-2 py-0.5 text-[11px] text-[#FDE68A] hover:bg-[#2C1F0E]"
+            className="shrink-0 rounded border border-[var(--studio-warning-border)] px-2 py-0.5 text-[11px] font-medium hover:bg-[var(--studio-bg-hover)] cursor-pointer"
           >
             Dismiss
           </button>
@@ -8739,23 +8877,23 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               <div
                 aria-hidden="true"
                 onClick={() => setShowMobileRail(false)}
-                className="absolute inset-0 z-30 bg-black/50 backdrop-blur-[1px] lg:hidden"
+                className="absolute inset-0 z-30 bg-[var(--studio-scrim)] backdrop-blur-xs lg:hidden"
               />
             )}
             <div
               data-testid="unified-left-sidebar"
               style={!showMobileRail ? { width: `${paneWidths.leftRail}px` } : undefined}
-              className={`studio-glass-pane min-h-0 flex-col overflow-hidden border-r border-white/[0.08] ${
+              className={`min-h-0 flex-col overflow-hidden border-r border-[var(--studio-border-hairline)] ${
                 showMobileRail
-                  ? 'absolute inset-y-0 left-0 z-40 flex w-[min(276px,86vw)] shadow-2xl shadow-black/75'
-                  : 'hidden'
-              } ${showAgentRail ? 'lg:static lg:z-auto lg:flex lg:shrink-0 lg:shadow-none' : 'lg:hidden'}`}
+                  ? 'studio-glass-drawer-mobile absolute inset-y-0 left-0 z-40 flex w-[min(280px,86vw)]'
+                  : 'studio-glass-pane hidden'
+              } ${showAgentRail ? 'lg:studio-glass-pane lg:static lg:z-auto lg:flex lg:shrink-0 lg:shadow-none' : 'lg:hidden'}`}
             >
-              <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] px-2">
+              <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-[var(--studio-border-hairline)] px-2">
                 <div
                   role="tablist"
                   aria-label="Workspace sidebar tabs"
-                  className="grid flex-1 grid-cols-2 rounded-md bg-white/[0.03] p-0.5 text-[11.5px] font-medium"
+                  className="grid flex-1 grid-cols-2 rounded-md bg-[var(--studio-bg-hover)] p-0.5 text-[11.5px] font-medium"
                 >
                   <button
                     type="button"
@@ -8765,8 +8903,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     onClick={() => setLeftSidebarTab('chats')}
                     className={`rounded py-1 transition-colors cursor-pointer ${
                       leftSidebarTab === 'chats'
-                        ? 'bg-white/[0.1] text-[#F4F4F6]'
-                        : 'text-[#71717A] hover:text-[#F4F4F6]'
+                        ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                        : 'text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]'
                     }`}
                   >
                     Threads
@@ -8779,13 +8917,13 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     onClick={() => setLeftSidebarTab('files')}
                     className={`flex items-center justify-center gap-1 rounded py-1 transition-colors cursor-pointer ${
                       leftSidebarTab === 'files'
-                        ? 'bg-white/[0.1] text-[#F4F4F6]'
-                        : 'text-[#71717A] hover:text-[#F4F4F6]'
+                        ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)]'
+                        : 'text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]'
                     }`}
                   >
                     <span>Files</span>
                     {modifiedPaths.length > 0 && (
-                      <span className="tabular-nums text-[10px] text-[#F59E0B]">
+                      <span className="tabular-nums text-[10px] text-[var(--studio-warning)]">
                         {modifiedPaths.length}
                       </span>
                     )}
@@ -8801,7 +8939,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     }}
                     title="New Chat"
                     aria-label="New Chat"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#A1A1AA] transition-colors hover:bg-white/[0.07] hover:text-[#F4F4F6] cursor-pointer"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                   >
                     <Plus strokeWidth={1.75} className="h-3.5 w-3.5" />
                   </button>
@@ -8811,7 +8949,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     type="button"
                     onClick={() => setShowMobileRail(false)}
                     aria-label="Close sidebar"
-                    className="rounded-md p-1 text-[#71717A] hover:bg-white/[0.06] hover:text-white lg:hidden cursor-pointer"
+                    className="rounded-md p-1 text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] lg:hidden cursor-pointer"
                   >
                     <X className="h-3.5 w-3.5" />
                   </button>
@@ -8894,7 +9032,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       githubRepoLabel={githubConnection.activeRepo?.repo ?? null}
                       githubBranch={githubConnection.activeRepo?.branch ?? null}
                       githubConnected={githubConnection.connected}
-                      onOpenGitHubSettings={() => openSettings('github')}
+                      onOpenGitHubSettings={() => {
+                        if (githubConnection.connected && githubConnection.activeRepo?.repo) {
+                          setPrDrawerMode(activeGitHubPr ? 'review' : 'create');
+                          setShowPrDrawer(true);
+                        } else {
+                          openSettings('github');
+                        }
+                      }}
                       onCreateGitHubBranch={handleCreateGitHubBranch}
                       onPushGitHubRepo={handlePushGitHubRepo}
                     />
@@ -8905,7 +9050,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               {/* Sleek Single-Row Sidebar Footer: Active Model + Shortcuts */}
               <div
                 data-testid="sidebar-bottom-footer"
-                className="flex shrink-0 items-center justify-between gap-1 border-t border-white/[0.06] bg-[#09090B] px-2 py-1.5"
+                className="flex shrink-0 items-center justify-between gap-1 border-t border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-2 py-1.5"
               >
                 <button
                   type="button"
@@ -8919,34 +9064,34 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       ? `Loading model (${convertProgress.percent}%): ${convertProgress.message}`
                       : `Configure model (${activeModelLabel})`
                   }
-                  className="relative flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden rounded-md px-2 py-1 text-left text-[11.5px] text-[#A1A1AA] transition-colors hover:bg-white/[0.05] hover:text-[#F4F4F6] cursor-pointer"
+                  className="relative flex min-w-0 flex-1 items-center justify-between gap-2 overflow-hidden rounded-md px-2 py-1 text-left text-[11.5px] text-[var(--studio-text-secondary)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <span
                       className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                         convertedStatus.loaded
-                          ? 'bg-[#34D399]'
+                          ? 'bg-[var(--studio-success)]'
                           : activeNativeUorl
-                            ? 'bg-[#38BDF8]'
+                            ? 'bg-[var(--studio-accent)]'
                             : convertedStatus.savedOffline || isConvertingModel
-                              ? 'bg-[#F59E0B]'
-                              : 'bg-[#52525B]'
+                              ? 'bg-[var(--studio-warning)]'
+                              : 'bg-[var(--studio-text-muted)]'
                       }`}
                     />
                     <span className="truncate font-medium">{activeModelLabel}</span>
                   </span>
                   {isConvertingModel && convertProgress && (
-                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-[#A1A1AA]">
+                    <span className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--studio-text-secondary)]">
                       {Math.round(convertProgress.percent)}%
                     </span>
                   )}
                   {isConvertingModel && convertProgress && (
                     <span
-                      className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] bg-white/[0.06]"
+                      className="pointer-events-none absolute right-0 bottom-0 left-0 h-[2px] bg-[var(--studio-border-hairline)]"
                       aria-hidden="true"
                     >
                       <span
-                        className="block h-full bg-[#38BDF8] transition-all duration-200"
+                        className="block h-full bg-[var(--studio-accent)] transition-all duration-200"
                         style={{ width: `${Math.min(100, Math.max(4, convertProgress.percent))}%` }}
                       />
                     </span>
@@ -8962,7 +9107,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     setShowMobileRail(false);
                     setShowShortcutsModal(true);
                   }}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[#71717A] transition-colors hover:bg-white/[0.06] hover:text-[#F4F4F6] cursor-pointer"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
                 >
                   <Keyboard strokeWidth={1.65} className="h-3.5 w-3.5" />
                 </button>
@@ -8990,7 +9135,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               {/* Left Split Pane: Clean Agent Conversation */}
               <div
                 style={{ width: `min(${paneWidths.splitChat}px, 46%)` }}
-                className="relative flex min-h-0 min-w-[280px] shrink-0 flex-col overflow-hidden bg-[#050A18]/65 backdrop-blur-xl"
+                className="relative flex min-h-0 min-w-[280px] shrink-0 flex-col overflow-hidden bg-transparent"
               >
                 {renderChatPanel('sidebar')}
               </div>
@@ -9073,7 +9218,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
               {/* Clean Antigravity Files & Code Editor */}
               {centerView === 'files' && (
-                <div className="relative flex min-h-0 flex-1 flex-col bg-[#0D0D10]">
+                <div className="relative flex min-h-0 flex-1 flex-col bg-[var(--studio-bg-stage)]">
                   <StudioErrorBoundary paneName="Code Editor">
                     <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
                       <CursorEditor
@@ -9113,11 +9258,11 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
 
           {/* Sleek 3-Tab Lab Sub-Bar (Traces · Telemetry · Scoreboard) */}
           {isLabView && (
-            <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] bg-[#0B0E15]/88 px-4 backdrop-blur-xl">
+            <div className="studio-glass-bar flex h-10 shrink-0 items-center justify-between border-b border-[var(--studio-border-hairline)] px-4">
               <div
                 role="tablist"
                 aria-label="Lab destinations"
-                className="flex items-center gap-0.5 rounded-lg bg-white/[0.03] p-0.5 text-xs font-medium ring-1 ring-inset ring-white/[0.05]"
+                className="flex items-center gap-0.5 rounded-lg bg-[var(--studio-bg-hover)] p-0.5 text-xs font-medium ring-1 ring-inset ring-[var(--studio-border-hairline)]"
               >
                 {labSubItems.map((sub) => {
                   const active = centerView === sub.id;
@@ -9131,18 +9276,18 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                         setCenterView(sub.id);
                         setMobilePane('main');
                       }}
-                      className={`flex items-center gap-1.5 rounded-md px-3 py-1 transition-all ${
+                      className={`flex items-center gap-1.5 rounded-md px-3 py-1 transition-all cursor-pointer ${
                         active
-                          ? 'bg-white/[0.09] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]'
-                          : 'text-[#828B9E] hover:bg-white/[0.04] hover:text-[#E2E8F5]'
+                          ? 'bg-[var(--studio-bg-active)] text-[var(--studio-text-primary)] shadow-[inset_0_1px_0_var(--studio-rim-highlight)]'
+                          : 'text-[var(--studio-text-secondary)] hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)]'
                       }`}
                     >
                       {sub.id === 'traces' && (
                         <>
-                          <Compass className="h-3 w-3 text-[#38BDF8]" />
+                          <Compass className="h-3 w-3 text-[var(--studio-accent)]" />
                           <span>{sub.label}</span>
                           {traces.length > 0 && (
-                            <span className="font-mono text-[10px] tabular-nums text-[#7D879B]">
+                            <span className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
                               {traces.length}
                             </span>
                           )}
@@ -9150,23 +9295,25 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       )}
                       {sub.id === 'telemetry' && (
                         <>
-                          <Activity className="h-3 w-3 text-[#34D399]" />
+                          <Activity className="h-3 w-3 text-[var(--studio-success)]" />
                           <span>{sub.label}</span>
-                          <span className="h-1.5 w-1.5 rounded-full bg-[#34D399]" />
+                          <span className="h-1.5 w-1.5 rounded-full bg-[var(--studio-success)]" />
                         </>
                       )}
                       {sub.id === 'scoreboard' && (
                         <>
-                          <BarChart3 className="h-3 w-3 text-[#A78BFA]" />
+                          <BarChart3 className="h-3 w-3 text-[var(--studio-accent-text)]" />
                           <span>{sub.label}</span>
-                          <span className="font-mono text-[10px] text-[#C4B5FD]">V11</span>
+                          <span className="font-mono text-[10px] text-[var(--studio-accent-text)]">
+                            V11
+                          </span>
                         </>
                       )}
                     </button>
                   );
                 })}
               </div>
-              <span className="hidden font-mono text-[10.5px] text-[#7D879B] sm:inline">
+              <span className="hidden font-mono text-[10.5px] text-[var(--studio-text-muted)] sm:inline">
                 UOR-R4 Lab · {activeModelLabel}
               </span>
             </div>
@@ -9182,6 +9329,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     preserve4DFiber={preserve4DFiber}
                     onToggle4DFiber={() => handleToggle4DFiber()}
                     initialTraceId={focusedTraceId}
+                    initialTraceNonce={focusedTraceNonce}
                     initialTokenIndex={focusedTokenIndex}
                     workspacePaths={workspacePaths}
                     onJumpToCode={(path, line) => handleSelectFileAtLine(path, line)}
@@ -9207,6 +9355,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                     onInspectTrace={(traceId) => {
                       setFocusedTraceId(traceId);
                       setFocusedTokenIndex(null);
+                      setFocusedTraceNonce((n) => n + 1);
+                      setCenterView('traces');
+                      setMobilePane('main');
+                    }}
+                    onOpenTraces={() => {
+                      setFocusedTraceNonce((n) => n + 1);
                       setCenterView('traces');
                       setMobilePane('main');
                     }}
@@ -9232,33 +9386,30 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             </div>
           )}
 
-          {/* Persistent Global Mini-Linux Terminal Drawer (lazy-mounted on first open; shared across Agent & Files views) */}
-          {(terminalMounted || showTerminal) &&
-            centerView !== 'traces' &&
-            centerView !== 'telemetry' &&
-            centerView !== 'scoreboard' && (
-              <StudioErrorBoundary paneName="Linux Terminal" compact>
-                <Suspense fallback={null}>
-                  <WorkspaceTerminalDrawer
-                    open={showTerminal}
-                    onClose={() => setShowTerminal(false)}
-                    onWorkspaceMayHaveChanged={refreshWorkspaceFiles}
-                    queuedCommand={queuedTerminalCommand}
-                    onConsumeQueuedCommand={() => setQueuedTerminalCommand(null)}
-                    agentExecMirror={agentExecMirror}
-                    workspacePaths={workspacePaths}
-                    onJumpToFileLine={(path, line) => {
-                      const stayingInSplitAgent = centerViewRef.current === 'agent';
-                      if (stayingInSplitAgent && !splitWorkspace) {
-                        toggleSplitWorkspace(true);
-                      }
-                      handleSelectFileAtLine(path, line, false, stayingInSplitAgent);
-                    }}
-                    onAskAgentToFixError={handleAskAgentToFixError}
-                  />
-                </Suspense>
-              </StudioErrorBoundary>
-            )}
+          {/* Persistent Global Mini-Linux Terminal Drawer (stays mounted across Lab switches) */}
+          {(terminalMounted || showTerminal) && (
+            <StudioErrorBoundary paneName="Linux Terminal" compact>
+              <Suspense fallback={null}>
+                <WorkspaceTerminalDrawer
+                  open={showTerminal && !isLabView}
+                  onClose={() => setShowTerminal(false)}
+                  onWorkspaceMayHaveChanged={refreshWorkspaceFiles}
+                  queuedCommand={queuedTerminalCommand}
+                  onConsumeQueuedCommand={() => setQueuedTerminalCommand(null)}
+                  agentExecMirror={agentExecMirror}
+                  workspacePaths={workspacePaths}
+                  onJumpToFileLine={(path, line) => {
+                    const stayingInSplitAgent = centerViewRef.current === 'agent';
+                    if (stayingInSplitAgent && !splitWorkspace) {
+                      toggleSplitWorkspace(true);
+                    }
+                    handleSelectFileAtLine(path, line, false, stayingInSplitAgent);
+                  }}
+                  onAskAgentToFixError={handleAskAgentToFixError}
+                />
+              </Suspense>
+            </StudioErrorBoundary>
+          )}
         </div>
 
         {/* Unified Right Inspector (Hopf · Artifact · Diff) */}
@@ -9268,7 +9419,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               <div
                 aria-hidden="true"
                 onClick={() => setMobilePane('main')}
-                className="absolute inset-0 z-30 bg-black/50 backdrop-blur-[1px] lg:hidden"
+                className="absolute inset-0 z-30 bg-[var(--studio-scrim)] backdrop-blur-xs lg:hidden"
               />
             )}
             {showRightPanel && (
@@ -9282,11 +9433,11 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             <div
               className={`min-h-0 overflow-hidden ${
                 mobilePane === 'telemetry'
-                  ? 'absolute inset-y-0 right-0 z-40 flex w-[min(380px,92vw)] shadow-2xl shadow-black/70'
+                  ? 'studio-glass-drawer-mobile absolute inset-y-0 right-0 z-40 flex w-[min(380px,92vw)]'
                   : 'hidden'
               } ${
                 showRightPanel
-                  ? 'lg:static lg:z-auto lg:flex lg:w-auto lg:shadow-none'
+                  ? 'lg:static lg:z-auto lg:flex lg:w-auto lg:bg-transparent lg:backdrop-blur-none lg:shadow-none'
                   : 'lg:hidden'
               }`}
             >
@@ -9314,6 +9465,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                         const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
                         if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
                         setFocusedTokenIndex(tok.index);
+                        setFocusedTraceNonce((n) => n + 1);
                         setCenterView('traces');
                         setMobilePane('main');
                       }}
@@ -9327,6 +9479,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                       onExpandHopf={() => {
                         const ownerTrace = traces.find((t) => t.tokens && t.tokens.length > 0);
                         if (ownerTrace) setFocusedTraceId(ownerTrace.traceId);
+                        setFocusedTraceNonce((n) => n + 1);
                         setCenterView('traces');
                         setMobilePane('main');
                       }}
@@ -9424,6 +9577,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             <SettingsModal
         open={settingsOpen}
         activeTab={settingsTab}
+        initialSubTab={settingsSubTab}
         onChangeTab={setSettingsTab}
         onClose={() => setSettingsOpen(false)}
         studioTheme={studioTheme}
@@ -9694,9 +9848,23 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             },
             {
               id: 'zen-focus',
-              label: focusMode ? 'Exit Zen Focus Mode (⌘⇧Z)' : 'Toggle Zen Focus Mode (⌘⇧Z)',
+              label: focusMode ? 'Exit Zen Focus Mode (⌘⇧.)' : 'Toggle Zen Focus Mode (⌘⇧.)',
               detail: 'Collapse side panels for distraction-free coding & chat',
               run: () => toggleFocusMode(),
+            },
+            {
+              id: 'toggle-terminal',
+              label: showTerminal ? 'Hide Linux Terminal (Ctrl+`)' : 'Open Linux Terminal (Ctrl+`)',
+              detail: 'Open interactive client-side Linux shell & Python runner',
+              run: () => {
+                if (isLabView) {
+                  setCenterView('agent');
+                  setShowTerminal(true);
+                } else {
+                  setShowTerminal((v) => !v);
+                }
+                setMobilePane('main');
+              },
             },
             {
               id: 'split-pane',
@@ -9709,20 +9877,29 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               label: showRightPanel ? 'Hide Right Inspector' : 'Open Right Inspector (Hopf / Artifact / Diff)',
               detail: 'Inspect 4D Hopf fiber, artifacts, and git diffs',
               run: () => {
-                setShowRightPanel((v) => !v);
-                setMobilePane('telemetry');
+                if (isLabView) {
+                  setCenterView('agent');
+                  setShowRightPanel(true);
+                  setMobilePane('telemetry');
+                } else {
+                  setShowRightPanel((v) => {
+                    const next = !v;
+                    setMobilePane(next ? 'telemetry' : 'main');
+                    return next;
+                  });
+                }
               },
             },
             {
               id: 'open-models',
               label: 'Manage Local & Native Models',
               detail: 'Load .uor-lut checkpoints, Qwen2.5, or SmolLM2-135M',
-              run: () => openSettings('models'),
+              run: () => openSettings('models', 'local'),
             },
             {
               id: 'theme-obsidian',
-              label: 'Theme: Obsidian Glass',
-              detail: 'Switch appearance to deep Obsidian dark glass',
+              label: 'Theme: Hopf Liquid Glass',
+              detail: 'Switch appearance to translucent sapphire-obsidian glass',
               run: () => setStudioTheme('obsidian'),
             },
             {
@@ -9808,14 +9985,14 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         <div
           role="status"
           data-testid="studio-update-pill"
-          className="studio-popover-in studio-glass-elevated fixed right-4 bottom-4 z-50 flex items-center gap-2 rounded-full border border-[#38BDF8]/30 px-3 py-1.5 text-[11.5px] text-[#DCE6F7]"
+          className="studio-popover-in studio-glass-elevated fixed right-4 bottom-4 z-50 flex items-center gap-2 rounded-full border border-[var(--studio-accent-border)] px-3 py-1.5 text-[11.5px] text-[var(--studio-text-primary)]"
         >
-          <span className="h-2 w-2 rounded-full bg-[#38BDF8] shadow-[0_0_8px_rgba(56,189,248,0.85)]" />
+          <span className="h-2 w-2 rounded-full bg-[var(--studio-accent)]" />
           <span className="font-medium">Update ready</span>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="flex items-center gap-1 rounded-full bg-[#38BDF8]/18 px-2.5 py-0.5 text-[11px] font-medium text-[#7DD3FC] transition-colors hover:bg-[#38BDF8]/28 hover:text-white active:scale-95"
+            className="flex items-center gap-1 rounded-full bg-[var(--studio-accent-soft)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--studio-accent-text)] transition-colors hover:bg-[var(--studio-accent)] hover:text-[var(--studio-text-on-accent)] active:scale-95 cursor-pointer"
           >
             <RefreshCw className="h-3 w-3" />
             <span>Reload</span>
@@ -9824,7 +10001,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             type="button"
             aria-label="Dismiss update notification"
             onClick={() => setUpdateDismissed(true)}
-            className="rounded-full p-0.5 text-[#7F899E] transition-colors hover:bg-white/[0.08] hover:text-white"
+            className="rounded-full p-0.5 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-bg-hover)] hover:text-[var(--studio-text-primary)] cursor-pointer"
           >
             <X className="h-3 w-3" />
           </button>
