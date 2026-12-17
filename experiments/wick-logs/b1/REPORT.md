@@ -12,7 +12,7 @@ Training throughput on arm P's prose run (6 × 2048, mode 10, e8v10): **21,203 t
 The first gate run (at 3b47fba) stopped at O1. The check compared the header's recorded val NLL (bytes 84–87), which
 legitimately differs: ovfcraft copies V11-F's 2.3175, while the export records 2.3182, measured on the crafted weights.
 The weights were identical. Studio approved five gate-script fixes with no trainer change. The rerun at 0758784 used
-the same trainer source; the trainer binary hash 0a3e8bb8c1245166 is the same in both runs.
+the same trainer source; the trainer binary hash 0a3e8bb8c1245166 is the same in both runs (`logs/gates/b1-first-run-3b47fba.log`).
 
 | gate | bar | result |
 |---|---|---|
@@ -23,7 +23,7 @@ the same trainer source; the trainer binary hash 0a3e8bb8c1245166 is the same in
 | G1 | rel L2 ≤ 1e-5, cos ≥ 0.999999 on grad_up and grad_down; d_carrier and d_gate_diff bit-identical | prose: 12 blocks, worst 1.318e-7, cos 1.000000000, 0 mismatches; recall: 1.014e-7; smoke shape: 5.736e-8. The parser rejects inf, NaN and missing fields |
 | G2 | planted defect must fail G1 | last partial tile dropped: rel L2 7.58e-2, caught; reported only: 5e-4 mask dropped: rel L2 6.21e-4, caught |
 | O1 | main refuses the crafted file; B1 exports it unchanged | main: REFUSED, 120 groups; B1: weights equal the crafted file, parity 0x8f8c12810e10ebf4, "120 raw-G overflows on groups this run never trained" |
-| O2 | 1 step from the crafted file exports | exports; 13 of 120 crafted groups untrained and exempt; the other 107 were clamped by training and do not overflow |
+| O2 | 1 step from the crafted file exports | exports; 13 of 120 crafted groups untrained and exempt; the other 107 were trained and none overflowed (the training commit clamps shadows to ±1.0 / ±0.75, which is the likely reason) |
 | O2b | planted: shadows 1 ulp from the decoded weights must be refused | REFUSED, 120 exported groups |
 | C1 | each B1 step-20 smoke val within max(main 20-run spread, 0.002) of main's mean | main mean 8.17177, spread 0.0040 → tolerance 0.0040; B1 mean 8.17320, 0 of 20 outside |
 | N1 | B1 val at step 2000 ≤ main + 0.005 | B1 3.3022 vs main 3.3008 (bar 3.3058); arm P logged 3.3004; dhmem fuse 0 / 0 |
@@ -32,7 +32,7 @@ N1 val trajectory (main | B1): step 250 5.0175 | 5.0178; 500 4.2573 | 4.2551; 10
 1500 3.4561 | 3.4573; 2000 3.3008 | 3.3022.
 
 C1 step-20 train NLL (reported, no bar): main mean 8.14112, spread 0.0049; B1 8.14160, spread 0.0000. All 20 B1 smokes
-gave the same train NLL. At the smoke size, the atomics that remain in other kernels did not change any printed value.
+gave the same train NLL. At the smoke size, the atomics that remain in other kernels did not change the step-20 train or val NLL at 4 decimals.
 
 ## What changed
 
@@ -133,3 +133,12 @@ Studio's updated bar is Two-Stage@5000 ≤ P@5000 + 0.015. Arm P's logged step-5
 - `c1-step20-*.tsv`: the 20 + 20 smoke values.
 - `logs/profile/`: the nsys kernel sums.
 - `logs/resume-shock/`: the one-step resume runs.
+
+## Known gaps (from the exact-head review, PASS WITH NITS)
+
+- G1's parser self-check edits `cos=` to NaN, which the cosine bar alone would also reject. No self-check covers a NaN in
+  `rel_l2=`. The parser itself rejects it, because its regex accepts only finite unsigned numbers.
+- If the O2b or G2 planted build fails, `g_stop` exits before cleanup and leaves the throwaway worktree and plant target
+  behind. The next run removes them.
+- Not re-checked by the reviewer: the speed table, the resume-shock table's B1 and lr 1e-9 rows, and the 4,099,609 /
+  4,423,680 group count. These come from `logs/profile/` and `logs/resume-shock/`.
