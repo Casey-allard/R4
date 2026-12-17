@@ -66,7 +66,7 @@ $T --rotor-check --tier 6m > $O/rotorcheck.log 2>&1; e=$?; grep ROTORCHECK $O/ro
 $T --fwd-check --tier 6m > $O/fwdcheck.log 2>&1; e=$?; n=$(grep -c ' 50/50 repeats bit-identical' $O/fwdcheck.log); [ $e = 0 ] && [ "$n" = 40 ] || stop "G6 fwd-check $n of 40"
 say "G6 pass: rotor 16 of 16 cases, memory kernels $n of 40 cases 50/50"
 for a in "a1:--mem-mode v11rotor" "a2:--mem-mode v11rotor --rotor-frozen" "a3:--mem-mode v11turn"; do n=${a%%:*}
-  sm $n "$Q ${a#*:} --diag-every 10 --clip-norm 1e30"; e=$?
+  sm $n "$Q ${a#*:} --diag-every 20 --clip-norm 1e30"; e=$?
   say "G7 $n exit=$e $(grep -m1 BIT-EXACT $O/smoke-$n.log | cut -c1-170) | file $(b16 $O/smoke-$n.uor-lut)"; grep -E '^\[ROTOR' $O/smoke-$n.log | tail -1 | cut -c1-330 | tee -a $S
   [ $e = 0 ] && grep -q BIT-EXACT $O/smoke-$n.log || stop "G7 smoke $n"; done
 P24="--batch 24 --seq-len 512"
