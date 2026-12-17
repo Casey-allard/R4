@@ -1177,10 +1177,11 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
 /// Bars, on every seed. Seeds 0x21-0x23 stopped the first version (`experiments/wick-logs/stage2a/G5-STOP.md`); the steps of
 /// w_conv and the gate bias, the small-r rule and the 4-of-4 defect rule are Studio's ruling of 17 Dec, fixed before the
 /// first run on seeds 0x24-0x26. Seed 0x25 missed one rotor-weight check at h = 8 only (`G5-STOP2.md`); the either-step rule
-/// for the rotor weights and seeds 0x27-0x29 are Studio's second ruling of 17 Dec:
+/// for the rotor weights and seeds 0x27-0x29 are Studio's second ruling of 17 Dec. Seed 0x27 missed on the block-0 gate bias
+/// (`G5-STOP3.md`); Studio's third ruling makes the gate bias logged only, on seeds 0x2A-0x2C, and locks G5 after it:
 ///   zero rotor: output carrier and every gradient of mode 11 at W = 0 equal mode 10's;
-///   random rotor: slope within +-20% and corr >= 0.90 on the carrier, w_conv (h = 32), w_sh_out, v, k and z_in; gate bias
-///   slope +-20% and corr >= 0.95 at h = 16 or at h = 8, both printed;
+///   random rotor: slope within +-20% and corr >= 0.90 on the carrier, w_conv (h = 32), w_sh_out, v, k and z_in. The gate
+///   bias (h = 16 and 8) is logged only: its gradient is the token sum of z's, which z_in checks, and mode 10 misses it too;
 ///   rotor weights: slope +-20% and corr >= 0.95 at h = 8 or at h = 16, in the unsaturated and saturated scenarios. The small-r keys are
 ///   integers of size ~6 that the turn rounds again, so finite differences there measure rounding: every small-r check is logged only;
 ///   planted defect (the change of frame conj(q) S q dropped): it fails the bar at both h = 8 and h = 16 in all 4
@@ -1197,7 +1198,7 @@ pub fn run_grad_check_rotor(cfg: TierConfig) -> Result<(), Box<dyn std::error::E
     let want_qk = 1.0 / ((d / nh) as f64).sqrt();
     let mut failures: Vec<String> = Vec::new();
     println!("[ROTORGRAD] V11-F (mode 10) | content rotor (mode 11, random weights in +-64) | B={b} T={t}, {N_DIRS} directions; k and z_in expect slope {want_qk:.3}, the rest 1.000");
-    for seed in [0x27u64, 0x28, 0x29] {
+    for seed in [0x2Au64, 0x2B, 0x2C] {
         let (mut misses, mut cos_min, mut n_base, mut caught) = ([0usize; 2], [f64::INFINITY; 2], 0usize, 0usize);
         for (scen, saturated, small_r, sseed, k_delta) in
             [("unsaturated", false, false, 0x0B5Eu64, 8i64), ("saturated", true, false, 0x5A7, 16), ("small-r", false, true, 0x5EA1, 1)]
@@ -1261,7 +1262,7 @@ pub fn run_grad_check_rotor(cfg: TierConfig) -> Result<(), Box<dyn std::error::E
                 checks.push((format!("b{bi} k"), Target::K(bi), k_delta, n_tok * qk, !small_r));
                 checks.push((format!("b{bi} z_in"), Target::Z(bi), if small_r { 8 } else { 16 }, n_tok * qk, !small_r));
                 for bh in [16i64, 8] {
-                    checks.push((format!("b{bi} gate_bias h={bh}"), Target::GateBias(bi), bh, nh, !small_r));
+                    checks.push((format!("b{bi} gate_bias h={bh}"), Target::GateBias(bi), bh, nh, false));
                 }
                 for rh in [4i64, 8, 16] {
                     checks.push((format!("b{bi} w_rotor h={rh}"), Target::Rotor(bi), rh, 4 * d, rh != 4 && !small_r));

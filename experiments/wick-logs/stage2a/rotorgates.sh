@@ -4,7 +4,7 @@
 #      (legacy smoke files: main's reference file, or 1 byte differing by at most 2 past byte 128; Studio ruling 17 Dec, G0-STOP2.md)
 #   G1/G2 core tests; on V11-F's checkpoint mode 11 with zero weights equals mode 10 at all 2,048 tokens, random weights do not
 #   G3/G4 rotor length error <= 1e-8 over 16,384 tokens; matches do not depend on the starting rotor (<= 1e-12 in float64): core tests
-#   G5 --grad-check-rotor with random weights in +-64 passes on seeds 0x27-0x29 and the planted defect fails at h = 8 and 16 in all 12 rotor checks (Studio rulings 17 Dec, G5-STOP.md, G5-STOP2.md)
+#   G5 --grad-check-rotor with random weights in +-64 passes on seeds 0x2A-0x2C (gate bias logged only) and the planted defect fails at h = 8 and 16 in all 12 rotor checks (Studio rulings 17 Dec, G5-STOP.md to G5-STOP3.md; G5 locked after this)
 #   G6 --rotor-check: GPU == CPU for dq, q and turned keys, 16 cases x 10 runs; --fwd-check 40 cases x 50
 #   G7 smokes and 20-step v10 exports of all three rotor arms: GPU == CPU == disk, mode from the file; planted CPU defect (keys not turned) must fail parity
 #   G8 peak VRAM <= 21504 MiB at 24 x 512 and 6 x 2048; step time <= 1.10 x mode 10 at both; probe self-checks 0
