@@ -1,0 +1,1 @@
+PTX per kernel, PR 17 (ab35b0c4f2bfe167) vs V11-D (3fb4e571beb07b18): 46 of 46 PR 17 kernels identical after normalising the template symbol name and the function index in labels; only in V11-D: hopf_qkn_seq_bwd_dk16_gate_q10_kernel hopf_qkn_seq_fwd_dk16_gate_q10_kernel 

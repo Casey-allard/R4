@@ -1,0 +1,26 @@
+[FWDCHECK] mode 1 B=8 T=64: 50/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 2 B=8 T=64: 50/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 3 B=8 T=64: 50/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 4 B=8 T=64: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 5 B=8 T=64: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 6 B=8 T=64: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 7 B=8 T=64: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 8 B=8 T=64: 49/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 32 hmem 0 keys 0 elements differ, |loss diff| 6.292284503758361e-2  <- FAIL
+[FWDCHECK] mode 1 B=24 T=512: 50/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 2 B=24 T=512: 50/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 3 B=24 T=512: 50/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 4 B=24 T=512: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 5 B=24 T=512: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 6 B=24 T=512: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 7 B=24 T=512: 46/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 649 hmem 57334 keys 0 elements differ, |loss diff| 8.405924630630932e-2  <- FAIL
+[FWDCHECK] mode 8 B=24 T=512: 47/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 31 hmem 0 keys 0 elements differ, |loss diff| 1.0745632781860597e-2  <- FAIL
+[FWDCHECK] mode 1 B=12 T=1024: 49/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 30 hmem 0 keys 0 elements differ, |loss diff| 2.6852949384534143e-3  <- FAIL
+[FWDCHECK] mode 2 B=12 T=1024: 50/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 3 B=12 T=1024: 49/50 repeats bit-identical | unused q_in perturbed in 0 | worst repeat: carrier 32 hmem 0 keys 0 elements differ, |loss diff| 7.195077199948065e-2  <- FAIL
+[FWDCHECK] mode 4 B=12 T=1024: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 5 B=12 T=1024: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 6 B=12 T=1024: 50/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 0 hmem 0 keys 0 elements differ, |loss diff| 0e0
+[FWDCHECK] mode 7 B=12 T=1024: 48/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 32 hmem 0 keys 0 elements differ, |loss diff| 8.635050636675344e-2  <- FAIL
+[FWDCHECK] mode 8 B=12 T=1024: 46/50 repeats bit-identical | unused q_in perturbed in 25 | worst repeat: carrier 126 hmem 10842 keys 0 elements differ, |loss diff| 9.727681521696632e-3  <- FAIL
+[FWDCHECK] RESULT: 7 of 24 mode/shape cases not deterministic
+Error: "forward pass is not deterministic"
