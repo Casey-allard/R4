@@ -1877,15 +1877,30 @@ export class WasmBrowserShell {
         case 'python3':
         case 'cargo':
         case 'rustc':
+        case 'rustup':
         case 'npm':
         case 'npx':
+        case 'yarn':
+        case 'pnpm':
+        case 'bun':
         case 'curl':
         case 'wget':
         case 'apt':
         case 'apt-get':
+        case 'brew':
+        case 'apk':
+        case 'yum':
+        case 'dnf':
+        case 'docker':
+        case 'podman':
+        case 'kubectl':
+        case 'az':
+        case 'gcloud':
+        case 'aws':
+        case 'gh':
           return fail(
             `${cmd}: unavailable in the browser WebAssembly sandbox (server-side shell is disabled).\n` +
-              `Use built-in Wasm tools (node/qjs, wasm, grep, find, sed, awk) here, or run the repo locally on your own machine for native ${cmd}.`,
+              `Use built-in Wasm tools (node/qjs, wasm, grep, rg, find, sed, awk) here, or run the repo locally on your own machine for native ${cmd}.`,
             127
           );
 

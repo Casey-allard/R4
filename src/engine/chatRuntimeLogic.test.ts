@@ -1206,6 +1206,21 @@ test('buildPostToolFollowupPrompt and pyodide-worker handle Axes3D.plot3D / supe
   assert.ok(workerSrc.includes('def _uor_whitelist_3d_plot_kwargs'));
 });
 
+test('buildPostToolFollowupPrompt instructs model not to retry npm or mention PATH on sandbox binary block', () => {
+  const npmRetry = buildPostToolFollowupPrompt({
+    userPrompt: 'Install Azure CLI using npm',
+    toolResponsesText:
+      '<tool_response name="linux_exec" ok="false">\n"npm" is not installed in this browser-only Linux sandbox (there is no host PATH to configure).\n</tool_response>',
+    publishedArtifactCount: 0,
+    enabledArtifactWrite: true,
+    taskStepCount: 0,
+    enabledTaskPlan: true,
+    executedLogs: [{ name: 'linux_exec', ok: false, output: 'not installed' }],
+  });
+  assert.ok(npmRetry.includes('Do NOT retry unavailable host binaries'));
+  assert.ok(npmRetry.includes('do NOT tell the user to check their PATH'));
+});
+
 
 
 

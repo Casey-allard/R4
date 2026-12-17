@@ -707,6 +707,9 @@ export function buildPostToolFollowupPrompt(params: {
     !hasUsableToolResult &&
     /<tool_response\s+name="linux_exec"\s+ok="false">/i.test(toolResponsesText)
   ) {
+    if (/not installed in this browser-only Linux sandbox/i.test(toolResponsesText)) {
+      return `${toolResponsesText}\nDo NOT retry unavailable host binaries (npm/npx/yarn/cargo/brew/docker) and do NOT tell the user to check their PATH. Accomplish the goal using available Studio tools (workspace_*, python_exec, web_search, github_*, or built-in shell commands) or explain in 1-2 sentences what requires a local machine.`;
+    }
     return `${toolResponsesText}\nThe command failed. Check the exit code and stderr above, fix the syntax or tool choice (you are already root without sudo; npm/cargo/rustc are not installed; use python_exec for Python code and github_status/github_pull for repo status when no .git exists), and retry once with a corrected command or explain the error concisely.`;
   }
 

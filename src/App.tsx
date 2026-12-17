@@ -115,6 +115,7 @@ import {
   buildConvertedCasualSystemPrompt,
   buildLocalDynamicContextLines,
   buildOpenAiToolSchemas,
+  detectUnsupportedSandboxBinary,
   extractImplicitShellToolCalls,
   getDefaultEnabledTools,
   grepWorkspaceFiles,
@@ -4136,6 +4137,18 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   'Missing required "command" argument for linux_exec. Example: {"command": "ls -la /workspace/"}',
                 ok: false,
                 durationMs: Math.max(1, Math.round(performance.now() - started)),
+              },
+            };
+          }
+          const unsupported = detectUnsupportedSandboxBinary(command);
+          if (unsupported) {
+            return {
+              log: {
+                name: call.name,
+                args: argsObj,
+                output: unsupported.message,
+                ok: false,
+                durationMs: 1,
               },
             };
           }

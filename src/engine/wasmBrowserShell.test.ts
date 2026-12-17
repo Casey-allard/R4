@@ -85,9 +85,15 @@ test('Tab completion completes builtin commands and workspace file paths', () =>
 
 test('Host-only native binaries return clear sandbox explanation (0 server shells)', async () => {
   const shell = createTestShell();
-  const res = await shell.exec('git status');
-  assert.equal(res.exitCode, 127);
-  assert.match(res.stderr, /server-side shell is disabled/i);
+  for (const cmd of [
+    'git status',
+    'npm install -g @microsoft/azure-cli',
+    'yarn add foo',
+  ]) {
+    const res = await shell.exec(cmd);
+    assert.equal(res.exitCode, 127);
+    assert.match(res.stderr, /server-side shell is disabled/i);
+  }
 });
 
 test('rg searches workspace files recursively with line numbers and ignores common ripgrep flags', async () => {

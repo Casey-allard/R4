@@ -6,6 +6,7 @@ import {
   applyWorkspaceReplace,
   buildConvertedAgentSystemPrompt,
   buildOpenAiToolSchemas,
+  detectUnsupportedSandboxBinary,
   extractImplicitShellToolCalls,
   getDefaultEnabledTools,
   grepWorkspaceFiles,
@@ -552,6 +553,30 @@ test('AGENT_TOOL_REGISTRY GitHub sampleArgs point to real Casey-allard/R4 repo',
     assert.equal(repo, 'Casey-allard/R4', `expected ${name}.sampleArgs.repo to be Casey-allard/R4`);
     assert.notEqual(repo, 'UOR-Foundation/uor-r4');
     assert.notEqual(repo, 'owner/repo');
+  }
+});
+
+test('detectUnsupportedSandboxBinary catches host-only CLIs and allows valid sandbox commands', () => {
+  const npmHit = detectUnsupportedSandboxBinary('npm install -g @microsoft/azure-cli');
+  assert.equal(npmHit?.binary, 'npm');
+  assert.ok(npmHit?.message.includes('not installed in this browser-only Linux sandbox'));
+  assert.ok(npmHit?.message.includes('no host PATH'));
+
+  const npxHit = detectUnsupportedSandboxBinary('FOO=1 npx create-app');
+  assert.equal(npxHit?.binary, 'npx');
+
+  const cargoHit = detectUnsupportedSandboxBinary('ls -la && cargo build --release');
+  assert.equal(cargoHit?.binary, 'cargo');
+
+  for (const validCmd of [
+    'uname -sr',
+    'python3 -V',
+    'pip install sympy',
+    'rg Hopf src/',
+    'node -e "console.log(1+1)"',
+    'python3 -c "print(\'npm install\')"',
+  ]) {
+    assert.equal(detectUnsupportedSandboxBinary(validCmd), null, `expected ${validCmd} to be allowed`);
   }
 });
 

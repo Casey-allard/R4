@@ -2707,6 +2707,117 @@ export interface AgentSystemPromptOptions {
  * Build a concise, fast-to-prewarm system prompt tailored for in-browser `.uor-r4` models
  * (including Gemma-4 E4B & Qwen2.5) and external OpenAI-compatible endpoints (DeepSeek, Ollama, vLLM).
  */
+const UNSUPPORTED_SANDBOX_BINARIES = new Set([
+  'npm',
+  'npx',
+  'yarn',
+  'pnpm',
+  'bun',
+  'cargo',
+  'rustc',
+  'rustup',
+  'apt',
+  'apt-get',
+  'brew',
+  'apk',
+  'yum',
+  'dnf',
+  'docker',
+  'podman',
+  'kubectl',
+  'az',
+  'gcloud',
+  'aws',
+  'gh',
+]);
+
+function splitShellSegmentsOutsideQuotes(command: string): string[] {
+  const segments: string[] = [];
+  let cur = '';
+  let quote: '"' | "'" | null = null;
+  let esc = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (esc) {
+      cur += ch;
+      esc = false;
+      continue;
+    }
+    if (ch === '\\' && quote !== "'") {
+      cur += ch;
+      esc = true;
+      continue;
+    }
+    if (quote) {
+      if (ch === quote) quote = null;
+      cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === ';' || ch === '|') {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      if (ch === '|' && command[i + 1] === '|') i++;
+      continue;
+    }
+    if (ch === '&' && command[i + 1] === '&') {
+      if (cur.trim()) segments.push(cur.trim());
+      cur = '';
+      i++;
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) segments.push(cur.trim());
+  return segments;
+}
+
+/**
+ * Detects host-only package managers and cloud CLIs (`npm`, `npx`, `yarn`, `cargo`, `brew`,
+ * `docker`, `az`, `gcloud`, etc.) before invoking the browser Linux VM so agents receive an
+ * immediate, accurate sandbox error instead of blaming `$PATH`.
+ */
+export function detectUnsupportedSandboxBinary(
+  command: string
+): { readonly binary: string; readonly message: string } | null {
+  const segments = splitShellSegmentsOutsideQuotes(command);
+  for (const seg of segments) {
+    const tokens = seg.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+    let idx = 0;
+    while (idx < tokens.length) {
+      const rawTok = tokens[idx].replace(/^["']|["']$/g, '');
+      if (!rawTok) {
+        idx++;
+        continue;
+      }
+      if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(rawTok)) {
+        idx++;
+        continue;
+      }
+      if (rawTok === 'env' || rawTok === 'command' || rawTok === 'sudo' || rawTok === 'nohup') {
+        idx++;
+        while (idx < tokens.length && tokens[idx].startsWith('-')) idx++;
+        continue;
+      }
+      const bin = (rawTok.split('/').pop() ?? rawTok).toLowerCase();
+      if (UNSUPPORTED_SANDBOX_BINARIES.has(bin)) {
+        return {
+          binary: bin,
+          message:
+            `"${bin}" is not installed in this browser-only Linux sandbox (there is no host PATH to configure). ` +
+            `Do not retry ${bin}. Available tools: workspace_* / github_* / web_search / artifact_write, python_exec (Python 3.12 + pip/micropip), node/qjs, cc/gcc, make, jq, curl, rg, and POSIX coreutils.`,
+        };
+      }
+      break;
+    }
+  }
+  return null;
+}
+
 export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions): string {
   const shortModel = opts.modelId.split('/').pop() ?? opts.modelId;
   const backendLabel =
@@ -2783,7 +2894,7 @@ export function buildConvertedAgentSystemPrompt(opts: AgentSystemPromptOptions):
     activeFileNote,
     toolSpecs.length > 0 ? `Tools: ${toolSpecs.join(' | ')}.` : '',
     toolSpecs.length > 0
-      ? `You have live tool access—never say you lack tools. Use linux_exec ({"command": "..."}) for shell commands (available: sh, python3, pip, pytest, node, cc/gcc, make, jq, curl, rg, tree) and python_exec ({"code": "..."}) for multiline Python 3.12 code in /workspace. You are already root (never use sudo); npm/npx/cargo/rustc are NOT installed, and for GitHub use github_status/github_pull/github_push/github_create_pr instead of git when no .git exists. Use workspace_list for file lists, read files with workspace_read before workspace_replace, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
+      ? `You have live tool access—never say you lack tools. Use linux_exec ({"command": "..."}) for shell commands (available: sh, python3, pip, pytest, node, cc/gcc, make, jq, curl, rg, tree) and python_exec ({"code": "..."}) for multiline Python 3.12 code in /workspace. You are already root (never use sudo); npm/npx/cargo/rustc are NOT installed (also never run yarn/pnpm/brew/docker/apt/az/gcloud/aws/gh and never tell the user to edit PATH), and for GitHub use github_status/github_pull/github_push/github_create_pr instead of git when no .git exists. Use workspace_list for file lists, read files with workspace_read before workspace_replace, and copy file paths verbatim. Never write tool names like workspace_grep inside bash blocks. Always finish final answers completely (never truncate with "..."). For casual chat, reply in plain text. To call a tool, output ONLY ONE <tool_call> block:\n<tool_call>\n{"name": "workspace_read", "arguments": {"path": "src/file.ts"}}\n</tool_call>`
       : '',
   ]
     .filter((line) => line.length > 0)
