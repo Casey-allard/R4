@@ -430,7 +430,7 @@ export function SettingsModal({
       onClick={onClose}
     >
       <div
-        className="studio-modal-in flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.08] bg-[#0D0D10]/95 shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_28px_90px_rgba(0,0,0,0.75)] backdrop-blur-2xl sm:h-[84vh] md:flex-row"
+        className="studio-modal-in studio-glass-modal flex h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-white/[0.12] sm:h-[84vh] md:flex-row"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Settings Navigation (horizontal strip on mobile, left sidebar on md+) */}
@@ -520,9 +520,9 @@ export function SettingsModal({
                         [
                           {
                             id: 'obsidian',
-                            label: 'Obsidian Glass',
-                            desc: 'Deep graphite & crisp hairlines',
-                            swatch: 'bg-[#07090d] border-white/15',
+                            label: 'Hopf Liquid Glass',
+                            desc: 'Sapphire frost & 4D Hopf prism',
+                            swatch: 'bg-[#040814] border-sky-400/35',
                             chip: 'bg-[#38bdf8]',
                           },
                           {

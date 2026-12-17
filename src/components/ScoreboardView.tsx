@@ -228,7 +228,7 @@ export function ScoreboardView({
   return (
     <div
       data-testid="scoreboard-view"
-      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#09090B] px-5 py-6 md:px-8 text-[#E6E8EC]"
+      className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto bg-[#040814]/88 px-5 py-6 text-[#E6E8EC] backdrop-blur-xl md:px-8"
     >
       <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col">
       {/* Header */}
@@ -331,16 +331,16 @@ export function ScoreboardView({
             <span>Verified UOR-R4 V11 Research Ledger (PRs #15–#19)</span>
           </button>
           <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px]">
-            <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[#A1A1AA]">
+            <span className="rounded-full border border-emerald-400/30 bg-emerald-400/12 px-2 py-0.5 text-[#6EE7B7]">
               Zero Softmax / Exp / Sigmoid
             </span>
-            <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[#A1A1AA]">
+            <span className="rounded-full border border-[#38BDF8]/30 bg-[#38BDF8]/12 px-2 py-0.5 text-[#7DD3FC]">
               Bit-Exact GPU == CPU == Disk
             </span>
-            <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[#A1A1AA]">
+            <span className="rounded-full border border-white/[0.12] bg-white/[0.05] px-2 py-0.5 text-[#C5D3EE]">
               Clifford Store OFF
             </span>
-            <span className="rounded-full border border-white/[0.08] bg-white/[0.03] px-2 py-0.5 text-[#A1A1AA]">
+            <span className="rounded-full border border-purple-400/35 bg-purple-500/14 px-2 py-0.5 text-[#D8B4FE]">
               1,200/1,200 Fwd Determinism
             </span>
           </div>

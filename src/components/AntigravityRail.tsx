@@ -215,7 +215,7 @@ export function AntigravityRail({
       className={
         embedded
           ? 'flex min-h-0 flex-1 flex-col bg-transparent'
-          : `flex h-full shrink-0 flex-col border-r border-white/[0.06] bg-[#09090B] ${
+          : `studio-glass-pane flex h-full shrink-0 flex-col border-r border-white/[0.08] ${
               widthPx ? '' : 'w-[228px]'
             }`
       }

@@ -670,9 +670,9 @@ export function CursorEditor({
   };
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col bg-[#0D0D10]">
+    <div className="relative flex min-h-0 flex-1 flex-col bg-[#050A18]/88 backdrop-blur-xl">
       {/* Multi-File Open Tab Strip + Review Controls */}
-      <div className="@container flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] bg-[#09090B]">
+      <div className="@container studio-glass-bar flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.08]">
         <div
           className="flex h-full min-w-0 flex-1 items-center overflow-x-auto studio-scrollbar-none"
           role="tablist"

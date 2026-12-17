@@ -13,6 +13,8 @@ import {
   FolderOpen,
   GitBranch,
   Github,
+  GitMerge,
+  GitPullRequest,
   Keyboard,
   Maximize2,
   Minimize2,
@@ -88,6 +90,7 @@ import {
 } from './engine/browserVmRouter';
 import { parsePythonCommand } from './engine/unifiedShellRouting';
 import { PREBUILT_UOR_R4_MODELS, validateUor4HeaderBytes } from './engine/uorBinaryExport';
+import { GitHubPrDrawer, type ActiveGitHubPrState } from './components/GitHubPrDrawer';
 import {
   ConvertedModelStatus,
   GLOBAL_CONVERTED_MODEL_CLIENT,
@@ -581,6 +584,9 @@ export default function App() {
   >({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
+  const [showPrDrawer, setShowPrDrawer] = useState(false);
+  const [prDrawerMode, setPrDrawerMode] = useState<'create' | 'review'>('create');
+  const [activeGitHubPr, setActiveGitHubPr] = useState<ActiveGitHubPrState | null>(null);
 
   const toggleGpuInferencePriority = useCallback(() => {
     setGpuInferencePriority((prev) => {
@@ -2113,7 +2119,15 @@ export default function App() {
       base?: string;
       draft?: boolean;
       repo?: string;
-    }): Promise<{ ok: boolean; message: string; htmlUrl?: string }> => {
+    }): Promise<{
+      ok: boolean;
+      message: string;
+      htmlUrl?: string;
+      prNumber?: number;
+      title?: string;
+      head?: string;
+      base?: string;
+    }> => {
       const token = loadStoredGitHubToken();
       if (!token) {
         return {
@@ -2135,10 +2149,22 @@ export default function App() {
           draft: opts.draft,
           token,
         });
+        setActiveGitHubPr({
+          number: pr.number,
+          title: pr.title,
+          state: pr.draft ? 'draft' : 'open',
+          htmlUrl: pr.htmlUrl,
+          head: pr.head,
+          base: pr.base,
+        });
         return {
           ok: true,
           message: `Opened PR #${pr.number} (${pr.head} -> ${pr.base}): ${pr.title}`,
           htmlUrl: pr.htmlUrl,
+          prNumber: pr.number,
+          title: pr.title,
+          head: pr.head,
+          base: pr.base,
         };
       } catch (err) {
         return {
@@ -2223,6 +2249,20 @@ export default function App() {
           commitTitle: opts.commitTitle,
           token,
         });
+        if (res.merged) {
+          setActiveGitHubPr((prev) =>
+            prev && prev.number === opts.pullNumber
+              ? { ...prev, state: 'merged', sha: res.sha }
+              : {
+                  number: opts.pullNumber,
+                  title: opts.commitTitle || `PR #${opts.pullNumber}`,
+                  state: 'merged',
+                  head: githubConnection.activeRepo?.branch || 'head',
+                  base: 'main',
+                  sha: res.sha,
+                }
+          );
+        }
         return {
           ok: res.merged,
           message: res.merged
@@ -7563,6 +7603,16 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         }
         return;
       }
+      if (name === 'pr') {
+        setPrDrawerMode('create');
+        setShowPrDrawer(true);
+        return;
+      }
+      if (name === 'merge') {
+        setPrDrawerMode('review');
+        setShowPrDrawer(true);
+        return;
+      }
       if (name === 'hopf') {
         handleToggle4DFiber();
         pushToast(
@@ -8004,6 +8054,20 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
       hasLatestTrace={traces.length > 0}
       artifactCount={artifacts.length}
       onQuickLoadPresetModel={(url) => void handleImportConvertedUrl(url)}
+      manifold={manifold}
+      activeStreamPhase={activeStreamPhase}
+      activeToolName={messages.find((m) => m.isStreaming)?.activeToolName}
+      activePlanSteps={activePlanInfo.steps}
+      activePlanMessageId={activePlanInfo.messageId}
+      onOpenTelemetry={() => {
+        setCenterView('telemetry');
+        setMobilePane('main');
+      }}
+      onOpenPrDrawer={(mode = 'create') => {
+        setPrDrawerMode(mode);
+        setShowPrDrawer(true);
+      }}
+      activeGitHubPr={activeGitHubPr}
       onRestoreOfflineModel={() => {
         void GLOBAL_CONVERTED_MODEL_CLIENT.restoreOfflineModel().then((ok) => {
           if (ok) {
@@ -8274,8 +8338,8 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           </div>
         </div>
       )}
-      {/* Neutral Obsidian Header */}
-      <header className="relative z-20 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-white/[0.06] bg-[#09090B] px-2 sm:gap-3 sm:px-3.5">
+      {/* Hopf Liquid Glass Header */}
+      <header className="studio-glass-bar relative z-20 flex h-11 shrink-0 items-center justify-between gap-1 border-b border-white/[0.08] px-2 sm:gap-3 sm:px-3.5">
         <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {!isLabView && (
             <button
@@ -8385,6 +8449,22 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
                   <Github className="h-3.5 w-3.5 text-[#34D399]" />
                   <span>Connect GitHub Repo…</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHeaderWorkspaceMenuOpen(false);
+                    setPrDrawerMode(activeGitHubPr ? 'review' : 'create');
+                    setShowPrDrawer(true);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-[#DCE4F4] hover:bg-white/[0.07] hover:text-white cursor-pointer"
+                >
+                  {activeGitHubPr?.state === 'merged' ? (
+                    <GitMerge className="h-3.5 w-3.5 text-[#C084FC]" />
+                  ) : (
+                    <GitPullRequest className="h-3.5 w-3.5 text-[#3FB950]" />
+                  )}
+                  <span>GitHub PRs &amp; Merge…</span>
+                </button>
                 {!localFolderName && !githubConnection.activeRepo?.repo && (
                   <button
                     type="button"
@@ -8437,6 +8517,48 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         </nav>
 
         <div className="flex shrink-0 items-center gap-1">
+          {/* Copilot-style Live GitHub PR Pill (Emerald when Open, GitHub Purple when Merged) */}
+          <button
+            type="button"
+            data-testid="header-pr-pill"
+            onClick={() => {
+              setPrDrawerMode(activeGitHubPr ? 'review' : 'create');
+              setShowPrDrawer(true);
+            }}
+            title={
+              activeGitHubPr
+                ? `PR #${activeGitHubPr.number}: ${activeGitHubPr.title} (${activeGitHubPr.state})`
+                : 'Open GitHub Pull Requests, Branches & Merge Drawer (/pr)'
+            }
+            className={`hidden h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11px] font-medium transition-all md:inline-flex cursor-pointer ${
+              activeGitHubPr?.state === 'merged'
+                ? 'studio-pr-merged'
+                : activeGitHubPr?.state === 'open'
+                  ? 'studio-pr-open'
+                  : 'border-white/[0.1] bg-white/[0.04] text-[#B8CAE8] hover:border-white/[0.2] hover:text-white'
+            }`}
+          >
+            {activeGitHubPr?.state === 'merged' ? (
+              <GitMerge className="h-3.5 w-3.5" />
+            ) : (
+              <GitPullRequest className="h-3.5 w-3.5" />
+            )}
+            <span>
+              {activeGitHubPr
+                ? `#${activeGitHubPr.number} ${
+                    activeGitHubPr.state === 'merged'
+                      ? 'Merged'
+                      : activeGitHubPr.state === 'draft'
+                        ? 'Draft'
+                        : 'Open'
+                  }`
+                : 'PR'}
+            </span>
+            {!activeGitHubPr && modifiedPaths.length > 0 && (
+              <span className="h-1.5 w-1.5 rounded-full bg-[#3FB950]" />
+            )}
+          </button>
+
           <button
             type="button"
             data-testid="header-split-toggle"
@@ -8585,7 +8707,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             <div
               data-testid="unified-left-sidebar"
               style={!showMobileRail ? { width: `${paneWidths.leftRail}px` } : undefined}
-              className={`min-h-0 flex-col overflow-hidden border-r border-white/[0.06] bg-[#09090B] ${
+              className={`studio-glass-pane min-h-0 flex-col overflow-hidden border-r border-white/[0.08] ${
                 showMobileRail
                   ? 'absolute inset-y-0 left-0 z-40 flex w-[min(276px,86vw)] shadow-2xl shadow-black/75'
                   : 'hidden'
@@ -8825,12 +8947,12 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           {splitWorkspace && (centerView === 'agent' || centerView === 'files') ? (
             <div
               data-testid="antigravity-dual-pane"
-              className="relative flex min-h-0 flex-1 overflow-hidden bg-[#0D0D10]"
+              className="studio-stage-aura relative flex min-h-0 flex-1 overflow-hidden"
             >
               {/* Left Split Pane: Clean Agent Conversation */}
               <div
                 style={{ width: `min(${paneWidths.splitChat}px, 46%)` }}
-                className="relative flex min-h-0 min-w-[280px] shrink-0 flex-col overflow-hidden bg-[#0D0D10]"
+                className="relative flex min-h-0 min-w-[280px] shrink-0 flex-col overflow-hidden bg-[#050A18]/65 backdrop-blur-xl"
               >
                 {renderChatPanel('sidebar')}
               </div>
@@ -8842,7 +8964,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               />
 
               {/* Right Split Pane: Single-Header Code Editor & Diff Reviewer */}
-              <div className="relative flex min-h-0 min-w-[300px] flex-1 flex-col overflow-hidden bg-[#0D0D10]">
+              <div className="relative flex min-h-0 min-w-[300px] flex-1 flex-col overflow-hidden bg-transparent">
                 <StudioErrorBoundary paneName="Code Editor">
                   <Suspense fallback={<GlassPaneLoader label="Loading editor…" />}>
                     <CursorEditor
@@ -8880,15 +9002,15 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             </div>
           ) : (
             <>
-              {/* Homepage: Centered Antigravity Agent Floating Over Calm 4D Hopf Backdrop */}
+              {/* Homepage: Centered Antigravity Agent Floating Over Luminous 4D Hopf Geometry */}
               {centerView === 'agent' && (
                 <div
                   data-testid="hopf-hero-stage"
-                  className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D10]"
+                  className="studio-stage-aura relative flex min-h-0 flex-1 flex-col overflow-hidden"
                 >
                   <div
                     className={`pointer-events-none absolute inset-0 z-0 transition-opacity duration-500 ${
-                      messages.length === 0 ? 'opacity-100' : 'opacity-[0.06]'
+                      messages.length === 0 ? 'opacity-100' : 'opacity-[0.30]'
                     }`}
                   >
                     <StudioErrorBoundary paneName="4D Hopf Canvas" compact>
@@ -9013,7 +9135,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           )}
 
           {centerView === 'traces' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
+            <div className="studio-stage-aura relative flex min-h-0 flex-1 flex-col">
               <StudioErrorBoundary paneName="4D Hopf Traces">
                 <Suspense fallback={<GlassPaneLoader label="Loading traces…" />}>
                   <TracesView
@@ -9033,7 +9155,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           )}
 
           {centerView === 'telemetry' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
+            <div className="studio-stage-aura relative flex min-h-0 flex-1 flex-col">
               <StudioErrorBoundary paneName="Telemetry">
                 <Suspense fallback={<GlassPaneLoader label="Loading telemetry…" />}>
                   <OtelObservabilityView
@@ -9058,7 +9180,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
           )}
 
           {centerView === 'scoreboard' && (
-            <div className="relative flex min-h-0 flex-1 flex-col bg-[#090B0F]">
+            <div className="studio-stage-aura relative flex min-h-0 flex-1 flex-col">
               <StudioErrorBoundary paneName="Scoreboard">
                 <Suspense fallback={<GlassPaneLoader label="Loading scoreboard…" />}>
                   <ScoreboardView
@@ -9414,6 +9536,34 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         />
       )}
 
+      {showPrDrawer && (
+        <GitHubPrDrawer
+          open={showPrDrawer}
+          initialMode={prDrawerMode}
+          onClose={() => setShowPrDrawer(false)}
+          connection={githubConnection}
+          activePr={activeGitHubPr}
+          onActivePrChange={setActiveGitHubPr}
+          modifiedPaths={modifiedPaths}
+          files={files}
+          fileSnapshots={fileSnapshots}
+          latestSummaryHint={
+            [...messages].reverse().find((m) => m.role === 'assistant' && !m.isError)?.content ??
+            ''
+          }
+          onOpenGitHubSettings={() => openSettings('github')}
+          onOpenDiffInEditor={(path) => {
+            setShowPrDrawer(false);
+            handleSelectFileAtLine(path, undefined, true);
+          }}
+          onPushRepo={handlePushGitHubRepo}
+          onCreateBranch={handleCreateGitHubBranch}
+          onPullRepo={handlePullGitHubRepo}
+          onCreatePullRequest={handleCreateGitHubPr}
+          onMergePullRequest={handleMergeGitHubPr}
+        />
+      )}
+
       <StudioToastStack toasts={toasts} onDismiss={dismissToast} />
 
       <CommandPalette
@@ -9469,7 +9619,10 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
               id: 'github-prs-merge',
               label: `GitHub: Branches, PRs & Merge (${githubConnection.activeRepo.repo})`,
               detail: `Active branch ${githubConnection.activeRepo.branch} · push, open PR, or squash & merge`,
-              run: () => openSettings('github'),
+              run: () => {
+                setPrDrawerMode(activeGitHubPr ? 'review' : 'create');
+                setShowPrDrawer(true);
+              },
             });
           }
           const qwenPreset = PREBUILT_UOR_R4_MODELS.find(

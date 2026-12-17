@@ -11,6 +11,7 @@ import {
   History,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Circle,
   Columns2,
   Copy,
@@ -21,6 +22,8 @@ import {
   FileText,
   FolderInput,
   GitBranch,
+  GitMerge,
+  GitPullRequest,
   Globe,
   ListPlus,
   Loader2,
@@ -57,11 +60,13 @@ import { AgentArtifact, AgentTaskStep, DynamicAgentToolName } from '../engine/ag
 import {
   ChatMode,
   D11StepReport,
+  LiveManifoldSnapshot,
   LiveTokenEvent,
   ProposedCodeEdit,
   StudioToolCallLog,
   WorkspaceFile,
 } from '../engine/d11Runtime';
+import type { ActiveGitHubPrState } from './GitHubPrDrawer';
 import { ConvertedModelStatus } from '../engine/convertedModelClient';
 import { ConversionProgressEvent } from '../engine/safetensorsConverter';
 
@@ -107,6 +112,28 @@ export interface ChatInlineVisual {
   readonly title: string;
   readonly kind: 'svg' | 'html' | 'mermaid';
   readonly content: string;
+}
+
+function extractQuickChoicePills(markdown: string): string[] {
+  if (!markdown || markdown.length < 24) return [];
+  const trimmed = markdown.trim();
+  const tail = trimmed.split('\n').slice(-8);
+  const tailJoined = tail.join(' ');
+  const hasPrompt =
+    /\?\s*$/.test(trimmed) ||
+    /\b(how do you want|which option|choose|proceed|reply with|pick one)\b/i.test(tailJoined);
+  if (!hasPrompt) return [];
+  const choices: string[] = [];
+  for (const ln of tail) {
+    const m = /^\s*(?:\d+[.)]|[-*])\s+\*{0,2}([^*\n]{4,64}?)\*{0,2}(?:\s*[:—-]|$)/.exec(ln);
+    if (m) {
+      const label = m[1].trim();
+      if (label && !/^https?:/i.test(label) && choices.length < 4) {
+        choices.push(label);
+      }
+    }
+  }
+  return choices.length >= 2 ? choices : [];
 }
 
 export type ExtraContextKind = 'terminal' | 'diff' | 'trace' | 'artifact';
@@ -272,6 +299,14 @@ interface CursorChatPanelProps {
   isRestoringOfflineModel?: boolean;
   /** Optional external prompt injection request (e.g. snippet inserted from Command Palette). */
   pendingComposerInsert?: { readonly text: string; readonly nonce: number } | null;
+  manifold?: LiveManifoldSnapshot;
+  activeStreamPhase?: 'thinking' | 'tool' | 'streaming' | 'done';
+  activeToolName?: string;
+  activePlanSteps?: readonly AgentTaskStep[];
+  activePlanMessageId?: string | null;
+  onOpenTelemetry?: () => void;
+  onOpenPrDrawer?: (mode?: 'create' | 'review') => void;
+  activeGitHubPr?: ActiveGitHubPrState | null;
 }
 
 const STARTER_CARDS = [
@@ -915,6 +950,14 @@ export function CursorChatPanel({
   onRestoreOfflineModel,
   isRestoringOfflineModel = false,
   pendingComposerInsert = null,
+  manifold,
+  activeStreamPhase = 'done',
+  activeToolName,
+  activePlanSteps = [],
+  activePlanMessageId = null,
+  onOpenTelemetry,
+  onOpenPrDrawer,
+  activeGitHubPr = null,
 }: CursorChatPanelProps) {
   const [input, setInput] = useState('');
   const [cursorPos, setCursorPos] = useState(0);
@@ -940,6 +983,7 @@ export function CursorChatPanel({
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [approvalDetailsOpen, setApprovalDetailsOpen] = useState(false);
   const [modelUrlDraft, setModelUrlDraft] = useState('');
+  const [showFocusChecklist, setShowFocusChecklist] = useState(false);
 
   const speechApiSupported =
     typeof window !== 'undefined' &&
@@ -1676,10 +1720,10 @@ export function CursorChatPanel({
           {isEmpty ? (
             isCenter ? (
               <div data-testid="hero-empty-header" className="studio-fade-in flex flex-col items-center space-y-2.5">
-                <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/[0.08] bg-[#131317]/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]">
-                  <HopfBrandMark size={24} className="text-[#F4F4F6]" />
+                <div className="studio-glass-card flex h-12 w-12 items-center justify-center rounded-2xl border border-[#38BDF8]/30 shadow-[0_0_28px_rgba(56,189,248,0.22)]">
+                  <HopfBrandMark size={25} className="text-[#7DD3FC]" />
                 </div>
-                <h1 className="text-[24px] font-semibold tracking-[-0.025em] text-[#F4F4F6]">
+                <h1 className="bg-gradient-to-b from-white via-[#F1F5FF] to-[#93C5FD] bg-clip-text text-[25px] font-semibold tracking-[-0.025em] text-transparent">
                   What shall we build?
                 </h1>
                 {(() => {
@@ -1795,7 +1839,7 @@ export function CursorChatPanel({
                 className="space-y-2.5"
               >
                 {msg.role === 'user' ? (
-                  <div className="group relative ml-auto w-fit max-w-[92%] rounded-2xl border border-white/[0.06] bg-[#1A1A20] px-4 py-2.5 transition-colors hover:border-white/[0.1] sm:max-w-[82%]">
+                  <div className="studio-glass-card group relative ml-auto w-fit max-w-[92%] rounded-2xl border border-white/[0.12] px-4 py-2.5 transition-colors hover:border-[#38BDF8]/30 sm:max-w-[82%]">
                     {editingMsgId === msg.id ? (
                       <div className="space-y-2.5">
                         <textarea
@@ -2266,6 +2310,32 @@ export function CursorChatPanel({
                                 onSubmitAnswer={(ans) => onSendMessage(ans)}
                               />
                             )}
+                            {!questionBlock &&
+                              !msg.isStreaming &&
+                              msgIdx === messages.length - 1 &&
+                              (() => {
+                                const quickPills = extractQuickChoicePills(cleanProse);
+                                if (quickPills.length === 0) return null;
+                                return (
+                                  <div
+                                    data-testid="quick-choice-pills"
+                                    className="mt-2.5 flex flex-wrap items-center gap-1.5"
+                                  >
+                                    {quickPills.map((opt) => (
+                                      <button
+                                        key={opt}
+                                        type="button"
+                                        disabled={isGenerating}
+                                        onClick={() => onSendMessage(opt)}
+                                        className="studio-glass-card inline-flex items-center gap-1 rounded-full border border-[#38BDF8]/25 px-3 py-1 text-[11.5px] font-medium text-[#CBE4FF] transition-all hover:border-[#38BDF8]/55 hover:text-white cursor-pointer"
+                                      >
+                                        <Sparkles className="h-3 w-3 text-[#38BDF8]" />
+                                        <span>{opt}</span>
+                                      </button>
+                                    ))}
+                                  </div>
+                                );
+                              })()}
                             {(planArtifactName ||
                               (!msg.isStreaming &&
                                 msg.mode === 'plan' &&
@@ -2408,7 +2478,7 @@ export function CursorChatPanel({
           isCenter && isEmpty
             ? 'flex-[1.12] px-5 pt-1 pb-6 md:px-8'
             : `shrink-0 ${
-                isCenter ? 'px-5 pb-5 pt-2 md:px-8' : 'border-t border-white/[0.06] bg-[#09090B] p-3'
+                isCenter ? 'px-5 pb-5 pt-2 md:px-8' : 'border-t border-white/[0.08] bg-[#060B1A]/75 backdrop-blur-xl p-3'
               }`
         }
       >
@@ -2556,7 +2626,58 @@ export function CursorChatPanel({
 
           {/* File Context Picker */}
           {showContextPicker && (
-            <div className="studio-popover-in mb-2 overflow-hidden rounded-2xl border border-white/[0.09] bg-[#0B0E15]/86 shadow-[inset_0_1px_0_rgba(255,255,255,0.07),0_20px_56px_rgba(0,0,0,0.62)] backdrop-blur-2xl">
+            <div className="studio-popover-in studio-glass-modal mb-2 overflow-hidden rounded-2xl border border-white/[0.12]">
+              <div className="flex flex-wrap items-center gap-1.5 border-b border-white/[0.08] bg-white/[0.02] px-2.5 py-2 text-[11px]">
+                <span className="mr-1 font-mono text-[10px] uppercase tracking-wider text-[#7D92BA]">
+                  Live
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleExtraContext?.('diff');
+                    setShowContextPicker(false);
+                  }}
+                  className={`rounded-md border px-2 py-0.5 font-mono transition-colors cursor-pointer ${
+                    extraContextChips.includes('diff')
+                      ? 'border-[#FBBF24]/50 bg-[#FBBF24]/15 text-[#FDE68A]'
+                      : 'border-white/[0.1] bg-white/[0.04] text-[#C5D3EE] hover:text-white'
+                  }`}
+                >
+                  @diff{modifiedPaths.length > 0 ? ` (${modifiedPaths.length})` : ''}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onToggleExtraContext?.('terminal');
+                    setShowContextPicker(false);
+                  }}
+                  className={`rounded-md border px-2 py-0.5 font-mono transition-colors cursor-pointer ${
+                    extraContextChips.includes('terminal')
+                      ? 'border-[#34D399]/50 bg-[#34D399]/15 text-[#A7F3D0]'
+                      : 'border-white/[0.1] bg-white/[0.04] text-[#C5D3EE] hover:text-white'
+                  }`}
+                >
+                  @terminal
+                </button>
+                {onOpenPrDrawer && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowContextPicker(false);
+                      onOpenPrDrawer(activeGitHubPr ? 'review' : 'create');
+                    }}
+                    className={`rounded-md border px-2 py-0.5 font-mono transition-colors cursor-pointer ${
+                      activeGitHubPr?.state === 'merged'
+                        ? 'studio-pr-merged'
+                        : activeGitHubPr?.state === 'open'
+                          ? 'studio-pr-open'
+                          : 'border-white/[0.1] bg-white/[0.04] text-[#C5D3EE] hover:text-white'
+                    }`}
+                  >
+                    @pr{activeGitHubPr ? ` #${activeGitHubPr.number}` : ''}
+                  </button>
+                )}
+              </div>
               <div className="max-h-40 overflow-y-auto p-1.5">
                 {files.map((f) => {
                   const selected = attachedPaths.includes(f.path);
@@ -3263,6 +3384,141 @@ export function CursorChatPanel({
           )}
 
           {/* Composer Input Card (supports drag-and-drop local files & screenshot paste) */}
+          {/* Antigravity Live Focus Strip + Token/Hopf Telemetry Ribbon */}
+          {(isGenerating || messages.length > 0 || activePlanSteps.length > 0) && (() => {
+            const doneCount = activePlanSteps.filter((s) => s.status === 'done').length;
+            const inProgStep = activePlanSteps.find((s) => s.status === 'in_progress');
+            const focusLabel = isGenerating
+              ? activeStreamPhase === 'tool' && activeToolName
+                ? `Running ${activeToolName}…`
+                : activeStreamPhase === 'thinking'
+                  ? 'Tracing S³ · thinking…'
+                  : inProgStep
+                    ? inProgStep.title
+                    : 'Streaming tokens on S³…'
+              : activePlanSteps.length > 0
+                ? `${doneCount}/${activePlanSteps.length} plan steps`
+                : 'Ready on S³';
+            const lastMetrics = [...messages].reverse().find((m) => m.streamStats)?.streamStats;
+            const phaseDeg = manifold ? Math.round((manifold.fiberPhaseRad * 180) / Math.PI) : 0;
+            const clFrame = manifold?.cl06Frame ?? 0;
+            const tokSec = lastMetrics?.streamTokPerSec;
+
+            return (
+              <div className="mb-1.5 space-y-1">
+                {showFocusChecklist && activePlanSteps.length > 0 && (
+                  <div className="studio-popover-in studio-glass-card rounded-xl border border-white/[0.11] p-2.5 text-[11.5px]">
+                    <div className="mb-1.5 flex items-center justify-between text-[10.5px] font-medium uppercase tracking-wider text-[#8FA3C8]">
+                      <span>Active Plan Checklist</span>
+                      <span>
+                        {doneCount}/{activePlanSteps.length}
+                      </span>
+                    </div>
+                    <div className="space-y-1">
+                      {activePlanSteps.map((st, idx) => (
+                        <button
+                          key={`focus-step-${idx}-${st.title}`}
+                          type="button"
+                          onClick={() =>
+                            activePlanMessageId && onToggleTaskStep?.(activePlanMessageId, idx)
+                          }
+                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1 text-left transition-colors hover:bg-white/[0.05] cursor-pointer"
+                        >
+                          {st.status === 'done' ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#34D399]" />
+                          ) : st.status === 'in_progress' ? (
+                            <HopfPulseGlyph size={14} />
+                          ) : (
+                            <Circle className="h-3.5 w-3.5 shrink-0 text-[#6E80A3]" />
+                          )}
+                          <span
+                            className={
+                              st.status === 'done'
+                                ? 'truncate text-[#8FA3C8] line-through'
+                                : 'truncate text-[#E6EEFF]'
+                            }
+                          >
+                            {st.title}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div
+                  data-testid="live-focus-telemetry-strip"
+                  className="studio-glass-card flex items-center justify-between gap-2 rounded-xl border border-white/[0.1] px-3 py-1.5 text-[11px]"
+                >
+                  <button
+                    type="button"
+                    onClick={() => activePlanSteps.length > 0 && setShowFocusChecklist((v) => !v)}
+                    aria-expanded={activePlanSteps.length > 0 ? showFocusChecklist : undefined}
+                    className={`flex min-w-0 items-center gap-2 text-left ${
+                      activePlanSteps.length > 0 ? 'cursor-pointer hover:text-white' : 'cursor-default'
+                    }`}
+                  >
+                    <HopfPulseGlyph size={13} className="shrink-0" />
+                    <span className="truncate font-medium text-[#D8E5FF]">{focusLabel}</span>
+                    {activePlanSteps.length > 0 &&
+                      (showFocusChecklist ? (
+                        <ChevronDown className="h-3 w-3 shrink-0 text-[#7D92BA]" />
+                      ) : (
+                        <ChevronUp className="h-3 w-3 shrink-0 text-[#7D92BA]" />
+                      ))}
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    {activeGitHubPr && onOpenPrDrawer && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenPrDrawer('review')}
+                        className={`hidden items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[10px] sm:inline-flex cursor-pointer ${
+                          activeGitHubPr.state === 'merged'
+                            ? 'studio-pr-merged'
+                            : activeGitHubPr.state === 'open'
+                              ? 'studio-pr-open'
+                              : 'border-white/15 bg-white/5 text-[#A9B8D6]'
+                        }`}
+                      >
+                        {activeGitHubPr.state === 'merged' ? (
+                          <GitMerge className="h-2.5 w-2.5" />
+                        ) : (
+                          <GitPullRequest className="h-2.5 w-2.5" />
+                        )}
+                        <span>#{activeGitHubPr.number}</span>
+                      </button>
+                    )}
+
+                    {onOpenTelemetry && (
+                      <button
+                        type="button"
+                        onClick={onOpenTelemetry}
+                        title="Open Live Telemetry & Hopf Token Traces"
+                        className="inline-flex items-center gap-1.5 rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[#9CC2FF] transition-colors hover:border-[#38BDF8]/40 hover:text-white cursor-pointer"
+                      >
+                        <svg width="18" height="10" viewBox="0 0 18 10" aria-hidden="true">
+                          <polyline
+                            fill="none"
+                            stroke="#38BDF8"
+                            strokeWidth="1.4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            points="1,7 4,4 7,6 10,2 13,5 17,3"
+                          />
+                        </svg>
+                        <span>
+                          {tokSec ? `${tokSec} t/s · ` : ''}
+                          S¹ {phaseDeg}° · f{clFrame}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           <form
             onSubmit={handleSubmit}
             onDragOver={(e) => {
@@ -3287,8 +3543,8 @@ export function CursorChatPanel({
                 }
               }
             }}
-            className={`rounded-2xl border bg-[#131317]/94 shadow-[0_20px_56px_rgba(0,0,0,0.48),inset_0_1px_0_rgba(255,255,255,0.06)] backdrop-blur-xl transition-colors focus-within:border-white/[0.2] ${
-              isDraggingFiles ? 'border-[#38BDF8]/70 ring-1 ring-[#38BDF8]/30' : 'border-white/[0.09]'
+            className={`studio-glass-card rounded-2xl border transition-colors focus-within:border-[#38BDF8]/40 ${
+              isDraggingFiles ? 'border-[#38BDF8]/70 ring-1 ring-[#38BDF8]/30' : 'border-white/[0.12]'
             }`}
           >
             {pendingImages.length > 0 && (
@@ -3597,7 +3853,7 @@ export function CursorChatPanel({
                     type="submit"
                     disabled={!input.trim() && pendingImages.length === 0}
                     aria-label="Send message"
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#F4F4F6] text-[#09090B] transition-all hover:bg-white active:scale-95 disabled:bg-white/[0.06] disabled:text-[#52525B] cursor-pointer"
+                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-[#38BDF8] to-[#818CF8] text-[#040814] shadow-[0_0_16px_rgba(56,189,248,0.34)] transition-all hover:brightness-110 active:scale-95 disabled:bg-none disabled:bg-white/[0.08] disabled:text-[#6E80A3] disabled:shadow-none cursor-pointer"
                   >
                     <ArrowUp className="h-3.5 w-3.5" />
                   </button>
@@ -3626,16 +3882,16 @@ export function CursorChatPanel({
                     type="button"
                     onClick={() => onSendMessage(card.prompt)}
                     title={card.prompt}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.08] bg-[#131317]/90 px-3 py-1.5 text-[12px] font-medium text-[#A1A1AA] transition-colors hover:border-white/[0.18] hover:bg-[#1A1A20] hover:text-[#F4F4F6] cursor-pointer"
+                    className="studio-glass-card inline-flex items-center gap-1.5 rounded-full border border-white/[0.11] px-3 py-1.5 text-[12px] font-medium text-[#C5D3EE] transition-all hover:border-[#38BDF8]/45 hover:text-white cursor-pointer"
                   >
                     {card.kind === 'orbit' ? (
-                      <Orbit strokeWidth={1.65} className="h-3.5 w-3.5 text-[#71717A]" />
+                      <Orbit strokeWidth={1.65} className="h-3.5 w-3.5 text-[#38BDF8]" />
                     ) : card.kind === 'terminal' ? (
-                      <Terminal strokeWidth={1.65} className="h-3.5 w-3.5 text-[#71717A]" />
+                      <Terminal strokeWidth={1.65} className="h-3.5 w-3.5 text-[#34D399]" />
                     ) : card.kind === 'mermaid' ? (
-                      <Workflow strokeWidth={1.65} className="h-3.5 w-3.5 text-[#71717A]" />
+                      <Workflow strokeWidth={1.65} className="h-3.5 w-3.5 text-[#C084FC]" />
                     ) : (
-                      <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 text-[#71717A]" />
+                      <FileCode2 strokeWidth={1.65} className="h-3.5 w-3.5 text-[#FBBF24]" />
                     )}
                     <span>{card.title}</span>
                   </button>

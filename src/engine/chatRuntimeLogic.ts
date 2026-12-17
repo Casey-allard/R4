@@ -1540,6 +1540,8 @@ export type SlashCommandName =
   | 'files'
   | 'split'
   | 'diff'
+  | 'pr'
+  | 'merge'
   | 'hopf'
   | 'bench'
   | 'rewind'
@@ -1599,6 +1601,20 @@ export const SLASH_COMMANDS: readonly SlashCommandDef[] = [
     name: 'diff',
     description: 'Open pending workspace file changes in Diff review mode',
     usage: '/diff',
+    takesArg: false,
+  },
+  {
+    command: '/pr',
+    name: 'pr',
+    description: 'Open GitHub Pull Request creator & Copilot-style merge drawer',
+    usage: '/pr',
+    takesArg: false,
+  },
+  {
+    command: '/merge',
+    name: 'merge',
+    description: 'Review and merge the active GitHub Pull Request',
+    usage: '/merge',
     takesArg: false,
   },
   {

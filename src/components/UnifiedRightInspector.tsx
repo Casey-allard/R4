@@ -220,7 +220,7 @@ export function UnifiedRightInspector({
     <aside
       aria-label="Unified Right Inspector"
       style={{ '--inspector-w': `${widthPx}px` } as CSSProperties}
-      className="flex h-full w-full shrink-0 flex-col overflow-hidden border-l border-white/[0.06] bg-[#09090B] lg:w-[var(--inspector-w)]"
+      className="studio-glass-pane flex h-full w-full shrink-0 flex-col overflow-hidden border-l border-white/[0.08] lg:w-[var(--inspector-w)]"
     >
       {/* Monochrome 3-Tab Inspector Bar: Tasks (default) · Artifacts · Hopf */}
       <div className="flex h-10 shrink-0 items-center justify-between gap-1.5 border-b border-white/[0.06] px-2.5">
@@ -307,7 +307,7 @@ export function UnifiedRightInspector({
       </div>
 
       {/* Tab Body */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#0D0D10]">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-transparent">
         {activeTab === 'tasks' && (
           <div
             data-testid="inspector-tasks-panel"
@@ -704,7 +704,7 @@ export function UnifiedRightInspector({
                       <div
                         key={sub.id}
                         data-testid={`subagent-card-${sub.id}`}
-                        className="rounded-lg bg-[#131317] p-2.5 text-[12px]"
+                        className="studio-glass-card rounded-xl border border-white/[0.08] p-2.5 text-[12px]"
                       >
                         <div className="flex items-start justify-between gap-2">
                           <button
@@ -746,7 +746,7 @@ export function UnifiedRightInspector({
                         <div className="mt-1 text-[11.5px] text-[#D4D4D8]">{sub.summary}</div>
 
                         {isOpen && sub.output && (
-                          <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-[#09090B] p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#A1A1AA]">
+                          <pre className="mt-2 max-h-40 overflow-auto rounded-lg border border-white/[0.07] bg-[#040814]/80 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-[#C5D3EE]">
                             {sub.output}
                           </pre>
                         )}

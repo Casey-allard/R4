@@ -123,7 +123,7 @@ export function ArtifactDrawer({
         className={
           embedded
             ? 'flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-transparent'
-            : 'studio-drawer-in flex h-full w-full max-w-2xl flex-col border-l border-white/[0.08] bg-[#0B0E15]/92 shadow-[-24px_0_80px_rgba(0,0,0,0.65)] backdrop-blur-2xl'
+            : 'studio-drawer-in studio-glass-modal flex h-full w-full max-w-2xl flex-col border-l border-white/[0.12]'
         }
         onClick={(e) => e.stopPropagation()}
       >
@@ -539,7 +539,7 @@ export function ArtifactDrawer({
                     }
                     onApproveAndExecute(effectiveArtifact, pendingComments);
                   }}
-                  className={`flex items-center gap-1 rounded-md bg-[#4F8BFF] font-medium text-white whitespace-nowrap transition-colors hover:bg-[#3B7AF5] cursor-pointer ${
+                  className={`flex items-center gap-1 rounded-lg border border-[#38BDF8]/45 bg-[#0EA5E9]/25 font-medium text-white shadow-[0_0_18px_rgba(56,189,248,0.22)] whitespace-nowrap transition-all hover:bg-[#0EA5E9]/38 cursor-pointer ${
                     embedded ? 'px-2.5 py-1 text-[11px]' : 'gap-1.5 px-3.5 py-1.5 text-xs'
                   }`}
                 >

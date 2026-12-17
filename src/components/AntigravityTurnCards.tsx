@@ -296,7 +296,7 @@ export function AntigravityTaskBoundaryCard({
       </div>
 
       {expanded && (
-        <div className="mt-1.5 ml-1.5 space-y-1.5 border-l border-white/[0.08] pl-3">
+        <div className="mt-1.5 ml-1.5 space-y-1.5 border-l border-[#38BDF8]/25 pl-3">
           {hasSteps && (
             <div className="space-y-1 py-0.5">
               {taskSteps.map((step, sIdx) => (

@@ -29,7 +29,7 @@ export function ChangedFilesReviewBar({
   return (
     <div
       data-testid="changed-files-review-bar"
-      className="mb-2 overflow-hidden rounded-[10px] border border-white/[0.09] bg-[#131317] text-xs shadow-[0_10px_28px_rgba(0,0,0,0.42)]"
+      className="studio-glass-card mb-2 overflow-hidden rounded-xl border border-white/[0.12] text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5">
         <button
@@ -74,7 +74,7 @@ export function ChangedFilesReviewBar({
             type="button"
             onClick={onAcceptAll}
             title="Accept all pending file changes as the new clean baseline"
-            className="flex items-center gap-1 rounded-md bg-[#F4F4F6] px-2.5 py-0.5 text-[11px] font-medium text-[#09090B] transition-colors hover:bg-white cursor-pointer"
+            className="flex items-center gap-1 rounded-lg border border-[#34D399]/35 bg-[#34D399]/20 px-2.5 py-0.5 text-[11px] font-medium text-[#ECFDF5] transition-colors hover:bg-[#34D399]/30 cursor-pointer"
           >
             <CheckCheck className="h-3 w-3" />
             <span>Accept All</span>
@@ -83,7 +83,7 @@ export function ChangedFilesReviewBar({
       </div>
 
       {expanded && (
-        <div className="max-h-36 divide-y divide-white/[0.05] overflow-y-auto border-t border-white/[0.06] bg-[#0D0D10]">
+        <div className="max-h-36 divide-y divide-white/[0.06] overflow-y-auto border-t border-white/[0.08] bg-[#050A18]/75">
           {modifiedPaths.map((p) => (
             <div
               key={p}
