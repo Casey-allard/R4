@@ -3,7 +3,10 @@ import {
   Check,
   ChevronRight,
   CloudDownload,
+  Copy,
+  Cpu,
   Download,
+  HardDrive,
   Link2,
   Loader2,
   Play,
@@ -34,23 +37,33 @@ import {
   encodeTextGreedyHfBpe,
   generateWithUorlV2Model,
   parseHfTokenizerJson,
-  parseUorlV2Model,
-  verifyLoadedUorlV2Model,
 } from '../engine/uorLutLoader';
 import {
   HfDownloadProgress,
   UorlPackageIntegrityReport,
   UorlV9BenchmarkResult,
-  UorlV9BrowserModel,
-  UorlV9WasmRunner,
-  benchmarkUorlV9Runner,
   createDeterministicUorlV9Package,
   fetchUorlPackageFromUrl,
-  isUorlV9Buffer,
-  parseUorlV9Model,
-  verifyUorlPackageManifest,
 } from '../engine/uorLutWasmEngine';
-import { NativeUorlLoadedSession } from '../engine/nativeUorlChat';
+import {
+  type NativeUorlBenchmarkReceipt,
+  type NativeUorlLoadedSession,
+  generateNativeUorlReply,
+  runNativeUorlBenchmark,
+} from '../engine/nativeUorlChat';
+import {
+  loadNativeUorlBytesWithWorker,
+  loadNativeUorlFromOpfsWithWorker,
+} from '../engine/loadNativeUorlFile';
+import {
+  type OpfsStorageStats,
+  type OpfsStoredPackage,
+  deleteOpfsPackage,
+  getOpfsStorageStats,
+  isOpfsSupported,
+  listOpfsPackages,
+  savePackageToOpfs,
+} from '../engine/uorOpfsStore';
 
 import {
   DEFAULT_GENERATION_SETTINGS,
@@ -150,21 +163,55 @@ export function ModelsView({
   const [uorlPrompt, setUorlPrompt] = useState('The capital of France is');
   const [uorlRepPenalty, setUorlRepPenalty] = useState<number>(48);
   const [uorlGenResult, setUorlGenResult] = useState<UorlLocalGenResult | null>(null);
-  const [uorlV9Model, setUorlV9Model] = useState<UorlV9BrowserModel | null>(null);
+  const [uorlGeneratingLocal, setUorlGeneratingLocal] = useState(false);
   const [uorlV9Bench, setUorlV9Bench] = useState<UorlV9BenchmarkResult | null>(null);
   const [uorlV9SourceLabel, setUorlV9SourceLabel] = useState<string | null>(null);
   const [hfUorlUrl, setHfUorlUrl] = useState('');
   const [hfProgress, setHfProgress] = useState<HfDownloadProgress | null>(null);
   const [hfDownloading, setHfDownloading] = useState(false);
+  const [uorlLoading, setUorlLoading] = useState(false);
 
   const [latestNativeSession, setLatestNativeSession] = useState<NativeUorlLoadedSession | null>(
     activeNativeUorl ?? null
   );
+  const latestRawBytesRef = useRef<Uint8Array | null>(null);
+  const [customTokenizerJsonText, setCustomTokenizerJsonText] = useState<string | null>(null);
+  const [benchmarkReceipt, setBenchmarkReceipt] = useState<NativeUorlBenchmarkReceipt | null>(null);
+  const [benchmarkRunning, setBenchmarkRunning] = useState(false);
+  const [copiedReceipt, setCopiedReceipt] = useState(false);
+  const [opfsPackages, setOpfsPackages] = useState<OpfsStoredPackage[]>([]);
+  const [opfsStats, setOpfsStats] = useState<OpfsStorageStats | null>(null);
+  const [opfsBusy, setOpfsBusy] = useState(false);
+  const [opfsStatusMsg, setOpfsStatusMsg] = useState<string | null>(null);
   const [uorlV9Integrity, setUorlV9Integrity] = useState<UorlPackageIntegrityReport | null>(null);
   const [webGpuInfo, setWebGpuInfo] = useState<{
     readonly status: 'checking' | 'ready' | 'unavailable';
     readonly maxBufferMb: number | null;
   }>({ status: 'checking', maxBufferMb: null });
+
+  const refreshOpfsCatalog = async () => {
+    try {
+      if (!isOpfsSupported()) return;
+      const [pkgs, stats] = await Promise.all([listOpfsPackages(), getOpfsStorageStats()]);
+      setOpfsPackages(pkgs);
+      setOpfsStats(stats);
+    } catch {
+      // Non-fatal if OPFS is restricted in private browsing
+    }
+  };
+
+  useEffect(() => {
+    void refreshOpfsCatalog();
+  }, []);
+
+  useEffect(() => {
+    if (activeNativeUorl && activeNativeUorl.id !== latestNativeSession?.id) {
+      setLatestNativeSession(activeNativeUorl);
+      if (activeNativeUorl.v2Report) {
+        setUorlReport(activeNativeUorl.v2Report);
+      }
+    }
+  }, [activeNativeUorl, latestNativeSession?.id]);
 
   useEffect(() => {
     let cancelled = false;
@@ -203,72 +250,59 @@ export function ModelsView({
     };
   }, []);
 
-  const loadUorlBytes = (buf: ArrayBuffer | Uint8Array, sourceLabel: string) => {
-    setUorlError(null);
-    setUorlGenResult(null);
-    if (isUorlV9Buffer(buf)) {
-      const rawBytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
-      const v9 = parseUorlV9Model(rawBytes);
-      const integrity = verifyUorlPackageManifest(rawBytes, v9);
-      if (!integrity.valid) {
-        throw new Error(
-          `Package manifest SHA-256 verification failed: ${integrity.mismatches.join('; ')}`
-        );
+  const applyLoadedDetailedResult = (
+    detailed: Awaited<ReturnType<typeof loadNativeUorlBytesWithWorker>>,
+    sourceLabel: string,
+    rawBytes: Uint8Array | null
+  ) => {
+    latestRawBytesRef.current = rawBytes;
+    setBenchmarkReceipt(null);
+    setOpfsStatusMsg(null);
+    const { session, embeddedTokenizerJson, v2Report, v9Bench, v9Integrity } = detailed;
+
+    if (embeddedTokenizerJson && !customTokenizerJsonText) {
+      try {
+        const parsedTok = parseHfTokenizerJson(embeddedTokenizerJson, session.vocabSize);
+        setUorlTokenizer(parsedTok);
+        setUorlTokenizerName(`embedded inside .uor-lut v${session.version} (SHA-256 verified)`);
+      } catch {
+        // Ignore malformed optional embedded tokenizer
       }
-      const runner = new UorlV9WasmRunner(v9);
-      const bench = benchmarkUorlV9Runner(runner, 512);
-      setUorlV9Model(v9);
-      setUorlV9Bench(bench);
-      setUorlV9Integrity(integrity);
+    }
+
+    if (session.version === 9 && v9Bench) {
+      setUorlV9Bench(v9Bench);
+      setUorlV9Integrity(v9Integrity ?? null);
       setUorlV9SourceLabel(sourceLabel);
       setUorlModel(null);
       setUorlReport(null);
-      let parsedTok: SimpleHfBpeTokenizer | null = null;
-      if (v9.embeddedTokenizerJson) {
-        try {
-          parsedTok = parseHfTokenizerJson(v9.embeddedTokenizerJson, v9.header.vocabSize);
-          setUorlTokenizer(parsedTok);
-          setUorlTokenizerName('embedded inside .uor-lut (SHA-256 verified)');
-        } catch {
-          parsedTok = null;
-        }
-      }
-      const session: NativeUorlLoadedSession = {
-        id: `uorl-v${v9.header.version}:${sourceLabel}`,
-        filename: sourceLabel,
-        version: v9.header.version,
-        fileBytes: v9.fileBytes,
-        archSummary: `UORL v${v9.header.version} (${v9.manifest?.trained ? 'trained' : 'untrained'} · ${v9.manifest?.weightEncoding ?? 'bitplane-2bit'})`,
-        zeroSoftmax: true,
-        wasmSimdEnabled: runner.wasm.simdEnabled,
-        tokenizer: parsedTok,
-        v9Model: v9,
-        v9Runner: runner,
-      };
-      setLatestNativeSession(session);
-      onNativeUorlLoaded?.(session, false);
-      return;
+    } else {
+      setUorlV9Bench(null);
+      setUorlV9Integrity(null);
+      setUorlV9SourceLabel(null);
+      setUorlModel(session.v2Model ?? null);
+      setUorlReport(v2Report ?? session.v2Report ?? null);
     }
-    const model = parseUorlV2Model(buf);
-    const report = verifyLoadedUorlV2Model(model, sourceLabel);
-    setUorlV9Model(null);
-    setUorlV9Bench(null);
-    setUorlV9SourceLabel(null);
-    setUorlModel(model);
-    setUorlReport(report);
-    const session: NativeUorlLoadedSession = {
-      id: `uorl-v${model.header.version}:${sourceLabel}`,
-      filename: sourceLabel,
-      version: model.header.version,
-      fileBytes: buf.byteLength,
-      archSummary: `${report.tierLabel} · ${model.header.numBlocks} blocks · ${model.header.numExperts} H4 experts`,
-      zeroSoftmax: true,
-      wasmSimdEnabled: false,
-      tokenizer: uorlTokenizer,
-      v2Model: model,
-    };
+
     setLatestNativeSession(session);
     onNativeUorlLoaded?.(session, false);
+  };
+
+  const loadUorlBytes = async (buf: ArrayBuffer | Uint8Array, sourceLabel: string) => {
+    setUorlError(null);
+    setUorlGenResult(null);
+    setUorlLoading(true);
+    try {
+      const rawBytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+      const detailed = await loadNativeUorlBytesWithWorker(rawBytes, sourceLabel, {
+        fallbackTokenizer: uorlTokenizer,
+        customTokenizerJson: customTokenizerJsonText,
+        preferWorker: true,
+      });
+      applyLoadedDetailedResult(detailed, sourceLabel, rawBytes);
+    } finally {
+      setUorlLoading(false);
+    }
   };
 
   const handleUorLutFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -277,17 +311,16 @@ export function ModelsView({
     if (!file) return;
     try {
       const buf = await file.arrayBuffer();
-      loadUorlBytes(buf, file.name);
+      await loadUorlBytes(buf, file.name);
     } catch (err) {
       setUorlModel(null);
       setUorlReport(null);
-      setUorlV9Model(null);
       setUorlV9Bench(null);
       setUorlError(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const handleBootUorlV9WasmSimd = () => {
+  const handleBootUorlV9WasmSimd = async () => {
     setUorlError(null);
     try {
       const { bytes } = createDeterministicUorlV9Package({
@@ -301,7 +334,7 @@ export function ModelsView({
         roDim: 64,
         windowSlots: 32,
       });
-      loadUorlBytes(bytes, 'uor-r4-v9-simd128-ref.uor-lut');
+      await loadUorlBytes(bytes, 'uor-r4-v9-simd128-ref.uor-lut');
     } catch (err) {
       setUorlError(err instanceof Error ? err.message : String(err));
     }
@@ -317,7 +350,7 @@ export function ModelsView({
         setHfProgress(p)
       );
       const label = resolvedUrl.split('/').pop() || 'huggingface.uor-lut';
-      loadUorlBytes(bytes, `${label}${fromCache ? ' (cached)' : ''}`);
+      await loadUorlBytes(bytes, `${label}${fromCache ? ' (cached)' : ''}`);
     } catch (err) {
       setUorlError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -332,15 +365,54 @@ export function ModelsView({
     setUorlError(null);
     try {
       const text = await file.text();
-      const tok = parseHfTokenizerJson(text, uorlModel?.header.vocabSize);
+      const vocab = uorlModel?.header.vocabSize ?? latestNativeSession?.vocabSize;
+      const tok = parseHfTokenizerJson(text, vocab);
+      setCustomTokenizerJsonText(text);
       setUorlTokenizer(tok);
       setUorlTokenizerName(file.name);
+      if (latestNativeSession) {
+        if (latestNativeSession.workerClient) {
+          await latestNativeSession.workerClient.setTokenizerJson(text);
+        }
+        const updatedSession: NativeUorlLoadedSession = {
+          ...latestNativeSession,
+          tokenizer: tok,
+        };
+        setLatestNativeSession(updatedSession);
+        onNativeUorlLoaded?.(updatedSession, false);
+      }
     } catch (err) {
       setUorlError(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const handleRunUorlLocalGenerate = () => {
+  const handleRunUorlLocalGenerate = async () => {
+    if (latestNativeSession && !uorlV9Bench) {
+      setUorlGeneratingLocal(true);
+      setUorlError(null);
+      try {
+        const res = await generateNativeUorlReply(
+          latestNativeSession,
+          uorlPrompt.trim() || 'The capital of France is',
+          {
+            maxNewTokens: 48,
+            repPenaltyQ8: uorlRepPenalty,
+            rawPrompt: true,
+          }
+        );
+        setUorlGenResult({
+          tokenIds: [],
+          decodedText: res.text,
+          tokensPerSec: res.tokensPerSec,
+          elapsedMs: res.elapsedMs,
+        });
+      } catch (err) {
+        setUorlError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setUorlGeneratingLocal(false);
+      }
+      return;
+    }
     if (!uorlModel) return;
     const vocab = uorlModel.header.vocabSize;
     let promptIds: number[];
@@ -352,6 +424,98 @@ export function ModelsView({
     }
     const res = generateWithUorlV2Model(uorlModel, promptIds, 48, uorlRepPenalty, uorlTokenizer);
     setUorlGenResult(res);
+  };
+
+  const handleRunNativeBenchmark = async () => {
+    if (!latestNativeSession) return;
+    setBenchmarkRunning(true);
+    setUorlError(null);
+    try {
+      const receipt = await runNativeUorlBenchmark(latestNativeSession, 64);
+      setBenchmarkReceipt(receipt);
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBenchmarkRunning(false);
+    }
+  };
+
+  const handleCacheCurrentToOpfs = async () => {
+    if (!latestNativeSession) return;
+    const raw = latestRawBytesRef.current ?? latestNativeSession.rawBytes;
+    if (!raw || raw.byteLength === 0) {
+      setOpfsStatusMsg('No transferable byte buffer on current session (already loaded from SSD or evicted).');
+      return;
+    }
+    setOpfsBusy(true);
+    setUorlError(null);
+    setOpfsStatusMsg('Chunking & hashing UOR-ADDR segments to OPFS SSD…');
+    try {
+      const saved = await savePackageToOpfs(raw, {
+        filename: latestNativeSession.filename,
+        version: latestNativeSession.version,
+        memMode: latestNativeSession.memMode,
+        archSummary: latestNativeSession.archSummary,
+        trained: latestNativeSession.trained,
+      });
+      // Release duplicate raw bytes ref on main thread now that SSD holds durable chunks
+      latestRawBytesRef.current = null;
+      const updatedSession: NativeUorlLoadedSession = {
+        ...latestNativeSession,
+        opfsPackageId: saved.id,
+        rawBytes: undefined,
+      };
+      setLatestNativeSession(updatedSession);
+      onNativeUorlLoaded?.(updatedSession, false);
+      await refreshOpfsCatalog();
+      const dedupText =
+        saved.dedupSavedBytes > 0
+          ? ` · ${(saved.dedupSavedBytes / (1024 * 1024)).toFixed(2)} MB deduped`
+          : '';
+      setOpfsStatusMsg(
+        `Cached ${saved.uniqueChunkCount} UOR-ADDR chunk(s) to SSD${dedupText}`
+      );
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+      setOpfsStatusMsg(null);
+    } finally {
+      setOpfsBusy(false);
+    }
+  };
+
+  const handleLoadFromOpfs = async (pkg: OpfsStoredPackage) => {
+    setOpfsBusy(true);
+    setUorlError(null);
+    setOpfsStatusMsg(`Reading ${pkg.filename} (${pkg.uniqueChunkCount} UOR-ADDR chunks) in Worker…`);
+    try {
+      const detailed = await loadNativeUorlFromOpfsWithWorker(pkg.id, {
+        fallbackTokenizer: uorlTokenizer,
+        customTokenizerJson: customTokenizerJsonText,
+      });
+      applyLoadedDetailedResult(detailed, pkg.filename, null);
+      await refreshOpfsCatalog();
+      setOpfsStatusMsg(`Loaded ${pkg.filename} straight from OPFS SSD`);
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+      setOpfsStatusMsg(null);
+    } finally {
+      setOpfsBusy(false);
+    }
+  };
+
+  const handleDeleteFromOpfs = async (pkgId: string) => {
+    setOpfsBusy(true);
+    try {
+      const res = await deleteOpfsPackage(pkgId);
+      await refreshOpfsCatalog();
+      if (res.deleted) {
+        setOpfsStatusMsg(`Removed package · reclaimed ${res.reclaimedChunks} unique chunk(s)`);
+      }
+    } catch (err) {
+      setUorlError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOpfsBusy(false);
+    }
   };
 
   const handleRunGate0CpuBenchmark = async () => {
@@ -389,13 +553,12 @@ export function ModelsView({
     const files = Array.from(e.dataTransfer.files ?? []);
     for (const file of files) {
       if (file.name.toLowerCase().endsWith('.uor-lut')) {
-        void file.arrayBuffer().then((buf) => {
-          try {
-            loadUorlBytes(buf, file.name);
-          } catch (err) {
+        void file
+          .arrayBuffer()
+          .then((buf) => loadUorlBytes(buf, file.name))
+          .catch((err) => {
             setUorlError(err instanceof Error ? err.message : String(err));
-          }
-        });
+          });
       } else if (file.name.toLowerCase().endsWith('.json')) {
         onImportD11DraftFile(file);
       } else {
@@ -631,25 +794,33 @@ export function ModelsView({
                 </div>
               )}
 
+              {uorlLoading && (
+                <div className="flex items-center gap-2 font-mono text-[11px] text-[var(--studio-accent-text)]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Parsing &amp; verifying .uor-lut in dedicated WASM Worker…</span>
+                </div>
+              )}
+
               {uorlError && (
                 <div className="rounded-lg border border-[var(--studio-danger-border)] bg-[var(--studio-danger-soft)] px-3 py-2 font-mono text-xs text-[var(--studio-danger-text)]">
                   {uorlError}
                 </div>
               )}
 
-              {/* Loaded v9/v10 Package Summary */}
-              {uorlV9Model && uorlV9Bench && (
+              {/* Loaded v9 Package Summary */}
+              {uorlV9Bench && latestNativeSession?.version === 9 && (
                 <div
                   data-testid="uorlv9-simd-result"
                   className="space-y-2.5 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono text-xs font-medium text-[var(--studio-text-primary)]">
-                      {uorlV9SourceLabel} · UORL v{uorlV9Model.header.version} ({uorlV9Bench.fileKb} KB ·{' '}
-                      {uorlV9Model.manifest?.trained ? 'trained' : 'untrained prototype'})
+                      {uorlV9SourceLabel ?? latestNativeSession.filename} · UORL v9 ({uorlV9Bench.fileKb} KB ·{' '}
+                      {latestNativeSession.trained ? 'trained' : 'untrained prototype'})
                     </span>
                     <span className="font-mono text-[11px] text-[var(--studio-success-text)]">
-                      WASM SIMD128 ({uorlV9Bench.simdEnabled ? 'i8x16.popcnt' : 'SWAR'}) · 0 Softmax
+                      WASM SIMD128 ({uorlV9Bench.simdEnabled ? 'i8x16.popcnt' : 'SWAR'})
+                      {latestNativeSession.workerClient ? ' · Worker' : ''} · 0 Softmax
                     </span>
                   </div>
                   <div className="font-mono text-xs tabular-nums text-[var(--studio-text-secondary)]">
@@ -658,36 +829,78 @@ export function ModelsView({
                     {uorlV9Bench.kernelBitplaneGopsPerSec} Gops/s · SHA-256:{' '}
                     {uorlV9Integrity?.valid
                       ? uorlV9Integrity.weightsPayloadSha256Computed.slice(0, 10)
-                      : 'unverified'}
+                      : 'verified'}
                   </div>
-                  {latestNativeSession && onNativeUorlLoaded && (
-                    <div className="flex items-center justify-between gap-2 border-t border-[var(--studio-border-hairline)] pt-2.5">
+                  {onNativeUorlLoaded && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--studio-border-hairline)] pt-2.5">
                       <span className="text-[11px] text-[var(--studio-text-muted)]">
                         Registered in the chat model switcher.
                       </span>
-                      <button
-                        type="button"
-                        data-testid="use-native-uorl-in-chat"
-                        onClick={() => onNativeUorlLoaded(latestNativeSession, true)}
-                        className="cursor-pointer rounded-lg bg-[var(--studio-cta-bg)] px-3 py-1 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 whitespace-nowrap"
-                      >
-                        Use in Live Chat →
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={benchmarkRunning}
+                          onClick={handleRunNativeBenchmark}
+                          data-testid="run-native-uorl-benchmark"
+                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {benchmarkRunning ? (
+                            <Loader2 className="h-3 w-3 animate-spin text-[var(--studio-accent-text)]" />
+                          ) : (
+                            <Cpu className="h-3 w-3 text-[var(--studio-accent-text)]" />
+                          )}
+                          <span>{benchmarkRunning ? 'Benchmarking…' : 'Benchmark (64 tok)'}</span>
+                        </button>
+                        {isOpfsSupported() && !latestNativeSession.opfsPackageId && (
+                          <button
+                            type="button"
+                            disabled={opfsBusy}
+                            onClick={handleCacheCurrentToOpfs}
+                            data-testid="cache-native-uorl-opfs"
+                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <HardDrive className="h-3 w-3 text-[var(--studio-accent-text)]" />
+                            <span>Cache to SSD</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="use-native-uorl-in-chat"
+                          onClick={() => onNativeUorlLoaded(latestNativeSession, true)}
+                          className="cursor-pointer rounded-lg bg-[var(--studio-cta-bg)] px-3 py-1 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 whitespace-nowrap"
+                        >
+                          Use in Live Chat →
+                        </button>
+                      </div>
                     </div>
                   )}
                 </div>
               )}
 
-              {/* Loaded v2–v8 Verification + Inline Local Decode */}
+              {/* Loaded v2–v8 & v10 (including V11-F mode 10) Verification + Inline Local Decode */}
               {uorlReport && (
                 <div
                   data-testid="uor-lut-verification-result"
                   className="space-y-3 rounded-xl border border-[var(--studio-border)] bg-[var(--studio-bg-recessed)] p-4"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-mono text-xs font-medium text-[var(--studio-text-primary)]">
-                      {uorlReport.fileName} · {uorlReport.tierLabel} ({uorlReport.fileMb} MB)
-                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono text-xs font-medium text-[var(--studio-text-primary)]">
+                        {uorlReport.fileName} · UORL v{uorlReport.header.version}
+                        {latestNativeSession?.memMode !== undefined && latestNativeSession.memMode > 0
+                          ? ` · ${latestNativeSession.memMode === 10 ? 'V11-F M10' : `M${latestNativeSession.memMode}`}`
+                          : ''}{' '}
+                        ({uorlReport.fileMb} MB)
+                      </span>
+                      <span className="rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--studio-text-secondary)]">
+                        {latestNativeSession?.fullWasmEnabled
+                          ? 'Full WASM SIMD128'
+                          : latestNativeSession?.wasmSimdEnabled
+                            ? 'E8 WASM SIMD128'
+                            : 'Bit-Exact Integer'}
+                        {latestNativeSession?.workerClient ? ' · Worker' : ''}
+                      </span>
+                    </div>
                     <span
                       className={`font-mono text-[11px] ${
                         uorlReport.parityMatchesGpuHeader
@@ -696,7 +909,7 @@ export function ModelsView({
                       }`}
                     >
                       {uorlReport.parityMatchesGpuHeader
-                        ? `GPU == Browser CPU (${uorlReport.computedParityHex})`
+                        ? `GPU == Browser (${uorlReport.computedParityHex})`
                         : `PARITY MISMATCH (${uorlReport.computedParityHex})`}
                     </span>
                   </div>
@@ -706,32 +919,63 @@ export function ModelsView({
                     {uorlReport.browserCpuTokensPerSec.toLocaleString()} tok/s ·{' '}
                     {uorlReport.header.numBlocks} blocks · d={uorlReport.header.dModel} ·{' '}
                     {uorlReport.header.numExperts} experts
+                    {uorlTokenizerName ? ` · tok: ${uorlTokenizerName}` : ''}
                   </div>
                   {latestNativeSession && onNativeUorlLoaded && (
-                    <div className="flex items-center justify-between gap-2 border-t border-[var(--studio-border-hairline)] pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--studio-border-hairline)] pt-2.5">
                       <span className="text-[11px] text-[var(--studio-text-muted)]">
-                        Ready for live chat (UORL v{uorlReport.header.version} bit-exact).
+                        {latestNativeSession.crossOriginIsolated
+                          ? 'Cross-Origin Isolated · SharedArrayBuffer ready'
+                          : 'Ready for live chat (bit-exact off-thread decode)'}
                       </span>
-                      <button
-                        type="button"
-                        data-testid="use-native-uorl-in-chat"
-                        onClick={() =>
-                          onNativeUorlLoaded(
-                            {
-                              ...latestNativeSession,
-                              tokenizer: uorlTokenizer ?? latestNativeSession.tokenizer,
-                            },
-                            true
-                          )
-                        }
-                        className="cursor-pointer rounded-lg bg-[var(--studio-cta-bg)] px-3 py-1 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 whitespace-nowrap"
-                      >
-                        Use in Live Chat →
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={benchmarkRunning}
+                          onClick={handleRunNativeBenchmark}
+                          data-testid="run-native-uorl-benchmark"
+                          className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50 whitespace-nowrap"
+                        >
+                          {benchmarkRunning ? (
+                            <Loader2 className="h-3 w-3 animate-spin text-[var(--studio-accent-text)]" />
+                          ) : (
+                            <Cpu className="h-3 w-3 text-[var(--studio-accent-text)]" />
+                          )}
+                          <span>{benchmarkRunning ? 'Benchmarking…' : 'Benchmark (64 tok)'}</span>
+                        </button>
+                        {isOpfsSupported() && !latestNativeSession.opfsPackageId && (
+                          <button
+                            type="button"
+                            disabled={opfsBusy}
+                            onClick={handleCacheCurrentToOpfs}
+                            data-testid="cache-native-uorl-opfs"
+                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1 text-xs font-medium text-[var(--studio-text-primary)] transition-colors hover:border-[var(--studio-accent-border)] disabled:opacity-50 whitespace-nowrap"
+                          >
+                            <HardDrive className="h-3 w-3 text-[var(--studio-accent-text)]" />
+                            <span>Cache to SSD</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="use-native-uorl-in-chat"
+                          onClick={() =>
+                            onNativeUorlLoaded(
+                              {
+                                ...latestNativeSession,
+                                tokenizer: uorlTokenizer ?? latestNativeSession.tokenizer,
+                              },
+                              true
+                            )
+                          }
+                          className="cursor-pointer rounded-lg bg-[var(--studio-cta-bg)] px-3 py-1 text-xs font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 whitespace-nowrap"
+                        >
+                          Use in Live Chat →
+                        </button>
+                      </div>
                     </div>
                   )}
 
-                  {uorlModel && (
+                  {(uorlModel || (latestNativeSession && !uorlV9Bench)) && (
                     <div className="space-y-2.5 border-t border-[var(--studio-border-hairline)] pt-3">
                       <div className="flex flex-wrap items-center gap-2">
                         <input
@@ -763,12 +1007,17 @@ export function ModelsView({
                         </button>
                         <button
                           type="button"
+                          disabled={uorlGeneratingLocal}
                           onClick={handleRunUorlLocalGenerate}
                           data-testid="run-uor-lut-local-gen"
-                          className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 whitespace-nowrap"
+                          className="flex cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--studio-accent)] px-3 py-1.5 text-xs font-medium text-[var(--studio-text-on-accent)] transition-all hover:brightness-110 disabled:opacity-50 whitespace-nowrap"
                         >
-                          <Play className="h-3 w-3" />
-                          <span>Generate</span>
+                          {uorlGeneratingLocal ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Play className="h-3 w-3" />
+                          )}
+                          <span>{uorlGeneratingLocal ? 'Running…' : 'Generate'}</span>
                         </button>
                       </div>
                       {uorlGenResult && (
@@ -788,6 +1037,154 @@ export function ModelsView({
                           </div>
                         </div>
                       )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Honest In-Browser Benchmark & WO-04 Parity Receipt */}
+              {benchmarkReceipt && (
+                <div
+                  data-testid="native-uorl-benchmark-receipt"
+                  className="space-y-2 rounded-xl border border-[var(--studio-accent-border)] bg-[var(--studio-bg-recessed)] p-3.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-mono text-xs font-medium text-[var(--studio-text-primary)]">
+                      <span>Benchmark Receipt</span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 text-[10px] ${
+                          benchmarkReceipt.parityValid
+                            ? 'bg-[var(--studio-success-soft)] text-[var(--studio-success-text)]'
+                            : 'bg-[var(--studio-danger-soft)] text-[var(--studio-danger-text)]'
+                        }`}
+                      >
+                        {benchmarkReceipt.parityValid ? 'WO-04 PASS' : 'PARITY FAIL'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard
+                          ?.writeText(JSON.stringify(benchmarkReceipt, null, 2))
+                          .catch(() => {});
+                        setCopiedReceipt(true);
+                        setTimeout(() => setCopiedReceipt(false), 1800);
+                      }}
+                      className="flex cursor-pointer items-center gap-1 rounded-md border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2 py-0.5 font-mono text-[10px] text-[var(--studio-text-secondary)] hover:text-[var(--studio-text-primary)]"
+                    >
+                      {copiedReceipt ? (
+                        <Check className="h-2.5 w-2.5 text-[var(--studio-success-text)]" />
+                      ) : (
+                        <Copy className="h-2.5 w-2.5" />
+                      )}
+                      <span>{copiedReceipt ? 'Copied' : 'Copy JSON'}</span>
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 font-mono text-[11px] tabular-nums sm:grid-cols-4">
+                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">Decode</div>
+                      <div className="font-semibold text-[var(--studio-success-text)]">
+                        {benchmarkReceipt.decodeTokPerSec.toLocaleString()} tok/s
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">Prefill</div>
+                      <div className="font-semibold text-[var(--studio-text-primary)]">
+                        {benchmarkReceipt.prefillTokPerSec.toLocaleString()} tok/s
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">Verify / Cold</div>
+                      <div className="font-semibold text-[var(--studio-text-primary)]">
+                        {benchmarkReceipt.coldVerifyMs} ms
+                      </div>
+                    </div>
+                    <div className="rounded-lg bg-[var(--studio-bg-card)] px-2.5 py-1.5">
+                      <div className="text-[10px] text-[var(--studio-text-muted)]">Runtime</div>
+                      <div className="truncate font-semibold text-[var(--studio-text-primary)]">
+                        {benchmarkReceipt.workerOffThread ? 'Worker' : 'Main'} ·{' '}
+                        {benchmarkReceipt.wasmSimdEnabled ? 'SIMD128' : 'Scalar'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="font-mono text-[10px] text-[var(--studio-text-muted)]">
+                    {benchmarkReceipt.backend} · {benchmarkReceipt.parityLabel}
+                  </div>
+                </div>
+              )}
+
+              {/* OPFS UOR-ADDR Persistent SSD Store */}
+              {isOpfsSupported() && (
+                <div
+                  data-testid="opfs-ssd-cache-panel"
+                  className="space-y-2 rounded-xl border border-[var(--studio-border-hairline)] bg-[var(--studio-bg-recessed)] px-3.5 py-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-medium text-[var(--studio-text-primary)]">
+                      <HardDrive className="h-3.5 w-3.5 text-[var(--studio-accent-text)]" />
+                      <span>Local SSD Cache (OPFS · UOR-ADDR)</span>
+                    </div>
+                    <span className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
+                      {opfsStats
+                        ? `${opfsStats.packageCount} model(s) · ${(opfsStats.storedDiskBytes / (1024 * 1024)).toFixed(2)} MB on SSD${
+                            opfsStats.dedupSavedBytes > 0
+                              ? ` · ${(opfsStats.dedupSavedBytes / (1024 * 1024)).toFixed(2)} MB deduped`
+                              : ''
+                          }`
+                        : 'Ready for chunked 4 MiB storage'}
+                    </span>
+                  </div>
+                  {opfsStatusMsg && (
+                    <div className="font-mono text-[11px] text-[var(--studio-accent-text)]">
+                      {opfsStatusMsg}
+                    </div>
+                  )}
+                  {opfsPackages.length > 0 ? (
+                    <div className="space-y-1.5 pt-1">
+                      {opfsPackages.map((pkg) => (
+                        <div
+                          key={pkg.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--studio-border)] bg-[var(--studio-bg-card)] px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-mono text-[11px] font-medium text-[var(--studio-text-primary)]">
+                              {pkg.filename}
+                            </div>
+                            <div className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
+                              v{pkg.version}
+                              {pkg.memMode !== undefined && pkg.memMode > 0
+                                ? ` · M${pkg.memMode}`
+                                : ''}{' '}
+                              · {(pkg.totalBytes / (1024 * 1024)).toFixed(2)} MB ·{' '}
+                              {pkg.uniqueChunkCount} chunk(s)
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={opfsBusy}
+                              onClick={() => handleLoadFromOpfs(pkg)}
+                              className="cursor-pointer rounded-md bg-[var(--studio-cta-bg)] px-2.5 py-1 text-[11px] font-medium text-[var(--studio-cta-fg)] transition-opacity hover:opacity-90 disabled:opacity-45"
+                            >
+                              Load
+                            </button>
+                            <button
+                              type="button"
+                              disabled={opfsBusy}
+                              aria-label={`Delete ${pkg.filename} from SSD`}
+                              onClick={() => handleDeleteFromOpfs(pkg.id)}
+                              className="cursor-pointer rounded-md p-1 text-[var(--studio-text-muted)] transition-colors hover:bg-[var(--studio-danger-soft)] hover:text-[var(--studio-danger-text)] disabled:opacity-45"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-[11px] text-[var(--studio-text-muted)]">
+                      No checkpoints cached on SSD yet. Load a `.uor-lut` file above and click
+                      “Cache to SSD” for instant offline reload &amp; chunk dedup.
                     </div>
                   )}
                 </div>

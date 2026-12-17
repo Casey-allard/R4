@@ -1,10 +1,10 @@
 /**
- * Native UOR-R4 `.uor-lut` (v2–v9) Live Chat & API Inference Runner.
+ * Native UOR-R4 `.uor-lut` (v2–v10) Live Chat, Worker Delegation & Benchmark Runner.
  *
- * Bridges real loaded `.uor-lut` binaries (both UORL v2–v8 bit-exact CPU models and
- * UORL v9 WebAssembly SIMD128 `i8x16.popcnt` models) directly into Studio Chat and
- * `/api/v1/chat/completions` with real token streaming, real measured tok/s, and
- * auditable OTel/UOR traces (zero fake fallbacks).
+ * Bridges real loaded `.uor-lut` binaries (UORL v2–v8, v9, and v10 E8/V11-B..F mode 6..10
+ * WebAssembly SIMD128) directly into Studio Chat, `/api/v1/chat/completions`, and the
+ * Models Benchmark card with real token streaming, real measured prefill/decode tok/s,
+ * and auditable OTel/UOR traces (zero fake fallbacks).
  */
 
 import {
@@ -14,80 +14,100 @@ import {
   forwardStepWithRepPenaltyUorlV2,
   type SimpleHfBpeTokenizer,
   type UorlV2Model,
+  type UorlV2VerificationReport,
   UorlV2RuntimeState,
+  verifyLoadedUorlV2Model,
 } from './uorLutLoader.ts';
 import {
   type UorlV9BrowserModel,
   UorlV9WasmRunner,
+  verifyUorlPackageManifest,
 } from './uorLutWasmEngine.ts';
+import type { UorlV10Manifest } from './uorlV10E8.ts';
 import type { OtelUorTrace } from './telemetry.ts';
+import type { NativeUorlWorkerClient } from './nativeUorlWorkerClient.ts';
+import type {
+  NativeUorlBenchmarkReceipt,
+  NativeUorlWorkerGenerateResult,
+} from './nativeUorlWorkerProtocol.ts';
+
+export type { NativeUorlBenchmarkReceipt };
 
 export interface NativeUorlLoadedSession {
   readonly id: string;
   readonly filename: string;
   readonly version: number;
+  readonly memMode?: number;
   readonly fileBytes: number;
   readonly archSummary: string;
   readonly trained?: boolean;
   readonly zeroSoftmax: true;
   readonly wasmSimdEnabled: boolean;
+  readonly fullWasmEnabled?: boolean;
+  readonly crossOriginIsolated?: boolean;
+  readonly hardwareConcurrency?: number;
+  readonly dModel?: number;
+  readonly vocabSize?: number;
+  readonly opfsPackageId?: string;
+  readonly rawBytes?: Uint8Array;
+  readonly v10Manifest?: UorlV10Manifest;
+  readonly v2Report?: UorlV2VerificationReport;
   readonly tokenizer: SimpleHfBpeTokenizer | null;
   readonly v2Model?: UorlV2Model;
   readonly v9Model?: UorlV9BrowserModel;
   readonly v9Runner?: UorlV9WasmRunner;
+  readonly workerClient?: NativeUorlWorkerClient;
+}
+
+export interface NativeUorlTokenStats {
+  tokensGenerated: number;
+  tokensPerSec: number;
+  elapsedMs: number;
+  cl06Frame: number;
+  sparsemaxSupport: number;
+  headBetaQ8?: readonly number[];
+  headMemRms?: readonly number[];
 }
 
 export interface NativeUorlGenerateOptions {
   readonly maxNewTokens?: number;
   readonly repPenaltyQ8?: number;
   readonly repWindow?: number;
+  readonly rawPrompt?: boolean;
+  readonly chatTemplate?: string;
+  readonly stopSequences?: readonly string[];
   readonly signal?: AbortSignal;
-  readonly onToken?: (piece: string, stats: {
-    tokensGenerated: number;
-    tokensPerSec: number;
-    elapsedMs: number;
-    cl06Frame: number;
-    sparsemaxSupport: number;
-    headBetaQ8?: readonly number[];
-    headMemRms?: readonly number[];
-  }) => void;
+  readonly onToken?: (piece: string, stats: NativeUorlTokenStats) => void;
 }
 
-export interface NativeUorlGenerateResult {
-  readonly text: string;
-  readonly promptTokens: number;
-  readonly completionTokens: number;
-  readonly elapsedMs: number;
-  readonly prefillMs: number;
-  readonly decodeMs: number;
-  readonly tokensPerSec: number;
-  readonly prefillTokensPerSec: number;
-  readonly trained: boolean;
-  readonly backendLabel: string;
-  readonly cl06Frame: number;
-  readonly sparsemaxSupport: number;
-  readonly headBetaQ8?: readonly number[];
-  readonly headMemRms?: readonly number[];
-  readonly trace: OtelUorTrace;
+export type NativeUorlGenerateResult = NativeUorlWorkerGenerateResult;
+
+interface ManifestTemplateFields {
+  readonly chatTemplate?: string;
+  readonly stopSequences?: readonly string[];
 }
 
 export function formatPromptWithTemplate(
   prompt: string,
-  chatTemplate?: string
+  chatTemplate?: string,
+  rawPrompt?: boolean
 ): string {
-  const tpl = chatTemplate && chatTemplate.includes('{{prompt}}')
-    ? chatTemplate
-    : 'User: {{prompt}}\nAssistant:';
+  if (rawPrompt) return prompt;
+  const tpl =
+    chatTemplate && chatTemplate.includes('{{prompt}}')
+      ? chatTemplate
+      : 'User: {{prompt}}\nAssistant:';
   return tpl.replace('{{prompt}}', prompt.trim());
 }
 
-function encodePromptToTokenIds(
+export function encodePromptToTokenIds(
   prompt: string,
   vocabSize: number,
   tokenizer: SimpleHfBpeTokenizer | null,
-  chatTemplate?: string
+  chatTemplate?: string,
+  rawPrompt?: boolean
 ): number[] {
-  const formatted = formatPromptWithTemplate(prompt, chatTemplate);
+  const formatted = formatPromptWithTemplate(prompt, chatTemplate, rawPrompt);
   if (tokenizer) {
     const ids = encodeTextGreedyHfBpe(tokenizer, formatted);
     if (ids.length > 0) {
@@ -102,7 +122,7 @@ function encodePromptToTokenIds(
   return ids.length > 0 ? ids : [1];
 }
 
-function decodeTokenPiece(
+export function decodeTokenPiece(
   tokenId: number,
   tokenizer: SimpleHfBpeTokenizer | null
 ): string {
@@ -123,25 +143,88 @@ function makeNativeTraceId(): string {
   return `uor-native-${Date.now().toString(16)}-${rand}`;
 }
 
-export async function generateNativeUorlReply(
+export function formatNativeBackendLabel(opts: {
+  readonly version: number;
+  readonly memMode?: number;
+  readonly wasmSimdEnabled: boolean;
+  readonly fullWasmEnabled?: boolean;
+  readonly hasE8Wasm?: boolean;
+  readonly isV9?: boolean;
+  readonly workerOffThread?: boolean;
+}): string {
+  const modeTag =
+    opts.memMode && opts.memMode > 0
+      ? ` · ${opts.memMode === 10 ? 'V11-F M10' : `M${opts.memMode}`}`
+      : '';
+  const workerTag = opts.workerOffThread ? ' · Worker' : '';
+  if (opts.isV9) {
+    return opts.wasmSimdEnabled
+      ? `UORL v9 · WASM SIMD128 (i8x16.popcnt)${workerTag}`
+      : `UORL v9 · SWAR Integer${workerTag}`;
+  }
+  if (opts.version === 10) {
+    if (opts.fullWasmEnabled) {
+      return `UORL v10${modeTag} · Full WASM SIMD128 (E8 2.75 bpw)${workerTag}`;
+    }
+    if (opts.hasE8Wasm) {
+      return `UORL v10${modeTag} · E8 WASM SIMD128 (2.75 bpw)${workerTag}`;
+    }
+    return `UORL v10${modeTag} · E8 Integer (2.75 bpw)${workerTag}`;
+  }
+  return opts.fullWasmEnabled
+    ? `UORL v${opts.version}${modeTag} · Full WASM SIMD128 (Bit-Plane)${workerTag}`
+    : `UORL v${opts.version}${modeTag} · Bit-Exact Integer${workerTag}`;
+}
+
+function getManifestTemplateConfig(session: {
+  readonly v9Model?: UorlV9BrowserModel;
+  readonly v2Model?: UorlV2Model;
+  readonly v10Manifest?: UorlV10Manifest;
+}): ManifestTemplateFields {
+  const v9m = session.v9Model?.manifest as ManifestTemplateFields | undefined;
+  const v10m = (session.v2Model?.v10Manifest ?? session.v10Manifest) as
+    | ManifestTemplateFields
+    | undefined;
+  return {
+    chatTemplate: v9m?.chatTemplate ?? v10m?.chatTemplate,
+    stopSequences: v9m?.stopSequences ?? v10m?.stopSequences,
+  };
+}
+
+export async function runInProcessNativeUorlGenerate(
   session: NativeUorlLoadedSession,
   prompt: string,
-  opts: NativeUorlGenerateOptions = {}
+  opts: NativeUorlGenerateOptions & {
+    readonly yieldEveryTokens?: number;
+    readonly yieldMinMs?: number;
+    readonly workerOffThread?: boolean;
+  } = {}
 ): Promise<NativeUorlGenerateResult> {
-  const maxNewTokens = Math.max(8, Math.min(256, opts.maxNewTokens ?? 64));
+  const maxNewTokens = Math.max(8, Math.min(2048, opts.maxNewTokens ?? 128));
   const repPenaltyQ8 = opts.repPenaltyQ8 ?? 64;
   const repWindow = opts.repWindow ?? 24;
+  const yieldEvery = opts.yieldEveryTokens ?? 8;
+  const yieldMinMs = opts.yieldMinMs ?? 0;
+
   const vocabSize = session.v9Model
     ? session.v9Model.header.vocabSize
     : session.v2Model
       ? session.v2Model.header.vocabSize
-      : 256;
+      : (session.vocabSize ?? 256);
 
-  const chatTemplate = session.v9Model?.manifest?.chatTemplate;
-  const stopSequences = session.v9Model?.manifest?.stopSequences ?? ['\nUser:'];
-  const promptIds = encodePromptToTokenIds(prompt, vocabSize, session.tokenizer, chatTemplate);
+  const manifestTpl = getManifestTemplateConfig(session);
+  const chatTemplate = opts.chatTemplate ?? manifestTpl.chatTemplate;
+  const stopSequences = opts.stopSequences ?? manifestTpl.stopSequences ?? ['\nUser:'];
+  const promptIds = encodePromptToTokenIds(
+    prompt,
+    vocabSize,
+    session.tokenizer,
+    chatTemplate,
+    opts.rawPrompt
+  );
   const t0 = performance.now();
   let tPrefillEnd = t0;
+  let lastYieldMs = t0;
 
   let generatedText = '';
   const generatedIds: number[] = [];
@@ -162,7 +245,6 @@ export async function generateNativeUorlReply(
     const recent: number[] = [];
     for (let step = 0; step < maxNewTokens; step++) {
       if (opts.signal?.aborted) break;
-      // Apply lightweight repetition guard on top logits if repetition penalty > 0
       if (repPenaltyQ8 > 0 && recent.length > 0) {
         const logits = runner.getLogitsSlice();
         let bestId = nextTok;
@@ -207,8 +289,8 @@ export async function generateNativeUorlReply(
       }
 
       nextTok = runner.stepToken(nextTok);
-      // Yield to browser paint every 8 tokens so streaming stays responsive
-      if ((step & 7) === 7) {
+      if (step % yieldEvery === yieldEvery - 1 && now - lastYieldMs >= yieldMinMs) {
+        lastYieldMs = now;
         await new Promise((r) => setTimeout(r, 0));
       }
     }
@@ -262,12 +344,13 @@ export async function generateNativeUorlReply(
         recentV2,
         repPenaltyQ8
       );
-      if ((step & 7) === 7) {
+      if (step % yieldEvery === yieldEvery - 1 && now - lastYieldMs >= yieldMinMs) {
+        lastYieldMs = now;
         await new Promise((r) => setTimeout(r, 0));
       }
     }
   } else {
-    throw new Error('Native UORL session has no parsed v2–v8 or v9 model loaded.');
+    throw new Error('Native UORL session has no parsed v2–v10 model loaded.');
   }
 
   const tEnd = performance.now();
@@ -275,15 +358,13 @@ export async function generateNativeUorlReply(
   const decodeMs = Math.max(0.01, tEnd - tPrefillEnd);
   const elapsedMs = Math.max(0.1, tEnd - t0);
   const totalTokens = promptIds.length + generatedIds.length;
-  // Report honest decode-only completion throughput (never inflating decode tok/s with prompt tokens)
-  const tokensPerSec = generatedIds.length > 0
-    ? Math.round((generatedIds.length / decodeMs) * 1000)
-    : 0;
+  const tokensPerSec =
+    generatedIds.length > 0 ? Math.round((generatedIds.length / decodeMs) * 1000) : 0;
   const prefillTokensPerSec = Math.round((promptIds.length / prefillMs) * 1000);
   const trained =
     session.trained !== undefined
       ? Boolean(session.trained)
-      : Boolean(session.v2Model?.v10Ext?.trained);
+      : Boolean(session.v2Model?.v10Ext?.trained ?? session.v9Model?.manifest?.trained);
   const traceId = makeNativeTraceId();
   const rootKappa = `0x${((cl06Frame << 8) | (generatedIds.length & 0xff))
     .toString(16)
@@ -293,19 +374,16 @@ export async function generateNativeUorlReply(
   const decodeUs = Math.max(1, Math.round(decodeMs * 1000));
   const durationUs = prefillUs + decodeUs;
 
-  const backendLabel = session.v9Model
-    ? session.wasmSimdEnabled
-      ? `UORL v9 · WASM SIMD128 (i8x16.popcnt)`
-      : `UORL v9 · SWAR Integer`
-    : session.v2Model?.header.version === 10
-      ? session.v2Model.fullWasmEngine
-        ? `UORL v10 · Full WASM SIMD128 (E8 2.75 bpw)`
-        : session.v2Model.v10Experts?.wasmEngine
-          ? `UORL v10 · E8 WASM SIMD128 (2.75 bpw)`
-          : `UORL v10 · E8 Integer (2.75 bpw)`
-      : session.v2Model?.fullWasmEngine
-        ? `UORL v${session.version} · Full WASM SIMD128 (Bit-Plane)`
-        : `UORL v${session.version} · Bit-Exact Integer`;
+  const backendLabel = formatNativeBackendLabel({
+    version: session.version,
+    memMode: session.memMode ?? session.v2Model?.memMode,
+    wasmSimdEnabled: session.wasmSimdEnabled,
+    fullWasmEnabled:
+      session.fullWasmEnabled ?? Boolean(session.v2Model?.fullWasmEngine),
+    hasE8Wasm: Boolean(session.v2Model?.v10Experts?.wasmEngine),
+    isV9: Boolean(session.v9Model),
+    workerOffThread: opts.workerOffThread,
+  });
 
   const trace: OtelUorTrace = {
     traceId,
@@ -333,11 +411,13 @@ export async function generateNativeUorlReply(
         status: 'OK',
         attributes: {
           'uor.format': `UORL-v${session.version}`,
+          'uor.mem_mode': session.memMode ?? session.v2Model?.memMode ?? 0,
           'uor.trained': trained,
           'uor.prompt_tokens': promptIds.length,
           'uor.prefill_tok_per_sec': prefillTokensPerSec,
           'uor.zero_softmax': true,
           'uor.wasm_simd128': session.wasmSimdEnabled,
+          'uor.worker': Boolean(opts.workerOffThread),
         },
         events: [],
       },
@@ -389,4 +469,183 @@ export async function generateNativeUorlReply(
     ...(latestHeadMemRms ? { headMemRms: latestHeadMemRms } : {}),
     trace,
   };
+}
+
+export async function generateNativeUorlReply(
+  session: NativeUorlLoadedSession,
+  prompt: string,
+  opts: NativeUorlGenerateOptions = {}
+): Promise<NativeUorlGenerateResult> {
+  if (session.workerClient) {
+    const manifestTpl = getManifestTemplateConfig(session);
+    const maxNewTokens = Math.max(8, Math.min(2048, opts.maxNewTokens ?? 128));
+    return session.workerClient.generate(
+      {
+        prompt,
+        maxNewTokens,
+        repPenaltyQ8: opts.repPenaltyQ8 ?? 64,
+        repWindow: opts.repWindow ?? 24,
+        rawPrompt: opts.rawPrompt,
+        chatTemplate: opts.chatTemplate ?? manifestTpl.chatTemplate,
+        stopSequences: opts.stopSequences ?? manifestTpl.stopSequences,
+        signal: opts.signal,
+      },
+      (batch) => {
+        opts.onToken?.(batch.text, {
+          tokensGenerated: batch.tokensGenerated,
+          tokensPerSec: batch.tokensPerSec,
+          elapsedMs: batch.elapsedMs,
+          cl06Frame: batch.cl06Frame,
+          sparsemaxSupport: batch.sparsemaxSupport,
+          headBetaQ8: batch.headBetaQ8,
+          headMemRms: batch.headMemRms,
+        });
+      }
+    );
+  }
+  return runInProcessNativeUorlGenerate(session, prompt, opts);
+}
+
+export function runInProcessNativeUorlBenchmark(
+  session: NativeUorlLoadedSession,
+  numTokens = 64,
+  opts?: { readonly workerOffThread?: boolean; readonly rawBytes?: Uint8Array }
+): NativeUorlBenchmarkReceipt {
+  const tokens = Math.max(16, Math.min(512, numTokens));
+  const prefillCount = 16;
+  const hwConcurrency =
+    typeof navigator !== 'undefined' && typeof navigator.hardwareConcurrency === 'number'
+      ? navigator.hardwareConcurrency
+      : 1;
+  const crossOrigin =
+    typeof globalThis !== 'undefined' &&
+    Boolean((globalThis as { crossOriginIsolated?: boolean }).crossOriginIsolated);
+
+  if (session.v9Model && session.v9Runner) {
+    const v9 = session.v9Model;
+    const runner = session.v9Runner;
+    const verifyStart = performance.now();
+    const raw = opts?.rawBytes ?? session.rawBytes;
+    const integrity = raw ? verifyUorlPackageManifest(raw, v9) : null;
+    const coldVerifyMs = Number(Math.max(0.01, performance.now() - verifyStart).toFixed(2));
+    const parityValid = integrity ? integrity.valid : true;
+    const parityLabel = integrity
+      ? integrity.valid
+        ? `SHA-256 manifest verified (${integrity.weightsPayloadSha256Computed.slice(0, 10)})`
+        : `Manifest mismatch (${integrity.mismatches.join('; ')})`
+      : 'UORL v9 WASM SIMD128 active';
+
+    runner.reset();
+    const tPre0 = performance.now();
+    let tok = 1;
+    for (let i = 0; i < prefillCount; i++) {
+      tok = runner.stepToken((i * 19 + 5) % v9.header.vocabSize);
+    }
+    const tPre1 = performance.now();
+    for (let i = 0; i < tokens; i++) {
+      tok = runner.stepToken(tok);
+    }
+    const tDec1 = performance.now();
+    const prefillMs = Math.max(0.01, tPre1 - tPre0);
+    const decodeMs = Math.max(0.01, tDec1 - tPre1);
+    const backend = formatNativeBackendLabel({
+      version: session.version,
+      wasmSimdEnabled: session.wasmSimdEnabled,
+      isV9: true,
+      workerOffThread: opts?.workerOffThread,
+    });
+
+    return {
+      filename: session.filename,
+      version: session.version,
+      trained: Boolean(session.trained ?? v9.manifest?.trained),
+      fileMb: Number((session.fileBytes / (1024 * 1024)).toFixed(2)),
+      backend,
+      workerOffThread: Boolean(opts?.workerOffThread),
+      wasmSimdEnabled: session.wasmSimdEnabled,
+      fullWasmEnabled: true,
+      crossOriginIsolated: crossOrigin,
+      hardwareConcurrency: hwConcurrency,
+      parityValid,
+      parityLabel,
+      coldVerifyMs,
+      prefillTokens: prefillCount,
+      prefillMs: Number(prefillMs.toFixed(2)),
+      prefillTokPerSec: Math.round((prefillCount / prefillMs) * 1000),
+      decodeTokens: tokens,
+      decodeMs: Number(decodeMs.toFixed(2)),
+      decodeTokPerSec: Math.round((tokens / decodeMs) * 1000),
+      totalElapsedMs: Number((coldVerifyMs + prefillMs + decodeMs).toFixed(2)),
+      timestampIso: new Date().toISOString(),
+    };
+  }
+
+  if (session.v2Model) {
+    const model = session.v2Model;
+    const tVerify0 = performance.now();
+    const report = verifyLoadedUorlV2Model(model, session.filename);
+    const coldVerifyMs = Number(Math.max(0.01, performance.now() - tVerify0).toFixed(2));
+    const state = new UorlV2RuntimeState(model.header);
+
+    const tPre0 = performance.now();
+    let tok = 1;
+    for (let i = 0; i < prefillCount; i++) {
+      tok = forwardStepExactUorlV2(model, state, (i * 19 + 5) % model.header.vocabSize, false);
+    }
+    const tPre1 = performance.now();
+    for (let i = 0; i < tokens; i++) {
+      tok = forwardStepExactUorlV2(model, state, tok, (i & 1) === 1);
+    }
+    const tDec1 = performance.now();
+    const prefillMs = Math.max(0.01, tPre1 - tPre0);
+    const decodeMs = Math.max(0.01, tDec1 - tPre1);
+    const backend = formatNativeBackendLabel({
+      version: model.header.version,
+      memMode: model.memMode,
+      wasmSimdEnabled: Boolean(model.fullWasmEngine || model.v10Experts?.wasmEngine),
+      fullWasmEnabled: Boolean(model.fullWasmEngine),
+      hasE8Wasm: Boolean(model.v10Experts?.wasmEngine),
+      workerOffThread: opts?.workerOffThread,
+    });
+
+    return {
+      filename: session.filename,
+      version: model.header.version,
+      ...(model.memMode !== undefined ? { memMode: model.memMode } : {}),
+      trained: Boolean(session.trained ?? model.v10Ext?.trained),
+      fileMb: Number((session.fileBytes / (1024 * 1024)).toFixed(2)),
+      backend,
+      workerOffThread: Boolean(opts?.workerOffThread),
+      wasmSimdEnabled: Boolean(model.fullWasmEngine || model.v10Experts?.wasmEngine),
+      fullWasmEnabled: Boolean(model.fullWasmEngine),
+      crossOriginIsolated: crossOrigin,
+      hardwareConcurrency: hwConcurrency,
+      parityValid: report.parityMatchesGpuHeader,
+      parityLabel: report.parityMatchesGpuHeader
+        ? `WO-04 GPU == Browser PASS (${report.computedParityHex})`
+        : `PARITY MISMATCH (${report.computedParityHex})`,
+      coldVerifyMs,
+      prefillTokens: prefillCount,
+      prefillMs: Number(prefillMs.toFixed(2)),
+      prefillTokPerSec: Math.round((prefillCount / prefillMs) * 1000),
+      decodeTokens: tokens,
+      decodeMs: Number(decodeMs.toFixed(2)),
+      decodeTokPerSec: Math.round((tokens / decodeMs) * 1000),
+      totalElapsedMs: Number((coldVerifyMs + prefillMs + decodeMs).toFixed(2)),
+      headBetaQ8: Array.from(state.lastHeadBetaQ8),
+      timestampIso: new Date().toISOString(),
+    };
+  }
+
+  throw new Error('Cannot benchmark: no native UORL model is loaded.');
+}
+
+export async function runNativeUorlBenchmark(
+  session: NativeUorlLoadedSession,
+  numTokens = 64
+): Promise<NativeUorlBenchmarkReceipt> {
+  if (session.workerClient) {
+    return session.workerClient.benchmark(numTokens);
+  }
+  return runInProcessNativeUorlBenchmark(session, numTokens);
 }

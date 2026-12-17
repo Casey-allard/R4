@@ -527,7 +527,7 @@ export function HopfSidePanel({
                 return (
                   <div
                     key={hd.head}
-                    title={`${hd.head} (Q10 HL ${hd.halfLife}): β_q8=${hd.beta}/256`}
+                    title={`${hd.head} (Q10 HL ${hd.halfLife}): β_q8=${hd.beta}/256 · memRMS=${hd.rmsPct}%`}
                     className="flex flex-col items-center gap-1"
                   >
                     <span className="font-mono text-[10px] tabular-nums text-[var(--studio-text-muted)]">
@@ -549,7 +549,7 @@ export function HopfSidePanel({
                       {hd.head}
                     </span>
                     <span className="font-mono text-[10px] text-[var(--studio-text-muted)]">
-                      {hd.halfLife}
+                      {isNativeHeadMode ? `${hd.rmsPct}%` : hd.halfLife}
                     </span>
                   </div>
                 );

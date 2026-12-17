@@ -27,6 +27,7 @@ import {
   decodeIdsHfBpe,
   encodeTextGreedyHfBpe,
   forwardStepExactUorlV2,
+  forwardStepWithRepPenaltyUorlV2,
   gateZEff,
   generateWithUorlV2Model,
   parseHfTokenizerJson,
@@ -961,6 +962,215 @@ test('V11 integer Q18 decay, Q10 510-step retention, L1/L3 rational write gates,
   assert.throws(() => parseUorlV2Model(stamp(eBytes, 10 << 8)), /unsupported mem_mode=10/);
   assert.throws(() => parseUorlV2Model(stamp(eBytes, withMemModeFlag(0, 6))), /body_bytes mismatch/);
   assert.throws(() => parseUorlV2Model(stamp(eBytes, withMemModeFlag(0, 4))));
+});
+
+test('Full WASM SIMD128 V11 memMode 6..10 (including V11-F gate bias) matches JS BigInt scalar bit-for-bit', () => {
+  const numBlocks = 2;
+  const dModel = 64;
+  const expertInter = 64;
+  const sharedInter = 64;
+  const numExperts = 4;
+  const topK = 2;
+  const numHeads = 4;
+  const vocabSize = 128;
+  const roDim = 64;
+  const shModes = ASSOC_MODES_V11B; // 16
+  const qkRows = numHeads * shModes;
+
+  let seed = 0x517cc1b7;
+  const nextRand = () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed;
+  };
+  const randInt = (lo: number, hi: number) => lo + (nextRand() % (hi - lo + 1));
+
+  const fillDeterministicMatrix = (rows: number, cols: number): Uint8Array => {
+    const wpr = Math.ceil(cols / 64);
+    const out = new Uint8Array(rows * wpr * 16 + rows * 2);
+    const dv = new DataView(out.buffer);
+    const u32 = new Uint32Array(out.buffer, 0, rows * wpr * 4);
+    for (let i = 0; i < u32.length; i += 2) {
+      const p = nextRand() & ~0x11111111;
+      const n = (nextRand() & ~p) >>> 0;
+      u32[i] = p;
+      u32[i + 1] = n;
+    }
+    const scaleOff = rows * wpr * 16;
+    for (let r = 0; r < rows; r++) {
+      dv.setInt16(scaleOff + r * 2, randInt(120, 480), true);
+    }
+    return out;
+  };
+
+  for (const mode of [6, 7, 8, 9, 10] as const) {
+    const wAttnQRows = mode === 6 ? 0 : numHeads;
+    const hdr = new Uint8Array(UORL_HEADER_BYTES_V2);
+    const hdv = new DataView(hdr.buffer);
+    hdr.set([0x55, 0x4f, 0x52, 0x4c], 0);
+    hdv.setUint32(4, UORL_V10_VERSION, true);
+    hdv.setUint32(8, numBlocks, true);
+    hdv.setUint32(12, dModel, true);
+    hdv.setUint32(16, expertInter, true);
+    hdv.setUint32(20, numExperts, true);
+    hdv.setUint32(24, topK, true);
+    hdv.setUint32(28, numHeads, true);
+    hdv.setUint32(32, vocabSize, true);
+    hdv.setUint32(36, roDim, true);
+    hdv.setUint32(40, 250, true);
+    hdv.setUint32(44, 2450, true);
+    hdv.setUint32(56, sharedInter, true);
+    hdv.setUint32(60, shModes, true);
+
+    const embedBytes = vocabSize * dModel * 2;
+    const embedBuf = new Uint8Array(embedBytes);
+    const edv = new DataView(embedBuf.buffer);
+    for (let i = 0; i < vocabSize * dModel; i++) {
+      edv.setInt16(i * 2, randInt(-280, 280), true);
+    }
+
+    const parts: Uint8Array[] = [embedBuf];
+    for (let b = 0; b < numBlocks; b++) {
+      const i16Count =
+        CONV_TAPS_V4 * dModel +
+        4 * dModel +
+        qkRows * SH_L4_COUNT * 2 +
+        dModel +
+        numExperts;
+      const arrBuf = new Uint8Array(i16Count * 2);
+      const adv = new DataView(arrBuf.buffer);
+      let idx = 0;
+      for (; idx < CONV_TAPS_V4 * dModel; idx++) adv.setInt16(idx * 2, randInt(-320, 320), true);
+      for (; idx < CONV_TAPS_V4 * dModel + 4 * dModel; idx++) adv.setInt16(idx * 2, randInt(-180, 180), true);
+      // wShK + wShQ (populate bias slots 0..numHeads-1 with distinct positive/negative Q8 biases for mode 10)
+      const wShKCount = qkRows * SH_L4_COUNT;
+      for (let k = 0; k < wShKCount; k++, idx++) adv.setInt16(idx * 2, randInt(-90, 90), true);
+      for (let q = 0; q < wShKCount; q++, idx++) {
+        const val = q < numHeads ? (q % 2 === 0 ? -160 - q * 15 : 140 + q * 20) : randInt(-90, 90);
+        adv.setInt16(idx * 2, val, true);
+      }
+      for (let s = 0; s < dModel; s++, idx++) adv.setInt16(idx * 2, randInt(-400, 400), true);
+      for (let r = 0; r < numExperts; r++, idx++) adv.setInt16(idx * 2, randInt(-80, 80), true);
+      parts.push(
+        arrBuf,
+        fillDeterministicMatrix(wAttnQRows, dModel),
+        fillDeterministicMatrix(qkRows, dModel),
+        fillDeterministicMatrix(dModel, dModel),
+        fillDeterministicMatrix(numExperts, dModel),
+        fillDeterministicMatrix(sharedInter, dModel),
+        fillDeterministicMatrix(dModel, sharedInter)
+      );
+    }
+    const vBias = new Uint8Array(vocabSize * 2);
+    const vdv = new DataView(vBias.buffer);
+    for (let i = 0; i < vocabSize; i++) vdv.setInt16(i * 2, randInt(-60, 60), true);
+    parts.push(
+      fillDeterministicMatrix(roDim, dModel),
+      fillDeterministicMatrix(vocabSize, roDim),
+      vBias
+    );
+
+    const totalBodyLen = parts.reduce((acc, p) => acc + p.byteLength, 0);
+    const body = new Uint8Array(totalBodyLen);
+    let off = 0;
+    for (const p of parts) {
+      body.set(p, off);
+      off += p.byteLength;
+    }
+
+    const groupsPerMatrix = (expertInter * dModel) / 64;
+    const totalGroups = numBlocks * numExperts * 2 * groupsPerMatrix;
+    const planeI = new Uint8Array(totalGroups * 16);
+    const planeQ = new Uint8Array(totalGroups * 4);
+    const planeG = new Uint16Array(totalGroups);
+    const fvec = new Float32Array(64);
+    for (let g = 0; g < totalGroups; g++) {
+      for (let j = 0; j < 64; j++) fvec[j] = ((randInt(-100, 100)) / 100) * 0.4;
+      const enc = quantizeE8Group64V10(fvec, 0);
+      for (let k = 0; k < 8; k++) {
+        planeI[g * 16 + k] = enc.idx1[k];
+        planeI[g * 16 + 8 + k] = enc.idx2[k];
+      }
+      for (let p = 0; p < 4; p++) {
+        planeQ[g * 4 + p] = (enc.q1[2 * p] & 0x0f) | ((enc.q1[2 * p + 1] & 0x0f) << 4);
+      }
+      planeG[g] = Math.max(128, enc.G);
+    }
+    const planeOffsets = computeV10ExpertPlaneOffsets(0, totalGroups);
+    const experts: UorlV10ExpertSection = {
+      numBlocks,
+      numExperts,
+      dModel,
+      expertInter,
+      groupsPerMatrix,
+      totalGroups,
+      planeI,
+      planeQ,
+      planeG,
+      padItoQ: planeOffsets.padItoQ,
+      padQtoG: planeOffsets.padQtoG,
+      expertBytes: planeOffsets.expertBytes,
+    };
+    const manifest: UorlV10Manifest = {
+      format: 'uorl',
+      version: 10,
+      trained: true,
+      steps: 250,
+      val_nll: 2.45,
+      val_bpb: 2.45,
+      weight_code: 'e8-2level-sharehalf-g64',
+      expert_bpw: 2.75,
+      other_tensors: 'uorl-v8-hopf-lut',
+      trainer: 'uor-r4-studio-test',
+      trainer_commit: '0000000',
+      run: `v11-mode${mode}-smoke`,
+      data: 'synthetic',
+      tokenizer_sha256: sha256HexSyncV10(new Uint8Array(0)),
+      created_utc: '2026-12-17T00:00:00Z',
+    };
+    const fileBytes = assembleUorlV10Bytes({
+      headerV8Bytes: hdr,
+      extFlags: withMemModeFlag(1, mode),
+      valNllX10000: 24500,
+      manifestJson: formatCanonicalV10ManifestJson(manifest),
+      tokenizerJson: null,
+      bodyBytes: body,
+      experts,
+    });
+
+    const wasmModel = parseUorlV2Model(fileBytes);
+    assert.equal(wasmModel.memMode, mode);
+    assert.ok(wasmModel.fullWasmEngine, `memMode ${mode} must activate WasmSimd128FullUorlEngine`);
+    const scalarModel = parseUorlV2Model(fileBytes, { mountWasmSimd: false });
+    assert.equal(scalarModel.fullWasmEngine, undefined);
+
+    const stW = new UorlV2RuntimeState(wasmModel.header);
+    const stS = new UorlV2RuntimeState(scalarModel.header);
+    const recent: number[] = [];
+
+    for (let t = 0; t < 24; t++) {
+      const tok = (t * 29 + 7) % vocabSize;
+      const useRep = t % 3 === 2;
+      const pW = useRep
+        ? forwardStepWithRepPenaltyUorlV2(wasmModel, stW, tok, (t & 1) === 1, recent, 64)
+        : forwardStepExactUorlV2(wasmModel, stW, tok, (t & 1) === 1);
+      const pS = useRep
+        ? forwardStepWithRepPenaltyUorlV2(scalarModel, stS, tok, (t & 1) === 1, recent, 64, true)
+        : forwardStepExactUorlV2(scalarModel, stS, tok, (t & 1) === 1, true);
+      assert.equal(pW, pS, `mode ${mode} step ${t} prediction mismatch`);
+      assert.deepEqual(Array.from(stW.carrier), Array.from(stS.carrier), `mode ${mode} step ${t} carrier`);
+      assert.deepEqual(Array.from(stW.cl06Frames), Array.from(stS.cl06Frames), `mode ${mode} step ${t} cl06Frames`);
+      assert.deepEqual(Array.from(stW.lastHeadBetaQ8), Array.from(stS.lastHeadBetaQ8), `mode ${mode} step ${t} betaQ8`);
+      for (let h = 0; h < numHeads; h++) {
+        assert.ok(Math.abs(stW.lastHeadMemRms[h] - stS.lastHeadMemRms[h]) < 1e-6, `mode ${mode} step ${t} memRms`);
+      }
+      wasmModel.fullWasmEngine!.flushState(stW);
+      for (let b = 0; b < numBlocks; b++) {
+        assert.deepEqual(Array.from(stW.harmonicMem[b]), Array.from(stS.harmonicMem[b]), `mode ${mode} step ${t} b${b} hmem`);
+      }
+      recent.push(pW);
+      if (recent.length > 8) recent.shift();
+    }
+  }
 });
 
 

@@ -369,12 +369,13 @@ export function parseUorlV2Model(
     );
   }
   const wantWasm = opts?.mountWasmSimd ?? true;
+  const prelimMode = recordedMode ?? opts?.memMode ?? 0;
   const prelimFullWasm =
     wantWasm &&
     (header.version === UORL_V8_VERSION ||
       (header.version === UORL_V10_VERSION &&
-        (recordedMode ?? opts?.memMode ?? 0) === 0 &&
-        header.shModes !== ASSOC_MODES_V11B));
+        ((prelimMode === 0 && header.shModes !== ASSOC_MODES_V11B) ||
+          (prelimMode >= 6 && prelimMode <= 10 && header.shModes === ASSOC_MODES_V11B))));
   const v10 = isV10 ? parseUorlV10Sections(bytes, header, wantWasm && !prelimFullWasm) : null;
   const manifestMemMode = inferMemModeFromManifestRun(v10?.manifest?.run);
 
@@ -554,10 +555,17 @@ export function parseUorlV2Model(
           ? 6
           : 0
       : 0);
+  const isV11ModeSupported =
+    header.version === UORL_V10_VERSION &&
+    detectedMemMode >= 6 &&
+    detectedMemMode <= 10 &&
+    shModes === ASSOC_MODES_V11B &&
+    blocks.every((blk) => blk.wAttnK.rows === qkRows && blk.wAttnV?.rows === dModel);
   const canFullWasm =
     wantWasm &&
-    detectedMemMode === 0 &&
-    (header.version === UORL_V8_VERSION || header.version === UORL_V10_VERSION);
+    ((detectedMemMode === 0 &&
+      (header.version === UORL_V8_VERSION || header.version === UORL_V10_VERSION)) ||
+      isV11ModeSupported);
 
   const model: UorlV2Model = {
     header,

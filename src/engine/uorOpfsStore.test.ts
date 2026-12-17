@@ -1,0 +1,118 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  OpfsChunkPager,
+  createMemoryOpfsBackend,
+  deleteOpfsPackage,
+  formatUorAddr,
+  getOpfsStorageStats,
+  loadPackageBytesFromOpfs,
+  savePackageToOpfs,
+} from './uorOpfsStore.ts';
+
+function makeDeterministicBytes(len: number, seed: number): Uint8Array {
+  const out = new Uint8Array(len);
+  let x = seed >>> 0;
+  for (let i = 0; i < len; i++) {
+    x = (Math.imul(x, 1664525) + 1013904223) >>> 0;
+    out[i] = (x >>> 24) & 0xff;
+  }
+  return out;
+}
+
+test('UOR-ADDR OPFS store deduplicates identical chunks across checkpoints and verifies SHA-256 on load', async () => {
+  const backend = createMemoryOpfsBackend();
+  const chunkSizeBytes = 4096;
+
+  // Package A: 12 KiB (3 distinct 4 KiB chunks)
+  const chunk0 = makeDeterministicBytes(4096, 11);
+  const chunk1 = makeDeterministicBytes(4096, 22);
+  const chunk2 = makeDeterministicBytes(4096, 33);
+  const pkgABytes = new Uint8Array(12288);
+  pkgABytes.set(chunk0, 0);
+  pkgABytes.set(chunk1, 4096);
+  pkgABytes.set(chunk2, 8192);
+
+  const savedA = await savePackageToOpfs(
+    pkgABytes,
+    { filename: 'v11f-step5k.uor-lut', version: 10, memMode: 10, trained: true, chunkSizeBytes },
+    { backend }
+  );
+  assert.equal(savedA.chunkHashes.length, 3);
+  assert.equal(savedA.uniqueChunkCount, 3);
+  assert.ok(formatUorAddr(savedA.chunkHashes[0]).startsWith('uor://sha256/'));
+
+  // Package B shares chunk0 & chunk1 (e.g. frozen embeddings/anchors) and mutates only chunk2
+  const chunk2Alt = makeDeterministicBytes(4096, 44);
+  const pkgBBytes = new Uint8Array(12288);
+  pkgBBytes.set(chunk0, 0);
+  pkgBBytes.set(chunk1, 4096);
+  pkgBBytes.set(chunk2Alt, 8192);
+
+  const savedB = await savePackageToOpfs(
+    pkgBBytes,
+    { filename: 'v11f-step10k.uor-lut', version: 10, memMode: 10, trained: true, chunkSizeBytes },
+    { backend }
+  );
+  assert.equal(savedB.dedupSavedBytes, 8192);
+
+  const stats = await getOpfsStorageStats(backend);
+  assert.equal(stats.packageCount, 2);
+  assert.equal(stats.uniqueChunkCount, 4); // chunk0, chunk1, chunk2, chunk2Alt
+  assert.equal(stats.logicalBytes, 24576);
+  assert.equal(stats.storedDiskBytes, 16384);
+  assert.equal(stats.dedupSavedBytes, 8192);
+
+  const loadedA = await loadPackageBytesFromOpfs(savedA.id, { backend });
+  assert.deepEqual(loadedA.bytes, pkgABytes);
+
+  // Deleting A reclaims ONLY chunk2; shared chunk0 & chunk1 stay intact for B
+  const delA = await deleteOpfsPackage(savedA.id, backend);
+  assert.equal(delA.deleted, true);
+  assert.equal(delA.reclaimedChunks, 1);
+
+  const loadedB = await loadPackageBytesFromOpfs(savedB.id, { backend });
+  assert.deepEqual(loadedB.bytes, pkgBBytes);
+
+  // Corrupting a stored chunk triggers strict UOR-ADDR verification failure
+  await backend.writeChunk(savedB.chunkHashes[2], makeDeterministicBytes(4096, 999));
+  await assert.rejects(
+    loadPackageBytesFromOpfs(savedB.id, { backend }),
+    /UOR-ADDR integrity mismatch/
+  );
+});
+
+test('OpfsChunkPager stays strictly under maxHotBytes budget via LRU eviction', async () => {
+  const backend = createMemoryOpfsBackend();
+  const chunkSizeBytes = 2048;
+  const raw = makeDeterministicBytes(8192, 777); // 4 chunks x 2 KiB
+  const saved = await savePackageToOpfs(
+    raw,
+    { filename: 'sharded-test.uor-lut', version: 10, memMode: 10, chunkSizeBytes },
+    { backend }
+  );
+
+  // Allow at most 2 chunks (4 KiB) in hot RAM at once
+  const pager = new OpfsChunkPager({ maxHotBytes: 4096, backend });
+
+  const slice0 = await pager.readPackageRange(saved, 100, 1500);
+  assert.deepEqual(slice0, raw.subarray(100, 1600));
+
+  // Cross-chunk range touching chunk 1 & chunk 2
+  const slice12 = await pager.readPackageRange(saved, 3900, 500);
+  assert.deepEqual(slice12, raw.subarray(3900, 4400));
+
+  // Cold read on chunk 3 forces eviction so hotBytes never exceeds 4096 B
+  const slice3 = await pager.readPackageRange(saved, 6200, 1000);
+  assert.deepEqual(slice3, raw.subarray(6200, 7200));
+
+  const pStats = pager.getStats();
+  assert.ok(pStats.hotBytes <= 4096, `hotBytes ${pStats.hotBytes} exceeded budget`);
+  assert.equal(pStats.cachedChunks, 2);
+  assert.ok(pStats.evictions >= 2);
+
+  // Re-reading chunk 2 + chunk 3 hits hot cache; chunk 0 misses and re-hydrates from SSD
+  const hitBytes = await pager.readPackageRange(saved, 4500, 200);
+  assert.deepEqual(hitBytes, raw.subarray(4500, 4700));
+  assert.ok(pager.getStats().hits >= 1);
+});

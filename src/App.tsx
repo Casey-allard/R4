@@ -277,8 +277,8 @@ import { HopfBrandMark } from './components/StudioGraphics';
 import { StudioToastItem, StudioToastStack, StudioToastTone } from './components/StudioToastStack';
 import {
   buildCheckpointRecord,
+  loadNativeUorlBytesWithWorker,
   LoadedCheckpointRecord,
-  parseNativeUorlBinaryToSession,
 } from './engine/loadNativeUorlFile';
 
 const CursorExplorer = lazy(() =>
@@ -1894,7 +1894,12 @@ export default function App() {
 
   const handleNativeUorlLoaded = useCallback(
     (session: NativeUorlLoadedSession, openInChat?: boolean) => {
-      setActiveNativeUorl(session);
+      setActiveNativeUorl((prev) => {
+        if (prev?.workerClient && prev.workerClient !== session.workerClient) {
+          prev.workerClient.dispose();
+        }
+        return session;
+      });
       setHarnessTarget({
         kind: 'native-uorl',
         modelName: session.filename,
@@ -1926,7 +1931,9 @@ export default function App() {
     async (file: File, openInChat = true) => {
       try {
         const buf = await file.arrayBuffer();
-        const session = parseNativeUorlBinaryToSession(buf, file.name);
+        const { session } = await loadNativeUorlBytesWithWorker(buf, file.name, {
+          preferWorker: true,
+        });
         handleNativeUorlLoaded(session, openInChat);
       } catch (err) {
         pushToast(
@@ -5254,7 +5261,7 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
         }
       };
 
-      // Path 0a: Native UOR-R4 `.uor-lut` (v2–v9) browser binary execution (real tokens + measured tok/s)
+      // Path 0a: Native UOR-R4 `.uor-lut` (v2–v10) off-thread Worker execution + unified multi-round tool loop
       if (isNativeUorl) {
         const abortController = new AbortController();
         nativeUorlAbortRef.current = abortController;
@@ -5265,58 +5272,197 @@ print("Gauss linking number per pair: Lk = +1 | U(1) holonomy per full loop: dph
             );
           }
           setActiveStreamPhase('streaming');
-          let streamedText = '';
           const maxTokensNum =
             maxOutputTokens === 'auto'
-              ? 128
-              : Math.min(256, Math.max(16, Number(maxOutputTokens) || 64));
-          const nativeResult = await generateNativeUorlReply(activeNativeUorl, promptWithContext, {
-            maxNewTokens: maxTokensNum,
-            signal: abortController.signal,
-            onToken: (piece, stats) => {
-              streamedText += piece;
-              if (stats.headBetaQ8) {
-                setNativeHeadTelemetry({
-                  headBetaQ8: stats.headBetaQ8,
-                  headMemRms: stats.headMemRms ?? [],
-                });
+              ? 192
+              : Math.min(2048, Math.max(16, Number(maxOutputTokens) || 128));
+          const nativeToolCapable =
+            effectiveMode !== 'ask' &&
+            (activeNativeUorl.dModel ?? 0) >= 512 &&
+            (activeNativeUorl.vocabSize ?? 0) >= 4096;
+          const nativeSystemHeader = nativeToolCapable
+            ? buildConvertedAgentSystemPrompt({
+                modelId: activeNativeUorl.filename,
+                backend: 'native-wasm',
+                mode: harnessMode,
+                allowOnlineTools,
+                enabledTools,
+                mcpTools: activeMcpTools,
+                activeFile: activeFile ? { path: activeFile.path, content: activeFile.content } : null,
+                filePaths: files.map((f) => f.path),
+                activeGithubRepo: githubConnection.activeRepo?.repo ?? null,
+                localFolderName,
+              })
+            : '';
+
+          let roundPrompt = nativeToolCapable
+            ? `${nativeSystemHeader}\n\nUser: ${promptWithContext}\nAssistant:`
+            : promptWithContext;
+          const mcpToolNames = activeMcpTools.map((t) => t.qualifiedName);
+          let accumToolLogs: StudioToolCallLog[] = [];
+          let latestTaskSteps: AgentTaskStep[] | undefined = initialSeededSteps
+            ? initialSeededSteps.map((s) => ({ ...s }))
+            : undefined;
+          let publishedArtifactNames: string[] = [];
+          let accumVisuals: ChatInlineVisual[] = [];
+          let latestProposedEdit: ProposedCodeEdit | undefined;
+          let currentWorkingFiles = [...files];
+          const seenNativeToolSigs = new Set<string>();
+          let finalNativeResult = null as Awaited<ReturnType<typeof generateNativeUorlReply>> | null;
+          let finalDisplayText = '';
+          const MAX_NATIVE_ROUNDS = effectiveMode === 'ask' ? 1 : 4;
+
+          for (let round = 0; round < MAX_NATIVE_ROUNDS; round++) {
+            if (abortController.signal.aborted) break;
+            let streamedText = '';
+            const roundResult = await generateNativeUorlReply(activeNativeUorl, roundPrompt, {
+              maxNewTokens: maxTokensNum,
+              rawPrompt: round > 0 || nativeToolCapable,
+              signal: abortController.signal,
+              onToken: (piece, stats) => {
+                streamedText += piece;
+                if (stats.headBetaQ8) {
+                  setNativeHeadTelemetry({
+                    headBetaQ8: stats.headBetaQ8,
+                    headMemRms: stats.headMemRms ?? [],
+                  });
+                }
+                updateAssistant((msg) => ({
+                  ...msg,
+                  content: streamedText,
+                  streamPhase: 'streaming',
+                  streamStats: {
+                    elapsedMs: Math.max(1, Math.round(stats.elapsedMs)),
+                    streamedTokens: stats.tokensGenerated,
+                    streamTokPerSec: stats.tokensPerSec,
+                    d11IngestTokPerSec: stats.tokensPerSec,
+                    d11ComputeUs: Math.round(stats.elapsedMs * 1000),
+                    modelName: activeNativeUorl.filename,
+                  },
+                }));
+              },
+            });
+
+            finalNativeResult = roundResult;
+            if (roundResult.headBetaQ8) {
+              setNativeHeadTelemetry({
+                headBetaQ8: roundResult.headBetaQ8,
+                headMemRms: roundResult.headMemRms ?? [],
+              });
+            }
+            recordFullTurnTrace(roundResult.trace);
+            recordTraceToServer(roundResult.trace);
+
+            const parsed =
+              effectiveMode !== 'ask'
+                ? parseAgentToolCalls(roundResult.text, mcpToolNames)
+                : { calls: [], cleanText: roundResult.text };
+
+            if (parsed.calls.length === 0 || round === MAX_NATIVE_ROUNDS - 1) {
+              finalDisplayText = parsed.cleanText || roundResult.text;
+              break;
+            }
+
+            const xmlResponses: string[] = [];
+            for (const call of parsed.calls.slice(0, 4)) {
+              const callSig = `${call.name}:${JSON.stringify(call.arguments)}`;
+              if (seenNativeToolSigs.has(callSig)) {
+                xmlResponses.push(
+                  `<tool_response name="${call.name}" ok="false">\nDuplicate tool call skipped.\n</tool_response>`
+                );
+                continue;
               }
+              seenNativeToolSigs.add(callSig);
+              setActiveStreamPhase('tool');
               updateAssistant((msg) => ({
                 ...msg,
-                content: streamedText,
-                streamPhase: 'streaming',
-                streamStats: {
-                  elapsedMs: Math.max(1, Math.round(stats.elapsedMs)),
-                  streamedTokens: stats.tokensGenerated,
-                  streamTokPerSec: stats.tokensPerSec,
-                  d11IngestTokPerSec: stats.tokensPerSec,
-                  d11ComputeUs: Math.round(stats.elapsedMs * 1000),
-                  modelName: activeNativeUorl.filename,
-                },
+                streamPhase: 'tool',
+                activeToolName: call.name,
               }));
-            },
-          });
+              const execRes = await executeAgentTool(call, {
+                currentFiles: currentWorkingFiles,
+                readOnlyPlanMode: effectiveMode === 'plan',
+              });
+              if (execRes.nextFiles) currentWorkingFiles = execRes.nextFiles;
+              accumToolLogs = [...accumToolLogs, execRes.log];
+              setRecentToolCalls((prev) => [execRes.log, ...prev].slice(0, 16));
+              if (execRes.taskSteps && execRes.taskSteps.length > 0) {
+                latestTaskSteps = execRes.taskSteps;
+                syncActivePlanSteps(latestTaskSteps);
+              } else if (latestTaskSteps && latestTaskSteps.length > 0 && call.name !== 'task_plan') {
+                latestTaskSteps = advanceTaskStepsForTool(
+                  latestTaskSteps,
+                  call.name,
+                  execRes.log.ok
+                );
+                syncActivePlanSteps(latestTaskSteps);
+              }
+              if (execRes.artifact && !publishedArtifactNames.includes(execRes.artifact.name)) {
+                publishedArtifactNames = [...publishedArtifactNames, execRes.artifact.name];
+              }
+              if (execRes.visuals && execRes.visuals.length > 0) {
+                for (const vis of execRes.visuals) {
+                  if (!publishedArtifactNames.includes(vis.name)) {
+                    publishedArtifactNames = [...publishedArtifactNames, vis.name];
+                  }
+                  const idx = accumVisuals.findIndex((v) => v.name === vis.name);
+                  if (idx >= 0) accumVisuals[idx] = vis;
+                  else accumVisuals = [...accumVisuals, vis];
+                }
+              }
+              if (execRes.edit) latestProposedEdit = execRes.edit;
 
-          recordFullTurnTrace(nativeResult.trace);
-          recordTraceToServer(nativeResult.trace);
-          updateAssistant((msg) => ({
-            ...msg,
-            content: nativeResult.text,
-            engineLabel: nativeResult.backendLabel,
-            isStreaming: false,
-            streamPhase: 'done',
-            streamStats: {
-              elapsedMs: Math.max(1, Math.round(nativeResult.elapsedMs)),
-              streamedTokens: nativeResult.completionTokens,
-              streamTokPerSec: nativeResult.tokensPerSec,
-              d11IngestTokPerSec: nativeResult.tokensPerSec,
-              d11ComputeUs: Math.round(nativeResult.elapsedMs * 1000),
-              modelName: activeNativeUorl.filename,
-            },
-          }));
-          setPulseCounter((c) => c + 1);
-          setActiveStreamPhase('done');
-          notifyTurnCompleteIfAway(nativeResult.text);
+              updateAssistant((msg) => ({
+                ...msg,
+                toolCalls: accumToolLogs,
+                taskSteps: isExecutingPlanTurn ? undefined : latestTaskSteps,
+                artifactNames: publishedArtifactNames,
+                inlineVisuals: accumVisuals.length > 0 ? accumVisuals : undefined,
+                proposedEdit: latestProposedEdit,
+                activeToolName: undefined,
+              }));
+              xmlResponses.push(
+                `<tool_response name="${call.name}" ok="${execRes.log.ok}">\n${execRes.log.output}\n</tool_response>`
+              );
+            }
+
+            if (accumToolLogs.length > 0) {
+              setActiveStreamPhase('streaming');
+              roundPrompt = `${roundPrompt}${roundResult.text}\n${xmlResponses.join('\n')}\nAssistant:`;
+            }
+          }
+
+          if (finalNativeResult) {
+            const finalContent =
+              finalDisplayText.trim() ||
+              (accumToolLogs.length > 0
+                ? accumToolLogs.map((l) => `**${l.name}**:\n\`\`\`\n${l.output}\n\`\`\``).join('\n\n')
+                : finalNativeResult.text);
+            updateAssistant((msg) => ({
+              ...msg,
+              content: finalContent,
+              toolCalls: accumToolLogs.length > 0 ? accumToolLogs : msg.toolCalls,
+              taskSteps: isExecutingPlanTurn ? undefined : latestTaskSteps ?? msg.taskSteps,
+              artifactNames:
+                publishedArtifactNames.length > 0 ? publishedArtifactNames : msg.artifactNames,
+              inlineVisuals: accumVisuals.length > 0 ? accumVisuals : msg.inlineVisuals,
+              proposedEdit: latestProposedEdit ?? msg.proposedEdit,
+              engineLabel: finalNativeResult.backendLabel,
+              isStreaming: false,
+              streamPhase: 'done',
+              streamStats: {
+                elapsedMs: Math.max(1, Math.round(finalNativeResult.elapsedMs)),
+                streamedTokens: finalNativeResult.completionTokens,
+                streamTokPerSec: finalNativeResult.tokensPerSec,
+                d11IngestTokPerSec: finalNativeResult.prefillTokensPerSec,
+                d11ComputeUs: Math.round(finalNativeResult.elapsedMs * 1000),
+                modelName: activeNativeUorl.filename,
+              },
+            }));
+            setPulseCounter((c) => c + 1);
+            setActiveStreamPhase('done');
+            notifyTurnCompleteIfAway(finalContent);
+          }
         } catch (err: unknown) {
           const message = err instanceof Error ? err.message : 'Native UORL inference error.';
           updateAssistant((msg) => ({

@@ -67,6 +67,7 @@ export interface WasmFullModelLike {
     readonly roDim: number;
     readonly shModes: number;
   };
+  readonly memMode?: number;
   embedQ8: Int16Array;
   blocks: WasmBlockLike[];
   roProj: WasmBitPlaneMatrixLike;
@@ -82,6 +83,9 @@ export interface WasmRuntimeStateLike {
   harmonicMem: Int32Array[];
   carrier: Int32Array;
   normed: Int32Array;
+  prevKHat?: BigInt64Array[];
+  lastHeadBetaQ8?: Int16Array;
+  lastHeadMemRms?: Float32Array;
 }
 
 // ============================================================================
@@ -165,6 +169,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   const i32Load16S = (offset = 0) => [0x2e, 0x01, ...uleb(offset)];
   const i32Load16U = (offset = 0) => [0x2f, 0x01, ...uleb(offset)];
   const i32Store = (offset = 0) => [0x36, 0x02, ...uleb(offset)];
+  const i64Store = (offset = 0) => [0x37, 0x03, ...uleb(offset)];
   const i32Store8 = (offset = 0) => [0x3a, 0x00, ...uleb(offset)];
   const i32Store16 = (offset = 0) => [0x3b, 0x01, ...uleb(offset)];
 
@@ -1032,24 +1037,26 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
 
   // --------------------------------------------------------------------------
   // FN 10: hopf_step(modelDescPtr, blkDescPtr, stateDescPtr, blockIdx)
-  // Full S^3 rotor + Hopf + L=4 SH + 4-tap conv + 8-mode Gated Delta-Rule (v8/v10).
+  // Full S^3 rotor + Hopf + L=4 SH + 4-tap conv + mem_mode 0 & 6..10 (V11-B..F).
   // --------------------------------------------------------------------------
   const fnHopfStep = (() => {
     const Q30 = 1 << 30;
     // Params: 0=mDesc, 1=bDesc, 2=sDesc, 3=blockIdx
-    // i32 locals (4..31 -> 28 locals):
+    // i32 locals (4..35 -> 32 locals):
     const L_d = 4, L_nh = 5, L_shm = 6, L_resLim = 7, L_dHead = 8;
     const L_normedPtr = 9, L_carrierPtr = 10, L_vProjPtr = 11, L_qProjPtr = 12, L_kProjPtr = 13;
     const L_shBasisPtr = 14, L_hmemPtr = 15, L_chistPtr = 16, L_kShPtr = 17, L_qShPtr = 18;
     const L_wPtr = 19, L_h = 20, L_m = 21, L_c = 22, L_dim = 23;
     const L_decay = 24, L_v0 = 25, L_convOut = 26, L_mixOut = 27, L_acc32 = 28;
     const L_tmp = 29, L_tmp2 = 30, L_memBase = 31;
-    // i64 locals (32..49 -> 18 locals):
-    const L_dq0 = 32, L_dq1 = 33, L_dq2 = 34, L_dq3 = 35;
-    const L_a1 = 36, L_b1 = 37, L_c1 = 38, L_d1 = 39;
-    const L_a2 = 40, L_b2 = 41, L_c2 = 42, L_d2 = 43;
-    const L_r0 = 44, L_r1 = 45, L_r2 = 46, L_r3 = 47;
-    const L_ks = 48, L_qs = 49;
+    const L_memMode = 32, L_wAttnQRows = 33, L_betaQ8 = 34, L_nb = 35;
+    // i64 locals (36..57 -> 22 locals):
+    const L_dq0 = 36, L_dq1 = 37, L_dq2 = 38, L_dq3 = 39;
+    const L_a1 = 40, L_b1 = 41, L_c1 = 42, L_d1 = 43;
+    const L_a2 = 44, L_b2 = 45, L_c2 = 46, L_d2 = 47;
+    const L_r0 = 48, L_r1 = 49, L_r2 = 50, L_r3 = 51;
+    const L_ks = 52, L_qs = 53;
+    const L_err64 = 54, L_vold64 = 55, L_hmSq64 = 56, L_d64 = 57;
 
     const emitRotorRow = (rowIdx: number, dst64: number) => [
       ...i64Const(0), ...localSet(dst64),
@@ -1072,15 +1079,50 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
       ...localGet(L_wPtr), ...localGet(L_d), ...i32Const(1), 0x74, 0x6a, ...localSet(L_wPtr),
     ];
 
+    const emitShiftConv = () => [
+      // 4-tap causal shift-conv (exact i64 accumulation)
+      // val = normed[dim] (L_a1), h1 = chist[dim] (L_b1), h2 = chist[d+dim] (L_c1), h3 = chist[2*d+dim] (L_d1)
+      ...localGet(L_normedPtr), ...localGet(L_dim), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac, ...localSet(L_a1),
+      ...localGet(L_chistPtr), ...localGet(L_dim), ...i32Const(2), 0x74, 0x6a, ...localTee(L_tmp), ...i32Load(0), 0xac, ...localSet(L_b1),
+      ...localGet(L_tmp), ...localGet(L_d), ...i32Const(2), 0x74, 0x6a, ...localTee(L_tmp2), ...i32Load(0), 0xac, ...localSet(L_c1),
+      ...localGet(L_tmp2), ...localGet(L_d), ...i32Const(2), 0x74, 0x6a, ...localTee(L_memBase), ...i32Load(0), 0xac, ...localSet(L_d1),
+      // wPtr = bDesc.wConv + dim*2
+      ...localGet(1), ...i32Load(0), ...localGet(L_dim), ...i32Const(1), 0x74, 0x6a, ...localSet(L_wPtr),
+      // convAcc = val*wc0 + h1*wc1 + h2*wc2 + h3*wc3
+      ...localGet(L_a1), ...localGet(L_wPtr), ...i32Load16S(0), 0xac, 0x7e,
+      ...localGet(L_b1), ...localGet(L_wPtr), ...localGet(L_d), ...i32Const(1), 0x74, 0x6a, ...localTee(L_wPtr), ...i32Load16S(0), 0xac, 0x7e, 0x7c,
+      ...localGet(L_c1), ...localGet(L_wPtr), ...localGet(L_d), ...i32Const(1), 0x74, 0x6a, ...localTee(L_wPtr), ...i32Load16S(0), 0xac, 0x7e, 0x7c,
+      ...localGet(L_d1), ...localGet(L_wPtr), ...localGet(L_d), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac, 0x7e, 0x7c,
+      ...i64Const(10), 0x87,
+      ...localSet(L_ks),
+      ...i64Const(0), ...localGet(L_resLim), 0xac, 0x7d, ...localSet(L_a2), // -resLim
+      // store clamp(L_ks, -resLim, resLim) into L_convOut
+      ...localGet(L_ks), ...localGet(L_a2), 0x53,
+      0x04, I32,
+        ...i32Const(0), ...localGet(L_resLim), 0x6b,
+      0x05,
+        ...localGet(L_ks), ...localGet(L_resLim), 0xac, 0x55,
+        0x04, I32, ...localGet(L_resLim), 0x05, ...localGet(L_ks), 0xa7, 0x0b,
+      0x0b,
+      ...localSet(L_convOut),
+      // Shift convHist: chist[2*d+dim]=h2, chist[d+dim]=h1, chist[dim]=val
+      ...localGet(L_memBase), ...localGet(L_c1), 0xa7, ...i32Store(0),
+      ...localGet(L_tmp2), ...localGet(L_b1), 0xa7, ...i32Store(0),
+      ...localGet(L_tmp), ...localGet(L_a1), 0xa7, ...i32Store(0),
+    ];
+
     return wrapBody([
       2,
-      28, I32,
-      18, I64,
+      32, I32,
+      22, I64,
       // Load metadata & pointers
+      ...localGet(0), ...i32Load(4), ...localSet(L_nb),
       ...localGet(0), ...i32Load(8), ...localSet(L_d),
       ...localGet(0), ...i32Load(24), ...localSet(L_nh),
       ...localGet(0), ...i32Load(36), ...localSet(L_shm),
       ...localGet(0), ...i32Load(40), ...localSet(L_resLim),
+      ...localGet(0), ...i32Load(120), ...localSet(L_memMode),
+      ...localGet(0), ...i32Load(124), ...localSet(L_wAttnQRows),
       ...localGet(L_d), ...localGet(L_nh), 0x6d, ...localSet(L_dHead), // d / nh
       ...localGet(2), ...i32Load(20), ...localSet(L_normedPtr),
       ...localGet(2), ...i32Load(16), ...localSet(L_carrierPtr),
@@ -1185,7 +1227,10 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
       ...localGet(L_tmp), ...localGet(L_tmp2), ...localGet(L_decay), ...localGet(L_shBasisPtr),
       ...callFn(FN_EVAL_SH_L4),
 
-      // 4. Head loop h = 0..nh-1
+      // 4. Branch: memMode === 0 vs memMode >= 6 (V11-B..F)
+      ...localGet(L_memMode), ...i32Const(0), 0x46,
+      0x04, 0x40,
+      // ---- memMode === 0: original SH-projected 8-mode Delta-Rule ----
       ...i32Const(0), ...localSet(L_h),
       0x02, 0x40,
         0x03, 0x40,
@@ -1256,35 +1301,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
               ...localGet(L_v0), ...i32Const(2048), 0x4a,
               0x04, 0x40, ...i32Const(2048), ...localSet(L_v0), 0x0b,
 
-              // 4-tap causal shift-conv (exact i64 accumulation)
-              // val = normed[dim] (L_a1), h1 = chist[dim] (L_b1), h2 = chist[d+dim] (L_c1), h3 = chist[2*d+dim] (L_d1)
-              ...localGet(L_normedPtr), ...localGet(L_dim), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac, ...localSet(L_a1),
-              ...localGet(L_chistPtr), ...localGet(L_dim), ...i32Const(2), 0x74, 0x6a, ...localTee(L_tmp), ...i32Load(0), 0xac, ...localSet(L_b1),
-              ...localGet(L_tmp), ...localGet(L_d), ...i32Const(2), 0x74, 0x6a, ...localTee(L_tmp2), ...i32Load(0), 0xac, ...localSet(L_c1),
-              ...localGet(L_tmp2), ...localGet(L_d), ...i32Const(2), 0x74, 0x6a, ...localTee(L_memBase), ...i32Load(0), 0xac, ...localSet(L_d1),
-              // wPtr = bDesc.wConv + dim*2
-              ...localGet(1), ...i32Load(0), ...localGet(L_dim), ...i32Const(1), 0x74, 0x6a, ...localSet(L_wPtr),
-              // convAcc = val*wc0 + h1*wc1 + h2*wc2 + h3*wc3
-              ...localGet(L_a1), ...localGet(L_wPtr), ...i32Load16S(0), 0xac, 0x7e,
-              ...localGet(L_b1), ...localGet(L_wPtr), ...localGet(L_d), ...i32Const(1), 0x74, 0x6a, ...localTee(L_wPtr), ...i32Load16S(0), 0xac, 0x7e, 0x7c,
-              ...localGet(L_c1), ...localGet(L_wPtr), ...localGet(L_d), ...i32Const(1), 0x74, 0x6a, ...localTee(L_wPtr), ...i32Load16S(0), 0xac, 0x7e, 0x7c,
-              ...localGet(L_d1), ...localGet(L_wPtr), ...localGet(L_d), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac, 0x7e, 0x7c,
-              ...i64Const(10), 0x87,
-              ...localSet(L_ks),
-              ...i64Const(0), ...localGet(L_resLim), 0xac, 0x7d, ...localSet(L_a2), // -resLim
-              // store clamp(L_ks, -resLim, resLim) into L_convOut
-              ...localGet(L_ks), ...localGet(L_a2), 0x53,
-              0x04, I32,
-                ...i32Const(0), ...localGet(L_resLim), 0x6b,
-              0x05,
-                ...localGet(L_ks), ...localGet(L_resLim), 0xac, 0x55,
-                0x04, I32, ...localGet(L_resLim), 0x05, ...localGet(L_ks), 0xa7, 0x0b,
-              0x0b,
-              ...localSet(L_convOut),
-              // Shift convHist: chist[2*d+dim]=h2, chist[d+dim]=h1, chist[dim]=val
-              ...localGet(L_memBase), ...localGet(L_c1), 0xa7, ...i32Store(0),
-              ...localGet(L_tmp2), ...localGet(L_b1), 0xa7, ...i32Store(0),
-              ...localGet(L_tmp), ...localGet(L_a1), 0xa7, ...i32Store(0),
+              ...emitShiftConv(),
 
               // 8-mode bounded shift-only Gated Delta-Rule (native i32, zero overflow!)
               ...localGet(L_hmemPtr), ...localGet(L_dim), ...localGet(L_shm), 0x6c, ...i32Const(2), 0x74, 0x6a,
@@ -1348,6 +1365,256 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
           ...localGet(L_h), ...i32Const(1), 0x6a, ...localSet(L_h),
           0x0c, 0,
         0x0b,
+      0x0b,
+      0x05,
+      // ---- memMode >= 6 (V11-B..F, Q18 + QK-Norm + Delayed Write + L1/L3/Bias Gate) ----
+      ...i32Const(0), ...localSet(L_h),
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_h), ...localGet(L_nh), 0x4e, 0x0d, 1,
+          // decayIdx = nh <= 4 ? ((h * 2 + 1) & 7) : (h & 7)
+          // For memMode >= 8 read from headDecaysPtr + 32 (Q10), else headDecaysPtr (Q8)
+          ...localGet(0), ...i32Load(116),
+          ...localGet(L_memMode), ...i32Const(8), 0x4e,
+          0x04, I32, ...i32Const(32), 0x05, ...i32Const(0), 0x0b,
+          0x6a,
+          ...localGet(L_nh), ...i32Const(4), 0x4c,
+          0x04, I32,
+            ...localGet(L_h), ...i32Const(1), 0x74, ...i32Const(1), 0x6a, ...i32Const(7), 0x71,
+          0x05,
+            ...localGet(L_h), ...i32Const(7), 0x71,
+          0x0b,
+          ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...localSet(L_decay),
+
+          // 4a. qkNormHeadQ8Into(kProj + h*shm) -> qSh[m] = curK, kSh[m] = prevKHat[...], prevKHat[...] = curK
+          // L_ks = sum(kProj[h*shm+m]^2) as i64
+          ...i64Const(0), ...localSet(L_ks),
+          ...localGet(L_h), ...localGet(L_shm), 0x6c, ...localSet(L_tmp2), // headBase = h * shm
+          ...i32Const(0), ...localSet(L_m),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_m), ...localGet(L_shm), 0x4e, 0x0d, 1,
+              ...localGet(L_kProjPtr), ...localGet(L_tmp2), ...localGet(L_m), 0x6a, ...i32Const(2), 0x74, 0x6a,
+              ...i32Load(0), 0xac, ...localTee(L_a1), ...localGet(L_a1), 0x7e,
+              ...localGet(L_ks), 0x7c, ...localSet(L_ks),
+              ...localGet(L_m), ...i32Const(1), 0x6a, ...localSet(L_m),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+          ...localGet(L_ks), ...callFn(FN_ISQRT64), ...localSet(L_ks), // r = isqrt(s2)
+
+          // prevBasePtr = prevKHatPtr + (blockIdx * nh * shm + h * shm) * 4
+          ...localGet(2), ...i32Load(96),
+          ...localGet(3), ...localGet(L_nh), 0x6c, ...localGet(L_shm), 0x6c,
+          ...localGet(L_tmp2), 0x6a, ...i32Const(2), 0x74, 0x6a,
+          ...localSet(L_wPtr),
+
+          ...i32Const(0), ...localSet(L_m),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_m), ...localGet(L_shm), 0x4e, 0x0d, 1,
+              // curK = r > 0 ? i32((i64(kProj[h*shm+m]) * 256) / r) : 0
+              ...localGet(L_ks), ...i64Const(0), 0x55,
+              0x04, I32,
+                ...localGet(L_kProjPtr), ...localGet(L_tmp2), ...localGet(L_m), 0x6a, ...i32Const(2), 0x74, 0x6a,
+                ...i32Load(0), 0xac, ...i64Const(256), 0x7e, ...localGet(L_ks), 0x7f, 0xa7,
+              0x05,
+                ...i32Const(0),
+              0x0b,
+              ...localSet(L_tmp), // curK
+              // qSh[m] = curK
+              ...localGet(L_qShPtr), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a, ...localGet(L_tmp), ...i32Store(0),
+              // kSh[m] = prevKHat[m]
+              ...localGet(L_kShPtr), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a,
+              ...localGet(L_wPtr), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a, ...localTee(L_memBase),
+              ...i32Load(0), ...i32Store(0),
+              // prevKHat[m] = curK
+              ...localGet(L_memBase), ...localGet(L_tmp), ...i32Store(0),
+              ...localGet(L_m), ...i32Const(1), 0x6a, ...localSet(L_m),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+
+          // 4b. Compute betaQ8 (mode 6: 128; mode 7..8: L1; mode 9: L3; mode 10: L3 + gateBias wShQ[h])
+          ...localGet(L_memMode), ...i32Const(7), 0x4e,
+          ...localGet(L_wAttnQRows), ...localGet(L_nh), 0x46,
+          0x71,
+          0x04, I32,
+            // z = qProj[h]
+            ...localGet(L_qProjPtr), ...localGet(L_h), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...localSet(L_tmp),
+            ...localGet(L_memMode), ...i32Const(10), 0x4e,
+            0x04, 0x40,
+              // z = clamp(z + wShQ[h], -4096, 4096)
+              ...localGet(L_tmp),
+              ...localGet(1), ...i32Load(12), ...localGet(L_h), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0),
+              0x6a, 0xac, ...clampI64ToI32(L_qs, -4096, 4096), ...localSet(L_tmp),
+            0x0b,
+            ...localGet(L_memMode), ...i32Const(9), 0x4e,
+            0x04, I32,
+              // betaGateQ8L3(z)
+              ...localGet(L_tmp), ...i32Const(0), 0x46,
+              0x04, I32,
+                ...i32Const(128),
+              0x05,
+                // az = min(|z|, 65535); d64 = 128 + az; d3 = d64^3; t = (268435456 + (d3 >> 1)) / d3; z < 0 ? i32(t) : 256 - i32(t)
+                ...localGet(L_tmp), ...i32Const(0), 0x48,
+                0x04, I32, ...i32Const(0), ...localGet(L_tmp), 0x6b, 0x05, ...localGet(L_tmp), 0x0b,
+                ...localTee(L_tmp2), ...i32Const(65535), 0x4a,
+                0x04, I32, ...i32Const(65535), 0x05, ...localGet(L_tmp2), 0x0b,
+                0xac, ...i64Const(128), 0x7c, ...localSet(L_d64),
+                ...localGet(L_d64), ...localGet(L_d64), 0x7e, ...localGet(L_d64), 0x7e, ...localSet(L_qs), // d3
+                ...i64Const(268435456), ...localGet(L_qs), ...i64Const(1), 0x87, 0x7c, ...localGet(L_qs), 0x7f, 0xa7, // t
+                ...localSet(L_tmp2),
+                ...localGet(L_tmp), ...i32Const(0), 0x48,
+                0x04, I32, ...localGet(L_tmp2), 0x05, ...i32Const(256), ...localGet(L_tmp2), 0x6b, 0x0b,
+              0x0b,
+            0x05,
+              // betaGateQ8L1(z): num = z * 128; den = 64 + |z|; half = den >> 1; delta = (num + (num >= 0 ? half : -half)) / den; clamp(128 + delta, 0, 256)
+              ...localGet(L_tmp), 0xac, ...i64Const(128), 0x7e, ...localSet(L_ks), // num
+              ...localGet(L_tmp), ...i32Const(0), 0x48,
+              0x04, I32, ...i32Const(0), ...localGet(L_tmp), 0x6b, 0x05, ...localGet(L_tmp), 0x0b,
+              0xac, ...i64Const(64), 0x7c, ...localTee(L_d64), // den
+              ...i64Const(1), 0x87, ...localSet(L_qs), // half = den / 2
+              ...localGet(L_ks),
+              ...localGet(L_ks), ...i64Const(0), 0x59,
+              0x04, I64, ...localGet(L_qs), 0x05, ...i64Const(0), ...localGet(L_qs), 0x7d, 0x0b,
+              0x7c, ...localGet(L_d64), 0x7f,
+              ...i64Const(128), 0x7c, ...clampI64ToI32(L_qs, 0, 256),
+            0x0b,
+          0x05,
+            ...i32Const(128),
+          0x0b,
+          ...localSet(L_betaQ8),
+
+          // If last block, record lastHeadBeta[h] and clear headMemSq accumulator
+          ...localGet(3), ...localGet(L_nb), ...i32Const(1), 0x6b, 0x46,
+          0x04, 0x40,
+            ...localGet(2), ...i32Load(100), ...localGet(L_h), ...i32Const(2), 0x74, 0x6a,
+            ...localGet(L_betaQ8), ...i32Store(0),
+          0x0b,
+          ...i64Const(0), ...localSet(L_hmSq64),
+
+          // 4c. Channel loop c = 0..dHead-1
+          ...i32Const(0), ...localSet(L_c),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_c), ...localGet(L_dHead), 0x4e, 0x0d, 1,
+              ...localGet(L_h), ...localGet(L_dHead), 0x6c, ...localGet(L_c), 0x6a, ...localSet(L_dim),
+              // v0 = clamp(vProj[dim], -2048, 2048)
+              ...localGet(L_vProjPtr), ...localGet(L_dim), ...i32Const(2), 0x74, 0x6a, ...i32Load(0),
+              ...localTee(L_v0), ...i32Const(-2048), 0x48,
+              0x04, 0x40, ...i32Const(-2048), ...localSet(L_v0), 0x0b,
+              ...localGet(L_v0), ...i32Const(2048), 0x4a,
+              0x04, 0x40, ...i32Const(2048), ...localSet(L_v0), 0x0b,
+
+              ...emitShiftConv(),
+
+              // hmemBase = hmemPtr + dim * shm * 4
+              ...localGet(L_hmemPtr), ...localGet(L_dim), ...localGet(L_shm), 0x6c, ...i32Const(2), 0x74, 0x6a,
+              ...localSet(L_memBase),
+
+              // Pass 1 over modes: decayQ18 / decayQ18Q10 into dmArr[m] and accumulate vold64
+              ...i64Const(0), ...localSet(L_vold64),
+              ...i32Const(0), ...localSet(L_m),
+              0x02, 0x40,
+                0x03, 0x40,
+                  ...localGet(L_m), ...localGet(L_shm), 0x4e, 0x0d, 1,
+                  ...localGet(L_memBase), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+                  ...localTee(L_ks), // x (i64)
+                  ...localGet(L_decay), 0xac, 0x7e, ...localSet(L_a2), // prod64 = x * decay
+                  ...localGet(L_memMode), ...i32Const(8), 0x4e,
+                  0x04, I64,
+                    ...localGet(L_a2),
+                    ...localGet(L_ks), ...i64Const(0), 0x59,
+                    0x04, I64, ...i64Const(512), 0x05, ...i64Const(-512), 0x0b,
+                    0x7c, ...i64Const(1024), 0x7f,
+                  0x05,
+                    ...localGet(L_a2),
+                    ...localGet(L_ks), ...i64Const(0), 0x59,
+                    0x04, I64, ...i64Const(128), 0x05, ...i64Const(-128), 0x0b,
+                    0x7c, ...i64Const(256), 0x7f,
+                  0x0b,
+                  ...localTee(L_qs), // dm (i64)
+                  // dmArr[m] = i32(dm)
+                  ...localGet(2), ...i32Load(108), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a,
+                  ...localGet(L_qs), 0xa7, ...i32Store(0),
+                  // vold64 += i64(kSh[m]) * dm
+                  ...localGet(L_vold64),
+                  ...localGet(L_kShPtr), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+                  ...localGet(L_qs), 0x7e, 0x7c, ...localSet(L_vold64),
+                  ...localGet(L_m), ...i32Const(1), 0x6a, ...localSet(L_m),
+                  0x0c, 0,
+                0x0b,
+              0x0b,
+
+              // err64 = clamp(i64(v0) - (vold64 >> 18), -2048, 2048)
+              ...localGet(L_v0), 0xac, ...localGet(L_vold64), ...i64Const(18), 0x87, 0x7d,
+              ...clampI64(L_qs, -2048, 2048), ...localSet(L_err64),
+
+              // Pass 2 over modes: update hmem, accumulate acc64 = sum(qSh[m] * next) and hmSq64
+              ...i64Const(0), ...localSet(L_d64), // acc64
+              ...i32Const(0), ...localSet(L_m),
+              0x02, 0x40,
+                0x03, 0x40,
+                  ...localGet(L_m), ...localGet(L_shm), 0x4e, 0x0d, 1,
+                  // next = clamp(dmArr[m] + ((betaQ8 * kSh[m] * err) >> 6), -4194304, 4194304)
+                  ...localGet(2), ...i32Load(108), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+                  ...localGet(L_betaQ8), 0xac,
+                  ...localGet(L_kShPtr), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac, 0x7e,
+                  ...localGet(L_err64), 0x7e, ...i64Const(6), 0x87, 0x7c,
+                  ...clampI64(L_qs, -4_194_304, 4_194_304), ...localSet(L_ks), // next (i64)
+                  // hmem[memBase + m] = i32(next)
+                  ...localGet(L_memBase), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a,
+                  ...localGet(L_ks), 0xa7, ...i32Store(0),
+                  // if last block: hmSq64 += next * next
+                  ...localGet(3), ...localGet(L_nb), ...i32Const(1), 0x6b, 0x46,
+                  0x04, 0x40,
+                    ...localGet(L_hmSq64), ...localGet(L_ks), ...localGet(L_ks), 0x7e, 0x7c, ...localSet(L_hmSq64),
+                  0x0b,
+                  // acc64 += i64(qSh[m]) * next
+                  ...localGet(L_d64),
+                  ...localGet(L_qShPtr), ...localGet(L_m), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+                  ...localGet(L_ks), 0x7e, 0x7c, ...localSet(L_d64),
+                  ...localGet(L_m), ...i32Const(1), 0x6a, ...localSet(L_m),
+                  0x0c, 0,
+                0x0b,
+              0x0b,
+
+              // mixOut = clamp(((acc64 >> 18) * i64(wShOut[dim])) >> 10, -resLim, resLim)
+              ...localGet(L_d64), ...i64Const(18), 0x87,
+              ...localGet(1), ...i32Load(16), ...localGet(L_dim), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
+              0x7e, ...i64Const(10), 0x87,
+              ...localTee(L_ks),
+              ...i64Const(0), ...localGet(L_resLim), 0xac, 0x7d, 0x53,
+              0x04, I32,
+                ...i32Const(0), ...localGet(L_resLim), 0x6b,
+              0x05,
+                ...localGet(L_ks), ...localGet(L_resLim), 0xac, 0x55,
+                0x04, I32, ...localGet(L_resLim), 0x05, ...localGet(L_ks), 0xa7, 0x0b,
+              0x0b,
+              ...localSet(L_mixOut),
+
+              // carrier[dim] = clamp(normed[dim] + convOut + mixOut, -32767, 32767)
+              ...localGet(L_carrierPtr), ...localGet(L_dim), ...i32Const(2), 0x74, 0x6a,
+              ...localGet(L_a1), ...localGet(L_convOut), 0xac, 0x7c, ...localGet(L_mixOut), 0xac, 0x7c,
+              ...clampI64ToI32(L_qs, -32767, 32767), ...i32Store(0),
+
+              ...localGet(L_c), ...i32Const(1), 0x6a, ...localSet(L_c),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+
+          // If last block, store hmSq64 into lastHeadMemSqPtr + h*8
+          ...localGet(3), ...localGet(L_nb), ...i32Const(1), 0x6b, 0x46,
+          0x04, 0x40,
+            ...localGet(2), ...i32Load(104), ...localGet(L_h), ...i32Const(3), 0x74, 0x6a,
+            ...localGet(L_hmSq64), ...i64Store(0),
+          0x0b,
+
+          ...localGet(L_h), ...i32Const(1), 0x6a, ...localSet(L_h),
+          0x0c, 0,
+        0x0b,
+      0x0b,
       0x0b,
       0x0b,
     ]);
@@ -1429,10 +1696,15 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
           ...localGet(L_normed), ...localGet(L_d), ...localGet(L_actPos), ...localGet(L_actNeg),
           ...i32Const(0), ...localGet(L_dBytes), ...callFn(FN_ENCODE_INT4),
 
-          // wAttnQ, wAttnK, wAttnV (mode 0, shift 8, clamp -4096..4096)
-          ...localGet(L_bDesc), ...i32Load(24), ...localGet(L_bDesc), ...i32Load(28), ...localGet(L_bDesc), ...i32Load(32),
-          ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(1), ...i32Load(72),
-          ...localGet(L_qkRows), ...localGet(L_dBytes), ...i32Const(8), ...i32Const(0), ...callFn(FN_MATVEC_INT4),
+          // wAttnQ (guard rows = min(modelDesc.wAttnQRows, qkRows) for memMode >= 6), wAttnK, wAttnV
+          ...localGet(0), ...i32Load(124), ...localTee(L_tmp), ...localGet(L_qkRows), 0x4a,
+          0x04, I32, ...localGet(L_qkRows), 0x05, ...localGet(L_tmp), 0x0b,
+          ...localTee(L_tmp), ...i32Const(0), 0x4a,
+          0x04, 0x40,
+            ...localGet(L_bDesc), ...i32Load(24), ...localGet(L_bDesc), ...i32Load(28), ...localGet(L_bDesc), ...i32Load(32),
+            ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(1), ...i32Load(72),
+            ...localGet(L_tmp), ...localGet(L_dBytes), ...i32Const(8), ...i32Const(0), ...callFn(FN_MATVEC_INT4),
+          0x0b,
 
           ...localGet(L_bDesc), ...i32Load(36), ...localGet(L_bDesc), ...i32Load(40), ...localGet(L_bDesc), ...i32Load(44),
           ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(1), ...i32Load(76),
@@ -1735,6 +2007,7 @@ interface FullUorlWasmExports {
 }
 
 const HEAD_DECAY_Q8_V6 = [128, 176, 208, 224, 236, 244, 250, 254];
+const HEAD_DECAY_Q10_V11D = [512, 704, 832, 928, 976, 1008, 1020, 1023];
 const Q30_ONE = 1 << 30;
 
 /**
@@ -1755,13 +2028,19 @@ export class WasmSimd128FullUorlEngine {
   readonly vocabSize: number;
   readonly numBlocks: number;
   readonly dModel: number;
+  readonly numHeads: number;
+  readonly dHead: number;
   readonly shModes: number;
+  readonly memMode: number;
 
   // Persistent state views inside WASM memory
   private readonly s3View: Int32Array;
   private readonly cl06View: Uint8Array;
   private readonly convHistView: Int32Array;
   private readonly hmemView: Int32Array;
+  private readonly prevKHatView: Int32Array;
+  private readonly lastHeadBetaView: Int32Array;
+  private readonly lastHeadMemSqView: BigInt64Array;
   private readonly carrierView: Int32Array;
   private readonly normedView: Int32Array;
   private readonly penaltyView: Int32Array;
@@ -1777,7 +2056,10 @@ export class WasmSimd128FullUorlEngine {
     this.vocabSize = h.vocabSize;
     this.numBlocks = h.numBlocks;
     this.dModel = h.dModel;
+    this.numHeads = Math.max(1, h.numHeads);
+    this.dHead = Math.trunc(h.dModel / this.numHeads);
     this.shModes = h.shModes;
+    this.memMode = model.memMode ?? 0;
 
     const d = h.dModel;
     const inter = Math.max(1, h.expertInter);
@@ -1809,8 +2091,8 @@ export class WasmSimd128FullUorlEngine {
 
     // Descriptors + constants
     alloc(128, 16); // modelDesc
-    alloc(96, 16);  // stateDesc
-    alloc(32, 16);  // headDecays
+    alloc(128, 16); // stateDesc (extended to 128 bytes for mem_mode 6..10 pointers)
+    alloc(64, 16);  // headDecays ([0..31]=Q8, [32..63]=Q10)
     alloc(h.numBlocks * 128, 16); // blockDescs
 
     // Weights: embed + blocks + readout
@@ -1877,6 +2159,10 @@ export class WasmSimd128FullUorlEngine {
     alloc(d * 2, 16);                      // actI16
     alloc(inter * 2, 16);                  // hidI16
     alloc((shm * 2 + ne) * 4, 16);         // scratch (kSh + qSh + gateScores)
+    alloc(h.numBlocks * nh * shm * 4, 16); // prevKHat (mem_mode >= 6)
+    alloc(Math.max(16, nh * 4), 16);       // lastHeadBeta
+    alloc(Math.max(16, nh * 8), 16);       // lastHeadMemSq
+    alloc(Math.max(16, shm * 4), 16);      // dmArr scratch
     alloc(h.vocabSize * 4, 16);            // penaltyBuf
 
     const totalBytes = align4096(cursor);
@@ -1916,9 +2202,12 @@ export class WasmSimd128FullUorlEngine {
     };
 
     this.modelDescPtr = alloc(128, 16);
-    this.stateDescPtr = alloc(96, 16);
-    const headDecaysPtr = alloc(32, 16);
-    for (let i = 0; i < 8; i++) i32[(headDecaysPtr >>> 2) + i] = HEAD_DECAY_Q8_V6[i];
+    this.stateDescPtr = alloc(128, 16);
+    const headDecaysPtr = alloc(64, 16);
+    for (let i = 0; i < 8; i++) {
+      i32[(headDecaysPtr >>> 2) + i] = HEAD_DECAY_Q8_V6[i];
+      i32[(headDecaysPtr >>> 2) + 8 + i] = HEAD_DECAY_Q10_V11D[i];
+    }
     const blockDescsPtr = alloc(h.numBlocks * 128, 16);
 
     const embPlaced = placeI16(model.embedQ8);
@@ -2038,6 +2327,8 @@ export class WasmSimd128FullUorlEngine {
     i32[md + 27] = interBytes;
     i32[md + 28] = roBytes;
     i32[md + 29] = headDecaysPtr;
+    i32[md + 30] = this.memMode;
+    i32[md + 31] = model.blocks[0]?.wAttnQ.rows ?? 0;
 
     // Allocate Runtime State Arena & write State Descriptor
     const s3Ptr = alloc(h.numBlocks * 4 * 4, 16);
@@ -2064,6 +2355,10 @@ export class WasmSimd128FullUorlEngine {
     const actI16Ptr = alloc(d * 2, 16);
     const hidI16Ptr = alloc(inter * 2, 16);
     const scratchPtr = alloc((shm * 2 + ne) * 4, 16);
+    const prevKHatPtr = alloc(h.numBlocks * nh * shm * 4, 16);
+    const lastHeadBetaPtr = alloc(Math.max(16, nh * 4), 16);
+    const lastHeadMemSqPtr = alloc(Math.max(16, nh * 8), 16);
+    const dmArrPtr = alloc(Math.max(16, shm * 4), 16);
     this.penaltyBufPtr = alloc(h.vocabSize * 4, 16);
 
     const sd = this.stateDescPtr >>> 2;
@@ -2091,11 +2386,19 @@ export class WasmSimd128FullUorlEngine {
     i32[sd + 21] = actI16Ptr;
     i32[sd + 22] = hidI16Ptr;
     i32[sd + 23] = scratchPtr;
+    i32[sd + 24] = prevKHatPtr;
+    i32[sd + 25] = lastHeadBetaPtr;
+    i32[sd + 26] = lastHeadMemSqPtr;
+    i32[sd + 27] = dmArrPtr;
 
     this.s3View = new Int32Array(buf, s3Ptr, h.numBlocks * 4);
     this.cl06View = new Uint8Array(buf, cl06Ptr, h.numBlocks);
     this.convHistView = new Int32Array(buf, chistPtr, h.numBlocks * 3 * d);
     this.hmemView = new Int32Array(buf, hmemPtr, h.numBlocks * d * shm);
+    this.prevKHatView = new Int32Array(buf, prevKHatPtr, h.numBlocks * nh * shm);
+    this.lastHeadBetaView = new Int32Array(buf, lastHeadBetaPtr, nh);
+    this.lastHeadBetaView.fill(128);
+    this.lastHeadMemSqView = new BigInt64Array(buf, lastHeadMemSqPtr, nh);
     this.carrierView = new Int32Array(buf, carrierPtr, d);
     this.normedView = new Int32Array(buf, normedPtr, d);
     this.penaltyView = new Int32Array(buf, this.penaltyBufPtr, h.vocabSize);
@@ -2109,28 +2412,57 @@ export class WasmSimd128FullUorlEngine {
     const nb = this.numBlocks;
     const chLen = 3 * this.dModel;
     const hmLen = this.dModel * this.shModes;
+    const pkLen = this.numHeads * this.shModes;
     for (let b = 0; b < nb; b++) {
       state.s3States[b].set(this.s3View.subarray(b * 4, b * 4 + 4));
       state.convHist[b].set(this.convHistView.subarray(b * chLen, (b + 1) * chLen));
       state.harmonicMem[b].set(this.hmemView.subarray(b * hmLen, (b + 1) * hmLen));
+      if (state.prevKHat?.[b]) {
+        const pkBase = b * pkLen;
+        for (let i = 0; i < pkLen; i++) {
+          state.prevKHat[b][i] = BigInt(this.prevKHatView[pkBase + i]);
+        }
+      }
     }
     state.cl06Frames.set(this.cl06View);
     state.carrier.set(this.carrierView);
     state.normed.set(this.normedView);
+    this.syncTelemetryOut(state);
   }
 
   private loadStateIn(state: WasmRuntimeStateLike): void {
     const nb = this.numBlocks;
     const chLen = 3 * this.dModel;
     const hmLen = this.dModel * this.shModes;
+    const pkLen = this.numHeads * this.shModes;
     for (let b = 0; b < nb; b++) {
       this.s3View.set(state.s3States[b], b * 4);
       this.convHistView.set(state.convHist[b], b * chLen);
       this.hmemView.set(state.harmonicMem[b], b * hmLen);
+      if (state.prevKHat?.[b]) {
+        const pkBase = b * pkLen;
+        for (let i = 0; i < pkLen; i++) {
+          this.prevKHatView[pkBase + i] = Number(state.prevKHat[b][i]);
+        }
+      }
     }
     this.cl06View.set(state.cl06Frames);
     this.carrierView.set(state.carrier);
     this.normedView.set(state.normed);
+  }
+
+  private syncTelemetryOut(state: WasmRuntimeStateLike): void {
+    state.cl06Frames.set(this.cl06View);
+    if (this.memMode >= 6 && state.lastHeadBetaQ8 && state.lastHeadMemRms) {
+      const memEntries = Math.max(1, this.dHead * this.shModes);
+      for (let h = 0; h < this.numHeads; h++) {
+        state.lastHeadBetaQ8[h] = this.lastHeadBetaView[h];
+        state.lastHeadMemRms[h] = Math.min(
+          1,
+          Math.sqrt(Number(this.lastHeadMemSqView[h]) / memEntries) / 65536
+        );
+      }
+    }
   }
 
   private ensureBound(state: WasmRuntimeStateLike): void {
@@ -2140,6 +2472,13 @@ export class WasmSimd128FullUorlEngine {
     }
     this.loadStateIn(state);
     this.activeState = state;
+  }
+
+  /** Copies WASM arena state (`harmonicMem`, `convHist`, `s3States`, `prevKHat`) back into `state` for inspection. */
+  flushState(state: WasmRuntimeStateLike): void {
+    if (this.activeState === state) {
+      this.saveStateOut(state);
+    }
   }
 
   /**
@@ -2155,6 +2494,7 @@ export class WasmSimd128FullUorlEngine {
       0
     );
     state.carrier.set(this.carrierView);
+    this.syncTelemetryOut(state);
     return pred;
   }
 
@@ -2177,6 +2517,7 @@ export class WasmSimd128FullUorlEngine {
         0
       );
       state.carrier.set(this.carrierView);
+      this.syncTelemetryOut(state);
       return pred;
     }
     // Only touch the recentTokens indices (zero full-vocab clear needed!)
@@ -2202,6 +2543,7 @@ export class WasmSimd128FullUorlEngine {
       }
     }
     state.carrier.set(this.carrierView);
+    this.syncTelemetryOut(state);
     return pred;
   }
 
