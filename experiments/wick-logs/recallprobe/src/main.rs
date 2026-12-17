@@ -87,6 +87,8 @@ fn main() {
             Some("v11d") | Some("d2_kshift_tied_q18_dk16_gate_q10") | Some("8") => 8,
             Some("v11e") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3") | Some("9") => 9,
             Some("v11f") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3_bias") | Some("10") => 10,
+            Some("v11rotor") | Some("11") => 11,
+            Some("v11turn") | Some("12") => 12,
             other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d, v11e or v11f (got {other:?})"),
         });
         a.drain(p..p + 2);

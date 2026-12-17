@@ -24,6 +24,7 @@ import {
   readRecordedMemMode,
 } from './uorlV10E8.ts';
 import { WasmSimd128FullUorlEngine } from './uorlWasmSimd128Full.ts';
+import { MEM_MODE_ROTOR, rotateKeys, rotorAdvance, rotorDq } from './uorlRotor.ts';
 
 export const UORL_V2_VERSION = 2;
 export const UORL_V3_VERSION = 3;
@@ -1134,7 +1135,13 @@ export function forwardStepExactUorlV2(
       }
     }
 
-    for (let c = 0; c < 4; c++) {
+    if (memMode >= MEM_MODE_ROTOR) {
+      // Stage 2A: the rotor turns this token's memory keys; the older modes keep their inert rotor below.
+      const dq = rotorDq(memMode, state.normed, blk.wRotor, d);
+      rotorAdvance(state.s3States[b], dq);
+      rotateKeys(state.s3States[b], state.kProj, qkRows);
+    }
+    for (let c = 0; memMode < MEM_MODE_ROTOR && c < 4; c++) {
       const row = c * d;
       let acc = 0n;
       for (let i = 0; i < d; i++) {
@@ -1156,19 +1163,17 @@ export function forwardStepExactUorlV2(
     const b1 = BigInt(q[1]);
     const c1 = BigInt(q[2]);
     const d1 = BigInt(q[3]);
-    const r0 = clampI32((a1 * a2 - b1 * b2 - c1 * c2 - d1 * d2) >> 30n, -Q30_ONE, Q30_ONE);
-    const r1 = clampI32((a1 * b2 + b1 * a2 + c1 * d2 - d1 * c2) >> 30n, -Q30_ONE, Q30_ONE);
-    const r2 = clampI32((a1 * c2 - b1 * d2 + c1 * a2 + d1 * b2) >> 30n, -Q30_ONE, Q30_ONE);
-    const r3 = clampI32((a1 * d2 + b1 * c2 - c1 * b2 + d1 * a2) >> 30n, -Q30_ONE, Q30_ONE);
-    q[0] = r0;
-    q[1] = r1;
-    q[2] = r2;
-    q[3] = r3;
+    if (memMode < MEM_MODE_ROTOR) {
+      q[0] = clampI32((a1 * a2 - b1 * b2 - c1 * c2 - d1 * d2) >> 30n, -Q30_ONE, Q30_ONE);
+      q[1] = clampI32((a1 * b2 + b1 * a2 + c1 * d2 - d1 * c2) >> 30n, -Q30_ONE, Q30_ONE);
+      q[2] = clampI32((a1 * c2 - b1 * d2 + c1 * a2 + d1 * b2) >> 30n, -Q30_ONE, Q30_ONE);
+      q[3] = clampI32((a1 * d2 + b1 * c2 - c1 * b2 + d1 * a2) >> 30n, -Q30_ONE, Q30_ONE);
+    }
 
-    const ra = BigInt(r0);
-    const rb = BigInt(r1);
-    const rc = BigInt(r2);
-    const rd = BigInt(r3);
+    const ra = BigInt(q[0]);
+    const rb = BigInt(q[1]);
+    const rc = BigInt(q[2]);
+    const rd = BigInt(q[3]);
     const bx = clampI32((2n * (ra * rc + rb * rd)) >> 30n, -Q30_ONE, Q30_ONE);
     const by = clampI32((2n * (rb * rc - ra * rd)) >> 30n, -Q30_ONE, Q30_ONE);
     const bz = clampI32((ra * ra + rb * rb - rc * rc - rd * rd) >> 30n, -Q30_ONE, Q30_ONE);
@@ -1395,7 +1400,7 @@ export function forwardStepExactUorlV2(
       const abs2 = rc < 0n ? -rc : rc;
       const abs3 = rd < 0n ? -rd : rd;
       const signBits =
-        (r0 < 0 ? 1 : 0) | ((r1 < 0 ? 1 : 0) << 1) | ((r2 < 0 ? 1 : 0) << 2) | ((r3 < 0 ? 1 : 0) << 3);
+        (q[0] < 0 ? 1 : 0) | ((q[1] < 0 ? 1 : 0) << 1) | ((q[2] < 0 ? 1 : 0) << 2) | ((q[3] < 0 ? 1 : 0) << 3);
       let dom = 0;
       let maxA = abs0;
       if (abs1 > maxA) {

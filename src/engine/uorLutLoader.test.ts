@@ -949,6 +949,16 @@ test('V11 integer Q18 decay, Q10 510-step retention, L1/L3 rational write gates,
     new DataView(out.buffer).setUint32(80, flags, true);
     return out;
   };
+  // Stage 2A (mode 11): a zero content rotor is V11-F bit for bit, a non-zero one changes the output.
+  const r11 = (w: (i: number) => number) => {
+    const m = parseUorlV2Model(stamp(buildV11SyntheticBytes('v11f-smoke', 4), withMemModeFlag(0, 11)));
+    assert.equal(m.memMode, 11);
+    m.blocks.forEach((b) => b.wShQ.set(f0.blocks[0].wShQ));
+    m.blocks.forEach((b) => b.wRotor.forEach((_, i) => (b.wRotor[i] = w(i))));
+    return run(m);
+  };
+  assert.deepEqual(r11(() => 0), run(f0));
+
   const stamped = stamp(eBytes, withMemModeFlag(0, 10));
   const sModel = parseUorlV2Model(stamped);
   assert.equal(sModel.memMode, 10);
@@ -957,7 +967,7 @@ test('V11 integer Q18 decay, Q10 510-step retention, L1/L3 rational write gates,
   assert.deepEqual(serializeUorlV10Model(sModel), stamped);
   assert.equal(parseUorlV2Model(stamped, { memMode: 10 }).memMode, 10);
   assert.throws(() => parseUorlV2Model(stamped, { memMode: 9 }), /records mem_mode 10, but 9/);
-  assert.throws(() => parseUorlV2Model(stamp(eBytes, withMemModeFlag(0, 11))), /unsupported mem_mode=11/);
+  assert.throws(() => parseUorlV2Model(stamp(eBytes, withMemModeFlag(0, 13))), /unsupported mem_mode=13/);
   assert.throws(() => parseUorlV2Model(stamp(eBytes, 10 << 8)), /unsupported mem_mode=10/);
   assert.throws(() => parseUorlV2Model(stamp(eBytes, withMemModeFlag(0, 6))), /body_bytes mismatch/);
   assert.throws(() => parseUorlV2Model(stamp(eBytes, withMemModeFlag(0, 4))));

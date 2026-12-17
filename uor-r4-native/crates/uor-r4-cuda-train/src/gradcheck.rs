@@ -20,6 +20,7 @@
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUmodule, CudaDriver, DeviceBuf};
 use crate::gate1::{qkn_launch_dims, GATE1_PTX};
+use crate::rotor_gpu::{turn_stats, RotorBufs, RotorKernels, Shape};
 use std::ffi::c_void;
 use uor_r4_core::TierConfig;
 
@@ -66,6 +67,7 @@ struct BlockParams {
     q_in: Vec<i32>,    // [n_tok * qk] Q8
     resid: Vec<i32>,   // [n_tok * d] Q8
     gate_bias: Vec<i16>, // [nh] Q8, V11-F only (empty otherwise)
+    rotor: Vec<i16>,     // [4 * d] Q10, Stage 2A only (empty otherwise)
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -80,6 +82,8 @@ enum Target {
     Z(usize),
     /// V11-F: the per-head gate bias.
     GateBias(usize),
+    /// Stage 2A: the content-rotor weights.
+    Rotor(usize),
 }
 
 struct Kern {
@@ -105,6 +109,8 @@ struct Kern {
     /// V11-F (mem_mode 10): the V11-E kernels with the per-head gate bias.
     qkn_gate_bias_fwd: CUfunction,
     qkn_gate_bias_bwd: CUfunction,
+    /// Stage 2A (mem_mode 11): the key rotor in front of the V11-F kernels.
+    rotor: RotorKernels,
 }
 
 struct Saved<'a> {
@@ -124,6 +130,8 @@ struct Saved<'a> {
     k_in: DeviceBuf<'a, i32>,
     q_in: DeviceBuf<'a, i32>,
     gate_bias: DeviceBuf<'a, i16>,
+    w_rotor: DeviceBuf<'a, i16>,
+    rot: RotorBufs<'a>,
 }
 
 /// Analytic gradients of one arm: wrt input carrier (per unit of c/256) and per block.
@@ -135,6 +143,7 @@ struct Analytic {
     d_k: Vec<Vec<f32>>,
     d_q: Vec<Vec<f32>>,
     g_bias: Vec<Vec<f32>>,
+    g_rotor: Vec<Vec<f32>>,
     gain: Vec<(usize, f64, f64)>,
     fuses: Vec<[u32; 4]>,
 }
@@ -160,6 +169,8 @@ struct Harness<'a> {
     mem_mode: i32,
     /// Content modes per head: 8, or 16 for the V11-B harness (the *_dk16 QKN kernels).
     shm: usize,
+    /// Stage 2A: use the rotor backward with the planted defect.
+    planted: bool,
 }
 
 fn rms_f32(v: &[f32]) -> f64 {
@@ -176,6 +187,7 @@ impl<'a> Harness<'a> {
             self.drv.htod_copy_into(&bp.k_in, &mut s.k_in)?;
             self.drv.htod_copy_into(&bp.q_in, &mut s.q_in)?;
             self.drv.htod_copy_into(&bp.gate_bias, &mut s.gate_bias)?;
+            self.drv.htod_copy_into(&bp.rotor, &mut s.w_rotor)?;
         }
         Ok(())
     }
@@ -209,14 +221,18 @@ impl<'a> Harness<'a> {
                 let mut p = [
                     s.normed.as_param(), self.carriers.as_param(), s.q_in.as_param(), s.k_in.as_param(),
                     s.v_in.as_param(), s.w_conv.as_param(), self.w_rotor.as_param(), self.w_sh_kq.as_param(),
-                    if self.mem_mode == 10 { s.gate_bias.as_param() } else { self.w_sh_kq.as_param() }, s.w_sh_out.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
+                    if self.mem_mode >= 10 { s.gate_bias.as_param() } else { self.w_sh_kq.as_param() }, s.w_sh_out.as_param(), s.kq_sh.as_param(), s.sh_basis.as_param(),
                     (if self.mem_mode >= 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }), arg(&mut b_i), arg(&mut t_i), arg(&mut d_i), arg(&mut nh_i),
                 ];
                 if self.mem_mode == 0 {
                     self.drv.launch(self.k.hopf_fwd, (self.b as u32, 1, 1), (self.d as u32, 1, 1), 0, &mut p)?;
                 } else {
-                    let mut mm = self.mem_mode;
+                    let mut mm = self.mem_mode.min(10);
                     let mut pq: Vec<*mut c_void> = p.to_vec();
+                    if self.mem_mode >= 11 {
+                        let shape = Shape { b: self.b, t: self.t, d: self.d, nh: self.nh };
+                        self.k.rotor.forward(self.drv, self.mem_mode, s.normed.as_param(), s.w_rotor.as_param(), s.k_in.as_param(), &mut s.rot, shape)?;
+                    }
                     pq.push(s.kq_r.as_param());
                     pq.push(arg(&mut mm));
                     let (grid, block) = qkn_launch_dims(self.b, self.d, self.nh);
@@ -224,7 +240,7 @@ impl<'a> Harness<'a> {
                 }
                 if with_stats {
                     let mut slot = bi as i32;
-                    let mut read_mode: i32 = match self.mem_mode { 0 => 0, 5 => 2, 6..=10 => 3, _ => 1 };
+                    let mut read_mode: i32 = match self.mem_mode { 0 => 0, 5 => 2, 6..=12 => 3, _ => 1 };
                     let mut p = [
                         s.normed.as_param(), s.v_in.as_param(), s.kq_sh.as_param(), (if self.mem_mode >= 5 { s.hmem_q18.as_param() } else { s.hmem.as_param() }),
                         s.w_conv.as_param(), s.w_sh_out.as_param(), self.stats.as_param(), arg(&mut slot),
@@ -269,6 +285,8 @@ impl<'a> Harness<'a> {
         let mut gwc = drv.alloc_zeros::<f32>(4 * d)?;
         let mut gwo = drv.alloc_zeros::<f32>(d)?;
         let mut gshq = drv.alloc_zeros::<f32>(qk * SH_L4)?;
+        let mut grot = drv.alloc_zeros::<f32>(4 * d)?;
+        let mut dr = drv.alloc_zeros::<f32>(n_tok * 4)?;
         let mut gshk = drv.alloc_zeros::<f32>(qk * SH_L4)?;
         let mut fuse = drv.alloc_zeros::<u32>(4 * self.saved.len())?;
         let nb = self.saved.len();
@@ -280,6 +298,7 @@ impl<'a> Harness<'a> {
             d_k: vec![Vec::new(); nb],
             d_q: vec![Vec::new(); nb],
             g_bias: vec![Vec::new(); nb],
+            g_rotor: vec![Vec::new(); nb],
             gain: Vec::new(),
             fuses: vec![[0; 4]; nb],
         };
@@ -316,7 +335,7 @@ impl<'a> Harness<'a> {
                     if self.mem_mode == 0 {
                         drv.launch(self.k.hopf_bwd_exact, (self.b as u32, 1, 1), (d as u32, 1, 1), 0, &mut p)?;
                     } else {
-                        let mut mm = self.mem_mode;
+                        let mut mm = self.mem_mode.min(10);
                         let mut pq: Vec<*mut c_void> = p.to_vec();
                         pq.push(s.kq_r.as_param());
                         pq.push(arg(&mut mm));
@@ -324,6 +343,13 @@ impl<'a> Harness<'a> {
                         pq.push(arg(&mut no_gt4));
                         let (grid, block) = qkn_launch_dims(self.b, self.d, self.nh);
                         drv.launch(match mm { 10 => self.k.qkn_gate_bias_bwd, 9 => self.k.qkn_gate_l3_bwd, 8 => self.k.qkn_gate_q10_bwd, 7 => self.k.qkn_gate_bwd, _ => self.k.qkn_bwd }, grid, block, 0, &mut pq)?;
+                        if self.mem_mode >= 11 {
+                            let shape = Shape { b: self.b, t: self.t, d, nh: self.nh };
+                            self.k.rotor.backward(
+                                drv, self.mem_mode, s.normed.as_param(), s.w_rotor.as_param(), s.kq_sh.as_param(), s.kq_r.as_param(),
+                                dk.as_param(), dcar.as_param(), grot.as_param(), fuse.as_param(), bi as i32, &mut dr, &mut s.rot, shape, self.planted,
+                            )?;
+                        }
                     }
                 } else {
                     let mut p = [
@@ -343,6 +369,7 @@ impl<'a> Harness<'a> {
             out.d_v[bi] = drv.dtoh_copy(&dv)?;
             out.d_k[bi] = drv.dtoh_copy(&dk)?;
             out.d_q[bi] = drv.dtoh_copy(&dq)?;
+            out.g_rotor[bi] = drv.dtoh_copy(&grot)?;
             out.g_bias[bi] = drv.dtoh_copy_prefix(&gshq, self.nh)?;
             unsafe {
                 if true_norm {
@@ -455,6 +482,7 @@ fn make_blocks(rng: &mut Rng, saturated: bool, n_tok: usize, d: usize, qk: usize
                 q_in: (0..n_tok * qk).map(|_| (rng.normal() * ks) as i32).collect(),
                 resid: (0..n_tok * d).map(|_| (rng.normal() * 120.0) as i32).collect(),
                 gate_bias: Vec::new(),
+                rotor: Vec::new(),
             }
         })
         .collect()
@@ -481,6 +509,7 @@ fn perturb(blocks: &[BlockParams], x0: &[i32], target: Target, u: &[i64], scale:
         Target::K(b) => add32(&mut bl[b].k_in),
         Target::Q(b) | Target::Z(b) => add32(&mut bl[b].q_in),
         Target::GateBias(b) => add16(&mut bl[b].gate_bias),
+        Target::Rotor(b) => add16(&mut bl[b].rotor),
     }
     (x, bl)
 }
@@ -494,6 +523,7 @@ fn analytic_dot(a: &Analytic, target: Target, u: &[i64], delta: i64) -> f64 {
         Target::K(b) => (&a.d_k[b], 1.0 / 256.0),
         Target::Q(b) | Target::Z(b) => (&a.d_q[b], 1.0 / 256.0),
         Target::GateBias(b) => (&a.g_bias[b], 1.0 / 256.0),
+        Target::Rotor(b) => (&a.g_rotor[b], 1.0 / 1024.0),
     };
     g.iter().zip(u.iter()).map(|(&gi, &ui)| (gi as f64) * (ui * delta) as f64 * unit).sum()
 }
@@ -532,6 +562,7 @@ fn new_harness<'a>(
         qkn_gate_l3_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel")?,
         qkn_gate_bias_fwd: drv.get_function(module, "hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel")?,
         qkn_gate_bias_bwd: drv.get_function(module, "hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel")?,
+        rotor: RotorKernels::load(drv, module)?,
     };
     let mut saved = Vec::new();
     for _ in 0..2 {
@@ -551,6 +582,8 @@ fn new_harness<'a>(
             k_in: drv.alloc_zeros::<i32>(n_tok * qk)?,
             q_in: drv.alloc_zeros::<i32>(n_tok * qk)?,
             gate_bias: drv.alloc_zeros::<i16>(nh)?,
+            w_rotor: drv.alloc_zeros::<i16>(4 * d)?,
+            rot: RotorBufs::new(drv, n_tok, true)?,
         });
     }
     Ok(Harness {
@@ -572,6 +605,7 @@ fn new_harness<'a>(
         null_ptr: 0,
         mem_mode: 0,
         shm,
+        planted: false,
     })
 }
 
@@ -1135,4 +1169,163 @@ pub fn run_grad_check_paired(cfg: TierConfig) -> Result<(), Box<dyn std::error::
         println!("[PAIRED]   {f}");
     }
     Ok(())
+}
+
+/// `--grad-check-rotor` (Stage 2A, gate G5): the key rotor's backward against finite differences, with RANDOM rotor weights in
+/// +-64. At zero weights a dropped change of frame is invisible, so a check there proves nothing about it. 3 seeds, the 3
+/// scenarios of `qkn_section`, 256 directions. Mode 10 (V11-F) on the same inputs is printed next to it for reference.
+/// Bars, fixed before the first run, on every seed:
+///   zero rotor: output carrier and every gradient of mode 11 at W = 0 equal mode 10's;
+///   random rotor: slope within +-20% and corr >= 0.90 on the 27 base checks and the 6 z_in checks; gate bias (h = 16)
+///   slope +-20% and corr >= 0.95;
+///   rotor weights (h = 8): slope +-20% and corr >= 0.95 in the unsaturated and saturated scenarios. The small-r keys are
+///   integers of size ~6 that the turn rounds again, so finite differences there measure rounding: logged only;
+///   planted defect (the change of frame conj(q) S q dropped): at least one gated rotor-weight check fails on every seed.
+/// The counts of cos < 0.995 are logged for both modes and not gated: the extra rounding of the turned keys adds noise.
+pub fn run_grad_check_rotor(cfg: TierConfig) -> Result<(), Box<dyn std::error::Error>> {
+    const N_DIRS: usize = 256;
+    const SM: usize = 16;
+    let (b, t, d, nh) = (8usize, 64usize, cfg.d_model, cfg.num_heads);
+    let (n_tok, qk) = (b * t, nh * SM);
+    let drv = CudaDriver::new(0)?;
+    let module = drv.load_ptx(GATE1_PTX)?;
+    let mut h = new_harness(&drv, module, SM, b, t, d, nh)?;
+    let want_qk = 1.0 / ((d / nh) as f64).sqrt();
+    let mut failures: Vec<String> = Vec::new();
+    println!("[ROTORGRAD] V11-F (mode 10) | content rotor (mode 11, random weights in +-64) | B={b} T={t}, {N_DIRS} directions; k and z_in expect slope {want_qk:.3}, the rest 1.000");
+    for seed in [0x21u64, 0x22, 0x23] {
+        let (mut misses, mut cos_min, mut n_base, mut caught) = ([0usize; 2], [f64::INFINITY; 2], 0usize, 0usize);
+        for (scen, saturated, small_r, sseed, k_delta) in
+            [("unsaturated", false, false, 0x0B5Eu64, 8i64), ("saturated", true, false, 0x5A7, 16), ("small-r", false, true, 0x5EA1, 1)]
+        {
+            let mut rng = Rng(sseed ^ (seed << 32));
+            let mut blocks = make_blocks(&mut rng, saturated, n_tok, d, qk);
+            for bp in blocks.iter_mut() {
+                if small_r {
+                    for v in bp.k_in.iter_mut().chain(bp.q_in.iter_mut()) {
+                        *v = (rng.normal() * 6.0) as i32;
+                    }
+                    for tok in (0..n_tok).step_by(5) {
+                        bp.k_in[tok * qk..(tok + 1) * qk].fill(0);
+                        bp.q_in[tok * qk..(tok + 1) * qk].fill(0);
+                    }
+                }
+                bp.gate_bias = (0..nh).map(|_| rng.range(-256, 256) as i16).collect();
+                bp.rotor = (0..4 * d).map(|_| rng.range(-64, 64) as i16).collect();
+            }
+            let x0: Vec<i32> = (0..n_tok * d).map(|_| (rng.normal() * 140.0) as i32).collect();
+            let g: Vec<f32> = (0..n_tok * d).map(|_| (rng.normal() * 0.05) as f32).collect();
+
+            // Reference, zero rotor, random rotor, random rotor with the planted defect.
+            let mut zero = blocks.clone();
+            zero.iter_mut().for_each(|b| b.rotor.fill(0));
+            h.planted = false;
+            h.mem_mode = 10;
+            let out10 = h.forward(&x0, &blocks, false)?;
+            let a10 = h.backward(&g, true, true)?;
+            h.mem_mode = 11;
+            let out0 = h.forward(&x0, &zero, false)?;
+            let a0 = h.backward(&g, true, true)?;
+            let out11 = h.forward(&x0, &blocks, false)?;
+            let turns: Vec<String> = h.saved.iter().map(|s| {
+                let (mean, max, run) = turn_stats(&drv.dtoh_copy(&s.rot.dq)?, &drv.dtoh_copy(&s.rot.q)?);
+                Ok(format!("{mean:.2}/{max:.2}/{run:.1}"))
+            }).collect::<Result<_, String>>()?;
+            let a11 = h.backward(&g, true, true)?;
+            h.planted = true;
+            let bad = h.backward(&g, true, true)?;
+            h.planted = false;
+
+            let ne = |a: &[f32], b: &[f32]| a.iter().zip(b).filter(|(x, y)| x != y).count() + a.len().abs_diff(b.len());
+            let mut d0 = out10.iter().zip(&out0).filter(|(x, y)| x != y).count() + ne(&a10.d_input, &a0.d_input);
+            for bi in 0..2 {
+                d0 += ne(&a10.d_v[bi], &a0.d_v[bi]) + ne(&a10.d_k[bi], &a0.d_k[bi]) + ne(&a10.d_q[bi], &a0.d_q[bi]);
+            }
+            let moved = out10.iter().zip(&out11).filter(|(x, y)| x != y).count();
+            println!(
+                "\n[ROTORGRAD] seed {seed:#x} scenario: {scen} | turn per token mean/max, mean running turn (deg): {} | zero rotor against mode 10: {d0} values differ | random rotor changes {moved} of {} outputs | +-4 fuse hits: mode 10 {:?}, rotor {:?}",
+                turns.join(" , "), out10.len(), a10.fuses, a11.fuses
+            );
+            if d0 != 0 || moved == 0 {
+                failures.push(format!("seed {seed:#x} {scen}: zero rotor differs in {d0} values, random rotor moved {moved}"));
+            }
+            let mut checks: Vec<(String, Target, i64, usize, bool)> = vec![("input carrier".into(), Target::Input, 8, n_tok * d, true)];
+            for bi in 0..2 {
+                checks.push((format!("b{bi} w_conv"), Target::WConv(bi), 8, 4 * d, true));
+                checks.push((format!("b{bi} w_sh_out"), Target::WShOut(bi), 128, d, true));
+                checks.push((format!("b{bi} v"), Target::V(bi), 256, n_tok * d, true));
+                checks.push((format!("b{bi} k"), Target::K(bi), k_delta, n_tok * qk, true));
+                checks.push((format!("b{bi} z_in"), Target::Z(bi), if small_r { 8 } else { 16 }, n_tok * qk, true));
+                checks.push((format!("b{bi} gate_bias"), Target::GateBias(bi), 16, nh, true));
+                for rh in [4i64, 8, 16] {
+                    checks.push((format!("b{bi} w_rotor h={rh}"), Target::Rotor(bi), rh, 4 * d, rh == 8 && !small_r));
+                }
+            }
+            println!("  {:<18} {:>32} | {:>32} | {:>32}", "check", "mode 10 slope corr cos flips", "rotor slope corr cos flips", "planted slope corr cos flips");
+            for (label, target, delta, len, gated) in &checks {
+                let (is_z, is_k) = (matches!(target, Target::Z(_)), matches!(target, Target::K(_)));
+                let (is_b, is_r) = (matches!(target, Target::GateBias(_)), matches!(target, Target::Rotor(_)));
+                let mut drng = Rng(0xD1C0 ^ (*len as u64) ^ (seed << 40));
+                let (mut fd, mut an) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new(), Vec::new()]);
+                for _ in 0..N_DIRS {
+                    let mut u: Vec<i64> = (0..*len).map(|_| drng.sign()).collect();
+                    for (i, ui) in u.iter_mut().enumerate() {
+                        if (is_z && i % qk >= nh) || (is_k && small_r && (i / qk) % 5 == 0) {
+                            *ui = 0;
+                        }
+                    }
+                    let (xp, bp) = perturb(&blocks, &x0, *target, &u, *delta);
+                    let (xm, bm) = perturb(&blocks, &x0, *target, &u, -*delta);
+                    for (mi, mode) in [10, 11].into_iter().enumerate() {
+                        if is_r && mode == 10 {
+                            continue;
+                        }
+                        h.mem_mode = mode;
+                        fd[mi].push((h.loss(&xp, &bp, &g)? - h.loss(&xm, &bm, &g)?) / 2.0);
+                    }
+                    for (ai, a) in [&a10, &a11, &bad].into_iter().enumerate() {
+                        if !(is_r && ai == 0) {
+                            an[ai].push(analytic_dot(a, *target, &u, *delta));
+                        }
+                    }
+                }
+                let s = [fd_stats(&an[0], &fd[0]), fd_stats(&an[1], &fd[1]), fd_stats(&an[2], &fd[1])];
+                let want = if is_z || is_k { want_qk } else { 1.0 };
+                let min_corr = if is_b || is_r { 0.95 } else { 0.9 };
+                let pass = |x: &FdStats| (x.slope / want - 1.0).abs() <= 0.2 && x.corr >= min_corr;
+                if !is_z && !is_b && !is_r {
+                    n_base += 1;
+                    for mi in 0..2 {
+                        misses[mi] += usize::from(!(s[mi].cos >= 0.995));
+                        cos_min[mi] = cos_min[mi].min(s[mi].cos);
+                    }
+                }
+                if *gated && !pass(&s[1]) {
+                    failures.push(format!("seed {seed:#x} {scen} {label}: slope {:.4} (want {want:.3}) corr {:.3} (want >= {min_corr})", s[1].slope, s[1].corr));
+                }
+                if is_r && *gated && !pass(&s[2]) {
+                    caught += 1;
+                }
+                let cell = |x: &FdStats| format!("{:.4} {:+.3} {:.4} {:>3}", x.slope, x.corr, x.cos, x.flips);
+                println!(
+                    "  {label:<18} {:>32} | {:>32} | {:>32}{}{}{}",
+                    if is_r { "no rotor".to_string() } else { cell(&s[0]) }, cell(&s[1]), cell(&s[2]),
+                    if *gated { "" } else { "  (logged only)" }, if *gated && !pass(&s[1]) { "  <- FAIL" } else { "" },
+                    if is_r && *gated && !pass(&s[2]) { "  planted defect caught" } else { "" }
+                );
+            }
+        }
+        println!(
+            "\n[ROTORGRAD] seed {seed:#x} summary: cos < 0.995 on mode 10 {}/{n_base}, rotor {}/{n_base} (logged) | lowest cos mode 10 {:.4}, rotor {:.4} (logged) | planted defect caught by {caught} of 4 gated rotor checks",
+            misses[0], misses[1], cos_min[0], cos_min[1]
+        );
+        if caught == 0 {
+            failures.push(format!("seed {seed:#x}: no gated rotor check catches the planted defect"));
+        }
+    }
+    println!("[ROTORGRAD] RESULT: {} ({} miss(es))", if failures.is_empty() { "PASS" } else { "FAIL" }, failures.len());
+    for f in &failures {
+        println!("[ROTORGRAD]   {f}");
+    }
+    if failures.is_empty() { Ok(()) } else { Err("rotor gradient check failed".into()) }
 }

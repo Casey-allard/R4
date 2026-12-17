@@ -31,6 +31,7 @@ use uor_r4_core::model::{
 };
 use uor_r4_core::v10::UorlV10Model;
 use uor_r4_core::{
+    rotor,
     eval_spherical_harmonics_l4_q15, hopf_project_q30, SpeakerPhase, TernaryBitPlaneMatrix,
     SPHERICAL_HARMONICS_L4,
 };
@@ -85,6 +86,8 @@ struct Tok {
     xin: Vec<Vec<i64>>,
     /// Per block: harmonic_mem after this step (positions 0 and 1 only; empty later).
     hm: Vec<Vec<i32>>,
+    /// Stage 2A (modes 11 and 12): per block, this token's turn |dtheta| in degrees and the running turn q_t.
+    turn: Vec<(f64, [i32; 4])>,
 }
 
 /// Runs `seq`, rebuilding every block's k/q per token; returns them and the self-check mismatch count.
@@ -120,6 +123,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             sb: vec![],
             xin: vec![],
             hm: vec![],
+            turn: vec![],
         };
         for (bi, blk) in b.blocks.iter().enumerate() {
             let normed = &st.conv_hist[bi][0..d];
@@ -129,6 +133,10 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                 tk.act.push(normed.iter().map(|&v| (((v.abs() * 3 + 128) >> 8).min(7) * v.signum()) as i8).collect());
             }
             matvec(&blk.w_attn_k, &pos, &neg, &mut kp);
+            if b.mem_mode >= rotor::MEM_MODE_ROTOR {
+                tk.turn.push((rotor::turn_degrees(rotor::rotor_dq(b.mem_mode, normed, &blk.w_rotor)), st.s3_states[bi]));
+                rotor::rotate_keys(st.s3_states[bi], &mut kp);
+            }
             matvec(&blk.w_attn_q, &pos, &neg, &mut qp);
             matvec(&blk.w_attn_v, &pos, &neg, &mut vp);
             eval_spherical_harmonics_l4_q15(hopf_project_q30(st.s3_states[bi]).base_s2, &mut sh);
@@ -332,6 +340,8 @@ fn main() {
             Some("v11d") | Some("d2_kshift_tied_q18_dk16_gate_q10") | Some("8") => 8,
             Some("v11e") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3") | Some("9") => 9,
             Some("v11f") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3_bias") | Some("10") => 10,
+            Some("v11rotor") | Some("11") => 11,
+            Some("v11turn") | Some("12") => 12,
             other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d, v11e or v11f (got {other:?})"),
         });
         a.drain(p..p + 2);
@@ -558,6 +568,9 @@ fn main() {
             if mem_mode >= 10 {
                 gate_bias(&res, len, &m, nh);
             }
+            if mem_mode >= rotor::MEM_MODE_ROTOR {
+                key_turns(&res, len, nb);
+            }
             gate_geometry(&res, len, &m, nh);
         }
     }
@@ -620,6 +633,27 @@ fn gate_input(res: &[Trial], len: usize, nb: usize, nh: usize) {
             println!("[Z L={len:>3}] b{bi:<2} h{h} | z fact {} filler {} | beta fact {} filler {}", q(&mut c[0]), q(&mut c[1]), q(&mut c[2]), q(&mut c[3]));
         }
         println!("[Z L={len:>3}] ALL h{h} | z fact {} filler {} | beta fact {} filler {}", q(&mut pool[0]), q(&mut pool[1]), q(&mut pool[2]), q(&mut pool[3]));
+    }
+}
+
+/// Stage 2A: mean |dtheta| per token on the fact (t = 0, 1) and on the filler (t = 2..L-2), and the turn between the key as
+/// written (k_hat[0], stored at t = 1) and as read (t = L-1), median [q1, q3]. That last angle is what costs recall: the
+/// matched cosine falls with it. The rotor is per block, so every head of a block sees the same turns.
+fn key_turns(res: &[Trial], len: usize, nb: usize) {
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len().max(1) as f64;
+    for bi in 0..nb {
+        let (mut fact, mut fill, mut net) = (vec![], vec![], vec![]);
+        for r in res {
+            let tr = &r.as_ref().unwrap().0;
+            fact.extend(tr[..2].iter().map(|t| t.turn[bi].0));
+            fill.extend(tr[2..len - 1].iter().map(|t| t.turn[bi].0));
+            let (a, b) = (tr[0].turn[bi].1, tr[len - 1].turn[bi].1);
+            let dot: f64 = (0..4).map(|i| (a[i] as f64 / (1u64 << 30) as f64) * (b[i] as f64 / (1u64 << 30) as f64)).sum();
+            net.push(dot.clamp(-1.0, 1.0).acos().to_degrees());
+        }
+        net.sort_by(|a, b| a.total_cmp(b));
+        let at = |f: f64| net[((net.len() - 1) as f64 * f) as usize];
+        println!("[TURN L={len:>3}] b{bi:<2} | deg per token: fact {:.3} filler {:.3} | key written to key read: {:.1} [{:.1}, {:.1}]", mean(&fact), mean(&fill), at(0.5), at(0.25), at(0.75));
     }
 }
 

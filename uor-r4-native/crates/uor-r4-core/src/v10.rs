@@ -28,7 +28,7 @@ pub const V10_FLAG_MEM_MODE: u32 = 1 << 7;
 pub const V10_MEM_MODE_SHIFT: u32 = 8;
 pub const V10_MEM_MODE_MASK: u32 = 0xFF << V10_MEM_MODE_SHIFT;
 /// The highest `mem_mode` this build knows.
-pub const V10_MEM_MODE_MAX: u8 = 10;
+pub const V10_MEM_MODE_MAX: u8 = 12;
 /// Seed of the 32-token parity probe for v10 files (spec §7).
 pub const V10_PARITY_SEED: u64 = 0x554F_524C_000A_0000;
 pub const V10_WEIGHT_CODE_NAME: &str = "e8-2level-sharehalf-g64";
@@ -1080,7 +1080,7 @@ impl UorlV10Model {
 }
 
 /// A mode fits the tensors when its key width and write-gate rows are the stored ones: modes 0..=5 have 8 content modes
-/// per head, mode 6 has 16 and no `w_attn_q` rows, modes 7 and up have 16 and `num_heads` gate rows. Modes 7..=10 share
+/// per head, mode 6 has 16 and no `w_attn_q` rows, modes 7 and up have 16 and `num_heads` gate rows. Modes 7 and up share
 /// one shape, so only the recorded number tells them apart.
 fn check_mem_mode(base: &UorlV2Model, mode: u8) -> Result<(), V10Error> {
     if mode > V10_MEM_MODE_MAX {

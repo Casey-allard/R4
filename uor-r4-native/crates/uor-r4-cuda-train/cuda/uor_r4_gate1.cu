@@ -3930,3 +3930,282 @@ extern "C" __global__ __launch_bounds__(64, 2) void hopf_qkn_seq_bwd_dk16_gate_q
 ) {
     hopf_qkn_seq_bwd_body<16, true, true, true, true>(saved_normed, saved_v_proj, saved_kq_sh, saved_sh_basis, saved_hmem, w_conv, w_sh_out, d_carrier, d_q_out, d_k_out, d_v_out, grad_w_conv, grad_w_sh_out, grad_w_sh_q, grad_w_sh_k, fuse_counts, slot, B, T, d_model, num_heads, saved_kq_r, mem_mode, dhmem_gt4);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Stage 2A: the SU(2) key rotor (--mem-mode v11rotor = 11, v11turn = 12). The forward is bit-identical to
+// uor_r4_core::rotor: dq_t = r_t / |r_t|, q_t = norm(q_{t-1} * dq_t), k'_t = q_t * k_t on each head's 4 quaternions, all
+// roundings half away from zero. It runs between qk_proj_fwd and the V11-F memory kernels, which see only the turned
+// keys and are not changed.
+// Backward, with G_t = dL/dk'_t:
+//   tau_t = sum_heads Im(G_t conj(k'_t));  S_t = tau_t + S_{t+1};  beta_t = conj(q_t) S_t q_t
+//   dL/dr_t = dq_t beta_t / |r_t|;  dL/dW = sum_t dL/dr_t x_t^T;  dL/dx_t += W^T dL/dr_t;  dL/dk_t = conj(q_t) G_t
+// Float units: x = normed / 256, W = w_rotor / 1024, r = r_q18 / 2^18 (so the identity is 16).
+// ---------------------------------------------------------------------------------------------
+constexpr int64_t ROTOR_ONE_Q18 = 1LL << 22;
+constexpr int64_t ROTOR_R_MAX = 1LL << 30;
+constexpr int64_t ROTOR_Q30 = 1LL << 30;
+
+__device__ __forceinline__ int64_t div_half_away_dev(int64_t a, int64_t b) {
+    return (a + (a >= 0 ? b / 2 : -(b / 2))) / b;
+}
+
+__device__ __forceinline__ int64_t round_q30_dev(int64_t a) {
+    return a >= 0 ? ((a + (1LL << 29)) >> 30) : -((-a + (1LL << 29)) >> 30);
+}
+
+/// Component c of the Hamilton product p * q before the shift by 30.
+__device__ __forceinline__ int64_t quat_mul_comp(const int32_t* p, const int32_t* q, int c) {
+    const int64_t a1 = p[0], b1 = p[1], c1 = p[2], d1 = p[3];
+    const int64_t a2 = q[0], b2 = q[1], c2 = q[2], d2 = q[3];
+    switch (c) {
+        case 0: return a1 * a2 - b1 * b2 - c1 * c2 - d1 * d2;
+        case 1: return a1 * b2 + b1 * a2 + c1 * d2 - d1 * c2;
+        case 2: return a1 * c2 - b1 * d2 + c1 * a2 + d1 * b2;
+        default: return a1 * d2 + b1 * c2 - c1 * b2 + d1 * a2;
+    }
+}
+
+__device__ __forceinline__ void quat_mul_f(const float* p, const float* q, float* o) {
+    o[0] = p[0] * q[0] - p[1] * q[1] - p[2] * q[2] - p[3] * q[3];
+    o[1] = p[0] * q[1] + p[1] * q[0] + p[2] * q[3] - p[3] * q[2];
+    o[2] = p[0] * q[2] - p[1] * q[3] + p[2] * q[0] + p[3] * q[1];
+    o[3] = p[0] * q[3] + p[1] * q[2] - p[2] * q[1] + p[3] * q[0];
+}
+
+/// Launch: grid=(N, 1, 1), block=(256, 1, 1). fixed_turn != 0: r = w_rotor[0..4] for every token (mode 12).
+extern "C" __global__ __launch_bounds__(256) void rotor_dq_kernel(
+    const int32_t* __restrict__ normed,    // [N * d_model] Q8
+    const int16_t* __restrict__ w_rotor,   // [4 * d_model] Q10
+    int32_t* __restrict__ dq,              // [N * 4] Q30
+    float* __restrict__ r_len,             // [N] |r| in float units
+    int32_t N,
+    int32_t d_model,
+    int32_t fixed_turn
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+    __shared__ int64_t part[8][4];
+    int warp_id = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    long long acc[4] = {0, 0, 0, 0};
+    if (!fixed_turn) {
+        for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+            const int64_t x = normed[static_cast<size_t>(n) * d_model + j];
+            for (int c = 0; c < 4; ++c) acc[c] += x * static_cast<int64_t>(w_rotor[c * d_model + j]);
+        }
+    }
+    for (int c = 0; c < 4; ++c) {
+        for (int off = 16; off > 0; off >>= 1) acc[c] += __shfl_down_sync(0xFFFFFFFFU, acc[c], off);
+        if (lane == 0) part[warp_id][c] = acc[c];
+    }
+    __syncthreads();
+    if (threadIdx.x != 0) return;
+    int64_t r[4];
+    uint64_t nsq = 0;
+    for (int c = 0; c < 4; ++c) {
+        if (fixed_turn) {
+            r[c] = static_cast<int64_t>(w_rotor[c]) * (1LL << 15);
+        } else {
+            int64_t s = (c == 0) ? ROTOR_ONE_Q18 : 0;
+            for (int w = 0; w < 8; ++w) s += part[w][c];
+            r[c] = clamp_i64(s, -ROTOR_R_MAX, ROTOR_R_MAX);
+        }
+        nsq += static_cast<uint64_t>(r[c] * r[c]);
+    }
+    const int64_t len = static_cast<int64_t>(isqrt_u64_dev(nsq));
+    for (int c = 0; c < 4; ++c) {
+        int64_t v = (len == 0) ? (c == 0 ? ROTOR_Q30 : 0) : div_half_away_dev(r[c] * ROTOR_Q30, len);
+        dq[static_cast<size_t>(n) * 4 + c] = static_cast<int32_t>(clamp_i64(v, -ROTOR_Q30, ROTOR_Q30));
+    }
+    r_len[n] = static_cast<float>(len) * (1.0f / 262144.0f);
+}
+
+/// The running product, renormalised at every token. Launch: grid=(B, 1, 1), block=(32, 1, 1); lane c & 3 divides component c.
+extern "C" __global__ __launch_bounds__(32) void rotor_scan_kernel(
+    const int32_t* __restrict__ dq,  // [B * T * 4] Q30
+    int32_t* __restrict__ q_out,     // [B * T * 4] Q30
+    int32_t B,
+    int32_t T
+) {
+    if (blockIdx.x >= B) return;
+    const int lane = threadIdx.x, comp = threadIdx.x & 3;
+    const size_t base = static_cast<size_t>(blockIdx.x) * T * 4;
+    int32_t q[4] = {static_cast<int32_t>(ROTOR_Q30), 0, 0, 0};
+    for (int t = 0; t < T; ++t) {
+        const size_t at = base + static_cast<size_t>(t) * 4;
+        const int32_t s[4] = {dq[at], dq[at + 1], dq[at + 2], dq[at + 3]};
+        int64_t own = 0;
+        uint64_t nsq = 0;
+        #pragma unroll
+        for (int c = 0; c < 4; ++c) {
+            int64_t v = clamp_i64(round_q30_dev(quat_mul_comp(q, s, c)), -ROTOR_Q30, ROTOR_Q30);
+            nsq += static_cast<uint64_t>(v * v);
+            if (c == comp) own = v;
+        }
+        const int64_t len = static_cast<int64_t>(isqrt_u64_dev(nsq));
+        int64_t u = (len == 0) ? (comp == 0 ? ROTOR_Q30 : 0) : div_half_away_dev(own * ROTOR_Q30, len);
+        const int32_t mine = static_cast<int32_t>(clamp_i64(u, -ROTOR_Q30, ROTOR_Q30));
+        #pragma unroll
+        for (int c = 0; c < 4; ++c) q[c] = __shfl_sync(0xFFFFFFFFU, mine, c);
+        if (lane < 4) q_out[at + lane] = mine;
+    }
+}
+
+/// k' = q * k in place. Launch: grid=(N, 1, 1), block=(qk_dim, 1, 1), qk_dim a multiple of 4 and <= 256.
+extern "C" __global__ __launch_bounds__(256) void rotor_keys_kernel(
+    const int32_t* __restrict__ q_in,  // [N * 4] Q30
+    int32_t* k_proj,                   // [N * qk_dim] (in/out)
+    int32_t N,
+    int32_t qk_dim
+) {
+    int n = blockIdx.x, c = threadIdx.x;
+    if (n >= N || c >= qk_dim) return;
+    const int32_t* q = q_in + static_cast<size_t>(n) * 4;
+    const int32_t* k4 = k_proj + static_cast<size_t>(n) * qk_dim + (c & ~3);
+    const int32_t q4[4] = {q[0], q[1], q[2], q[3]};
+    const int32_t k[4] = {k4[0], k4[1], k4[2], k4[3]};
+    const int32_t v = static_cast<int32_t>(round_q30_dev(quat_mul_comp(q4, k, c & 3)));
+    __syncthreads();
+    k_proj[static_cast<size_t>(n) * qk_dim + c] = v;
+}
+
+/// tau_t from the gradient on the turned keys, then d_k is turned back to the raw key's frame in place.
+/// k'_t is rebuilt as k_hat * r. d_k carries the v10 1/sqrt(d_head) factor; tau is freed of it, d_k keeps it.
+/// Launch: grid=(N, 1, 1), block=(num_heads * 16, 1, 1), at most 256 threads.
+extern "C" __global__ __launch_bounds__(256) void rotor_torque_kernel(
+    float* d_k,                                // [N * num_heads * 16] (in/out)
+    const int16_t* __restrict__ saved_kq_sh,   // [N * num_heads * 32] k_hat, q_hat (Q8)
+    const float* __restrict__ saved_kq_r,      // [N * num_heads * 2] r of the turned key (slot 0)
+    const int32_t* __restrict__ q_in,          // [N * 4] Q30
+    float* __restrict__ tau,                   // [N * 4] (component 0 is 0)
+    int32_t N,
+    int32_t d_model,
+    int32_t num_heads
+) {
+    int n = blockIdx.x, c = threadIdx.x;
+    const int qk_dim = num_heads * 16;
+    if (n >= N || c >= qk_dim) return;
+    __shared__ float part[64][3];
+    float* dk4 = d_k + static_cast<size_t>(n) * qk_dim + (c & ~3);
+    const float g[4] = {dk4[0], dk4[1], dk4[2], dk4[3]};
+    const float s = 1.0f / 1073741824.0f;
+    const int32_t* q = q_in + static_cast<size_t>(n) * 4;
+    const float qc[4] = {q[0] * s, -q[1] * s, -q[2] * s, -q[3] * s};
+    const int head = c >> 4;
+    if ((c & 3) == 0) {
+        const int16_t* kh = saved_kq_sh + (static_cast<size_t>(n) * num_heads + head) * 32 + (c & 15);
+        const float r = saved_kq_r[(static_cast<size_t>(n) * num_heads + head) * 2] * (1.0f / 65536.0f);  // k_hat/256 * r/256
+        const float kc[4] = {kh[0] * r, -kh[1] * r, -kh[2] * r, -kh[3] * r};
+        float p[4];
+        quat_mul_f(g, kc, p);
+        for (int i = 0; i < 3; ++i) part[c >> 2][i] = p[i + 1];
+    }
+    float back[4];
+    quat_mul_f(qc, g, back);
+    __syncthreads();
+    d_k[static_cast<size_t>(n) * qk_dim + c] = back[c & 3];
+    if (c == 0) {
+        const float scale = sqrtf(static_cast<float>(d_model / num_heads));
+        tau[static_cast<size_t>(n) * 4] = 0.0f;
+        for (int i = 0; i < 3; ++i) {
+            float acc = 0.0f;
+            for (int j = 0; j < (qk_dim >> 2); ++j) acc += part[j][i];
+            tau[static_cast<size_t>(n) * 4 + 1 + i] = acc * scale;
+        }
+    }
+}
+
+/// tau (in) -> dL/dr (out), in place: the suffix sum and the change of frame. PLANTED drops the change of frame; only the
+/// gradient check launches that one, to show that it would catch the bug.
+template <bool PLANTED>
+__device__ __forceinline__ void rotor_bwd_scan_body(
+    float* tau_dr, const int32_t* dq, const int32_t* q_in, const float* r_len, int32_t B, int32_t T
+) {
+    if (blockIdx.x >= B || threadIdx.x != 0) return;
+    const float s = 1.0f / 1073741824.0f;
+    float sum[3] = {0.0f, 0.0f, 0.0f};
+    for (int t = T - 1; t >= 0; --t) {
+        const size_t n = static_cast<size_t>(blockIdx.x) * T + t;
+        for (int i = 0; i < 3; ++i) sum[i] += tau_dr[n * 4 + 1 + i];
+        const float q[4] = {q_in[n * 4] * s, q_in[n * 4 + 1] * s, q_in[n * 4 + 2] * s, q_in[n * 4 + 3] * s};
+        const float qc[4] = {q[0], -q[1], -q[2], -q[3]};
+        const float sv[4] = {0.0f, sum[0], sum[1], sum[2]};
+        float a[4], beta[4], o[4];
+        quat_mul_f(qc, sv, a);
+        quat_mul_f(a, q, beta);
+        if (PLANTED) for (int i = 0; i < 4; ++i) beta[i] = sv[i];
+        beta[0] = 0.0f;
+        const float d4[4] = {dq[n * 4] * s, dq[n * 4 + 1] * s, dq[n * 4 + 2] * s, dq[n * 4 + 3] * s};
+        quat_mul_f(d4, beta, o);
+        const float inv = r_len[n] > 0.0f ? 1.0f / r_len[n] : 0.0f;
+        for (int i = 0; i < 4; ++i) tau_dr[n * 4 + i] = o[i] * inv;
+    }
+}
+
+/// Launch: grid=(B, 1, 1), block=(1, 1, 1).
+extern "C" __global__ void rotor_bwd_scan_kernel(
+    float* tau_dr, const int32_t* __restrict__ dq, const int32_t* __restrict__ q_in, const float* __restrict__ r_len,
+    int32_t B, int32_t T
+) {
+    rotor_bwd_scan_body<false>(tau_dr, dq, q_in, r_len, B, T);
+}
+
+extern "C" __global__ void rotor_bwd_scan_planted_kernel(
+    float* tau_dr, const int32_t* __restrict__ dq, const int32_t* __restrict__ q_in, const float* __restrict__ r_len,
+    int32_t B, int32_t T
+) {
+    rotor_bwd_scan_body<true>(tau_dr, dq, q_in, r_len, B, T);
+}
+
+/// d_carrier += W^T dr with the mixer's +-4 fuse, counted in fuse_counts[slot * 4 + 3] (nullable).
+/// Launch: grid=(N, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void rotor_bwd_carrier_kernel(
+    const float* __restrict__ dr,         // [N * 4]
+    const int16_t* __restrict__ w_rotor,  // [4 * d_model] Q10
+    float* __restrict__ d_carrier,        // [N * d_model] (in/out)
+    uint32_t* __restrict__ fuse_counts,
+    int32_t slot,
+    int32_t N,
+    int32_t d_model
+) {
+    int n = blockIdx.x;
+    if (n >= N) return;
+    uint32_t hits = 0;
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        float acc = 0.0f;
+        for (int c = 0; c < 4; ++c) acc += dr[static_cast<size_t>(n) * 4 + c] * (static_cast<float>(w_rotor[c * d_model + j]) * (1.0f / 1024.0f));
+        if (acc == 0.0f) continue;
+        const size_t idx = static_cast<size_t>(n) * d_model + j;
+        const float v = d_carrier[idx] + acc;
+        if (fabsf(v) > 4.0f) ++hits;
+        d_carrier[idx] = fminf(fmaxf(v, -4.0f), 4.0f);
+    }
+    if (fuse_counts != nullptr && hits) atomicAdd(&fuse_counts[slot * 4 + 3], hits);
+}
+
+/// grad_w[c][j] = sum_n dr[n][c] * x[n][j], the same bits on every run. Launch: grid=(d_model, 1, 1), block=(256, 1, 1).
+extern "C" __global__ __launch_bounds__(256) void rotor_grad_kernel(
+    const float* __restrict__ dr,        // [N * 4]
+    const int32_t* __restrict__ normed,  // [N * d_model] Q8
+    float* __restrict__ grad,            // [4 * d_model]
+    int32_t N,
+    int32_t d_model
+) {
+    int j = blockIdx.x;
+    if (j >= d_model) return;
+    __shared__ float part[8][4];
+    float acc[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    for (int n = threadIdx.x; n < N; n += blockDim.x) {
+        const float x = static_cast<float>(normed[static_cast<size_t>(n) * d_model + j]) * (1.0f / 256.0f);
+        for (int c = 0; c < 4; ++c) acc[c] += dr[static_cast<size_t>(n) * 4 + c] * x;
+    }
+    for (int c = 0; c < 4; ++c) {
+        for (int off = 16; off > 0; off >>= 1) acc[c] += __shfl_down_sync(0xFFFFFFFFU, acc[c], off);
+        if ((threadIdx.x & 31) == 0) part[threadIdx.x >> 5][c] = acc[c];
+    }
+    __syncthreads();
+    if (threadIdx.x < 4) {
+        float s = 0.0f;
+        for (int w = 0; w < 8; ++w) s += part[w][threadIdx.x];
+        grad[threadIdx.x * d_model + j] = s;
+    }
+}

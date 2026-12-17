@@ -10,6 +10,7 @@
 //! - Honest Rung 1 gate satisfying BOTH L-009 (store wired into emitted token) & L-010 (store=OFF control)
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CudaDriver, DeviceBuf};
+use crate::rotor_gpu::{turn_stats, RotorBufs, RotorKernels, Shape};
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
 use std::time::Instant;
@@ -88,7 +89,10 @@ pub struct Gate1Config {
     /// 9 = V11-E (V11-D with the cubic write gate beta_gate_q8_v11e);
     /// 10 = V11-F (V11-E with a learned per-head Q8 gate bias in w_sh_q[0..num_heads]). Needs
     /// --carrier-exact-bwd, no --resume.
+    /// 11 = Stage 2A (V11-F with its keys turned by the trained content rotor `w_rotor`); 12 = the same with a fixed turn.
     pub mem_mode: u8,
+    /// Stage 2A arm A2: mode 11 with `w_rotor` kept at its random +-64 init.
+    pub rotor_frozen: bool,
 }
 
 #[inline]
@@ -105,20 +109,28 @@ pub fn qkn_launch_dims(batch: usize, d_model: usize, num_heads: usize) -> ((u32,
 }
 
 /// Temporal mixer forward: hopf_sh_seq_fwd_kernel at mem_mode 0 (the v10 path, unchanged), else
-/// hopf_qkn_seq_fwd_kernel with the same leading parameters plus `kq_r` (nullable) and the mode.
+/// hopf_qkn_seq_fwd_kernel with the same leading parameters plus `kq_r` (nullable) and the mode. Modes 11 and 12 turn
+/// `k_proj` in place first (`rotor` keeps the turns) and then run mode 10's kernels.
 unsafe fn launch_mixer_fwd(
     drv: &CudaDriver,
     k: &Gate1Kernels,
     params: &mut [*mut c_void],
     kq_r: *mut c_void,
+    rotor: &mut RotorBufs<'_>,
     batch: usize,
+    seq_len: usize,
     d_model: usize,
     num_heads: usize,
 ) -> Result<(), String> {
     if k.mem_mode == 0 {
         drv.launch(k.hopf_sh_fwd, (batch as u32, 1, 1), (d_model as u32, 1, 1), 0, params)
     } else {
-        let mut mm = k.mem_mode;
+        if k.mem_mode >= 11 {
+            // Stage 2A: turn the raw keys (params: 0 normed, 3 k_proj, 6 w_rotor); the V11-F kernels then run unchanged.
+            let shape = Shape { b: batch, t: seq_len, d: d_model, nh: num_heads };
+            k.rotor.forward(drv, k.mem_mode, params[0], params[6], params[3], rotor, shape)?;
+        }
+        let mut mm = k.mem_mode.min(10);
         let mut p: Vec<*mut c_void> = params.to_vec();
         p.push(kq_r);
         p.push(arg_ptr(&mut mm));
@@ -187,6 +199,11 @@ struct GpuBlock<'a> {
     w_conv_m: DeviceBuf<'a, f32>,
     w_conv_v: DeviceBuf<'a, f32>,
     w_rotor: DeviceBuf<'a, i16>,
+    w_rotor_shadow: DeviceBuf<'a, f32>,
+    w_rotor_m: DeviceBuf<'a, f32>,
+    w_rotor_v: DeviceBuf<'a, f32>,
+    /// Stage 2A: dq_t, q_t and |r_t| of the last forward (one element each below mode 11).
+    rotor: RotorBufs<'a>,
     w_sh_k: DeviceBuf<'a, i16>,
     w_sh_k_shadow: DeviceBuf<'a, f32>,
     w_sh_k_m: DeviceBuf<'a, f32>,
@@ -338,6 +355,7 @@ struct Gate1Kernels {
     /// Content modes per head of the QKN path: 8, or 16 for V11-B (mem_mode 6, the *_dk16 kernels).
     shm: usize,
     mem_mode: i32,
+    rotor: RotorKernels,
     p2_expert_diag: CUfunction,
     row_rms: CUfunction,
     rmsnorm_bwd_inscale: CUfunction,
@@ -361,6 +379,8 @@ struct BlockGrads<'a> {
     sh_out: DeviceBuf<'a, f32>,
     sh_q: DeviceBuf<'a, f32>,
     sh_k: DeviceBuf<'a, f32>,
+    /// Stage 2A (mode 11): dL/dW_rotor; not one of the 12 tensors of the gradient-norm table.
+    rotor: DeviceBuf<'a, f32>,
 }
 
 /// P1: counters per block written by hopf_clamp_stats_kernel (conv, mix, v, k, q, x_norm).
@@ -950,7 +970,7 @@ fn run_eval_pass(
                 arg_ptr(&mut nh_i32),
             ];
             unsafe {
-                launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), b_size, cfg.d_model, cfg.num_heads)?;
+                launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), &mut gb.rotor, b_size, seq_len, cfg.d_model, cfg.num_heads)?;
             }
 
             let mut pack_params = [
@@ -1250,7 +1270,7 @@ fn verify_full_model_gpu_cpu_parity(
             arg_ptr(&mut nh_i32),
         ];
         unsafe {
-            launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), 1, d, cfg.num_heads)?;
+            launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), &mut gb.rotor, 1, t_len, d, cfg.num_heads)?;
         }
 
         let mut pack_params = [
@@ -1588,10 +1608,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
         p2_mix_diag: drv.get_function(module, "p2_mix_diag_kernel")?,
-        hopf_qkn_fwd: drv.get_function(module, match gcfg.mem_mode { 10 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel", 9 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_fwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_fwd_dk16_kernel", _ => "hopf_qkn_seq_fwd_kernel" })?,
-        hopf_qkn_bwd: drv.get_function(module, match gcfg.mem_mode { 10 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel", 9 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_bwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_bwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_bwd_dk16_kernel", _ => "hopf_qkn_seq_bwd_kernel" })?,
+        hopf_qkn_fwd: drv.get_function(module, match gcfg.mem_mode.min(10) { 10 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_bias_kernel", 9 => "hopf_qkn_seq_fwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_fwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_fwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_fwd_dk16_kernel", _ => "hopf_qkn_seq_fwd_kernel" })?,
+        hopf_qkn_bwd: drv.get_function(module, match gcfg.mem_mode.min(10) { 10 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_bias_kernel", 9 => "hopf_qkn_seq_bwd_dk16_gate_q10_l3_kernel", 8 => "hopf_qkn_seq_bwd_dk16_gate_q10_kernel", 7 => "hopf_qkn_seq_bwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_bwd_dk16_kernel", _ => "hopf_qkn_seq_bwd_kernel" })?,
         shm: if gcfg.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 },
         mem_mode: gcfg.mem_mode as i32,
+        rotor: RotorKernels::load(&drv, module)?,
         p2_expert_diag: drv.get_function(module, "p2_expert_diag_kernel")?,
         row_rms: drv.get_function(module, "row_rms_q8_kernel")?,
         rmsnorm_bwd_inscale: drv.get_function(module, "centered_rmsnorm_bwd_inscale_kernel")?,
@@ -1601,8 +1622,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
     let shm = kernels.shm;
     let qk_dim = nh * shm;
-    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 10) {
-        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f needs --carrier-exact-bwd and a fresh init (no --resume)".into());
+    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 12) {
+        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c|v11d|v11e|v11f|v11rotor|v11turn needs --carrier-exact-bwd and a fresh init (no --resume)".into());
     }
     if gcfg.w_sh_out_init_q10 != 0 && gcfg.resume_path.is_some() {
         return Err("--w-sh-out-init-q10 sets a fresh init and cannot be combined with --resume".into());
@@ -1647,6 +1668,27 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if gcfg.mem_mode >= 7 {
         // V11-C to V11-F: the V11-B init plus the write-gate rows (num_heads) in w_attn_q.
         init_model.to_v11c(0x554F_524C_2026_0008);
+    }
+    let rotor_trains = gcfg.mem_mode == 11 && !gcfg.rotor_frozen;
+    if gcfg.rotor_frozen && gcfg.mem_mode != 11 {
+        return Err("--rotor-frozen needs --mem-mode v11rotor (the fixed turn of v11turn has no trained weights)".into());
+    }
+    if rotor_trains && gcfg.clip_norm > 0.0 && gcfg.clip_norm < 1e29 {
+        return Err("--mem-mode v11rotor: the rotor gradient is not part of the global norm, so --clip-norm must be off or 1e30".into());
+    }
+    if gcfg.mem_mode >= 11 {
+        // Stage 2A arms: A1 trains from zero (step 0 is V11-F exactly); A2 keeps the +-64 random init; A3 is a fixed turn.
+        for (bi, blk) in init_model.blocks.iter_mut().enumerate() {
+            if gcfg.mem_mode == 12 {
+                blk.w_rotor = uor_r4_core::rotor::fixed_turn_weights(bi, d);
+            } else if rotor_trains {
+                blk.w_rotor.fill(0);
+            }
+        }
+        println!(
+            "[ROTOR] key rotor on: {}",
+            if gcfg.mem_mode == 12 { "fixed turn per token, key period 8 * 2^block tokens, not trained" } else if rotor_trains { "content rotor, zero init, trained" } else { "content rotor, random +-64 init, frozen" }
+        );
     }
     if gcfg.w_sh_out_init_q10 > 0 {
         for blk in init_model.blocks.iter_mut() {
@@ -1700,6 +1742,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             w_conv_m: drv.alloc_zeros::<f32>(CONV_TAPS * d)?,
             w_conv_v: drv.alloc_zeros::<f32>(CONV_TAPS * d)?,
             w_rotor: drv.htod_copy(&blk.w_rotor)?,
+            w_rotor_shadow: drv.htod_copy(&blk.w_rotor.iter().map(|&v| v as f32 / 1024.0).collect::<Vec<_>>())?,
+            w_rotor_m: drv.alloc_zeros::<f32>(4 * d)?,
+            w_rotor_v: drv.alloc_zeros::<f32>(4 * d)?,
+            rotor: RotorBufs::new(&drv, n_tok, gcfg.mem_mode >= 11)?,
             w_sh_k: drv.htod_copy(&blk.w_sh_k)?,
             w_sh_k_shadow: drv.htod_copy(&sh_k_sh)?,
             w_sh_k_m: drv.alloc_zeros::<f32>(sh_k_sh.len())?,
@@ -1863,6 +1909,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_dq_proj = drv.alloc_zeros::<f32>(n_tok * qk_dim)?;
     let mut d_dk_proj = drv.alloc_zeros::<f32>(n_tok * qk_dim)?;
     let mut d_dv_proj = drv.alloc_zeros::<f32>(n_tok * d)?;
+    let mut d_rotor_dr = drv.alloc_zeros::<f32>(if gcfg.mem_mode >= 11 { n_tok * 4 } else { 1 })?;
     let mut d_gate_diff = drv.alloc_zeros::<f32>(n_tok)?;
     let mut d_dcarrier = drv.alloc_zeros::<f32>(n_tok * d)?;
     let mut d_shared_dhid = drv.alloc_zeros::<f32>(n_tok * s_inter)?;
@@ -1895,6 +1942,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             sh_out: drv.alloc_zeros::<f32>(d)?,
             sh_q: drv.alloc_zeros::<f32>(qk_dim * SPHERICAL_HARMONICS_L4)?,
             sh_k: drv.alloc_zeros::<f32>(qk_dim * SPHERICAL_HARMONICS_L4)?,
+            rotor: drv.alloc_zeros::<f32>(4 * d)?,
         });
     }
     let mut d_norm_partials = drv.alloc_zeros::<f32>((4 + 12 * nb.max(1)) * NORM_GRID)?;
@@ -2242,7 +2290,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut nh_i32),
             ];
             unsafe {
-                launch_mixer_fwd(&drv, &kernels, &mut hopf_params, gb.saved_kq_r.as_param(), gcfg.batch, d, nh)?;
+                launch_mixer_fwd(&drv, &kernels, &mut hopf_params, gb.saved_kq_r.as_param(), &mut gb.rotor, gcfg.batch, gcfg.seq_len, d, nh)?;
             }
             if diag_now {
                 // P1 diag (read-only): forward clamp saturation of this block's temporal mixer.
@@ -2250,7 +2298,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let mut read_mode_i: i32 = match kernels.mem_mode {
                     0 => 0,
                     5 => 2,
-                    6..=10 => 3,
+                    6..=12 => 3,
                     _ => 1,
                 };
                 let mut cs_params = [
@@ -2564,7 +2612,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 wq: d_grad_wq, wk: d_grad_wk, wv: d_grad_wv, wgate: d_grad_wgate,
                 shared_up: d_grad_shared_up, shared_dn: d_grad_shared_dn,
                 up: d_grad_up, down: d_grad_down, w_conv: d_grad_w_conv,
-                sh_out: d_grad_sh_out, sh_q: d_grad_sh_q, sh_k: d_grad_sh_k,
+                sh_out: d_grad_sh_out, sh_q: d_grad_sh_q, sh_k: d_grad_sh_k, rotor: d_grad_rotor,
             } = &mut blk_grads[bi];
             if diag_now {
                 // Read-only: size of the carrier gradient arriving at this block's output.
@@ -2761,7 +2809,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut nh_i32),
                 ];
                 if kernels.mem_mode != 0 {
-                    let mut mm = kernels.mem_mode;
+                    let mut mm = kernels.mem_mode.min(10);
                     let mut qkn_params: Vec<*mut c_void> = exact_params.to_vec();
                     qkn_params.push(gb.saved_kq_r.as_param());
                     qkn_params.push(arg_ptr(&mut mm));
@@ -2769,6 +2817,17 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let (grid, block) = qkn_launch_dims(gcfg.batch, d, nh);
                     unsafe {
                         drv.launch(kernels.hopf_qkn_bwd, grid, block, 0, &mut qkn_params)?;
+                    }
+                    if kernels.mem_mode >= 11 {
+                        let fuse = if diag_now { d_fuse_cnt.as_param() } else { null_param(&null_ptr) };
+                        let shape = Shape { b: gcfg.batch, t: gcfg.seq_len, d, nh };
+                        unsafe {
+                            kernels.rotor.backward(
+                                &drv, kernels.mem_mode, gb.saved_normed.as_param(), gb.w_rotor.as_param(), gb.saved_kq_sh.as_param(),
+                                gb.saved_kq_r.as_param(), d_dk_proj.as_param(), d_dcarrier.as_param(), d_grad_rotor.as_param(), fuse,
+                                bi as i32, &mut d_rotor_dr, &mut gb.rotor, shape, false,
+                            )?;
+                        }
                     }
                 } else {
                     unsafe {
@@ -3136,10 +3195,27 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         let parts: Vec<String> = (0..nb).rev().map(|k| format!("b{k} gt4={}", g[k])).collect();
                         println!("[P1    step={:5}] dhmem past +-4 this step (the old fuse; counted, not clipped): {}", step, parts.join(" | "));
                     }
-                    if gcfg.mem_mode == 10 {
+                    if gcfg.mem_mode >= 10 {
                         let parts: Vec<String> = (0..nb).rev().map(|k| format!("b{k} {:?}", gate_bias_q8[k])).collect();
                         println!("[GATEBIAS step={:5}] b_q8 per head used by this step: {}", step, parts.join(" | "));
                     }
+                }
+
+                if gcfg.mem_mode >= 11 {
+                    // Stage 2A (read-only): |dtheta| of this step's forward, the weights it used and their gradient.
+                    let mut parts = Vec::with_capacity(nb);
+                    for k in (0..nb).rev() {
+                        let (mean, max, run) = turn_stats(&drv.dtoh_copy(&gpu_blocks[k].rotor.dq)?, &drv.dtoh_copy(&gpu_blocks[k].rotor.q)?);
+                        let w = drv.dtoh_copy(&gpu_blocks[k].w_rotor)?;
+                        let wr = (w.iter().map(|&x| (x as f64).powi(2)).sum::<f64>() / w.len() as f64).sqrt();
+                        let g = drv.dtoh_copy(&blk_grads[k].rotor)?;
+                        let gn = g.iter().map(|&x| (x as f64 * inv_tok_arg as f64).powi(2)).sum::<f64>().sqrt();
+                        if !gn.is_finite() {
+                            return Err(format!("Non-finite rotor gradient in block {k} at step {step}").into());
+                        }
+                        parts.push(format!("b{k} {mean:.3}/{max:.2}/{run:.1} w={wr:.2} g={gn:.2e}"));
+                    }
+                    println!("[ROTOR step={:5}] turn per token mean/max, mean running turn (deg), w_rotor RMS (Q10), grad norm: {}", step, parts.join(" | "));
                 }
 
                 // P2 (read-only): split of the mid-norm input and the expert share. Last block first.
@@ -3239,7 +3315,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     wq: d_grad_wq, wk: d_grad_wk, wv: d_grad_wv, wgate: d_grad_wgate,
                     shared_up: d_grad_shared_up, shared_dn: d_grad_shared_dn,
                     up: d_grad_up, down: d_grad_down, w_conv: d_grad_w_conv,
-                    sh_out: d_grad_sh_out, sh_q: d_grad_sh_q, sh_k: d_grad_sh_k,
+                    sh_out: d_grad_sh_out, sh_q: d_grad_sh_q, sh_k: d_grad_sh_k, rotor: d_grad_rotor,
                 } = &mut blk_grads[bi];
                 let mut sh_up_ste = [
                     gb.shared_up_shadow.as_param(),
@@ -3511,13 +3587,36 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     drv.launch(kernels.adamw_i16, (((d + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut sho_params)?;
                 }
 
+                if rotor_trains {
+                    // Stage 2A: Q10 like w_conv, with its +-2048 bound, the block rate and the normal weight decay.
+                    let mut rot_len = (4 * d) as i32;
+                    let mut rot_params = [
+                        gb.w_rotor_shadow.as_param(),
+                        gb.w_rotor_m.as_param(),
+                        gb.w_rotor_v.as_param(),
+                        d_grad_rotor.as_param(),
+                        gb.w_rotor.as_param(),
+                        arg_ptr(&mut rot_len),
+                        arg_ptr(&mut lr_block_arg),
+                        arg_ptr(&mut inv_tok_arg),
+                        arg_ptr(&mut wd_arg),
+                        arg_ptr(&mut bc1_inv),
+                        arg_ptr(&mut bc2_inv),
+                        arg_ptr(&mut sc_q10),
+                        arg_ptr(&mut max_q10),
+                    ];
+                    unsafe {
+                        drv.launch(kernels.adamw_i16, (((4 * d + 255) / 256) as u32, 1, 1), (256, 1, 1), 0, &mut rot_params)?;
+                    }
+                }
+
                 let mut sc_q12 = 4096.0f32;
                 let mut max_q12 = 8192i32;
                 let sh_grid = (((sh_kq_len_i32 as usize) + 255) / 256) as u32;
                 // Modes 1..=9 give w_sh_q a zero gradient, which the kernel skips. V11-F trains the per-head gate bias
                 // in its first num_heads entries: Q8, +-8.0, no weight decay, and the model's full rate (peak --lr)
                 // rather than the 0.35x block rate.
-                let gate_bias = kernels.mem_mode == 10;
+                let gate_bias = kernels.mem_mode >= 10;
                 let mut lr_shq = if gate_bias { lr_arg } else { lr_block_arg };
                 let mut wd_shq = if gate_bias { 0.0f32 } else { wd_arg };
                 let mut sc_shq = if gate_bias { 256.0f32 } else { sc_q12 };

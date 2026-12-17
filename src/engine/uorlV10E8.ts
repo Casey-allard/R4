@@ -27,8 +27,8 @@ export const UORL_V10_FLAG_TOKENIZER_EMBEDDED = 1 << 1;
 export const UORL_V10_FLAG_MEM_MODE = 1 << 7;
 export const UORL_V10_MEM_MODE_SHIFT = 8;
 export const UORL_V10_MEM_MODE_MASK = 0xff << UORL_V10_MEM_MODE_SHIFT;
-/** The highest `mem_mode` this engine serves (10 = V11-F). */
-export const UORL_V10_MEM_MODE_MAX = 10;
+/** The highest `mem_mode` this engine serves (10 = V11-F, 11 = V11-F with the content key rotor, 12 = with a fixed turn). */
+export const UORL_V10_MEM_MODE_MAX = 12;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |

@@ -617,7 +617,8 @@ pub struct UorlV2Model {
     /// 5 = V11-A (S2 with Q18 hmem and round-half-away decay); 6 = V11-B (V11-A at d_k = 16: `sh_modes` 16, tied keys,
     /// `w_attn_q` 0 rows). 7 = V11-C (V11-B + per-head write gate in `w_attn_q`); 8 = V11-D (V11-C with the Q10 decays
     /// `HEAD_DECAY_Q10_V11D`; same tensors); 9 = V11-E (V11-D with the cubic write gate `beta_gate_q8_v11e`; same
-    /// tensors); 10 = V11-F (V11-E with a per-head Q8 gate bias, kept in `w_sh_q[0..num_heads]`). Set by the trainer (`--mem-mode`) and by the probes.
+    /// tensors); 10 = V11-F (V11-E with a per-head Q8 gate bias, kept in `w_sh_q[0..num_heads]`). 11 = V11-F with its keys turned by the
+    /// content rotor in `w_rotor` (Stage 2A, `crate::rotor`); 12 = the same with a fixed turn per token. Set by the trainer (`--mem-mode`) and by the probes.
     pub mem_mode: u8,
 }
 
@@ -1225,28 +1226,36 @@ pub fn forward_backbone_with<E: RoutedExperts>(
 
         // 2a. 4-tap causal integer shift-conv (instant local n-gram mixing!) + S^3 rotor update
         let chist = &mut state.conv_hist[b];
-        let mut dq_raw = [0i64; 4];
-        for c in 0..4 {
-            let row = &blk.w_rotor[c * d..(c + 1) * d];
-            let mut acc: i64 = 0;
-            for i in 0..d {
-                acc += (state.normed[i] as i64) * (row[i] as i64);
+        if model.mem_mode >= crate::rotor::MEM_MODE_ROTOR {
+            // Stage 2A: the rotor turns this token's memory keys; the older modes keep their inert rotor below.
+            let dq = crate::rotor::rotor_dq(model.mem_mode, &state.normed[..d], &blk.w_rotor);
+            state.s3_states[b] = crate::rotor::rotor_advance(state.s3_states[b], dq);
+            let keys = blk.w_attn_k.rows;
+            crate::rotor::rotate_keys(state.s3_states[b], &mut state.k_proj[..keys]);
+        } else {
+            let mut dq_raw = [0i64; 4];
+            for c in 0..4 {
+                let row = &blk.w_rotor[c * d..(c + 1) * d];
+                let mut acc: i64 = 0;
+                for i in 0..d {
+                    acc += (state.normed[i] as i64) * (row[i] as i64);
+                }
+                dq_raw[c] = acc >> 10;
             }
-            dq_raw[c] = acc >> 10;
+            dq_raw[0] += 4096;
+            let norm_sq = (dq_raw[0] * dq_raw[0]
+                + dq_raw[1] * dq_raw[1]
+                + dq_raw[2] * dq_raw[2]
+                + dq_raw[3] * dq_raw[3]) as u64;
+            let norm = isqrt_u64(norm_sq.max(1)) as i64;
+            let dq: UnitS3Q30 = [
+                ((dq_raw[0] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
+                ((dq_raw[1] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
+                ((dq_raw[2] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
+                ((dq_raw[3] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
+            ];
+            state.s3_states[b] = mul_s3_q30(state.s3_states[b], dq);
         }
-        dq_raw[0] += 4096;
-        let norm_sq = (dq_raw[0] * dq_raw[0]
-            + dq_raw[1] * dq_raw[1]
-            + dq_raw[2] * dq_raw[2]
-            + dq_raw[3] * dq_raw[3]) as u64;
-        let norm = isqrt_u64(norm_sq.max(1)) as i64;
-        let dq: UnitS3Q30 = [
-            ((dq_raw[0] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
-            ((dq_raw[1] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
-            ((dq_raw[2] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
-            ((dq_raw[3] << 30) / norm).clamp(-Q30_ONE as i64, Q30_ONE as i64) as i32,
-        ];
-        state.s3_states[b] = mul_s3_q30(state.s3_states[b], dq);
         let hopf = hopf_project_q30(state.s3_states[b]);
         last_hopf = hopf;
         let radial_shell = ((hopf.fiber_u1[0] < 0) as u8) | (((hopf.fiber_u1[1] < 0) as u8) << 1);
@@ -4153,6 +4162,33 @@ mod tests {
         }
         let r = run_models(&[&f, &f0]);
         assert_ne!(r[0].2, r[1].2);
+    }
+
+    /// Stage 2A start point: a zero content rotor is V11-F bit for bit; a non-zero one and a fixed turn are not.
+    #[test]
+    fn rotor_matches_v11f_at_zero_weights_and_differs_otherwise() {
+        let mut f = v11_gated_model();
+        f.mem_mode = 10;
+        f.blocks.iter_mut().for_each(|b| b.w_sh_q[..4].fill(60));
+        let d = f.header.d_model as usize;
+        let mut zero = f.clone();
+        zero.mem_mode = crate::rotor::MEM_MODE_ROTOR;
+        zero.blocks.iter_mut().for_each(|b| b.w_rotor.fill(0));
+        let mut content = zero.clone();
+        for b in content.blocks.iter_mut() {
+            b.w_rotor.iter_mut().enumerate().for_each(|(i, w)| *w = ((i as i64 * 7919) % 129 - 64) as i16);
+        }
+        let mut fixed = zero.clone();
+        fixed.mem_mode = crate::rotor::MEM_MODE_ROTOR_FIXED;
+        for (bi, b) in fixed.blocks.iter_mut().enumerate() {
+            b.w_rotor = crate::rotor::fixed_turn_weights(bi, d);
+        }
+        let r = run_models(&[&f, &zero, &content, &fixed]);
+        assert!(r[0].2.iter().flatten().any(|&x| x != 0));
+        assert_eq!(r[0], r[1]);
+        assert_ne!(r[0].2, r[2].2);
+        assert_ne!(r[0].2, r[3].2);
+        assert_ne!(r[2].2, r[3].2);
     }
 
     /// V11-F keeps its bias in `w_sh_q`. That is safe only if modes 6..=9 give the same output whatever it holds.

@@ -14,6 +14,7 @@ mod cuda_driver;
 mod fwdcheck;
 mod gate1;
 mod gradcheck;
+mod rotor_gpu;
 
 use cuda_driver::{CUmodule, CudaDriver};
 use std::env;
@@ -568,6 +569,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut fwd_check = false;
     let mut mem_equiv = false;
     let mut grad_check_paired = false;
+    let mut grad_check_rotor = false;
+    let mut rotor_check = false;
+    let mut rotor_frozen = false;
     let mut v10_selftest = false;
     let mut d97_selftest = false;
     let mut conv_bound_selftest = false;
@@ -715,7 +719,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "v11d" | "d2_kshift_tied_q18_dk16_gate_q10" | "8" => 8,
                     "v11e" | "d2_kshift_tied_q18_dk16_gate_q10_l3" | "9" => 9,
                     "v11f" | "d2_kshift_tied_q18_dk16_gate_q10_l3_bias" | "10" => 10,
-                    other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d, v11e or v11f (got {other})"),
+                    "v11rotor" | "11" => 11,
+                    "v11turn" | "12" => 12,
+                    other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d, v11e, v11f, v11rotor or v11turn (got {other})"),
                 };
                 i += 2;
             }
@@ -747,6 +753,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 grad_check = true;
                 i += 1;
             }
+            "--rotor-frozen" => {
+                rotor_frozen = true;
+                i += 1;
+            }
+            "--rotor-check" => {
+                rotor_check = true;
+                i += 1;
+            }
+            "--grad-check-rotor" => {
+                grad_check_rotor = true;
+                i += 1;
+            }
             "--grad-check-paired" => {
                 grad_check_paired = true;
                 i += 1;
@@ -774,6 +792,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if grad_check_paired {
         return gradcheck::run_grad_check_paired(cfg);
+    }
+    if grad_check_rotor {
+        return gradcheck::run_grad_check_rotor(cfg);
+    }
+    if rotor_check {
+        return rotor_gpu::run_rotor_check(cfg);
     }
     if fwd_check {
         return fwdcheck::run_fwd_check(cfg);
@@ -860,6 +884,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             conv_gain_max,
             w_sh_out_init_q10,
             mem_mode,
+            rotor_frozen,
             v10_run,
             v10_data,
         };
