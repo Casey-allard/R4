@@ -165,8 +165,8 @@ struct B1Bufs<'a> {
 
 /// B1 routed-expert backward for weight codes 1-3. `ebwd_params` are the old kernel's 18 leading parameters (the grad_up
 /// and grad_down slots are ignored by the prep kernel); `up_deq`/`down_deq` follow. The prep kernel writes d_carrier and
-/// d_gate_diff exactly as h4_routed_experts_bwd_deq_kernel does, then the routes are bucketed by expert and two grouped GEMMs
-/// store grad_down [ne][d][inter] and grad_up [ne][inter][d].
+/// d_gate_diff exactly as h4_routed_experts_bwd_deq_kernel does, then two grouped GEMMs over the expert buckets
+/// (launch_route_buckets, run earlier for this block) store grad_down [ne][d][inter] and grad_up [ne][inter][d].
 #[allow(clippy::too_many_arguments)]
 unsafe fn launch_expert_bwd_b1(
     drv: &CudaDriver,
@@ -174,7 +174,6 @@ unsafe fn launch_expert_bwd_b1(
     ebwd_params: &[*mut c_void],
     up_deq: *mut c_void,
     down_deq: *mut c_void,
-    expert_ids: *mut c_void,
     act_i8: *mut c_void,
     grad_up: *mut c_void,
     grad_down: *mut c_void,
@@ -187,7 +186,20 @@ unsafe fn launch_expert_bwd_b1(
     let mut p = ebwd_params.to_vec();
     p.extend([up_deq, down_deq, bb.gd_rows.as_param(), bb.gu_rows.as_param(), bb.hq_rows.as_param()]);
     drv.launch(k.experts_bwd_prep, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut p)?;
+    let ne_i = ne as i32;
+    gemm_expert_grads(drv, k, act_i8, grad_up, grad_down, bb, d, inter, ne_i)
+}
 
+/// Stable expert buckets of this block's routes (count, scan, scatter): `perm` lists the routes m = 2n + k of each expert in
+/// increasing m, `starts[e]..starts[e+1]` is expert e's range. Used by the B1 expert GEMMs and the B2 router gradient.
+unsafe fn launch_route_buckets(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    expert_ids: *mut c_void,
+    bb: &mut B1Bufs<'_>,
+    n_tok: usize,
+    ne: usize,
+) -> Result<(), String> {
     let (mut r_i, mut chunk_i, mut ne_i) = ((2 * n_tok) as i32, ROUTE_CHUNK as i32, ne as i32);
     let n_chunks = (2 * n_tok).div_ceil(ROUTE_CHUNK);
     let mut nch_i = n_chunks as i32;
@@ -198,7 +210,23 @@ unsafe fn launch_expert_bwd_b1(
     drv.launch(k.route_scan, (1, 1, 1), (256, 1, 1), 0, &mut ps)?;
     let mut pt = [expert_ids, arg_ptr(&mut r_i), arg_ptr(&mut chunk_i), arg_ptr(&mut ne_i), bb.counts.as_param(), bb.starts.as_param(), bb.perm.as_param()];
     drv.launch(k.route_scatter, cgrid, (128, 1, 1), 0, &mut pt)?;
+    Ok(())
+}
 
+/// The two B1 grouped GEMMs over the expert buckets (launch_route_buckets must have run for this block).
+#[allow(clippy::too_many_arguments)]
+unsafe fn gemm_expert_grads(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    act_i8: *mut c_void,
+    grad_up: *mut c_void,
+    grad_down: *mut c_void,
+    bb: &mut B1Bufs<'_>,
+    d: usize,
+    inter: usize,
+    ne_i: i32,
+) -> Result<(), String> {
+    let ne = ne_i as usize;
     let null_ptr: CUdeviceptr = 0;
     // grad_down[e][i][r] = sum_m gd_rows[m][i] * hq_rows[m][r]
     let (mut act0, mut pd, mut qd) = (0i32, d as i32, inter as i32);
@@ -214,6 +242,37 @@ unsafe fn launch_expert_bwd_b1(
         bb.perm.as_param(), bb.starts.as_param(), grad_up, arg_ptr(&mut pu), arg_ptr(&mut qu),
     ];
     drv.launch(k.expert_gemm, (((inter / 64) * (d / 64)) as u32, ne as u32, 1), (256, 1, 1), 0, &mut pg2)?;
+    Ok(())
+}
+
+/// B2(a): `grad[p][q]` for the first `p_rows` rows of a projection gradient (row stride of `d_act` is `lda`), q < d_model,
+/// in the old ro_proj_grad_kernel's summation order.
+#[allow(clippy::too_many_arguments)]
+unsafe fn launch_seqred_proj(
+    drv: &CudaDriver,
+    k: &Gate1Kernels,
+    d_act: *mut c_void,
+    act_i8: *mut c_void,
+    grad: *mut c_void,
+    n_tok: usize,
+    d: usize,
+    lda: usize,
+    p_rows: usize,
+) -> Result<(), String> {
+    let (mut n_i, mut d_i, mut lda_i, mut p_i) = (n_tok as i32, d as i32, lda as i32, p_rows as i32);
+    let mut pp = [d_act, act_i8, grad, arg_ptr(&mut n_i), arg_ptr(&mut d_i), arg_ptr(&mut lda_i), arg_ptr(&mut p_i)];
+    drv.launch(k.seqred_proj, ((p_rows.div_ceil(64) * d.div_ceil(64)) as u32, 1, 1), (256, 1, 1), 0, &mut pp)
+}
+
+/// B2 --grad-compare: the first `len` values of a new kernel's output against the old kernel's (which the caller ran into
+/// `old`): bit mismatches, relative L2 and cosine.
+fn b2_compare_print(drv: &CudaDriver, name: &str, block: i64, new: &DeviceBuf<'_, f32>, old: &DeviceBuf<'_, f32>, len: usize) -> Result<(), String> {
+    drv.synchronize()?;
+    let (a, b) = (drv.dtoh_copy(new)?, drv.dtoh_copy(old)?);
+    let (a, b) = (&a[..len], &b[..len]);
+    let mism = a.iter().zip(b).filter(|(x, y)| x.to_bits() != y.to_bits()).count();
+    let (rel, cos) = rel_l2_cos(a, b);
+    println!("[GRAD-COMPARE-B2] step=1 block={block} {name} bit_mismatches={mism}/{len} rel_l2={rel:.3e} cos={cos:.9}");
     Ok(())
 }
 
@@ -417,6 +476,11 @@ struct Gate1Kernels {
     route_scan: CUfunction,
     route_scatter: CUfunction,
     expert_gemm: CUfunction,
+    // B2(a): weight-gradient reductions in the old summation order, tiled (bit-identical).
+    seqred_proj: CUfunction,
+    seqred_shared_down: CUfunction,
+    seqred_readout: CUfunction,
+    router_grad_bucketed: CUfunction,
     adamw_code: CUfunction,
     experts_fwd_e8v10: CUfunction,
     adamw_v10: CUfunction,
@@ -1680,6 +1744,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         route_scan: drv.get_function(module, "expert_route_scan_kernel")?,
         route_scatter: drv.get_function(module, "expert_route_scatter_kernel")?,
         expert_gemm: drv.get_function(module, "expert_grad_gemm_kernel")?,
+        seqred_proj: drv.get_function(module, "seqred_proj_grad_kernel")?,
+        seqred_shared_down: drv.get_function(module, "seqred_shared_down_grad_kernel")?,
+        seqred_readout: drv.get_function(module, "seqred_readout_grad_kernel")?,
+        router_grad_bucketed: drv.get_function(module, "h4_router_grad_bucketed_kernel")?,
         adamw_code: drv.get_function(module, "adamw_ste_commit_code_kernel")?,
         experts_fwd_e8v10: drv.get_function(module, "h4_routed_experts_fwd_e8v10_kernel")?,
         adamw_v10: drv.get_function(module, "adamw_ste_commit_v10_kernel")?,
@@ -2045,20 +2113,29 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_gate_diff = drv.alloc_zeros::<f32>(n_tok)?;
     // B1 (weight codes 1-3): per-route rows, the route buckets and, for --grad-compare, the old kernel's outputs.
     let b1 = gcfg.weight_code != 0;
-    if b1 && (d % 64 != 0 || inter % 64 != 0 || ne > 256) {
-        return Err(format!("B1 expert backward needs d_model and expert_inter multiples of 64 and <= 256 experts (d={d} inter={inter} experts={ne})").into());
+    if b1 && (d % 64 != 0 || inter % 64 != 0) {
+        return Err(format!("B1 expert backward needs d_model and expert_inter multiples of 64 (d={d} inter={inter})").into());
+    }
+    if ne > 256 {
+        return Err(format!("the expert route buckets support at most 256 experts ({ne})").into());
     }
     let r_routes = 2 * n_tok;
     let n_chunks = r_routes.div_ceil(ROUTE_CHUNK);
     let sz = |n: usize| if b1 { n } else { 1 };
+    // The route buckets serve every weight code (B2 router gradient); the GEMM rows only codes 1-3 (B1).
     let mut b1_bufs = B1Bufs {
         gd_rows: drv.alloc_zeros::<f32>(sz(r_routes * d))?,
         gu_rows: drv.alloc_zeros::<f32>(sz(r_routes * inter))?,
         hq_rows: drv.alloc_zeros::<f32>(sz(r_routes * inter))?,
-        counts: drv.alloc_zeros::<i32>(sz(n_chunks * ne))?,
-        starts: drv.alloc_zeros::<i32>(sz(ne + 1))?,
-        perm: drv.alloc_zeros::<i32>(sz(r_routes))?,
+        counts: drv.alloc_zeros::<i32>(n_chunks * ne)?,
+        starts: drv.alloc_zeros::<i32>(ne + 1)?,
+        perm: drv.alloc_zeros::<i32>(r_routes)?,
     };
+    // B2 --grad-compare scratch: the old row-reduction kernels write here (sized for the largest replaced output).
+    let gc2_len = (vocab * ro_dim).max(ro_dim * d).max(d * d).max(qk_dim * d).max(s_inter * d).max(ne * d);
+    let gc2_sz = |n: usize| if gcfg.grad_compare { n } else { 1 };
+    let mut gc2_out = drv.alloc_zeros::<f32>(gc2_sz(gc2_len))?;
+    let mut gc2_bias = drv.alloc_zeros::<f32>(gc2_sz(vocab))?;
     let cmp_sz = |n: usize| if b1 && gcfg.grad_compare { n } else { 1 };
     let mut gc_dc = drv.alloc_zeros::<f32>(cmp_sz(n_tok * d))?;
     let mut gc_gate = drv.alloc_zeros::<f32>(cmp_sz(n_tok))?;
@@ -2678,8 +2755,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             arg_ptr(&mut ro_i32),
             arg_ptr(&mut vocab_i32),
         ];
+        // B2(a): the same sums, tiled (seqred_readout takes full_readout_grad_voc_kernel's parameters in the same order).
+        let gc_now = gcfg.grad_compare && step == 1;
+        if gc_now {
+            let mut po = gvoc_params;
+            po[2] = gc2_out.as_param();
+            po[3] = gc2_bias.as_param();
+            unsafe {
+                drv.launch(kernels.full_readout_grad_voc, (vocab as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+            }
+        }
         unsafe {
-            drv.launch(kernels.full_readout_grad_voc, (vocab as u32, 1, 1), (256, 1, 1), 0, &mut gvoc_params)?;
+            drv.launch(kernels.seqred_readout, ((vocab.div_ceil(64) * ro_dim.div_ceil(64)) as u32, 1, 1), (256, 1, 1), 0, &mut gvoc_params)?;
+        }
+        if gc_now {
+            b2_compare_print(&drv, "readout_voc", -1, &d_grad_voc, &gc2_out, vocab * ro_dim)?;
+            b2_compare_print(&drv, "readout_bias", -1, &d_grad_voc_bias, &gc2_bias, vocab)?;
         }
 
         // Exact Centered-RMSNorm backward through ro_vec -> d_ro_dact (removes DC & radial bloat)
@@ -2719,7 +2810,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             drv.launch(kernels.centered_rmsnorm_bwd, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut car_norm_bwd_params)?;
         }
 
-        let mut ro_g_params = [
+        let ro_g_params = [
             d_ro_dact.as_param(),
             d_final_act_i8.as_param(),
             d_grad_ro.as_param(),
@@ -2727,8 +2818,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             arg_ptr(&mut d_i32),
             arg_ptr(&mut ro_i32),
         ];
+        if gc_now {
+            let mut po = ro_g_params;
+            po[2] = gc2_out.as_param();
+            unsafe {
+                drv.launch(kernels.ro_proj_grad, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+            }
+        }
         unsafe {
-            drv.launch(kernels.ro_proj_grad, (ro_dim as u32, 1, 1), (256, 1, 1), 0, &mut ro_g_params)?;
+            launch_seqred_proj(&drv, &kernels, d_ro_dact.as_param(), d_final_act_i8.as_param(), d_grad_ro.as_param(), n_tok, d, ro_dim, ro_dim)?;
+        }
+        if gc_now {
+            b2_compare_print(&drv, "ro_proj", -1, &d_grad_ro, &gc2_out, ro_dim * d)?;
         }
 
         // Linear warmup + cosine schedule (0.03 floor prevents late-step BitNet STE bit-flip thrashing!)
@@ -2798,7 +2899,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 drv.launch(kernels.shared_bwd_dcarrier, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut sh_dc_params)?;
             }
 
-            let mut sh_gu_params = [
+            let sh_gu_params = [
                 d_shared_dhid.as_param(),
                 gb.saved_act_i8.as_param(),
                 d_grad_shared_up.as_param(),
@@ -2806,8 +2907,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut d_i32),
                 arg_ptr(&mut sinter_i32),
             ];
+            if gc_now {
+                let mut po = sh_gu_params;
+                po[2] = gc2_out.as_param();
+                unsafe {
+                    drv.launch(kernels.shared_grad_up, (s_inter as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                }
+            }
             unsafe {
-                drv.launch(kernels.shared_grad_up, (s_inter as u32, 1, 1), (256, 1, 1), 0, &mut sh_gu_params)?;
+                launch_seqred_proj(&drv, &kernels, d_shared_dhid.as_param(), gb.saved_act_i8.as_param(), d_grad_shared_up.as_param(), n_tok, d, s_inter, s_inter)?;
+            }
+            if gc_now {
+                b2_compare_print(&drv, "shared_up", bi as i64, d_grad_shared_up, &gc2_out, s_inter * d)?;
             }
 
             let mut sh_gd_params = [
@@ -2818,8 +2929,24 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut d_i32),
                 arg_ptr(&mut sinter_i32),
             ];
+            if gc_now {
+                let mut po = sh_gd_params;
+                po[2] = gc2_out.as_param();
+                unsafe {
+                    drv.launch(kernels.shared_grad_down, (d as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                }
+            }
+            // B2(a): seqred_shared_down takes shared_expert_grad_down_kernel's parameters in the same order.
             unsafe {
-                drv.launch(kernels.shared_grad_down, (d as u32, 1, 1), (256, 1, 1), 0, &mut sh_gd_params)?;
+                drv.launch(kernels.seqred_shared_down, ((d.div_ceil(64) * s_inter.div_ceil(64)) as u32, 1, 1), (256, 1, 1), 0, &mut sh_gd_params)?;
+            }
+            if gc_now {
+                b2_compare_print(&drv, "shared_down", bi as i64, d_grad_shared_dn, &gc2_out, d * s_inter)?;
+            }
+
+            // Stable expert buckets of this block's routes, for every weight code (B1 GEMMs, B2 router gradient).
+            unsafe {
+                launch_route_buckets(&drv, &kernels, gb.expert_ids.as_param(), &mut b1_bufs, n_tok, ne)?;
             }
 
             let mut ebwd_params = [
@@ -2864,7 +2991,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 unsafe {
                     launch_expert_bwd_b1(
-                        &drv, &kernels, &ebwd_params, gb.up_deq.as_param(), gb.down_deq.as_param(), gb.expert_ids.as_param(),
+                        &drv, &kernels, &ebwd_params, gb.up_deq.as_param(), gb.down_deq.as_param(),
                         gb.saved_act_i8.as_param(), d_grad_up.as_param(), d_grad_down.as_param(), &mut b1_bufs, n_tok, d, inter, ne,
                     )?;
                 }
@@ -2931,7 +3058,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
 
             if !gcfg.freeze_blocks {
-                let mut rgrad_params = [
+                let rgrad_params = [
                     gb.saved_act_i8.as_param(),
                     gb.expert_ids.as_param(),
                     d_gate_diff.as_param(),
@@ -2940,8 +3067,29 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut ne_i32),
                 ];
+                if gc_now {
+                    let mut po = rgrad_params;
+                    po[3] = gc2_out.as_param();
+                    unsafe {
+                        drv.launch(kernels.h4_router_grad, (ne as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                    }
+                }
+                // B2(a): the same sums over each expert's own routes only (the buckets built above for this block).
+                let mut rb_params = [
+                    gb.saved_act_i8.as_param(),
+                    gb.expert_ids.as_param(),
+                    d_gate_diff.as_param(),
+                    b1_bufs.perm.as_param(),
+                    b1_bufs.starts.as_param(),
+                    d_grad_wgate.as_param(),
+                    arg_ptr(&mut d_i32),
+                    arg_ptr(&mut ne_i32),
+                ];
                 unsafe {
-                    drv.launch(kernels.h4_router_grad, (ne as u32, 1, 1), (256, 1, 1), 0, &mut rgrad_params)?;
+                    drv.launch(kernels.router_grad_bucketed, (ne as u32, 1, 1), (256, 1, 1), 0, &mut rb_params)?;
+                }
+                if gc_now {
+                    b2_compare_print(&drv, "router", bi as i64, d_grad_wgate, &gc2_out, ne * d)?;
                 }
 
             }
@@ -3075,7 +3223,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             if !gcfg.freeze_blocks {
                 // Live W_q rows only: none for V11-B (tied keys), the num_heads gate rows for V11-C.
                 if gb.wq_rows > 0 {
-                    let mut wq_g_params = [
+                    let wq_g_params = [
                         d_dq_proj.as_param(),
                         gb.saved_pre_act_i8.as_param(),
                         d_grad_wq.as_param(),
@@ -3083,12 +3231,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         arg_ptr(&mut d_i32),
                         arg_ptr(&mut qk_i32),
                     ];
+                    if gc_now {
+                        let mut po = wq_g_params;
+                        po[2] = gc2_out.as_param();
+                        unsafe {
+                            drv.launch(kernels.ro_proj_grad, (gb.wq_rows as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                        }
+                    }
                     unsafe {
-                        drv.launch(kernels.ro_proj_grad, (gb.wq_rows as u32, 1, 1), (256, 1, 1), 0, &mut wq_g_params)?;
+                        launch_seqred_proj(&drv, &kernels, d_dq_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wq.as_param(), n_tok, d, qk_dim, gb.wq_rows)?;
+                    }
+                    if gc_now {
+                        b2_compare_print(&drv, "wq", bi as i64, d_grad_wq, &gc2_out, gb.wq_rows * d)?;
                     }
                 }
 
-                let mut wk_g_params = [
+                let wk_g_params = [
                     d_dk_proj.as_param(),
                     gb.saved_pre_act_i8.as_param(),
                     d_grad_wk.as_param(),
@@ -3096,11 +3254,21 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut qk_i32),
                 ];
+                if gc_now {
+                    let mut po = wk_g_params;
+                    po[2] = gc2_out.as_param();
+                    unsafe {
+                        drv.launch(kernels.ro_proj_grad, (qk_dim as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                    }
+                }
                 unsafe {
-                    drv.launch(kernels.ro_proj_grad, (qk_dim as u32, 1, 1), (256, 1, 1), 0, &mut wk_g_params)?;
+                    launch_seqred_proj(&drv, &kernels, d_dk_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wk.as_param(), n_tok, d, qk_dim, qk_dim)?;
+                }
+                if gc_now {
+                    b2_compare_print(&drv, "wk", bi as i64, d_grad_wk, &gc2_out, qk_dim * d)?;
                 }
 
-                let mut wv_g_params = [
+                let wv_g_params = [
                     d_dv_proj.as_param(),
                     gb.saved_pre_act_i8.as_param(),
                     d_grad_wv.as_param(),
@@ -3108,8 +3276,18 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut d_i32),
                 ];
+                if gc_now {
+                    let mut po = wv_g_params;
+                    po[2] = gc2_out.as_param();
+                    unsafe {
+                        drv.launch(kernels.ro_proj_grad, (d as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+                    }
+                }
                 unsafe {
-                    drv.launch(kernels.ro_proj_grad, (d as u32, 1, 1), (256, 1, 1), 0, &mut wv_g_params)?;
+                    launch_seqred_proj(&drv, &kernels, d_dv_proj.as_param(), gb.saved_pre_act_i8.as_param(), d_grad_wv.as_param(), n_tok, d, d, d)?;
+                }
+                if gc_now {
+                    b2_compare_print(&drv, "wv", bi as i64, d_grad_wv, &gc2_out, d * d)?;
                 }
 
             }

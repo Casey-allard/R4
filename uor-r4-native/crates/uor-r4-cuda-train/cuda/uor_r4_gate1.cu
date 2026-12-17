@@ -4172,3 +4172,137 @@ extern "C" __global__ __launch_bounds__(256) void expert_grad_gemm_kernel(
         #pragma unroll
         for (int b = 0; b < 4; ++b) o[static_cast<size_t>(p0 + ty * 4 + a) * Q + q0 + tx * 4 + b] = acc[a][b];
 }
+
+// ---- B2(a): weight-gradient reductions as tiled kernels in the same summation order (bit-identical) ----
+// Each replaced kernel (ro_proj_grad, shared_expert_grad_up/_down, full_readout_grad_voc) gives every output one
+// accumulator that adds its terms in increasing token order n = 0..N-1. These kernels keep exactly that: one accumulator
+// per output, tokens in increasing order, the same skip conditions and the same expressions (so the same FMA contractions),
+// but a 64 (p) x 64 (q) output tile per block reads each input once per tile instead of once per output row.
+//   MODE 0: out[p][q] = sum_n [A != 0] A * B,   A = a_f32[n*lda + p], B = b_i8[n*ldb + q] * (1/3)        (ro_proj_grad)
+//   MODE 1: out[p][q] = sum_n [hv > 0] A * hq,  A = a_f32[n*lda + p], hq from hv = b_i32[n*ldb + q]     (shared down)
+//   MODE 2: MODE 0 plus out_bias[p] = sum_n [A != 0] A                                                  (readout + bias)
+// 256 threads, 4 x 4 outputs per thread, 16 tokens per shared-memory stage. Rows p < P, columns q < Q (any sizes).
+template <int MODE>
+__device__ __forceinline__ void seqred_tile_body(
+    const float* __restrict__ a_f32, int32_t lda, const int8_t* __restrict__ b_i8, const int32_t* __restrict__ b_i32,
+    int32_t ldb, float* __restrict__ out, float* __restrict__ out_bias, int32_t N, int32_t P, int32_t Q) {
+    __shared__ float As[16][64];
+    __shared__ float Bs[16][64];
+    const int qt = (Q + 63) / 64;
+    const int p0 = (blockIdx.x / qt) * 64;
+    const int q0 = (blockIdx.x % qt) * 64;
+    const int tx = threadIdx.x & 15;
+    const int ty = threadIdx.x >> 4;
+    float acc[4][4];
+    float bacc[4];
+    #pragma unroll
+    for (int a = 0; a < 4; ++a) {
+        bacc[a] = 0.0f;
+        #pragma unroll
+        for (int b = 0; b < 4; ++b) acc[a][b] = 0.0f;
+    }
+    for (int n0 = 0; n0 < N; n0 += 16) {
+        #pragma unroll
+        for (int l = 0; l < 4; ++l) {
+            const int idx = threadIdx.x + l * 256;
+            const int kk = idx >> 6, col = idx & 63, n = n0 + kk, p = p0 + col, q = q0 + col;
+            float av = 0.0f;
+            float bv = (MODE == 1) ? -1.0f : 0.0f;
+            if (n < N && p < P) av = a_f32[static_cast<size_t>(n) * lda + p];
+            if (n < N && q < Q) {
+                if (MODE == 1) {
+                    int32_t hv = b_i32[static_cast<size_t>(n) * ldb + q];
+                    if (hv > 0) bv = fminf(static_cast<float>((hv * 3 + 128) >> 8), 7.0f) * (1.0f / 3.0f);
+                } else {
+                    bv = static_cast<float>(b_i8[static_cast<size_t>(n) * ldb + q]) * (1.0f / 3.0f);
+                }
+            }
+            As[kk][col] = av;
+            Bs[kk][col] = bv;
+        }
+        __syncthreads();
+        const int kmax = min(16, N - n0);
+        for (int kk = 0; kk < kmax; ++kk) {
+            float ar[4], br[4];
+            #pragma unroll
+            for (int a = 0; a < 4; ++a) ar[a] = As[kk][ty * 4 + a];
+            #pragma unroll
+            for (int b = 0; b < 4; ++b) br[b] = Bs[kk][tx * 4 + b];
+            #pragma unroll
+            for (int a = 0; a < 4; ++a) {
+                #pragma unroll
+                for (int b = 0; b < 4; ++b) {
+                    if (MODE == 1) {
+                        if (br[b] >= 0.0f) acc[a][b] += ar[a] * br[b];
+                    } else {
+                        if (ar[a] != 0.0f) acc[a][b] += ar[a] * br[b];
+                    }
+                }
+                if (MODE == 2) {
+                    if (ar[a] != 0.0f) bacc[a] += ar[a];
+                }
+            }
+        }
+        __syncthreads();
+    }
+    #pragma unroll
+    for (int a = 0; a < 4; ++a) {
+        const int p = p0 + ty * 4 + a;
+        if (p >= P) continue;
+        #pragma unroll
+        for (int b = 0; b < 4; ++b) {
+            const int q = q0 + tx * 4 + b;
+            if (q < Q) out[static_cast<size_t>(p) * Q + q] = acc[a][b];
+        }
+        if (MODE == 2 && q0 == 0 && tx == 0) out_bias[p] = bacc[a];
+    }
+}
+
+/// B2(a) for ro_proj_grad_kernel's four uses (ro_proj, W_q, W_k, W_v): grad[p][q] for p < P rows (row stride of d_act is lda),
+/// q < Q = d_model. Grid ceil(P/64) * ceil(Q/64), 256 threads.
+extern "C" __global__ __launch_bounds__(256) void seqred_proj_grad_kernel(
+    const float* __restrict__ d_act, const int8_t* __restrict__ act_i8, float* __restrict__ grad,
+    int32_t N, int32_t d_model, int32_t lda, int32_t P) {
+    seqred_tile_body<0>(d_act, lda, act_i8, nullptr, d_model, grad, nullptr, N, P, d_model);
+}
+
+/// B2(a) for shared_expert_grad_down_kernel: grad[i][r], i < d_model, r < s_inter. Grid ceil(d/64) * ceil(s_inter/64).
+extern "C" __global__ __launch_bounds__(256) void seqred_shared_down_grad_kernel(
+    const float* __restrict__ d_carrier, const int32_t* __restrict__ saved_shared_hidden, float* __restrict__ grad,
+    int32_t N, int32_t d_model, int32_t s_inter) {
+    seqred_tile_body<1>(d_carrier, d_model, nullptr, saved_shared_hidden, s_inter, grad, nullptr, N, d_model, s_inter);
+}
+
+/// B2(a) for full_readout_grad_voc_kernel: grad_voc[v][j] and grad_voc_bias[v]. Grid ceil(vocab/64) * ceil(ro_dim/64).
+extern "C" __global__ __launch_bounds__(256) void seqred_readout_grad_kernel(
+    const float* __restrict__ d_logits, const int8_t* __restrict__ ro_act_i8, float* __restrict__ grad_voc,
+    float* __restrict__ grad_voc_bias, int32_t N, int32_t ro_dim, int32_t vocab_size) {
+    seqred_tile_body<2>(d_logits, vocab_size, ro_act_i8, nullptr, ro_dim, grad_voc, grad_voc_bias, N, vocab_size, ro_dim);
+}
+
+/// B2(a) for h4_content_router_grad_kernel: the same sums over only each expert's own routes, taken from the stable expert
+/// buckets (perm in increasing route order m = 2n + k, so tokens in increasing n). The old kernel's per-token rule is kept:
+/// slot 0 adds, slot 1 subtracts unless slot 0 already holds the same expert. Grid (num_experts), 256 threads.
+extern "C" __global__ __launch_bounds__(256) void h4_router_grad_bucketed_kernel(
+    const int8_t* __restrict__ act_i8, const uint32_t* __restrict__ expert_ids, const float* __restrict__ d_gate_diff,
+    const int32_t* __restrict__ perm, const int32_t* __restrict__ starts, float* __restrict__ grad_w_gate,
+    int32_t d_model, int32_t num_experts) {
+    const int e = blockIdx.x;
+    if (e >= num_experts) return;
+    const uint32_t eu = static_cast<uint32_t>(e);
+    const int s0 = starts[e], s1 = starts[e + 1];
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        float acc = 0.0f;
+        for (int s = s0; s < s1; ++s) {
+            const int m = perm[s];
+            const int n = m >> 1;
+            float x = static_cast<float>(act_i8[static_cast<size_t>(n) * d_model + j]) * (1.0f / 3.0f);
+            if ((m & 1) == 0) {
+                acc += d_gate_diff[n] * x;
+            } else if (expert_ids[static_cast<size_t>(n) * 2] != eu) {
+                acc -= d_gate_diff[n] * x;
+            }
+        }
+        grad_w_gate[static_cast<size_t>(e) * d_model + j] = acc;
+    }
+}
