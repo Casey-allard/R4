@@ -1,0 +1,17 @@
+[ROTORCHECK] zero           B=8 T=64: GPU against CPU, 10 runs, elements that differ: dq 0 of 2048, q 0 of 2048, keys 0 of 65536 | turn per token mean 0.000 max 0.000 deg, running turn mean 0.0 deg
+[ROTORCHECK] random +-64    B=8 T=64: GPU against CPU, 10 runs, elements that differ: dq 0 of 2048, q 0 of 2048, keys 0 of 65536 | turn per token mean 7.836 max 21.647 deg, running turn mean 36.0 deg
+[ROTORCHECK] random +-2048  B=8 T=64: GPU against CPU, 10 runs, elements that differ: dq 0 of 2048, q 0 of 2048, keys 0 of 65536 | turn per token mean 81.074 max 168.255 deg, running turn mean 88.2 deg
+[ROTORCHECK] fixed turn     B=8 T=64: GPU against CPU, 10 runs, elements that differ: dq 0 of 2048, q 0 of 2048, keys 0 of 65536 | turn per token mean 11.251 max 11.251 deg, running turn mean 90.0 deg
+[ROTORCHECK] zero           B=24 T=512: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 0.000 max 0.000 deg, running turn mean 0.0 deg
+[ROTORCHECK] random +-64    B=24 T=512: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 7.532 max 24.412 deg, running turn mean 79.3 deg
+[ROTORCHECK] random +-2048  B=24 T=512: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 78.609 max 177.099 deg, running turn mean 89.6 deg
+[ROTORCHECK] fixed turn     B=24 T=512: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 11.251 max 11.251 deg, running turn mean 90.0 deg
+[ROTORCHECK] zero           B=12 T=1024: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 0.000 max 0.000 deg, running turn mean 0.0 deg
+[ROTORCHECK] random +-64    B=12 T=1024: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 7.683 max 25.291 deg, running turn mean 82.9 deg
+[ROTORCHECK] random +-2048  B=12 T=1024: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 78.605 max 177.418 deg, running turn mean 89.4 deg
+[ROTORCHECK] fixed turn     B=12 T=1024: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 11.251 max 11.251 deg, running turn mean 90.0 deg
+[ROTORCHECK] zero           B=6 T=2048: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 0.000 max 0.000 deg, running turn mean 0.0 deg
+[ROTORCHECK] random +-64    B=6 T=2048: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 7.793 max 22.795 deg, running turn mean 94.3 deg
+[ROTORCHECK] random +-2048  B=6 T=2048: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 78.615 max 173.321 deg, running turn mean 89.8 deg
+[ROTORCHECK] fixed turn     B=6 T=2048: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 11.251 max 11.251 deg, running turn mean 90.0 deg
+[ROTORCHECK] RESULT: 0 of 16 cases failed
