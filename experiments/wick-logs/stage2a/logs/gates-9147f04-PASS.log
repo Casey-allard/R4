@@ -1,0 +1,233 @@
+=== 2026-12-17T06:21:52Z head 9147f04 trainer 1262ca755d9e298c kqprobe 916f4aef82149d8a recallprobe 2ff2e74d405ac3e9
+G0 52 of 52 kernels of main identical; changed: none; new: rotor_bwd_carrier_kernel rotor_bwd_scan_kernel rotor_bwd_scan_planted_kernel rotor_dq_kernel rotor_grad_kernel rotor_keys_kernel rotor_scan_kernel rotor_torque_kernel 
+  smoke plain exit=0 BIT-EXACT file 8a470c28c5e1a58b: the reference file | BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391
+  smoke nts exit=0 BIT-EXACT file 2606804a8d53beb5: the reference file | BIT-EXACT checksum=0x1c52987958600436 train NLL 8.3495 -> 7.5547 val-after 7.6416
+  smoke exact exit=0 BIT-EXACT file f4a721de55c5fd92: the reference file | BIT-EXACT checksum=0x8bdd9876a2373a51 train NLL 8.3495 -> 7.5439 val-after 7.6335
+  smoke d1 exit=0 BIT-EXACT file 41ef18ef987e16c8: the reference file | BIT-EXACT checksum=0x3bba032b8b4ac78f train NLL 8.3476 -> 7.5483 val-after 7.6395
+  smoke d2 exit=0 BIT-EXACT file 4e006dd14270e343: the reference file | BIT-EXACT checksum=0xd10b3a87c74e8a25 train NLL 8.3536 -> 7.5466 val-after 7.6372
+  smoke s1 exit=0 BIT-EXACT file 404712997d015117: the reference file | BIT-EXACT checksum=0x890d0e3d49b37bfa train NLL 8.3496 -> 7.5446 val-after 7.6378
+  smoke s2 exit=0 BIT-EXACT file dfe23955fc145b89: the reference file | BIT-EXACT checksum=0x4b45c9b8099041fd train NLL 8.3488 -> 7.5465 val-after 7.6379
+  smoke v11a exit=0 BIT-EXACT file 962beeadb3273d1f: the reference file | BIT-EXACT checksum=0xd03e12fa158b5458 train NLL 8.3481 -> 7.5467 val-after 7.6346
+  smoke v11b exit=0 BIT-EXACT file 69f975eaf053c086: the reference file | BIT-EXACT checksum=0xb32831f189483c17 train NLL 8.3519 -> 7.5457 val-after 7.6356
+  smoke v11c exit=0 BIT-EXACT file 7b79e2c57a5f98d4: the reference file | BIT-EXACT checksum=0x9ae4fa9fce0b2034 train NLL 8.3518 -> 7.5515 val-after 7.6388
+  smoke v11d exit=0 BIT-EXACT file 3c59f6bab38a7f3e: 1 byte differs from the reference, offset 8225756, reference 21, this run 20 | BIT-EXACT checksum=0x2aa9daf87718e315 train NLL 8.3535 -> 7.5483 val-after 7.6369
+  smoke v11e exit=0 BIT-EXACT file 0e5dd7d72513ee51: the reference file | BIT-EXACT checksum=0x16f5b76f7ca360de train NLL 8.3531 -> 7.5464 val-after 7.6370
+  smoke v11f exit=0 BIT-EXACT file e94d4c628e879a7b: the reference file | BIT-EXACT checksum=0x987361c73f294bc9 train NLL 8.3531 -> 7.5453 val-after 7.6349
+G1-G4 test result: ok. 80 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.32s | V11-F checkpoint: tokens 2048: zero rotor differs from mode 10 at 0, random rotor at 2047
+[ROTORGRAD] seed 0x2a scenario: unsaturated | turn per token mean/max, mean running turn (deg): 4.78/11.20/24.9 , 4.56/11.15/22.7 | zero rotor against mode 10: 0 values differ | random rotor changes 236194 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+[ROTORGRAD] seed 0x2a scenario: saturated | turn per token mean/max, mean running turn (deg): 4.61/15.01/22.0 , 4.74/11.50/26.7 | zero rotor against mode 10: 0 values differ | random rotor changes 249306 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+[ROTORGRAD] seed 0x2a scenario: small-r | turn per token mean/max, mean running turn (deg): 4.69/11.92/27.6 , 4.75/13.16/26.5 | zero rotor against mode 10: 0 values differ | random rotor changes 217356 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 1, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+[ROTORGRAD] seed 0x2a summary: cos < 0.995 on mode 10 9/27, rotor 15/27 (logged) | lowest cos mode 10 0.9510, rotor 0.9285 (logged) | planted defect caught at both h = 8 and h = 16 by 4 of 4 gated rotor checks
+[ROTORGRAD] seed 0x2b scenario: unsaturated | turn per token mean/max, mean running turn (deg): 4.82/11.76/26.2 , 4.69/10.48/28.5 | zero rotor against mode 10: 0 values differ | random rotor changes 238641 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+[ROTORGRAD] seed 0x2b scenario: saturated | turn per token mean/max, mean running turn (deg): 4.71/12.39/21.4 , 4.69/12.83/27.7 | zero rotor against mode 10: 0 values differ | random rotor changes 249839 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+[ROTORGRAD] seed 0x2b scenario: small-r | turn per token mean/max, mean running turn (deg): 4.85/11.66/23.9 , 4.69/11.53/26.5 | zero rotor against mode 10: 0 values differ | random rotor changes 235092 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 1, 0], [0, 0, 3, 0]], rotor [[0, 0, 0, 0], [0, 0, 3, 0]]
+[ROTORGRAD] seed 0x2b summary: cos < 0.995 on mode 10 9/27, rotor 13/27 (logged) | lowest cos mode 10 0.9603, rotor 0.9081 (logged) | planted defect caught at both h = 8 and h = 16 by 4 of 4 gated rotor checks
+[ROTORGRAD] seed 0x2c scenario: unsaturated | turn per token mean/max, mean running turn (deg): 4.71/12.14/23.4 , 4.77/10.24/25.4 | zero rotor against mode 10: 0 values differ | random rotor changes 241212 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+[ROTORGRAD] seed 0x2c scenario: saturated | turn per token mean/max, mean running turn (deg): 4.83/11.93/30.3 , 4.70/10.81/24.9 | zero rotor against mode 10: 0 values differ | random rotor changes 248910 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 0, 0], [0, 0, 0, 0]], rotor [[0, 0, 0, 0], [0, 0, 0, 0]]
+[ROTORGRAD] seed 0x2c scenario: small-r | turn per token mean/max, mean running turn (deg): 4.75/12.92/26.7 , 4.67/10.89/27.8 | zero rotor against mode 10: 0 values differ | random rotor changes 221456 of 262144 outputs | +-4 fuse hits: mode 10 [[0, 0, 1, 0], [0, 0, 0, 0]], rotor [[0, 0, 1, 0], [0, 0, 0, 0]]
+[ROTORGRAD] seed 0x2c summary: cos < 0.995 on mode 10 9/27, rotor 14/27 (logged) | lowest cos mode 10 0.9416, rotor 0.9421 (logged) | planted defect caught at both h = 8 and h = 16 by 4 of 4 gated rotor checks
+[ROTORGRAD] RESULT: PASS (0 miss(es))
+  b0 w_conv                  0.9992 +0.999 0.9992   3 |         0.9984 +0.999 0.9987   4 |         0.9964 +0.998 0.9978   4
+  b0 gate_bias h=16          1.0174 +0.992 0.9920  10 |         1.0576 +0.985 0.9846   7 |         1.0558 +0.977 0.9771  10  (logged only)
+  b0 gate_bias h=8           0.9131 +0.979 0.9793  21 |         1.0194 +0.978 0.9783  13 |         1.0257 +0.979 0.9786  12  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9417 +0.978 0.9784  21 |         0.6927 +0.749 0.7485  60  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         0.9907 +0.993 0.9932   8 |         0.7284 +0.760 0.7594  61  planted defect fails here
+  b1 w_conv                  1.0015 +1.000 0.9996   2 |         0.9997 +1.000 0.9996   0 |         0.9997 +1.000 0.9996   0
+  b1 gate_bias h=16          1.0925 +0.998 0.9980  11 |         1.0496 +0.997 0.9974   2 |         1.0496 +0.997 0.9974   2  (logged only)
+  b1 gate_bias h=8           0.8978 +0.982 0.9823  19 |         1.0202 +0.988 0.9884  13 |         1.0202 +0.988 0.9884  13  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.9778 +0.985 0.9847  14 |         0.6248 +0.673 0.6706  69  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0025 +0.996 0.9958  11 |         0.6349 +0.676 0.6722  72  planted defect fails here
+  b0 w_conv                  0.9897 +0.993 0.9934  11 |         0.9351 +0.962 0.9621  28 |         0.9262 +0.948 0.9480  30
+  b0 gate_bias h=16          1.0446 +0.930 0.9305  26 |         1.1254 +0.990 0.9898  14 |         1.1326 +0.972 0.9725  16  (logged only)
+  b0 gate_bias h=8           0.8927 +0.877 0.8777  29 |         1.0109 +0.942 0.9432  34 |         1.0463 +0.952 0.9532  30  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9911 +0.965 0.9656  26 |         0.6778 +0.711 0.7119  72  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         1.0214 +0.957 0.9565  31 |         0.6693 +0.675 0.6757  81  planted defect fails here
+  b1 w_conv                  0.9940 +0.996 0.9963   8 |         0.9972 +0.995 0.9948   7 |         0.9972 +0.995 0.9948   7
+  b1 gate_bias h=16          0.9710 +0.969 0.9693  22 |         1.2693 +0.982 0.9819  17 |         1.2693 +0.982 0.9819  17  (logged only)
+  b1 gate_bias h=8           1.0700 +0.990 0.9903  15 |         1.0706 +0.995 0.9951   7 |         1.0706 +0.995 0.9951   7  (logged only)
+  b1 w_rotor h=8                             no rotor |         1.0005 +0.979 0.9793  13 |         0.5990 +0.629 0.6281  76  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0804 +0.964 0.9636  24 |         0.6543 +0.626 0.6252  83  planted defect fails here
+  b0 w_conv                  1.0009 +0.999 0.9993   0 |         0.9553 +0.966 0.9661  19 |         0.9562 +0.966 0.9658  22  (logged only)
+  b0 gate_bias h=16          0.9317 +0.992 0.9924  35 |         0.5478 +0.652 0.6544  77 |         0.4786 +0.632 0.6352  77  (logged only)
+  b0 gate_bias h=8           1.1405 +0.908 0.9076  14 |         0.8183 +0.869 0.8699  52 |         0.7313 +0.863 0.8637  52  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.3152 +0.527 0.5290  80 |         0.2360 +0.377 0.3792  98  (logged only)
+  b0 w_rotor h=16                            no rotor |         0.5983 +0.766 0.7667  56 |         0.4164 +0.509 0.5107  84  (logged only)
+  b1 w_conv                  1.0027 +1.000 0.9997   3 |         1.0001 +1.000 0.9996   1 |         1.0001 +1.000 0.9996   1  (logged only)
+  b1 gate_bias h=16          0.9645 +0.996 0.9960   0 |         1.0085 +0.998 0.9981   0 |         1.0085 +0.998 0.9981   0  (logged only)
+  b1 gate_bias h=8           1.2749 +0.995 0.9955   0 |         0.9646 +0.990 0.9899   0 |         0.9646 +0.990 0.9899   0  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.4051 +0.691 0.6901  69 |         0.3310 +0.525 0.5245  80  (logged only)
+  b1 w_rotor h=16                            no rotor |         0.6767 +0.879 0.8792  41 |         0.5885 +0.711 0.7112  64  (logged only)
+  b0 w_conv                  1.0026 +0.999 0.9992   2 |         0.9981 +0.999 0.9989   5 |         1.0013 +0.999 0.9986   6
+  b0 gate_bias h=16          0.7083 +0.970 0.9696  61 |         0.9463 +0.927 0.9261  77 |         0.9709 +0.938 0.9367  72  (logged only)
+  b0 gate_bias h=8           0.6612 +0.962 0.9616   0 |         0.8776 +0.920 0.9195  55 |         0.8891 +0.919 0.9184  54  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9256 +0.983 0.9829  12 |         0.6057 +0.663 0.6640  61  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         0.9913 +0.994 0.9939   5 |         0.6606 +0.682 0.6837  56  planted defect fails here
+  b1 w_conv                  0.9990 +1.000 0.9997   0 |         1.0011 +1.000 0.9997   4 |         1.0011 +1.000 0.9997   4
+  b1 gate_bias h=16          0.9890 +0.991 0.9905   6 |         0.9245 +0.989 0.9885  15 |         0.9245 +0.989 0.9885  15  (logged only)
+  b1 gate_bias h=8           0.9806 +0.993 0.9930   9 |         0.9090 +0.971 0.9701  11 |         0.9090 +0.971 0.9701  11  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.9477 +0.980 0.9802  17 |         0.6189 +0.666 0.6693  72  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         0.9990 +0.992 0.9924   8 |         0.6527 +0.675 0.6779  71  planted defect fails here
+  b0 w_conv                  0.9899 +0.993 0.9934   9 |         0.9697 +0.981 0.9812  18 |         0.9420 +0.968 0.9673  21
+  b0 gate_bias h=16          0.8022 +0.875 0.8730  37 |         1.0216 +0.980 0.9792  19 |         1.0825 +0.983 0.9829  22  (logged only)
+  b0 gate_bias h=8           0.8118 +0.919 0.9171  29 |         0.9904 +0.971 0.9705  16 |         1.0321 +0.958 0.9580  21  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9748 +0.971 0.9706  18 |         0.7828 +0.774 0.7743  51  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         1.0130 +0.959 0.9584  29 |         0.8076 +0.759 0.7591  54  planted defect fails here
+  b1 w_conv                  1.0081 +0.996 0.9956   9 |         0.9972 +0.995 0.9954  14 |         0.9972 +0.995 0.9954  14
+  b1 gate_bias h=16          0.9211 +0.986 0.9860  19 |         1.0444 +0.981 0.9810  21 |         1.0444 +0.981 0.9810  21  (logged only)
+  b1 gate_bias h=8           0.9702 +0.992 0.9914  13 |         1.0368 +0.993 0.9933   7 |         1.0368 +0.993 0.9933   7  (logged only)
+  b1 w_rotor h=8                             no rotor |         1.0181 +0.980 0.9796  14 |         0.5938 +0.577 0.5768  78  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0827 +0.966 0.9658  22 |         0.6496 +0.585 0.5850  80  planted defect fails here
+  b0 w_conv                  0.9983 +0.999 0.9992   4 |         0.9207 +0.961 0.9610  24 |         0.9264 +0.958 0.9579  26  (logged only)
+  b0 gate_bias h=16          1.1191 +0.969 0.9694  15 |         0.3134 +0.677 0.6809  40 |         0.2864 +0.659 0.6625  40  (logged only)
+  b0 gate_bias h=8           1.1292 +0.919 0.9199  43 |         0.1789 +0.646 0.6515  37 |         0.1625 +0.623 0.6298  37  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.3033 +0.526 0.5261  91 |         0.2499 +0.444 0.4444 102  (logged only)
+  b0 w_rotor h=16                            no rotor |         0.6008 +0.775 0.7748  54 |         0.4523 +0.598 0.5982  81  (logged only)
+  b1 w_conv                  1.0027 +1.000 0.9997   2 |         1.0005 +1.000 0.9996   1 |         1.0005 +1.000 0.9996   1  (logged only)
+  b1 gate_bias h=16          0.9643 +0.951 0.9516  26 |         0.8966 +0.946 0.9452  26 |         0.8966 +0.946 0.9452  26  (logged only)
+  b1 gate_bias h=8           0.9006 +0.906 0.9070  31 |         0.6056 +0.893 0.8929  45 |         0.6056 +0.893 0.8929  45  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.5104 +0.750 0.7456  56 |         0.3523 +0.537 0.5341  85  (logged only)
+  b1 w_rotor h=16                            no rotor |         0.7875 +0.912 0.9123  32 |         0.5282 +0.635 0.6350  75  (logged only)
+  b0 w_conv                  0.9988 +0.999 0.9992   5 |         0.9975 +0.998 0.9980   4 |         0.9949 +0.996 0.9961   9
+  b0 gate_bias h=16          0.9432 +0.997 0.9975   8 |         1.0006 +0.992 0.9925  10 |         1.0331 +0.991 0.9915   5  (logged only)
+  b0 gate_bias h=8           1.0640 +0.981 0.9809   4 |         0.9523 +0.936 0.9363  18 |         0.9781 +0.930 0.9304  23  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.9619 +0.978 0.9777  15 |         0.8327 +0.803 0.8033  48  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         0.9903 +0.990 0.9900  14 |         0.8433 +0.801 0.8001  43  planted defect fails here
+  b1 w_conv                  0.9980 +1.000 0.9996   6 |         0.9994 +1.000 0.9996   3 |         0.9994 +1.000 0.9996   3
+  b1 gate_bias h=16          1.0100 +0.997 0.9972   3 |         0.9757 +0.989 0.9892   4 |         0.9757 +0.989 0.9892   4  (logged only)
+  b1 gate_bias h=8           1.0529 +0.994 0.9935   6 |         1.0157 +0.990 0.9903  12 |         1.0157 +0.990 0.9903  12  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.9758 +0.984 0.9845  16 |         0.6676 +0.651 0.6507  67  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0009 +0.995 0.9952   7 |         0.6906 +0.663 0.6634  62  planted defect fails here
+  b0 w_conv                  0.9873 +0.993 0.9934   7 |         0.9584 +0.977 0.9766  14 |         0.9568 +0.967 0.9665  16
+  b0 gate_bias h=16          1.0647 +0.998 0.9977   1 |         0.9332 +0.984 0.9840  31 |         1.0246 +0.966 0.9659  39  (logged only)
+  b0 gate_bias h=8           1.0129 +0.998 0.9980   9 |         0.9052 +0.983 0.9828  30 |         0.9998 +0.971 0.9705  36  (logged only)
+  b0 w_rotor h=8                             no rotor |         1.0358 +0.968 0.9675  23 |         0.6040 +0.568 0.5675  70  planted defect fails here
+  b0 w_rotor h=16                            no rotor |         1.1268 +0.952 0.9520  29 |         0.6826 +0.581 0.5802  76  planted defect fails here
+  b1 w_conv                  1.0044 +0.996 0.9958   7 |         0.9939 +0.996 0.9959   8 |         0.9939 +0.996 0.9959   8
+  b1 gate_bias h=16          0.9677 +0.929 0.9276  30 |         0.9453 +0.990 0.9900  19 |         0.9453 +0.990 0.9900  19  (logged only)
+  b1 gate_bias h=8           1.0323 +0.988 0.9879  18 |         0.9386 +0.992 0.9920  10 |         0.9386 +0.992 0.9920  10  (logged only)
+  b1 w_rotor h=8                             no rotor |         1.0343 +0.973 0.9727  18 |         0.8103 +0.695 0.6941  62  planted defect fails here
+  b1 w_rotor h=16                            no rotor |         1.0678 +0.947 0.9471  23 |         0.8332 +0.674 0.6731  67  <- misses at this step  planted defect fails here
+  b0 w_conv                  1.0035 +0.999 0.9994   2 |         0.9623 +0.984 0.9837  15 |         0.9603 +0.982 0.9821  17  (logged only)
+  b0 gate_bias h=16          1.0559 +0.994 0.9940  18 |         0.9019 +0.963 0.9630  24 |         0.8389 +0.956 0.9558  21  (logged only)
+  b0 gate_bias h=8           0.9495 +0.979 0.9784  27 |         1.0304 +0.921 0.9203  46 |         0.9653 +0.920 0.9200  53  (logged only)
+  b0 w_rotor h=8                             no rotor |         0.3693 +0.648 0.6501  67 |         0.2256 +0.407 0.4098  87  (logged only)
+  b0 w_rotor h=16                            no rotor |         0.6714 +0.823 0.8240  50 |         0.4595 +0.579 0.5819  74  (logged only)
+  b1 w_conv                  1.0042 +1.000 0.9997   3 |         0.9995 +1.000 0.9996   1 |         0.9995 +1.000 0.9996   1  (logged only)
+  b1 gate_bias h=16          0.9835 +0.998 0.9981   0 |         0.9785 +0.998 0.9982   5 |         0.9785 +0.998 0.9982   5  (logged only)
+  b1 gate_bias h=8           1.0199 +0.998 0.9976   0 |         0.9503 +0.999 0.9992   0 |         0.9503 +0.999 0.9992   0  (logged only)
+  b1 w_rotor h=8                             no rotor |         0.4243 +0.662 0.6631  72 |         0.2453 +0.361 0.3627  88  (logged only)
+  b1 w_rotor h=16                            no rotor |         0.7035 +0.883 0.8824  42 |         0.3975 +0.471 0.4718  88  (logged only)
+G5 pass
+[ROTORCHECK] zero           B=8 T=64: GPU against CPU, 10 runs, elements that differ: dq 0 of 2048, q 0 of 2048, keys 0 of 65536 | turn per token mean 0.000 max 0.000 deg, running turn mean 0.0 deg
+[ROTORCHECK] random +-64    B=8 T=64: GPU against CPU, 10 runs, elements that differ: dq 0 of 2048, q 0 of 2048, keys 0 of 65536 | turn per token mean 7.836 max 21.647 deg, running turn mean 36.0 deg
+[ROTORCHECK] random +-2048  B=8 T=64: GPU against CPU, 10 runs, elements that differ: dq 0 of 2048, q 0 of 2048, keys 0 of 65536 | turn per token mean 81.074 max 168.255 deg, running turn mean 88.2 deg
+[ROTORCHECK] fixed turn     B=8 T=64: GPU against CPU, 10 runs, elements that differ: dq 0 of 2048, q 0 of 2048, keys 0 of 65536 | turn per token mean 11.251 max 11.251 deg, running turn mean 90.0 deg
+[ROTORCHECK] zero           B=24 T=512: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 0.000 max 0.000 deg, running turn mean 0.0 deg
+[ROTORCHECK] random +-64    B=24 T=512: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 7.532 max 24.412 deg, running turn mean 79.3 deg
+[ROTORCHECK] random +-2048  B=24 T=512: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 78.609 max 177.099 deg, running turn mean 89.6 deg
+[ROTORCHECK] fixed turn     B=24 T=512: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 11.251 max 11.251 deg, running turn mean 90.0 deg
+[ROTORCHECK] zero           B=12 T=1024: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 0.000 max 0.000 deg, running turn mean 0.0 deg
+[ROTORCHECK] random +-64    B=12 T=1024: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 7.683 max 25.291 deg, running turn mean 82.9 deg
+[ROTORCHECK] random +-2048  B=12 T=1024: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 78.605 max 177.418 deg, running turn mean 89.4 deg
+[ROTORCHECK] fixed turn     B=12 T=1024: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 11.251 max 11.251 deg, running turn mean 90.0 deg
+[ROTORCHECK] zero           B=6 T=2048: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 0.000 max 0.000 deg, running turn mean 0.0 deg
+[ROTORCHECK] random +-64    B=6 T=2048: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 7.793 max 22.795 deg, running turn mean 94.3 deg
+[ROTORCHECK] random +-2048  B=6 T=2048: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 78.615 max 173.321 deg, running turn mean 89.8 deg
+[ROTORCHECK] fixed turn     B=6 T=2048: GPU against CPU, 10 runs, elements that differ: dq 0 of 49152, q 0 of 49152, keys 0 of 1572864 | turn per token mean 11.251 max 11.251 deg, running turn mean 90.0 deg
+[ROTORCHECK] RESULT: 0 of 16 cases failed
+G6 pass: rotor 16 of 16 cases, memory kernels 40 of 40 cases 50/50
+G7 a1 exit=0 [FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 256 dims) | checksum=0x8ba1ffe2e3add0cd | size=8.56 MB (8973792  | file b69cb12c86fccaec
+[ROTOR step=   20] turn per token mean/max, mean running turn (deg), w_rotor RMS (Q10), grad norm: b5 1.331/3.16/13.7 w=7.69 g=6.75e-5 | b4 1.357/3.28/20.0 w=8.39 g=7.32e-5 | b3 1.753/4.45/28.2 w=9.61 g=7.19e-5 | b2 1.561/4.16/25.3 w=9.00 g=8.08e-5 | b1 1.535/3.87/23.4 w=9.26 g=6.05e-5 | b0 1.504/3.14/27.7 w=8.79 g=8.06e-5
+G7 a2 exit=0 [FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 256 dims) | checksum=0x34cd11a6a5f2bf26 | size=8.56 MB (8973792  | file 3695f01f7087dcd8
+[ROTOR step=   20] turn per token mean/max, mean running turn (deg), w_rotor RMS (Q10), grad norm: b5 3.257/6.72/26.8 w=36.91 g=8.05e-5 | b4 3.265/7.51/28.9 w=37.44 g=8.25e-5 | b3 3.326/6.24/23.8 w=36.99 g=9.92e-5 | b2 3.468/6.71/25.4 w=36.76 g=1.01e-4 | b1 3.185/7.96/23.9 w=36.44 g=6.54e-5 | b0 3.350/7.78/37.3 w=37.03 g=8.56e-5
+G7 a3 exit=0 [FULL-MODEL PARITY] GPU == CPU == Disk-Reloaded UORL v8 `.uor-lut`: BIT-EXACT (0 diffs across 32 tokens x 256 dims) | checksum=0x8994fe445a26ca60 | size=8.56 MB (8973792  | file c63ebc197dc3d099
+[ROTOR step=   20] turn per token mean/max, mean running turn (deg), w_rotor RMS (Q10), grad norm: b5 1.406/1.41/45.7 w=1023.96 g=0.00e0 | b4 2.813/2.81/91.4 w=1023.98 g=0.00e0 | b3 5.626/5.63/90.0 w=1023.96 g=0.00e0 | b2 11.251/11.25/90.0 w=1023.96 g=0.00e0 | b1 22.499/22.50/90.0 w=1023.97 g=0.00e0 | b0 45.000/45.00/90.0 w=1023
+=== x20a1 (v11rotor, Q10 2048, stop 20, eval 100000, --batch 24 --seq-len 512 , clean_direct) start 06:33:24
+=== x20a1 exit=0 end 06:33:54 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=245760) in 15.2s (16173170 train tok/s) | train NLL 8.4413 -> 8.4413 | val NLL 8.4515 -> 8.4515
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-x20a1.uor-lut | 104501248 bytes | steps=20 val_nll=8.4515 val_bpb=6.5655 | GPU==CPU parity=0x321b11280773e429 | disk reload parity=0x321b11280773e429 | overflow_groups=
+G7 export a1:  GPU==CPU parity=0x321b11280773e429 | disk reload parity=0x321b11280773e429 | overflow_groups=0 | trainer_commit=9147f0454b2bcca5511738bd3eec3014a6599e68 | mem_mode=11 (from the file) | flags 810b0000
+=== x20a2 (v11rotor, Q10 2048, stop 20, eval 100000, --batch 24 --seq-len 512 --rotor-frozen, clean_direct) start 06:33:54
+=== x20a2 exit=0 end 06:34:24 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4534 (Uniform=8.318) | BPT=12.196 | est_BPB=6.567 | Serve_Top1=0.02%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=245760) in 15.2s (16169217 train tok/s) | train NLL 8.4426 -> 8.4426 | val NLL 8.4534 -> 8.4534
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-x20a2.uor-lut | 104501248 bytes | steps=20 val_nll=8.4534 val_bpb=6.5670 | GPU==CPU parity=0x89bca03103850451 | disk reload parity=0x89bca03103850451 | overflow_groups=
+G7 export a2:  GPU==CPU parity=0x89bca03103850451 | disk reload parity=0x89bca03103850451 | overflow_groups=0 | trainer_commit=9147f0454b2bcca5511738bd3eec3014a6599e68 | mem_mode=11 (from the file) | flags 810b0000
+=== x20a3 (v11turn, Q10 2048, stop 20, eval 100000, --batch 24 --seq-len 512 , clean_direct) start 06:34:24
+=== x20a3 exit=0 end 06:34:54 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4591 (Uniform=8.318) | BPT=12.204 | est_BPB=6.571 | Serve_Top1=0.01%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=245760) in 15.2s (16209400 train tok/s) | train NLL 8.4397 -> 8.4397 | val NLL 8.4591 -> 8.4591
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-x20a3.uor-lut | 104501248 bytes | steps=20 val_nll=8.4591 val_bpb=6.5715 | GPU==CPU parity=0x5f74abdee0497f4c | disk reload parity=0x5f74abdee0497f4c | overflow_groups=
+G7 export a3:  GPU==CPU parity=0x5f74abdee0497f4c | disk reload parity=0x5f74abdee0497f4c | overflow_groups=0 | trainer_commit=9147f0454b2bcca5511738bd3eec3014a6599e68 | mem_mode=12 (from the file) | flags 810c0000
+G7 planted CPU defect caught: Error: "FULL-MODEL PARITY FAILURE at step t=1, dim=2: CPU carrier=-297 vs GPU carrier=-298"
+=== t20-v11f-24x512 (v11f, Q10 2048, stop 20, eval 100000, --batch 24 --seq-len 512, clean_direct) start 06:35:17
+=== t20-v11f-24x512 exit=0 end 06:35:47 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=245760) in 14.9s (16444526 train tok/s) | train NLL 8.4413 -> 8.4413 | val NLL 8.4515 -> 8.4515
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-t20-v11f-24x512.uor-lut | 104501248 bytes | steps=20 val_nll=8.4515 val_bpb=6.5655 | GPU==CPU parity=0x90fb2200adbed380 | disk reload parity=0x90fb2200adbed380 | overfl
+=== t120-v11f-24x512 (v11f, Q10 2048, stop 120, eval 100000, --batch 24 --seq-len 512, clean_direct) start 06:35:47
+=== t120-v11f-24x512 exit=0 end 06:37:47 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=1474560) in 93.2s (2636503 train tok/s) | train NLL 8.4413 -> 7.7807 | val NLL 8.4515 -> 8.4515
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-t120-v11f-24x512.uor-lut | 104501248 bytes | steps=120 val_nll=8.4515 val_bpb=6.5655 | GPU==CPU parity=0x3c3e65114e1b2ee9 | disk reload parity=0x3c3e65114e1b2ee9 | over
+=== t20-v11rotor-24x512 (v11rotor, Q10 2048, stop 20, eval 100000, --batch 24 --seq-len 512, clean_direct) start 06:37:47
+=== t20-v11rotor-24x512 exit=0 end 06:38:17 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=245760) in 15.2s (16183385 train tok/s) | train NLL 8.4413 -> 8.4413 | val NLL 8.4515 -> 8.4515
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-t20-v11rotor-24x512.uor-lut | 104501248 bytes | steps=20 val_nll=8.4515 val_bpb=6.5655 | GPU==CPU parity=0x60b6e89cabdf0d46 | disk reload parity=0x60b6e89cabdf0d46 | ov
+=== t120-v11rotor-24x512 (v11rotor, Q10 2048, stop 120, eval 100000, --batch 24 --seq-len 512, clean_direct) start 06:38:17
+=== t120-v11rotor-24x512 exit=0 end 06:40:17 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4515 (Uniform=8.318) | BPT=12.193 | est_BPB=6.566 | Serve_Top1=0.02%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=1474560) in 94.6s (2596907 train tok/s) | train NLL 8.4413 -> 7.7794 | val NLL 8.4515 -> 8.4515
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-t120-v11rotor-24x512.uor-lut | 104501248 bytes | steps=120 val_nll=8.4515 val_bpb=6.5655 | GPU==CPU parity=0xae9c85459d2ace61 | disk reload parity=0xae9c85459d2ace61 | 
+G8 24x512: step 783.0 ms in mode 10, 794.0 ms with the rotor, ratio 1.014 (bar 1.10) | peak 13024 MiB (bar 21504)
+=== t20-v11f-6x2048 (v11f, Q10 2048, stop 20, eval 100000, --batch 6 --seq-len 2048, recall-interleaved-16-512) start 06:40:18
+=== t20-v11f-6x2048 exit=0 end 06:40:48 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4484 (Uniform=8.318) | BPT=12.189 | est_BPB=5.919 | Serve_Top1=0.04%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=245760) in 11.8s (20805840 train tok/s) | train NLL 8.4503 -> 8.4503 | val NLL 8.4484 -> 8.4484
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-t20-v11f-6x2048.uor-lut | 104501248 bytes | steps=20 val_nll=8.4484 val_bpb=5.9192 | GPU==CPU parity=0x0745eb56285cb5db | disk reload parity=0x0745eb56285cb5db | overfl
+=== t120-v11f-6x2048 (v11f, Q10 2048, stop 120, eval 100000, --batch 6 --seq-len 2048, recall-interleaved-16-512) start 06:40:48
+=== t120-v11f-6x2048 exit=0 end 06:42:18 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4484 (Uniform=8.318) | BPT=12.189 | est_BPB=5.919 | Serve_Top1=0.04%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=1474560) in 69.9s (3516005 train tok/s) | train NLL 8.4503 -> 8.1735 | val NLL 8.4484 -> 8.4484
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-t120-v11f-6x2048.uor-lut | 104501248 bytes | steps=120 val_nll=8.4484 val_bpb=5.9192 | GPU==CPU parity=0x8f7fa998b552f209 | disk reload parity=0x8f7fa998b552f209 | over
+=== t20-v11rotor-6x2048 (v11rotor, Q10 2048, stop 20, eval 100000, --batch 6 --seq-len 2048, recall-interleaved-16-512) start 06:42:18
+=== t20-v11rotor-6x2048 exit=0 end 06:42:48 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4484 (Uniform=8.318) | BPT=12.189 | est_BPB=5.919 | Serve_Top1=0.04%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=245760) in 12.6s (19448728 train tok/s) | train NLL 8.4503 -> 8.4503 | val NLL 8.4484 -> 8.4484
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-t20-v11rotor-6x2048.uor-lut | 104501248 bytes | steps=20 val_nll=8.4484 val_bpb=5.9192 | GPU==CPU parity=0x3bc9c90582b1433c | disk reload parity=0x3bc9c90582b1433c | ov
+=== t120-v11rotor-6x2048 (v11rotor, Q10 2048, stop 120, eval 100000, --batch 6 --seq-len 2048, recall-interleaved-16-512) start 06:42:48
+=== t120-v11rotor-6x2048 exit=0 end 06:44:18 dhmem-fuse-total=0 d_qk-fuse-total=0
+[VAL step=   0] NLL=8.4484 (Uniform=8.318) | BPT=12.189 | est_BPB=5.919 | Serve_Top1=0.04%
+[DONE TRAIN] 20000 steps (245.76M tokens, next_cursor=1474560) in 74.7s (3288772 train tok/s) | train NLL 8.4503 -> 8.1759 | val NLL 8.4484 -> 8.4484
+[V10-EXPORT] /mnt/nvme2tb/claude/uor-native/runs/rotor-runs/e-t120-v11rotor-6x2048.uor-lut | 104501248 bytes | steps=120 val_nll=8.4484 val_bpb=5.9192 | GPU==CPU parity=0x6ec68c463332538b | disk reload parity=0x6ec68c463332538b | 
+G8 6x2048: step 581.0 ms in mode 10, 621.0 ms with the rotor, ratio 1.069 (bar 1.10) | peak 13024 MiB (bar 21504)
+[RECALL L=   16] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=507 alt=553 nomem=519 | P(shown<alt)=0.25 P(sh
+[RECALL L=   64] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=731 alt=937 nomem=650 | P(shown<alt)=0.31 P(sh
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=1125 alt=1345 nomem=1286 | P(shown<alt)=0.44 P
+[RECALLPROBE] self-check: recomputed argmax != forward pred on 0 runs (must be 0)
+exit=0
+[KQPROBE L=16] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=16] binding write t=1 -> read t=15 (n=14 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 16] ALL    | fact 125 /  90 / 164 | filler 125 /  90 / 164 | med gap +0
+[KQPROBE L=64] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=64] binding write t=1 -> read t=63 (n=62 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=1) 
+[BETA L= 64] ALL    | fact 128 /  90 / 164 | filler 125 /  88 / 166 | med gap +3
+[KQPROBE L=512] self-check: rebuilt hmem / last-block k,q mismatches = 0 (must be 0)
+[SURV L=512] binding write t=1 -> read t=511 (n=510 steps); t=0 hmem nonzero (S1/S2 must be 0): 0 | cols: decay float (d/256)^n, decay int ||y||/||x|| on the exact write, share of elements gone (|y|<=
+[BETA L=512] ALL    | fact 128 /  90 / 164 | filler 125 /  88 / 166 | med gap +3
+exit=0
+[TURN L=512] b0  | deg per token: fact 0.239 filler 0.341 | key written to key read: 74.1 [59.2, 101.4]
+[TURN L=512] b1  | deg per token: fact 0.279 filler 0.436 | key written to key read: 114.0 [94.6, 127.2]
+[TURN L=512] b2  | deg per token: fact 0.336 filler 0.685 | key written to key read: 116.3 [40.7, 153.7]
+[TURN L=512] b3  | deg per token: fact 0.248 filler 0.375 | key written to key read: 84.4 [62.5, 128.2]
+[TURN L=512] b4  | deg per token: fact 0.249 filler 0.273 | key written to key read: 30.0 [25.0, 49.6]
+[TURN L=512] b5  | deg per token: fact 0.295 filler 0.363 | key written to key read: 61.5 [39.7, 86.8]
+[TURN L=512] b6  | deg per token: fact 0.285 filler 0.366 | key written to key read: 74.4 [52.2, 104.1]
+[TURN L=512] b7  | deg per token: fact 0.260 filler 0.405 | key written to key read: 92.2 [75.9, 110.3]
+[TURN L=512] b8  | deg per token: fact 0.298 filler 0.501 | key written to key read: 108.1 [82.1, 115.7]
+[TURN L=512] b9  | deg per token: fact 0.329 filler 0.728 | key written to key read: 123.0 [67.6, 152.8]
+[TURN L=512] b10 | deg per token: fact 0.323 filler 0.404 | key written to key read: 89.9 [70.0, 103.4]
+[TURN L=512] b11 | deg per token: fact 0.299 filler 0.350 | key written to key read: 113.1 [87.6, 132.9]
+ROTOR_GATES_DONE 2026-12-17T06:44:31Z trainer 1262ca755d9e298c kqprobe 916f4aef82149d8a recallprobe 2ff2e74d405ac3e9
