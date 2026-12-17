@@ -6,7 +6,8 @@
 //! serving code.
 
 use crate::model::{
-    forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State, HEADER_BYTES_V2,
+    forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State, ASSOC_MODES_V11B,
+    HEADER_BYTES_V2,
 };
 use crate::{HopfFiberPointQ30, SpeakerPhase};
 use std::fmt;
@@ -21,6 +22,13 @@ pub const V10_G_MAX: u16 = 32_767;
 pub const V10_ZERO_INDEX: u8 = 240;
 pub const V10_FLAG_TRAINED: u32 = 1;
 pub const V10_FLAG_TOKENIZER_EMBEDDED: u32 = 2;
+/// The file records its `mem_mode` in flags bits 8..=15. Files from before this bit have it clear: the mode is then
+/// unknown and the caller must give it (`UorlV10Model::resolve_mem_mode`). Readers from before it reject the file.
+pub const V10_FLAG_MEM_MODE: u32 = 1 << 7;
+pub const V10_MEM_MODE_SHIFT: u32 = 8;
+pub const V10_MEM_MODE_MASK: u32 = 0xFF << V10_MEM_MODE_SHIFT;
+/// The highest `mem_mode` this build knows.
+pub const V10_MEM_MODE_MAX: u8 = 10;
 /// Seed of the 32-token parity probe for v10 files (spec §7).
 pub const V10_PARITY_SEED: u64 = 0x554F_524C_000A_0000;
 pub const V10_WEIGHT_CODE_NAME: &str = "e8-2level-sharehalf-g64";
@@ -141,6 +149,13 @@ pub enum V10Error {
     TokenizerShaMismatch,
     /// Writer only: a matrix or plane does not have the size the header implies.
     ShapeMismatch(String),
+    /// The file does not record its `mem_mode` and none was given.
+    MemModeUnknown,
+    /// The `mem_mode` given by the caller is not the one the file records.
+    MemModeConflict {
+        recorded: u8,
+        requested: u8,
+    },
 }
 
 impl fmt::Display for V10Error {
@@ -656,6 +671,9 @@ pub struct UorlV10Model {
     pub e8_up: Vec<Vec<E8ExpertMatrix>>,
     /// `[block][expert]`, each `d_model × expert_inter`.
     pub e8_down: Vec<Vec<E8ExpertMatrix>>,
+    /// Whether the file records `base.mem_mode` (flags bit 7). The trainer always sets it; a file from before the bit
+    /// loads with `false` and `base.mem_mode` 0, and is written back byte for byte.
+    pub mem_mode_recorded: bool,
 }
 
 fn pad_to(out: &mut Vec<u8>, offset: u64) {
@@ -723,6 +741,11 @@ impl UorlV10Model {
             return Err(V10Error::ManifestMismatch { field: "val_bpb" });
         }
         check_provenance(man)?;
+        if self.mem_mode_recorded {
+            check_mem_mode(&self.base, self.base.mem_mode)?;
+        } else if self.base.mem_mode != 0 {
+            return Err(V10Error::MemModeUnknown);
+        }
         // write_body picks tensors by version: only a v8 or v10 base writes the body read_body reads.
         if h.version != crate::model::UORL_V8_VERSION && h.version != UORL_V10_VERSION {
             return Err(V10Error::WrongVersion(h.version));
@@ -761,7 +784,9 @@ impl UorlV10Model {
             total,
         );
         let flags = (man.trained as u32) * V10_FLAG_TRAINED
-            + (self.tokenizer.is_some() as u32) * V10_FLAG_TOKENIZER_EMBEDDED;
+            + (self.tokenizer.is_some() as u32) * V10_FLAG_TOKENIZER_EMBEDDED
+            + (self.mem_mode_recorded as u32)
+                * (V10_FLAG_MEM_MODE | (self.base.mem_mode as u32) << V10_MEM_MODE_SHIFT);
         let ext = UorlV10Ext {
             ext_bytes: V10_EXT_BYTES as u32,
             weight_code: V10_WEIGHT_CODE_E8,
@@ -850,10 +875,19 @@ impl UorlV10Model {
                 });
             }
         }
-        if ext.flags & !(V10_FLAG_TRAINED | V10_FLAG_TOKENIZER_EMBEDDED) != 0 {
+        let known = V10_FLAG_TRAINED | V10_FLAG_TOKENIZER_EMBEDDED | V10_FLAG_MEM_MODE | V10_MEM_MODE_MASK;
+        if ext.flags & !known != 0 {
             return Err(V10Error::BadExtField {
                 field: "flags",
                 value: ext.flags as u64,
+            });
+        }
+        let mem_mode_recorded = ext.flags & V10_FLAG_MEM_MODE != 0;
+        let mem_mode = ((ext.flags & V10_MEM_MODE_MASK) >> V10_MEM_MODE_SHIFT) as u8;
+        if mem_mode > V10_MEM_MODE_MAX || (!mem_mode_recorded && mem_mode != 0) {
+            return Err(V10Error::BadExtField {
+                field: "flags.mem_mode",
+                value: mem_mode as u64,
             });
         }
         let embedded = ext.flags & V10_FLAG_TOKENIZER_EMBEDDED != 0;
@@ -919,7 +953,7 @@ impl UorlV10Model {
         check_zero(bytes, lay.q_offset + lay.q_bytes, lay.g_offset)?;
 
         let mut pos = lay.body_offset as usize;
-        let base = UorlV2Model::read_body(header, &bytes[..body_end as usize], &mut pos, false)
+        let mut base = UorlV2Model::read_body(header, &bytes[..body_end as usize], &mut pos, false)
             .map_err(V10Error::Body)?;
         if pos as u64 != body_end {
             return Err(V10Error::OffsetMismatch {
@@ -927,6 +961,10 @@ impl UorlV10Model {
                 expected: pos as u64 - lay.body_offset,
                 found: lay.body_bytes,
             });
+        }
+        if mem_mode_recorded {
+            check_mem_mode(&base, mem_mode)?;
+            base.mem_mode = mem_mode;
         }
 
         let h = &base.header;
@@ -1006,7 +1044,27 @@ impl UorlV10Model {
             tokenizer,
             e8_up,
             e8_down,
+            mem_mode_recorded,
         })
+    }
+
+    /// Settles the memory mode before serving: a recorded mode wins and a different `requested` mode is an error; an
+    /// unrecorded one must be requested and must fit the tensors. Returns the mode now set in `base`.
+    pub fn resolve_mem_mode(&mut self, requested: Option<u8>) -> Result<u8, V10Error> {
+        let mode = match (self.mem_mode_recorded, requested) {
+            (true, Some(r)) if r != self.base.mem_mode => {
+                return Err(V10Error::MemModeConflict {
+                    recorded: self.base.mem_mode,
+                    requested: r,
+                })
+            }
+            (true, _) => self.base.mem_mode,
+            (false, Some(r)) => r,
+            (false, None) => return Err(V10Error::MemModeUnknown),
+        };
+        check_mem_mode(&self.base, mode)?;
+        self.base.mem_mode = mode;
+        Ok(mode)
     }
 
     pub fn save_file(&self, path: &str) -> Result<usize, Box<dyn std::error::Error>> {
@@ -1019,6 +1077,34 @@ impl UorlV10Model {
         let bytes = std::fs::read(path)?;
         Ok(Self::from_bytes(&bytes)?)
     }
+}
+
+/// A mode fits the tensors when its key width and write-gate rows are the stored ones: modes 0..=5 have 8 content modes
+/// per head, mode 6 has 16 and no `w_attn_q` rows, modes 7 and up have 16 and `num_heads` gate rows. Modes 7..=10 share
+/// one shape, so only the recorded number tells them apart.
+fn check_mem_mode(base: &UorlV2Model, mode: u8) -> Result<(), V10Error> {
+    if mode > V10_MEM_MODE_MAX {
+        return Err(V10Error::BadExtField {
+            field: "flags.mem_mode",
+            value: mode as u64,
+        });
+    }
+    let wide = base.header.sh_modes as usize == ASSOC_MODES_V11B;
+    let gate = match mode {
+        0..=5 => None,
+        6 => Some(0),
+        _ => Some(base.header.num_heads as usize),
+    };
+    if wide != gate.is_some()
+        || gate.is_some_and(|rows| base.blocks.iter().any(|b| b.w_attn_q.rows != rows))
+    {
+        return Err(V10Error::ShapeMismatch(format!(
+            "mem_mode {mode} does not fit sh_modes {} with {:?} w_attn_q rows",
+            base.header.sh_modes,
+            base.blocks.first().map(|b| b.w_attn_q.rows)
+        )));
+    }
+    Ok(())
 }
 
 /// Spec §6: a trained file has steps > 0, a nonzero val_nll and a tokenizer hash; an untrained

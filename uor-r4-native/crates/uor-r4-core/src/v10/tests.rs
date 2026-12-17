@@ -120,6 +120,7 @@ fn fixture(cfg: TierConfig, seed: u64, trained: bool, tokenizer: Option<&[u8]>) 
         tokenizer: tokenizer.map(|t| t.to_vec()),
         e8_up,
         e8_down,
+        mem_mode_recorded: false,
     }
 }
 
@@ -826,4 +827,94 @@ fn v10_v7_rejects_group_count_past_file_or_u64() {
             UorlV10Model::from_bytes(&b2).err()
         );
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The recorded memory mode (flags bits 7..=15)
+// ---------------------------------------------------------------------------------------------
+
+/// A v10 model whose tensors have the shape of `mode`.
+fn mode_fixture(mode: u8) -> UorlV10Model {
+    let mut m = fixture(small_cfg(), 7, false, None);
+    match mode {
+        0..=5 => {}
+        6 => m.base.to_v11b(7),
+        _ => m.base.to_v11c(7),
+    }
+    m.base.mem_mode = mode;
+    m.mem_mode_recorded = true;
+    m
+}
+
+fn flags_of(b: &[u8]) -> u32 {
+    u32::from_le_bytes(b[80..84].try_into().unwrap())
+}
+
+#[test]
+fn mem_mode_round_trips_in_the_flags() {
+    for mode in 0..=V10_MEM_MODE_MAX {
+        let m = mode_fixture(mode);
+        let b = m.to_bytes().unwrap();
+        assert_eq!(flags_of(&b), 0x80 | (mode as u32) << 8, "mode {mode}");
+        let back = UorlV10Model::from_bytes(&b).unwrap();
+        assert!(back.mem_mode_recorded);
+        assert_eq!(back.base.mem_mode, mode);
+        assert_eq!(back.to_bytes().unwrap(), b);
+        assert_eq!(back.parity_probe(), m.parity_probe());
+    }
+}
+
+#[test]
+fn mem_mode_unrecorded_file_is_unchanged_and_must_be_told_its_mode() {
+    let mut m = mode_fixture(10);
+    let stamped = m.to_bytes().unwrap();
+    (m.mem_mode_recorded, m.base.mem_mode) = (false, 0);
+    let old = m.to_bytes().unwrap();
+    assert_eq!(flags_of(&old), 0);
+    // Recording mode 10 changes exactly bytes 80 and 81.
+    let diff: Vec<usize> = (0..old.len()).filter(|&i| old[i] != stamped[i]).collect();
+    assert_eq!((old.len(), diff), (stamped.len(), vec![80, 81]));
+    let mut back = UorlV10Model::from_bytes(&old).unwrap();
+    assert!(!back.mem_mode_recorded);
+    assert_eq!(back.to_bytes().unwrap(), old);
+    assert_eq!(back.resolve_mem_mode(None), Err(V10Error::MemModeUnknown));
+    assert!(matches!(back.resolve_mem_mode(Some(6)), Err(V10Error::ShapeMismatch(_))));
+    assert!(matches!(back.resolve_mem_mode(Some(0)), Err(V10Error::ShapeMismatch(_))));
+    assert_eq!(back.resolve_mem_mode(Some(10)), Ok(10));
+    // A mode that is set but not recorded would be lost on disk.
+    assert_eq!(back.to_bytes(), Err(V10Error::MemModeUnknown));
+}
+
+#[test]
+fn mem_mode_recorded_wins_and_a_conflict_is_an_error() {
+    let b = mode_fixture(10).to_bytes().unwrap();
+    let mut m = UorlV10Model::from_bytes(&b).unwrap();
+    assert_eq!(m.resolve_mem_mode(None), Ok(10));
+    assert_eq!(m.resolve_mem_mode(Some(10)), Ok(10));
+    assert_eq!(
+        m.resolve_mem_mode(Some(9)),
+        Err(V10Error::MemModeConflict { recorded: 10, requested: 9 })
+    );
+    assert_eq!(m.base.mem_mode, 10);
+}
+
+#[test]
+fn mem_mode_rejects_unknown_misfit_and_half_set_flags() {
+    let b = mode_fixture(10).to_bytes().unwrap();
+    let with = |flags: u32| {
+        let mut x = b.clone();
+        x[80..84].copy_from_slice(&flags.to_le_bytes());
+        UorlV10Model::from_bytes(&x).err()
+    };
+    let unknown = V10_MEM_MODE_MAX as u32 + 1;
+    let bad = |value: u64| Some(V10Error::BadExtField { field: "flags.mem_mode", value });
+    assert_eq!(with(0x80 | unknown << 8), bad(unknown as u64));
+    assert_eq!(with(0x80 | 0xFF << 8), bad(255));
+    assert_eq!(with(10 << 8), bad(10), "a mode without bit 7");
+    assert!(matches!(with(0x80 | 6 << 8), Some(V10Error::ShapeMismatch(_))));
+    assert!(matches!(with(0x80), Some(V10Error::ShapeMismatch(_))));
+    assert!(matches!(with(1 << 16), Some(V10Error::BadExtField { field: "flags", .. })));
+    let mut m = mode_fixture(9);
+    m.base.mem_mode = 4;
+    assert!(matches!(m.to_bytes(), Err(V10Error::ShapeMismatch(_))));
 }

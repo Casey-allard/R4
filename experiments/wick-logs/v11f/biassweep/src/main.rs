@@ -19,7 +19,7 @@ use uor_r4_core::SpeakerPhase;
 
 fn load(path: &str, mode: u8) -> UorlV10Model {
     let mut m = UorlV10Model::from_bytes(&fs::read(path).expect("read model")).expect("v10 model");
-    m.base.mem_mode = mode;
+    m.resolve_mem_mode(Some(mode)).expect("MODE");
     m
 }
 

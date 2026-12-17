@@ -610,7 +610,8 @@ pub struct UorlV2Model {
     pub vocab_rows: TernaryBitPlaneMatrix,
     /// Learned per-token biases [vocab_size] in Q8 logit units
     pub vocab_bias_q8: Vec<i16>,
-    /// Training/probe-only memory mode, NOT serialized (the .uor-lut format is unchanged): 0 = the v10
+    /// Memory mode. The v10 container records it (flags bits 7..=15, `UorlV10Model::mem_mode_recorded`); this v2..v8
+    /// body does not. 0 = the v10
     /// gated-erase memory (default, bit-identical); 1 = D1 content QK-Norm + pure decay; 2 = D2 content
     /// QK-Norm + rank-1 integer delta rule; 3 = S1 (D2, write key k_hat[t-1]); 4 = S2 (S1, tied Q = K);
     /// 5 = V11-A (S2 with Q18 hmem and round-half-away decay); 6 = V11-B (V11-A at d_k = 16: `sh_modes` 16, tied keys,

@@ -38,7 +38,7 @@ All integers are little-endian. Readers must reject a file whose offsets are not
 | 4..8 | u32 | `weight_code` | 1 = E8 two-level share-half, group 64. No other value is defined. |
 | 8..12 | u32 | `group_size` | 64 |
 | 12..16 | u32 | `gscale_shift` | 17 (§5.2). Readers reject any other value. |
-| 16..20 | u32 | `flags` | bit 0 `trained`, bit 1 `tokenizer_embedded`; other bits 0 |
+| 16..20 | u32 | `flags` | bit 0 `trained`, bit 1 `tokenizer_embedded`, bit 7 `mem_mode` recorded, bits 8..15 `mem_mode`; other bits 0 |
 | 20..24 | u32 | `val_nll_x10000` | Best validation NLL × 10,000, rounded; 0 if untrained |
 | 24..28 | u32 | `manifest_bytes` | |
 | 28..32 | u32 | `tokenizer_bytes` | 0 if absent |
@@ -166,6 +166,7 @@ down:  scaled = acc >> 18;  out[i] += (scaled · w_q15) >> 15      (i64 product,
   - `round(val_bpb·1000)` must equal the v8 header's `val_bpb_x1000`.
   - `trained` must equal `flags.trained`.
   - A loader that finds a mismatch rejects the file.
+- **`mem_mode` (flags bits 7..15):** the memory mode the file was trained with (9 = V11-E, 10 = V11-F). Writers always set bit 7. A file with bit 7 clear predates it: its mode is unknown, bits 8..15 must be 0, and the reader must be told the mode. A reader rejects a mode it does not know, a mode that does not fit the stored tensors, and a caller mode that differs from the recorded one. Modes 7 to 10 have the same tensor shapes, so nothing else in the file tells them apart. `stamp_mem_mode` (an example in `uor-r4-core`) records the mode in an old file: it changes bytes 80 and 81 only.
 - **Embedded tokenizer (optional):** with `flags.tokenizer_embedded`, the `tokenizer_bytes` after the manifest are the exact `tokenizer.json`. Its sha256 must equal `tokenizer_sha256`.
 - **`tokenizer_sha256` is required for every trained file** (`flags.trained = 1`), whether or not the tokenizer is embedded. With `flags.tokenizer_embedded = 0`, Studio uses it to verify an externally loaded `tokenizer.json`, and rejects a tokenizer whose sha256 does not match.
 

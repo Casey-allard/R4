@@ -3985,7 +3985,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             tokenizer_sha256: sha256_hex(&tok_bytes),
             created_utc: utc_now_iso8601(),
         };
-        let mut model = UorlV10Model { base, manifest, tokenizer: None, e8_up, e8_down };
+        let mut model = UorlV10Model { base, manifest, tokenizer: None, e8_up, e8_down, mem_mode_recorded: true };
         let chk = verify_full_model_gpu_cpu_parity(
             &drv, &kernels, cfg, s_inter, ro_dim, &model.base, &mut d_embed_q8, &mut gpu_blocks,
             &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
@@ -3993,8 +3993,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         )?;
         model.base.header.parity_checksum = chk;
         let bytes = model.save_file(&gcfg.out_path)?;
-        let mut reloaded = UorlV10Model::load_file(&gcfg.out_path)?;
-        reloaded.base.mem_mode = gcfg.mem_mode;
+        // The reload gets its mode from the file alone.
+        let reloaded = UorlV10Model::load_file(&gcfg.out_path)?;
+        if !reloaded.mem_mode_recorded || reloaded.base.mem_mode != gcfg.mem_mode {
+            return Err(format!("V10 EXPORT: the file records mem_mode {}, trained {}", reloaded.base.mem_mode, gcfg.mem_mode).into());
+        }
         let disk_chk = reloaded.parity_probe();
         if disk_chk != chk {
             return Err(format!(
@@ -4002,9 +4005,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             ).into());
         }
         println!(
-            "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={}",
+            "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file)",
             gcfg.out_path, bytes, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-            chk, disk_chk, reloaded.manifest.trainer_commit
+            chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode
         );
         return Ok(());
     }

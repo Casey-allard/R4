@@ -70,12 +70,12 @@ fn median(v: &mut Vec<usize>) -> usize {
 }
 
 fn main() {
-    // `--mem-mode v10|d1|d2` may appear anywhere; it is not serialized in the .uor-lut, so a QKN-trained
-    // model must be probed with the mode it was trained with.
+    // `--mem-mode v10|d1|d2` may appear anywhere; a file that records its mode needs none, an older
+    // file must be given the mode it was trained with.
     let mut a: Vec<String> = std::env::args().collect();
-    let mut mem_mode = 0u8;
+    let mut requested: Option<u8> = None;
     if let Some(p) = a.iter().position(|s| s == "--mem-mode") {
-        mem_mode = match a.get(p + 1).map(|s| s.as_str()) {
+        requested = Some(match a.get(p + 1).map(|s| s.as_str()) {
             Some("v10") | Some("0") => 0,
             Some("d1") | Some("1") => 1,
             Some("d2") | Some("2") => 2,
@@ -88,7 +88,7 @@ fn main() {
             Some("v11e") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3") | Some("9") => 9,
             Some("v11f") | Some("d2_kshift_tied_q18_dk16_gate_q10_l3_bias") | Some("10") => 10,
             other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b, v11c, v11d, v11e or v11f (got {other:?})"),
-        };
+        });
         a.drain(p..p + 2);
     }
     if a.len() < 3 {
@@ -126,7 +126,7 @@ fn main() {
         .map(|c| u16::from_le_bytes([c[0], c[1]]) as u32)
         .collect();
     let mut m = UorlV10Model::from_bytes(&raw).expect("v10 model");
-    m.base.mem_mode = mem_mode;
+    let mem_mode = m.resolve_mem_mode(requested).unwrap_or_else(|e| panic!("--mem-mode: {e}"));
     println!("[RECALLPROBE] mem_mode={mem_mode} (0 = v10 memory, 1 = D1, 2 = D2)");
     let mut m0 = m.clone();
     let mut sh_sum = 0i64;
