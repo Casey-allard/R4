@@ -26,7 +26,7 @@
 
 use std::fs;
 use uor_r4_core::model::{
-    decay_q18, dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8_into, ASSOC_MODES_MAX, HEAD_DECAY_Q8_V6, HMEM_Q18_MAX,
+    beta_gate_q8, decay_q18, dot_bitplane_int4_row, encode_int4_bitplane, qk_norm_head_q8_into, ASSOC_MODES_MAX, HEAD_DECAY_Q8_V6, HMEM_Q18_MAX,
 };
 use uor_r4_core::v10::UorlV10Model;
 use uor_r4_core::{
@@ -57,6 +57,8 @@ struct Tok {
     kin: Vec<Vec<i64>>,
     qsh: Vec<Vec<i64>>,
     qin: Vec<Vec<i64>>,
+    /// Per block: the write strength per head in Q8 (128 in every mode but V11-C).
+    beta: Vec<Vec<i64>>,
     /// Per block: the 25 S^2 harmonic basis values this token used.
     sb: Vec<Vec<i64>>,
     /// Per block: the normed block input (positions 0 and 1 only; empty later).
@@ -92,6 +94,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             kin: vec![],
             qsh: vec![],
             qin: vec![],
+            beta: vec![],
             sb: vec![],
             xin: vec![],
             hm: vec![],
@@ -123,6 +126,8 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                 q[i] = (qsh[i] + qp[i] as i64).clamp(-256, 256);
             }
             let qkn = b.mem_mode != 0;
+            // V11-C (mode 7): W_q has num_heads rows, the write-gate input z per head (qp[..nh]).
+            let beta: Vec<i64> = (0..nh).map(|h| if b.mem_mode == 7 { beta_gate_q8(qp[h]) } else { 128 }).collect();
             if qkn {
                 // --mem-mode d1|d2: pure content keys/queries, per-head QK-Norm (no S^2 term).
                 for h in 0..nh {
@@ -173,7 +178,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
                         };
                         for mm in 0..shm {
                             let next = if q18 {
-                                (dm[mm] + ((128 * k[h * shm + mm] * err) >> 6)).clamp(-HMEM_Q18_MAX, HMEM_Q18_MAX)
+                                (dm[mm] + ((beta[h] * k[h * shm + mm] * err) >> 6)).clamp(-HMEM_Q18_MAX, HMEM_Q18_MAX)
                             } else {
                                 (dm[mm] + ((128 * k[h * shm + mm] * err) >> 14)).clamp(-16384, 16384)
                             };
@@ -224,6 +229,7 @@ fn trace(m: &UorlV10Model, seq: &[u32]) -> (Vec<Tok>, usize) {
             }
             tk.kin.push(kp.iter().map(|&x| x as i64).collect());
             tk.qin.push(qp.iter().map(|&x| x as i64).collect());
+            tk.beta.push(beta);
             tk.k.push(k);
             tk.q.push(q);
             tk.ksh.push(ksh);
@@ -295,13 +301,14 @@ fn main() {
             Some("d2_kshift_tied") | Some("s2") | Some("4") => 4,
             Some("v11a") | Some("d2_kshift_tied_q18") | Some("5") => 5,
             Some("v11b") | Some("d2_kshift_tied_q18_dk16") | Some("6") => 6,
-            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a or v11b (got {other:?})"),
+            Some("v11c") | Some("d2_kshift_tied_q18_dk16_gate") | Some("7") => 7,
+            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b or v11c (got {other:?})"),
         };
         a.drain(p..p + 2);
     }
     if a.len() < 3 {
         eprintln!(
-            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a]"
+            "usage: kqprobe MODEL.uor-lut TOKENS.u16 [TRIALS=128] [THREADS=16] [LENGTHS=16,64] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c]"
         );
         std::process::exit(2);
     }
@@ -515,7 +522,38 @@ fn main() {
         }
         separability(&res, len, nb, nh, shm);
         survival(&res, len, nb, nh, shm, dm / nh, mem_mode);
+        if mem_mode == 7 {
+            write_gate(&res, len, nb, nh);
+        }
     }
+}
+
+/// V11-C write-gate diagnostic: beta_q8 (256 = full overwrite, 128 = the V11-B strength) at the fact-value write
+/// (t = 1, token v) against the filler tokens (t = 2..L-2), per head and pooled over every block and head.
+fn write_gate(res: &[Trial], len: usize, nb: usize, nh: usize) {
+    let stat = |v: &mut Vec<i64>| {
+        v.sort_unstable();
+        let at = |f: f64| v[((v.len() - 1) as f64 * f) as usize];
+        (at(0.5), at(0.1), at(0.9))
+    };
+    let (mut all_v, mut all_f) = (vec![], vec![]);
+    println!("[BETA L={len}] beta_q8 at the fact-value write (t=1) vs filler writes (t=2..{}): med / p10 / p90", len - 2);
+    for bi in 0..nb {
+        for h in 0..nh {
+            let (mut fact, mut fill) = (vec![], vec![]);
+            for r in res {
+                let tr = &r.as_ref().unwrap().0;
+                fact.push(tr[1].beta[bi][h]);
+                fill.extend(tr[2..len - 1].iter().map(|t| t.beta[bi][h]));
+            }
+            all_v.extend_from_slice(&fact);
+            all_f.extend_from_slice(&fill);
+            let (a, b) = (stat(&mut fact), stat(&mut fill));
+            println!("[BETA L={len:>3}] b{bi:<2} h{h} | fact {:>3} / {:>3} / {:>3} | filler {:>3} / {:>3} / {:>3} | med gap {:+}", a.0, a.1, a.2, b.0, b.1, b.2, a.0 - b.0);
+        }
+    }
+    let (a, b) = (stat(&mut all_v), stat(&mut all_f));
+    println!("[BETA L={len:>3}] ALL    | fact {:>3} / {:>3} / {:>3} | filler {:>3} / {:>3} / {:>3} | med gap {:+}", a.0, a.1, a.2, b.0, b.1, b.2, a.0 - b.0);
 }
 
 type Trial = Option<(Vec<Tok>, Tok, Vec<Vec<i64>>, usize)>;
@@ -618,8 +656,8 @@ fn separability(res: &[Trial], len: usize, nb: usize, nh: usize, shm: usize) {
 ///   decay int     ||y|| / ||x|| with x the exact t = 1 write (every mode and channel) and y = x after n
 ///                 integer steps y <- (y*decay)>>8 (floor; negative values stop at -1), and the share of
 ///                 nonzero elements left with |y| <= 1;
-///   erase         ||E k1|| / ||k1||, E = prod_{t=2}^{L-1} (I - 0.5 k_t k_t^T), the exact write keys / 256
-///                 (float, no rounding; the overwrite part alone);
+///   erase         ||E k1|| / ||k1||, E = prod_{t=2}^{L-1} (I - beta_t k_t k_t^T), the exact write keys / 256 and
+///                 write strengths (beta = 0.5 except V11-C) (float, no rounding; the overwrite part alone);
 ///   read          q.k1 (no erase), q.E k1, their ratio (trials with |q.k1| > 0.05), q = the read query at
 ///                 t = L-1, all / 256;
 ///   total         ratio * decay int, per trial.
@@ -700,7 +738,7 @@ fn survival(res: &[Trial], len: usize, nb: usize, nh: usize, shm: usize, dh: usi
                     let kt: Vec<f64> = tok.k[bi][sl.clone()].iter().map(|&x| x as f64 / 256.0).collect();
                     let dot: f64 = kt.iter().zip(u.iter()).map(|(a, b)| a * b).sum();
                     for (ui, ki) in u.iter_mut().zip(kt.iter()) {
-                        *ui -= 0.5 * dot * ki;
+                        *ui -= tok.beta[bi][h] as f64 / 256.0 * dot * ki;
                     }
                 }
                 en.push(u.iter().map(|x| x * x).sum::<f64>().sqrt() / n1);

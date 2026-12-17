@@ -82,7 +82,8 @@ pub struct Gate1Config {
     pub w_sh_out_init_q10: i32,
     /// Studio 14 Dec QKN memory A/B (training/probe only, not serialized): 0 = v10 memory (default, bit-identical);
     /// 1 = D1 content QK-Norm + pure decay; 2 = D2 content QK-Norm + rank-1 integer delta rule; 3 = S1; 4 = S2;
-    /// 5 = V11-A (S2 with Q18 hmem, round-half-away decay, i32 saved hmem). Needs
+    /// 5 = V11-A (S2 with Q18 hmem, round-half-away decay, i32 saved hmem); 6 = V11-B (V11-A at 16 modes per head,
+    /// tied keys, no W_q); 7 = V11-C (V11-B with the learned per-head write gate in w_attn_q). Needs
     /// --carrier-exact-bwd, no --resume.
     pub mem_mode: u8,
 }
@@ -189,6 +190,9 @@ struct GpuBlock<'a> {
     router_bias_host: Vec<i16>,
     expert_hits: DeviceBuf<'a, u32>,
 
+    /// Live W_q rows on disk and in training: qk_dim, 0 (V11-B) or num_heads (V11-C gate). The GPU bit-planes always
+    /// have qk_dim rows; the rest are zero.
+    wq_rows: usize,
     wq_pos: DeviceBuf<'a, u64>,
     wq_neg: DeviceBuf<'a, u64>,
     wq_scale: DeviceBuf<'a, i16>,
@@ -579,6 +583,13 @@ fn build_synthetic_smoke_dataset(vocab_size: usize, total_len: usize) -> UortDat
     }
 }
 
+/// `rows` of host data zero-padded to `len` elements (W_q with fewer live rows than the GPU shape).
+fn zero_padded<T: Copy + Default>(v: &[T], len: usize) -> Vec<T> {
+    let mut out = v.to_vec();
+    out.resize(len, T::default());
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn download_model_from_gpu(
     drv: &CudaDriver,
@@ -610,9 +621,8 @@ fn download_model_from_gpu(
     let embed_q8 = drv.dtoh_copy(d_embed_q8)?;
     let mut blocks = Vec::with_capacity(gpu_blocks.len());
 
-    // V11-B (shm 16): tied keys, so W_q is exported with 0 rows (its GPU buffers are zero and never trained).
+    // shm 16 (tied keys): W_q is exported with its live rows only, 0 for V11-B and num_heads for the V11-C gate.
     let qk_dim = cfg.num_heads * shm;
-    let tied_qk = shm == ASSOC_MODES_V11B;
     for gb in gpu_blocks {
         let w_conv = drv.dtoh_copy(&gb.w_conv)?;
         let w_rotor = drv.dtoh_copy(&gb.w_rotor)?;
@@ -621,24 +631,13 @@ fn download_model_from_gpu(
         let w_sh_out = drv.dtoh_copy(&gb.w_sh_out)?;
         let router_bias = gb.router_bias_host.clone();
 
-        let w_attn_q = if tied_qk {
-            TernaryBitPlaneMatrix {
-                rows: 0,
-                cols: d,
-                words_per_row: wpr_d,
-                pos_bits: Vec::new(),
-                neg_bits: Vec::new(),
-                row_scale_q15: Vec::new(),
-            }
-        } else {
-            TernaryBitPlaneMatrix {
-                rows: qk_dim,
-                cols: d,
-                words_per_row: wpr_d,
-                pos_bits: drv.dtoh_copy(&gb.wq_pos)?,
-                neg_bits: drv.dtoh_copy(&gb.wq_neg)?,
-                row_scale_q15: drv.dtoh_copy(&gb.wq_scale)?,
-            }
+        let w_attn_q = TernaryBitPlaneMatrix {
+            rows: gb.wq_rows,
+            cols: d,
+            words_per_row: wpr_d,
+            pos_bits: drv.dtoh_copy_prefix(&gb.wq_pos, gb.wq_rows * wpr_d)?,
+            neg_bits: drv.dtoh_copy_prefix(&gb.wq_neg, gb.wq_rows * wpr_d)?,
+            row_scale_q15: drv.dtoh_copy_prefix(&gb.wq_scale, gb.wq_rows)?,
         };
         let w_attn_k = TernaryBitPlaneMatrix {
             rows: qk_dim,
@@ -1477,7 +1476,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
          Mode={} | Tier={} | blocks={} d={} qk_dim={} ro_dim={} shared={} expert={} experts={} vocab={}\n\
          Batch={} x Seq={} ({} tok/step) | Steps={} | EvalEvery={} | Peak AdamW LR={:.4} | Out={}\n\
          ============================================================================",
-        mode_label, cfg.name, nb, d, nh * if gcfg.mem_mode == 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 }, ro_dim, s_inter, inter, ne, vocab,
+        mode_label, cfg.name, nb, d, nh * if gcfg.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 }, ro_dim, s_inter, inter, ne, vocab,
         gcfg.batch, gcfg.seq_len, n_tok, gcfg.steps, gcfg.eval_every, gcfg.lr, gcfg.out_path
     );
 
@@ -1576,9 +1575,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         hopf_sh_bwd_exact: drv.get_function(module, "hopf_sh_seq_bwd_exact_kernel")?,
         hopf_clamp_stats: drv.get_function(module, "hopf_clamp_stats_kernel")?,
         p2_mix_diag: drv.get_function(module, "p2_mix_diag_kernel")?,
-        hopf_qkn_fwd: drv.get_function(module, if gcfg.mem_mode == 6 { "hopf_qkn_seq_fwd_dk16_kernel" } else { "hopf_qkn_seq_fwd_kernel" })?,
-        hopf_qkn_bwd: drv.get_function(module, if gcfg.mem_mode == 6 { "hopf_qkn_seq_bwd_dk16_kernel" } else { "hopf_qkn_seq_bwd_kernel" })?,
-        shm: if gcfg.mem_mode == 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 },
+        hopf_qkn_fwd: drv.get_function(module, match gcfg.mem_mode { 7 => "hopf_qkn_seq_fwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_fwd_dk16_kernel", _ => "hopf_qkn_seq_fwd_kernel" })?,
+        hopf_qkn_bwd: drv.get_function(module, match gcfg.mem_mode { 7 => "hopf_qkn_seq_bwd_dk16_gate_kernel", 6 => "hopf_qkn_seq_bwd_dk16_kernel", _ => "hopf_qkn_seq_bwd_kernel" })?,
+        shm: if gcfg.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 },
         mem_mode: gcfg.mem_mode as i32,
         p2_expert_diag: drv.get_function(module, "p2_expert_diag_kernel")?,
         row_rms: drv.get_function(module, "row_rms_q8_kernel")?,
@@ -1589,8 +1588,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
     let shm = kernels.shm;
     let qk_dim = nh * shm;
-    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 6) {
-        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b needs --carrier-exact-bwd and a fresh init (no --resume)".into());
+    if gcfg.mem_mode != 0 && (!gcfg.carrier_exact_bwd || gcfg.resume_path.is_some() || gcfg.mem_mode > 7) {
+        return Err("--mem-mode d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c needs --carrier-exact-bwd and a fresh init (no --resume)".into());
     }
     if gcfg.w_sh_out_init_q10 != 0 && gcfg.resume_path.is_some() {
         return Err("--w-sh-out-init-q10 sets a fresh init and cannot be combined with --resume".into());
@@ -1631,6 +1630,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     if gcfg.mem_mode == 6 {
         // V11-B: d_k 16, tied keys (W_q 0 rows), same seed as the v6 W_k init.
         init_model.to_v11b(0x554F_524C_2026_0008);
+    }
+    if gcfg.mem_mode == 7 {
+        // V11-C: the V11-B init plus the write-gate rows (num_heads) in w_attn_q.
+        init_model.to_v11c(0x554F_524C_2026_0008);
     }
     if gcfg.w_sh_out_init_q10 > 0 {
         for blk in init_model.blocks.iter_mut() {
@@ -1700,14 +1703,16 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             router_bias_host: blk.router_bias.clone(),
             expert_hits: drv.alloc_zeros::<u32>(ne)?,
 
-            // V11-B (tied keys, w_attn_q 0 rows): zero W_q of the full shape, so qk_proj_fwd writes q = 0 and
-            // qk_proj_bwd_add adds 0; its gradient and AdamW steps are skipped, so it stays zero.
-            wq_pos: if blk.w_attn_q.rows == 0 { drv.alloc_zeros::<u64>(qk_dim * wpr_d)? } else { drv.htod_copy(&blk.w_attn_q.pos_bits)? },
-            wq_neg: if blk.w_attn_q.rows == 0 { drv.alloc_zeros::<u64>(qk_dim * wpr_d)? } else { drv.htod_copy(&blk.w_attn_q.neg_bits)? },
-            wq_scale: if blk.w_attn_q.rows == 0 { drv.alloc_zeros::<i16>(qk_dim)? } else { drv.htod_copy(&blk.w_attn_q.row_scale_q15)? },
+            // Tied keys (V11-B 0 rows, V11-C num_heads gate rows): W_q keeps the full GPU shape with the other rows
+            // zero, so qk_proj_fwd writes 0 there and qk_proj_bwd_add adds 0. Only the live rows get a gradient
+            // and AdamW steps.
+            wq_rows: blk.w_attn_q.rows,
+            wq_pos: drv.htod_copy(&zero_padded(&blk.w_attn_q.pos_bits, qk_dim * wpr_d))?,
+            wq_neg: drv.htod_copy(&zero_padded(&blk.w_attn_q.neg_bits, qk_dim * wpr_d))?,
+            wq_scale: drv.htod_copy(&zero_padded(&blk.w_attn_q.row_scale_q15, qk_dim))?,
             wq_shadow: if blk.w_attn_q.rows == 0 { drv.alloc_zeros::<f32>(1)? } else { drv.htod_copy(&bitplane_to_shadow_f32(&blk.w_attn_q))? },
-            wq_m: drv.alloc_zeros::<f32>(if blk.w_attn_q.rows == 0 { 1 } else { qk_dim * d })?,
-            wq_v: drv.alloc_zeros::<f32>(if blk.w_attn_q.rows == 0 { 1 } else { qk_dim * d })?,
+            wq_m: drv.alloc_zeros::<f32>((blk.w_attn_q.rows * d).max(1))?,
+            wq_v: drv.alloc_zeros::<f32>((blk.w_attn_q.rows * d).max(1))?,
 
             wk_pos: drv.htod_copy(&blk.w_attn_k.pos_bits)?,
             wk_neg: drv.htod_copy(&blk.w_attn_k.neg_bits)?,
@@ -2229,7 +2234,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let mut read_mode_i: i32 = match kernels.mem_mode {
                     0 => 0,
                     5 => 2,
-                    6 => 3,
+                    6 | 7 => 3,
                     _ => 1,
                 };
                 let mut cs_params = [
@@ -2816,8 +2821,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
 
             if !gcfg.freeze_blocks {
-                // V11-B (mem_mode 6): tied keys, no W_q gradient (d_q is 0 and W_q stays the zero matrix).
-                if gcfg.mem_mode != 6 {
+                // Live W_q rows only: none for V11-B (tied keys), the num_heads gate rows for V11-C.
+                if gb.wq_rows > 0 {
                     let mut wq_g_params = [
                         d_dq_proj.as_param(),
                         gb.saved_pre_act_i8.as_param(),
@@ -2827,7 +2832,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                         arg_ptr(&mut qk_i32),
                     ];
                     unsafe {
-                        drv.launch(kernels.ro_proj_grad, (qk_dim as u32, 1, 1), (256, 1, 1), 0, &mut wq_g_params)?;
+                        drv.launch(kernels.ro_proj_grad, (gb.wq_rows as u32, 1, 1), (256, 1, 1), 0, &mut wq_g_params)?;
                     }
                 }
 
@@ -3353,6 +3358,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     }
                 }
                 let mut max_scale_qk = 256i32;
+                let mut wq_rows_i32 = gb.wq_rows as i32;
                 let mut wq_ste_params = [
                     gb.wq_shadow.as_param(),
                     gb.wq_m.as_param(),
@@ -3361,7 +3367,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     gb.wq_pos.as_param(),
                     gb.wq_neg.as_param(),
                     gb.wq_scale.as_param(),
-                    arg_ptr(&mut qk_i32),
+                    arg_ptr(&mut wq_rows_i32),
                     arg_ptr(&mut d_i32),
                     arg_ptr(&mut lr_block_arg),
                     arg_ptr(&mut inv_tok_arg),
@@ -3370,10 +3376,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut bc2_inv),
                     arg_ptr(&mut max_scale_qk),
                 ];
-                if gcfg.mem_mode != 6 {
-                    // V11-B: W_q is the tied-key zero matrix and is never stepped.
+                if gb.wq_rows > 0 {
+                    // V11-B has no live W_q row to step; V11-C steps the gate rows.
                     unsafe {
-                        drv.launch(kernels.adamw_ste_2bit, (qk_dim as u32, 1, 1), (256, 1, 1), 0, &mut wq_ste_params)?;
+                        drv.launch(kernels.adamw_ste_2bit, (gb.wq_rows as u32, 1, 1), (256, 1, 1), 0, &mut wq_ste_params)?;
                     }
                 }
 
@@ -3732,7 +3738,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let last_b = &gpu_blocks[nb - 1];
                 let wc_h = drv.dtoh_copy(&last_b.w_conv)?;
                 let wsh_h = drv.dtoh_copy(&last_b.w_sh_out)?;
-                let wq_h = drv.dtoh_copy(&last_b.wq_scale)?;
+                let wq_h = drv.dtoh_copy_prefix(&last_b.wq_scale, last_b.wq_rows)?;
                 let wk_h = drv.dtoh_copy(&last_b.wk_scale)?;
                 let wv_h = drv.dtoh_copy(&last_b.wv_scale)?;
                 let wg_h = drv.dtoh_copy(&last_b.wgate_scale)?;

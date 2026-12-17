@@ -227,6 +227,17 @@ pub fn decay_q18(x: i64, decay_q8: i64) -> i64 {
     (x * decay_q8 + if x >= 0 { 128 } else { -128 }) / 256
 }
 
+/// V11-C (`mem_mode` 7) write gate: beta(z) = 0.5 * (1 + z / (64 + |z|)) in Q8, rounding half away from zero.
+/// `beta_gate_q8(0) == 128` (the fixed V11-B write strength) and `beta_gate_q8(-z) == 256 - beta_gate_q8(z)`.
+/// Bit-identical to the CUDA `beta_gate_q8_dev` (Rust and C++ signed division both truncate toward zero).
+#[inline]
+pub fn beta_gate_q8(z: i32) -> i64 {
+    let num = z as i64 * 128;
+    let den = 64 + (z as i64).abs();
+    let delta = (num + if num >= 0 { den / 2 } else { -(den / 2) }) / den;
+    (128 + delta).clamp(0, 256)
+}
+
 pub fn rms_norm_q8(x: &[i32], out: &mut [i32]) {
     let n = x.len();
     let denom = n.max(1) as i64;
@@ -600,6 +611,17 @@ impl UorlV2Model {
             blk.w_sh_q = vec![0i16; qk_dim * SPHERICAL_HARMONICS_L4];
         }
     }
+
+    /// V11-C fresh init: the V11-B shape plus the per-head write gate, stored in `w_attn_q` as `num_heads` rows
+    /// drawn from the v6 `w_attn_q` seed and scale. Every other tensor equals the V11-B init.
+    pub fn to_v11c(&mut self, seed_base: u64) {
+        self.to_v11b(seed_base);
+        let (d, nh) = (self.header.d_model as usize, self.header.num_heads as usize);
+        for (b, blk) in self.blocks.iter_mut().enumerate() {
+            let qk_seed = seed_base ^ ((b as u64 + 1) << 44) ^ 0x4153_534F_4356_3600;
+            blk.w_attn_q = new_scaled_bitplane(nh, d, qk_seed, 128);
+        }
+    }
 }
 
 impl UorlV2Model {
@@ -754,6 +776,31 @@ impl UorlV2Model {
         pos_io: &mut usize,
         include_routed_experts: bool,
     ) -> Result<Self, String> {
+        let (start, shm) = (*pos_io, header.sh_modes as usize);
+        let model = Self::read_body_rows(header.clone(), bytes, pos_io, include_routed_experts, 0)?;
+        if shm != ASSOC_MODES_V11B || header.version < UORL_V6_VERSION {
+            return Ok(model);
+        }
+        // sh_modes 16: the header does not record the gate rows, so the body length decides. A V11-C body is longer
+        // than the V11-B one by exactly `num_heads` w_attn_q rows per block.
+        let (nb, nh, d) = (header.num_blocks as usize, header.num_heads as usize, header.d_model as usize);
+        let gate_bytes = nb * nh * (2 * ((d + 63) / 64) * 8 + 2);
+        if gate_bytes > 0 && bytes.len() - *pos_io == gate_bytes {
+            *pos_io = start;
+            return Self::read_body_rows(header, bytes, pos_io, include_routed_experts, nh);
+        }
+        Ok(model)
+    }
+
+    /// `read_body` with the `w_attn_q` row count of an `sh_modes == 16` model given (0: V11-B, `num_heads`: V11-C);
+    /// ignored for every other shape.
+    fn read_body_rows(
+        header: UorlV2Header,
+        bytes: &[u8],
+        pos_io: &mut usize,
+        include_routed_experts: bool,
+        v11_gate_rows: usize,
+    ) -> Result<Self, String> {
         let mut pos = *pos_io;
         let nb = header.num_blocks as usize;
         let d = header.d_model as usize;
@@ -778,8 +825,8 @@ impl UorlV2Model {
             let w_sh_out = read_i16_vec(bytes, &mut pos, d)?;
             let router_bias = read_i16_vec(bytes, &mut pos, ne)?;
             let (w_attn_q, w_attn_k) = if is_v6 {
-                // V11-B (sh_modes 16) stores tied keys: w_attn_q has 0 rows.
-                let q_rows = if shm == ASSOC_MODES_V11B { 0 } else { qk_dim };
+                // sh_modes 16 stores tied keys: w_attn_q has 0 rows (V11-B) or num_heads gate rows (V11-C).
+                let q_rows = if shm == ASSOC_MODES_V11B { v11_gate_rows } else { qk_dim };
                 (
                     read_bitplane(bytes, &mut pos, q_rows, d)?,
                     read_bitplane(bytes, &mut pos, qk_dim, d)?,
@@ -1116,12 +1163,16 @@ pub fn forward_backbone_with<E: RoutedExperts>(
     for b in 0..model.blocks.len() {
         let blk = &model.blocks[b];
         rms_norm_q8(&state.carrier, &mut state.normed);
-        // V11-B (sh_modes 16): tied keys, w_attn_q has 0 rows and only k_proj is computed.
-        let tied_qk = shm == ASSOC_MODES_V11B && blk.w_attn_q.rows == 0 && blk.w_attn_k.rows == qk_dim;
+        // sh_modes 16: tied keys. w_attn_q has 0 rows (V11-B) or num_heads rows (V11-C: the write-gate input z,
+        // computed into q_proj[..nh]).
+        let tied_qk = shm == ASSOC_MODES_V11B
+            && (blk.w_attn_q.rows == 0 || blk.w_attn_q.rows == nh)
+            && blk.w_attn_k.rows == qk_dim;
         if is_v6 && (blk.w_attn_q.rows == qk_dim || tied_qk) {
             encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
-            if !tied_qk {
-                matvec_int4_q8_clamped(&blk.w_attn_q, &state.act_pos, &state.act_neg, &mut state.q_proj[..qk_dim]);
+            if blk.w_attn_q.rows > 0 {
+                let q_rows = blk.w_attn_q.rows;
+                matvec_int4_q8_clamped(&blk.w_attn_q, &state.act_pos, &state.act_neg, &mut state.q_proj[..q_rows]);
             }
             matvec_int4_q8_clamped(&blk.w_attn_k, &state.act_pos, &state.act_neg, &mut state.k_proj[..qk_dim]);
             if is_v8 && blk.w_attn_v.rows == d {
@@ -1190,8 +1241,8 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 q_sh[m] = (q_raw * phase_sign).clamp(-256, 256);
             }
             // --mem-mode 1|2 (training/probe only): pure content keys/queries, per-head QK-Norm, no S^2 terms.
-            // V11-B (mem_mode 6): the same path at 16 modes per head.
-            let qkn_modes = if model.mem_mode == 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 };
+            // V11-B|C (mem_mode 6|7): the same path at 16 modes per head.
+            let qkn_modes = if model.mem_mode >= 6 { ASSOC_MODES_V11B } else { ASSOC_MODES_V6 };
             let qkn = model.mem_mode != 0 && is_v8 && blk.w_attn_v.rows == d && shm == qkn_modes;
             if qkn {
                 qk_norm_head_q8_into(&state.k_proj[h * shm..(h + 1) * shm], &mut k_sh);
@@ -1220,7 +1271,13 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                 // the 8 modes, then one >> 10 (unit gain), stored in mix_acc for the shared w_sh_out step below.
                 // V11-A (mem_mode 5): hmem Q18, round-half-away decay, read-back and read >> 18, write >> 6,
                 // clamp +-HMEM_Q18_MAX. Modes 1-4: Q10, floor decay, >> 10, write >> 14, clamp +-16384.
-                let q18 = model.mem_mode >= 5;  // V11-A and V11-B
+                let q18 = model.mem_mode >= 5;  // V11-A, V11-B and V11-C
+                // V11-C (mem_mode 7): learned per-head write strength; every other mode writes with 128/256.
+                let beta_q8 = if model.mem_mode == 7 && blk.w_attn_q.rows == nh {
+                    beta_gate_q8(state.q_proj[h])
+                } else {
+                    128
+                };
                 let hm_shift = if q18 { 18 } else { 10 };
                 let v_slice = &state.v_proj[c_start..c_start + d_head];
                 for c in 0..d_head {
@@ -1242,7 +1299,7 @@ pub fn forward_backbone_with<E: RoutedExperts>(
                     let mut acc = 0i64;
                     for m in 0..shm {
                         let next = if q18 {
-                            (dm[m] + ((128 * k_sh[m] * err) >> 6)).clamp(-HMEM_Q18_MAX, HMEM_Q18_MAX)
+                            (dm[m] + ((beta_q8 * k_sh[m] * err) >> 6)).clamp(-HMEM_Q18_MAX, HMEM_Q18_MAX)
                         } else {
                             (dm[m] + ((128 * k_sh[m] * err) >> 14)).clamp(-16384, 16384)
                         };
@@ -3784,6 +3841,68 @@ mod tests {
         }
         assert!(touched, "the 16-mode Q18 memory is written");
         assert_eq!(st_a.harmonic_mem, st_b.harmonic_mem);
+    }
+
+    #[test]
+    fn v11c_beta_gate_is_odd_monotone_and_centered_on_the_v11b_strength() {
+        assert_eq!(beta_gate_q8(0), 128);
+        for (z, want) in [(64, 192), (192, 224), (-64, 64), (-192, 32), (-576, 13), (-4096, 2), (4096, 254)] {
+            assert_eq!(beta_gate_q8(z), want, "z = {z}");
+        }
+        for z in -4096..=4096 {
+            let b = beta_gate_q8(z);
+            assert!((0..=256).contains(&b));
+            assert_eq!(beta_gate_q8(-z), 256 - b, "z = {z}");
+            assert!(z == -4096 || b >= beta_gate_q8(z - 1), "z = {z}");
+        }
+    }
+
+    #[test]
+    fn v11c_round_trips_and_a_zero_gate_reproduces_v11b() {
+        let mut cfg = crate::TIER_1_5M;
+        cfg.num_blocks = 2;
+        cfg.vocab_size = 256;
+        let seed = 0x554F_524C_2026_0008;
+        let mut b = UorlV2Model::new_deterministic(cfg, seed);
+        b.to_v11b(seed);
+        let mut c = UorlV2Model::new_deterministic(cfg, seed);
+        c.to_v11c(seed);
+        assert_eq!(c.blocks[1].w_attn_k.pos_bits, b.blocks[1].w_attn_k.pos_bits);
+
+        // The same header fields: only the body length tells the two shapes apart.
+        let bytes = c.to_bytes();
+        let loaded = UorlV2Model::from_bytes(&bytes).unwrap();
+        assert_eq!(loaded.blocks[1].w_attn_q.rows, cfg.num_heads);
+        assert_eq!(loaded.blocks[1].w_attn_q.pos_bits, c.blocks[1].w_attn_q.pos_bits);
+        assert_eq!(loaded.to_bytes(), bytes);
+        assert_eq!(UorlV2Model::from_bytes(&b.to_bytes()).unwrap().blocks[1].w_attn_q.rows, 0);
+
+        let mut zero = c.clone();
+        for blk in zero.blocks.iter_mut() {
+            blk.w_attn_q.pos_bits.fill(0);
+            blk.w_attn_q.neg_bits.fill(0);
+        }
+        for m in [&mut b, &mut c, &mut zero] {
+            for blk in m.blocks.iter_mut() {
+                blk.w_sh_out.fill(512);
+            }
+        }
+        b.mem_mode = 6;
+        c.mem_mode = 7;
+        zero.mem_mode = 7;
+        let mut st = [&b, &c, &zero].map(|m| UorlV2State::new(&m.header));
+        let mut gate_moved = false;
+        for tok in [17u32, 3, 99, 17, 42, 5, 17, 200] {
+            let (pb, lb, _) = forward_step_exact(&b, &mut st[0], tok, SpeakerPhase::User, false);
+            forward_step_exact(&c, &mut st[1], tok, SpeakerPhase::User, false);
+            let (pz, lz, _) = forward_step_exact(&zero, &mut st[2], tok, SpeakerPhase::User, false);
+            assert_eq!((pb, lb), (pz, lz));
+            assert_eq!(st[0].carrier, st[2].carrier);
+            assert_eq!(st[0].harmonic_mem, st[2].harmonic_mem);
+            gate_moved |= st[1].harmonic_mem != st[0].harmonic_mem;
+        }
+        assert!(st[0].harmonic_mem.iter().flatten().any(|&x| x != 0));
+        assert!(gate_moved, "an untouched gate init changes the write strength");
     }
 
     #[test]

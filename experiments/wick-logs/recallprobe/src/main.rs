@@ -83,12 +83,13 @@ fn main() {
             Some("d2_kshift_tied") | Some("s2") | Some("4") => 4,
             Some("v11a") | Some("d2_kshift_tied_q18") | Some("5") => 5,
             Some("v11b") | Some("d2_kshift_tied_q18_dk16") | Some("6") => 6,
-            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a or v11b (got {other:?})"),
+            Some("v11c") | Some("d2_kshift_tied_q18_dk16_gate") | Some("7") => 7,
+            other => panic!("--mem-mode takes v10, d1, d2, d2_kshift, d2_kshift_tied, v11a, v11b or v11c (got {other:?})"),
         };
         a.drain(p..p + 2);
     }
     if a.len() < 3 {
-        eprintln!("usage: recallprobe MODEL.uor-lut TOKENS.u16 [TRIALS=64] [THREADS=16] [LENGTHS=64,512,4096] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b]");
+        eprintln!("usage: recallprobe MODEL.uor-lut TOKENS.u16 [TRIALS=64] [THREADS=16] [LENGTHS=64,512,4096] [--mem-mode v10|d1|d2|d2_kshift|d2_kshift_tied|v11a|v11b|v11c]");
         std::process::exit(2);
     }
     let raw = fs::read(&a[1]).expect("read model");
