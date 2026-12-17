@@ -95,7 +95,11 @@ grep -q "^\[V10-EXPORT\] $O/r3.step10.uor-lut .*steps=10 " $O/r3.log && g_parity
 q=$(g_parity $O/r3r.log); [ "$q" = "$p10" ] && g_v10_weights_equal $O/r3.step10.uor-lut $O/r3r.uor-lut || g_stop "R3 resume of the step-10 file: parity $q, saved $p10"
 (cd $O && $T $SM --save-at 15 --v10-run r3x --v10-data smoke --out $O/r3x.uor-lut > $O/r3x.log 2>&1); e=$?
 [ $e != 0 ] && grep -q "multiples of --eval-every" $O/r3x.log || g_stop "R3 a save step off the eval grid was not refused (exit $e)"
-g_say "R3 pass: save at 10 of 20, parity $p10 reproduced by its 0-step resume | final $(planes $O/r3.log $O/r3.uor-lut) | --save-at 15 refused"
+(cd $O && $T $SM --stop-at-step 10 --save-at 20 --v10-run r3y --v10-data smoke --out $O/r3y.uor-lut > $O/r3y.log 2>&1); e=$?
+[ $e != 0 ] && grep -q "the last step this run completes" $O/r3y.log || g_stop "R3 a save step past --stop-at-step was not refused (exit $e)"
+(cd $O && $T $SM --stop-at-step 10 --save-every 10 --v10-run r3z --v10-data smoke --out $O/r3z.uor-lut > $O/r3z.log 2>&1) || g_stop "R3 --save-every 10 with --stop-at-step 10 exit $?"
+[ "$(grep -c '^\[V10-EXPORT\]' $O/r3z.log)" = 2 ] && [ -s $O/r3z.step10.uor-lut ] || g_stop "R3 --save-every 10 with --stop-at-step 10: expected the step-10 save and the final file"
+g_say "R3 pass: save at 10 of 20, parity $p10 reproduced by its 0-step resume | final $(planes $O/r3.log $O/r3.uor-lut) | --save-at 15 and --save-at 20 past --stop-at-step 10 refused; --save-every 10 stops at --stop-at-step 10"
 
 # ---------- R4
 G_WATCH_SECS=20 g_train r4 $O/r4.log -- bash -c "cd $O && exec $T $B --steps 5000 --stop-at-step 250 --save-at 250 --resume $CK --tokens-path $MX/train.tokens.u16 --mask-path $MX/train.mask.u8 --v10-run r4 --v10-data mixcur-90-10 --out $O/r4.uor-lut" || g_stop "R4 run"
