@@ -17,12 +17,12 @@ STOPPED: G0 smoke s1
 | v11a | 12 of 12 reference | 10 reference, **2 `47cfbbd8`** | not run |
 
 - Each second file differs from the reference in exactly **1 byte** of about 8.9 million (S1: 200 vs 202; V11-A: 216 vs 214; V11-D: 24 vs 25).
-- In every run, the train losses, the post-training val loss, the parity result (BIT-EXACT) and the parity checksum are identical to the reference.
+- In every run, the train losses, the post-training val loss, the parity result (BIT-EXACT) and the parity checksum are identical to the reference. One printed number varies on its own: S1's val loss before training reads 8.4021 or 8.4022, on every binary and with either file.
 - S1 and V11-D also give two outputs on main and on older accepted binaries. V11-A's second file was seen only from the rotor binary, 2 times in 12; main's 12 runs never gave it, which does not prove it cannot.
 - The likely source is the float `atomicAdd` gradient sums, as for V11-D (not proven per byte).
 
 ## Proposed G0 rule
 
-A legacy smoke passes when it exits 0, parity is BIT-EXACT, the parity checksum and every printed train and val loss equal the reference run's, and its file is the reference file or differs from it in at most 1 byte. The reference files are main's runs above (`rotor-runs/smokeset/files`). Everything else in G0, and G1 to G8, stays as ruled.
+A legacy smoke passes when it exits 0, parity is BIT-EXACT, the parity checksum, the train losses and the post-training val loss equal the reference run's (S1's pre-training val loss varies in its 4th decimal on main too, so it is not compared), and its file is the reference file or differs from it in at most 1 byte. The reference files are main's runs above (`rotor-runs/smokeset/files`). Everything else in G0, and G1 to G8, stays as ruled.
 
 The alternative, making the smokes deterministic, needs trainer changes outside Stage 2A.
