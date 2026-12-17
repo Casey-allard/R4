@@ -21,6 +21,7 @@ Everything built and locked on `main` today is the exact foundation required by 
   - **V11-F (`mem_mode = 10`):** Cubic rational write gate + per-head learned gate bias + Q10 multi-scale head decay + `d_k = 16` tied `Q=K` + `O(1)` Q18 associative memory (`2.7931` V11-E prose val `−0.1036` below `2.8967` baseline; V11-F recall `+95.3 / +94.5 / +93.0 / +78.9 / +44.5` at `L=16..512`, `0` fuse hits).
   - **UORL v10 (`2.75 bpw` E8 expert packing):** Bit-exact `mem_mode` self-describing header flags (`bits 7..15`, PR #23).
   - **Browser Contract (`WO-04`):** `12/12` checks pass (`0` skipped) proving exact Rust-CPU == Browser WASM SIMD128 parity on `e-f10k.stamped.uor-lut`.
+  - **WebStudio Serving & OPFS Prep (`2aaa61636`):** Ported `mem_mode 6..10` (bit-exact `V11-F M10`) into Full WASM SIMD128, moved `.uor-lut` inference/benchmarks off-thread into `uorNativeWorker.ts`, auto-hydrated embedded v10 tokenizers, and added `4 MiB` deduplicated `UOR-ADDR` OPFS SSD chunk storage + LRU hot-RAM pager.
 - **Stage 2A SU(2) Key Rotor (`PR #24`) — [**CLOSED UNMERGED**]:**
   - Cleanly falsified per pre-registered bars (`2.7916` vs V11-F `2.7882` prose, `−8.6` recall at `L=512`). Branch `stage2a-rotor` (`1f49806`) archived as permanent record; `main` kept lean without dead `modes 11–12` kernels.
 
@@ -38,6 +39,11 @@ Everything built and locked on `main` today is the exact foundation required by 
 
 ### Stage 2B — Native Hopf `S³ → S² × S¹` Weights (`≤ 2.5 bpw`)
 - Replace E8 weight codes in routed projections with native **`2I` orbit Hopf coding** (`30` base points on `S² × 4` fibre phases + log gain; two-level residual), trained via Hopf QAT.
+- **Algebraic Tower & Icosian Bridge (`E8 → R⁸ → S⁷ → S³ → S² × S¹`):**
+  - Normalizing the 240 roots of `E8 ⊂ R⁸` places them directly on `S⁷`, descending via the octonionic Hopf fibration (`S³ ↪ S⁷ → S⁴`) and the quaternionic Hopf fibration (`S¹ ↪ S³ → S²`).
+  - Under the **icosian construction**, $E_8$ splits algebraically into two golden-ratio-scaled copies of the 120 icosians ($2I \subset S^3$) over exact integer golden-ratio arithmetic $\mathbb{Z}[\varphi]$ ($a + b\varphi$, $\varphi^2 = \varphi + 1$):
+    $$E_8 \;\cong\; 2I \;\oplus\; \varphi \cdot 2I$$
+  - **Continuity Payoff:** Stage 1 `E8` (`2.75 bpw`) and Stage 2B `Hopf 2I` (`≤ 2.5 bpw` gate → `1.0–1.5 bpw` target) share one algebraic tower, enabling direct projection/factorization of trained `E8` tiles into `2I` quaternion pairs for warm-starting and matched rate-distortion ablations.
 - Pre-registered **`hopf-retained-fibre-test`:** ablate `30 base × 4 fibre` against base-only and permuted-fibre controls at equal active bytes (`WO-04` contract green).
 
 ### Stage 2C — Nested `S³` Harmonics, `Cl(0,6)` Holonomy & Structured Lie Growth
