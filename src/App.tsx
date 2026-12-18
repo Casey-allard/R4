@@ -1551,10 +1551,11 @@ export default function App() {
         mode: chatMode === 'plan' ? 'agent' : chatMode,
         allowOnlineTools,
         enabledTools,
+        mcpTools: activeMcpTools,
         activeFile: null,
         filePaths: undefined,
-        activeGithubRepo: null,
-        localFolderName: null,
+        activeGithubRepo: githubConnection.activeRepo?.repo ?? null,
+        localFolderName,
       }) + customBlock;
 
     const prewarmKey = `${cfg.modelId}|${backendId}|${useSparsemax ? 1 : 0}|${preserve4DFiber ? 1 : 0}|${staticSystemPrompt}`;
@@ -1567,10 +1568,11 @@ export default function App() {
         useEpanechnikovSparsemax: useSparsemax,
         preserve4DHopfFiber: preserve4DFiber,
       }).catch(() => {});
-    }, 350);
+    }, 900);
 
     return () => window.clearTimeout(timer);
   }, [
+    activeMcpTools,
     allowOnlineTools,
     chatMode,
     convertedStatus.backend,
@@ -1578,6 +1580,8 @@ export default function App() {
     convertedStatus.loaded,
     enabledTools,
     generationSettings.customInstructions,
+    githubConnection.activeRepo?.repo,
+    localFolderName,
     preserve4DFiber,
     useSparsemax,
   ]);
