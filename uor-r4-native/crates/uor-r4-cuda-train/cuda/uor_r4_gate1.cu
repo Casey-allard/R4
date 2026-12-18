@@ -4699,3 +4699,217 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_experts_combine_e8v10_ke
         c_ptr[i] = clamp_i32(static_cast<int64_t>(c_ptr[i]) + static_cast<int64_t>(exp_clamped), -32767, 32767);
     }
 }
+
+// ---- B2(d): the ternary input-gradient kernels with TOK tokens per block (bit-identical) ----
+// shared_expert_bwd_dcarrier_kernel, v_proj_bwd_add_dcarrier_kernel and qk_proj_bwd_add_dcarrier_kernel run one block per token
+// and decode every ternary weight once per token. These versions run TOK tokens per block: each weight is decoded once and used
+// for all TOK tokens, while every (token, output) keeps its own accumulator, the same inner order (i, r ascending), the same
+// skip conditions and the same expressions. Grid ceil(N / TOK), 256 threads. d_model <= 512, s_inter <= 512, qk_dim <= 128.
+#define B2_TOK 8
+
+extern "C" __global__ __launch_bounds__(256) void shared_expert_bwd_dcarrier_tok_kernel(
+    const int32_t* __restrict__ saved_shared_hidden,
+    const uint64_t* __restrict__ shared_up_pos,
+    const uint64_t* __restrict__ shared_up_neg,
+    const int16_t* __restrict__ shared_up_scale,
+    const uint64_t* __restrict__ shared_dn_pos,
+    const uint64_t* __restrict__ shared_dn_neg,
+    const int16_t* __restrict__ shared_dn_scale,
+    const float* __restrict__ d_carrier,
+    float* __restrict__ d_shared_hidden,
+    float* __restrict__ d_shared_din,
+    int32_t N,
+    int32_t d_model,
+    int32_t s_inter
+) {
+    const int n0 = blockIdx.x * B2_TOK;
+    if (n0 >= N) return;
+    const int nt = min(B2_TOK, N - n0);
+    int wpr_d = d_model >> 6;
+    int wpr_sh = s_inter >> 6;
+    float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
+    float inv_sqrt_s = rsqrtf(static_cast<float>(s_inter));
+
+    __shared__ float s_dc[B2_TOK][512];
+    __shared__ float s_dhid[B2_TOK][512];
+
+    for (int x = threadIdx.x; x < nt * d_model; x += blockDim.x) {
+        const int t = x / d_model, i = x % d_model;
+        s_dc[t][i] = d_carrier[static_cast<size_t>(n0 + t) * d_model + i];
+    }
+    __syncthreads();
+
+    for (int r = threadIdx.x; r < s_inter; r += blockDim.x) {
+        bool live[B2_TOK];
+        float dhr[B2_TOK];
+        bool any = false;
+        #pragma unroll
+        for (int t = 0; t < B2_TOK; ++t) {
+            dhr[t] = 0.0f;
+            live[t] = (t < nt) && saved_shared_hidden[static_cast<size_t>(n0 + t) * s_inter + r] > 0;
+            any = any || live[t];
+        }
+        if (any) {
+            int w = r >> 6;
+            int bit = r & 63;
+            for (int i = 0; i < d_model; ++i) {
+                int base = i * wpr_sh + w;
+                int wt = static_cast<int>((shared_dn_pos[base] >> bit) & 1ULL)
+                       - static_cast<int>((shared_dn_neg[base] >> bit) & 1ULL);
+                if (wt != 0) {
+                    #pragma unroll
+                    for (int t = 0; t < B2_TOK; ++t) {
+                        if (live[t]) {
+                            dhr[t] += s_dc[t][i] * (static_cast<float>(shared_dn_scale[i]) * (1.0f / 256.0f)) * static_cast<float>(wt);
+                        }
+                    }
+                }
+            }
+            #pragma unroll
+            for (int t = 0; t < B2_TOK; ++t) {
+                if (live[t]) dhr[t] *= inv_sqrt_d;
+            }
+        }
+        #pragma unroll
+        for (int t = 0; t < B2_TOK; ++t) {
+            if (t < nt) {
+                s_dhid[t][r] = dhr[t];
+                d_shared_hidden[static_cast<size_t>(n0 + t) * s_inter + r] = dhr[t];
+            }
+        }
+    }
+    __syncthreads();
+
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        int w = j >> 6;
+        int bit = j & 63;
+        float acc[B2_TOK];
+        #pragma unroll
+        for (int t = 0; t < B2_TOK; ++t) acc[t] = 0.0f;
+        for (int r = 0; r < s_inter; ++r) {
+            int base = r * wpr_d + w;
+            int wt = static_cast<int>((shared_up_pos[base] >> bit) & 1ULL)
+                   - static_cast<int>((shared_up_neg[base] >> bit) & 1ULL);
+            if (wt == 0) continue;
+            #pragma unroll
+            for (int t = 0; t < B2_TOK; ++t) {
+                if (t < nt && s_dhid[t][r] != 0.0f) {
+                    acc[t] += s_dhid[t][r] * (static_cast<float>(shared_up_scale[r]) * (1.0f / 256.0f)) * static_cast<float>(wt);
+                }
+            }
+        }
+        #pragma unroll
+        for (int t = 0; t < B2_TOK; ++t) {
+            if (t < nt) d_shared_din[static_cast<size_t>(n0 + t) * d_model + j] = acc[t] * inv_sqrt_s;
+        }
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256) void v_proj_bwd_add_dcarrier_tok_kernel(
+    const float* __restrict__ d_v,
+    const uint64_t* __restrict__ wv_pos,
+    const uint64_t* __restrict__ wv_neg,
+    const int16_t* __restrict__ wv_scale,
+    float* __restrict__ d_carrier,
+    int32_t N,
+    int32_t d_model
+) {
+    const int n0 = blockIdx.x * B2_TOK;
+    if (n0 >= N) return;
+    const int nt = min(B2_TOK, N - n0);
+    int wpr_d = d_model >> 6;
+    __shared__ float s_dv[B2_TOK][512];
+    for (int x = threadIdx.x; x < nt * d_model; x += blockDim.x) {
+        const int t = x / d_model, r = x % d_model;
+        s_dv[t][r] = d_v[static_cast<size_t>(n0 + t) * d_model + r]
+                   * (static_cast<float>(wv_scale[r]) * (1.0f / 256.0f));
+    }
+    __syncthreads();
+
+    float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        int w = j >> 6;
+        int bit = j & 63;
+        float acc[B2_TOK];
+        #pragma unroll
+        for (int t = 0; t < B2_TOK; ++t) acc[t] = 0.0f;
+        for (int r = 0; r < d_model; ++r) {
+            int base = r * wpr_d + w;
+            int wt = static_cast<int>((wv_pos[base] >> bit) & 1ULL)
+                   - static_cast<int>((wv_neg[base] >> bit) & 1ULL);
+            if (wt != 0) {
+                #pragma unroll
+                for (int t = 0; t < B2_TOK; ++t) {
+                    if (t < nt) acc[t] += s_dv[t][r] * static_cast<float>(wt);
+                }
+            }
+        }
+        #pragma unroll
+        for (int t = 0; t < B2_TOK; ++t) {
+            if (t < nt) {
+                size_t idx = static_cast<size_t>(n0 + t) * d_model + j;
+                d_carrier[idx] = fminf(fmaxf(d_carrier[idx] + acc[t] * inv_sqrt_d * 0.5f, -4.0f), 4.0f);
+            }
+        }
+    }
+}
+
+extern "C" __global__ __launch_bounds__(256) void qk_proj_bwd_add_dcarrier_tok_kernel(
+    const float* __restrict__ d_q,
+    const float* __restrict__ d_k,
+    const uint64_t* __restrict__ wq_pos,
+    const uint64_t* __restrict__ wq_neg,
+    const int16_t* __restrict__ wq_scale,
+    const uint64_t* __restrict__ wk_pos,
+    const uint64_t* __restrict__ wk_neg,
+    const int16_t* __restrict__ wk_scale,
+    float* __restrict__ d_carrier,
+    int32_t N,
+    int32_t d_model,
+    int32_t qk_dim
+) {
+    const int n0 = blockIdx.x * B2_TOK;
+    if (n0 >= N) return;
+    const int nt = min(B2_TOK, N - n0);
+    int wpr_d = d_model >> 6;
+    __shared__ float s_dq[B2_TOK][128];
+    __shared__ float s_dk[B2_TOK][128];
+    for (int x = threadIdx.x; x < nt * qk_dim; x += blockDim.x) {
+        const int t = x / qk_dim, r = x % qk_dim;
+        s_dq[t][r] = d_q[static_cast<size_t>(n0 + t) * qk_dim + r]
+                   * (static_cast<float>(wq_scale[r]) * (1.0f / 256.0f));
+        s_dk[t][r] = d_k[static_cast<size_t>(n0 + t) * qk_dim + r]
+                   * (static_cast<float>(wk_scale[r]) * (1.0f / 256.0f));
+    }
+    __syncthreads();
+
+    float inv_sqrt = rsqrtf(static_cast<float>(qk_dim));
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        int w = j >> 6;
+        int bit = j & 63;
+        float acc[B2_TOK];
+        #pragma unroll
+        for (int t = 0; t < B2_TOK; ++t) acc[t] = 0.0f;
+        for (int r = 0; r < qk_dim; ++r) {
+            int base = r * wpr_d + w;
+            int wt_q = static_cast<int>((wq_pos[base] >> bit) & 1ULL)
+                     - static_cast<int>((wq_neg[base] >> bit) & 1ULL);
+            int wt_k = static_cast<int>((wk_pos[base] >> bit) & 1ULL)
+                     - static_cast<int>((wk_neg[base] >> bit) & 1ULL);
+            #pragma unroll
+            for (int t = 0; t < B2_TOK; ++t) {
+                if (t < nt) {
+                    if (wt_q != 0) acc[t] += s_dq[t][r] * static_cast<float>(wt_q);
+                    if (wt_k != 0) acc[t] += s_dk[t][r] * static_cast<float>(wt_k);
+                }
+            }
+        }
+        #pragma unroll
+        for (int t = 0; t < B2_TOK; ++t) {
+            if (t < nt) {
+                size_t idx = static_cast<size_t>(n0 + t) * d_model + j;
+                d_carrier[idx] = fminf(fmaxf(d_carrier[idx] + acc[t] * inv_sqrt * 0.25f, -4.0f), 4.0f);
+            }
+        }
+    }
+}

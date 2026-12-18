@@ -406,6 +406,45 @@ unsafe fn adamw_v10_compare(
     Ok(())
 }
 
+/// B2(d) tokens per block of the *_tok kernels (B2_TOK in the .cu).
+const B2_TOK: usize = 8;
+
+/// B2: launches `new` (grid `new_grid`, 256 threads). Under --grad-compare (`cmp`) it first runs `old` (grid n_tok) with the
+/// parameters listed in `outs` pointed at copies of those buffers, then compares every listed buffer bit for bit.
+#[allow(clippy::too_many_arguments)]
+unsafe fn launch_b2_pair(
+    drv: &CudaDriver,
+    cmp: bool,
+    name: &str,
+    block: usize,
+    old: CUfunction,
+    n_tok: usize,
+    new: CUfunction,
+    new_grid: usize,
+    params: &[*mut c_void],
+    outs: &[(usize, &DeviceBuf<'_, f32>)],
+) -> Result<(), String> {
+    let mut copies = Vec::new();
+    if cmp {
+        drv.synchronize()?;
+        for (_, b) in outs {
+            copies.push(drv.htod_copy(&drv.dtoh_copy(b)?)?);
+        }
+        let mut po = params.to_vec();
+        for ((idx, _), c) in outs.iter().zip(copies.iter_mut()) {
+            po[*idx] = c.as_param();
+        }
+        drv.launch(old, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
+    }
+    let mut pn = params.to_vec();
+    drv.launch(new, (new_grid as u32, 1, 1), (256, 1, 1), 0, &mut pn)?;
+    for (k, ((_, b), c)) in outs.iter().zip(copies.iter()).enumerate() {
+        let len = drv.dtoh_copy(c)?.len();
+        b2_compare_print(drv, &format!("{name}_{k}"), block as i64, b, c, len)?;
+    }
+    Ok(())
+}
+
 /// B2 --grad-compare: two integer buffers bit for bit (the int8 expert forward against the old kernel).
 fn b2_compare_bits_i32(drv: &CudaDriver, name: &str, block: usize, new: &DeviceBuf<'_, i32>, old: &DeviceBuf<'_, i32>) -> Result<(), String> {
     drv.synchronize()?;
@@ -610,6 +649,10 @@ struct Gate1Kernels {
     ro_proj_grad: CUfunction,
     centered_rmsnorm_bwd: CUfunction,
     shared_bwd_dcarrier: CUfunction,
+    // B2(d): the ternary input-gradient kernels with 8 tokens per block (bit-identical).
+    shared_bwd_dcarrier_tok: CUfunction,
+    qk_proj_bwd_add_tok: CUfunction,
+    v_proj_bwd_add_tok: CUfunction,
     shared_grad_up: CUfunction,
     shared_grad_down: CUfunction,
     experts_bwd: CUfunction,
@@ -1889,6 +1932,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         ro_proj_grad: drv.get_function(module, "ro_proj_grad_kernel")?,
         centered_rmsnorm_bwd: drv.get_function(module, "centered_rmsnorm_bwd_kernel")?,
         shared_bwd_dcarrier: drv.get_function(module, "shared_expert_bwd_dcarrier_kernel")?,
+        shared_bwd_dcarrier_tok: drv.get_function(module, "shared_expert_bwd_dcarrier_tok_kernel")?,
+        qk_proj_bwd_add_tok: drv.get_function(module, "qk_proj_bwd_add_dcarrier_tok_kernel")?,
+        v_proj_bwd_add_tok: drv.get_function(module, "v_proj_bwd_add_dcarrier_tok_kernel")?,
         shared_grad_up: drv.get_function(module, "shared_expert_grad_up_kernel")?,
         shared_grad_down: drv.get_function(module, "shared_expert_grad_down_kernel")?,
         experts_bwd: drv.get_function(module, "h4_routed_experts_bwd_kernel")?,
@@ -3104,7 +3150,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             drv.zero_buf(d_grad_sh_q)?;
             drv.zero_buf(d_grad_sh_k)?;
 
-            let mut sh_dc_params = [
+            let sh_dc_params = [
                 gb.saved_shared_hidden.as_param(),
                 gb.shared_up_pos.as_param(),
                 gb.shared_up_neg.as_param(),
@@ -3120,7 +3166,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut sinter_i32),
             ];
             unsafe {
-                drv.launch(kernels.shared_bwd_dcarrier, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut sh_dc_params)?;
+                launch_b2_pair(
+                    &drv, gc_now, "shared_dcarrier", bi, kernels.shared_bwd_dcarrier, n_tok, kernels.shared_bwd_dcarrier_tok,
+                    n_tok.div_ceil(B2_TOK), &sh_dc_params, &[(8, &d_shared_dhid), (9, &d_shared_din)],
+                )?;
             }
 
             let sh_gu_params = [
@@ -3389,7 +3438,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
 
             // Exact UORL v8 backward through content-addressed 2-bit W_q, W_k, & W_v into d_dcarrier!
-            let mut qk_bwd_dc_params = [
+            let qk_bwd_dc_params = [
                 d_dq_proj.as_param(),
                 d_dk_proj.as_param(),
                 gb.wq_pos.as_param(),
@@ -3404,10 +3453,13 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut qk_i32),
             ];
             unsafe {
-                drv.launch(kernels.qk_proj_bwd_add, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut qk_bwd_dc_params)?;
+                launch_b2_pair(
+                    &drv, gc_now, "qk_dcarrier", bi, kernels.qk_proj_bwd_add, n_tok, kernels.qk_proj_bwd_add_tok,
+                    n_tok.div_ceil(B2_TOK), &qk_bwd_dc_params, &[(8, &d_dcarrier)],
+                )?;
             }
 
-            let mut v_bwd_dc_params = [
+            let v_bwd_dc_params = [
                 d_dv_proj.as_param(),
                 gb.wv_pos.as_param(),
                 gb.wv_neg.as_param(),
@@ -3417,7 +3469,10 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 arg_ptr(&mut d_i32),
             ];
             unsafe {
-                drv.launch(kernels.v_proj_bwd_add, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut v_bwd_dc_params)?;
+                launch_b2_pair(
+                    &drv, gc_now, "v_dcarrier", bi, kernels.v_proj_bwd_add, n_tok, kernels.v_proj_bwd_add_tok,
+                    n_tok.div_ceil(B2_TOK), &v_bwd_dc_params, &[(4, &d_dcarrier)],
+                )?;
             }
 
             // UORL v5/v8 hypersphere-tangent backward through pre-block Centered-RMSNorm (keeps embed_rms steady!)
