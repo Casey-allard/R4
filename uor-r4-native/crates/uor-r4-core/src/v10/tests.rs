@@ -918,3 +918,54 @@ fn mem_mode_rejects_unknown_misfit_and_half_set_flags() {
     m.base.mem_mode = 4;
     assert!(matches!(m.to_bytes(), Err(V10Error::ShapeMismatch(_))));
 }
+
+#[test]
+fn stage3b_round_trips_in_v10_and_rejects_bad_trailer() {
+    let mut cfg = small_cfg();
+    cfg.num_blocks = 3;
+    let mut m = fixture(cfg, 7, false, None);
+    m.base.to_v11c(7);
+    m.base.mem_mode = 10;
+    m.mem_mode_recorded = true;
+    let d = m.base.header.d_model as usize;
+    let w_inj: Vec<i16> = (0..d).map(|i| 128 + ((i as i16 * 13) % 256)).collect();
+    m.base.stage3b = Some(crate::stage3::Stage3BParams {
+        n_low: 1,
+        n_up: 1,
+        n_post: 1,
+        stride: 4,
+        w_up_inj_q10: w_inj.clone(),
+    });
+    let bytes = m.to_bytes().unwrap();
+    assert_ne!(flags_of(&bytes) & V10_FLAG_STAGE3B, 0);
+    let back = UorlV10Model::from_bytes(&bytes).unwrap();
+    assert_eq!(back.base.stage3b, m.base.stage3b);
+    assert_eq!(back.to_bytes().unwrap(), bytes);
+    let p_orig = back.parity_probe();
+    assert_eq!(p_orig, m.parity_probe());
+
+    // Mutating w_up_inj_q10 changes parity_probe.
+    let mut m2 = m.clone();
+    m2.base.stage3b.as_mut().unwrap().w_up_inj_q10.fill(512);
+    assert_ne!(m2.parity_probe(), p_orig);
+
+    // Invalid block sum / stride rejected cleanly.
+    let mut bad = m.clone();
+    bad.base.stage3b.as_mut().unwrap().n_up = 0;
+    assert!(matches!(bad.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+    let mut bad_s = m.clone();
+    bad_s.base.stage3b.as_mut().unwrap().stride = 1;
+    assert!(matches!(bad_s.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+
+    // Truncated body_bytes with Stage 3B flag set is rejected.
+    let mut trunc = mode_fixture(10).to_bytes().unwrap();
+    let mut f = flags_of(&trunc) | V10_FLAG_STAGE3B;
+    let body_bytes_small = 4u64;
+    trunc[80..84].copy_from_slice(&f.to_le_bytes());
+    trunc[104..112].copy_from_slice(&body_bytes_small.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&trunc),
+        Err(V10Error::BadExtField { field: "body_bytes", .. })
+    ));
+    let _ = &mut f;
+}

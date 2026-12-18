@@ -1,0 +1,12 @@
+Flags-OFF 0-step V11-F resume PASS: parity=0xbee16f5a6dd04a4d VAL=2.3175 weights-equal=yes
+Flags-OFF step-1 grad-compare: B3=132 (bad=36), B2=243 (bad=0)
+STOPPED: grad-compare mismatch
+GATES_STOPPED
+Flags-OFF step-1 grad-compare PASS: 132 B3 lines (1 steps), 1512377856 exact vals, 0 exact mismatches, worst atomic rel_l2 1.078e-07 cos 1.000000000, malformed 0 | B2=243/243 exact
+Stage 3B 40-step smoke + 0-step resume PASS: parity=0xbf32c5a35f1e94b7 val=8.0065
+  contract s3b8-smoke pass: # tests 13 # pass 13 # fail 0 # skipped 0 
+  contract s3b8-smoke-planted-parity FAIL: exit 1 # tests 13 # pass 12 # fail 1 # skipped 0 
+  contract s3b8-smoke-planted-greedy FAIL: exit 1 # tests 13 # pass 12 # fail 1 # skipped 0 
+  contract s3b8-smoke planted defects: both caught (parity byte 48, greedy id +1)
+  recallprobe s3b8-smoke pass
+STEP4_ALL_PASS

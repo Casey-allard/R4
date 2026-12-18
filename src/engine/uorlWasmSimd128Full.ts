@@ -54,6 +54,14 @@ export interface WasmBlockLike {
   expertsDown: WasmBitPlaneMatrixLike[];
 }
 
+export interface WasmStage3BConfigLike {
+  readonly nLow: number;
+  readonly nUp: number;
+  readonly nPost: number;
+  readonly stride: number;
+  wUpInjQ10: Int16Array;
+}
+
 export interface WasmFullModelLike {
   readonly header: {
     readonly version: number;
@@ -74,6 +82,7 @@ export interface WasmFullModelLike {
   vocabRows: WasmBitPlaneMatrixLike;
   vocabBiasQ8: Int16Array;
   v10Experts?: UorlV10ExpertSection;
+  stage3b?: WasmStage3BConfigLike;
 }
 
 export interface WasmRuntimeStateLike {
@@ -86,6 +95,9 @@ export interface WasmRuntimeStateLike {
   prevKHat?: BigInt64Array[];
   lastHeadBetaQ8?: Int16Array;
   lastHeadMemRms?: Float32Array;
+  s3bTokPos?: number;
+  s3bChunkAccum?: BigInt64Array;
+  s3bPrevUp?: Int32Array;
 }
 
 // ============================================================================
@@ -239,7 +251,8 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   const FN_E8_DOWN_ACCUM = 8;       // (rootPtr, iPtr, qPtr, gPtr, actPtr, outPtr, rows, groupsPerRow, wQ15) -> ()
   const FN_EVAL_SH_L4 = 9;          // (bx, by, bz, outPtr) -> ()
   const FN_HOPF_STEP = 10;          // (modelDescPtr, blkDescPtr, stateDescPtr, blockIdx) -> ()
-  const FN_FORWARD_STEP = 11;       // (modelDescPtr, stateDescPtr, tokenId, penaltyPtr) -> i32
+  const FN_RUN_BLOCK_RANGE = 11;    // (modelDescPtr, stateDescPtr, bStart, bEnd) -> ()
+  const FN_FORWARD_STEP = 12;       // (modelDescPtr, stateDescPtr, tokenId, penaltyPtr) -> i32
 
   const mkType = (params: number[], results: number[]) => [
     0x60,
@@ -261,7 +274,8 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     mkType([I32, I32, I32, I32, I32, I32, I32, I32, I32], []),                       // 8: e8_down_accum
     mkType([I32, I32, I32, I32], []),                                                // 9: eval_sh_l4
     mkType([I32, I32, I32, I32], []),                                                // 10: hopf_step
-    mkType([I32, I32, I32, I32], [I32]),                                             // 11: forward_step
+    mkType([I32, I32, I32, I32], []),                                                // 11: run_block_range
+    mkType([I32, I32, I32, I32], [I32]),                                             // 12: forward_step
   ];
   const typeSection = wasmSection(1, [types.length, ...types.flat()]);
 
@@ -275,7 +289,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   ]);
 
   const funcSection = wasmSection(3, [
-    12, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+    13, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
   ]);
 
   const exportSection = wasmSection(7, [
@@ -1621,73 +1635,48 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
   })();
 
   // --------------------------------------------------------------------------
-  // FN 11: forward_step_full(modelDescPtr, stateDescPtr, tokenId, penaltyPtr) -> bestTok
+  // FN 11: run_block_range(modelDescPtr, stateDescPtr, bStart, bEnd) -> ()
   // --------------------------------------------------------------------------
-  const fnForwardStep = (() => {
-    // Params: 0=mDesc, 1=sDesc, 2=tokenId, 3=penaltyPtr
-    // i32 locals (4..35 -> 32 locals):
-    const L_isV10 = 4, L_nb = 5, L_d = 6, L_inter = 7, L_sInter = 8, L_ne = 9;
-    const L_qkRows = 10, L_roDim = 11, L_resLim = 12, L_dBytes = 13;
-    const L_b = 14, L_bDesc = 15, L_i = 16, L_k = 17;
-    const L_carrier = 18, L_normed = 19, L_actPos = 20, L_actNeg = 21;
-    const L_hidden = 22, L_expOut = 23, L_scoresPtr = 24;
-    const L_best0 = 25, L_best1 = 26, L_s0 = 27, L_s1 = 28;
-    const L_w0 = 29, L_w1 = 30, L_eid = 31, L_wQ15 = 32;
-    const L_tmp = 33, L_tmp2 = 34, L_matOff = 35;
-    // i64 locals (36..37 -> 2 locals):
-    const L_tmp64 = 36, L_diff64 = 37;
+  const fnRunBlockRange = (() => {
+    // Params: 0=mDesc, 1=sDesc, 2=bStart, 3=bEnd
+    // i32 locals (4..33 -> 30 locals):
+    const L_isV10 = 4, L_d = 5, L_inter = 6, L_sInter = 7, L_ne = 8;
+    const L_qkRows = 9, L_resLim = 10, L_dBytes = 11;
+    const L_b = 12, L_bDesc = 13, L_i = 14, L_k = 15;
+    const L_carrier = 16, L_normed = 17, L_actPos = 18, L_actNeg = 19;
+    const L_hidden = 20, L_expOut = 21, L_scoresPtr = 22;
+    const L_best0 = 23, L_best1 = 24, L_s0 = 25, L_s1 = 26;
+    const L_w0 = 27, L_w1 = 28, L_eid = 29, L_wQ15 = 30;
+    const L_tmp = 31, L_tmp2 = 32, L_matOff = 33;
+    // i64 locals (34..35 -> 2 locals):
+    const L_tmp64 = 34, L_diff64 = 35;
 
     return wrapBody([
       2,
-      32, I32,
+      30, I32,
       2, I64,
-      // Load model header fields
       ...localGet(0), ...i32Load(0), ...i32Const(UORL_V10_VERSION), 0x46, ...localSet(L_isV10),
-      ...localGet(0), ...i32Load(4), ...localSet(L_nb),
       ...localGet(0), ...i32Load(8), ...localSet(L_d),
       ...localGet(0), ...i32Load(12), ...localSet(L_inter),
       ...localGet(0), ...i32Load(16), ...localSet(L_sInter),
       ...localGet(0), ...i32Load(20), ...localSet(L_ne),
-      ...localGet(0), ...i32Load(24), ...localGet(0), ...i32Load(36), 0x6c, ...localSet(L_qkRows), // nh * shm
-      ...localGet(0), ...i32Load(32), ...localSet(L_roDim),
+      ...localGet(0), ...i32Load(24), ...localGet(0), ...i32Load(36), 0x6c, ...localSet(L_qkRows),
       ...localGet(0), ...i32Load(40), ...localSet(L_resLim),
       ...localGet(0), ...i32Load(100), ...localSet(L_dBytes),
 
-      // Load frequently used state pointers
       ...localGet(1), ...i32Load(16), ...localSet(L_carrier),
       ...localGet(1), ...i32Load(20), ...localSet(L_normed),
       ...localGet(1), ...i32Load(44), ...localSet(L_actPos),
       ...localGet(1), ...i32Load(48), ...localSet(L_actNeg),
       ...localGet(1), ...i32Load(24), ...localSet(L_hidden),
       ...localGet(1), ...i32Load(32), ...localSet(L_expOut),
-      // scoresPtr = scratchPtr + shm * 8
       ...localGet(1), ...i32Load(92), ...localGet(0), ...i32Load(36), ...i32Const(3), 0x74, 0x6a,
       ...localSet(L_scoresPtr),
 
-      // 1. Token embedding lookup: carrier[i] = embedQ8[tid * d + i]
-      // tid = ((tokenId % vocab) + vocab) % vocab
-      ...localGet(2), ...localGet(0), ...i32Load(28), 0x6f, // rem_s
-      ...localGet(0), ...i32Load(28), 0x6a,
-      ...localGet(0), ...i32Load(28), 0x6f,
-      ...localGet(L_d), 0x6c, ...i32Const(1), 0x74, // byte offset = tid * d * 2
-      ...localGet(0), ...i32Load(44), 0x6a, ...localSet(L_tmp), // embedRowPtr
-      ...i32Const(0), ...localSet(L_i),
+      ...localGet(2), ...localSet(L_b),
       0x02, 0x40,
         0x03, 0x40,
-          ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
-          ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
-          ...localGet(L_tmp), ...localGet(L_i), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0),
-          ...i32Store(0),
-          ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
-          0x0c, 0,
-        0x0b,
-      0x0b,
-
-      // 2. Transformer/Hopf block loop b = 0..nb-1
-      ...i32Const(0), ...localSet(L_b),
-      0x02, 0x40,
-        0x03, 0x40,
-          ...localGet(L_b), ...localGet(L_nb), 0x4e, 0x0d, 1,
+          ...localGet(L_b), ...localGet(3), 0x4e, 0x0d, 1,
           // bDesc = blockDescsPtr + b * 128
           ...localGet(0), ...i32Load(48), ...localGet(L_b), ...i32Const(7), 0x74, 0x6a, ...localSet(L_bDesc),
 
@@ -1738,7 +1727,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
             0x03, 0x40,
               ...localGet(L_i), ...localGet(L_ne), 0x4e, 0x0d, 1,
               ...localGet(L_scoresPtr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...localTee(L_tmp),
-              ...localGet(L_s0), 0x4a, // sc > s0
+              ...localGet(L_s0), 0x4a,
               0x04, 0x40,
                 ...localGet(L_s0), ...localSet(L_s1),
                 ...localGet(L_best0), ...localSet(L_best1),
@@ -1760,14 +1749,13 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
           0x04, 0x40,
             ...localGet(L_best0), ...i32Const(1), 0x6a, ...localGet(L_ne), 0x6f, ...localSet(L_best1),
           0x0b,
-          // diff = clamp(i64(s0 - s1), 0, 1024); w0 = 16384 + ((diff * 14336) >> 10); w1 = 32768 - w0
           ...localGet(L_s0), 0xac, ...localGet(L_s1), 0xac, 0x7d,
           ...clampI64(L_tmp64, 0, 1024), ...localSet(L_diff64),
           ...i32Const(16384),
           ...localGet(L_diff64), ...i64Const(14336), 0x7e, ...i64Const(10), 0x87, 0xa7,
           0x6a, ...localTee(L_w0),
           ...i32Const(32768), ...localGet(L_w0), 0x6b, ...localSet(L_w1),
-          0x1a, // drop leftover tee
+          0x1a,
 
           // Zero expertOut[0..d]
           ...i32Const(0), ...localSet(L_i),
@@ -1783,15 +1771,12 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
           // Shared Always-On Expert (if sharedInter > 0)
           ...localGet(L_sInter), ...i32Const(0), 0x4a,
           0x04, 0x40,
-            // sharedUp (mode 1 = ReLU 0..4096, shift 6)
             ...localGet(L_bDesc), ...i32Load(72), ...localGet(L_bDesc), ...i32Load(76), ...localGet(L_bDesc), ...i32Load(80),
-            ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(1), ...i32Load(28), // sharedHidden
+            ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(1), ...i32Load(28),
             ...localGet(L_sInter), ...localGet(L_dBytes), ...i32Const(6), ...i32Const(1), ...callFn(FN_MATVEC_INT4),
-            // encode_uint4(sharedHidden)
-            ...localGet(1), ...i32Load(28), ...localGet(L_sInter), ...localGet(1), ...i32Load(56), // shidPos
-            ...localGet(0), ...i32Load(104), // sharedBytesPerRow
+            ...localGet(1), ...i32Load(28), ...localGet(L_sInter), ...localGet(1), ...i32Load(56),
+            ...localGet(0), ...i32Load(104),
             ...callFn(FN_ENCODE_UINT4),
-            // sharedDown (wQ15=0, shift 8)
             ...localGet(L_bDesc), ...i32Load(84), ...localGet(L_bDesc), ...i32Load(88), ...localGet(L_bDesc), ...i32Load(92),
             ...localGet(1), ...i32Load(56), ...localGet(L_expOut),
             ...localGet(L_d), ...localGet(0), ...i32Load(104), ...i32Const(8), ...i32Const(0),
@@ -1814,22 +1799,18 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
 
               ...localGet(L_isV10),
               0x04, 0x40,
-                // --- UORL v10 E8 SIMD128 Routed Expert ---
-                // upGroupOff = ((b * ne + eid) * 2) * groupsPerMatrix
                 ...localGet(L_b), ...localGet(L_ne), 0x6c, ...localGet(L_eid), 0x6a,
                 ...i32Const(1), 0x74, ...localGet(0), ...i32Load(96), 0x6c, ...localSet(L_matOff),
-                // E8 Up
-                ...localGet(0), ...i32Load(80), // e8RootPtr
+                ...localGet(0), ...i32Load(80),
                 ...localGet(0), ...i32Load(84), ...localGet(L_matOff), ...i32Const(4), 0x74, 0x6a,
                 ...localGet(0), ...i32Load(88), ...localGet(L_matOff), ...i32Const(2), 0x74, 0x6a,
                 ...localGet(0), ...i32Load(92), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
-                ...localGet(1), ...i32Load(84), // actI16
+                ...localGet(1), ...i32Load(84),
                 ...localGet(L_hidden),
                 ...localGet(L_inter),
-                ...localGet(L_d), ...i32Const(6), 0x76, // d >> 6
+                ...localGet(L_d), ...i32Const(6), 0x76,
                 ...callFn(FN_E8_UP),
-                // Quantize hidden -> hidI16
-                ...localGet(1), ...i32Load(88), ...localSet(L_tmp2), // hidI16Ptr
+                ...localGet(1), ...i32Load(88), ...localSet(L_tmp2),
                 ...i32Const(0), ...localSet(L_i),
                 0x02, 0x40,
                   0x03, 0x40,
@@ -1849,31 +1830,26 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
                     0x0c, 0,
                   0x0b,
                 0x0b,
-                // downGroupOff = upGroupOff + groupsPerMatrix
                 ...localGet(L_matOff), ...localGet(0), ...i32Load(96), 0x6a, ...localSet(L_matOff),
-                // E8 Down Accum
                 ...localGet(0), ...i32Load(80),
                 ...localGet(0), ...i32Load(84), ...localGet(L_matOff), ...i32Const(4), 0x74, 0x6a,
                 ...localGet(0), ...i32Load(88), ...localGet(L_matOff), ...i32Const(2), 0x74, 0x6a,
                 ...localGet(0), ...i32Load(92), ...localGet(L_matOff), ...i32Const(1), 0x74, 0x6a,
-                ...localGet(1), ...i32Load(88), // hidI16
+                ...localGet(1), ...i32Load(88),
                 ...localGet(L_expOut),
                 ...localGet(L_d),
-                ...localGet(L_inter), ...i32Const(6), 0x76, // inter >> 6
+                ...localGet(L_inter), ...i32Const(6), 0x76,
                 ...localGet(L_wQ15),
                 ...callFn(FN_E8_DOWN_ACCUM),
               0x05,
-                // --- UORL v8 Bit-Plane SIMD128 Routed Expert ---
-                // upEntry = bDesc.v8ExpUpTablePtr + eid * 12
                 ...localGet(L_bDesc), ...i32Load(96), ...localGet(L_eid), ...i32Const(12), 0x6c, 0x6a, ...localSet(L_tmp),
                 ...localGet(L_tmp), ...i32Load(0), ...localGet(L_tmp), ...i32Load(4), ...localGet(L_tmp), ...i32Load(8),
                 ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(L_hidden),
                 ...localGet(L_inter), ...localGet(L_dBytes), ...i32Const(6), ...i32Const(1),
                 ...callFn(FN_MATVEC_INT4),
-                ...localGet(L_hidden), ...localGet(L_inter), ...localGet(1), ...i32Load(52), // hidPos
-                ...localGet(0), ...i32Load(108), // expInterBytesPerRow
+                ...localGet(L_hidden), ...localGet(L_inter), ...localGet(1), ...i32Load(52),
+                ...localGet(0), ...i32Load(108),
                 ...callFn(FN_ENCODE_UINT4),
-                // downEntry = bDesc.v8ExpDownTablePtr + eid * 12
                 ...localGet(L_bDesc), ...i32Load(100), ...localGet(L_eid), ...i32Const(12), 0x6c, 0x6a, ...localSet(L_tmp),
                 ...localGet(L_tmp), ...i32Load(0), ...localGet(L_tmp), ...i32Load(4), ...localGet(L_tmp), ...i32Load(8),
                 ...localGet(1), ...i32Load(52), ...localGet(L_expOut),
@@ -1887,7 +1863,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
           0x0b,
 
           // Expert residual: carrier[i] = clamp(normed[i] + clamp(expertOut[i], -resLim, resLim), -32767, 32767)
-          ...i32Const(0), ...localGet(L_resLim), 0x6b, ...localSet(L_tmp2), // -resLim
+          ...i32Const(0), ...localGet(L_resLim), 0x6b, ...localSet(L_tmp2),
           ...i32Const(0), ...localSet(L_i),
           0x02, 0x40,
             0x03, 0x40,
@@ -1910,6 +1886,162 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
           0x0c, 0,
         0x0b,
       0x0b,
+      0x0b,
+    ]);
+  })();
+
+  // --------------------------------------------------------------------------
+  // FN 12: forward_step_full(modelDescPtr, stateDescPtr, tokenId, penaltyPtr) -> bestTok
+  // --------------------------------------------------------------------------
+  const fnForwardStep = (() => {
+    // Params: 0=mDesc, 1=sDesc, 2=tokenId, 3=penaltyPtr
+    // i32 locals (4..22 -> 19 locals):
+    const L_nb = 4, L_d = 5, L_roDim = 6, L_dBytes = 7;
+    const L_carrier = 8, L_normed = 9, L_actPos = 10, L_actNeg = 11;
+    const L_i = 12, L_tmp = 13;
+    const L_s3bActive = 14, L_nLow = 15, L_nUp = 16, L_stride = 17, L_wUpInjPtr = 18;
+    const L_tokPos = 19, L_accPtr = 20, L_prevUpPtr = 21, L_scratchPtr = 22;
+    // i64 locals (23..26 -> 4 locals):
+    const L_sum64 = 23, L_half64 = 24, L_s64 = 25, L_tmp64 = 26;
+
+    return wrapBody([
+      2,
+      19, I32,
+      4, I64,
+      // Load model header fields
+      ...localGet(0), ...i32Load(4), ...localSet(L_nb),
+      ...localGet(0), ...i32Load(8), ...localSet(L_d),
+      ...localGet(0), ...i32Load(32), ...localSet(L_roDim),
+      ...localGet(0), ...i32Load(100), ...localSet(L_dBytes),
+
+      // Load frequently used state pointers
+      ...localGet(1), ...i32Load(16), ...localSet(L_carrier),
+      ...localGet(1), ...i32Load(20), ...localSet(L_normed),
+      ...localGet(1), ...i32Load(44), ...localSet(L_actPos),
+      ...localGet(1), ...i32Load(48), ...localSet(L_actNeg),
+
+      // 1. Token embedding lookup: carrier[i] = embedQ8[tid * d + i]
+      ...localGet(2), ...localGet(0), ...i32Load(28), 0x6f,
+      ...localGet(0), ...i32Load(28), 0x6a,
+      ...localGet(0), ...i32Load(28), 0x6f,
+      ...localGet(L_d), 0x6c, ...i32Const(1), 0x74,
+      ...localGet(0), ...i32Load(44), 0x6a, ...localSet(L_tmp),
+      ...i32Const(0), ...localSet(L_i),
+      0x02, 0x40,
+        0x03, 0x40,
+          ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
+          ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+          ...localGet(L_tmp), ...localGet(L_i), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0),
+          ...i32Store(0),
+          ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+          0x0c, 0,
+        0x0b,
+      0x0b,
+
+      // 2. Geometric blocks: flat 0..nb or Stage 3B temporal R4-on-R4 streaming schedule
+      ...localGet(0), ...i32Load(128), ...localSet(L_s3bActive),
+      ...localGet(L_s3bActive),
+      0x04, 0x40,
+        ...localGet(0), ...i32Load(132), ...localSet(L_nLow),
+        ...localGet(0), ...i32Load(136), ...localSet(L_nUp),
+        ...localGet(0), ...i32Load(140), ...localSet(L_stride),
+        ...localGet(0), ...i32Load(144), ...localSet(L_wUpInjPtr),
+        ...localGet(1), ...i32Load(112), ...i32Load(0), ...localSet(L_tokPos),
+        ...localGet(1), ...i32Load(116), ...localSet(L_accPtr),
+        ...localGet(1), ...i32Load(120), ...localSet(L_prevUpPtr),
+        ...localGet(1), ...i32Load(124), ...localSet(L_scratchPtr),
+
+        // 2a. Lower R4 blocks 0..nLow
+        ...localGet(0), ...localGet(1), ...i32Const(0), ...localGet(L_nLow), ...callFn(FN_RUN_BLOCK_RANGE),
+
+        // 2b. Accumulate lower_car into chunk_accum and inject causal c-1 Upper signal when tokPos >= stride
+        ...i32Const(0), ...localSet(L_i),
+        0x02, 0x40,
+          0x03, 0x40,
+            ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
+            ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), ...localSet(L_tmp),
+            // acc[i] += i64(carrier[i])
+            ...localGet(L_accPtr), ...localGet(L_i), ...i32Const(3), 0x74, 0x6a,
+            ...localGet(L_accPtr), ...localGet(L_i), ...i32Const(3), 0x74, 0x6a, ...i64Load(0),
+            ...localGet(L_tmp), 0xac, 0x7c,
+            ...i64Store(0),
+            // if tokPos >= stride: carrier[i] = clamp(carrier[i] + ((prevUp[i] * wUpInj[i]) >> 10), -32767, 32767)
+            ...localGet(L_tokPos), ...localGet(L_stride), 0x4e,
+            0x04, 0x40,
+              ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+              ...localGet(L_tmp), 0xac,
+              ...localGet(L_prevUpPtr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0), 0xac,
+              ...localGet(L_wUpInjPtr), ...localGet(L_i), ...i32Const(1), 0x74, 0x6a, ...i32Load16S(0), 0xac,
+              0x7e, ...i64Const(10), 0x87, 0x7c,
+              ...clampI64ToI32(L_tmp64, -32767, 32767),
+              ...i32Store(0),
+            0x0b,
+            ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+            0x0c, 0,
+          0x0b,
+        0x0b,
+
+        // 2c. At chunk boundary ((tokPos % stride) == stride - 1), run Upper R4 over pooled chunk
+        ...localGet(L_tokPos), ...localGet(L_stride), 0x6f, ...localGet(L_stride), ...i32Const(1), 0x6b, 0x46,
+        0x04, 0x40,
+          ...localGet(L_stride), 0xac, ...localSet(L_s64),
+          ...localGet(L_stride), ...i32Const(1), 0x76, 0xac, ...localSet(L_half64),
+          ...i32Const(0), ...localSet(L_i),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
+              // scratch[i] = carrier[i]
+              ...localGet(L_scratchPtr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+              ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0),
+              ...i32Store(0),
+              // carrier[i] = clamp(round_half_away(acc[i] / stride), -32767, 32767)
+              ...localGet(L_accPtr), ...localGet(L_i), ...i32Const(3), 0x74, 0x6a, ...i64Load(0), ...localSet(L_sum64),
+              ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+              ...localGet(L_sum64), ...i64Const(0), 0x59,
+              0x04, I64,
+                ...localGet(L_sum64), ...localGet(L_half64), 0x7c, ...localGet(L_s64), 0x7f,
+              0x05,
+                ...localGet(L_sum64), ...localGet(L_half64), 0x7d, ...localGet(L_s64), 0x7f,
+              0x0b,
+              ...clampI64ToI32(L_tmp64, -32767, 32767),
+              ...i32Store(0),
+              // acc[i] = 0
+              ...localGet(L_accPtr), ...localGet(L_i), ...i32Const(3), 0x74, 0x6a, ...i64Const(0), ...i64Store(0),
+              ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+
+          // Upper R4 blocks nLow..nLow+nUp
+          ...localGet(0), ...localGet(1), ...localGet(L_nLow), ...localGet(L_nLow), ...localGet(L_nUp), 0x6a,
+          ...callFn(FN_RUN_BLOCK_RANGE),
+
+          // Save prevUp = carrier, restore carrier = scratch
+          ...i32Const(0), ...localSet(L_i),
+          0x02, 0x40,
+            0x03, 0x40,
+              ...localGet(L_i), ...localGet(L_d), 0x4e, 0x0d, 1,
+              ...localGet(L_prevUpPtr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+              ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0),
+              ...i32Store(0),
+              ...localGet(L_carrier), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a,
+              ...localGet(L_scratchPtr), ...localGet(L_i), ...i32Const(2), 0x74, 0x6a, ...i32Load(0),
+              ...i32Store(0),
+              ...localGet(L_i), ...i32Const(1), 0x6a, ...localSet(L_i),
+              0x0c, 0,
+            0x0b,
+          0x0b,
+        0x0b,
+
+        // 2d. Post R4 blocks nLow+nUp..nb
+        ...localGet(0), ...localGet(1), ...localGet(L_nLow), ...localGet(L_nUp), 0x6a, ...localGet(L_nb),
+        ...callFn(FN_RUN_BLOCK_RANGE),
+
+        // 2e. s3bTokPos += 1
+        ...localGet(1), ...i32Load(112), ...localGet(L_tokPos), ...i32Const(1), 0x6a, ...i32Store(0),
+      0x05,
+        ...localGet(0), ...localGet(1), ...i32Const(0), ...localGet(L_nb), ...callFn(FN_RUN_BLOCK_RANGE),
+      0x0b,
 
       // 3. Final RMSNorm + Readout Projection + Fused Vocab Argmax
       ...localGet(L_carrier), ...localGet(L_normed), ...localGet(L_d), ...callFn(FN_RMSNORM),
@@ -1918,7 +2050,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
 
       // roProj (mode 0, shift 8, clamp -4096..4096)
       ...localGet(0), ...i32Load(52), ...localGet(0), ...i32Load(56), ...localGet(0), ...i32Load(60),
-      ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(1), ...i32Load(36), // roVec
+      ...i32Const(0), ...localGet(L_actPos), ...localGet(L_actNeg), ...localGet(1), ...i32Load(36),
       ...localGet(L_roDim), ...localGet(L_dBytes), ...i32Const(8), ...i32Const(0),
       ...callFn(FN_MATVEC_INT4),
 
@@ -1926,23 +2058,23 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
       ...localGet(1), ...i32Load(36), ...localGet(1), ...i32Load(40), ...localGet(L_roDim), ...callFn(FN_RMSNORM),
       ...localGet(1), ...i32Load(40), ...localGet(L_roDim),
       ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
-      ...i32Const(0), ...localGet(0), ...i32Load(112), // roBytesPerRow
+      ...i32Const(0), ...localGet(0), ...i32Load(112),
       ...callFn(FN_ENCODE_INT4),
 
       // Fused SIMD128 vocab argmax (with optional repetition penaltyPtr)
       ...localGet(0), ...i32Load(64), ...localGet(0), ...i32Load(68),
       ...localGet(0), ...i32Load(72), ...localGet(0), ...i32Load(76),
       ...localGet(1), ...i32Load(60), ...localGet(1), ...i32Load(64),
-      ...localGet(3), // penaltyPtr (0 if greedy)
-      ...localGet(0), ...i32Load(28), // vocabSize
-      ...localGet(0), ...i32Load(112), // roBytesPerRow
+      ...localGet(3),
+      ...localGet(0), ...i32Load(28),
+      ...localGet(0), ...i32Load(112),
       ...callFn(FN_VOCAB_ARGMAX_INT4),
       0x0b,
     ]);
   })();
 
   const codeSection = wasmSection(10, [
-    12,
+    13,
     ...fnIsqrt64,
     ...fnRmsNorm,
     ...fnEncodeInt4,
@@ -1954,6 +2086,7 @@ function buildFullUorlSimd128Wasm(): Uint8Array<ArrayBuffer> {
     ...buildE8FuncBody(true),
     ...fnEvalShL4,
     ...fnHopfStep,
+    ...fnRunBlockRange,
     ...fnForwardStep,
   ]);
 
@@ -2044,6 +2177,9 @@ export class WasmSimd128FullUorlEngine {
   private readonly carrierView: Int32Array;
   private readonly normedView: Int32Array;
   private readonly penaltyView: Int32Array;
+  private readonly s3bTokPosView: Int32Array;
+  private readonly s3bChunkAccumView: BigInt64Array;
+  private readonly s3bPrevUpView: Int32Array;
 
   private activeState: WasmRuntimeStateLike | null = null;
 
@@ -2090,13 +2226,16 @@ export class WasmSimd128FullUorlEngine {
     };
 
     // Descriptors + constants
-    alloc(128, 16); // modelDesc
-    alloc(128, 16); // stateDesc (extended to 128 bytes for mem_mode 6..10 pointers)
+    alloc(160, 16); // modelDesc (extended to 160 bytes for Stage 3B fields)
+    alloc(128, 16); // stateDesc (extended to 128 bytes for mem_mode 6..10 + Stage 3B pointers)
     alloc(64, 16);  // headDecays ([0..31]=Q8, [32..63]=Q10)
     alloc(h.numBlocks * 128, 16); // blockDescs
 
     // Weights: embed + blocks + readout
     alloc(model.embedQ8.byteLength, 16);
+    if (model.stage3b) {
+      alloc(model.stage3b.wUpInjQ10.byteLength, 16);
+    }
     for (let b = 0; b < h.numBlocks; b++) {
       const blk = model.blocks[b];
       alloc(blk.wConv.byteLength, 16);
@@ -2164,6 +2303,10 @@ export class WasmSimd128FullUorlEngine {
     alloc(Math.max(16, nh * 8), 16);       // lastHeadMemSq
     alloc(Math.max(16, shm * 4), 16);      // dmArr scratch
     alloc(h.vocabSize * 4, 16);            // penaltyBuf
+    alloc(16, 16);                         // s3bTokPos
+    alloc(d * 8, 16);                      // s3bChunkAccum
+    alloc(d * 4, 16);                      // s3bPrevUp
+    alloc(d * 4, 16);                      // s3bScratch
 
     const totalBytes = align4096(cursor);
     const pages = Math.max(1, Math.ceil(totalBytes / 65536));
@@ -2201,7 +2344,7 @@ export class WasmSimd128FullUorlEngine {
       return [p.ptr, n.ptr, s.ptr];
     };
 
-    this.modelDescPtr = alloc(128, 16);
+    this.modelDescPtr = alloc(160, 16);
     this.stateDescPtr = alloc(128, 16);
     const headDecaysPtr = alloc(64, 16);
     for (let i = 0; i < 8; i++) {
@@ -2212,6 +2355,10 @@ export class WasmSimd128FullUorlEngine {
 
     const embPlaced = placeI16(model.embedQ8);
     model.embedQ8 = embPlaced.view;
+    const s3bInjPlaced = model.stage3b ? placeI16(model.stage3b.wUpInjQ10) : null;
+    if (model.stage3b && s3bInjPlaced) {
+      model.stage3b.wUpInjQ10 = s3bInjPlaced.view;
+    }
 
     for (let b = 0; b < h.numBlocks; b++) {
       const blk = model.blocks[b];
@@ -2329,6 +2476,19 @@ export class WasmSimd128FullUorlEngine {
     i32[md + 29] = headDecaysPtr;
     i32[md + 30] = this.memMode;
     i32[md + 31] = model.blocks[0]?.wAttnQ.rows ?? 0;
+    if (model.stage3b && s3bInjPlaced) {
+      i32[md + 32] = 1;
+      i32[md + 33] = model.stage3b.nLow;
+      i32[md + 34] = model.stage3b.nUp;
+      i32[md + 35] = model.stage3b.stride;
+      i32[md + 36] = s3bInjPlaced.ptr;
+    } else {
+      i32[md + 32] = 0;
+      i32[md + 33] = 0;
+      i32[md + 34] = 0;
+      i32[md + 35] = 0;
+      i32[md + 36] = 0;
+    }
 
     // Allocate Runtime State Arena & write State Descriptor
     const s3Ptr = alloc(h.numBlocks * 4 * 4, 16);
@@ -2360,6 +2520,10 @@ export class WasmSimd128FullUorlEngine {
     const lastHeadMemSqPtr = alloc(Math.max(16, nh * 8), 16);
     const dmArrPtr = alloc(Math.max(16, shm * 4), 16);
     this.penaltyBufPtr = alloc(h.vocabSize * 4, 16);
+    const s3bTokPosPtr = alloc(16, 16);
+    const s3bChunkAccumPtr = alloc(d * 8, 16);
+    const s3bPrevUpPtr = alloc(d * 4, 16);
+    const s3bScratchPtr = alloc(d * 4, 16);
 
     const sd = this.stateDescPtr >>> 2;
     i32[sd + 0] = s3Ptr;
@@ -2390,6 +2554,10 @@ export class WasmSimd128FullUorlEngine {
     i32[sd + 25] = lastHeadBetaPtr;
     i32[sd + 26] = lastHeadMemSqPtr;
     i32[sd + 27] = dmArrPtr;
+    i32[sd + 28] = s3bTokPosPtr;
+    i32[sd + 29] = s3bChunkAccumPtr;
+    i32[sd + 30] = s3bPrevUpPtr;
+    i32[sd + 31] = s3bScratchPtr;
 
     this.s3View = new Int32Array(buf, s3Ptr, h.numBlocks * 4);
     this.cl06View = new Uint8Array(buf, cl06Ptr, h.numBlocks);
@@ -2402,6 +2570,9 @@ export class WasmSimd128FullUorlEngine {
     this.carrierView = new Int32Array(buf, carrierPtr, d);
     this.normedView = new Int32Array(buf, normedPtr, d);
     this.penaltyView = new Int32Array(buf, this.penaltyBufPtr, h.vocabSize);
+    this.s3bTokPosView = new Int32Array(buf, s3bTokPosPtr, 1);
+    this.s3bChunkAccumView = new BigInt64Array(buf, s3bChunkAccumPtr, d);
+    this.s3bPrevUpView = new Int32Array(buf, s3bPrevUpPtr, d);
 
     for (let b = 0; b < h.numBlocks; b++) {
       this.s3View[b * 4] = Q30_ONE;
@@ -2427,6 +2598,9 @@ export class WasmSimd128FullUorlEngine {
     state.cl06Frames.set(this.cl06View);
     state.carrier.set(this.carrierView);
     state.normed.set(this.normedView);
+    state.s3bTokPos = this.s3bTokPosView[0];
+    if (state.s3bChunkAccum) state.s3bChunkAccum.set(this.s3bChunkAccumView);
+    if (state.s3bPrevUp) state.s3bPrevUp.set(this.s3bPrevUpView);
     this.syncTelemetryOut(state);
   }
 
@@ -2449,6 +2623,17 @@ export class WasmSimd128FullUorlEngine {
     this.cl06View.set(state.cl06Frames);
     this.carrierView.set(state.carrier);
     this.normedView.set(state.normed);
+    this.s3bTokPosView[0] = state.s3bTokPos ?? 0;
+    if (state.s3bChunkAccum) {
+      this.s3bChunkAccumView.set(state.s3bChunkAccum);
+    } else {
+      this.s3bChunkAccumView.fill(0n);
+    }
+    if (state.s3bPrevUp) {
+      this.s3bPrevUpView.set(state.s3bPrevUp);
+    } else {
+      this.s3bPrevUpView.fill(0);
+    }
   }
 
   private syncTelemetryOut(state: WasmRuntimeStateLike): void {

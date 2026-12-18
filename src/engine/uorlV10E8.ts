@@ -23,6 +23,8 @@ export const UORL_V10_PARITY_SEED = 0x554f_524c_000a_0000n;
 
 export const UORL_V10_FLAG_TRAINED = 1 << 0;
 export const UORL_V10_FLAG_TOKENIZER_EMBEDDED = 1 << 1;
+/** Flags bit 6: the file appends a Stage 3B temporal R4-on-R4 trailer to the body. */
+export const UORL_V10_FLAG_STAGE3B = 1 << 6;
 /** Flags bit 7: the file records its `mem_mode` in bits 8..15. Clear in files from before this bit (mode unknown). */
 export const UORL_V10_FLAG_MEM_MODE = 1 << 7;
 export const UORL_V10_MEM_MODE_SHIFT = 8;
@@ -32,6 +34,7 @@ export const UORL_V10_MEM_MODE_MAX = 10;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+  UORL_V10_FLAG_STAGE3B |
   UORL_V10_FLAG_MEM_MODE |
   UORL_V10_MEM_MODE_MASK;
 
@@ -361,6 +364,14 @@ export function readRecordedMemMode(dv: DataView): number | undefined {
   return recorded ? mode : undefined;
 }
 
+export interface UorlStage3BConfig {
+  readonly nLow: number;
+  readonly nUp: number;
+  readonly nPost: number;
+  readonly stride: number;
+  wUpInjQ10: Int16Array;
+}
+
 export interface UorlV10ExtHeader {
   readonly extBytes: number;
   readonly weightCode: number;
@@ -369,6 +380,7 @@ export interface UorlV10ExtHeader {
   readonly flags: number;
   readonly trained: boolean;
   readonly tokenizerEmbedded: boolean;
+  readonly stage3b: boolean;
   /** The memory mode the file records, or undefined for files from before flags bit 7. */
   readonly memMode?: number;
   readonly valNllX10000: number;
@@ -733,6 +745,7 @@ export function parseUorlV10Sections(
     flags,
     trained,
     tokenizerEmbedded,
+    stage3b: (flags & UORL_V10_FLAG_STAGE3B) !== 0,
     memMode,
     valNllX10000,
     manifestBytes,

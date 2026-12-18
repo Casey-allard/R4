@@ -1,0 +1,28 @@
+=== 2026-12-18T15:15:36Z Stage 3 Bake-Off start | head=ba9ddee
+--- 2026-12-18T15:16:57Z Launching arm F12 ()
+  contract F12 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+  arm F12 DONE: parity=0x8b69be4ce7d3224e | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 514.1s (47807 train tok/s) | train NLL 8.4394 -> 3.0055 | val NLL 8.4399 -> 3.3021 | [VAL   step=2000/20000] NLL=3.3021 | BPT=4.764 | est_BPB=2.565 (vs Uni=-2.144, Bi=-0.552) | Serve_Top1=36.75% (n=64926)
+--- 2026-12-18T15:26:05Z Launching arm F8 (--num-blocks 8)
+  contract F8 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+  arm F8 DONE: parity=0x2b44b0a617a8422d | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 326.6s (75252 train tok/s) | train NLL 8.4274 -> 3.0789 | val NLL 8.4297 -> 3.4105 | [VAL   step=2000/20000] NLL=3.4105 | BPT=4.920 | est_BPB=2.649 (vs Uni=-2.060, Bi=-0.468) | Serve_Top1=35.37% (n=64926)
+--- 2026-12-18T15:32:08Z Launching arm F9 (--num-blocks 9)
+  contract F9 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+  arm F9 DONE: parity=0xdf0f8d6966505d17 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 364.9s (67356 train tok/s) | train NLL 8.4260 -> 3.0623 | val NLL 8.4296 -> 3.3830 | [VAL   step=2000/20000] NLL=3.3830 | BPT=4.881 | est_BPB=2.628 (vs Uni=-2.082, Bi=-0.489) | Serve_Top1=35.96% (n=64926)
+--- 2026-12-18T15:38:42Z Launching arm S3A-Gate (--stage3a-split-block 6 --stage3a-target-frac 0.333333 --stage3a-mode gate)
+  arm S3A-Gate DONE: [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 440.6s (55782 train tok/s) | train NLL 8.4378 -> 3.0657 | val NLL 8.4366 -> 3.3757 | [VAL   step=2000/20000] NLL=3.3757 | BPT=4.870 | est_BPB=2.622 (vs Uni=-2.087, Bi=-0.495) | Serve_Top1=35.83% (n=64926)
+--- 2026-12-18T15:46:12Z Launching arm S3A-Rand (--stage3a-split-block 6 --stage3a-target-frac 0.333333 --stage3a-mode random)
+  arm S3A-Rand DONE: [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 379.7s (64725 train tok/s) | train NLL 8.4391 -> 3.0772 | val NLL 8.4367 -> 3.3902 | [VAL   step=2000/20000] NLL=3.3902 | BPT=4.891 | est_BPB=2.634 (vs Uni=-2.076, Bi=-0.484) | Serve_Top1=35.41% (n=64926)
+--- 2026-12-18T15:52:42Z Launching arm S3B-Chunk4 (--stage3b-layout 3,6,3 --stage3b-stride 4)
+  arm S3B-Chunk4 DONE: [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 361.5s (67976 train tok/s) | train NLL 8.4472 -> 3.0847 | val NLL 8.4424 -> 3.3767 | [VAL   step=2000/20000] NLL=3.3767 | BPT=4.872 | est_BPB=2.623 (vs Uni=-2.086, Bi=-0.494) | Serve_Top1=35.52% (n=64926)
+--- 2026-12-18T15:59:12Z Launching arm S3B-Chunk8 (--stage3b-layout 4,4,4 --stage3b-stride 8)
+  arm S3B-Chunk8 DONE: [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 395.8s (62089 train tok/s) | train NLL 8.4412 -> 3.0535 | val NLL 8.4383 -> 3.3528 | [VAL   step=2000/20000] NLL=3.3528 | BPT=4.837 | est_BPB=2.605 (vs Uni=-2.105, Bi=-0.513) | Serve_Top1=35.90% (n=64926)
+=== 2026-12-18T16:06:12Z Summary Table
+| Arm | Val2000 NLL | BPB | Train tok/s | Wall s | dhmem | d_qk | Extra |
+| F12 | 3.3021 | 2.565 | 47807 | 514.1 | 0 | 0 | WO-04=12/12 parity=0x8b69be4ce7d3224e |
+| F8 | 3.4105 | 2.649 | 75252 | 326.6 | 0 | 2 | WO-04=12/12 parity=0x2b44b0a617a8422d |
+| F9 | 3.3830 | 2.628 | 67356 | 364.9 | 0 | 10 | WO-04=12/12 parity=0xdf0f8d6966505d17 |
+| S3A-Gate | 3.3757 | 2.622 | 55782 | 440.6 | 0 | 163037 | [STAGE3A-VAL step=2000] eval_active_frac=0.2937 (28868/98304) b_s3a=-947 active_blocks=7.76 |
+| S3A-Rand | 3.3902 | 2.634 | 64725 | 379.7 | 0 | 47196 | [STAGE3A-VAL step=2000] eval_active_frac=0.3320 (32634/98304) b_s3a=0 active_blocks=7.99 |
+| S3B-Chunk4 | 3.3767 | 2.623 | 67976 | 361.5 | 0 | 1 | [STAGE3B step=2000] w_up_inj mean=+0.2795 rms=0.3082 max|w|=0.7402 (stride=4, T_up=512) |
+| S3B-Chunk8 | 3.3528 | 2.605 | 62089 | 395.8 | 0 | 0 | [STAGE3B step=2000] w_up_inj mean=+0.1970 rms=0.2385 max|w|=0.7871 (stride=8, T_up=256) |
+STAGE3_DONE 2026-12-18T16:06:12Z

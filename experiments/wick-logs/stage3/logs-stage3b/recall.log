@@ -1,0 +1,41 @@
+=== 2026-12-18T17:14:52Z Stage 3B Recall + PL2 Validation start | head=4f88c14
+--- 2026-12-18T17:16:19Z Launching arm R-F9 (recall-interleaved-16-512 | --num-blocks 9)
+  contract R-F9 pass: # tests 13 # pass 13 # fail 0 # skipped 0 
+  recallprobe R-F9 pass
+  arm R-F9 DONE: parity=0x155c18bb6a9c10d8 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 351.4s (69932 train tok/s) | train NLL 8.4283 -> 5.5835 | val NLL 8.4304 -> 5.5675 | [VAL   step=2000/20000] NLL=5.5675 | BPT=8.032 | est_BPB=3.901 (vs Uni=-0.926, Bi=-1.534) | Serve_Top1=23.92% (n=2471)
+[RECALL L=   16] hit%: M= 59.4 M0(no mem)=  2.3 alt(v unseen)=  0.8 | median rank of v: shown=0 alt=256 nomem=232 | P(shown<alt)=0.96 P(shown<nomem)=0.95 | mean log2-rank gain vs alt=+4.86 vs nomem=+4.44
+[RECALL L=   64] hit%: M= 42.2 M0(no mem)=  2.3 alt(v unseen)=  1.6 | median rank of v: shown=4 alt=203 nomem=200 | P(shown<alt)=0.91 P(shown<nomem)=0.87 | mean log2-rank gain vs alt=+3.63 vs nomem=+3.54
+[RECALL L=  128] hit%: M= 24.2 M0(no mem)=  1.6 alt(v unseen)=  0.0 | median rank of v: shown=32 alt=286 nomem=238 | P(shown<alt)=0.90 P(shown<nomem)=0.79 | mean log2-rank gain vs alt=+2.93 vs nomem=+2.67
+[RECALL L=  256] hit%: M= 13.3 M0(no mem)=  2.3 alt(v unseen)=  0.0 | median rank of v: shown=91 alt=231 nomem=247 | P(shown<alt)=0.87 P(shown<nomem)=0.70 | mean log2-rank gain vs alt=+1.79 vs nomem=+1.62
+[RECALL L=  512] hit%: M=  2.3 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=199 alt=263 nomem=260 | P(shown<alt)=0.69 P(shown<nomem)=0.63 | mean log2-rank gain vs alt=+0.64 vs nomem=+0.66
+--- 2026-12-18T17:23:02Z Launching arm R-S3B8 (recall-interleaved-16-512 | --stage3b-layout 4,4,4 --stage3b-stride 8)
+  contract R-S3B8 pass: # tests 13 # pass 13 # fail 0 # skipped 0 
+  contract R-S3B8-planted-parity FAIL: exit 1 # tests 13 # pass 12 # fail 1 # skipped 0 
+  contract R-S3B8-planted-greedy FAIL: exit 1 # tests 13 # pass 12 # fail 1 # skipped 0 
+  contract R-S3B8 planted defects: both caught (parity byte 48, greedy id +1)
+  recallprobe R-S3B8 pass
+  arm R-S3B8 DONE: parity=0xbfde1597836ec6b6 | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 376.6s (65261 train tok/s) | train NLL 8.4407 -> 5.5790 | val NLL 8.4558 -> 5.6371 | [VAL   step=2000/20000] NLL=5.6371 | BPT=8.133 | est_BPB=3.950 (vs Uni=-0.877, Bi=-1.485) | Serve_Top1=23.31% (n=2471)
+[RECALL L=   16] hit%: M= 57.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=219 nomem=175 | P(shown<alt)=0.95 P(shown<nomem)=0.95 | mean log2-rank gain vs alt=+4.64 vs nomem=+4.47
+[RECALL L=   64] hit%: M= 46.1 M0(no mem)=  2.3 alt(v unseen)=  0.0 | median rank of v: shown=4 alt=192 nomem=211 | P(shown<alt)=0.94 P(shown<nomem)=0.88 | mean log2-rank gain vs alt=+3.44 vs nomem=+3.36
+[RECALL L=  128] hit%: M= 16.4 M0(no mem)=  1.6 alt(v unseen)=  0.8 | median rank of v: shown=47 alt=243 nomem=220 | P(shown<alt)=0.95 P(shown<nomem)=0.82 | mean log2-rank gain vs alt=+2.57 vs nomem=+2.39
+[RECALL L=  256] hit%: M= 11.7 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=79 alt=208 nomem=189 | P(shown<alt)=0.84 P(shown<nomem)=0.73 | mean log2-rank gain vs alt=+1.64 vs nomem=+1.42
+[RECALL L=  512] hit%: M=  0.8 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=266 alt=269 nomem=247 | P(shown<alt)=0.66 P(shown<nomem)=0.54 | mean log2-rank gain vs alt=+0.44 vs nomem=+0.30
+--- 2026-12-18T17:30:21Z Launching arm R-F12 (recall-interleaved-16-512 | )
+  contract R-F12 pass: # tests 13 # pass 13 # fail 0 # skipped 0 
+  recallprobe R-F12 pass
+  arm R-F12 DONE: parity=0x66e56aaa3730498e | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 499.4s (49210 train tok/s) | train NLL 8.4503 -> 5.0592 | val NLL 8.4484 -> 5.2229 | [VAL   step=2000/20000] NLL=5.2229 | BPT=7.535 | est_BPB=3.659 (vs Uni=-1.167, Bi=-1.776) | Serve_Top1=29.10% (n=2471)
+[RECALL L=   16] hit%: M= 68.8 M0(no mem)=  1.6 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=227 nomem=272 | P(shown<alt)=0.98 P(shown<nomem)=0.96 | mean log2-rank gain vs alt=+5.47 vs nomem=+5.11
+[RECALL L=   64] hit%: M= 57.8 M0(no mem)=  3.1 alt(v unseen)=  0.0 | median rank of v: shown=0 alt=206 nomem=242 | P(shown<alt)=0.96 P(shown<nomem)=0.92 | mean log2-rank gain vs alt=+4.62 vs nomem=+4.43
+[RECALL L=  128] hit%: M= 41.4 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=5 alt=223 nomem=251 | P(shown<alt)=0.94 P(shown<nomem)=0.85 | mean log2-rank gain vs alt=+3.94 vs nomem=+3.75
+[RECALL L=  256] hit%: M= 16.4 M0(no mem)=  0.8 alt(v unseen)=  0.8 | median rank of v: shown=45 alt=207 nomem=228 | P(shown<alt)=0.84 P(shown<nomem)=0.80 | mean log2-rank gain vs alt=+2.44 vs nomem=+2.38
+[RECALL L=  512] hit%: M=  1.6 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=237 alt=357 nomem=296 | P(shown<alt)=0.73 P(shown<nomem)=0.57 | mean log2-rank gain vs alt=+0.71 vs nomem=+0.45
+--- 2026-12-18T17:39:52Z Launching arm PL2-F9 (mixcur-phaselock-v2-106k | --num-blocks 9)
+  contract PL2-F9 pass: # tests 13 # pass 13 # fail 0 # skipped 0 
+  recallprobe PL2-F9 pass
+  arm PL2-F9 DONE: parity=0x0bb10b432cffdf6b | [DONE TRAIN] 2000 steps (24.58M tokens, next_cursor=24576000) in 360.4s (68194 train tok/s) | train NLL 8.4313 -> 3.6188 | val NLL 8.4296 -> 3.8297 | [VAL   step=2000/20000] NLL=3.8297 | BPT=5.525 | est_BPB=2.975 (vs Uni=-1.733, Bi=-0.155) | Serve_Top1=31.64% (n=64926)
+[RECALL L=   16] hit%: M= 34.4 M0(no mem)=  3.1 alt(v unseen)=  1.6 | median rank of v: shown=4 alt=143 nomem=150 | P(shown<alt)=0.95 P(shown<nomem)=0.88 | mean log2-rank gain vs alt=+3.55 vs nomem=+3.39
+[RECALL L=   64] hit%: M= 10.9 M0(no mem)=  0.8 alt(v unseen)=  0.8 | median rank of v: shown=69 alt=213 nomem=243 | P(shown<alt)=0.90 P(shown<nomem)=0.83 | mean log2-rank gain vs alt=+2.20 vs nomem=+2.13
+[RECALL L=  128] hit%: M=  7.0 M0(no mem)=  0.8 alt(v unseen)=  0.0 | median rank of v: shown=136 alt=271 nomem=217 | P(shown<alt)=0.88 P(shown<nomem)=0.69 | mean log2-rank gain vs alt=+1.55 vs nomem=+1.38
+[RECALL L=  256] hit%: M=  3.1 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=217 alt=322 nomem=262 | P(shown<alt)=0.73 P(shown<nomem)=0.60 | mean log2-rank gain vs alt=+0.83 vs nomem=+0.53
+[RECALL L=  512] hit%: M=  0.0 M0(no mem)=  0.0 alt(v unseen)=  0.0 | median rank of v: shown=431 alt=430 nomem=356 | P(shown<alt)=0.61 P(shown<nomem)=0.46 | mean log2-rank gain vs alt=+0.16 vs nomem=-0.02
+--- 2026-12-18T17:47:06Z Launching arm PL2-S3B8 (mixcur-phaselock-v2-106k | --stage3b-layout 4,4,4 --stage3b-stride 8)
