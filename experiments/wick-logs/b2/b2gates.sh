@@ -9,8 +9,12 @@
 #   X1  the same smoke on main: same parity, same step-20 VAL line, exported weights byte-identical to S2's
 #   R1  0-step resume of V11-F on B2 and main: parity 0xbee16f5a6dd04a4d, val NLL 2.3175, weights equal the file and each
 #       other, WO-04 12/12 on B2's export
-#   X2  100 training steps from V11-F on prose (clean_direct) and on recall (recall-interleaved-16-512), B2 and main: the same
-#       VAL lines and byte-identical exported weights (the forward, every gradient and every commit exact end to end)
+#   X2  on prose (clean_direct) and on recall (recall-interleaved-16-512), from V11-F:
+#       (a) 20 steps of B2 with --grad-compare-steps 20: at every step, every replaced kernel against its old kernel on that
+#           step's inputs, 243 lines per step, all 0 differing bits (the exactness of the whole 20-step trajectory);
+#       (b) 10 steps on main twice and on B2: main's two runs must be byte-identical (else main's own float-atomicAdd trunk
+#           gradients made it unrepeatable and the gate stops as an instrument fault), and B2's export, parity and VAL line
+#           must equal main's. Main itself is not repeatable at 17-20 recall steps or 50 prose steps (b2-runs/bisect)
 #   G1  --grad-compare at step 1 on V11-F prose, V11-F recall and a fresh smoke: B1's 12/12/6 lines still meet B1's bar, and
 #       every B2 line (3 + 20 per block: the new kernels against the old ones on the same inputs) has 0 bit mismatches.
 #       B2's bar is stricter than the ruling's (rel L2 <= 1e-5, cosine >= 0.999999 on every touched gradient tensor): 0
@@ -21,7 +25,7 @@
 #   C1  20 fresh e8v10 smokes on main and 20 on B2: every B2 step-20 val NLL within max(main's 20-run spread, 0.002) of
 #       main's 20-run mean; how many B2 exports are byte-identical to main's first is reported
 #   N1  2,000 steps of arm P's prose run (PR 25) on main and on B2: B2 val NLL at step 2000 <= main's + 0.005; no NaN;
-#       parity; tok/s for both; whether the step-2000 weights are byte-identical is reported
+#       parity; B2 tok/s >= 1.5x main's (B1); tok/s for both; whether the step-2000 weights are byte-identical is reported
 set -uo pipefail
 export PATH=/usr/local/cuda/bin:$HOME/.cargo/bin:$PATH
 R=/mnt/nvme2tb/claude/uor-native/runs; D=/mnt/nvme2tb/claude/uor-native/data
@@ -107,17 +111,27 @@ g_contract r1 $O/r1-zero.uor-lut $O/cref-r1/greedy_log.json || g_stop "R1 contra
 g_say "R1 pass: parity $p, val NLL 2.3175, weights equal V11-F, WO-04 passes; main's trainer gives the same parity, step-0 VAL line and weights"
 
 # ---------- X2
+x2_check() { # LOG STEPS -> every step 1..STEPS has exactly 243 B2 lines, all with bit_mismatches=0/N
+  awk -v want=$2 '/^\[GRAD-COMPARE-B2\] step=[0-9]+ / { split($2, a, "="); c[a[2]]++; n++; f = 0
+      for (i = 1; i <= NF; i++) if ($i ~ /^bit_mismatches=/) { f++; s = substr($i, 16)
+        if (s !~ /^[0-9]+\/[1-9][0-9]*$/) bad++; split(s, b, "/"); mm += b[1]; tot += b[2] }
+      if (f != 1) bad++ }
+    END { ok = 1; for (t = 1; t <= want; t++) if (c[t] != 243) ok = 0
+          printf "%d B2 compare lines over %d steps, %.0f values compared, %d differing, malformed %d", n, want, tot, mm, bad
+          exit !(ok && n == 243 * want && mm == 0 && bad == 0) }' "$1"; }
 for ds in clean_direct:$CD recall-interleaved-16-512:$RI; do dn=${ds%%:*}; dd=${ds#*:}
-  r1 x2-b2-$dn $T 100 $CK $dd $dn "--eval-every 50" || g_stop "X2 B2 $dn exit $?"
-  r1 x2-main-$dn $TM 100 $CK $dd $dn "--eval-every 50" || g_stop "X2 main $dn exit $?"
-  commit_of $O/x2-b2-$dn.log $HB && commit_of $O/x2-main-$dn.log $OM || g_stop "X2 $dn trainer commits"
-  for s in 50 100; do
-    [ -n "$(val_line $O/x2-b2-$dn.log $s)" ] && [ "$(val_line $O/x2-b2-$dn.log $s)" = "$(val_line $O/x2-main-$dn.log $s)" ] || g_stop "X2 $dn step-$s VAL lines differ: main [$(val_line $O/x2-main-$dn.log $s)] B2 [$(val_line $O/x2-b2-$dn.log $s)]"
+  r1 x2c-$dn $T 20 $CK $dd $dn "--eval-every 10 --grad-compare-steps 20" || g_stop "X2 compare run $dn exit $?"
+  s=$(x2_check $O/x2c-$dn.log 20) || g_stop "X2 $dn per-step compare: $s"
+  for k in m1:$TM:$OM m2:$TM:$OM b2:$T:$HB; do n=${k%%:*}; t=${k#*:}; c=${t#*:}; t=${t%%:*}
+    r1 x2-$n-$dn $t 10 $CK $dd $dn "--eval-every 10" || g_stop "X2 $n $dn exit $?"
+    commit_of $O/x2-$n-$dn.log $c || g_stop "X2 $n $dn was not exported by a trainer built from $c"
   done
+  g_v10_weights_equal $O/x2-m1-$dn.uor-lut $O/x2-m2-$dn.uor-lut || g_stop "X2 $dn INSTRUMENT: main's own two 10-step runs differ, so no B2 comparison is possible"
+  [ -n "$(val_line $O/x2-b2-$dn.log 10)" ] && [ "$(val_line $O/x2-b2-$dn.log 10)" = "$(val_line $O/x2-m1-$dn.log 10)" ] || g_stop "X2 $dn step-10 VAL lines differ: main [$(val_line $O/x2-m1-$dn.log 10)] B2 [$(val_line $O/x2-b2-$dn.log 10)]"
   px=$(g_parity $O/x2-b2-$dn.log) || g_stop "X2 $dn B2 parity"
-  [ "$px" = "$(g_parity $O/x2-main-$dn.log)" ] || g_stop "X2 $dn parity differs"
-  g_v10_weights_equal $O/x2-main-$dn.uor-lut $O/x2-b2-$dn.uor-lut || g_stop "X2 $dn: after 100 steps main's and B2's exports differ outside the manifest"
-  g_say "X2 pass ($dn): 100 steps from V11-F give byte-identical weights and the same VAL lines (step 100: $(val_at $O/x2-b2-$dn.log 100)) | $(grep 'DONE TRAIN' $O/x2-main-$dn.log | grep -oE '[0-9]+ train tok/s') main, $(grep 'DONE TRAIN' $O/x2-b2-$dn.log | grep -oE '[0-9]+ train tok/s') B2"
+  [ "$px" = "$(g_parity $O/x2-m1-$dn.log)" ] || g_stop "X2 $dn parity differs"
+  g_v10_weights_equal $O/x2-m1-$dn.uor-lut $O/x2-b2-$dn.uor-lut || g_stop "X2 $dn: after 10 steps main's and B2's exports differ outside the manifest"
+  g_say "X2 pass ($dn): $s | 10 steps: main twice and B2 byte-identical, parity $px, step-10 val $(val_at $O/x2-b2-$dn.log 10)"
 done
 
 # ---------- G1
@@ -195,7 +209,8 @@ vm=$(val_at $O/n1-main.log 2000); vb=$(val_at $O/n1-b2.log 2000)
 awk -v m=$vm -v b=$vb 'BEGIN { exit !(b <= m + 0.005) }' || g_stop "N1 B2 val NLL $vb > main $vm + 0.005"
 tm=$(grep 'DONE TRAIN' $O/n1-main.log | grep -oE '[0-9]+ train tok/s'); tb=$(grep 'DONE TRAIN' $O/n1-b2.log | grep -oE '[0-9]+ train tok/s')
 [ -n "$tm" ] && [ -n "$tb" ] || g_stop "N1 tok/s missing (main [$tm], B2 [$tb])"
+sp=$(awk -v m="${tm%% *}" -v b="${tb%% *}" 'BEGIN { printf "%.2f", b / m; exit !(b >= 1.5 * m) }') || g_stop "N1 speed: B2 $tb is $sp x main's $tm, bar 1.5x"
 if g_v10_weights_equal $O/n1-main.uor-lut $O/n1-b2.uor-lut; then we="byte-identical"; else we="NOT byte-identical"; fi
-g_say "N1 pass: step-2000 val NLL B2 $vb vs main $vm (bar $(awk -v m=$vm 'BEGIN{printf "%.4f", m + 0.005}')) | main $tm, B2 $tb | step-2000 weights $we | dhmem main $(g_fuse $O/n1-main.log dhmem) B2 $(g_fuse $O/n1-b2.log dhmem)"
+g_say "N1 pass: step-2000 val NLL B2 $vb vs main $vm (bar $(awk -v m=$vm 'BEGIN{printf "%.4f", m + 0.005}')) | main $tm, B2 $tb (${sp}x, bar 1.5x) | step-2000 weights $we | dhmem main $(g_fuse $O/n1-main.log dhmem) B2 $(g_fuse $O/n1-b2.log dhmem)"
 for s in 250 500 1000 1500 2000; do g_say "N1 val step $s: main $(val_at $O/n1-main.log $s) | B2 $(val_at $O/n1-b2.log $s)"; done
 g_say "B2_GATES_PASS $(date -u +%FT%TZ) trainer $(g_b16 $T)"
