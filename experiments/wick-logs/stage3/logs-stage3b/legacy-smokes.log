@@ -1,0 +1,15 @@
+=== STAGE3B MERGE GATE: 13 LEGACY SMOKES ===
+  smoke plain pass: the reference file 8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391
+  smoke nts pass: the reference file 2606804a8d53beb5 | BIT-EXACT checksum=0x1c52987958600436 train NLL 8.3495 -> 7.5547 val-after 7.6416
+  smoke exact pass: the reference file f4a721de55c5fd92 | BIT-EXACT checksum=0x8bdd9876a2373a51 train NLL 8.3495 -> 7.5439 val-after 7.6335
+  smoke d1 pass: the reference file 41ef18ef987e16c8 | BIT-EXACT checksum=0x3bba032b8b4ac78f train NLL 8.3476 -> 7.5483 val-after 7.6395
+  smoke d2 pass: the reference file 4e006dd14270e343 | BIT-EXACT checksum=0xd10b3a87c74e8a25 train NLL 8.3536 -> 7.5466 val-after 7.6372
+  smoke s1 pass: the reference file 404712997d015117 | BIT-EXACT checksum=0x890d0e3d49b37bfa train NLL 8.3496 -> 7.5446 val-after 7.6378
+  smoke s2 pass: the reference file dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd train NLL 8.3488 -> 7.5465 val-after 7.6379
+  smoke v11a pass: the reference file 962beeadb3273d1f | BIT-EXACT checksum=0xd03e12fa158b5458 train NLL 8.3481 -> 7.5467 val-after 7.6346
+  smoke v11b pass: the reference file 69f975eaf053c086 | BIT-EXACT checksum=0xb32831f189483c17 train NLL 8.3519 -> 7.5457 val-after 7.6356
+  smoke v11c pass: the reference file 7b79e2c57a5f98d4 | BIT-EXACT checksum=0x9ae4fa9fce0b2034 train NLL 8.3518 -> 7.5515 val-after 7.6388
+  smoke v11d pass: 1 byte differs, offset 8225756, reference 21, this run 20 | BIT-EXACT checksum=0x2aa9daf87718e315 train NLL 8.3535 -> 7.5483 val-after 7.6369
+  smoke v11e pass: the reference file 0e5dd7d72513ee51 | BIT-EXACT checksum=0x16f5b76f7ca360de train NLL 8.3531 -> 7.5464 val-after 7.6370
+  smoke v11f pass: the reference file e94d4c628e879a7b | BIT-EXACT checksum=0x987361c73f294bc9 train NLL 8.3531 -> 7.5453 val-after 7.6349
+=== ALL 13 LEGACY SMOKES PASSED ===

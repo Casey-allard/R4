@@ -75,3 +75,43 @@
 3. **Recommended Next Step (Ready on `stage3-r4-on-r4`):**
    - **Test `S3B-Chunk8` vs `F8` / `F12` on `recall-interleaved-16-512` (10–15 min on `wick`)** to measure whether the `8×` longer Upper-R4 horizon directly boosts `L=512` recall; OR
    - **Promote `S3B-Chunk8` (`(4,4,4)`, `S=8`)** by adding `UORL v11` header serialization (`Stage 3B` layout + `w_up_inj_q10`) and matching browser/WASM inference support so Stage 3 models export directly to WebStudio (`WO-04`).
+
+---
+
+## 5. Stage 3B End-to-End Promotion (`UORL v10`, Streaming `O(1)` CPU, CUDA Export/Resume, WASM SIMD128)
+
+Committed on `stage3-r4-on-r4` (`a84d355`, `47a3d3b`, `51c2d5b`, `4f88c14`):
+
+- **Container Format (`V10_FLAG_STAGE3B = 1 << 6 = 0x40`):** Appends a `16 + 2 * d_model`-byte Stage 3B trailer at the end of the `UORL v10` body (`u32le n_low, n_up, n_post, stride` + `[i16le; d_model] w_up_inj_q10`) while preserving `V11-B`/`V11-C` `gate_bytes` dispatch via pre-stripped `core_body_end` parsing across Rust (`uor-r4-core`), CUDA export/resume (`uor-r4-cuda-train`), TypeScript scalar BigInt (`src/engine/uorLutLoader.ts`), and WebStudio WASM SIMD128 (`src/engine/uorlWasmSimd128Full.ts`).
+- **Streaming `O(1)` Inference:** Both Rust (`UorlV2Model::forward_backbone_with`) and WASM SIMD128 (`FN_RUN_BLOCK_RANGE` + `FN_FORWARD_STEP`) execute the causal `c - 1` chunk-rate Upper R4 schedule in `O(1)` per-token memory (`s3b_tok_pos`, `s3b_chunk_accum`, `s3b_prev_up`, `s3b_scratch`), bit-exact against the batched CUDA forward pass.
+
+### Verification Gates (Step 4 Lean R&D Gate + Full Merge Gate)
+
+| Gate / Check | Result | Exact Evidence | Raw Log |
+|---|---|---|---|
+| Pure-Rust Core Unit & Causality Tests | **PASS (`90/90`)** | `cargo test -p uor-r4-core` on `wick` (`0` failed, `0` ignored) | — |
+| WebStudio TS + WASM SIMD128 Engine Tests | **PASS (`23/23`)** | `node --test src/engine/uorlV10E8.test.ts src/engine/uorLutLoader.test.ts` (`0` fail, `0` skipped, includes Stage 3B roundtrip + 20-tok WASM==scalar parity) | — |
+| Flags-OFF `0`-step V11-F Resume (`e-f10k`) | **PASS (Bit-Exact)** | `parity=0xbee16f5a6dd04a4d`, `VAL=2.3175`, `weights-equal=yes` | [`step4-gate.log`](logs-stage3b/step4-gate.log) |
+| Flags-OFF Step-1 `--grad-compare` (`clean_direct`) | **PASS (`0` exact mismatches)** | `132` B3 lines (`1,512,377,856` exact vals, `0` exact mismatches, worst atomic `rel_l2 1.078e-07`, `cos 1.000000000`, `0` malformed) + `243/243` B2 exact | [`step4-gate.log`](logs-stage3b/step4-gate.log) |
+| Stage 3B 40-Step Smoke + `0`-Step Resume (`(4,4,4)@8`) | **PASS (Bit-Exact)** | `parity=0xbf32c5a35f1e94b7`, `val=8.0065`, `WO-04=13/13` (`0` fail, `0` skipped), `2/2` planted defects caught (`parity byte 48`, `greedy id +1`), `recallprobe` self-check `= 0` | [`step4-gate.log`](logs-stage3b/step4-gate.log) |
+| Full Milestone Merge Gate (`g_legacy_smokes`) | **PASS (`13/13`)** | All 13 legacy smokes (`plain..v11f`) match `g0ref` bit-exact / within G0 tolerance (`v11d` 1-byte `-1` at offset `8225756`); `ALL 13 LEGACY SMOKES PASSED` | [`legacy-smokes.log`](logs-stage3b/legacy-smokes.log) |
+
+---
+
+## 6. Stage 3B Recall & `PL2` Validation (Partial — `PL2-S3B8` Stopped Early Per User Request)
+
+Runner: [`run_stage3b_recall.sh`](run_stage3b_recall.sh) (`2,000` steps, `6 × 2048`, canonical `VBASE` flags, commit `4f88c14`). Arm 5 (`PL2-S3B8`) was terminated early on user request before completing.
+
+| Arm | Dataset | Active Blocks/Tok | Val2000 NLL | `Serve_Top1` | Train tok/s | Wall s | `GPU==CPU` Parity | `WO-04` | `dhmem` / `d_qk` | `recallprobe` `M` hit% (`L=16/64/128/256/512`) | Self-check |
+|---|---|---:|---:|---:|---:|---:|---|---:|---:|---|---:|
+| **`R-F9`** (`9` flat) | `recall-interleaved-16-512` | 9.00 | **5.5675** | 23.92% | 69,932 | 351.4 | `0x155c18bb6a9c10d8` | `13/13` | `0 / 0` | `59.4 / 42.2 / 24.2 / 13.3 / 2.3` | `0` |
+| **`R-S3B8`** (`(4,4,4)@8`) | `recall-interleaved-16-512` | 8.50 | **5.6371** | 23.31% | 65,261 | 376.6 | `0xbfde1597836ec6b6` | `13/13` + `2/2` planted | `0 / 0` | `57.0 / 46.1 / 16.4 / 11.7 / 0.8` | `0` |
+| **`R-F12`** (`12` flat) | `recall-interleaved-16-512` | 12.00 | **5.2229** | 29.10% | 49,210 | 499.4 | `0x66e56aaa3730498e` | `13/13` | `0 / 0` | `68.8 / 57.8 / 41.4 / 16.4 / 1.6` | `0` |
+| **`PL2-F9`** (`9` flat) | `mixcur-phaselock-v2-106k` | 9.00 | **3.8297** | 31.64% | 68,194 | 360.4 | `0x0bb10b432cffdf6b` | `13/13` | `0 / 4` | `34.4 / 10.9 / 7.0 / 3.1 / 0.0` | `0` |
+| **`PL2-S3B8`** (`(4,4,4)@8`) | `mixcur-phaselock-v2-106k` | 8.50 | — | — | — | — | — | — | — | **STOPPED EARLY** per user request | — |
+
+- **Bar Grading:**
+  - **`Bar 3B-I` (Integrity & Contract):** **PASS.** Zero NaNs, `dhmem = 0` across all completed runs, `WO-04 13/13` on all 4 exported checkpoints, `2/2` planted defects caught on `R-S3B8`, and `recallprobe` self-check `= 0` across all 4 arms.
+  - **`Bar 3B-R1` (Pure-Recall `L=512` vs `R-F9` at 2k steps):** **FAIL.** `R-S3B8` trailed `R-F9` at `L=512` (`0.8%` vs `2.3%`, median rank `266` vs `199`) and `L=128` (`16.4%` vs `24.2%`) while ahead at `L=64` (`46.1%` vs `42.2%`), consistent with 8-token mean-pooling smearing sharp single-token `[k, v]` pairs in Upper R4.
+  - **`PL2` Joint Bar (`PL2-S3B8` vs `PL2-F9`):** **UNGRADED (STOPPED EARLY)** on user instruction prior to merge.
+- **Anti-Proxy / No-Silent-Kill Compliance:** This partial validation evaluates **only** 2,000-step mean-pooled `(4,4,4)@8` on synthetic single-token `[k, v]` recall. It retires nothing architectural and does **not** falsify Pillar 4 (`R4-on-R4`) or any North Star pillar. Raw logs archived in [`logs-stage3b/`](logs-stage3b/recall.log).
