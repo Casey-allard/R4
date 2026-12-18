@@ -1852,7 +1852,7 @@ fn verify_full_model_gpu_cpu_parity(
     let mut d_msk = drv.htod_copy(&test_mask)?;
     let qk_dim = cfg.num_heads * k.shm;
     let mut d_carriers = drv.alloc_zeros::<i32>(t_len * d)?;
-    let s3b_t_up = s3b_gpu.map_or(1, |(p, _)| (t_len / p.stride).max(1));
+    let s3b_t_up = s3b_gpu.as_ref().map_or(1, |(p, _)| (t_len / p.stride).max(1));
     let mut d_s3b_lower = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { t_len * d } else { 1 })?;
     let mut d_s3b_up = drv.alloc_zeros::<i32>(if s3b_gpu.is_some() { s3b_t_up * d } else { 1 })?;
     let mut d_pre_normed = drv.alloc_zeros::<i32>(t_len * d)?;
@@ -1897,7 +1897,7 @@ fn verify_full_model_gpu_cpu_parity(
     for (fbi, gb) in gpu_blocks.iter_mut().enumerate() {
         let mut t_blk = t_len;
         let mut use_s3b_up = false;
-        if let Some((s3b, _)) = s3b_gpu {
+        if let Some((s3b, _)) = s3b_gpu.as_ref() {
             if fbi == s3b.n_low {
                 let mut st_i = s3b.stride as i32;
                 let mut pool_params = [
@@ -2063,7 +2063,7 @@ fn verify_full_model_gpu_cpu_parity(
             }
         }
 
-        if let Some((s3b, ref mut d_w_up_inj)) = s3b_gpu {
+        if let Some((s3b, d_w_up_inj)) = s3b_gpu.as_mut() {
             if fbi + 1 == s3b.n_low + s3b.n_up {
                 let mut st_i = s3b.stride as i32;
                 let mut inj_params = [
