@@ -1,0 +1,22 @@
+=== 2026-12-18T05:15:40Z Stage 1.5 Phase-Locked Micro-Interleave start
+Dataset: phaselock prose=/mnt/nvme2tb/claude/uor-native/data/clean_direct/train.tokens.u16 N=749085238 recall=/mnt/nvme2tb/claude/uor-native/data/recall-interleaved-16-512-66m-trainonly | train=166573680 periods=1560 (prose=72778 + recall=34000, P=106778) val=2000000 total=168573680 | targets: prose=73976133 recall=1305658 (1.734%) by_L=[261176, 261441, 261031, 261187, 260823] | sim(13500 steps): pure_recall=4034 (29.9%, avg_active=306.7 [220..329]), pure_prose=8946 (66.3%, avg_active=8007.6), mixed=520 (3.9%) | tok_sha=3edbb748367a5867 msk_sha=d4c95df89c61d426 | checks: PASS (a)-(d)
+Binaries: trainer 58317b401f663970 | recallprobe 2796f78a630b6388 | kqprobe 96bbc853700d9f7f
+Train pass: parity 0xe17b575a95ce3369 | [DONE TRAIN] 13500 steps (165.89M tokens, next_cursor=165888000) in 4906.4s (33811 train tok/s) | train NLL 8.4393 -> 2.9987 | val NLL 8.4399 -> 3.3059
+  contract pl pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+=== RESULT 2026-12-18T06:47:02Z
+bar 1 prose: step-13500 val 3.3059 vs bar 2.7648 (P@10000 2.7498 + 0.015): FAIL
+val trajectory: 0:8.4399 2500:3.8732 5000:3.5813 6000:3.5070 7500:3.4229 10000:3.3365 12000:3.3055 13500:3.3059 
+| L | PL: M / M0 / alt / M-alt | P M-alt | V11-F M-alt | 2a bar | 2a | 2b (>= +30 over P) |
+| 16 | 77.3 / 0.8 / 0.0 / 77.3 | 6.2 | +95.3 | >= +85 | FAIL | +71.1 PASS |
+| 64 | 73.4 / 0.8 / 0.0 / 73.4 | 3.1 | +94.5 | >= +85 | FAIL | +70.3 PASS |
+| 128 | 62.5 / 0.0 / 0.0 / 62.5 | 1.6 | +93.0 | >= +85 | FAIL | +60.9 PASS |
+| 256 | 52.3 / 1.6 / 0.0 / 52.3 | 0.0 | +78.9 | >= +70 | FAIL | +52.3 PASS |
+| 512 | 27.3 / 0.0 / 0.0 / 27.3 | 0.0 | +44.5 | >= +35 | FAIL | +27.3 FAIL |
+step-6000 M-alt: L16:68.0 L64:64.1 L128:46.9 L256:37.5 L512:18.8 
+step-10000 M-alt: L16:74.2 L64:73.4 L128:57.0 L256:46.9 L512:25.0 
+step-12000 M-alt: L16:76.6 L64:71.9 L128:59.4 L256:47.7 L512:26.6 
+bar 2a: FAIL | bar 2b: FAIL
+bar 3: no NaN, parity 0xe17b575a95ce3369, probe self-checks 0, WO-04 contract pass, sha256 eda4a61cd5a09bb9 unchanged: PASS
+h7 BETA med gap at L=512, b0..b11: +2 +2 +4 +7 +10 +23 +18 +17 +20 +26 +18 +31 
+fuses (reported): dhmem 0 d_qk 171
+PHASELOCK_DONE 2026-12-18T06:47:02Z
