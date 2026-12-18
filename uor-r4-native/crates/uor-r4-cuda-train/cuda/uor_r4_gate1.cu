@@ -4701,109 +4701,11 @@ extern "C" __global__ __launch_bounds__(256, 2) void h4_experts_combine_e8v10_ke
 }
 
 // ---- B2(d): the ternary input-gradient kernels with TOK tokens per block (bit-identical) ----
-// shared_expert_bwd_dcarrier_kernel, v_proj_bwd_add_dcarrier_kernel and qk_proj_bwd_add_dcarrier_kernel run one block per token
+// v_proj_bwd_add_dcarrier_kernel and qk_proj_bwd_add_dcarrier_kernel run one block per token
 // and decode every ternary weight once per token. These versions run TOK tokens per block: each weight is decoded once and used
 // for all TOK tokens, while every (token, output) keeps its own accumulator, the same inner order (i, r ascending), the same
 // skip conditions and the same expressions. Grid ceil(N / TOK), 256 threads. d_model <= 512, s_inter <= 512, qk_dim <= 128.
 #define B2_TOK 8
-
-extern "C" __global__ __launch_bounds__(256) void shared_expert_bwd_dcarrier_tok_kernel(
-    const int32_t* __restrict__ saved_shared_hidden,
-    const uint64_t* __restrict__ shared_up_pos,
-    const uint64_t* __restrict__ shared_up_neg,
-    const int16_t* __restrict__ shared_up_scale,
-    const uint64_t* __restrict__ shared_dn_pos,
-    const uint64_t* __restrict__ shared_dn_neg,
-    const int16_t* __restrict__ shared_dn_scale,
-    const float* __restrict__ d_carrier,
-    float* __restrict__ d_shared_hidden,
-    float* __restrict__ d_shared_din,
-    int32_t N,
-    int32_t d_model,
-    int32_t s_inter
-) {
-    const int n0 = blockIdx.x * B2_TOK;
-    if (n0 >= N) return;
-    const int nt = min(B2_TOK, N - n0);
-    int wpr_d = d_model >> 6;
-    int wpr_sh = s_inter >> 6;
-    float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
-    float inv_sqrt_s = rsqrtf(static_cast<float>(s_inter));
-
-    __shared__ float s_dc[B2_TOK][512];
-    __shared__ float s_dhid[B2_TOK][512];
-
-    for (int x = threadIdx.x; x < nt * d_model; x += blockDim.x) {
-        const int t = x / d_model, i = x % d_model;
-        s_dc[t][i] = d_carrier[static_cast<size_t>(n0 + t) * d_model + i];
-    }
-    __syncthreads();
-
-    for (int r = threadIdx.x; r < s_inter; r += blockDim.x) {
-        bool live[B2_TOK];
-        float dhr[B2_TOK];
-        bool any = false;
-        #pragma unroll
-        for (int t = 0; t < B2_TOK; ++t) {
-            dhr[t] = 0.0f;
-            live[t] = (t < nt) && saved_shared_hidden[static_cast<size_t>(n0 + t) * s_inter + r] > 0;
-            any = any || live[t];
-        }
-        if (any) {
-            int w = r >> 6;
-            int bit = r & 63;
-            for (int i = 0; i < d_model; ++i) {
-                int base = i * wpr_sh + w;
-                int wt = static_cast<int>((shared_dn_pos[base] >> bit) & 1ULL)
-                       - static_cast<int>((shared_dn_neg[base] >> bit) & 1ULL);
-                if (wt != 0) {
-                    #pragma unroll
-                    for (int t = 0; t < B2_TOK; ++t) {
-                        if (live[t]) {
-                            dhr[t] += s_dc[t][i] * (static_cast<float>(shared_dn_scale[i]) * (1.0f / 256.0f)) * static_cast<float>(wt);
-                        }
-                    }
-                }
-            }
-            #pragma unroll
-            for (int t = 0; t < B2_TOK; ++t) {
-                if (live[t]) dhr[t] *= inv_sqrt_d;
-            }
-        }
-        #pragma unroll
-        for (int t = 0; t < B2_TOK; ++t) {
-            if (t < nt) {
-                s_dhid[t][r] = dhr[t];
-                d_shared_hidden[static_cast<size_t>(n0 + t) * s_inter + r] = dhr[t];
-            }
-        }
-    }
-    __syncthreads();
-
-    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
-        int w = j >> 6;
-        int bit = j & 63;
-        float acc[B2_TOK];
-        #pragma unroll
-        for (int t = 0; t < B2_TOK; ++t) acc[t] = 0.0f;
-        for (int r = 0; r < s_inter; ++r) {
-            int base = r * wpr_d + w;
-            int wt = static_cast<int>((shared_up_pos[base] >> bit) & 1ULL)
-                   - static_cast<int>((shared_up_neg[base] >> bit) & 1ULL);
-            if (wt == 0) continue;
-            #pragma unroll
-            for (int t = 0; t < B2_TOK; ++t) {
-                if (t < nt && s_dhid[t][r] != 0.0f) {
-                    acc[t] += s_dhid[t][r] * (static_cast<float>(shared_up_scale[r]) * (1.0f / 256.0f)) * static_cast<float>(wt);
-                }
-            }
-        }
-        #pragma unroll
-        for (int t = 0; t < B2_TOK; ++t) {
-            if (t < nt) d_shared_din[static_cast<size_t>(n0 + t) * d_model + j] = acc[t] * inv_sqrt_s;
-        }
-    }
-}
 
 extern "C" __global__ __launch_bounds__(256) void v_proj_bwd_add_dcarrier_tok_kernel(
     const float* __restrict__ d_v,
@@ -5083,5 +4985,107 @@ extern "C" __global__ __launch_bounds__(256) void h4_experts_bwd_combine_kernel(
     for (int i = threadIdx.x; i < d_model; i += blockDim.x) {
         d_carrier[static_cast<size_t>(n) * d_model + i] =
             fminf(fmaxf(s_dc[i] + s_din[i] * 0.25f, -4.0f), 4.0f);
+    }
+}
+
+// shared_expert_bwd_dcarrier_kernel, 16 tokens per 128-thread block. Bit-identical to the old kernel because:
+//  - each term s_dc[i] * (scale_i / 256) * wt is (P = s_dc[i] * (scale_i / 256)) * wt with wt = +-1, so P * wt is exact and
+//    the add (fused or not) rounds the same value; P is the same rounded product, computed once into shared memory;
+//  - the old kernel skips r with hv <= 0 (output 0) and, in the second sum, terms with s_dhid == 0. Here the first sum is
+//    computed for every token and replaced by 0 when hv <= 0, and the second adds the +-0 terms: an accumulator that
+//    starts at +0 never becomes -0 (x + (-x) = +0 in round-to-nearest), so adding +-0 leaves it bit-identical.
+#define B2_TOK_SH 16
+extern "C" __global__ __launch_bounds__(128) void shared_expert_bwd_dcarrier_t16_kernel(
+    const int32_t* __restrict__ saved_shared_hidden,
+    const uint64_t* __restrict__ shared_up_pos,
+    const uint64_t* __restrict__ shared_up_neg,
+    const int16_t* __restrict__ shared_up_scale,
+    const uint64_t* __restrict__ shared_dn_pos,
+    const uint64_t* __restrict__ shared_dn_neg,
+    const int16_t* __restrict__ shared_dn_scale,
+    const float* __restrict__ d_carrier,
+    float* __restrict__ d_shared_hidden,
+    float* __restrict__ d_shared_din,
+    int32_t N,
+    int32_t d_model,
+    int32_t s_inter
+) {
+    const int n0 = blockIdx.x * B2_TOK_SH;
+    if (n0 >= N) return;
+    const int nt = min(B2_TOK_SH, N - n0);
+    int wpr_d = d_model >> 6;
+    int wpr_sh = s_inter >> 6;
+    float inv_sqrt_d = rsqrtf(static_cast<float>(d_model));
+    float inv_sqrt_s = rsqrtf(static_cast<float>(s_inter));
+    // P[t][i] in stage 1, then Q[t][r] = s_dhid[t][r] * (scale_r / 256) in stage 2 (same storage).
+    __shared__ float sm[B2_TOK_SH][512];
+
+    for (int x = threadIdx.x; x < B2_TOK_SH * d_model; x += blockDim.x) {
+        const int t = x / d_model, i = x % d_model;
+        const float dc = (t < nt) ? d_carrier[static_cast<size_t>(n0 + t) * d_model + i] : 0.0f;
+        sm[t][i] = dc * (static_cast<float>(shared_dn_scale[i]) * (1.0f / 256.0f));
+    }
+    __syncthreads();
+
+    float dh_keep[3][B2_TOK_SH];
+    for (int rp = 0; rp < 3; ++rp) {
+        const int r = threadIdx.x + rp * blockDim.x;
+        float dhr[B2_TOK_SH];
+        #pragma unroll
+        for (int t = 0; t < B2_TOK_SH; ++t) dhr[t] = 0.0f;
+        if (r < s_inter) {
+            int w = r >> 6;
+            int bit = r & 63;
+            for (int i = 0; i < d_model; ++i) {
+                int base = i * wpr_sh + w;
+                int wt = static_cast<int>((shared_dn_pos[base] >> bit) & 1ULL)
+                       - static_cast<int>((shared_dn_neg[base] >> bit) & 1ULL);
+                if (wt != 0) {
+                    const float fw = static_cast<float>(wt);
+                    #pragma unroll
+                    for (int t = 0; t < B2_TOK_SH; ++t) dhr[t] += sm[t][i] * fw;
+                }
+            }
+            #pragma unroll
+            for (int t = 0; t < B2_TOK_SH; ++t) {
+                float v = 0.0f;
+                if (t < nt && saved_shared_hidden[static_cast<size_t>(n0 + t) * s_inter + r] > 0) v = dhr[t] * inv_sqrt_d;
+                dhr[t] = v;
+                if (t < nt) d_shared_hidden[static_cast<size_t>(n0 + t) * s_inter + r] = v;
+            }
+        }
+        #pragma unroll
+        for (int t = 0; t < B2_TOK_SH; ++t) dh_keep[rp][t] = dhr[t];
+    }
+    __syncthreads();
+    for (int rp = 0; rp < 3; ++rp) {
+        const int r = threadIdx.x + rp * blockDim.x;
+        if (r < s_inter) {
+            const float c = static_cast<float>(shared_up_scale[r]) * (1.0f / 256.0f);
+            #pragma unroll
+            for (int t = 0; t < B2_TOK_SH; ++t) sm[t][r] = dh_keep[rp][t] * c;
+        }
+    }
+    __syncthreads();
+
+    for (int j = threadIdx.x; j < d_model; j += blockDim.x) {
+        int w = j >> 6;
+        int bit = j & 63;
+        float acc[B2_TOK_SH];
+        #pragma unroll
+        for (int t = 0; t < B2_TOK_SH; ++t) acc[t] = 0.0f;
+        for (int r = 0; r < s_inter; ++r) {
+            int base = r * wpr_d + w;
+            int wt = static_cast<int>((shared_up_pos[base] >> bit) & 1ULL)
+                   - static_cast<int>((shared_up_neg[base] >> bit) & 1ULL);
+            if (wt == 0) continue;
+            const float fw = static_cast<float>(wt);
+            #pragma unroll
+            for (int t = 0; t < B2_TOK_SH; ++t) acc[t] += sm[t][r] * fw;
+        }
+        #pragma unroll
+        for (int t = 0; t < B2_TOK_SH; ++t) {
+            if (t < nt) d_shared_din[static_cast<size_t>(n0 + t) * d_model + j] = acc[t] * inv_sqrt_s;
+        }
     }
 }

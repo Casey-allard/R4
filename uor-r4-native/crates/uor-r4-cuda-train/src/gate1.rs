@@ -428,8 +428,10 @@ unsafe fn adamw_v10_compare(
 
 /// B2(d) tokens per block of the *_tok kernels (B2_TOK in the .cu).
 const B2_TOK: usize = 8;
+/// Tokens per block of shared_expert_bwd_dcarrier_t16_kernel (B2_TOK_SH in the .cu; it needs s_inter <= 384, d_model <= 512).
+const B2_TOK_SH: usize = 16;
 
-/// B2: launches `new` (grid `new_grid`, 256 threads). Under --grad-compare (`cmp`) it first runs `old` (grid n_tok) with the
+/// B2: launches `new` (grid `new_grid`, `new_block` threads). Under --grad-compare (`cmp`) it first runs `old` (grid n_tok) with the
 /// parameters listed in `outs` pointed at copies of those buffers, then compares every listed buffer bit for bit.
 #[allow(clippy::too_many_arguments)]
 unsafe fn launch_b2_pair(
@@ -441,6 +443,7 @@ unsafe fn launch_b2_pair(
     n_tok: usize,
     new: CUfunction,
     new_grid: usize,
+    new_block: u32,
     params: &[*mut c_void],
     outs: &[(usize, &DeviceBuf<'_, f32>)],
 ) -> Result<(), String> {
@@ -457,7 +460,7 @@ unsafe fn launch_b2_pair(
         drv.launch(old, (n_tok as u32, 1, 1), (256, 1, 1), 0, &mut po)?;
     }
     let mut pn = params.to_vec();
-    drv.launch(new, (new_grid as u32, 1, 1), (256, 1, 1), 0, &mut pn)?;
+    drv.launch(new, (new_grid as u32, 1, 1), (new_block, 1, 1), 0, &mut pn)?;
     for (k, ((_, b), c)) in outs.iter().zip(copies.iter()).enumerate() {
         let len = drv.dtoh_copy(c)?.len();
         b2_compare_print(drv, &format!("{name}_{k}"), block as i64, b, c, len)?;
@@ -670,7 +673,7 @@ struct Gate1Kernels {
     centered_rmsnorm_bwd: CUfunction,
     shared_bwd_dcarrier: CUfunction,
     // B2(d): the ternary input-gradient kernels with 8 tokens per block (bit-identical).
-    shared_bwd_dcarrier_tok: CUfunction,
+    shared_bwd_dcarrier_t16: CUfunction,
     qk_proj_bwd_add_tok: CUfunction,
     v_proj_bwd_add_tok: CUfunction,
     shared_grad_up: CUfunction,
@@ -1956,7 +1959,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         ro_proj_grad: drv.get_function(module, "ro_proj_grad_kernel")?,
         centered_rmsnorm_bwd: drv.get_function(module, "centered_rmsnorm_bwd_kernel")?,
         shared_bwd_dcarrier: drv.get_function(module, "shared_expert_bwd_dcarrier_kernel")?,
-        shared_bwd_dcarrier_tok: drv.get_function(module, "shared_expert_bwd_dcarrier_tok_kernel")?,
+        shared_bwd_dcarrier_t16: drv.get_function(module, "shared_expert_bwd_dcarrier_t16_kernel")?,
         qk_proj_bwd_add_tok: drv.get_function(module, "qk_proj_bwd_add_dcarrier_tok_kernel")?,
         v_proj_bwd_add_tok: drv.get_function(module, "v_proj_bwd_add_dcarrier_tok_kernel")?,
         shared_grad_up: drv.get_function(module, "shared_expert_grad_up_kernel")?,
@@ -2370,6 +2373,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     }
     if b1 && (inter > 256 || d > 512) {
         return Err(format!("the expert backward needs expert_inter <= 256 and d_model <= 512 (inter={inter} d={d})").into());
+    }
+    if s_inter > 384 || d > 512 {
+        return Err(format!("the B2 input-gradient kernels need shared_inter <= 384 and d_model <= 512 (s_inter={s_inter} d={d})").into());
     }
     if ne > 256 {
         return Err(format!("the expert route buckets support at most 256 experts ({ne})").into());
@@ -3200,8 +3206,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             ];
             unsafe {
                 launch_b2_pair(
-                    &drv, gc_now, "shared_dcarrier", bi, kernels.shared_bwd_dcarrier, n_tok, kernels.shared_bwd_dcarrier_tok,
-                    n_tok.div_ceil(B2_TOK), &sh_dc_params, &[(8, &d_shared_dhid), (9, &d_shared_din)],
+                    &drv, gc_now, "shared_dcarrier", bi, kernels.shared_bwd_dcarrier, n_tok, kernels.shared_bwd_dcarrier_t16,
+                    n_tok.div_ceil(B2_TOK_SH), 128, &sh_dc_params, &[(8, &d_shared_dhid), (9, &d_shared_din)],
                 )?;
             }
 
@@ -3510,7 +3516,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             unsafe {
                 launch_b2_pair(
                     &drv, gc_now, "qk_dcarrier", bi, kernels.qk_proj_bwd_add, n_tok, kernels.qk_proj_bwd_add_tok,
-                    n_tok.div_ceil(B2_TOK), &qk_bwd_dc_params, &[(8, &d_dcarrier)],
+                    n_tok.div_ceil(B2_TOK), 256, &qk_bwd_dc_params, &[(8, &d_dcarrier)],
                 )?;
             }
 
@@ -3526,7 +3532,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             unsafe {
                 launch_b2_pair(
                     &drv, gc_now, "v_dcarrier", bi, kernels.v_proj_bwd_add, n_tok, kernels.v_proj_bwd_add_tok,
-                    n_tok.div_ceil(B2_TOK), &v_bwd_dc_params, &[(4, &d_dcarrier)],
+                    n_tok.div_ceil(B2_TOK), 256, &v_bwd_dc_params, &[(4, &d_dcarrier)],
                 )?;
             }
 
