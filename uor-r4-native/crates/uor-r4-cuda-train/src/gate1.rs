@@ -3981,7 +3981,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
 
-            if !gcfg.freeze_blocks && !wg_pending {
+            if !gcfg.freeze_blocks {
                 // Live W_q rows only: none for V11-B (tied keys), the num_heads gate rows for V11-C.
                 if gb.wq_rows > 0 {
                     let wq_g_params = [
@@ -4093,7 +4093,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             launch_sumsq(&drv, &kernels, &mut d_grad_voc_bias, it, &mut d_norm_partials, &mut slot)?;
             launch_sumsq(&drv, &kernels, &mut d_grad_ro, it, &mut d_norm_partials, &mut slot)?;
             launch_sumsq(&drv, &kernels, &mut d_grad_embed, it, &mut d_norm_partials, &mut slot)?;
-            if !gcfg.freeze_blocks && !wg_pending {
+            if !gcfg.freeze_blocks {
                 for bg in blk_grads.iter_mut() {
                     launch_sumsq(&drv, &kernels, &mut bg.shared_up, it, &mut d_norm_partials, &mut slot)?;
                     launch_sumsq(&drv, &kernels, &mut bg.shared_dn, it, &mut d_norm_partials, &mut slot)?;
@@ -4132,7 +4132,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     launch_absmax(&drv, &kernels, b, sc, 2.0, &mut d_diag_max, &mut d_diag_cnt, s)?;
                     s += 1;
                 }
-                if !gcfg.freeze_blocks && !wg_pending {
+                if !gcfg.freeze_blocks {
                     for bg in blk_grads.iter_mut() {
                         let list = [
                             (&mut bg.shared_up, it), (&mut bg.shared_dn, it), (&mut bg.wgate, ie),
