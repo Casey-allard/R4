@@ -90,6 +90,10 @@ interface GpuDeviceLike {
 
 interface GpuAdapterLike {
   readonly features?: { has(name: string): boolean };
+  readonly info?: {
+    readonly subgroupMinSize?: number;
+    readonly subgroupMaxSize?: number;
+  };
   readonly limits: {
     readonly maxStorageBufferBindingSize: number;
     readonly maxBufferSize: number;
@@ -1485,11 +1489,11 @@ fn main(
 ) {
   let tok = wid.y;
   let tid = lid.x;
-  let active = tok < step.batchSize;
+  let inBounds = tok < step.batchSize;
   let xBase = tok * params.n;
 
   var ss: f32 = 0.0;
-  if (active) {
+  if (inBounds) {
     for (var i = tid; i < params.n; i = i + 128u) {
       let v = xVec[xBase + i];
       ss = ss + v * v;
@@ -1517,7 +1521,7 @@ fn main(
   }
   workgroupBarrier();
 
-  if (active) {
+  if (inBounds) {
     let invRms = sharedSum[0];
     for (var b = tid; b < params.blocks; b = b + 128u) {
       let colStart = b * 32u;
@@ -3878,6 +3882,7 @@ export class WebGpuTernaryEngine {
           oBg: oRes.bg,
           postAttnResBg: postAttnResObj?.bg,
           postNormBg,
+          postNormQuantBg: postNormQuant?.bg,
           postFfnResBg: postFfnResObj?.bg,
           pleGateBg,
           pleGateActBg,
@@ -4004,7 +4009,8 @@ export class WebGpuTernaryEngine {
       const maxStorage = Math.min(adapter.limits.maxStorageBufferBindingSize, 1024 * 1024 * 1024);
       const maxBuf = Math.min(adapter.limits.maxBufferSize, 2048 * 1024 * 1024);
       const wantsSubgroups = Boolean(
-        adapter.features?.has('subgroups') && Number(adapter.limits.minSubgroupSize ?? 0) >= 16
+        adapter.features?.has('subgroups') &&
+          Number(adapter.info?.subgroupMinSize ?? adapter.limits.minSubgroupSize ?? 0) >= 16
       );
       const subgroupAttempts = wantsSubgroups ? [true, false] : [false];
 
@@ -4042,6 +4048,11 @@ export class WebGpuTernaryEngine {
         if (!oomErr && !valErr) {
           return engine;
         }
+        console.warn('[WebGpuTernaryEngine] validation/OOM error:', {
+          trySubgroups,
+          valErr: valErr?.message,
+          oomErr: oomErr?.message,
+        });
         engine.dispose();
         if (oomErr && !trySubgroups) {
           return null;
@@ -4297,7 +4308,7 @@ export class WebGpuTernaryEngine {
       } else {
         // 6-Dense & 7-Dense. Fused Pre-FFN RMSNorm+Quantize -> Gate + Up -> Fused SwiGLU/GeGLU+Quantize -> Down
         pass.setPipeline(this.rmsNormQuantizePipeline);
-        pass.setBindGroup(0, layer.postNormQuantBg ?? layer.postNormBg);
+        pass.setBindGroup(0, layer.postNormQuantBg!);
         pass.dispatchWorkgroups(1);
 
         pass.setPipeline(this.matvecPipeline);
@@ -4528,7 +4539,7 @@ export class WebGpuTernaryEngine {
         }
       } else {
         pass.setPipeline(this.rmsNormQuantizePipeline);
-        pass.setBindGroup(0, layer.postNormQuantBg ?? layer.postNormBg);
+        pass.setBindGroup(0, layer.postNormQuantBg!);
         pass.dispatchWorkgroups(1);
         pass.setPipeline(this.matvecPipeline);
         pass.setBindGroup(0, layer.gateBg!);

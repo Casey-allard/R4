@@ -39,7 +39,10 @@ import {
   MATVEC_ROWS_PER_WG,
   RMSNORM_QUANTIZE_BATCH_WGSL,
   RMSNORM_QUANTIZE_WGSL,
+  SWIGLU_QUANTIZE_BATCH_WGSL,
+  SWIGLU_QUANTIZE_WGSL,
   TERNARY_MATVEC_BATCH_WGSL,
+  TERNARY_MATVEC_SUBGROUP_WGSL,
   TERNARY_MATVEC_WGSL,
 } from './webGpuTernaryEngine';
 
@@ -308,6 +311,23 @@ test('WebGPU ternary matvec and fused norm-quant shaders use uniform barriers an
   // Batched matvec must use scalar accumulators (a0..a7), never dynamically indexed array<f32, 16>
   assert.equal(/array<f32,\s*16>/.test(TERNARY_MATVEC_BATCH_WGSL), false);
   assert.match(TERNARY_MATVEC_BATCH_WGSL, /var a7: f32 = 0\.0;/);
+
+  // WGSL reserves `active` as a keyword: ensure no shader declares `let active` or `var active`
+  for (const [name, wgsl] of [
+    ['TERNARY_MATVEC_WGSL', TERNARY_MATVEC_WGSL],
+    ['TERNARY_MATVEC_SUBGROUP_WGSL', TERNARY_MATVEC_SUBGROUP_WGSL],
+    ['TERNARY_MATVEC_BATCH_WGSL', TERNARY_MATVEC_BATCH_WGSL],
+    ['RMSNORM_QUANTIZE_WGSL', RMSNORM_QUANTIZE_WGSL],
+    ['RMSNORM_QUANTIZE_BATCH_WGSL', RMSNORM_QUANTIZE_BATCH_WGSL],
+    ['SWIGLU_QUANTIZE_WGSL', SWIGLU_QUANTIZE_WGSL],
+    ['SWIGLU_QUANTIZE_BATCH_WGSL', SWIGLU_QUANTIZE_BATCH_WGSL],
+  ] as const) {
+    assert.equal(
+      /\b(?:let|var)\s+active\b/.test(wgsl),
+      false,
+      `${name} must not declare WGSL reserved keyword \`active\``
+    );
+  }
 });
 
 test('shouldUseLightCasualPrompt routes casual chat to lightweight prompt while preserving tools on coding/web/follow-up turns', () => {
