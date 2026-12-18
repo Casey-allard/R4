@@ -3,26 +3,49 @@ import test from 'node:test';
 import {
   E8_MAX_GROUP_SCALE,
   E8_ZERO_SENTINEL,
+  S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+  S3_PRIMARY_NUM_2I_CLASSES,
+  S3_PRIMARY_Q30_ONE,
+  S3_PRIMARY_QUATS_Q15_FNV1A32,
+  S3_PRIMARY_QUATS_Q15_FNV1A64,
+  S3_PRIMARY_REL_CLASS_LUT_FNV1A32,
+  S3_PRIMARY_REL_CLASS_LUT_FNV1A64,
+  S3_PRIMARY_VERSION,
+  S3_PRIMARY_WINDOW,
   UORL_V10_FLAG_MEM_MODE,
+  UORL_V10_FLAG_S3_PRIMARY,
   UORL_V10_FLAG_STAGE3B,
   UORL_V10_FLAG_TOKENIZER_EMBEDDED,
   UORL_V10_MEM_MODE_SHIFT,
   UORL_V10_PARITY_SEED,
   UORL_V10_VERSION,
+  type UorlS3PrimaryBlockConfig,
+  type UorlS3PrimaryConfig,
   type UorlStage3BConfig,
   type UorlV10ExpertSection,
   type UorlV10Manifest,
   WasmSimd128E8Engine,
   align4096,
+  buildS3PrimaryTables,
   computeV10ExpertPlaneOffsets,
+  createS3PrimaryBlockState,
   e8MatvecDownAccumScalarI64,
   e8MatvecUpScalarI64,
   formatCanonicalV10ManifestJson,
   getE8DoubledRootTable241,
+  getS3PrimaryTables,
   quantizeE8Group64V10,
+  quatsQ15Fnv1a32,
+  quatsQ15Fnv1a64,
+  relClassLutFnv1a32,
+  relClassLutFnv1a64,
+  resetS3PrimaryBlockState,
+  s3PrimaryStepExact,
+  s3PrimaryTrailerBytes,
   sha256HexSyncV10,
   validateCanonicalE8Planes,
 } from './uorlV10E8.ts';
+import { WasmS3PrimaryStandaloneRunner } from './uorlWasmSimd128Full.ts';
 import {
   type LearnedBlockV2,
   type TernaryBitPlaneMatrixU32,
@@ -92,13 +115,20 @@ function packQuantizedGroup(
   planeG[groupIdx] = enc.G;
 }
 
-function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean; stage3b?: boolean }): {
+function buildSyntheticV10ModelBytes(opts?: {
+  embedTokenizer?: boolean;
+  stage3b?: boolean;
+  s3Primary?: boolean;
+  couplingKQ15?: number;
+  lMax?: number;
+}): {
   bytes: Uint8Array;
   tokenizerJson: string;
   model: UorlV2Model;
 } {
   const embedTokenizer = opts?.embedTokenizer ?? true;
   const isS3b = opts?.stage3b ?? false;
+  const isS3p = opts?.s3Primary ?? false;
   const rng = makeRng(0x554f520a);
   const numBlocks = isS3b ? 3 : 2;
   const dModel = 64;
@@ -109,7 +139,7 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean; stage3b?
   const numHeads = 4;
   const vocabSize = 64;
   const roDim = 64;
-  const shModes = isS3b ? 16 : 8;
+  const shModes = isS3b || isS3p ? 16 : 8;
 
   // Minimal valid GPT-2 byte-level BPE tokenizer JSON covering printable ASCII
   const vocabObj: Record<string, number> = { '<PAD>': 0, '<BOS>': 1, '<EOS>': 2 };
@@ -168,7 +198,7 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean; stage3b?
       wShQ: makeI16(numHeads * shModes * 25, 160, rng),
       wShOut: makeI16(dModel, 160, rng),
       routerBias: makeI16(numExperts, 120, rng),
-      wAttnQ: makeBitPlaneMatrix(isS3b ? numHeads : numHeads * shModes, dModel, rng),
+      wAttnQ: makeBitPlaneMatrix(isS3p ? numHeads * shModes : isS3b ? numHeads : numHeads * shModes, dModel, rng),
       wAttnK: makeBitPlaneMatrix(numHeads * shModes, dModel, rng),
       wAttnV: makeBitPlaneMatrix(dModel, dModel, rng),
       wGate: makeBitPlaneMatrix(numExperts, dModel, rng),
@@ -199,7 +229,9 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean; stage3b?
   const manifestJson = formatCanonicalV10ManifestJson(manifest);
   const flags =
     (embedTokenizer ? UORL_V10_FLAG_TOKENIZER_EMBEDDED : 0) |
-    (isS3b ? UORL_V10_FLAG_STAGE3B | UORL_V10_FLAG_MEM_MODE | (10 << UORL_V10_MEM_MODE_SHIFT) : 0);
+    (isS3p ? UORL_V10_FLAG_S3_PRIMARY : 0) |
+    (isS3b ? UORL_V10_FLAG_STAGE3B : 0) |
+    (isS3b || isS3p ? UORL_V10_FLAG_MEM_MODE | (10 << UORL_V10_MEM_MODE_SHIFT) : 0);
 
   const baseHeader: UorlV2Header = {
     version: UORL_V10_VERSION,
@@ -231,9 +263,26 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean; stage3b?
       }
     : undefined;
 
+  const s3Primary: UorlS3PrimaryConfig | undefined = isS3p
+    ? {
+        version: S3_PRIMARY_VERSION,
+        window: S3_PRIMARY_WINDOW,
+        lMax: opts?.lMax ?? 8,
+        couplingKQ15: opts?.couplingKQ15 ?? S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+        blocks: Array.from({ length: numBlocks }, () => ({
+          wRotorQ15: makeI16(numHeads * 3 * 16, 655, rng),
+          omegaHeadQ15: Int16Array.from({ length: numHeads }, (_, h) => 655 * (h + 1)),
+          classTableQ10: makeI16(numHeads * S3_PRIMARY_NUM_2I_CLASSES, 800, rng),
+          gateS3Q10: Int16Array.from({ length: numHeads }, (_, h) => 96 + h * 16),
+        })),
+      }
+    : undefined;
+
   const draftModel: UorlV2Model = {
     header: baseHeader,
-    ...(isS3b ? { memMode: 10, stage3b } : {}),
+    ...(isS3b || isS3p ? { memMode: 10 } : {}),
+    ...(stage3b ? { stage3b } : {}),
+    ...(s3Primary ? { s3Primary } : {}),
     fileBytes: 0,
     embedQ8: makeI16(vocabSize * dModel, 240, rng),
     blocks,
@@ -257,8 +306,9 @@ function buildSyntheticV10ModelBytes(opts?: { embedTokenizer?: boolean; stage3b?
       flags,
       trained: false,
       tokenizerEmbedded: embedTokenizer,
+      s3Primary: isS3p,
       stage3b: isS3b,
-      ...(isS3b ? { memMode: 10 } : {}),
+      ...(isS3b || isS3p ? { memMode: 10 } : {}),
       valNllX10000: 0,
       manifestBytes: new TextEncoder().encode(manifestJson).byteLength,
       tokenizerBytes: embedTokenizer ? new TextEncoder().encode(tokenizerJson).byteLength : 0,
@@ -948,4 +998,278 @@ test('Stage 3B v10 roundtrip, parity probe, and WASM==scalar 20-tok rollout', as
       `Stage 3B WASM vs scalar carrier mismatch at step ${step}`
     );
   }
+});
+
+function splitmix64Big(z: bigint): bigint {
+  const M64 = (1n << 64n) - 1n;
+  z = (z + 0x9e37_79b9_7f4a_7c15n) & M64;
+  z = ((z ^ (z >> 30n)) * 0xbf58_476d_1ce4_e5b9n) & M64;
+  z = ((z ^ (z >> 27n)) * 0x94d0_49bb_1331_11ebn) & M64;
+  return (z ^ (z >> 31n)) & M64;
+}
+
+test('S3Primary: 2I quats_q15 and rel_class_lut match locked Rust FNV-1a 64/32 checksums', () => {
+  const tbl = buildS3PrimaryTables();
+  assert.equal(tbl.quatsQ15.length, 120 * 4);
+  assert.equal(tbl.relClassLut.length, 120 * 120);
+
+  // 120 distinct unit-norm elements in Q15
+  for (let i = 0; i < 120; i++) {
+    const o = i * 4;
+    const nsq =
+      BigInt(tbl.quatsQ15[o]) ** 2n +
+      BigInt(tbl.quatsQ15[o + 1]) ** 2n +
+      BigInt(tbl.quatsQ15[o + 2]) ** 2n +
+      BigInt(tbl.quatsQ15[o + 3]) ** 2n;
+    const diff = nsq >= (1n << 30n) ? nsq - (1n << 30n) : (1n << 30n) - nsq;
+    assert.ok(diff <= 16_384n, `element ${i} norm_sq deviated by ${diff}`);
+    for (let j = i + 1; j < 120; j++) {
+      const jo = j * 4;
+      const same =
+        tbl.quatsQ15[o] === tbl.quatsQ15[jo] &&
+        tbl.quatsQ15[o + 1] === tbl.quatsQ15[jo + 1] &&
+        tbl.quatsQ15[o + 2] === tbl.quatsQ15[jo + 2] &&
+        tbl.quatsQ15[o + 3] === tbl.quatsQ15[jo + 3];
+      assert.equal(same, false, `duplicate 2I element at ${i}, ${j}`);
+    }
+  }
+
+  assert.equal(quatsQ15Fnv1a64(tbl.quatsQ15), S3_PRIMARY_QUATS_Q15_FNV1A64);
+  assert.equal(quatsQ15Fnv1a32(tbl.quatsQ15), S3_PRIMARY_QUATS_Q15_FNV1A32);
+  assert.equal(relClassLutFnv1a64(tbl.relClassLut), S3_PRIMARY_REL_CLASS_LUT_FNV1A64);
+  assert.equal(relClassLutFnv1a32(tbl.relClassLut), S3_PRIMARY_REL_CLASS_LUT_FNV1A32);
+  assert.equal(quatsQ15Fnv1a64(getS3PrimaryTables().quatsQ15), 0xf56d_ad2e_2e14_d04dn);
+  assert.equal(relClassLutFnv1a64(getS3PrimaryTables().relClassLut), 0x6fa4_1acc_1cf2_c8a5n);
+});
+
+test('S3Primary: standalone WASM == TS BigInt exact parity over t=0..149 (Rust trace inputs) & couplingKQ15=0', () => {
+  const tables = getS3PrimaryTables();
+  const nh = 8;
+  const dHead = 32;
+  const dModel = nh * dHead;
+  const qkDim = nh * 16;
+
+  // Reproduce uor-r4-core test_s3_primary_step_exact_trace_150_tokens_and_reset_parity inputs
+  let seed = 0x5330_7777n;
+  const wRotorQ15 = new Int16Array(nh * 48);
+  for (let i = 0; i < wRotorQ15.length; i++) {
+    seed = splitmix64Big(seed);
+    wRotorQ15[i] = Number(seed % 1311n) - 655;
+  }
+  const omegaHeadQ15 = Int16Array.from({ length: nh }, (_, h) => 655 * (h + 1));
+  const classTableQ10 = new Int16Array(nh * S3_PRIMARY_NUM_2I_CLASSES);
+  // Deterministic non-trivial 9-class harmonic table matching [-32767, 32767]
+  for (let h = 0; h < nh; h++) {
+    for (let c = 0; c < S3_PRIMARY_NUM_2I_CLASSES; c++) {
+      classTableQ10[h * 9 + c] = Math.max(-32767, Math.min(32767, 256 + (4 - c) * 160 + h * 11));
+    }
+  }
+  const gateS3Q10 = new Int16Array(nh).fill(102);
+
+  for (const couplingKQ15 of [S3_PRIMARY_DEFAULT_COUPLING_K_Q15, 0]) {
+    const cfg: UorlS3PrimaryConfig = {
+      version: S3_PRIMARY_VERSION,
+      window: S3_PRIMARY_WINDOW,
+      lMax: 8,
+      couplingKQ15,
+      blocks: [{ wRotorQ15, omegaHeadQ15, classTableQ10, gateS3Q10 } satisfies UorlS3PrimaryBlockConfig],
+    };
+
+    const run = (mode: 'ts' | 'wasm') => {
+      const tsState = createS3PrimaryBlockState(nh, dHead);
+      const wasm = mode === 'wasm' ? new WasmS3PrimaryStandaloneRunner(cfg, 0, nh, dHead) : null;
+      const runPass = (): Int32Array[] => {
+        let s = 0x1357_2468_abcd_ef01n;
+        const out: Int32Array[] = [];
+        for (let t = 0; t < 150; t++) {
+          const normed = new Int32Array(dModel);
+          for (let i = 0; i < dModel; i++) {
+            s = splitmix64Big(s);
+            normed[i] = Number(s % 1025n) - 512;
+          }
+          const qProj = new Int32Array(qkDim);
+          for (let i = 0; i < qkDim; i++) {
+            s = splitmix64Big(s);
+            qProj[i] = Number(s % 513n) - 256;
+          }
+          const vProj = new Int32Array(dModel);
+          for (let i = 0; i < dModel; i++) {
+            s = splitmix64Big(s);
+            vProj[i] = Number(s % 2049n) - 1024;
+          }
+          const carriers = new Int32Array(dModel);
+          for (let i = 0; i < dModel; i++) {
+            carriers[i] = Math.max(-1024, Math.min(1024, i * 17 - 128));
+          }
+          const preCar = new Int32Array(carriers);
+          if (wasm) {
+            wasm.step(normed, qProj, vProj, carriers);
+          } else {
+            s3PrimaryStepExact(cfg, 0, tables, tsState, normed, qProj, vProj, carriers);
+          }
+          if (t === 0) {
+            assert.deepEqual(carriers, preCar, 't=0 must be strictly causal');
+          }
+          out.push(carriers);
+        }
+        return out;
+      };
+      const pass1 = runPass();
+      const qLocal1 = new Int32Array(wasm ? wasm.qLocalView : tsState.qLocal);
+      const chunkPrefix1 = new Int32Array(wasm ? wasm.chunkPrefixView : tsState.chunkPrefix);
+      const tokPos1 = wasm ? wasm.tokPosView[0] : tsState.tokPos;
+      // Reset determinism
+      if (wasm) {
+        wasm.reset();
+      } else {
+        resetS3PrimaryBlockState(tsState);
+      }
+      const pass2 = runPass();
+      assert.deepEqual(pass2, pass1, `${mode} reset() must replay bit-identically`);
+      assert.equal(tokPos1, 150);
+      // Verify unit-norm rotor stability across 63->64 and 127->128 boundaries
+      for (let h = 0; h < nh; h++) {
+        const qlNorm = Math.hypot(
+          qLocal1[h * 4] / S3_PRIMARY_Q30_ONE,
+          qLocal1[h * 4 + 1] / S3_PRIMARY_Q30_ONE,
+          qLocal1[h * 4 + 2] / S3_PRIMARY_Q30_ONE,
+          qLocal1[h * 4 + 3] / S3_PRIMARY_Q30_ONE
+        );
+        const cpNorm = Math.hypot(
+          chunkPrefix1[h * 4] / S3_PRIMARY_Q30_ONE,
+          chunkPrefix1[h * 4 + 1] / S3_PRIMARY_Q30_ONE,
+          chunkPrefix1[h * 4 + 2] / S3_PRIMARY_Q30_ONE,
+          chunkPrefix1[h * 4 + 3] / S3_PRIMARY_Q30_ONE
+        );
+        assert.ok(Math.abs(qlNorm - 1.0) < 1e-6, `q_local[${h}] drifted: ${qlNorm}`);
+        assert.ok(Math.abs(cpNorm - 1.0) < 1e-6, `chunk_prefix[${h}] drifted: ${cpNorm}`);
+      }
+      return { pass1, qLocal1, chunkPrefix1 };
+    };
+
+    const tsRes = run('ts');
+    const wasmRes = run('wasm');
+    for (let t = 0; t < 150; t++) {
+      assert.deepEqual(
+        Array.from(wasmRes.pass1[t]),
+        Array.from(tsRes.pass1[t]),
+        `S3Primary WASM!=TS carrier mismatch at t=${t} (couplingKQ15=${couplingKQ15})`
+      );
+    }
+    assert.deepEqual(Array.from(wasmRes.qLocal1), Array.from(tsRes.qLocal1));
+    assert.deepEqual(Array.from(wasmRes.chunkPrefix1), Array.from(tsRes.chunkPrefix1));
+    // Ensure attention deltas actually fired after t=0
+    assert.ok(tsRes.pass1[65].some((v, i) => v !== Math.max(-1024, Math.min(1024, i * 17 - 128))));
+  }
+});
+
+test('S3Primary v10: standalone + combined Stage3B roundtrip, WASM==scalar over 140 toks, and trailer validation', () => {
+  // 1. Standalone S3Primary
+  const { bytes: s3pBytes, model: s3pModel } = buildSyntheticV10ModelBytes({
+    embedTokenizer: true,
+    s3Primary: true,
+  });
+  assert.ok(s3pModel.v10Ext?.s3Primary);
+  assert.equal(s3pModel.v10Ext?.stage3b, false);
+  assert.ok(s3pModel.s3Primary);
+  assert.equal(s3pModel.memMode, 10);
+  assert.ok(s3pModel.fullWasmEngine, 'S3Primary WasmSimd128FullUorlEngine must instantiate');
+  assert.deepEqual(serializeUorlV10Model(s3pModel), s3pBytes, 'S3Primary byte-identical roundtrip failed');
+  assert.equal(verifyLoadedUorlV2Model(s3pModel, 's3p.uor-lut').parityMatchesGpuHeader, true);
+
+  // 140-token full-model parity (crosses chunk boundaries 63->64 and 127->128)
+  const stW = new UorlV2RuntimeState(s3pModel.header);
+  const stS = new UorlV2RuntimeState(s3pModel.header);
+  let tW = 1;
+  let tS = 1;
+  for (let step = 0; step < 140; step++) {
+    tW = forwardStepExactUorlV2(s3pModel, stW, tW, (step & 1) === 1, false);
+    tS = forwardStepExactUorlV2(s3pModel, stS, tS, (step & 1) === 1, true);
+    assert.equal(tW, tS, `S3Primary full-model pred mismatch at step ${step}`);
+    assert.deepEqual(
+      Array.from(stW.carrier),
+      Array.from(stS.carrier),
+      `S3Primary full-model carrier mismatch at step ${step}`
+    );
+  }
+  assert.equal(stS.s3PrimaryStates?.[0].tokPos, 140);
+  assert.equal(stS.s3PrimaryStates?.[1].tokPos, 140);
+
+  // 2. Combined Stage3B + S3Primary
+  const { bytes: bothBytes, model: bothModel } = buildSyntheticV10ModelBytes({
+    embedTokenizer: true,
+    stage3b: true,
+    s3Primary: true,
+  });
+  assert.ok(bothModel.v10Ext?.stage3b);
+  assert.ok(bothModel.v10Ext?.s3Primary);
+  assert.ok(bothModel.stage3b);
+  assert.ok(bothModel.s3Primary);
+  assert.deepEqual(serializeUorlV10Model(bothModel), bothBytes, 'Stage3B+S3Primary roundtrip failed');
+  assert.equal(verifyLoadedUorlV2Model(bothModel, 's3b_s3p.uor-lut').parityMatchesGpuHeader, true);
+
+  const bW = new UorlV2RuntimeState(bothModel.header);
+  const bS = new UorlV2RuntimeState(bothModel.header);
+  let btW = 2;
+  let btS = 2;
+  for (let step = 0; step < 140; step++) {
+    btW = forwardStepExactUorlV2(bothModel, bW, btW, (step & 1) === 1, false);
+    btS = forwardStepExactUorlV2(bothModel, bS, btS, (step & 1) === 1, true);
+    assert.equal(btW, btS, `Stage3B+S3Primary pred mismatch at step ${step}`);
+    assert.deepEqual(
+      Array.from(bW.carrier),
+      Array.from(bS.carrier),
+      `Stage3B+S3Primary carrier mismatch at step ${step}`
+    );
+  }
+  // Upper R4 block (index 1) executes only 1/stride (140 / 4 = 35) times
+  assert.equal(bS.s3PrimaryStates?.[0].tokPos, 140);
+  assert.equal(bS.s3PrimaryStates?.[1].tokPos, 35);
+  assert.equal(bS.s3PrimaryStates?.[2].tokPos, 140);
+
+  // 3. Reject malformed trailers, bad header fields, unknown flags, and invalid mem_mode
+  const ext = s3pModel.v10Ext!;
+  const tLen = s3PrimaryTrailerBytes(s3pModel.header.numBlocks, s3pModel.header.numHeads);
+  const tOff = ext.bodyOffset + ext.bodyBytes - tLen;
+  const expectReject = (label: string, mutate: (c: Uint8Array) => void, pat: RegExp) => {
+    const copy = new Uint8Array(s3pBytes);
+    mutate(copy);
+    assert.throws(() => parseUorlV2Model(copy), pat, `Expected rejection for "${label}"`);
+  };
+  expectReject('bad version', (c) => new DataView(c.buffer).setUint32(tOff + 0, 2, true), /unsupported version/);
+  expectReject('bad window', (c) => new DataView(c.buffer).setUint32(tOff + 4, 32, true), /unsupported window/);
+  expectReject('bad l_max', (c) => new DataView(c.buffer).setUint32(tOff + 8, 3, true), /invalid l_max/);
+  expectReject('bad coupling_k_q15', (c) => new DataView(c.buffer).setUint32(tOff + 12, 32769, true), /coupling_k_q15/);
+  expectReject(
+    'class_table_q10 == -32768',
+    (c) => new DataView(c.buffer).setInt16(tOff + 16 + (4 * 3 * 16 + 4) * 2, -32768, true),
+    /-32768/
+  );
+  expectReject(
+    'gate_s3_q10 == 1025',
+    (c) => new DataView(c.buffer).setInt16(tOff + 16 + (4 * 3 * 16 + 4 + 4 * 9) * 2, 1025, true),
+    /gate_s3_q10/
+  );
+  expectReject(
+    'unknown flag bit 4',
+    (c) => {
+      const dv = new DataView(c.buffer);
+      dv.setUint32(80, dv.getUint32(80, true) | (1 << 4), true);
+    },
+    /unknown flags/
+  );
+  expectReject(
+    'mem_mode=6 incompatible with s3_primary',
+    (c) => {
+      const dv = new DataView(c.buffer);
+      const flags = dv.getUint32(80, true);
+      dv.setUint32(80, (flags & ~(0xff << UORL_V10_MEM_MODE_SHIFT)) | (6 << UORL_V10_MEM_MODE_SHIFT), true);
+    },
+    /mem_mode 6/
+  );
+  expectReject(
+    'truncated trailer body_bytes',
+    (c) => new DataView(c.buffer).setBigUint64(104, BigInt(tLen - 4), true),
+    /body_bytes too small|invalid expert_offset/
+  );
 });

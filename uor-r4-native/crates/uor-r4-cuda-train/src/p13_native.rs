@@ -9,9 +9,11 @@ use std::time::Instant;
 use uor_r4_core::hopf2i::Hopf2IGroupAlgebra;
 use uor_r4_core::s3_harmonics::{
     encode_gain_shape_int, extract_kuramoto_quadrant_2bit, kuramoto_phase_coupling_q15,
-    lie_rotor_step_q30, rotor_sequence_forward_backward_f64, score_gain_shape_forward_backward_f64,
-    score_gain_shape_int, NullControlLut, S3HarmonicTable, Z256BitPlaneVec, Z256TernaryMatrix,
-    NUM_2I_CLASSES,
+    lie_rotor_step_q30, quats_q15_fnv1a32, quats_q15_fnv1a64, rel_class_lut_fnv1a32,
+    rel_class_lut_fnv1a64, rotor_sequence_forward_backward_f64, s3_primary_step_exact,
+    score_gain_shape_forward_backward_f64, score_gain_shape_int, NullControlLut, S3HarmonicTable,
+    S3PrimaryBlockParams, S3PrimaryBlockState, S3PrimaryParams, S3PrimaryTables, Z256BitPlaneVec,
+    Z256TernaryMatrix, NUM_2I_CLASSES,
 };
 use uor_r4_core::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT};
 use uor_r4_core::{TierConfig, UnitS3Q30, Q15_ONE, Q30_ONE};
@@ -121,6 +123,11 @@ pub struct P13Kernels {
     pub s3_pri_quantize_qk_2i: CUfunction,
     pub s3_pri_attn_fwd: CUfunction,
     pub s3_pri_attn_bwd: CUfunction,
+    pub s3_ste_quantize_primary: CUfunction,
+    pub s3_omega_proj_fwd_q15: CUfunction,
+    pub s3_rot_chunk_fwd_p3_q30: CUfunction,
+    pub s3_pri_quantize_qk_2i_i32: CUfunction,
+    pub s3_pri_attn_fwd_i32: CUfunction,
     pub p13_add_f32: CUfunction,
     pub p13_adamw_f32: CUfunction,
 }
@@ -160,6 +167,11 @@ impl P13Kernels {
             s3_pri_quantize_qk_2i: drv.get_function(m, "s3_primary_quantize_qk_2i_kernel")?,
             s3_pri_attn_fwd: drv.get_function(m, "s3_primary_attn_fwd_kernel")?,
             s3_pri_attn_bwd: drv.get_function(m, "s3_primary_attn_bwd_kernel")?,
+            s3_ste_quantize_primary: drv.get_function(m, "s3_ste_quantize_s3_primary_kernel")?,
+            s3_omega_proj_fwd_q15: drv.get_function(m, "s3_rotor_omega_proj_fwd_q15_kernel")?,
+            s3_rot_chunk_fwd_p3_q30: drv.get_function(m, "s3_rotor_chunk_fwd_p3_q30_kernel")?,
+            s3_pri_quantize_qk_2i_i32: drv.get_function(m, "s3_primary_quantize_qk_2i_i32_kernel")?,
+            s3_pri_attn_fwd_i32: drv.get_function(m, "s3_primary_attn_fwd_i32_kernel")?,
             p13_add_f32: drv.get_function(m, "p13_add_f32_clamped_kernel")?,
             p13_adamw_f32: drv.get_function(m, "p13_adamw_f32_kernel")?,
         })
@@ -169,12 +181,14 @@ impl P13Kernels {
 /// Shared read-only Pillar 3 lookup tables uploaded to GPU once when `--s3-harmonics-native` is active.
 pub struct S3NativeTables<'a> {
     pub quats_f32: DeviceBuf<'a, f32>,
+    pub quats_q15: DeviceBuf<'a, i32>,
     pub coset_table: DeviceBuf<'a, u8>,
     pub rel_class_lut: DeviceBuf<'a, u8>,
     pub chi_f32: DeviceBuf<'a, f32>,
     pub null_perm: DeviceBuf<'a, u8>,
     pub j0_f32: DeviceBuf<'a, f32>,
     pub j0_q15: DeviceBuf<'a, i32>,
+    pub harm_table: S3HarmonicTable,
     pub null_mode: i32,
     pub grad_route: i32,
     pub l_max: usize,
@@ -192,10 +206,15 @@ impl<'a> S3NativeTables<'a> {
         let cb = Hopf2ICodebook::build();
         let alg = Hopf2IGroupAlgebra::build(&cb);
         let tbl = S3HarmonicTable::build(&cb, &alg);
+        let pri_tbl = S3PrimaryTables::global();
 
         let mut quats_flat = Vec::with_capacity(HOPF_2I_COUNT * 4);
         for q in &cb.quats_f32 {
             quats_flat.extend_from_slice(q);
+        }
+        let mut quats_q15_flat = Vec::with_capacity(HOPF_2I_COUNT * 4);
+        for q in &pri_tbl.quats_q15 {
+            quats_q15_flat.extend_from_slice(q);
         }
         let mut coset_flat = Vec::with_capacity(30 * 4);
         for row in &cb.coset_table {
@@ -227,12 +246,14 @@ impl<'a> S3NativeTables<'a> {
 
         Ok(Self {
             quats_f32: drv.htod_copy(&quats_flat)?,
+            quats_q15: drv.htod_copy(&quats_q15_flat)?,
             coset_table: drv.htod_copy(&coset_flat)?,
             rel_class_lut: drv.htod_copy(&rel_flat)?,
             chi_f32: drv.htod_copy(&chi_flat)?,
             null_perm: drv.htod_copy(&perm_bytes)?,
             j0_f32: drv.htod_copy(&[1.0f32, 0.0, 0.0])?,
             j0_q15: drv.htod_copy(&[Q15_ONE, 0, 0])?,
+            harm_table: tbl,
             null_mode: null_mode as i32,
             grad_route: grad_route as i32,
             l_max,
@@ -282,10 +303,20 @@ pub struct S3NativeBlock<'a> {
     pub saved_attn_meta: DeviceBuf<'a, f32>,
     pub saved_k_proj: DeviceBuf<'a, i32>,
     pub saved_q_proj: DeviceBuf<'a, i32>,
+
+    pub w_rotor_shadow: DeviceBuf<'a, f32>,
+    pub omega_head_shadow: DeviceBuf<'a, f32>,
+    pub gate_s3_shadow: DeviceBuf<'a, f32>,
+    pub w_rotor_q15: DeviceBuf<'a, i16>,
+    pub class_table_q10: DeviceBuf<'a, i16>,
+    pub gate_s3_q10: DeviceBuf<'a, i16>,
+    pub saved_q_gain_i32: DeviceBuf<'a, i32>,
+    pub saved_k_gain_i32: DeviceBuf<'a, i32>,
 }
 
 impl<'a> S3NativeBlock<'a> {
-    pub fn new(
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_primary(
         drv: &'a CudaDriver,
         block_idx: usize,
         batch: usize,
@@ -294,27 +325,114 @@ impl<'a> S3NativeBlock<'a> {
         qk_dim: usize,
         l_max: usize,
         s3_primary: bool,
+        harm_tbl: Option<&S3HarmonicTable>,
+        init_primary: Option<&S3PrimaryBlockParams>,
     ) -> Result<Self, String> {
         let mut gains_init = vec![0.0f32; num_heads * NUM_2I_CLASSES];
-        for h in 0..num_heads {
-            if s3_primary {
-                gains_init[h * NUM_2I_CLASSES] = 0.25f32;
-                if l_max >= 1 {
-                    gains_init[h * NUM_2I_CLASSES + 1] = 0.50f32;
-                }
-            } else {
-                gains_init[h * NUM_2I_CLASSES + 1] = 0.5f32; // starts at exact cosine χ₁/2
-            }
-        }
-        let omega_init: Vec<f32> = (0..num_heads).map(|h| 0.02f32 * ((h + 1) as f32)).collect();
-        let omega_q15_init: Vec<i32> = omega_init.iter().map(|&v| (v * 32768.0).round() as i32).collect();
+        let mut omega_init: Vec<f32> = (0..num_heads).map(|h| 0.02f32 * ((h + 1) as f32)).collect();
         let mut seed = 0x9130_0001u64 ^ ((block_idx as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let mut w_rot_init = vec![0.0f32; num_heads * 3 * 16];
         for w in &mut w_rot_init {
             seed = splitmix64(seed);
             *w = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.04;
         }
-        let gate_init = vec![if s3_primary { 0.10f32 } else { 0.02f32 }; num_heads];
+        let mut gate_init = vec![if s3_primary { 0.10f32 } else { 0.02f32 }; num_heads];
+
+        let mut w_rot_q15_init = Vec::new();
+        let omega_q15_init: Vec<i32>;
+        let mut class_q10_init = Vec::new();
+        let mut gate_q10_init = Vec::new();
+        let mut w_rot_sh_init = w_rot_init.clone();
+        let mut omega_sh_init = omega_init.clone();
+        let mut gate_sh_init = gate_init.clone();
+
+        if let Some(bp) = init_primary {
+            let owned_harm;
+            let tbl_ref = match harm_tbl {
+                Some(t) => t,
+                None => {
+                    let cb = Hopf2ICodebook::build();
+                    let alg = Hopf2IGroupAlgebra::build(&cb);
+                    owned_harm = S3HarmonicTable::build(&cb, &alg);
+                    &owned_harm
+                }
+            };
+            w_rot_q15_init = bp.w_rotor_q15.clone();
+            w_rot_init = bp.w_rotor_q15.iter().map(|&q| (q as f32) / 32768.0).collect();
+            w_rot_sh_init = w_rot_init.clone();
+
+            omega_q15_init = bp.omega_head_q15.iter().map(|&q| q as i32).collect();
+            omega_init = bp.omega_head_q15.iter().map(|&q| (q as f32) / 32768.0).collect();
+            omega_sh_init = omega_init.clone();
+
+            gate_q10_init = bp.gate_s3_q10.clone();
+            gate_init = bp.gate_s3_q10.iter().map(|&q| (q as f32) / 1024.0).collect();
+            gate_sh_init = gate_init.clone();
+
+            class_q10_init = bp.class_table_q10.clone();
+            for h in 0..num_heads {
+                let mut c_f64 = [0.0f64; NUM_2I_CLASSES];
+                for cls in 0..NUM_2I_CLASSES {
+                    c_f64[cls] = (bp.class_table_q10[h * NUM_2I_CLASSES + cls] as f64) / 1024.0;
+                }
+                let g_f64 = tbl_ref.class_to_gains_f64(&c_f64);
+                for ell in 0..NUM_2I_CLASSES {
+                    gains_init[h * NUM_2I_CLASSES + ell] = if ell <= l_max { g_f64[ell] as f32 } else { 0.0 };
+                }
+            }
+        } else {
+            for h in 0..num_heads {
+                if s3_primary {
+                    gains_init[h * NUM_2I_CLASSES] = 0.25f32;
+                    if l_max >= 1 {
+                        gains_init[h * NUM_2I_CLASSES + 1] = 0.50f32;
+                    }
+                } else {
+                    gains_init[h * NUM_2I_CLASSES + 1] = 0.5f32; // starts at exact cosine χ₁/2
+                }
+            }
+            if s3_primary {
+                let owned_harm;
+                let tbl_ref = match harm_tbl {
+                    Some(t) => t,
+                    None => {
+                        let cb = Hopf2ICodebook::build();
+                        let alg = Hopf2IGroupAlgebra::build(&cb);
+                        owned_harm = S3HarmonicTable::build(&cb, &alg);
+                        &owned_harm
+                    }
+                };
+                w_rot_q15_init = w_rot_sh_init
+                    .iter()
+                    .map(|&v| (v * 32768.0).round().clamp(-32767.0, 32767.0) as i16)
+                    .collect();
+                w_rot_init = w_rot_q15_init.iter().map(|&q| (q as f32) / 32768.0).collect();
+
+                omega_q15_init = omega_sh_init
+                    .iter()
+                    .map(|&v| (v * 32768.0).round().clamp(-32767.0, 32767.0) as i32)
+                    .collect();
+                omega_init = omega_q15_init.iter().map(|&q| (q as f32) / 32768.0).collect();
+
+                gate_q10_init = gate_sh_init
+                    .iter()
+                    .map(|&v| (v * 1024.0).round().clamp(-1024.0, 1024.0) as i16)
+                    .collect();
+                gate_init = gate_q10_init.iter().map(|&q| (q as f32) / 1024.0).collect();
+
+                class_q10_init = Vec::with_capacity(num_heads * NUM_2I_CLASSES);
+                for h in 0..num_heads {
+                    let mut g64 = [0.0f64; NUM_2I_CLASSES];
+                    for ell in 0..NUM_2I_CLASSES {
+                        g64[ell] = gains_init[h * NUM_2I_CLASSES + ell] as f64;
+                    }
+                    let cq = S3PrimaryBlockParams::quantize_class_table_q10(tbl_ref, &g64, l_max);
+                    class_q10_init.extend_from_slice(&cq);
+                }
+            } else {
+                omega_q15_init = omega_init.iter().map(|&v| (v * 32768.0).round() as i32).collect();
+            }
+        }
         let mut q0_q30_init = vec![0i32; batch * num_heads * 4];
         for i in 0..batch * num_heads {
             q0_q30_init[i * 4] = Q30_ONE;
@@ -364,6 +482,15 @@ impl<'a> S3NativeBlock<'a> {
             saved_attn_meta: drv.alloc_zeros::<f32>(if s3_primary { 0 } else { n_ht * 9 })?,
             saved_k_proj: drv.alloc_zeros::<i32>(if s3_primary { 0 } else { n_ht * 16 })?,
             saved_q_proj: drv.alloc_zeros::<i32>(if s3_primary { batch * t_len * qk_dim } else { 0 })?,
+
+            w_rotor_shadow: if s3_primary { drv.htod_copy(&w_rot_sh_init)? } else { drv.alloc_zeros::<f32>(0)? },
+            omega_head_shadow: if s3_primary { drv.htod_copy(&omega_sh_init)? } else { drv.alloc_zeros::<f32>(0)? },
+            gate_s3_shadow: if s3_primary { drv.htod_copy(&gate_sh_init)? } else { drv.alloc_zeros::<f32>(0)? },
+            w_rotor_q15: if s3_primary { drv.htod_copy(&w_rot_q15_init)? } else { drv.alloc_zeros::<i16>(0)? },
+            class_table_q10: if s3_primary { drv.htod_copy(&class_q10_init)? } else { drv.alloc_zeros::<i16>(0)? },
+            gate_s3_q10: if s3_primary { drv.htod_copy(&gate_q10_init)? } else { drv.alloc_zeros::<i16>(0)? },
+            saved_q_gain_i32: drv.alloc_zeros::<i32>(if s3_primary { n_ht } else { 0 })?,
+            saved_k_gain_i32: drv.alloc_zeros::<i32>(if s3_primary { n_ht } else { 0 })?,
         })
     }
 }
@@ -648,6 +775,127 @@ pub unsafe fn launch_s3_primary_fwd(
     ];
     drv.launch(
         pk.s3_pri_attn_fwd,
+        ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
+        (256, 1, 1),
+        0,
+        &mut attn_params,
+    )?;
+
+    Ok(())
+}
+
+/// Pure-integer `--s3-primary` forward serving/export-parity path (zero float).
+/// Matches `uor_r4_core::s3_harmonics::s3_primary_step_exact` bit-for-bit across arbitrary `T`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_s3_primary_serving_fwd(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut S3NativeTables<'_>,
+    sb: &mut S3NativeBlock<'_>,
+    saved_normed: *mut c_void,
+    q_proj: *mut c_void,
+    v_proj: *mut c_void,
+    carriers: *mut c_void,
+    batch: usize,
+    t_len: usize,
+    d_model: usize,
+    qk_dim: usize,
+    num_heads: usize,
+    coupling_k_q15: i32,
+) -> Result<(), String> {
+    let n_tok = batch * t_len;
+    let mut n_tok_i32 = n_tok as i32;
+    let mut b_i32 = batch as i32;
+    let mut t_i32 = t_len as i32;
+    let mut d_i32 = d_model as i32;
+    let mut qk_i32 = qk_dim as i32;
+    let mut h_i32 = num_heads as i32;
+    let num_chunks = t_len.div_ceil(64).max(1);
+    let mut nc_i32 = num_chunks as i32;
+    let mut coup_k = coupling_k_q15;
+
+    let mut op_params = [
+        saved_normed,
+        sb.w_rotor_q15.as_param(),
+        sb.omegas_q15.as_param(),
+        arg_ptr(&mut n_tok_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_omega_proj_fwd_q15, (n_tok as u32, 1, 1), (32, 1, 1), 0, &mut op_params)?;
+
+    let mut rp1_params = [
+        sb.omegas_q15.as_param(),
+        sb.omega_head_q15.as_param(),
+        tbl.j0_q15.as_param(),
+        sb.q_local_q30.as_param(),
+        sb.chunk_prod_q30.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_fwd_p1, (batch as u32, num_chunks as u32, 1), (32, 1, 1), 0, &mut rp1_params)?;
+
+    let mut rp2_params = [
+        sb.q0_q30.as_param(),
+        sb.chunk_prod_q30.as_param(),
+        tbl.j0_q15.as_param(),
+        arg_ptr(&mut coup_k),
+        sb.chunk_uncoupled_q30.as_param(),
+        sb.chunk_prefix_q30.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut nc_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_fwd_p2, (batch as u32, 1, 1), (32, 1, 1), 0, &mut rp2_params)?;
+
+    let mut rp3_params = [
+        sb.chunk_prefix_q30.as_param(),
+        sb.q_local_q30.as_param(),
+        sb.q_rotor_q30.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_fwd_p3_q30, ((batch * num_chunks) as u32, 1, 1), (256, 1, 1), 0, &mut rp3_params)?;
+
+    let mut q2i_params = [
+        q_proj,
+        sb.q_rotor_q30.as_param(),
+        tbl.quats_q15.as_param(),
+        sb.saved_q_idx.as_param(),
+        sb.saved_k_idx.as_param(),
+        sb.saved_q_gain_i32.as_param(),
+        sb.saved_k_gain_i32.as_param(),
+        arg_ptr(&mut n_tok_i32),
+        arg_ptr(&mut qk_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(
+        pk.s3_pri_quantize_qk_2i_i32,
+        ((n_tok * num_heads).div_ceil(256) as u32, 1, 1),
+        (256, 1, 1),
+        0,
+        &mut q2i_params,
+    )?;
+
+    let mut attn_params = [
+        v_proj,
+        tbl.rel_class_lut.as_param(),
+        sb.class_table_q10.as_param(),
+        sb.gate_s3_q10.as_param(),
+        sb.saved_q_idx.as_param(),
+        sb.saved_k_idx.as_param(),
+        sb.saved_q_gain_i32.as_param(),
+        sb.saved_k_gain_i32.as_param(),
+        carriers,
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(
+        pk.s3_pri_attn_fwd_i32,
         ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
         (256, 1, 1),
         0,
@@ -976,6 +1224,7 @@ pub unsafe fn launch_s3_native_bwd(
 pub unsafe fn commit_s3_native_adamw(
     drv: &CudaDriver,
     pk: &P13Kernels,
+    tbl: &mut S3NativeTables<'_>,
     sb: &mut S3NativeBlock<'_>,
     num_heads: usize,
     lr: f32,
@@ -1014,12 +1263,38 @@ pub unsafe fn commit_s3_native_adamw(
         drv.launch(pk.p13_adamw_f32, (cnt.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut params)
     };
     launch_upd(&mut sb.gains, &mut sb.gains_m, &mut sb.gains_v, &mut sb.grad_gains, num_heads * NUM_2I_CLASSES, 1e-4, 4.0)?;
-    launch_upd(&mut sb.omega_head, &mut sb.omega_head_m, &mut sb.omega_head_v, &mut sb.grad_omega_head, num_heads, 0.0, 0.5)?;
-    launch_upd(&mut sb.w_rotor_p13, &mut sb.w_rotor_p13_m, &mut sb.w_rotor_p13_v, &mut sb.grad_w_rotor_p13, num_heads * 3 * 16, 1e-3, 1.0)?;
-    launch_upd(&mut sb.gate_s3, &mut sb.gate_s3_m, &mut sb.gate_s3_v, &mut sb.grad_gate_s3, num_heads, 1e-4, 1.0)?;
-    let oh_f = drv.dtoh_copy(&sb.omega_head)?;
-    let oh_q: Vec<i32> = oh_f.iter().map(|&v| (v * 32768.0).round() as i32).collect();
-    drv.htod_copy_into(&oh_q, &mut sb.omega_head_q15)?;
+    if tbl.s3_primary {
+        launch_upd(&mut sb.omega_head_shadow, &mut sb.omega_head_m, &mut sb.omega_head_v, &mut sb.grad_omega_head, num_heads, 0.0, 0.5)?;
+        launch_upd(&mut sb.w_rotor_shadow, &mut sb.w_rotor_p13_m, &mut sb.w_rotor_p13_v, &mut sb.grad_w_rotor_p13, num_heads * 3 * 16, 1e-3, 1.0)?;
+        launch_upd(&mut sb.gate_s3_shadow, &mut sb.gate_s3_m, &mut sb.gate_s3_v, &mut sb.grad_gate_s3, num_heads, 1e-4, 1.0)?;
+        let mut h_i32 = num_heads as i32;
+        let mut lmax_i32 = tbl.l_max as i32;
+        let total_elems = num_heads * 48 + num_heads + num_heads * NUM_2I_CLASSES;
+        let mut q_params = [
+            sb.w_rotor_shadow.as_param(),
+            sb.omega_head_shadow.as_param(),
+            sb.gate_s3_shadow.as_param(),
+            sb.gains.as_param(),
+            tbl.chi_f32.as_param(),
+            sb.w_rotor_q15.as_param(),
+            sb.omega_head_q15.as_param(),
+            sb.gate_s3_q10.as_param(),
+            sb.class_table_q10.as_param(),
+            sb.w_rotor_p13.as_param(),
+            sb.omega_head.as_param(),
+            sb.gate_s3.as_param(),
+            arg_ptr(&mut h_i32),
+            arg_ptr(&mut lmax_i32),
+        ];
+        drv.launch(pk.s3_ste_quantize_primary, (total_elems.div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut q_params)?;
+    } else {
+        launch_upd(&mut sb.omega_head, &mut sb.omega_head_m, &mut sb.omega_head_v, &mut sb.grad_omega_head, num_heads, 0.0, 0.5)?;
+        launch_upd(&mut sb.w_rotor_p13, &mut sb.w_rotor_p13_m, &mut sb.w_rotor_p13_v, &mut sb.grad_w_rotor_p13, num_heads * 3 * 16, 1e-3, 1.0)?;
+        launch_upd(&mut sb.gate_s3, &mut sb.gate_s3_m, &mut sb.gate_s3_v, &mut sb.grad_gate_s3, num_heads, 1e-4, 1.0)?;
+        let oh_f = drv.dtoh_copy(&sb.omega_head)?;
+        let oh_q: Vec<i32> = oh_f.iter().map(|&v| (v * 32768.0).round() as i32).collect();
+        drv.htod_copy_into(&oh_q, &mut sb.omega_head_q15)?;
+    }
     Ok(())
 }
 
@@ -2592,6 +2867,105 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
         assert!(p3_om > 1e-2 && p3_oh > 1e-2, "G2-PRIMARY-LIVE null_mode=3 rotor grad collapsed: om={p3_om} oh={p3_oh}");
         println!(
             "  [G2-PRIMARY-LIVE] 2I W=64 fwd -> U'_ell bwd (|q_proj|~20 Q8): |delta_Q8| max={p_max} rms={p_rms:.2} | |grad_omegas|={p_om:.3e} |grad_oh|={p_oh:.3e} | null_mode=3: |delta_Q8| max={p3_max} rms={p3_rms:.2} |grad_omegas|={p3_om:.3e} |grad_oh|={p3_oh:.3e} | PASS"
+        );
+
+        // [G2-PRIMARY-TABLES] Verify locked FNV-1a checksums for quats_q15 and rel_class_lut
+        let pri_tbl_ref = S3PrimaryTables::global();
+        let q64 = quats_q15_fnv1a64(&pri_tbl_ref.quats_q15);
+        let q32 = quats_q15_fnv1a32(&pri_tbl_ref.quats_q15);
+        let r64 = rel_class_lut_fnv1a64(&pri_tbl_ref.rel_class_lut);
+        let r32 = rel_class_lut_fnv1a32(&pri_tbl_ref.rel_class_lut);
+        assert_eq!(q64, 0xf56d_ad2e_2e14_d04du64, "quats_q15 FNV1A_64 mismatch: 0x{q64:016x}");
+        assert_eq!(q32, 0x3926_a7edu32, "quats_q15 FNV1A_32 mismatch: 0x{q32:08x}");
+        assert_eq!(r64, 0x6fa4_1acc_1cf2_c8a5u64, "rel_class_lut FNV1A_64 mismatch: 0x{r64:016x}");
+        assert_eq!(r32, 0xaa50_8945u32, "rel_class_lut FNV1A_32 mismatch: 0x{r32:08x}");
+        println!(
+            "  [G2-PRIMARY-TABLES] quats_q15 FNV1A_64=0x{q64:016x} FNV1A_32=0x{q32:08x} | rel_class_lut FNV1A_64=0x{r64:016x} FNV1A_32=0x{r32:08x} | PASS"
+        );
+
+        // [G2-PRIMARY-SERVE-EXACT] Pure-integer CUDA serving path == CPU s3_primary_step_exact over T=150 (>64 & >128)
+        let t_srv = 150usize;
+        let h_srv = 8usize;
+        let d_srv = 512usize;
+        let dh_srv = d_srv / h_srv;
+        let qk_srv = 128usize;
+        let mut srv_seed = 0x5330_5E7E_0001u64;
+        let mut srv_normed = vec![0i32; t_srv * d_srv];
+        let mut srv_q_proj = vec![0i32; t_srv * qk_srv];
+        let mut srv_v_proj = vec![0i32; t_srv * d_srv];
+        let mut srv_car_init = vec![0i32; t_srv * d_srv];
+        for v in &mut srv_normed { srv_seed = splitmix64(srv_seed); *v = ((srv_seed % 513) as i32) - 256; }
+        for v in &mut srv_q_proj { srv_seed = splitmix64(srv_seed); *v = ((srv_seed % 81) as i32) - 40; }
+        for v in &mut srv_v_proj { srv_seed = splitmix64(srv_seed); *v = ((srv_seed % 2001) as i32) - 1000; }
+        for v in &mut srv_car_init { srv_seed = splitmix64(srv_seed); *v = ((srv_seed % 1001) as i32) - 500; }
+
+        let w_rot_q15_srv: Vec<i16> = (0..h_srv * 3 * 16).map(|_| {
+            srv_seed = splitmix64(srv_seed);
+            ((srv_seed % 1025) as i16) - 512
+        }).collect();
+        let oh_q15_srv: Vec<i16> = (0..h_srv).map(|h| 400 + h as i16 * 96).collect();
+        let mut cls_q10_srv = Vec::with_capacity(h_srv * NUM_2I_CLASSES);
+        for h in 0..h_srv {
+            let mut g_h = [0.0f64; NUM_2I_CLASSES];
+            g_h[0] = 0.25 + 0.03 * (h as f64);
+            g_h[1] = 0.50;
+            g_h[2] = -0.08;
+            let cq = S3PrimaryBlockParams::quantize_class_table_q10(&pri_tbl.harm_table, &g_h, 8);
+            cls_q10_srv.extend_from_slice(&cq);
+        }
+        let gate_q10_srv: Vec<i16> = (0..h_srv).map(|h| 128 + (h as i16) * 24).collect();
+        let srv_bp = S3PrimaryBlockParams {
+            w_rotor_q15: w_rot_q15_srv,
+            omega_head_q15: oh_q15_srv,
+            class_table_q10: cls_q10_srv,
+            gate_s3_q10: gate_q10_srv,
+        };
+        let srv_params = S3PrimaryParams {
+            version: 1,
+            window: 64,
+            l_max: 8,
+            coupling_k_q15: 1024,
+            blocks: vec![srv_bp.clone()],
+        };
+        srv_params.validate(1, h_srv)?;
+
+        let mut sb_srv = S3NativeBlock::new_with_primary(
+            &drv, 0, 1, t_srv, h_srv, qk_srv, 8, true, Some(&pri_tbl.harm_table), Some(&srv_bp),
+        )?;
+        let mut d_srv_normed = drv.htod_copy(&srv_normed)?;
+        let mut d_srv_qproj = drv.htod_copy(&srv_q_proj)?;
+        let mut d_srv_vproj = drv.htod_copy(&srv_v_proj)?;
+        let mut d_srv_car = drv.htod_copy(&srv_car_init)?;
+        unsafe {
+            launch_s3_primary_serving_fwd(
+                &drv, &pk, &mut pri_tbl, &mut sb_srv,
+                d_srv_normed.as_param(), d_srv_qproj.as_param(), d_srv_vproj.as_param(), d_srv_car.as_param(),
+                1, t_srv, d_srv, qk_srv, h_srv, 1024,
+            )?;
+        }
+        drv.synchronize()?;
+        let gpu_srv_car = drv.dtoh_copy(&d_srv_car)?;
+
+        let mut cpu_srv_car = srv_car_init.clone();
+        let mut blk_st = S3PrimaryBlockState::new(h_srv, dh_srv);
+        for t in 0..t_srv {
+            s3_primary_step_exact(
+                &srv_params,
+                0,
+                pri_tbl_ref,
+                &mut blk_st,
+                &srv_normed[t * d_srv..(t + 1) * d_srv],
+                &srv_q_proj[t * qk_srv..(t + 1) * qk_srv],
+                &srv_v_proj[t * d_srv..(t + 1) * d_srv],
+                &mut cpu_srv_car[t * d_srv..(t + 1) * d_srv],
+            );
+        }
+        let srv_mm = gpu_srv_car.iter().zip(&cpu_srv_car).filter(|(a, b)| a != b).count();
+        let srv_active_deltas = cpu_srv_car.iter().zip(&srv_car_init).filter(|(a, b)| a != b).count();
+        assert_eq!(srv_mm, 0, "G2-PRIMARY-SERVE-EXACT mismatch count={srv_mm} across T={t_srv}");
+        assert!(srv_active_deltas > d_srv * (t_srv / 2), "G2-PRIMARY-SERVE-EXACT insufficient active deltas ({srv_active_deltas})");
+        println!(
+            "  [G2-PRIMARY-SERVE-EXACT] T={t_srv} H={h_srv} d={d_srv} coupling=1024: gpu_vs_cpu_mismatches=0 (active_carrier_updates={srv_active_deltas}) | PASS"
         );
     }
 

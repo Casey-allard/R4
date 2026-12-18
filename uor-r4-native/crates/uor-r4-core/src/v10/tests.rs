@@ -969,3 +969,220 @@ fn stage3b_round_trips_in_v10_and_rejects_bad_trailer() {
     ));
     let _ = &mut f;
 }
+
+fn s3_primary_fixture(nb: usize, seed: u64, with_s3b: bool) -> UorlV10Model {
+    use crate::hopf2i::Hopf2IGroupAlgebra;
+    use crate::s3_harmonics::{
+        S3HarmonicTable, S3PrimaryBlockParams, S3PrimaryParams, NUM_2I_CLASSES,
+        S3_PRIMARY_DEFAULT_COUPLING_K_Q15, S3_PRIMARY_VERSION, S3_PRIMARY_WINDOW,
+    };
+    use crate::weight_codes::Hopf2ICodebook;
+    use crate::TernaryBitPlaneMatrix;
+
+    let mut cfg = small_cfg();
+    cfg.num_blocks = nb;
+    cfg.num_experts = 4;
+    let mut m = fixture(cfg, seed, false, None);
+    m.base.to_v11c(seed);
+    m.base.mem_mode = 10;
+    m.mem_mode_recorded = true;
+
+    let d = m.base.header.d_model as usize;
+    let nh = m.base.header.num_heads as usize;
+    let shm = m.base.header.sh_modes as usize;
+    let qk_dim = nh * shm;
+    for (bi, blk) in m.base.blocks.iter_mut().enumerate() {
+        let mut wq = TernaryBitPlaneMatrix::new_deterministic(
+            qk_dim,
+            d,
+            seed ^ 0x5330_0001 ^ ((bi as u64) << 16),
+        );
+        wq.row_scale_q15.fill(128);
+        blk.w_attn_q = wq;
+    }
+
+    let cb = Hopf2ICodebook::build();
+    let alg = Hopf2IGroupAlgebra::build(&cb);
+    let harm = S3HarmonicTable::build(&cb, &alg);
+    let mut rng = Rng(seed ^ 0x5330_5052);
+    let mut blocks = Vec::with_capacity(nb);
+    for b in 0..nb {
+        let w_rotor_q15: Vec<i16> = (0..(nh * 3 * 16))
+            .map(|_| (rng.below(1311) as i16) - 655)
+            .collect();
+        let omega_head_q15: Vec<i16> = (0..nh)
+            .map(|h| (655 * (h + 1) + b * 17) as i16)
+            .collect();
+        let mut class_table_q10 = Vec::with_capacity(nh * NUM_2I_CLASSES);
+        for h in 0..nh {
+            let mut g = [0.0f64; NUM_2I_CLASSES];
+            g[0] = 0.25;
+            g[1] = 0.50;
+            g[2] = 0.04 * ((h as f64) - 3.5);
+            let ct = S3PrimaryBlockParams::quantize_class_table_q10(&harm, &g, 8);
+            class_table_q10.extend_from_slice(&ct);
+        }
+        let gate_s3_q10 = vec![102i16; nh];
+        blocks.push(S3PrimaryBlockParams {
+            w_rotor_q15,
+            omega_head_q15,
+            class_table_q10,
+            gate_s3_q10,
+        });
+    }
+
+    m.base.s3_primary = Some(S3PrimaryParams {
+        version: S3_PRIMARY_VERSION,
+        window: S3_PRIMARY_WINDOW as u32,
+        l_max: 8,
+        coupling_k_q15: S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+        blocks,
+    });
+
+    if with_s3b {
+        let w_inj: Vec<i16> = (0..d).map(|i| 128 + ((i as i16 * 13) % 256)).collect();
+        m.base.stage3b = Some(crate::stage3::Stage3BParams {
+            n_low: 1,
+            n_up: 1,
+            n_post: nb - 2,
+            stride: 8,
+            w_up_inj_q10: w_inj,
+        });
+    }
+    m
+}
+
+#[test]
+fn s3_primary_round_trips_in_v10_and_rejects_bad_trailer() {
+    // 1. Flags-OFF v10 files remain byte-for-byte unchanged
+    let plain = mode_fixture(10);
+    let plain_bytes = plain.to_bytes().unwrap();
+    assert_eq!(flags_of(&plain_bytes) & V10_FLAG_S3_PRIMARY, 0);
+    assert!(UorlV10Model::from_bytes(&plain_bytes).unwrap().base.s3_primary.is_none());
+
+    // 2. Standalone S3Primary round-trip
+    let m = s3_primary_fixture(3, 19, false);
+    let bytes = m.to_bytes().unwrap();
+    assert_ne!(flags_of(&bytes) & V10_FLAG_S3_PRIMARY, 0);
+    assert_eq!(flags_of(&bytes) & V10_FLAG_STAGE3B, 0);
+    let back = UorlV10Model::from_bytes(&bytes).unwrap();
+    assert_eq!(back.base.s3_primary, m.base.s3_primary);
+    assert_eq!(back.to_bytes().unwrap(), bytes);
+    let p_orig = back.parity_probe();
+    assert_eq!(p_orig, m.parity_probe());
+
+    // Mutating gate_s3_q10 changes parity_probe (proving S3Primary actually drives inference)
+    let mut m_mut = m.clone();
+    m_mut.base.s3_primary.as_mut().unwrap().blocks[0].gate_s3_q10.fill(512);
+    assert_ne!(m_mut.parity_probe(), p_orig);
+
+    // 3. Combined Stage3B + S3Primary round-trip (trailer order [core] + [Stage3B] + [S3Primary])
+    let m_both = s3_primary_fixture(3, 23, true);
+    let bytes_both = m_both.to_bytes().unwrap();
+    assert_ne!(flags_of(&bytes_both) & V10_FLAG_S3_PRIMARY, 0);
+    assert_ne!(flags_of(&bytes_both) & V10_FLAG_STAGE3B, 0);
+    let back_both = UorlV10Model::from_bytes(&bytes_both).unwrap();
+    assert_eq!(back_both.base.stage3b, m_both.base.stage3b);
+    assert_eq!(back_both.base.s3_primary, m_both.base.s3_primary);
+    assert_eq!(back_both.to_bytes().unwrap(), bytes_both);
+    assert_eq!(back_both.parity_probe(), m_both.parity_probe());
+
+    // 4. Reject invalid l_max, coupling_k_q15, version, window, gate_s3_q10, and w_attn_q.rows != qk_dim
+    let mut bad_l = m.clone();
+    bad_l.base.s3_primary.as_mut().unwrap().l_max = 3;
+    assert!(matches!(bad_l.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+
+    let mut bad_k = m.clone();
+    bad_k.base.s3_primary.as_mut().unwrap().coupling_k_q15 = 32_769;
+    assert!(matches!(bad_k.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+
+    let mut bad_v = m.clone();
+    bad_v.base.s3_primary.as_mut().unwrap().version = 2;
+    assert!(matches!(bad_v.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+
+    let mut bad_w = m.clone();
+    bad_w.base.s3_primary.as_mut().unwrap().window = 32;
+    assert!(matches!(bad_w.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+
+    let mut bad_g = m.clone();
+    bad_g.base.s3_primary.as_mut().unwrap().blocks[0].gate_s3_q10[0] = 1025;
+    assert!(matches!(bad_g.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+
+    // check_mem_mode rejects mem_mode >= 7 if w_attn_q.rows == num_heads instead of num_heads * sh_modes
+    let mut bad_q = m.clone();
+    let d = bad_q.base.header.d_model as usize;
+    let nh = bad_q.base.header.num_heads as usize;
+    bad_q.base.blocks[0].w_attn_q = crate::TernaryBitPlaneMatrix::new_deterministic(nh, d, 77);
+    assert!(matches!(bad_q.to_bytes(), Err(V10Error::ShapeMismatch(_))));
+
+    // 5. Truncated body_bytes with V10_FLAG_S3_PRIMARY set is rejected loudly
+    let mut trunc = plain_bytes.clone();
+    let f = flags_of(&trunc) | V10_FLAG_S3_PRIMARY;
+    let body_bytes_small = 128u64;
+    trunc[80..84].copy_from_slice(&f.to_le_bytes());
+    trunc[104..112].copy_from_slice(&body_bytes_small.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&trunc),
+        Err(V10Error::BadExtField { field: "body_bytes", .. })
+    ));
+
+    // Unknown flag bit remains rejected
+    let mut bad_flag = bytes.clone();
+    let uf = flags_of(&bad_flag) | (1 << 16);
+    bad_flag[80..84].copy_from_slice(&uf.to_le_bytes());
+    assert!(matches!(
+        UorlV10Model::from_bytes(&bad_flag),
+        Err(V10Error::BadExtField { field: "flags", .. })
+    ));
+}
+
+#[test]
+fn s3_primary_full_model_forward_and_stage3b_cadence_parity() {
+    use crate::model::forward_step_exact;
+    use crate::SpeakerPhase;
+
+    // 1. Flat S3Primary full-model exact rollout across 140 tokens (crossing W=64 & chunk=64,128)
+    let m_flat = s3_primary_fixture(2, 41, false);
+    let mut st_a = m_flat.new_state();
+    let mut st_b = m_flat.new_state();
+    let vocab = m_flat.base.header.vocab_size as usize;
+    let mut out_a = Vec::with_capacity(140);
+    let mut out_b = Vec::with_capacity(140);
+    for t in 0..140usize {
+        let tok = ((t * 37 + 5) % vocab) as u32;
+        let spk = if (t & 1) == 0 { SpeakerPhase::User } else { SpeakerPhase::Assistant };
+        out_a.push(m_flat.forward_step(&mut st_a, tok, spk, false).0);
+        out_b.push(m_flat.forward_step(&mut st_b, tok, spk, false).0);
+    }
+    assert_eq!(out_a, out_b);
+    assert_eq!(st_a.s3_primary_states[0].tok_pos, 140);
+    assert_eq!(st_a.s3_primary_states[1].tok_pos, 140);
+
+    // 2. Stage3B (stride=8) + S3Primary: upper block steps once every 8 tokens!
+    let m_s3b = s3_primary_fixture(3, 55, true);
+    let mut st_s3b = m_s3b.new_state();
+    for t in 0..24usize {
+        let tok = ((t * 19 + 3) % vocab) as u32;
+        let _ = m_s3b.forward_step(&mut st_s3b, tok, SpeakerPhase::User, false);
+    }
+    assert_eq!(st_s3b.s3_primary_states[0].tok_pos, 24); // lower block
+    assert_eq!(st_s3b.s3_primary_states[1].tok_pos, 3);  // upper block (24 / 8 = 3)
+    assert_eq!(st_s3b.s3_primary_states[2].tok_pos, 24); // post block
+
+    // 3. Direct UorlV2Model::forward_step_exact determinism check
+    let mut v2 = m_flat.base.clone();
+    for blk in &mut v2.blocks {
+        blk.experts_up = (0..4)
+            .map(|e| crate::TernaryBitPlaneMatrix::new_deterministic(64, 256, 900 + e))
+            .collect();
+        blk.experts_down = (0..4)
+            .map(|e| crate::TernaryBitPlaneMatrix::new_deterministic(256, 64, 950 + e))
+            .collect();
+    }
+    let mut st_v2 = crate::model::UorlV2State::new(&v2.header);
+    let r1 = forward_step_exact(&v2, &mut st_v2, 7, SpeakerPhase::User, false);
+    let mut st_v2_2 = crate::model::UorlV2State::new(&v2.header);
+    let r2 = forward_step_exact(&v2, &mut st_v2_2, 7, SpeakerPhase::User, false);
+    assert_eq!(r1.0, r2.0);
+    assert_eq!(r1.1, r2.1);
+}

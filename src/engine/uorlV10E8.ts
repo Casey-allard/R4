@@ -23,6 +23,8 @@ export const UORL_V10_PARITY_SEED = 0x554f_524c_000a_0000n;
 
 export const UORL_V10_FLAG_TRAINED = 1 << 0;
 export const UORL_V10_FLAG_TOKENIZER_EMBEDDED = 1 << 1;
+/** Flags bit 5: the file appends a Pillar 3 `--s3-primary` trailer (after Stage 3B if present) to the body. */
+export const UORL_V10_FLAG_S3_PRIMARY = 1 << 5;
 /** Flags bit 6: the file appends a Stage 3B temporal R4-on-R4 trailer to the body. */
 export const UORL_V10_FLAG_STAGE3B = 1 << 6;
 /** Flags bit 7: the file records its `mem_mode` in bits 8..15. Clear in files from before this bit (mode unknown). */
@@ -34,6 +36,7 @@ export const UORL_V10_MEM_MODE_MAX = 10;
 export const UORL_V10_FLAGS_KNOWN_MASK =
   UORL_V10_FLAG_TRAINED |
   UORL_V10_FLAG_TOKENIZER_EMBEDDED |
+  UORL_V10_FLAG_S3_PRIMARY |
   UORL_V10_FLAG_STAGE3B |
   UORL_V10_FLAG_MEM_MODE |
   UORL_V10_MEM_MODE_MASK;
@@ -372,6 +375,25 @@ export interface UorlStage3BConfig {
   wUpInjQ10: Int16Array;
 }
 
+export interface UorlS3PrimaryBlockConfig {
+  /** `[numHeads * 3 * 16]` i16 LE in Q15. */
+  wRotorQ15: Int16Array;
+  /** `[numHeads]` i16 LE in Q15. */
+  omegaHeadQ15: Int16Array;
+  /** `[numHeads * 9]` i16 LE in Q10 (in `[-32767, 32767]`). */
+  classTableQ10: Int16Array;
+  /** `[numHeads]` i16 LE in Q10 (in `[-1024, 1024]`). */
+  gateS3Q10: Int16Array;
+}
+
+export interface UorlS3PrimaryConfig {
+  readonly version: number;
+  readonly window: number;
+  readonly lMax: number;
+  readonly couplingKQ15: number;
+  readonly blocks: UorlS3PrimaryBlockConfig[];
+}
+
 export interface UorlV10ExtHeader {
   readonly extBytes: number;
   readonly weightCode: number;
@@ -380,6 +402,7 @@ export interface UorlV10ExtHeader {
   readonly flags: number;
   readonly trained: boolean;
   readonly tokenizerEmbedded: boolean;
+  readonly s3Primary: boolean;
   readonly stage3b: boolean;
   /** The memory mode the file records, or undefined for files from before flags bit 7. */
   readonly memMode?: number;
@@ -745,6 +768,7 @@ export function parseUorlV10Sections(
     flags,
     trained,
     tokenizerEmbedded,
+    s3Primary: (flags & UORL_V10_FLAG_S3_PRIMARY) !== 0,
     stage3b: (flags & UORL_V10_FLAG_STAGE3B) !== 0,
     memMode,
     valNllX10000,
@@ -1406,4 +1430,833 @@ export function assembleUorlV10Bytes(params: {
   }
 
   return out;
+}
+
+// ============================================================================
+// 8. PILLAR 3 `--s3-primary` CONSTANTS, TRAILER, 2I TABLES & EXACT STEP
+// ============================================================================
+
+export const S3_PRIMARY_VERSION = 1;
+export const S3_PRIMARY_WINDOW = 64;
+export const S3_ROT_CHUNK = 64;
+export const S3_PRIMARY_DEFAULT_COUPLING_K_Q15 = 1024;
+export const S3_PRIMARY_MAX_COUPLING_K_Q15 = 32_768;
+export const S3_PRIMARY_NUM_2I_CLASSES = 9;
+export const S3_PRIMARY_HOPF_2I_COUNT = 120;
+export const S3_PRIMARY_Q30_ONE = 1 << 30;
+export const S3_PRIMARY_Q15_ONE = 1 << 15;
+export const S3_PRIMARY_PHI_Q30 = 1_737_350_783n;
+
+export const S3_PRIMARY_FNV1A_64_OFFSET = 0xcbf2_9ce4_8422_2325n;
+export const S3_PRIMARY_FNV1A_64_PRIME = 0x0000_0100_0000_01b3n;
+export const S3_PRIMARY_FNV1A_32_OFFSET = 0x811c_9dc5;
+export const S3_PRIMARY_FNV1A_32_PRIME = 0x0100_0193;
+
+export const S3_PRIMARY_QUATS_Q15_FNV1A64 = 0xf56d_ad2e_2e14_d04dn;
+export const S3_PRIMARY_QUATS_Q15_FNV1A32 = 0x3926_a7ed;
+export const S3_PRIMARY_REL_CLASS_LUT_FNV1A64 = 0x6fa4_1acc_1cf2_c8a5n;
+export const S3_PRIMARY_REL_CLASS_LUT_FNV1A32 = 0xaa50_8945;
+
+const S3_MASK_U64 = (1n << 64n) - 1n;
+
+/** Standard 64-bit FNV-1a over raw bytes (matches `uor_r4_core::s3_harmonics::fnv1a_64_bytes`). */
+export function fnv1a64Bytes(bytes: Uint8Array): bigint {
+  let h = S3_PRIMARY_FNV1A_64_OFFSET;
+  for (let i = 0; i < bytes.byteLength; i++) {
+    h = ((h ^ BigInt(bytes[i])) * S3_PRIMARY_FNV1A_64_PRIME) & S3_MASK_U64;
+  }
+  return h;
+}
+
+/** Standard 32-bit FNV-1a over raw bytes (matches `uor_r4_core::s3_harmonics::fnv1a_32_bytes`). */
+export function fnv1a32Bytes(bytes: Uint8Array): number {
+  let h = S3_PRIMARY_FNV1A_32_OFFSET >>> 0;
+  for (let i = 0; i < bytes.byteLength; i++) {
+    h = Math.imul((h ^ bytes[i]) >>> 0, S3_PRIMARY_FNV1A_32_PRIME) >>> 0;
+  }
+  return h >>> 0;
+}
+
+export function quatsQ15Fnv1a64(quatsQ15: Int32Array): bigint {
+  const buf = new Uint8Array(quatsQ15.length * 4);
+  const dv = new DataView(buf.buffer);
+  for (let i = 0; i < quatsQ15.length; i++) {
+    dv.setInt32(i * 4, quatsQ15[i], true);
+  }
+  return fnv1a64Bytes(buf);
+}
+
+export function quatsQ15Fnv1a32(quatsQ15: Int32Array): number {
+  const buf = new Uint8Array(quatsQ15.length * 4);
+  const dv = new DataView(buf.buffer);
+  for (let i = 0; i < quatsQ15.length; i++) {
+    dv.setInt32(i * 4, quatsQ15[i], true);
+  }
+  return fnv1a32Bytes(buf);
+}
+
+export function relClassLutFnv1a64(relClassLut: Uint8Array): bigint {
+  return fnv1a64Bytes(relClassLut);
+}
+
+export function relClassLutFnv1a32(relClassLut: Uint8Array): number {
+  return fnv1a32Bytes(relClassLut);
+}
+
+export interface S3PrimaryTables {
+  /** Row-major `[120][4]` Q15 unit quaternions (`480` i32 = `1,920` B LE). */
+  readonly quatsQ15: Int32Array;
+  /** Row-major `[120][120]` relative conjugacy class LUT (`14,400` u8). */
+  readonly relClassLut: Uint8Array;
+  /** `[120]` class index `0..8` for each element of `2I`. */
+  readonly classOf: Uint8Array;
+}
+
+const EVEN_PERMS_4_2I: readonly (readonly [number, number, number, number])[] = [
+  [0, 1, 2, 3],
+  [0, 2, 3, 1],
+  [0, 3, 1, 2],
+  [1, 0, 3, 2],
+  [1, 2, 0, 3],
+  [1, 3, 2, 0],
+  [2, 0, 1, 3],
+  [2, 1, 3, 0],
+  [2, 3, 0, 1],
+  [3, 0, 2, 1],
+  [3, 1, 0, 2],
+  [3, 2, 1, 0],
+];
+
+const CLASS_2RE_ZPHI_SPEC_2I: readonly (readonly [number, number])[] = [
+  [2, 0],  // 0: Re = 1        (cos 0°),   size 1
+  [0, 1],  // 1: Re = φ/2      (cos 36°),  size 12
+  [1, 0],  // 2: Re = 1/2      (cos 60°),  size 20
+  [-1, 1], // 3: Re = 1/(2φ)   (cos 72°),  size 12
+  [0, 0],  // 4: Re = 0        (cos 90°),  size 30
+  [1, -1], // 5: Re = -1/(2φ)  (cos 108°), size 12
+  [-1, 0], // 6: Re = -1/2     (cos 120°), size 20
+  [0, -1], // 7: Re = -φ/2     (cos 144°), size 12
+  [-2, 0], // 8: Re = -1       (cos 180°), size 1
+];
+
+const CLASS_SIZES_2I_SPEC = [1, 12, 20, 12, 30, 12, 20, 12, 1];
+
+function zphiToQ15Half(a: number, b: number): number {
+  // Exact mirror of ZPhi::new(a, b).to_q15() >> 1
+  const q30 = (BigInt(a) << 30n) + BigInt(b) * S3_PRIMARY_PHI_Q30;
+  const twoQQ15 = (q30 + (1n << 14n)) >> 15n;
+  return Number(twoQQ15 >> 1n);
+}
+
+function qmulI32(
+  u: readonly [number, number, number, number],
+  v: readonly [number, number, number, number]
+): [number, number, number, number] {
+  return [
+    u[0] * v[0] - u[1] * v[1] - u[2] * v[2] - u[3] * v[3],
+    u[0] * v[1] + u[1] * v[0] + u[2] * v[3] - u[3] * v[2],
+    u[0] * v[2] - u[1] * v[3] + u[2] * v[0] + u[3] * v[1],
+    u[0] * v[3] + u[1] * v[2] - u[2] * v[1] + u[3] * v[0],
+  ];
+}
+
+function zphiQuatMul2x(
+  a1: readonly [number, number, number, number],
+  b1: readonly [number, number, number, number],
+  a2: readonly [number, number, number, number],
+  b2: readonly [number, number, number, number]
+): [[number, number, number, number], [number, number, number, number]] {
+  const a1a2 = qmulI32(a1, a2);
+  const b1b2 = qmulI32(b1, b2);
+  const a1b2 = qmulI32(a1, b2);
+  const b1a2 = qmulI32(b1, a2);
+  const aOut: [number, number, number, number] = [0, 0, 0, 0];
+  const bOut: [number, number, number, number] = [0, 0, 0, 0];
+  for (let k = 0; k < 4; k++) {
+    const numA = a1a2[k] + b1b2[k];
+    const numB = a1b2[k] + b1a2[k] + b1b2[k];
+    if ((numA & 1) !== 0 || (numB & 1) !== 0) {
+      throw new Error('2I Z[phi] multiplication parity error');
+    }
+    aOut[k] = numA >> 1;
+    bOut[k] = numB >> 1;
+  }
+  return [aOut, bOut];
+}
+
+/**
+ * Pure-integer builder for the canonical `2I` `quats_q15[120][4]` and `rel_class_lut[120][120]`
+ * tables (zero floats), matching `uor_r4_core::s3_harmonics::S3PrimaryTables::build()` bit-for-bit.
+ */
+export function buildS3PrimaryTables(): S3PrimaryTables {
+  const N = S3_PRIMARY_HOPF_2I_COUNT;
+  const zPhiA: [number, number, number, number][] = [];
+  const zPhiB: [number, number, number, number][] = [];
+  const keyToIdx = new Map<string, number>();
+
+  const push = (
+    a: [number, number, number, number],
+    b: [number, number, number, number]
+  ): void => {
+    const key = `${a[0]},${a[1]},${a[2]},${a[3]}|${b[0]},${b[1]},${b[2]},${b[3]}`;
+    if (keyToIdx.has(key)) return;
+    keyToIdx.set(key, zPhiA.length);
+    zPhiA.push(a);
+    zPhiB.push(b);
+  };
+
+  // 8 axis quaternions
+  for (let axis = 0; axis < 4; axis++) {
+    for (const s of [1, -1]) {
+      const a: [number, number, number, number] = [0, 0, 0, 0];
+      a[axis] = s * 2;
+      push(a, [0, 0, 0, 0]);
+    }
+  }
+  // 16 half-integer quaternions
+  for (let mask = 0; mask < 16; mask++) {
+    push(
+      [
+        (mask & 1) !== 0 ? -1 : 1,
+        (mask & 2) !== 0 ? -1 : 1,
+        (mask & 4) !== 0 ? -1 : 1,
+        (mask & 8) !== 0 ? -1 : 1,
+      ],
+      [0, 0, 0, 0]
+    );
+  }
+  // 96 golden quaternions
+  for (const perm of EVEN_PERMS_4_2I) {
+    for (let sm = 0; sm < 8; sm++) {
+      const s0 = (sm & 1) !== 0 ? -1 : 1;
+      const s1 = (sm & 2) !== 0 ? -1 : 1;
+      const s2 = (sm & 4) !== 0 ? -1 : 1;
+      const baseA = [0, s1, -s2, 0];
+      const baseB = [s0, 0, s2, 0];
+      const a: [number, number, number, number] = [0, 0, 0, 0];
+      const b: [number, number, number, number] = [0, 0, 0, 0];
+      for (let k = 0; k < 4; k++) {
+        a[perm[k]] = baseA[k];
+        b[perm[k]] = baseB[k];
+      }
+      push(a, b);
+    }
+  }
+  if (zPhiA.length !== N) {
+    throw new Error(`Expected ${N} 2I elements, built ${zPhiA.length}`);
+  }
+
+  // Exact quats_q15[120][4]
+  const quatsQ15 = new Int32Array(N * 4);
+  for (let i = 0; i < N; i++) {
+    for (let c = 0; c < 4; c++) {
+      quatsQ15[i * 4 + c] = zphiToQ15Half(zPhiA[i][c], zPhiB[i][c]);
+    }
+  }
+
+  // Exact class_of[120]
+  const classOf = new Uint8Array(N);
+  const classSizes = new Array<number>(S3_PRIMARY_NUM_2I_CLASSES).fill(0);
+  for (let i = 0; i < N; i++) {
+    const a0 = zPhiA[i][0];
+    const b0 = zPhiB[i][0];
+    let cls = -1;
+    for (let c = 0; c < CLASS_2RE_ZPHI_SPEC_2I.length; c++) {
+      if (CLASS_2RE_ZPHI_SPEC_2I[c][0] === a0 && CLASS_2RE_ZPHI_SPEC_2I[c][1] === b0) {
+        cls = c;
+        break;
+      }
+    }
+    if (cls < 0) {
+      throw new Error(`2I element ${i} (${a0}, ${b0}) not in canonical conjugacy class`);
+    }
+    classOf[i] = cls;
+    classSizes[cls] += 1;
+  }
+  for (let c = 0; c < S3_PRIMARY_NUM_2I_CLASSES; c++) {
+    if (classSizes[c] !== CLASS_SIZES_2I_SPEC[c]) {
+      throw new Error(`2I class ${c} size mismatch: ${classSizes[c]} != ${CLASS_SIZES_2I_SPEC[c]}`);
+    }
+  }
+
+  // Inverse table & exact group multiplication -> rel_class_lut[q][k] = class(q^-1 * k)
+  const invTable = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    const ca: [number, number, number, number] = [
+      zPhiA[i][0], -zPhiA[i][1], -zPhiA[i][2], -zPhiA[i][3],
+    ];
+    const cb: [number, number, number, number] = [
+      zPhiB[i][0], -zPhiB[i][1], -zPhiB[i][2], -zPhiB[i][3],
+    ];
+    const key = `${ca[0]},${ca[1]},${ca[2]},${ca[3]}|${cb[0]},${cb[1]},${cb[2]},${cb[3]}`;
+    const inv = keyToIdx.get(key);
+    if (inv === undefined) {
+      throw new Error(`2I inverse missing for element ${i}`);
+    }
+    invTable[i] = inv;
+  }
+
+  const relClassLut = new Uint8Array(N * N);
+  for (let q = 0; q < N; q++) {
+    const qInv = invTable[q];
+    const rowBase = q * N;
+    for (let k = 0; k < N; k++) {
+      const [ao, bo] = zphiQuatMul2x(zPhiA[qInv], zPhiB[qInv], zPhiA[k], zPhiB[k]);
+      const key = `${ao[0]},${ao[1]},${ao[2]},${ao[3]}|${bo[0]},${bo[1]},${bo[2]},${bo[3]}`;
+      const rel = keyToIdx.get(key);
+      if (rel === undefined) {
+        throw new Error(`2I product missing for (${qInv}, ${k})`);
+      }
+      relClassLut[rowBase + k] = classOf[rel];
+    }
+  }
+
+  return { quatsQ15, relClassLut, classOf };
+}
+
+let cachedS3PrimaryTables: S3PrimaryTables | null = null;
+
+/** Returns cached canonical `2I` `quats_q15` + `rel_class_lut` tables (verified against locked FNV-1a checksums). */
+export function getS3PrimaryTables(): S3PrimaryTables {
+  if (!cachedS3PrimaryTables) {
+    const built = buildS3PrimaryTables();
+    const q64 = quatsQ15Fnv1a64(built.quatsQ15);
+    const l64 = relClassLutFnv1a64(built.relClassLut);
+    if (q64 !== S3_PRIMARY_QUATS_Q15_FNV1A64 || l64 !== S3_PRIMARY_REL_CLASS_LUT_FNV1A64) {
+      throw new Error(
+        `S3Primary 2I table checksum mismatch: quats=0x${q64.toString(16)}, lut=0x${l64.toString(16)}`
+      );
+    }
+    cachedS3PrimaryTables = built;
+  }
+  return cachedS3PrimaryTables;
+}
+
+export function s3PrimaryTrailerBytes(numBlocks: number, numHeads: number): number {
+  return 16 + numBlocks * 2 * numHeads * 59;
+}
+
+export function validateS3PrimaryConfig(
+  cfg: UorlS3PrimaryConfig,
+  numBlocks: number,
+  numHeads: number
+): void {
+  if (cfg.version !== S3_PRIMARY_VERSION) {
+    throw new Error(
+      `UORL v10 s3_primary unsupported version ${cfg.version} (expected ${S3_PRIMARY_VERSION})`
+    );
+  }
+  if (cfg.window !== S3_PRIMARY_WINDOW) {
+    throw new Error(
+      `UORL v10 s3_primary unsupported window ${cfg.window} (expected ${S3_PRIMARY_WINDOW})`
+    );
+  }
+  if (cfg.lMax !== 1 && cfg.lMax !== 2 && cfg.lMax !== 4 && cfg.lMax !== 8) {
+    throw new Error(
+      `UORL v10 s3_primary invalid l_max ${cfg.lMax} (expected one of 1, 2, 4, 8)`
+    );
+  }
+  if (
+    !Number.isInteger(cfg.couplingKQ15) ||
+    cfg.couplingKQ15 < 0 ||
+    cfg.couplingKQ15 > S3_PRIMARY_MAX_COUPLING_K_Q15
+  ) {
+    throw new Error(
+      `UORL v10 s3_primary coupling_k_q15 ${cfg.couplingKQ15} out of [0, ${S3_PRIMARY_MAX_COUPLING_K_Q15}]`
+    );
+  }
+  if (numHeads < 1) {
+    throw new Error('UORL v10 s3_primary requires num_heads >= 1');
+  }
+  if (cfg.blocks.length !== numBlocks) {
+    throw new Error(
+      `UORL v10 s3_primary blocks len ${cfg.blocks.length} != num_blocks ${numBlocks}`
+    );
+  }
+  const wantW = numHeads * 3 * 16;
+  const wantC = numHeads * S3_PRIMARY_NUM_2I_CLASSES;
+  for (let b = 0; b < numBlocks; b++) {
+    const blk = cfg.blocks[b];
+    if (blk.wRotorQ15.length !== wantW) {
+      throw new Error(
+        `UORL v10 s3_primary block ${b}: w_rotor_q15 len ${blk.wRotorQ15.length} != ${wantW}`
+      );
+    }
+    if (blk.omegaHeadQ15.length !== numHeads) {
+      throw new Error(
+        `UORL v10 s3_primary block ${b}: omega_head_q15 len ${blk.omegaHeadQ15.length} != ${numHeads}`
+      );
+    }
+    if (blk.classTableQ10.length !== wantC) {
+      throw new Error(
+        `UORL v10 s3_primary block ${b}: class_table_q10 len ${blk.classTableQ10.length} != ${wantC}`
+      );
+    }
+    for (let i = 0; i < wantC; i++) {
+      if (blk.classTableQ10[i] === -32768) {
+        throw new Error(
+          `UORL v10 s3_primary block ${b}: class_table_q10[${i}] = -32768 out of [-32767, 32767]`
+        );
+      }
+    }
+    if (blk.gateS3Q10.length !== numHeads) {
+      throw new Error(
+        `UORL v10 s3_primary block ${b}: gate_s3_q10 len ${blk.gateS3Q10.length} != ${numHeads}`
+      );
+    }
+    for (let h = 0; h < numHeads; h++) {
+      const g = blk.gateS3Q10[h];
+      if (g < -1024 || g > 1024) {
+        throw new Error(
+          `UORL v10 s3_primary block ${b}: gate_s3_q10[${h}] = ${g} out of [-1024, 1024]`
+        );
+      }
+    }
+  }
+}
+
+export function parseS3PrimaryTrailer(
+  dv: DataView,
+  offset: number,
+  byteLength: number,
+  numBlocks: number,
+  numHeads: number
+): UorlS3PrimaryConfig {
+  const expected = s3PrimaryTrailerBytes(numBlocks, numHeads);
+  if (byteLength !== expected || offset + expected > dv.byteLength) {
+    throw new Error(
+      `UORL v10 s3_primary trailer truncated/size mismatch: got ${byteLength}, expected ${expected}`
+    );
+  }
+  const version = dv.getUint32(offset + 0, true);
+  const window = dv.getUint32(offset + 4, true);
+  const lMax = dv.getUint32(offset + 8, true);
+  const couplingKQ15 = dv.getUint32(offset + 12, true);
+  let pos = offset + 16;
+  const readI16 = (count: number): Int16Array => {
+    const out = new Int16Array(count);
+    for (let i = 0; i < count; i++) {
+      out[i] = dv.getInt16(pos + i * 2, true);
+    }
+    pos += count * 2;
+    return out;
+  };
+  const blocks: UorlS3PrimaryBlockConfig[] = [];
+  for (let b = 0; b < numBlocks; b++) {
+    const wRotorQ15 = readI16(numHeads * 3 * 16);
+    const omegaHeadQ15 = readI16(numHeads);
+    const classTableQ10 = readI16(numHeads * S3_PRIMARY_NUM_2I_CLASSES);
+    const gateS3Q10 = readI16(numHeads);
+    blocks.push({ wRotorQ15, omegaHeadQ15, classTableQ10, gateS3Q10 });
+  }
+  const cfg: UorlS3PrimaryConfig = { version, window, lMax, couplingKQ15, blocks };
+  validateS3PrimaryConfig(cfg, numBlocks, numHeads);
+  return cfg;
+}
+
+export function writeS3PrimaryTrailer(
+  dv: DataView,
+  offset: number,
+  cfg: UorlS3PrimaryConfig,
+  numBlocks: number,
+  numHeads: number
+): number {
+  validateS3PrimaryConfig(cfg, numBlocks, numHeads);
+  dv.setUint32(offset + 0, cfg.version >>> 0, true);
+  dv.setUint32(offset + 4, cfg.window >>> 0, true);
+  dv.setUint32(offset + 8, cfg.lMax >>> 0, true);
+  dv.setUint32(offset + 12, cfg.couplingKQ15 >>> 0, true);
+  let pos = offset + 16;
+  const writeI16 = (arr: Int16Array): void => {
+    for (let i = 0; i < arr.length; i++) {
+      dv.setInt16(pos + i * 2, arr[i], true);
+    }
+    pos += arr.length * 2;
+  };
+  for (let b = 0; b < numBlocks; b++) {
+    const blk = cfg.blocks[b];
+    writeI16(blk.wRotorQ15);
+    writeI16(blk.omegaHeadQ15);
+    writeI16(blk.classTableQ10);
+    writeI16(blk.gateS3Q10);
+  }
+  return pos - offset;
+}
+
+/** Persistent `O(1)` streaming state for one `--s3-primary` geometric block (`W=64` ring buffer). */
+export interface S3PrimaryBlockState {
+  readonly numHeads: number;
+  readonly dHead: number;
+  tokPos: number;
+  chunkPrefix: Int32Array; // [numHeads * 4] Q30
+  qLocal: Int32Array;      // [numHeads * 4] Q30
+  histKIdx: Uint8Array;    // [64 * numHeads]
+  histKGain: Int32Array;   // [64 * numHeads]
+  histVQ8: Int16Array;     // [64 * numHeads * dHead]
+}
+
+export function createS3PrimaryBlockState(numHeads: number, dHead: number): S3PrimaryBlockState {
+  const chunkPrefix = new Int32Array(numHeads * 4);
+  const qLocal = new Int32Array(numHeads * 4);
+  for (let h = 0; h < numHeads; h++) {
+    chunkPrefix[h * 4] = S3_PRIMARY_Q30_ONE;
+    qLocal[h * 4] = S3_PRIMARY_Q30_ONE;
+  }
+  return {
+    numHeads,
+    dHead,
+    tokPos: 0,
+    chunkPrefix,
+    qLocal,
+    histKIdx: new Uint8Array(S3_PRIMARY_WINDOW * numHeads),
+    histKGain: new Int32Array(S3_PRIMARY_WINDOW * numHeads),
+    histVQ8: new Int16Array(S3_PRIMARY_WINDOW * numHeads * dHead),
+  };
+}
+
+export function resetS3PrimaryBlockState(st: S3PrimaryBlockState): void {
+  st.tokPos = 0;
+  st.chunkPrefix.fill(0);
+  st.qLocal.fill(0);
+  for (let h = 0; h < st.numHeads; h++) {
+    st.chunkPrefix[h * 4] = S3_PRIMARY_Q30_ONE;
+    st.qLocal[h * 4] = S3_PRIMARY_Q30_ONE;
+  }
+  st.histKIdx.fill(0);
+  st.histKGain.fill(0);
+  st.histVQ8.fill(0);
+}
+
+function s3IsqrtBig(n: bigint): bigint {
+  if (n < 2n) return n;
+  let bitLen = 0n;
+  let tmp = n;
+  while (tmp > 0n) {
+    tmp >>= 1n;
+    bitLen += 1n;
+  }
+  let x = 1n << ((bitLen + 1n) >> 1n);
+  while (true) {
+    const next = (x + n / x) >> 1n;
+    if (next >= x) return x;
+    x = next;
+  }
+}
+
+function s3ClampBig(v: bigint, lo: bigint, hi: bigint): bigint {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function s3ClampI32(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+function s3CayleyQ30(v0: number, v1: number, v2: number): [number, number, number, number] {
+  const b1 = BigInt(v0);
+  const b2 = BigInt(v1);
+  const b3 = BigInt(v2);
+  const oneSq = 1n << 30n;
+  const vSq = b1 * b1 + b2 * b2 + b3 * b3;
+  const denom = oneSq + vSq;
+  const q30 = 1n << 30n;
+  const q15 = 1n << 15n;
+  return [
+    Number(((oneSq - vSq) * q30) / denom),
+    Number((2n * b1 * q15 * q30) / denom),
+    Number((2n * b2 * q15 * q30) / denom),
+    Number((2n * b3 * q15 * q30) / denom),
+  ];
+}
+
+function s3IsqrtNormQ30(
+  p0: bigint,
+  p1: bigint,
+  p2: bigint,
+  p3: bigint
+): [number, number, number, number] {
+  const normSq = p0 * p0 + p1 * p1 + p2 * p2 + p3 * p3;
+  if (normSq === 0n) {
+    return [S3_PRIMARY_Q30_ONE, 0, 0, 0];
+  }
+  const u64Max = (1n << 64n) - 1n;
+  let shiftPairs = 0n;
+  if (normSq > u64Max) {
+    let bitLen = 0n;
+    let tmp = normSq;
+    while (tmp > 0n) {
+      tmp >>= 1n;
+      bitLen += 1n;
+    }
+    const extra = bitLen > 63n ? bitLen - 63n : 0n;
+    shiftPairs = (extra + 1n) / 2n;
+  }
+  const reduced = normSq >> (2n * shiftPairs);
+  const n = s3IsqrtBig(reduced) << shiftPairs;
+  if (n === 0n) {
+    return [S3_PRIMARY_Q30_ONE, 0, 0, 0];
+  }
+  const q30 = 1n << 30n;
+  const negQ30 = -q30;
+  return [
+    Number(s3ClampBig((p0 * q30) / n, negQ30, q30)),
+    Number(s3ClampBig((p1 * q30) / n, negQ30, q30)),
+    Number(s3ClampBig((p2 * q30) / n, negQ30, q30)),
+    Number(s3ClampBig((p3 * q30) / n, negQ30, q30)),
+  ];
+}
+
+function s3QmulQ30(
+  a0: number, a1: number, a2: number, a3: number,
+  b0: number, b1: number, b2: number, b3: number
+): [bigint, bigint, bigint, bigint] {
+  const A0 = BigInt(a0), A1 = BigInt(a1), A2 = BigInt(a2), A3 = BigInt(a3);
+  const B0 = BigInt(b0), B1 = BigInt(b1), B2 = BigInt(b2), B3 = BigInt(b3);
+  return [
+    (A0 * B0 - A1 * B1 - A2 * B2 - A3 * B3) >> 30n,
+    (A0 * B1 + A1 * B0 + A2 * B3 - A3 * B2) >> 30n,
+    (A0 * B2 - A1 * B3 + A2 * B0 + A3 * B1) >> 30n,
+    (A0 * B3 + A1 * B2 - A2 * B1 + A3 * B0) >> 30n,
+  ];
+}
+
+function s3QmulRotToQ8(
+  r0: number, r1: number, r2: number, r3: number,
+  raw: Int32Array,
+  rawOff: number
+): [number, number, number, number] {
+  const R0 = BigInt(r0), R1 = BigInt(r1), R2 = BigInt(r2), R3 = BigInt(r3);
+  const X0 = BigInt(raw[rawOff + 0]);
+  const X1 = BigInt(raw[rawOff + 1]);
+  const X2 = BigInt(raw[rawOff + 2]);
+  const X3 = BigInt(raw[rawOff + 3]);
+  return [
+    Number(s3ClampBig((R0 * X0 - R1 * X1 - R2 * X2 - R3 * X3) >> 28n, -32767n, 32767n)),
+    Number(s3ClampBig((R0 * X1 + R1 * X0 + R2 * X3 - R3 * X2) >> 28n, -32767n, 32767n)),
+    Number(s3ClampBig((R0 * X2 - R1 * X3 + R2 * X0 + R3 * X1) >> 28n, -32767n, 32767n)),
+    Number(s3ClampBig((R0 * X3 + R1 * X2 - R2 * X1 + R3 * X0) >> 28n, -32767n, 32767n)),
+  ];
+}
+
+function s3Quantize2IArgmax(
+  quatsQ15: Int32Array,
+  v0: number, v1: number, v2: number, v3: number
+): number {
+  const V0 = BigInt(v0), V1 = BigInt(v1), V2 = BigInt(v2), V3 = BigInt(v3);
+  let bestIdx = 0;
+  let bestDot = -(1n << 63n);
+  for (let i = 0; i < S3_PRIMARY_HOPF_2I_COUNT; i++) {
+    const off = i * 4;
+    const dot =
+      V0 * BigInt(quatsQ15[off + 0]) +
+      V1 * BigInt(quatsQ15[off + 1]) +
+      V2 * BigInt(quatsQ15[off + 2]) +
+      V3 * BigInt(quatsQ15[off + 3]);
+    if (dot > bestDot) {
+      bestDot = dot;
+      bestIdx = i;
+    }
+  }
+  return bestIdx;
+}
+
+/**
+ * Pure-integer `--s3-primary` forward step (zero floats, zero sqrt, zero trig).
+ * Bit-identical mirror of `uor_r4_core::s3_harmonics::s3_primary_step_exact`.
+ */
+export function s3PrimaryStepExact(
+  cfg: UorlS3PrimaryConfig,
+  blockIdx: number,
+  tables: S3PrimaryTables,
+  blkState: S3PrimaryBlockState,
+  savedNormed: Int32Array,
+  qProj: Int32Array,
+  vProj: Int32Array,
+  carriers: Int32Array
+): void {
+  const nh = blkState.numHeads;
+  const dHead = blkState.dHead;
+  const bpar = cfg.blocks[blockIdx];
+  const pos = blkState.tokPos & (S3_ROT_CHUNK - 1);
+  const winLen = Math.min(blkState.tokPos, S3_PRIMARY_WINDOW);
+  const qRotor = new Int32Array(nh * 4);
+
+  // Steps 1 & 2: omega projection + chunked Q30 SU(2) + S^1 Kuramoto rotor
+  for (let h = 0; h < nh; h++) {
+    const hq = h * 4;
+    if (pos === 0) {
+      blkState.qLocal[hq + 0] = S3_PRIMARY_Q30_ONE;
+      blkState.qLocal[hq + 1] = 0;
+      blkState.qLocal[hq + 2] = 0;
+      blkState.qLocal[hq + 3] = 0;
+    }
+    const xBase = h * dHead;
+    const om0 = (() => {
+      let acc = 0n;
+      const wOff = (h * 3 + 0) * 16;
+      for (let i = 0; i < 16; i++) acc += BigInt(savedNormed[xBase + i]) * BigInt(bpar.wRotorQ15[wOff + i]);
+      return Number(s3ClampBig(acc >> 8n, -8192n, 8192n));
+    })();
+    const om1 = (() => {
+      let acc = 0n;
+      const wOff = (h * 3 + 1) * 16;
+      for (let i = 0; i < 16; i++) acc += BigInt(savedNormed[xBase + i]) * BigInt(bpar.wRotorQ15[wOff + i]);
+      return Number(s3ClampBig(acc >> 8n, -8192n, 8192n));
+    })();
+    const om2 = (() => {
+      let acc = 0n;
+      const wOff = (h * 3 + 2) * 16;
+      for (let i = 0; i < 16; i++) acc += BigInt(savedNormed[xBase + i]) * BigInt(bpar.wRotorQ15[wOff + i]);
+      return Number(s3ClampBig(acc >> 8n, -8192n, 8192n));
+    })();
+
+    const v0 = s3ClampI32(om0 + bpar.omegaHeadQ15[h], -32768, 32768);
+    const v1 = s3ClampI32(om1, -32768, 32768);
+    const v2 = s3ClampI32(om2, -32768, 32768);
+    const dq = s3CayleyQ30(v0, v1, v2);
+    const pl = s3QmulQ30(
+      blkState.qLocal[hq + 0], blkState.qLocal[hq + 1], blkState.qLocal[hq + 2], blkState.qLocal[hq + 3],
+      dq[0], dq[1], dq[2], dq[3]
+    );
+    const ql = s3IsqrtNormQ30(pl[0], pl[1], pl[2], pl[3]);
+    blkState.qLocal[hq + 0] = ql[0];
+    blkState.qLocal[hq + 1] = ql[1];
+    blkState.qLocal[hq + 2] = ql[2];
+    blkState.qLocal[hq + 3] = ql[3];
+
+    const pr = s3QmulQ30(
+      blkState.chunkPrefix[hq + 0], blkState.chunkPrefix[hq + 1], blkState.chunkPrefix[hq + 2], blkState.chunkPrefix[hq + 3],
+      ql[0], ql[1], ql[2], ql[3]
+    );
+    const qr = s3IsqrtNormQ30(pr[0], pr[1], pr[2], pr[3]);
+    qRotor[hq + 0] = qr[0];
+    qRotor[hq + 1] = qr[1];
+    qRotor[hq + 2] = qr[2];
+    qRotor[hq + 3] = qr[3];
+  }
+
+  // Chunk boundary Kuramoto cross-head coupling
+  if (pos === S3_ROT_CHUNK - 1) {
+    if (cfg.couplingKQ15 === 0) {
+      blkState.chunkPrefix.set(qRotor);
+    } else {
+      const fx = new Array<bigint>(nh);
+      const fy = new Array<bigint>(nh);
+      const q30 = 1n << 30n;
+      for (let h = 0; h < nh; h++) {
+        const a = BigInt(qRotor[h * 4 + 0]);
+        const b = BigInt(qRotor[h * 4 + 1]);
+        const rSq = a * a + b * b;
+        if (rSq > 0n) {
+          const r = s3IsqrtBig(rSq);
+          fx[h] = s3ClampBig((a << 30n) / r, -q30, q30);
+          fy[h] = s3ClampBig((b << 30n) / r, -q30, q30);
+        } else {
+          fx[h] = q30;
+          fy[h] = 0n;
+        }
+      }
+      const kQ15 = BigInt(cfg.couplingKQ15);
+      const nhBig = BigInt(nh);
+      for (let h = 0; h < nh; h++) {
+        let sinSumQ30 = 0n;
+        for (let p = 0; p < nh; p++) {
+          sinSumQ30 += (fx[h] * fy[p] - fy[h] * fx[p]) >> 30n;
+        }
+        const meanQ15 = (sinSumQ30 / nhBig) >> 15n;
+        const coupH = Number((meanQ15 * kQ15) >> 15n);
+        const dqk = s3CayleyQ30(s3ClampI32(coupH, -32768, 32768), 0, 0);
+        const hq = h * 4;
+        const pk = s3QmulQ30(
+          qRotor[hq + 0], qRotor[hq + 1], qRotor[hq + 2], qRotor[hq + 3],
+          dqk[0], dqk[1], dqk[2], dqk[3]
+        );
+        const cp = s3IsqrtNormQ30(pk[0], pk[1], pk[2], pk[3]);
+        blkState.chunkPrefix[hq + 0] = cp[0];
+        blkState.chunkPrefix[hq + 1] = cp[1];
+        blkState.chunkPrefix[hq + 2] = cp[2];
+        blkState.chunkPrefix[hq + 3] = cp[3];
+      }
+    }
+  }
+
+  // Steps 3 & 4: integer 2I quantize + W=64 cubic rational S^3 9-class attention + ring push
+  const aU64 = new BigInt64Array(S3_PRIMARY_WINDOW);
+  const wQ14 = new Int32Array(S3_PRIMARY_WINDOW);
+
+  for (let h = 0; h < nh; h++) {
+    const hq = h * 4;
+    const qr = s3QmulRotToQ8(
+      qRotor[hq + 0], qRotor[hq + 1], qRotor[hq + 2], qRotor[hq + 3],
+      qProj, 8 + h * 4
+    );
+    const kr = s3QmulRotToQ8(
+      qRotor[hq + 0], qRotor[hq + 1], qRotor[hq + 2], qRotor[hq + 3],
+      qProj, 8 + 4 * nh + h * 4
+    );
+
+    const qrSq =
+      BigInt(qr[0]) * BigInt(qr[0]) +
+      BigInt(qr[1]) * BigInt(qr[1]) +
+      BigInt(qr[2]) * BigInt(qr[2]) +
+      BigInt(qr[3]) * BigInt(qr[3]);
+    const krSq =
+      BigInt(kr[0]) * BigInt(kr[0]) +
+      BigInt(kr[1]) * BigInt(kr[1]) +
+      BigInt(kr[2]) * BigInt(kr[2]) +
+      BigInt(kr[3]) * BigInt(kr[3]);
+
+    const rqQ8 = Number(s3ClampBig(s3IsqrtBig(qrSq), 0n, 1024n));
+    const rkQ8 = Number(s3ClampBig(s3IsqrtBig(krSq), 0n, 1024n));
+
+    const iq = s3Quantize2IArgmax(tables.quatsQ15, qr[0], qr[1], qr[2], qr[3]);
+    const ik = s3Quantize2IArgmax(tables.quatsQ15, kr[0], kr[1], kr[2], kr[3]);
+
+    if (winLen > 0) {
+      const cBase = h * S3_PRIMARY_NUM_2I_CLASSES;
+      const iqRow = iq * S3_PRIMARY_HOPF_2I_COUNT;
+      let denomU64 = 0n;
+      const rqBig = BigInt(rqQ8);
+      for (let dt = 1; dt <= winLen; dt++) {
+        const pastSlot = (blkState.tokPos - dt) & (S3_PRIMARY_WINDOW - 1);
+        const pastOff = pastSlot * nh + h;
+        const kIdx = blkState.histKIdx[pastOff];
+        const kGain = BigInt(blkState.histKGain[pastOff]);
+        const cls = tables.relClassLut[iqRow + kIdx];
+        const cQ10 = BigInt(bpar.classTableQ10[cBase + cls]);
+        const sQ8 = Number((rqBig * kGain * cQ10) >> 18n);
+        const pQ8 = BigInt(s3ClampI32(sQ8, 0, 1024));
+        const a = pQ8 * pQ8 * pQ8;
+        aU64[dt - 1] = a;
+        denomU64 += a;
+      }
+      denomU64 += 1n << 22n;
+      for (let dtIdx = 0; dtIdx < winLen; dtIdx++) {
+        wQ14[dtIdx] = Number((aU64[dtIdx] << 14n) / denomU64);
+      }
+
+      const gateQ10 = BigInt(bpar.gateS3Q10[h]);
+      const carOff = h * dHead;
+      for (let c = 0; c < dHead; c++) {
+        let vacc = 0n;
+        for (let dt = 1; dt <= winLen; dt++) {
+          const pastSlot = (blkState.tokPos - dt) & (S3_PRIMARY_WINDOW - 1);
+          const vQ8 = BigInt(blkState.histVQ8[(pastSlot * nh + h) * dHead + c]);
+          vacc += BigInt(wQ14[dt - 1]) * vQ8;
+        }
+        const delta = Number(s3ClampBig((vacc * gateQ10) >> 24n, -512n, 512n));
+        carriers[carOff + c] = s3ClampI32(carriers[carOff + c] + delta, -32767, 32767);
+      }
+    }
+
+    const ringOff = pos * nh + h;
+    blkState.histKIdx[ringOff] = ik;
+    blkState.histKGain[ringOff] = rkQ8;
+    const vDstOff = ringOff * dHead;
+    const vSrcOff = h * dHead;
+    for (let c = 0; c < dHead; c++) {
+      blkState.histVQ8[vDstOff + c] = s3ClampI32(vProj[vSrcOff + c], -2048, 2048);
+    }
+  }
+
+  blkState.tokPos += 1;
 }

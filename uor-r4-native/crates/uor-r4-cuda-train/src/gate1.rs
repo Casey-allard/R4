@@ -12,8 +12,8 @@
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUstream, CudaDriver, DeviceBuf};
 use crate::p13_native::{
     commit_s3_native_adamw, launch_s3_native_bwd, launch_s3_native_fwd, launch_s3_primary_bwd,
-    launch_s3_primary_fwd, P13Kernels, S3GradRoute, S3NativeBlock, S3NativeScratch,
-    S3NativeTables, S3NullMode,
+    launch_s3_primary_fwd, launch_s3_primary_serving_fwd, P13Kernels, S3GradRoute, S3NativeBlock,
+    S3NativeScratch, S3NativeTables, S3NullMode,
 };
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
@@ -29,6 +29,7 @@ use uor_r4_core::model::{
     run_rung1_recall_suite, LearnedBlock, SimpleVocabDecoder, UorlV2Header, UorlV2Model,
     UorlV2State, UortDataset, ACT_PLANES, ASSOC_MODES_V11B, ASSOC_MODES_V6, CONV_TAPS, UORL_V8_VERSION,
 };
+use uor_r4_core::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams};
 use uor_r4_core::stage3::{effective_active_blocks_3a, effective_active_blocks_3b, init_stage3a_w_q8, Stage3BParams};
 use uor_r4_core::v10::{
     sha256_hex, E8ExpertMatrix, UorlV10Model, V10Manifest, V10_GROUP_SIZE, V10_PARITY_SEED,
@@ -1343,6 +1344,7 @@ fn download_model_from_gpu(
         vocab_bias_q8,
         mem_mode: 0,
         stage3b: None,
+        s3_primary: None,
     })
 }
 
@@ -1646,10 +1648,10 @@ fn run_eval_pass<'a>(
                 let blk_car_ptr = cur_car.as_param();
                 unsafe {
                     if tbl.s3_primary {
-                        launch_s3_primary_fwd(
+                        launch_s3_primary_serving_fwd(
                             drv, pk, tbl, &mut s3_blks[fbi],
                             gb.saved_normed.as_param(), d_q_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
-                            b_size, t_blk, cfg.d_model, qk_i32 as usize, cfg.num_heads, false,
+                            b_size, t_blk, cfg.d_model, qk_i32 as usize, cfg.num_heads, 1024,
                         )?;
                     } else {
                         launch_s3_native_fwd(
@@ -1876,6 +1878,7 @@ fn verify_full_model_gpu_cpu_parity(
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     cpu_v10: Option<&UorlV10Model>,
     mut s3b_gpu: Option<(&Stage3BParams, &mut DeviceBuf<'_, i16>)>,
+    mut s3p_gpu: Option<(&S3PrimaryParams, &P13Kernels, &mut S3NativeTables<'_>, &mut [S3NativeBlock<'_>])>,
 ) -> Result<u64, String> {
     let t_len = 32usize;
     let d = cfg.d_model;
@@ -2036,6 +2039,16 @@ fn verify_full_model_gpu_cpu_parity(
         ];
         unsafe {
             launch_mixer_fwd(drv, k, &mut hopf_params, null_param(&null_ptr), 1, d, cfg.num_heads)?;
+        }
+        if let Some((s3p, pk, tbl, s3_blks)) = s3p_gpu.as_mut() {
+            let cur_car_ptr = cur_car.as_param();
+            unsafe {
+                launch_s3_primary_serving_fwd(
+                    drv, pk, tbl, &mut s3_blks[fbi],
+                    d_pre_normed.as_param(), d_q_proj.as_param(), d_v_proj.as_param(), cur_car_ptr,
+                    1, t_blk, d, qk_dim, cfg.num_heads, s3p.coupling_k_q15 as i32,
+                )?;
+            }
         }
 
         let mut pack_params = [
@@ -2523,6 +2536,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     // starting quantization (see the bake-off block below).
     let mut resume_e8: Option<(Vec<Vec<E8ExpertMatrix>>, Vec<Vec<E8ExpertMatrix>>)> = None;
     let mut resume_w_up_inj: Option<Vec<i16>> = None;
+    let mut resume_s3_primary: Option<S3PrimaryParams> = None;
     let (mut init_model, prev_steps) = if v10_resume {
         let rpath = gcfg.resume_path.as_deref().unwrap();
         let loaded = UorlV10Model::load_file(rpath)?;
@@ -2555,6 +2569,29 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
             (None, None) => {}
         }
+        match (&loaded.base.s3_primary, gcfg.s3_primary) {
+            (Some(s3p), true) => {
+                if gcfg.s3_bandlimit != s3p.l_max as usize {
+                    return Err(format!(
+                        "RESUME: {rpath} has S3Primary L_max={}, but CLI requested --s3-bandlimit {}",
+                        s3p.l_max, gcfg.s3_bandlimit
+                    ).into());
+                }
+                resume_s3_primary = Some(s3p.clone());
+            }
+            (Some(s3p), false) => {
+                return Err(format!(
+                    "RESUME: {rpath} is a --s3-primary checkpoint (W={}, L_max={}); pass --s3-primary --s3-bandlimit {}",
+                    s3p.window, s3p.l_max, s3p.l_max
+                ).into());
+            }
+            (None, true) => {
+                return Err(format!(
+                    "RESUME: {rpath} has no S3Primary weights, cannot resume with --s3-primary"
+                ).into());
+            }
+            (None, false) => {}
+        }
         let tok_path = gcfg.tokenizer_path.as_deref().ok_or("--resume of a v10 file needs --tokenizer")?;
         let tok_sha = sha256_hex(&std::fs::read(tok_path)?);
         if tok_sha != loaded.manifest.tokenizer_sha256 {
@@ -2567,6 +2604,27 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         // (weight code 3 trains the experts through the E8 planes and never reads them).
         let mut skeleton = UorlV2Model::new_deterministic(cfg, 0x554F_524C_2026_0008);
         skeleton.to_v11c(0x554F_524C_2026_0008);
+        if resume_s3_primary.is_some() {
+            let qk_dim_skel = nh * kernels.shm;
+            for (bi, blk) in skeleton.blocks.iter_mut().enumerate() {
+                if blk.w_attn_q.rows < qk_dim_skel {
+                    let mut m = TernaryBitPlaneMatrix::new_deterministic(
+                        qk_dim_skel,
+                        d,
+                        0x5330_5052_0000_0001u64 ^ ((bi as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+                    );
+                    m.row_scale_q15.fill(128);
+                    let orig_rows = blk.w_attn_q.rows;
+                    let orig_words = orig_rows * wpr_d;
+                    if orig_words > 0 {
+                        m.pos_bits[..orig_words].copy_from_slice(&blk.w_attn_q.pos_bits[..orig_words]);
+                        m.neg_bits[..orig_words].copy_from_slice(&blk.w_attn_q.neg_bits[..orig_words]);
+                        m.row_scale_q15[..orig_rows].copy_from_slice(&blk.w_attn_q.row_scale_q15[..orig_rows]);
+                    }
+                    blk.w_attn_q = m;
+                }
+            }
+        }
         let UorlV10Model { mut base, manifest, e8_up, e8_down, .. } = loaded;
         if let Some(diff) = v10_resume_shape_diff(&skeleton, &base, &e8_up, &e8_down) {
             return Err(format!("RESUME SHAPE MISMATCH: {rpath}: {diff}").into());
@@ -3131,8 +3189,17 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         let tbl = S3NativeTables::build(&drv, gcfg.s3_bandlimit, gcfg.s3_null, gcfg.s3_grad_route, gcfg.s3_primary)?;
         let mut blks = Vec::with_capacity(nb);
         for bi in 0..nb {
-            blks.push(S3NativeBlock::new(
-                &drv, bi, gcfg.batch, block_t_len[bi], nh, qk_dim, gcfg.s3_bandlimit, gcfg.s3_primary,
+            blks.push(S3NativeBlock::new_with_primary(
+                &drv,
+                bi,
+                gcfg.batch,
+                block_t_len[bi],
+                nh,
+                qk_dim,
+                gcfg.s3_bandlimit,
+                gcfg.s3_primary,
+                Some(&tbl.harm_table),
+                resume_s3_primary.as_ref().map(|p| &p.blocks[bi]),
             )?);
         }
         let sc = S3NativeScratch::new(&drv, n_tok, d, gcfg.batch, nh)?;
@@ -5707,9 +5774,9 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 unsafe {
                     drv.launch(kernels.adamw_i16, (sh_grid, 1, 1), (256, 1, 1), 0, &mut shk_params)?;
                 }
-                if let (Some(pk), Some((_, ref mut s3_blks, _))) = (&p13_kernels, &mut s3_native_state) {
+                if let (Some(pk), Some((ref mut tbl, ref mut s3_blks, _))) = (&p13_kernels, &mut s3_native_state) {
                     unsafe {
-                        commit_s3_native_adamw(&drv, pk, &mut s3_blks[bi], nh, lr_step, inv_tok_arg, bc1_inv, bc2_inv)?;
+                        commit_s3_native_adamw(&drv, pk, tbl, &mut s3_blks[bi], nh, lr_step, inv_tok_arg, bc1_inv, bc2_inv)?;
                     }
                 }
             }
@@ -6129,7 +6196,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 let cand_chk = verify_full_model_gpu_cpu_parity(
                     &drv, &kernels, cfg, s_inter, ro_dim, &cand, &mut d_embed_q8, &mut gpu_blocks,
                     &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                    None, None,
+                    None, None, None,
                 )?;
                 cand.header.parity_checksum = cand_chk;
                 println!(
@@ -6139,15 +6206,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 best_ckpt = Some((step, last_val, cand));
             }
         }
-        if gcfg.save_steps.contains(&step) && !s3a_active {
+        if gcfg.save_steps.contains(&step) && !s3a_active && (!gcfg.s3_harmonics_native || gcfg.s3_primary) {
             // A multiple of --eval-every (checked at start), so last_val is this step's val pass.
             let sp = format!("{}.step{}.uor-lut", gcfg.out_path.strip_suffix(".uor-lut").unwrap_or(&gcfg.out_path), step);
             let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj)) } else { None };
+            let s3p_exp = match (&p13_kernels, &mut s3_native_state) {
+                (Some(pk), Some((ref mut tbl, ref mut blks, _))) if tbl.s3_primary => {
+                    Some((pk, tbl, blks.as_mut_slice()))
+                }
+                _ => None,
+            };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &sp, (prev_steps + step) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
                 s3b_exp,
+                s3p_exp,
             )?;
         }
         if gcfg.mem_mode != 0 && matches!(step, 500 | 1000 | 2000) {
@@ -6176,15 +6250,22 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     );
 
     if gcfg.weight_code == 3 {
-        if s3a_active || gcfg.s3_harmonics_native {
+        if s3a_active || (gcfg.s3_harmonics_native && !gcfg.s3_primary) {
             println!("[STAGE3] Skipping UORL v10 export (custom native topology)");
         } else {
             let s3b_exp = if s3b_active { gcfg.stage3b_layout.map(|l| (l, s3b_stride, &mut s3_state.w_up_inj)) } else { None };
+            let s3p_exp = match (&p13_kernels, &mut s3_native_state) {
+                (Some(pk), Some((ref mut tbl, ref mut blks, _))) if tbl.s3_primary => {
+                    Some((pk, tbl, blks.as_mut_slice()))
+                }
+                _ => None,
+            };
             export_v10(
                 &drv, &kernels, cfg, s_inter, ro_dim, &gcfg, &gcfg.out_path, (prev_steps + steps_done) as u32, &last_val,
                 avg_bytes_per_tok, resume_e8.as_ref(), &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
                 s3b_exp,
+                s3p_exp,
             )?;
         }
         return Ok(());
@@ -6290,7 +6371,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             let parity_checksum = verify_full_model_gpu_cpu_parity(
                 &drv, &kernels, cfg, s_inter, ro_dim, &reloaded, &mut d_embed_q8, &mut gpu_blocks,
                 &mut d_ro_pos, &mut d_ro_neg, &mut d_ro_scale, &mut d_voc_pos, &mut d_voc_neg, &mut d_voc_scale, &mut d_voc_bias,
-                None, None,
+                None, None, None,
             )?;
             exported.header.parity_checksum = parity_checksum;
             let final_bytes = exported.save_file(&gcfg.out_path)?;
@@ -6542,6 +6623,7 @@ fn export_v10(
     d_voc_scale: &mut DeviceBuf<'_, i16>,
     d_voc_bias: &mut DeviceBuf<'_, i16>,
     s3b_export: Option<((usize, usize, usize), usize, &mut DeviceBuf<'_, i16>)>,
+    mut s3p_export: Option<(&P13Kernels, &mut S3NativeTables<'_>, &mut [S3NativeBlock<'_>])>,
 ) -> Result<u64, Box<dyn std::error::Error>> {
     let (d, inter, ne, nb) = (cfg.d_model, cfg.expert_inter, cfg.num_experts, gpu_blocks.len());
     let n_w = ne * inter * d;
@@ -6664,6 +6746,34 @@ fn export_v10(
         s3b.validate(nb, d)?;
         base.stage3b = Some(s3b);
     }
+    if let Some((_, ref tbl, ref s3_blks)) = s3p_export {
+        let mut p_blks = Vec::with_capacity(nb);
+        for sb in s3_blks.iter() {
+            let w_rotor_q15 = drv.dtoh_copy(&sb.w_rotor_q15)?;
+            let omega_head_q15: Vec<i16> = drv
+                .dtoh_copy(&sb.omega_head_q15)?
+                .into_iter()
+                .map(|v| v.clamp(-32_767, 32_767) as i16)
+                .collect();
+            let class_table_q10 = drv.dtoh_copy(&sb.class_table_q10)?;
+            let gate_s3_q10 = drv.dtoh_copy(&sb.gate_s3_q10)?;
+            p_blks.push(S3PrimaryBlockParams {
+                w_rotor_q15,
+                omega_head_q15,
+                class_table_q10,
+                gate_s3_q10,
+            });
+        }
+        let s3p = S3PrimaryParams {
+            version: 1,
+            window: 64,
+            l_max: tbl.l_max as u32,
+            coupling_k_q15: 1024,
+            blocks: p_blks,
+        };
+        s3p.validate(nb, cfg.num_heads)?;
+        base.s3_primary = Some(s3p);
+    }
     for blk in base.blocks.iter_mut() {
         blk.experts_up.clear();
         blk.experts_down.clear();
@@ -6699,11 +6809,16 @@ fn export_v10(
     };
     let mut model = UorlV10Model { base, manifest, tokenizer: None, e8_up, e8_down, mem_mode_recorded: true };
     let s3b_parity_ref = s3b_export.and_then(|(_, _, buf)| model.base.stage3b.as_ref().map(|p| (p, buf)));
+    let s3p_parity_ref = match (s3p_export.as_mut(), model.base.s3_primary.as_ref()) {
+        (Some((pk, tbl, blks)), Some(p)) => Some((p, *pk, &mut **tbl, &mut **blks)),
+        _ => None,
+    };
     let chk = verify_full_model_gpu_cpu_parity(
         drv, kernels, cfg, s_inter, ro_dim, &model.base, d_embed_q8, gpu_blocks,
         d_ro_pos, d_ro_neg, d_ro_scale, d_voc_pos, d_voc_neg, d_voc_scale, d_voc_bias,
         Some(&model),
         s3b_parity_ref,
+        s3p_parity_ref,
     )?;
     model.base.header.parity_checksum = chk;
     let bytes = model.save_file(out_path)?;
@@ -6715,6 +6830,9 @@ fn export_v10(
     if reloaded.base.stage3b != model.base.stage3b {
         return Err("V10 EXPORT: reloaded Stage 3B config does not match exported model".into());
     }
+    if reloaded.base.s3_primary != model.base.s3_primary {
+        return Err("V10 EXPORT: reloaded S3Primary config does not match exported model".into());
+    }
     let disk_chk = reloaded.parity_probe();
     if disk_chk != chk {
         return Err(format!("V10 DISK RELOAD PARITY MISMATCH: disk=0x{disk_chk:016x} vs gpu=0x{chk:016x}").into());
@@ -6723,10 +6841,14 @@ fn export_v10(
         Some(s) => format!(" | stage3b=({},{},{})@{}", s.n_low, s.n_up, s.n_post, s.stride),
         None => String::new(),
     };
+    let s3p_tag = match &reloaded.base.s3_primary {
+        Some(p) => format!(" | s3_primary(W={},L={},k={})", p.window, p.l_max, p.coupling_k_q15),
+        None => String::new(),
+    };
     println!(
-        "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}",
+        "[V10-EXPORT] {} | {} bytes | steps={} val_nll={:.4} val_bpb={:.4} | GPU==CPU parity=0x{:016x} | disk reload parity=0x{:016x} | overflow_groups=0 | trainer_commit={} | mem_mode={} (from the file){}{}",
         out_path, bytes, train_steps, val_nll_x10000 as f64 / 10000.0, val_bpb_x10000 as f64 / 10000.0,
-        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag
+        chk, disk_chk, reloaded.manifest.trainer_commit, reloaded.base.mem_mode, s3b_tag, s3p_tag
     );
     Ok(chk)
 }

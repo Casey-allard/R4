@@ -621,6 +621,8 @@ pub struct UorlV2Model {
     pub mem_mode: u8,
     /// Optional Stage 3B (`R4-on-R4`) temporal chunk-rate configuration + learned `w_up_inj_q10`.
     pub stage3b: Option<crate::stage3::Stage3BParams>,
+    /// Optional Pillar 3 `--s3-primary` pure-integer W=64 9-class spherical harmonic + SU(2)/Kuramoto operator.
+    pub s3_primary: Option<crate::s3_harmonics::S3PrimaryParams>,
 }
 
 fn new_scaled_bitplane(rows: usize, cols: usize, seed: u64, init_scale_q15: i16) -> TernaryBitPlaneMatrix {
@@ -761,6 +763,7 @@ impl UorlV2Model {
             vocab_bias_q8,
             mem_mode: 0,
             stage3b: None,
+            s3_primary: None,
         }
     }
 
@@ -828,12 +831,18 @@ impl UorlV2Model {
             return Ok(model);
         }
         // sh_modes 16: the header does not record the gate rows, so the body length decides. A V11-C body is longer
-        // than the V11-B one by exactly `num_heads` w_attn_q rows per block.
+        // than the V11-B one by `num_heads` w_attn_q rows per block, and an S3-Primary body by `num_heads * shm` rows.
         let (nb, nh, d) = (header.num_blocks as usize, header.num_heads as usize, header.d_model as usize);
-        let gate_bytes = nb * nh * (2 * ((d + 63) / 64) * 8 + 2);
+        let row_bytes = 2 * ((d + 63) / 64) * 8 + 2;
+        let gate_bytes = nb * nh * row_bytes;
         if gate_bytes > 0 && bytes.len() - *pos_io == gate_bytes {
             *pos_io = start;
             return Self::read_body_rows(header, bytes, pos_io, include_routed_experts, nh);
+        }
+        let qk_bytes = nb * nh * shm * row_bytes;
+        if qk_bytes > 0 && bytes.len() - *pos_io == qk_bytes {
+            *pos_io = start;
+            return Self::read_body_rows(header, bytes, pos_io, include_routed_experts, nh * shm);
         }
         Ok(model)
     }
@@ -946,6 +955,7 @@ impl UorlV2Model {
             vocab_bias_q8,
             mem_mode: 0,
             stage3b: None,
+            s3_primary: None,
         })
     }
 
@@ -1067,6 +1077,8 @@ pub struct UorlV2State {
     pub s3b_chunk_accum: Vec<i64>,
     pub s3b_prev_up: Vec<i32>,
     pub s3b_scratch: Vec<i32>,
+    /// Per-block `--s3-primary` W=64 ring buffer + chunked SU(2)/S^1 Kuramoto rotor state (lazily sized on first use).
+    pub s3_primary_states: Vec<crate::s3_harmonics::S3PrimaryBlockState>,
 }
 
 impl UorlV2State {
@@ -1111,6 +1123,13 @@ impl UorlV2State {
             s3b_chunk_accum: vec![0i64; d],
             s3b_prev_up: vec![0i32; d],
             s3b_scratch: vec![0i32; d],
+            s3_primary_states: Vec::new(),
+        }
+    }
+
+    pub fn reset_s3_primary(&mut self) {
+        for st in &mut self.s3_primary_states {
+            st.reset();
         }
     }
 }
@@ -1199,7 +1218,9 @@ pub fn forward_block_step_exact<E: RoutedExperts>(
     let blk = &model.blocks[b];
     rms_norm_q8(&state.carrier, &mut state.normed);
     let tied_qk = shm == ASSOC_MODES_V11B
-        && (blk.w_attn_q.rows == 0 || blk.w_attn_q.rows == nh)
+        && (blk.w_attn_q.rows == 0
+            || blk.w_attn_q.rows == nh
+            || (model.s3_primary.is_some() && blk.w_attn_q.rows == qk_dim))
         && blk.w_attn_k.rows == qk_dim;
     if is_v6 && (blk.w_attn_q.rows == qk_dim || tied_qk) {
         encode_int4_bitplane(&state.normed, &mut state.act_pos, &mut state.act_neg);
@@ -1297,7 +1318,9 @@ pub fn forward_block_step_exact<E: RoutedExperts>(
             let q18 = model.mem_mode >= 5;
             let decay_q10 = HEAD_DECAY_Q10_V11D[if nh <= 4 { (h * 2 + 1) & 7 } else { h & 7 }];
             let q10_decay = model.mem_mode >= 8;
-            let gated = model.mem_mode >= 7 && blk.w_attn_q.rows == nh;
+            let gated = model.mem_mode >= 7
+                && (blk.w_attn_q.rows == nh
+                    || (model.s3_primary.is_some() && blk.w_attn_q.rows == qk_dim));
             let beta_q8 = if gated && model.mem_mode >= 10 {
                 beta_gate_q8_v11e(gate_z_eff(state.q_proj[h], blk.w_sh_q[h]))
             } else if gated && model.mem_mode == 9 {
@@ -1421,6 +1444,24 @@ pub fn forward_block_step_exact<E: RoutedExperts>(
             let base_c = if is_v5 { x_slice[c] } else { state.carrier[dim] };
             state.carrier[dim] = (base_c + conv_out + mix_out).clamp(-32767, 32767);
         }
+    }
+
+    if let Some(ref s3p) = model.s3_primary {
+        if state.s3_primary_states.len() != model.blocks.len() {
+            state.s3_primary_states = (0..model.blocks.len())
+                .map(|_| crate::s3_harmonics::S3PrimaryBlockState::new(nh, d_head))
+                .collect();
+        }
+        crate::s3_harmonics::s3_primary_step_exact(
+            s3p,
+            b,
+            crate::s3_harmonics::S3PrimaryTables::global(),
+            &mut state.s3_primary_states[b],
+            &state.normed,
+            &state.q_proj,
+            &state.v_proj,
+            &mut state.carrier,
+        );
     }
 
     // 2c. 3-Plane INT4 Shared Expert + Top-2 H4 120-Icosian 2-Bit Sparse Experts

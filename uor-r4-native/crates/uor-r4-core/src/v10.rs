@@ -9,6 +9,7 @@ use crate::model::{
     forward_step_exact_with, RoutedExperts, UorlV2Header, UorlV2Model, UorlV2State, ASSOC_MODES_V11B,
     HEADER_BYTES_V2,
 };
+use crate::s3_harmonics::{S3PrimaryBlockParams, S3PrimaryParams, NUM_2I_CLASSES};
 use crate::stage3::Stage3BParams;
 use crate::{HopfFiberPointQ30, SpeakerPhase};
 use std::fmt;
@@ -23,6 +24,8 @@ pub const V10_G_MAX: u16 = 32_767;
 pub const V10_ZERO_INDEX: u8 = 240;
 pub const V10_FLAG_TRAINED: u32 = 1;
 pub const V10_FLAG_TOKENIZER_EMBEDDED: u32 = 2;
+/// The file appends the Pillar 3 `--s3-primary` trailer (after Stage 3B if present) to the body.
+pub const V10_FLAG_S3_PRIMARY: u32 = 1 << 5;
 /// The file appends the Stage 3B temporal `R4-on-R4` header & `w_up_inj_q10` trailer to the body.
 pub const V10_FLAG_STAGE3B: u32 = 1 << 6;
 /// The file records its `mem_mode` in flags bits 8..=15. Files from before this bit have it clear: the mode is then
@@ -777,6 +780,26 @@ impl UorlV10Model {
                 body.extend_from_slice(&w.to_le_bytes());
             }
         }
+        if let Some(ref s3p) = self.base.s3_primary {
+            check_s3_primary_shape(&self.base, s3p)?;
+            for &v in &[s3p.version, s3p.window, s3p.l_max, s3p.coupling_k_q15] {
+                body.extend_from_slice(&v.to_le_bytes());
+            }
+            for blk in &s3p.blocks {
+                for &w in &blk.w_rotor_q15 {
+                    body.extend_from_slice(&w.to_le_bytes());
+                }
+                for &w in &blk.omega_head_q15 {
+                    body.extend_from_slice(&w.to_le_bytes());
+                }
+                for &w in &blk.class_table_q10 {
+                    body.extend_from_slice(&w.to_le_bytes());
+                }
+                for &w in &blk.gate_s3_q10 {
+                    body.extend_from_slice(&w.to_le_bytes());
+                }
+            }
+        }
         let total = v10_total_groups(h).ok_or(V10Error::UnsupportedShape {
             what: "routed-expert group count",
             value: u64::MAX,
@@ -797,6 +820,7 @@ impl UorlV10Model {
         );
         let flags = (man.trained as u32) * V10_FLAG_TRAINED
             + (self.tokenizer.is_some() as u32) * V10_FLAG_TOKENIZER_EMBEDDED
+            + (self.base.s3_primary.is_some() as u32) * V10_FLAG_S3_PRIMARY
             + (self.base.stage3b.is_some() as u32) * V10_FLAG_STAGE3B
             + (self.mem_mode_recorded as u32)
                 * (V10_FLAG_MEM_MODE | (self.base.mem_mode as u32) << V10_MEM_MODE_SHIFT);
@@ -890,6 +914,7 @@ impl UorlV10Model {
         }
         let known = V10_FLAG_TRAINED
             | V10_FLAG_TOKENIZER_EMBEDDED
+            | V10_FLAG_S3_PRIMARY
             | V10_FLAG_STAGE3B
             | V10_FLAG_MEM_MODE
             | V10_MEM_MODE_MASK;
@@ -905,6 +930,13 @@ impl UorlV10Model {
         } else {
             0
         };
+        let has_s3p = ext.flags & V10_FLAG_S3_PRIMARY != 0;
+        let s3p_trailer_bytes = if has_s3p {
+            S3PrimaryParams::trailer_bytes(header.num_blocks as usize, header.num_heads as usize)
+        } else {
+            0
+        };
+        let total_trailer_bytes = s3b_trailer_bytes.saturating_add(s3p_trailer_bytes);
         let mem_mode_recorded = ext.flags & V10_FLAG_MEM_MODE != 0;
         let mem_mode = ((ext.flags & V10_MEM_MODE_MASK) >> V10_MEM_MODE_SHIFT) as u8;
         if mem_mode > V10_MEM_MODE_MAX || (!mem_mode_recorded && mem_mode != 0) {
@@ -923,7 +955,7 @@ impl UorlV10Model {
 
         // Every offset below is a sum of these terms; bounding each by the file length first keeps
         // the arithmetic far from u64 overflow on hostile headers.
-        if ext.body_bytes > len || (has_s3b && ext.body_bytes < s3b_trailer_bytes) {
+        if ext.body_bytes > len || ext.body_bytes < total_trailer_bytes {
             return Err(V10Error::BadExtField {
                 field: "body_bytes",
                 value: ext.body_bytes,
@@ -975,19 +1007,20 @@ impl UorlV10Model {
         check_zero(bytes, lay.i_offset + lay.i_bytes, lay.q_offset)?;
         check_zero(bytes, lay.q_offset + lay.q_bytes, lay.g_offset)?;
 
-        let core_body_end = body_end - s3b_trailer_bytes;
+        let core_body_end = body_end - total_trailer_bytes;
+        let s3b_end = core_body_end + s3b_trailer_bytes;
         let mut pos = lay.body_offset as usize;
         let mut base = UorlV2Model::read_body(header, &bytes[..core_body_end as usize], &mut pos, false)
             .map_err(V10Error::Body)?;
         if pos as u64 != core_body_end {
             return Err(V10Error::OffsetMismatch {
                 what: "body_bytes",
-                expected: (pos as u64 - lay.body_offset) + s3b_trailer_bytes,
+                expected: (pos as u64 - lay.body_offset) + total_trailer_bytes,
                 found: lay.body_bytes,
             });
         }
         if has_s3b {
-            let t = &bytes[core_body_end as usize..body_end as usize];
+            let t = &bytes[core_body_end as usize..s3b_end as usize];
             let r_u32 = |off: usize| u32::from_le_bytes(t[off..off + 4].try_into().unwrap()) as usize;
             let n_low = r_u32(0);
             let n_up = r_u32(4);
@@ -1008,6 +1041,48 @@ impl UorlV10Model {
             s3b.validate(base.header.num_blocks as usize, d)
                 .map_err(V10Error::ShapeMismatch)?;
             base.stage3b = Some(s3b);
+        }
+        if has_s3p {
+            let t = &bytes[s3b_end as usize..body_end as usize];
+            let r_u32 = |off: usize| u32::from_le_bytes(t[off..off + 4].try_into().unwrap());
+            let version = r_u32(0);
+            let window = r_u32(4);
+            let l_max = r_u32(8);
+            let coupling_k_q15 = r_u32(12);
+            let nb = base.header.num_blocks as usize;
+            let nh = base.header.num_heads as usize;
+            let mut off = 16usize;
+            let mut read_i16s = |count: usize| -> Vec<i16> {
+                let end = off + count * 2;
+                let v: Vec<i16> = t[off..end]
+                    .chunks_exact(2)
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                    .collect();
+                off = end;
+                v
+            };
+            let mut blocks = Vec::with_capacity(nb);
+            for _ in 0..nb {
+                let w_rotor_q15 = read_i16s(nh * 3 * 16);
+                let omega_head_q15 = read_i16s(nh);
+                let class_table_q10 = read_i16s(nh * NUM_2I_CLASSES);
+                let gate_s3_q10 = read_i16s(nh);
+                blocks.push(S3PrimaryBlockParams {
+                    w_rotor_q15,
+                    omega_head_q15,
+                    class_table_q10,
+                    gate_s3_q10,
+                });
+            }
+            let s3p = S3PrimaryParams {
+                version,
+                window,
+                l_max,
+                coupling_k_q15,
+                blocks,
+            };
+            check_s3_primary_shape(&base, &s3p)?;
+            base.s3_primary = Some(s3p);
         }
         if mem_mode_recorded {
             check_mem_mode(&base, mem_mode)?;
@@ -1126,9 +1201,35 @@ impl UorlV10Model {
     }
 }
 
+fn check_s3_primary_shape(base: &UorlV2Model, s3p: &S3PrimaryParams) -> Result<(), V10Error> {
+    let nb = base.header.num_blocks as usize;
+    let nh = base.header.num_heads as usize;
+    let d = base.header.d_model as usize;
+    let shm = base.header.sh_modes as usize;
+    if nh == 0 || d / nh < 16 {
+        return Err(V10Error::ShapeMismatch(format!(
+            "s3_primary requires d_head >= 16 (d_model={d}, num_heads={nh})"
+        )));
+    }
+    let qk_dim = nh * shm;
+    if qk_dim < 8 + 8 * nh {
+        return Err(V10Error::ShapeMismatch(format!(
+            "s3_primary requires qk_dim >= {} (got {qk_dim})",
+            8 + 8 * nh
+        )));
+    }
+    if base.blocks.iter().any(|b| b.w_attn_q.rows != qk_dim) {
+        return Err(V10Error::ShapeMismatch(format!(
+            "s3_primary requires w_attn_q.rows == {qk_dim}, got {:?}",
+            base.blocks.first().map(|b| b.w_attn_q.rows)
+        )));
+    }
+    s3p.validate(nb, nh).map_err(V10Error::ShapeMismatch)
+}
+
 /// A mode fits the tensors when its key width and write-gate rows are the stored ones: modes 0..=5 have 8 content modes
-/// per head, mode 6 has 16 and no `w_attn_q` rows, modes 7 and up have 16 and `num_heads` gate rows. Modes 7..=10 share
-/// one shape, so only the recorded number tells them apart.
+/// per head, mode 6 has 16 and no `w_attn_q` rows, modes 7 and up have 16 and `num_heads` gate rows (or `num_heads * sh_modes`
+/// when `s3_primary` is active). Modes 7..=10 share one shape, so only the recorded number tells them apart.
 fn check_mem_mode(base: &UorlV2Model, mode: u8) -> Result<(), V10Error> {
     if mode > V10_MEM_MODE_MAX {
         return Err(V10Error::BadExtField {
@@ -1137,10 +1238,18 @@ fn check_mem_mode(base: &UorlV2Model, mode: u8) -> Result<(), V10Error> {
         });
     }
     let wide = base.header.sh_modes as usize == ASSOC_MODES_V11B;
+    let nh = base.header.num_heads as usize;
+    let qk_dim = nh * (base.header.sh_modes as usize);
+    if base.s3_primary.is_some() && qk_dim < 8 + 8 * nh {
+        return Err(V10Error::ShapeMismatch(format!(
+            "s3_primary requires qk_dim >= {} (got {qk_dim})",
+            8 + 8 * nh
+        )));
+    }
     let gate = match mode {
         0..=5 => None,
         6 => Some(0),
-        _ => Some(base.header.num_heads as usize),
+        _ => Some(if base.s3_primary.is_some() { qk_dim } else { nh }),
     };
     if wide != gate.is_some()
         || gate.is_some_and(|rows| base.blocks.iter().any(|b| b.w_attn_q.rows != rows))

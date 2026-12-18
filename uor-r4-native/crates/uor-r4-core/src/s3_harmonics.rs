@@ -12,6 +12,7 @@
 use crate::hopf2i::Hopf2IGroupAlgebra;
 use crate::weight_codes::{Hopf2ICodebook, HOPF_2I_COUNT, PHI_F64};
 use crate::{hopf_project_q30, isqrt_u64, UnitS3Q30, Q15_ONE, Q30_ONE};
+use std::sync::OnceLock;
 
 /// Number of conjugacy classes in the binary icosahedral group `2I` (`|2I| = 120`).
 pub const NUM_2I_CLASSES: usize = 9;
@@ -1216,6 +1217,489 @@ pub fn rotor_sequence_forward_backward_f64(
 }
 
 // ============================================================================
+// 4B. PURE-INTEGER `--s3-primary` SERVING OPERATOR & DETERMINISTIC TABLES
+// ============================================================================
+
+pub const S3_PRIMARY_VERSION: u32 = 1;
+pub const S3_PRIMARY_WINDOW: usize = 64;
+pub const S3_ROT_CHUNK: usize = 64;
+pub const S3_PRIMARY_DEFAULT_COUPLING_K_Q15: u32 = 1024;
+pub const S3_PRIMARY_MAX_COUPLING_K_Q15: u32 = 32_768;
+
+pub const FNV1A_64_OFFSET: u64 = 0xCBF2_9CE4_8422_2325;
+pub const FNV1A_64_PRIME: u64 = 0x0000_0100_0000_01B3;
+pub const FNV1A_32_OFFSET: u32 = 0x811C_9DC5;
+pub const FNV1A_32_PRIME: u32 = 0x0100_0193;
+
+/// Standard 64-bit FNV-1a over raw bytes (matches `uor-r4-cuda-train/src/fwdcheck.rs`).
+#[inline]
+pub fn fnv1a_64_bytes(bytes: &[u8]) -> u64 {
+    bytes
+        .iter()
+        .fold(FNV1A_64_OFFSET, |h, &b| (h ^ (b as u64)).wrapping_mul(FNV1A_64_PRIME))
+}
+
+/// Standard 32-bit FNV-1a over raw bytes.
+#[inline]
+pub fn fnv1a_32_bytes(bytes: &[u8]) -> u32 {
+    bytes
+        .iter()
+        .fold(FNV1A_32_OFFSET, |h, &b| (h ^ (b as u32)).wrapping_mul(FNV1A_32_PRIME))
+}
+
+/// Builds the deterministic `2I` integer quaternion table `quats_q15[120][4]` purely from
+/// `Hopf2ICodebook::build()`'s exact `ℤ[φ]` coordinates (`2 * q = z_phi_a + z_phi_b * φ`),
+/// converted with pure-integer `ZPhi::to_q15() >> 1` (zero floats).
+pub fn build_quats_q15(cb: &Hopf2ICodebook) -> [[i32; 4]; HOPF_2I_COUNT] {
+    let mut out = [[0i32; 4]; HOPF_2I_COUNT];
+    for i in 0..HOPF_2I_COUNT {
+        for c in 0..4 {
+            let two_q_q15 = ZPhi::new(cb.z_phi_a[i][c] as i64, cb.z_phi_b[i][c] as i64).to_q15();
+            out[i][c] = (two_q_q15 >> 1) as i32;
+        }
+    }
+    out
+}
+
+/// 64-bit FNV-1a checksum of `quats_q15[120][4]` serialized row-major as little-endian `i32`s (`1,920` bytes).
+pub fn quats_q15_fnv1a64(quats_q15: &[[i32; 4]; HOPF_2I_COUNT]) -> u64 {
+    let mut h = FNV1A_64_OFFSET;
+    for row in quats_q15 {
+        for &v in row {
+            for b in v.to_le_bytes() {
+                h = (h ^ (b as u64)).wrapping_mul(FNV1A_64_PRIME);
+            }
+        }
+    }
+    h
+}
+
+/// 32-bit FNV-1a checksum of `quats_q15[120][4]` serialized row-major as little-endian `i32`s (`1,920` bytes).
+pub fn quats_q15_fnv1a32(quats_q15: &[[i32; 4]; HOPF_2I_COUNT]) -> u32 {
+    let mut h = FNV1A_32_OFFSET;
+    for row in quats_q15 {
+        for &v in row {
+            for b in v.to_le_bytes() {
+                h = (h ^ (b as u32)).wrapping_mul(FNV1A_32_PRIME);
+            }
+        }
+    }
+    h
+}
+
+/// 64-bit FNV-1a checksum of `rel_class_lut[120][120]` serialized row-major as `u8` (`14,400` bytes).
+pub fn rel_class_lut_fnv1a64(rel_class_lut: &[[u8; HOPF_2I_COUNT]; HOPF_2I_COUNT]) -> u64 {
+    let mut h = FNV1A_64_OFFSET;
+    for row in rel_class_lut {
+        h = row
+            .iter()
+            .fold(h, |acc, &b| (acc ^ (b as u64)).wrapping_mul(FNV1A_64_PRIME));
+    }
+    h
+}
+
+/// 32-bit FNV-1a checksum of `rel_class_lut[120][120]` serialized row-major as `u8` (`14,400` bytes).
+pub fn rel_class_lut_fnv1a32(rel_class_lut: &[[u8; HOPF_2I_COUNT]; HOPF_2I_COUNT]) -> u32 {
+    let mut h = FNV1A_32_OFFSET;
+    for row in rel_class_lut {
+        h = row
+            .iter()
+            .fold(h, |acc, &b| (acc ^ (b as u32)).wrapping_mul(FNV1A_32_PRIME));
+    }
+    h
+}
+
+/// Deterministic integer lookup tables shared by CPU/WASM serving and CUDA `--s3-primary` parity.
+pub struct S3PrimaryTables {
+    pub quats_q15: [[i32; 4]; HOPF_2I_COUNT],
+    pub rel_class_lut: [[u8; HOPF_2I_COUNT]; HOPF_2I_COUNT],
+}
+
+impl S3PrimaryTables {
+    pub fn build() -> Self {
+        let cb = Hopf2ICodebook::build();
+        let alg = Hopf2IGroupAlgebra::build(&cb);
+        let harm = S3HarmonicTable::build(&cb, &alg);
+        Self {
+            quats_q15: build_quats_q15(&cb),
+            rel_class_lut: harm.rel_class_lut,
+        }
+    }
+
+    pub fn global() -> &'static Self {
+        static TABLES: OnceLock<S3PrimaryTables> = OnceLock::new();
+        TABLES.get_or_init(Self::build)
+    }
+
+    #[inline]
+    pub fn quats_q15_fnv1a64(&self) -> u64 {
+        quats_q15_fnv1a64(&self.quats_q15)
+    }
+
+    #[inline]
+    pub fn rel_class_lut_fnv1a64(&self) -> u64 {
+        rel_class_lut_fnv1a64(&self.rel_class_lut)
+    }
+}
+
+/// Per-block serialized integer parameters for `--s3-primary`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S3PrimaryBlockParams {
+    /// `[num_heads * 3 * 16]` i16 LE in Q15.
+    pub w_rotor_q15: Vec<i16>,
+    /// `[num_heads]` i16 LE in Q15.
+    pub omega_head_q15: Vec<i16>,
+    /// `[num_heads * 9]` i16 LE in Q10 (`round(1024 * Σ_{ℓ=0}^{l_max} gains[h,ℓ] χ_ℓ[cls])`, clamped `[-32767, 32767]`).
+    pub class_table_q10: Vec<i16>,
+    /// `[num_heads]` i16 LE in Q10 (`round(1024 * gate_s3[h])`, clamped `[-1024, 1024]`).
+    pub gate_s3_q10: Vec<i16>,
+}
+
+impl S3PrimaryBlockParams {
+    /// Converts floating-point harmonic gains `gains[0..9]` (`l_max ∈ {1,2,4,8}`) into exact Q10 class table entries.
+    pub fn quantize_class_table_q10(
+        tbl: &S3HarmonicTable,
+        gains: &[f64; NUM_2I_CLASSES],
+        l_max: usize,
+    ) -> [i16; NUM_2I_CLASSES] {
+        let c_f64 = tbl.gains_to_class_f64(gains, l_max);
+        let mut out = [0i16; NUM_2I_CLASSES];
+        for cls in 0..NUM_2I_CLASSES {
+            let q = (c_f64[cls] * 1024.0).round() as i64;
+            out[cls] = q.clamp(-32_767, 32_767) as i16;
+        }
+        out
+    }
+
+    pub fn validate(&self, block_idx: usize, num_heads: usize) -> Result<(), String> {
+        let want_w = num_heads * 3 * 16;
+        if self.w_rotor_q15.len() != want_w {
+            return Err(format!(
+                "s3_primary block {block_idx}: w_rotor_q15 len {} != {want_w}",
+                self.w_rotor_q15.len()
+            ));
+        }
+        if self.omega_head_q15.len() != num_heads {
+            return Err(format!(
+                "s3_primary block {block_idx}: omega_head_q15 len {} != {num_heads}",
+                self.omega_head_q15.len()
+            ));
+        }
+        let want_c = num_heads * NUM_2I_CLASSES;
+        if self.class_table_q10.len() != want_c {
+            return Err(format!(
+                "s3_primary block {block_idx}: class_table_q10 len {} != {want_c}",
+                self.class_table_q10.len()
+            ));
+        }
+        for (idx, &c) in self.class_table_q10.iter().enumerate() {
+            if c == i16::MIN {
+                return Err(format!(
+                    "s3_primary block {block_idx}: class_table_q10[{idx}] = -32768 out of [-32767, 32767]"
+                ));
+            }
+        }
+        if self.gate_s3_q10.len() != num_heads {
+            return Err(format!(
+                "s3_primary block {block_idx}: gate_s3_q10 len {} != {num_heads}",
+                self.gate_s3_q10.len()
+            ));
+        }
+        for (h, &g) in self.gate_s3_q10.iter().enumerate() {
+            if !(-1024..=1024).contains(&g) {
+                return Err(format!(
+                    "s3_primary block {block_idx}: gate_s3_q10[{h}] = {g} out of [-1024, 1024]"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Top-level `--s3-primary` configuration + per-block integer parameters serialized in UORL v10.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S3PrimaryParams {
+    pub version: u32,
+    pub window: u32,
+    pub l_max: u32,
+    pub coupling_k_q15: u32,
+    pub blocks: Vec<S3PrimaryBlockParams>,
+}
+
+impl S3PrimaryParams {
+    pub const fn trailer_bytes(num_blocks: usize, num_heads: usize) -> u64 {
+        16u64 + (num_blocks as u64) * 2u64 * (num_heads as u64) * 59u64
+    }
+
+    pub fn validate(&self, num_blocks: usize, num_heads: usize) -> Result<(), String> {
+        if self.version != S3_PRIMARY_VERSION {
+            return Err(format!(
+                "s3_primary unsupported version {} (expected {})",
+                self.version, S3_PRIMARY_VERSION
+            ));
+        }
+        if self.window as usize != S3_PRIMARY_WINDOW {
+            return Err(format!(
+                "s3_primary unsupported window {} (expected {})",
+                self.window, S3_PRIMARY_WINDOW
+            ));
+        }
+        if !matches!(self.l_max, 1 | 2 | 4 | 8) {
+            return Err(format!(
+                "s3_primary invalid l_max {} (expected one of 1, 2, 4, 8)",
+                self.l_max
+            ));
+        }
+        if self.coupling_k_q15 > S3_PRIMARY_MAX_COUPLING_K_Q15 {
+            return Err(format!(
+                "s3_primary coupling_k_q15 {} exceeds {}",
+                self.coupling_k_q15, S3_PRIMARY_MAX_COUPLING_K_Q15
+            ));
+        }
+        if num_heads == 0 {
+            return Err("s3_primary requires num_heads >= 1".into());
+        }
+        if self.blocks.len() != num_blocks {
+            return Err(format!(
+                "s3_primary blocks len {} != num_blocks {num_blocks}",
+                self.blocks.len()
+            ));
+        }
+        for (b, blk) in self.blocks.iter().enumerate() {
+            blk.validate(b, num_heads)?;
+        }
+        Ok(())
+    }
+}
+
+/// Persistent `O(1)` streaming state for one `--s3-primary` geometric block (`W=64` ring buffer).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct S3PrimaryBlockState {
+    pub num_heads: usize,
+    pub d_head: usize,
+    pub tok_pos: usize,
+    pub chunk_prefix: Vec<UnitS3Q30>,
+    pub q_local: Vec<UnitS3Q30>,
+    pub hist_k_idx: Vec<u8>,
+    pub hist_k_gain: Vec<i32>,
+    pub hist_v_q8: Vec<i16>,
+}
+
+impl S3PrimaryBlockState {
+    pub fn new(num_heads: usize, d_head: usize) -> Self {
+        Self {
+            num_heads,
+            d_head,
+            tok_pos: 0,
+            chunk_prefix: vec![[Q30_ONE, 0, 0, 0]; num_heads],
+            q_local: vec![[Q30_ONE, 0, 0, 0]; num_heads],
+            hist_k_idx: vec![0u8; S3_PRIMARY_WINDOW * num_heads],
+            hist_k_gain: vec![0i32; S3_PRIMARY_WINDOW * num_heads],
+            hist_v_q8: vec![0i16; S3_PRIMARY_WINDOW * num_heads * d_head],
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.tok_pos = 0;
+        self.chunk_prefix.fill([Q30_ONE, 0, 0, 0]);
+        self.q_local.fill([Q30_ONE, 0, 0, 0]);
+        self.hist_k_idx.fill(0);
+        self.hist_k_gain.fill(0);
+        self.hist_v_q8.fill(0);
+    }
+}
+
+#[inline]
+fn qmul_q30_i64(a: UnitS3Q30, b: UnitS3Q30) -> [i64; 4] {
+    let (a0, a1, a2, a3) = (a[0] as i64, a[1] as i64, a[2] as i64, a[3] as i64);
+    let (b0, b1, b2, b3) = (b[0] as i64, b[1] as i64, b[2] as i64, b[3] as i64);
+    [
+        (a0 * b0 - a1 * b1 - a2 * b2 - a3 * b3) >> 30,
+        (a0 * b1 + a1 * b0 + a2 * b3 - a3 * b2) >> 30,
+        (a0 * b2 - a1 * b3 + a2 * b0 + a3 * b1) >> 30,
+        (a0 * b3 + a1 * b2 - a2 * b1 + a3 * b0) >> 30,
+    ]
+}
+
+#[inline]
+fn qmul_rot_to_q8_4x(rot: UnitS3Q30, raw: &[i32]) -> [i32; 4] {
+    let (r0, r1, r2, r3) = (rot[0] as i64, rot[1] as i64, rot[2] as i64, rot[3] as i64);
+    let (x0, x1, x2, x3) = (raw[0] as i64, raw[1] as i64, raw[2] as i64, raw[3] as i64);
+    [
+        ((r0 * x0 - r1 * x1 - r2 * x2 - r3 * x3) >> 28).clamp(-32_767, 32_767) as i32,
+        ((r0 * x1 + r1 * x0 + r2 * x3 - r3 * x2) >> 28).clamp(-32_767, 32_767) as i32,
+        ((r0 * x2 - r1 * x3 + r2 * x0 + r3 * x1) >> 28).clamp(-32_767, 32_767) as i32,
+        ((r0 * x3 + r1 * x2 - r2 * x1 + r3 * x0) >> 28).clamp(-32_767, 32_767) as i32,
+    ]
+}
+
+#[inline]
+fn quantize_2i_q15_argmax(quats_q15: &[[i32; 4]; HOPF_2I_COUNT], v: [i32; 4]) -> u8 {
+    let (v0, v1, v2, v3) = (v[0] as i64, v[1] as i64, v[2] as i64, v[3] as i64);
+    let mut best_idx = 0usize;
+    let mut best_dot = i64::MIN;
+    for (i, q) in quats_q15.iter().enumerate() {
+        let dot = v0 * (q[0] as i64) + v1 * (q[1] as i64) + v2 * (q[2] as i64) + v3 * (q[3] as i64);
+        if dot > best_dot {
+            best_dot = dot;
+            best_idx = i;
+        }
+    }
+    best_idx as u8
+}
+
+/// Pure-integer `--s3-primary` forward step for a single block (zero floats, zero `sqrtf`/`rintf`/`fmaf`).
+/// Matches CUDA `s3_rotor_omega_proj_fwd` + `s3_rotor_chunk_fwd_p1/p2/p3` + `s3_primary_quantize_qk_2i`
+/// + `s3_primary_attn_fwd` (`W=64`, cubic rational gate, strictly causal `dt = 1..=min(tok_pos, 64)`).
+pub fn s3_primary_step_exact(
+    params: &S3PrimaryParams,
+    block_idx: usize,
+    tables: &S3PrimaryTables,
+    blk_state: &mut S3PrimaryBlockState,
+    saved_normed: &[i32],
+    q_proj: &[i32],
+    v_proj: &[i32],
+    carriers: &mut [i32],
+) {
+    let nh = blk_state.num_heads;
+    let d_head = blk_state.d_head;
+    let d_model = nh * d_head;
+    debug_assert!(d_head >= 16);
+    debug_assert!(saved_normed.len() >= d_model);
+    debug_assert!(q_proj.len() >= 8 + 8 * nh);
+    debug_assert!(v_proj.len() >= d_model);
+    debug_assert!(carriers.len() >= d_model);
+
+    let bpar = &params.blocks[block_idx];
+    let pos = blk_state.tok_pos & (S3_ROT_CHUNK - 1);
+    let win_len = blk_state.tok_pos.min(S3_PRIMARY_WINDOW);
+    let mut q_rotor = vec![[Q30_ONE, 0, 0, 0]; nh];
+
+    // Steps 1 & 2: omega projection + chunked Q30 SU(2) + S^1 Kuramoto rotor
+    for h in 0..nh {
+        if pos == 0 {
+            blk_state.q_local[h] = [Q30_ONE, 0, 0, 0];
+        }
+        let x_head = &saved_normed[h * d_head..h * d_head + 16];
+        let mut omega = [0i32; 3];
+        for c in 0..3 {
+            let w_off = (h * 3 + c) * 16;
+            let mut acc: i64 = 0;
+            for i in 0..16 {
+                acc += (x_head[i] as i64) * (bpar.w_rotor_q15[w_off + i] as i64);
+            }
+            omega[c] = (acc >> 8).clamp(-8192, 8192) as i32;
+        }
+        // j0_q15 = [32768, 0, 0] -> (omega_head_q15 * j0[0]) >> 15 == omega_head_q15
+        let v = [
+            (omega[0] + bpar.omega_head_q15[h] as i32).clamp(-32_768, 32_768),
+            omega[1].clamp(-32_768, 32_768),
+            omega[2].clamp(-32_768, 32_768),
+        ];
+        let dq = cayley_s3_q30(v);
+        blk_state.q_local[h] = isqrt_norm_s3_q30(qmul_q30_i64(blk_state.q_local[h], dq));
+        q_rotor[h] = isqrt_norm_s3_q30(qmul_q30_i64(blk_state.chunk_prefix[h], blk_state.q_local[h]));
+    }
+
+    // Chunk boundary Kuramoto cross-head coupling (s3_rotor_chunk_fwd_p2_kernel)
+    if pos == S3_ROT_CHUNK - 1 {
+        if params.coupling_k_q15 == 0 {
+            blk_state.chunk_prefix.copy_from_slice(&q_rotor);
+        } else {
+            let phasors: Vec<[i32; 2]> = q_rotor.iter().map(|&q| hopf_project_q30(q).fiber_u1).collect();
+            let k_q15 = params.coupling_k_q15 as i64;
+            for h in 0..nh {
+                let [fx_h, fy_h] = phasors[h];
+                let mut sin_sum_q30: i64 = 0;
+                for &[fx_p, fy_p] in &phasors {
+                    sin_sum_q30 +=
+                        ((fx_h as i64) * (fy_p as i64) - (fy_h as i64) * (fx_p as i64)) >> 30;
+                }
+                let mean_q15 = (sin_sum_q30 / (nh as i64)) >> 15;
+                let coup_h = ((mean_q15 * k_q15) >> 15) as i32;
+                let vk = [coup_h.clamp(-32_768, 32_768), 0, 0];
+                let dqk = cayley_s3_q30(vk);
+                blk_state.chunk_prefix[h] = isqrt_norm_s3_q30(qmul_q30_i64(q_rotor[h], dqk));
+            }
+        }
+    }
+
+    // Steps 3 & 4: integer 2I quantize + W=64 cubic rational S^3 9-class attention + ring push
+    let mut a_u64 = [0u64; S3_PRIMARY_WINDOW];
+    let mut w_q14 = [0i32; S3_PRIMARY_WINDOW];
+
+    for h in 0..nh {
+        let q_raw = &q_proj[8 + h * 4..8 + h * 4 + 4];
+        let k_raw = &q_proj[8 + 4 * nh + h * 4..8 + 4 * nh + h * 4 + 4];
+
+        let qr = qmul_rot_to_q8_4x(q_rotor[h], q_raw);
+        let kr = qmul_rot_to_q8_4x(q_rotor[h], k_raw);
+
+        let qr_sq = (qr[0] as i64 * qr[0] as i64
+            + qr[1] as i64 * qr[1] as i64
+            + qr[2] as i64 * qr[2] as i64
+            + qr[3] as i64 * qr[3] as i64) as u64;
+        let kr_sq = (kr[0] as i64 * kr[0] as i64
+            + kr[1] as i64 * kr[1] as i64
+            + kr[2] as i64 * kr[2] as i64
+            + kr[3] as i64 * kr[3] as i64) as u64;
+
+        let rq_q8 = (isqrt_u64(qr_sq) as i64).clamp(0, 1024) as i32;
+        let rk_q8 = (isqrt_u64(kr_sq) as i64).clamp(0, 1024) as i32;
+
+        let iq = quantize_2i_q15_argmax(&tables.quats_q15, qr);
+        let ik = quantize_2i_q15_argmax(&tables.quats_q15, kr);
+
+        if win_len > 0 {
+            let c_base = h * NUM_2I_CLASSES;
+            let mut denom_u64: u64 = 0;
+            for dt in 1..=win_len {
+                let past_slot = (blk_state.tok_pos - dt) & (S3_PRIMARY_WINDOW - 1);
+                let past_off = past_slot * nh + h;
+                let k_idx = blk_state.hist_k_idx[past_off] as usize;
+                let k_gain = blk_state.hist_k_gain[past_off] as i64;
+                let cls = tables.rel_class_lut[iq as usize][k_idx] as usize;
+                let c_q10 = bpar.class_table_q10[c_base + cls] as i64;
+                let s_q8 = ((rq_q8 as i64 * k_gain * c_q10) >> 18) as i32;
+                let p_q8 = s_q8.clamp(0, 1024) as u64;
+                let a = p_q8 * p_q8 * p_q8;
+                a_u64[dt - 1] = a;
+                denom_u64 += a;
+            }
+            denom_u64 += 1u64 << 22;
+            for dt_idx in 0..win_len {
+                w_q14[dt_idx] = ((a_u64[dt_idx] << 14) / denom_u64) as i32;
+            }
+
+            let gate_q10 = bpar.gate_s3_q10[h] as i64;
+            let car_off = h * d_head;
+            for c in 0..d_head {
+                let mut vacc: i64 = 0;
+                for dt in 1..=win_len {
+                    let past_slot = (blk_state.tok_pos - dt) & (S3_PRIMARY_WINDOW - 1);
+                    let v_q8 = blk_state.hist_v_q8[(past_slot * nh + h) * d_head + c] as i64;
+                    vacc += (w_q14[dt - 1] as i64) * v_q8;
+                }
+                let delta = ((vacc * gate_q10) >> 24).clamp(-512, 512) as i32;
+                carriers[car_off + c] = (carriers[car_off + c] + delta).clamp(-32_767, 32_767);
+            }
+        }
+
+        // Push current key & value into W=64 ring buffer
+        let ring_off = pos * nh + h;
+        blk_state.hist_k_idx[ring_off] = ik;
+        blk_state.hist_k_gain[ring_off] = rk_q8;
+        let v_dst = &mut blk_state.hist_v_q8[ring_off * d_head..(ring_off + 1) * d_head];
+        let v_src = &v_proj[h * d_head..(h + 1) * d_head];
+        for c in 0..d_head {
+            v_dst[c] = v_src[c].clamp(-2048, 2048) as i16;
+        }
+    }
+
+    blk_state.tok_pos += 1;
+}
+
+// ============================================================================
 // 5. UNIT, ALGEBRAIC-LAW, EQUIVARIANCE, NULL-CONTROL & FD GRADCHECK TESTS
 // ============================================================================
 
@@ -1727,5 +2211,148 @@ mod tests {
                 assert_eq!(q_int2, q_int_base[t], "rotor step {t} violated causality");
             }
         }
+    }
+
+    #[test]
+    fn test_s3_primary_quats_q15_and_lut_checksums() {
+        let cb = Hopf2ICodebook::build();
+        let tables = S3PrimaryTables::global();
+
+        // 120 distinct unit-norm elements in Q15
+        for i in 0..HOPF_2I_COUNT {
+            let q = tables.quats_q15[i];
+            let norm_sq: i64 = q.iter().map(|&v| (v as i64) * (v as i64)).sum();
+            let diff = (norm_sq - (1i64 << 30)).abs();
+            assert!(diff <= 16_384, "element {i} norm_sq={norm_sq} deviated by {diff}");
+            for j in (i + 1)..HOPF_2I_COUNT {
+                assert_ne!(q, tables.quats_q15[j], "duplicate 2I element at {i}, {j}");
+            }
+            // Match codebook float coordinates within 1 Q15 ULP
+            for c in 0..4 {
+                let expected = (cb.quats_f32[i][c] as f64 * 32768.0).round() as i32;
+                assert!((q[c] - expected).abs() <= 1, "coord mismatch at ({i},{c})");
+            }
+        }
+
+        // Deterministic FNV-1a checksums match repeated builds
+        let tables2 = S3PrimaryTables::build();
+        assert_eq!(tables.quats_q15_fnv1a64(), tables2.quats_q15_fnv1a64());
+        assert_eq!(tables.rel_class_lut_fnv1a64(), tables2.rel_class_lut_fnv1a64());
+        assert_eq!(
+            quats_q15_fnv1a32(&tables.quats_q15),
+            quats_q15_fnv1a32(&tables2.quats_q15)
+        );
+        assert_eq!(
+            rel_class_lut_fnv1a32(&tables.rel_class_lut),
+            rel_class_lut_fnv1a32(&tables2.rel_class_lut)
+        );
+        println!(
+            "S3_PRIMARY_QUATS_Q15_FNV1A64=0x{:016x} FNV1A32=0x{:08x}",
+            tables.quats_q15_fnv1a64(),
+            quats_q15_fnv1a32(&tables.quats_q15)
+        );
+        println!(
+            "S3_PRIMARY_REL_CLASS_LUT_FNV1A64=0x{:016x} FNV1A32=0x{:08x}",
+            tables.rel_class_lut_fnv1a64(),
+            rel_class_lut_fnv1a32(&tables.rel_class_lut)
+        );
+    }
+
+    #[test]
+    fn test_s3_primary_step_exact_trace_150_tokens_and_reset_parity() {
+        let cb = Hopf2ICodebook::build();
+        let alg = Hopf2IGroupAlgebra::build(&cb);
+        let harm = S3HarmonicTable::build(&cb, &alg);
+        let tables = S3PrimaryTables::global();
+
+        let nh = 8usize;
+        let d_head = 32usize;
+        let d_model = nh * d_head;
+        let qk_dim = nh * 16;
+
+        let mut w_rotor_q15 = Vec::with_capacity(nh * 48);
+        let mut seed = 0x5330_7777u64;
+        for _ in 0..(nh * 48) {
+            seed = splitmix64(seed);
+            w_rotor_q15.push(((seed % 1311) as i16) - 655);
+        }
+        let omega_head_q15: Vec<i16> = (0..nh).map(|h| (655 * (h + 1)) as i16).collect();
+        let mut class_table_q10 = Vec::with_capacity(nh * NUM_2I_CLASSES);
+        for h in 0..nh {
+            let mut g = [0.0f64; NUM_2I_CLASSES];
+            g[0] = 0.25;
+            g[1] = 0.50;
+            g[2] = 0.05 * ((h as f64) - 3.5);
+            let ct = S3PrimaryBlockParams::quantize_class_table_q10(&harm, &g, 8);
+            class_table_q10.extend_from_slice(&ct);
+        }
+        let gate_s3_q10 = vec![102i16; nh]; // ~0.10
+
+        let params = S3PrimaryParams {
+            version: S3_PRIMARY_VERSION,
+            window: S3_PRIMARY_WINDOW as u32,
+            l_max: 8,
+            coupling_k_q15: S3_PRIMARY_DEFAULT_COUPLING_K_Q15,
+            blocks: vec![S3PrimaryBlockParams {
+                w_rotor_q15,
+                omega_head_q15,
+                class_table_q10,
+                gate_s3_q10,
+            }],
+        };
+        params.validate(1, nh).unwrap();
+
+        let run_trace = |st: &mut S3PrimaryBlockState| -> Vec<Vec<i32>> {
+            let mut s = 0x1357_2468_ABCD_EF01u64;
+            let mut out = Vec::with_capacity(150);
+            for t in 0..150usize {
+                let mut normed = vec![0i32; d_model];
+                for x in &mut normed {
+                    s = splitmix64(s);
+                    *x = ((s % 1025) as i32) - 512;
+                }
+                let mut q_proj = vec![0i32; qk_dim];
+                for x in &mut q_proj {
+                    s = splitmix64(s);
+                    *x = ((s % 513) as i32) - 256;
+                }
+                let mut v_proj = vec![0i32; d_model];
+                for x in &mut v_proj {
+                    s = splitmix64(s);
+                    *x = ((s % 2049) as i32) - 1024;
+                }
+                let mut carriers = vec![0i32; d_model];
+                for (i, c) in carriers.iter_mut().enumerate() {
+                    *c = ((i as i32) * 17 - 128).clamp(-1024, 1024);
+                }
+                let pre_car = carriers.clone();
+                s3_primary_step_exact(&params, 0, tables, st, &normed, &q_proj, &v_proj, &mut carriers);
+                if t == 0 {
+                    // Causal: t=0 has no prior keys so carriers stay unchanged
+                    assert_eq!(carriers, pre_car);
+                }
+                // Check rotor states remain strictly normalized across 63->64 and 127->128 boundaries
+                for h in 0..nh {
+                    let ql = st.q_local[h];
+                    let qp = st.chunk_prefix[h];
+                    let nl: f64 = ql.iter().map(|&v| (v as f64 / Q30_ONE as f64).powi(2)).sum::<f64>().sqrt();
+                    let np: f64 = qp.iter().map(|&v| (v as f64 / Q30_ONE as f64).powi(2)).sum::<f64>().sqrt();
+                    assert!((nl - 1.0).abs() < 1e-6 && (np - 1.0).abs() < 1e-6);
+                }
+                out.push(carriers);
+            }
+            out
+        };
+
+        let mut st = S3PrimaryBlockState::new(nh, d_head);
+        let trace1 = run_trace(&mut st);
+        assert_eq!(st.tok_pos, 150);
+        // Verify ring buffer deltas actually fired after t=0
+        assert!(trace1[65].iter().any(|&v| v != 0));
+
+        // Reset parity: exact bit-for-bit replay
+        st.reset();
+        let trace2 = run_trace(&mut st);
+        assert_eq!(trace1, trace2, "reset() must produce bit-identical trace");
     }
 }

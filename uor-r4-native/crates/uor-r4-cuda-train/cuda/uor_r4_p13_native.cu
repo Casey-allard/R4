@@ -40,10 +40,16 @@ __device__ __forceinline__ int32_t p13_clamp_i32(int64_t v, int32_t lo, int32_t 
 
 __device__ __forceinline__ uint64_t p13_isqrt_u64(uint64_t n) {
     if (n < 2ULL) return n;
-    uint64_t x = static_cast<uint64_t>(sqrt(static_cast<double>(n)));
-    if (x >= (1ULL << 32)) x = (1ULL << 32) - 1ULL;
-    if (x * x > n) --x;
-    else if (x < 0xFFFFFFFFULL && (x + 1ULL) * (x + 1ULL) <= n) ++x;
+    const int bits = 64 - __clzll(n);
+    uint64_t x = 1ULL << ((bits + 1) >> 1);
+    #pragma unroll
+    for (int i = 0; i < 6; ++i) {
+        const uint64_t y = (x + n / x) >> 1;
+        if (y >= x) break;
+        x = y;
+    }
+    while (x < 0xFFFFFFFFULL && (x + 1ULL) * (x + 1ULL) <= n) ++x;
+    while (x * x > n) --x;
     return x;
 }
 
@@ -3333,5 +3339,317 @@ extern "C" __global__ __launch_bounds__(256, 2) void s3_primary_attn_bwd_kernel(
     }
     if (threadIdx.x == 0 && s_ggate != 0.0f) {
         atomicAdd(&grad_gate_s3[h], s_ggate);
+    }
+}
+
+// ============================================================================
+// PURE-INTEGER `--s3-primary` SERVING / EXPORT PARITY KERNELS + STE QUANTIZER
+// ============================================================================
+
+/// STE quantizer for `--s3-primary` trainable parameters (1 block per S3 block, 256 threads).
+/// Reads continuous shadows (`w_rotor_shadow`, `omega_head_shadow`, `gate_s3_shadow`, `gains`),
+/// writes quantized integer parameters (`w_rotor_q15`, `omega_head_q15`, `gate_s3_q10`, `class_table_q10`)
+/// AND writes dequantized STE floats (`w_rotor_p13`, `omega_head`, `gate_s3`) for forward/backward.
+extern "C" __global__ __launch_bounds__(256, 4) void s3_ste_quantize_s3_primary_kernel(
+    const float* __restrict__ w_rotor_shadow,   // [H * 48]
+    const float* __restrict__ omega_head_shadow,// [H]
+    const float* __restrict__ gate_s3_shadow,   // [H]
+    const float* __restrict__ gains,            // [H, 9]
+    const float* __restrict__ chi_f32,          // [9, 9]
+    int16_t* __restrict__ w_rotor_q15,          // [H * 48]
+    int32_t* __restrict__ omega_head_q15,       // [H]
+    int16_t* __restrict__ gate_s3_q10,          // [H]
+    int16_t* __restrict__ class_table_q10,      // [H * 9]
+    float* __restrict__ w_rotor_p13,            // [H * 48]
+    float* __restrict__ omega_head,             // [H]
+    float* __restrict__ gate_s3,                // [H]
+    int32_t H,
+    int32_t l_max
+) {
+    const int tid = static_cast<int>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const int n_w = H * 48;
+    if (tid < n_w) {
+        long long q = llroundf(w_rotor_shadow[tid] * 32768.0f);
+        if (q < -32767LL) q = -32767LL;
+        if (q > 32767LL) q = 32767LL;
+        w_rotor_q15[tid] = static_cast<int16_t>(q);
+        w_rotor_p13[tid] = static_cast<float>(q) * (1.0f / 32768.0f);
+    } else if (tid < n_w + H) {
+        const int h = tid - n_w;
+        long long q_oh = llroundf(omega_head_shadow[h] * 32768.0f);
+        if (q_oh < -32767LL) q_oh = -32767LL;
+        if (q_oh > 32767LL) q_oh = 32767LL;
+        omega_head_q15[h] = static_cast<int32_t>(q_oh);
+        omega_head[h] = static_cast<float>(q_oh) * (1.0f / 32768.0f);
+
+        long long q_g = llroundf(gate_s3_shadow[h] * 1024.0f);
+        if (q_g < -1024LL) q_g = -1024LL;
+        if (q_g > 1024LL) q_g = 1024LL;
+        gate_s3_q10[h] = static_cast<int16_t>(q_g);
+        gate_s3[h] = static_cast<float>(q_g) * (1.0f / 1024.0f);
+    } else if (tid < n_w + H + H * 9) {
+        const int idx = tid - (n_w + H);
+        const int h = idx / 9;
+        const int cls = idx - h * 9;
+        const int limit = (l_max < 8) ? l_max : 8;
+        double acc = 0.0;
+        for (int ell = 0; ell <= limit; ++ell) {
+            acc += static_cast<double>(gains[h * 9 + ell]) * static_cast<double>(chi_f32[ell * 9 + cls]);
+        }
+        long long q_c = llround(acc * 1024.0);
+        if (q_c < -32767LL) q_c = -32767LL;
+        if (q_c > 32767LL) q_c = 32767LL;
+        class_table_q10[idx] = static_cast<int16_t>(q_c);
+    }
+}
+
+/// Pure-integer Q15 omega projection matching `s3_harmonics::s3_primary_step_exact`.
+/// Grid: (N_tok, 1, 1), Block: (32, 1, 1).
+extern "C" __global__ __launch_bounds__(32, 4) void s3_rotor_omega_proj_fwd_q15_kernel(
+    const int32_t* __restrict__ saved_normed, // [N_tok, d_model]
+    const int16_t* __restrict__ w_rotor_q15,  // [H, 3, 16]
+    int32_t* __restrict__ omegas_q15,         // [N_tok, H, 3]
+    int32_t N_tok,
+    int32_t d_model,
+    int32_t H
+) {
+    const int32_t tok = static_cast<int32_t>(blockIdx.x);
+    const int tid = threadIdx.x;
+    if (tok >= N_tok || tid >= H * 3) return;
+
+    const int h = tid / 3;
+    const int c = tid - h * 3;
+    const int32_t d_head = d_model / H;
+    const int32_t* x_ptr = saved_normed + static_cast<size_t>(tok) * d_model + h * d_head;
+    const int16_t* w_ptr = w_rotor_q15 + (h * 3 + c) * 16;
+
+    int64_t acc = 0;
+    #pragma unroll
+    for (int i = 0; i < 16; ++i) {
+        acc += static_cast<int64_t>(x_ptr[i]) * static_cast<int64_t>(w_ptr[i]);
+    }
+    omegas_q15[static_cast<size_t>(tok) * (H * 3) + tid] = p13_clamp_i32(acc >> 8, -8192, 8192);
+}
+
+/// Pure-integer chunk-parallel SU(2) Lie Rotor Fwd Pass 3 (zero float).
+/// Combines chunk_prefix_q30 * q_local_q30 -> q_out_q30.
+/// Grid: (B * num_chunks, 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 4) void s3_rotor_chunk_fwd_p3_q30_kernel(
+    const int32_t* __restrict__ chunk_prefix_q30, // [B, C, H, 4]
+    const int32_t* __restrict__ q_local_q30,      // [B, T, H, 4]
+    int32_t* __restrict__ q_out_q30,              // [B, T, H, 4]
+    int32_t B,
+    int32_t T,
+    int32_t H
+) {
+    const int32_t num_chunks = (T + S3_ROT_CHUNK - 1) / S3_ROT_CHUNK;
+    const int32_t bc = static_cast<int32_t>(blockIdx.x);
+    const int32_t b = bc / num_chunks;
+    const int32_t c = bc - b * num_chunks;
+    if (b >= B) return;
+
+    const int32_t t0 = c * S3_ROT_CHUNK;
+    const int32_t t1 = (t0 + S3_ROT_CHUNK < T) ? (t0 + S3_ROT_CHUNK) : T;
+    const int32_t len = (t1 - t0) * H;
+    for (int32_t idx = threadIdx.x; idx < len; idx += blockDim.x) {
+        const int32_t dt = idx / H;
+        const int32_t h = idx - dt * H;
+        const int32_t t = t0 + dt;
+        const size_t cp_off = ((static_cast<size_t>(b) * num_chunks + c) * H + h) * 4;
+        const size_t ht = (static_cast<size_t>(b) * T + t) * H + h;
+        const size_t qoff = ht * 4;
+
+        const int64_t a1 = chunk_prefix_q30[cp_off], b1 = chunk_prefix_q30[cp_off + 1];
+        const int64_t c1 = chunk_prefix_q30[cp_off + 2], d1 = chunk_prefix_q30[cp_off + 3];
+        const int64_t a2 = q_local_q30[qoff], b2 = q_local_q30[qoff + 1];
+        const int64_t c2 = q_local_q30[qoff + 2], d2 = q_local_q30[qoff + 3];
+        const int64_t prod[4] = {
+            (a1 * a2 - b1 * b2 - c1 * c2 - d1 * d2) >> 30,
+            (a1 * b2 + b1 * a2 + c1 * d2 - d1 * c2) >> 30,
+            (a1 * c2 - b1 * d2 + c1 * a2 + d1 * b2) >> 30,
+            (a1 * d2 + b1 * c2 - c1 * b2 + d1 * a2) >> 30
+        };
+        int32_t q_out[4];
+        p13_isqrt_norm_s3_q30(prod, q_out);
+
+        q_out_q30[qoff] = q_out[0];
+        q_out_q30[qoff + 1] = q_out[1];
+        q_out_q30[qoff + 2] = q_out[2];
+        q_out_q30[qoff + 3] = q_out[3];
+    }
+}
+
+__device__ __forceinline__ uint8_t p13_quantize_2i_q15_argmax_smem(
+    const int32_t v[4],
+    const int32_t s_quats_q15[120][4]
+) {
+    const int64_t v0 = v[0], v1 = v[1], v2 = v[2], v3 = v[3];
+    int32_t best_idx = 0;
+    int64_t best_dot = INT64_MIN;
+    for (int i = 0; i < 120; ++i) {
+        const int64_t dot = v0 * s_quats_q15[i][0]
+            + v1 * s_quats_q15[i][1]
+            + v2 * s_quats_q15[i][2]
+            + v3 * s_quats_q15[i][3];
+        if (dot > best_dot) {
+            best_dot = dot;
+            best_idx = i;
+        }
+    }
+    return static_cast<uint8_t>(best_idx);
+}
+
+/// Pure-integer `--s3-primary` Q/K rotation + nearest-2I quantization (zero float).
+/// Matches `s3_harmonics::s3_primary_step_exact` bit-for-bit.
+/// Grid: (ceil(N_tok * H / 256), 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 4) void s3_primary_quantize_qk_2i_i32_kernel(
+    const int32_t* __restrict__ q_proj,      // [N_tok, qk_dim]
+    const int32_t* __restrict__ q_rotor_q30, // [N_tok * H, 4]
+    const int32_t* __restrict__ quats_q15,   // [120, 4]
+    uint8_t* __restrict__ saved_q_idx,       // [N_tok * H]
+    uint8_t* __restrict__ saved_k_idx,       // [N_tok * H]
+    int32_t* __restrict__ saved_q_gain_i32,  // [N_tok * H]
+    int32_t* __restrict__ saved_k_gain_i32,  // [N_tok * H]
+    int32_t N_tok,
+    int32_t qk_dim,
+    int32_t H
+) {
+    __shared__ int32_t s_quats_q15[120][4];
+    for (int i = threadIdx.x; i < 480; i += blockDim.x) {
+        s_quats_q15[0][i] = quats_q15[i];
+    }
+    __syncthreads();
+
+    const size_t gid = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t total = static_cast<size_t>(N_tok) * H;
+    if (gid >= total) return;
+
+    const size_t tok = gid / H;
+    const int32_t h = static_cast<int32_t>(gid - tok * H);
+    const int64_t r0 = q_rotor_q30[gid * 4];
+    const int64_t r1 = q_rotor_q30[gid * 4 + 1];
+    const int64_t r2 = q_rotor_q30[gid * 4 + 2];
+    const int64_t r3 = q_rotor_q30[gid * 4 + 3];
+
+    const int32_t* q_src = q_proj + tok * static_cast<size_t>(qk_dim) + 8 + h * 4;
+    const int64_t qx0 = q_src[0], qx1 = q_src[1], qx2 = q_src[2], qx3 = q_src[3];
+    const int32_t qr[4] = {
+        p13_clamp_i32((r0 * qx0 - r1 * qx1 - r2 * qx2 - r3 * qx3) >> 28, -32767, 32767),
+        p13_clamp_i32((r0 * qx1 + r1 * qx0 + r2 * qx3 - r3 * qx2) >> 28, -32767, 32767),
+        p13_clamp_i32((r0 * qx2 - r1 * qx3 + r2 * qx0 + r3 * qx1) >> 28, -32767, 32767),
+        p13_clamp_i32((r0 * qx3 + r1 * qx2 - r2 * qx1 + r3 * qx0) >> 28, -32767, 32767)
+    };
+    const uint64_t qr_sq = static_cast<uint64_t>(
+        static_cast<int64_t>(qr[0]) * qr[0] + static_cast<int64_t>(qr[1]) * qr[1]
+        + static_cast<int64_t>(qr[2]) * qr[2] + static_cast<int64_t>(qr[3]) * qr[3]
+    );
+    saved_q_gain_i32[gid] = p13_clamp_i32(static_cast<int64_t>(p13_isqrt_u64(qr_sq)), 0, 1024);
+    saved_q_idx[gid] = p13_quantize_2i_q15_argmax_smem(qr, s_quats_q15);
+
+    const int32_t* k_src = q_proj + tok * static_cast<size_t>(qk_dim) + (8 + 4 * H) + h * 4;
+    const int64_t kx0 = k_src[0], kx1 = k_src[1], kx2 = k_src[2], kx3 = k_src[3];
+    const int32_t kr[4] = {
+        p13_clamp_i32((r0 * kx0 - r1 * kx1 - r2 * kx2 - r3 * kx3) >> 28, -32767, 32767),
+        p13_clamp_i32((r0 * kx1 + r1 * kx0 + r2 * kx3 - r3 * kx2) >> 28, -32767, 32767),
+        p13_clamp_i32((r0 * kx2 - r1 * kx3 + r2 * kx0 + r3 * kx1) >> 28, -32767, 32767),
+        p13_clamp_i32((r0 * kx3 + r1 * kx2 - r2 * kx1 + r3 * kx0) >> 28, -32767, 32767)
+    };
+    const uint64_t kr_sq = static_cast<uint64_t>(
+        static_cast<int64_t>(kr[0]) * kr[0] + static_cast<int64_t>(kr[1]) * kr[1]
+        + static_cast<int64_t>(kr[2]) * kr[2] + static_cast<int64_t>(kr[3]) * kr[3]
+    );
+    saved_k_gain_i32[gid] = p13_clamp_i32(static_cast<int64_t>(p13_isqrt_u64(kr_sq)), 0, 1024);
+    saved_k_idx[gid] = p13_quantize_2i_q15_argmax_smem(kr, s_quats_q15);
+}
+
+/// Pure-integer `--s3-primary` W=64 causal cubic rational S^3 9-class forward kernel (zero float).
+/// Matches `s3_harmonics::s3_primary_step_exact` bit-for-bit.
+/// Grid: (B * H, ceil(T / 8), 1), Block: (256, 1, 1) (8 warps, 1 token per warp).
+extern "C" __global__ __launch_bounds__(256, 2) void s3_primary_attn_fwd_i32_kernel(
+    const int32_t* __restrict__ v_proj,         // [B*T, d_model]
+    const uint8_t* __restrict__ rel_class_lut,  // [120, 120]
+    const int16_t* __restrict__ class_table_q10,// [H, 9]
+    const int16_t* __restrict__ gate_s3_q10,    // [H]
+    const uint8_t* __restrict__ saved_q_idx,    // [B*T*H]
+    const uint8_t* __restrict__ saved_k_idx,    // [B*T*H]
+    const int32_t* __restrict__ saved_q_gain_i32,// [B*T*H]
+    const int32_t* __restrict__ saved_k_gain_i32,// [B*T*H]
+    int32_t* __restrict__ carriers,             // [B*T, d_model] (in/out)
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t H
+) {
+    __shared__ uint8_t s_rel_lut[120][120];
+    __shared__ int16_t s_c_q10[9];
+    __shared__ int32_t s_w_q14[8][S3_PRI_WIN];
+
+    const int32_t bh = static_cast<int32_t>(blockIdx.x);
+    const int32_t b = bh / H;
+    const int32_t h = bh - b * H;
+    if (b >= B || h >= H) return;
+
+    for (int i = threadIdx.x; i < 14400; i += blockDim.x) s_rel_lut[0][i] = rel_class_lut[i];
+    if (threadIdx.x < 9) s_c_q10[threadIdx.x] = class_table_q10[h * 9 + threadIdx.x];
+    __syncthreads();
+
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int32_t t = static_cast<int32_t>(blockIdx.y) * 8 + warp_id;
+    if (t >= T || t <= 0) return;
+
+    const int32_t d_head = d_model / H;
+    const int64_t gate_q10 = static_cast<int64_t>(gate_s3_q10[h]);
+    const size_t tok_q = static_cast<size_t>(b) * T + t;
+    const size_t ht_q = tok_q * H + h;
+    const uint8_t iq = saved_q_idx[ht_q];
+    const int64_t rq_q8 = static_cast<int64_t>(saved_q_gain_i32[ht_q]);
+
+    const int dt0 = lane + 1;
+    uint64_t a0 = 0ULL;
+    if (dt0 <= t) {
+        const size_t ht_k = (tok_q - dt0) * H + h;
+        const uint8_t cls = s_rel_lut[iq][saved_k_idx[ht_k]];
+        const int64_t c_q10 = static_cast<int64_t>(s_c_q10[cls]);
+        const int32_t s_q8 = static_cast<int32_t>((rq_q8 * static_cast<int64_t>(saved_k_gain_i32[ht_k]) * c_q10) >> 18);
+        const uint64_t p_q8 = static_cast<uint64_t>(p13_clamp_i32(s_q8, 0, 1024));
+        a0 = p_q8 * p_q8 * p_q8;
+    }
+
+    const int dt1 = lane + 33;
+    uint64_t a1 = 0ULL;
+    if (dt1 <= t) {
+        const size_t ht_k = (tok_q - dt1) * H + h;
+        const uint8_t cls = s_rel_lut[iq][saved_k_idx[ht_k]];
+        const int64_t c_q10 = static_cast<int64_t>(s_c_q10[cls]);
+        const int32_t s_q8 = static_cast<int32_t>((rq_q8 * static_cast<int64_t>(saved_k_gain_i32[ht_k]) * c_q10) >> 18);
+        const uint64_t p_q8 = static_cast<uint64_t>(p13_clamp_i32(s_q8, 0, 1024));
+        a1 = p_q8 * p_q8 * p_q8;
+    }
+
+    unsigned long long denom_ull = static_cast<unsigned long long>(a0 + a1);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 16);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 8);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 4);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 2);
+    denom_ull += __shfl_xor_sync(0xFFFFFFFFU, denom_ull, 1);
+    const uint64_t denom_u64 = static_cast<uint64_t>(denom_ull) + (1ULL << 22);
+
+    s_w_q14[warp_id][lane] = (dt0 <= t) ? static_cast<int32_t>((a0 << 14) / denom_u64) : 0;
+    s_w_q14[warp_id][lane + 32] = (dt1 <= t) ? static_cast<int32_t>((a1 << 14) / denom_u64) : 0;
+    __syncwarp();
+
+    const int win_lim = (t < S3_PRI_WIN) ? t : S3_PRI_WIN;
+    for (int c = lane; c < d_head; c += 32) {
+        int64_t vacc = 0;
+        for (int d_off = 0; d_off < win_lim; ++d_off) {
+            const size_t tok_k = tok_q - (d_off + 1);
+            const int32_t v_raw = v_proj[tok_k * d_model + h * d_head + c];
+            const int64_t v_q8 = static_cast<int64_t>(p13_clamp_i32(v_raw, -2048, 2048));
+            vacc += static_cast<int64_t>(s_w_q14[warp_id][d_off]) * v_q8;
+        }
+        const int32_t delta = p13_clamp_i32((vacc * gate_q10) >> 24, -512, 512);
+        const size_t cidx = tok_q * d_model + h * d_head + c;
+        carriers[cidx] = p13_clamp_i32(static_cast<int64_t>(carriers[cidx]) + delta, -32767, 32767);
     }
 }

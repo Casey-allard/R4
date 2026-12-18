@@ -10,20 +10,30 @@
  */
 
 import {
+  type S3PrimaryBlockState,
+  UORL_V10_FLAG_S3_PRIMARY,
   UORL_V10_FLAG_STAGE3B,
   UORL_V10_PARITY_SEED,
   UORL_V10_VERSION,
+  type UorlS3PrimaryConfig,
   type UorlStage3BConfig,
   type UorlV10ExpertSection,
   type UorlV10ExtHeader,
   type UorlV10Manifest,
   WasmSimd128E8Engine,
   assembleUorlV10Bytes,
+  createS3PrimaryBlockState,
   e8MatvecDownAccumScalarI64,
   e8MatvecUpScalarI64,
+  getS3PrimaryTables,
   getV10MatrixGroupOffset,
+  parseS3PrimaryTrailer,
   parseUorlV10Sections,
   readRecordedMemMode,
+  resetS3PrimaryBlockState,
+  s3PrimaryStepExact,
+  s3PrimaryTrailerBytes,
+  writeS3PrimaryTrailer,
 } from './uorlV10E8.ts';
 import { WasmSimd128FullUorlEngine } from './uorlWasmSimd128Full.ts';
 
@@ -173,6 +183,7 @@ export interface UorlV2Model {
   v10EmbeddedTokenizerJson?: string | null;
   v10Experts?: UorlV10ExpertSection;
   stage3b?: UorlStage3BConfig;
+  s3Primary?: UorlS3PrimaryConfig;
   fullWasmEngine?: WasmSimd128FullUorlEngine;
 }
 
@@ -497,24 +508,40 @@ export function parseUorlV2Model(
   };
 
   const s3bTrailerBytes = v10 && v10.ext.stage3b ? 16 + 2 * dModel : 0;
-  const expectedCoreBodyBytes = v10 ? v10.ext.bodyBytes - s3bTrailerBytes : 0;
+  const s3pTrailerBytes =
+    v10 && v10.ext.s3Primary ? s3PrimaryTrailerBytes(numBlocks, numHeads) : 0;
+  const totalTrailerBytes = s3bTrailerBytes + s3pTrailerBytes;
+  const expectedCoreBodyBytes = v10 ? v10.ext.bodyBytes - totalTrailerBytes : 0;
   if (v10 && expectedCoreBodyBytes < 0) {
     throw new Error(
-      `UORL v10 Stage 3B body_bytes too small: ${v10.ext.bodyBytes} < ${s3bTrailerBytes}`
+      `UORL v10 trailer body_bytes too small: ${v10.ext.bodyBytes} < ${totalTrailerBytes}`
     );
+  }
+  if (v10 && v10.ext.s3Primary) {
+    if (numHeads === 0 || Math.trunc(dModel / numHeads) < 16) {
+      throw new Error(
+        `UORL v10 s3_primary requires d_head >= 16 (d_model=${dModel}, num_heads=${numHeads})`
+      );
+    }
+    if (qkRows < 8 + 8 * numHeads) {
+      throw new Error(
+        `UORL v10 s3_primary requires qk_dim >= ${8 + 8 * numHeads} (got ${qkRows})`
+      );
+    }
   }
 
   let parsedBody: ReturnType<typeof readBodyWithQRows> | null = null;
   if (v10 && shModes === ASSOC_MODES_V11B) {
     const requestedMode = recordedMode ?? opts?.memMode ?? manifestMemMode;
-    const candidates =
-      recordedMode !== undefined
+    const candidates = v10.ext.s3Primary
+      ? [qkRows]
+      : recordedMode !== undefined
         ? [recordedMode >= 7 ? numHeads : 0]
         : requestedMode === 6
-        ? [0, numHeads, qkRows]
-        : requestedMode !== undefined && requestedMode >= 7
-          ? [numHeads, 0, qkRows]
-          : [0, numHeads, qkRows];
+          ? [0, numHeads, qkRows]
+          : requestedMode !== undefined && requestedMode >= 7
+            ? [numHeads, 0, qkRows]
+            : [0, numHeads, qkRows];
     let lastRead = 0;
     for (const qRows of candidates) {
       try {
@@ -559,6 +586,12 @@ export function parseUorlV2Model(
     stage3b = { nLow, nUp, nPost, stride, wUpInjQ10 };
   }
 
+  let s3Primary: UorlS3PrimaryConfig | undefined;
+  if (v10 && v10.ext.s3Primary) {
+    const tPos = v10.ext.bodyOffset + expectedCoreBodyBytes + s3bTrailerBytes;
+    s3Primary = parseS3PrimaryTrailer(dv, tPos, s3pTrailerBytes, numBlocks, numHeads);
+  }
+
   const {
     embedQ8,
     blocks,
@@ -569,15 +602,28 @@ export function parseUorlV2Model(
     vocabBiasQ8,
   } = parsedBody;
 
+  if (s3Primary && blocks.some((blk) => blk.wAttnQ.rows !== qkRows)) {
+    throw new Error(
+      `UORL v10 s3_primary requires w_attn_q.rows == ${qkRows}, got ${blocks[0]?.wAttnQ.rows}`
+    );
+  }
   if (recordedMode !== undefined && (recordedMode >= 6) !== (shModes === ASSOC_MODES_V11B)) {
     throw new Error(`UORL v10 mem_mode ${recordedMode} does not fit sh_modes ${shModes}`);
+  }
+  if (recordedMode !== undefined && s3Primary) {
+    const wantQRows = recordedMode === 6 ? 0 : recordedMode >= 7 ? qkRows : null;
+    if (wantQRows !== null && blocks.some((blk) => blk.wAttnQ.rows !== wantQRows)) {
+      throw new Error(
+        `UORL v10 mem_mode ${recordedMode} with s3_primary does not fit w_attn_q.rows=${blocks[0]?.wAttnQ.rows} (expected ${wantQRows})`
+      );
+    }
   }
   const detectedMemMode =
     recordedMode ??
     opts?.memMode ??
     manifestMemMode ??
     (isV10 && shModes === ASSOC_MODES_V11B
-      ? blocks[0]?.wAttnQ.rows === numHeads
+      ? blocks[0]?.wAttnQ.rows === numHeads || (s3Primary && blocks[0]?.wAttnQ.rows === qkRows)
         ? 9
         : blocks[0]?.wAttnQ.rows === 0
           ? 6
@@ -616,6 +662,7 @@ export function parseUorlV2Model(
         }
       : {}),
     ...(stage3b ? { stage3b } : {}),
+    ...(s3Primary ? { s3Primary } : {}),
   };
 
   if (canFullWasm) {
@@ -754,6 +801,19 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
     }
     bodyLen += 16 + 2 * h.dModel;
   }
+  if (model.s3Primary) {
+    const qkDim = h.numHeads * h.shModes;
+    if (h.numHeads === 0 || Math.trunc(h.dModel / h.numHeads) < 16) {
+      throw new Error('Invalid s3_primary shape: requires d_head >= 16');
+    }
+    if (qkDim < 8 + 8 * h.numHeads) {
+      throw new Error(`Invalid s3_primary shape: requires qk_dim >= ${8 + 8 * h.numHeads}`);
+    }
+    if (model.blocks.some((blk) => blk.wAttnQ.rows !== qkDim)) {
+      throw new Error(`Invalid s3_primary shape: requires w_attn_q.rows == ${qkDim}`);
+    }
+    bodyLen += s3PrimaryTrailerBytes(h.numBlocks, h.numHeads);
+  }
 
   const bodyBytes = new Uint8Array(bodyLen);
   const bdv = new DataView(bodyBytes.buffer);
@@ -787,6 +847,10 @@ export function serializeUorlV10Model(model: UorlV2Model): Uint8Array {
     cursor.pos += 16;
     writeI16Array(bodyBytes, bdv, cursor, model.stage3b.wUpInjQ10);
     extFlags = (extFlags | UORL_V10_FLAG_STAGE3B) >>> 0;
+  }
+  if (model.s3Primary) {
+    cursor.pos += writeS3PrimaryTrailer(bdv, cursor.pos, model.s3Primary, h.numBlocks, h.numHeads);
+    extFlags = (extFlags | UORL_V10_FLAG_S3_PRIMARY) >>> 0;
   }
 
   return assembleUorlV10Bytes({
@@ -1069,6 +1133,7 @@ export class UorlV2RuntimeState {
   s3bChunkAccum: BigInt64Array;
   s3bPrevUp: Int32Array;
   s3bScratch: Int32Array;
+  s3PrimaryStates?: S3PrimaryBlockState[];
 
   constructor(header: UorlV2Header) {
     const nb = header.numBlocks;
@@ -1112,6 +1177,13 @@ export class UorlV2RuntimeState {
     this.s3bChunkAccum = new BigInt64Array(d);
     this.s3bPrevUp = new Int32Array(d);
     this.s3bScratch = new Int32Array(d);
+  }
+
+  resetS3Primary(): void {
+    if (!this.s3PrimaryStates) return;
+    for (const st of this.s3PrimaryStates) {
+      resetS3PrimaryBlockState(st);
+    }
   }
 }
 
@@ -1301,7 +1373,10 @@ export function forwardStepExactUorlV2(
 
       const q18 = qkn && memMode >= 5;
       const q10Decay = qkn && memMode >= 8;
-      const gated = qkn && memMode >= 7 && blk.wAttnQ.rows === nh;
+      const gated =
+        qkn &&
+        memMode >= 7 &&
+        (blk.wAttnQ.rows === nh || (model.s3Primary !== undefined && blk.wAttnQ.rows === qkRows));
       const betaQ8 = gated
         ? memMode >= 9
           ? betaGateQ8L3(memMode >= 10 ? gateZEff(state.qProj[h], blk.wShQ[h]) : state.qProj[h])
@@ -1420,6 +1495,24 @@ export function forwardStepExactUorlV2(
         const rmsScale = q18 ? 65536 : 4096;
         state.lastHeadMemRms[h] = Math.min(1, Math.sqrt(headMemSq / memEntries) / rmsScale);
       }
+    }
+
+    if (model.s3Primary) {
+      if (!state.s3PrimaryStates || state.s3PrimaryStates.length !== model.blocks.length) {
+        state.s3PrimaryStates = Array.from({ length: model.blocks.length }, () =>
+          createS3PrimaryBlockState(nh, dHead)
+        );
+      }
+      s3PrimaryStepExact(
+        model.s3Primary,
+        b,
+        getS3PrimaryTables(),
+        state.s3PrimaryStates[b],
+        state.normed,
+        state.qProj,
+        state.vProj,
+        state.carrier
+      );
     }
 
     // Shared Always-On Expert + H4 120-Icosian Top-2 Routing (UORL v8 learned wGate or v2-v7 geometric H4)
