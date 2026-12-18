@@ -2870,7 +2870,8 @@ export class ConvertedUorR4Model {
 
     if (this.webgpu) {
       let i = commonPrefix;
-      let batchesSinceYield = 0;
+      let pendingSync: Promise<void> | null = null;
+      let pendingSyncedTokens = commonPrefix;
       while (i < prefixIds.length) {
         if (options.shouldAbort?.()) {
           aborted = true;
@@ -2881,13 +2882,20 @@ export class ConvertedUorR4Model {
         await this.prefillBatchAsync(chunk, i, useSparsemax, preserve4D);
         for (const id of chunk) this.cachedTokenIds.push(id);
         i = chunkEnd;
-        batchesSinceYield++;
-        if (batchesSinceYield >= 4 || i >= prefixIds.length) {
-          batchesSinceYield = 0;
-          await this.webgpu.syncQueue();
-          options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
+        if (pendingSync) {
+          await pendingSync;
+          pendingSync = null;
+          options.onProgress?.(pendingSyncedTokens, prefixIds.length);
           await yieldToLoop();
         }
+        pendingSyncedTokens = this.cachedTokenIds.length;
+        pendingSync = this.webgpu.syncQueue();
+      }
+      if (pendingSync) {
+        await pendingSync;
+        pendingSync = null;
+        options.onProgress?.(this.cachedTokenIds.length, prefixIds.length);
+        await yieldToLoop();
       }
     } else {
       const stride = 6;
@@ -2980,7 +2988,8 @@ export class ConvertedUorR4Model {
     if (this.webgpu) {
       const lastIdx = promptIds.length - 1;
       let i = commonPrefix;
-      let batchesSinceYield = 0;
+      let pendingSync: Promise<void> | null = null;
+      let pendingSyncedDone = 0;
 
       while (i < lastIdx) {
         if (options.shouldAbort?.()) {
@@ -2992,12 +3001,20 @@ export class ConvertedUorR4Model {
         totalPopcountOps += await this.prefillBatchAsync(chunk, i, useSparsemax, preserve4D);
         for (const id of chunk) this.cachedTokenIds.push(id);
         i = chunkEnd;
-        batchesSinceYield++;
-        const doneCount = i - commonPrefix;
-        if (batchesSinceYield >= 4 || i >= lastIdx) {
-          batchesSinceYield = 0;
-          await this.webgpu.syncQueue();
-          options.onPrefillProgress?.(doneCount, prefillToCompute, commonPrefix);
+        if (pendingSync) {
+          await pendingSync;
+          pendingSync = null;
+          options.onPrefillProgress?.(pendingSyncedDone, prefillToCompute, commonPrefix);
+          await yieldToLoop();
+        }
+        pendingSyncedDone = i - commonPrefix;
+        pendingSync = this.webgpu.syncQueue();
+      }
+      if (pendingSync) {
+        await pendingSync;
+        pendingSync = null;
+        if (stoppedReason !== 'abort' && prefillToCompute > 0) {
+          options.onPrefillProgress?.(i - commonPrefix, prefillToCompute, commonPrefix);
           await yieldToLoop();
         }
       }

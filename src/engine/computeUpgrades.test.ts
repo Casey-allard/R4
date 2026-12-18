@@ -9,7 +9,17 @@ import {
   unpackFp16U32ToFloat32,
 } from './incrementalDecoder';
 import { SpeculativeHopfDraftEngine } from './speculativeHopfDraft';
-import { MAX_PREFILL_BATCH, TERNARY_MATVEC_BATCH_WGSL, TERNARY_MATVEC_WGSL } from './webGpuTernaryEngine';
+import {
+  GPU_ACT_PLANES_STRIDE,
+  MAX_PREFILL_BATCH,
+  RMSNORM_QUANTIZE_BATCH_WGSL,
+  RMSNORM_QUANTIZE_WGSL,
+  SWIGLU_QUANTIZE_BATCH_WGSL,
+  SWIGLU_QUANTIZE_WGSL,
+  TERNARY_MATVEC_BATCH_WGSL,
+  TERNARY_MATVEC_SUBGROUP_WGSL,
+  TERNARY_MATVEC_WGSL,
+} from './webGpuTernaryEngine';
 
 test('FP16 scale packing halves storage and round-trips within binary16 precision for odd & even lengths', () => {
   const scales = new Float32Array([
@@ -193,12 +203,23 @@ test('SpeculativeHopfDraftEngine.resetSequenceOnly keeps learned transitions war
   assert.equal(draft.getLearnedEntryCount(), 0);
 });
 
-test('WebGPU kernel config enables 32-token batched prefill and FP16 packed blockScales', () => {
-  assert.equal(MAX_PREFILL_BATCH, 32);
+test('WebGPU kernel config enables 64-token batched prefill, 4-bit activation planes, vec4 weight loads, fused kernels, and optional subgroups', () => {
+  assert.equal(MAX_PREFILL_BATCH, 64);
+  assert.equal(GPU_ACT_PLANES_STRIDE, 5);
+  assert.ok(TERNARY_MATVEC_WGSL.includes('wBits: array<vec4<u32>>'));
   assert.ok(TERNARY_MATVEC_WGSL.includes('wScales: array<u32>'));
   assert.ok(TERNARY_MATVEC_WGSL.includes('unpack2x16float'));
-  assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('min(step.batchSize, 32u)'));
+  assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('min(step.batchSize, 64u)'));
+  assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('wBits: array<vec4<u32>>'));
+  assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('xTilePlanes: array<u32, 640>'));
+  assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('partialAcc4: array<vec4<f32>, 128>'));
   assert.ok(TERNARY_MATVEC_BATCH_WGSL.includes('unpack2x16float'));
+  assert.ok(TERNARY_MATVEC_SUBGROUP_WGSL.includes('enable subgroups;'));
+  assert.ok(TERNARY_MATVEC_SUBGROUP_WGSL.includes('subgroupShuffleXor'));
+  assert.ok(RMSNORM_QUANTIZE_WGSL.includes('inverseSqrt'));
+  assert.ok(RMSNORM_QUANTIZE_BATCH_WGSL.includes('inverseSqrt'));
+  assert.ok(SWIGLU_QUANTIZE_WGSL.includes('maxAbs / 15.0'));
+  assert.ok(SWIGLU_QUANTIZE_BATCH_WGSL.includes('maxAbs / 15.0'));
 });
 
 test('mergeUniqueTraces suppresses shallow duplicate runtime traces while keeping rich token traces', async () => {

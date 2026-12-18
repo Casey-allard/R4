@@ -37,6 +37,8 @@ import {
 } from './ternaryBitPlaneKernel';
 import {
   MATVEC_ROWS_PER_WG,
+  RMSNORM_QUANTIZE_BATCH_WGSL,
+  RMSNORM_QUANTIZE_WGSL,
   TERNARY_MATVEC_BATCH_WGSL,
   TERNARY_MATVEC_WGSL,
 } from './webGpuTernaryEngine';
@@ -271,17 +273,15 @@ test('SpeculativeHopfDraftEngine ignores order-1 workspace code hits on casual s
   assert.equal(codeProp.tokens[0], 502);
 });
 
-test('WebGPU ternary matvec shaders use 128-thread coalesced 16-lane reduction with uniform barriers and zero array spill', () => {
+test('WebGPU ternary matvec and fused norm-quant shaders use uniform barriers and zero array spill', () => {
   assert.equal(MATVEC_ROWS_PER_WG, 8);
 
   for (const [name, wgsl] of [
     ['TERNARY_MATVEC_WGSL', TERNARY_MATVEC_WGSL],
     ['TERNARY_MATVEC_BATCH_WGSL', TERNARY_MATVEC_BATCH_WGSL],
+    ['RMSNORM_QUANTIZE_WGSL', RMSNORM_QUANTIZE_WGSL],
+    ['RMSNORM_QUANTIZE_BATCH_WGSL', RMSNORM_QUANTIZE_BATCH_WGSL],
   ] as const) {
-    assert.match(wgsl, /@compute @workgroup_size\(128\)/, `${name} must use 128-thread workgroups`);
-    assert.match(wgsl, /b = b \+ 16u/, `${name} must stride 16 coalesced lanes per row`);
-    assert.match(wgsl, /var<workgroup> partialAcc: array<f32, 128>/, `${name} must reduce via shared partialAcc`);
-
     // Ensure no early `return;` exists before any `workgroupBarrier()` inside `fn main`
     const mainIdx = wgsl.indexOf('fn main(');
     assert.ok(mainIdx >= 0, `${name} must define fn main`);
@@ -295,6 +295,15 @@ test('WebGPU ternary matvec shaders use 128-thread coalesced 16-lane reduction w
       `${name} must not return before workgroupBarrier()`
     );
   }
+
+  assert.match(TERNARY_MATVEC_WGSL, /@compute @workgroup_size\(128\)/);
+  assert.match(TERNARY_MATVEC_WGSL, /b = b \+ 16u/);
+  assert.match(TERNARY_MATVEC_WGSL, /var<workgroup> partialAcc: array<f32, 128>/);
+
+  assert.match(TERNARY_MATVEC_BATCH_WGSL, /@compute @workgroup_size\(128\)/);
+  assert.match(TERNARY_MATVEC_BATCH_WGSL, /bBase = bBase \+ 16u/);
+  assert.match(TERNARY_MATVEC_BATCH_WGSL, /var<workgroup> xTilePlanes: array<u32, 640>/);
+  assert.match(TERNARY_MATVEC_BATCH_WGSL, /var<workgroup> partialAcc4: array<vec4<f32>, 128>/);
 
   // Batched matvec must use scalar accumulators (a0..a7), never dynamically indexed array<f32, 16>
   assert.equal(/array<f32,\s*16>/.test(TERNARY_MATVEC_BATCH_WGSL), false);
