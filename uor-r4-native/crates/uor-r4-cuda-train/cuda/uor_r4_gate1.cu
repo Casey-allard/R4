@@ -4478,9 +4478,9 @@ __device__ __forceinline__ void expert_fwd_i8_body(
         #pragma unroll
         for (int j = 0; j < 32; ++j) tot[j] = 0;
         for (int kc = 0; kc < ngr; ++kc) {
-            // 64 rows x 64 bytes for A and for B: 512 16-byte chunks each, 4 per thread.
+            // 64 rows x 64 bytes for A and for B: 256 16-byte chunks each, 2 per thread.
             #pragma unroll
-            for (int l = 0; l < 4; ++l) {
+            for (int l = 0; l < 2; ++l) {
                 const int ch = threadIdx.x + l * 128;
                 const int row = ch >> 2, col = (ch & 3) * 16;
                 const int s = mt + row;
