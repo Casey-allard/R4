@@ -1,0 +1,18 @@
+== gate run at e68d6c7
+=== 2026-12-18T01:10:15Z B2 gates, head e68d6c7
+P0 pass: B2 dd28a562f2f46dc6 | main 3fd8fe8 4951aa0c31cc7e8b | selftest 41 cases ok, 0 bad
+S1 pass: 13 legacy smokes keep main's reference files
+S2 pass: fresh e8v10 smoke parity 0x0da788b983189f2d | 368640 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+X1 pass: main's smoke gives the same parity and step-20 VAL line, and byte-identical weights
+== gate run at f2ebce8
+=== 2026-12-18T01:20:28Z B2 gates, head f2ebce8
+P0 pass: B2 3faff084972edf82 | main 3fd8fe8 4951aa0c31cc7e8b | selftest 41 cases ok, 0 bad
+S1 pass: 13 legacy smokes keep main's reference files
+S2 pass: fresh e8v10 smoke parity 0x0da788b983189f2d | 368640 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+X1 pass: main's smoke gives the same parity and step-20 VAL line, and byte-identical weights
+  contract r1 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+R1 pass: parity 0xbee16f5a6dd04a4d, val NLL 2.3175, weights equal V11-F, WO-04 passes; main's trainer gives the same parity, step-0 VAL line and weights
+STOPPED: X2 clean_direct step-50 VAL lines differ: main [[VAL   step=  50/100] NLL=5.6735 | BPT=8.185 | est_BPB=4.407 (vs Uni=-0.302, Bi=+1.290) | Serve_Top1=17.17% (n=64926)] B2 [[VAL   step=  50/100] NLL=5.6725 | BPT=8.184 | est_BPB=4.407 (vs Uni=-0.303, Bi=+1.289) | Serve_Top1=17.12% (n=64926)]
+== gate run at b1e2978
+=== 2026-12-18T01:58:50Z B2 gates, head b1e2978
+STOPPED: P0 b1e2978 is not on top of origin/main

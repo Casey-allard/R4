@@ -1,0 +1,16 @@
+== clean_direct (20 steps from V11-F): step-20 val, parity
+  m1 NLL=6.6398 0xf87b81dcd169d09e
+  m2 NLL=6.6398 0xf87b81dcd169d09e
+  m3 NLL=6.6398 0xf87b81dcd169d09e
+  b1 NLL=6.6398 0xf87b81dcd169d09e
+  b2 NLL=6.6398 0xf87b81dcd169d09e
+  b3 NLL=6.6398 0xf87b81dcd169d09e
+  equal pairs: m1=m2 m1=m3 m2=m3 b1=m1 b1=m2 b1=m3 b1=b2 b1=b3 b2=m1 b2=m2 b2=m3 b2=b3 b3=m1 b3=m2 b3=m3
+== recall-interleaved-16-512 (20 steps from V11-F): step-20 val, parity
+  m1 NLL=4.9446 0x97cebf35d70b9ae4
+  m2 NLL=4.9446 0x97cebf35d70b9ae4
+  m3 NLL=4.9498 0x217b046ecebfad3c
+  b1 NLL=4.9498 0x217b046ecebfad3c
+  b2 NLL=4.9501 0xcc345f0997d9ce8f
+  b3 NLL=4.9446 0x97cebf35d70b9ae4
+  equal pairs: m1=m2 b1=m3 b3=m1 b3=m2

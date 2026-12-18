@@ -1,0 +1,39 @@
+=== 2026-12-18T01:59:19Z B2 gates, head 0a17bc1
+P0 pass: B2 7f385acbaa431058 | main 2287064 4951aa0c31cc7e8b | selftest 41 cases ok, 0 bad
+  smoke plain pass: the reference file 8a470c28c5e1a58b | BIT-EXACT checksum=0xc8e4cbffd7ec249e train NLL 8.3495 -> 7.5500 val-after 7.6391
+  smoke nts pass: the reference file 2606804a8d53beb5 | BIT-EXACT checksum=0x1c52987958600436 train NLL 8.3495 -> 7.5547 val-after 7.6416
+  smoke exact pass: the reference file f4a721de55c5fd92 | BIT-EXACT checksum=0x8bdd9876a2373a51 train NLL 8.3495 -> 7.5439 val-after 7.6335
+  smoke d1 pass: the reference file 41ef18ef987e16c8 | BIT-EXACT checksum=0x3bba032b8b4ac78f train NLL 8.3476 -> 7.5483 val-after 7.6395
+  smoke d2 pass: the reference file 4e006dd14270e343 | BIT-EXACT checksum=0xd10b3a87c74e8a25 train NLL 8.3536 -> 7.5466 val-after 7.6372
+  smoke s1 pass: 1 byte differs, offset 4382290, reference 130, this run 128 | BIT-EXACT checksum=0x890d0e3d49b37bfa train NLL 8.3496 -> 7.5446 val-after 7.6378
+  smoke s2 pass: the reference file dfe23955fc145b89 | BIT-EXACT checksum=0x4b45c9b8099041fd train NLL 8.3488 -> 7.5465 val-after 7.6379
+  smoke v11a pass: the reference file 962beeadb3273d1f | BIT-EXACT checksum=0xd03e12fa158b5458 train NLL 8.3481 -> 7.5467 val-after 7.6346
+  smoke v11b pass: the reference file 69f975eaf053c086 | BIT-EXACT checksum=0xb32831f189483c17 train NLL 8.3519 -> 7.5457 val-after 7.6356
+  smoke v11c pass: the reference file 7b79e2c57a5f98d4 | BIT-EXACT checksum=0x9ae4fa9fce0b2034 train NLL 8.3518 -> 7.5515 val-after 7.6388
+  smoke v11d pass: 1 byte differs, offset 8225756, reference 21, this run 20 | BIT-EXACT checksum=0x2aa9daf87718e315 train NLL 8.3535 -> 7.5483 val-after 7.6369
+  smoke v11e pass: the reference file 0e5dd7d72513ee51 | BIT-EXACT checksum=0x16f5b76f7ca360de train NLL 8.3531 -> 7.5464 val-after 7.6370
+  smoke v11f pass: the reference file e94d4c628e879a7b | BIT-EXACT checksum=0x987361c73f294bc9 train NLL 8.3531 -> 7.5453 val-after 7.6349
+S1 pass: 13 legacy smokes keep main's reference files
+S2 pass: fresh e8v10 smoke parity 0x0da788b983189f2d | 368640 equal Q(shadow), 0 keep the resumed file's planes, 0 stray, overflow_groups=0
+X1 pass: main's smoke gives the same parity and step-20 VAL line, and byte-identical weights
+  contract r1 pass: # tests 12 # pass 12 # fail 0 # skipped 0 
+R1 pass: parity 0xbee16f5a6dd04a4d, val NLL 2.3175, weights equal V11-F, WO-04 passes; main's trainer gives the same parity, step-0 VAL line and weights
+X2 pass (clean_direct): 4860 B2 compare lines over 20 steps, 22109634560 values compared, 0 differing, malformed 0 | 10 steps: main twice and B2 byte-identical, parity 0x2a2de4b783a48c80, step-10 val 6.8900
+X2 pass (recall-interleaved-16-512): 4860 B2 compare lines over 20 steps, 22109634560 values compared, 0 differing, malformed 0 | 10 steps: main twice and B2 byte-identical, parity 0x9a829f27434bf9b3, step-10 val 4.9973
+G1 pass (clean_direct, V11-F): 243 B2 compare lines over 23 named outputs, 1105481728 values compared, 0 differing, malformed 0 | B1: 12 blocks, worst rel_l2 1.312e-07, lowest cosine 1.000000000, d_carrier + d_gate_diff bit mismatches 0, malformed lines 0, non-finite values 0
+G1 pass (recall-interleaved-16-512, V11-F): 243 B2 compare lines over 23 named outputs, 1105481728 values compared, 0 differing, malformed 0 | B1: 12 blocks, worst rel_l2 1.014e-07, lowest cosine 1.000000000, d_carrier + d_gate_diff bit mismatches 0, malformed lines 0, non-finite values 0
+G1 pass (fresh smoke shape d=256 inter=64): 123 B2 compare lines over 23 named outputs, 28677632 values compared, 0 differing, malformed 0 | B1: 6 blocks, worst rel_l2 5.749e-08, lowest cosine 1.000000000, d_carrier + d_gate_diff bit mismatches 0, malformed lines 0, non-finite values 0
+G1 parser check: a 1-bit mismatch, an empty count, a missing field and a missing line are each rejected
+G2 plant fwdtile caught: 243 B2 compare lines over 23 named outputs, 1105481728 values compared, 21099498 differing, malformed 0 | first: [GRAD-COMPARE-B2] step=1 block=0 expert_fwd_carriers bit_mismatches=1478177/6291456
+G2 plant redsign caught: 243 B2 compare lines over 23 named outputs, 1105481728 values compared, 6749076 differing, malformed 0 | first: [GRAD-COMPARE-B2] step=1 block=-1 readout_voc bit_mismatches=277397/1048576 rel_l2=1.101e0 cos=0.248503903
+G2 plant commitrows caught: 243 B2 compare lines over 23 named outputs, 1105481728 values compared, 184612137 differing, malformed 0 | first: [GRAD-COMPARE-B2] step=1 block=11 commit_up bit_mismatches=7492614/11796480 shadow=0 m=0 v=0 deq=6833323 idx=1
+C1 main step-20 train NLL (reported, no bar): mean 8.14160 range 8.1416-8.1416 spread 0.0000
+C1 b2 step-20 train NLL (reported, no bar): mean 8.14160 range 8.1416-8.1416 spread 0.0000
+C1 pass (step-20 val NLL, 20 smokes each): main mean 8.17320 spread 0.0000 (range 8.1732-8.1732) tolerance 0.0020 | B2 mean 8.17320, 0 of 20 B2 runs outside | 20 of 20 B2 exports byte-identical to main's first (outside the manifest)
+N1 pass: step-2000 val NLL B2 3.3016 vs main 3.2992 (bar 3.3042) | main 21262 train tok/s, B2 32854 train tok/s (1.55x, bar 1.5x) | step-2000 weights NOT byte-identical | dhmem main 0 B2 0
+N1 val step 250: main 5.0182 | B2 5.0188
+N1 val step 500: main 4.2582 | B2 4.2594
+N1 val step 1000: main 3.7018 | B2 3.6986
+N1 val step 1500: main 3.4556 | B2 3.4553
+N1 val step 2000: main 3.2992 | B2 3.3016
+B2_GATES_PASS 2026-12-18T02:44:03Z trainer 7f385acbaa431058
