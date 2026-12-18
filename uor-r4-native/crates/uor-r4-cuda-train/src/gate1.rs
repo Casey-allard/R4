@@ -4056,7 +4056,6 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
         if wg_pending {
             drv.stream_wait_event(null_mut(), &ev_wg_done)?;
-            wg_pending = false;
         }
 
         if diag_now {
