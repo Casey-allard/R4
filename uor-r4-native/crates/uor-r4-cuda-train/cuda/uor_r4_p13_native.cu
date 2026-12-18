@@ -2853,3 +2853,485 @@ extern "C" __global__ __launch_bounds__(256, 4) void p13_adamw_f32_kernel(
     const float upd = (m_hat / (sqrtf(v_hat) + 1e-8f)) + wd * w[idx];
     w[idx] = fminf(fmaxf(w[idx] - lr * upd, -clamp_abs), clamp_abs);
 }
+
+// ============================================================================
+// Group 4: Pillar 3 Primary Operator (W=64, 0 HBM meta, dedicated Q_s3/K_s3)
+// ============================================================================
+static constexpr int S3_PRI_WIN = 64;
+static constexpr float S3_PRI_Q_SCALE = 4.0f;
+
+/// Quantizes dedicated Q_s3 = q_proj[8 + h*4 .. +4] and K_s3 = q_proj[40 + h*4 .. +4]
+/// (rotated by SU(2) x S^1 Lie rotor) onto nearest 2I element + positive radial gain.
+/// Grid: (ceil(N_tok * H / 256), 1, 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void s3_primary_quantize_qk_2i_kernel(
+    const int32_t* __restrict__ q_proj,      // [N_tok, qk_dim]
+    const float* __restrict__ q_rotor_f32,   // [N_tok * H, 4]
+    const float* __restrict__ quats_2i,      // [120, 4]
+    const uint8_t* __restrict__ coset_table, // [30, 4]
+    int32_t null_mode,
+    const uint8_t* __restrict__ null_perm,   // [120]
+    uint8_t* __restrict__ saved_q_idx,       // [N_tok * H]
+    uint8_t* __restrict__ saved_k_idx,       // [N_tok * H]
+    float* __restrict__ saved_q_gain,        // [N_tok * H]
+    float* __restrict__ saved_k_gain,        // [N_tok * H]
+    int32_t N_tok,
+    int32_t qk_dim,
+    int32_t H
+) {
+    __shared__ float s_quats[120][4];
+    __shared__ uint8_t s_coset[30][4];
+    __shared__ uint8_t s_perm[120];
+
+    for (int i = threadIdx.x; i < 480; i += blockDim.x) s_quats[0][i] = quats_2i[i];
+    for (int i = threadIdx.x; i < 120; i += blockDim.x) {
+        s_coset[0][i] = coset_table[i];
+        if (null_mode == 2) s_perm[i] = null_perm[i];
+    }
+    __syncthreads();
+
+    const size_t gid = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const size_t total = static_cast<size_t>(N_tok) * H;
+    if (gid >= total) return;
+
+    const size_t tok = gid / H;
+    const int32_t h = static_cast<int32_t>(gid - tok * H);
+    const float rot_q[4] = {
+        q_rotor_f32[gid * 4], q_rotor_f32[gid * 4 + 1],
+        q_rotor_f32[gid * 4 + 2], q_rotor_f32[gid * 4 + 3]
+    };
+
+    const int32_t* q_src = q_proj + tok * static_cast<size_t>(qk_dim) + 8 + h * 4;
+    const float q_raw[4] = {
+        static_cast<float>(q_src[0]) * (S3_PRI_Q_SCALE / 256.0f),
+        static_cast<float>(q_src[1]) * (S3_PRI_Q_SCALE / 256.0f),
+        static_cast<float>(q_src[2]) * (S3_PRI_Q_SCALE / 256.0f),
+        static_cast<float>(q_src[3]) * (S3_PRI_Q_SCALE / 256.0f)
+    };
+    float qr[4];
+    p13_qmul_f32(rot_q, q_raw, qr);
+    const float rq = sqrtf(qr[0] * qr[0] + qr[1] * qr[1] + qr[2] * qr[2] + qr[3] * qr[3] + 1e-8f);
+    const float inv_rq = 1.0f / rq;
+    uint8_t iq = p13_quantize_nearest_2i_smem(qr[0] * inv_rq, qr[1] * inv_rq, qr[2] * inv_rq, qr[3] * inv_rq, s_quats, s_coset);
+    if (null_mode == 2) iq = s_perm[iq];
+    saved_q_idx[gid] = iq;
+    saved_q_gain[gid] = rq;
+
+    const int32_t* k_src = q_proj + tok * static_cast<size_t>(qk_dim) + (8 + 4 * H) + h * 4;
+    const float k_raw[4] = {
+        static_cast<float>(k_src[0]) * (S3_PRI_Q_SCALE / 256.0f),
+        static_cast<float>(k_src[1]) * (S3_PRI_Q_SCALE / 256.0f),
+        static_cast<float>(k_src[2]) * (S3_PRI_Q_SCALE / 256.0f),
+        static_cast<float>(k_src[3]) * (S3_PRI_Q_SCALE / 256.0f)
+    };
+    float kr[4];
+    p13_qmul_f32(rot_q, k_raw, kr);
+    const float rk = sqrtf(kr[0] * kr[0] + kr[1] * kr[1] + kr[2] * kr[2] + kr[3] * kr[3] + 1e-8f);
+    const float inv_rk = 1.0f / rk;
+    uint8_t ik = p13_quantize_nearest_2i_smem(kr[0] * inv_rk, kr[1] * inv_rk, kr[2] * inv_rk, kr[3] * inv_rk, s_quats, s_coset);
+    if (null_mode == 2) ik = s_perm[ik];
+    saved_k_idx[gid] = ik;
+    saved_k_gain[gid] = rk;
+}
+
+/// Primary Pillar 3 S^3 9-class spherical harmonic causal W=64 forward kernel.
+/// Strictly causal dt = 1..64, cubic rational p^3 / (sum p^3 + 0.25), ZERO saved_attn_meta HBM traffic.
+/// Grid: (B * H, ceil(T / 8), 1), Block: (256, 1, 1) (8 warps, 1 token per warp).
+extern "C" __global__ __launch_bounds__(256, 2) void s3_primary_attn_fwd_kernel(
+    const int32_t* __restrict__ v_proj,       // [B*T, d_model]
+    const uint8_t* __restrict__ rel_class_lut,// [120, 120]
+    const float* __restrict__ chi_f32,        // [9, 9]
+    const float* __restrict__ gains,          // [H, 9]
+    const float* __restrict__ gate_s3,        // [H]
+    int32_t l_max,
+    int32_t null_mode,
+    const uint8_t* __restrict__ null_perm,
+    const uint8_t* __restrict__ saved_q_idx,  // [B*T*H]
+    const uint8_t* __restrict__ saved_k_idx,  // [B*T*H]
+    const float* __restrict__ saved_q_gain,   // [B*T*H]
+    const float* __restrict__ saved_k_gain,   // [B*T*H]
+    int32_t* __restrict__ carriers,           // [B*T, d_model] (in/out)
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t H
+) {
+    __shared__ uint8_t s_rel_lut[120][120];
+    __shared__ float s_c[9];
+    __shared__ uint8_t s_perm[9];
+    __shared__ float s_w[8][S3_PRI_WIN];
+
+    const int32_t bh = static_cast<int32_t>(blockIdx.x);
+    const int32_t b = bh / H;
+    const int32_t h = bh - b * H;
+    if (b >= B || h >= H) return;
+
+    for (int i = threadIdx.x; i < 14400; i += blockDim.x) s_rel_lut[0][i] = rel_class_lut[i];
+    if ((null_mode == 1 || null_mode == 3) && threadIdx.x < 9) s_perm[threadIdx.x] = null_perm[threadIdx.x];
+    const int limit = (l_max < 8) ? l_max : 8;
+    if (threadIdx.x < 9) {
+        float acc = 0.0f;
+        for (int ell = 0; ell <= limit; ++ell) {
+            acc += gains[h * 9 + ell] * chi_f32[ell * 9 + threadIdx.x];
+        }
+        s_c[threadIdx.x] = acc;
+    }
+    __syncthreads();
+
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int32_t t = static_cast<int32_t>(blockIdx.y) * 8 + warp_id;
+    if (t >= T || t <= 0) return;
+
+    const int32_t d_head = d_model / H;
+    const float g_h = gate_s3[h];
+    const size_t tok_q = static_cast<size_t>(b) * T + t;
+    const size_t ht_q = tok_q * H + h;
+    const uint8_t iq = saved_q_idx[ht_q];
+    const float rq = saved_q_gain[ht_q];
+
+    const int dt0 = lane + 1;
+    float a0 = 0.0f;
+    if (dt0 <= t) {
+        const size_t ht_k = (tok_q - dt0) * H + h;
+        uint8_t cls = s_rel_lut[iq][saved_k_idx[ht_k]];
+        if (null_mode == 1 || null_mode == 3) cls = s_perm[cls];
+        const float s = rq * saved_k_gain[ht_k] * s_c[cls];
+        const float p = fminf(fmaxf(s, 0.0f), 4.0f);
+        a0 = p * p * p;
+    }
+
+    const int dt1 = lane + 33;
+    float a1 = 0.0f;
+    if (dt1 <= t) {
+        const size_t ht_k = (tok_q - dt1) * H + h;
+        uint8_t cls = s_rel_lut[iq][saved_k_idx[ht_k]];
+        if (null_mode == 1 || null_mode == 3) cls = s_perm[cls];
+        const float s = rq * saved_k_gain[ht_k] * s_c[cls];
+        const float p = fminf(fmaxf(s, 0.0f), 4.0f);
+        a1 = p * p * p;
+    }
+
+    float denom = a0 + a1;
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 16);
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 8);
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 4);
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 2);
+    denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 1);
+    const float inv_den = 1.0f / (denom + 0.25f);
+
+    s_w[warp_id][lane] = a0 * inv_den;
+    s_w[warp_id][lane + 32] = a1 * inv_den;
+    __syncwarp();
+
+    const int win_lim = (t < S3_PRI_WIN) ? t : S3_PRI_WIN;
+    for (int c = lane; c < d_head; c += 32) {
+        float vacc = 0.0f;
+        for (int d_off = 0; d_off < win_lim; ++d_off) {
+            const size_t tok_k = tok_q - (d_off + 1);
+            const int32_t v_raw = v_proj[tok_k * d_model + h * d_head + c];
+            const float vf = static_cast<float>(p13_clamp_i32(v_raw, -2048, 2048));
+            vacc += s_w[warp_id][d_off] * vf;
+        }
+        const int32_t delta = p13_clamp_i32(static_cast<int64_t>(rintf(vacc * g_h)), -512, 512);
+        const size_t cidx = tok_q * d_model + h * d_head + c;
+        carriers[cidx] = p13_clamp_i32(static_cast<int64_t>(carriers[cidx]) + delta, -32767, 32767);
+    }
+}
+
+/// Primary Pillar 3 W=64 backward kernel (recomputes w on the fly, zero saved_attn_meta,
+/// writes dedicated d_q_proj[8..71], d_v_proj, grad_q_rotor, grad_class, grad_gains, grad_gate_s3).
+/// Grid: (B * H, ceil(T / 8), 1), Block: (256, 1, 1).
+extern "C" __global__ __launch_bounds__(256, 2) void s3_primary_attn_bwd_kernel(
+    const int32_t* __restrict__ q_proj,       // [B*T, qk_dim]
+    const int32_t* __restrict__ v_proj,       // [B*T, d_model]
+    const float* __restrict__ q_rotor_f32,    // [B*T*H, 4]
+    const uint8_t* __restrict__ rel_class_lut,// [120, 120]
+    const float* __restrict__ chi_f32,        // [9, 9]
+    const float* __restrict__ gains,          // [H, 9]
+    const float* __restrict__ gate_s3,        // [H]
+    const uint8_t* __restrict__ saved_q_idx,  // [B*T*H]
+    const uint8_t* __restrict__ saved_k_idx,  // [B*T*H]
+    const float* __restrict__ saved_q_gain,   // [B*T*H]
+    const float* __restrict__ saved_k_gain,   // [B*T*H]
+    const float* __restrict__ d_carrier_in,   // [B*T, d_model]
+    float* __restrict__ d_q_proj,             // [B*T, qk_dim] (in/out)
+    float* __restrict__ d_v_proj,             // [B*T, d_model] (in/out)
+    float* __restrict__ grad_q_rotor,         // [B*T*H, 4] (in/out)
+    float* __restrict__ grad_class,           // [H, 9] (in/out)
+    float* __restrict__ grad_gains,           // [H, 9] (in/out)
+    float* __restrict__ grad_gate_s3,         // [H] (in/out)
+    int32_t l_max,
+    int32_t null_mode,
+    const uint8_t* __restrict__ null_perm,
+    int32_t B,
+    int32_t T,
+    int32_t d_model,
+    int32_t qk_dim,
+    int32_t H
+) {
+    __shared__ uint8_t s_rel_lut[120][120];
+    __shared__ float s_c[9];
+    __shared__ float s_g[9];
+    __shared__ uint8_t s_perm[9];
+    __shared__ float s_gc[9];
+    __shared__ float s_ggate;
+    __shared__ float s_w[8][S3_PRI_WIN];
+    __shared__ float s_dw[8][S3_PRI_WIN];
+
+    const int32_t bh = static_cast<int32_t>(blockIdx.x);
+    const int32_t b = bh / H;
+    const int32_t h = bh - b * H;
+    if (b >= B || h >= H) return;
+
+    for (int i = threadIdx.x; i < 14400; i += blockDim.x) s_rel_lut[0][i] = rel_class_lut[i];
+    if ((null_mode == 1 || null_mode == 3) && threadIdx.x < 9) s_perm[threadIdx.x] = null_perm[threadIdx.x];
+    const int limit = (l_max < 8) ? l_max : 8;
+    if (threadIdx.x < 9) {
+        s_g[threadIdx.x] = gains[h * 9 + threadIdx.x];
+        float acc = 0.0f;
+        for (int ell = 0; ell <= limit; ++ell) {
+            acc += gains[h * 9 + ell] * chi_f32[ell * 9 + threadIdx.x];
+        }
+        s_c[threadIdx.x] = acc;
+        s_gc[threadIdx.x] = 0.0f;
+    }
+    if (threadIdx.x == 0) s_ggate = 0.0f;
+    __syncthreads();
+
+    const int warp_id = threadIdx.x >> 5;
+    const int lane = threadIdx.x & 31;
+    const int32_t d_head = d_model / H;
+    const float g_h = gate_s3[h];
+    const int32_t t = static_cast<int32_t>(blockIdx.y) * 8 + warp_id;
+
+    float loc_ggate = 0.0f;
+
+    if (t > 0 && t < T) {
+        const size_t tok_q = static_cast<size_t>(b) * T + t;
+        const size_t ht_q = tok_q * H + h;
+        const int win_lim = (t < S3_PRI_WIN) ? t : S3_PRI_WIN;
+
+        const uint8_t iq = saved_q_idx[ht_q];
+        const float rq = saved_q_gain[ht_q];
+        const float rot_q[4] = {
+            q_rotor_f32[ht_q * 4], q_rotor_f32[ht_q * 4 + 1],
+            q_rotor_f32[ht_q * 4 + 2], q_rotor_f32[ht_q * 4 + 3]
+        };
+        const int32_t* q_src = q_proj + tok_q * static_cast<size_t>(qk_dim) + 8 + h * 4;
+        const float q_raw[4] = {
+            static_cast<float>(q_src[0]) * (S3_PRI_Q_SCALE / 256.0f),
+            static_cast<float>(q_src[1]) * (S3_PRI_Q_SCALE / 256.0f),
+            static_cast<float>(q_src[2]) * (S3_PRI_Q_SCALE / 256.0f),
+            static_cast<float>(q_src[3]) * (S3_PRI_Q_SCALE / 256.0f)
+        };
+        float qr[4];
+        p13_qmul_f32(rot_q, q_raw, qr);
+        const float inv_rq = 1.0f / rq;
+        const float uq[4] = {qr[0] * inv_rq, qr[1] * inv_rq, qr[2] * inv_rq, qr[3] * inv_rq};
+
+        float s0 = 0.0f, p0 = 0.0f, a0 = 0.0f;
+        uint8_t cls0 = 0;
+        const int dt0 = lane + 1;
+        if (dt0 <= t) {
+            const size_t ht_k = (tok_q - dt0) * H + h;
+            cls0 = s_rel_lut[iq][saved_k_idx[ht_k]];
+            if (null_mode == 1 || null_mode == 3) cls0 = s_perm[cls0];
+            s0 = rq * saved_k_gain[ht_k] * s_c[cls0];
+            p0 = fminf(fmaxf(s0, 0.0f), 4.0f);
+            a0 = p0 * p0 * p0;
+        }
+
+        float s1 = 0.0f, p1 = 0.0f, a1 = 0.0f;
+        uint8_t cls1 = 0;
+        const int dt1 = lane + 33;
+        if (dt1 <= t) {
+            const size_t ht_k = (tok_q - dt1) * H + h;
+            cls1 = s_rel_lut[iq][saved_k_idx[ht_k]];
+            if (null_mode == 1 || null_mode == 3) cls1 = s_perm[cls1];
+            s1 = rq * saved_k_gain[ht_k] * s_c[cls1];
+            p1 = fminf(fmaxf(s1, 0.0f), 4.0f);
+            a1 = p1 * p1 * p1;
+        }
+
+        float denom = a0 + a1;
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 16);
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 8);
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 4);
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 2);
+        denom += __shfl_xor_sync(0xFFFFFFFFU, denom, 1);
+        const float inv_den = 1.0f / (denom + 0.25f);
+        const float w0 = a0 * inv_den;
+        const float w1 = a1 * inv_den;
+        s_w[warp_id][lane] = w0;
+        s_w[warp_id][lane + 32] = w1;
+        __syncwarp();
+
+        for (int c_base = 0; c_base < d_head; c_base += 32) {
+            const int c = c_base + lane;
+            const bool c_valid = (c < d_head);
+            const float dc_q = c_valid ? d_carrier_in[tok_q * d_model + h * d_head + c] : 0.0f;
+            const float dc_g = dc_q * g_h;
+            for (int d_off = 0; d_off < win_lim; ++d_off) {
+                const float w_d = s_w[warp_id][d_off];
+                const size_t vidx = (tok_q - (d_off + 1)) * d_model + h * d_head + c;
+                const int32_t v_raw = c_valid ? v_proj[vidx] : 0;
+                const float vf = c_valid
+                    ? (static_cast<float>(p13_clamp_i32(v_raw, -2048, 2048)) * (1.0f / 256.0f))
+                    : 0.0f;
+                float prod = dc_g * vf;
+                #pragma unroll
+                for (int off = 16; off > 0; off >>= 1) {
+                    prod += __shfl_down_sync(0xFFFFFFFFU, prod, off);
+                }
+                if (lane == 0) {
+                    s_dw[warp_id][d_off] = (c_base == 0) ? prod : (s_dw[warp_id][d_off] + prod);
+                }
+                if (c_valid) {
+                    loc_ggate += w_d * dc_q * vf;
+                    if (v_raw >= -2048 && v_raw <= 2048) {
+                        atomicAdd(&d_v_proj[vidx], dc_g * w_d);
+                    }
+                }
+            }
+        }
+        __syncwarp();
+
+        const float dw0 = (dt0 <= t) ? s_dw[warp_id][lane] : 0.0f;
+        const float dw1 = (dt1 <= t) ? s_dw[warp_id][lane + 32] : 0.0f;
+        float dot_dw_w = dw0 * w0 + dw1 * w1;
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 16);
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 8);
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 4);
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 2);
+        dot_dw_w += __shfl_xor_sync(0xFFFFFFFFU, dot_dw_w, 1);
+
+        float drq_acc = 0.0f;
+        float gq_tan0 = 0.0f, gq_tan1 = 0.0f, gq_tan2 = 0.0f, gq_tan3 = 0.0f;
+
+        #pragma unroll
+        for (int pass = 0; pass < 2; ++pass) {
+            const int dt = (pass == 0) ? dt0 : dt1;
+            const float s = (pass == 0) ? s0 : s1;
+            const float p = (pass == 0) ? p0 : p1;
+            const float dw = (pass == 0) ? dw0 : dw1;
+            const uint8_t cls = (pass == 0) ? cls0 : cls1;
+            if (dt <= t && s > 0.0f && s < 4.0f) {
+                const float ds = (dw - dot_dw_w) * inv_den * (3.0f * p * p);
+                if (ds != 0.0f) {
+                    const size_t tok_k = tok_q - dt;
+                    const size_t ht_k = tok_k * H + h;
+                    const float rk = saved_k_gain[ht_k];
+                    const float c_val = s_c[cls];
+
+                    atomicAdd(&s_gc[cls], ds * rq * rk);
+                    drq_acc += ds * rk * c_val;
+                    const float drk = ds * rq * c_val;
+
+                    const float rot_k[4] = {
+                        q_rotor_f32[ht_k * 4], q_rotor_f32[ht_k * 4 + 1],
+                        q_rotor_f32[ht_k * 4 + 2], q_rotor_f32[ht_k * 4 + 3]
+                    };
+                    const int32_t* k_src = q_proj + tok_k * static_cast<size_t>(qk_dim) + (8 + 4 * H) + h * 4;
+                    const float k_raw[4] = {
+                        static_cast<float>(k_src[0]) * (S3_PRI_Q_SCALE / 256.0f),
+                        static_cast<float>(k_src[1]) * (S3_PRI_Q_SCALE / 256.0f),
+                        static_cast<float>(k_src[2]) * (S3_PRI_Q_SCALE / 256.0f),
+                        static_cast<float>(k_src[3]) * (S3_PRI_Q_SCALE / 256.0f)
+                    };
+                    float kr[4];
+                    p13_qmul_f32(rot_k, k_raw, kr);
+                    const float inv_rk = 1.0f / rk;
+                    const float uk[4] = {kr[0] * inv_rk, kr[1] * inv_rk, kr[2] * inv_rk, kr[3] * inv_rk};
+                    const float x = uq[0] * uk[0] + uq[1] * uk[1] + uq[2] * uk[2] + uq[3] * uk[3];
+                    const float df_dx = (null_mode != 1) ? p13_cheb_u_deriv_sum(x, s_g, limit) : 0.0f;
+
+                    const float sk_tan = ds * rq * df_dx;
+                    const float gkr[4] = {
+                        drk * uk[0] + sk_tan * (uq[0] - x * uk[0]),
+                        drk * uk[1] + sk_tan * (uq[1] - x * uk[1]),
+                        drk * uk[2] + sk_tan * (uq[2] - x * uk[2]),
+                        drk * uk[3] + sk_tan * (uq[3] - x * uk[3])
+                    };
+                    const float conj_rk[4] = {rot_k[0], -rot_k[1], -rot_k[2], -rot_k[3]};
+                    float gk_raw[4];
+                    p13_qmul_f32(conj_rk, gkr, gk_raw);
+                    float* dk_dst = d_q_proj + tok_k * static_cast<size_t>(qk_dim) + (8 + 4 * H) + h * 4;
+                    #pragma unroll
+                    for (int j = 0; j < 4; ++j) {
+                        atomicAdd(&dk_dst[j], gk_raw[j] * S3_PRI_Q_SCALE);
+                    }
+                    const float conj_k[4] = {k_raw[0], -k_raw[1], -k_raw[2], -k_raw[3]};
+                    float grk[4];
+                    p13_qmul_f32(gkr, conj_k, grk);
+                    #pragma unroll
+                    for (int j = 0; j < 4; ++j) {
+                        atomicAdd(&grad_q_rotor[ht_k * 4 + j], grk[j]);
+                    }
+
+                    if (df_dx != 0.0f) {
+                        const float sq_tan = ds * rk * df_dx;
+                        gq_tan0 += sq_tan * (uk[0] - x * uq[0]);
+                        gq_tan1 += sq_tan * (uk[1] - x * uq[1]);
+                        gq_tan2 += sq_tan * (uk[2] - x * uq[2]);
+                        gq_tan3 += sq_tan * (uk[3] - x * uq[3]);
+                    }
+                }
+            }
+        }
+
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) {
+            drq_acc += __shfl_down_sync(0xFFFFFFFFU, drq_acc, off);
+            gq_tan0 += __shfl_down_sync(0xFFFFFFFFU, gq_tan0, off);
+            gq_tan1 += __shfl_down_sync(0xFFFFFFFFU, gq_tan1, off);
+            gq_tan2 += __shfl_down_sync(0xFFFFFFFFU, gq_tan2, off);
+            gq_tan3 += __shfl_down_sync(0xFFFFFFFFU, gq_tan3, off);
+        }
+        if (lane == 0) {
+            const float gqr[4] = {
+                drq_acc * uq[0] + gq_tan0,
+                drq_acc * uq[1] + gq_tan1,
+                drq_acc * uq[2] + gq_tan2,
+                drq_acc * uq[3] + gq_tan3
+            };
+            if (gqr[0] != 0.0f || gqr[1] != 0.0f || gqr[2] != 0.0f || gqr[3] != 0.0f) {
+                const float conj_rq[4] = {rot_q[0], -rot_q[1], -rot_q[2], -rot_q[3]};
+                float gq_raw[4];
+                p13_qmul_f32(conj_rq, gqr, gq_raw);
+                float* dq_dst = d_q_proj + tok_q * static_cast<size_t>(qk_dim) + 8 + h * 4;
+                #pragma unroll
+                for (int j = 0; j < 4; ++j) {
+                    atomicAdd(&dq_dst[j], gq_raw[j] * S3_PRI_Q_SCALE);
+                }
+                const float conj_q[4] = {q_raw[0], -q_raw[1], -q_raw[2], -q_raw[3]};
+                float grq[4];
+                p13_qmul_f32(gqr, conj_q, grq);
+                #pragma unroll
+                for (int j = 0; j < 4; ++j) {
+                    atomicAdd(&grad_q_rotor[ht_q * 4 + j], grq[j]);
+                }
+            }
+        }
+    }
+
+    {
+        float v = loc_ggate;
+        #pragma unroll
+        for (int off = 16; off > 0; off >>= 1) v += __shfl_down_sync(0xFFFFFFFFU, v, off);
+        if (lane == 0 && v != 0.0f) atomicAdd(&s_ggate, v);
+    }
+    __syncthreads();
+
+    if (threadIdx.x < 9) {
+        const float gc_m = s_gc[threadIdx.x];
+        if (gc_m != 0.0f) atomicAdd(&grad_class[h * 9 + threadIdx.x], gc_m);
+        if (static_cast<int>(threadIdx.x) <= limit) {
+            float gg = 0.0f;
+            for (int m = 0; m < 9; ++m) gg += chi_f32[threadIdx.x * 9 + m] * s_gc[m];
+            if (gg != 0.0f) atomicAdd(&grad_gains[h * 9 + threadIdx.x], gg);
+        }
+    }
+    if (threadIdx.x == 0 && s_ggate != 0.0f) {
+        atomicAdd(&grad_gate_s3[h], s_ggate);
+    }
+}

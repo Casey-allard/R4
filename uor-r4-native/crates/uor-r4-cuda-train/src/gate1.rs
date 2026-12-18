@@ -11,8 +11,9 @@
 
 use crate::cuda_driver::{CUdeviceptr, CUfunction, CUstream, CudaDriver, DeviceBuf};
 use crate::p13_native::{
-    commit_s3_native_adamw, launch_s3_native_bwd, launch_s3_native_fwd, P13Kernels, S3GradRoute,
-    S3NativeBlock, S3NativeScratch, S3NativeTables, S3NullMode,
+    commit_s3_native_adamw, launch_s3_native_bwd, launch_s3_native_fwd, launch_s3_primary_bwd,
+    launch_s3_primary_fwd, P13Kernels, S3GradRoute, S3NativeBlock, S3NativeScratch,
+    S3NativeTables, S3NullMode,
 };
 use std::f64::consts::LN_2;
 use std::ffi::c_void;
@@ -120,6 +121,7 @@ pub struct Gate1Config {
     pub tc_trunk: bool,
     /// Pillar 3 native S^3 9-class spherical harmonics + trainable Lie rotor + Kuramoto clock.
     pub s3_harmonics_native: bool,
+    pub s3_primary: bool,
     pub s3_bandlimit: usize,
     pub s3_null: S3NullMode,
     pub s3_grad_route: S3GradRoute,
@@ -1643,11 +1645,19 @@ fn run_eval_pass<'a>(
             if let Some((pk, ref mut tbl, ref mut s3_blks)) = p13_eval {
                 let blk_car_ptr = cur_car.as_param();
                 unsafe {
-                    launch_s3_native_fwd(
-                        drv, pk, tbl, &mut s3_blks[fbi],
-                        gb.saved_normed.as_param(), d_k_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
-                        b_size, t_blk, cfg.d_model, cfg.num_heads, false,
-                    )?;
+                    if tbl.s3_primary {
+                        launch_s3_primary_fwd(
+                            drv, pk, tbl, &mut s3_blks[fbi],
+                            gb.saved_normed.as_param(), d_q_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
+                            b_size, t_blk, cfg.d_model, qk_i32 as usize, cfg.num_heads, false,
+                        )?;
+                    } else {
+                        launch_s3_native_fwd(
+                            drv, pk, tbl, &mut s3_blks[fbi],
+                            gb.saved_normed.as_param(), d_k_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
+                            b_size, t_blk, cfg.d_model, cfg.num_heads, false,
+                        )?;
+                    }
                 }
             }
 
@@ -2650,13 +2660,32 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut d_v10_ovf = drv.alloc_zeros::<i32>(1)?;
     // B2(c): per-row "updated this step" flags for the split v10 commit (rows of the larger expert matrix).
     let mut d_row_touched = drv.alloc_zeros::<u8>((ne * inter).max(ne * d))?;
-    for blk in &init_model.blocks {
+    for (bi, blk) in init_model.blocks.iter().enumerate() {
         let (up_p, up_n, up_s, up_sh) = flatten_experts_bitplane(&blk.experts_up);
         let (dn_p, dn_n, dn_s, dn_sh) = flatten_experts_bitplane(&blk.experts_down);
         let conv_sh: Vec<f32> = blk.w_conv.iter().map(|&v| (v as f32) / 1024.0).collect();
         let sh_k_sh: Vec<f32> = blk.w_sh_k.iter().map(|&v| (v as f32) / 4096.0).collect();
         let sh_q_sh: Vec<f32> = blk.w_sh_q.iter().map(|&v| (v as f32) / 4096.0).collect();
         let sh_o_sh: Vec<f32> = blk.w_sh_out.iter().map(|&v| (v as f32) / 1024.0).collect();
+        let wq_expanded: Option<TernaryBitPlaneMatrix> = if gcfg.s3_primary && blk.w_attn_q.rows < qk_dim {
+            let mut m = TernaryBitPlaneMatrix::new_deterministic(
+                qk_dim,
+                d,
+                0x5330_5052_0000_0001u64 ^ ((bi as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)),
+            );
+            m.row_scale_q15.fill(128);
+            let orig_rows = blk.w_attn_q.rows;
+            let orig_words = orig_rows * wpr_d;
+            if orig_words > 0 {
+                m.pos_bits[..orig_words].copy_from_slice(&blk.w_attn_q.pos_bits[..orig_words]);
+                m.neg_bits[..orig_words].copy_from_slice(&blk.w_attn_q.neg_bits[..orig_words]);
+                m.row_scale_q15[..orig_rows].copy_from_slice(&blk.w_attn_q.row_scale_q15[..orig_rows]);
+            }
+            Some(m)
+        } else {
+            None
+        };
+        let wq_src = wq_expanded.as_ref().unwrap_or(&blk.w_attn_q);
 
         gpu_blocks.push(GpuBlock {
             w_conv: drv.htod_copy(&blk.w_conv)?,
@@ -2682,14 +2711,14 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
 
             // Tied keys (V11-B 0 rows, V11-C num_heads gate rows): W_q keeps the full GPU shape with the other rows
             // zero, so qk_proj_fwd writes 0 there and qk_proj_bwd_add adds 0. Only the live rows get a gradient
-            // and AdamW steps.
-            wq_rows: blk.w_attn_q.rows,
-            wq_pos: drv.htod_copy(&zero_padded(&blk.w_attn_q.pos_bits, qk_dim * wpr_d))?,
-            wq_neg: drv.htod_copy(&zero_padded(&blk.w_attn_q.neg_bits, qk_dim * wpr_d))?,
-            wq_scale: drv.htod_copy(&zero_padded(&blk.w_attn_q.row_scale_q15, qk_dim))?,
-            wq_shadow: if blk.w_attn_q.rows == 0 { drv.alloc_zeros::<f32>(1)? } else { drv.htod_copy(&bitplane_to_shadow_f32(&blk.w_attn_q))? },
-            wq_m: drv.alloc_zeros::<f32>((blk.w_attn_q.rows * d).max(1))?,
-            wq_v: drv.alloc_zeros::<f32>((blk.w_attn_q.rows * d).max(1))?,
+            // and AdamW steps. Under --s3-primary, rows 8..127 hold dedicated Q_s3/K_s3 ternary projections.
+            wq_rows: wq_src.rows,
+            wq_pos: drv.htod_copy(&zero_padded(&wq_src.pos_bits, qk_dim * wpr_d))?,
+            wq_neg: drv.htod_copy(&zero_padded(&wq_src.neg_bits, qk_dim * wpr_d))?,
+            wq_scale: drv.htod_copy(&zero_padded(&wq_src.row_scale_q15, qk_dim))?,
+            wq_shadow: if wq_src.rows == 0 { drv.alloc_zeros::<f32>(1)? } else { drv.htod_copy(&bitplane_to_shadow_f32(wq_src))? },
+            wq_m: drv.alloc_zeros::<f32>((wq_src.rows * d).max(1))?,
+            wq_v: drv.alloc_zeros::<f32>((wq_src.rows * d).max(1))?,
 
             wk_pos: drv.htod_copy(&blk.w_attn_k.pos_bits)?,
             wk_neg: drv.htod_copy(&blk.w_attn_k.neg_bits)?,
@@ -3093,15 +3122,23 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     let p13_tc = if gcfg.tc_trunk { p13_kernels.as_ref() } else { None };
     let mut s3_native_state = if gcfg.s3_harmonics_native {
-        let tbl = S3NativeTables::build(&drv, gcfg.s3_bandlimit, gcfg.s3_null, gcfg.s3_grad_route)?;
+        if gcfg.s3_primary && (qk_dim < 8 + 8 * nh || nh > 8) {
+            return Err(format!(
+                "--s3-primary requires qk_dim >= 8 + 8 * num_heads and num_heads <= 8 (got qk_dim={qk_dim}, num_heads={nh})"
+            )
+            .into());
+        }
+        let tbl = S3NativeTables::build(&drv, gcfg.s3_bandlimit, gcfg.s3_null, gcfg.s3_grad_route, gcfg.s3_primary)?;
         let mut blks = Vec::with_capacity(nb);
         for bi in 0..nb {
-            blks.push(S3NativeBlock::new(&drv, bi, gcfg.batch, block_t_len[bi], nh)?);
+            blks.push(S3NativeBlock::new(
+                &drv, bi, gcfg.batch, block_t_len[bi], nh, qk_dim, gcfg.s3_bandlimit, gcfg.s3_primary,
+            )?);
         }
         let sc = S3NativeScratch::new(&drv, n_tok, d, gcfg.batch, nh)?;
         println!(
-            "[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | L_max={} | null={} | grad_route={} | tc_trunk={}",
-            gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str(), gcfg.tc_trunk
+            "[P13] S^3 9-class native harmonics + Lie rotor + Kuramoto ON | s3_primary={} | L_max={} | null={} | grad_route={} | tc_trunk={}",
+            gcfg.s3_primary, gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str(), gcfg.tc_trunk
         );
         Some((tbl, blks, sc))
     } else {
@@ -3609,16 +3646,30 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             if let (Some(pk), Some((ref mut tbl, ref mut s3_blks, _))) = (&p13_kernels, &mut s3_native_state) {
-                let mut k_cnt = (n_blk * qk_dim) as i64;
-                let mut cp_params = [d_k_proj.as_param(), s3_blks[fbi].saved_k_proj.as_param(), arg_ptr(&mut k_cnt)];
-                unsafe {
-                    drv.launch(kernels.s3a_copy_i32, ((n_blk * qk_dim).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp_params)?;
-                    let blk_car_ptr = cur_car.as_param();
-                    launch_s3_native_fwd(
-                        &drv, pk, tbl, &mut s3_blks[fbi],
-                        gb.saved_normed.as_param(), d_k_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
-                        gcfg.batch, t_blk, d, nh, true,
-                    )?;
+                if tbl.s3_primary {
+                    let mut q_cnt = (n_blk * qk_dim) as i64;
+                    let mut cp_params = [d_q_proj.as_param(), s3_blks[fbi].saved_q_proj.as_param(), arg_ptr(&mut q_cnt)];
+                    unsafe {
+                        drv.launch(kernels.s3a_copy_i32, ((n_blk * qk_dim).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp_params)?;
+                        let blk_car_ptr = cur_car.as_param();
+                        launch_s3_primary_fwd(
+                            &drv, pk, tbl, &mut s3_blks[fbi],
+                            gb.saved_normed.as_param(), d_q_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
+                            gcfg.batch, t_blk, d, qk_dim, nh, true,
+                        )?;
+                    }
+                } else {
+                    let mut k_cnt = (n_blk * qk_dim) as i64;
+                    let mut cp_params = [d_k_proj.as_param(), s3_blks[fbi].saved_k_proj.as_param(), arg_ptr(&mut k_cnt)];
+                    unsafe {
+                        drv.launch(kernels.s3a_copy_i32, ((n_blk * qk_dim).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut cp_params)?;
+                        let blk_car_ptr = cur_car.as_param();
+                        launch_s3_native_fwd(
+                            &drv, pk, tbl, &mut s3_blks[fbi],
+                            gb.saved_normed.as_param(), d_k_proj.as_param(), gb.saved_v_proj.as_param(), blk_car_ptr,
+                            gcfg.batch, t_blk, d, nh, true,
+                        )?;
+                    }
                 }
             }
             if diag_now {
@@ -4710,14 +4761,23 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
 
             if let (Some(pk), Some((ref mut tbl, ref mut s3_blks, ref mut s3_sc))) = (&p13_kernels, &mut s3_native_state) {
-                let cur_dc_ptr = cur_dc.as_param();
                 unsafe {
-                    launch_s3_native_bwd(
-                        &drv, pk, tbl, &mut s3_blks[bi], s3_sc,
-                        gb.saved_normed.as_param(), gb.saved_v_proj.as_param(),
-                        cur_dc_ptr, d_dk_proj.as_param(), d_dv_proj.as_param(),
-                        gcfg.batch, t_blk, d, nh,
-                    )?;
+                    if tbl.s3_primary {
+                        launch_s3_primary_bwd(
+                            &drv, pk, tbl, &mut s3_blks[bi], s3_sc,
+                            gb.saved_normed.as_param(), gb.saved_v_proj.as_param(),
+                            d_dq_proj.as_param(), d_dv_proj.as_param(),
+                            gcfg.batch, t_blk, d, qk_dim, nh,
+                        )?;
+                    } else {
+                        let cur_dc_ptr = cur_dc.as_param();
+                        launch_s3_native_bwd(
+                            &drv, pk, tbl, &mut s3_blks[bi], s3_sc,
+                            gb.saved_normed.as_param(), gb.saved_v_proj.as_param(),
+                            cur_dc_ptr, d_dk_proj.as_param(), d_dv_proj.as_param(),
+                            gcfg.batch, t_blk, d, nh,
+                        )?;
+                    }
                 }
             }
 
@@ -5863,8 +5923,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     let om_l2 = drv.dtoh_copy(&s3_sc.grad_omegas)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
                     let r2_sum = oh2_sum + wr2_sum;
                     println!(
-                        "[S3-P13 step={:4}] L_max={} null={} grad_route={} | grad_g={:.3e} grad_c={:.3e} grad_rotor={:.3e} (oh={:.3e} wrot={:.3e} om_blk0={:.3e}) grad_gate={:.3e}",
-                        step, tbl.l_max, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str(),
+                        "[S3-P13 step={:4}] s3_primary={} L_max={} null={} grad_route={} | grad_g={:.3e} grad_c={:.3e} grad_rotor={:.3e} (oh={:.3e} wrot={:.3e} om_blk0={:.3e}) grad_gate={:.3e}",
+                        step, tbl.s3_primary, tbl.l_max, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str(),
                         (g2_sum.sqrt()) * inv_tok_arg as f64,
                         (c2_sum.sqrt()) * inv_tok_arg as f64,
                         (r2_sum.sqrt()) * inv_tok_arg as f64,
@@ -6111,8 +6171,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         first_train_nll.unwrap_or(val_init.nll), last_train_nll, val_init.nll, last_val.nll
     );
     println!(
-        "[P13-SPEED] steps={} | {:.2} ms/step | {:.0} train tok/s | tc_trunk={} | s3_harmonics_native={} | L_max={} | null={} | grad_route={}",
-        steps_done, ms_per_step, avg_train_tps, gcfg.tc_trunk, gcfg.s3_harmonics_native, gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str()
+        "[P13-SPEED] steps={} | {:.2} ms/step | {:.0} train tok/s | tc_trunk={} | s3_harmonics_native={} | s3_primary={} | L_max={} | null={} | grad_route={}",
+        steps_done, ms_per_step, avg_train_tps, gcfg.tc_trunk, gcfg.s3_harmonics_native, gcfg.s3_primary, gcfg.s3_bandlimit, gcfg.s3_null.as_str(), gcfg.s3_grad_route.as_str()
     );
 
     if gcfg.weight_code == 3 {

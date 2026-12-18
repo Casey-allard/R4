@@ -587,6 +587,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut verify_p13_native = false;
     let mut tc_trunk = false;
     let mut s3_harmonics_native = false;
+    let mut s3_primary = false;
     let mut s3_bandlimit: usize = 8;
     let mut s3_null = p13_native::S3NullMode::None;
     let mut s3_grad_route = p13_native::S3GradRoute::All;
@@ -846,6 +847,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 tc_trunk = true;
                 i += 1;
             }
+            "--s3-primary" => {
+                s3_primary = true;
+                s3_harmonics_native = true;
+                tc_trunk = true;
+                i += 1;
+            }
             "--s3-bandlimit" if i + 1 < args.len() => {
                 let bl: usize = args[i + 1].parse().expect("--s3-bandlimit takes 1, 2, 4, or 8");
                 assert!(matches!(bl, 1 | 2 | 4 | 8), "--s3-bandlimit must be 1, 2, 4, or 8 (got {bl})");
@@ -999,6 +1006,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             stage3b_stride,
             tc_trunk,
             s3_harmonics_native,
+            s3_primary,
             s3_bandlimit,
             s3_null,
             s3_grad_route,

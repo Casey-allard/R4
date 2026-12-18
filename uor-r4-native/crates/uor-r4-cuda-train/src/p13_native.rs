@@ -118,6 +118,9 @@ pub struct P13Kernels {
     pub s3_omega_proj_bwd_w: CUfunction,
     pub s3_attn_fwd: CUfunction,
     pub s3_attn_bwd: CUfunction,
+    pub s3_pri_quantize_qk_2i: CUfunction,
+    pub s3_pri_attn_fwd: CUfunction,
+    pub s3_pri_attn_bwd: CUfunction,
     pub p13_add_f32: CUfunction,
     pub p13_adamw_f32: CUfunction,
 }
@@ -154,6 +157,9 @@ impl P13Kernels {
             s3_omega_proj_bwd_w: drv.get_function(m, "s3_rotor_omega_proj_bwd_w_kernel")?,
             s3_attn_fwd: drv.get_function(m, "s3_native_attn_fwd_kernel")?,
             s3_attn_bwd: drv.get_function(m, "s3_native_attn_bwd_kernel")?,
+            s3_pri_quantize_qk_2i: drv.get_function(m, "s3_primary_quantize_qk_2i_kernel")?,
+            s3_pri_attn_fwd: drv.get_function(m, "s3_primary_attn_fwd_kernel")?,
+            s3_pri_attn_bwd: drv.get_function(m, "s3_primary_attn_bwd_kernel")?,
             p13_add_f32: drv.get_function(m, "p13_add_f32_clamped_kernel")?,
             p13_adamw_f32: drv.get_function(m, "p13_adamw_f32_kernel")?,
         })
@@ -172,6 +178,7 @@ pub struct S3NativeTables<'a> {
     pub null_mode: i32,
     pub grad_route: i32,
     pub l_max: usize,
+    pub s3_primary: bool,
 }
 
 impl<'a> S3NativeTables<'a> {
@@ -180,6 +187,7 @@ impl<'a> S3NativeTables<'a> {
         l_max: usize,
         null_mode: S3NullMode,
         grad_route: S3GradRoute,
+        s3_primary: bool,
     ) -> Result<Self, String> {
         let cb = Hopf2ICodebook::build();
         let alg = Hopf2IGroupAlgebra::build(&cb);
@@ -228,6 +236,7 @@ impl<'a> S3NativeTables<'a> {
             null_mode: null_mode as i32,
             grad_route: grad_route as i32,
             l_max,
+            s3_primary,
         })
     }
 }
@@ -272,6 +281,7 @@ pub struct S3NativeBlock<'a> {
     pub saved_k_gain: DeviceBuf<'a, f32>,
     pub saved_attn_meta: DeviceBuf<'a, f32>,
     pub saved_k_proj: DeviceBuf<'a, i32>,
+    pub saved_q_proj: DeviceBuf<'a, i32>,
 }
 
 impl<'a> S3NativeBlock<'a> {
@@ -281,10 +291,20 @@ impl<'a> S3NativeBlock<'a> {
         batch: usize,
         t_len: usize,
         num_heads: usize,
+        qk_dim: usize,
+        l_max: usize,
+        s3_primary: bool,
     ) -> Result<Self, String> {
         let mut gains_init = vec![0.0f32; num_heads * NUM_2I_CLASSES];
         for h in 0..num_heads {
-            gains_init[h * NUM_2I_CLASSES + 1] = 0.5f32; // starts at exact cosine χ₁/2
+            if s3_primary {
+                gains_init[h * NUM_2I_CLASSES] = 0.25f32;
+                if l_max >= 1 {
+                    gains_init[h * NUM_2I_CLASSES + 1] = 0.50f32;
+                }
+            } else {
+                gains_init[h * NUM_2I_CLASSES + 1] = 0.5f32; // starts at exact cosine χ₁/2
+            }
         }
         let omega_init: Vec<f32> = (0..num_heads).map(|h| 0.02f32 * ((h + 1) as f32)).collect();
         let omega_q15_init: Vec<i32> = omega_init.iter().map(|&v| (v * 32768.0).round() as i32).collect();
@@ -294,13 +314,14 @@ impl<'a> S3NativeBlock<'a> {
             seed = splitmix64(seed);
             *w = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.04;
         }
-        let gate_init = vec![0.02f32; num_heads];
+        let gate_init = vec![if s3_primary { 0.10f32 } else { 0.02f32 }; num_heads];
         let mut q0_q30_init = vec![0i32; batch * num_heads * 4];
         for i in 0..batch * num_heads {
             q0_q30_init[i * 4] = Q30_ONE;
         }
 
         let n_ht = batch * t_len * num_heads;
+        let q_blocks = if s3_primary { 1 } else { 4 };
         let num_chunks = t_len.div_ceil(64).max(1);
         let n_chunk = batch * num_chunks * num_heads;
         Ok(Self {
@@ -336,12 +357,13 @@ impl<'a> S3NativeBlock<'a> {
             q_rotor_q30: drv.alloc_zeros::<i32>(n_ht * 4)?,
             q_rotor_f32: drv.alloc_zeros::<f32>(n_ht * 4)?,
             quad_2bit: drv.alloc_zeros::<u8>(n_ht)?,
-            saved_q_idx: drv.alloc_zeros::<u8>(n_ht * 4)?,
-            saved_k_idx: drv.alloc_zeros::<u8>(n_ht * 4)?,
-            saved_q_gain: drv.alloc_zeros::<f32>(n_ht * 4)?,
-            saved_k_gain: drv.alloc_zeros::<f32>(n_ht * 4)?,
-            saved_attn_meta: drv.alloc_zeros::<f32>(n_ht * 9)?,
-            saved_k_proj: drv.alloc_zeros::<i32>(n_ht * 16)?,
+            saved_q_idx: drv.alloc_zeros::<u8>(n_ht * q_blocks)?,
+            saved_k_idx: drv.alloc_zeros::<u8>(n_ht * q_blocks)?,
+            saved_q_gain: drv.alloc_zeros::<f32>(n_ht * q_blocks)?,
+            saved_k_gain: drv.alloc_zeros::<f32>(n_ht * q_blocks)?,
+            saved_attn_meta: drv.alloc_zeros::<f32>(if s3_primary { 0 } else { n_ht * 9 })?,
+            saved_k_proj: drv.alloc_zeros::<i32>(if s3_primary { 0 } else { n_ht * 16 })?,
+            saved_q_proj: drv.alloc_zeros::<i32>(if s3_primary { batch * t_len * qk_dim } else { 0 })?,
         })
     }
 }
@@ -498,6 +520,277 @@ pub unsafe fn launch_s3_native_fwd(
         (256, 1, 1),
         0,
         &mut attn_params,
+    )?;
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_s3_primary_fwd(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut S3NativeTables<'_>,
+    sb: &mut S3NativeBlock<'_>,
+    saved_normed: *mut c_void,
+    q_proj: *mut c_void,
+    v_proj: *mut c_void,
+    carriers: *mut c_void,
+    batch: usize,
+    t_len: usize,
+    d_model: usize,
+    qk_dim: usize,
+    num_heads: usize,
+    save_for_bwd: bool,
+) -> Result<(), String> {
+    let n_tok = batch * t_len;
+    let mut n_tok_i32 = n_tok as i32;
+    let mut b_i32 = batch as i32;
+    let mut t_i32 = t_len as i32;
+    let mut d_i32 = d_model as i32;
+    let mut qk_i32 = qk_dim as i32;
+    let mut h_i32 = num_heads as i32;
+    let mut lmax_i32 = tbl.l_max as i32;
+    let mut null_m_i32 = tbl.null_mode;
+    let num_chunks = t_len.div_ceil(64).max(1);
+    let mut nc_i32 = num_chunks as i32;
+    let _ = save_for_bwd;
+
+    let mut op_params = [
+        saved_normed,
+        sb.w_rotor_p13.as_param(),
+        sb.omegas_f32.as_param(),
+        sb.omegas_q15.as_param(),
+        arg_ptr(&mut n_tok_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_omega_proj_fwd, (n_tok as u32, 1, 1), (32, 1, 1), 0, &mut op_params)?;
+
+    let mut rp1_params = [
+        sb.omegas_q15.as_param(),
+        sb.omega_head_q15.as_param(),
+        tbl.j0_q15.as_param(),
+        sb.q_local_q30.as_param(),
+        sb.chunk_prod_q30.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_fwd_p1, (batch as u32, num_chunks as u32, 1), (32, 1, 1), 0, &mut rp1_params)?;
+
+    let mut coup_k_q15 = 1024i32;
+    let mut rp2_params = [
+        sb.q0_q30.as_param(),
+        sb.chunk_prod_q30.as_param(),
+        tbl.j0_q15.as_param(),
+        arg_ptr(&mut coup_k_q15),
+        sb.chunk_uncoupled_q30.as_param(),
+        sb.chunk_prefix_q30.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut nc_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_fwd_p2, (batch as u32, 1, 1), (32, 1, 1), 0, &mut rp2_params)?;
+
+    let mut rp3_params = [
+        sb.chunk_prefix_q30.as_param(),
+        sb.q_local_q30.as_param(),
+        sb.q_rotor_q30.as_param(),
+        sb.q_rotor_f32.as_param(),
+        sb.quad_2bit.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_fwd_p3, ((batch * num_chunks) as u32, 1, 1), (256, 1, 1), 0, &mut rp3_params)?;
+
+    let mut q2i_params = [
+        q_proj,
+        sb.q_rotor_f32.as_param(),
+        tbl.quats_f32.as_param(),
+        tbl.coset_table.as_param(),
+        arg_ptr(&mut null_m_i32),
+        tbl.null_perm.as_param(),
+        sb.saved_q_idx.as_param(),
+        sb.saved_k_idx.as_param(),
+        sb.saved_q_gain.as_param(),
+        sb.saved_k_gain.as_param(),
+        arg_ptr(&mut n_tok_i32),
+        arg_ptr(&mut qk_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(
+        pk.s3_pri_quantize_qk_2i,
+        ((n_tok * num_heads).div_ceil(256) as u32, 1, 1),
+        (256, 1, 1),
+        0,
+        &mut q2i_params,
+    )?;
+
+    let mut attn_params = [
+        v_proj,
+        tbl.rel_class_lut.as_param(),
+        tbl.chi_f32.as_param(),
+        sb.gains.as_param(),
+        sb.gate_s3.as_param(),
+        arg_ptr(&mut lmax_i32),
+        arg_ptr(&mut null_m_i32),
+        tbl.null_perm.as_param(),
+        sb.saved_q_idx.as_param(),
+        sb.saved_k_idx.as_param(),
+        sb.saved_q_gain.as_param(),
+        sb.saved_k_gain.as_param(),
+        carriers,
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(
+        pk.s3_pri_attn_fwd,
+        ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
+        (256, 1, 1),
+        0,
+        &mut attn_params,
+    )?;
+
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn launch_s3_primary_bwd(
+    drv: &CudaDriver,
+    pk: &P13Kernels,
+    tbl: &mut S3NativeTables<'_>,
+    sb: &mut S3NativeBlock<'_>,
+    sc: &mut S3NativeScratch<'_>,
+    saved_normed: *mut c_void,
+    v_proj: *mut c_void,
+    d_q_proj: *mut c_void,
+    d_v_proj: *mut c_void,
+    batch: usize,
+    t_len: usize,
+    d_model: usize,
+    qk_dim: usize,
+    num_heads: usize,
+) -> Result<(), String> {
+    let n_tok = batch * t_len;
+    let mut n_tok_i32 = n_tok as i32;
+    let mut b_i32 = batch as i32;
+    let mut t_i32 = t_len as i32;
+    let mut d_i32 = d_model as i32;
+    let mut qk_i32 = qk_dim as i32;
+    let mut h_i32 = num_heads as i32;
+    let mut lmax_i32 = tbl.l_max as i32;
+    let mut null_m_i32 = tbl.null_mode;
+
+    drv.zero_buf(&mut sb.grad_gains)?;
+    drv.zero_buf(&mut sb.grad_class)?;
+    drv.zero_buf(&mut sb.grad_omega_head)?;
+    drv.zero_buf(&mut sb.grad_w_rotor_p13)?;
+    drv.zero_buf(&mut sb.grad_gate_s3)?;
+    drv.zero_buf(&mut sc.grad_q_rotor)?;
+
+    let mut bwd_attn_params = [
+        sb.saved_q_proj.as_param(),
+        v_proj,
+        sb.q_rotor_f32.as_param(),
+        tbl.rel_class_lut.as_param(),
+        tbl.chi_f32.as_param(),
+        sb.gains.as_param(),
+        sb.gate_s3.as_param(),
+        sb.saved_q_idx.as_param(),
+        sb.saved_k_idx.as_param(),
+        sb.saved_q_gain.as_param(),
+        sb.saved_k_gain.as_param(),
+        sc.dc_in.as_param(),
+        d_q_proj,
+        d_v_proj,
+        sc.grad_q_rotor.as_param(),
+        sb.grad_class.as_param(),
+        sb.grad_gains.as_param(),
+        sb.grad_gate_s3.as_param(),
+        arg_ptr(&mut lmax_i32),
+        arg_ptr(&mut null_m_i32),
+        tbl.null_perm.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut qk_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    let num_chunks = t_len.div_ceil(64).max(1);
+    let mut nc_i32 = num_chunks as i32;
+
+    drv.launch(
+        pk.s3_pri_attn_bwd,
+        ((batch * num_heads) as u32, t_len.div_ceil(8) as u32, 1),
+        (256, 1, 1),
+        0,
+        &mut bwd_attn_params,
+    )?;
+
+    let mut rbp1_params = [
+        sb.omegas_f32.as_param(),
+        sb.omega_head.as_param(),
+        tbl.j0_f32.as_param(),
+        sb.q_rotor_f32.as_param(),
+        sc.grad_q_rotor.as_param(),
+        sc.gc_local.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_bwd_p1, (batch as u32, num_chunks as u32, 1), (32, 1, 1), 0, &mut rbp1_params)?;
+
+    let mut coup_k_f32 = 1024.0f32 / 32768.0f32;
+    let null_gq0: CUdeviceptr = 0;
+    let mut rbp2_params = [
+        sb.chunk_uncoupled_q30.as_param(),
+        sb.chunk_prefix_q30.as_param(),
+        sb.chunk_prod_q30.as_param(),
+        tbl.j0_f32.as_param(),
+        arg_ptr(&mut coup_k_f32),
+        sc.gc_local.as_param(),
+        sc.chunk_g_in.as_param(),
+        null_param(&null_gq0),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut nc_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_bwd_p2, (batch as u32, 1, 1), (32, 1, 1), 0, &mut rbp2_params)?;
+
+    let mut rbp3_params = [
+        sb.chunk_prefix_q30.as_param(),
+        sb.omegas_f32.as_param(),
+        sb.omega_head.as_param(),
+        tbl.j0_f32.as_param(),
+        sb.q_rotor_f32.as_param(),
+        sc.grad_q_rotor.as_param(),
+        sc.chunk_g_in.as_param(),
+        sc.grad_omegas.as_param(),
+        sb.grad_omega_head.as_param(),
+        arg_ptr(&mut b_i32),
+        arg_ptr(&mut t_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(pk.s3_rot_chunk_bwd_p3, (batch as u32, num_chunks as u32, 1), (32, 1, 1), 0, &mut rbp3_params)?;
+
+    let mut op_w_params = [
+        saved_normed,
+        sc.grad_omegas.as_param(),
+        sb.omegas_f32.as_param(),
+        sb.grad_w_rotor_p13.as_param(),
+        arg_ptr(&mut n_tok_i32),
+        arg_ptr(&mut d_i32),
+        arg_ptr(&mut h_i32),
+    ];
+    drv.launch(
+        pk.s3_omega_proj_bwd_w,
+        ((num_heads * 3) as u32, 1, 1),
+        (256, 1, 1),
+        0,
+        &mut op_w_params,
     )?;
 
     Ok(())
@@ -1112,7 +1405,7 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
     let cb = Hopf2ICodebook::build();
     let alg = Hopf2IGroupAlgebra::build(&cb);
     let tbl = S3HarmonicTable::build(&cb, &alg);
-    let mut s3_tables = S3NativeTables::build(&drv, 8, S3NullMode::None, S3GradRoute::All)?;
+    let mut s3_tables = S3NativeTables::build(&drv, 8, S3NullMode::None, S3GradRoute::All, false)?;
 
     let n_pairs = 64usize;
     let b_blocks = 16usize;
@@ -1608,8 +1901,8 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
         );
 
         // [G2-GRAD-ROUTE] Verify grad_route=0/1/2 + null_mode=3 (PermutedClassLive) vs null_mode=1 (PermutedClass)
-        let mut tbl_perm_col = S3NativeTables::build(&drv, l_a, S3NullMode::PermutedClass, S3GradRoute::All)?;
-        let mut tbl_perm_live = S3NativeTables::build(&drv, l_a, S3NullMode::PermutedClassLive, S3GradRoute::All)?;
+        let mut tbl_perm_col = S3NativeTables::build(&drv, l_a, S3NullMode::PermutedClass, S3GradRoute::All, false)?;
+        let mut tbl_perm_live = S3NativeTables::build(&drv, l_a, S3NullMode::PermutedClassLive, S3GradRoute::All, false)?;
         let mut run_route_case = |tbl_use: &mut S3NativeTables<'_>, route_val: i32| -> Result<(Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>), String> {
             let mut d_qr = drv.htod_copy(&q_rot_f32)?;
             let mut d_rq = drv.htod_copy(&rq_save)?;
@@ -1739,6 +2032,566 @@ pub fn run_verify_p13_native(cfg: TierConfig) -> Result<(), Box<dyn std::error::
         let _ = goh_col;
         println!(
             "  [G2-GRAD-ROUTE] rotor-only: d_k_proj=0 d_carrier=0 rotor_max_diff={r1_max_diff:.2e} | damped-0.1: dc_rel={rel_dc2:.2e} dkp_rel={rel_dkp2:.2e} | null_mode=3 (PermutedClassLive) |gq_tan|={gq_tan_live:.3e} vs null_mode=1 |gq_tan|={gq_tan_col:.3e} | PASS"
+        );
+    }
+
+    // [G2-PRIMARY-FD] & [G2-PRIMARY-LIVE]: Primary W=64 operator FD check + live quantized 2I + null_mode=3 check
+    {
+        let b_p = 1usize;
+        let t_p = 80usize;
+        let h_p = 8usize;
+        let d_p = 512usize;
+        let qk_p = 128usize;
+        let l_p = 8usize;
+        let d_head_p = d_p / h_p;
+        let n_p = b_p * t_p;
+        let num_chk_p = t_p.div_ceil(64);
+        let j0_p = [1.0f64, 0.0, 0.0];
+        let j0_p_f32 = [1.0f32, 0.0, 0.0];
+        let j0_p_q15 = [Q15_ONE, 0, 0];
+
+        let mut pri_tbl = S3NativeTables::build(&drv, l_p, S3NullMode::None, S3GradRoute::All, true)?;
+        let mut pri_tbl_live3 = S3NativeTables::build(&drv, l_p, S3NullMode::PermutedClassLive, S3GradRoute::All, true)?;
+
+        let qmul_f64 = |a: [f64; 4], b: [f64; 4]| -> [f64; 4] {
+            [
+                a[0]*b[0] - a[1]*b[1] - a[2]*b[2] - a[3]*b[3],
+                a[0]*b[1] + a[1]*b[0] + a[2]*b[3] - a[3]*b[2],
+                a[0]*b[2] - a[1]*b[3] + a[2]*b[0] + a[3]*b[1],
+                a[0]*b[3] + a[1]*b[2] - a[2]*b[1] + a[3]*b[0],
+            ]
+        };
+        let qconj_f64 = |q: [f64; 4]| -> [f64; 4] { [q[0], -q[1], -q[2], -q[3]] };
+
+        // 2T quaternion subgroup elements (exact integer entries when scaled by 256 or 384)
+        let two_t: [[f64; 4]; 12] = [
+            [0.5,  0.5,  0.5,  0.5],
+            [0.5, -0.5,  0.5,  0.5],
+            [0.5,  0.5, -0.5,  0.5],
+            [0.5,  0.5,  0.5, -0.5],
+            [0.5, -0.5, -0.5,  0.5],
+            [0.5, -0.5,  0.5, -0.5],
+            [0.5,  0.5, -0.5, -0.5],
+            [0.5, -0.5, -0.5, -0.5],
+            [1.0,  0.0,  0.0,  0.0],
+            [0.0,  1.0,  0.0,  0.0],
+            [0.0,  0.0,  1.0,  0.0],
+            [0.0,  0.0,  0.0,  1.0],
+        ];
+        // Cayley vectors v whose Cayley image (2 - s)/s + 2v/s lies in 2T
+        let v_tars: [[f32; 3]; 8] = [
+            [1.0 / 3.0,  1.0 / 3.0,  1.0 / 3.0],
+            [1.0 / 3.0, -1.0 / 3.0,  1.0 / 3.0],
+            [1.0 / 3.0,  1.0 / 3.0, -1.0 / 3.0],
+            [1.0 / 3.0, -1.0 / 3.0, -1.0 / 3.0],
+            [-1.0 / 3.0, 1.0 / 3.0,  1.0 / 3.0],
+            [-1.0 / 3.0, -1.0 / 3.0, 1.0 / 3.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ];
+        let oh_p_f32: Vec<f32> = (0..h_p).map(|h| if h % 2 == 0 { 0.12 } else { -0.09 }).collect();
+        let mut om_p_f32 = vec![0.0f32; n_p * h_p * 3];
+        for t in 0..t_p {
+            for h in 0..h_p {
+                let ht = t * h_p + h;
+                let vt = v_tars[(t * 3 + h * 5) % 8];
+                om_p_f32[ht * 3] = vt[0] - oh_p_f32[h];
+                om_p_f32[ht * 3 + 1] = vt[1];
+                om_p_f32[ht * 3 + 2] = vt[2];
+            }
+        }
+        let om_p_f64: Vec<f64> = om_p_f32.iter().map(|&v| v as f64).collect();
+        let oh_p_f64: Vec<f64> = oh_p_f32.iter().map(|&v| v as f64).collect();
+
+        // Build base 2T-aligned rot_q[t, h]
+        let compute_rot_head = |h: usize, om_all: &[f64], oh_val: f64| -> Vec<[f64; 4]> {
+            let mut rots = Vec::with_capacity(t_p);
+            let mut qc = [1.0, 0.0, 0.0, 0.0];
+            for t in 0..t_p {
+                let ht = t * h_p + h;
+                let v0 = om_all[ht * 3] + oh_val * j0_p[0];
+                let v1 = om_all[ht * 3 + 1] + oh_val * j0_p[1];
+                let v2 = om_all[ht * 3 + 2] + oh_val * j0_p[2];
+                let s = 1.0 + v0 * v0 + v1 * v1 + v2 * v2;
+                let dq = [(2.0 - s) / s, 2.0 * v0 / s, 2.0 * v1 / s, 2.0 * v2 / s];
+                let p = qmul_f64(qc, dq);
+                let nrm = (p[0]*p[0] + p[1]*p[1] + p[2]*p[2] + p[3]*p[3]).sqrt();
+                qc = [p[0]/nrm, p[1]/nrm, p[2]/nrm, p[3]/nrm];
+                rots.push(qc);
+            }
+            rots
+        };
+        let mut rot_base_all = vec![[0.0f64; 4]; n_p * h_p];
+        for h in 0..h_p {
+            let rh = compute_rot_head(h, &om_p_f64, oh_p_f64[h]);
+            for t in 0..t_p {
+                rot_base_all[t * h_p + h] = rh[t];
+            }
+        }
+
+        // Populate q_proj_i32: rows 0..8 and 72..128 random; [8..40) and [40..72) exact 2T in Q8
+        let mut q_proj_i32 = vec![0i32; n_p * qk_p];
+        for v in &mut q_proj_i32 {
+            seed = splitmix64(seed);
+            *v = ((seed % 800) as i32) - 400;
+        }
+        let mut q_s3_f64 = vec![0.0f64; n_p * h_p * 4];
+        let mut k_s3_f64 = vec![0.0f64; n_p * h_p * 4];
+        for t in 0..t_p {
+            for h in 0..h_p {
+                let ht = t * h_p + h;
+                let rot_inv = qconj_f64(rot_base_all[ht]);
+                seed = splitmix64(seed);
+                let tuq = two_t[(seed as usize) % 12];
+                seed = splitmix64(seed);
+                let scale_q = if (seed & 1) == 0 { 64.0 } else { 96.0 };
+                let q_raw = qmul_f64(rot_inv, tuq);
+
+                seed = splitmix64(seed);
+                let tuk = two_t[(seed as usize) % 12];
+                seed = splitmix64(seed);
+                let scale_k = if (seed & 1) == 0 { 64.0 } else { 96.0 };
+                let k_raw = qmul_f64(rot_inv, tuk);
+
+                for j in 0..4 {
+                    let qi = (q_raw[j] * scale_q).round() as i32;
+                    let ki = (k_raw[j] * scale_k).round() as i32;
+                    q_proj_i32[t * qk_p + 8 + h * 4 + j] = qi;
+                    q_proj_i32[t * qk_p + 40 + h * 4 + j] = ki;
+                    q_s3_f64[ht * 4 + j] = (qi as f64) / 256.0;
+                    k_s3_f64[ht * 4 + j] = (ki as f64) / 256.0;
+                }
+            }
+        }
+
+        let mut v_proj_p_i32 = vec![0i32; n_p * d_p];
+        let mut dcar_in_p_f32 = vec![0.0f32; n_p * d_p];
+        for v in &mut v_proj_p_i32 { seed = splitmix64(seed); *v = ((seed % 1600) as i32) - 800; }
+        for v in &mut dcar_in_p_f32 { seed = splitmix64(seed); *v = (((seed & 0xFFFF) as f32) / 65535.0 - 0.5) * 0.6; }
+
+        let mut gains_p_f32 = vec![0.0f32; h_p * NUM_2I_CLASSES];
+        let base_g = [1.20f32, 0.16, -0.05, 0.04, -0.03, 0.02, -0.015, 0.01, -0.008];
+        for h in 0..h_p {
+            for ell in 0..=l_p {
+                let adj = 1.0 + 0.04 * ((h as f32) - 3.5) * 0.1;
+                gains_p_f32[h * NUM_2I_CLASSES + ell] = base_g[ell] * adj;
+            }
+        }
+        let gate_p_f32: Vec<f32> = (0..h_p).map(|h| 0.22 + 0.02 * (h as f32)).collect();
+        let gains_p_f64: Vec<f64> = gains_p_f32.iter().map(|&v| v as f64).collect();
+        let gate_p_f64: Vec<f64> = gate_p_f32.iter().map(|&v| v as f64).collect();
+        let v_p_f64: Vec<f64> = v_proj_p_i32.iter().map(|&v| (v.clamp(-2048, 2048) as f64) / 256.0).collect();
+
+        let q_rot_p_f32: Vec<f32> = rot_base_all.iter().flat_map(|q| q.iter().map(|&v| v as f32)).collect();
+
+        // Precompute dot_dcv[t_q][h][d_off] for fast exact head-level FD
+        let mut dot_dcv = vec![0.0f64; t_p * h_p * 64];
+        for t_q in 1..t_p {
+            let win_lim = t_q.min(64);
+            for h in 0..h_p {
+                for d_off in 0..win_lim {
+                    let t_k = t_q - (d_off + 1);
+                    let mut s = 0.0f64;
+                    for c in 0..d_head_p {
+                        let vf = v_p_f64[t_k * d_p + h * d_head_p + c];
+                        let dc = dcar_in_p_f32[t_q * d_p + h * d_head_p + c] as f64;
+                        s += dc * vf;
+                    }
+                    dot_dcv[(t_q * h_p + h) * 64 + d_off] = s;
+                }
+            }
+        }
+
+        const S3_PRI_Q_SCALE: f64 = 4.0;
+        let eval_head_smooth = |h: usize, rots: &[[f64; 4]], qs: &[f64], ks: &[f64], gh_gains: &[f64], gh_gate: f64, t_lo: usize, t_hi: usize| -> f64 {
+            let mut uq = vec![[0.0f64; 4]; t_p];
+            let mut rq = vec![0.0f64; t_p];
+            let mut uk = vec![[0.0f64; 4]; t_p];
+            let mut rk = vec![0.0f64; t_p];
+            for t in 0..t_p {
+                let ht = t * h_p + h;
+                let qr = qmul_f64(rots[t], [qs[ht*4] * S3_PRI_Q_SCALE, qs[ht*4+1] * S3_PRI_Q_SCALE, qs[ht*4+2] * S3_PRI_Q_SCALE, qs[ht*4+3] * S3_PRI_Q_SCALE]);
+                let rqv = (qr[0]*qr[0] + qr[1]*qr[1] + qr[2]*qr[2] + qr[3]*qr[3] + 1e-8).sqrt();
+                rq[t] = rqv;
+                uq[t] = [qr[0]/rqv, qr[1]/rqv, qr[2]/rqv, qr[3]/rqv];
+                let kr = qmul_f64(rots[t], [ks[ht*4] * S3_PRI_Q_SCALE, ks[ht*4+1] * S3_PRI_Q_SCALE, ks[ht*4+2] * S3_PRI_Q_SCALE, ks[ht*4+3] * S3_PRI_Q_SCALE]);
+                let rkv = (kr[0]*kr[0] + kr[1]*kr[1] + kr[2]*kr[2] + kr[3]*kr[3] + 1e-8).sqrt();
+                rk[t] = rkv;
+                uk[t] = [kr[0]/rkv, kr[1]/rkv, kr[2]/rkv, kr[3]/rkv];
+            }
+            let mut loss = 0.0f64;
+            for t_q in t_lo.max(1)..t_hi.min(t_p) {
+                let win_lim = t_q.min(64);
+                let mut a_dt = [0.0f64; 64];
+                let mut denom = 0.25f64;
+                for d_off in 0..win_lim {
+                    let t_k = t_q - (d_off + 1);
+                    let x = (uq[t_q][0]*uk[t_k][0] + uq[t_q][1]*uk[t_k][1] + uq[t_q][2]*uk[t_k][2] + uq[t_q][3]*uk[t_k][3]).clamp(-1.0, 1.0);
+                    let mut u0 = 1.0f64;
+                    let mut u1 = 2.0 * x;
+                    let mut fx = gh_gains[0] * u0 + gh_gains[1] * u1;
+                    for ell in 2..=l_p {
+                        let u2 = 2.0 * x * u1 - u0;
+                        fx += gh_gains[ell] * u2;
+                        u0 = u1;
+                        u1 = u2;
+                    }
+                    let sc = rq[t_q] * rk[t_k] * fx;
+                    let p = sc.clamp(0.0, 4.0);
+                    let a = p * p * p;
+                    a_dt[d_off] = a;
+                    denom += a;
+                }
+                let inv_den = 1.0 / denom;
+                let mut acc = 0.0f64;
+                for d_off in 0..win_lim {
+                    acc += (a_dt[d_off] * inv_den) * dot_dcv[(t_q * h_p + h) * 64 + d_off];
+                }
+                loss += gh_gate * acc;
+            }
+            loss
+        };
+
+        // Allocate GPU buffers for primary FD & Live tests
+        let mut d_qp_p = drv.htod_copy(&q_proj_i32)?;
+        let mut d_vp_p = drv.htod_copy(&v_proj_p_i32)?;
+        let mut d_qrot_p = drv.htod_copy(&q_rot_p_f32)?;
+        let mut d_gains_p = drv.htod_copy(&gains_p_f32)?;
+        let mut d_gate_p = drv.htod_copy(&gate_p_f32)?;
+        let mut d_qidx_p = drv.alloc_zeros::<u8>(n_p * h_p)?;
+        let mut d_kidx_p = drv.alloc_zeros::<u8>(n_p * h_p)?;
+        let mut d_rq_p = drv.alloc_zeros::<f32>(n_p * h_p)?;
+        let mut d_rk_p = drv.alloc_zeros::<f32>(n_p * h_p)?;
+        let mut d_dcin_p = drv.htod_copy(&dcar_in_p_f32)?;
+        let mut d_dqp_p = drv.alloc_zeros::<f32>(n_p * qk_p)?;
+        let mut d_dvp_p = drv.alloc_zeros::<f32>(n_p * d_p)?;
+        let mut d_gqrot_p = drv.alloc_zeros::<f32>(n_p * h_p * 4)?;
+        let mut d_gcls_p = drv.alloc_zeros::<f32>(h_p * NUM_2I_CLASSES)?;
+        let mut d_gg_p = drv.alloc_zeros::<f32>(h_p * NUM_2I_CLASSES)?;
+        let mut d_ggate_p = drv.alloc_zeros::<f32>(h_p)?;
+
+        let mut d_om_pf = drv.htod_copy(&om_p_f32)?;
+        let mut d_oh_pf = drv.htod_copy(&oh_p_f32)?;
+        let mut d_j0_pf = drv.htod_copy(&j0_p_f32)?;
+        let mut d_gc_loc_p = drv.alloc_zeros::<f32>(b_p * num_chk_p * h_p * 4)?;
+        let mut d_cg_in_p = drv.alloc_zeros::<f32>(b_p * num_chk_p * h_p * 4)?;
+        let mut d_gom_p = drv.alloc_zeros::<f32>(n_p * h_p * 3)?;
+        let mut d_goh_p = drv.alloc_zeros::<f32>(h_p)?;
+        let mut d_q0_pq = drv.htod_copy(&vec![0i32; b_p * h_p * 4].into_iter().enumerate().map(|(i, _)| if i % 4 == 0 { Q30_ONE } else { 0 }).collect::<Vec<_>>())?;
+        let om_p_q15: Vec<i32> = om_p_f32.iter().map(|&v| (v * 32768.0).round() as i32).collect();
+        let oh_p_q15: Vec<i32> = oh_p_f32.iter().map(|&v| (v * 32768.0).round() as i32).collect();
+        let mut d_om_pq = drv.htod_copy(&om_p_q15)?;
+        let mut d_oh_pq = drv.htod_copy(&oh_p_q15)?;
+        let mut d_j0_pq = drv.htod_copy(&j0_p_q15)?;
+        let mut d_ql_p = drv.alloc_zeros::<i32>(n_p * h_p * 4)?;
+        let mut d_qr_pq = drv.alloc_zeros::<i32>(n_p * h_p * 4)?;
+        let mut d_qd_p = drv.alloc_zeros::<u8>(n_p * h_p)?;
+        let mut d_cunc_p = drv.alloc_zeros::<i32>(b_p * num_chk_p * h_p * 4)?;
+        let mut cpref_init_p = vec![0i32; b_p * num_chk_p * h_p * 4];
+        for i in 0..b_p * num_chk_p * h_p { cpref_init_p[i * 4] = Q30_ONE; }
+        let mut d_cpref_p = drv.htod_copy(&cpref_init_p)?;
+        let mut d_cprod_p = drv.alloc_zeros::<i32>(b_p * num_chk_p * h_p * 4)?;
+
+        let (mut lmax_p, mut nm_p, mut np_i, mut bp_i, mut tp_i, mut dp_i, mut qkp_i, mut hp_i, mut ncp_i) =
+            (l_p as i32, 0i32, n_p as i32, b_p as i32, t_p as i32, d_p as i32, qk_p as i32, h_p as i32, num_chk_p as i32);
+        let mut ck_zero_pf = 0.0f32;
+        let null_ptr_p: CUdeviceptr = 0;
+
+        let mut pq_params = [
+            d_qp_p.as_param(), d_qrot_p.as_param(), pri_tbl.quats_f32.as_param(), pri_tbl.coset_table.as_param(),
+            arg_ptr(&mut nm_p), pri_tbl.null_perm.as_param(), d_qidx_p.as_param(), d_kidx_p.as_param(), d_rq_p.as_param(), d_rk_p.as_param(),
+            arg_ptr(&mut np_i), arg_ptr(&mut qkp_i), arg_ptr(&mut hp_i),
+        ];
+        let mut pbwd_params = [
+            d_qp_p.as_param(), d_vp_p.as_param(), d_qrot_p.as_param(),
+            pri_tbl.rel_class_lut.as_param(), pri_tbl.chi_f32.as_param(), d_gains_p.as_param(), d_gate_p.as_param(),
+            d_qidx_p.as_param(), d_kidx_p.as_param(), d_rq_p.as_param(), d_rk_p.as_param(),
+            d_dcin_p.as_param(), d_dqp_p.as_param(), d_dvp_p.as_param(),
+            d_gqrot_p.as_param(), d_gcls_p.as_param(), d_gg_p.as_param(), d_ggate_p.as_param(),
+            arg_ptr(&mut lmax_p), arg_ptr(&mut nm_p), pri_tbl.null_perm.as_param(),
+            arg_ptr(&mut bp_i), arg_ptr(&mut tp_i), arg_ptr(&mut dp_i), arg_ptr(&mut qkp_i), arg_ptr(&mut hp_i),
+        ];
+        let mut pr1_b = [
+            d_om_pf.as_param(), d_oh_pf.as_param(), d_j0_pf.as_param(), d_qrot_p.as_param(),
+            d_gqrot_p.as_param(), d_gc_loc_p.as_param(), arg_ptr(&mut bp_i), arg_ptr(&mut tp_i), arg_ptr(&mut hp_i),
+        ];
+        let mut pr2_b = [
+            d_cunc_p.as_param(), d_cpref_p.as_param(), d_cprod_p.as_param(), d_j0_pf.as_param(),
+            arg_ptr(&mut ck_zero_pf), d_gc_loc_p.as_param(), d_cg_in_p.as_param(), null_param(&null_ptr_p),
+            arg_ptr(&mut bp_i), arg_ptr(&mut ncp_i), arg_ptr(&mut hp_i),
+        ];
+        let mut pr3_b = [
+            d_cpref_p.as_param(), d_om_pf.as_param(), d_oh_pf.as_param(), d_j0_pf.as_param(),
+            d_qrot_p.as_param(), d_gqrot_p.as_param(), d_cg_in_p.as_param(), d_gom_p.as_param(), d_goh_p.as_param(),
+            arg_ptr(&mut bp_i), arg_ptr(&mut tp_i), arg_ptr(&mut hp_i),
+        ];
+        unsafe {
+            drv.launch(pk.s3_pri_quantize_qk_2i, ((n_p * h_p).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut pq_params)?;
+            drv.launch(pk.s3_pri_attn_bwd, ((b_p * h_p) as u32, t_p.div_ceil(8) as u32, 1), (256, 1, 1), 0, &mut pbwd_params)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p1, (b_p as u32, num_chk_p as u32, 1), (32, 1, 1), 0, &mut pr1_b)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p2, (b_p as u32, 1, 1), (32, 1, 1), 0, &mut pr2_b)?;
+            drv.launch(pk.s3_rot_chunk_bwd_p3, (b_p as u32, num_chk_p as u32, 1), (32, 1, 1), 0, &mut pr3_b)?;
+        }
+        drv.synchronize()?;
+
+        let gpu_dqp = drv.dtoh_copy(&d_dqp_p)?;
+        let mut beta_gate_max = 0.0f32;
+        for t in 0..t_p {
+            for r in 0..8 {
+                beta_gate_max = beta_gate_max.max(gpu_dqp[t * qk_p + r].abs());
+            }
+        }
+        assert_eq!(beta_gate_max, 0.0, "G2-PRIMARY-FD touched V11-F beta gate d_q_proj[0..7]: {beta_gate_max}");
+
+        let mut gpu_dq_s3 = Vec::with_capacity(n_p * h_p * 4);
+        let mut gpu_dk_s3 = Vec::with_capacity(n_p * h_p * 4);
+        for t in 0..t_p {
+            for j in 0..32 {
+                gpu_dq_s3.push(gpu_dqp[t * qk_p + 8 + j] as f64);
+                gpu_dk_s3.push(gpu_dqp[t * qk_p + 40 + j] as f64);
+            }
+        }
+        let gpu_dvp_p: Vec<f64> = drv.dtoh_copy(&d_dvp_p)?.into_iter().map(|v| v as f64).collect();
+        let gpu_gg_p: Vec<f64> = drv.dtoh_copy(&d_gg_p)?.into_iter().map(|v| v as f64).collect();
+        let gpu_ggate_p: Vec<f64> = drv.dtoh_copy(&d_ggate_p)?.into_iter().map(|v| v as f64).collect();
+        let gpu_gom_p: Vec<f64> = drv.dtoh_copy(&d_gom_p)?.into_iter().map(|v| v as f64).collect();
+        let gpu_goh_p: Vec<f64> = drv.dtoh_copy(&d_goh_p)?.into_iter().map(|v| v as f64).collect();
+
+        let fd_eps = 1e-5;
+        let mut fd_dq_s3 = vec![0.0f64; n_p * h_p * 4];
+        let mut fd_dk_s3 = vec![0.0f64; n_p * h_p * 4];
+        let mut fd_gg_p = vec![0.0f64; h_p * NUM_2I_CLASSES];
+        let mut fd_ggate_p = vec![0.0f64; h_p];
+        let mut fd_gom_p = vec![0.0f64; n_p * h_p * 3];
+        let mut fd_goh_p = vec![0.0f64; h_p];
+
+        let mut qs_tmp = q_s3_f64.clone();
+        let mut ks_tmp = k_s3_f64.clone();
+        let mut om_tmp = om_p_f64.clone();
+        for h in 0..h_p {
+            let rh = &rot_base_all[h..].iter().step_by(h_p).copied().collect::<Vec<_>>();
+            let gh_gains: Vec<f64> = gains_p_f64[h * 9..(h + 1) * 9].to_vec();
+            let gh_gate = gate_p_f64[h];
+
+            let ohp = eval_head_smooth(h, &compute_rot_head(h, &om_p_f64, oh_p_f64[h] + fd_eps), &q_s3_f64, &k_s3_f64, &gh_gains, gh_gate, 1, t_p);
+            let ohm = eval_head_smooth(h, &compute_rot_head(h, &om_p_f64, oh_p_f64[h] - fd_eps), &q_s3_f64, &k_s3_f64, &gh_gains, gh_gate, 1, t_p);
+            fd_goh_p[h] = (ohp - ohm) / (2.0 * fd_eps);
+
+            let gp = eval_head_smooth(h, rh, &q_s3_f64, &k_s3_f64, &gh_gains, gh_gate + fd_eps, 1, t_p);
+            let gm = eval_head_smooth(h, rh, &q_s3_f64, &k_s3_f64, &gh_gains, gh_gate - fd_eps, 1, t_p);
+            fd_ggate_p[h] = (gp - gm) / (2.0 * fd_eps);
+
+            for ell in 0..=l_p {
+                let mut ggp = gh_gains.clone();
+                let mut ggm = gh_gains.clone();
+                ggp[ell] += fd_eps;
+                ggm[ell] -= fd_eps;
+                fd_gg_p[h * 9 + ell] = (eval_head_smooth(h, rh, &q_s3_f64, &k_s3_f64, &ggp, gh_gate, 1, t_p)
+                    - eval_head_smooth(h, rh, &q_s3_f64, &k_s3_f64, &ggm, gh_gate, 1, t_p)) / (2.0 * fd_eps);
+            }
+
+            for t in 0..t_p {
+                let ht = t * h_p + h;
+                for j in 0..3 {
+                    let orig = om_tmp[ht * 3 + j];
+                    om_tmp[ht * 3 + j] = orig + fd_eps;
+                    let lp = eval_head_smooth(h, &compute_rot_head(h, &om_tmp, oh_p_f64[h]), &q_s3_f64, &k_s3_f64, &gh_gains, gh_gate, t.max(1), t_p);
+                    om_tmp[ht * 3 + j] = orig - fd_eps;
+                    let lm = eval_head_smooth(h, &compute_rot_head(h, &om_tmp, oh_p_f64[h]), &q_s3_f64, &k_s3_f64, &gh_gains, gh_gate, t.max(1), t_p);
+                    om_tmp[ht * 3 + j] = orig;
+                    fd_gom_p[ht * 3 + j] = (lp - lm) / (2.0 * fd_eps);
+                }
+                for j in 0..4 {
+                    if t > 0 {
+                        let oq = qs_tmp[ht * 4 + j];
+                        qs_tmp[ht * 4 + j] = oq + fd_eps;
+                        let lp = eval_head_smooth(h, rh, &qs_tmp, &k_s3_f64, &gh_gains, gh_gate, t, t + 1);
+                        qs_tmp[ht * 4 + j] = oq - fd_eps;
+                        let lm = eval_head_smooth(h, rh, &qs_tmp, &k_s3_f64, &gh_gains, gh_gate, t, t + 1);
+                        qs_tmp[ht * 4 + j] = oq;
+                        fd_dq_s3[ht * 4 + j] = (lp - lm) / (2.0 * fd_eps);
+                    }
+                    let ok = ks_tmp[ht * 4 + j];
+                    ks_tmp[ht * 4 + j] = ok + fd_eps;
+                    let lp_k = eval_head_smooth(h, rh, &q_s3_f64, &ks_tmp, &gh_gains, gh_gate, t + 1, (t + 65).min(t_p));
+                    ks_tmp[ht * 4 + j] = ok - fd_eps;
+                    let lm_k = eval_head_smooth(h, rh, &q_s3_f64, &ks_tmp, &gh_gains, gh_gate, t + 1, (t + 65).min(t_p));
+                    ks_tmp[ht * 4 + j] = ok;
+                    fd_dk_s3[ht * 4 + j] = (lp_k - lm_k) / (2.0 * fd_eps);
+                }
+            }
+        }
+
+        // Exact analytic / FD check for d_v_proj
+        let mut fd_dvp_p = vec![0.0f64; n_p * d_p];
+        for h in 0..h_p {
+            let rh = &rot_base_all[h..].iter().step_by(h_p).copied().collect::<Vec<_>>();
+            let gh_gains = &gains_p_f64[h * 9..(h + 1) * 9];
+            let gh_gate = gate_p_f64[h];
+            let mut uq = vec![[0.0f64; 4]; t_p];
+            let mut rq = vec![0.0f64; t_p];
+            let mut uk = vec![[0.0f64; 4]; t_p];
+            let mut rk = vec![0.0f64; t_p];
+            for t in 0..t_p {
+                let ht = t * h_p + h;
+                let qr = qmul_f64(rh[t], [q_s3_f64[ht*4] * S3_PRI_Q_SCALE, q_s3_f64[ht*4+1] * S3_PRI_Q_SCALE, q_s3_f64[ht*4+2] * S3_PRI_Q_SCALE, q_s3_f64[ht*4+3] * S3_PRI_Q_SCALE]);
+                let rqv = (qr[0]*qr[0] + qr[1]*qr[1] + qr[2]*qr[2] + qr[3]*qr[3] + 1e-8).sqrt();
+                rq[t] = rqv;
+                uq[t] = [qr[0]/rqv, qr[1]/rqv, qr[2]/rqv, qr[3]/rqv];
+                let kr = qmul_f64(rh[t], [k_s3_f64[ht*4] * S3_PRI_Q_SCALE, k_s3_f64[ht*4+1] * S3_PRI_Q_SCALE, k_s3_f64[ht*4+2] * S3_PRI_Q_SCALE, k_s3_f64[ht*4+3] * S3_PRI_Q_SCALE]);
+                let rkv = (kr[0]*kr[0] + kr[1]*kr[1] + kr[2]*kr[2] + kr[3]*kr[3] + 1e-8).sqrt();
+                rk[t] = rkv;
+                uk[t] = [kr[0]/rkv, kr[1]/rkv, kr[2]/rkv, kr[3]/rkv];
+            }
+            for t_q in 1..t_p {
+                let win_lim = t_q.min(64);
+                let mut a_dt = [0.0f64; 64];
+                let mut denom = 0.25f64;
+                for d_off in 0..win_lim {
+                    let t_k = t_q - (d_off + 1);
+                    let x = (uq[t_q][0]*uk[t_k][0] + uq[t_q][1]*uk[t_k][1] + uq[t_q][2]*uk[t_k][2] + uq[t_q][3]*uk[t_k][3]).clamp(-1.0, 1.0);
+                    let mut u0 = 1.0f64;
+                    let mut u1 = 2.0 * x;
+                    let mut fx = gh_gains[0] * u0 + gh_gains[1] * u1;
+                    for ell in 2..=l_p {
+                        let u2 = 2.0 * x * u1 - u0;
+                        fx += gh_gains[ell] * u2;
+                        u0 = u1;
+                        u1 = u2;
+                    }
+                    let sc = (rq[t_q] * rk[t_k] * fx).clamp(0.0, 4.0);
+                    let a = sc * sc * sc;
+                    a_dt[d_off] = a;
+                    denom += a;
+                }
+                let inv_den = 1.0 / denom;
+                for d_off in 0..win_lim {
+                    let t_k = t_q - (d_off + 1);
+                    let w = a_dt[d_off] * inv_den;
+                    for c in 0..d_head_p {
+                        fd_dvp_p[t_k * d_p + h * d_head_p + c] += gh_gate * w * (dcar_in_p_f32[t_q * d_p + h * d_head_p + c] as f64);
+                    }
+                }
+            }
+        }
+
+        let (rel_dq3, cos_dq3) = rel_l2_and_cos_f64(&gpu_dq_s3, &fd_dq_s3);
+        let (rel_dk3, cos_dk3) = rel_l2_and_cos_f64(&gpu_dk_s3, &fd_dk_s3);
+        let (rel_dvp3, cos_dvp3) = rel_l2_and_cos_f64(&gpu_dvp_p, &fd_dvp_p);
+        let (rel_gg3, cos_gg3) = rel_l2_and_cos_f64(&gpu_gg_p, &fd_gg_p);
+        let (rel_ggt3, cos_ggt3) = rel_l2_and_cos_f64(&gpu_ggate_p, &fd_ggate_p);
+        let (rel_gom3, cos_gom3) = rel_l2_and_cos_f64(&gpu_gom_p, &fd_gom_p);
+        let (rel_goh3, cos_goh3) = rel_l2_and_cos_f64(&gpu_goh_p, &fd_goh_p);
+        for (nm, rl, cs) in [
+            ("d_q_s3", rel_dq3, cos_dq3),
+            ("d_k_s3", rel_dk3, cos_dk3),
+            ("d_v_proj", rel_dvp3, cos_dvp3),
+            ("grad_gains", rel_gg3, cos_gg3),
+            ("grad_gate_s3", rel_ggt3, cos_ggt3),
+            ("grad_omegas", rel_gom3, cos_gom3),
+            ("grad_omega_head", rel_goh3, cos_goh3),
+        ] {
+            assert!(rl < 1e-4 && cs > 0.9999, "G2-PRIMARY-FD {nm} failed: rel_l2={rl}, cos={cs}");
+        }
+        println!(
+            "  [G2-PRIMARY-FD] W=64 T=80 B=1 H=8 L_max=8 (2T exact Q8): d_q_s3={rel_dq3:.2e} d_k_s3={rel_dk3:.2e} d_v={rel_dvp3:.2e} g={rel_gg3:.2e} gate={rel_ggt3:.2e} om={rel_gom3:.2e} oh={rel_goh3:.2e} (all cos>0.99999) | d_q_proj[0..7]=0.0 | PASS"
+        );
+
+        // [G2-PRIMARY-LIVE] Live quantized 2I W=64 fwd -> bwd at realistic |q_proj|~20 Q8 ([-32, 32])
+        let mut q_proj_live_i32 = vec![0i32; n_p * qk_p];
+        for v in &mut q_proj_live_i32 {
+            seed = splitmix64(seed);
+            *v = ((seed % 65) as i32) - 32;
+        }
+        let mut gains_live_f32 = vec![0.0f32; h_p * NUM_2I_CLASSES];
+        for h in 0..h_p {
+            gains_live_f32[h * NUM_2I_CLASSES] = 0.25;
+            gains_live_f32[h * NUM_2I_CLASSES + 1] = 0.50;
+        }
+        let gate_live_f32 = vec![0.10f32; h_p];
+        let mut d_qp_live = drv.htod_copy(&q_proj_live_i32)?;
+        let mut d_gains_live = drv.htod_copy(&gains_live_f32)?;
+        let mut d_gate_live = drv.htod_copy(&gate_live_f32)?;
+        let mut run_pri_live = |tbl_use: &mut S3NativeTables<'_>| -> Result<(i32, f64, f64, f64), String> {
+            let mut d_car_p = drv.alloc_zeros::<i32>(n_p * d_p)?;
+            drv.zero_buf(&mut d_dqp_p)?;
+            drv.zero_buf(&mut d_dvp_p)?;
+            drv.zero_buf(&mut d_gqrot_p)?;
+            drv.zero_buf(&mut d_gcls_p)?;
+            drv.zero_buf(&mut d_gg_p)?;
+            drv.zero_buf(&mut d_ggate_p)?;
+            drv.zero_buf(&mut d_gc_loc_p)?;
+            drv.zero_buf(&mut d_cg_in_p)?;
+            drv.zero_buf(&mut d_gom_p)?;
+            drv.zero_buf(&mut d_goh_p)?;
+            let mut ck_live_i = 1024i32;
+            let mut ck_live_f = 1024.0f32 / 32768.0f32;
+            let mut nm_v = tbl_use.null_mode;
+            let mut rp1_l = [d_om_pq.as_param(), d_oh_pq.as_param(), d_j0_pq.as_param(), d_ql_p.as_param(), d_cprod_p.as_param(), arg_ptr(&mut bp_i), arg_ptr(&mut tp_i), arg_ptr(&mut hp_i)];
+            let mut rp2_l = [d_q0_pq.as_param(), d_cprod_p.as_param(), d_j0_pq.as_param(), arg_ptr(&mut ck_live_i), d_cunc_p.as_param(), d_cpref_p.as_param(), arg_ptr(&mut bp_i), arg_ptr(&mut ncp_i), arg_ptr(&mut hp_i)];
+            let mut rp3_l = [d_cpref_p.as_param(), d_ql_p.as_param(), d_qr_pq.as_param(), d_qrot_p.as_param(), d_qd_p.as_param(), arg_ptr(&mut bp_i), arg_ptr(&mut tp_i), arg_ptr(&mut hp_i)];
+            let mut qp_l = [
+                d_qp_live.as_param(), d_qrot_p.as_param(), tbl_use.quats_f32.as_param(), tbl_use.coset_table.as_param(),
+                arg_ptr(&mut nm_v), tbl_use.null_perm.as_param(), d_qidx_p.as_param(), d_kidx_p.as_param(), d_rq_p.as_param(), d_rk_p.as_param(),
+                arg_ptr(&mut np_i), arg_ptr(&mut qkp_i), arg_ptr(&mut hp_i),
+            ];
+            let mut af_l = [
+                d_vp_p.as_param(), tbl_use.rel_class_lut.as_param(), tbl_use.chi_f32.as_param(), d_gains_live.as_param(), d_gate_live.as_param(),
+                arg_ptr(&mut lmax_p), arg_ptr(&mut nm_v), tbl_use.null_perm.as_param(),
+                d_qidx_p.as_param(), d_kidx_p.as_param(), d_rq_p.as_param(), d_rk_p.as_param(),
+                d_car_p.as_param(), arg_ptr(&mut bp_i), arg_ptr(&mut tp_i), arg_ptr(&mut dp_i), arg_ptr(&mut hp_i),
+            ];
+            let mut ab_l = [
+                d_qp_live.as_param(), d_vp_p.as_param(), d_qrot_p.as_param(),
+                tbl_use.rel_class_lut.as_param(), tbl_use.chi_f32.as_param(), d_gains_live.as_param(), d_gate_live.as_param(),
+                d_qidx_p.as_param(), d_kidx_p.as_param(), d_rq_p.as_param(), d_rk_p.as_param(),
+                d_dcin_p.as_param(), d_dqp_p.as_param(), d_dvp_p.as_param(),
+                d_gqrot_p.as_param(), d_gcls_p.as_param(), d_gg_p.as_param(), d_ggate_p.as_param(),
+                arg_ptr(&mut lmax_p), arg_ptr(&mut nm_v), tbl_use.null_perm.as_param(),
+                arg_ptr(&mut bp_i), arg_ptr(&mut tp_i), arg_ptr(&mut dp_i), arg_ptr(&mut qkp_i), arg_ptr(&mut hp_i),
+            ];
+            let mut rb1_l = [
+                d_om_pf.as_param(), d_oh_pf.as_param(), d_j0_pf.as_param(), d_qrot_p.as_param(),
+                d_gqrot_p.as_param(), d_gc_loc_p.as_param(), arg_ptr(&mut bp_i), arg_ptr(&mut tp_i), arg_ptr(&mut hp_i),
+            ];
+            let mut rb2_l = [
+                d_cunc_p.as_param(), d_cpref_p.as_param(), d_cprod_p.as_param(), d_j0_pf.as_param(),
+                arg_ptr(&mut ck_live_f), d_gc_loc_p.as_param(), d_cg_in_p.as_param(), null_param(&null_ptr_p),
+                arg_ptr(&mut bp_i), arg_ptr(&mut ncp_i), arg_ptr(&mut hp_i),
+            ];
+            let mut rb3_l = [
+                d_cpref_p.as_param(), d_om_pf.as_param(), d_oh_pf.as_param(), d_j0_pf.as_param(),
+                d_qrot_p.as_param(), d_gqrot_p.as_param(), d_cg_in_p.as_param(), d_gom_p.as_param(), d_goh_p.as_param(),
+                arg_ptr(&mut bp_i), arg_ptr(&mut tp_i), arg_ptr(&mut hp_i),
+            ];
+            unsafe {
+                drv.launch(pk.s3_rot_chunk_fwd_p1, (b_p as u32, num_chk_p as u32, 1), (32, 1, 1), 0, &mut rp1_l)?;
+                drv.launch(pk.s3_rot_chunk_fwd_p2, (b_p as u32, 1, 1), (32, 1, 1), 0, &mut rp2_l)?;
+                drv.launch(pk.s3_rot_chunk_fwd_p3, ((b_p * num_chk_p) as u32, 1, 1), (256, 1, 1), 0, &mut rp3_l)?;
+                drv.launch(pk.s3_pri_quantize_qk_2i, ((n_p * h_p).div_ceil(256) as u32, 1, 1), (256, 1, 1), 0, &mut qp_l)?;
+                drv.launch(pk.s3_pri_attn_fwd, ((b_p * h_p) as u32, t_p.div_ceil(8) as u32, 1), (256, 1, 1), 0, &mut af_l)?;
+                drv.launch(pk.s3_pri_attn_bwd, ((b_p * h_p) as u32, t_p.div_ceil(8) as u32, 1), (256, 1, 1), 0, &mut ab_l)?;
+                drv.launch(pk.s3_rot_chunk_bwd_p1, (b_p as u32, num_chk_p as u32, 1), (32, 1, 1), 0, &mut rb1_l)?;
+                drv.launch(pk.s3_rot_chunk_bwd_p2, (b_p as u32, 1, 1), (32, 1, 1), 0, &mut rb2_l)?;
+                drv.launch(pk.s3_rot_chunk_bwd_p3, (b_p as u32, num_chk_p as u32, 1), (32, 1, 1), 0, &mut rb3_l)?;
+            }
+            drv.synchronize()?;
+            let car = drv.dtoh_copy(&d_car_p)?;
+            let max_d = car.iter().map(|&v| v.abs()).max().unwrap_or(0);
+            let rms = (car.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>() / (car.len().max(1) as f64)).sqrt();
+            let om_n = drv.dtoh_copy(&d_gom_p)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+            let oh_n = drv.dtoh_copy(&d_goh_p)?.iter().map(|&x| (x as f64) * (x as f64)).sum::<f64>().sqrt();
+            Ok((max_d, rms, om_n, oh_n))
+        };
+
+        let (p_max, p_rms, p_om, p_oh) = run_pri_live(&mut pri_tbl)?;
+        assert!(p_max >= 2 && p_rms >= 1.0, "G2-PRIMARY-LIVE Q8 delta attenuated: max={p_max} rms={p_rms}");
+        assert!(p_om > 1e-2 && p_oh > 1e-2, "G2-PRIMARY-LIVE rotor grad collapsed: om={p_om} oh={p_oh}");
+        let (p3_max, p3_rms, p3_om, p3_oh) = run_pri_live(&mut pri_tbl_live3)?;
+        assert!(p3_max >= 2 && p3_rms >= 1.0, "G2-PRIMARY-LIVE null_mode=3 delta attenuated: max={p3_max} rms={p3_rms}");
+        assert!(p3_om > 1e-2 && p3_oh > 1e-2, "G2-PRIMARY-LIVE null_mode=3 rotor grad collapsed: om={p3_om} oh={p3_oh}");
+        println!(
+            "  [G2-PRIMARY-LIVE] 2I W=64 fwd -> U'_ell bwd (|q_proj|~20 Q8): |delta_Q8| max={p_max} rms={p_rms:.2} | |grad_omegas|={p_om:.3e} |grad_oh|={p_oh:.3e} | null_mode=3: |delta_Q8| max={p3_max} rms={p3_rms:.2} |grad_omegas|={p3_om:.3e} |grad_oh|={p3_oh:.3e} | PASS"
         );
     }
 
