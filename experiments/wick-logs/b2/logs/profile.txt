@@ -1,0 +1,8 @@
+kernel ms per step (nsys 90-step minus 30-step totals / 60), columns: prose (clean_direct), recall; B1 main 570 prose; pre-B1 929
+a = +tiled weight grads (b5c2123..9633765), c = +commit split (34fd58a), b = +INT8 forward (29a0a32), d = +8-token input grads (baa52f8), e = +bucketed prep (ac609c1), f = +16-token shared input grad (f5874b7)
+profile-a 501.7 486.1 
+profile-c 462.4 447.7 
+profile-b 417.6 402.5 
+profile-d 394.9 380.2 
+profile-e 380.0 367.7 
+profile-f 362.3 350.2 

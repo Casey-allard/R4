@@ -1,0 +1,19 @@
+20 recall steps from V11-F (recall-interleaved-16-512), --eval-every 1000, --stop-at-step S; exports compared outside the manifest
+step 1: main vs B2 equal
+step 2: main vs B2 equal
+step 5: main vs B2 equal
+step 10: main vs B2 equal
+step 11: main vs B2 equal | main vs main equal
+step 13: main vs B2 equal | main vs main equal
+step 15: main vs B2 equal | main vs main equal
+step 17: main vs B2 equal | main vs main DIFFER
+step 19: main vs B2 DIFFER | main vs main equal
+
+per-step compares, 20 recall steps (gcall):
+4860
+0
+
+prose 50 steps (stop-at-step 50): step-50 val
+m50a NLL=5.6734
+m50b NLL=5.6730
+b50a NLL=5.6740
