@@ -73,8 +73,13 @@ pub struct Gate1Config {
     /// With grad_compare: compare at steps 1..=grad_compare_steps (default 1), each against the old kernels on that step's inputs.
     pub grad_compare_steps: usize,
     /// Rule 4 bake-off: routed-expert weight code (0 = v19 ternary, 1 = E8 2-level share-half,
-    /// 2 = Hopf 2I 1-level). Codes 1 and 2 train on a dequantized f32 copy and export nothing.
+    /// 2 = Hopf 2I). Codes 1 and 2 train on a dequantized f32 copy and export nothing.
     pub weight_code: i32,
+    /// Stage 2B Hopf 2I residual levels (1 = 3.00 bpw, 2 = 4.75 bpw share-half).
+    pub hopf_levels: i32,
+    /// Stage 2B `hopf-retained-fibre-test` ablation (0 = full 30x4=120, 1 = base_only 30x2=60,
+    /// 2 = permuted 120 twisted out of C_4 Hopf fibre alignment).
+    pub hopf_fibre_mode: i32,
     /// UORL v10 manifest `run` and `data` names (weight code 3 only).
     pub v10_run: Option<String>,
     pub v10_data: Option<String>,
@@ -787,6 +792,7 @@ struct Gate1Kernels {
     seqred_readout: CUfunction,
     router_grad_bucketed: CUfunction,
     adamw_code: CUfunction,
+    adamw_hopf2i: CUfunction,
     experts_fwd_e8v10: CUfunction,
     adamw_v10: CUfunction,
     // B2(c): the v10 commit as an update pass and a quantize pass with one thread per group (bit-identical).
@@ -2077,6 +2083,7 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         seqred_readout: drv.get_function(module, "seqred_readout_grad_kernel")?,
         router_grad_bucketed: drv.get_function(module, "h4_router_grad_bucketed_kernel")?,
         adamw_code: drv.get_function(module, "adamw_ste_commit_code_kernel")?,
+        adamw_hopf2i: drv.get_function(module, "adamw_ste_commit_hopf2i_kernel")?,
         experts_fwd_e8v10: drv.get_function(module, "h4_routed_experts_fwd_e8v10_kernel")?,
         adamw_v10: drv.get_function(module, "adamw_ste_commit_v10_kernel")?,
         adamw_v10_update: drv.get_function(module, "adamw_v10_update_kernel")?,
@@ -2400,6 +2407,8 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
         let mut zero_f = 0.0f32;
         let mut one_f = 1.0f32;
         let mut code_arg = gcfg.weight_code;
+        let mut hopf_lvl = gcfg.hopf_levels;
+        let mut hopf_fmode = gcfg.hopf_fibre_mode;
         let mut init_arg = 1i32;
         let mut ms_arg = 1024i32;
         for gb in gpu_blocks.iter_mut() {
@@ -2415,10 +2424,11 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     arg_ptr(&mut rows), arg_ptr(&mut cols),
                     arg_ptr(&mut zero_f), arg_ptr(&mut one_f), arg_ptr(&mut zero_f),
                     arg_ptr(&mut one_f), arg_ptr(&mut one_f), arg_ptr(&mut ms_arg),
-                    arg_ptr(&mut code_arg), arg_ptr(&mut init_arg),
                 ];
                 let mut pv: Vec<*mut c_void> = p.to_vec();
                 let f_init = if gcfg.weight_code == 3 {
+                    pv.push(arg_ptr(&mut code_arg));
+                    pv.push(arg_ptr(&mut init_arg));
                     if which == 0 {
                         pv.extend([gb.up_idx.as_param(), gb.up_q.as_param(), gb.up_g.as_param()]);
                     } else {
@@ -2426,7 +2436,14 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     pv.push(d_v10_ovf.as_param());
                     kernels.adamw_v10
+                } else if gcfg.weight_code == 2 {
+                    pv.push(arg_ptr(&mut hopf_lvl));
+                    pv.push(arg_ptr(&mut hopf_fmode));
+                    pv.push(arg_ptr(&mut init_arg));
+                    kernels.adamw_hopf2i
                 } else {
+                    pv.push(arg_ptr(&mut code_arg));
+                    pv.push(arg_ptr(&mut init_arg));
                     kernels.adamw_code
                 };
                 unsafe {
@@ -2439,11 +2456,21 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         drv.synchronize()?;
+        if gcfg.weight_code == 2 {
+            let fmode_str = match gcfg.hopf_fibre_mode {
+                1 => "base_only (30x2=60, fibre collapsed)",
+                2 => "permuted (120 S^3 twisted, C_4 broken)",
+                _ => "full (30 base x 4 fibre = 120 2I)",
+            };
+            let bpw = if gcfg.hopf_levels >= 2 { "4.75" } else { "3.00" };
+            println!("[STAGE2B-HOPF2I] levels={} | fibre={} | {} bpw; starting shadows quantized",
+                gcfg.hopf_levels, fmode_str, bpw);
+        }
         println!("[BAKEOFF] routed-expert weight code {} ({}); starting shadows quantized", gcfg.weight_code,
             match gcfg.weight_code {
                 1 => "E8 2-level share-half, 2.75 bpw",
                 3 => "UORL v10 E8 2-level share-half g64, integer forward, 2.75 bpw",
-                _ => "Hopf 2I 1-level, 3.00 bpw",
+                _ => if gcfg.hopf_levels >= 2 { "Hopf 2I 2-level share-half, 4.75 bpw" } else { "Hopf 2I 1-level, 3.00 bpw" },
             });
     }
 
@@ -4501,16 +4528,25 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 ];
                 if kernels.code != 0 {
                     let mut code_arg = kernels.code;
+                    let mut hopf_lvl = gcfg.hopf_levels;
+                    let mut hopf_fmode = gcfg.hopf_fibre_mode;
                     let mut init_arg = 0i32;
                     let mut p2: Vec<*mut c_void> = up_ste_params[0..4].to_vec();
                     p2.push(gb.up_deq.as_param());
                     p2.extend_from_slice(&up_ste_params[7..15]);
-                    p2.push(arg_ptr(&mut code_arg));
-                    p2.push(arg_ptr(&mut init_arg));
                     let f_commit = if kernels.code == 3 {
+                        p2.push(arg_ptr(&mut code_arg));
+                        p2.push(arg_ptr(&mut init_arg));
                         p2.extend([gb.up_idx.as_param(), gb.up_q.as_param(), gb.up_g.as_param(), d_v10_ovf.as_param()]);
                         kernels.adamw_v10
+                    } else if kernels.code == 2 {
+                        p2.push(arg_ptr(&mut hopf_lvl));
+                        p2.push(arg_ptr(&mut hopf_fmode));
+                        p2.push(arg_ptr(&mut init_arg));
+                        kernels.adamw_hopf2i
                     } else {
+                        p2.push(arg_ptr(&mut code_arg));
+                        p2.push(arg_ptr(&mut init_arg));
                         kernels.adamw_code
                     };
                     unsafe {
@@ -4552,16 +4588,25 @@ pub fn run_gate1(gcfg: Gate1Config) -> Result<(), Box<dyn std::error::Error>> {
                 ];
                 if kernels.code != 0 {
                     let mut code_arg = kernels.code;
+                    let mut hopf_lvl = gcfg.hopf_levels;
+                    let mut hopf_fmode = gcfg.hopf_fibre_mode;
                     let mut init_arg = 0i32;
                     let mut p2: Vec<*mut c_void> = dn_ste_params[0..4].to_vec();
                     p2.push(gb.down_deq.as_param());
                     p2.extend_from_slice(&dn_ste_params[7..15]);
-                    p2.push(arg_ptr(&mut code_arg));
-                    p2.push(arg_ptr(&mut init_arg));
                     let f_commit = if kernels.code == 3 {
+                        p2.push(arg_ptr(&mut code_arg));
+                        p2.push(arg_ptr(&mut init_arg));
                         p2.extend([gb.down_idx.as_param(), gb.down_q.as_param(), gb.down_g.as_param(), d_v10_ovf.as_param()]);
                         kernels.adamw_v10
+                    } else if kernels.code == 2 {
+                        p2.push(arg_ptr(&mut hopf_lvl));
+                        p2.push(arg_ptr(&mut hopf_fmode));
+                        p2.push(arg_ptr(&mut init_arg));
+                        kernels.adamw_hopf2i
                     } else {
+                        p2.push(arg_ptr(&mut code_arg));
+                        p2.push(arg_ptr(&mut init_arg));
                         kernels.adamw_code
                     };
                     unsafe {

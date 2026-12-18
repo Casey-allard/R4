@@ -561,6 +561,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut grad_compare = false;
     let mut grad_compare_steps = 1usize;
     let mut weight_code: i32 = 0;
+    let mut hopf_levels: i32 = 1;
+    let mut hopf_fibre_mode: i32 = 0;
     // P1 carrier-gradient fix options; all off reproduces v19/P0.
     let mut carrier_exact_bwd = false;
     let mut norm_true_scale = false;
@@ -717,9 +719,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 weight_code = match args[i + 1].as_str() {
                     "ternary" => 0,
                     "e8" => 1,
-                    "hopf" => 2,
+                    "hopf" | "hopf2i" => 2,
                     "e8v10" => 3,
-                    other => panic!("--weight-code takes ternary, e8, hopf or e8v10 (got {other})"),
+                    other => panic!("--weight-code takes ternary, e8, hopf, hopf2i or e8v10 (got {other})"),
+                };
+                i += 2;
+            }
+            "--hopf-levels" if i + 1 < args.len() => {
+                hopf_levels = args[i + 1]
+                    .parse()
+                    .expect("--hopf-levels takes 1 (3.00 bpw) or 2 (4.75 bpw)");
+                assert!(hopf_levels == 1 || hopf_levels == 2, "--hopf-levels must be 1 or 2");
+                i += 2;
+            }
+            "--hopf-fibre-mode" if i + 1 < args.len() => {
+                hopf_fibre_mode = match args[i + 1].as_str() {
+                    "full" | "0" => 0,
+                    "base_only" | "1" => 1,
+                    "permuted" | "2" => 2,
+                    other => panic!("--hopf-fibre-mode takes full, base_only or permuted (got {other})"),
                 };
                 i += 2;
             }
@@ -887,6 +905,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             grad_compare,
             grad_compare_steps,
             weight_code,
+            hopf_levels,
+            hopf_fibre_mode,
             carrier_exact_bwd,
             norm_true_scale,
             mid_norm_penalty,

@@ -460,3 +460,183 @@ __device__ __forceinline__ void hopf2i_ste_quantize_group64(
     }
   }
 }
+
+// ============================================================================
+// Stage 2B Pre-Registered `hopf-retained-fibre-test` Ablation Helpers
+//   fibre_mode == 0 (`full`):      exact 30 base x 4 fibre = 120 2I units (3.00 bpw)
+//   fibre_mode == 1 (`base_only`): exact 30 canonical +/-base axes = 60 units (fibre collapsed)
+//   fibre_mode == 2 (`permuted`):  120 distinct S^3 units (3.00 bpw) with C_4 fibre phase
+//                                  twisted out of S^3 -> S^2 x S^1 alignment
+// ============================================================================
+
+__device__ __forceinline__ void hopf2i_canonical_halfspace(float v[4]) {
+  for (int k = 0; k < 4; ++k) {
+    if (fabsf(v[k]) > 1e-6f) {
+      if (v[k] < 0.0f) {
+        for (int j = 0; j < 4; ++j) v[j] = -v[j];
+      }
+      return;
+    }
+  }
+}
+
+// Returns true for exactly one canonical antipodal pair {+/-q} out of each C_4 right-coset
+// {+/-q, +/-(q*i)}, collapsing the quadrature fibre 120 -> 60 while keeping full +/- symmetry.
+__device__ __forceinline__ bool hopf2i_is_canonical_c4_base(const float q[4]) {
+  float c[4] = {q[0], q[1], q[2], q[3]};
+  float p[4] = {-q[1], q[0], q[3], -q[2]};
+  hopf2i_canonical_halfspace(c);
+  hopf2i_canonical_halfspace(p);
+  for (int k = 0; k < 4; ++k) {
+    float diff = c[k] - p[k];
+    if (fabsf(diff) > 1e-5f) return diff < 0.0f;
+  }
+  return true;
+}
+
+__device__ __forceinline__ void hopf2i_eval_candidate(
+    const float w[4],
+    const float cand[4],
+    int fibre_mode,
+    float* best_abs,
+    float best_q[4]) {
+  if (fibre_mode == 1 && !hopf2i_is_canonical_c4_base(cand)) {
+    return;
+  }
+  float c0 = cand[0], c1 = cand[1], c2 = cand[2], c3 = cand[3];
+  if (fibre_mode == 2 && !hopf2i_is_canonical_c4_base(cand)) {
+    // Rotate (y, z) plane by alpha = 1/phi rad (0.6180339887f): preserves ||cand||_2 == 1
+    // while breaking the C_4 = {1, i, -1, -i} Hopf fibre alignment.
+    constexpr float CA = 0.8150038579f; // cos(0.6180339887)
+    constexpr float SA = 0.5794555303f; // sin(0.6180339887)
+    float y_rot = CA * c2 - SA * c3;
+    float z_rot = SA * c2 + CA * c3;
+    c2 = y_rot;
+    c3 = z_rot;
+  }
+  float d = w[0] * c0 + w[1] * c1 + w[2] * c2 + w[3] * c3;
+  float ad = fabsf(d);
+  if (ad > *best_abs) {
+    *best_abs = ad;
+    float sgn = (d >= 0.0f) ? 1.0f : -1.0f;
+    best_q[0] = sgn * c0;
+    best_q[1] = sgn * c1;
+    best_q[2] = sgn * c2;
+    best_q[3] = sgn * c3;
+  }
+}
+
+__device__ __forceinline__ void hopf2i_find_nearest_unit_ablated(
+    const float w[4],
+    float q_unit_out[4],
+    float* dot_out,
+    int fibre_mode) {
+  if (fibre_mode == 0) {
+    hopf2i_find_nearest_unit(w, q_unit_out, dot_out);
+    return;
+  }
+  constexpr float P = 0.8090169943749474f; // phi / 2
+  constexpr float H = 0.5f;                // 1 / 2
+  constexpr float I = 0.3090169943749474f; // 1 / (2 * phi)
+  static const int8_t EVEN_PERMS[12][4] = {
+    {0, 1, 2, 3}, {0, 2, 3, 1}, {0, 3, 1, 2},
+    {1, 0, 3, 2}, {1, 2, 0, 3}, {1, 3, 2, 0},
+    {2, 0, 1, 3}, {2, 1, 3, 0}, {2, 3, 0, 1},
+    {3, 0, 2, 1}, {3, 1, 0, 2}, {3, 2, 1, 0}
+  };
+
+  float best_abs = -1.0f;
+  float best_q[4] = {1.0f, 0.0f, 0.0f, 0.0f};
+
+  for (int ax = 0; ax < 4; ++ax) {
+    float cand[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    cand[ax] = 1.0f;
+    hopf2i_eval_candidate(w, cand, fibre_mode, &best_abs, best_q);
+  }
+  for (int m = 0; m < 8; ++m) {
+    float cand[4] = {
+      H,
+      (m & 1) ? -H : H,
+      (m & 2) ? -H : H,
+      (m & 4) ? -H : H
+    };
+    hopf2i_eval_candidate(w, cand, fibre_mode, &best_abs, best_q);
+  }
+  for (int p = 0; p < 12; ++p) {
+    int p0 = EVEN_PERMS[p][0];
+    int p1 = EVEN_PERMS[p][1];
+    int p2 = EVEN_PERMS[p][2];
+    int p3 = EVEN_PERMS[p][3];
+    for (int sm = 0; sm < 4; ++sm) {
+      float cand[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+      cand[p0] = P;
+      cand[p1] = ((sm & 1) ? -1.0f : 1.0f) * H;
+      cand[p2] = ((sm & 2) ? -1.0f : 1.0f) * I;
+      cand[p3] = 0.0f;
+      hopf2i_eval_candidate(w, cand, fibre_mode, &best_abs, best_q);
+    }
+  }
+  #pragma unroll
+  for (int k = 0; k < 4; ++k) q_unit_out[k] = best_q[k];
+  *dot_out = (best_abs > 0.0f) ? best_abs : 0.0f;
+}
+
+__device__ __forceinline__ void hopf2i_ste_quantize_group64_mode(
+    const float w64[64],
+    float q64_out[64],
+    int levels,
+    bool share_half,
+    int fibre_mode) {
+  if (fibre_mode == 0) {
+    hopf2i_ste_quantize_group64(w64, q64_out, levels, share_half);
+    return;
+  }
+  float q1_unit[16][4];
+  float raw_g1[16];
+  float max_g = 0.0f;
+  for (int b = 0; b < 16; ++b) {
+    hopf2i_find_nearest_unit_ablated(&w64[b * 4], q1_unit[b], &raw_g1[b], fibre_mode);
+    if (raw_g1[b] > max_g) max_g = raw_g1[b];
+  }
+  float g_scale = (max_g > 1e-12f) ? (max_g / 15.0f) : 0.0f;
+  for (int b = 0; b < 16; ++b) {
+    float* q_dst = &q64_out[b * 4];
+    const float* w_src = &w64[b * 4];
+    if (g_scale == 0.0f) {
+      #pragma unroll
+      for (int k = 0; k < 4; ++k) q_dst[k] = 0.0f;
+      continue;
+    }
+    int q1_int = (int)lrintf(raw_g1[b] / g_scale);
+    if (q1_int < 0) q1_int = 0;
+    if (q1_int > 15) q1_int = 15;
+    float g1_quant = (float)q1_int * g_scale;
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) q_dst[k] = g1_quant * q1_unit[b][k];
+
+    if (levels >= 2) {
+      float res[4];
+      #pragma unroll
+      for (int k = 0; k < 4; ++k) res[k] = w_src[k] - q_dst[k];
+      float q2_unit[4];
+      float dot2 = 0.0f;
+      hopf2i_find_nearest_unit_ablated(res, q2_unit, &dot2, fibre_mode);
+      float g2_quant = 0.0f;
+      if (share_half) {
+        float g2_cand = 0.5f * g1_quant;
+        if (2.0f * dot2 * g2_cand - g2_cand * g2_cand > 0.0f) {
+          g2_quant = g2_cand;
+        }
+      } else {
+        int q2_int = (int)lrintf(dot2 / g_scale);
+        if (q2_int < 0) q2_int = 0;
+        if (q2_int > 15) q2_int = 15;
+        g2_quant = (float)q2_int * g_scale;
+      }
+      if (g2_quant > 0.0f) {
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) q_dst[k] += g2_quant * q2_unit[k];
+      }
+    }
+  }
+}
